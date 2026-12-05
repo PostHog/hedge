@@ -1,16 +1,13 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { wholeDiff } from "./proof-range.ts";
 
 export type DeltaKind = "test" | "revert" | "unchanged" | "rebase";
 export type QuietStep = { parent: string; kinds: DeltaKind[]; cancels?: { commit: string; parent: string } };
 export type SameTree = (start: string, reviewed: Set<string>, limit: number) => { from: string; commits: string[] } | undefined;
-export type PatchMatch = "same" | "changed" | "old git";
 export type ReviewedRead = { commit: string; scope?: string; from?: string; directory?: string };
-export type SamePatch = (start: string, reads: ReviewedRead[], baseSha: string) => PatchMatch;
-type Result = { code: number; stdout: string; stderr: string };
-type Run = (command: string[]) => Result;
+export type SamePatch = (start: string, reads: ReviewedRead[], baseSha: string) => boolean;
+type Run = (command: string[]) => { code: number; stdout: string; stderr: string };
 export type FileChange = { status: string; oldMode: string; newMode: string; oldBlob: string; newBlob: string; path: string };
 
 const testFiles = [
@@ -155,27 +152,10 @@ export function sameTreeIn(run: Run): SameTree {
   };
 }
 
-const hunkHeader = /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/;
-const indexLine = /^index [0-9a-f]+\.\.[0-9a-f]+/;
-export const pullRequestPatch = (diff: string) => diff.split("\n").map((line) => line.replace(indexLine, "index").replace(hunkHeader, "@@")).join("\n");
-
-const isolatedGitEnv = ["-u", "GIT_DIR", "-u", "GIT_WORK_TREE", "-u", "GIT_COMMON_DIR", "-u", "GIT_INDEX_FILE", "-u", "GIT_OBJECT_DIRECTORY", "-u", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "-u", "GIT_ATTR_SOURCE", "GIT_ATTR_NOSYSTEM=1", "GIT_NO_LAZY_FETCH=1"];
-
-function inIsolatedRepository<T>(run: Run, objects: string, format: string, use: (git: (...args: string[]) => Result) => T, otherwise: T): T {
-  const directory = mkdtempSync(join(tmpdir(), "hedge-patch-"));
-  try {
-    const repository = join(directory, "repository");
-    const git = (...args: string[]) => run(["env", ...isolatedGitEnv, "git", ...args]);
-    if (git("init", "--bare", "--quiet", "--template=", `--object-format=${format}`, repository).code !== 0) return otherwise;
-    mkdirSync(join(repository, "objects", "info"), { recursive: true });
-    writeFileSync(join(repository, "objects", "info", "alternates"), `${objects}\n`);
-    return use((...args) => git(`--git-dir=${repository}`, "-c", "core.attributesFile=/dev/null", ...args));
-  } finally { rmSync(directory, { recursive: true, force: true }); }
-}
+const submodule = /(^|\0):(160000 \d{6}|\d{6} 160000) /;
 
 export function samePatchIn(run: Run): SamePatch {
   const git = (...args: string[]) => run(["env", "GIT_NO_LAZY_FETCH=1", "git", ...args]);
-  const sha = (...args: string[]) => { const result = git(...args); return result.code === 0 ? result.stdout.trim() || undefined : undefined; };
   const seen = new Map<ReviewedRead, boolean>();
   const sawWhole = (read: ReviewedRead) => {
     if (!seen.has(read)) seen.set(read, savedDiffIsWhole(read));
@@ -197,30 +177,18 @@ export function samePatchIn(run: Run): SamePatch {
     }
     return undefined;
   };
-  const patchIn = (isolated: (...args: string[]) => Result, from: string, to: string) => {
-    const directory = mkdtempSync(join(tmpdir(), "hedge-patch-"));
-    try {
-      const file = join(directory, "diff");
-      const diff = isolated("diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--full-index", "--ignore-submodules=none", "--unified=3", `--output=${file}`, from, to);
-      return diff.code === 0 ? pullRequestPatch(readFileSync(file, "latin1")) : undefined;
-    } finally { rmSync(directory, { recursive: true, force: true }); }
+  const changes = (from: string, to: string) => {
+    const raw = git("diff", "--raw", "-z", "--no-renames", "--no-abbrev", "--ignore-submodules=none", from, to);
+    return raw.code === 0 && !submodule.test(raw.stdout) ? raw.stdout : undefined;
   };
   return (start, reads, baseSha) => {
     const latest = reads.at(-1);
-    if (!latest || git("merge-base", "--is-ancestor", latest.commit, start).code !== 1) return "changed";
+    if (!latest || git("merge-base", "--is-ancestor", latest.commit, start).code !== 1) return false;
     const reviewedBase = coveredFrom(reads, latest.commit);
-    const startBase = sha("merge-base", start, baseSha);
-    const objects = sha("rev-parse", "--path-format=absolute", "--git-path", "objects");
-    const format = sha("rev-parse", "--show-object-format");
-    const startTree = sha("rev-parse", "--verify", `${start}^{tree}`);
-    if (!reviewedBase || !startBase || !objects || !format || !startTree) return "changed";
-    return inIsolatedRepository<PatchMatch>(run, objects, format, (isolated) => {
-      if (isolated("config", "--get", "merge.default").code !== 1) return "changed";
-      const replay = isolated("merge-tree", "--write-tree", "--no-messages", `--merge-base=${reviewedBase}`, startBase, latest.commit);
-      if (replay.code === 129 && /merge-base/.test(replay.stderr)) return "old git";
-      if (replay.code !== 0 || replay.stdout.trim() !== startTree) return "changed";
-      const reviewedPatch = patchIn(isolated, reviewedBase, latest.commit);
-      return reviewedPatch !== undefined && reviewedPatch === patchIn(isolated, startBase, start) ? "same" : "changed";
-    }, "changed");
+    const merged = git("merge-base", start, baseSha);
+    const startBase = merged.code === 0 ? merged.stdout.trim() : "";
+    if (!reviewedBase || !startBase) return false;
+    const reviewed = changes(reviewedBase, latest.commit);
+    return reviewed !== undefined && reviewed === changes(startBase, start);
   };
 }

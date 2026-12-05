@@ -1166,7 +1166,7 @@ function rebasedOnto(identity: ProofIdentity, counted: StoredReview[], samePatch
   const latest = counted.at(-1);
   if (!latest || !samePatch || !baseSha || latest.commit === identity.commit) return { found: undefined };
   const match = samePatch(identity.commit, counted.map(({ commit, scope, from, directory }) => ({ commit, scope, from, directory })), baseSha);
-  return match === "same" ? { found: { from: latest.commit, merges: [] as string[], quiet: [] as string[], kinds: ["rebase" as DeltaKind] } } : { found: undefined, oldGit: match === "old git" };
+  return { found: match ? { from: latest.commit, merges: [] as string[], quiet: [] as string[], kinds: ["rebase" as DeltaKind] } : undefined };
 }
 
 function gateCarry(identity: ProofIdentity, finished: StoredReview[], cleanBaseMerge: CleanBaseMerge, quietCommit: QuietCommit, sameTree?: SameTree, samePatch?: SamePatch, baseSha?: string) {
@@ -1206,7 +1206,7 @@ async function reviewStatus(weigh: Weigh, cleanBaseMerge: CleanBaseMerge, quietC
   return { ...head, line: `${head.line}; ${line}`, covered: head.covered && `${head.covered}, ${line}`, panelGap, ...countedGap(weighed) };
 }
 
-async function headReview(home: string, identity: ProofIdentity, { counted: finished, found, oldGit }: ReturnType<typeof gateCarry>): Promise<Status & { rebased?: boolean }> {
+async function headReview(home: string, identity: ProofIdentity, { counted: finished, found }: ReturnType<typeof gateCarry>): Promise<Status & { rebased?: boolean }> {
   const head = finished.filter((review) => review.commit === identity.commit).at(-1);
   if (head) {
     const covered = `${reviewLabel(head.name)}${head.reviewer ? ` by ${head.reviewer}` : ""}`;
@@ -1223,8 +1223,7 @@ async function headReview(home: string, identity: ProofIdentity, { counted: fini
   }
   if (carried) return { problem: undefined, line: `review: HEAD carried forward from the review of ${short(carried.from)} across ${carried.merges.length} clean merge(s) of the base`, covered: `carried from ${short(carried.from)}` };
   const latest = finished.at(-1);
-  const upgrade = oldGit ? "; a rebase carry needs Git 2.40 or later for git merge-tree --merge-base: update Git and run the gate again" : "";
-  return { problem: "missing", line: latest ? `review: HEAD not reviewed, last review covered ${short(latest.commit)}${upgrade}` : "review: HEAD not reviewed", unread: true };
+  return { problem: "missing", line: latest ? `review: HEAD not reviewed, last review covered ${short(latest.commit)}` : "review: HEAD not reviewed", unread: true };
 }
 
 async function responseStatuses(home: string, identity: ProofIdentity, body: string | undefined): Promise<Status[]> {

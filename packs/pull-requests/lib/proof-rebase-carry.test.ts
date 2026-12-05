@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { checkout, cleanFixtures, fakeModel, graded, inMode, type Checkout } from "./proof-testing.ts";
 
@@ -73,16 +73,11 @@ test("a rebase that changes one line of the PR's own diff still needs a read", a
   expect(gate).not.toContain("rebase with an unchanged PR diff");
 });
 
-test("a rebase onto a base that changed a file the PR touches carries only when the PR's own hunks are byte-equal", async () => {
+test("a rebase onto a base that changed a file the PR touches needs a read, even far from the PR's hunks, and so does a whitespace change", async () => {
   const far = await stackedReview(lines(30, { 15: "greet" }));
   await squashAndRebase(far.pr, far.stack, { "feature.ts": lines(30, { 2: "moved by main" }) });
   expect((await far.pr.git("diff", "HEAD~1", "HEAD"))).toContain("+greet");
-  expect((await far.pr.hedge("gate")).output).toContain(rebaseCarry(far.reviewed));
-
-  const near = await stackedReview(lines(30, { 15: "greet" }));
-  await squashAndRebase(near.pr, near.stack, { "feature.ts": lines(30, { 12: "moved by main" }) });
-  expect(await near.pr.git("diff", "HEAD~1", "HEAD")).toContain(" moved by main\n");
-  expect((await near.pr.hedge("gate")).output).toContain(notReviewed(near.reviewed));
+  expect((await far.pr.hedge("gate")).output).toContain(notReviewed(far.reviewed));
 
   const whitespace = await stackedReview(lines(30, { 15: "greet" }));
   await squashAndRebase(whitespace.pr, whitespace.stack, { "hub.ts": "unrelated\n" });
@@ -102,7 +97,7 @@ test("a rebase carries only when the PR diff matches against the base SHA that G
   expect((await pr.hedge("gate")).output).toContain(notReviewed(reviewed));
 });
 
-test("a rebase carries only when replaying the reviewed changes gives HEAD's tree byte for byte", async () => {
+test("a rebase carries only when the PR changes the reviewed bytes, byte for byte", async () => {
   const bytes = await stackedReview(lines(30, { 15: "greet" }));
   await amendPullRequest(bytes.pr, "latin.txt", Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]));
   const read = await bytes.pr.git("rev-parse", "HEAD");
@@ -122,7 +117,7 @@ test("a rebase carries only when replaying the reviewed changes gives HEAD's tre
   expect((await moved.pr.hedge("gate")).output).toContain(notReviewed(moved.reviewed));
 });
 
-test("a full round whose saved diff left out a file of its range carries nothing", async () => {
+test("a full round whose base moved into HEAD before its diff was made left a file out, so a rebase carries nothing", async () => {
   const pr = await checkout();
   inMode(pr, "full");
   await commitFile(pr, "feature.ts", lines(30));
@@ -130,17 +125,20 @@ test("a full round whose saved diff left out a file of its range carries nothing
   const stack = await pr.commit("stack.ts", "stacked change\n");
   await pr.git("update-ref", "refs/remotes/origin/stack", "HEAD");
   pr.pullRequestState({ body: graded("non-critical", "low"), base: "stack", baseSha: stack });
+  const other = await commitFile(pr, "other.ts", "never read\n");
   await commitFile(pr, "feature.ts", lines(30, { 15: "greet" }));
-  await commitFile(pr, "other.ts", "never read\n");
   await pr.hedge("require", "--none", "--reason", "fixture");
-  fakeModel(pr, "REVIEWER", "FINDINGS:\n(none)\nCOVERED: feature.ts, other.ts\n");
+  fakeModel(pr, "REVIEWER", "FINDINGS:\n(none)\nCOVERED: feature.ts\n");
+  const github = join(dirname(pr.home), "github");
+  const round = join(pr.pullRequest, "reviews", "1");
+  pr.whileGithubReadsPull(`if [ -f "${round}/round.json" ]; then git -C "${pr.repository}" update-ref refs/remotes/origin/stack ${other}; else cp "$0" "${github}/while-reading"; fi`);
   await pr.hedge("review");
   expect((await pr.hedge("review", "--wait")).code).toBe(0);
   const reviewed = await pr.git("rev-parse", "HEAD");
-  const saved = join(pr.pullRequest, "reviews", "1", "diff.patch");
-  expect(readFileSync(saved, "utf8")).toContain("other.ts");
-  writeFileSync(saved, await pr.git("diff", stack, reviewed, "--", "feature.ts") + "\n");
+  expect(JSON.parse(readFileSync(join(round, "round.json"), "utf8")).from).toBe(stack);
+  expect(readFileSync(join(round, "diff.patch"), "utf8")).not.toContain("other.ts");
   await squashAndRebase(pr, stack, { "hub.ts": "unrelated\n" });
+  expect(await pr.git("diff", "--name-only", "refs/remotes/origin/main", "HEAD")).toContain("other.ts");
   expect((await pr.hedge("gate")).output).toContain(notReviewed(reviewed));
 });
 
@@ -165,28 +163,6 @@ test("a final read extends the reviewed diff only from a commit that an earlier 
   await bent.pr.git("rebase", "-q", "refs/remotes/origin/main");
   bent.pr.pullRequestState({ baseSha: await bent.pr.git("rev-parse", "refs/remotes/origin/main") });
   expect((await bent.pr.hedge("gate")).output).toContain(notReviewed(bentRead));
-});
-
-test("a base change to whitespace at the end of the PR diff, or to the function a hunk header names, still needs a read", async () => {
-  const trailing = await stackedReview(lines(30, { 15: "greet" }));
-  await squashAndRebase(trailing.pr, trailing.stack, { "feature.ts": lines(30, { 18: "line 18 " }) });
-  expect((await trailing.pr.hedge("gate")).output).toContain(notReviewed(trailing.reviewed));
-
-  const renamed = await stackedReview(lines(30, { 15: "greet" }));
-  await squashAndRebase(renamed.pr, renamed.stack, { "feature.ts": lines(30, { 11: "renamed" }) });
-  expect(await renamed.pr.git("diff", "HEAD~1", "HEAD")).toContain("@@ renamed\n");
-  expect((await renamed.pr.hedge("gate")).output).toContain(notReviewed(renamed.reviewed));
-});
-
-test("a Git without merge-tree --merge-base names the upgrade on the review line", async () => {
-  const { pr, stack, reviewed } = await stackedReview(lines(30, { 15: "greet" }));
-  await squashAndRebase(pr, stack, { "hub.ts": "unrelated\n" });
-  const shims = join(pr.home, "old-git");
-  mkdirSync(shims);
-  writeFileSync(join(shims, "git"), `#!/bin/sh\ncase "$*" in *merge-tree*--merge-base=*) echo "error: unknown option \\\`merge-base=..." >&2; exit 129;; esac\nexec ${Bun.which("git")} "$@"\n`);
-  chmodSync(join(shims, "git"), 0o755);
-  pr.env.PATH = `${shims}:${pr.env.PATH}`;
-  expect((await pr.hedge("gate")).output).toContain(`${notReviewed(reviewed)}; a rebase carry needs Git 2.40 or later for git merge-tree --merge-base`);
 });
 
 test("a read whose start no earlier read covered links nothing to the reviewed chain", async () => {
@@ -255,36 +231,23 @@ test("a base that moves while the judge runs fails the gate on a rebase carry", 
   const { pr, stack, reviewed } = await stackedReview(lines(30, { 15: "greet" }));
   await squashAndRebase(pr, stack, { "hub.ts": "unrelated\n" });
   pr.env.HEDGE_PROOF_JUDGE = `printf '"%s"' "${stack}" > "${join(dirname(pr.home), "github", "base-sha")}"; ${pr.env.HEDGE_PROOF_JUDGE}`;
-  const gate = await pr.hedge("gate");
-  expect(gate.output).toContain(rebaseCarry(reviewed));
-  expect(gate.output).toContain("review: the PR's base moved while the judge ran, so the rebase carry does not hold; run the gate again");
+  const moved = "review: the PR's base moved while the judge ran, so the rebase carry does not hold; run the gate again";
+  const gate = await pr.hedge("gate", "--json");
   expect(gate.code).toBe(1);
+  expect(gate.output).not.toContain(rebaseCarry(reviewed));
+  expect((JSON.parse(gate.output) as { review: unknown }).review).toMatchObject({ state: "missing", line: moved });
 });
 
-test("the replay and the diffs read no attribute of the checkout and run no merge driver, a merge.default in the user config declines the carry, and a base change to a file's mode still needs a read", async () => {
-  const driven = await stackedReview(lines(30, { 15: "greet" }));
-  const marker = join(driven.pr.home, "driver-ran");
-  await squashAndRebase(driven.pr, driven.stack, { ".gitattributes": "feature.ts merge=evil\n", "feature.ts": lines(30, { 2: "moved by main" }) });
-  writeFileSync(join(driven.pr.repository, ".git", "info", "attributes"), "* merge=local\n");
-  for (const driver of ["evil", "local", "text"]) await driven.pr.git("config", `merge.${driver}.driver`, `touch ${marker}; false`);
-  await driven.pr.git("config", "merge.default", "local");
-  expect((await driven.pr.hedge("gate")).output).toContain(rebaseCarry(driven.reviewed));
-  expect(existsSync(marker)).toBe(false);
-  const userConfig = join(driven.pr.home, "gitconfig");
-  writeFileSync(userConfig, `${readFileSync(driven.pr.env.GIT_CONFIG_GLOBAL ?? "/dev/null", "utf8")}[merge]\n\tdefault = local\n[merge "local"]\n\tdriver = touch ${marker}; false\n`);
-  driven.pr.env.GIT_CONFIG_GLOBAL = userConfig;
-  expect((await driven.pr.hedge("gate")).output).toContain(notReviewed(driven.reviewed));
-  expect(existsSync(marker)).toBe(false);
-
-  const unread = await stackedReview(lines(30, { 15: "greet" }));
-  await squashAndRebase(unread.pr, unread.stack, { ".gitattributes": "feature.ts -diff\n", "feature.ts": lines(30, { 12: "moved by main" }) });
-  expect(await unread.pr.git("diff", "HEAD~1", "HEAD")).toContain("Binary files");
-  expect((await unread.pr.hedge("gate")).output).toContain(notReviewed(unread.reviewed));
-
-  const binary = await stackedReview(lines(30, { 15: "greet" }), lines(30), "feature.ts -diff\n");
-  expect(readFileSync(join(binary.pr.pullRequest, "reviews", "1", "diff.patch"), "utf8")).toContain("Binary files");
-  await squashAndRebase(binary.pr, binary.stack, { "feature.ts": lines(30, { 12: "moved by main" }) });
-  expect((await binary.pr.hedge("gate")).output).toContain(notReviewed(binary.reviewed));
+test("a rebase needs a read when the base changed the bytes of a file the PR renames, changes the mode of a file the PR touches, or the PR moves a submodule", async () => {
+  const renamed = await stackedReview(lines(30, { 15: "greet" }));
+  await renamed.pr.git("mv", "feature.ts", "renamed.ts");
+  await renamed.pr.git("commit", "-q", "--amend", "--no-edit");
+  renamed.pr.pullRequestState({ baseSha: renamed.stack });
+  expect((await renamed.pr.hedge("review", "--scope", "final", "--base", renamed.reviewed)).code).toBe(0);
+  const read = await renamed.pr.git("rev-parse", "HEAD");
+  await squashAndRebase(renamed.pr, renamed.stack, { "feature.ts": lines(30, { 2: "moved by main" }) });
+  expect(await renamed.pr.git("show", "HEAD:renamed.ts")).toContain("moved by main");
+  expect((await renamed.pr.hedge("gate")).output).toContain(notReviewed(read));
 
   const executable = await stackedReview(lines(30, { 15: "greet" }));
   await squashAndRebase(executable.pr, executable.stack, {}, "stacked change\n", async () => {
@@ -293,11 +256,13 @@ test("the replay and the diffs read no attribute of the checkout and run no merg
     await executable.pr.git("commit", "-q", "-m", "Make feature.ts executable");
   });
   expect((await executable.pr.hedge("gate")).output).toContain(notReviewed(executable.reviewed));
-});
 
-test("a base change of one non-UTF-8 byte in a context line still needs a read", async () => {
-  const latin = (changed: Record<number, string>) => Buffer.from(lines(30, { 12: "caf\u00e9", ...changed }), "latin1");
-  const { pr, stack, reviewed } = await stackedReview(latin({ 15: "greet" }), latin({}));
-  await squashAndRebase(pr, stack, { "feature.ts": latin({ 12: "caf\u00e8" }) });
-  expect((await pr.hedge("gate")).output).toContain(notReviewed(reviewed));
+  const linked = await stackedReview(lines(30, { 15: "greet" }));
+  await linked.pr.git("update-index", "--add", "--cacheinfo", `160000,${linked.stack},vendored`);
+  await linked.pr.git("commit", "-q", "--amend", "--no-edit");
+  linked.pr.pullRequestState({ baseSha: linked.stack });
+  expect((await linked.pr.hedge("review", "--scope", "final", "--base", linked.reviewed)).code).toBe(0);
+  const linkedRead = await linked.pr.git("rev-parse", "HEAD");
+  await squashAndRebase(linked.pr, linked.stack, { "hub.ts": "unrelated\n" });
+  expect((await linked.pr.hedge("gate")).output).toContain(notReviewed(linkedRead));
 });

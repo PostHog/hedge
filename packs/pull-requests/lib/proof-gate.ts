@@ -70,7 +70,7 @@ export async function finalGate(head: ProofIdentity, context: JudgingContext, { 
   const reread = verdict.code === 0 ? pushedHead() : undefined;
   const removed = reread && "error" in reread ? { line: `decisions: cannot read the PR body again after the judge (${reread.error}); run the gate again` } : reread && decisionsStatus(head, reread);
   const moved = checked.rebased && reread && !("error" in reread) && reread.baseSha !== (pull as PullRequest | undefined)?.baseSha ? "review: the PR's base moved while the judge ran, so the rebase carry does not hold; run the gate again" : undefined;
-  const judged: Judged = removed ? { ...verdict, code: 1, lines: [...verdict.lines, removed.line], reason: removed.line } : moved ? { ...verdict, code: 1, lines: [...verdict.lines, moved], reason: moved } : verdict;
+  const judged: Judged = removed ? { ...verdict, code: 1, lines: [...verdict.lines, removed.line], reason: removed.line } : moved ? { ...verdict, code: 1, reason: moved } : verdict;
   const shown = pull === undefined ? undefined : receiptMarker((pull as PullRequest).body);
   const stale = shown && shown.head !== head.commit ? [`receipt: the PR body shows the receipt of ${shown.head.slice(0, 7)}, not HEAD ${head.commit.slice(0, 7)}. Refresh it with hedge proof receipt`] : [];
   const growth = await measureGrowth(home, head, run, pull?.baseSha);
@@ -79,9 +79,9 @@ export async function finalGate(head: ProofIdentity, context: JudgingContext, { 
   const gate = {
     code: judged.code,
     reason,
-    lines: [level ? levelLine(level) : "Review level: unknown: the decision ledger cannot be read, so hedge cannot tell whether a level is set", ...checked.lines, ...judged.lines, ...stale, ...unmeasured(head, run, pull, growth, landed)],
+    lines: [level ? levelLine(level) : "Review level: unknown: the decision ledger cannot be read, so hedge cannot tell whether a level is set", ...checked.lines.map((line) => moved && line === checked.proofSummary.review.line ? moved : line), ...judged.lines, ...stale, ...unmeasured(head, run, pull, growth, landed)],
     verdict: verdictOf(judged.code, reason, `${checked.summary}; judge: ${judged.covered}`),
-    summary: { ...checked.proofSummary, ...removed ? { decisions: removed.line } : {}, code: judged.code, judge: judged.judge, growth, reviewLevel: level ? levelValue(level) : "unknown", reads: await readsOf(home, head), gatedAt: (now?.() ?? new Date()).toISOString() },
+    summary: { ...checked.proofSummary, ...removed ? { decisions: removed.line } : {}, ...moved ? { review: { ...checked.proofSummary.review, state: "missing" as const, covered: undefined, line: moved } } : {}, code: judged.code, judge: judged.judge, growth, reviewLevel: level ? levelValue(level) : "unknown", reads: await readsOf(home, head), gatedAt: (now?.() ?? new Date()).toISOString() },
   };
   if (!pull) return gate;
   const read = pull as PullRequest;
