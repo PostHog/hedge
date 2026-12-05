@@ -5,7 +5,7 @@ import { createPairing, type Allowlist, type SlackAppConfig } from "./pairing.ts
 import { createRoutes } from "./routes.ts";
 
 export type Every = (intervalMs: number, run: () => void) => () => void;
-export type RouterOptions = { signingSecret: string; credentialKey: string; slackApp: SlackAppConfig; allow: Allowlist; now: () => number; every: Every; log: (line: string) => void };
+export type RouterOptions = { signingSecret: string; credentialKey: string; slackApp: SlackAppConfig; allow: Allowlist; now: () => number; every: Every; log: (line: string) => unknown };
 
 export const sweepIntervalMs = 60_000;
 export const minimumCredentialKeyLength = 32;
@@ -52,9 +52,12 @@ export function startRouter(options: RouterOptions & { hostname?: string; port?:
     events.sweep();
     counts.writeFinishedHours();
   });
+  let stopped = false;
   return {
     url: server.url,
     stop() {
+      if (stopped) return;
+      stopped = true;
       stopSweeping();
       server.stop(true);
       counts.writeAllHours();

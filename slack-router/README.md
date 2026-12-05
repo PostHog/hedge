@@ -13,7 +13,7 @@ The router keeps routes and buffers in memory only. A restart loses them. Once a
 - `received`: events per type, each `event_id` once;
 - `retried`: deliveries that Slack marks as a retry, and `duplicates`: deliveries of an `event_id` the router already has;
 - `routed`: events put in a person's buffer, `replayed`: buffered events sent again, and `dropped`: events with no route, or pushed out of a full buffer after they were routed;
-- `expired`: buffered events that reached 10 minutes unacked;
+- `expired`: buffered events dropped because they were still unacked when the router checked their age, at 10 minutes or later;
 - `slackRateLimited`: Slack's `app_rate_limited` notices and 429s from the sign-in exchange.
 
 When the router stops, it writes the hours it has not written yet. The last one is marked `partial`, so an hour with a restart can have more than one line: add them up.
