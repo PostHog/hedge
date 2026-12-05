@@ -6,7 +6,7 @@ import { createRoutes } from "./routes.ts";
 import { createSourceLimit, defaultLimitPerMinute, sourceOf, type LimitedPath, type LimitPerMinute } from "./source-limit.ts";
 
 export type Every = (intervalMs: number, run: () => void) => () => void;
-export type RouterOptions = { signingSecret: string; credentialKey: string; slackApp: SlackAppConfig; allow: Allowlist; now: () => number; every: Every; log: (line: string) => unknown; clientAddressHeader?: string; limitPerMinute?: LimitPerMinute };
+export type RouterOptions = { signingSecret: string; credentialKey: string; slackApp: SlackAppConfig; allow: Allowlist; now: () => number; monotonic: () => number; every: Every; log: (line: string) => unknown; clientAddressHeader?: string; limitPerMinute?: LimitPerMinute };
 
 export const sweepIntervalMs = 60_000;
 export const pingIntervalMs = 30_000;
@@ -34,7 +34,7 @@ export function startRouter(options: RouterOptions & { hostname?: string; port?:
   const routes = createRoutes(options.now, counts);
   const events = createSlackEvents({ signingSecret: options.signingSecret, now: options.now, counts, routes });
   const pairing = createPairing({ slackApp: options.slackApp, allow: options.allow, credentialKey: options.credentialKey, now: options.now, after: once(options.every), counts, nextGeneration: routes.nextGeneration });
-  const limit = createSourceLimit(options.now, options.limitPerMinute ?? defaultLimitPerMinute);
+  const limit = createSourceLimit(options.monotonic, options.limitPerMinute ?? defaultLimitPerMinute);
   const hubs = createHubConnections({ credentialKey: options.credentialKey, allow: options.allow, now: options.now, routes, pairing });
   const server = Bun.serve<HubSocketData>({
     hostname: options.hostname ?? "127.0.0.1",

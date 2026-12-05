@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import type { Counts } from "./counts.ts";
+import type { Counts, SignInOutcome } from "./counts.ts";
 import { credentialClaims, fingerprintOf, issueCredential } from "./credential.ts";
 import { sealToken } from "./seal.ts";
 import { sendFrame, toBase64Url, type FrameSocket, type HubRegistration, type SealedToken } from "./wire.ts";
@@ -92,15 +92,18 @@ export function createPairing({ slackApp, allow, credentialKey, now, after, coun
     return exchange(code, controller.signal).catch(() => (controller.signal.aborted ? "slow" : undefined));
   };
 
-  const signedInWith = async (registration: Registration, code: string): Promise<SignedIn | Response> => {
+  type Refusal = { outcome: SignInOutcome; page: Response };
+  const refused = (outcome: SignInOutcome, status: number, message: string): Refusal => ({ outcome, page: failurePage(status, message) });
+
+  const signedInWith = async (registration: Registration, code: string): Promise<SignedIn | Refusal> => {
     const grant = await exchangeFor(registration, code);
-    if (grant === "busy") return failurePage(503, "Slack is busy. Run hedge slack-trigger pair again in a minute.");
-    if (grant === "slow") return failurePage(504, "Slack took too long to answer. Run hedge slack-trigger pair again.");
-    if (!grant) return failurePage(502, "Slack did not confirm the sign-in. Run hedge slack-trigger pair again.");
-    if (!isAllowed(allow, grant)) return failurePage(403, "This Slack account may not use this app yet. Sign in with an account that may use it, and run hedge slack-trigger pair again.");
-    if (typeof grant.scopes !== "string" || !isSameScopeSet(grant.scopes, slackApp.userScopes)) return failurePage(403, "Slack granted this app other permissions than it asks for. Remove the app from your Slack account's apps, then run hedge slack-trigger pair again.");
+    if (grant === "busy") return refused("slackBusy", 503, "Slack is busy. Run hedge slack-trigger pair again in a minute.");
+    if (grant === "slow") return refused("slackSlow", 504, "Slack took too long to answer. Run hedge slack-trigger pair again.");
+    if (!grant) return refused("slackUnconfirmed", 502, "Slack did not confirm the sign-in. Run hedge slack-trigger pair again.");
+    if (!isAllowed(allow, grant)) return refused("notAllowed", 403, "This Slack account may not use this app yet. Sign in with an account that may use it, and run hedge slack-trigger pair again.");
+    if (typeof grant.scopes !== "string" || !isSameScopeSet(grant.scopes, slackApp.userScopes)) return refused("otherScopes", 403, "Slack granted this app other permissions than it asks for. Remove the app from your Slack account's apps, then run hedge slack-trigger pair again.");
     const token = await sealToken(registration.encryptionKey, grant.token).catch(() => undefined);
-    if (!token) return failurePage(400, "hedge slack-trigger pair sent a key the router cannot seal to. Run hedge slack-trigger pair again.");
+    if (!token) return refused("unsealable", 400, "hedge slack-trigger pair sent a key the router cannot seal to. Run hedge slack-trigger pair again.");
     return { team: grant.team, user: grant.user, token, code: pairingCode() };
   };
 
@@ -127,10 +130,10 @@ export function createPairing({ slackApp, allow, credentialKey, now, after, coun
       if (!isLive(state, registration)) return end(state), spentLinkPage();
       if (registration.exchange) return spentLinkPage();
       const code = query.get("code");
-      if (!code) return end(state), failurePage(400, "Slack did not sign you in. Run hedge slack-trigger pair again.");
-      const outcome = await signedInWith(registration, code);
+      const outcome = code ? await signedInWith(registration, code) : refused("declined", 400, "Slack did not sign you in. Run hedge slack-trigger pair again.");
       if (!isLive(state, registration)) return end(state), spentLinkPage();
-      if (outcome instanceof Response) return end(state), outcome;
+      if ("page" in outcome) return end(state), counts.signIn(outcome.outcome), outcome.page;
+      counts.signIn("signedIn");
       registration.signedIn = outcome;
       return codePage(registration.label, outcome.code);
     },
@@ -148,6 +151,7 @@ export function createPairing({ slackApp, allow, credentialKey, now, after, coun
       registrations.delete(state);
       const { team, user, token } = signedIn;
       const credential = issueCredential(credentialKey, credentialClaims({ team, user, fingerprint: fingerprintOf(registration.signingKey), generation: nextGeneration() }, now()));
+      counts.signIn("paired");
       sendFrame(socket, { type: "paired", team, user, token, credential });
       socket.close(1000, "paired");
     },

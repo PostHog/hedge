@@ -25,7 +25,7 @@ export type HubClose = { code: number; reason: string };
 
 export class TestHub {
   private readonly frames: RouterToHub[] = [];
-  private readonly waiting: ((frame: RouterToHub | undefined) => void)[] = [];
+  private readonly waiting: ((received: { frame: RouterToHub } | undefined) => void)[] = [];
   private closeResult: HubClose | undefined;
   private pingWaiters: (() => void)[] = [];
   pings = 0;
@@ -66,9 +66,9 @@ export class TestHub {
   }
 
   async next(): Promise<RouterToHub> {
-    const frame = this.frames.shift() ?? (this.closeResult ? undefined : await new Promise<RouterToHub | undefined>((wake) => this.waiting.push(wake)));
-    if (!frame) throw new Error(`the router closed the hub socket (${this.closeResult?.code} ${this.closeResult?.reason})`);
-    return frame;
+    const received = this.frames.length > 0 ? { frame: this.frames.shift() as RouterToHub } : this.closeResult ? undefined : await new Promise<{ frame: RouterToHub } | undefined>((wake) => this.waiting.push(wake));
+    if (!received) throw new Error(`the router closed the hub socket (${this.closeResult?.code} ${this.closeResult?.reason})`);
+    return received.frame;
   }
 
   async nextOf<T extends RouterToHub["type"]>(type: T): Promise<Extract<RouterToHub, { type: T }>> {
@@ -109,7 +109,7 @@ export class TestHub {
 
   private receive(frame: RouterToHub) {
     const wake = this.waiting.shift();
-    if (wake) wake(frame);
+    if (wake) wake({ frame });
     else this.frames.push(frame);
   }
 }
@@ -117,24 +117,32 @@ export class TestHub {
 export function testClock(start: number) {
   type Timer = { intervalMs: number; due: number; run: () => void };
   const timers: Timer[] = [];
+  let elapsed = start;
+  let wallOffset = 0;
   const clock = {
-    time: start,
-    now: () => clock.time,
+    get time() {
+      return elapsed + wallOffset;
+    },
+    set time(value: number) {
+      wallOffset = value - elapsed;
+    },
+    now: () => elapsed + wallOffset,
+    monotonic: () => elapsed,
     every(intervalMs: number, run: () => void) {
-      const timer = { intervalMs, due: clock.time + intervalMs, run };
+      const timer = { intervalMs, due: elapsed + intervalMs, run };
       timers.push(timer);
       return () => void timers.splice(timers.indexOf(timer) >>> 0, 1);
     },
     advance(ms: number) {
-      const target = clock.time + ms;
+      const target = elapsed + ms;
       for (;;) {
         const next = timers.filter((timer) => timer.due <= target).sort((a, b) => a.due - b.due)[0];
         if (!next) break;
-        clock.time = next.due;
+        elapsed = next.due;
         next.due += next.intervalMs;
         next.run();
       }
-      clock.time = target;
+      elapsed = target;
     },
   };
   return clock;
@@ -150,7 +158,7 @@ export function startTestRouter({ start = Date.parse("2026-12-05T10:00:00Z"), si
   const slackApi = startFakeSlackApi(app);
   const allow = { team: "T0000000001", users: ["U0000000001", "U0000000002"] };
   const slackApp = { ...app, userScopes, apiBase: slackApi.apiBase.href };
-  const router = startRouter({ signingSecret, credentialKey, slackApp, allow, now: clock.now, every: clock.every, log: log ?? ((line) => void logs.push(line)), clientAddressHeader, limitPerMinute });
+  const router = startRouter({ signingSecret, credentialKey, slackApp, allow, now: clock.now, monotonic: clock.monotonic, every: clock.every, log: log ?? ((line) => void logs.push(line)), clientAddressHeader, limitPerMinute });
   const stop = () => {
     router.stop();
     slackApi.stop();
