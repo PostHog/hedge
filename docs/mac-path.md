@@ -111,12 +111,14 @@ link:
   exception is a folder that root owns with the sticky bit set, such as
   `/tmp`: there, only the owner of an entry can remove or rename it.
 
-Hedge runs the same checks before each session with T3 Code's server, also
-the sessions in which `hedge apply` and `hedge retire-fleet` read and turn
-off an old Fleet's T3 Code tasks. A missing launcher does not stop a
-session.
+The engine's T3 adapter runs the same checks before each session it opens
+with T3 Code's server, also the sessions in which `hedge apply` and
+`hedge retire-fleet` read and turn off an old Fleet's T3 Code tasks. A
+missing launcher does not stop such a session. The sessions that pack
+commands open, such as `hedge thread read`, go through `withT3Session` in
+`src/integrations/t3/session.ts`, which runs no such check yet.
 
-When a check fails, Hedge runs no `t3` and opens no session. Setup's first
+When a check fails, Hedge runs no `t3` and the adapter opens no session. Setup's first
 step stops, `hedge machine address` stops, and `hedge apply`,
 `hedge retire-fleet` and `hedge triage` show the same line:
 
