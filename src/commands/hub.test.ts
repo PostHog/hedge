@@ -167,7 +167,7 @@ describe("hedge hub here places a first hub", () => {
 
   const mayHold = (profile: string, range = "origin/main..HEAD") => `The push failed, but the remote may hold the commit anyway, because git can report a failure after the remote takes a push. ${profile} holds a commit that names hub-1 the hub. See it with git -C ${profile} log ${range}.`;
   const drop = (profile: string) => `drop the commit with git -C ${profile} reset --keep @{upstream}, which also takes its changes out of the files, and run hedge hub here again, which pulls the remote and checks the hub again`;
-  const waysOut = (profile: string, range = "origin/main..HEAD") => `${mayHold(profile, range)} Then take one of two ways out: ${drop(profile)}; or fix what stopped the push, push the commit with git -C ${profile} push, and run hedge apply, which saves the hub role.`;
+  const waysOut = (profile: string, range = "origin/main..HEAD") => `${mayHold(profile, range)} Then take one of two ways out: ${drop(profile)}; or fix what stopped the push, push the commit with git -C ${profile} push, and run hedge apply, which saves the hub role. When the remote has changes that ${profile} lacks, take the first way: its rerun checks the hub again, and a pull would not.`;
   const namedNotHub = (profile: string) => `✗ The profile names hub-1 the hub already, and this machine's file does not hold the hub role. If this is hub-1 and a hedge hub here stopped after its push, run hedge apply; it saves the role. The pull brought ${profile} up to date, and nothing else changed.`;
 
   const failTrackingRefUpdate = (profile: string) => {
@@ -359,6 +359,22 @@ describe("hedge hub here places a first hub", () => {
     expect(await hedge(["hub", "here"])).toEqual({ code: 1, output: namedNotHub(profile) });
     expect((await hedge(["apply"])).code).toBe(0);
     expect(machineFile()).toMatchObject({ name: "hub-1", role: "hub" });
+  });
+
+  test("a push that the remote turns down because another machine named a hub meanwhile says to take the first way, and its rerun keeps the other hub", async () => {
+    const { remote, profile, hedge, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
+    const other = temp.make("other-machine-");
+    writeFileSync(join(profile, ".git/hooks/pre-push"), `#!/bin/sh\nunset GIT_DIR GIT_INDEX_FILE\nmkdir '${other}/ran' 2>/dev/null || exit 0\ngit clone -q '${remote}' '${other}/profile' && cd '${other}/profile' && sed 's/"devboxes"/"hub": "other-hub",\\n  "devboxes"/' hedge.json > next.json && mv next.json hedge.json && git commit -qam 'Name a hub' && git push -q\n`);
+    chmodSync(join(profile, ".git/hooks/pre-push"), 0o755);
+    const failed = await hedge(["hub", "here"]);
+    expect(failed.code).toBe(1);
+    expect(failed.output).toEndWith(`${profile} and its remote both have changes the other lacks. ${waysOut(profile)}`);
+    expect((await pushed()).hub).toBe("other-hub");
+
+    await spawnGit(profile, "reset", "-q", "--keep", "@{upstream}");
+    expect(await hedge(["hub", "here"])).toEqual({ code: 1, output: `✗ other-hub is the hub already, and moving an existing hub is not supported yet. The hub stays other-hub. The pull brought ${profile} up to date, and nothing else changed.` });
+    expect((await pushed()).hub).toBe("other-hub");
+    expect(machineFile().role).toBe("linux");
   });
 
   test("a run with an explicit SSH name that stops right after its push recovers through hedge apply, which saves the hub role", async () => {
