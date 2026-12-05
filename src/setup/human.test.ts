@@ -29,30 +29,34 @@ function teamSource(coder: { interactive?: true } = {}, manifest: typeof teamPac
 
 const everyScopeHedgeNeeds = ["admin:public_key", "admin:ssh_signing_key", "read:org", "repo", "workflow"];
 
-const scopesEveryLoginGets = ["gist", "read:org", "repo"];
+const scopesEverySignInGets = ["gist", "read:org", "repo"];
 
 type GitHubToken = { scopes: string[]; from: "keyring" | "GH_TOKEN" };
 
 const ghResult = (code: number, output: string) => ({ code, output, stdout: output });
 
-const ghAuthFlags: Record<string, { switches: string[]; values: Record<string, string | undefined> }> = {
+const ghAuthFlags: Record<string, { switches: string[]; values: Record<string, string | undefined>; withoutTerminal?: string }> = {
   status: { switches: ["--active"], values: { "--hostname": "github.com" } },
   "setup-git": { switches: [], values: { "--hostname": "github.com" } },
   login: { switches: ["--web"], values: { "--hostname": "github.com", "--git-protocol": "https", "--scopes": undefined } },
-  refresh: { switches: [], values: { "--hostname": "github.com", "--scopes": undefined } },
+  refresh: { switches: [], values: { "--hostname": "github.com", "--scopes": undefined }, withoutTerminal: "--hostname" },
 };
+
+const ghShortFlags: Record<string, string> = { "-a": "--active", "-h": "--hostname", "-p": "--git-protocol", "-w": "--web", "-s": "--scopes" };
 
 function ghAuth(command: string[]) {
   const [, , action = "", ...rest] = command;
   const known = ghAuthFlags[action];
   if (!known) return { refused: `unknown command "${action}" for "gh auth"\n` };
+  const words = rest.flatMap((word) => (word.startsWith("--") && word.includes("=") ? [word.slice(0, word.indexOf("=")), word.slice(word.indexOf("=") + 1)] : [ghShortFlags[word] ?? word]));
   const flags: Record<string, string | true> = {};
-  for (let at = 0; at < rest.length; at++) {
-    const flag = rest[at]!;
+  for (let at = 0; at < words.length; at++) {
+    const flag = words[at]!;
     if (known.switches.includes(flag)) flags[flag] = true;
-    else if (flag in known.values && rest[at + 1] !== undefined && (known.values[flag] ?? rest[at + 1]) === rest[at + 1]) flags[flag] = rest[++at]!;
+    else if (flag in known.values && words[at + 1] !== undefined && (known.values[flag] ?? words[at + 1]) === words[at + 1]) flags[flag] = words[++at]!;
     else return { refused: `unknown flag: ${flag}\n` };
   }
+  if (known.withoutTerminal && !(known.withoutTerminal in flags)) return { refused: `${known.withoutTerminal} required when not running interactively\n` };
   return { action, flags, scopes: typeof flags["--scopes"] === "string" ? flags["--scopes"].split(",") : [] };
 }
 
@@ -64,6 +68,7 @@ function onGitHub(box: ReturnType<typeof fakeMachine>, account: { token?: GitHub
   let token = account.token;
   let gitCredentials = false;
   let signingIn: { scopes: string[]; pollsLeft: number; finish: (code: number) => void } | undefined;
+  let deviceCodes = 0;
   const status = (activeOnly: boolean) => {
     if (!token) return ghResult(1, "You are not logged into any GitHub hosts. To log in, run: gh auth login\n");
     const stale = account.staleAccount && !activeOnly;
@@ -91,18 +96,24 @@ function onGitHub(box: ReturnType<typeof fakeMachine>, account: { token?: GitHub
       if (asked.refused !== undefined || !["login", "refresh"].includes(asked.action)) return ended(1);
       if (token?.from === "GH_TOKEN") return ended(1);
       if (asked.action === "refresh" && !token) return ended(1);
-      const kept = asked.action === "refresh" ? token!.scopes : scopesEveryLoginGets;
+      const kept = asked.action === "refresh" ? token!.scopes : [];
       let finish = (_code: number) => {};
       const exited = new Promise<number>((resolve) => (finish = resolve));
-      signingIn = { scopes: [...new Set([...kept, ...asked.scopes])], pollsLeft: account.pollsToSignIn ?? 0, finish };
-      return { stop: () => finish(143), exited };
+      const pending = { scopes: [...new Set([...scopesEverySignInGets, ...kept, ...asked.scopes])], pollsLeft: account.pollsToSignIn ?? 0, finish };
+      signingIn = pending;
+      deviceCodes++;
+      const stop = () => {
+        if (signingIn === pending) signingIn = undefined;
+        finish(143);
+      };
+      return { stop, exited };
     },
     async sleep(ms) {
       await box.machine.sleep(ms);
       if (signingIn && --signingIn.pollsLeft <= 0) signIn(signingIn.scopes);
     },
   };
-  return { ...box, machine, grantedScopes: () => (token ? [...token.scopes].sort() : []), hasGitCredentials: () => gitCredentials };
+  return { ...box, machine, grantedScopes: () => (token ? [...token.scopes].sort() : []), deviceCodesIssued: () => deviceCodes, hasGitCredentials: () => gitCredentials };
 }
 
 function behindGitCredentials(github: { hasGitCredentials(): boolean }, fetch: (ref: SourceRef) => Promise<FetchedSource>) {
@@ -133,6 +144,7 @@ describe("hedge setup sign-ins", () => {
     expect(unattended.output).toContain("  Sign in to GitHub: do it once in a terminal, then run hedge setup again");
     expect(listed.grantedScopes()).toEqual(narrow.scopes);
     expect(listed.opened).toEqual([]);
+    expect(listed.deviceCodesIssued()).toBe(0);
 
     const home = temp.make("home-");
     const github = onGitHub(fakeMachine(home), { token: narrow });
@@ -145,7 +157,7 @@ describe("hedge setup sign-ins", () => {
     const beforeWorkflow = ["admin:public_key", "admin:ssh_signing_key", "project", "read:org", "repo"];
     const github = onGitHub(fakeMachine(home), { token: { scopes: beforeWorkflow, from: "keyring" } });
     expect((await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""], github)).code).toBe(0);
-    expect(github.grantedScopes()).toEqual([...beforeWorkflow, "workflow"].sort());
+    expect(github.grantedScopes()).toEqual([...beforeWorkflow, "gist", "workflow"].sort());
   });
 
   test("a GH_TOKEN that lacks only the workflow scope passes the GitHub step, since gh cannot refresh it", async () => {
