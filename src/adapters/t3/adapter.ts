@@ -104,7 +104,7 @@ function unanchoredProjects(plan: Plan, home: string): Finding[] {
 
 function wantedProjects(plan: Plan, home: string): Wanted[] {
   const byFolder = new Map<string, Wanted>();
-  for (const item of [...taskProjects(plan), ...scriptProjects(plan, home)].filter((item) => anchored(plan, home, item.path))) {
+  for (const item of [...taskProjects(plan).filter((item) => anchored(plan, home, item.path)), ...scriptProjects(plan, home)]) {
     const key = realPath(expandHome(home, item.path));
     byFolder.set(key, { path: item.path, owners: [...(byFolder.get(key)?.owners ?? []), ...item.owners] });
   }

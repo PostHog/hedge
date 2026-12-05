@@ -1712,7 +1712,7 @@ describe("T3 on a Mac", () => {
     const report = await apply(plan("darwin", base, [job("~/code")]), { home, adapters: [adapter] });
     expect(server.calls).toEqual([]);
     expect(readdirSync(join(home, ".t3")).sort()).toEqual(["bin"]);
-    expect(report.findings).toEqual([{ id: "t3:home", pack: "engine", say: "Hedge runs no ~/.t3/bin/t3, because other accounts can write ~/.t3/bin and could change what Hedge runs. Make it writable only by its owner, such as with chmod go-w ~/.t3/bin.", repair: "human" }]);
+    expect(report.findings).toEqual([{ id: "t3:home", pack: "engine", say: "Hedge runs no ~/.t3/bin/t3, because other accounts can write ~/.t3/bin and could have changed it. Make ~/.t3/bin writable only by you, such as with chmod go-w ~/.t3/bin, then delete ~/.t3/bin/t3 and open the T3 Code app once, so it writes a fresh t3 command.", repair: "human" }]);
   });
 
   test("on Linux, hands T3 a relative project folder as the profile writes it, with its leading space", async () => {

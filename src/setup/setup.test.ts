@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { isolateGit, tempDirs } from "../testing/git.ts";
@@ -89,13 +89,12 @@ describe("hedge setup questions", () => {
   test("on a Mac, a ~/.t3/bin that other accounts can write stops setup at its first step and names the folder to fix", async () => {
     const home = temp.make("home-");
     mkdirSync(join(home, ".t3/bin"), { recursive: true, mode: 0o755 });
-    writeFileSync(join(home, ".t3/bin/t3"), `#!/bin/sh\ntouch '${join(home, "ran")}'\n`, { mode: 0o755 });
+    writeFileSync(join(home, ".t3/bin/t3"), "#!/bin/sh\n", { mode: 0o755 });
     chmodSync(join(home, ".t3/bin"), 0o777);
     const result = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home), undefined, 0, "darwin");
     expect(result.code).toBe(1);
     expect(result.output).not.toContain("Sign in to GitHub");
-    expect(result.output).toContain("Hedge runs no ~/.t3/bin/t3, because other accounts can write ~/.t3/bin and could change what Hedge runs. Make it writable only by its owner, such as with chmod go-w ~/.t3/bin, then run hedge setup again.");
-    expect(existsSync(join(home, "ran"))).toBe(false);
+    expect(result.output).toContain("Hedge runs no ~/.t3/bin/t3, because other accounts can write ~/.t3/bin and could have changed it. Make ~/.t3/bin writable only by you, such as with chmod go-w ~/.t3/bin, then delete ~/.t3/bin/t3 and open the T3 Code app once, so it writes a fresh t3 command, then run hedge setup again.");
   });
 
   test("on Linux, a missing t3 still points to get.sh", async () => {

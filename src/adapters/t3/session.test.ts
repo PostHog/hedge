@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { shellToken, startT3Stub, type T3Stub } from "../../integrations/t3/testing.ts";
@@ -49,24 +49,27 @@ test.if(process.platform === "linux")("on a Mac, works in a session that this ho
   mkdirSync(join(worktree, ".t3"));
   const plain = mkdtempSync(join(tmpdir(), "plain-"));
   const before = { cwd: process.cwd(), home: process.env.T3CODE_HOME, dev: process.env.VITE_DEV_SERVER_URL };
-  const sessionWith = async (platform: NodeJS.Platform, folder: string, env: { T3CODE_HOME?: string; VITE_DEV_SERVER_URL?: string }) => {
+  const alias = join(mkdtempSync(join(tmpdir(), "alias-")), "home");
+  symlinkSync(stub.home, alias);
+  const sessionWith = async (platform: NodeJS.Platform, folder: string, env: { T3CODE_HOME?: string; VITE_DEV_SERVER_URL?: string }, home = stub!.home) => {
     process.chdir(folder);
     for (const name of ["T3CODE_HOME", "VITE_DEV_SERVER_URL"] as const) {
       if (env[name] === undefined) delete process.env[name];
       else process.env[name] = env[name];
     }
     const during: number[] = [];
-    const answer = await t3ServerOn(platform).session(stub!.home, async (rpc) => (during.push(await shellNow()), rpc.get("/api/orchestration/shell"))).catch((error: Error) => error.message);
+    const answer = await t3ServerOn(platform).session(home, async (rpc) => (during.push(await shellNow()), rpc.get("/api/orchestration/shell"))).catch((error: Error) => error.message);
     return { answer, during, after: await shellNow() };
   };
   try {
     const unused = await shellNow();
     const mac = await sessionWith("darwin", worktree, { T3CODE_HOME: "/elsewhere/.t3", VITE_DEV_SERVER_URL: "http://127.0.0.1:5733" });
+    const macAlias = await sessionWith("darwin", worktree, {}, alias);
     const linux = await sessionWith("linux", plain, {});
     const linuxHome = await sessionWith("linux", plain, { T3CODE_HOME: "/elsewhere/.t3" });
     const linuxDev = await sessionWith("linux", plain, { VITE_DEV_SERVER_URL: "http://127.0.0.1:5733" });
     const refused = { answer: "T3 Code answered /api/orchestration/shell with 401", during: [401], after: 401 };
-    expect({ unused, mac, linux, linuxHome, linuxDev }).toEqual({ unused: 401, mac: { answer: shell, during: [200], after: 401 }, linux: { answer: shell, during: [200], after: 401 }, linuxHome: refused, linuxDev: refused });
+    expect({ unused, mac, macAlias, linux, linuxHome, linuxDev }).toEqual({ unused: 401, mac: { answer: shell, during: [200], after: 401 }, macAlias: { answer: shell, during: [200], after: 401 }, linux: { answer: shell, during: [200], after: 401 }, linuxHome: refused, linuxDev: refused });
   } finally {
     process.chdir(before.cwd);
     for (const [name, value] of [["T3CODE_HOME", before.home], ["VITE_DEV_SERVER_URL", before.dev]] as const) {
@@ -74,6 +77,7 @@ test.if(process.platform === "linux")("on a Mac, works in a session that this ho
       else process.env[name] = value;
     }
     rmSync(worktree, { recursive: true, force: true });
+    rmSync(join(alias, ".."), { recursive: true, force: true });
     rmSync(plain, { recursive: true, force: true });
   }
 });

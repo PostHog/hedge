@@ -145,7 +145,7 @@ test("on a Mac, runs no launcher that is a link or sits in a linked folder, and 
 test("on a Mac, a ~/.t3/bin that is a file, or a ~/.t3 Hedge cannot read, stops t3 with the open-the-app line, and a home reached through a link pins its real T3 home", async () => {
   const home = temp.make("home-");
   mkdirSync(join(home, ".t3"), { mode: 0o755 });
-  writeFileSync(join(home, ".t3/bin"), "");
+  writeFileSync(join(home, ".t3/bin"), "", { mode: 0o644 });
   const stopped = await localMachine({ os: "darwin", home, env: { HOME: home, PATH: "/usr/bin:/bin" } }).exec(["t3", "--version"]);
   expect(stopped).toMatchObject({ code: 127, output: "T3 Code's t3 command is not in ~/.t3/bin. Open the T3 Code app once, so it writes its t3 command there.\n" });
   const locked = temp.make("locked-");

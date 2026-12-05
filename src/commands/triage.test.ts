@@ -227,8 +227,20 @@ describe("hedge triage", () => {
     appLauncherPrinting(shared, "t3 0.0.66 that another account wrote");
     chmodSync(join(shared, ".t3/bin"), 0o775);
     const untrusted = await triage(shared, [], ["", "3"]);
-    expect(untrusted.output).toContain("- T3 Code: Hedge runs no ~/.t3/bin/t3, because other accounts can write ~/.t3/bin and could change what Hedge runs. Make it writable only by its owner, such as with chmod go-w ~/.t3/bin.");
+    expect(untrusted.output).toContain("- T3 Code: Hedge runs no ~/.t3/bin/t3, because other accounts can write ~/.t3/bin and could have changed it. Make ~/.t3/bin writable only by you, such as with chmod go-w ~/.t3/bin, then delete ~/.t3/bin/t3 and open the T3 Code app once, so it writes a fresh t3 command.");
     expect(untrusted.output).not.toContain("0.0.66");
+  });
+
+  test("on a Mac, names a folder above the home that other accounts can write only from the home, never by its own name", async () => {
+    const volume = join(temp.make("acme-private-volume-"), "shared");
+    mkdirSync(volume, { mode: 0o755 });
+    const home = join(volume, "home");
+    mkdirSync(home, { mode: 0o700 });
+    failedMachine(home);
+    chmodSync(volume, 0o777);
+    const found = await triage(home, [], ["", "3"]);
+    expect(found.output).toContain("- T3 Code: Hedge runs no ~/.t3/bin/t3, because other accounts can write ~/.., a folder above your home, and could change what Hedge runs. Hedge supports only a home whose folders above it only you or root can change.");
+    expect(found.output).not.toContain("acme-private-volume");
   });
 
   test("shows what went wrong, the failed step, versions, doctor and the transcript, with every secret and name removed, and saves it on ↵", async () => {

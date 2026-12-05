@@ -111,24 +111,33 @@ When a check fails, Hedge runs no `t3`. Setup's first step stops, and
   the T3 Code app once.
 - For a link, it names the link and says to report it, since Hedge does not
   support a linked T3 home.
-- For a file or folder of another account, it names the path and says to run
-  Hedge as yourself, not with `sudo`.
-- For a file or folder that others can write, it names the path and says to
-  make it writable only by its owner, such as with `chmod go-w <path>`.
+- For a path in the home that another account owns, it says to run Hedge as
+  yourself, not with `sudo`.
+- For a path in the home that others can write, it says to make it writable
+  only by you, such as with `chmod go-w <path>`.
+- In both cases, it also says to delete `~/.t3/bin/t3` and open the T3 Code
+  app once, since another account may have changed the launcher already.
+- For a folder above the home, it names the folder from the home, such as
+  `~/..`, and says that Hedge supports only a home whose folders above it
+  only you or root can change.
 
-`hedge apply` then changes no T3 Code state. A missing launcher stops only
-the project adds.
+Hedge checks the owner and the write bits of a path before it checks that
+the path is a folder or a file it may run, so a launcher that others can
+write never counts as missing. `hedge apply` then changes no T3 Code state.
+A missing launcher stops only the project adds.
 
 These checks read only the POSIX owner and mode bits. They do not read
 macOS access control lists (ACLs), so an ACL that lets another account write
 one of these paths passes the checks. They also trust what the volume
 reports, so a volume that ignores ownership passes too. Your own account,
-and root, can still change the launcher between the check and the run.
+and root, can still change the launcher between the check and the run. The
+checks cover the launcher, not the T3 Code app that it starts: Hedge trusts
+that app as you do when you open it.
 Linux runs the `t3` on `PATH`, as before, without these checks.
 
-Hedge runs the launcher from `/`, so on a Mac it adds a T3 project only from
-an absolute path or one under `~/`, as pack scripts name theirs. It names any
-other path and does not add it.
+Hedge runs the launcher from `/`, so on a Mac it adds a task's T3 project
+only from an absolute path or one under `~/`, as pack scripts must name
+theirs. It names any other task path and does not add it.
 
 **Code.** `t3Command` and `appLauncherState` in
 `src/adapters/t3/launcher.ts`, `localMachine` in `src/setup/commands.ts`,

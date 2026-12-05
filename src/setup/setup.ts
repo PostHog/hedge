@@ -7,7 +7,7 @@ import { resolve } from "../reconciler/resolve.ts";
 import { defaultPlan, defaultSources, engineRepo, makesOwnDevbox } from "./defaults.ts";
 import { FlagError, hasPicks, parseSetupFlags, type SetupFlags } from "./flags.ts";
 import { answered, packList, packsStep, picksFrom, title, plansStep, settingSteps, settingsFrom, skippable, waitsForTeams, type Catalog, type Draft, type QuestionContext } from "./questions.ts";
-import { appLauncherState, type LauncherProblem, launcherRefusal } from "../adapters/t3/launcher.ts";
+import { appLauncherState, fixedByThePerson, type LauncherProblem, launcherRefusal } from "../adapters/t3/launcher.ts";
 import { realMachine, type Machine } from "./commands.ts";
 import { humanStep, optionalStep, packSignIn, type HumanContext, type SignIn } from "./human.ts";
 import { devboxQuestion, devboxSteps, hubSteps, overSsh, profileForBox, type DevboxContext } from "./devbox.ts";
@@ -330,7 +330,7 @@ function teamRefs(draft: Draft) {
   return (draft.sources ?? []).filter((source) => !skills.has(source.name));
 }
 
-const setupRefusal = (launcher: LauncherProblem) => (launcher.problem === "linked" ? `${launcherRefusal(launcher)}.` : `${launcherRefusal(launcher)}, then run hedge setup again.`);
+const setupRefusal = (launcher: LauncherProblem) => (fixedByThePerson(launcher) ? `${launcherRefusal(launcher)}, then run hedge setup again.` : `${launcherRefusal(launcher)}.`);
 
 const installWithGetSh = (missing: string[]) => `${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} missing. Install ${missing.length === 1 ? "it" : "them"} with get.sh, then run hedge setup again.`;
 

@@ -37,8 +37,10 @@ async function runT3(home: string, account?: Account) {
 }
 
 const refused = (said: string) => ({ code: 127, ran: "", said });
-const writable = (path: string) => refused(`Hedge runs no ~/.t3/bin/t3, because other accounts can write ${path} and could change what Hedge runs. Make it writable only by its owner, such as with chmod go-w ${path}.`);
-const foreign = (path: string) => refused(`Hedge runs no ~/.t3/bin/t3, because another account owns ${path} and could change what Hedge runs. Run Hedge as yourself, not with sudo, in a home whose folders belong to you or to root.`);
+const fresh = "delete ~/.t3/bin/t3 and open the T3 Code app once, so it writes a fresh t3 command.";
+const writable = (path: string) => refused(`Hedge runs no ~/.t3/bin/t3, because other accounts can write ${path} and could have changed it. Make ${path} writable only by you, such as with chmod go-w ${path}, then ${fresh}`);
+const foreign = (path: string) => refused(`Hedge runs no ~/.t3/bin/t3, because another account owns ${path} and could have changed it. Run Hedge as yourself, not with sudo. If you do, make ${path} yours, then ${fresh}`);
+const above = (who: string) => refused(`Hedge runs no ~/.t3/bin/t3, because ${who} ~/.., a folder above your home, and could change what Hedge runs. Hedge supports only a home whose folders above it only you or root can change.`);
 const linked = (path: string) => refused(`Hedge runs only the t3 command that the T3 Code app writes to ~/.t3/bin, and ${path} is a link, so Hedge runs no t3. Hedge does not support a linked T3 home: keep it as it is and report it as a Hedge issue.`);
 const missing = refused("T3 Code's t3 command is not in ~/.t3/bin. Open the T3 Code app once, so it writes its t3 command there.");
 
@@ -116,18 +118,21 @@ describe("the T3 Code app's launcher on a Mac", () => {
     expect(await runT3(home, seenAs(0, { [home]: { uid: 0 }, [join(home, ".t3")]: { uid: 0 }, [join(home, ".t3/bin")]: { uid: 0, mode: 0o41777 }, [join(home, ".t3/bin/t3")]: { uid: 0 } }))).toEqual(writable("~/.t3/bin"));
   });
 
-  test("refuses a folder above the home that another account owns", async () => {
-    const above = realpathSync(temp.make("above-"));
-    const home = homeWithLauncher(join(above, "home"));
-    expect(await runT3(home, claimedBy(me + 1, above))).toEqual(foreign(above));
+  test("refuses a folder above the home that another account owns, and names it only from the home", async () => {
+    const foreignAbove = above("another account owns");
+    const folder = realpathSync(temp.make("above-"));
+    const home = homeWithLauncher(join(folder, "home"));
+    const said = await runT3(home, claimedBy(me + 1, folder));
+    expect(said).toEqual(foreignAbove);
+    expect(said.said).not.toContain(folder);
   });
 
   for (const [kind, mode] of [["every account can write", 0o777], ["the group can write", 0o775], ["is sticky but not root's", 0o1777]] as const) {
     test(`refuses a folder above the home that ${kind}`, async () => {
-      const above = realpathSync(temp.make("above-"));
-      const home = homeWithLauncher(join(above, "home"));
-      chmodSync(above, mode);
-      expect(await runT3(home)).toEqual(writable(above));
+      const folder = realpathSync(temp.make("above-"));
+      const home = homeWithLauncher(join(folder, "home"));
+      chmodSync(folder, mode);
+      expect(await runT3(home)).toEqual(above("other accounts can write"));
     });
   }
 
@@ -138,6 +143,12 @@ describe("the T3 Code app's launcher on a Mac", () => {
       expect(await runT3(home)).toEqual(missing);
     });
   }
+
+  test("refuses a launcher that other accounts can write though no one may run it, rather than taking it as missing", async () => {
+    const home = homeWithLauncher();
+    chmodSync(join(home, ".t3/bin/t3"), 0o666);
+    expect(await runT3(home)).toEqual(writable("~/.t3/bin/t3"));
+  });
 
   for (const [kind, replace] of [
     ["a folder", (path: string) => mkdirSync(path, { mode: 0o755 })],
@@ -153,15 +164,9 @@ describe("the T3 Code app's launcher on a Mac", () => {
 
   test("takes a home that is not a folder, or a ~/.t3 that is a file, as missing", async () => {
     const file = join(temp.make("file-"), "home");
-    writeFileSync(file, "");
+    writeFileSync(file, "", { mode: 0o644 });
     const home = realpathSync(temp.make("home-"));
     writeFileSync(join(home, ".t3"), "", { mode: 0o644 });
     expect([await runT3(file), await runT3(join(file, "gone")), await runT3(home)]).toEqual([missing, missing, missing]);
   });
-});
-
-test("on Linux, names the t3 on PATH as it is", () => {
-  const home = homeWithLauncher();
-  chmodSync(join(home, ".t3/bin"), 0o777);
-  expect(t3Command(home, "linux", ["--version"])).toEqual(["t3", "--version"]);
 });

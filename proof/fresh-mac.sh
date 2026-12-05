@@ -319,25 +319,31 @@ check_app_t3() {
   fi
 }
 
+untrusted_app_t3() {
+  mode=$1
+  below=$2
+  shown='~'/$below
+  log="$work/triage-untrusted-$mode"
+  target="$home/$below"
+  : >"$home/.proof/t3-calls"
+  chmod "$mode" "$target"
+  note "\$ chmod $mode $shown; hedge triage --print"
+  code=$(logged "$log" in_home "$home" env PATH="$path" "$home/.local/bin/hedge" triage --print)
+  chmod go-w "$target"
+  note "exit $code"
+  refusal="- T3 Code: Hedge runs no ~/.t3/bin/t3, because other accounts can write $shown and could have changed it. Make $shown writable only by you, such as with chmod go-w $shown, then delete ~/.t3/bin/t3 and open the T3 Code app once, so it writes a fresh t3 command."
+  if [ "$code" = 0 ] && grep -q -F -x -- "$refusal" "$log" && [ ! -s "$home/.proof/t3-calls" ]; then
+    pass "untrusted app t3: $shown" "with $shown writable by other accounts, hedge triage named it with the chmod go-w line and ran no ~/.t3/bin/t3"
+  else
+    fail "untrusted app t3: $shown" "expected hedge triage to exit 0, name $shown with the chmod go-w line, and run no ~/.t3/bin/t3; got exit $code"
+  fi
+}
+
 check_untrusted_app_t3() {
   home="$work/home-main"
   path="$home/.local/bin:$home/.bun/bin:$home/.proof/bin:$base_path"
-  for case in "group bin g+w ~/.t3/bin" "world launcher o+w ~/.t3/bin/t3"; do
-    set -- $case
-    target="$home/${4#\~/}"
-    : >"$home/.proof/t3-calls"
-    chmod "$3" "$target"
-    note "\$ chmod $3 $4; hedge triage --print"
-    code=$(logged "$work/triage-$1-$2" in_home "$home" env PATH="$path" "$home/.local/bin/hedge" triage --print)
-    chmod go-w "$target"
-    note "exit $code"
-    refusal="- T3 Code: Hedge runs no ~/.t3/bin/t3, because other accounts can write $4 and could change what Hedge runs. Make it writable only by its owner, such as with chmod go-w $4."
-    if [ "$code" = 0 ] && grep -q -F -x -- "$refusal" "$work/triage-$1-$2" && [ ! -s "$home/.proof/t3-calls" ]; then
-      pass "untrusted app t3: $4" "with $4 writable by other accounts, hedge triage named it with the chmod go-w line and ran no ~/.t3/bin/t3"
-    else
-      fail "untrusted app t3: $4" "expected hedge triage to exit 0, name $4 with the chmod go-w line, and run no ~/.t3/bin/t3; got exit $code"
-    fi
-  done
+  untrusted_app_t3 g+w .t3/bin
+  untrusted_app_t3 o+w .t3/bin/t3
 }
 
 check_update_track() {
