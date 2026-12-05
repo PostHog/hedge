@@ -9,11 +9,6 @@ const readers = new Set(["cat", "head", "tail", "less", "more", "grep", "rg", "j
 const isLedger = (text: string) => text.split(/[\s;&|<>'"`()=]+/).some((word) => basename(word) === "decisions.jsonl" || basename(word) === "decisions.lock" || word.split("/").includes("mode-ledger"));
 const setsGuard = (arg: string) => /^guards\.[^=\s]*=/.test(arg);
 const launchers = new Set(["hedge", "fleet"]);
-const proseOptions = new Map([
-  ["record", new Set(["--question", "--answer", "--rejected", "--reason", "--words", "--message", "--condition"])],
-  ["reverse", new Set(["--words", "--message"])],
-  ["void", new Set(["--reason"])],
-]);
 const sshValueOptions = new Set("BbcDEeFIiJLlmOoPpQRSWw");
 const remoteDepth = 4;
 type Words = { args: string[]; loose: (index: number) => boolean };
@@ -51,17 +46,6 @@ function hedgeWords(command: Command): { cli?: Words; decision?: Words } {
   return basename(command.args[script]) === "cli.ts" ? { cli: from(script + 1) } : { decision: from(script + 1) };
 }
 
-function operands(command: Command): string[] {
-  const { cli, decision } = hedgeWords(command);
-  const verbAt = cli?.args[0] === "decision" ? 1 : decision ? 0 : undefined;
-  const words = cli ?? decision;
-  if (!words || verbAt === undefined) return command.args;
-  const prose = proseOptions.get(words.args[verbAt]);
-  if (!prose) return command.args;
-  const start = command.args.length - words.args.length + verbAt + 1;
-  return command.args.filter((_, index) => index < start || !prose.has(command.args[index - 1]));
-}
-
 const appendsAt = ({ args, loose }: Words, at: number) => args[at] === "append" || (at < args.length && loose(at));
 
 function appendsRaw(command: Command, depth = 0): boolean {
@@ -80,7 +64,7 @@ function writesLedger(command: Command, depth = 0): boolean {
     const remote = remoteCommands(command, depth);
     return remote === undefined ? args.some(isLedger) : sshParts(args).local.some(isLedger) || remote.some((each) => writesLedger(each, depth + 1));
   }
-  return !readers.has(basename(name)) && (isLedger(chdir ?? "") || operands(command).some(isLedger));
+  return !readers.has(basename(name)) && (isLedger(chdir ?? "") || args.some(isLedger));
 }
 
 const changesGuard = ({ name, args }: Command) => launchers.has(basename(name)) && args.some((arg, index) => setsGuard(arg) && (args[0] === "set" || args[index - 1] === "--set"));

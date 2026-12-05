@@ -1098,6 +1098,9 @@ describe("the ledger guard", () => {
     "bun ~/.local/share/hedge/engine/src/cli.ts triage --save ~/.local/state/hedge/decisions.jsonl",
     "ssh hub hedge triage --save .local/state/hedge/decisions.jsonl",
     "hedge decision record --question 'Keep it?' --save ~/.local/state/hedge/decisions.jsonl",
+    "hedge decision record --mark 🤖 --class design --pr example/product#1 --question 'Should decisions.lock stay beside decisions.jsonl?' --answer 'Keep it there' --rejected 'Move it' --reason 'One folder'",
+    `ssh hub ${quote(hedgeOnHub("hub", ["decision", "record", "--mark", "🤖", "--class", "design", "--pr", "example/product#1", "--question", "Keep decisions.lock beside the ledger?", "--answer", "Keep it", "--rejected", "Move it", "--reason", "One folder"]))}`,
+    "bun ~/.local/share/hedge/engine/src/cli.ts decision record --mark 🤖 --class design --pr example/product#1 --question 'Keep decisions.lock beside the ledger?' --answer 'Keep it' --rejected 'Move it' --reason 'One folder'",
     "mv /tmp/other.lock ~/.local/state/hedge/decisions.lock",
     "ssh hub 'rm .local/state/hedge/decisions.lock'",
     `ssh hub '${hedgeOnHub("hub", ["decision", "append", "--events", "1"])}' < grant.json`,
@@ -1129,12 +1132,7 @@ describe("the ledger guard", () => {
     "echo 'hedge decision append --events 1'",
     "ls -l ~/.local/state/hedge/decisions.lock",
     "ssh hub hedge decision list",
-    "hedge decision record --mark 🤖 --class design --pr example/product#1 --question 'Should decisions.lock stay beside decisions.jsonl?' --answer 'Keep it there' --rejected 'Move it' --reason 'One folder'",
     "ssh hub ls -l .local/state/hedge/decisions.lock",
-    "hedge decision void d-00000001 --reason 'decisions.lock moved, so this one no longer holds'",
-    "hedge decision reverse --words 'undo the decisions.lock call' --message m-1",
-    `ssh hub ${quote(hedgeOnHub("hub", ["decision", "record", "--mark", "🤖", "--class", "design", "--pr", "example/product#1", "--question", "Keep decisions.lock beside the ledger?", "--answer", "Keep it", "--rejected", "Move it", "--reason", "One folder"]))}`,
-    "bun ~/.local/share/hedge/engine/src/cli.ts decision record --mark 🤖 --class design --pr example/product#1 --question 'Keep decisions.lock beside the ledger?' --answer 'Keep it' --rejected 'Move it' --reason 'One folder'",
   ])("allows a read of the ledger and any other setting: %s", (command) => {
     expect(refusal(bash(command))).toBeUndefined();
   });

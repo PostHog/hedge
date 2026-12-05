@@ -28,7 +28,10 @@
   `decisions.lock` replaced before it writes, writes nothing.
 - The guards pack refuses an agent's own `hedge decision append` and an
   agent's change to `decisions.lock`. A search for the command, or a
-  decision that quotes it, still runs.
+  decision that quotes it, still runs. A command that names
+  `decisions.lock` or `decisions.jsonl` in any argument is refused, a
+  decision's question included, so word such a question without the file
+  name.
 - Update the hub first. A machine with this Hedge cannot append to a hub that
   runs an older Hedge: it says so and asks you to run `hedge update` on the
   hub. It never falls back to a raw write.
