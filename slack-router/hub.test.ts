@@ -325,3 +325,27 @@ describe("the buffer per person", () => {
     expect(await newer.hub.next()).toMatchObject({ id: envelope.event_id });
   });
 });
+
+describe("keeping a hub's socket alive through proxies that cut idle connections", () => {
+  test("the router pings a ready hub every 30 seconds of its clock", async () => {
+    const one = router();
+    const { hub } = await connectPairedHub(one, person);
+    const first = hub.nextPing();
+    one.clock.advance(30_000);
+    await first;
+    const second = hub.nextPing();
+    one.clock.advance(30_000);
+    await second;
+    expect(hub.pings).toBe(2);
+  });
+
+  test("the router pings a hub that waits for its person's sign-in", async () => {
+    const one = router();
+    const hub = await TestHub.connect(one.router.url);
+    expect((await hub.register("laptop")).type).toBe("registered");
+    const ping = hub.nextPing();
+    one.clock.advance(30_000);
+    await ping;
+    expect(hub.pings).toBe(1);
+  });
+});
