@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
 import { fleetAdapter, procProcesses, scheduledTasks, type FleetOptions } from "./adapters/fleet/adapter.ts";
 import { spawnRunner, type CommandRunner } from "./adapters/run.ts";
 import type { T3Server } from "./adapters/t3/port.ts";
+import { t3ServerOn } from "./adapters/t3/session.ts";
+import { startT3Stub } from "./integrations/t3/testing.ts";
 import { jobsAdapter, type HedgeTask, type T3Tasks } from "./adapters/jobs/adapter.ts";
 import { main } from "./cli.ts";
 import { filesAdapter, type Adapter } from "./reconciler/apply.ts";
@@ -286,6 +288,45 @@ describe("hedge retire-fleet", () => {
     expect(retired.output).toContain("Hedge: launchd agent dev.fleet.recover: it is still loaded.");
     expect(retired.output).toContain("Hedge: T3 Code task fleet:pr-digest: it is still on.");
     expect(retired.output).toContain("Hedge: Docker did not answer (Cannot connect to the Docker daemon), so Hedge could not check the fleet-mcphub container.");
+  });
+
+  const withMacT3 = async (mode: number, work: (mac: ReturnType<typeof machine>, stub: Awaited<ReturnType<typeof startT3Stub>>, task: { id: string; enabled: boolean }) => Promise<void>) => {
+    const task = { id: "fleet:pr-digest", enabled: true };
+    const rpc = (tag: string, payload: unknown) => {
+      if (tag === "scheduledTasks.subscribe") return { tasks: [{ ...task }] };
+      const change = payload as { id: string; enabled: boolean };
+      if (tag === "scheduledTasks.setEnabled" && change.id === task.id) task.enabled = change.enabled;
+      return {};
+    };
+    const stub = await startT3Stub({ shell: { projects: [], threads: [] }, rpc });
+    try {
+      chmodSync(join(stub.home, ".t3"), mode);
+      await work(machine("darwin", oldInstall(stub.home), scheduledTasks(t3ServerOn("darwin"))), stub, task);
+    } finally {
+      await stub.stop();
+    }
+  };
+
+  test.if(process.platform === "linux")("on a Mac whose ~/.t3 other accounts can write, retire and apply ask the running T3 Code for nothing, and apply starts nothing", async () => {
+    await withMacT3(0o777, async (mac, stub) => {
+      const retired = await mac.hedge(["retire-fleet"]);
+      const applied = await mac.hedge(["apply", "--profile", profileDir(["watcher"])]);
+      const refusal = "Hedge runs no ~/.t3/bin/t3, because other accounts can write ~/.t3, so another account could have changed what is in it. Make ~/.t3 writable only by you, such as with chmod go-w ~/.t3.";
+      expect({ cli: await stub.cliCalls(), rpc: stub.rpcTags }).toEqual({ cli: [], rpc: [] });
+      expect(retired.code).toBe(1);
+      expect(retired.output).toContain(`Hedge: T3 Code did not list its scheduled tasks (${refusal}).`);
+      expect(applied.code).toBe(1);
+      expect(applied.output).toContain(`T3 Code did not list its scheduled tasks (${refusal}), so Hedge cannot tell whether Fleet still runs, and started nothing.`);
+      expect([...mac.launchd.loaded]).toEqual([]);
+    });
+  });
+
+  test.if(process.platform === "linux")("on a Mac whose ~/.t3 only its owner can write, retire turns off the running T3 Code's fleet: task in a session", async () => {
+    await withMacT3(0o755, async (mac, stub, task) => {
+      const retired = await mac.hedge(["retire-fleet"]);
+      expect({ code: retired.code, task }).toEqual({ code: 0, task: { id: "fleet:pr-digest", enabled: false } });
+      expect(await stub.cliCalls()).toContain("auth session issue --json --ttl 5m --label hedge --subject hedge");
+    });
   });
 
   test("while T3 Code is stopped, reads the tasks it saved, and fails retire and apply while a fleet: task there is on", async () => {

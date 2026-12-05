@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { isolateGit, tempDirs } from "../testing/git.ts";
+import { git, isolateGit, tempDirs } from "../testing/git.ts";
 import { profilePath } from "./profile.ts";
 import { fakeMachine, hedgeSetup, machineFile, pushedAnswers, savedAnswers } from "./testing.ts";
 
@@ -36,7 +36,7 @@ describe("hedge setup questions", () => {
   });
 
   test("on a Mac, saves the mac role, offers a devbox, and sets up this Mac", async () => {
-    const home = temp.make("home-");
+    const home = realpathSync(temp.make("home-"));
     const result = await hedgeSetup(home, [], ["", "", ""], undefined, undefined, 0, "darwin");
     expect(result.code).toBe(0);
     expect(result.output).toContain("▶ Set up this Mac: hedge apply installs your packs");
@@ -46,15 +46,91 @@ describe("hedge setup questions", () => {
     expect(result.skipped).toEqual([["base/codex-cli"], []]);
   });
 
-  test("on a Mac without t3 on PATH, stops at the first step and says to put the T3 Code app's t3 on PATH, though the app wrote it", async () => {
-    const home = temp.make("home-");
-    mkdirSync(join(home, ".t3/bin"), { recursive: true });
+  test("on a Mac, takes the T3 Code app's t3 in ~/.t3/bin though no t3 is on PATH", async () => {
+    const home = realpathSync(temp.make("home-"));
+    mkdirSync(join(home, ".t3/bin"), { recursive: true, mode: 0o755 });
     writeFileSync(join(home, ".t3/bin/t3"), "#!/bin/sh\n", { mode: 0o755 });
+    const result = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home, {}, { missing: ["t3"] }), undefined, 0, "darwin");
+    expect(result.code).toBe(0);
+    expect(result.output).toContain("  ✓ Git, gh, Bun and T3 Code are installed");
+  });
+
+  test("on a Mac without the T3 Code app's t3 in ~/.t3/bin, stops at the first step and says to open the app once", async () => {
+    const home = realpathSync(temp.make("home-"));
     const result = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home, {}, { missing: ["t3"] }), undefined, 0, "darwin");
     expect(result.code).toBe(1);
     expect(result.output).not.toContain("Sign in to GitHub");
-    expect(result.output).toContain("T3 Code's t3 command is not on PATH. Open the T3 Code app once, so it writes its t3 command to ~/.t3/bin, put ~/.t3/bin on your PATH, then run hedge setup again.");
+    expect(result.output).toContain("T3 Code's t3 command is not in ~/.t3/bin. Open the T3 Code app once, so it writes its t3 command there, then run hedge setup again.");
     expect(result.output).not.toContain("get.sh");
+  });
+
+  test("on a Mac, a t3 on PATH does not stand in for an app launcher in ~/.t3/bin that does not run", async () => {
+    const home = realpathSync(temp.make("home-"));
+    mkdirSync(join(home, ".t3/bin"), { recursive: true, mode: 0o755 });
+    writeFileSync(join(home, ".t3/bin/t3"), "#!/bin/sh\n", { mode: 0o644 });
+    const result = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home), undefined, 0, "darwin");
+    expect(result.code).toBe(1);
+    expect(result.output).toContain("T3 Code's t3 command is not in ~/.t3/bin.");
+  });
+
+  test("on a Mac, a linked T3 home stops setup, names the link, and gives no step that would leave its projects behind", async () => {
+    const home = realpathSync(temp.make("home-"));
+    const other = temp.make("other-");
+    mkdirSync(join(other, "bin"), { recursive: true, mode: 0o755 });
+    writeFileSync(join(other, "bin/t3"), "#!/bin/sh\n", { mode: 0o755 });
+    symlinkSync(other, join(home, ".t3"));
+    const result = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home), undefined, 0, "darwin");
+    expect(result.code).toBe(1);
+    expect(result.output).not.toContain("Sign in to GitHub");
+    expect(result.output).toContain("Hedge runs only the t3 command that the T3 Code app writes to ~/.t3/bin, and ~/.t3 is a link, so Hedge runs no t3. Hedge does not support a linked T3 home: keep it as it is and report it as a Hedge issue.");
+    expect(result.output).not.toContain("then run hedge setup again");
+  });
+
+  test("on a Mac, a ~/.t3/bin that other accounts can write stops setup at its first step and names the folder to fix", async () => {
+    const home = realpathSync(temp.make("home-"));
+    mkdirSync(join(home, ".t3/bin"), { recursive: true, mode: 0o755 });
+    writeFileSync(join(home, ".t3/bin/t3"), "#!/bin/sh\n", { mode: 0o755 });
+    chmodSync(join(home, ".t3/bin"), 0o777);
+    const result = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home), undefined, 0, "darwin");
+    expect(result.code).toBe(1);
+    expect(result.output).not.toContain("Sign in to GitHub");
+    expect(result.output).toContain("Hedge runs no ~/.t3/bin/t3, because other accounts can write ~/.t3/bin, so another account could have changed what is in it. Make ~/.t3/bin writable only by you, such as with chmod go-w ~/.t3/bin, then run hedge setup again.");
+  });
+
+  const originMovedAhead = (home: string) => {
+    const profile = profilePath(home);
+    const bare = git(profile, "remote", "get-url", "origin");
+    git(bare, "update-ref", "HEAD", git(bare, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "ahead"));
+    const now = () => git(profile, "rev-parse", "@{upstream}");
+    return { before: now(), now };
+  };
+
+  test("on a Mac, setup checks the launcher again on a later run, though its first step was done, and leaves the profile unfetched", async () => {
+    const home = realpathSync(temp.make("home-"));
+    mkdirSync(join(home, ".t3/bin"), { recursive: true, mode: 0o755 });
+    writeFileSync(join(home, ".t3/bin/t3"), "#!/bin/sh\n", { mode: 0o755 });
+    expect((await hedgeSetup(home, [], ["", "", ""], fakeMachine(home), undefined, 0, "darwin")).code).toBe(0);
+    chmodSync(join(home, ".t3/bin"), 0o777);
+    const tracked = originMovedAhead(home);
+    const again = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home), undefined, 0, "darwin");
+    expect(again.code).toBe(1);
+    expect(again.output).toContain("Hedge runs no ~/.t3/bin/t3, because other accounts can write ~/.t3/bin");
+    expect(tracked.now()).toBe(tracked.before);
+  });
+
+  test("on a Mac whose profile hedge apply --profile saved with no setup step done, setup checks the launcher and leaves the profile unfetched", async () => {
+    const home = realpathSync(temp.make("home-"));
+    mkdirSync(join(home, ".t3/bin"), { recursive: true, mode: 0o755 });
+    writeFileSync(join(home, ".t3/bin/t3"), "#!/bin/sh\n", { mode: 0o755 });
+    expect((await hedgeSetup(home, [], ["", "", ""], fakeMachine(home), undefined, 0, "darwin")).code).toBe(0);
+    const { setup: _setup, ...applied } = machine(home);
+    writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify(applied));
+    chmodSync(join(home, ".t3/bin"), 0o777);
+    const tracked = originMovedAhead(home);
+    const again = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home), undefined, 0, "darwin");
+    expect(again.code).toBe(1);
+    expect(again.output).toContain("Hedge runs no ~/.t3/bin/t3, because other accounts can write ~/.t3/bin");
+    expect(tracked.now()).toBe(tracked.before);
   });
 
   test("on Linux, a missing t3 still points to get.sh", async () => {

@@ -1,4 +1,5 @@
 import { Database } from "bun:sqlite";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,6 +10,7 @@ export type ToolHandler = (name: string, args: Record<string, unknown>) => unkno
 
 export type T3Fixture = {
   shell: ShellSnapshot;
+  sessionsPerHome?: boolean;
   archived?: ShellSnapshot;
   turnItems?: Record<string, TurnItem[]>;
   resolutions?: Resolution[];
@@ -56,6 +58,20 @@ case "$*" in
 esac
 `;
 
+const cliOfOneHome = [
+  `[ $# -eq 0 ] && { echo ${runningLine}; read -r _; exit 0; }`,
+  'here=$(cd "$(dirname "$0")" && pwd)',
+  'folder=$(pwd); found=""',
+  'while :; do [ -d "$folder/.t3" ] && { found="$folder/.t3"; break; }; [ "$folder" = / ] && break; folder=$(dirname "$folder"); done',
+  'home=${found:-${T3CODE_HOME:-$here/.t3}}',
+  'ours=no; [ "$home" -ef "$here/.t3" ] && [ -z "${VITE_DEV_SERVER_URL:-}" ] && ours=yes',
+  'case "$*" in',
+  `  "auth session issue"*) if [ $ours = yes ]; then rm -f "$here/revoked"; token=${shellToken}; else token=another-home-token; fi; printf '{"sessionId":"shell-session","token":"%s"}\\n' "$token" ;;`,
+  '  "auth session revoke shell-session") [ $ours = no ] || : > "$here/revoked" ;;',
+  "esac",
+  "",
+].join("\n");
+
 export type Resolution = { thread: string; request: string; command: string | null };
 
 export function writeT3EventStore(path: string, resolutions: Resolution[]) {
@@ -93,7 +109,8 @@ export async function startT3Stub(fixture: T3Fixture): Promise<T3Stub> {
         const operates = bearer === `Bearer ${mcpOperateToken}`;
         return operates || bearer === `Bearer ${mcpToken}` ? mcp(request, fixture, toolCalls, operates) : new Response(null, { status: 401 });
       }
-      if (bearer !== `Bearer ${shellToken}` || request.headers.get("x-t3-orchestration-protocol") !== "2") return new Response(null, { status: 401 });
+      const revoked = fixture.sessionsPerHome && existsSync(join(home, "revoked"));
+      if (bearer !== `Bearer ${shellToken}` || revoked || request.headers.get("x-t3-orchestration-protocol") !== "2") return new Response(null, { status: 401 });
       if (url.pathname === "/ws") return server.upgrade(request) ? undefined : new Response(null, { status: 400 });
       if (url.pathname === "/api/orchestration/shell") return Response.json(fixture.shell);
       if (url.pathname === "/.well-known/t3/environment" && fixture.environmentId) return Response.json({ environmentId: fixture.environmentId });
@@ -125,7 +142,8 @@ export async function startT3Stub(fixture: T3Fixture): Promise<T3Stub> {
     },
   });
   const cli = join(home, "t3-server.js");
-  await writeFile(cli, fakeCli);
+  await writeFile(cli, fixture.sessionsPerHome ? cliOfOneHome : fakeCli);
+  if (fixture.sessionsPerHome) await writeFile(join(home, "revoked"), "");
   const serverProcess = Bun.spawn(["sh", cli], { stdin: "pipe", stdout: "pipe", stderr: "ignore" });
   await untilRunning(serverProcess.stdout);
   const origin = `http://127.0.0.1:${server.port}`;

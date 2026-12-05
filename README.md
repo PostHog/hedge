@@ -135,7 +135,6 @@ command to `~/.t3/bin`. On a Mac that ran Fleet, `get.sh` only stops Fleet's
 jobs and installs nothing.
 
 ```sh
-export PATH="$HOME/.t3/bin:$PATH"
 curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | sh
 ```
 

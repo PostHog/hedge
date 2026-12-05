@@ -3,6 +3,7 @@ import { open } from "node:fs/promises";
 import { arch, release } from "node:os";
 import { join, resolve } from "node:path";
 import type { CommandRunner } from "../adapters/run.ts";
+import { appLauncherRefusal, t3Command } from "../adapters/t3/launcher.ts";
 import type { MachineFile, Profile } from "../pack/types.ts";
 import { defaultSources, engineRepo } from "../setup/defaults.ts";
 import { FlagError } from "../setup/flags.ts";
@@ -122,14 +123,13 @@ const cell = (text: string) => text.replace(/\|/g, "\\|").replace(/\n/g, " ");
 async function versionLines(context: TriageContext, profile: Profile | undefined) {
   const os = context.platform === "darwin" ? ["sw_vers", "-productVersion"] : ["sh", "-c", '. /etc/os-release 2>/dev/null && echo "$PRETTY_NAME"'];
   const tools: Array<[string, string[]]> = [
-    ["T3 Code", ["t3", "--version"]],
     ["Claude Code", ["claude", "--version"]],
     ["Codex", ["codex", "--version"]],
     ["gh", ["gh", "--version"]],
     ["Git", ["git", "--version"]],
     ["OS", os],
   ];
-  const found = await Promise.all([["Engine", await engineVersion(context)] as const, ...tools.map(async ([label, command]) => [label, await firstLine(context, command)] as const)]);
+  const found = await Promise.all([["Engine", await engineVersion(context)] as const, t3Version(context).then((version) => ["T3 Code", version] as const), ...tools.map(async ([label, command]) => [label, await firstLine(context, command)] as const)]);
   const lines = found.map(([label, value]) => `- ${label}: ${value ?? "not found"}`);
   const osLine = lines.pop()!;
   return [
@@ -148,6 +148,11 @@ async function engineVersion(context: TriageContext) {
   if (!release) return await firstLine(context, ["git", "-C", context.engineRoot, "describe", "--tags", "--always", "--dirty"]);
   const commit = await firstLine(context, ["git", "-C", context.engineRoot, "describe", "--always", "--dirty", "--exclude=*"]);
   return commit?.endsWith("-dirty") ? `${release}-dirty` : release;
+}
+
+async function t3Version(context: TriageContext) {
+  const refusal = context.platform === "darwin" ? appLauncherRefusal(context.home) : undefined;
+  return refusal ?? (await firstLine(context, t3Command(context.home, context.platform, ["--version"])));
 }
 
 async function firstLine(context: TriageContext, command: string[]) {
