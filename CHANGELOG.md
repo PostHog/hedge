@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+### Mode full confirms its last fixes with up to 2 more reads
+
+- At the agent ceiling, a thread in mode full may run up to 2 confirmation
+  reads in all: `hedge proof review --scope final --agent` of a new HEAD that
+  descends from the latest reviewed commit, each of the fixes since that read.
+  They run only while `hedge proof gate` fails on nothing but "HEAD not
+  reviewed", with pending CI allowed.
+- A dropped confirmation read still counts, so a new HEAD does not refill
+  them. The three-failing-reads cut still applies, and no full or fixes
+  panel runs past the ceiling.
+- A retry of a confirmation read with no findings checks mode full and the
+  gate again before its reviewer starts. When HEAD no longer qualifies,
+  Hedge refuses the retry, and the read still counts.
+- The push guard names only a retry, with its scope, base, and phase, for
+  an unfinished confirmation read, and lets a push through once its
+  reviewer failed or a retry was refused, so the next HEAD can drop it.
+- Only `hedge proof review` runs one: `review-start` and `review-finish`
+  refuse it, and the gate counts no author's findings for one. With
+  candidate gating on, HEAD needs its candidate mark.
+- After them, revert or cut the unread commit, and list a finding a
+  finished read left open under Known issues. Modes auto and supervised,
+  the review levels, the merge gate, and the decision ledger do not change.
+
 ### Agents check plans and pull requests for overengineering
 
 - The new setting `pull-requests.antiOverengineering`, on by default, runs

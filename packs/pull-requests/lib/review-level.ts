@@ -9,6 +9,7 @@ export type ReadLimits = { level: Level };
 
 export const readCaps: Record<Level, number> = { low: 3, medium: 4, high: 5 };
 export const extraFinalReads = 2;
+export const confirmationReads = 2;
 export const levelLenses: Record<Level, string[]> = {
   low: ["correctness:other", "risk:other"],
   medium: ["correctness:other", "risk:other", "fresh-eyes:same"],

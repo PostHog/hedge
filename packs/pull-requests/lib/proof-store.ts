@@ -8,7 +8,7 @@ export const isReviewName = (name: string) => /^(\d+|final-\d+)$/.test(name);
 
 export type PullHead = { repository: string | null; branch: string };
 
-export type OpenRound = { repository: string; pr: number; round: string; commit: string; pullHead: PullHead; panel: boolean }
+export type OpenRound = { repository: string; pr: number; round: string; commit: string; pullHead: PullHead; panel: boolean; confirmation: boolean; base?: string; phase?: string }
   & ({ state: "unfinished" } | { state: "unanswered"; findings: number[] } | { state: "unreadable"; path: string });
 
 const slugPart = /^[A-Za-z0-9_.-]+$/;
@@ -21,12 +21,12 @@ function textOf(path: string): string | null | undefined {
   try { return readFileSync(path, "utf8"); } catch (error) { return (error as NodeJS.ErrnoException).code === "ENOENT" ? null : undefined; }
 }
 
-function reservationOf(path: string): { commit: string; pullHead: PullHead; panel: boolean } | undefined {
+function reservationOf(path: string): { commit: string; pullHead: PullHead; panel: boolean; confirmation: boolean; failed: boolean; base?: string; phase?: string } | undefined {
   try {
-    const { commit, pullHead, panel } = JSON.parse(textOf(path) ?? "") as { commit?: unknown; pullHead?: { repository?: unknown; branch?: unknown }; panel?: unknown };
+    const { commit, pullHead, panel, confirmation, lastFailure, base, phase } = JSON.parse(textOf(path) ?? "") as { commit?: unknown; pullHead?: { repository?: unknown; branch?: unknown }; panel?: unknown; confirmation?: unknown; lastFailure?: unknown; base?: unknown; phase?: unknown };
     const { repository, branch } = pullHead ?? {};
     if (typeof commit !== "string" || !/^[0-9a-f]{40}$/.test(commit) || (typeof repository !== "string" && repository !== null) || typeof branch !== "string") return undefined;
-    return { commit, pullHead: { repository, branch }, panel: panel === true };
+    return { commit, pullHead: { repository, branch }, panel: panel === true, confirmation: confirmation === true, failed: typeof lastFailure === "string" && lastFailure !== "", ...typeof base === "string" && /^[0-9a-f]{40}$/.test(base) ? { base } : {}, ...phase === "babysit" ? { phase } : {} };
   } catch { return undefined; }
 }
 
@@ -34,7 +34,7 @@ function openRound(directory: string, at: Pick<OpenRound, "repository" | "pr" | 
   const reserved = reservationOf(join(directory, "round.json"));
   if (!reserved || !holds(reserved.pullHead)) return undefined;
   const findings = textOf(join(directory, "findings.md"));
-  if (findings === null) return { ...at, ...reserved, state: "unfinished" };
+  if (findings === null) return reserved.confirmation && reserved.failed ? undefined : { ...at, ...reserved, state: "unfinished" };
   if (findings === undefined) return { ...at, ...reserved, state: "unreadable", path: join(directory, "findings.md") };
   const responses = textOf(join(directory, "responses.md"));
   if (responses === undefined) return { ...at, ...reserved, state: "unreadable", path: join(directory, "responses.md") };
