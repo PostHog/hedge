@@ -199,20 +199,57 @@ describe("hedge hub here", () => {
     expect(await spawnGit(home, "--git-dir", mirror, "branch", "--list")).toBe("");
   });
 
-  test("with --branch, a pushInsteadOf rule that only spells the same address another way places the hub", async () => {
-    const { remote, profile, hedge, pushed } = await hedgeMachine({ devboxes: ["my-hub"] });
-    await spawnGit(profile, "config", `url.file://${remote}.pushInsteadOf`, remote);
-    expect((await hedge(["hub", "here", "my-hub", "--branch", "main"])).code).toBe(0);
+  async function onGithub(home: string, remote: string, profile: string) {
+    const github = join(home, "github");
+    const repo = join(github, "nora/nora-hedge.git");
+    await spawnGit(home, "clone", "-q", "--bare", remote, repo);
+    await spawnGit(profile, "config", `url.${github}/.insteadOf`, "https://github.com/");
+    await spawnGit(profile, "config", "--add", `url.${github}/.insteadOf`, "git@github.com:");
+    await spawnGit(profile, "remote", "set-url", "origin", "https://github.com/nora/nora-hedge.git");
+    await spawnGit(profile, "fetch", "-q");
+    return async () => JSON.parse(await spawnGit(home, "--git-dir", repo, "show", "main:hedge.json"));
+  }
+
+  test("with --branch, a push address that spells the same GitHub repository another way places the hub", async () => {
+    const { home, remote, profile, hedge } = await hedgeMachine({ devboxes: ["my-hub"] });
+    const pushed = await onGithub(home, remote, profile);
+    await spawnGit(profile, "remote", "set-url", "--push", "origin", "git@github.com:nora/nora-hedge.git");
+    expect((await hedge(["hub", "here", "my-hub", "--branch", "main", "--repo", "nora/nora-hedge"])).code).toBe(0);
     expect((await pushed()).hub).toBe("my-hub");
   });
 
-  test("with --repo, places the hub only in that profile repository", async () => {
-    const { remote, profile, hedge, pushed } = await hedgeMachine({ devboxes: ["my-hub"] });
-    expect(await hedge(["hub", "here", "my-hub", "--branch", "main", "--repo", "nora/other-hedge"])).toEqual({ code: 1, output: `✗ ${profile} holds the profile ${remote.slice(0, -".git".length)}, not nora/other-hedge, so hedge hub here would name the hub in another profile. Nothing changed.` });
+  test("with --branch, a pushInsteadOf rule that sends the push to another repository refuses, and changes nothing", async () => {
+    const { home, remote, profile, hedge } = await hedgeMachine({ devboxes: ["my-hub"] });
+    const pushed = await onGithub(home, remote, profile);
+    await spawnGit(profile, "config", "url.https://github.com/nora/mirror.git.pushInsteadOf", "https://github.com/nora/nora-hedge.git");
+    expect(await hedge(["hub", "here", "my-hub", "--branch", "main", "--repo", "nora/nora-hedge"])).toEqual({ code: 1, output: `✗ origin in ${profile} pushes to more than one address, or to another address than it fetches from, so hedge hub here cannot tell where the hub would land. Nothing changed.` });
     expect((await pushed()).hub).toBeUndefined();
-    expect((await hedge(["hub", "here", "my-hub", "--branch", "main", "--repo", remote])).code).toBe(0);
+  });
+
+  test("with --repo, places the hub only in that profile repository, and names no address it cannot read as a GitHub repository", async () => {
+    const { home, remote, profile, hedge } = await hedgeMachine({ devboxes: ["my-hub"] });
+    expect(await hedge(["hub", "here", "my-hub", "--branch", "main", "--repo", "nora/nora-hedge"])).toEqual({ code: 1, output: `✗ origin in ${profile} is not a GitHub repository that Hedge can name, so hedge hub here cannot tell which profile it holds. Nothing changed.` });
+    const pushed = await onGithub(home, remote, profile);
+    expect(await hedge(["hub", "here", "my-hub", "--branch", "main", "--repo", "nora/other-hedge"])).toEqual({ code: 1, output: `✗ ${profile} holds the profile nora/nora-hedge, not nora/other-hedge, so hedge hub here would name the hub in another profile. Nothing changed.` });
+    expect((await pushed()).hub).toBeUndefined();
+    expect((await hedge(["hub", "here", "my-hub", "--branch", "main", "--repo", "nora/x?token=1"])).code).toBe(2);
+    expect((await hedge(["hub", "here", "my-hub", "--repo", "nora/nora-hedge"])).code).toBe(2);
+    expect((await hedge(["hub", "here", "my-hub", "--branch", "main", "--repo", "Nora/Nora-Hedge"])).code).toBe(0);
     expect((await pushed()).hub).toBe("my-hub");
-    expect((await hedge(["hub", "here", "my-hub", "--repo", remote])).code).toBe(2);
+  });
+
+  test("with --branch, a machine that another machine takes out of the profile while the placement runs gets no hub", async () => {
+    const { remote, profile, hedge, pushed, changeRemote } = await hedgeMachine({ devboxes: ["my-hub"] });
+    await changeRemote({ devboxes: ["my-hub", "node-9"] });
+    const other = join(temp.make("racing-clone-"), "profile");
+    await spawnGit(profile, "clone", "-q", remote, other);
+    writeFileSync(join(other, "hedge.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(other, "hedge.json"), "utf8")), devboxes: ["node-9"] }, null, 2) + "\n");
+    await spawnGit(other, "commit", "-qam", "Take my-hub out");
+    const marker = join(other, ".raced");
+    writeFileSync(join(profile, ".git/hooks/reference-transaction"), `#!/bin/sh\n[ "$1" = committed ] && [ ! -e '${marker}' ] && : > '${marker}' && env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE git -C '${other}' push -q\nexit 0\n`, { mode: 0o755 });
+    expect(await hedge(["hub", "here", "my-hub", "--branch", "main"])).toEqual({ code: 1, output: `✗ ${profile} changed while hedge hub here ran. Run hedge hub here again.` });
+    expect(await pushed()).toMatchObject({ devboxes: ["node-9"] });
+    expect((await pushed()).hub).toBeUndefined();
   });
 
   test("with --branch, refuses a machine that the pulled profile does not list, and changes nothing", async () => {
@@ -315,8 +352,8 @@ describe("hedge hub here places a first hub", () => {
     await spawnGit(profile, "config", "push.default", "current");
     rejectPushes(remote);
     const output = (await hedge(["hub", "here", "hub-1", "--branch", "main"])).output;
-    expect(output).toContain(`run hedge hub here hub-1 --branch main again, which pulls the remote`);
-    expect(output).toContain(`push the commit with git -C ${profile} push origin HEAD:refs/heads/main, and run hedge apply`);
+    expect(output).toEndWith(`Fix what stopped the push, drop the commit with git -C ${profile} reset --keep @{upstream}, which also takes its changes out of the files, then run hedge hub place hub-1 again on the machine you placed the hub from. It checks the hub, the branch and the profile again.`);
+    expect(output).not.toContain(" push origin");
     expect((await pushed()).hub).toBeUndefined();
   });
 

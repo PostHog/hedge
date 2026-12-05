@@ -3,7 +3,7 @@ import { quote } from "../hub/ssh.ts";
 import { legacyProfileFileName, profileFileName } from "../legacy.ts";
 import { bothChanged, defaultGit, type GitRunner, hubHolder, loadMachine, loadProfile, ProfileError, pullAnswers, pullProfile, pushProfile, saveAnswers, saveMachine, trackedBranch, validHost } from "../profile/profile.ts";
 import type { Profile } from "../pack/types.ts";
-import { repoName, sameRepo } from "../setup/done.ts";
+import { githubRepo } from "../setup/done.ts";
 import { FlagError } from "../setup/flags.ts";
 import type { ChangeContext } from "./change.ts";
 
@@ -28,7 +28,7 @@ export async function hubCommand(args: string[], context: HubContext): Promise<n
   try {
     const upstream = await git(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]);
     if (!upstream.ok) return context.print(`✗ ${dir} has no upstream branch, so hedge hub here cannot tell what its remote holds. Set one with git -C ${quote(dir)} branch --set-upstream-to ${quote(await upstreamGuess(git))}, then run hedge hub here again. Nothing changed.`), 1;
-    if (branch !== undefined && !(await isBranchName(git, branch))) throw new FlagError(usage);
+    if ((branch !== undefined && !(await isBranchName(git, branch))) || (repo !== undefined && !/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(repo))) throw new FlagError(usage);
     const elsewhere = branch === undefined ? undefined : await otherPlace(git, dir, branch, repo);
     if (elsewhere) return context.print(elsewhere), 1;
     const unsaved = await git(["status", "--porcelain", "--untracked-files=all", "--", profileFileName, legacyProfileFileName]);
@@ -43,7 +43,7 @@ export async function hubCommand(args: string[], context: HubContext): Promise<n
     const hub = hubHolder(profile);
     const thisHub = hub === name && hub === machine.name;
     const hubRole = (await loadMachine(context.home))?.role === "hub";
-    if (hub && thisHub && !hubRole) return context.print(profile.hub ? `✗ The profile names ${name} the hub already, and this machine's file does not hold the hub role. If this is ${name} and a hedge hub here stopped after its push, run hedge apply; it saves the role. ${pulled}` : `✗ The Hub pack's hub.alias names ${name} the hub already, and this machine's file does not hold the hub role. ${pulled}`), 1;
+    if (hub && thisHub && !hubRole && branch === undefined) return context.print(profile.hub ? `✗ The profile names ${name} the hub already, and this machine's file does not hold the hub role. If this is ${name} and a hedge hub here stopped after its push, run hedge apply; it saves the role. ${pulled}` : `✗ The Hub pack's hub.alias names ${name} the hub already, and this machine's file does not hold the hub role. ${pulled}`), 1;
     if (hub && !thisHub) return context.print(`✗ ${hub} is the hub already, and moving an existing hub is not supported yet. The hub stays ${hub}. ${pulled}`), 1;
     if (branch !== undefined && !(profile.devboxes ?? []).includes(name)) return context.print(`✗ The profile on ${branch} does not list ${name} among your machines, so hedge hub here names no hub. Add ${name} with hedge machine add ${name} first. ${pulled}`), 1;
     return await placeHere(context, name, profile, upstream.output, branch);
@@ -58,7 +58,8 @@ async function placeHere(context: HubContext, name: string, profile: Profile, up
   const dir = context.profileDir;
   const answers = { hub: name, systems: { ...profile.systems, [name]: machine.os } };
   await pullAnswers(dir, answers);
-  if (hubHolder(await loadProfile(dir)) !== hubHolder(profile)) throw new ProfileError(`${dir} changed while hedge hub here ran. Run hedge hub here again.`);
+  const pulled = await loadProfile(dir);
+  if (hubHolder(pulled) !== hubHolder(profile) || (branch !== undefined && !(pulled.devboxes ?? []).includes(name))) throw new ProfileError(`${dir} changed while hedge hub here ran. Run hedge hub here again.`);
   await saveMachineFields(context, { name });
   const committed = await saveAnswers(dir, answers);
   try { await pushProfile(dir, branch); }
@@ -66,7 +67,7 @@ async function placeHere(context: HubContext, name: string, profile: Profile, up
     if (!(error instanceof ProfileError) || !committed) throw error;
     throw new ProfileError(failedPushGuidance(dir, name, upstream, error.message, branch));
   }
-  context.print(`✓ Saved the hub, ${name}, on ${machine.os === "darwin" ? "macOS" : "Linux"}, in your profile and pushed it.`);
+  context.print(committed ? `✓ Saved the hub, ${name}, on ${machine.os === "darwin" ? "macOS" : "Linux"}, in your profile and pushed it.` : `· Your profile names ${name} the hub already, so this machine takes the hub role and applies the profile.`);
   await saveMachineFields(context, { name, role: "hub" });
   const code = await context.apply();
   if (code !== 0) return context.print("The change is saved. Fix what it says above, then run hedge apply."), code;
@@ -76,13 +77,12 @@ async function placeHere(context: HubContext, name: string, profile: Profile, up
 
 function failedPushGuidance(dir: string, name: string, upstream: string, failure: string, branch: string | undefined) {
   const git = `git -C ${quote(dir)}`;
-  const push = branch === undefined ? `${git} push` : `${git} push origin ${quote(`HEAD:refs/heads/${branch}`)}`;
-  const rerun = branch === undefined ? "hedge hub here" : `hedge hub here ${name} --branch ${quote(branch)}`;
   const pullHint = ` Run git -C ${dir} pull --rebase, then try again.`;
   const reason = failure.endsWith(` ${bothChanged(dir, "its remote")}${pullHint}`) ? failure.slice(0, -pullHint.length) : failure.replace(/ Fix that, then try again\.$/, "");
   const mayHold = `The push failed, but the remote may hold the commit anyway, because git can report a failure after the remote takes a push. ${dir} holds a commit that names ${name} the hub. See it with ${git} log ${quote(`${upstream}..HEAD`)}.`;
-  const drop = `drop the commit with ${git} reset --keep @{upstream}, which also takes its changes out of the files, and run ${rerun} again, which pulls the remote and checks the hub again`;
-  return `${reason} ${mayHold} Then take one of two ways out: ${drop}; or fix what stopped the push, push the commit with ${push}, and run hedge apply, which saves the hub role. When the remote has changes that ${dir} lacks, take the first way: its rerun checks the hub again, and a pull would not.`;
+  const drop = `drop the commit with ${git} reset --keep @{upstream}, which also takes its changes out of the files`;
+  if (branch !== undefined) return `${reason} ${mayHold} Fix what stopped the push, ${drop}, then run hedge hub place ${name} again on the machine you placed the hub from. It checks the hub, the branch and the profile again.`;
+  return `${reason} ${mayHold} Then take one of two ways out: ${drop}, and run hedge hub here again, which pulls the remote and checks the hub again; or fix what stopped the push, push the commit with ${git} push, and run hedge apply, which saves the hub role. When the remote has changes that ${dir} lacks, take the first way: its rerun checks the hub again, and a pull would not.`;
 }
 
 async function saveMachineFields(context: HubContext, fields: { name: string; role?: "hub" }) {
@@ -127,13 +127,21 @@ async function otherPlace(git: GitRunner, dir: string, branch: string, repo: str
   const otherBranch = `✗ ${dir} ${now}, not ${branch} on origin, so hedge hub here would name the hub on another branch than your other machines read.`;
   if (tracked?.branch === branch && tracked.remote !== "origin") return `${otherBranch} Point it at origin with git -C ${quote(dir)} branch --set-upstream-to ${quote(`origin/${branch}`)}, then run hedge hub here again. Nothing changed.`;
   if (tracked?.remote !== "origin" || tracked.branch !== branch) return `${otherBranch} Switch it with git -C ${quote(dir)} switch ${quote(branch)}, then run hedge hub here again. Nothing changed.`;
-  const [urls, pushUrls, prefix] = await Promise.all([git(["config", "--get-all", "remote.origin.url"]), git(["config", "--get-all", "remote.origin.pushurl"]), git(["rev-parse", "--show-prefix"])]);
+  const [urls, fetchUrls, pushUrls, prefix] = await Promise.all([git(["config", "--get-all", "remote.origin.url"]), git(["remote", "get-url", "--all", "origin"]), git(["remote", "get-url", "--push", "--all", "origin"]), git(["rev-parse", "--show-prefix"])]);
   const [url, ...moreUrls] = urls.ok ? urls.output.split("\n") : [];
+  const fetchFrom = fetchUrls.ok ? fetchUrls.output : "";
   const pushTo = pushUrls.ok ? pushUrls.output.split("\n") : [];
-  if (!url || moreUrls.length || pushTo.some((address) => address !== url)) return `✗ origin in ${dir} pushes to more than one address, or to another address than it fetches from, so hedge hub here cannot tell where the hub would land. Nothing changed.`;
-  if (repo !== undefined && !sameRepo(url, repo)) return `✗ ${dir} holds the profile ${repoName(url)}, not ${repoName(repo)}, so hedge hub here would name the hub in another profile. Nothing changed.`;
+  if (!url || moreUrls.length || !fetchFrom || !pushTo.every((address) => destination(address) === destination(fetchFrom))) return `✗ origin in ${dir} pushes to more than one address, or to another address than it fetches from, so hedge hub here cannot tell where the hub would land. Nothing changed.`;
+  const named = githubRepo(url);
+  if (repo !== undefined && named === undefined) return `✗ origin in ${dir} is not a GitHub repository that Hedge can name, so hedge hub here cannot tell which profile it holds. Nothing changed.`;
+  if (repo !== undefined && named?.toLowerCase() !== repo.toLowerCase()) return `✗ ${dir} holds the profile ${named}, not ${repo}, so hedge hub here would name the hub in another profile. Nothing changed.`;
   if (!prefix.ok || prefix.output) return `✗ ${dir} is not the top folder of its Git repository, so hedge hub here cannot tell which profile your other machines read. Nothing changed.`;
   return undefined;
+}
+
+function destination(url: string) {
+  const repo = githubRepo(url);
+  return repo === undefined ? url : `github.com/${repo.toLowerCase()}`;
 }
 
 async function upstreamGuess(git: ReturnType<typeof defaultGit>) {

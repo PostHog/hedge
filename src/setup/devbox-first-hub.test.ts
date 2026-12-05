@@ -176,6 +176,14 @@ describe("hedge machine add in a Hedge without a hub", () => {
     expect(away.output).toEndWith(fetchFailed(await profileDir(gone)));
   });
 
+  test("a closed-input add whose origin has two addresses says Hedge cannot tell whether a hub is named, since a fetch and a push could reach different profiles", async () => {
+    const home = await hedgeWithoutHub();
+    const dir = await profileDir(home);
+    const result = await add(home, "node-2", [], { interactive: false, duringAdd: () => spawnGit(dir, "config", "--add", "remote.origin.url", "https://github.com/nora/other-hedge").then(() => undefined) });
+    expect(result.code).toBe(0);
+    expect(result.output).toEndWith(`${added}\n${cannotTell}: ${dir} has no single GitHub address for origin, so Hedge cannot tell which hub your other machines read.`);
+  });
+
   const unreadable: Array<[string, (answers: Record<string, unknown>) => Record<string, unknown> | string]> = [
     ["holds no object", () => "null\n"],
     ["lists devboxes as a string", (answers) => ({ ...answers, devboxes: "node-2" })],
@@ -371,18 +379,34 @@ describe("hedge hub place", () => {
     expect(boxMachineFile(home, "node-2").role).toBe("hub");
     const again = await hedge(home, ["hub", "place", "node-2"], box);
     expect(again.code).toBe(0);
-    expect(again.output).toStartWith("\n▶ Make node-2 your hub\n· node-2 is your hub already, so Hedge applies your profile there, in case an earlier placement stopped before its apply.\n");
+    expect(again.output).toStartWith("\n▶ Make node-2 your hub\n· node-2 is your hub already, so Hedge runs hedge hub here there again, in case an earlier placement stopped before its apply.\n· Your profile names node-2 the hub already, so this machine takes the hub role and applies the profile.\n");
     expect(again.output).toEndWith(placedNow);
   });
 
-  test("a hub whose placement stopped before its apply gets the apply again, and a failed apply names the retry", async () => {
+  test("a hub that the profile names but whose machine never took the hub role gets the role and the apply from the guarded hedge hub here there", async () => {
     const home = await hedgeWithoutHub();
     const box = realNode(home);
     expect((await hedge(home, ["machine", "add", "node-2"], box, ["n"])).code).toBe(0);
     await publishHub(home, "node-2");
-    const exec = box.machine.exec;
-    box.machine.exec = async (command, options) => command[0] === "ssh" && command.at(-1)?.includes(" hedge apply") ? { code: 1, output: "✗ Something stopped the apply.\n", stdout: "" } : exec(command, options);
-    expect(await hedge(home, ["hub", "place", "node-2"], box)).toMatchObject({ code: 1, output: "\n▶ Make node-2 your hub\n· node-2 is your hub already, so Hedge applies your profile there, in case an earlier placement stopped before its apply.\n✗ Something stopped the apply.\n✗ hedge apply on node-2 exited with 1. Fix what it says above, then run hedge hub place node-2 here." });
+    expect(boxMachineFile(home, "node-2").role).not.toBe("hub");
+    const placed = await hedge(home, ["hub", "place", "node-2"], box);
+    expect(placed.code).toBe(0);
+    expect(placed.output).toStartWith("\n▶ Make node-2 your hub\n· node-2 is your hub already, so Hedge runs hedge hub here there again, in case an earlier placement stopped before its apply.\n");
+    expect(placed.output).toEndWith(placedNow);
+    expect(boxMachineFile(home, "node-2").role).toBe("hub");
+  });
+
+  test("a hub named on origin whose machine now tracks another branch gets no apply and no change", async () => {
+    const home = await hedgeWithoutHub();
+    const box = realNode(home);
+    expect((await hedge(home, ["machine", "add", "node-2"], box, ["n"])).code).toBe(0);
+    await publishHub(home, "node-2");
+    const nodeProfile = join(boxHome(home, "node-2"), ".local/share/hedge/profile");
+    await spawnGit(nodeProfile, "switch", "-q", "-c", "team");
+    const placed = await hedge(home, ["hub", "place", "node-2"], box);
+    expect(placed.code).toBe(1);
+    expect(placed.output).toContain(`✗ ${nodeProfile} has no upstream branch, so hedge hub here cannot tell what its remote holds.`);
+    expect(boxMachineFile(home, "node-2").role).not.toBe("hub");
   });
 
   test("refuses a machine that another machine took out of the profile on origin, though this checkout still lists it", async () => {
@@ -409,14 +433,16 @@ describe("hedge hub place", () => {
     expect((await pushedAnswers(home)).hub).toBeUndefined();
   });
 
-  test("refuses a machine whose add stopped before it was done", async () => {
+  test("refuses a machine whose add stopped before it was done, and names no hub", async () => {
     const home = await hedgeWithoutHub();
-    expect((await add(home, "node-2", ["n"])).code).toBe(0);
-    const saved = (await loadMachine(home))!;
-    await saveMachine(home, { ...saved, setup: { ...saved.setup, done: (saved.setup?.done ?? []).filter((id) => id !== "devbox:node-2:link") } });
-    const { box, placed } = machineThatPlaces(home, async () => 0);
+    const box = realNode(home);
+    const exec = box.machine.exec;
+    box.machine.exec = async (command, options) => command.join(" ").includes("t3 pair") ? { code: 1, output: "", stdout: "" } : exec(command, options);
+    expect((await hedge(home, ["machine", "add", "node-2"], box, ["n"])).code).not.toBe(0);
+    box.machine.exec = exec;
     expect(await hedge(home, ["hub", "place", "node-2"], box)).toMatchObject({ code: 1, output: "✗ node-2 is not added yet. Run hedge machine add node-2 to finish adding it." });
-    expect(placed).toEqual([]);
+    expect((await pushedAnswers(home)).hub).toBeUndefined();
+    expect(boxMachineFile(home, "node-2").role).not.toBe("hub");
   });
 
   test("refuses a machine that is not added yet, and places nothing", async () => {

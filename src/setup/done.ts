@@ -196,4 +196,8 @@ export function repoName(url: string) {
   return url.replace(/^.*github\.com[:/]/, "").replace(/\.git$/, "");
 }
 
+export function githubRepo(url: string) {
+  return /^(?:https:\/\/(?:[^@/]+@)?github\.com\/|ssh:\/\/(?:[^@/]+@)?github\.com(?::\d+)?\/|(?:[^@/:]+@)?github\.com:)([A-Za-z0-9-]+\/[A-Za-z0-9._-]+?)(?:\.git)?\/?$/i.exec(url)?.[1];
+}
+
 export const sameRepo = (one: string, other: string) => repoName(one).toLowerCase() === repoName(other).toLowerCase();
