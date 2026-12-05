@@ -94,10 +94,12 @@ Before each run, Hedge checks the launcher and every folder on its way. It
 checks each path before the paths below it, so it never looks through a
 link:
 
-- `HOME` is an absolute path that names the home's real folder, with no link
-  in it. A trailing slash is fine. Hedge does not resolve a relative `HOME`,
-  or one that holds a link, on its own: the line says to set `HOME` to the
-  real path, such as `/Users/<you>`.
+- `HOME` is the real path of the home folder, spelled as the file system
+  resolves it: absolute, with no link, `.` or `..` in it. A trailing slash
+  is fine. Hedge does not resolve any other spelling on its own, also not
+  one that reaches the same folder, and refuses a `HOME` that names no
+  folder: the line says to set `HOME` to the real path, such as
+  `/Users/<you>`.
 - `~/.t3`, `~/.t3/bin` and `~/.t3/bin/t3` are not links. `~/.t3` and
   `~/.t3/bin` are folders, and `~/.t3/bin/t3` is a regular file that its
   owner may run and that has no other name, which a hard link would give it.

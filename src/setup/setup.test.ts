@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { git, isolateGit, tempDirs } from "../testing/git.ts";
@@ -36,7 +36,7 @@ describe("hedge setup questions", () => {
   });
 
   test("on a Mac, saves the mac role, offers a devbox, and sets up this Mac", async () => {
-    const home = temp.make("home-");
+    const home = realpathSync(temp.make("home-"));
     const result = await hedgeSetup(home, [], ["", "", ""], undefined, undefined, 0, "darwin");
     expect(result.code).toBe(0);
     expect(result.output).toContain("▶ Set up this Mac: hedge apply installs your packs");
@@ -47,7 +47,7 @@ describe("hedge setup questions", () => {
   });
 
   test("on a Mac, takes the T3 Code app's t3 in ~/.t3/bin though no t3 is on PATH", async () => {
-    const home = temp.make("home-");
+    const home = realpathSync(temp.make("home-"));
     mkdirSync(join(home, ".t3/bin"), { recursive: true, mode: 0o755 });
     writeFileSync(join(home, ".t3/bin/t3"), "#!/bin/sh\n", { mode: 0o755 });
     const result = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home, {}, { missing: ["t3"] }), undefined, 0, "darwin");
@@ -56,7 +56,7 @@ describe("hedge setup questions", () => {
   });
 
   test("on a Mac without the T3 Code app's t3 in ~/.t3/bin, stops at the first step and says to open the app once", async () => {
-    const home = temp.make("home-");
+    const home = realpathSync(temp.make("home-"));
     const result = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home, {}, { missing: ["t3"] }), undefined, 0, "darwin");
     expect(result.code).toBe(1);
     expect(result.output).not.toContain("Sign in to GitHub");
@@ -65,7 +65,7 @@ describe("hedge setup questions", () => {
   });
 
   test("on a Mac, a t3 on PATH does not stand in for an app launcher in ~/.t3/bin that does not run", async () => {
-    const home = temp.make("home-");
+    const home = realpathSync(temp.make("home-"));
     mkdirSync(join(home, ".t3/bin"), { recursive: true, mode: 0o755 });
     writeFileSync(join(home, ".t3/bin/t3"), "#!/bin/sh\n", { mode: 0o644 });
     const result = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home), undefined, 0, "darwin");
@@ -74,7 +74,7 @@ describe("hedge setup questions", () => {
   });
 
   test("on a Mac, a linked T3 home stops setup, names the link, and gives no step that would leave its projects behind", async () => {
-    const home = temp.make("home-");
+    const home = realpathSync(temp.make("home-"));
     const other = temp.make("other-");
     mkdirSync(join(other, "bin"), { recursive: true, mode: 0o755 });
     writeFileSync(join(other, "bin/t3"), "#!/bin/sh\n", { mode: 0o755 });
@@ -87,7 +87,7 @@ describe("hedge setup questions", () => {
   });
 
   test("on a Mac, a ~/.t3/bin that other accounts can write stops setup at its first step and names the folder to fix", async () => {
-    const home = temp.make("home-");
+    const home = realpathSync(temp.make("home-"));
     mkdirSync(join(home, ".t3/bin"), { recursive: true, mode: 0o755 });
     writeFileSync(join(home, ".t3/bin/t3"), "#!/bin/sh\n", { mode: 0o755 });
     chmodSync(join(home, ".t3/bin"), 0o777);
@@ -106,7 +106,7 @@ describe("hedge setup questions", () => {
   };
 
   test("on a Mac, setup checks the launcher again on a later run, though its first step was done, and leaves the profile unfetched", async () => {
-    const home = temp.make("home-");
+    const home = realpathSync(temp.make("home-"));
     mkdirSync(join(home, ".t3/bin"), { recursive: true, mode: 0o755 });
     writeFileSync(join(home, ".t3/bin/t3"), "#!/bin/sh\n", { mode: 0o755 });
     expect((await hedgeSetup(home, [], ["", "", ""], fakeMachine(home), undefined, 0, "darwin")).code).toBe(0);
@@ -119,7 +119,7 @@ describe("hedge setup questions", () => {
   });
 
   test("on a Mac whose profile hedge apply --profile saved with no setup step done, setup checks the launcher and leaves the profile unfetched", async () => {
-    const home = temp.make("home-");
+    const home = realpathSync(temp.make("home-"));
     mkdirSync(join(home, ".t3/bin"), { recursive: true, mode: 0o755 });
     writeFileSync(join(home, ".t3/bin/t3"), "#!/bin/sh\n", { mode: 0o755 });
     expect((await hedgeSetup(home, [], ["", "", ""], fakeMachine(home), undefined, 0, "darwin")).code).toBe(0);

@@ -161,7 +161,7 @@ test("on a Mac, a ~/.t3/bin that is a file, or a ~/.t3 Hedge cannot read, stops 
   standInT3(join(real, ".t3/bin/t3"));
   const alias = join(temp.make("alias-"), "home");
   symlinkSync(real, alias);
-  expect(await localMachine({ os: "darwin", home: alias, env: { HOME: alias, PATH: "/usr/bin:/bin" } }).exec(["t3", "--version"])).toMatchObject({ code: 127, output: "Hedge runs no ~/.t3/bin/t3, because HOME is not the real path of your home folder. Set HOME to that path, such as /Users/<you>.\n" });
+  expect(await localMachine({ os: "darwin", home: alias, env: { HOME: alias, PATH: "/usr/bin:/bin" } }).exec(["t3", "--version"])).toMatchObject({ code: 127, output: "Hedge runs no ~/.t3/bin/t3, because HOME is not the real path of your home folder. Set HOME to that path, such as /Users/<you>, with no link, . or .. in it.\n" });
   expect(existsSync(join(real, ".t3/userdata/cli-homes"))).toBe(false);
 });
 

@@ -1608,7 +1608,7 @@ describe("T3 on a Mac", () => {
     expect(refusals(report)).toEqual([]);
   });
 
-  test("on a Mac, adds no project and names HOME when HOME is relative or goes back up through a link", async () => {
+  test("on a Mac, adds no project, writes no setting, and names HOME when HOME is relative, goes back up through a link, or names a missing folder", async () => {
     const home = homeWithCode();
     appLauncherFor(join(home, ".t3"), appCli(temp.make("app-")));
     mkdirSync(join(home, "deep"));
@@ -1617,14 +1617,14 @@ describe("T3 on a Mac", () => {
     const before = process.cwd();
     process.chdir(join(home, ".."));
     try {
-      for (const given of [basename(home), `${join(elsewhere, "link")}/..`]) {
-        const report = await apply(plan("darwin", [], [job("~/code")]), { home: given, adapters: [adapterWith(realRunner({ PATH: "/usr/bin:/bin" }))] });
-        expect(report.findings).toEqual([{ id: "t3:home", pack: "engine", say: "Hedge runs no ~/.t3/bin/t3, because HOME is not the real path of your home folder. Set HOME to that path, such as /Users/<you>.", repair: "human" }]);
+      for (const given of [basename(home), `${join(elsewhere, "link")}/..`, `${home}/absent/..`]) {
+        const report = await apply(plan("darwin", base, [job("~/code")]), { home: given, adapters: [adapterWith(realRunner({ PATH: "/usr/bin:/bin" }))] });
+        expect(report.findings).toEqual([{ id: "t3:home", pack: "engine", say: "Hedge runs no ~/.t3/bin/t3, because HOME is not the real path of your home folder. Set HOME to that path, such as /Users/<you>, with no link, . or .. in it.", repair: "human" }]);
       }
     } finally {
       process.chdir(before);
     }
-    expect(existsSync(join(home, ".t3/userdata/cli-calls"))).toBe(false);
+    expect([existsSync(join(home, ".t3/userdata/cli-calls")), existsSync(join(home, settingsFile))]).toEqual([false, false]);
   });
 
   test("keeps a launcher written for another T3 home, and a T3 home and dev server the session leaks, on this home's T3 Code", async () => {

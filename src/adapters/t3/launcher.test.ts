@@ -69,14 +69,16 @@ describe("the T3 Code app's launcher on a Mac", () => {
     expect([await runT3(home), await runT3(`${home}/`)]).toEqual([{ code: 0, ran, said: "" }, { code: 0, ran, said: "" }]);
   });
 
-  test("refuses a HOME that is relative, is a link, or goes back up through a link, and runs nothing", async () => {
+  test("refuses a HOME that is relative, is a link, or holds . or .., even when it reaches the same folder, and runs nothing", async () => {
     const home = homeWithLauncher();
     mkdirSync(join(home, "deep"), { mode: 0o755 });
     const elsewhere = temp.make("alias-");
     symlinkSync(home, join(elsewhere, "home"));
     symlinkSync(join(home, "deep"), join(elsewhere, "deep"));
-    const alias = refused("Hedge runs no ~/.t3/bin/t3, because HOME is not the real path of your home folder. Set HOME to that path, such as /Users/<you>.");
-    expect([await runT3(relative(process.cwd(), home)), await runT3(join(elsewhere, "home")), await runT3(`${join(elsewhere, "deep")}/..`)]).toEqual([alias, alias, alias]);
+    const alias = refused("Hedge runs no ~/.t3/bin/t3, because HOME is not the real path of your home folder. Set HOME to that path, such as /Users/<you>, with no link, . or .. in it.");
+    symlinkSync(join(home, "deep"), join(home, "inside"));
+    const spellings = [relative(process.cwd(), home), join(elsewhere, "home"), `${join(elsewhere, "deep")}/..`, `${home}/inside/..`, `${home}/absent/..`, `${home}/.`];
+    expect(await Promise.all(spellings.map((spelling) => runT3(spelling)))).toEqual(spellings.map(() => alias));
   });
 
   test("runs it below a root-owned sticky folder that every account can write, such as /tmp", async () => {
@@ -224,10 +226,10 @@ describe("the T3 Code app's launcher on a Mac", () => {
   });
 
   test("takes a home that is not a folder, or a ~/.t3 that is a file, as missing", async () => {
-    const file = join(temp.make("file-"), "home");
+    const file = join(realpathSync(temp.make("file-")), "home");
     writeFileSync(file, "", { mode: 0o644 });
     const home = realpathSync(temp.make("home-"));
     writeFileSync(join(home, ".t3"), "", { mode: 0o644 });
-    expect([await runT3(file), await runT3(join(file, "gone")), await runT3(home)]).toEqual([missing, missing, missing]);
+    expect([await runT3(file), await runT3(home)]).toEqual([missing, missing]);
   });
 });
