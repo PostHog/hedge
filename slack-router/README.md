@@ -57,4 +57,4 @@ The router sends a WebSocket ping on every hub socket every 30 seconds, so a pro
 
 A host that builds on each push should track a release branch that only a reviewed pull request moves, never `main`. The image builds from the repository root with `slack-router/Dockerfile`.
 
-Tests drive the real router in process. `test-hub.ts` is a test hub client, and `fake-slack.ts` sends signed events the way Slack does. A hub's own tests can use both. `startFakeSlackApi` in `fake-slack.ts` answers Slack's OAuth code exchange. `test-router-process.ts` runs a router in its own process, so a test can read that process's heap.
+Tests drive the real router in process. `test-hub.ts` is a test hub client, and `fake-slack.ts` sends signed events the way Slack does. A hub's own tests can use both. `startFakeSlackApi` in `fake-slack.ts` answers Slack's OAuth code exchange. `test-router-process.ts` runs a router in its own process against a fake Slack API, so a test can read everything that process writes to stdout and stderr.
