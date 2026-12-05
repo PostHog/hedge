@@ -118,8 +118,6 @@ export async function trackedBranch(git: GitRunner): Promise<{ remote: string; b
   return upstream.ok && remote && ref?.startsWith("refs/heads/") ? { remote, branch: ref.slice("refs/heads/".length) } : undefined;
 }
 
-export const validBranch = (branch: string) => /^\w[\w./-]*$/.test(branch) && !branch.includes("..");
-
 export async function rebaseNonProfileChanges(dir: string, remoteRef?: string, git: GitRunner = defaultGit(dir)) {
   const fetchArgs = remoteRef ? ["fetch", "-q", "origin", remoteRef] : ["fetch", "-q"];
   if (!(await git(fetchArgs)).ok) return false;
@@ -131,12 +129,13 @@ export async function rebaseNonProfileChanges(dir: string, remoteRef?: string, g
   return false;
 }
 
-export async function pushProfile(dir: string) {
-  const pushed = await run(dir, "git", "push", "-q");
+export async function pushProfile(dir: string, branch?: string) {
+  const push = ["git", "push", "-q", ...(branch === undefined ? [] : ["origin", `HEAD:refs/heads/${branch}`])];
+  const pushed = await run(dir, ...push);
   if (pushed.ok) return;
   if (!pushedBehind(pushed.stderr)) throw pushFailed(dir, pushed.stderr);
   if (!(await rebaseNonProfileChanges(dir))) throw pushFailed(dir, pushed.stderr);
-  const retried = await run(dir, "git", "push", "-q");
+  const retried = await run(dir, ...push);
   if (!retried.ok) throw pushFailed(dir, retried.stderr);
 }
 

@@ -1,12 +1,12 @@
 import { basename } from "node:path";
 import { quote } from "../hub/ssh.ts";
 import { legacyProfileFileName, profileFileName } from "../legacy.ts";
-import { bothChanged, defaultGit, type GitRunner, hubHolder, loadMachine, loadProfile, ProfileError, pullAnswers, pullProfile, pushProfile, saveAnswers, saveMachine, trackedBranch, validBranch, validHost } from "../profile/profile.ts";
+import { bothChanged, defaultGit, type GitRunner, hubHolder, loadMachine, loadProfile, ProfileError, pullAnswers, pullProfile, pushProfile, saveAnswers, saveMachine, trackedBranch, validHost } from "../profile/profile.ts";
 import type { Profile } from "../pack/types.ts";
 import { FlagError } from "../setup/flags.ts";
 import type { ChangeContext } from "./change.ts";
 
-const usage = "usage: hedge hub here [<ssh name>] [--branch <branch>], or hedge hub status";
+const usage = "usage: hedge hub here [<ssh name>] [--branch <branch>], hedge hub place <ssh name>, or hedge hub status";
 
 type HubContext = ChangeContext & { home: string };
 
@@ -18,6 +18,7 @@ export async function hubCommand(args: string[], context: HubContext): Promise<n
     context.print(context.profile.hub ? `The hub: ${context.profile.hub}.` : "The hub: not named. Run hedge hub here on the machine that should be the hub.");
     return 0;
   }
+  if (action === "place") return await placeOnMachine(given, context);
   const { branch, rest } = branchFlag(given);
   const [name = machine.name, ...extra] = rest;
   if (action !== "here" || !name || extra.length || !validHost(name)) throw new FlagError(usage);
@@ -27,6 +28,7 @@ export async function hubCommand(args: string[], context: HubContext): Promise<n
     const upstream = await git(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]);
     if (!upstream.ok) return context.print(`✗ ${dir} has no upstream branch, so hedge hub here cannot tell what its remote holds. Set one with git -C ${quote(dir)} branch --set-upstream-to ${quote(await upstreamGuess(git))}, then run hedge hub here again. Nothing changed.`), 1;
     if (branch !== undefined) {
+      if (!(await isBranchName(git, branch))) throw new FlagError(usage);
       const wrongBranch = await otherBranch(git, dir, branch);
       if (wrongBranch) return context.print(wrongBranch), 1;
     }
@@ -44,14 +46,14 @@ export async function hubCommand(args: string[], context: HubContext): Promise<n
     const hubRole = (await loadMachine(context.home))?.role === "hub";
     if (hub && thisHub && !hubRole) return context.print(profile.hub ? `✗ The profile names ${name} the hub already, and this machine's file does not hold the hub role. If this is ${name} and a hedge hub here stopped after its push, run hedge apply; it saves the role. ${pulled}` : `✗ The Hub pack's hub.alias names ${name} the hub already, and this machine's file does not hold the hub role. ${pulled}`), 1;
     if (hub && !thisHub) return context.print(`✗ ${hub} is the hub already, and moving an existing hub is not supported yet. The hub stays ${hub}. ${pulled}`), 1;
-    return await placeHere(context, name, profile, upstream.output);
+    return await placeHere(context, name, profile, upstream.output, branch);
   } catch (error) {
     if (error instanceof ProfileError) return context.print(`✗ ${error.message}`), 1;
     throw error;
   }
 }
 
-async function placeHere(context: HubContext, name: string, profile: Profile, upstream: string) {
+async function placeHere(context: HubContext, name: string, profile: Profile, upstream: string, branch: string | undefined) {
   const { machine } = context.plan;
   const dir = context.profileDir;
   const answers = { hub: name, systems: { ...profile.systems, [name]: machine.os } };
@@ -59,7 +61,7 @@ async function placeHere(context: HubContext, name: string, profile: Profile, up
   if (hubHolder(await loadProfile(dir)) !== hubHolder(profile)) throw new ProfileError(`${dir} changed while hedge hub here ran. Run hedge hub here again.`);
   await saveMachineFields(context, { name });
   const committed = await saveAnswers(dir, answers);
-  try { await pushProfile(dir); }
+  try { await pushProfile(dir, branch); }
   catch (error) {
     if (!(error instanceof ProfileError) || !committed) throw error;
     throw new ProfileError(failedPushGuidance(dir, name, upstream, error.message));
@@ -85,19 +87,36 @@ async function saveMachineFields(context: HubContext, fields: { name: string; ro
   await saveMachine(context.home, { ...((await loadMachine(context.home)) ?? context.plan.machine), profileDir: context.profileDir, ...fields });
 }
 
+async function placeOnMachine(args: string[], context: HubContext) {
+  const [host, ...extra] = args;
+  if (!host || extra.length || !validHost(host)) throw new FlagError(usage);
+  const here = context.plan.machine;
+  if (host === here.name) return context.print(`✗ ${host} is this machine. Run hedge hub here to make it the hub.`), 1;
+  if (!(context.profile.devboxes ?? []).includes(host)) return context.print(`✗ ${host} is not one of your machines yet. Run hedge machine add ${host} first.`), 1;
+  const { placeFirstHub } = await import("../setup/first-hub.ts");
+  return await placeFirstHub({ terminal: { print: context.print }, machine: context.machine, here, host });
+}
+
 function branchFlag(args: string[]) {
   const at = args.indexOf("--branch");
   if (at < 0) return { rest: args };
   const branch = args[at + 1];
-  if (branch === undefined || !validBranch(branch) || args.indexOf("--branch", at + 1) >= 0) throw new FlagError(usage);
+  if (branch === undefined || args.indexOf("--branch", at + 1) >= 0) throw new FlagError(usage);
   return { branch, rest: args.toSpliced(at, 2) };
+}
+
+async function isBranchName(git: GitRunner, branch: string) {
+  const checked = await git(["check-ref-format", "--branch", branch]);
+  return !branch.startsWith("-") && checked.ok && checked.output.trim() === branch;
 }
 
 async function otherBranch(git: GitRunner, dir: string, branch: string) {
   const tracked = await trackedBranch(git);
-  if (tracked?.branch === branch) return undefined;
   const now = tracked ? `tracks ${tracked.branch} on ${tracked.remote}` : "tracks no branch of a remote";
-  return `✗ ${dir} ${now}, not ${branch}, so hedge hub here would name the hub on another branch than your other machines read. Switch it with git -C ${quote(dir)} switch ${quote(branch)}, then run hedge hub here again. Nothing changed.`;
+  if (tracked?.remote !== "origin" || tracked.branch !== branch) return `✗ ${dir} ${now}, not ${branch} on origin, so hedge hub here would name the hub on another branch than your other machines read. Switch it with git -C ${quote(dir)} switch ${quote(branch)}, then run hedge hub here again. Nothing changed.`;
+  const [fetchUrl, pushUrl] = await Promise.all([git(["remote", "get-url", "origin"]), git(["remote", "get-url", "--push", "origin"])]);
+  if (!fetchUrl.ok || fetchUrl.output.trim() !== pushUrl.output.trim()) return `✗ origin in ${dir} pushes to another address than it fetches from, so hedge hub here cannot tell where the hub would land. Nothing changed.`;
+  return undefined;
 }
 
 async function upstreamGuess(git: ReturnType<typeof defaultGit>) {

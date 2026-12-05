@@ -67,6 +67,8 @@ const usage = `Hedge: one setup for T3 Code, agents, and your workflows
   hedge hub here [<ssh name>] [--branch <branch>]
                      Make this machine the hub of your profile, when it names none yet.
                      With --branch, only when its profile tracks that branch
+  hedge hub place <ssh name>
+                     Make a machine you added the hub, when your profile names none yet
   hedge hub status   Show this machine's name and the hub
   hedge run <pack>/<id> [--repair]
                      Run a pack's service, test one of its checks, or run its repair
@@ -81,7 +83,7 @@ const usage = `Hedge: one setup for T3 Code, agents, and your workflows
   hedge <command>    Run a command that one of your packs ships`;
 
 const changes = { packs: packsCommand, settings: settingsCommand, set: setCommand };
-export const builtins: Record<string, string[]> = { apply: [], doctor: [], update: [], packs: [], settings: [], set: [], hub: ["here", "status"], devbox: ["add", "remove", "address"], machine: ["add", "remove", "address"], run: [], credential: [], setup: [], triage: [] };
+export const builtins: Record<string, string[]> = { apply: [], doctor: [], update: [], packs: [], settings: [], set: [], hub: ["here", "place", "status"], devbox: ["add", "remove", "address"], machine: ["add", "remove", "address"], run: [], credential: [], setup: [], triage: [] };
 
 
 export async function main(argv: string[], options: CliOptions): Promise<number> {
@@ -240,7 +242,7 @@ async function devbox(command: string, args: string[], options: CliOptions) {
 }
 
 function changesProfile(command: keyof typeof changes | "hub", args: string[]) {
-  return command === "set" || (command === "packs" && args.length > 0) || (command === "hub" && args[0] === "here");
+  return command === "set" || (command === "packs" && args.length > 0) || (command === "hub" && args[0] === "here" && !args.includes("--branch"));
 }
 
 function applyProfile(dir: string, options: CliOptions, skip: string[] = []) {
