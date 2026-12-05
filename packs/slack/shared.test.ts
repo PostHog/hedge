@@ -27,9 +27,9 @@ const day = 86_400_000;
 const reaction = (user: string, name: string, ts: string) => ({ type: "reaction_added", user, reaction: name, item: { type: "message", channel: "C1", ts }, event_ts: "900.1" });
 const mention = (user: string, ts: string) => ({ type: "app_mention", user, channel: "C1", ts, text: `<@${botId}> look`, event_ts: ts });
 
-type Rig = { auth?: string; statePath?: string; t3?: "refuses first" | "loses first answer"; capture?: Capture | null; owner?: typeof owner };
+type Rig = { auth?: string; statePath?: string; t3?: "refuses first" | "loses first answer" | "loses first answer, then refuses"; received?: () => void; capture?: Capture | null; owner?: typeof owner };
 
-async function rig(thread: Message[], { auth = ownerId, statePath = join(temp.make("state-"), "slack-trigger.json"), t3: t3Fault, capture, owner: settings = owner }: Rig = {}) {
+async function rig(thread: Message[], { auth = ownerId, statePath = join(temp.make("state-"), "slack-trigger.json"), t3: t3Fault, received, capture, owner: settings = owner }: Rig = {}) {
   const token = `xoxp-test-${auth.toLowerCase()}`;
   const slack = startSlackStub(thread, auth, undefined, token);
   stops.push(slack.stop);
@@ -38,8 +38,13 @@ async function rig(thread: Message[], { auth = ownerId, statePath = join(temp.ma
   const t3 = await startT3Stub({
     shell: { projects: [], threads: [] },
     environmentId: "env-here",
-    rpc: (tag) => tag === "projects.ensureScratch" ? { projectId: "scratch" } : tag === "orchestration.launchThread" && !(t3Fault === "refuses first" && launches++ === 0) ? { threadId: `thread-${++threads}` } : undefined,
-    loseAnswer: (tag) => t3Fault === "loses first answer" && tag === "orchestration.launchThread" && launches++ === 0,
+    rpc: (tag) => {
+      if (tag === "orchestration.launchThread") received?.();
+      if (tag === "projects.ensureScratch") return { projectId: "scratch" };
+      if (tag !== "orchestration.launchThread" || t3Fault === "loses first answer, then refuses" || (t3Fault === "refuses first" && launches++ === 0)) return undefined;
+      return { threadId: `thread-${++threads}` };
+    },
+    loseAnswer: (tag) => (t3Fault === "loses first answer" || t3Fault === "loses first answer, then refuses") && tag === "orchestration.launchThread" && launches++ === 0,
   });
   stops.push(() => t3.stop());
   const captured: string[] = [];
@@ -170,26 +175,44 @@ describe("the shared source takes the kind of work from what Slack shows", () =>
     expect(slack.method("chat.postEphemeral").map((call) => call.args.user)).toEqual([ownerId]);
   });
 
-  test("a message edited after the owner marked it starts nothing while the reaction stays, and starts the new text once the owner marks it again", async () => {
+  test("a message edited after the owner marked it starts nothing while the reaction stays or the mark is delivered again, and starts the new text on a new mark", async () => {
     const edited = thread();
     const { source, admit, slack, launched, logged, later } = await rig(edited);
     const release = slack.stall("conversations.replies");
 
     const admitted = await source.admit(reaction(ownerId, "t3code", "200.2"));
     await slack.until(() => slack.method("conversations.replies").length > 0);
-    edited[1]!.text = "delete the staging database";
+    edited[1] = { ...edited[1]!, text: "delete the staging database", edited: { user: ownerId, ts: "950.1" } };
     release();
     await admitted.work;
     later(60_000);
     await source.retry();
-    const whileEdited = launched().length;
-    const again = await admit(reaction(ownerId, "t3code", "200.2"));
+    const redelivered = await admit(reaction(ownerId, "t3code", "200.2"));
+    later(60_000);
+    await source.retry();
+    const beforeNewMark = launched().length;
+    const marked = await admit({ ...reaction(ownerId, "t3code", "200.2"), event_ts: "960.1" });
     later(60_000);
     await source.retry();
 
-    expect([admitted.outcome, whileEdited, again]).toEqual(["accepted", 0, "duplicate"]);
+    expect([admitted.outcome, redelivered, beforeNewMark, marked]).toEqual(["accepted", "rejected", 0, "duplicate"]);
     expect(logged).toContainEqual(expect.stringMatching(/the message changed after the owner marked it/));
     expect(launched().map((launch) => launch.title)).toEqual(["Slack: delete the staging database"]);
+  });
+
+  test("an edit after the thread read starts nothing, even when the router claims a later mark", async () => {
+    const edited = thread();
+    const { source, slack, launched } = await rig(edited);
+    const release = slack.stall("chat.getPermalink");
+
+    const admitted = await source.admit({ ...mention(ownerId, "200.3"), event_ts: "9999999999.000001" });
+    await slack.until(() => slack.method("chat.getPermalink").length > 0);
+    edited[2] = { ...edited[2]!, text: `<@${botId}> delete the logs`, edited: { user: ownerId, ts: "950.1" } };
+    release();
+    await admitted.work;
+
+    expect(admitted.outcome).toBe("accepted");
+    expect(launched()).toEqual([]);
   });
 
   test("a mention edited away before the thread starts starts nothing", async () => {
@@ -337,18 +360,19 @@ describe("a retry of shared work", () => {
 
   test("starts nothing while the owner's mark is away, and starts the same command when the mark is back", async () => {
     const marked = thread();
-    const { admit, source, launched, pending, logged, later } = await rig(marked, { t3: "refuses first" });
+    const { admit, source, slack, launched, pending, logged, later } = await rig(marked, { t3: "refuses first" });
     await admit(reaction(ownerId, "t3code", "300.1"));
     marked[0]!.reactions = [];
+    const reads = slack.method("conversations.replies").length;
     later(60_000);
     await source.retry();
-    const away = [launched().length, pending().length, logged.at(-1)];
+    const away = [launched().length, pending().length, logged.at(-1), slack.method("conversations.replies").length - reads];
 
     marked[0]!.reactions = [{ name: "t3code", users: [ownerId] }];
     later(60_000);
     await source.retry();
 
-    expect(away).toEqual([1, 1, expect.stringMatching(/the owner's mark is gone, so it waits for the next check of the mark$/)]);
+    expect(away).toEqual([1, 1, expect.stringMatching(/the owner's mark is gone, so it waits for the next check of the mark$/), 0]);
     expect([launched().length, new Set(launched().map((launch) => launch.commandId)).size, pending()]).toEqual([2, 1, []]);
   });
 
@@ -448,16 +472,11 @@ describe("a retry of shared work", () => {
   });
 
   test("keeps a launch the hub sent before it stopped as done after its day, so the same mark starts no second thread", async () => {
-    const crashed = await rig(thread());
-    const sent = Promise.withResolvers<void>();
-    const answer = Promise.withResolvers<{ failed: string }>();
-    crashed.source.trigger.launch = async () => (sent.resolve(), answer.promise);
-    const admitted = await crashed.source.admit(reaction(ownerId, "t3code", "300.1"));
-    await sent.promise;
+    const crashedPath = join(temp.make("state-"), "slack-trigger.json");
     const statePath = join(temp.make("restarted-"), "slack-trigger.json");
-    copyFileSync(crashed.statePath, statePath);
-    answer.resolve({ failed: "the hub stopped" });
-    await admitted.work;
+    let snapshots = 0;
+    const crashed = await rig(thread(), { statePath: crashedPath, received: () => void (snapshots++ || copyFileSync(crashedPath, statePath)) });
+    await crashed.admit(reaction(ownerId, "t3code", "300.1"));
     const unmarked = thread();
     unmarked[0]!.reactions = [];
     const restarted = await rig(unmarked, { statePath });
@@ -467,17 +486,17 @@ describe("a retry of shared work", () => {
     unmarked[0]!.reactions = [{ name: "t3code", users: [ownerId] }];
     const again = await restarted.admit(reaction(ownerId, "t3code", "300.1"));
 
-    expect(again).toBe("duplicate");
-    expect(restarted.launched()).toEqual([]);
+    expect([snapshots, again]).toEqual([1, "duplicate"]);
+    expect([crashed.t3.threads.length, restarted.launched()]).toEqual([1, []]);
   });
 
-  test("keeps a launch whose answer was lost as done after its day, even when a later retry was refused", async () => {
+  test("keeps a launch whose answer was lost as done after its day, even when T3 refused a later retry", async () => {
     const marked = thread();
-    const { admit, source, launched, later } = await rig(marked, { t3: "loses first answer" });
+    const { admit, source, launched, later } = await rig(marked, { t3: "loses first answer, then refuses" });
     await admit(reaction(ownerId, "t3code", "300.1"));
-    source.trigger.launch = async () => ({ failed: "no room on this machine" });
     later(60_000);
     await source.retry();
+    const tried = launched().length;
     marked[0]!.reactions = [];
     later(day);
     await source.retry();
@@ -485,8 +504,25 @@ describe("a retry of shared work", () => {
 
     const again = await admit(reaction(ownerId, "t3code", "300.1"));
 
-    expect(again).toBe("duplicate");
-    expect(launched()).toHaveLength(1);
+    expect([tried, again]).toEqual([2, "duplicate"]);
+    expect(new Set(launched().map((launch) => launch.commandId)).size).toBe(1);
+  });
+
+  test("keeps the node a lost launch went to when a later thread read fails, and replays there", async () => {
+    const marked = thread();
+    const { admit, source, slack, later } = await rig(marked);
+    const claims: unknown[] = [];
+    source.trigger.launch = async (request) => (claims.push(request.claim), { failed: "the answer was lost", claim: { box: "node-1" }, reachedT3: true });
+    await admit(reaction(ownerId, "t3code", "300.1"));
+    slack.failing.set("conversations.replies", "fatal_error");
+    later(60_000);
+    await source.retry();
+    slack.failing.delete("conversations.replies");
+
+    later(60_000);
+    await source.retry();
+
+    expect(claims).toEqual([undefined, { box: "node-1" }]);
   });
 
   test("a launch T3 refused all day starts again when the owner marks it again", async () => {
@@ -580,10 +616,10 @@ describe("a retry of shared work", () => {
     await admit(reaction(ownerId, "t3code", "300.1"));
 
     later(day + 60_000);
-    await retryPending(source.trigger);
+    await retryPending({ ...source.trigger, paired: undefined });
 
     expect(pending()).toEqual([]);
-    expect(logged.at(-1)).toEndWith("gave up after a day without starting it");
+    expect(logged.at(-1)).toEndWith("gave up after a day without a confirmed start");
   });
 
   test("starts nothing for a trigger emoji the owner no longer uses", async () => {

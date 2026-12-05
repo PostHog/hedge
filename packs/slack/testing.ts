@@ -1,4 +1,4 @@
-export type Message = { user: string; ts: string; text: string; files?: Array<{ id: string; title?: string; filetype?: string; permalink?: string }>; reactions?: Array<{ name: string; users: string[] }> };
+export type Message = { user: string; ts: string; text: string; edited?: { user: string; ts: string }; files?: Array<{ id: string; title?: string; filetype?: string; permalink?: string }>; reactions?: Array<{ name: string; users: string[] }> };
 type Envelope = Record<string, unknown>;
 
 export function startSlackStub(thread: Message[], ownerId: string, appTokens?: Set<string>, userToken?: string) {
