@@ -22,7 +22,7 @@ export type Capture = (input: { source: string; material: string; canvases: stri
 export type Route = { host: string; id: string; title: string; message: string };
 export type Shared = { sent: (Route & { link?: string })[]; failed: { route: Route; error: string }[] };
 export type Share = (note: { title: string; url: string; text: string }, sentBefore: Route[]) => Promise<Shared>;
-type Pending = { trigger: Trigger; since: number; commandId: string; told?: true; claim?: Claim; reachedT3?: true; unanswered?: true; next?: Trigger; nextSince?: number };
+type Pending = { trigger: Trigger; since: number; commandId: string; told?: true; claim?: Claim; reachedT3?: true; dispatched?: true; next?: Trigger; nextSince?: number };
 type Followed = { channel: string; threadTs: string; latestTs: string; failures: number; wisprLookAt?: number; shared?: Route[]; marks?: string[]; markedBy?: string };
 type WisprLook = "plan" | "keep" | "drop";
 type State = { handled: Record<string, number>; pending: Record<string, Pending>; followed: Record<string, Followed>; next?: number };
@@ -65,6 +65,7 @@ const sameOwner = (one: Mark, other: { team: string; user: string }) => one.team
 export const keyOf = (trigger: Trigger) => (trigger.mark ? markKeyOf(trigger) : `${trigger.channel}:${trigger.ts}`);
 const markKeyOf = ({ channel, ts, kind }: Trigger) => `${channel}:${ts}:${kind}`;
 const recent = (at: number | undefined, now: number) => at !== undefined && now - at <= keepFor;
+const mayHaveStarted = (entry: Pending) => entry.dispatched || entry.reachedT3;
 
 function newer(candidate: Trigger, held: Trigger): boolean {
   const [mine, theirs] = [Number(candidate.revision ?? 0), Number(held.revision ?? 0)];
@@ -73,7 +74,7 @@ function newer(candidate: Trigger, held: Trigger): boolean {
 
 function pin(held: Pending, trigger: Trigger, now: number) {
   if (!newer(trigger, held.next ?? held.trigger)) return;
-  if (!held.reachedT3 || held.trigger.seen === trigger.seen) {
+  if (!mayHaveStarted(held) || held.trigger.seen === trigger.seen) {
     if (held.trigger.seen !== trigger.seen) held.since = now;
     held.trigger = trigger;
     delete held.next;
@@ -87,7 +88,7 @@ function pin(held: Pending, trigger: Trigger, now: number) {
 function ownAppHolds(state: State, { channel, ts, kind }: Trigger, now: number): boolean {
   if (inFlight.has(kind === "capture" ? `capture:${channel}:${ts}` : `${channel}:${ts}`)) return true;
   const queued = state.pending[`${channel}:${ts}`];
-  const expired = queued && now - queued.since > retryFor && !queued.reachedT3;
+  const expired = queued && now - queued.since > retryFor && !mayHaveStarted(queued);
   if (queued && !expired && (queued.trigger.kind === "capture") === (kind === "capture")) return true;
   return kind !== "capture" && recent(state.handled[`${channel}:${ts}`], now);
 }
@@ -121,7 +122,7 @@ export async function handleTrigger(trigger: Trigger, deps: TriggerDeps): Promis
     if (answer) await reply(trigger, key, answer.thread, deps, answer.text);
     return;
   }
-  if (readState(deps.statePath).handled[key] || inFlight.has(key)) return;
+  if (recent(readState(deps.statePath).handled[key], deps.now()) || inFlight.has(key)) return;
   inFlight.add(key);
   try {
     const pending = updateState(deps.statePath, (state) => (state.pending[key] ??= { trigger, since: deps.now(), commandId: randomUUID() }));
@@ -138,9 +139,7 @@ export async function handleTrigger(trigger: Trigger, deps: TriggerDeps): Promis
         if (!entry) return false;
         if (outcome.claim) entry.claim = outcome.claim;
         else if (outcome.answered) delete entry.claim;
-        if (outcome.reachedT3 || outcome.unanswered) entry.reachedT3 = true;
-        if (outcome.unanswered) entry.unanswered = true;
-        else if (outcome.reachedT3) delete entry.unanswered;
+        if (outcome.reachedT3) entry.reachedT3 = true;
         if (entry.told) return false;
         entry.told = true;
         return true;
@@ -180,10 +179,11 @@ export async function retryPending(deps: TriggerDeps): Promise<void> {
   for (const key of Object.keys(readState(deps.statePath).pending)) {
     const entry = readState(deps.statePath).pending[key];
     if (!entry || inFlight.has(key) || inFlight.has(`capture:${key}`)) continue;
-    const { trigger, since, reachedT3 } = entry;
+    const { trigger, since } = entry;
     if (deps.now() - since > retryFor) {
-      await forget(key, deps, !!reachedT3);
-      deps.log(`${key}: gave up after a day without a confirmed start`);
+      const kept = !!mayHaveStarted(entry);
+      await forget(key, deps, kept);
+      deps.log(`${key}: gave up after a day without a confirmed start${kept ? "; T3 may have started it, so the same message starts nothing for 31 days" : ""}`);
       continue;
     }
     if (!trigger.mark) {
@@ -220,12 +220,10 @@ function markSent(key: string, deps: TriggerDeps, sent: boolean, launching?: Tri
     const entry = state.pending[key];
     if (!entry) return false;
     if (launching && entry.trigger.seen !== launching.seen) return false;
-    if (sent) {
-      if (!entry.reachedT3) entry.unanswered = true;
-      entry.reachedT3 = true;
-    } else {
+    if (sent) entry.dispatched = true;
+    else {
+      delete entry.dispatched;
       delete entry.reachedT3;
-      delete entry.unanswered;
       if (entry.next) [entry.trigger, entry.since] = [entry.next, entry.nextSince ?? deps.now()];
       delete entry.next;
       delete entry.nextSince;
@@ -244,9 +242,9 @@ async function forget(key: string, deps: TriggerDeps, keepAsHandled = false) {
   if (claim) await deps.launch.release?.(claim).catch((error) => deps.log(`${key}: could not release ${claim.box}: ${error}`));
 }
 
-type Outcome = { started: Started; name: string; thread?: string; incident: boolean } | { failed: string; thread?: string; claim?: Claim; reachedT3?: true; unanswered?: true; answered?: true } | { gone: string };
+type Outcome = { started: Started; name: string; thread?: string; incident: boolean } | { failed: string; thread?: string; claim?: Claim; reachedT3?: true; answered?: true } | { gone: string };
 
-async function start(trigger: Trigger, key: string, { commandId, claim, reachedT3, unanswered }: Pending, deps: TriggerDeps): Promise<Outcome> {
+async function start(trigger: Trigger, key: string, { commandId, claim, reachedT3, dispatched }: Pending, deps: TriggerDeps): Promise<Outcome> {
   const waiting = await markGone(trigger, deps);
   if (waiting) return { gone: waiting };
   const first = (await deps.slack("conversations.replies", { channel: trigger.channel, ts: trigger.ts, limit: "1" })).messages?.[0] as Message | undefined;
@@ -267,9 +265,9 @@ async function start(trigger: Trigger, key: string, { commandId, claim, reachedT
   const gone = await markGone(trigger, deps);
   if (gone) return { gone };
   if (!markSent(key, deps, true, trigger.mark ? trigger : undefined) && trigger.mark) return { gone: "the owner marked a newer revision of the message" };
-  const launched = await deps.launch({ title: name, prompt: prompt(deps.owner, trigger, message.text ?? "", permalink, context), commandId, claim, replay: reachedT3 && !unanswered, ...(incident ? { modelRole: incidentRole } : {}) });
-  if ("failed" in launched && !launched.reachedT3 && !launched.unanswered && !reachedT3) markSent(key, deps, false);
-  return "failed" in launched ? { failed: launched.failed, thread, claim: launched.claim, reachedT3: launched.reachedT3, unanswered: launched.unanswered, answered: true } : { started: launched, name, thread, incident };
+  const launched = await deps.launch({ title: name, prompt: prompt(deps.owner, trigger, message.text ?? "", permalink, context), commandId, claim, replay: reachedT3, ...(incident ? { modelRole: incidentRole } : {}) });
+  if ("failed" in launched && !launched.reachedT3 && !launched.unanswered && !reachedT3 && !dispatched) markSent(key, deps, false);
+  return "failed" in launched ? { failed: launched.failed, thread, claim: launched.claim, reachedT3: launched.reachedT3, answered: true } : { started: launched, name, thread, incident };
 }
 
 async function saveToContext(trigger: Trigger, key: string, capture: Capture, deps: TriggerDeps): Promise<{ thread?: string; text: string } | undefined> {

@@ -915,10 +915,13 @@ describe("a launch that fails", () => {
       return undefined;
     });
     const { deps, replies, later } = rig([]);
+    const logged: string[] = [];
+    deps.log = (line) => void logged.push(line);
     deps.launch = launchOnBox("/opt/fleet-engine/hedge", hedge.run);
     await handleTrigger({ kind: "message", channel: "C1", ts: "1.1" }, deps);
     later(86_400_001);
     await retryPending(deps);
+    expect(logged.at(-1)).toBe("C1:1.1: gave up after a day without a confirmed start; T3 may have started it, so the same message starts nothing for 31 days");
     fixed = true;
     later(32 * 86_400_000);
     await handleTrigger({ kind: "message", channel: "C1", ts: "1.1" }, deps);
