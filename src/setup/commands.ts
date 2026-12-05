@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
 import { homedir, platform } from "node:os";
-import { t3Command, withoutT3Overrides } from "../adapters/t3/launcher.ts";
+import { appLauncherRefusal, t3Command, withoutT3Overrides } from "../adapters/t3/launcher.ts";
 import { envFor } from "../repo-env.ts";
 
 export type ExecResult = { code: number; output: string; stdout: string };
@@ -20,6 +20,7 @@ export type Machine = {
   sleep(ms: number): Promise<void>;
   openUrl(url: string): Promise<void>;
   has(tool: string): boolean;
+  t3Refusal?(): string | undefined;
 };
 
 type Environment = Record<string, string | undefined>;
@@ -100,6 +101,7 @@ export function localMachine({ os, home, env }: ThisMachine): Machine {
       if (Bun.which(opener)) await machine.exec([opener, url]);
     },
     has: (tool) => Bun.which(tool) !== null,
+    t3Refusal: () => (os === "darwin" ? appLauncherRefusal(home) : undefined),
   };
   return machine;
 }

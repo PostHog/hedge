@@ -400,8 +400,7 @@ async function linkedStatus(machine: Machine) {
   return state && isLinked(state) ? state : undefined;
 }
 
-type ConnectState = { desired?: unknown; authenticated?: unknown; linked?: unknown; tunnelHostname?: unknown };
-const connectStatus = async (machine: Machine) => parsed<ConnectState>(await machine.exec(["t3", "connect", "status", "--json"]));
+const connectStatus = async (machine: Machine) => parsed<{ desired?: unknown; authenticated?: unknown; linked?: unknown; tunnelHostname?: unknown }>(await machine.exec(["t3", "connect", "status", "--json"]));
 
 const isLinked = (state: { authenticated?: unknown; linked?: unknown }) => state.authenticated === true && state.linked === true;
 
@@ -417,9 +416,8 @@ async function connectAddressWithin(machine: Machine): Promise<string | undefine
 const tunnelStartPolls = 15;
 
 export async function addressHere(machine: Machine, rerun: string): Promise<{ on: boolean; address?: string }> {
-  const status = await machine.exec(["t3", "connect", "status", "--json"]);
-  const state = parsed<ConnectState>(status);
-  const refusal = status.code === 127 ? status.output.trim() : "";
+  const state = await connectStatus(machine);
+  const refusal = state ? undefined : machine.t3Refusal?.();
   if (!state) throw new Error(refusal ? `${refusal} Then run ${rerun} again.` : `T3 Code here did not answer t3 connect status. Check that T3 Code runs here, then run ${rerun} again.`);
   if (!isLinked(state) && state.desired === false) return { on: false };
   if (!isLinked(state)) throw new Error(`T3 Connect here is not ready: t3 connect status says authenticated ${String(state.authenticated)} and linked ${String(state.linked)}. Wait until T3 Code here is up, or run t3 up --connect here, then run ${rerun} again.`);

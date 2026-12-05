@@ -145,9 +145,11 @@ step stops, `hedge machine address` stops, and `hedge apply`,
   `~/..`, and says that Hedge supports only a home whose folders above it
   only you or root can change.
 
-Hedge checks the owner and the write bits of the launcher before it checks
-that its owner may run it, so a launcher that others can write never counts
-as missing. `hedge apply` then changes no T3 Code state.
+Hedge checks the owner and the write bits of each path before it checks
+whether the path is a folder or a file, and of the launcher before it checks
+that its owner may run it. So a path that another account owns or can write
+never counts as missing, and a missing launcher means every path on its way
+passed. `hedge apply` then changes no T3 Code state.
 A missing launcher stops only the project adds. Setup checks the launcher
 again on each run, also when it resumes after its first step.
 

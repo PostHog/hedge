@@ -290,11 +290,18 @@ describe("hedge retire-fleet", () => {
     expect(retired.output).toContain("Hedge: Docker did not answer (Cannot connect to the Docker daemon), so Hedge could not check the fleet-mcphub container.");
   });
 
-  const withMacT3 = async (mode: number, work: (mac: ReturnType<typeof machine>, stub: Awaited<ReturnType<typeof startT3Stub>>) => Promise<void>) => {
-    const stub = await startT3Stub({ shell: { projects: [], threads: [] }, rpc: (tag) => (tag === "scheduledTasks.subscribe" ? { tasks: [{ id: "fleet:pr-digest", enabled: true }] } : {}) });
+  const withMacT3 = async (mode: number, work: (mac: ReturnType<typeof machine>, stub: Awaited<ReturnType<typeof startT3Stub>>, task: { id: string; enabled: boolean }) => Promise<void>) => {
+    const task = { id: "fleet:pr-digest", enabled: true };
+    const rpc = (tag: string, payload: unknown) => {
+      if (tag === "scheduledTasks.subscribe") return { tasks: [{ ...task }] };
+      const change = payload as { id: string; enabled: boolean };
+      if (tag === "scheduledTasks.setEnabled" && change.id === task.id) task.enabled = change.enabled;
+      return {};
+    };
+    const stub = await startT3Stub({ shell: { projects: [], threads: [] }, rpc });
     try {
       chmodSync(join(stub.home, ".t3"), mode);
-      await work(machine("darwin", oldInstall(stub.home), scheduledTasks(t3ServerOn("darwin"))), stub);
+      await work(machine("darwin", oldInstall(stub.home), scheduledTasks(t3ServerOn("darwin"))), stub, task);
     } finally {
       await stub.stop();
     }
@@ -315,9 +322,9 @@ describe("hedge retire-fleet", () => {
   });
 
   test.if(process.platform === "linux")("on a Mac whose ~/.t3 only its owner can write, retire turns off the running T3 Code's fleet: task in a session", async () => {
-    await withMacT3(0o755, async (mac, stub) => {
-      await mac.hedge(["retire-fleet"]);
-      expect(stub.rpcTags).toContain("scheduledTasks.setEnabled");
+    await withMacT3(0o755, async (mac, stub, task) => {
+      const retired = await mac.hedge(["retire-fleet"]);
+      expect({ code: retired.code, task }).toEqual({ code: 0, task: { id: "fleet:pr-digest", enabled: false } });
       expect(await stub.cliCalls()).toContain("auth session issue --json --ttl 5m --label hedge --subject hedge");
     });
   });

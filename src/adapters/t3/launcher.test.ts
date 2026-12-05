@@ -209,12 +209,13 @@ describe("the T3 Code app's launcher on a Mac", () => {
     });
   }
 
-  test("takes a folder at ~/.t3/bin/t3 that other accounts can write as missing", async () => {
+  test("checks a folder at ~/.t3/bin/t3 for its owner and write bits first, then takes it as missing", async () => {
     const home = homeWithLauncher();
     rmSync(join(home, ".t3/bin/t3"));
-    mkdirSync(join(home, ".t3/bin/t3"));
+    mkdirSync(join(home, ".t3/bin/t3"), { mode: 0o755 });
+    const own = await runT3(home);
     chmodSync(join(home, ".t3/bin/t3"), 0o777);
-    expect(await runT3(home)).toEqual(missing);
+    expect([own, await runT3(home)]).toEqual([missing, unsafeLauncher("other accounts can write")]);
   });
 
   test("refuses a launcher that is a hard link, since another file can stand in for it", async () => {
@@ -232,5 +233,20 @@ describe("the T3 Code app's launcher on a Mac", () => {
     const home = realpathSync(temp.make("home-"));
     writeFileSync(join(home, ".t3"), "", { mode: 0o644 });
     expect([await runT3(file), await runT3(home)]).toEqual([missing, missing]);
+  });
+
+  test("refuses a ~/.t3/bin that is a file another account owns or others can write, rather than taking it as missing", async () => {
+    const home = realpathSync(temp.make("home-"));
+    mkdirSync(join(home, ".t3"), { mode: 0o755 });
+    const bin = join(home, ".t3/bin");
+    writeFileSync(bin, "", { mode: 0o644 });
+    const foreignFile = await runT3(home, claimedBy(me + 1, bin));
+    chmodSync(bin, 0o666);
+    expect([foreignFile, await runT3(home)]).toEqual([foreign("~/.t3/bin"), writable("~/.t3/bin")]);
+  });
+
+  test("takes a HOME whose real name ends in a newline with or without a trailing slash", async () => {
+    const home = homeWithLauncher(join(realpathSync(temp.make("named-")), "home\n"));
+    expect([(await runT3(home)).code, (await runT3(`${home}/`)).code]).toEqual([0, 0]);
   });
 });

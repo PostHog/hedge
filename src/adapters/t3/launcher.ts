@@ -65,7 +65,7 @@ export function pinnedT3Environment(t3HomeDir: string, env: Record<string, strin
 
 export function appLauncherState(home: string, account: Account = thisAccount): AppLauncher {
   const base = realPath(home);
-  if (base === undefined || home.replace(/(?<=.)\/+$/, "") !== base) return { problem: "alias" };
+  if (base === undefined || (home.replace(/\/+$/, "") || "/") !== base) return { problem: "alias" };
   const shown = (path: string) => (path === base ? "~" : `~/${relative(base, path)}`);
   const walk = [
     ...foldersAbove(base).map((path) => ({ path, scope: "above" as const })),
@@ -84,11 +84,11 @@ export function appLauncherState(home: string, account: Account = thisAccount): 
 function problemOf(entry: Entry | undefined, scope: Scope, euid: number): LauncherProblem["problem"] | undefined {
   if (entry === undefined) return "missing";
   if (entry.kind === "link") return "linked";
-  if (entry.kind !== (scope === "launcher" ? "file" : "folder")) return "missing";
   const owners = scope === "above" ? [root, euid] : [euid];
   if (!owners.includes(entry.uid)) return euid === root && scope !== "above" ? "sudo" : "foreign";
   const sharedSafely = scope === "above" && entry.uid === root && (entry.mode & sticky) !== 0;
   if ((entry.mode & groupOrOthersWrite) !== 0 && !sharedSafely) return "writable";
+  if (entry.kind !== (scope === "launcher" ? "file" : "folder")) return "missing";
   if (scope === "launcher" && entry.links > 1) return "shared";
   if (scope === "launcher" && (entry.mode & ownerExecute) === 0) return "missing";
   return undefined;
