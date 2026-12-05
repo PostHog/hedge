@@ -3,7 +3,15 @@ import { createSlackEvents } from "./events.ts";
 import { createHubConnections, type HubSocketData } from "./hub-connection.ts";
 import { createRoutes } from "./routes.ts";
 
-export type RouterOptions = { signingSecret: string; credentialKey: string; now: () => number; log: (line: string) => void };
+export type Every = (intervalMs: number, run: () => void) => () => void;
+export type RouterOptions = { signingSecret: string; credentialKey: string; now: () => number; every: Every; log: (line: string) => void };
+
+export const sweepIntervalMs = 60_000;
+
+export const realEvery: Every = (intervalMs, run) => {
+  const timer = setInterval(run, intervalMs);
+  return () => clearInterval(timer);
+};
 
 export function startRouter(options: RouterOptions & { hostname?: string; port?: number }) {
   const counts = createCounts(options.now, options.log);
@@ -22,14 +30,17 @@ export function startRouter(options: RouterOptions & { hostname?: string; port?:
     },
     websocket: { ...hubs.handlers, maxPayloadLength: 64 * 1024 },
   });
+  const stopSweeping = options.every(sweepIntervalMs, () => {
+    routes.sweep();
+    hubs.sweep();
+    events.sweep();
+    counts.flushFinishedHour();
+  });
   return {
     url: server.url,
-    stop: () => server.stop(true),
-    sweep() {
-      routes.sweep();
-      hubs.sweep();
-      events.sweep();
-      counts.flushFinishedHour();
+    stop() {
+      stopSweeping();
+      server.stop(true);
     },
   };
 }

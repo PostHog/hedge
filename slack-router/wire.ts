@@ -18,6 +18,10 @@ export type RouterToHub =
   | { type: "re-pair" }
   | { type: "superseded" };
 
+export type FrameSocket = { send(data: string): unknown; close(code?: number, reason?: string): void };
+
+export const sendFrame = (socket: FrameSocket, frame: RouterToHub) => void socket.send(JSON.stringify(frame));
+
 const base64Url = /^[A-Za-z0-9_-]*$/;
 
 export const toBase64Url = (bytes: ArrayBuffer | Uint8Array) => Buffer.from(bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : bytes).toString("base64url");
@@ -39,12 +43,7 @@ export function parseHubFrame(text: string): HubToRouter | undefined {
   }
   if (!isRecord(frame)) return undefined;
   if (frame.type === "hello" && isText(frame.credential) && isText(frame.signingKey)) return { type: "hello", credential: frame.credential, signingKey: frame.signingKey };
-  if (frame.type === "hello" && isRecord(frame.register)) {
-    const { signingKey, encryptionKey, label } = frame.register;
-    if (isText(signingKey) && isText(encryptionKey) && isText(label, 100)) return { type: "hello", register: { signingKey, encryptionKey, label } };
-  }
   if (frame.type === "proof" && isText(frame.signature)) return { type: "proof", signature: frame.signature };
-  if (frame.type === "code" && isText(frame.code, 200)) return { type: "code", code: frame.code };
   if (frame.type === "ack" && isText(frame.id, 200)) return { type: "ack", id: frame.id };
   return undefined;
 }

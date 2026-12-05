@@ -3,13 +3,11 @@ import { fakeSlack } from "./fake-slack.ts";
 import { startRouter } from "./router.ts";
 import { fromBase64Url, toBase64Url, type HubToRouter, type RouterToHub } from "./wire.ts";
 
-export type HubKeys = { signing: CryptoKeyPair; signingKey: string; encryption: CryptoKeyPair; encryptionKey: string };
+export type HubKeys = { signing: CryptoKeyPair; signingKey: string };
 
 export async function createHubKeys(): Promise<HubKeys> {
   const signing = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
-  const encryption = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"]);
-  const spki = async (key: CryptoKey) => toBase64Url(await crypto.subtle.exportKey("spki", key));
-  return { signing, signingKey: await spki(signing.publicKey), encryption, encryptionKey: await spki(encryption.publicKey) };
+  return { signing, signingKey: toBase64Url(await crypto.subtle.exportKey("spki", signing.publicKey)) };
 }
 
 export async function signNonce(keys: HubKeys, nonce: string) {
@@ -90,13 +88,38 @@ export class TestHub {
   }
 }
 
-export function startTestRouter(start = Date.parse("2026-12-05T10:00:00Z")) {
-  const clock = { time: start, now: () => clock.time, advance: (ms: number) => void (clock.time += ms) };
+export function testClock(start: number) {
+  type Timer = { intervalMs: number; due: number; run: () => void };
+  const timers: Timer[] = [];
+  const clock = {
+    time: start,
+    now: () => clock.time,
+    every(intervalMs: number, run: () => void) {
+      const timer = { intervalMs, due: clock.time + intervalMs, run };
+      timers.push(timer);
+      return () => void timers.splice(timers.indexOf(timer) >>> 0, 1);
+    },
+    advance(ms: number) {
+      const target = clock.time + ms;
+      for (;;) {
+        const next = timers.filter((timer) => timer.due <= target).sort((a, b) => a.due - b.due)[0];
+        if (!next) break;
+        clock.time = next.due;
+        next.due += next.intervalMs;
+        next.run();
+      }
+      clock.time = target;
+    },
+  };
+  return clock;
+}
+
+export function startTestRouter({ start = Date.parse("2026-12-05T10:00:00Z"), signingSecret = ["test", "signing", "secret"].join("-") } = {}) {
+  const clock = testClock(start);
   const logs: string[] = [];
-  const signingSecret = ["test", "signing", "secret"].join("-");
   const credentialKey = ["test", "credential", "key", "of", "enough", "length"].join("-");
-  const router = startRouter({ signingSecret, credentialKey, now: clock.now, log: (line) => logs.push(line) });
-  return { router, clock, logs, credentialKey, slack: fakeSlack(router.url, signingSecret, clock) };
+  const router = startRouter({ signingSecret, credentialKey, now: clock.now, every: clock.every, log: (line) => logs.push(line) });
+  return { router, stop: router.stop, clock, logs, credentialKey, slack: fakeSlack(router.url, signingSecret, clock) };
 }
 
 export type TestRouter = ReturnType<typeof startTestRouter>;

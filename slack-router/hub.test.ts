@@ -70,7 +70,6 @@ describe("a hub reconnects with its credential", () => {
     const one = router();
     const hub = await TestHub.connect(one.router.url);
     one.clock.advance(60_000);
-    one.router.sweep();
     expect((await hub.closed).code).toBe(1008);
   });
 });
@@ -121,10 +120,7 @@ describe("credential renewal", () => {
     const one = router();
     const { hub } = await connectPairedHub(one, person);
     one.clock.advance(59 * day);
-    one.router.sweep();
     one.clock.advance(day);
-    one.router.sweep();
-    one.router.sweep();
     const envelope = reactionAdded(person.team, person.user);
     await one.slack.send(envelope);
     expect((await hub.next()).type).toBe("renewed");
@@ -172,6 +168,19 @@ describe("the buffer per person", () => {
     const again = await TestHub.connect(one.router.url, hub.keys);
     expect(await again.reconnect(credential)).toEqual({ type: "ready" });
     expect(await again.next()).toMatchObject({ id: early.event_id });
+    expect(await again.next()).toMatchObject({ id: late.event_id });
+  });
+
+  test("an event received late in the grace keeps its own ten minutes after the grace ends", async () => {
+    const one = router();
+    const { hub, credential } = await connectPairedHub(one, person);
+    await hub.close();
+    one.clock.advance(9 * 60_000);
+    const late = reactionAdded(person.team, person.user);
+    await one.slack.send(late);
+    one.clock.advance(2 * 60_000);
+    const again = await TestHub.connect(one.router.url, hub.keys);
+    expect(await again.reconnect(credential)).toEqual({ type: "ready" });
     expect(await again.next()).toMatchObject({ id: late.event_id });
   });
 

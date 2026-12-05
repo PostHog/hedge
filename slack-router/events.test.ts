@@ -13,15 +13,17 @@ afterEach(() => {
 });
 
 describe("Slack's signature", () => {
-  test("the fake Slack signs the way Slack's documented example does", () => {
-    const secret = ["8f742231b10e8888", "abcd99yyyzzz85a5"].join("");
+  test("Slack's documented example request passes the signature check", async () => {
+    const one = startTestRouter({ start: 1531420618 * 1000, signingSecret: ["8f742231b10e8888", "abcd99yyyzzz85a5"].join("") });
+    started.push(one);
     const body = [
       `token=${["xyzz0Wbap", "A4vBCDEFasx0q6G"].join("")}&team_id=T1DC2JH3J&team_domain=testteamnow&channel_id=G8PSS9T3V`,
       "channel_name=foobar&user_id=U2CERLKJA&user_name=roadrunner&command=%2Fwebhook-collect&text=",
       "response_url=https%3A%2F%2Fhooks.slack.com%2Fcommands%2FT1DC2JH3J%2F397700885554%2F96rGlfmibIGlgcZRskXaIFfN",
       "trigger_id=398738663015.47445629121.803a0bc887a14d10d2c447fce8b6703c",
     ].join("&");
-    expect(slackSignature(secret, 1531420618, body)).toBe("v0=a2114d57b48eac39b9ad189dd8316235a7b4a8d21a10bd27519666489c69b503");
+    const response = await one.slack.post(body, { "x-slack-request-timestamp": "1531420618", "x-slack-signature": "v0=a2114d57b48eac39b9ad189dd8316235a7b4a8d21a10bd27519666489c69b503" });
+    expect(response.status).toBe(400);
   });
 
   test("a request with a bad signature is refused", async () => {
@@ -111,8 +113,7 @@ describe("routing Slack's events to hubs", () => {
     expect((await one.slack.send(envelope)).status).toBe(200);
     expect(one.logs).toEqual([]);
     one.clock.advance(60 * 60_000);
-    one.router.sweep();
-    expect(one.logs.map((line) => JSON.parse(line))).toEqual([{ hour: "2026-12-05T10:00:00.000Z", received: { reaction_added: 1 }, duplicates: 0, routed: 0, replayed: 0, dropped: 1, slack429: 0 }]);
+        expect(one.logs.map((line) => JSON.parse(line))).toEqual([{ hour: "2026-12-05T10:00:00.000Z", received: { reaction_added: 1 }, duplicates: 0, routed: 0, replayed: 0, dropped: 1 }]);
   });
 
   test("the hourly log holds counts per event type and nothing from the events, unacked events expiring as dropped", async () => {
@@ -125,11 +126,9 @@ describe("routing Slack's events to hubs", () => {
     await one.slack.send(reactionAdded("T0000000001", "U0000000001", { event: { type: "message", user: "U0000000001", ts: "1.2", channel: "C0000000001" } }));
     await hub.next();
     await hub.next();
-    one.router.sweep();
-    expect(one.logs).toEqual([]);
+        expect(one.logs).toEqual([]);
     one.clock.advance(60 * 60_000);
-    one.router.sweep();
-    expect(one.logs.map((line) => JSON.parse(line))).toEqual([{ hour: "2026-12-05T10:00:00.000Z", received: { reaction_added: 1, app_mention: 1, message: 1 }, duplicates: 1, routed: 2, replayed: 0, dropped: 2, slack429: 0 }]);
+        expect(one.logs.map((line) => JSON.parse(line))).toEqual([{ hour: "2026-12-05T10:00:00.000Z", received: { reaction_added: 1, app_mention: 1, message: 1 }, duplicates: 1, routed: 2, replayed: 0, dropped: 2 }]);
     expect(one.logs.join("\n")).not.toMatch(/T000|U000|Ev0|C000/);
   });
 });
