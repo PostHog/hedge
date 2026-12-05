@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { Window } from "happy-dom";
 import { connectPairedHub, openSealedToken, startTestRouter, TestHub, type TestRouter } from "./test-hub.ts";
 import { toBase64Url } from "./wire.ts";
 
@@ -25,22 +26,12 @@ async function registeredHub(one: TestRouter, label = "laptop") {
 const callback = (one: TestRouter, query: Record<string, string>) => fetch(new URL(`/slack/oauth/callback?${new URLSearchParams(query)}`, one.router.url));
 
 async function readPage(html: string) {
-  const page = { code: "", label: "", text: "", scripts: 0 };
-  await new HTMLRewriter()
-    .on("#code", { text: (chunk) => void (page.code += chunk.text) })
-    .on("strong", { text: (chunk) => void (page.label += chunk.text) })
-    .on("script", { element: () => void (page.scripts += 1) })
-    .on("body", { text: (chunk) => void (page.text += chunk.text) })
-    .transform(new Response(html))
-    .text();
-  const named: Record<string, string> = { lt: "<", LT: "<", gt: ">", GT: ">", quot: '"', QUOT: '"', apos: "'", amp: "&", AMP: "&" };
-  const decode = (text: string) =>
-    text.replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi, (entity, name: string) => {
-      if (name.startsWith("#x") || name.startsWith("#X")) return String.fromCodePoint(Number.parseInt(name.slice(2), 16));
-      if (name.startsWith("#")) return String.fromCodePoint(Number.parseInt(name.slice(1), 10));
-      return named[name] ?? entity;
-    });
-  return { code: page.code, label: decode(page.label), text: decode(page.text), scripts: page.scripts };
+  const window = new Window();
+  window.document.write(html);
+  const { document } = window;
+  const page = { code: document.getElementById("code")?.textContent ?? "", label: document.querySelector("strong")?.textContent ?? "", text: document.body.textContent ?? "", scripts: document.querySelectorAll("script").length };
+  await window.happyDOM.close();
+  return page;
 }
 
 async function signIn(one: TestRouter, state: string, who = person) {
@@ -162,12 +153,29 @@ describe("the Slack callback", () => {
     expect(one.slackApi.exchanged).toEqual([]);
   });
 
-  test("a callback after ten minutes, before the sweep, gets an error page and no exchange with Slack", async () => {
+  test("a callback after ten minutes, before the sweep, gets an error page, ends the registration, and never reaches Slack", async () => {
     const one = router();
-    const { state } = await registeredHub(one);
+    const { hub, state } = await registeredHub(one);
     one.clock.time += 10 * 60_000;
     expect((await signIn(one, state)).page.status).toBe(400);
+    expect(await hub.next()).toEqual({ type: "code-refused", triesLeft: 0 });
+    one.clock.time -= 60_000;
+    expect((await signIn(one, state)).page.status).toBe(400);
     expect(one.slackApi.exchanged).toEqual([]);
+  });
+
+  test("a hub that closes while Slack confirms its sign-in gets no words on the page", async () => {
+    const one = router();
+    const { hub, state } = await registeredHub(one);
+    const held = one.slackApi.holdNext();
+    const approval = one.slackApi.approve(person.team, person.user);
+    const pending = callback(one, { code: approval.code, state });
+    await held.exchangeArrived;
+    await hub.close();
+    held.release();
+    const page = await pending;
+    expect(page.status).toBe(400);
+    expect((await readPage(await page.text())).code).toBe("");
   });
 
   test("a bot token from Slack is refused and the registration ends", async () => {
