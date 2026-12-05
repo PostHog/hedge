@@ -191,6 +191,26 @@ test("hedge set slack.emoji restarts the trigger, and the trigger then starts a 
   expect(t3.rpcCalls.find((call) => call.tag === "orchestration.launchThread")!.payload).toMatchObject({ initialMessage: { text: expect.stringContaining("Nora Example reacted with :eye: to a Slack message.") } });
 });
 
+test("hedge slack-trigger pair reads slack.router whether Start a thread from Slack is on or off", async () => {
+  const { profile, hedge } = await hub();
+  const refusing = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("no socket here", { status: 400 }) });
+  stops.push(() => refusing.stop(true));
+  const router = `http://127.0.0.1:${refusing.port}`;
+  for (const on of [true, false]) {
+    writeFileSync(join(profile, "hedge.json"), JSON.stringify({ schema: 1, engine: { repo: "example/engine", ref: "main", channel: "track" }, sources: [], packs: ["slack"], plan: "claude", settings: { "slack.userId": ownerId, "slack.router": router, "base.startFloorGigabytes": 0 }, workflows: { "slack-thread": on } }));
+    await hedge("apply", "--profile", profile);
+    const restore = typed();
+    try {
+      expect(await hedge("slack-trigger", "pair")).toEqual({ code: 1, lines: [
+        `Hedge pairs this hub with the shared Slack app at ${router}, so the app passes your Slack marks to it.`,
+        `Hedge could not connect to the router at ${router}. Check slack.router, or wait a few minutes if the router is busy. Nothing was saved. Run hedge slack-trigger pair again.`,
+      ] });
+    } finally {
+      restore();
+    }
+  }
+});
+
 test("hedge slack-trigger names the Slack pack when the pack is off", async () => {
   const { profile, hedge } = await hub();
   writeFileSync(join(profile, "hedge.json"), JSON.stringify({ schema: 1, engine: { repo: "example/engine", ref: "main", channel: "track" }, sources: [], packs: [], plan: "claude", settings: {}, workflows: {} }));

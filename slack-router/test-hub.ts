@@ -1,7 +1,7 @@
-import { createDecipheriv, createPublicKey, diffieHellman, hkdfSync, KeyObject } from "node:crypto";
 import { credentialClaims, fingerprintOf, issueCredential } from "./credential.ts";
 import { fakeSlack, grantedScopes, startFakeSlackApi } from "./fake-slack.ts";
 import { startRouter } from "./router.ts";
+import { openToken } from "./seal.ts";
 import type { LimitPerMinute } from "./source-limit.ts";
 import { fromBase64Url, toBase64Url, type HubToRouter, type RouterToHub, type SealedToken } from "./wire.ts";
 
@@ -14,14 +14,7 @@ export async function createHubKeys(): Promise<HubKeys> {
   return { signing, signingKey: await spki(signing.publicKey), encryption, encryptionKey: await spki(encryption.publicKey) };
 }
 
-export function openSealedToken(keys: HubKeys, sealed: SealedToken) {
-  const shared = diffieHellman({ privateKey: KeyObject.from(keys.encryption.privateKey), publicKey: createPublicKey({ key: Buffer.from(fromBase64Url(sealed.epk)), format: "der", type: "spki" }) });
-  const key = Buffer.from(hkdfSync("sha256", shared, Buffer.alloc(0), Buffer.from("hedge-slack-token-v1"), 32));
-  const sealedBytes = fromBase64Url(sealed.ciphertext);
-  const decipher = createDecipheriv("aes-256-gcm", key, fromBase64Url(sealed.iv));
-  decipher.setAuthTag(sealedBytes.subarray(sealedBytes.length - 16));
-  return Buffer.concat([decipher.update(sealedBytes.subarray(0, sealedBytes.length - 16)), decipher.final()]).toString("utf8");
-}
+export const openSealedToken = (keys: HubKeys, sealed: SealedToken) => openToken(keys.encryption.privateKey, sealed);
 
 export async function signNonce(keys: HubKeys, nonce: string) {
   const signature = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, keys.signing.privateKey, fromBase64Url(nonce));
@@ -32,7 +25,7 @@ export type HubClose = { code: number; reason: string };
 
 export class TestHub {
   private readonly frames: RouterToHub[] = [];
-  private readonly waiting: ((frame: RouterToHub | undefined) => void)[] = [];
+  private readonly waiting: ((received: { frame: RouterToHub } | undefined) => void)[] = [];
   private closeResult: HubClose | undefined;
   private pingWaiters: (() => void)[] = [];
   pings = 0;
@@ -73,9 +66,9 @@ export class TestHub {
   }
 
   async next(): Promise<RouterToHub> {
-    const frame = this.frames.shift() ?? (this.closeResult ? undefined : await new Promise<RouterToHub | undefined>((wake) => this.waiting.push(wake)));
-    if (!frame) throw new Error(`the router closed the hub socket (${this.closeResult?.code} ${this.closeResult?.reason})`);
-    return frame;
+    const received = this.frames.length > 0 ? { frame: this.frames.shift() as RouterToHub } : this.closeResult ? undefined : await new Promise<{ frame: RouterToHub } | undefined>((wake) => this.waiting.push(wake));
+    if (!received) throw new Error(`the router closed the hub socket (${this.closeResult?.code} ${this.closeResult?.reason})`);
+    return received.frame;
   }
 
   async nextOf<T extends RouterToHub["type"]>(type: T): Promise<Extract<RouterToHub, { type: T }>> {
@@ -116,7 +109,7 @@ export class TestHub {
 
   private receive(frame: RouterToHub) {
     const wake = this.waiting.shift();
-    if (wake) wake(frame);
+    if (wake) wake({ frame });
     else this.frames.push(frame);
   }
 }
@@ -124,24 +117,32 @@ export class TestHub {
 export function testClock(start: number) {
   type Timer = { intervalMs: number; due: number; run: () => void };
   const timers: Timer[] = [];
+  let elapsed = start;
+  let wallOffset = 0;
   const clock = {
-    time: start,
-    now: () => clock.time,
+    get time() {
+      return elapsed + wallOffset;
+    },
+    set time(value: number) {
+      wallOffset = value - elapsed;
+    },
+    now: () => elapsed + wallOffset,
+    monotonic: () => elapsed,
     every(intervalMs: number, run: () => void) {
-      const timer = { intervalMs, due: clock.time + intervalMs, run };
+      const timer = { intervalMs, due: elapsed + intervalMs, run };
       timers.push(timer);
       return () => void timers.splice(timers.indexOf(timer) >>> 0, 1);
     },
     advance(ms: number) {
-      const target = clock.time + ms;
+      const target = elapsed + ms;
       for (;;) {
         const next = timers.filter((timer) => timer.due <= target).sort((a, b) => a.due - b.due)[0];
         if (!next) break;
-        clock.time = next.due;
+        elapsed = next.due;
         next.due += next.intervalMs;
         next.run();
       }
-      clock.time = target;
+      elapsed = target;
     },
   };
   return clock;
@@ -157,7 +158,7 @@ export function startTestRouter({ start = Date.parse("2026-12-05T10:00:00Z"), si
   const slackApi = startFakeSlackApi(app);
   const allow = { team: "T0000000001", users: ["U0000000001", "U0000000002"] };
   const slackApp = { ...app, userScopes, apiBase: slackApi.apiBase.href };
-  const router = startRouter({ signingSecret, credentialKey, slackApp, allow, now: clock.now, every: clock.every, log: log ?? ((line) => void logs.push(line)), clientAddressHeader, limitPerMinute });
+  const router = startRouter({ signingSecret, credentialKey, slackApp, allow, now: clock.now, monotonic: clock.monotonic, every: clock.every, log: log ?? ((line) => void logs.push(line)), clientAddressHeader, limitPerMinute });
   const stop = () => {
     router.stop();
     slackApi.stop();

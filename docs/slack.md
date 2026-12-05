@@ -216,3 +216,55 @@ yours. `hedge slack-trigger manifest` prints the manifest itself.
 
 To mention the app in a channel, invite it there first. Messages and reactions
 work in every channel you are in, without the app.
+
+## Pair the hub with the shared Slack app
+
+A shared Hedge Slack app will pass your Slack marks to your hub through a
+router. Nothing uses the pairing yet: the shared app's source comes in a later
+change. Until then, the trigger and the mention pager still need your own app.
+
+Set the router's address, then pair on the hub. Put your router's address in
+place of `https://router.example.com`:
+
+```sh
+hedge set slack.router=https://router.example.com
+hedge slack-trigger pair
+```
+
+`slack.router` takes the router's `https://` address with no user name,
+password, query or fragment. `hedge slack-trigger setup` still sets up your
+own app.
+
+1. Open the link it shows, and sign in to Slack as yourself. The link lasts
+   10 minutes.
+2. The page shows the hub's host name and six words. Type the words in the
+   terminal. The terminal does not show what you type, and Hedge sends only
+   six words to the router. After five wrong tries, or when the sign-in fails
+   or its time runs out, run `hedge slack-trigger pair` again.
+
+The router seals your Slack user token to a key that only this hub holds.
+Hedge opens it, checks with Slack that it belongs to the person and workspace
+the router named, and only then saves it. It saves the token, the hub's
+credential for the router, and the hub's signing key in
+`~/.config/hedge/secrets/slack/shared`, readable only by you, apart from your
+own app's tokens. When a check fails, or you stop, it saves nothing.
+
+Pairing again replaces the hub's earlier pairing in this file. When the new
+pairing is with the same router, for the same Slack workspace and person, the
+router stops the old one once the new one connects. After a router restart,
+the old one can connect again until the new one has reconnected. A pairing with another
+router, or as another person, leaves the old one connected to its router.
+Removing your authorization of the shared app in Slack revokes the old token,
+but it leaves the old hub's credential for the router valid, and the router
+renews it while the old hub stays connected. The router refuses it only when
+the old hub next connects: once you are off the router's allowlist, which is
+separate from your Slack authorization, or once the credential expired while the
+hub was away. To end it at once, ask the router's operator to replace the
+router's credential key, as below; that ends every hub's credential.
+
+If you lose the hub, or its disk, remove your authorization of the shared app
+in Slack: on your workspace's **Manage apps** page, open the shared Hedge app
+and remove your authorization. That revokes the token the hub held. The lost
+hub still holds its credential for the router, so ask the router's operator to
+replace the router's credential key and restart it. That ends every hub's
+credential, and each person pairs their hub again. Then pair a new hub.
