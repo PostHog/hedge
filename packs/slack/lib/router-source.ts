@@ -6,6 +6,7 @@ export type RouterFollow = {
   admit: (event: Record<string, unknown>, ended: AbortSignal) => Promise<unknown>;
   renew: (credential: string) => Promise<boolean>;
   lost: () => void;
+  routed: (up: boolean) => void;
   log: (line: string) => void;
   now: () => number;
   every: (work: () => void, ms: number) => () => void;
@@ -108,7 +109,7 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
         proved = true;
       });
     }
-    if (frame.type === "ready" && proved && !session.ready) return void ((session.ready = session.healthy = true), log(`shared Slack app: connected to the shared Slack app at ${new URL(pairing.router).origin}`));
+    if (frame.type === "ready" && proved && !session.ready) return void ((session.ready = session.healthy = true), deps.routed(true), log(`shared Slack app: connected to the shared Slack app at ${new URL(pairing.router).origin}`));
     if (frame.type === "event" && session.ready) return inOrder(() => onEvent(frame));
     if (frame.type === "renewed" && session.ready) return inOrder(() => onRenewed(frame));
     drop("the router answered out of order");
@@ -121,6 +122,7 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
       resolve(session);
     };
     socket.onclose = () => {
+      deps.routed(false);
       deps.stop.removeEventListener("abort", stopped);
       if (!ended.signal.aborted && session.ready) log("shared Slack app: the router closed the connection; connecting again");
       ended.abort();

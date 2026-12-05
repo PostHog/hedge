@@ -323,5 +323,11 @@ The trigger stops taking the shared app's marks, and logs why, when the hub
 is not paired, when the saved pairing cannot be read or is for another
 person than `slack.userId`, when `slack.sharedBotId` has no value, when the
 router no longer accepts the hub's pairing, or when another pairing of your
-Slack account took over. Your own app keeps running. Run `hedge slack-trigger pair`
+Slack account took over. Your own app keeps running.
+
+In `on`, the trigger retries a failed start and updates saved threads only
+while the router has accepted this hub. Once another pairing of your Slack
+account took over, this hub starts nothing more through the shared app, also
+not a start it was already retrying: mark the message again, and the hub that
+took over starts it. Run `hedge slack-trigger pair`
 on the hub; the trigger starts again with the new pairing within a minute.
