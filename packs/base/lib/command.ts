@@ -11,5 +11,14 @@ export async function runCommand(command: () => number | Promise<number>, label 
   }
 }
 
+/** Prints to stdout in order; `written` settles once a pipe took every byte, since an exit drops what process.stdout still queues. */
+export function stdoutPrinter() {
+  let pending: Promise<unknown> = Promise.resolve();
+  return {
+    print: (text: string) => { pending = pending.then(() => Bun.write(Bun.stdout, text)); },
+    written: () => pending,
+  };
+}
+
 /** The exit code for a failure of a mode: a left probe that fails cannot tell what is still here. */
 export const failedExit = (mode: string | undefined) => (mode === "left" ? cannotTell : 1);

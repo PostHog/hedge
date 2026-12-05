@@ -248,3 +248,17 @@ test("Hedge's claude -p and codex helpers carry the lane's thread into the sessi
   expect(claudeSession()).toMatch(/^[0-9a-f-]{36}$/);
   expect(existsSync(join(unmapped, ".local/state/hedge/cost"))).toBe(false);
 });
+
+test("hedge cost sessions writes its whole answer to a pipe before it exits", async () => {
+  const home = temp.make("hedge-cost-home-");
+  const dir = join(home, ".local/state/hedge/cost/sessions");
+  mkdirSync(dir, { recursive: true });
+  const at = Date.now() - 1000;
+  const rows = Array.from({ length: 20_000 }, (_, index) => ({ at, provider: "claude", session: `session-${index}`, repo: "example/product" }));
+  writeFileSync(join(dir, `${new Date(at).toISOString().slice(0, 10)}.jsonl`), rows.map((row) => `${JSON.stringify(row)}\n`).join(""));
+  const child = Bun.spawn(["bun", join(engine, "hub/commands/cost.ts"), "sessions", "--since", new Date(at - 1000).toISOString()], { env: { PATH: process.env.PATH, HOME: home }, stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+  const [stdout, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+  expect(code).toBe(0);
+  expect(stdout.length).toBeGreaterThan(65_536);
+  expect((JSON.parse(stdout) as { sessions: Row[] }).sessions).toHaveLength(rows.length);
+});
