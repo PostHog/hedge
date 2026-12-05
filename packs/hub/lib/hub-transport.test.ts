@@ -94,3 +94,9 @@ test("a profile caught half-written, as a save rewrites it, filters no member, s
   writeFileSync(join(env.HEDGE_PROFILE_DIR!, "hedge.json"), '{"hub": "hub-1", "devb');
   expect(withoutMacNodes(["laptop", "node-1"], env)).toEqual(["laptop", "node-1"]);
 });
+
+test("a Mac whose profile is caught half-written stops before it picks a hub tunnel, so it never swaps a working forward", () => {
+  const { home, env } = machineWith({ schema: 1, role: "mac", name: "laptop" }, macBesideHub);
+  writeFileSync(join(env.HEDGE_PROFILE_DIR!, "hedge.json"), '{"hub": "hub-1", "devb');
+  expect(() => macNode(home, env, "some-host")).toThrow();
+});

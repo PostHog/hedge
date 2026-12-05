@@ -51,10 +51,7 @@ export const hedgeOnHub = (hub: string, args: string[]) => onHub(hub, args).at(-
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 export function profileMembers(env: Env): Pick<ProfileFile, "hub" | "devboxes" | "systems"> {
-  let read: Record<string, unknown>;
-  try { read = profileFileOf(env); }
-  catch { return {}; }
-  const { hub, devboxes, systems } = read;
+  const { hub, devboxes, systems } = profileFileOf(env);
   return {
     ...(typeof hub === "string" ? { hub } : {}),
     ...(Array.isArray(devboxes) ? { devboxes: devboxes.filter((name): name is string => typeof name === "string") } : {}),
@@ -63,7 +60,9 @@ export function profileMembers(env: Env): Pick<ProfileFile, "hub" | "devboxes" |
 }
 
 export function withoutMacNodes(names: string[], env: Env = Bun.env): string[] {
-  const members = profileMembers(env);
+  let members: Pick<ProfileFile, "hub" | "devboxes" | "systems">;
+  try { members = profileMembers(env); }
+  catch { return names; }
   return names.filter((name) => !isMacMember(members, name));
 }
 
