@@ -3,16 +3,20 @@ import { join } from "node:path";
 import { changedFiles, readOwned, requireInstalled, writeFiles, type Managed } from "./managed.ts";
 import { gatewayPort, localGatewayUrl, readGatewayClient, saveGatewayClient, type Fetch } from "../../mcp-gateway/lib/client.ts";
 import type { Run } from "../../mcp-gateway/lib/hub.ts";
+import { forwardArgs } from "../../../src/hub/ssh.ts";
+import { validHost } from "../../../src/profile/profile.ts";
 import { relayPortOf } from "./run.ts";
 
 export type MacTunnelMode = "plan" | "install" | "doctor" | "remove" | "left";
 export type MacTunnel = {
-  /** gateway: the MCP gateway's workflow is on. httpsHost: hub HTTPS is on, and the browser reaches it through the relay port. */
-  home: string; platform: NodeJS.Platform; uid: number; alias: string; relayPort: number; gateway: boolean; httpsHost?: string; coder?: string;
+  /** gateway: the MCP gateway's workflow is on. httpsHost: hub HTTPS is on, and the browser reaches it through the relay port. node: the hub's SSH name, while the profile lists this Mac as a darwin member beside its hub. */
+  home: string; platform: NodeJS.Platform; uid: number; alias: string; relayPort: number; gateway: boolean; httpsHost?: string; coder?: string; node?: string;
   run: Run; fetch: Fetch; sleep(ms: number): Promise<void>; print(line: string): void;
 };
+type Transport = { via: "ssh"; hub: string } | { via: "coder" };
 
 export const tunnelLabel = "com.hedge.hub-tunnel";
+const macSsh = "/usr/bin/ssh";
 const marker = "<!-- Managed by Hedge hub tunnel. -->";
 const healthTries = 10;
 const escape = (value: string) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
@@ -25,8 +29,30 @@ export function hubWorkspace(alias: string): string {
   return workspace;
 }
 
-export function agentPlist(coder: string, alias: string, ports: number[], log: string): string {
-  const program = [coder, "port-forward", hubWorkspace(alias), ...ports.flatMap((port) => ["--tcp", `127.0.0.1:${port}:${port}`]), "--disable-autostart"];
+function sshHub(hub: string): string {
+  const parts = hub.split("@");
+  if (parts.length > 2 || !parts.every(validHost)) throw new Error(`The profile's hub must be an SSH host name, or user@host, for this Mac to reach it, not ${JSON.stringify(hub)}.`);
+  return hub;
+}
+
+export const coderProgram = (coder: string, alias: string, ports: number[]) => [coder, "port-forward", hubWorkspace(alias), ...ports.flatMap((port) => ["--tcp", `127.0.0.1:${port}:${port}`]), "--disable-autostart"];
+
+const sshProgram = (hub: string, ports: number[]) => [macSsh, "-S", "none", "-o", "ForwardX11=no", ...forwardArgs(hub, ports)];
+
+const forwardLine = /^(localforward|remoteforward|dynamicforward) /;
+
+async function requireOnlyHedgeForwards(mac: MacTunnel, hub: string, ports: number[]) {
+  const { code, stdout } = await mac.run([macSsh, "-G", ...sshProgram(hub, ports).slice(1)]);
+  if (code !== 0) throw new Error(`ssh -G ${hub} failed, so Hedge cannot check the SSH settings this Mac uses for its hub. Fix your SSH config, then run hedge hub-tunnel install.`);
+  const lines = stdout.split("\n");
+  const wanted = ports.map((port) => `localforward [127.0.0.1]:${port} [127.0.0.1]:${port}`);
+  const fix = `from the Host or Match entry that matches ${hub}, then run hedge hub-tunnel install.`;
+  if (lines.includes("forkafterauthentication yes")) throw new Error(`Your SSH config sets ForkAfterAuthentication for ${hub}, so ssh would leave launchd and the hub tunnel could not stop it. Remove it ${fix}`);
+  if (!wanted.every((line) => lines.includes(line))) throw new Error(`Your SSH config drops the ports the hub tunnel forwards to ${hub}, as ClearAllForwardings does. Remove it ${fix}`);
+  if (lines.some((line) => forwardLine.test(line) && !wanted.includes(line))) throw new Error(`Your SSH config adds port forwards for ${hub}, and the hub tunnel would keep them open from login. Remove LocalForward, RemoteForward, and DynamicForward ${fix}`);
+}
+
+export function agentPlist(program: string[], log: string): string {
   return [
     `<?xml version="1.0" encoding="UTF-8"?>`,
     marker,
@@ -78,24 +104,38 @@ export async function hubTunnel(mode: MacTunnelMode, mac: MacTunnel): Promise<nu
   const agent = agentPath(mac);
   const domain = `gui/${mac.uid}`;
   const loaded = () => agentLoaded(mac);
-  const forwards = `${ports.map((port) => `127.0.0.1:${port}`).join(" and ")} to ${mac.alias}`;
   if (mode === "remove") return await removeAgent(mac), mac.print("Hub tunnel: removed. This Mac no longer forwards ports to the hub."), 0;
+  const transport = await transportOf(mac);
+  const forwards = `${ports.map((port) => `127.0.0.1:${port}`).join(" and ")} to ${transport.via === "ssh" ? `${transport.hub} over SSH` : mac.alias}`;
   if (mode === "plan") return mac.print(`Hub tunnel plan: write ${agent} and load it at login. It forwards ${forwards}.`), 0;
-  if (mode === "install") await install(mac, ports, agent, domain, loaded);
-  else await requireInstalled(mac.home, [wantedAgent(mac, ports, agent)], marker, "hub tunnel", "hedge hub-tunnel install");
+  if (mac.node && transport.via === "coder") mac.print(keptCoder);
+  if (transport.via === "ssh") await requireOnlyHedgeForwards(mac, transport.hub, ports);
+  const wanted = wantedAgent(mac, ports, transport);
+  if (mode === "install") await install(mac, wanted, domain, loaded);
+  else await requireInstalled(mac.home, [wanted], marker, "hub tunnel", "hedge hub-tunnel install");
   if (!(await loaded())) throw new Error("The launch agent is not loaded. Run hedge hub-tunnel install.");
   for (let attempt = 1; mac.gateway && !(await answers(mac)); attempt++) {
-    if (attempt === healthTries) throw new Error(`127.0.0.1:${gatewayPort} does not reach the MCP gateway on ${mac.alias}. Check ~/Library/Logs/hedge-hub-tunnel.log, and run coder login if the session expired.`);
+    if (attempt === healthTries) throw new Error(`127.0.0.1:${gatewayPort} does not reach the MCP gateway on ${transport.via === "ssh" ? transport.hub : mac.alias}. Check ~/Library/Logs/hedge-hub-tunnel.log, and ${transport.via === "ssh" ? `check that ssh -o BatchMode=yes ${transport.hub} true connects` : "run coder login if the session expired"}.`);
     await mac.sleep(1000);
   }
   mac.print(`Hub tunnel: forwards ${forwards} from login.`);
   return 0;
 }
 
-function wantedAgent(mac: MacTunnel, ports: number[], agent: string): Managed {
+const keptCoder = "Hub tunnel: this Mac keeps its Coder tunnel until you move it. To move it to the plain SSH forward, run hedge hub-tunnel remove, then hedge hub-tunnel install.";
+
+async function transportOf(mac: MacTunnel): Promise<Transport> {
+  if (!mac.node) return { via: "coder" };
+  const written = await readOwned(mac.home, agentPath(mac), marker, "hub tunnel");
+  return written !== undefined && !written.includes(string(macSsh)) ? { via: "coder" } : { via: "ssh", hub: sshHub(mac.node) };
+}
+
+function wantedAgent(mac: MacTunnel, ports: number[], transport: Transport): Managed {
+  const log = join(mac.home, "Library/Logs/hedge-hub-tunnel.log");
+  if (transport.via === "ssh") return { path: agentPath(mac), content: agentPlist(sshProgram(transport.hub, ports), log) };
   hubWorkspace(mac.alias);
-  if (!mac.coder) throw new Error("Install the Coder CLI first, then run coder login.");
-  return { path: agent, content: agentPlist(mac.coder, mac.alias, ports, join(mac.home, "Library/Logs/hedge-hub-tunnel.log")) };
+  if (!mac.coder) throw new Error(mac.node ? "The Coder tunnel on this Mac needs the Coder CLI, which is gone. Run hedge hub-tunnel remove, then hedge hub-tunnel install, to move it to the plain SSH forward." : "Install the Coder CLI first, then run coder login.");
+  return { path: agentPath(mac), content: agentPlist(coderProgram(mac.coder, mac.alias, ports), log) };
 }
 
 const agentTarget = (mac: MacTunnel) => `gui/${mac.uid}/${tunnelLabel}`;
@@ -128,15 +168,15 @@ async function withoutTunnel(mode: MacTunnelMode, mac: MacTunnel) {
   return mac.print(`Hub tunnel: not needed. ${nothingToForward}`), 0;
 }
 
-async function install(mac: MacTunnel, ports: number[], agent: string, domain: string, loaded: () => Promise<boolean>) {
-  const changed = await changedFiles(mac.home, [wantedAgent(mac, ports, agent)], marker, "hub tunnel");
+async function install(mac: MacTunnel, wanted: Managed, domain: string, loaded: () => Promise<boolean>) {
+  const changed = await changedFiles(mac.home, [wanted], marker, "hub tunnel");
   await requireOldStopped(mac);
   if (changed.length) {
     if (await loaded()) await mac.run(["launchctl", "bootout", agentTarget(mac)]);
     await writeFiles(changed);
     mac.print("Hub tunnel: launch agent written. Stop any port-forward you started by hand, so the agent can use the ports.");
   }
-  if (!(await loaded()) && (await mac.run(["launchctl", "bootstrap", domain, agent])).code !== 0) throw new Error("launchd did not load the hub tunnel.");
+  if (!(await loaded()) && (await mac.run(["launchctl", "bootstrap", domain, wanted.path])).code !== 0) throw new Error("launchd did not load the hub tunnel.");
   if (!mac.gateway) return;
   const settings = { ...(mac.httpsHost ? { httpsHost: mac.httpsHost } : {}), relayPort: mac.relayPort };
   const client = await readGatewayClient(mac.home, settings);
