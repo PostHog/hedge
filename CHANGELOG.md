@@ -14,6 +14,9 @@
   pack. `hedge <name>` runs the engine's command.
 - The other commands and items of the pack stay on. Your profile resolves
   again, so `hedge packs --remove <pack>` takes the pack out.
+- `hedge packs --add` does not add a pack that ships such a command. An
+  older engine refuses a profile with that pack, so other machines would
+  stop until they update.
 
 ### A Mac beside a hub dials the hub over plain SSH
 

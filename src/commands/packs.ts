@@ -30,6 +30,9 @@ export async function packsCommand(args: string[], context: ChangeContext): Prom
   const [unmet] = unmetNeeds(packs, { packs: context.packs });
   if (unmet) throw new FlagError(`${title(unmet.pack, context.packs)} needs ${unmet.needs.map((name) => title(name, context.packs)).join(", ")}. Add ${unmet.needs.join(", ")}, or remove ${unmet.pack}.`);
   const workflows = keptWorkflows(context.profile.workflows, flags.workflows, known);
+  const added = (pack: string) => listed(flags.add, pack) && !listed(context.profile.packs, pack);
+  const clash = context.preview({ packs, workflows }).dropped.find((entry) => entry.item.startsWith("command ") && added(entry.pack));
+  if (clash) throw new FlagError(`${title(clash.pack, context.packs)} ships hedge ${clash.item.slice("command ".length)}, which is a command of the engine. Older engines refuse a profile with that pack, so Hedge does not add it. Rename the command in the pack first.`);
   for (const manifest of known) {
     for (const workflow of manifest.workflows ?? []) {
       if (!workflow.risk) continue;
