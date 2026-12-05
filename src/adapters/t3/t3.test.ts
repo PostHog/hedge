@@ -1713,15 +1713,20 @@ describe("T3 on a Mac", () => {
     });
   });
 
-  test.if(process.platform === "linux")("with a ~/.t3/bin that other accounts can write and T3 Code running, asks T3 Code for no session and names the folder", async () => {
-    await withRunningT3(async (stub) => {
-      mkdirSync(join(stub.home, "code"));
-      chmodSync(join(stub.home, ".t3/bin"), 0o775);
-      const report = await applyOnMac(stub.home);
-      expect({ cli: await stub.cliCalls(), rpc: stub.rpcTags }).toEqual({ cli: [], rpc: [] });
-      expect(report.findings).toEqual([{ id: "t3:home", pack: "engine", say: "Hedge runs no ~/.t3/bin/t3, because other accounts can write ~/.t3/bin and could have changed ~/.t3/bin/t3. Make ~/.t3/bin writable only by you, such as with chmod go-w ~/.t3/bin, then delete ~/.t3/bin/t3 and open the T3 Code app once, so it writes a fresh t3 command.", repair: "human" }]);
+  for (const [shown, mode, say] of [
+    ["~/.t3/bin", 0o775, "Hedge runs no ~/.t3/bin/t3, because other accounts can write ~/.t3/bin and could have changed ~/.t3/bin/t3. Make ~/.t3/bin writable only by you, such as with chmod go-w ~/.t3/bin, then delete ~/.t3/bin/t3 and open the T3 Code app once, so it writes a fresh t3 command."],
+    ["~/.t3/bin/t3", 0o666, "Hedge runs no ~/.t3/bin/t3, because other accounts can write it and could have changed it. Delete ~/.t3/bin/t3 and open the T3 Code app once, so it writes a fresh t3 command."],
+  ] as const) {
+    test.if(process.platform === "linux")(`with a ${shown} that other accounts can write and T3 Code running, asks T3 Code for no session and names it`, async () => {
+      await withRunningT3(async (stub) => {
+        mkdirSync(join(stub.home, "code"));
+        chmodSync(join(stub.home, shown.slice(2)), mode);
+        const report = await applyOnMac(stub.home);
+        expect({ cli: await stub.cliCalls(), rpc: stub.rpcTags }).toEqual({ cli: [], rpc: [] });
+        expect(report.findings).toEqual([{ id: "t3:home", pack: "engine", say, repair: "human" }]);
+      });
     });
-  });
+  }
 
   test.if(process.platform === "linux")("with a trusted launcher and T3 Code running, asks T3 Code for a session", async () => {
     await withRunningT3(async (stub) => {

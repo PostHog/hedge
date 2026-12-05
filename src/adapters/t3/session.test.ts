@@ -51,20 +51,20 @@ test.if(process.platform === "linux")("on a Mac, works in a session that this ho
   const before = { cwd: process.cwd(), home: process.env.T3CODE_HOME, dev: process.env.VITE_DEV_SERVER_URL };
   const alias = join(mkdtempSync(join(tmpdir(), "alias-")), "home");
   symlinkSync(stub.home, alias);
-  const sessionWith = async (platform: NodeJS.Platform, folder: string, env: { T3CODE_HOME?: string; VITE_DEV_SERVER_URL?: string }, home = stub!.home) => {
+  const sessionWith = async (platform: NodeJS.Platform, folder: string, env: { T3CODE_HOME?: string; VITE_DEV_SERVER_URL?: string }, home = stub!.home, meanwhile = () => {}) => {
     process.chdir(folder);
     for (const name of ["T3CODE_HOME", "VITE_DEV_SERVER_URL"] as const) {
       if (env[name] === undefined) delete process.env[name];
       else process.env[name] = env[name];
     }
     const during: number[] = [];
-    const answer = await t3ServerOn(platform).session(home, async (rpc) => (during.push(await shellNow()), rpc.get("/api/orchestration/shell"))).catch((error: Error) => error.message);
+    const answer = await t3ServerOn(platform).session(home, async (rpc) => (meanwhile(), during.push(await shellNow()), rpc.get("/api/orchestration/shell"))).catch((error: Error) => error.message);
     return { answer, during, after: await shellNow() };
   };
   try {
     const unused = await shellNow();
     const mac = await sessionWith("darwin", worktree, { T3CODE_HOME: "/elsewhere/.t3", VITE_DEV_SERVER_URL: "http://127.0.0.1:5733" });
-    const macAlias = await sessionWith("darwin", worktree, {}, alias);
+    const macAlias = await sessionWith("darwin", worktree, {}, alias, () => (rmSync(alias), symlinkSync(plain, alias)));
     const linux = await sessionWith("linux", plain, {});
     const linuxHome = await sessionWith("linux", plain, { T3CODE_HOME: "/elsewhere/.t3" });
     const linuxDev = await sessionWith("linux", plain, { VITE_DEV_SERVER_URL: "http://127.0.0.1:5733" });

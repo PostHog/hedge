@@ -91,7 +91,8 @@ background, keep the session's environment as it is. A `t3` among them still
 runs pinned as above.
 
 Before each run, Hedge checks the launcher and every folder on its way, by
-the real path of the home:
+the real path of the home. It checks each path before the paths below it, so
+it never looks through a link:
 
 - `~/.t3`, `~/.t3/bin` and `~/.t3/bin/t3` are not links. `~/.t3` and
   `~/.t3/bin` are folders, and `~/.t3/bin/t3` is a regular file that its
@@ -107,8 +108,8 @@ the real path of the home:
 When a check fails, Hedge runs no `t3`. Setup's first step stops, and
 `hedge apply` and `hedge triage` show the same line:
 
-- Without a `~/.t3/bin/t3` that its owner may run, the line says to open
-  the T3 Code app once.
+- Without a `~/.t3/bin/t3` that is a file its owner may run, the line says
+  to open the T3 Code app once.
 - For a link, it names the link and says to report it, since Hedge does not
   support a linked T3 home.
 - When Hedge runs as root on a home that another account owns, it says to
@@ -117,22 +118,26 @@ When a check fails, Hedge runs no `t3`. Setup's first step stops, and
   to delete `~/.t3/bin/t3` and open the T3 Code app once. It does not say to
   change the mode of the file, since another account may have changed the
   file already.
-- For a folder in the home that another account owns, it says to make the
-  folder yours. For a folder that others can write, it says to make it
-  writable only by you, such as with `chmod go-w <path>`.
-- When `~/.t3` and `~/.t3/bin` are real folders and `~/.t3/bin/t3` is a
-  regular file, the line for a folder also says to delete `~/.t3/bin/t3` and
-  open the T3 Code app once, since another account may have changed the
-  launcher already. Otherwise it says only to fix the folder, so the line
-  never asks you to delete a file through a link. The next run then names
-  what is still wrong.
+- When another account owns `~/.t3/bin`, or others can write it, it says to
+  make it yours, or writable only by you, such as with `chmod go-w <path>`,
+  then to delete `~/.t3/bin/t3` and open the T3 Code app once. Only you can
+  change `~` and `~/.t3` by then, so `~/.t3/bin` stays the folder that
+  Hedge checked, and the delete removes the entry in it, also when it is a
+  link.
+- When another account owns `~` or `~/.t3`, or others can write it, it says
+  to make it yours, or writable only by you, and gives no step below it.
+  Until you fix it, another account could put a link or a folder of its own
+  below it, which the next run refuses with its own line. It could also move
+  a file or folder of yours into the place of the launcher, which no check
+  of owner and mode bits can tell apart, so the line says that another
+  account could have changed what is in the folder.
 - For a folder above the home, it names the folder from the home, such as
   `~/..`, and says that Hedge supports only a home whose folders above it
   only you or root can change.
 
-Hedge checks the owner and the write bits of a path before it checks that
-the path is a folder or a file it may run, so a launcher that others can
-write never counts as missing. `hedge apply` then changes no T3 Code state.
+Hedge checks the owner and the write bits of the launcher before it checks
+that its owner may run it, so a launcher that others can write never counts
+as missing. `hedge apply` then changes no T3 Code state.
 A missing launcher stops only the project adds. Setup checks the launcher
 again on each run, also when it resumes after its first step.
 
