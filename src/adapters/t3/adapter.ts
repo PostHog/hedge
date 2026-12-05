@@ -115,11 +115,15 @@ async function reconcileProjects(rpc: T3Rpc, plan: Plan, home: string, run: Comm
   if (!wanted.length) return;
   const active = new Set((await activeProjects(rpc)).map((project) => realPath(project.workspaceRoot)));
   for (const { path, owners } of wanted.filter((item) => !active.has(realPath(expandHome(home, item.path))))) {
+    if (plan.os === "darwin" && !isAbsolute(expandHome(home, path).trimStart())) {
+      result.findings.push(finding(`project:${path}`, `On a Mac, Hedge adds a T3 project only from an absolute path or one under ~/, and ${path} is neither, so Hedge does not add it.`, "human"));
+      continue;
+    }
     if (dryRun) {
       result.findings.push(finding(`project:${path}`, `T3 Code needs the project ${path}.`, "apply"));
       continue;
     }
-    const added = await run(t3Command(home, plan.os, ["project", "add", plan.os === "darwin" ? fromHere(expandHome(home, path)) : expandHome(home, path)]));
+    const added = await run(t3Command(home, plan.os, ["project", "add", expandHome(home, path)]));
     if (added.code === 0) {
       result.actions.push({ target: `t3 project ${path}`, operation: "create" });
       result.findings.push(addedNote(path, owners));
@@ -130,8 +134,6 @@ async function reconcileProjects(rpc: T3Rpc, plan: Plan, home: string, run: Comm
 
 const cannotRun = (path: string, refusal: string | undefined) =>
   refusal ? `Hedge cannot add the T3 project ${path}. ${refusal}` : `Hedge cannot run t3 to add the project ${path}. Add the folder as a project in T3 Code, then run hedge apply.`;
-
-const fromHere = (path: string) => (isAbsolute(path.trimStart()) ? path : `${process.cwd()}/${path.trimStart()}`);
 
 async function checkLinks(rpc: T3Rpc, result: AdapterResult) {
   let links: Link[];

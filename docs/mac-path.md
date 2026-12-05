@@ -98,6 +98,10 @@ does not support a linked T3 home. `hedge apply` and `hedge triage` show
 the same line. Either way, Hedge runs no `t3`. Linux runs the `t3` on `PATH`,
 as before.
 
+Hedge runs the launcher from `/`, so on a Mac it adds a T3 project only from
+an absolute path or one under `~/`, as pack scripts name theirs. It names any
+other path and does not add it.
+
 **Code.** `t3Command` and `appLauncherState` in
 `src/adapters/t3/launcher.ts`, `localMachine` in `src/setup/commands.ts`,
 and `t3ServerOn` in `src/adapters/t3/session.ts`.

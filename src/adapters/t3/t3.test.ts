@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ConfigEntry, ModelRow, Owned, PackJob, Plan, T3ProjectScript } from "../../pack/types.ts";
 import { apply, check } from "../../reconciler/apply.ts";
@@ -1618,18 +1618,18 @@ describe("T3 on a Mac", () => {
     expect(refusals(report)).toEqual([]);
   });
 
-  test("adds a relative project folder as the folder Hedge runs in names, though the launcher runs from /", async () => {
+  test("adds no relative project folder, since the launcher runs from /, and names it", async () => {
     const home = homeWithCode();
     appLauncherFor(join(home, ".t3"), appCli(temp.make("app-")));
     const before = process.cwd();
     process.chdir(home);
     try {
-      const report = await apply(plan("darwin", [], [job("code")]), { home, adapters: [adapterWith(realRunner({ PATH: "/usr/bin:/bin" }))] });
-      expect(report.actions).toContainEqual({ target: "t3 project code", operation: "create" });
+      const report = await apply(plan("darwin", [], [job("code"), job(` ${home}/code`)]), { home, adapters: [adapterWith(realRunner({ PATH: "/usr/bin:/bin" }))] });
+      expect(report.findings).toContainEqual({ id: "t3:project:code", pack: "engine", say: "On a Mac, Hedge adds a T3 project only from an absolute path or one under ~/, and code is neither, so Hedge does not add it.", repair: "human" });
     } finally {
       process.chdir(before);
     }
-    expect(calledIn(join(home, ".t3/userdata"))).toEqual([`project add ${realpathSync(home)}/code`]);
+    expect(calledIn(join(home, ".t3/userdata"))).toEqual([`project add  ${home}/code`]);
   });
 
   test("without the app's launcher in the home, runs no t3 from PATH and says it cannot add the project", async () => {
