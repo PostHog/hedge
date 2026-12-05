@@ -456,7 +456,7 @@ describe("the hub's connection to the router, on", () => {
     expect(again.launched[0]).toMatchObject({ title: "Slack: checkout is broken" });
   });
 
-  test("a retry that is checking with Slack when another pairing takes over starts nothing", async () => {
+  test("a retry that is checking with Slack when another pairing takes over finishes, once", async () => {
     const { router, slack } = rig([{ user: person.user, ts: "100.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [person.user] }] }]);
     const home = temp.make("home-");
     await secretStore(home, "slack").write("app", JSON.stringify(ownApp));
@@ -474,22 +474,13 @@ describe("the hub's connection to the router, on", () => {
     expect(await hub.reconnect(other.credential)).toEqual({ type: "ready" });
     await again.log.until((lines) => lines.some((line) => line.includes("another pairing")));
     release();
-    await again.log.until((lines) => lines.some((line) => line.includes("launch failed: the shared Slack app no longer passes marks to this hub")));
+    await again.log.until((lines) => lines.some((line) => line.includes("started")));
     again.stop.abort();
     await again.running;
     await hub.close();
-    expect(again.launched).toEqual([]);
 
-    await pairHome(home, router, slack.base, person);
-    router.clock.time += day + 60_000;
-    const later = restarted(home, router, slack.base);
-    await later.log.until((lines) => connected(lines) && lines.some((line) => line.endsWith(" connected")));
-    later.minutes[0]!();
-    await later.log.until((lines) => lines.some((line) => line.includes("gave up")));
-    later.stop.abort();
-    await later.running;
-
-    expect(later.log.lines.filter((line) => line.includes("gave up")).map((line) => line.replace(/^\S+ /, ""))).toEqual([expect.stringMatching(/: gave up after a day without a confirmed start$/)]);
+    expect(again.launched).toHaveLength(1);
+    expect(again.launched[0]).toMatchObject({ title: "Slack: checkout is broken" });
   });
 
   test("retries no mark through the shared app while the router has not accepted this hub", async () => {
@@ -589,7 +580,6 @@ describe("the hub's connection to a router that misbehaves", () => {
       pairing: { router, team: person.team, credential: "a-credential", signingKey: toBase64Url(await crypto.subtle.exportKey("spki", keys.publicKey)), signingPrivateKey: toBase64Url(await crypto.subtle.exportKey("pkcs8", keys.privateKey)) },
       admit: async (event) => void admitted.push(event),
       renew: async () => true,
-      lost: () => {},
       routed: () => {},
       log: log.print, now: () => 0, every: (work) => (checks.push(work), () => {}), sleep: async () => {}, stop: stop.signal, ...extra,
     };

@@ -2,7 +2,6 @@ import { join } from "node:path";
 import { optionalStringSetting } from "../../base/lib/settings.ts";
 import { fromBase64Url } from "../../../slack-router/wire.ts";
 import type { Secrets } from "../../../src/sdk/index.ts";
-import type { Launch, LaunchRequest } from "./launch.ts";
 import { isCredentialFor, routerAddress } from "./router-client.ts";
 import { followRouter, type RouterPairing } from "./router-source.ts";
 import { shadowSource, sharedSource } from "./shared.ts";
@@ -72,11 +71,9 @@ export async function sharedLink(deps: SharedLinkDeps) {
     let started: Promise<T> | undefined;
     return () => (started ??= start().catch((error) => ((started = undefined), Promise.reject(error))));
   };
-  const lost = new AbortController();
   let routed = false;
-  const launch: Launch = Object.assign((request: LaunchRequest) => (lost.signal.aborted ? Promise.resolve({ failed: "the shared Slack app no longer passes marks to this hub" }) : trigger.launch(request)), { release: trigger.launch.release });
   const shadow = once(() => shadowSource({ botId, owner: trigger.owner, slack, log, now: trigger.now, statePath: join(deps.stateDir, "slack-shadow.json"), captures: false }));
-  const live = once(() => sharedSource({ ...trigger, slack, botId, launch }));
+  const live = once(() => sharedSource({ ...trigger, slack, botId }));
   const admit = async (event: Record<string, unknown>, signal: AbortSignal) => {
     if (mode === "shadow") return void (await (await shadow()).admit(event, signal));
     const admitted = await (await live()).admit(event, signal);
@@ -89,7 +86,7 @@ export async function sharedLink(deps: SharedLinkDeps) {
     return true;
   };
   const credential = await renewedCredential(deps.secrets, pairing);
-  const done = followRouter({ pairing: { ...pairing, credential }, admit, renew, lost: () => lost.abort(), routed: (up) => void (routed = up), log, now: trigger.now, every: deps.every, sleep: deps.sleep ?? Bun.sleep, stop: deps.stop })
+  const done = followRouter({ pairing: { ...pairing, credential }, admit, renew, routed: (up) => void (routed = up), log, now: trigger.now, every: deps.every, sleep: deps.sleep ?? Bun.sleep, stop: deps.stop })
     .then(() => {})
     .catch((error: Error) => log(`shared Slack app: stopped: ${error.message}`));
   return {

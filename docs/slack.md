@@ -328,7 +328,7 @@ Slack account took over. Your own app keeps running.
 
 In `on`, the trigger retries a failed start and updates saved threads only
 while the router has accepted this hub. Once another pairing of your Slack
-account took over, this hub starts nothing more through the shared app, also
-not a start it was already retrying: mark the message again, and the hub that
-took over starts it. Run `hedge slack-trigger pair`
+account took over, this hub retries no more starts through the shared app. A
+start it was already making finishes. For a start that still waits for its
+retry, mark the message again, and the hub that took over starts it. Run `hedge slack-trigger pair`
 on the hub; the trigger starts again with the new pairing within a minute.

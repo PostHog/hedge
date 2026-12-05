@@ -5,7 +5,6 @@ export type RouterFollow = {
   pairing: RouterPairing;
   admit: (event: Record<string, unknown>, ended: AbortSignal) => Promise<unknown>;
   renew: (credential: string) => Promise<boolean>;
-  lost: () => void;
   routed: (up: boolean) => void;
   log: (line: string) => void;
   now: () => number;
@@ -108,7 +107,7 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
     const text = String(message.data);
     const frame = readFrame(text);
     if (!frame) return drop("the router sent a message Hedge cannot read");
-    if (frame.type === "re-pair" || frame.type === "superseded") return void ((session.end = frame.type), deps.lost(), end());
+    if (frame.type === "re-pair" || frame.type === "superseded") return void ((session.end = frame.type), end());
     if (frame.type === "challenge" && !challenged && isText(frame.nonce)) {
       const nonce = frame.nonce;
       challenged = true;
