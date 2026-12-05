@@ -263,13 +263,13 @@ test("spawning a new box waits for hedge apply's machine file, hands over the hu
   expect(registryOf(home).boxes["box-lane-7"]).toEqual({ id: "ws-box-lane-7", claim: expect.any(String) });
 });
 
-test("a spawn for a Mac member links the box on the Linux peers only, and never dials the Mac", async () => {
+test("a spawn for a Mac member links the box on the Linux peers only, and never dials the Mac, even one the peer list still names", async () => {
   const profile = temp.make("hedge-box-profile-");
   writeHome(profile, { "hedge.json": JSON.stringify({ hub: "my-hub", devboxes: ["laptop", "devbox-1"], systems: { laptop: "darwin" } }) });
   const before = Bun.env.HEDGE_PROFILE_DIR;
   Bun.env.HEDGE_PROFILE_DIR = profile;
   try {
-    const { machine, calls } = onHub(hubHome(), { workspace: "my-hub", self: "hub-host", peers: ["devbox-1"] });
+    const { machine, calls } = onHub(hubHome(), { workspace: "my-hub", self: "hub-host", peers: ["laptop", "devbox-1"] });
     expect(await spawn(spawnCoder().coder, machine, "Lane 8", { devbox: "laptop" })).toBe(0);
     expect(calls.filter((call) => call.startsWith("peer")).sort()).toEqual([`peer devbox-1: ${launcher} box link box-lane-8`]);
   } finally {

@@ -8,15 +8,15 @@ import { fakeRun, modeOf } from "./run-testing.ts";
 const temp = tempDirs();
 afterEach(() => temp.cleanup());
 
-function mac(fields: Partial<MacTunnel> & { loaded?: boolean; healthy?: number; legacy?: "loaded" | "unclear"; sshConfig?: { code: number; stdout: string } } = {}) {
-  const { loaded = false, healthy = 1, legacy, sshConfig = { code: 0, stdout: "user me\nhostname hub-1.example.com\nforwardagent no\nclearallforwardings no\n" }, ...overrides } = fields;
+function mac(fields: Partial<MacTunnel> & { loaded?: boolean; healthy?: number; legacy?: "loaded" | "unclear"; sshConfig?: (forwards: string) => { code: number; stdout: string } } = {}) {
+  const { loaded = false, healthy = 1, legacy, sshConfig = (forwards: string) => ({ code: 0, stdout: `user me\nhostname hub-1.example.com\nsessiontype none\nforkafterauthentication no\nclearallforwardings no\n${forwards}forwardagent no\n` }), ...overrides } = fields;
   const home = fields.home ?? temp.make("hedge-mac-");
   const launchd = { running: loaded ? readIfThere(agent(home)) ?? "an agent loaded before" : undefined, starts: 0, legacy: legacy ?? "absent", changes: [] as string[] };
   const target = `gui/501/${tunnelLabel}`;
   const legacyTarget = "gui/501/com.fleet.hub-tunnel";
   const fake = fakeRun((command) => {
     const [tool, verb, domain, path] = command;
-    if (tool === "/usr/bin/ssh" && verb === "-G" && command.length === 3) return sshConfig;
+    if (tool === "/usr/bin/ssh" && verb === "-G") return sshConfig(command.flatMap((arg, at) => (command[at - 1] === "-L" ? [`localforward ${arg.replace(/^127\.0\.0\.1:(\d+):127\.0\.0\.1:(\d+)$/, "[127.0.0.1]:$1 [127.0.0.1]:$2")}\n`] : [])).join(""));
     if (tool !== "launchctl") return { code: 127 };
     if (verb !== "print") launchd.changes.push(`${verb} ${domain}`);
     if (domain === legacyTarget && verb === "bootout") return (launchd.legacy = "absent"), { code: 0 };
@@ -381,20 +381,23 @@ test.each([
   ["a LocalForward", "localforward 8888 [127.0.0.1]:8888"],
   ["a DynamicForward", "dynamicforward 7777"],
 ])("an SSH config that adds %s for the hub is refused before Hedge writes or loads the SSH forward", async (_, line) => {
-  const { deps, home, launchd } = mac({ node: "hub-1", coder: undefined, sshConfig: { code: 0, stdout: `user me\nhostname 127.0.0.1\ncontrolmaster auto\nclearallforwardings no\n${line}\nforwardagent no\n` } });
-  await expect(hubTunnel("install", deps)).rejects.toThrow("Your SSH config adds port forwards for hub-1, and the hub tunnel would keep them open from login. Remove LocalForward, RemoteForward, and DynamicForward from the Host entry that matches hub-1, then run hedge hub-tunnel install.");
+  const { deps, home, launchd } = mac({ node: "hub-1", coder: undefined, sshConfig: (forwards) => ({ code: 0, stdout: `user me\nhostname 127.0.0.1\ncontrolmaster false\nclearallforwardings no\n${forwards}${line}\nforwardagent no\n` }) });
+  await expect(hubTunnel("install", deps)).rejects.toThrow("Your SSH config adds port forwards for hub-1, and the hub tunnel would keep them open from login. Remove LocalForward, RemoteForward, and DynamicForward from the Host or Match entry that matches hub-1, then run hedge hub-tunnel install.");
   expect([existsSync(agent(home)), launchd.changes]).toEqual([false, []]);
 });
 
 test("a hub forward that gains an SSH config forward after install fails the doctor, and an SSH config ssh cannot read stops the install", async () => {
   const { deps, home } = mac({ node: "hub-1", coder: undefined });
   expect(await hubTunnel("install", deps)).toBe(0);
-  const later = mac({ home, loaded: true, node: "hub-1", coder: undefined, sshConfig: { code: 0, stdout: "hostname 127.0.0.1\nremoteforward 9999 [127.0.0.1]:9999\n" } });
+  const later = mac({ home, loaded: true, node: "hub-1", coder: undefined, sshConfig: (forwards) => ({ code: 0, stdout: `hostname 127.0.0.1\n${forwards}remoteforward 9999 [127.0.0.1]:9999\n` }) });
   await expect(hubTunnel("doctor", later.deps)).rejects.toThrow("Your SSH config adds port forwards for hub-1");
-  const clearing = mac({ node: "hub-1", coder: undefined, sshConfig: { code: 0, stdout: "hostname 127.0.0.1\nclearallforwardings yes\n" } });
-  await expect(hubTunnel("install", clearing.deps)).rejects.toThrow("Your SSH config sets ClearAllForwardings for hub-1, which drops the ports the hub tunnel forwards.");
+  const clearing = mac({ node: "hub-1", coder: undefined, sshConfig: () => ({ code: 0, stdout: "hostname 127.0.0.1\nsessiontype none\nclearallforwardings yes\n" }) });
+  await expect(hubTunnel("install", clearing.deps)).rejects.toThrow("Your SSH config drops the ports the hub tunnel forwards to hub-1, as ClearAllForwardings does.");
   expect(existsSync(agent(clearing.home))).toBe(false);
-  const broken = mac({ node: "hub-1", coder: undefined, sshConfig: { code: 255, stdout: "" } });
+  const forking = mac({ node: "hub-1", coder: undefined, sshConfig: (forwards) => ({ code: 0, stdout: `hostname 127.0.0.1\nforkafterauthentication yes\n${forwards}` }) });
+  await expect(hubTunnel("install", forking.deps)).rejects.toThrow("Your SSH config sets ForkAfterAuthentication for hub-1, so ssh would leave launchd and the hub tunnel could not stop it.");
+  expect(existsSync(agent(forking.home))).toBe(false);
+  const broken = mac({ node: "hub-1", coder: undefined, sshConfig: () => ({ code: 255, stdout: "" }) });
   await expect(hubTunnel("install", broken.deps)).rejects.toThrow("ssh -G hub-1 failed, so Hedge cannot check the SSH settings this Mac uses for its hub.");
   expect(existsSync(agent(broken.home))).toBe(false);
 });

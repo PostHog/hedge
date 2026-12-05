@@ -88,3 +88,9 @@ test("the hub's Linux-only work leaves out each Mac member, and keeps a Mac hub 
   expect(withoutMacNodes(["my-mac", "node-1"], macHub.env)).toEqual(["my-mac", "node-1"]);
   expect(withoutMacNodes(["laptop"], machineWith({ schema: 1, role: "hub" }).env)).toEqual(["laptop"]);
 });
+
+test("a profile caught half-written, as a save rewrites it, filters no member, so the hub's work goes on as before the record", () => {
+  const { env } = machineWith({ schema: 1, role: "hub", name: "hub-1" }, macBesideHub);
+  writeFileSync(join(env.HEDGE_PROFILE_DIR!, "hedge.json"), '{"hub": "hub-1", "devb');
+  expect(withoutMacNodes(["laptop", "node-1"], env)).toEqual(["laptop", "node-1"]);
+});

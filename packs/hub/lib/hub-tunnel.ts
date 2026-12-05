@@ -39,14 +39,17 @@ export const coderProgram = (coder: string, alias: string, ports: number[]) => [
 
 const sshProgram = (hub: string, ports: number[]) => [macSsh, "-S", "none", "-o", "ForwardX11=no", ...forwardArgs(hub, ports)];
 
-const ownForward = /^(localforward|remoteforward|dynamicforward) /m;
-const clearsForwards = /^clearallforwardings yes$/m;
+const forwardLine = /^(localforward|remoteforward|dynamicforward) /;
 
-async function requireNoOwnForwards(mac: MacTunnel, hub: string) {
-  const { code, stdout } = await mac.run([macSsh, "-G", hub]);
+async function requireOnlyHedgeForwards(mac: MacTunnel, hub: string, ports: number[]) {
+  const { code, stdout } = await mac.run([macSsh, "-G", ...sshProgram(hub, ports).slice(1)]);
   if (code !== 0) throw new Error(`ssh -G ${hub} failed, so Hedge cannot check the SSH settings this Mac uses for its hub. Fix your SSH config, then run hedge hub-tunnel install.`);
-  if (clearsForwards.test(stdout)) throw new Error(`Your SSH config sets ClearAllForwardings for ${hub}, which drops the ports the hub tunnel forwards. Remove it from the Host entry that matches ${hub}, then run hedge hub-tunnel install.`);
-  if (ownForward.test(stdout)) throw new Error(`Your SSH config adds port forwards for ${hub}, and the hub tunnel would keep them open from login. Remove LocalForward, RemoteForward, and DynamicForward from the Host entry that matches ${hub}, then run hedge hub-tunnel install.`);
+  const lines = stdout.split("\n");
+  const wanted = ports.map((port) => `localforward [127.0.0.1]:${port} [127.0.0.1]:${port}`);
+  const fix = `from the Host or Match entry that matches ${hub}, then run hedge hub-tunnel install.`;
+  if (lines.includes("forkafterauthentication yes")) throw new Error(`Your SSH config sets ForkAfterAuthentication for ${hub}, so ssh would leave launchd and the hub tunnel could not stop it. Remove it ${fix}`);
+  if (!wanted.every((line) => lines.includes(line))) throw new Error(`Your SSH config drops the ports the hub tunnel forwards to ${hub}, as ClearAllForwardings does. Remove it ${fix}`);
+  if (lines.some((line) => forwardLine.test(line) && !wanted.includes(line))) throw new Error(`Your SSH config adds port forwards for ${hub}, and the hub tunnel would keep them open from login. Remove LocalForward, RemoteForward, and DynamicForward ${fix}`);
 }
 
 export function agentPlist(program: string[], log: string): string {
@@ -106,7 +109,7 @@ export async function hubTunnel(mode: MacTunnelMode, mac: MacTunnel): Promise<nu
   const forwards = `${ports.map((port) => `127.0.0.1:${port}`).join(" and ")} to ${transport.via === "ssh" ? `${transport.hub} over SSH` : mac.alias}`;
   if (mode === "plan") return mac.print(`Hub tunnel plan: write ${agent} and load it at login. It forwards ${forwards}.`), 0;
   if (mac.node && transport.via === "coder") mac.print(keptCoder);
-  if (transport.via === "ssh") await requireNoOwnForwards(mac, transport.hub);
+  if (transport.via === "ssh") await requireOnlyHedgeForwards(mac, transport.hub, ports);
   const wanted = wantedAgent(mac, ports, transport);
   if (mode === "install") await install(mac, wanted, domain, loaded);
   else await requireInstalled(mac.home, [wanted], marker, "hub tunnel", "hedge hub-tunnel install");

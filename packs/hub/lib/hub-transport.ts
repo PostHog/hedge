@@ -51,7 +51,10 @@ export const hedgeOnHub = (hub: string, args: string[]) => onHub(hub, args).at(-
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 export function profileMembers(env: Env): Pick<ProfileFile, "hub" | "devboxes" | "systems"> {
-  const { hub, devboxes, systems } = profileFileOf(env);
+  let read: Record<string, unknown>;
+  try { read = profileFileOf(env); }
+  catch { return {}; }
+  const { hub, devboxes, systems } = read;
   return {
     ...(typeof hub === "string" ? { hub } : {}),
     ...(Array.isArray(devboxes) ? { devboxes: devboxes.filter((name): name is string => typeof name === "string") } : {}),

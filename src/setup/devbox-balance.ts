@@ -32,7 +32,7 @@ export async function balanceThreads(context: BalanceContext) {
   const here = validEnvironmentId(await readFile(join(userdata, "environment-id"), "utf8").catch(() => ""));
   if (!here) return terminal.print(`· Hedge cannot read T3 Code's id on this Mac, so it left load balancing alone. ${manualSteps}`);
   const hubId = hub === undefined || hub === machineFile.name ? undefined : ids.get(hub);
-  if (hub !== undefined && hub !== machineFile.name && !hubId) return terminal.print(`· Hedge cannot reach T3 Code on the hub, ${hub}, so it left load balancing alone. ${manualSteps}`);
+  if (nodes.length && hub !== undefined && hub !== machineFile.name && !hubId) return terminal.print(`· Hedge cannot reach T3 Code on the hub, ${hub}, so it left load balancing alone. ${manualSteps}`);
   const document = await readDocument(path);
   if (!document) return terminal.print(`· Hedge cannot read ${path}, so it left it alone. ${manualSteps}`);
   const weights: Weights = { ...document.weights };
@@ -46,7 +46,7 @@ export async function balanceThreads(context: BalanceContext) {
     if (id) weights[id] = manualOnly;
   }
   if (hubId && !devboxes.includes(hub!)) weights[hubId] ??= manualOnly;
-  await writeDocument(path, document.with({ loadBalancingEnabled: true, loadBalancingWeights: weights }));
+  await writeDocument(path, document.with({ ...(nodes.length ? { loadBalancingEnabled: true } : {}), loadBalancingWeights: weights }));
   if (!nodes.length) return terminal.print(stay);
   const share = (id: string | undefined) => (id === undefined ? normal : (weights[id] ?? normal)) > 0;
   const taking = [...nodes.filter((host) => share(ids.get(host))), ...(share(here) ? ["this Mac"] : [])];

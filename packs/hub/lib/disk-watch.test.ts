@@ -246,6 +246,7 @@ test("hedge disk-watch on the hub samples each Linux member over SSH and never a
   writeFileSync(join(profile, "hedge.json"), JSON.stringify({ hub: "my-hub", devboxes: ["laptop", "box-1"], systems: { laptop: "darwin" } }));
   const hub = await hubHere({ "box-1": [40, 40], laptop: [40, 40] }, { HEDGE_PROFILE_DIR: profile });
   expect(await diskWatchCommand([], hub.context)).toBe(0);
-  const sampled = hub.calls().filter((call) => call.startsWith("ssh ")).map((call) => call.split(" ")[5]);
-  expect(sampled).toEqual(["box-1"]);
+  expect(hub.calls().filter((call) => call.startsWith("ssh ") && call.includes(" box-1 "))).not.toEqual([]);
+  expect(hub.calls().filter((call) => call.includes("laptop"))).toEqual([]);
+  expect(hub.lines.join("\n")).not.toContain("laptop");
 });

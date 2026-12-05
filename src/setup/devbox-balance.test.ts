@@ -78,16 +78,16 @@ test("a Mac member the profile records as darwin goes to Manual only, even with 
   expect(io.output()).toEndWith("✓ T3 Code on this Mac starts new threads on coder.hedge-node-1. Quit and reopen T3 Code so it reads this.");
 });
 
-test("a Mac member with a weight set before goes to Manual only even while no Linux node runs, and new threads stay on this Mac", async () => {
+test("a Mac member with a weight set before goes to Manual only while no Linux node runs, even with the hub out of reach, and Hedge leaves load balancing as it was", async () => {
   const { home, io, add } = await macWithT3();
   const profile = profilePath(home);
   const answers = JSON.parse(readFileSync(join(profile, "hedge.json"), "utf8"));
   writeFileSync(join(profile, "hedge.json"), JSON.stringify({ ...answers, systems: { "other-mac": "darwin" } }, null, 2) + "\n");
   await spawnGit(profile, "commit", "-q", "-am", "Record a Mac member");
   await spawnGit(profile, "push", "-q");
-  writeFileSync(clientSettings(home), JSON.stringify({ loadBalancingWeights: { "env-other-mac": 50 } }));
-  expect(await add("other-mac")).toBe(0);
-  expect(readSettings(home).loadBalancingWeights).toEqual({ "env-other-mac": 0, "env-coder.hedge-hub": 0 });
+  writeFileSync(clientSettings(home), JSON.stringify({ loadBalancingWeights: { "env-other-mac": 50, "env-elsewhere": 25 } }));
+  expect(await add("other-mac", fakeMachine(home, {}, { withoutT3: ["coder.hedge-hub"] }))).toBe(0);
+  expect(readSettings(home)).toEqual({ loadBalancingWeights: { "env-other-mac": 0, "env-elsewhere": 25 } });
   expect(io.output()).toEndWith("· New threads stay on this Mac until a node runs. Add one with hedge machine add <ssh host>.");
 });
 
