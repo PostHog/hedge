@@ -48,7 +48,7 @@ exit ${code}
 
 async function sessions(home: string) {
   const out: string[] = [];
-  const code = await costCommand(["sessions", "--since", new Date(Date.now() - 60_000).toISOString()], { home, env: {}, fetch, now: Date.now, log: () => {}, print: (text) => out.push(text), warn: () => {} });
+  const code = await costCommand(["sessions", "--since", new Date(Date.now() - 60_000).toISOString()], { home, env: {}, fetch, now: Date.now, log: () => {}, peers: () => ({ aliases: [], ask: async () => ({ code: 1, stdout: "", stderr: "" }) }), print: (text) => out.push(text), warn: () => {} });
   expect(code).toBe(0);
   return (JSON.parse(out.join("")) as { sessions: unknown[] }).sessions;
 }
