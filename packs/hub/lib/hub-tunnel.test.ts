@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tempDirs } from "../../../src/testing/git.ts";
-import { agentPlist, hubTunnel, tunnelLabel, type MacTunnel } from "./hub-tunnel.ts";
+import { agentPlist, coderProgram, hubTunnel, macSsh, sshProgram, tunnelLabel, type MacTunnel } from "./hub-tunnel.ts";
 import { fakeRun, modeOf } from "./run-testing.ts";
 
 const temp = tempDirs();
@@ -51,12 +51,12 @@ function readIfThere(path: string) {
 const forwards = (plist: string | undefined) => [...(plist ?? "").matchAll(/<string>127\.0\.0\.1:(\d+):\d+<\/string>/g)].map((match) => Number(match[1]));
 
 test("the Mac's launch agent forwards only the MCP gateway port and the relay port from the hub, and never a proxy port", () => {
-  const plist = agentPlist("/opt/bin/coder", "my-hub", [3317, 60002], "/Users/me/Library/Logs/hedge-hub-tunnel.log");
+  const plist = agentPlist(coderProgram("/opt/bin/coder", "my-hub", [3317, 60002]), "/Users/me/Library/Logs/hedge-hub-tunnel.log");
   const args = [...plist.matchAll(/<string>([^<]*)<\/string>/g)].map((match) => match[1]);
   expect(args).toEqual([tunnelLabel, "/opt/bin/coder", "port-forward", "my-hub", "--tcp", "127.0.0.1:3317:3317", "--tcp", "127.0.0.1:60002:60002", "--disable-autostart", "/Users/me/Library/Logs/hedge-hub-tunnel.log", "/Users/me/Library/Logs/hedge-hub-tunnel.log"]);
   expect(plist).toContain("<key>KeepAlive</key>\n  <true/>");
   expect(plist).not.toContain("8317");
-  expect(agentPlist("/odd&<path>/coder", "my-hub", [3317, 60002], "/log")).toContain("<string>/odd&amp;&lt;path&gt;/coder</string>");
+  expect(agentPlist(coderProgram("/odd&<path>/coder", "my-hub", [3317, 60002]), "/log")).toContain("<string>/odd&amp;&lt;path&gt;/coder</string>");
 });
 
 test("the agent's label is not one of the engine's job labels, so hedge apply never removes it as a stale job", () => {
@@ -68,7 +68,7 @@ test("install writes the agent with mode 600, loads it, points the gateway key a
   mkdirSync(join(home, ".config/hedge"), { recursive: true });
   writeFileSync(join(home, ".config/hedge/mcphub.client.json"), JSON.stringify({ baseUrl: "https://hub.internal.example.com:60002/mcphub", token: "secret_token" }));
   expect(await hubTunnel("install", deps)).toBe(0);
-  expect(readFileSync(agent(home), "utf8")).toBe(agentPlist("/opt/bin/coder", "my-hub", [3317, 60002], join(home, "Library/Logs/hedge-hub-tunnel.log")));
+  expect(readFileSync(agent(home), "utf8")).toBe(agentPlist(coderProgram("/opt/bin/coder", "my-hub", [3317, 60002]), join(home, "Library/Logs/hedge-hub-tunnel.log")));
   expect(modeOf(statSync(agent(home)))).toBe("600");
   expect(launchd.running).toBe(readFileSync(agent(home), "utf8"));
   expect(JSON.parse(readFileSync(join(home, ".config/hedge/mcphub.client.json"), "utf8"))).toEqual({ baseUrl: "http://127.0.0.1:3317/mcphub", token: "secret_token" });
@@ -135,7 +135,7 @@ test("remove unloads and deletes the agent, and plan changes nothing", async () 
 test("remove keeps a linked LaunchAgents folder and an agent Hedge did not write, and unloads nothing", async () => {
   const home = temp.make("hedge-mac-");
   const elsewhere = temp.make("hedge-elsewhere-");
-  writeFileSync(join(elsewhere, `${tunnelLabel}.plist`), agentPlist("/opt/bin/coder", "my-hub", [3317, 60002], "/log"));
+  writeFileSync(join(elsewhere, `${tunnelLabel}.plist`), agentPlist(coderProgram("/opt/bin/coder", "my-hub", [3317, 60002]), "/log"));
   mkdirSync(join(home, "Library"), { recursive: true });
   symlinkSync(elsewhere, join(home, "Library/LaunchAgents"));
   const linked = mac({ home, loaded: true });
@@ -151,7 +151,7 @@ test("remove keeps a linked LaunchAgents folder and an agent Hedge did not write
 });
 
 test("the agent carries its ownership mark as a comment right after the XML declaration, and a plist that only quotes the label elsewhere is not Hedge's", async () => {
-  const plist = agentPlist("/opt/bin/coder", "my-hub", [3317, 60002], "/log");
+  const plist = agentPlist(coderProgram("/opt/bin/coder", "my-hub", [3317, 60002]), "/log");
   expect(plist.split("\n").slice(0, 2)).toEqual([`<?xml version="1.0" encoding="UTF-8"?>`, "<!-- Managed by Hedge hub tunnel. -->"]);
   const home = temp.make("hedge-mac-");
   mkdirSync(join(home, "Library/LaunchAgents"), { recursive: true });
@@ -269,7 +269,7 @@ test("left reports a launch agent Hedge wrote or one that is loaded, and nothing
 const legacyAgent = (home: string) => {
   const path = join(home, "Library/LaunchAgents/com.fleet.hub-tunnel.plist");
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, agentPlist("/opt/bin/coder", "my-hub", [3317, 60002], "/old.log").replace("Managed by Hedge", "Managed by Fleet"));
+  writeFileSync(path, agentPlist(coderProgram("/opt/bin/coder", "my-hub", [3317, 60002]), "/old.log").replace("Managed by Hedge", "Managed by Fleet"));
   return { path, content: readFileSync(path, "utf8") };
 };
 
@@ -296,4 +296,57 @@ test("once the old tunnel is stopped, install starts the new one and keeps the o
   expect(await hubTunnel("install", deps)).toBe(0);
   expect(launchd.running).toBe(readFileSync(agent(home), "utf8"));
   expect(readFileSync(legacy.path, "utf8")).toBe(legacy.content);
+});
+
+const sshArgs = (ports: number[], hub: string) => [macSsh, "-NT", "-o", "BatchMode=yes", "-o", "ConnectTimeout=30", "-o", "ForwardAgent=no", "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=3", ...ports.flatMap((port) => ["-L", `127.0.0.1:${port}:127.0.0.1:${port}`]), hub];
+const programOf = (plist: string | undefined) => [...(plist ?? "").matchAll(/<string>([^<]*)<\/string>/g)].map((match) => match[1]).slice(1, -2);
+
+test("a Mac node of a hub forwards the gateway and the relay over plain SSH, and needs no Coder CLI", async () => {
+  const { deps, home, launchd, printed } = mac({ node: "hub-1", coder: undefined });
+  expect(await hubTunnel("plan", deps)).toBe(0);
+  expect(printed).toEqual([`Hub tunnel plan: write ${agent(home)} and load it at login. It forwards 127.0.0.1:3317 and 127.0.0.1:60002 to hub-1 over SSH.`]);
+  expect(existsSync(agent(home))).toBe(false);
+  expect(await hubTunnel("install", deps)).toBe(0);
+  expect(programOf(readFileSync(agent(home), "utf8"))).toEqual(sshArgs([3317, 60002], "hub-1"));
+  expect(launchd.running).toBe(readFileSync(agent(home), "utf8"));
+  expect(printed.at(-1)).toBe("Hub tunnel: forwards 127.0.0.1:3317 and 127.0.0.1:60002 to hub-1 over SSH from login.");
+  expect(await hubTunnel("doctor", mac({ home, loaded: true, node: "hub-1", coder: undefined }).deps)).toBe(0);
+  await expect(hubTunnel("doctor", mac({ home, loaded: true, node: "hub-2" }).deps)).rejects.toThrow("Run hedge hub-tunnel install");
+});
+
+test("a Mac node of a hub that has a Coder tunnel from before keeps it until the person moves it, and moves with remove and install", async () => {
+  const { deps, home } = mac();
+  await hubTunnel("install", deps);
+  const coderAgent = readFileSync(agent(home), "utf8");
+  const node = mac({ home, loaded: true, node: "hub-1" });
+  expect(await hubTunnel("install", node.deps)).toBe(0);
+  expect(await hubTunnel("doctor", node.deps)).toBe(0);
+  expect(readFileSync(agent(home), "utf8")).toBe(coderAgent);
+  expect(node.launchd.changes).toEqual([]);
+  expect(node.printed.at(-1)).toBe("Hub tunnel: this Mac keeps its Coder tunnel until you move it. To move it to the plain SSH forward, run hedge hub-tunnel remove, then hedge hub-tunnel install.");
+  expect(await hubTunnel("remove", node.deps)).toBe(0);
+  expect(await hubTunnel("install", node.deps)).toBe(0);
+  expect(programOf(readFileSync(agent(home), "utf8"))).toEqual(sshArgs([3317, 60002], "hub-1"));
+  expect(node.launchd.running).toBe(readFileSync(agent(home), "utf8"));
+});
+
+test("a Mac node waits for the gateway over SSH and names the SSH check when it does not answer", async () => {
+  const { deps } = mac({ node: "hub-1", healthy: 99 });
+  await expect(hubTunnel("install", deps)).rejects.toThrow("127.0.0.1:3317 does not reach the MCP gateway on hub-1. Check ~/Library/Logs/hedge-hub-tunnel.log, and check that ssh hub-1 connects without a prompt.");
+});
+
+test.each(["-oProxyCommand=touch /tmp/x", "hub;rm -rf ~", "me@-oProxyCommand=x", "me@hub@other", ".hub", "hub name", "hub\n-L", "me@", "@hub"])("a hub name that could pass for an ssh option or more than one host, %p, is refused before Hedge writes or loads an agent", async (hub) => {
+  const { deps, home, launchd } = mac({ node: hub });
+  await expect(hubTunnel("install", deps)).rejects.toThrow("The profile's hub must be an SSH host name, or user@host");
+  await expect(hubTunnel("plan", deps)).rejects.toThrow("The profile's hub must be an SSH host name");
+  expect(existsSync(agent(home))).toBe(false);
+  expect(launchd.changes).toEqual([]);
+});
+
+test("a forwarded port outside 1024 to 65535 is refused for either tunnel", () => {
+  for (const port of [0, 22, 80, 65536, 3317.5, Number.NaN]) {
+    expect(() => sshProgram("hub-1", [port])).toThrow("A hub port this Mac forwards must be a port from 1024 to 65535");
+    expect(() => coderProgram("/opt/bin/coder", "my-hub", [port])).toThrow("A hub port this Mac forwards must be a port from 1024 to 65535");
+  }
+  expect(sshProgram("me@hub-1.example.com", [3317])).toEqual(sshArgs([3317], "me@hub-1.example.com"));
 });

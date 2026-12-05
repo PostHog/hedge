@@ -65,6 +65,19 @@ test("a Mac that is the hub balances new threads across the other members and as
   expect(io.output()).toEndWith("✓ T3 Code on this Mac starts new threads on coder.hedge-node-1. Quit and reopen T3 Code so it reads this.");
 });
 
+test("a Mac member the profile records as darwin takes no new threads from the balance, since it sleeps", async () => {
+  const { home, io, add } = await macWithT3();
+  const profile = profilePath(home);
+  const answers = JSON.parse(readFileSync(join(profile, "hedge.json"), "utf8"));
+  writeFileSync(join(profile, "hedge.json"), JSON.stringify({ ...answers, devboxes: ["other-mac"], systems: { "other-mac": "darwin" } }, null, 2) + "\n");
+  await spawnGit(profile, "commit", "-q", "-am", "Record a Mac member");
+  await spawnGit(profile, "push", "-q");
+  writeFileSync(clientSettings(home), "{}");
+  expect(await add("coder.hedge-node-1")).toBe(0);
+  expect(readSettings(home).loadBalancingWeights).toEqual({ "env-mac": 0, "env-coder.hedge-hub": 0, "env-coder.hedge-node-1": 50 });
+  expect(io.output()).toEndWith("✓ T3 Code on this Mac starts new threads on coder.hedge-node-1. Quit and reopen T3 Code so it reads this.");
+});
+
 test("a Mac without T3 Code's settings, or with settings Hedge cannot read, gets the steps instead, and a node whose T3 Code Hedge cannot read keeps its default share", async () => {
   const { home, io, add } = await macWithT3();
   writeFileSync(clientSettings(home), "{ not json");

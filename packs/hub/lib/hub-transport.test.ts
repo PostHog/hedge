@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDirs } from "../../../src/testing/git.ts";
-import { remoteHub } from "./hub-transport.ts";
+import { macNode, remoteHub, withoutMacNodes, withoutMacPeers } from "./hub-transport.ts";
 
 const temp = tempDirs();
 afterAll(() => temp.cleanup());
@@ -64,4 +64,27 @@ test("a profile file caught mid-write falls back to the hub alias and the saved 
   const hub = machineWith({ schema: 1, role: "hub", name: "my-hub" }, { hub: "my-hub" });
   writeFileSync(join(hub.env.HEDGE_PROFILE_DIR!, "hedge.json"), "");
   expect(remoteHub(hub.home, hub.env, "my-hub")).toBeUndefined();
+});
+
+const macBesideHub = { hub: "hub-1", devboxes: ["laptop", "node-1", "hub-1"], systems: { laptop: "darwin", "hub-1": "linux" } };
+
+test.each([
+  ["a Mac the profile lists and records as darwin beside its hub", "laptop", macBesideHub, "hub-1"],
+  ["a Mac the profile lists without a record, as profiles from before the record do", "laptop", { ...macBesideHub, systems: {} }, undefined],
+  ["a Mac the profile records but does not list", "laptop", { ...macBesideHub, devboxes: ["node-1"] }, undefined],
+  ["a Mac member of a profile that names no hub", "laptop", { devboxes: ["laptop"], systems: { laptop: "darwin" } }, undefined],
+  ["a Mac that is the hub", "hub-1", { hub: "hub-1", devboxes: ["hub-1"], systems: { "hub-1": "darwin" } }, undefined],
+  ["a Linux node", "node-1", macBesideHub, undefined],
+] as const)("%s is a Mac node of %p", (_, name, profile, hub) => {
+  const { home, env } = machineWith({ schema: 1, role: "mac", name }, profile);
+  expect(macNode(home, env, "some-host")).toBe(hub);
+});
+
+test("the hub's Linux-only work leaves out each Mac member, and keeps a Mac hub and every member without a darwin record", () => {
+  const { env } = machineWith({ schema: 1, role: "hub", name: "hub-1" }, { ...macBesideHub, devboxes: ["laptop", "node-1", "hub-1", "old-mac", "constructor"], systems: { ...macBesideHub.systems, "old-mac": "windows" } });
+  expect(withoutMacNodes(["laptop", "node-1", "hub-1", "old-mac", "constructor", "box-lane"], env)).toEqual(["node-1", "hub-1", "old-mac", "constructor", "box-lane"]);
+  expect(withoutMacPeers({ peers: ["laptop", "node-1"], devboxes: ["laptop", "node-1"], self: "hub-1" }, env)).toEqual({ peers: ["node-1"], devboxes: ["node-1"], self: "hub-1" });
+  const macHub = machineWith({ schema: 1, role: "devbox", name: "node-1" }, { hub: "my-mac", devboxes: ["my-mac", "node-1"], systems: { "my-mac": "darwin" } });
+  expect(withoutMacNodes(["my-mac", "node-1"], macHub.env)).toEqual(["my-mac", "node-1"]);
+  expect(withoutMacNodes(["laptop"], machineWith({ schema: 1, role: "hub" }).env)).toEqual(["laptop"]);
 });

@@ -20,7 +20,7 @@ beforeAll(async () => {
 });
 
 type Placement = "no hub" | "the hub" | "another hub";
-type Case = { role: MachineRole; coder: boolean; placement: Placement; listed: boolean; platform: NodeJS.Platform; asDevbox?: true };
+type Case = { role: MachineRole; coder: boolean; placement: Placement; listed: boolean; platform: NodeJS.Platform; asDevbox?: true; recorded?: true };
 
 const roles: MachineRole[] = ["mac", "devbox", "linux", "hub"];
 const placements: Placement[] = ["no hub", "the hub", "another hub"];
@@ -31,9 +31,11 @@ const macsSavedAsLinuxRoles: Case[] = (["hub", "linux"] as const).flatMap((role)
 
 const devboxesPlannedOnAMac: Case[] = placements.flatMap((placement) => [false, true].map((listed) => ({ role: "mac" as const, coder: false, placement, listed, platform: "darwin" as const, asDevbox: true as const })));
 
-const caseName = ({ role, coder, placement, listed, platform, asDevbox }: Case) => `${asDevbox ? "a devbox planned on " : ""}${role}${coder ? " with coder" : ""} on ${platform}, ${placement}, ${listed ? "listed" : "not listed"}`;
+const macMembersRecorded: Case[] = placements.map((placement) => ({ role: "mac" as const, coder: false, placement, listed: true, platform: "darwin" as const, recorded: true as const }));
 
-function profileFor({ placement, listed }: Case): Profile {
+const caseName = ({ role, coder, placement, listed, platform, asDevbox, recorded }: Case) => `${asDevbox ? "a devbox planned on " : ""}${role}${coder ? " with coder" : ""} on ${platform}, ${placement}, ${listed ? "listed" : "not listed"}${recorded ? ", recorded as darwin" : ""}`;
+
+function profileFor({ placement, listed, recorded }: Case): Profile {
   const workflows = Object.fromEntries(sources.flatMap((source) => source.packs.flatMap((pack) => (pack.manifest.workflows ?? []).map((workflow) => [workflow.id, true]))));
   return {
     schema: 1,
@@ -46,6 +48,7 @@ function profileFor({ placement, listed }: Case): Profile {
     workflows,
     ...(placement === "the hub" ? { hub: "alpha" } : placement === "another hub" ? { hub: "omega" } : {}),
     ...(listed ? { devboxes: ["alpha", "beta"] } : {}),
+    ...(recorded ? { systems: { alpha: "darwin" as const } } : {}),
   };
 }
 
@@ -129,7 +132,7 @@ function onAMac(linuxPlan: string[], macPlan: string[], member: boolean): string
 const regenerate = `After a change to a pack, run UPDATE_GOLDEN=1 bun test ${import.meta.file}, and read the diff of the golden file before you commit it.`;
 
 test("each machine file gets the plan its golden file holds", () => {
-  const cases = [...grid, ...macsSavedAsLinuxRoles, ...devboxesPlannedOnAMac];
+  const cases = [...grid, ...macsSavedAsLinuxRoles, ...devboxesPlannedOnAMac, ...macMembersRecorded];
   const all = new Map(cases.map((item) => [caseName(item), planLines(planOf(item))]));
   if (process.env.UPDATE_GOLDEN === "1") writeFileSync(goldenPath, JSON.stringify(record(all), null, 1) + "\n");
   if (!existsSync(goldenPath)) throw new Error(`${goldenPath} is missing. ${regenerate}`);
@@ -261,4 +264,35 @@ test.each([
   const saved: MachineFile = { schema: 1, role: "hub", name: "alpha", ...(coder ? { coder } : {}) };
   const plan = resolve(withHub("omega", listed ? ["alpha", "beta"] : ["beta"]), thisMachine(saved, platform, {}, "alpha"), sources);
   expect(plan.machine.role).toBe(kind);
+});
+
+const macNode = machineNamed("laptop", "darwin");
+const withMacMember = (devboxes: string[], hub: string | undefined = "alpha"): Profile => ({ ...withHub(hub, devboxes), systems: { laptop: "darwin" } });
+
+test("a Mac member beside a hub plans its hub tunnel and pulls from the hub, and a standalone Mac plans neither", () => {
+  const node = placedPlan(withMacMember(["laptop", "beta"]), macNode);
+  expect(node.steps.map((step) => `${step.pack} ${step.id}`)).toContain("hub hub-tunnel");
+  expect({ reachesHub: node.reachesHub, pullsFromHub: node.pullsFromHub }).toEqual({ reachesHub: undefined, pullsFromHub: true });
+  expect(node.jobs.map((job) => job.id)).not.toContain(forwardId);
+  const { hub: _, devboxes: __, ...standalone } = withHub(undefined, undefined);
+  const alone = placedPlan({ ...standalone, packs: standalone.packs.filter((pack) => pack !== "hub") }, macNode);
+  expect(alone.steps.map((step) => step.id)).not.toContain("hub-tunnel");
+  expect(alone.jobs.map((job) => job.id)).not.toContain(forwardId);
+  expect(alone.pullsFromHub).toBeUndefined();
+});
+
+test("with a Mac member listed first, each once-per-Hedge item is in exactly one plan, and never in the Mac's", () => {
+  const profile = withMacMember(["laptop", "beta", "gamma"]);
+  const machines = [machineNamed("alpha", "linux", { role: "hub" }), machineNamed("beta", "linux"), machineNamed("gamma", "linux"), macNode];
+  const plans = machines.map((machine) => [machine.name, placedOnce(placedPlan(profile, machine))] as const);
+  const items = onceItems();
+  for (const item of items) expect({ item, plans: plans.filter(([, placed]) => placed.includes(item)).map(([name]) => name) }).toEqual({ item, plans: ["beta"] });
+  expect(placedOnce(placedPlan(withMacMember(["laptop"]), macNode)).filter((item) => items.includes(item))).toEqual([]);
+});
+
+test("a Mac member alone makes no machine of the profile a devbox, and a Linux member beside it does", () => {
+  const devboxWork = (plan: Plan) => plan.workflows.find((state) => state.id === "linked-machines");
+  expect(devboxWork(placedPlan(withMacMember(["laptop"]), macNode))).toMatchObject({ active: false, reason: "needs devbox" });
+  expect(devboxWork(placedPlan(withMacMember(["laptop", "beta"]), macNode))).toMatchObject({ active: true });
+  expect(devboxWork(placedPlan({ ...withMacMember(["laptop"]), systems: {} }, macNode))).toMatchObject({ active: true });
 });

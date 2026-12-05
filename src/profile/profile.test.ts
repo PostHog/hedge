@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { ProfileFile } from "../pack/types.ts";
 import { defaultSources } from "../setup/defaults.ts";
 import { isolateGit, spawnGit, template, tempDirs } from "../testing/git.ts";
-import { loadMachine, loadProfile, picksTurnOn, ProfileError, saveAnswers, saveMachine, thisMachine } from "./profile.ts";
+import { isMacMember, linuxMembers, loadMachine, loadProfile, macNodeHub, picksTurnOn, ProfileError, saveAnswers, saveMachine, thisMachine } from "./profile.ts";
 
 isolateGit();
 const temp = tempDirs();
@@ -45,6 +45,20 @@ describe("profile", () => {
   test("loads the systems a profile records for its hubs, and refuses one that is not an SSH name mapped to darwin or linux", async () => {
     expect((await loadProfile(await profileRepo({ ...profile, hub: "my-mac", systems: { "my-mac": "darwin", "old-hub": "linux" } }))).systems).toEqual({ "my-mac": "darwin", "old-hub": "linux" });
     for (const systems of [["darwin"], { "my-mac": "windows" }, { "two words": "linux" }, { "my-mac": 1 }]) await expect(loadProfile(await profileRepo({ ...profile, systems }))).rejects.toThrow("systems must map SSH names to darwin or linux");
+  });
+
+  test("records each member's system, and reads a member from before the record as Linux", async () => {
+    const recorded = await loadProfile(await profileRepo({ ...profile, hub: "hub-1", devboxes: ["laptop", "node-1", "hub-1"], systems: { laptop: "darwin", "hub-1": "linux" } }));
+    expect(recorded.systems).toEqual({ laptop: "darwin", "hub-1": "linux" });
+    expect(linuxMembers(recorded)).toEqual(["node-1", "hub-1"]);
+    expect(macNodeHub(recorded, "laptop")).toBe("hub-1");
+    expect([macNodeHub(recorded, "node-1"), macNodeHub(recorded, "hub-1"), macNodeHub(recorded, undefined)]).toEqual([undefined, undefined, undefined]);
+    const legacy = await loadProfile(await profileRepo({ ...profile, hub: "hub-1", devboxes: ["laptop", "constructor"] }));
+    expect(legacy.systems).toBeUndefined();
+    expect(linuxMembers(legacy)).toEqual(["laptop", "constructor"]);
+    expect(macNodeHub(legacy, "laptop")).toBeUndefined();
+    expect(isMacMember({ hub: "my-mac", devboxes: ["my-mac"], systems: { "my-mac": "darwin" } }, "my-mac")).toBe(false);
+    expect(macNodeHub({ devboxes: ["laptop"], systems: { laptop: "darwin" } }, "laptop")).toBeUndefined();
   });
 
   test("rejects a schema it does not know", async () => {

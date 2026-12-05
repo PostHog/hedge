@@ -265,7 +265,12 @@ and Hedge does not wrap it in a unit.
 - **A forward carries ports and nothing else (D13).** Three drivers exist
   today: the hub dials a devbox with `ssh -R` (`tunnels.ts:29`), the hub
   dials a box with `coder ssh -R` (`links.ts:108`), and a Mac dials the hub
-  with `coder port-forward` (`hub-tunnel.ts:21`). v1 supports one topology
+  with `coder port-forward` (`hub-tunnel.ts`). A Mac that the profile lists
+  beside its hub, and records as `darwin` in `systems`, is a node: its
+  launchd agent dials the hub with plain `ssh -L` instead. A Mac that has a
+  Coder tunnel keeps it until the person moves it with
+  `hedge hub-tunnel remove`, then `hedge hub-tunnel install`. The hub opens
+  no tunnel to a Mac node. v1 supports one topology
   in full: a Linux hub and Linux devboxes. **The node dials the hub with
   `ssh -L`** (Michael, 2026-11-10). Each node that the profile names, other
   than the hub, gets one engine-owned service, `hub-forward`, rendered from

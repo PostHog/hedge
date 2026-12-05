@@ -239,3 +239,11 @@ test("a devbox out of inodes with bytes to spare is swept, and alerts while it s
   expect(readFileSync(join(hub.bin, "prompt.txt"), "utf8")).toContain("box-7 has 14.0G free, 0% of inodes free, below 10G or 5% of inodes");
   expect(hub.lines).toContain("box-7: 14.0G free, 0% of inodes free; sweeping");
 });
+
+test("the disk watch samples no Mac member, which the profile records as darwin", () => {
+  const home = temp.make("disk-home-");
+  writeHome(home, { ".config/hedge/machine.json": JSON.stringify({ schema: 1, role: "hub", devboxes: ["laptop"] }) });
+  const profile = temp.make("disk-profile-");
+  writeFileSync(join(profile, "hedge.json"), JSON.stringify({ hub: "my-hub", devboxes: ["laptop", "box-1"], systems: { laptop: "darwin" } }));
+  expect(diskWatchTargets({ HEDGE_PROFILE_DIR: profile }, home, "my-hub", "hub-host")).toEqual({ local: "my-hub", remote: ["box-1"] });
+});

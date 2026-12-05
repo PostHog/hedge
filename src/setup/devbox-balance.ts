@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { readFile, realpath, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { MachineFile, Os } from "../pack/types.ts";
-import { loadProfile, saveMachine } from "../profile/profile.ts";
+import { linuxMembers, loadProfile, saveMachine } from "../profile/profile.ts";
 import type { Machine } from "./commands.ts";
 import { boxEnvironmentId, validEnvironmentId } from "./devbox.ts";
 import type { Terminal } from "./terminal.ts";
@@ -19,13 +19,14 @@ const manualSteps = "In T3 Code, open Settings → Environments → Load balanci
 export async function balanceThreads(context: BalanceContext) {
   const { terminal, machineFile } = context;
   if (context.plan.os !== "darwin" || !machineFile.profileDir) return;
-  const { hub, devboxes = [] } = await loadProfile(machineFile.profileDir);
-  const nodes = devboxes.filter((host) => host !== machineFile.name);
+  const profile = await loadProfile(machineFile.profileDir);
+  const { hub, devboxes = [] } = profile;
+  const nodes = linuxMembers(profile).filter((host) => host !== machineFile.name);
   if (!nodes.length) return terminal.print("· New threads stay on this Mac until a node runs. Add one with hedge machine add <ssh host>.");
   const userdata = join(context.home, ".t3", "userdata");
   const path = settingsPath(context.home);
   if (!existsSync(userdata)) return terminal.print(`· T3 Code has not run on this Mac yet. Once it has, ${manualSteps}`);
-  const ids = await environmentIds(context, [...new Set([...devboxes, ...(hub ? [hub] : [])])].filter((host) => host !== machineFile.name));
+  const ids = await environmentIds(context, [...new Set([...nodes, ...(hub ? [hub] : [])])].filter((host) => host !== machineFile.name));
   const here = validEnvironmentId(await readFile(join(userdata, "environment-id"), "utf8").catch(() => ""));
   if (!here) return terminal.print(`· Hedge cannot read T3 Code's id on this Mac, so it left load balancing alone. ${manualSteps}`);
   const hubId = hub === undefined || hub === machineFile.name ? undefined : ids.get(hub);
