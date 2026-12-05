@@ -523,8 +523,8 @@ function updateState<T>(path: string, change: (state: State) => T): T {
   return result;
 }
 
-function fromOlderHub(entry: Pending) {
-  if (!entry.unanswered) return;
+function fromOlderHub(entry: Pending | null) {
+  if (!entry?.unanswered) return;
   delete entry.reachedT3;
   delete entry.unanswered;
   entry.dispatched = true;
