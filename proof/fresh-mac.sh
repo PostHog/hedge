@@ -244,7 +244,9 @@ app_launcher() {
   mkdir -p "$1/.t3/bin"
   cat >"$1/.t3/bin/t3" <<'EOF'
 #!/bin/sh
-echo "app launcher: ~/.t3/bin/t3 $* T3CODE_HOME=${T3CODE_HOME:-unset} dev server: ${VITE_DEV_SERVER_URL:-none}" >>"$HOME/.proof/t3-calls"
+echo "app launcher: ~/.t3/bin/t3 $* T3CODE_HOME=${T3CODE_HOME:-unset} dev server: ${VITE_DEV_SERVER_URL:-none} in $(pwd)" >>"$HOME/.proof/t3-calls"
+if [ -n "${VITE_DEV_SERVER_URL:-}" ]; then state=dev; else state=userdata; fi
+[ -z "${T3CODE_HOME:-}" ] || mkdir -p "$T3CODE_HOME/$state"
 case "${1:-}" in
   --version) echo "t3 0.0.0 (hedge-proof stand-in for the T3 Code app's launcher)" ;;
   *) echo "hedge-proof stand-in launcher: $* is not part of the proof" >&2; exit 1 ;;
@@ -308,11 +310,12 @@ check_app_t3() {
   code=$(logged "$work/triage" in_home "$home" env PATH="$path" T3CODE_HOME="$elsewhere" VITE_DEV_SERVER_URL=http://127.0.0.1:5733 "$home/.local/bin/hedge" triage --print)
   note "exit $code"
   sed 's/^/   called /' "$home/.proof/t3-calls"
+  pinned=" T3CODE_HOME=$home/.t3 dev server: none in $home/.t3"
   if [ "$code" = 0 ] && [ -z "$on_path" ] && grep -q -F -- "- T3 Code: t3 0.0.0 (hedge-proof stand-in for the T3 Code app's launcher)" "$work/triage" \
-    && [ "$(cat "$home/.proof/t3-calls")" = "app launcher: ~/.t3/bin/t3 --version T3CODE_HOME=$home/.t3 dev server: none" ] && [ ! -e "$elsewhere" ]; then
-    pass "app t3 home" "with no t3 on PATH and another T3 home in the session, hedge triage ran the app's ~/.t3/bin/t3 once, with T3CODE_HOME=~/.t3 and no dev server"
+    && grep -q -F -x -- "app launcher: ~/.t3/bin/t3 --version$pinned" "$home/.proof/t3-calls" && ! grep -q -v -F -- "$pinned" "$home/.proof/t3-calls" && [ ! -e "$elsewhere" ]; then
+    pass "app t3 home" "with no t3 on PATH and another T3 home and dev server in the session, hedge triage ran the app's ~/.t3/bin/t3 in ~/.t3, with T3CODE_HOME=~/.t3 and no dev server on every call, and the other T3 home stayed absent"
   else
-    fail "app t3 home" "expected hedge triage to exit 0 and name the app's t3, after one call of ~/.t3/bin/t3 with T3CODE_HOME=~/.t3 and no dev server, got exit $code"
+    fail "app t3 home" "expected hedge triage to exit 0 and name the app's t3, with every call of ~/.t3/bin/t3 in ~/.t3, with T3CODE_HOME=~/.t3 and no dev server, and no other T3 home; got exit $code"
   fi
 }
 

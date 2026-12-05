@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
 import { homedir, platform } from "node:os";
-import { pinnedT3Environment, t3Command } from "../adapters/t3/launcher.ts";
+import { t3Command, withoutT3Overrides } from "../adapters/t3/launcher.ts";
 import { envFor } from "../repo-env.ts";
 
 export type ExecResult = { code: number; output: string; stdout: string };
@@ -22,85 +22,89 @@ export type Machine = {
   has(tool: string): boolean;
 };
 
-export function onThisMachine(command: string[], os: NodeJS.Platform = platform(), home: string = homedir(), env: Record<string, string | undefined> = Bun.env): { command: string[]; env?: Record<string, string | undefined> } {
-  if (os !== "darwin") return { command };
-  const local = command[0] === "t3" ? t3Command(home, os, command.slice(1)) : command;
-  return { command: local, env: pinnedT3Environment(home, envFor(local, env)) };
+type Environment = Record<string, string | undefined>;
+export type ThisMachine = { os: NodeJS.Platform; home: string; env: Environment };
+
+export function localMachine({ os, home, env }: ThisMachine): Machine {
+  const local = (command: string[]) => (command[0] === "t3" ? t3Command(home, os, command.slice(1)) : command);
+  const execEnv = (command: string[]) => (os === "darwin" ? withoutT3Overrides(envFor(command, env)) : envFor(command, env));
+  const machine: Machine = {
+    async exec(given, options = {}) {
+      const command = local(given);
+      const limited = options.timeoutMs !== undefined;
+      let child: ReturnType<typeof Bun.spawn<"ignore" | Blob, "pipe", "pipe">> | undefined;
+      const endGroup = () => {
+        try {
+          if (child) process.kill(-child.pid, "SIGKILL");
+        } catch {}
+      };
+      const release = () => {
+        process.off("exit", endGroup);
+        process.off("SIGINT", interrupted).off("SIGTERM", interrupted);
+      };
+      const interrupted = (signal: NodeJS.Signals) => {
+        endGroup();
+        release();
+        if (!process.listenerCount(signal)) process.kill(process.pid, signal);
+      };
+      if (limited) process.once("exit", endGroup).on("SIGINT", interrupted).on("SIGTERM", interrupted);
+      try {
+        child = Bun.spawn(command, { cwd: options.cwd, env: execEnv(command), stdin: options.input === undefined ? "ignore" : new Blob([options.input]), stdout: "pipe", stderr: "pipe", detached: limited });
+      } catch {
+        release();
+        return { code: 127, output: "", stdout: "" };
+      }
+      const deadline = limited ? setTimeout(endGroup, options.timeoutMs) : undefined;
+      try {
+        const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+        return { code, output: `${stdout}${stderr}`, stdout };
+      } finally {
+        clearTimeout(deadline);
+        release();
+      }
+    },
+    start(given) {
+      const command = local(given);
+      const child = spawn(command[0]!, command.slice(1), { stdio: ["ignore", "inherit", "inherit"], detached: true, env });
+      const exited = new Promise<number>((resolve) => {
+        child.once("error", () => resolve(127));
+        child.once("exit", (code) => resolve(code ?? 1));
+      });
+      let running = true;
+      void exited.then(() => (running = false));
+      const stop = () => {
+        if (!running || child.pid === undefined) return;
+        running = false;
+        try {
+          process.kill(-child.pid, "SIGTERM");
+        } catch {}
+      };
+      process.once("exit", stop);
+      void exited.then(() => process.off("exit", stop));
+      return { stop, exited };
+    },
+    async run(given, options = {}) {
+      const keyboard = options.input ? openKeyboard() : undefined;
+      const command = local(given);
+      try {
+        return await Bun.spawn(command, { env, stdin: keyboard ?? (options.input ? "inherit" : "ignore"), stdout: "inherit", stderr: "inherit" }).exited;
+      } catch {
+        return 127;
+      } finally {
+        if (keyboard !== undefined) closeSync(keyboard);
+      }
+    },
+    sleep: (ms) => Bun.sleep(ms),
+    async openUrl(url) {
+      const opener = os === "darwin" ? "open" : "xdg-open";
+      if (Bun.which(opener)) await machine.exec([opener, url]);
+    },
+    has: (tool) => Bun.which(tool) !== null,
+  };
+  return machine;
 }
 
-export const realMachine: Machine = {
-  async exec(given, options = {}) {
-    const { command, env } = onThisMachine(given);
-    const limited = options.timeoutMs !== undefined;
-    let child: ReturnType<typeof Bun.spawn<"ignore" | Blob, "pipe", "pipe">> | undefined;
-    const endGroup = () => {
-      try {
-        if (child) process.kill(-child.pid, "SIGKILL");
-      } catch {}
-    };
-    const release = () => {
-      process.off("exit", endGroup);
-      process.off("SIGINT", interrupted).off("SIGTERM", interrupted);
-    };
-    const interrupted = (signal: NodeJS.Signals) => {
-      endGroup();
-      release();
-      if (!process.listenerCount(signal)) process.kill(process.pid, signal);
-    };
-    if (limited) process.once("exit", endGroup).on("SIGINT", interrupted).on("SIGTERM", interrupted);
-    try {
-      child = Bun.spawn(command, { cwd: options.cwd, env: env ?? envFor(command), stdin: options.input === undefined ? "ignore" : new Blob([options.input]), stdout: "pipe", stderr: "pipe", detached: limited });
-    } catch {
-      release();
-      return { code: 127, output: "", stdout: "" };
-    }
-    const deadline = limited ? setTimeout(endGroup, options.timeoutMs) : undefined;
-    try {
-      const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
-      return { code, output: `${stdout}${stderr}`, stdout };
-    } finally {
-      clearTimeout(deadline);
-      release();
-    }
-  },
-  start(given) {
-    const { command, env } = onThisMachine(given);
-    const child = spawn(command[0]!, command.slice(1), { stdio: ["ignore", "inherit", "inherit"], detached: true, ...(env ? { env } : {}) });
-    const exited = new Promise<number>((resolve) => {
-      child.once("error", () => resolve(127));
-      child.once("exit", (code) => resolve(code ?? 1));
-    });
-    let running = true;
-    void exited.then(() => (running = false));
-    const stop = () => {
-      if (!running || child.pid === undefined) return;
-      running = false;
-      try {
-        process.kill(-child.pid, "SIGTERM");
-      } catch {}
-    };
-    process.once("exit", stop);
-    void exited.then(() => process.off("exit", stop));
-    return { stop, exited };
-  },
-  async run(given, options = {}) {
-    const keyboard = options.input ? openKeyboard() : undefined;
-    const { command, env } = onThisMachine(given);
-    try {
-      return await Bun.spawn(command, { ...(env ? { env } : {}), stdin: keyboard ?? (options.input ? "inherit" : "ignore"), stdout: "inherit", stderr: "inherit" }).exited;
-    } catch {
-      return 127;
-    } finally {
-      if (keyboard !== undefined) closeSync(keyboard);
-    }
-  },
-  sleep: (ms) => Bun.sleep(ms),
-  async openUrl(url) {
-    const opener = platform() === "darwin" ? "open" : "xdg-open";
-    if (Bun.which(opener)) await realMachine.exec([opener, url]);
-  },
-  has: (tool) => Bun.which(tool) !== null,
-};
+export const realMachine = localMachine({ os: platform(), home: homedir(), env: Bun.env });
 
 function openKeyboard(): number | undefined {
   try {

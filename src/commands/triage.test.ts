@@ -53,7 +53,7 @@ const secretParts = (leaked: ReturnType<typeof secrets>) => Object.values(leaked
 type Sent = { command: string[]; input?: string };
 
 function writeScript(path: string, body: string) {
-  mkdirSync(join(path, ".."), { recursive: true });
+  mkdirSync(join(path, ".."), { recursive: true, mode: 0o755 });
   writeFileSync(path, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
 }
 
@@ -78,7 +78,7 @@ function capture(sent: Sent[], gh: { code: number; stdout: string; stderr?: stri
     if (command[0] === "git" && command.includes("user.name")) return { code: 0, stdout: "Nora Quill\n" };
     if (command[0] === "git" && command.includes("describe")) return { code: 0, stdout: "v1.4.0-3-gabc1234\n" };
     if (command[0] === "git" && command.includes("get-url")) return { code: 0, stdout: "https://github.com/nora/team-dotfiles.git\n" };
-    if (command[0] === "/bin/sh") return await onShell(command, hostPath);
+    if (command[0] === "/bin/sh" || command[0] === "t3") return await onShell(command, hostPath);
     const version = versions[command[0]!];
     return version ? { code: 0, stdout: version } : { code: 1, stdout: "", stderr: "not found" };
   };

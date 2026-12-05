@@ -78,15 +78,25 @@ so the `PATH` line goes into `~/.zprofile`. It installs no `t3`.
 On a Mac, Hedge talks to one T3 home: `~/.t3`, the folder whose
 `userdata/server-runtime.json` it reads. It runs the T3 Code app's own
 `t3`, `~/.t3/bin/t3`, which the app writes when it opens, and never a `t3`
-on `PATH`. It runs it with `T3CODE_HOME` set to `~/.t3` and without
-`VITE_DEV_SERVER_URL`, so a launcher linked from another T3 home, or a T3
-home the session sets, still reaches the T3 Code in `~/.t3`. Setup, the T3
-adapter, `hedge triage`, and the devbox flows all run `t3` this way. Without
-`~/.t3/bin/t3`, setup stops at its first step and says to open the T3 Code
-app once. Linux runs the `t3` on `PATH`, as before.
+on `PATH`. It runs it in `~/.t3`, with `T3CODE_HOME` set to `~/.t3` and
+without `VITE_DEV_SERVER_URL`, so a launcher linked from another T3 home, or
+a T3 home the session sets, still reaches the T3 Code in `~/.t3`. Setup, the
+T3 adapter, `hedge triage`, and the devbox flows all run `t3` this way. The
+session with T3 Code's server issues and revokes its token with the same
+T3 home. Other commands on the Mac run without the session's `T3CODE_HOME`
+and `VITE_DEV_SERVER_URL`, so a read of `~/.t3/userdata` finds this home.
 
-**Code.** `t3Command` in `src/adapters/t3/launcher.ts`, and
-`onThisMachine` in `src/setup/commands.ts`.
+Hedge runs `~/.t3/bin/t3` only when no other account can change it. The
+file, each link on the way to it, and each folder that holds them, up to
+`/`, must belong to the person or to root. No other account may write the
+file, and no other account may write a folder unless the folder is sticky,
+such as `/tmp`. Without a `~/.t3/bin/t3` that passes, setup's first step
+stops and says to open the T3 Code app once, and Hedge runs no `t3`. Linux
+runs the `t3` on `PATH`, as before.
+
+**Code.** `t3Command` and `appLauncherState` in
+`src/adapters/t3/launcher.ts`, `localMachine` in `src/setup/commands.ts`,
+and `t3ServerOn` in `src/adapters/t3/session.ts`.
 
 `-- --dry-run` works as on Linux: it does the tools step,
 installs the engine and its packages, and the `PATH` line in the login

@@ -751,7 +751,7 @@ export async function hedgeSetup(home: string, args: string[], replies: string[]
   const apply = async (dir: string, skip: string[] = []) => (applied.push(dir), skipped.push(skip), await onApply(dir), 0);
   const doctor = async (dir: string) => (doctored.push(dir), doctorCode);
   if (platform === "darwin" && box.machine.has("t3") && !existsSync(appLauncher(home))) {
-    mkdirSync(dirname(appLauncher(home)), { recursive: true });
+    mkdirSync(dirname(appLauncher(home)), { recursive: true, mode: 0o755 });
     writeFileSync(appLauncher(home), "#!/bin/sh\n", { mode: 0o755 });
   }
   const code = await main(["setup", ...args], { home, engineRoot, platform, print: io.terminal.print, terminal: io.terminal, apply, setup: { machine: box.machine, clock: box.clock, doctor, env: {}, timeZone: "UTC", ...(fetchSource ? { fetchSource } : {}) } });

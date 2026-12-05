@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { startT3Stub, type T3Stub } from "../../integrations/t3/testing.ts";
-import { connect, localT3Server } from "./session.ts";
+import { connect, localT3Server, t3ServerOn } from "./session.ts";
 
 const real = globalThis.WebSocket;
 let stub: T3Stub | undefined;
@@ -36,6 +36,25 @@ test.if(process.platform === "linux")("works inside a session that the running T
   const answer = await localT3Server.session(stub.home, (rpc) => rpc.get("/api/orchestration/shell"));
   expect(answer).toEqual(shell);
   expect(await stub.cliCalls()).toEqual(["auth session issue --json --ttl 5m --label hedge --subject hedge", "auth session revoke shell-session"]);
+});
+
+test.if(process.platform === "linux")("on a Mac, issues and revokes the session in the T3 home Hedge reads, past a T3 home and dev server the session sets; Linux keeps them", async () => {
+  stub = await startT3Stub({ shell: { projects: [], threads: [] } });
+  const before = { home: process.env.T3CODE_HOME, dev: process.env.VITE_DEV_SERVER_URL };
+  process.env.T3CODE_HOME = "/elsewhere/.t3";
+  process.env.VITE_DEV_SERVER_URL = "http://127.0.0.1:5733";
+  try {
+    await t3ServerOn("darwin").session(stub.home, (rpc) => rpc.get("/api/orchestration/shell"));
+    await t3ServerOn("linux").session(stub.home, (rpc) => rpc.get("/api/orchestration/shell"));
+  } finally {
+    for (const [name, value] of [["T3CODE_HOME", before.home], ["VITE_DEV_SERVER_URL", before.dev]] as const) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+  const pinned = `T3CODE_HOME=${stub.home}/.t3 dev=none cwd=${stub.home}/.t3`;
+  const kept = `T3CODE_HOME=/elsewhere/.t3 dev=http://127.0.0.1:5733 cwd=${process.cwd()}`;
+  expect(await stub.cliEnvironments()).toEqual([pinned, pinned, kept, kept]);
 });
 
 test("rejects calls at once after T3 closes the connection, rather than waiting for the timeout", async () => {

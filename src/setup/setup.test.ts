@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { isolateGit, tempDirs } from "../testing/git.ts";
@@ -48,7 +48,7 @@ describe("hedge setup questions", () => {
 
   test("on a Mac, takes the T3 Code app's t3 in ~/.t3/bin though no t3 is on PATH", async () => {
     const home = temp.make("home-");
-    mkdirSync(join(home, ".t3/bin"), { recursive: true });
+    mkdirSync(join(home, ".t3/bin"), { recursive: true, mode: 0o755 });
     writeFileSync(join(home, ".t3/bin/t3"), "#!/bin/sh\n", { mode: 0o755 });
     const result = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home, {}, { missing: ["t3"] }), undefined, 0, "darwin");
     expect(result.code).toBe(0);
@@ -66,11 +66,22 @@ describe("hedge setup questions", () => {
 
   test("on a Mac, a t3 on PATH does not stand in for an app launcher in ~/.t3/bin that does not run", async () => {
     const home = temp.make("home-");
-    mkdirSync(join(home, ".t3/bin"), { recursive: true });
+    mkdirSync(join(home, ".t3/bin"), { recursive: true, mode: 0o755 });
     writeFileSync(join(home, ".t3/bin/t3"), "#!/bin/sh\n", { mode: 0o644 });
     const result = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home), undefined, 0, "darwin");
     expect(result.code).toBe(1);
     expect(result.output).toContain("T3 Code's t3 command is not in ~/.t3/bin.");
+  });
+
+  test("on a Mac, an app launcher in ~/.t3/bin that another account can change stops setup and says to let the app write its own", async () => {
+    const home = temp.make("home-");
+    mkdirSync(join(home, ".t3/bin"), { recursive: true, mode: 0o755 });
+    writeFileSync(join(home, ".t3/bin/t3"), "#!/bin/sh\n", { mode: 0o755 });
+    chmodSync(join(home, ".t3/bin"), 0o777);
+    const result = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home), undefined, 0, "darwin");
+    expect(result.code).toBe(1);
+    expect(result.output).not.toContain("Sign in to GitHub");
+    expect(result.output).toContain("Hedge does not run ~/.t3/bin/t3, because another account can change it or a folder on its way. Remove it and open the T3 Code app once, so it writes its own t3 command there, then run hedge setup again.");
   });
 
   test("on Linux, a missing t3 still points to get.sh", async () => {

@@ -2,7 +2,8 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDirs } from "../testing/git.ts";
-import { onThisMachine, realMachine } from "./commands.ts";
+import { localMachine, realMachine } from "./commands.ts";
+import { t3HomeGuard } from "./devbox.ts";
 
 const temp = tempDirs();
 afterEach(() => temp.cleanup());
@@ -52,40 +53,52 @@ test.if(process.platform === "linux")("a command with a time limit ends with eve
   }
 }, 4000);
 
-function launcherIn(t3HomeDir: string) {
-  mkdirSync(join(t3HomeDir, "bin"), { recursive: true });
-  const body = ["#!/bin/sh", `home='${t3HomeDir}'`, 'export T3CODE_HOME="${T3CODE_HOME:-$home}"', 'state="$T3CODE_HOME/${VITE_DEV_SERVER_URL:+dev}${VITE_DEV_SERVER_URL:-userdata}"', '/bin/mkdir -p "$state"', 'echo "$*" >> "$state/cli-calls"', ""];
-  writeFileSync(join(t3HomeDir, "bin/t3"), body.join("\n"), { mode: 0o755 });
+function standInT3(path: string, home?: string) {
+  mkdirSync(join(path, ".."), { recursive: true, mode: 0o755 });
+  const body = ["#!/bin/sh", ...(home ? [`export T3CODE_HOME="\${T3CODE_HOME:-${home}}"`] : []), 'if [ -n "$VITE_DEV_SERVER_URL" ]; then state=dev; else state=userdata; fi', '/bin/mkdir -p "$T3CODE_HOME/$state"', 'echo "$*" >> "$T3CODE_HOME/$state/cli-calls"', 'pwd >> "$T3CODE_HOME/$state/cli-folders"', ""];
+  writeFileSync(path, body.join("\n"), { mode: 0o755 });
 }
 
-async function spawned(local: ReturnType<typeof onThisMachine>, env: Record<string, string>) {
-  const child = Bun.spawn(local.command, { env: local.env ?? env, stdout: "pipe", stderr: "pipe" });
-  const [stdout, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
-  return { stdout, code };
-}
+const leaky = (home: string, leaked: string, path = "/usr/bin:/bin") => ({ HOME: home, PATH: path, T3CODE_HOME: leaked, VITE_DEV_SERVER_URL: "http://127.0.0.1:5733" });
 
-const leaky = (leaked: string) => ({ PATH: "/usr/bin:/bin", T3CODE_HOME: leaked, VITE_DEV_SERVER_URL: "http://127.0.0.1:5733" });
+const callsIn = (t3HomeDir: string, state = "userdata") => (existsSync(join(t3HomeDir, state, "cli-calls")) ? readFileSync(join(t3HomeDir, state, "cli-calls"), "utf8").split("\n").filter(Boolean) : []);
 
-test("on a Mac, the machine's t3 commands and T3 home reads reach this home's T3 Code, past a linked launcher and a leaked T3 home", async () => {
-  const home = temp.make("home-");
+const readRuntime = ["sh", "-c", `${t3HomeGuard} cat "\${T3CODE_HOME:-$HOME/.t3}/userdata/server-runtime.json"`];
+
+test("on a Mac, the machine's t3 commands and T3 home reads reach this home's T3 Code, past a linked launcher, a space in the home, and a leaked T3 home and dev server", async () => {
+  const home = temp.make("home with space-");
   const other = temp.make("other-");
   const leaked = join(temp.make("leaked-"), ".t3");
-  launcherIn(join(other, ".t3"));
-  mkdirSync(join(home, ".t3/bin"), { recursive: true });
+  mkdirSync(join(leaked, "userdata"), { recursive: true });
+  writeFileSync(join(leaked, "userdata/server-runtime.json"), "another T3\n");
+  mkdirSync(join(home, ".t3/userdata"), { recursive: true, mode: 0o755 });
+  writeFileSync(join(home, ".t3/userdata/server-runtime.json"), "this T3\n");
+  standInT3(join(other, ".t3/bin/t3"), join(other, ".t3"));
+  mkdirSync(join(home, ".t3/bin"), { recursive: true, mode: 0o755 });
   symlinkSync(join(other, ".t3/bin/t3"), join(home, ".t3/bin/t3"));
-  const env = leaky(leaked);
-  expect((await spawned(onThisMachine(["t3", "environment", "list", "--json"], "darwin", home, env), env)).code).toBe(0);
-  expect(readFileSync(join(home, ".t3/userdata/cli-calls"), "utf8")).toBe("environment list --json\n");
-  expect(existsSync(join(other, ".t3/userdata"))).toBe(false);
-  expect(existsSync(leaked)).toBe(false);
-  const read = await spawned(onThisMachine(["sh", "-c", 'echo "${T3CODE_HOME:-$HOME/.t3} ${VITE_DEV_SERVER_URL:-no dev server}"'], "darwin", home, env), env);
-  expect(read.stdout).toBe(`${join(home, ".t3")} no dev server\n`);
+  const machine = localMachine({ os: "darwin", home, env: leaky(home, leaked) });
+  const worktree = temp.make("worktree-");
+  mkdirSync(join(worktree, ".t3"));
+  expect((await machine.exec(["t3", "environment", "list", "--json"], { cwd: worktree })).code).toBe(0);
+  expect(await machine.run(["t3", "pair", "--ttl", "5m"])).toBe(0);
+  expect(await machine.start(["t3", "serve"]).exited).toBe(0);
+  expect(callsIn(join(home, ".t3"))).toEqual(["environment list --json", "pair --ttl 5m", "serve"]);
+  expect(readFileSync(join(home, ".t3/userdata/cli-folders"), "utf8")).toBe(`${join(home, ".t3")}\n`.repeat(3));
+  expect([existsSync(join(other, ".t3/userdata")), callsIn(leaked), callsIn(leaked, "dev")]).toEqual([false, [], []]);
+  expect(await machine.exec(readRuntime)).toMatchObject({ code: 0, stdout: "this T3\n" });
 });
 
-test("on Linux, the machine runs each command as given, with the environment it has", async () => {
+test("on Linux, the machine runs t3 from PATH with the T3 home and dev server it has, and reads that T3 home", async () => {
   const home = temp.make("home-");
-  const env = leaky(join(home, "elsewhere"));
-  expect(onThisMachine(["t3", "pair", "--ttl", "5m"], "linux", home, env)).toEqual({ command: ["t3", "pair", "--ttl", "5m"] });
-  const read = await spawned(onThisMachine(["sh", "-c", 'echo "$T3CODE_HOME"'], "linux", home, env), env);
-  expect(read.stdout).toBe(`${join(home, "elsewhere")}\n`);
+  const bin = temp.make("bin-");
+  const leaked = join(home, "elsewhere");
+  mkdirSync(join(leaked, "userdata"), { recursive: true });
+  writeFileSync(join(leaked, "userdata/server-runtime.json"), "the session's T3\n");
+  standInT3(join(bin, "t3"));
+  const machine = localMachine({ os: "linux", home, env: leaky(home, leaked, `${bin}:/usr/bin:/bin`) });
+  expect((await machine.exec(["t3", "environment", "list", "--json"])).code).toBe(0);
+  expect(await machine.run(["t3", "pair", "--ttl", "5m"])).toBe(0);
+  expect(await machine.start(["t3", "serve"]).exited).toBe(0);
+  expect(callsIn(leaked, "dev")).toEqual(["environment list --json", "pair --ttl 5m", "serve"]);
+  expect(await machine.exec(["sh", "-c", `cat "\${T3CODE_HOME:-$HOME/.t3}/userdata/server-runtime.json"`])).toMatchObject({ code: 0, stdout: "the session's T3\n" });
 });

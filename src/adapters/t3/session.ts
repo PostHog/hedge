@@ -1,5 +1,6 @@
 import { readFileSync, readlinkSync } from "node:fs";
 import { join } from "node:path";
+import { pinnedT3Environment, t3Home } from "./launcher.ts";
 import type { T3Rpc, T3Server } from "./port.ts";
 
 type Runtime = { pid: number; origin: string };
@@ -31,8 +32,8 @@ function alive(pid: number) {
 
 const scriptOf = (candidate: string) => scriptArg.exec(candidate)?.[1];
 
-async function capture(command: string[], env: Record<string, string | undefined> = Bun.env) {
-  const child = Bun.spawn(command, { env, stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+async function capture(command: string[], env: Record<string, string | undefined> = Bun.env, cwd?: string) {
+  const child = Bun.spawn(command, { env, cwd, stdin: "ignore", stdout: "pipe", stderr: "ignore" });
   const [stdout, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
   return { code, stdout };
 }
@@ -56,12 +57,14 @@ async function serverCli(pid: number): Promise<Cli | undefined> {
   }
 }
 
-function runCli(cli: Cli, argv: string[]) {
-  return capture([cli.command, ...cli.args, ...argv], cli.args.length ? { ...Bun.env, ELECTRON_RUN_AS_NODE: "1" } : Bun.env);
+function runCli(cli: Cli, home: string, platform: NodeJS.Platform, argv: string[]) {
+  const onMac = platform === "darwin";
+  const env = onMac ? pinnedT3Environment(home, Bun.env) : Bun.env;
+  return capture([cli.command, ...cli.args, ...argv], cli.args.length ? { ...env, ELECTRON_RUN_AS_NODE: "1" } : env, onMac ? t3Home(home) : undefined);
 }
 
-async function issueSession(cli: Cli) {
-  const issued = await runCli(cli, ["auth", "session", "issue", "--json", "--ttl", "5m", "--label", "hedge", "--subject", "hedge"]);
+async function issueSession(cli: Cli, home: string, platform: NodeJS.Platform) {
+  const issued = await runCli(cli, home, platform, ["auth", "session", "issue", "--json", "--ttl", "5m", "--label", "hedge", "--subject", "hedge"]);
   if (issued.code !== 0) throw new Error("T3 Code did not issue a session");
   const session = JSON.parse(issued.stdout.slice(issued.stdout.indexOf("{"))) as { sessionId?: string; token?: string };
   if (!session.sessionId || !session.token) throw new Error("T3 Code issued an invalid session");
@@ -130,14 +133,14 @@ export async function connect(origin: string, token: string) {
   return { request, close: () => (failAll("T3 Code connection closed"), socket.close()) };
 }
 
-export const localT3Server: T3Server = {
+export const t3ServerOn = (platform: NodeJS.Platform): T3Server => ({
   answering: async (home) => runtimeOf(home) !== undefined,
   async session(home, work) {
     const runtime = runtimeOf(home);
     if (!runtime) throw new Error("T3 Code is not running");
     const cli = await serverCli(runtime.pid);
     if (!cli) throw new Error(`Hedge cannot find the command of T3 Code's server process ${runtime.pid}`);
-    const session = await issueSession(cli);
+    const session = await issueSession(cli, home, platform);
     let connection: ReturnType<typeof connect> | undefined;
     const socket = () => (connection ??= connect(runtime.origin, session.token));
     const rpc: T3Rpc = {
@@ -153,7 +156,9 @@ export const localT3Server: T3Server = {
       return await work(rpc);
     } finally {
       (await connection?.catch(() => undefined))?.close();
-      await runCli(cli, ["auth", "session", "revoke", session.sessionId]);
+      await runCli(cli, home, platform, ["auth", "session", "revoke", session.sessionId]);
     }
   },
-};
+});
+
+export const localT3Server = t3ServerOn(process.platform);

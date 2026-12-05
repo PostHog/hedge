@@ -23,6 +23,7 @@ export type T3Stub = {
   home: string;
   origin: string;
   cliCalls(): Promise<string[]>;
+  cliEnvironments(): Promise<string[]>;
   rpcTags: string[];
   rpcCalls: { tag: string; payload: unknown }[];
   threads: LaunchedThread[];
@@ -49,6 +50,7 @@ const runningLine = "t3-stub-running";
 
 const fakeCli = `[ $# -eq 0 ] && { echo ${runningLine}; read -r _; exit 0; }
 echo "$*" >> "$(dirname "$0")/cli.log"
+echo "T3CODE_HOME=\${T3CODE_HOME:-unset} dev=\${VITE_DEV_SERVER_URL:-none} cwd=$(pwd)" >> "$(dirname "$0")/cli-env.log"
 case "$*" in
   *"auth session issue"*mcp-client*orchestration:operate*) echo '{"sessionId":"mcp-session","token":"${mcpOperateToken}"}' ;;
   *"auth session issue"*mcp-client*) echo '{"sessionId":"mcp-session","token":"${mcpToken}"}' ;;
@@ -138,6 +140,7 @@ export async function startT3Stub(fixture: T3Fixture): Promise<T3Stub> {
     threads,
     toolCalls,
     cliCalls: async () => (await readFile(join(home, "cli.log"), "utf8").catch(() => "")).split("\n").filter(Boolean),
+    cliEnvironments: async () => (await readFile(join(home, "cli-env.log"), "utf8").catch(() => "")).split("\n").filter(Boolean),
     async stop() {
       serverProcess.kill();
       await server.stop(true);

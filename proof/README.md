@@ -135,8 +135,9 @@ manages that home as the account's own.
    on this `PATH`. Each home gets a stand-in for the T3 Code app's launcher
    at `~/.t3/bin/t3`, because setup checks for it before the GitHub
    sign-in. The stand-in writes each call to `~/.proof/t3-calls`, with the
-   `T3CODE_HOME` and `VITE_DEV_SERVER_URL` it gets. `check_t3_app` removes
-   `~/.t3`.
+   `T3CODE_HOME` and `VITE_DEV_SERVER_URL` it gets and the folder it runs
+   in. It also makes the state folder of the T3 home it gets, as T3 Code
+   does. `check_t3_app` removes `~/.t3`.
 4. The newcomer runs
    `curl -fsSL <get.sh> | sh -s -- -- --non-interactive --preset everyday --plan both`.
    Setup stops at the GitHub sign-in with its instruction. The installed
@@ -173,9 +174,9 @@ manages that home as the account's own.
 8. It calls `check_app_t3` in the same home. With no `t3` on `PATH`, it
    runs `hedge triage --print` with `T3CODE_HOME` set to another folder and
    `VITE_DEV_SERVER_URL` set. Triage must exit 0 and name the stand-in's
-   version, after exactly one call of `~/.t3/bin/t3 --version` with
-   `T3CODE_HOME` set to `~/.t3` and no dev server. The other folder must
-   stay absent.
+   version after a call of `~/.t3/bin/t3 --version`. Every call must run in
+   `~/.t3`, with `T3CODE_HOME` set to `~/.t3` and no dev server. The other
+   folder must stay absent.
    Then it calls `check_update_track` in the same home. It adds a stand-in
    `t3` on `PATH` next to the app's launcher, both writing each call to
    `~/.proof/t3-calls`, and runs `hedge agent-update`, the nightly job's
