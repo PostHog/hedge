@@ -12,9 +12,14 @@ export function createCounts(now: () => number, log: (line: string) => void) {
   const flushFinishedHour = () => {
     const currentHour = Math.floor(now() / hour) * hour;
     if (currentHour === hourStart) return;
-    log(JSON.stringify({ hour: new Date(hourStart).toISOString(), ...tally }));
+    const finished = { hour: new Date(hourStart).toISOString(), ...tally };
     tally = emptyTally();
     hourStart = currentHour;
+    try {
+      log(JSON.stringify(finished));
+    } catch {
+      return;
+    }
   };
   const add = (key: Exclude<keyof Tally, "received">) => () => {
     flushFinishedHour();

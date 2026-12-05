@@ -20,10 +20,15 @@ export type RouterToHub =
 
 export type FrameSocket = { send(data: string): number; close(code?: number, reason?: string): void };
 
-const dropped = 0;
+export type SendResult = "sent" | "backpressure" | "dropped";
 
-export function sendFrame(socket: FrameSocket, frame: RouterToHub) {
-  if (socket.send(JSON.stringify(frame)) === dropped) socket.close(1013, "backpressure");
+export function sendFrame(socket: FrameSocket, frame: RouterToHub): SendResult {
+  const status = socket.send(JSON.stringify(frame));
+  if (status === 0) {
+    socket.close(1013, "backpressure");
+    return "dropped";
+  }
+  return status < 0 ? "backpressure" : "sent";
 }
 
 const base64Url = /^[A-Za-z0-9_-]*$/;

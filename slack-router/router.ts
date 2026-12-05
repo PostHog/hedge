@@ -32,7 +32,7 @@ export function startRouter(options: RouterOptions & { hostname?: string; port?:
       if (pathname === "/hub" && server.upgrade(request, { data: hubs.socketData() })) return undefined;
       return new Response(null, { status: 404 });
     },
-    websocket: { ...hubs.handlers, maxPayloadLength: 64 * 1024, backpressureLimit: 1024 * 1024, closeOnBackpressureLimit: true },
+    websocket: { ...hubs.handlers, maxPayloadLength: 64 * 1024, backpressureLimit: 4 * 1024 * 1024, closeOnBackpressureLimit: true },
   });
   const stopSweeping = options.every(sweepIntervalMs, () => {
     routes.sweep();

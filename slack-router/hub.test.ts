@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { credentialClaims, fingerprintOf, issueCredential } from "./credential.ts";
 import { reactionAdded } from "./fake-slack.ts";
-import { pendingSocketLimit } from "./hub-connection.ts";
 import { connectPairedHub, createHubKeys, signNonce, startTestRouter, TestHub, type TestRouter } from "./test-hub.ts";
 
 const started: TestRouter[] = [];
@@ -98,11 +97,23 @@ describe("a hub reconnects with its credential", () => {
 
   test("past 100 unproven sockets the router refuses another", async () => {
     const one = router();
-    const pending = await Promise.all(Array.from({ length: pendingSocketLimit }, () => TestHub.connect(one.router.url)));
+    const pending = await Promise.all(Array.from({ length: 100 }, () => TestHub.connect(one.router.url)));
     expect(TestHub.connect(one.router.url)).rejects.toThrow("refused");
     await pending[0]?.close();
     const after = await TestHub.connect(one.router.url);
     await Promise.all([after, ...pending].map((hub) => hub.close()));
+  });
+
+  test("a handshake past its minute frees its slot and gets no challenge, even before the sweep runs", async () => {
+    const one = router();
+    one.clock.advance(1_000);
+    const pending = await Promise.all(Array.from({ length: 100 }, () => TestHub.connect(one.router.url)));
+    one.clock.advance(60_000);
+    const fresh = await TestHub.connect(one.router.url);
+    const [late] = pending;
+    late?.send({ type: "hello", credential: "unused", signingKey: late.keys.signingKey });
+    expect(late?.next()).rejects.toThrow("1008");
+    await Promise.all([fresh, ...pending].map((hub) => hub.close()));
   });
 
   test("a socket that does not prove itself within a minute is closed", async () => {
@@ -180,6 +191,26 @@ describe("credential renewal", () => {
 });
 
 describe("the buffer per person", () => {
+  test("a hub catches up on a full buffer of large events without being closed", async () => {
+    const one = router();
+    const { hub, credential } = await connectPairedHub(one, person);
+    await hub.close();
+    const large = Array.from({ length: 200 }, () => reactionAdded(person.team, person.user, { event: { type: "app_mention", user: person.user, text: "x".repeat(40_000), ts: "1700000000.000300", channel: "C0000000001" } }));
+    for (const envelope of large) await one.slack.send(envelope);
+    const again = await TestHub.connect(one.router.url, hub.keys);
+    expect(await again.reconnect(credential)).toEqual({ type: "ready" });
+    const received: string[] = [];
+    for (const _ of large) {
+      const frame = await again.nextOf("event");
+      received.push(frame.id);
+      again.ack(frame.id);
+    }
+    expect(received).toEqual(large.map((envelope) => envelope.event_id));
+    const live = reactionAdded(person.team, person.user);
+    await one.slack.send(live);
+    expect(await again.next()).toMatchObject({ type: "event", id: live.event_id });
+  });
+
   test("an unacked event replays after reconnect, after ready and before newer events", async () => {
     const one = router();
     const { hub, credential } = await connectPairedHub(one, person);

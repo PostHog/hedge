@@ -114,11 +114,13 @@ export function testClock(start: number) {
   return clock;
 }
 
-export function startTestRouter({ start = Date.parse("2026-12-05T10:00:00Z"), signingSecret = ["test", "signing", "secret"].join("-") } = {}) {
+type TestRouterSettings = { start?: number; signingSecret?: string; log?: (line: string) => void };
+
+export function startTestRouter({ start = Date.parse("2026-12-05T10:00:00Z"), signingSecret = ["test", "signing", "secret"].join("-"), log }: TestRouterSettings = {}) {
   const clock = testClock(start);
   const logs: string[] = [];
   const credentialKey = ["test", "credential", "key", "of", "enough", "length"].join("-");
-  const router = startRouter({ signingSecret, credentialKey, now: clock.now, every: clock.every, log: (line) => logs.push(line) });
+  const router = startRouter({ signingSecret, credentialKey, now: clock.now, every: clock.every, log: log ?? ((line) => void logs.push(line)) });
   return { router, stop: router.stop, clock, logs, credentialKey, slack: fakeSlack(router.url, signingSecret, clock) };
 }
 

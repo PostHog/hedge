@@ -40,7 +40,14 @@ export function createHubConnections({ credentialKey, now, routes }: HubOptions)
     sendFrame(socket, { type });
     socket.close(1000, type);
   };
-  const refuse = (socket: HubSocket) => socket.close(1008, "protocol");
+  const refuse = (socket: HubSocket) => {
+    open.delete(socket);
+    socket.close(1008, "protocol");
+  };
+  const isLate = (socket: HubSocket) => socket.data.stage.name !== "ready" && now() - socket.data.openedAt >= proofDeadlineMs;
+  const refuseLateHandshakes = () => {
+    for (const socket of open) if (isLate(socket)) refuse(socket);
+  };
 
   const renewIfDue = (socket: HubSocket) => {
     const { stage } = socket.data;
@@ -60,7 +67,7 @@ export function createHubConnections({ credentialKey, now, routes }: HubOptions)
   };
 
   const proof = (socket: HubSocket, stage: Extract<Stage, { name: "challenged" }>, signature: string) => {
-    if (now() - socket.data.openedAt >= proofDeadlineMs || !signs(stage.signingKey, stage.nonce, signature)) return refuse(socket);
+    if (!signs(stage.signingKey, stage.nonce, signature)) return refuse(socket);
     if (stage.claims.expiresAt <= now()) return end(socket, "re-pair");
     const greet = () => {
       socket.data.stage = { name: "ready", claims: stage.claims };
@@ -72,18 +79,26 @@ export function createHubConnections({ credentialKey, now, routes }: HubOptions)
 
   return {
     socketData: (): HubSocketData => ({ stage: { name: "hello" }, openedAt: now() }),
-    hasRoomForAnother: () => [...open].filter((socket) => socket.data.stage.name !== "ready").length < pendingSocketLimit,
+    hasRoomForAnother() {
+      refuseLateHandshakes();
+      return [...open].filter((socket) => socket.data.stage.name !== "ready").length < pendingSocketLimit;
+    },
     handlers: {
       open(socket: HubSocket) {
         open.add(socket);
       },
       message(socket: HubSocket, message: string | Buffer) {
+        if (isLate(socket)) return refuse(socket);
         const frame = parseHubFrame(String(message));
         const { stage } = socket.data;
         if (frame?.type === "hello" && "credential" in frame && stage.name === "hello") return hello(socket, frame.credential, frame.signingKey);
         if (frame?.type === "proof" && stage.name === "challenged") return proof(socket, stage, frame.signature);
         if (frame?.type === "ack" && stage.name === "ready") return routes.ack(stage.claims, socket, frame.id);
         refuse(socket);
+      },
+      drain(socket: HubSocket) {
+        const { stage } = socket.data;
+        if (stage.name === "ready") routes.drained(stage.claims, socket);
       },
       close(socket: HubSocket) {
         open.delete(socket);
@@ -92,10 +107,8 @@ export function createHubConnections({ credentialKey, now, routes }: HubOptions)
       },
     },
     sweep() {
-      for (const socket of open) {
-        if (socket.data.stage.name === "ready") renewIfDue(socket);
-        else if (now() - socket.data.openedAt >= proofDeadlineMs) refuse(socket);
-      }
+      refuseLateHandshakes();
+      for (const socket of open) renewIfDue(socket);
     },
   };
 }

@@ -150,6 +150,15 @@ describe("routing Slack's events to hubs", () => {
     expect(await rollsOverWith({ type: "app_rate_limited", token: "unused", team_id: "T0000000001", minute_rate_limited: 1764932400, api_app_id: "A0000000001" })).toEqual([finishedHour]);
   });
 
+  test("a log sink that fails at the hour's end loses no event", async () => {
+    const one = router({ start: Date.parse("2026-12-05T10:59:30Z"), log: () => { throw new Error("stdout closed"); } });
+    const { hub } = await connectPairedHub(one, { team: "T0000000001", user: "U0000000001" });
+    one.clock.advance(45_000);
+    const envelope = reactionAdded("T0000000001", "U0000000001");
+    expect((await one.slack.send(envelope)).status).toBe(200);
+    expect(await hub.next()).toMatchObject({ type: "event", id: envelope.event_id });
+  });
+
   test("Slack's rate-limit notice is counted", async () => {
     const one = router();
     expect((await one.slack.send({ type: "app_rate_limited", token: "unused", team_id: "T0000000001", minute_rate_limited: 1518467820, api_app_id: "A0000000001" })).status).toBe(200);
