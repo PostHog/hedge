@@ -181,6 +181,22 @@ describe("the Base pack", () => {
     }).toEqual({ readsPacks: true, plainFirst: true, coderOnlyWhenUsed: [true], teamPacks: [], sections: [true, true, true] });
   });
 
+  test("its add-hedge-machine skill shows the hub explainer and asks the hub question only while no hub is named, with commands that exist", async () => {
+    const skill = readFileSync(join(import.meta.dir, "skills/add-hedge-machine/SKILL.md"), "utf8").replace(/\s+/g, " ");
+    const step = skill.slice(skill.indexOf("**Explain the hub and ask"), skill.indexOf("**Check.**"));
+    let usage = "";
+    await main(["help"], { home: "/nonexistent", engineRoot: engine.dir, platform: "linux", print: (line) => (usage += `${line}\n`) });
+    const shown = [...step.matchAll(/`(hedge (?:explain|hub) [^`]+)`/g)].map((match) => match[1]!);
+    expect({
+      onlyWithoutHub: step.includes("only when the add prints a line that starts with `· No hub is named yet`") && step.includes("When the add does not print that line, skip this step: show no explainer and ask no hub question.") && skill.includes("**The hub.** Never ask it during an add"),
+      cardThenText: ["`hedge explain hub --card`", "`html_preview`", "`html_render`", "run `hedge explain hub` and send its text"].map((part) => step.indexOf(part)).every((at, index, all) => at >= 0 && (index === 0 || at > all[index - 1]!)),
+      knownCommands: shown.filter((command) => !usage.includes(`  ${command.split(" ").slice(0, 3).join(" ")} `)),
+      yesFirst: step.indexOf('"Yes (Recommended)') >= 0 && step.indexOf('"Yes (Recommended)') < step.indexOf('"Not now"'),
+      notNowPlacesNothing: step.includes("**Not now.** Place nothing.") && step.indexOf("**Not now.**") < step.indexOf("**Yes.**"),
+      yesPlacesFromHere: step.includes("**Yes.** Run `hedge hub place <ssh host>` here.") && !step.includes("ssh <ssh host>"),
+    }).toEqual({ onlyWithoutHub: true, cardThenText: true, knownCommands: [], yesFirst: true, notNowPlacesNothing: true, yesPlacesFromHere: true });
+  });
+
   test("its hedge skill runs only hedge commands that exist, sends learning to learn-hedge and machines to add-hedge-machine, and links only lessons the engine has", async () => {
     const skill = readFileSync(join(import.meta.dir, "skills/hedge/SKILL.md"), "utf8");
     let usage = "";

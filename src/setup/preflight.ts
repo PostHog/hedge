@@ -1,6 +1,6 @@
 import { quote } from "../hub/ssh.ts";
 import type { Machine } from "./commands.ts";
-import { repoName } from "./done.ts";
+import { repoName, sameRepo } from "./done.ts";
 
 export type System = "linux" | "darwin";
 
@@ -95,8 +95,6 @@ function otherProfile(host: string, theirs: string | undefined, ours: string) {
   if (!theirs || sameRepo(theirs, ours)) return undefined;
   return `${host} already applies another profile, ${repoName(theirs)}, and Hedge does not replace it. Move ~/.local/share/hedge/profile on ${host} aside to add it to this Hedge.`;
 }
-
-const sameRepo = (one: string, other: string) => repoName(one).toLowerCase() === repoName(other).toLowerCase();
 
 const installableArchs = ["x86_64", "amd64", "aarch64", "arm64"];
 

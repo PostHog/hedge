@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import { isolateGit, tempDirs } from "../testing/git.ts";
 import type { PackJob, PackManifest, Plan } from "../pack/types.ts";
-import { doneScreen, here, repoName, runsByItself, standaloneProblems } from "./done.ts";
+import { doneScreen, githubRepo, here, repoName, runsByItself, standaloneProblems } from "./done.ts";
 import { engineRoot, fakeMachine, hedgeSetup, onBox } from "./testing.ts";
 import { loadPacks } from "../pack/manifest.ts";
 import { loadMachine, loadProfile, thisMachine } from "../profile/profile.ts";
@@ -188,5 +188,23 @@ describe("the final check", () => {
     const passed = await hedgeSetup(home, args, [], fakeMachine(home));
     expect(passed.code).toBe(0);
     expect(passed.output).toContain("Welcome back. 8 of 9 done, picking up at Check everything.");
+  });
+});
+
+describe("githubRepo", () => {
+  test.each([
+    ["https://github.com/nora/nora-hedge.git", "nora/nora-hedge"],
+    ["https://x-access:token@github.com/nora/nora-hedge", "nora/nora-hedge"],
+    ["ssh://git@github.com:22/nora/nora-hedge.git", "nora/nora-hedge"],
+    ["git@github.com:nora/nora-hedge.git", "nora/nora-hedge"],
+    ["https://evil.example?@github.com/nora/nora-hedge", undefined],
+    ["https://evil.example#@github.com/nora/nora-hedge", undefined],
+    ["ssh://evil.example?@github.com/nora/nora-hedge", undefined],
+    ["https://github.com.evil.example/nora/nora-hedge", undefined],
+    ["https://github.com/nora/nora-hedge?token=1", undefined],
+    ["github.com/nora/nora-hedge", undefined],
+    ["/srv/github.com/nora/nora-hedge.git", undefined],
+  ])("reads %p as %p", (url, repo) => {
+    expect(githubRepo(url)).toBe(repo);
   });
 });

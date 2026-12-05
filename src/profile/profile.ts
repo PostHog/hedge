@@ -110,6 +110,13 @@ export const defaultGit = (dir: string): GitRunner => async (args) => {
   return { ok: result.ok, output: result.ok ? result.stdout : result.stderr || result.stdout };
 };
 
+export async function trackedBranch(git: GitRunner): Promise<{ remote: string; branch: string } | undefined> {
+  const branches = await git(["for-each-ref", "--format=%(HEAD)%00%(upstream:remotename)%00%(upstream:remoteref)%00", "refs/heads/"]);
+  const current = branches.ok ? branches.output.split("\n").find((line) => line.startsWith("*")) : undefined;
+  const [, remote, ref] = current?.split("\0") ?? [];
+  return remote && ref?.startsWith("refs/heads/") ? { remote, branch: ref.slice("refs/heads/".length) } : undefined;
+}
+
 export async function rebaseNonProfileChanges(dir: string, remoteRef?: string, git: GitRunner = defaultGit(dir)) {
   const fetchArgs = remoteRef ? ["fetch", "-q", "origin", remoteRef] : ["fetch", "-q"];
   if (!(await git(fetchArgs)).ok) return false;
@@ -121,12 +128,13 @@ export async function rebaseNonProfileChanges(dir: string, remoteRef?: string, g
   return false;
 }
 
-export async function pushProfile(dir: string) {
-  const pushed = await run(dir, "git", "push", "-q");
+export async function pushProfile(dir: string, target?: { remote: string; branch: string }) {
+  const push = ["git", "push", "-q", ...(target === undefined ? [] : [target.remote, `HEAD:refs/heads/${target.branch}`])];
+  const pushed = await run(dir, ...push);
   if (pushed.ok) return;
   if (!pushedBehind(pushed.stderr)) throw pushFailed(dir, pushed.stderr);
   if (!(await rebaseNonProfileChanges(dir))) throw pushFailed(dir, pushed.stderr);
-  const retried = await run(dir, "git", "push", "-q");
+  const retried = await run(dir, ...push);
   if (!retried.ok) throw pushFailed(dir, retried.stderr);
 }
 

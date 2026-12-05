@@ -9,6 +9,7 @@ export type Explainer = {
   tone: Tone;
   strip: string;
   diagramRoot: string;
+  itemsLabel: string;
   items: Item[];
   ticks: string[];
   link: { label: string; url: string };
