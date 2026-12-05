@@ -9,6 +9,7 @@ const router = startRouter({
   allow: { team: "T0000000001", users: ["U0000000001"] },
   now: Date.now,
   every: realEvery,
+  log: (line) => console.log(line),
 });
 console.log(router.url.href);
 for await (const line of console) {

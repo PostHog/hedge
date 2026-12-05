@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { createCounts } from "./counts.ts";
 import { createRoutes, graceMs, type EventFrame } from "./routes.ts";
 
 const person = { team: "T0000000001", user: "U0000000001" };
@@ -8,7 +9,7 @@ describe("replay", () => {
   test("an event that reaches ten minutes while the replay runs is never sent", () => {
     let time = Date.parse("2026-12-05T10:00:00Z");
     const now = () => time;
-    const routes = createRoutes(now);
+    const routes = createRoutes(now, createCounts(now, () => {}));
     routes.attach(person, 1, { send: () => 1, close: () => {} }, () => {});
     routes.deliver(person.user, frame("Ev000000001"));
     routes.deliver(person.user, frame("Ev000000002"));
@@ -23,7 +24,7 @@ describe("replay", () => {
   test("no replayed frame leaves at or past its ten minutes, however long its frame takes to serialize", () => {
     let time = Date.parse("2026-12-05T10:00:00Z");
     let slowToSerialize = false;
-    const routes = createRoutes(() => time);
+    const routes = createRoutes(() => time, createCounts(() => time, () => {}));
     routes.attach(person, 1, { send: () => 1, close: () => {} }, () => {});
     const receivedAt = new Map<string, number>();
     const event = {

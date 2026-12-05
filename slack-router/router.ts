@@ -1,10 +1,11 @@
+import { createCounts } from "./counts.ts";
 import { createSlackEvents } from "./events.ts";
 import { createHubConnections, type HubSocketData } from "./hub-connection.ts";
 import { createPairing, type Allowlist, type SlackAppConfig } from "./pairing.ts";
 import { createRoutes } from "./routes.ts";
 
 export type Every = (intervalMs: number, run: () => void) => () => void;
-export type RouterOptions = { signingSecret: string; credentialKey: string; slackApp: SlackAppConfig; allow: Allowlist; now: () => number; every: Every };
+export type RouterOptions = { signingSecret: string; credentialKey: string; slackApp: SlackAppConfig; allow: Allowlist; now: () => number; every: Every; log: (line: string) => unknown };
 
 export const sweepIntervalMs = 60_000;
 export const minimumCredentialKeyLength = 32;
@@ -25,9 +26,10 @@ export const realEvery: Every = (intervalMs, run) => {
 export function startRouter(options: RouterOptions & { hostname?: string; port?: number }) {
   if (!options.signingSecret) throw new Error("the router needs Slack's signing secret");
   if (options.credentialKey.length < minimumCredentialKeyLength) throw new Error(`the router needs a credential key of at least ${minimumCredentialKeyLength} characters`);
-  const routes = createRoutes(options.now);
-  const events = createSlackEvents({ signingSecret: options.signingSecret, now: options.now, routes });
-  const pairing = createPairing({ slackApp: options.slackApp, allow: options.allow, credentialKey: options.credentialKey, now: options.now, after: once(options.every), nextGeneration: routes.nextGeneration });
+  const counts = createCounts(options.now, options.log);
+  const routes = createRoutes(options.now, counts);
+  const events = createSlackEvents({ signingSecret: options.signingSecret, now: options.now, counts, routes });
+  const pairing = createPairing({ slackApp: options.slackApp, allow: options.allow, credentialKey: options.credentialKey, now: options.now, after: once(options.every), counts, nextGeneration: routes.nextGeneration });
   const hubs = createHubConnections({ credentialKey: options.credentialKey, allow: options.allow, now: options.now, routes, pairing });
   const server = Bun.serve<HubSocketData>({
     hostname: options.hostname ?? "127.0.0.1",
@@ -48,6 +50,7 @@ export function startRouter(options: RouterOptions & { hostname?: string; port?:
     hubs.sweep();
     pairing.sweep();
     events.sweep();
+    counts.writeFinishedHours();
   });
   return {
     url: server.url,

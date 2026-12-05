@@ -65,6 +65,7 @@ describe("the hourly counts log", () => {
     expect(await again.reconnect(credential)).toEqual({ type: "ready" });
     const replayed = await again.nextOf("event");
     again.ack(replayed.id);
+    await again.close();
     one.clock.advance(hour);
     expect(logged(one)).toEqual([{ hour: "2026-12-05T10:00:00.000Z", ...zero, received: { reaction_added: 1 }, routed: 1, replayed: 1 }]);
   });

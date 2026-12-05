@@ -1,3 +1,4 @@
+import type { Counts } from "./counts.ts";
 import { sendFrame, type FrameSocket, type RouterToHub } from "./wire.ts";
 
 export const graceMs = 10 * 60_000;
@@ -13,14 +14,16 @@ type Route = { generation: number; socket?: FrameSocket; disconnectedAt: number;
 const keyOf = ({ team, user }: Person) => JSON.stringify([team, user]);
 const bytesOf = (buffer: Outstanding[]) => buffer.reduce((sum, outstanding) => sum + outstanding.bytes, 0);
 
-export function createRoutes(now: () => number) {
+export function createRoutes(now: () => number, counts: Counts) {
   const routes = new Map<string, Route>();
   let highestGeneration = 0;
 
   const takesEvents = (route: Route) => route.socket !== undefined || now() - route.disconnectedAt < graceMs;
   const isFresh = (outstanding: Outstanding) => now() - outstanding.receivedAt < graceMs;
   const dropExpired = (route: Route) => {
-    route.buffer = route.buffer.filter(isFresh);
+    const fresh = route.buffer.filter(isFresh);
+    counts.add("expired", route.buffer.length - fresh.length);
+    route.buffer = fresh;
   };
 
   return {
@@ -40,7 +43,11 @@ export function createRoutes(now: () => number) {
       }
       greet();
       dropExpired(route);
-      for (const outstanding of route.buffer) if (isFresh(outstanding)) socket.send(outstanding.text);
+      for (const outstanding of route.buffer) {
+        if (!isFresh(outstanding)) continue;
+        socket.send(outstanding.text);
+        counts.add("replayed");
+      }
       return "attached";
     },
     nextGeneration() {
@@ -55,13 +62,18 @@ export function createRoutes(now: () => number) {
     },
     deliver(user: string, frame: EventFrame) {
       const route = routes.get(keyOf({ team: frame.team, user }));
-      if (!route || !takesEvents(route)) return;
+      if (!route || !takesEvents(route)) return counts.add("dropped");
       dropExpired(route);
       const text = JSON.stringify(frame);
       const outstanding = { id: frame.id, text, bytes: Buffer.byteLength(text), receivedAt: now() };
       route.buffer.push(outstanding);
-      while (route.buffer.length > bufferLimit || bytesOf(route.buffer) > bufferBytesLimit) route.buffer.shift();
-      if (route.socket && route.buffer.at(-1) === outstanding) route.socket.send(outstanding.text);
+      while (route.buffer.length > bufferLimit || bytesOf(route.buffer) > bufferBytesLimit) {
+        route.buffer.shift();
+        counts.add("dropped");
+      }
+      if (route.buffer.at(-1) !== outstanding) return;
+      counts.add("routed");
+      route.socket?.send(outstanding.text);
     },
     ack(person: Person, socket: FrameSocket, id: string) {
       const route = routes.get(keyOf(person));

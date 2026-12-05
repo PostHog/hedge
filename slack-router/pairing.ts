@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import type { Counts } from "./counts.ts";
 import { credentialClaims, fingerprintOf, issueCredential } from "./credential.ts";
 import { sealToken } from "./seal.ts";
 import { sendFrame, toBase64Url, type FrameSocket, type HubRegistration, type SealedToken } from "./wire.ts";
@@ -17,7 +18,7 @@ type Registration = HubRegistration & { socket: FrameSocket; expiresAt: number; 
 type Grant = { team: string; user: string; token: string };
 type OAuthAccess = { ok?: boolean; team?: { id?: unknown }; authed_user?: { id?: unknown; scope?: unknown; access_token?: unknown; token_type?: unknown } };
 type After = (ms: number, run: () => void) => unknown;
-type PairingOptions = { slackApp: SlackAppConfig; allow: Allowlist; credentialKey: string; now: () => number; after: After; nextGeneration: () => number };
+type PairingOptions = { slackApp: SlackAppConfig; allow: Allowlist; credentialKey: string; now: () => number; after: After; counts: Counts; nextGeneration: () => number };
 
 const isSameScopeSet = (granted: string, wanted: string[]) => {
   const scopes = new Set(granted.split(","));
@@ -46,7 +47,7 @@ const codePage = (label: string, code: string[]) =>
 const failurePage = (status: number, message: string) => page(status, `<h1>Sign-in failed</h1><p>${message}</p>`);
 const spentLinkPage = () => failurePage(400, "This sign-in link is no longer valid. Run setup again.");
 
-export function createPairing({ slackApp, allow, credentialKey, now, after, nextGeneration }: PairingOptions) {
+export function createPairing({ slackApp, allow, credentialKey, now, after, counts, nextGeneration }: PairingOptions) {
   const registrations = new Map<string, Registration>();
 
   const isLive = (state: string, registration: Registration) => registrations.get(state) === registration && registration.expiresAt > now();
@@ -76,7 +77,7 @@ export function createPairing({ slackApp, allow, credentialKey, now, after, next
       headers: { authorization: `Basic ${btoa(`${slackApp.clientId}:${slackApp.clientSecret}`)}`, "content-type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ code, redirect_uri: slackApp.redirectUri }),
     });
-    if (response.status === 429) return "busy";
+    if (response.status === 429) return counts.add("slackRateLimited"), "busy";
     const access = (await response.json().catch(() => undefined)) as OAuthAccess | undefined;
     const team = access?.team?.id;
     const user = access?.authed_user;
