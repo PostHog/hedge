@@ -159,7 +159,7 @@ const hunkHeader = /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/;
 const indexLine = /^index [0-9a-f]+\.\.[0-9a-f]+/;
 export const pullRequestPatch = (diff: string) => diff.split("\n").map((line) => line.replace(indexLine, "index").replace(hunkHeader, "@@")).join("\n");
 
-const isolatedGitEnv = ["-u", "GIT_DIR", "-u", "GIT_WORK_TREE", "-u", "GIT_COMMON_DIR", "-u", "GIT_INDEX_FILE", "-u", "GIT_OBJECT_DIRECTORY", "-u", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "-u", "GIT_CONFIG", "-u", "GIT_CONFIG_PARAMETERS", "-u", "GIT_CONFIG_COUNT", "-u", "GIT_ATTR_SOURCE", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_ATTR_NOSYSTEM=1", "GIT_NO_LAZY_FETCH=1"];
+const isolatedGitEnv = ["-u", "GIT_DIR", "-u", "GIT_WORK_TREE", "-u", "GIT_COMMON_DIR", "-u", "GIT_INDEX_FILE", "-u", "GIT_OBJECT_DIRECTORY", "-u", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "-u", "GIT_ATTR_SOURCE", "GIT_ATTR_NOSYSTEM=1", "GIT_NO_LAZY_FETCH=1"];
 
 function inIsolatedRepository<T>(run: Run, objects: string, format: string, use: (git: (...args: string[]) => Result) => T, otherwise: T): T {
   const directory = mkdtempSync(join(tmpdir(), "hedge-patch-"));
@@ -215,6 +215,7 @@ export function samePatchIn(run: Run): SamePatch {
     const startTree = sha("rev-parse", "--verify", `${start}^{tree}`);
     if (!reviewedBase || !startBase || !objects || !format || !startTree) return "changed";
     return inIsolatedRepository<PatchMatch>(run, objects, format, (isolated) => {
+      if (isolated("config", "--get", "merge.default").code !== 1) return "changed";
       const replay = isolated("merge-tree", "--write-tree", "--no-messages", `--merge-base=${reviewedBase}`, startBase, latest.commit);
       if (replay.code === 129 && /merge-base/.test(replay.stderr)) return "old git";
       if (replay.code !== 0 || replay.stdout.trim() !== startTree) return "changed";

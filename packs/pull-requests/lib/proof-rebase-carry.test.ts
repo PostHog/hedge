@@ -261,7 +261,7 @@ test("a base that moves while the judge runs fails the gate on a rebase carry", 
   expect(gate.code).toBe(1);
 });
 
-test("the replay and the diffs read no attribute or merge driver of the checkout, and a base change to a file's mode still needs a read", async () => {
+test("the replay and the diffs read no attribute of the checkout and run no merge driver, a merge.default in the user config declines the carry, and a base change to a file's mode still needs a read", async () => {
   const driven = await stackedReview(lines(30, { 15: "greet" }));
   const marker = join(driven.pr.home, "driver-ran");
   await squashAndRebase(driven.pr, driven.stack, { ".gitattributes": "feature.ts merge=evil\n", "feature.ts": lines(30, { 2: "moved by main" }) });
@@ -269,6 +269,11 @@ test("the replay and the diffs read no attribute or merge driver of the checkout
   for (const driver of ["evil", "local", "text"]) await driven.pr.git("config", `merge.${driver}.driver`, `touch ${marker}; false`);
   await driven.pr.git("config", "merge.default", "local");
   expect((await driven.pr.hedge("gate")).output).toContain(rebaseCarry(driven.reviewed));
+  expect(existsSync(marker)).toBe(false);
+  const userConfig = join(driven.pr.home, "gitconfig");
+  writeFileSync(userConfig, `${readFileSync(driven.pr.env.GIT_CONFIG_GLOBAL ?? "/dev/null", "utf8")}[merge]\n\tdefault = local\n[merge "local"]\n\tdriver = touch ${marker}; false\n`);
+  driven.pr.env.GIT_CONFIG_GLOBAL = userConfig;
+  expect((await driven.pr.hedge("gate")).output).toContain(notReviewed(driven.reviewed));
   expect(existsSync(marker)).toBe(false);
 
   const unread = await stackedReview(lines(30, { 15: "greet" }));
