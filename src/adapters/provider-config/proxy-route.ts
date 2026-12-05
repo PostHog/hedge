@@ -15,7 +15,7 @@ const withLoopback = (value: string) => (value === "*" ? value : [value, ...loop
 const textOf = (value: unknown) => String(value ?? "");
 
 export function loopbackBypass(env: Record<string, unknown>): Record<string, string> {
-  const held = exceptionNames.filter((name) => textOf(env[name]) !== "");
+  const held = exceptionNames.filter((name) => env[name] !== undefined);
   return Object.fromEntries((held.length ? held : ["NO_PROXY"]).map((name) => [name, withLoopback(textOf(env[name]))]));
 }
 
