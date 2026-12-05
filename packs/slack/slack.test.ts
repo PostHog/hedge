@@ -907,6 +907,24 @@ describe("a launch that fails", () => {
     expect(replies).toEqual(["Could not start a T3 thread. Hedge retries every minute for a day.", "Started <https://app.t3.codes/threads/env-box-8/thread-on-box|Slack: why?> on box-8."]);
   });
 
+  test("on a box, a launch whose answer was lost all day starts again when the owner marks it more than 31 days later", async () => {
+    let fixed = false;
+    const hedge = processes((argv) => {
+      if (argv.slice(1).join(" ") === "box spawn") return { code: 0, stdout: "box-8 env-box-8\n" };
+      if (argv[2] === "run") return fixed ? { code: 0, stdout: `${JSON.stringify({ threadId: "thread-on-box" })}\n` } : { code: 255, stdout: "", stderr: "Connection to box-8 closed by remote host.\n" };
+      return undefined;
+    });
+    const { deps, replies, later } = rig([]);
+    deps.launch = launchOnBox("/opt/fleet-engine/hedge", hedge.run);
+    await handleTrigger({ kind: "message", channel: "C1", ts: "1.1" }, deps);
+    later(86_400_001);
+    await retryPending(deps);
+    fixed = true;
+    later(32 * 86_400_000);
+    await handleTrigger({ kind: "message", channel: "C1", ts: "1.1" }, deps);
+    expect(replies.at(-1)).toBe("Started <https://app.t3.codes/threads/env-box-8/thread-on-box|Slack: why?> on box-8.");
+  });
+
   test("releases a box it kept when the trigger gives up after a day", async () => {
     const released: string[] = [];
     const { deps, later } = rig([]);

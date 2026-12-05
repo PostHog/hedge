@@ -1010,6 +1010,21 @@ describe("a retry of shared work", () => {
     expect(t3.threads).toHaveLength(0);
   });
 
+  test("saves a box launch whose answer may be lost without the replay mark an older hub reads, before the call and after it", async () => {
+    const { admit, source, statePath } = await rig(thread());
+    let atCall = "";
+    source.trigger.launch = launchOnBox("hedge", async (argv) => {
+      if (argv.slice(1).join(" ") === "box spawn") return { code: 0, stdout: "box-1 env-1\n", stderr: "" };
+      if (argv[2] !== "run") return { code: 0, stdout: "", stderr: "" };
+      atCall = readFileSync(statePath, "utf8");
+      return { code: 255, stdout: "", stderr: "Connection to box-1 closed by remote host." };
+    });
+    await admit(reaction(ownerId, "t3code", "300.1"));
+
+    const saved = [atCall, readFileSync(statePath, "utf8")].map((text) => Object.values(JSON.parse(text).pending) as Array<{ commandId: string; reachedT3?: true }>);
+    expect(saved.map((entries) => entries.map((entry) => [typeof entry.commandId, entry.reachedT3]))).toEqual([[["string", undefined]], [["string", undefined]]]);
+  });
+
   test("gives a newer mark that waited behind a refused launch a day of its own", async () => {
     const edited: Message[] = [{ user: ownerId, ts: "300.9", text: "add a retry", reactions: [{ name: "t3code", users: [ownerId] }] }];
     const { source, admit, launched, mark, later } = await rig(edited);
