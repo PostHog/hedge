@@ -39,7 +39,7 @@ async function listeningLine(container: string) {
   return text.split("\n")[0] ?? "";
 }
 
-const devOnly = (path: string) => !/^[a-z-]+\.ts$/.test(path) || /^(test-|fake-)|^(smoke|manifest)\.ts$/.test(path);
+const runtimeModules = ["counts.ts", "credential.ts", "events.ts", "hub-connection.ts", "main.ts", "pairing.ts", "router.ts", "routes.ts", "seal.ts", "slack-signature.ts", "source-limit.ts", "wire.ts", "words.ts"];
 
 const environment = Object.keys(settings).flatMap((name) => ["--env", name]);
 const container = await docker("run", "--detach", "--publish", "127.0.0.1::8080", ...environment, image);
@@ -56,7 +56,7 @@ try {
   const unsigned = await slack.post(verification, {});
   checks.push([`an unsigned request gets 401: ${unsigned.status}`, unsigned.status === 401]);
   const shipped = (await docker("exec", container, "find", "/app", "-type", "f")).split("\n").map((path) => path.replace(/^\/app\//, "")).sort();
-  checks.push([`the image holds its start command and no test, tool or package file: ${shipped.join(" ")}`, shipped.includes("main.ts") && !shipped.some(devOnly)]);
+  checks.push([`the image holds the router's runtime modules and nothing else: ${shipped.join(" ")}`, JSON.stringify(shipped) === JSON.stringify(runtimeModules)]);
   const uid = (await docker("exec", container, "cat", "/proc/1/status")).match(/^Uid:\s+(\d+)/m)?.[1];
   checks.push([`the router's process runs as uid 1000: ${uid}`, uid === "1000"]);
   await docker("stop", "--time", "10", container);
