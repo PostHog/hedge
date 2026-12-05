@@ -1095,6 +1095,8 @@ describe("the ledger guard", () => {
     "ssh hub -o BatchMode=yes hedge decision append --events 1 < grant.json",
     "bun --cwd ~/.local/share/hedge/engine src/cli.ts decision append --events 1 < grant.json",
     `sh "$(echo ~/.local/share/hedge/engine/hedge)" decision append --events 1 < grant.json`,
+    "ssh -E ~/.local/state/hedge/decisions.jsonl hub ls",
+    "ssh -E ~/.local/state/hedge/decisions.lock -o BatchMode=yes hub hedge decision list",
   ])("refuses an agent's write to the decision ledger or a guards. setting: %s", (command) => {
     expect(refusal(bash(command))).toContain("Hedge blocked this command: only Hedge's own commands write the decision ledger");
   });
@@ -1120,6 +1122,8 @@ describe("the ledger guard", () => {
     "ssh hub hedge decision list",
     "hedge decision record --mark 🤖 --class design --pr example/product#1 --question 'Should decisions.lock stay beside decisions.jsonl?' --answer 'Keep it there' --rejected 'Move it' --reason 'One folder'",
     "ssh hub ls -l .local/state/hedge/decisions.lock",
+    `ssh hub '${hedgeOnHub("hub", ["decision", "record", "--mark", "🤖", "--class", "design", "--pr", "example/product#1", "--question", "Keep decisions.lock beside the ledger?", "--answer", "Keep it", "--rejected", "Move it", "--reason", "One folder"]).replace(/'/g, "")}'`,
+    "bun ~/.local/share/hedge/engine/src/cli.ts decision record --mark 🤖 --class design --pr example/product#1 --question 'Keep decisions.lock beside the ledger?' --answer 'Keep it' --rejected 'Move it' --reason 'One folder'",
   ])("allows a read of the ledger and any other setting: %s", (command) => {
     expect(refusal(bash(command))).toBeUndefined();
   });

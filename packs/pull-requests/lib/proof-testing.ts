@@ -1,5 +1,5 @@
 import { expect } from "bun:test";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { gitEnv, template } from "../../../src/testing/git.ts";
@@ -8,7 +8,7 @@ import { proofCommand, type ProofContext } from "./proof-cli.ts";
 import type { ThreadWord, ThreadWords } from "./proof-answers.ts";
 import type { Mode, ReadThreads } from "./mode.ts";
 import { decisionCommand } from "./decision-cli.ts";
-import { ledgerPath, unsyncedReason, type LedgerClock, type ModeGrant, type RepoGrant, type Ssh, type SshResult } from "./decision-ledger.ts";
+import { ledgerPath, type LedgerClock, type ModeGrant, type RepoGrant, type Ssh, type SshResult } from "./decision-ledger.ts";
 
 const fixtures: string[] = [];
 export const cleanFixtures = () => fixtures.splice(0).forEach((path) => rmSync(path, { recursive: true, force: true }));
@@ -445,12 +445,13 @@ export function hubAt(pr: Checkout, hub: Hub | boolean = "up") {
     if (state.hub === "runs an old Hedge" && stdin !== undefined) return oldHubAppend;
     if (state.hub === "drops appends" && stdin !== undefined) return { code: 0, stdout: "", stderr: "" };
     if (state.hub === "stalls on appends" && stdin !== undefined) return stall();
-    const { stdout, stderr, code } = stdin !== undefined && sentCount(command) !== undefined ? await servedAppend(remote, command, stdin) : await shell(command, remote, stdin);
+    const unreadable = state.hub === "fails to sync appends" && stdin !== undefined;
+    if (unreadable) chmodSync(remote, 0o311);
+    const { stdout, stderr, code } = await (stdin !== undefined && sentCount(command) !== undefined ? servedAppend(remote, command, stdin) : shell(command, remote, stdin)).finally(() => { if (unreadable) chmodSync(remote, 0o755); });
     if (stdin !== undefined) state.afterAppend?.();
     if (stdin === undefined) state.afterRead?.();
     if (state.hub === "stalls after it lands an append" && stdin !== undefined) return stall();
     if (state.hub === "loses the acknowledgement of appends" && stdin !== undefined) return refused;
-    if (state.hub === "fails to sync appends" && stdin !== undefined && code === 0) return { code: 1, stdout: "", stderr: `hedge: ${unsyncedReason("EIO: i/o error, fsync")}\n` };
     return { code, stdout, stderr };
   };
   return { remote, hosts, state, appendStalled, releaseAppends };

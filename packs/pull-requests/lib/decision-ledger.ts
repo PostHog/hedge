@@ -175,7 +175,7 @@ export function appendUnder(held: LedgerHeld, events: LedgerEvent[]) {
   } finally { closeSync(file); }
 }
 
-export const unsyncedReason = (cause: string) => `the events are in the decision ledger but not synced to disk (${cause}). Look for them with hedge decision list before you run the same command again`;
+const unsyncedReason = (cause: string) => `the events are in the decision ledger but not synced to disk (${cause}). Look for them in ~/.local/state/hedge/decisions.jsonl on the machine that holds the decision ledger before you run the same command again`;
 
 export function localLedger(home: string, clock: LedgerClock = realClock): Ledger {
   const path = ledgerPath(home);
@@ -232,7 +232,10 @@ const remoteFile = `"$HOME/${relativePath}"`;
 
 export const ledgerBusyExit = 75;
 const unknownAppend = ({ code, stdout, stderr }: SshResult) => (code === 1 && /\bUnknown command append\b/.test(stderr)) || (code === 2 && /^hedge: unknown command decision$/m.test(stdout));
-const answered = ({ code, stdout, stderr }: SshResult) => code === 1 || code === 2 ? `${stderr}\n${stdout}`.split("\n").find((line) => /^hedge[: ]/.test(line)) : undefined;
+const lastLine = (text: string) => text.trim().split("\n").at(-1);
+const answered = ({ code, stdout, stderr }: SshResult) => code > 0 && code < 128 && code !== ledgerBusyExit
+  ? `${stderr}\n${stdout}`.split("\n").find((line) => /^hedge[: ]/.test(line)) ?? (lastLine(stderr) || lastLine(stdout) || `exit ${code}`)
+  : undefined;
 
 function sshLedger(hub: string, ssh: Ssh): Ledger {
   const unreachable = ({ stderr }: SshResult) => new HubUnreachable(`hub ${hub} unreachable over SSH${stderr.trim() ? ` (${stderr.trim().split("\n").at(-1)})` : ""}`);

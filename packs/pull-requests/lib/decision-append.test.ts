@@ -1,9 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tempDirs } from "../../../src/testing/git.ts";
 import { decisionCommand } from "./decision-cli.ts";
-import { appendUnder, hubLedger, HubUnreachable, LedgerBusy, ledgerLockPath, ledgerPath, localLedger, unsyncedReason, withLedgerLock, type LedgerClock, type LedgerEvent, type Ssh } from "./decision-ledger.ts";
+import { appendUnder, hubLedger, HubUnreachable, LedgerBusy, ledgerLockPath, ledgerPath, localLedger, withLedgerLock, type LedgerClock, type LedgerEvent, type Ssh } from "./decision-ledger.ts";
 import { ancientHubAppend, checkout, cleanFixtures, graded, hubAt, inMode, oldHubAppend, servedAppend, withFakeEngine } from "./proof-testing.ts";
 
 const temp = tempDirs();
@@ -210,11 +210,25 @@ const pastWarning = "Warning: Permanently added 'hedge-hub' (ED25519) to the lis
 for (const [what, answer, reason] of [
   ["refuses a line", { code: 1, stdout: "", stderr: "hedge: line 1 is not a whole decision ledger event. Nothing was written\n" }, "line 1 is not a whole decision ledger event. Nothing was written"],
   ["has the pull-requests pack off, behind an SSH warning", { code: 2, stdout: "hedge decision comes from the Pull requests pack, which is off. Turn it on with hedge packs.\n", stderr: pastWarning }, "hedge decision comes from the Pull requests pack, which is off. Turn it on with hedge packs."],
-  ["prints a stack after its error", { code: 1, stdout: "", stderr: "hedge: Will not write the decision ledger through a symlink: /h/decisions.jsonl\n    at openLedger (decision-ledger.ts:150:11)\n    at appendUnder (decision-ledger.ts:172:16)\n" }, "Will not write the decision ledger through a symlink: /h/decisions.jsonl"],
 ] as const) test(`a hub that ${what} answers with its reason, not as an unreachable hub`, async () => {
   const failure = await hubLedger(temp.make("hedge-node-"), hubEnv, async () => answer).append(voidOf(1)).catch((error: Error) => error);
   expect(failure).not.toBeInstanceOf(HubUnreachable);
   expect((failure as Error).message).toBe(`the hub hedge-hub answered the append with an error: ${reason}`);
+});
+
+test("a hub that runs with HEDGE_DEBUG still gives its reason ahead of the stack", async () => {
+  const hub = temp.make("hedge-hub-");
+  const child = Bun.spawn(["bun", decisionEntry, "append", "--events", "1"], { env: { HOME: hub, PATH: process.env.PATH, HEDGE_SETTINGS: "{}", HEDGE_DEBUG: "1" }, stdin: new Blob(['{"type":"void","id":3}\n']), stdout: "pipe", stderr: "pipe" });
+  const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+  expect(stderr).toContain("    at ");
+  const failure = await hubLedger(temp.make("hedge-node-"), hubEnv, async () => ({ code, stdout, stderr })).append(voidOf(1)).catch((error: Error) => error);
+  expect((failure as Error).message).toBe("the hub hedge-hub answered the append with an error: line 1 is not a whole decision ledger event. Nothing was written");
+});
+
+test("a hub command that fails without a hedge line still counts as an answer, never as an unreachable hub", async () => {
+  const failure = await hubLedger(temp.make("hedge-node-"), hubEnv, async () => ({ code: 127, stdout: "", stderr: "sh: 1: bun: not found\n" })).append(voidOf(1)).catch((error: Error) => error);
+  expect(failure).not.toBeInstanceOf(HubUnreachable);
+  expect((failure as Error).message).toBe("the hub hedge-hub answered the append with an error: sh: 1: bun: not found");
 });
 
 test("an SSH failure or a cut connection leaves the append unconfirmed, so callers read the ledger back", async () => {
@@ -224,13 +238,24 @@ test("an SSH failure or a cut connection leaves the append unconfirmed, so calle
   }
 });
 
-test("a record whose hub wrote the row but failed to sync it fails with the hub's reason, though a read-back would find the row", async () => {
+const asRoot = process.getuid?.() === 0;
+
+test.skipIf(asRoot)("an append whose folder sync fails says the events are in the ledger but not synced", async () => {
+  const home = temp.make("hedge-ledger-");
+  await localLedger(home).append(voidOf(1));
+  chmodSync(home, 0o311);
+  const failure = await localLedger(home).append(voidOf(2)).catch((error: Error) => error).finally(() => chmodSync(home, 0o755));
+  expect((failure as Error).message).toStartWith("the events are in the decision ledger but not synced to disk (EACCES");
+  expect(rows(home)).toBe(jsonl([voidOf(1), voidOf(2)]));
+});
+
+test.skipIf(asRoot)("a record whose hub wrote the row but failed to sync it fails with the hub's reason, though a read-back would find the row", async () => {
   const pr = await checkout();
   pr.pullRequestState({ body: graded("non-critical") });
   const { remote } = hubAt(pr, "fails to sync appends");
   inMode(pr, "auto");
   const failure = await pr.decide("record", "--mark", "🤖", "--class", "scope", "--pr", "example/product#42", "--question", "Cut the parser?", "--answer", "Cut it", "--rejected", "Fix it again", "--reason", "Each read finds a new case").then(() => "recorded", (error: Error) => error.message);
-  expect(failure).toBe(`the hub hedge-hub answered the append with an error: ${unsyncedReason("EIO: i/o error, fsync")}`);
+  expect(failure).toStartWith("the hub hedge-hub answered the append with an error: the events are in the decision ledger but not synced to disk (EACCES");
   expect(rows(remote).split("\n").filter(Boolean).map((line) => JSON.parse(line).type)).toEqual(["mode", "decide"]);
 });
 

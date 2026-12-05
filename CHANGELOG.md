@@ -14,16 +14,16 @@
   in the middle of the events, the hub writes nothing.
 - The hub syncs the ledger, its folder and each folder above it up to the
   home folder to disk before it exits 0. When a sync fails after the write,
-  it says so and asks you to look for the events before you run the command
-  again.
+  it says so and asks you to look for the events in the ledger before you run
+  the command again.
 - An append waits up to 5 seconds for the lock, then stops and writes
   nothing.
 - When the hub answers an append with an error, such as a failed sync, the
   other machine shows that error. It no longer says that the hub is
   unreachable.
 - A Hedge lock file that is a symlink is refused, and a lock file that was
-  replaced while Hedge locked it is opened again. An append whose
-  `decisions.lock` was replaced while it held it writes nothing.
+  replaced while Hedge locked it is opened again. An append that finds its
+  `decisions.lock` replaced before it writes, writes nothing.
 - The guards pack refuses an agent's own `hedge decision append` and an
   agent's change to `decisions.lock`. A search for the command, or a
   decision that quotes it, still runs.

@@ -70,9 +70,14 @@ test("waitLock that wakes past its limit gives up even when the holder let go me
 test("waitLock that takes the lock only after its limit lets it go and gives up", async () => {
   const path = join(temp.make("hedge-lock-"), "held.lock");
   let holder: Held | undefined = tryLock(path)!;
-  const times = [0, 0, 4_990, 5_010];
-  const now = () => times.length > 1 ? times.shift()! : times[0]!;
-  const freed = async () => { holder?.release(); holder = undefined; };
+  let at = 0;
+  const now = () => {
+    if (holder) return at;
+    const probe = tryLock(path);
+    probe?.release();
+    return probe ? at : 5_010;
+  };
+  const freed = async () => { at = 4_990; holder?.release(); holder = undefined; };
   expect(await waitLock(path, freed, 5_000, 25, now)).toBeUndefined();
   tryLock(path)!.release();
 });

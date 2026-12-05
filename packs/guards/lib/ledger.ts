@@ -13,22 +13,22 @@ const sshValueOptions = new Set("BbcDEeFIiJLlmOoPpQRSWw");
 const remoteDepth = 4;
 type Words = { args: string[]; loose: (index: number) => boolean };
 
-function sshRemote(args: string[]): string | undefined {
-  let host: string | undefined;
+function sshParts(args: string[]): { local: string[]; remote?: string } {
+  let host: number | undefined;
   for (let index = 0; index < args.length; index++) {
     const arg = args[index];
-    if (arg === "--") return host === undefined ? args.slice(index + 2).join(" ") : args.slice(index + 1).join(" ");
+    if (arg === "--") return { local: args.slice(0, index), remote: args.slice(host === undefined ? index + 2 : index + 1).join(" ") };
     if (/^-./.test(arg)) {
       const valueAt = [...arg.slice(1)].findIndex((letter) => sshValueOptions.has(letter));
       if (valueAt >= 0 && valueAt === arg.length - 2) index++;
-    } else if (host === undefined) host = arg;
-    else return args.slice(index).join(" ");
+    } else if (host === undefined) host = index;
+    else return { local: args.slice(0, index).filter((_, at) => at !== host), remote: args.slice(index).join(" ") };
   }
-  return undefined;
+  return { local: args.filter((_, at) => at !== host) };
 }
 
 function remoteCommands(command: Command, depth: number): Command[] | undefined {
-  const remote = command.name === "ssh" ? sshRemote(command.args) : undefined;
+  const remote = command.name === "ssh" ? sshParts(command.args).remote : undefined;
   if (remote === undefined) return [];
   if (depth >= remoteDepth) return undefined;
   try { return commandsIn(remote); } catch { return undefined; }
@@ -62,9 +62,10 @@ function writesLedger(command: Command, depth = 0): boolean {
   if (writes.some(isLedger)) return true;
   if (name === "ssh") {
     const remote = remoteCommands(command, depth);
-    return remote === undefined ? args.some(isLedger) : remote.some((each) => writesLedger(each, depth + 1));
+    return remote === undefined ? args.some(isLedger) : sshParts(args).local.some(isLedger) || remote.some((each) => writesLedger(each, depth + 1));
   }
-  return !readers.has(basename(name)) && [...launchers.has(basename(name)) ? [] : args, chdir ?? ""].some(isLedger);
+  const { cli, decision } = hedgeWords(command);
+  return !readers.has(basename(name)) && (isLedger(chdir ?? "") || (!cli && !decision && args.some(isLedger)));
 }
 
 const changesGuard = ({ name, args }: Command) => launchers.has(basename(name)) && args.some((arg, index) => setsGuard(arg) && (args[0] === "set" || args[index - 1] === "--set"));
