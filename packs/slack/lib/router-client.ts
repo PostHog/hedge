@@ -40,6 +40,8 @@ function readFrame(text: string): RouterToHub | PairingEnded {
 }
 
 const sixWords = /^[a-z]+(?:\s+[a-z]+){5}$/i;
+const routerCodeLimit = 200;
+const outOfOrder = "The router answered out of order.";
 
 function slackSignIn(link: string): URL | undefined {
   const url = URL.parse(link);
@@ -51,18 +53,20 @@ async function openSocket(url: URL) {
   const frames: Array<RouterToHub | PairingEnded> = [];
   let wake: (() => void) | undefined;
   let closed = false;
-  let endPairing = () => {};
+  let endPairing = (_: PairingEnded) => {};
   const ended = new Promise<never>((_, reject) => {
-    endPairing = () => reject(new PairingEnded("The router ended the pairing before you typed the words: the Slack sign-in failed or its time ran out."));
+    endPairing = reject;
   });
   ended.catch(() => {});
   socket.onmessage = (message) => {
-    frames.push(readFrame(String(message.data)));
+    const frame = readFrame(String(message.data));
+    if (frame instanceof PairingEnded) endPairing(frame);
+    frames.push(frame);
     wake?.();
   };
   socket.onclose = () => {
     closed = true;
-    endPairing();
+    endPairing(new PairingEnded("The router ended the pairing before you typed the words: the Slack sign-in failed or its time ran out."));
     wake?.();
   };
   await new Promise<void>((resolve, reject) => {
@@ -92,10 +96,10 @@ export async function pairWithRouter({ router, label, say, readCode }: PairDeps)
   try {
     socket.send({ type: "hello", register: { signingKey, encryptionKey: toBase64Url(await crypto.subtle.exportKey("spki", encryption.publicKey)), label } });
     const challenge = await socket.next();
-    if (challenge.type !== "challenge" || !isText(challenge.nonce)) throw new PairingEnded(`The router answered ${challenge.type}, not a challenge.`);
+    if (challenge.type !== "challenge" || !isText(challenge.nonce)) throw new PairingEnded(outOfOrder);
     socket.send({ type: "proof", signature: toBase64Url(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, signing.privateKey, fromBase64Url(challenge.nonce))) });
     const registered = await socket.next();
-    if (registered.type !== "registered") throw new PairingEnded(`The router answered ${registered.type}, not a sign-in link.`);
+    if (registered.type !== "registered") throw new PairingEnded(outOfOrder);
     const link = slackSignIn(String(registered.signInUrl));
     const expires = new Date(String(registered.expiresAt));
     if (!link || Number.isNaN(expires.getTime())) throw new PairingEnded("The router sent a sign-in link that is not Slack's.");
@@ -103,11 +107,12 @@ export async function pairWithRouter({ router, label, say, readCode }: PairDeps)
     say(`2. The page shows ${label} and six words. Type the words here.`);
     for (;;) {
       const typed = (await Promise.race([readCode("   The six words: "), socket.ended])).trim();
-      if (!sixWords.test(typed)) {
+      const code = typed.toLowerCase().split(/\s+/).join(" ");
+      if (!sixWords.test(typed) || code.length > routerCodeLimit) {
         say("   Type the six words from the page, with a space between each.");
         continue;
       }
-      socket.send({ type: "code", code: typed.toLowerCase().split(/\s+/).join(" ") });
+      socket.send({ type: "code", code });
       const answer = await socket.next();
       if (answer.type === "paired") {
         const signingPrivateKey = toBase64Url(await crypto.subtle.exportKey("pkcs8", signing.privateKey));
@@ -116,7 +121,7 @@ export async function pairWithRouter({ router, label, say, readCode }: PairDeps)
         });
         return { team: answer.team, user: answer.user, userToken, credential: answer.credential, signingKey, signingPrivateKey };
       }
-      if (answer.type !== "code-refused") throw new PairingEnded(`The router answered ${answer.type}, not the pairing.`);
+      if (answer.type !== "code-refused") throw new PairingEnded(outOfOrder);
       if (answer.triesLeft <= 0) throw new PairingEnded("The router ended the pairing.");
       say(`   Those words do not match, or the sign-in has not finished. ${answer.triesLeft} ${answer.triesLeft === 1 ? "try" : "tries"} left.`);
     }

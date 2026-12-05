@@ -6,7 +6,7 @@ import { isKeptForBoxes, isNodeName } from "../../../src/hub/names.ts";
 import type { Secrets, Threads } from "../../../src/sdk/index.ts";
 import { launchHere, launchOnBox, launchOnNodes, spawnRun, type Launch, type LaunchRequest, type Run } from "./launch.ts";
 import { manifest, manifestLink, serve, slackApi, slackApiBase, slackApp, type Sleep } from "./slack.ts";
-import { Interrupted, secretReader, type ReadSecret } from "./secret.ts";
+import { Interrupted, secretReader, type ReadSecret, type SecretReader } from "./secret.ts";
 import { mentionPager, pagerSettingsProblem, type Page, type Pager, type PagerSettings } from "./pager.ts";
 import { followMinutes, handleTrigger, retryPending, syncFollowed, takeTurn, triggerOf, unownedFollows, type Capture, type Owner, type Share, type Shared, type TriggerDeps } from "./trigger.ts";
 import { sharedSourceMode } from "./source-mode.ts";
@@ -32,6 +32,7 @@ export type SlackCommandDeps = {
   readStdin: () => Promise<string>;
   every: Every;
   readSecret?: ReadSecret;
+  terminal?: () => SecretReader;
   run?: Run;
   slackBase?: string;
   sleep?: Sleep;
@@ -194,7 +195,7 @@ async function pairSharedApp(deps: SlackCommandDeps): Promise<number> {
   if (!setting) return say("slack.router has no value. Set it with hedge set slack.router=https://<router>, then run hedge slack-trigger pair."), 1;
   const router = routerAddress(setting);
   if (!router) return say(`slack.router must be an https:// address with no user name, password, query or fragment. Set it with hedge set slack.router=https://<router>. ${notSaved}`), 1;
-  const reader = deps.readSecret ? { read: deps.readSecret, close: () => {} } : secretReader();
+  const reader = deps.readSecret ? { read: deps.readSecret, close: () => {} } : (deps.terminal ?? secretReader)();
   say(`Hedge pairs this hub with the shared Slack app at ${router.origin}, so the app passes your Slack marks to it.`);
   try {
     const paired = await pairWithRouter({ router, label: hostname(), say, readCode: reader.read });
