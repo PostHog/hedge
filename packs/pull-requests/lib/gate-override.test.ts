@@ -1,12 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
-import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { mergeCardGate, mergeGate } from "../../guards/hooks/merge-gate.ts";
-import { mergeCardQuestion } from "./decision-ledger.ts";
+import { gateReasons, mergeCardQuestion } from "./decision-ledger.ts";
 import type { ShellThread, TurnItem } from "../../base/lib/t3/index.ts";
 import { finalAnswerOf, t3FinalAnswer } from "./gate-override.ts";
 import { startT3Stub } from "../../base/lib/t3/testing.ts";
-import { acceptGap, answerFixed, checkout, cleanFixtures, fakeModel, graded, inMode, inRepoMode, ledgerDecisions, markPanel, productionMajor, verdict, type Checkout } from "./proof-testing.ts";
+import { acceptGap, answerFixed, checkout, cleanFixtures, fakeModel, graded, inMode, inRepoMode, ledgerDecisions, markPanel, productionMajor, reviewHead, verdict, type Checkout } from "./proof-testing.ts";
 import { t3Threads, type Mode } from "./mode.ts";
 
 afterEach(cleanFixtures);
@@ -279,6 +279,9 @@ test("a 🤖 gate override counts only while the newest gate row at its head tha
   unreviewedAtCeiling(pr, head, "2026-10-25T13:00:00.000Z");
   appendRow(pr, gateRow(head, "2026-10-25T13:00:00.000Z", { landed: false, reasons: ["review: HEAD not reviewed"] }));
   expect(await enqueue()).toContain("failed on review: HEAD not reviewed");
+  appendRow(pr, gateRow(head, "2026-10-25T13:30:00.000Z", { landed: false, reasons: ["proof: live-run missing"] }));
+  unreviewedAtCeiling(pr, head, "2026-10-25T13:30:00.000Z");
+  expect(await enqueue()).toContain("failed on proof: live-run missing");
   unreviewedAtCeiling(pr, head, "2026-10-25T14:00:00.000Z");
   expect(await enqueue()).toBeUndefined();
   appendRow(pr, gateRow(head, "2026-10-25T15:00:00.000Z", { landed: false, reasons: ["known issues: an open blocker holds the merge"] }));
@@ -352,6 +355,36 @@ test("at the read ceiling, a gate that fails only because no read reviewed HEAD 
   expect(gateRows(pr).at(-1)).toMatchObject({ commit: head, passed: false, landed: false, reasons: [expect.stringContaining("review: HEAD not reviewed")], overridable: true });
   expect(await refusedOverride(pr, head)).toBe("recorded");
   expect(await mergeAt(pr, head)).toBeUndefined();
+  await pr.hedge("require", "--kinds", "live-run");
+  await pr.hedge("gate", "--landed");
+  expect(await mergeAt(pr, head)).toBeUndefined();
+});
+
+test("a read that finishes on HEAD while the gate runs does not fill the read ceiling of that run", async () => {
+  const { pr, head } = await pastReads(4);
+  const staged = join(pr.home, "late-read");
+  mkdirSync(staged);
+  writeFileSync(join(staged, "round.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(pr.pullRequest, "reviews/final-3/round.json"), "utf8")), commit: head }));
+  writeFileSync(join(staged, "findings.md"), major("greet past the reads"));
+  const late = join(pr.pullRequest, "reviews/final-4");
+  pr.whileGithubReadsPull(`echo 'cp -r "${staged}" "${late}"' > "$(dirname "$0")/while-reading"`);
+  await refusedAfterGate(pr, head, ceilingUnmet);
+});
+
+test("a gate run that stops on an error withholds the mark on this machine, even when the ledger lost its row", async () => {
+  const { pr, head } = await pastReads(5);
+  await pr.hedge("gate");
+  expect(gateRows(pr).at(-1).overridable).toBe(true);
+  expect(await refusedOverride(pr, head)).toBe("recorded");
+  const round = join(pr.pullRequest, "reviews/final-1/round.json");
+  const kept = readFileSync(round, "utf8");
+  writeFileSync(round, "{");
+  expect((await pr.hedge("gate")).output).toContain("gate: fail");
+  writeFileSync(round, kept);
+  const lines = readFileSync(ledgerPath(pr), "utf8").trim().split("\n");
+  writeFileSync(ledgerPath(pr), `${lines.slice(0, -1).join("\n")}\n`);
+  expect(gateRows(pr).at(-1).overridable).toBe(true);
+  expect(await mergeAt(pr, head)).toContain(`the last \`hedge proof gate\` run on this machine at the head ${head} did not mark its failure overridable`);
 });
 
 test("a gate that fails on HEAD not reviewed and on a missing proof at the read ceiling refuses the 🤖 override and names both", async () => {
@@ -378,6 +411,7 @@ test("at the read ceiling a spent judge budget or reads in another store refuse 
   writeFileSync(join(other, "round.json"), JSON.stringify({ repository: "Example/product", pr: 42, commit: head, round: 1, scope: "full" }));
   await refusedAfterGate(pr, head, ceilingUnmet);
   rmSync(join(pr.home, ".local/state/hedge/proof/Example"), { recursive: true });
+  pr.clock.now = new Date("2026-10-25T12:10:00Z");
   await pr.hedge("gate");
   expect(await refusedOverride(pr, head)).toBe("recorded");
   expect(await mergeAt(pr, head)).toBeUndefined();
@@ -397,6 +431,37 @@ test("at the read ceiling a 🤖 gap accepted with a condition only the judge ch
   await pr.hedge("gap", "--kind", "live-run", "--reason", "no sandbox here");
   expect((await pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "live-run", "--pr", "example/product#42", "--condition", "the greeting stays behind its flag", "--question", "Accept the live-run gap?", "--answer", "Accept it", "--rejected", "Ask the user", "--reason", "no sandbox")).code).toBe(0);
   await refusedAfterGate(pr, head, "review: HEAD not reviewed", "override: an accepted gap has a condition that only the judge checks");
+});
+
+test("at the read ceiling a 🤖 judge gap accepted with a condition refuses the 🤖 override", async () => {
+  const { pr, head } = await pastReads(5);
+  await pr.hedge("gap", "--kind", "judge", "--reason", "the judge model is down");
+  expect((await pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "judge", "--pr", "example/product#42", "--condition", "the greeting stays behind its flag", "--question", "Accept the judge gap?", "--answer", "Accept it", "--rejected", "Ask the user", "--reason", "the judge model is down")).code).toBe(0);
+  await refusedAfterGate(pr, head, "override: an accepted gap has a condition that only the judge checks");
+});
+
+test("at the read ceiling a judge store hedge cannot read refuses the 🤖 override", async () => {
+  const { pr, head } = await pastReads(5);
+  const judged = join(pr.pullRequest, "judge");
+  mkdirSync(judged, { recursive: true });
+  chmodSync(judged, 0o000);
+  try { await refusedAfterGate(pr, head, "override: the judge budget is spent"); } finally { chmodSync(judged, 0o700); }
+});
+
+test("a gate row keeps every failed judge check beside the judge gap that holds the gate", async () => {
+  const pr = await checkout();
+  await pr.commit("feature.txt", "greet new members\n");
+  await reviewHead(pr);
+  await pr.hedge("require", "--none", "--reason", "Docs only");
+  fakeModel(pr, "JUDGE", verdict({ owed: { verdict: "fail", reason: "feature.txt is code, not docs", citations: ["feature.txt"] }, review: { verdict: "fail", reason: "The findings ignore feature.txt", citations: [] } }));
+  await pr.hedge("gap", "--kind", "judge", "--reason", "The judge reads feature.txt as code");
+  expect((await pr.hedge("gate")).code).toBe(3);
+  expect(gateRows(pr).at(-1).reasons).toEqual([expect.stringContaining("judge owed: fail"), expect.stringContaining("judge review: fail"), expect.stringContaining("judge gap: not accepted")]);
+});
+
+test("a gate reason keeps its first line, with no URL and no secret-shaped value", () => {
+  const token = ["ghp", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"].join("_");
+  expect(gateReasons([`the gate stopped: gh answered 401 for ${token} at https://api.github.com/x\nsecond line`])).toEqual(["the gate stopped: gh answered 401 for [redacted GitHub token] at <url>"]);
 });
 
 test("at the read ceiling red CI under the user's accepted CI gap refuses the 🤖 override", async () => {

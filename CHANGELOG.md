@@ -28,12 +28,14 @@
 - `hedge proof gate` marks a failed run `overridable` in the decision ledger
   only when it failed on nothing but `review: HEAD not reviewed`, after a
   full-scope panel on HEAD's history, once finished reads reach the read
-  ceiling, with green CI, no accepted gap condition, and judge budget left. It
-  writes the reasons of each failed run it records, URLs redacted, and names
-  each unmet condition. `record` and the merge hook take a 🤖 override only
-  while the newest gate row at the head that did not land, in ledger order,
-  carries that mark, and while this machine's last gate run at the head
-  marked it too. So an agent never overrides an open blocker, a missing proof,
+  ceiling before the gate checked the review, with green CI, no accepted gap
+  condition, and a readable judge store with budget left. It writes the
+  reasons of each failed run it records, with URLs and secret-shaped values
+  redacted, and names each unmet condition. `record` and the merge hook take a
+  🤖 override only while the newest gate rows at the head that did not land,
+  in ledger order and every row tied with the last, carry that mark, and while
+  this machine's last pre-merge gate run at the head marked it too. A gate run
+  that stops on an error clears this machine's mark. So an agent never overrides an open blocker, a missing proof,
   or a judge failure. A 👤 override works as before.
 - `hedge proof review --help` and the mode-full skill say what to merge at
   the read ceiling: only a head whose tree a read saw with no open blocker,

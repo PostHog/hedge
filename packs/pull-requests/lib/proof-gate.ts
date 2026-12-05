@@ -61,6 +61,7 @@ export async function finalGate(head: ProofIdentity, context: JudgingContext, { 
   let pull: PullRequest | undefined;
   const pushedHead = pushedHeadOf(head, run, (read) => { pull ??= read; });
   const files = await proofFiles(home, head);
+  const readsBefore = await overrideReads(home, head);
   const checked = await proofGate(home, head, {
     landed, cleanBaseMerge: cleanBaseMerge(head, run), quietCommit: quietCommitIn(run, () => baseRefs(head, run)), sameTree: sameTreeIn(run), ci: () => ciOf(home, head, run, now?.() ?? new Date(), env),
     pushedHead, openBotFindings: botFindingsOf(head, run), ledger: hubLedger(home, env, ssh), now: now?.(),
@@ -76,9 +77,9 @@ export async function finalGate(head: ProofIdentity, context: JudgingContext, { 
   const level = effectiveLevel((pull as PullRequest | undefined)?.body, Array.isArray(checked.decisions) ? checked.decisions : undefined, head, await pinnedLevel(home, head));
   const judgeFailures = judged.lines.filter((line) => /^judge [a-z]+: fail\b/.test(line));
   const onHistory = (commit: string) => run(["git", "merge-base", "--is-ancestor", commit, head.commit]).code === 0;
-  const unmet = checked.code !== 0 && checked.onlyUnreviewedHead ? await overrideUnmet(checked, level, () => overrideReads(home, head, { level: (level as { level: Level }).level }, onHistory), () => judgeSpent(judgeDirectory(home, head), numberSetting("pull-requests.reviewCeiling", env))) : undefined;
+  const unmet = checked.code !== 0 && checked.onlyUnreviewedHead ? await overrideUnmet(checked, level, () => readsBefore({ level: (level as { level: Level }).level }, onHistory), async () => (await judgeGap(home, head, now?.() ?? new Date(), checked.decisions, checked.tier))?.condition !== undefined, () => judgeSpent(judgeDirectory(home, head), numberSetting("pull-requests.reviewCeiling", env))) : undefined;
   const overridable = unmet?.length === 0;
-  const reasons = gateReasons([...checked.code !== 0 ? checked.blocking : judgeFailures.length && judged.reason === judgeFailures[0] ? judgeFailures : [reason], ...unmet ?? []]);
+  const reasons = gateReasons([...checked.code !== 0 ? checked.blocking : [...new Set([...judgeFailures, reason])], ...unmet ?? []]);
   const gate = {
     code: judged.code,
     reason,
@@ -96,12 +97,12 @@ export async function finalGate(head: ProofIdentity, context: JudgingContext, { 
   return { ...gate, seenGaps, cardOf: () => mergeCardLine({ ref: head, summary: gate.summary, body: read.body, timeline: readTimeline(head, read, run), held }, now?.() ?? new Date()) };
 }
 
-async function overrideUnmet(checked: Checked, level: ReviewLevel | undefined, ceilingSpent: () => Promise<boolean>, judgeSpent: () => Promise<boolean>) {
+async function overrideUnmet(checked: Checked, level: ReviewLevel | undefined, ceilingSpent: () => boolean, judgeCondition: () => Promise<boolean>, judgeSpent: () => Promise<boolean>) {
   if (level === undefined || "ungraded" in level) return ["override: hedge cannot tell the review level"];
   return [
     ...checked.ci.state === "green" ? [] : [`override: CI is ${checked.ci.state}, not green`],
-    ...checked.conditions.length ? ["override: an accepted gap has a condition that only the judge checks"] : [],
-    ...await ceilingSpent() ? [] : ["override: the read ceiling is not spent in finished reads after a full panel on HEAD's history"],
+    ...checked.conditions.length || await judgeCondition() ? ["override: an accepted gap has a condition that only the judge checks"] : [],
+    ...ceilingSpent() ? [] : ["override: the read ceiling is not spent in finished reads after a full panel on HEAD's history"],
     ...await judgeSpent() ? ["override: the judge budget is spent"] : [],
   ];
 }

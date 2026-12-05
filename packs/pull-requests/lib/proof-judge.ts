@@ -271,7 +271,10 @@ async function askJudge(prompt: string, images: string[], readable: string[], cw
   return { commit: deps.commit, model: answer.model, verdict, passed: passes(verdict), judgedAt: deps.now.toISOString() };
 }
 
-export const judgeSpent = async (directory: string, failLimit: number) => (await storedVerdicts(directory)).filter((item) => !passes(item.verdict)).length >= failLimit;
+export async function judgeSpent(directory: string, failLimit: number) {
+  const readable = await readdir(directory).then(() => true, (error: NodeJS.ErrnoException) => error.code === "ENOENT");
+  return !readable || (await storedVerdicts(directory)).filter((item) => !passes(item.verdict)).length >= failLimit;
+}
 
 export async function storedVerdicts(directory: string) {
   const names = (await readdir(directory).catch(() => [])).filter((name) => name.endsWith(".json"));

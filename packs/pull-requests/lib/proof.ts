@@ -175,16 +175,19 @@ export const gateOutcomePath = (home: string, ref: PrRef, commit: string) => joi
 export const outcomeNotOverridable = (commit: string) => `the last \`hedge proof gate\` run on this machine at the head ${commit} did not mark its failure overridable, though the decision ledger may not hold that run: run the gate again, and fix what it fails on`;
 
 export async function savedOverridable(home: string, ref: PrRef, commit: string) {
-  const saved = await readJson<{ gate?: { failedRow?: { overridable?: unknown } } } | undefined>(gateOutcomePath(home, ref, commit), undefined).catch(() => ({ gate: { failedRow: { overridable: false } } }));
-  return saved === undefined ? undefined : saved.gate?.failedRow?.overridable === true;
+  type Saved = { key?: { landed?: unknown }; gate?: { failedRow?: { overridable?: unknown } } };
+  const saved = await readJson<Saved | undefined>(gateOutcomePath(home, ref, commit), undefined).catch((): Saved => ({ gate: { failedRow: { overridable: false } } }));
+  return saved === undefined || saved.key?.landed === true ? undefined : saved.gate?.failedRow?.overridable === true;
 }
 
-export async function overrideReads(home: string, identity: ProofIdentity, limits: ReadLimits, onHistory: (commit: string) => boolean) {
-  if ((await otherStores(home, identity)).length) return false;
-  const reviews = join(pullRequestDirectory(home, identity), "reviews");
-  const finished = await finishedReviewsIn(reviews);
-  const panel = finished.some((review) => review.panel && review.scope === "full" && onHistory(review.commit));
-  return panel && finished.filter((review) => !review.conflictRead).length >= finalCeilingOf(limits);
+export const forgetOverridable = (home: string, ref: PrRef, commit: string) => writeJson(gateOutcomePath(home, ref, commit), { gate: { failedRow: {} } });
+
+export async function overrideReads(home: string, identity: ProofIdentity) {
+  const elsewhere = (await otherStores(home, identity)).length > 0;
+  const finished = await finishedReviewsIn(join(pullRequestDirectory(home, identity), "reviews"));
+  return (limits: ReadLimits, onHistory: (commit: string) => boolean) => !elsewhere
+    && finished.some((review) => review.panel && review.scope === "full" && onHistory(review.commit))
+    && finished.filter((review) => !review.conflictRead).length >= finalCeilingOf(limits);
 }
 
 export const readsOf = async (home: string, identity: ProofIdentity) => {
