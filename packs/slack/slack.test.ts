@@ -949,11 +949,12 @@ describe("a launch that fails", () => {
     expect(box.threads()).toEqual(["thread-1"]);
   });
 
-  test("on a box, a launch whose answer was lost all day starts again when the owner marks it more than 31 days later", async () => {
+  test("on a box, a launch whose answer was lost all day starts nothing for 31 days, and starts again when the owner marks it after that", async () => {
     let fixed = false;
+    let runs = 0;
     const hedge = processes((argv) => {
       if (argv.slice(1).join(" ") === "box spawn") return { code: 0, stdout: "box-8 env-box-8\n" };
-      if (argv[2] === "run") return fixed ? { code: 0, stdout: `${JSON.stringify({ threadId: "thread-on-box" })}\n` } : { code: 255, stdout: "", stderr: "Connection to box-8 closed by remote host.\n" };
+      if (argv[2] === "run") return runs++, fixed ? { code: 0, stdout: `${JSON.stringify({ threadId: "thread-on-box" })}\n` } : { code: 255, stdout: "", stderr: "Connection to box-8 closed by remote host.\n" };
       return undefined;
     });
     const { deps, replies, later } = rig([]);
@@ -965,9 +966,55 @@ describe("a launch that fails", () => {
     await retryPending(deps);
     expect(logged.at(-1)).toBe("C1:1.1: gave up after a day without a confirmed start; T3 may have started it, so the same message starts nothing for 31 days");
     fixed = true;
-    later(32 * 86_400_000);
+    const [runsAtGiveUp, repliesAtGiveUp] = [runs, replies.length];
+    later(30 * 86_400_000);
+    await handleTrigger({ kind: "message", channel: "C1", ts: "1.1" }, deps);
+    await retryPending(deps);
+    expect([runs, replies.length]).toEqual([runsAtGiveUp, repliesAtGiveUp]);
+    later(2 * 86_400_000);
     await handleTrigger({ kind: "message", channel: "C1", ts: "1.1" }, deps);
     expect(replies.at(-1)).toBe("Started <https://app.t3.codes/threads/env-box-8/thread-on-box|Slack: why?> on box-8.");
+  });
+
+  test("a hub updated from main retries main's box launch with a lost answer without replay, so each box checks its room, and T3 starts it once", async () => {
+    const saved = JSON.parse(readFileSync(join(import.meta.dir, "fixtures/main-box-launch-lost.json"), "utf8")) as Record<"atCall" | "afterLostAnswer", unknown>;
+    for (const [stoppedAt, state] of Object.entries(saved)) {
+      const box = await boxWithT3();
+      const { deps, later } = rig([]);
+      mkdirSync(dirname(deps.statePath), { recursive: true });
+      writeFileSync(deps.statePath, JSON.stringify(state));
+      deps.launch = launchOnBox("/opt/fleet-engine/hedge", async (argv, input) => (argv.slice(1).join(" ") === "box spawn" ? { code: 0, stdout: "box-9 env-box-9\n", stderr: "" } : box.receive(input!)));
+      box.set(3, false);
+      later(60_000);
+      await retryPending(deps);
+      box.set(50, false);
+      later(60_000);
+      await retryPending(deps);
+      expect([stoppedAt, box.answers.map((answer) => JSON.parse(answer))]).toEqual([stoppedAt, [expect.objectContaining({ noRoom: true }), expect.objectContaining({ threadId: "thread-1" })]]);
+      expect(box.threads()).toEqual(["thread-1"]);
+    }
+  });
+
+  test("a hub updated from main keeps main's handled receipt for 31 days, then starts its message again", async () => {
+    const { afterLostAnswer } = JSON.parse(readFileSync(join(import.meta.dir, "fixtures/main-box-launch-lost.json"), "utf8")) as { afterLostAnswer: { handled: Record<string, number> } };
+    const launched: string[] = [];
+    const { deps, later } = rig([]);
+    mkdirSync(dirname(deps.statePath), { recursive: true });
+    writeFileSync(deps.statePath, JSON.stringify({ ...afterLostAnswer, pending: {} }));
+    deps.slack = async (method, args) => {
+      if (method === "conversations.replies") return { messages: [{ user: ownerId, ts: args.ts, thread_ts: args.ts, text: "why? :t3code:" }] };
+      if (method === "chat.getPermalink") return { permalink: `https://example.slack.com/p${args.ts}` };
+      return {};
+    };
+    deps.launch = async (request) => (launched.push(request.commandId), { threadId: "thread-again", url: "https://app.t3.codes/threads/E1/thread-again", where: "this machine" });
+    const [key] = Object.keys(afterLostAnswer.handled) as [string];
+    const [channel, ts] = key.split(":") as [string, string];
+    later(30 * 86_400_000);
+    await handleTrigger({ kind: "message", channel, ts }, deps);
+    expect(launched).toHaveLength(0);
+    later(2 * 86_400_000);
+    await handleTrigger({ kind: "message", channel, ts }, deps);
+    expect(launched).toHaveLength(1);
   });
 
   test("releases a box it kept when the trigger gives up after a day", async () => {
