@@ -267,9 +267,14 @@ describe("hedge slack-trigger pair", () => {
     expect(JSON.parse(readFileSync(sharedSecretPath(home), "utf8")).userToken).toBe(token);
   });
 
-  test("never prints the token when Slack echoes it in its error, and saves nothing", async () => {
+  test.each([
+    ["echoes the token in its error", (sent: string) => ({ ok: false, error: `invalid_auth for ${sent}` }), "Hedge could not check the token from the sign-in with Slack."],
+    ["echoes the token with other separators", (sent: string) => ({ ok: false, error: sent.replaceAll("-", " ") }), "Hedge could not check the token from the sign-in with Slack."],
+    ["names the token as the person", (sent: string) => ({ ok: true, team_id: person.team, user_id: sent }), "Slack named no Slack team and person for the token from the sign-in."],
+    ["names the token as the team", (sent: string) => ({ ok: true, team_id: sent, user_id: person.user }), "Slack named no Slack team and person for the token from the sign-in."],
+  ])("never prints the token or a part of it when Slack %s, and saves nothing", async (_case, answer, said) => {
     const router = routerUnderTest();
-    const slack = slackFor((sent) => ({ ok: false, error: `invalid_auth for ${sent}` }));
+    const slack = slackFor(answer);
     const home = temp.make("home-");
     const printed: string[] = [];
     let token = "";
@@ -281,8 +286,10 @@ describe("hedge slack-trigger pair", () => {
         return signedIn.code;
       },
     }));
+    const parts = token.split("-").filter((part) => part.length >= 6);
 
-    expect([code, printed.at(-1), printed.filter((line) => line.includes(token))]).toEqual([1, "Slack refused the token from the sign-in: auth.test: invalid_auth for …. Nothing was saved. Run hedge slack-trigger pair again.", []]);
+    expect([code, printed.at(-1), printed.filter((line) => parts.some((part) => line.includes(part)))]).toEqual([1, `${said} Nothing was saved. Run hedge slack-trigger pair again.`, []]);
+    expect(parts.length).toBeGreaterThan(0);
     expect(existsSync(sharedSecretPath(home))).toBe(false);
   });
 
@@ -292,7 +299,7 @@ describe("hedge slack-trigger pair", () => {
     const router = scriptedRouter([challenge(), registered(slackLink), async (frame) => (heard.push(frame), JSON.stringify({ type: "code-refused", triesLeft: 0 }))]);
     const typed = ["correct horse battery staple dragon lemon", "acid acorn actor adapt agent alarm"];
     const printed: string[] = [];
-    const code = await slackTrigger(["pair"], pairDeps(temp.make("home-"), router, slack.base, { print: (line) => printed.push(line), readSecret: async () => typed.shift() ?? "" }));
+    const code = await slackTrigger(["pair"], pairDeps(temp.make("home-"), router, slack.base, { print: (line) => printed.push(line), readSecret: async () => typed.shift() ?? neverAsked() }));
 
     expect([code, heard, printed.filter((line) => line.includes("Type the six words from the page"))]).toEqual([1, [{ type: "code", code: "acid acorn actor adapt agent alarm" }], ["   Type the six words from the page, with a space between each."]]);
   });
