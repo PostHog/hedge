@@ -17,8 +17,9 @@
 - With the setting `off`, `hedge proof review` leaves the
   `anti-overengineering` lens out of a level-high panel, and the skills skip
   the plan pass, the prune pass, the Edge cases rule, and the lens in the
-  design pass. `hedge pr size` still exits 1 over the estimate, but no longer
-  tells the agent to run the delete pass: the Size contract decides that.
+  design pass. `hedge pr size` still exits 1 above 1.5 times the estimate,
+  but no longer tells the agent to run the delete pass: the Size contract
+  decides that.
 
 ### get.sh installs Hedge on every Mac
 
@@ -64,7 +65,7 @@
 - The steps for machines without the `hedge` CLI are gone.
 - A Live run or a UI walk drives the product with the repository's verify
   skill when it has one. Each proof's Done line still holds.
-- The default `agent-skills` pin moves to `8d635aa`, where the design pass
+- The default `agent-skills` pin moves to `f6e69de`, where the design pass
   falls back to the strongest model with a gap when the Review lane is out,
   and the plan pass, the prune pass, and the edge-case triage rule arrive.
 
