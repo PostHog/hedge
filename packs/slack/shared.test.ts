@@ -14,9 +14,9 @@ import { startSlackStub, type Message } from "./testing.ts";
 
 const temp = tempDirs();
 
-async function launchOnMachine(t3Home: string, input?: string) {
+async function launchOnMachine(t3Home: string, input?: string, freeBytes = 1e12) {
   const printed: string[] = [];
-  const machine = { home: temp.make("machine-"), env: { HEDGE_SETTINGS: JSON.stringify({ "base.startFloorGigabytes": 25 }) }, freeBytes: () => 1e12, threads: t3Threads(models, { home: t3Home }), readStdin: async () => input ?? "", print: (line: string) => void printed.push(line) };
+  const machine = { home: temp.make("machine-"), env: { HEDGE_SETTINGS: JSON.stringify({ "base.startFloorGigabytes": 25 }) }, freeBytes: () => freeBytes, threads: t3Threads(models, { home: t3Home }), readStdin: async () => input ?? "", print: (line: string) => void printed.push(line) };
   const code = await slackTrigger(["launch"], machine as unknown as SlackCommandDeps).catch((error: Error) => (printed.push(error.message), 2));
   return { code, stdout: `${printed.join("\n")}\n`, stderr: "" };
 }
@@ -549,6 +549,22 @@ describe("a capture through the shared source", () => {
     expect(latest.captured).toHaveLength(1);
   });
 
+  test("keeps a capture whose mark Slack could not check right before the save, and saves it on the next retry", async () => {
+    const { source, slack, captured, later } = await rig(replies());
+    const release = slack.stall("chat.getPermalink");
+    const admitted = await source.admit(reaction(ownerId, "brain", "1700000000.000100"));
+    await slack.until(() => slack.method("chat.getPermalink").length > 0);
+    slack.failing.set("reactions.get", "ratelimited");
+    release();
+    await workOf(admitted);
+    const whileFailing = [...captured];
+    slack.failing.delete("reactions.get");
+    later(60_000);
+    await source.retry();
+
+    expect([whileFailing, captured]).toEqual([[], ["https://example.slack.com/archives/C1/p1700000000.000100"]]);
+  });
+
   test("saves nothing when the owner takes the capture mark back while the thread is read", async () => {
     const { source, slack, captured, mark } = await rig(replies());
     const release = slack.stall("chat.getPermalink");
@@ -833,6 +849,31 @@ describe("a retry of shared work", () => {
     expect(again).toBe("duplicate");
     expect(answers).toEqual([expect.stringContaining('"threadId"')]);
     expect(t3.threads).toHaveLength(1);
+  });
+
+  test("checks a box's room again on the retry of a launch whose answer was lost, and still starts no second thread after its day", async () => {
+    const { admit, source, t3, mark, later } = await rig(thread());
+    const answers: string[] = [];
+    source.trigger.launch = launchOnBox("hedge", async (argv, input) => {
+      if (argv.slice(1).join(" ") === "box spawn") return { code: 0, stdout: "box-1 env-1\n", stderr: "" };
+      if (argv[2] !== "run") return { code: 0, stdout: "", stderr: "" };
+      if (!answers.length) return answers.push(""), { code: 1, stdout: "", stderr: "the workspace agent is not connected" };
+      const ran = await launchOnMachine(t3.home, input, 1e9);
+      answers.push(ran.stdout);
+      return ran;
+    });
+    await admit(reaction(ownerId, "t3code", "300.1"));
+    later(60_000);
+    await source.retry();
+    await mark("reactions.remove", "300.1", "t3code");
+    later(day);
+    await source.retry();
+    await mark("reactions.add", "300.1", "t3code");
+
+    const again = await admit({ ...reaction(ownerId, "t3code", "300.1"), event_ts: "1700000100.000001" });
+
+    expect(answers).toEqual(["", expect.stringContaining('"noRoom":true')]);
+    expect([again, t3.threads.length]).toEqual(["duplicate", 0]);
   });
 
   test("gives a newer mark that waited behind a refused launch a day of its own", async () => {

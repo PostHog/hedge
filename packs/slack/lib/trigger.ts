@@ -22,7 +22,7 @@ export type Capture = (input: { source: string; material: string; canvases: stri
 export type Route = { host: string; id: string; title: string; message: string };
 export type Shared = { sent: (Route & { link?: string })[]; failed: { route: Route; error: string }[] };
 export type Share = (note: { title: string; url: string; text: string }, sentBefore: Route[]) => Promise<Shared>;
-type Pending = { trigger: Trigger; since: number; commandId: string; told?: true; claim?: Claim; reachedT3?: true; next?: Trigger; nextSince?: number };
+type Pending = { trigger: Trigger; since: number; commandId: string; told?: true; claim?: Claim; reachedT3?: true; unanswered?: true; next?: Trigger; nextSince?: number };
 type Followed = { channel: string; threadTs: string; latestTs: string; failures: number; wisprLookAt?: number; shared?: Route[]; marks?: string[]; markedBy?: string };
 type WisprLook = "plan" | "keep" | "drop";
 type State = { handled: Record<string, number>; pending: Record<string, Pending>; followed: Record<string, Followed>; next?: number };
@@ -138,7 +138,9 @@ export async function handleTrigger(trigger: Trigger, deps: TriggerDeps): Promis
         if (!entry) return false;
         if (outcome.claim) entry.claim = outcome.claim;
         else if (outcome.answered) delete entry.claim;
-        if (outcome.reachedT3) entry.reachedT3 = true;
+        if (outcome.reachedT3 || outcome.unanswered) entry.reachedT3 = true;
+        if (outcome.unanswered) entry.unanswered = true;
+        else if (outcome.reachedT3) delete entry.unanswered;
         if (entry.told) return false;
         entry.told = true;
         return true;
@@ -237,9 +239,9 @@ async function forget(key: string, deps: TriggerDeps, keepAsHandled = false) {
   if (claim) await deps.launch.release?.(claim).catch((error) => deps.log(`${key}: could not release ${claim.box}: ${error}`));
 }
 
-type Outcome = { started: Started; name: string; thread?: string; incident: boolean } | { failed: string; thread?: string; claim?: Claim; reachedT3?: true; answered?: true } | { gone: string };
+type Outcome = { started: Started; name: string; thread?: string; incident: boolean } | { failed: string; thread?: string; claim?: Claim; reachedT3?: true; unanswered?: true; answered?: true } | { gone: string };
 
-async function start(trigger: Trigger, key: string, { commandId, claim, reachedT3 }: Pending, deps: TriggerDeps): Promise<Outcome> {
+async function start(trigger: Trigger, key: string, { commandId, claim, reachedT3, unanswered }: Pending, deps: TriggerDeps): Promise<Outcome> {
   const waiting = await markGone(trigger, deps);
   if (waiting) return { gone: waiting };
   const first = (await deps.slack("conversations.replies", { channel: trigger.channel, ts: trigger.ts, limit: "1" })).messages?.[0] as Message | undefined;
@@ -260,9 +262,9 @@ async function start(trigger: Trigger, key: string, { commandId, claim, reachedT
   const gone = await markGone(trigger, deps);
   if (gone) return { gone };
   if (!markSent(key, deps, true, trigger.mark ? trigger : undefined) && trigger.mark) return { gone: "the owner marked a newer revision of the message" };
-  const launched = await deps.launch({ title: name, prompt: prompt(deps.owner, trigger, message.text ?? "", permalink, context), commandId, claim, replay: reachedT3, ...(incident ? { modelRole: incidentRole } : {}) });
-  if ("failed" in launched && !launched.reachedT3 && !reachedT3) markSent(key, deps, false);
-  return "failed" in launched ? { failed: launched.failed, thread, claim: launched.claim, reachedT3: launched.reachedT3, answered: true } : { started: launched, name, thread, incident };
+  const launched = await deps.launch({ title: name, prompt: prompt(deps.owner, trigger, message.text ?? "", permalink, context), commandId, claim, replay: reachedT3 && !unanswered, ...(incident ? { modelRole: incidentRole } : {}) });
+  if ("failed" in launched && !launched.reachedT3 && !launched.unanswered && !reachedT3) markSent(key, deps, false);
+  return "failed" in launched ? { failed: launched.failed, thread, claim: launched.claim, reachedT3: launched.reachedT3, unanswered: launched.unanswered, answered: true } : { started: launched, name, thread, incident };
 }
 
 async function saveToContext(trigger: Trigger, key: string, capture: Capture, deps: TriggerDeps): Promise<{ thread?: string; text: string } | undefined> {
@@ -286,6 +288,10 @@ async function saveToContext(trigger: Trigger, key: string, capture: Capture, de
     const shared = await shareSaved(trigger.channel, threadTs, saved, deps);
     return { thread, text: `:${emoji}: ${saved.updated ? "Updated" : "Added"} <${saved.url}|${slackText(saved.title)}> in your context library (\`${slackText(saved.path)}\`). It updates as the thread gets replies.${wispr}${shared ? `\n${shared}` : ""}` };
   } catch (error) {
+    if (error instanceof MarkUnconfirmed) {
+      await react("reactions.remove", ackEmoji);
+      return void deps.log(`${key}: ${error.message}, so it waits for the next check of the mark`);
+    }
     deps.log(`${key}: capture failed: ${(error as Error).message}`);
     updateState(deps.statePath, (state) => void (state.pending[key]?.trigger.mark?.at === trigger.mark?.at && delete state.pending[key]));
     await react("reactions.remove", ackEmoji);
@@ -333,7 +339,7 @@ async function captureThread(channel: string, threadTs: string, capture: Capture
     ].join("\n");
     const canvases = [...new Set(files.filter((file) => file.filetype === "canvas" || file.filetype === "quip").map((file) => file.id!))].slice(0, 10);
     const gone = from?.mark ? await markGone(from, deps) : undefined;
-    if (gone) throw new Error(gone);
+    if (gone) throw new MarkUnconfirmed(gone);
     const saved = await capture({ source: permalink, material, canvases, startedAt: new Date(Number(threadTs) * 1000).toISOString() });
     deps.log(`${key}: ${saved.updated ? "updated" : "saved"} ${saved.path}`);
     const latestTs = messages.reduce((latest, message) => (Number(message.ts) > Number(latest) ? message.ts : latest), threadTs);
@@ -351,6 +357,8 @@ async function captureThread(channel: string, threadTs: string, capture: Capture
   }
 }
 
+class MarkUnconfirmed extends Error {}
+
 const syncing = new Set<string>();
 
 export async function syncFollowed(deps: TriggerDeps, follows: "all" | "unowned" = "all"): Promise<void> {
@@ -367,7 +375,12 @@ export async function syncFollowed(deps: TriggerDeps, follows: "all" | "unowned"
         if (stopped) deps.log(`${key}: stopped following the saved thread: the hub paired with another Slack person since`);
         continue;
       }
+      const stillMine = () => {
+        const current = readState(deps.statePath).followed[key];
+        return !!current && current.markedBy === markedBy && !inFlight.has(`note:${key}`);
+      };
       if (wisprLookAt && deps.now() >= wisprLookAt) {
+        if (!stillMine()) continue;
         await lookAgainForWispr(channel, threadTs, capture, deps);
         continue;
       }
@@ -382,8 +395,7 @@ export async function syncFollowed(deps: TriggerDeps, follows: "all" | "unowned"
         continue;
       }
       if (newest <= Number(latestTs) || deps.now() - newest * 1000 < quietFor) continue;
-      const current = readState(deps.statePath).followed[key];
-      if (!current || current.markedBy !== markedBy) continue;
+      if (!stillMine()) continue;
       try {
         const saved = await captureThread(channel, threadTs, capture, deps, "keep");
         if (wisprLookAt && hasWispr(saved)) await tellWispr(channel, threadTs, saved, deps);
