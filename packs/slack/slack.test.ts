@@ -1053,7 +1053,7 @@ describe("hedge slack-trigger manifest, check, and launch", () => {
     const [exit, stdout] = await Promise.all([child.exited, new Response(child.stdout).text()]);
     expect(exit).toBe(0);
     const own = manifest("Nora Example");
-    const scopesAsSets = (app: typeof own) => ({ ...app, oauth_config: { ...app.oauth_config, scopes: { bot: app.oauth_config.scopes.bot.toSorted(), user: app.oauth_config.scopes.user.toSorted() } } });
+    const scopesAsSets = <App extends typeof own>(app: App) => ({ ...app, oauth_config: { ...app.oauth_config, scopes: { bot: app.oauth_config.scopes.bot.toSorted(), user: app.oauth_config.scopes.user.toSorted() } } });
     expect(scopesAsSets(JSON.parse(stdout))).toEqual(scopesAsSets({
       ...own,
       display_information: { name: "Hedge", description: "Passes your Slack reactions and mentions to your own Hedge hub." },
