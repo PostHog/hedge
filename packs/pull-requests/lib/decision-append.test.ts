@@ -30,6 +30,12 @@ async function holderProcess(home: string) {
   return async () => { child.stdin.end(); expect(await child.exited).toBe(0); };
 }
 
+const runUnchanged = (hub: string): Ssh => async (_host, command, stdin) => {
+  const child = Bun.spawn(["sh", "-c", command], { env: { HOME: hub, PATH: process.env.PATH }, stdin: stdin === undefined ? "ignore" : new Blob([stdin]), stdout: "pipe", stderr: "pipe" });
+  const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+  return { code, stdout, stderr };
+};
+
 function fakeClock(onSleep: () => Promise<void> | void = () => {}): LedgerClock & { at: () => number } {
   let now = 0;
   return { now: () => now, sleep: async (ms) => { await onSleep(); now += ms; }, at: () => now };
@@ -176,11 +182,9 @@ test("decision append refuses to write on a machine that reaches its ledger on a
 test("the command a node sends over SSH, run unchanged by the hub's shell, appends the events it carries on stdin", async () => {
   const hub = withFakeEngine(temp.make("hedge-hub-"));
   const calls: { host: string; stdin?: string }[] = [];
-  const ssh: Ssh = async (host, command, stdin) => {
+  const ssh: Ssh = (host, command, stdin) => {
     calls.push({ host, ...stdin === undefined ? {} : { stdin } });
-    const child = Bun.spawn(["sh", "-c", command], { env: { HOME: hub, PATH: process.env.PATH }, stdin: stdin === undefined ? "ignore" : new Blob([stdin]), stdout: "pipe", stderr: "pipe" });
-    const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
-    return { code, stdout, stderr };
+    return runUnchanged(hub)(host, command, stdin);
   };
   await hubLedger(temp.make("hedge-node-"), hubEnv, ssh).append(voidOf(1), voidOf(2));
   expect(calls).toEqual([{ host: "hedge-hub", stdin: jsonl([voidOf(1), voidOf(2)]) }]);
@@ -233,10 +237,10 @@ test("a record against a hub that runs an old Hedge tells the person to update H
 });
 
 test("a torn last line on the hub is closed by the locked append before the new rows", async () => {
-  const hub = temp.make("hedge-hub-");
+  const hub = withFakeEngine(temp.make("hedge-hub-"));
   mkdirSync(dirname(ledgerPath(hub)), { recursive: true });
   writeFileSync(ledgerPath(hub), `${JSON.stringify(voidOf(1))}\n{"type":"decide","decision":{"id":"d-70`);
-  await hubLedger(temp.make("hedge-node-"), hubEnv, (_host, command, stdin) => servedAppend(hub, command, stdin!)).append(voidOf(2));
+  await hubLedger(temp.make("hedge-node-"), hubEnv, runUnchanged(hub)).append(voidOf(2));
   expect(rows(hub)).toBe(`${JSON.stringify(voidOf(1))}\n{"type":"decide","decision":{"id":"d-70\n${JSON.stringify(voidOf(2))}\n`);
   expect((await localLedger(hub).read()).map((event) => event.type === "void" && event.id)).toEqual(["d-00000001", "d-00000002"]);
 });
