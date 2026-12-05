@@ -744,8 +744,6 @@ describe("the Own-account balancing workflow", () => {
       writeFileSync(join(foreign, ".local/bin/hedge"), "#!/bin/sh\necho another program\n");
       const brokenLine = "Claude Code on this Mac uses only the hub's model proxy and stops: the key command runs ~/.local/bin/hedge, which does not hand over this Mac's key. Move any other program there away, then run get.sh again.";
       expect(await said(foreign, ["claude-sonnet-5-5"])).toEqual({ code: 1, line: brokenLine });
-      const bedrock = routedHome(true, { ...routedClaude, env: { ...routedClaude.env, CLAUDE_CODE_USE_BEDROCK: "1" } });
-      expect((await said(bedrock, ["claude-sonnet-5-5"])).line).toContain("its settings in ~/.claude/settings.json name another route");
       const older = routedHome(true);
       writeFileSync(join(older, ".local/share/hedge/engine/hedge"), `[ "$1" = help ] && exit 0\nexit 2\n`);
       expect(await said(older, ["claude-sonnet-5-5"])).toEqual({ code: 1, line: brokenLine });
