@@ -28,11 +28,14 @@ export const t3OverrideTrail = (home: string, ci: OverrideTrail["ci"], threads: 
 
 const verdictLine = (verdict: "Approve" | "Reject", { repository, pr, commit }: ProofIdentity) => `${verdict} ${repository}#${pr} at ${commit}`;
 const bare = (line: string) => line.trim().replace(/^[`*_]+|[`*_.]+$/g, "").toLowerCase();
+const isFence = (line: string) => /^\s*(`{3,}|~{3,})/.test(line);
 
 function verdictOf(answer: string, head: ProofIdentity) {
-  const lines = answer.split("\n").map(bare).filter(Boolean);
-  if (lines.includes(bare(verdictLine("Reject", head)))) return "rejected";
-  return lines.at(-1) === bare(verdictLine("Approve", head)) ? "approved" : undefined;
+  const lines = answer.split("\n").filter((line) => line.trim());
+  if (lines.map(bare).includes(bare(verdictLine("Reject", head)))) return "rejected";
+  const last = lines.at(-1);
+  const inFence = lines.filter(isFence).length % 2 === 1;
+  return last && !inFence && bare(last) === bare(verdictLine("Approve", head)) ? "approved" : undefined;
 }
 
 export async function trailProblem(head: ProofIdentity, recorder: string, link: string | undefined, trail: OverrideTrail): Promise<string | undefined> {
@@ -45,6 +48,7 @@ export async function trailProblem(head: ProofIdentity, recorder: string, link: 
   if (chain instanceof Error) return `the T3 lineage of the check thread ${link} cannot be read: ${chain.message}`;
   if (!chain[1] || !sameThread(chain[1], recorder)) return `thread ${recorder} did not start the check thread ${link} itself`;
   if (checker.activeRunId) return `the check thread ${link} is still running: wait for its final answer`;
+  if (checker.status !== "completed") return `the latest run of the check thread ${link} ended ${checker.status}, not completed: run the check again`;
   const answer = await trail.finalAnswer(checker.id);
   if (!answer) return `the check thread ${link} has no final answer`;
   const author = await trail.author(head);

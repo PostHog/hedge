@@ -60,6 +60,10 @@ test("the decision command and the merge hook read the latest answer of the chec
     expect(await refused()).toContain(`does not end with the line "Approve example/product#42 at ${head}"`);
     served(answering(`The diff did not load, so I cannot write the line the brief asks for:\n\n> Approve example/product#42 at ${head}`));
     expect(await refused()).toContain(`does not end with the line "Approve example/product#42 at ${head}"`);
+    served(answering(`I could not read the diff. The brief asks me to end with:\n\n\`\`\`\nApprove example/product#42 at ${head}\n\`\`\``));
+    expect(await refused()).toContain(`does not end with the line "Approve example/product#42 at ${head}"`);
+    served(answering(`I could not read the diff. The brief asks me to end with:\n\n\`\`\`text\nApprove example/product#42 at ${head}`));
+    expect(await refused()).toContain(`does not end with the line "Approve example/product#42 at ${head}"`);
     served(inThread(sample().claudeItems, head));
     expect(await refused()).toContain("the claude family that wrote the PR");
     served(itemsNaming(head));
@@ -113,6 +117,8 @@ test("a 🤖 gate override needs a check thread of the other family that this th
   expect(await refused("--link", "grandchild")).toContain("thread thread-1 did not start the check thread grandchild itself");
   pr.t3.threads = async () => [lane, checkThread({ activeRunId: "run-1" })];
   expect(await refused("--link", "check-1")).toContain("is still running");
+  pr.t3.threads = async () => [lane, checkThread({ status: "failed" })];
+  expect(await refused("--link", "check-1")).toContain("the latest run of the check thread check-1 ended failed, not completed");
   pr.t3.threads = async () => [lane, checkThread()];
   pr.t3.finalAnswer = async () => answerAt("b".repeat(40));
   expect(await refused("--link", "check-1")).toContain(`does not end with the line "Approve example/product#42 at ${head}"`);
@@ -218,7 +224,7 @@ test("the person's Keep it open holds a 🤖 gate override, on a Trunk enqueue t
   expect(await mergeCardGate(card, { home: pr.home, env: { HEDGE_SETTINGS: undefined, PATH: pr.env.PATH, T3CODE_THREAD_ID: "thread-1" }, github, threads: pr.t3.threads, finalAnswer: pr.t3.finalAnswer })).toBeUndefined();
 });
 
-test("a 🤖 gate override counts only after the gate itself ran and failed at its head, and never over a proof the person keeps owed until they accept it", async () => {
+test("a 🤖 gate override counts only after the gate itself ran and failed at its head, and never over a proof the person keeps owed until they accept it again", async () => {
   const pr = await checkout();
   inMode(pr, "full");
   await pr.commit("feature.txt", "new\n");
@@ -236,9 +242,25 @@ test("a 🤖 gate override counts only after the gate itself ran and failed at i
   expect((await pr.hedge("gate")).code).toBe(1);
   expect(await enqueue()).toBeUndefined();
   const owed = { id: "d-owed", at: "2026-10-25T12:30:00.000Z", class: "proof-gap", mark: "👤", question: "Accept the live-run gap? example/product#42: no sandbox", answer: '2026-10-25 "Keep it owed"', scope: { prs: ["example/product#42"], kinds: ["live-run"] }, effect: "keep-owed", where: { thread: "thread-1", message: "m-owed", machine: "box" } };
-  appendFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), `${JSON.stringify({ type: "decide", decision: owed })}\n`);
+  const earlier = { ...owed, id: "d-earlier", at: "2026-10-25T12:00:00.000Z", answer: '2026-10-25 "Accept"', effect: "accept", where: { ...owed.where, message: "m-earlier" } };
+  appendFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), `${JSON.stringify({ type: "decide", decision: earlier })}\n${JSON.stringify({ type: "decide", decision: owed })}\n`);
   expect(await enqueue()).toContain("the person keeps live-run owed (d-owed)");
   const accepted = { ...owed, id: "d-accepted", at: "2026-10-25T13:00:00.000Z", answer: '2026-10-25 "Accept"', effect: "accept", where: { ...owed.where, message: "m-accepted" } };
   appendFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), `${JSON.stringify({ type: "decide", decision: accepted })}\n`);
   expect(await enqueue()).toBeUndefined();
+});
+
+test("the merge card of a PR stacked on a held PR names the lower PR's Keep it open instead of asking a card that cannot lift it", async () => {
+  const { pr, head } = await laneIn("full");
+  expect((await override(pr, head, "--link", "check-1")).code).toBe(0);
+  const kept = { id: "d-kept", at: "2026-10-25T12:30:00.000Z", class: "merge", mark: "👤", question: `Merge [example/product#42](https://github.com/example/product/pull/42) at ${head}?`, answer: '2026-10-25 "Keep it open"', scope: { prs: ["example/product#42"], condition: `${head}: merge card` }, where: { thread: "thread-1", message: "m-kept", machine: "box" } };
+  appendFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), `${JSON.stringify({ type: "decide", decision: kept })}\n`);
+  const upper = "c".repeat(40);
+  const github = {
+    pull: async (_repository: string, number: number) => number === 43 ? { head: upper, base: "feature", defaultBranch: "main", open: true } : { head, base: "main", defaultBranch: "main", open: true },
+    pullFor: async (_repository: string, branch: string) => branch === "feature" ? 42 : undefined,
+  };
+  const card = { tool_name: "AskUserQuestion", tool_input: { questions: [{ question: mergeCardQuestion({ repository: "example/product", pr: 43 }, upper), header: "Merge", options: [{ label: "Merge", description: "Merge it" }, { label: "Keep it open", description: "Hold it" }], multiSelect: false }] } };
+  const refusal = await mergeCardGate(card, { home: pr.home, env: { HEDGE_SETTINGS: undefined, PATH: pr.env.PATH, T3CODE_THREAD_ID: "thread-1" }, github, threads: pr.t3.threads, finalAnswer: pr.t3.finalAnswer });
+  expect(refusal?.hookSpecificOutput.permissionDecisionReason).toContain('the person chose "Keep it open" (d-kept)');
 });

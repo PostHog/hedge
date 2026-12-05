@@ -516,6 +516,11 @@ function overrideIn(decisions: DecisionState[], layer: Layer): boolean {
 const agentOverrideAt = (decision: DecisionState, layer: Layer) => live(decision) && decision.class === "merge" && decision.mark === "🤖" && namesLayer(decision, layer)
   && decision.scope.kinds?.includes(gateOverride) === true && decision.scope.condition?.startsWith(`${layer.head}:`) === true;
 
+const acceptedSince = (decisions: DecisionState[], layer: Layer, kind: string, since: string) => {
+  const accepted = usersAcceptance(decisions, layer, kind);
+  return accepted !== undefined && Date.parse(accepted.at) > Date.parse(since);
+};
+
 async function agentOverrideIn(decisions: DecisionState[], layer: Layer, mode: Mode, io: GateIO, events: LedgerEvent[], { forCard = false } = {}): Promise<true | string | undefined> {
   const recorded = decisions.filter((decision) => agentOverrideAt(decision, layer));
   if (!recorded.length) return undefined;
@@ -526,7 +531,7 @@ async function agentOverrideIn(decisions: DecisionState[], layer: Layer, mode: M
   if (mode !== "full" || grants.granted !== "full") return `${named} counts only while the user's grant for thread ${io.thread}, its own or one it inherits, is mode full, and it runs in mode ${mode === "full" ? grants.granted ?? `${grants.repository.mode} (${grants.repository.from})` : mode}`;
   if (!gateRanAndFailed(events, layer)) return `${named} counts only after \`hedge proof gate\` ran and failed at the head ${layer.head}: run it, and override only what it fails on`;
   const owed = decisions.flatMap((decision) => live(decision) && isUsers(decision) && decision.class === "proof-gap" && decision.effect === "keep-owed" && namesLayer(decision, layer)
-    ? (decision.scope.kinds ?? []).filter((kind) => !usersAcceptance(decisions, layer, kind)).map((kind) => ({ id: decision.id, kind })) : [])[0];
+    ? (decision.scope.kinds ?? []).filter((kind) => !acceptedSince(decisions, layer, kind, decision.at)).map((kind) => ({ id: decision.id, kind })) : [])[0];
   if (owed) return `${named} does not count: the person keeps ${owed.kind} owed (${owed.id}), and only their acceptance lifts that`;
   const held = decisions.flatMap((decision) => { const since = heldSince(decision, layer); return since === undefined ? [] : [{ id: decision.id, since }]; }).sort((a, b) => a.since - b.since).at(-1);
   const hold = held && !decisions.some((decision) => mergeCardAt(decision, layer) && askedIn(decision, io.thread) && Date.parse(decision.at) > held.since) ? held : undefined;
@@ -700,7 +705,8 @@ async function checkCard(ask: CardAsk, io: GateIO, exempt: string[], person: str
     const results = sharedResults(events, layer);
     const mode = io.mode ? await io.mode(layer.repository, events) : "supervised";
     const skips = isExempt(layer.repository, exempt);
-    if (!skips && !overrideIn(decisions, layer) && !latestPassed(results, mode !== "supervised") && await agentOverrideIn(decisions, layer, mode, io, events, { forCard: true }) !== true) ungated.push(`\`${gateCommand(layer)}\``);
+    const agent = skips || overrideIn(decisions, layer) || latestPassed(results, mode !== "supervised") || await agentOverrideIn(decisions, layer, mode, io, events, { forCard: layer.pr === top.pr });
+    if (agent !== true) ungated.push(`\`${gateCommand(layer)}\`${typeof agent === "string" ? ` (${agent})` : ""}`);
     const scans = !skips || decisions.some((decision) => agentGap(decision) && inRepository(decision, layer.repository));
     const held = mode === "full" || !scans ? [] : heldGaps(results, decisions, layer, io.thread);
     if (layer.pr === top.pr) gaps = held;
@@ -770,6 +776,7 @@ export async function beforeDeadline(check: () => Promise<string | undefined>, d
 }
 
 const overrideCiBudgetMs = 6_000;
+const answerMarginMs = 1_000;
 
 const boundedRun = (env: Env, endsAt: number): Run => (command) => {
   const left = endsAt - Date.now();
@@ -779,6 +786,7 @@ const boundedRun = (env: Env, endsAt: number): Run => (command) => {
 };
 
 export function realGateIO(home: string, env: Env, threads: ReadThreads = t3Threads(home), finalAnswer: FinalAnswer = t3FinalAnswer(home)): GateIO {
+  const hookEndsAt = Date.now() + mergeGateDeadlineMs - answerMarginMs;
   const thread = env.T3CODE_THREAD_ID || undefined;
   let own: Promise<ResolvedMode | undefined> | undefined;
   let login: Promise<unknown> | undefined;
@@ -818,7 +826,7 @@ export function realGateIO(home: string, env: Env, threads: ReadThreads = t3Thre
       repository: threadMode(undefined, { events }).of(repository),
     }),
     login: async () => (await (login ??= api("user")) as { login?: string } | undefined)?.login,
-    overrideTrail: (decision, { repository, pr, head }) => trailProblem({ repository, pr, commit: head }, decision.where.thread, decision.where.link, t3OverrideTrail(home, (identity) => ciOf(home, identity, boundedRun(env, Date.now() + overrideCiBudgetMs), new Date(), env), threads, finalAnswer)),
+    overrideTrail: (decision, { repository, pr, head }) => trailProblem({ repository, pr, commit: head }, decision.where.thread, decision.where.link, t3OverrideTrail(home, (identity) => ciOf(home, identity, boundedRun(env, Math.min(Date.now() + overrideCiBudgetMs, hookEndsAt)), new Date(), env), threads, finalAnswer)),
     thread,
   };
 }
