@@ -1,7 +1,5 @@
 import { hubHolder, loadProfile, validHost } from "../profile/profile.ts";
 import type { KnownMachine } from "../pack/types.ts";
-import { hubExplainer } from "../explain/hub.ts";
-import { explainerText } from "../explain/text.ts";
 import type { Machine } from "./commands.ts";
 import { overSsh } from "./devbox.ts";
 import { chooseFrom, yesNo } from "./questions.ts";
@@ -18,6 +16,7 @@ export async function hasHub(machine: KnownMachine) {
 
 export async function askFirstHub(terminal: Terminal, host: string, here: KnownMachine, color: boolean): Promise<FirstHub | undefined> {
   const mac = here.os === "darwin";
+  const [{ hubExplainer }, { explainerText }] = await Promise.all([import("../explain/hub.ts"), import("../explain/text.ts")]);
   terminal.print(explainerText(hubExplainer(), color));
   terminal.print("");
   terminal.print("Which machine is your hub?");
