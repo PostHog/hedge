@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkout, cleanFixtures, fakeModel, graded, hubAt, inMode, settings, type Checkout } from "./proof-testing.ts";
 import { spawnAsync } from "../../../src/testing/spawn.ts";
@@ -345,7 +345,7 @@ async function strandedConfirmation() {
   expect(await refusal(pr.hedge(...ask))).toStartWith("Maybe recorded");
   hub.state.afterAppend = undefined;
   hub.state.hub = "up";
-  return { pr, reviewer, ask };
+  return { pr, reviewer, ask, base };
 }
 
 const pushRefusal = (pr: Checkout) => guard({ tool_name: "Bash", tool_input: { command: "git push origin feature" }, cwd: pr.repository }, pr.home, pr.repository)?.hookSpecificOutput.permissionDecisionReason;
@@ -354,10 +354,11 @@ test.each([
   ["the thread left mode full", (pr: Checkout) => inMode(pr, "auto"), false],
   ["CI turned red", (pr: Checkout) => pr.ci([{ name: "test", bucket: "fail" }]), false],
   ["HEAD still qualifies", () => undefined, true],
-] as const)("a confirmation read whose decision never reached the ledger is checked again before its first reviewer runs: %s", async (_, change, runs) => {
-  const { pr, reviewer, ask } = await strandedConfirmation();
+] as const)("a confirmation read whose decision the hub took but never confirmed is checked again before its first reviewer runs: %s", async (_, change, runs) => {
+  const { pr, reviewer, ask, base } = await strandedConfirmation();
   const push = pushRefusal(pr);
-  expect(push).toContain(`review round final-5 of example/product#42 on ${(await pr.git("rev-parse", "HEAD")).slice(0, 12)} has no findings yet. Run a failed review again with \`hedge proof review --repo example/product --pr 42 --commit `);
+  const head = await pr.git("rev-parse", "HEAD");
+  expect(push).toContain(`review round final-5 of example/product#42 on ${head.slice(0, 12)} has no findings yet. Run a failed review again with \`hedge proof review --repo example/product --pr 42 --commit ${head} --scope final --base ${base}\`. `);
   expect(push).not.toContain("review-finish");
   const asked = reviewer.prompts().length;
 
@@ -371,6 +372,23 @@ test.each([
   expect(retried).toBe("example/product#42: final-5 was a confirmation read whose reviewer never ran, and HEAD no longer qualifies for one, so Hedge removed it. A confirmation read needs mode full and a hedge proof gate that fails only because HEAD is not reviewed");
   expect(reviewer.prompts().length).toBe(asked);
   expect(pushRefusal(pr)).toBeUndefined();
+});
+
+test("a recorded confirmation read whose reviewer never started, because GitHub failed first, is checked again before its reviewer starts", async () => {
+  const { pr, reviewer, base } = await atFullCeiling();
+  const hub = hubAt(pr);
+  inMode(pr, "full");
+  const unreadable = join(pr.repository, "../github/pull-error-42");
+  hub.state.afterAppend = () => writeFileSync(unreadable, "HTTP 502: Bad Gateway");
+  const ask = ["review", "--scope", "final", "--base", base, "--agent", "confirm the fix"];
+  expect(await refusal(pr.hedge(...ask))).toContain("HTTP 502");
+  hub.state.afterAppend = undefined;
+  rmSync(unreadable);
+  const asked = reviewer.prompts().length;
+
+  inMode(pr, "auto");
+  expect(await refusal(pr.hedge(...ask))).toContain("final-5 was a confirmation read whose reviewer never ran, and HEAD no longer qualifies for one, so Hedge removed it");
+  expect(reviewer.prompts().length).toBe(asked);
 });
 
 test("in mode full a confirmation read runs while CI at HEAD is still pending", async () => {
