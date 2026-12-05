@@ -2,8 +2,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { Window } from "happy-dom";
 import { startFakeSlackApi } from "./fake-slack.ts";
-import { connectPairedHub, openSealedToken, startTestRouter, TestHub, type TestRouter } from "./test-hub.ts";
-import { toBase64Url } from "./wire.ts";
+import { connectPairedHub, createHubKeys, openSealedToken, startTestRouter, TestHub, type TestRouter } from "./test-hub.ts";
+import { fromBase64Url, toBase64Url } from "./wire.ts";
 
 const started: TestRouter[] = [];
 const router = () => {
@@ -388,6 +388,19 @@ describe("the exchange with Slack", () => {
     expect((await callback(one, { code: "any", state: busy.state })).status).toBe(503);
     one.clock.advance(60 * 60_000);
     expect(JSON.parse(one.logs[0] ?? "{}").signIns).toEqual({ declined: 1, slackUnconfirmed: 1, otherScopes: 1, slackBusy: 1 });
+  });
+
+  test("a key that passes registration but cannot be sealed to gets an error page, and the hourly counts name it", async () => {
+    const one = router();
+    const keys = await createHubKeys();
+    const hub = await TestHub.connect(one.router.url, { ...keys, encryptionKey: toBase64Url(new Uint8Array([...fromBase64Url(keys.encryptionKey), 0])) });
+    const registered = await hub.register("laptop");
+    if (registered.type !== "registered") throw new Error(`expected registered, got ${JSON.stringify(registered)}`);
+    const { page, code } = await signIn(one, new URL(registered.signInUrl).searchParams.get("state") ?? "");
+    expect([page.status, code]).toEqual([400, ""]);
+    expect(await hub.next()).toEqual({ type: "code-refused", triesLeft: 0 });
+    one.clock.advance(60 * 60_000);
+    expect(JSON.parse(one.logs[0] ?? "{}").signIns).toEqual({ unsealable: 1 });
   });
 
   test("a sign-in that Slack confirms after its registration expired counts as no outcome", async () => {
