@@ -9,6 +9,14 @@ export type RouterOptions = { signingSecret: string; credentialKey: string; slac
 export const sweepIntervalMs = 60_000;
 export const minimumCredentialKeyLength = 32;
 
+const once = (every: Every) => (ms: number, run: () => void) => {
+  const stop = every(ms, () => {
+    stop();
+    run();
+  });
+  return stop;
+};
+
 export const realEvery: Every = (intervalMs, run) => {
   const timer = setInterval(run, intervalMs);
   return () => clearInterval(timer);
@@ -19,7 +27,7 @@ export function startRouter(options: RouterOptions & { hostname?: string; port?:
   if (options.credentialKey.length < minimumCredentialKeyLength) throw new Error(`the router needs a credential key of at least ${minimumCredentialKeyLength} characters`);
   const routes = createRoutes(options.now);
   const events = createSlackEvents({ signingSecret: options.signingSecret, now: options.now, routes });
-  const pairing = createPairing({ slackApp: options.slackApp, allow: options.allow, credentialKey: options.credentialKey, now: options.now, nextGeneration: routes.nextGeneration });
+  const pairing = createPairing({ slackApp: options.slackApp, allow: options.allow, credentialKey: options.credentialKey, now: options.now, after: once(options.every), nextGeneration: routes.nextGeneration });
   const hubs = createHubConnections({ credentialKey: options.credentialKey, allow: options.allow, now: options.now, routes, pairing });
   const server = Bun.serve<HubSocketData>({
     hostname: options.hostname ?? "127.0.0.1",
