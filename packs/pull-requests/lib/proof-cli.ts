@@ -22,7 +22,7 @@ import { publisherSeam } from "./proof-receipt-publisher.ts";
 import { historyCap, reviewPrompt } from "./proof-review.ts";
 import { secretKinds } from "../../base/hooks/secret-guard.ts";
 import { leftOutNote, rangeIsEmpty, reviewRange } from "./proof-range.ts";
-import { quietCommitIn, sameTreeIn } from "./proof-delta.ts";
+import { quietCommitIn, samePatchIn, sameTreeIn } from "./proof-delta.ts";
 import { baseRefs, baseTip, cleanBaseMerge, mergeBase, pullRequestDetails, topLevel } from "./proof-checkout.ts";
 import { finalGate, onlyHeadUnread, reviewLimit, type FinalGate } from "./proof-gate.ts";
 import { candidateMarks, candidateSetting, checkMarksRef, gatesOnCandidate, isCandidate, markCandidate, refusal } from "./proof-candidate.ts";
@@ -786,7 +786,7 @@ async function reserveRound(options: Map<string, string>, head: ProofIdentity, c
   const now = context.now ?? (() => new Date());
   const dropUnanswered = (directory: string) => roundStep(directory, context, () => dropFinalRead(directory, head, now()));
   const emptyRange = (start: string) => rangeIsEmpty(context.run, start, head.commit, mergeBase(head, context.run));
-  const reserved = await startReview(context.home, head, { pullHead: pullHeadOf(pull, head), panel, dropUnanswered, emptyRange, onHistory: onHistoryOf(head, context.run), opening: async () => panel && !await panelCommit(context.home, head), scope, base, from, ...isCommitSha(pull?.baseSha) ? { forkBase: pull.baseSha } : {}, ...permit, limits, pin: { level: level.level, source: level.source, ...level.user ? { user: level.user } : {} }, pinNow: () => gradedLevel(head, context), decision, phase: options.get("--phase"), cleanBaseMerge: cleanBaseMerge(head, context.run), baseMerge: cleanBaseMerge(head, context.run, true), quietCommit: quietCommitIn(context.run, () => baseRefs(head, context.run)), sameTree: sameTreeIn(context.run), capturedBy, lock: async (directory) => lockNewRound(directory, await context.lock()), lockBudget: (reviews, step) => withLevelLock(reviews, head, context, step), now });
+  const reserved = await startReview(context.home, head, { pullHead: pullHeadOf(pull, head), panel, dropUnanswered, emptyRange, onHistory: onHistoryOf(head, context.run), opening: async () => panel && !await panelCommit(context.home, head), scope, base, from, ...isCommitSha(pull?.baseSha) ? { forkBase: pull.baseSha } : {}, ...permit, limits, pin: { level: level.level, source: level.source, ...level.user ? { user: level.user } : {} }, pinNow: () => gradedLevel(head, context), decision, phase: options.get("--phase"), cleanBaseMerge: cleanBaseMerge(head, context.run), baseMerge: cleanBaseMerge(head, context.run, true), quietCommit: quietCommitIn(context.run, () => baseRefs(head, context.run)), sameTree: sameTreeIn(context.run), samePatch: samePatchIn(context.run), capturedBy, lock: async (directory) => lockNewRound(directory, await context.lock()), lockBudget: (reviews, step) => withLevelLock(reviews, head, context, step), now });
   return { ...reserved, scope, base, from: reserved.from ?? from, phase: options.get("--phase") };
 }
 
@@ -1316,17 +1316,17 @@ type Shared = { line: string; failed: boolean; error?: string };
 
 const ranOnEnd = async ({ modes }: CommandContext, repository: string): Promise<{ onEnd?: true }> => (await modes(repository)).mode !== "supervised" ? { onEnd: true } : {};
 
-function heldGaps({ code, summary, seenGaps }: FinalGate): { agentGaps?: string[]; seenGaps?: string[] } {
-  return code === 0 ? { agentGaps: summaryGaps(summary).flatMap(({ kind, gap }) => gap.accepted?.mark === "🤖" ? [gap.accepted.id ?? kind] : []), seenGaps: seenGaps ?? [] } : {};
+function heldGaps({ code, summary, seenGaps, carriedOn }: FinalGate): { agentGaps?: string[]; seenGaps?: string[]; base?: string } {
+  return code === 0 ? { agentGaps: summaryGaps(summary).flatMap(({ kind, gap }) => gap.accepted?.mark === "🤖" ? [gap.accepted.id ?? kind] : []), seenGaps: seenGaps ?? [], ...carriedOn ? { base: carriedOn } : {} } : {};
 }
 
 function unsharedGate(gate: FinalGate, reason: string): FinalGate {
   return { ...gate, code: 1, reason, summary: { ...gate.summary, code: 1 }, verdict: `gate: fail (exit 1): ${reason}. Fix the ledger's reach, such as the hub connection, then run the gate again` };
 }
 
-async function shareGateResult(head: ProofIdentity, passed: boolean, startedAt: Date, context: ProofContext, landed: boolean, held: { onEnd?: true; agentGaps?: string[]; seenGaps?: string[] } = {}): Promise<Shared | undefined> {
+async function shareGateResult(head: ProofIdentity, passed: boolean, startedAt: Date, context: ProofContext, landed: boolean, held: { onEnd?: true; agentGaps?: string[]; seenGaps?: string[]; base?: string } = {}): Promise<Shared | undefined> {
   try {
-    await ledgerOf(context).append({ type: "gate", repository: head.repository, pr: head.pr, commit: head.commit, passed, machine: thisMachine(context.env), at: startedAt.toISOString(), landed, ...passed ? held : {} });
+    await ledgerOf(context).append({ type: passed && held.base ? "carried-gate" : "gate", repository: head.repository, pr: head.pr, commit: head.commit, passed, machine: thisMachine(context.env), at: startedAt.toISOString(), landed, ...passed ? held : {} });
     return passed ? { line: "merge gate: pass recorded in the decision ledger", failed: false } : undefined;
   } catch (failure) {
     const error = String((failure as Error).message ?? failure).split(/[\r\n]/)[0]!;

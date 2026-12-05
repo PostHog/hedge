@@ -13,7 +13,7 @@ import { displayEntry } from "./proof-display.ts";
 import { isAttachmentRecord } from "./proof-publish.ts";
 import { receiptMarker } from "./proof-receipt.ts";
 import { baseRefs, cleanBaseMerge, diffOf, mergeBase, pullRequestDetails, remotesOf, topLevel } from "./proof-checkout.ts";
-import { gitCommitReader, quietCommitIn, sameTreeIn, testOnlyRange } from "./proof-delta.ts";
+import { gitCommitReader, quietCommitIn, samePatchIn, sameTreeIn, testOnlyRange } from "./proof-delta.ts";
 import { isCommitSha, measureGrowth, type Growth } from "./proof-end-table.ts";
 import { autonomyOf } from "./proof-autonomy.ts";
 import { gatesOnCandidate, isCandidate } from "./proof-candidate.ts";
@@ -26,7 +26,7 @@ import { askModel, modelLabel, otherFamily, readRiskRubric, readRubric, reviewer
 
 export type GateContext = { home: string; cwd: string; env: Env; run: Run; now?: () => Date; ssh?: Ssh };
 export type JudgingContext = GateContext & { lock: () => Promise<RoundLock>; modes: Modes };
-export type FinalGate = { code: number; reason: string; lines: string[]; verdict: string; summary: ProofSummary; cardOf?: () => string; seenGaps?: string[] };
+export type FinalGate = { code: number; reason: string; lines: string[]; verdict: string; summary: ProofSummary; cardOf?: () => string; seenGaps?: string[]; carriedOn?: string };
 
 type Checked = Awaited<ReturnType<typeof proofGate>>;
 type Judged = { code: number; lines: string[]; covered: string; judge: JudgeSummary; reason?: string };
@@ -63,13 +63,14 @@ export async function finalGate(head: ProofIdentity, context: JudgingContext, { 
   const pushedHead = pushedHeadOf(head, run, (read) => { pull ??= read; });
   const files = await proofFiles(home, head);
   const checked = await proofGate(home, head, {
-    landed, cleanBaseMerge: cleanBaseMerge(head, run), quietCommit: quietCommitIn(run, () => baseRefs(head, run)), sameTree: sameTreeIn(run), ci: () => ciOf(home, head, run, now?.() ?? new Date(), env),
+    landed, cleanBaseMerge: cleanBaseMerge(head, run), quietCommit: quietCommitIn(run, () => baseRefs(head, run)), sameTree: sameTreeIn(run), samePatch: samePatchIn(run), ci: () => ciOf(home, head, run, now?.() ?? new Date(), env),
     pushedHead, openBotFindings: botFindingsOf(head, run), ledger: hubLedger(home, env, ssh), now: now?.(),
   });
   const verdict: Judged = checked.code === 0 ? await judgeHead(head, checked, context, pull as PullRequest | undefined) : { code: checked.code, lines: [], covered: "", judge: { state: "skipped", lines: [] }, reason: checked.failure };
   const reread = verdict.code === 0 ? pushedHead() : undefined;
   const removed = reread && "error" in reread ? { line: `decisions: cannot read the PR body again after the judge (${reread.error}); run the gate again` } : reread && decisionsStatus(head, reread);
-  const judged: Judged = removed ? { ...verdict, code: 1, lines: [...verdict.lines, removed.line], reason: removed.line } : verdict;
+  const moved = checked.rebased && reread && !("error" in reread) && reread.baseSha !== (pull as PullRequest | undefined)?.baseSha ? "review: the PR's base moved while the judge ran, so the rebase carry does not hold; run the gate again" : undefined;
+  const judged: Judged = removed ? { ...verdict, code: 1, lines: [...verdict.lines, removed.line], reason: removed.line } : moved ? { ...verdict, code: 1, reason: moved } : verdict;
   const shown = pull === undefined ? undefined : receiptMarker((pull as PullRequest).body);
   const stale = shown && shown.head !== head.commit ? [`receipt: the PR body shows the receipt of ${shown.head.slice(0, 7)}, not HEAD ${head.commit.slice(0, 7)}. Refresh it with hedge proof receipt`] : [];
   const growth = await measureGrowth(home, head, run, pull?.baseSha);
@@ -78,9 +79,9 @@ export async function finalGate(head: ProofIdentity, context: JudgingContext, { 
   const gate = {
     code: judged.code,
     reason,
-    lines: [level ? levelLine(level) : "Review level: unknown: the decision ledger cannot be read, so hedge cannot tell whether a level is set", ...checked.lines, ...judged.lines, ...stale, ...unmeasured(head, run, pull, growth, landed)],
+    lines: [level ? levelLine(level) : "Review level: unknown: the decision ledger cannot be read, so hedge cannot tell whether a level is set", ...checked.lines.map((line) => moved && line === checked.proofSummary.review.line ? moved : line), ...judged.lines, ...stale, ...unmeasured(head, run, pull, growth, landed)],
     verdict: verdictOf(judged.code, reason, `${checked.summary}; judge: ${judged.covered}`),
-    summary: { ...checked.proofSummary, ...removed ? { decisions: removed.line } : {}, code: judged.code, judge: judged.judge, growth, reviewLevel: level ? levelValue(level) : "unknown", reads: await readsOf(home, head), gatedAt: (now?.() ?? new Date()).toISOString() },
+    summary: { ...checked.proofSummary, ...removed ? { decisions: removed.line } : {}, ...moved ? { review: { ...checked.proofSummary.review, state: "missing" as const, covered: undefined, line: moved } } : {}, code: judged.code, judge: judged.judge, growth, reviewLevel: level ? levelValue(level) : "unknown", reads: await readsOf(home, head), gatedAt: (now?.() ?? new Date()).toISOString() },
   };
   if (!pull) return gate;
   const read = pull as PullRequest;
@@ -88,13 +89,13 @@ export async function finalGate(head: ProofIdentity, context: JudgingContext, { 
   if (gate.code !== 0) return gate;
   const seenGaps = Array.isArray(checked.decisions) ? checked.decisions.filter((decision) => decision.mark === "🤖" && decision.class === "proof-gap" && covers(decision, head)).map((decision) => decision.id) : [];
   const held = Array.isArray(checked.decisions) ? heldNames(gate.summary, checked.decisions) : [];
-  return { ...gate, seenGaps, cardOf: () => mergeCardLine({ ref: head, summary: gate.summary, body: read.body, timeline: readTimeline(head, read, run), held }, now?.() ?? new Date()) };
+  return { ...gate, seenGaps, ...checked.rebased ? { carriedOn: read.baseSha } : {}, cardOf: () => mergeCardLine({ ref: head, summary: gate.summary, body: read.body, timeline: readTimeline(head, read, run), held }, now?.() ?? new Date()) };
 }
 
 export async function onlyHeadUnread(head: ProofIdentity, { home, env, run, now, ssh }: GateContext) {
   if (gatesOnCandidate(env) && !await isCandidate(home, head)) return false;
   const checked = await proofGate(home, head, {
-    cleanBaseMerge: cleanBaseMerge(head, run), quietCommit: quietCommitIn(run, () => baseRefs(head, run)), sameTree: sameTreeIn(run), ci: () => ciOf(home, head, run, now?.() ?? new Date(), env),
+    cleanBaseMerge: cleanBaseMerge(head, run), quietCommit: quietCommitIn(run, () => baseRefs(head, run)), sameTree: sameTreeIn(run), samePatch: samePatchIn(run), ci: () => ciOf(home, head, run, now?.() ?? new Date(), env),
     pushedHead: pushedHeadOf(head, run), openBotFindings: botFindingsOf(head, run), ledger: hubLedger(home, env, ssh), now: now?.(),
   });
   return checked.onlyUnread;
@@ -117,7 +118,7 @@ const pushedHeadOf = (head: ProofIdentity, run: Run, seen: (pull: PullRequest) =
   try {
     const read = readPullRequest(head, run);
     seen(read);
-    return { commit: read.head, body: read.body };
+    return { commit: read.head, body: read.body, baseSha: read.baseSha };
   } catch (error) { return { error: (error as Error).message }; }
 };
 
@@ -128,7 +129,7 @@ export async function currentSummary(ref: PrRef, pull: PullRequest, ledger: Ledg
   const head = { ...ref, commit: pull.head };
   let readAsSaved = true;
   const live = await proofGate(home, head, {
-    landed: pull.state === "merged", cleanBaseMerge: cleanBaseMerge(head, run), quietCommit: quietCommitIn(run, () => baseRefs(head, run)), sameTree: sameTreeIn(run),
+    landed: pull.state === "merged", cleanBaseMerge: cleanBaseMerge(head, run), quietCommit: quietCommitIn(run, () => baseRefs(head, run)), sameTree: sameTreeIn(run), samePatch: samePatchIn(run),
     ci: () => ciOf(home, head, run, now?.() ?? new Date(), env),
     pushedHead: pushedHeadOf(head, run, (read) => { readAsSaved &&= JSON.stringify(keyOf(read, saved.key.landed, saved.key.fingerprint)) === JSON.stringify(saved.key); }), openBotFindings: botFindingsOf(head, run),
     ledger, now: now?.(),
@@ -143,7 +144,7 @@ export async function receiptSummary(head: ProofIdentity, pull: PullRequest, led
   if (current) return { summary: current, gated: true };
   const { home, env, run, now } = context;
   const live = await proofGate(home, head, {
-    landed: pull.state === "merged", cleanBaseMerge: cleanBaseMerge(head, run), quietCommit: quietCommitIn(run, () => baseRefs(head, run)), sameTree: sameTreeIn(run),
+    landed: pull.state === "merged", cleanBaseMerge: cleanBaseMerge(head, run), quietCommit: quietCommitIn(run, () => baseRefs(head, run)), sameTree: sameTreeIn(run), samePatch: samePatchIn(run),
     ci: () => ciOf(home, head, run, now?.() ?? new Date(), env), pushedHead: pushedHeadOf(head, run), openBotFindings: botFindingsOf(head, run), ledger, now: now?.(),
   });
   return { summary: { ...live.proofSummary, code: live.code, judge: { state: "skipped", lines: [] } }, gated: false };

@@ -1,6 +1,12 @@
-export type DeltaKind = "test" | "revert" | "unchanged";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { wholeDiff } from "./proof-range.ts";
+
+export type DeltaKind = "test" | "revert" | "unchanged" | "rebase";
 export type QuietStep = { parent: string; kinds: DeltaKind[]; cancels?: { commit: string; parent: string } };
 export type SameTree = (start: string, reviewed: Set<string>, limit: number) => { from: string; commits: string[] } | undefined;
+export type ReviewedRead = { commit: string; scope?: string; from?: string; directory?: string };
+export type SamePatch = (start: string, reads: ReviewedRead[], baseSha: string) => boolean;
 type Run = (command: string[]) => { code: number; stdout: string; stderr: string };
 export type FileChange = { status: string; oldMode: string; newMode: string; oldBlob: string; newBlob: string; path: string };
 
@@ -76,7 +82,7 @@ export function testOnlyRange(reader: CommitReader, from: string, to: string) {
   return Boolean(changes?.length) && changes!.every(quietChange) && !changes!.some((change) => importedByCode(reader, to, change.path));
 }
 
-const kindReasons: Record<DeltaKind, string> = { test: "test-only delta", revert: "revert of a PR commit", unchanged: "unchanged tree" };
+const kindReasons: Record<DeltaKind, string> = { test: "test-only delta", revert: "revert of a PR commit", unchanged: "unchanged tree", rebase: "rebase with an unchanged PR diff" };
 export const quietReason = (kinds: Iterable<DeltaKind>) => [...new Set(kinds)].map((kind) => kindReasons[kind]).join(" and ");
 
 export function parseRawDiff(output: string): FileChange[] | undefined {
@@ -143,5 +149,60 @@ export function sameTreeIn(run: Run): SameTree {
       commit = parent;
     }
     return undefined;
+  };
+}
+
+const entry = /^:(\d{6}) (\d{6}) [0-9a-f]+ [0-9a-f]+ [A-Z]\d*\t[^"]/;
+const plainEntry = (line: string) => {
+  const modes = entry.exec(line);
+  return modes !== null && modes[1] !== "160000" && modes[2] !== "160000";
+};
+
+function everyLensRead(directory: string, whole: string) {
+  const plan = join(directory, "panel.json");
+  if (!existsSync(plan)) return !existsSync(join(directory, "lenses"));
+  const { lenses } = JSON.parse(readFileSync(plan, "utf8")) as { lenses?: { name?: unknown }[] };
+  const block = `<diff>\n${whole}\n</diff>`;
+  const heldAlone = (prompt: string) => prompt.split("<diff>\n").length === 2 && prompt.includes(block);
+  return Array.isArray(lenses) && lenses.length > 0 && lenses.every(({ name }) => typeof name === "string" && /^[a-z0-9-]+$/.test(name) && heldAlone(readFileSync(join(directory, "lenses", `${name}.prompt.md`), "utf8")));
+}
+
+export function samePatchIn(run: Run): SamePatch {
+  const git = (...args: string[]) => run(["env", "GIT_NO_LAZY_FETCH=1", "git", ...args]);
+  const seen = new Map<ReviewedRead, boolean>();
+  const sawWhole = (read: ReviewedRead) => {
+    if (!seen.has(read)) seen.set(read, savedDiffIsWhole(read));
+    return seen.get(read)!;
+  };
+  const savedDiffIsWhole = ({ from, commit, directory }: ReviewedRead) => {
+    if (!from || !directory) return false;
+    try {
+      const whole = wholeDiff((command) => run(["env", "GIT_NO_LAZY_FETCH=1", ...command]), from, commit);
+      return readFileSync(join(directory, "diff.patch"), "utf8") === whole && everyLensRead(directory, whole);
+    } catch { return false; }
+  };
+  const coveredFrom = (reads: ReviewedRead[], latest: string) => {
+    for (let opening = reads.length - 1; opening >= 0; opening--) {
+      const open = reads[opening]!;
+      if (open.scope !== "full" || !sawWhole(open)) continue;
+      const covered = new Set([open.from!, open.commit]);
+      for (const read of reads.slice(opening + 1)) if (read.from && covered.has(read.from) && sawWhole(read)) covered.add(read.commit);
+      if (covered.has(latest)) return open.from;
+    }
+    return undefined;
+  };
+  const changes = (from: string, to: string) => {
+    const raw = git("-c", "core.quotePath=true", "diff", "--raw", "--no-renames", "--no-abbrev", "--no-relative", "--ignore-submodules=none", from, to);
+    return raw.code === 0 && raw.stdout.split("\n").filter(Boolean).every(plainEntry) ? raw.stdout : undefined;
+  };
+  return (start, reads, baseSha) => {
+    const latest = reads.at(-1);
+    if (!latest || git("merge-base", "--is-ancestor", latest.commit, start).code !== 1) return false;
+    const reviewedBase = coveredFrom(reads, latest.commit);
+    const merged = git("merge-base", start, baseSha);
+    const startBase = merged.code === 0 ? merged.stdout.trim() : "";
+    if (!reviewedBase || !startBase) return false;
+    const reviewed = changes(reviewedBase, latest.commit);
+    return reviewed !== undefined && reviewed === changes(startBase, start);
   };
 }

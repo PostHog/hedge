@@ -22,7 +22,8 @@ type GrantRow = { type: "mode"; mode: "supervised" | "auto" | "full"; words: str
 export type ModeGrant = GrantRow & { for: string };
 export type RepoGrant = GrantRow & { repo: string };
 export const isScope = (scope: string) => /^(?:\*|[A-Za-z0-9][\w-]*\/(?:\*|(?!\.+$)[\w.-]+))$/.test(scope);
-export type GateResult = { type: "gate"; repository: string; pr: number; commit: string; passed: boolean; machine: string; at: string; landed?: boolean; onEnd?: true; agentGaps?: string[]; seenGaps?: string[] };
+type GateFields = { repository: string; pr: number; commit: string; passed: boolean; machine: string; at: string; landed?: boolean; onEnd?: true; agentGaps?: string[]; seenGaps?: string[]; base?: string };
+export type GateResult = GateFields & { type: "gate" } | GateFields & { type: "carried-gate" };
 export type LedgerEvent =
   | { type: "decide"; decision: Decision }
   | { type: "void"; id: string; reason: string; at: string }
@@ -70,7 +71,7 @@ const isRef = (value: string) => refPattern.test(value);
 const isFilled = (value: unknown): value is string => isText(value) && value.trim() !== "";
 const isTime = (value: unknown): value is string => isText(value) && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(value) && Number.isFinite(Date.parse(value));
 
-type RawEvent = { type?: unknown; mode?: unknown; for?: unknown; repo?: unknown; repository?: unknown; pr?: unknown; commit?: unknown; passed?: unknown; machine?: unknown; id?: unknown; class?: unknown; reason?: unknown; words?: unknown; at?: unknown; thread?: unknown; message?: unknown; comment?: unknown; decision?: Partial<Record<keyof Decision, unknown>> } | null;
+type RawEvent = { type?: unknown; base?: unknown; mode?: unknown; for?: unknown; repo?: unknown; repository?: unknown; pr?: unknown; commit?: unknown; passed?: unknown; machine?: unknown; id?: unknown; class?: unknown; reason?: unknown; words?: unknown; at?: unknown; thread?: unknown; message?: unknown; comment?: unknown; decision?: Partial<Record<keyof Decision, unknown>> } | null;
 const inThread = (event: NonNullable<RawEvent>) => isFilled(event.words) && isTime(event.at) && isFilled(event.thread) && isFilled(event.message);
 const heardEvent = (event: NonNullable<RawEvent>) => inThread(event) || (isFilled(event.words) && isTime(event.at) && isFilled(event.comment));
 
@@ -79,7 +80,8 @@ export function validEvent(value: unknown): value is LedgerEvent {
   if (event?.type === "void") return isText(event.id) && isText(event.reason);
   if (event?.type === "reverse") return isFilled(event.id) && heardEvent(event);
   if (event?.type === "mode") return ["supervised", "auto", "full"].includes(event.mode as string) && (("for" in event) !== ("repo" in event)) && ("for" in event ? isFilled(event.for) : isText(event.repo) && isScope(event.repo)) && isFilled(event.machine) && inThread(event);
-  if (event?.type === "gate") {
+  if (event?.type === "gate" || event?.type === "carried-gate") {
+    if (event.type === "carried-gate" && !(isText(event.base) && /^[0-9a-f]{40}$/.test(event.base) && event.passed === true)) return false;
     return isText(event.repository) && /^[\w.-]+\/[\w.-]+$/.test(event.repository) && Number.isInteger(event.pr) && (event.pr as number) > 0
       && isText(event.commit) && /^[0-9a-f]{40}$/.test(event.commit) && typeof event.passed === "boolean" && isFilled(event.machine) && isTime(event.at);
   }
@@ -157,7 +159,7 @@ function replay(events: LedgerEvent[]) {
   const answers = new Map<string, AnswerUse>();
   const unheard = new Set<string>();
   for (const event of events) {
-    if (event.type === "gate" || event.type === "mode") continue;
+    if (event.type === "gate" || event.type === "carried-gate" || event.type === "mode") continue;
     if (event.type === "decide") {
       const message = messageKey(event.decision.where);
       if (decisions.has(event.decision.id) || (message && answers.has(message))) continue;
