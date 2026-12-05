@@ -7,7 +7,7 @@ export const bufferBytesLimit = 2 * 1024 * 1024;
 export type Person = { team: string; user: string };
 export type EventFrame = Extract<RouterToHub, { type: "event" }>;
 
-type Outstanding = { frame: EventFrame; bytes: number; receivedAt: number };
+type Outstanding = { id: string; text: string; bytes: number; receivedAt: number };
 type Route = { generation: number; socket?: FrameSocket; disconnectedAt: number; buffer: Outstanding[] };
 
 const keyOf = ({ team, user }: Person) => JSON.stringify([team, user]);
@@ -38,10 +38,7 @@ export function createRoutes(now: () => number) {
       }
       greet();
       dropExpired(route);
-      for (const outstanding of route.buffer) {
-        const text = JSON.stringify(outstanding.frame);
-        if (isFresh(outstanding)) socket.send(text);
-      }
+      for (const outstanding of route.buffer) if (isFresh(outstanding)) socket.send(outstanding.text);
       return "attached";
     },
     disconnect(person: Person, socket: FrameSocket) {
@@ -54,14 +51,16 @@ export function createRoutes(now: () => number) {
       const route = routes.get(keyOf({ team: frame.team, user }));
       if (!route || !takesEvents(route)) return;
       dropExpired(route);
-      route.buffer.push({ frame, bytes: Buffer.byteLength(JSON.stringify(frame)), receivedAt: now() });
+      const text = JSON.stringify(frame);
+      const outstanding = { id: frame.id, text, bytes: Buffer.byteLength(text), receivedAt: now() };
+      route.buffer.push(outstanding);
       while (route.buffer.length > bufferLimit || bytesOf(route.buffer) > bufferBytesLimit) route.buffer.shift();
-      if (route.socket && route.buffer.at(-1)?.frame === frame) sendFrame(route.socket, frame);
+      if (route.socket && route.buffer.at(-1) === outstanding) route.socket.send(outstanding.text);
     },
     ack(person: Person, socket: FrameSocket, id: string) {
       const route = routes.get(keyOf(person));
       if (route?.socket !== socket) return;
-      route.buffer = route.buffer.filter(({ frame }) => frame.id !== id);
+      route.buffer = route.buffer.filter((outstanding) => outstanding.id !== id);
     },
     sweep() {
       for (const route of routes.values()) dropExpired(route);

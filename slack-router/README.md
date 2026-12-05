@@ -20,7 +20,9 @@ Setup pairs a hub with one person:
 4. The sign-in page shows the host label and six words. The person types the words into setup, and the hub sends them as `code`.
 5. The right code gets `paired` with the sealed token and a credential, and the router closes the socket. The hub reconnects with that credential. A newer pairing of the same person supersedes the older one on its first proved reconnect.
 
-A code typed before the sign-in does not count. Five wrong codes, 10 minutes, or the socket closing end the registration, and the hub gets `code-refused` with `triesLeft: 0`. The router keeps at most 100 registrations and ends the oldest when another one starts.
+A code typed before the sign-in does not count. Five wrong codes, 10 minutes, a failed sign-in, or eviction end the registration, and the hub gets `code-refused` with `triesLeft: 0` before the router closes the socket. When the hub's socket closes, the registration ends without a frame. The router keeps at most 100 registrations. When another one starts, it ends the oldest one that has no finished sign-in; when every one has a finished sign-in, it refuses the new one.
+
+The router checks the allowlist again on every reconnect: a hub whose person is no longer on it gets `re-pair`.
 
 The router needs these settings: Slack's signing secret, the app's client id, client secret, and redirect URL, the user scopes, a credential key of at least 32 characters, and the allowlist (one workspace and its people).
 

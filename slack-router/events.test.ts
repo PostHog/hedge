@@ -145,6 +145,10 @@ describe("starting the router", () => {
     for (const missing of ["clientId", "clientSecret", "redirectUri"] as const) expect(() => startRouter(options({ slackApp: { ...slackApp, [missing]: "" } }))).toThrow(missing);
   });
 
+  test("a Slack app without user scopes stops the start", () => {
+    expect(() => startRouter(options({ slackApp: { ...slackApp, userScopes: [] } }))).toThrow("user scopes");
+  });
+
   test("an allowlist without a workspace or people stops the start", () => {
     expect(() => startRouter(options({ allow: { team: "", users: ["U0000000001"] } }))).toThrow("allowlist");
     expect(() => startRouter(options({ allow: { team: "T0000000001", users: [] } }))).toThrow("allowlist");

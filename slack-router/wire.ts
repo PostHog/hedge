@@ -1,8 +1,10 @@
 export type SealedToken = { epk: string; iv: string; ciphertext: string };
 
+export type HubRegistration = { signingKey: string; encryptionKey: string; label: string };
+
 export type HubToRouter =
   | { type: "hello"; credential: string; signingKey: string }
-  | { type: "hello"; register: { signingKey: string; encryptionKey: string; label: string } }
+  | { type: "hello"; register: HubRegistration }
   | { type: "proof"; signature: string }
   | { type: "code"; code: string }
   | { type: "ack"; id: string };
@@ -48,7 +50,7 @@ export function parseHubFrame(text: string): HubToRouter | undefined {
     if (isText(signingKey) && isText(encryptionKey) && isText(label, 100)) return { type: "hello", register: { signingKey, encryptionKey, label } };
   }
   if (frame.type === "proof" && isText(frame.signature)) return { type: "proof", signature: frame.signature };
-  if (frame.type === "code" && isText(frame.code, 200)) return { type: "code", code: frame.code };
+  if (frame.type === "code" && typeof frame.code === "string" && frame.code.length <= 200) return { type: "code", code: frame.code };
   if (frame.type === "ack" && isText(frame.id, 200)) return { type: "ack", id: frame.id };
   return undefined;
 }

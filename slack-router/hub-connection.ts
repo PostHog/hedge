@@ -1,9 +1,9 @@
 import { createPublicKey, randomBytes, verify, type KeyObject } from "node:crypto";
 import type { ServerWebSocket } from "bun";
 import { credentialClaims, fingerprintOf, isRenewalDue, issueCredential, readCredential, type CredentialClaims } from "./credential.ts";
-import type { createPairing, HubRegistration } from "./pairing.ts";
+import { isAllowed, type Allowlist, type createPairing } from "./pairing.ts";
 import type { createRoutes } from "./routes.ts";
-import { fromBase64Url, parseHubFrame, sendFrame, toBase64Url } from "./wire.ts";
+import { fromBase64Url, parseHubFrame, sendFrame, toBase64Url, type HubRegistration } from "./wire.ts";
 
 const proofDeadlineMs = 60_000;
 export const pendingSocketLimit = 100;
@@ -14,11 +14,11 @@ type Stage =
   | { name: "hello" }
   | { name: "challenged"; purpose: Purpose; signingKey: KeyObject; nonce: Uint8Array }
   | { name: "ready"; claims: CredentialClaims }
-  | { name: "registered" };
+  | { name: "registered"; state: string };
 
 export type HubSocketData = { stage: Stage; openedAt: number };
 type HubSocket = ServerWebSocket<HubSocketData>;
-type HubOptions = { credentialKey: string; now: () => number; routes: ReturnType<typeof createRoutes>; pairing: ReturnType<typeof createPairing> };
+type HubOptions = { credentialKey: string; allow: Allowlist; now: () => number; routes: ReturnType<typeof createRoutes>; pairing: ReturnType<typeof createPairing> };
 
 function p256PublicKey(spki: string) {
   try {
@@ -37,7 +37,7 @@ function signs(key: KeyObject, nonce: Uint8Array, signature: string) {
   }
 }
 
-export function createHubConnections({ credentialKey, now, routes, pairing }: HubOptions) {
+export function createHubConnections({ credentialKey, allow, now, routes, pairing }: HubOptions) {
   const open = new Set<HubSocket>();
 
   const end = (socket: HubSocket, type: "re-pair" | "superseded") => {
@@ -82,7 +82,7 @@ export function createHubConnections({ credentialKey, now, routes, pairing }: Hu
   };
 
   const resume = (socket: HubSocket, claims: CredentialClaims) => {
-    if (claims.expiresAt <= now()) return end(socket, "re-pair");
+    if (claims.expiresAt <= now() || !isAllowed(allow, claims)) return end(socket, "re-pair");
     const greet = () => {
       socket.data.stage = { name: "ready", claims };
       sendFrame(socket, { type: "ready" });
@@ -94,8 +94,8 @@ export function createHubConnections({ credentialKey, now, routes, pairing }: Hu
   const proof = (socket: HubSocket, stage: Extract<Stage, { name: "challenged" }>, signature: string) => {
     if (!signs(stage.signingKey, stage.nonce, signature)) return refuse(socket);
     if ("claims" in stage.purpose) return resume(socket, stage.purpose.claims);
-    socket.data.stage = { name: "registered" };
-    pairing.register(socket, stage.purpose.registration);
+    const state = pairing.register(socket, stage.purpose.registration);
+    if (state) socket.data.stage = { name: "registered", state };
   };
 
   return {
@@ -114,7 +114,7 @@ export function createHubConnections({ credentialKey, now, routes, pairing }: Hu
         const { stage } = socket.data;
         if (frame?.type === "hello" && stage.name === "hello") return "credential" in frame ? hello(socket, frame.credential, frame.signingKey) : register(socket, frame.register);
         if (frame?.type === "proof" && stage.name === "challenged") return proof(socket, stage, frame.signature);
-        if (frame?.type === "code" && stage.name === "registered") return pairing.code(socket, frame.code);
+        if (frame?.type === "code" && stage.name === "registered") return pairing.code(stage.state, frame.code);
         if (frame?.type === "ack" && stage.name === "ready") return routes.ack(stage.claims, socket, frame.id);
         refuse(socket);
       },
@@ -122,7 +122,7 @@ export function createHubConnections({ credentialKey, now, routes, pairing }: Hu
         open.delete(socket);
         const { stage } = socket.data;
         if (stage.name === "ready") routes.disconnect(stage.claims, socket);
-        if (stage.name === "registered") pairing.forget(socket);
+        if (stage.name === "registered") pairing.forget(stage.state);
       },
     },
     sweep() {

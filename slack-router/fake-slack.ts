@@ -55,6 +55,7 @@ type Grant = { team: string; user: string; tokenParts: [string, string] };
 export function startFakeSlackApi(app: SlackApp) {
   const grants = new Map<string, Grant>();
   let nextAnswer: { status: number; body?: Record<string, unknown> } | undefined;
+  let hold: { arrived: () => void; released: Promise<void> } | undefined;
   const exchanged: { code: string; redirectUri: string }[] = [];
   const isApp = (authorization: string | null) => authorization === `Basic ${btoa(`${app.clientId}:${app.clientSecret}`)}`;
   const server = Bun.serve({
@@ -63,6 +64,12 @@ export function startFakeSlackApi(app: SlackApp) {
     async fetch(request) {
       if (new URL(request.url).pathname !== "/api/oauth.v2.access" || request.method !== "POST") return new Response(null, { status: 404 });
       const form = new URLSearchParams(await request.text());
+      const held = hold;
+      hold = undefined;
+      if (held) {
+        held.arrived();
+        await held.released;
+      }
       const answer = nextAnswer;
       nextAnswer = undefined;
       if (answer) return Response.json(answer.body ?? {}, { status: answer.status });
@@ -93,6 +100,13 @@ export function startFakeSlackApi(app: SlackApp) {
     },
     answerNext(status: number, body?: Record<string, unknown>) {
       nextAnswer = { status, body };
+    },
+    holdNext() {
+      let arrived = () => {};
+      let release = () => {};
+      const exchangeArrived = new Promise<void>((resolve) => (arrived = resolve));
+      hold = { arrived, released: new Promise<void>((resolve) => (release = resolve)) };
+      return { exchangeArrived, release };
     },
     stop: () => server.stop(true),
   };
