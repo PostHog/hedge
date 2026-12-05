@@ -556,22 +556,23 @@ const notRouted: Record<Exclude<Routed, "routed">, (agent: Agent) => string> = {
   elsewhere: (agent) => `its settings in ${settingsFile[agent]} name another route, which Hedge keeps because you set it. Remove that override from your profile, or run hedge apply --adopt ${settingsFile[agent].slice(2)} to let Hedge set the route.`,
 };
 const launcherPath = ".local/bin/hedge";
-const launcherStarts = async (machine: ProxyMachine) => {
+const launcherGivesKey = async (machine: ProxyMachine, key: string) => {
   const launcher = join(machine.home, launcherPath);
   const own = (await readIfThere(launcher).catch(() => undefined))?.startsWith("#!/bin/sh\n# Hedge\n") === true;
-  return own && (await machine.run(["sh", launcher, "help"])).code === 0;
+  if (!own) return false;
+  const ran = await machine.run(["sh", launcher, "cli-proxy", "key"]);
+  return ran.code === 0 && ran.stdout.trim() === key;
 };
-const brokenLauncher = `~/${launcherPath}, which the key command runs, does not start Hedge. Move any other program there away, then run get.sh again.`;
+const brokenLauncher = `the key command runs ~/${launcherPath}, which does not hand over this Mac's key. Move any other program there away, then run get.sh again.`;
 
 async function macCheck(machine: ProxyMachine, agent: Agent, hub: string): Promise<number> {
   const name = agentNames[agent];
   const routed = await macRouted[agent](machine.home);
   if (routed !== "routed") return machine.print(macOnly(name, notRouted[routed](agent))), 1;
-  if (!(await launcherStarts(machine))) return machine.print(macOnly(name, brokenLauncher)), 1;
   const key = await savedKey(machine.home);
   const models = key ? await listModels(machine.fetch, key) : macNoKey(hub);
   const found = agent === "claude" ? unserved(models, "claude") : await codexUnserved(machine.home, models);
-  const reason = found && macReason(hub, found);
+  const reason = found ? macReason(hub, found) : key && !(await launcherGivesKey(machine, key)) ? brokenLauncher : undefined;
   if (!reason) return machine.print(`${name} on this Mac reaches the hub's model proxy at ${proxyUrl}.`), 0;
   machine.print(macOnly(name, reason));
   return !key || reason === missingModel[agent] ? waitsForPerson : 1;
@@ -624,7 +625,8 @@ async function connect(machine: ProxyMachine): Promise<void> {
   await mkdir(dirname(keyPath(machine.home)), { recursive: true, mode: 0o700 });
   await writePrivateFile(keyPath(machine.home), `${key}\n`);
   const agents = agentNames[machine.plan ?? "claude"];
-  if (machine.macHub) return machine.print(`Saved the proxy key. Run hedge cli-proxy check to see whether ${agents} on this Mac reach the hub's model proxy at ${proxyUrl}, then restart open sessions that stopped.`);
+  const checks = { claude: "hedge cli-proxy check", codex: "hedge cli-proxy check codex", both: "hedge cli-proxy check and hedge cli-proxy check codex" }[machine.plan ?? "claude"];
+  if (machine.macHub) return machine.print(`Saved the proxy key. Run ${checks} to see whether ${agents} on this Mac reach the hub's model proxy at ${proxyUrl}, then restart open sessions that stopped.`);
   machine.print(`Saved the proxy key. Run hedge apply now: it sends ${agents} to your own-account proxy at ${proxyUrl}, or says why it cannot yet. Then restart open ${agents} sessions.`);
 }
 
