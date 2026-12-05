@@ -23,9 +23,11 @@ const isText = (value: unknown): value is string => typeof value === "string" &&
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const isSealed = (value: unknown): value is SealedToken => isRecord(value) && [value.epk, value.iv, value.ciphertext].every((part) => isText(part) && base64Url.test(part));
 
+const macBytes = 32;
+
 export function isCredentialFor(credential: string, team: string, user: string, signingKey: string) {
   const [payload, signature, ...rest] = credential.split(".");
-  if (!payload || !signature || rest.length > 0 || !base64Url.test(payload) || !base64Url.test(signature)) return false;
+  if (!payload || !signature || rest.length > 0 || !base64Url.test(payload) || !base64Url.test(signature) || Buffer.from(signature, "base64url").length !== macBytes) return false;
   try {
     const claims: unknown = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
     return isRecord(claims) && claims.team === team && claims.user === user && claims.fingerprint === fingerprintOf(signingKey) && typeof claims.expiresAt === "number" && claims.expiresAt > Date.now();

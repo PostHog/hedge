@@ -5,6 +5,7 @@ export type RouterFollow = {
   pairing: RouterPairing;
   admit: (event: Record<string, unknown>, ended: AbortSignal) => Promise<unknown>;
   renew: (credential: string) => Promise<boolean>;
+  lost: () => void;
   log: (line: string) => void;
   now: () => number;
   every: (work: () => void, ms: number) => () => void;
@@ -14,7 +15,7 @@ export type RouterFollow = {
 export type RouterEnd = "stopped" | "re-pair" | "superseded";
 
 const quietLimitMs = 120_000;
-const queueLimit = 200;
+const queueLimit = 1_000;
 const firstRetryMs = 1_000;
 const lastRetryMs = 5 * 60_000;
 const terminal = { "re-pair": "the router no longer accepts this hub's pairing", superseded: "another pairing of your Slack account took over" } as const;
@@ -38,6 +39,7 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
   const session: Session = { ready: false, healthy: false };
   const socket = new WebSocket(new URL("/hub", pairing.router));
   const ended = new AbortController();
+  let challenged = false;
   let proved = false;
   let heard = now();
   let busySince: number | undefined;
@@ -97,11 +99,14 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
     heard = now();
     const frame = readFrame(String(message.data));
     if (!frame) return drop("the router sent a message Hedge cannot read");
-    if (frame.type === "re-pair" || frame.type === "superseded") return void ((session.end = frame.type), end());
-    if (frame.type === "challenge" && !proved && isText(frame.nonce)) {
+    if (frame.type === "re-pair" || frame.type === "superseded") return void ((session.end = frame.type), deps.lost(), end());
+    if (frame.type === "challenge" && !challenged && isText(frame.nonce)) {
       const nonce = frame.nonce;
-      proved = true;
-      return inOrder(async () => void send({ type: "proof", signature: toBase64Url(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, signing, fromBase64Url(nonce))) }));
+      challenged = true;
+      return inOrder(async () => {
+        send({ type: "proof", signature: toBase64Url(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, signing, fromBase64Url(nonce))) });
+        proved = true;
+      });
     }
     if (frame.type === "ready" && proved && !session.ready) return void ((session.ready = session.healthy = true), log(`shared Slack app: connected to the shared Slack app at ${new URL(pairing.router).origin}`));
     if (frame.type === "event" && session.ready) return inOrder(() => onEvent(frame));

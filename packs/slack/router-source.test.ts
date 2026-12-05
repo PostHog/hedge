@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { join } from "node:path";
-import { credentialClaims, issueCredential } from "../../slack-router/credential.ts";
+import { credentialClaims, fingerprintOf, issueCredential } from "../../slack-router/credential.ts";
 import { reactionAdded } from "../../slack-router/fake-slack.ts";
 import { startTestRouter, TestHub } from "../../slack-router/test-hub.ts";
 import { toBase64Url } from "../../slack-router/wire.ts";
@@ -62,18 +62,44 @@ function listenDeps(home: string, router: ReturnType<typeof rig>["router"], slac
   return { deps, launched, stop };
 }
 
-function heldSleep() {
-  const held: Array<{ ms: number; wake: () => void }> = [];
+function fakeTime() {
+  type Timer = { due: number; interval?: number; run: () => void };
+  let time = 0;
+  const timers: Timer[] = [];
   const waiters: Array<() => void> = [];
   return {
-    held,
-    sleep: (ms: number) => new Promise<void>((wake) => (held.push({ ms, wake }), waiters.splice(0).forEach((waiter) => waiter()))),
-    async until(count: number) {
-      while (held.length < count) await new Promise<void>((waiter) => waiters.push(waiter));
+    now: () => time,
+    every(run: () => void, ms: number) {
+      const timer: Timer = { due: time + ms, interval: ms, run };
+      timers.push(timer);
+      return () => void timers.splice(timers.indexOf(timer) >>> 0, 1);
+    },
+    sleep: (ms: number) => new Promise<void>((resolve) => (timers.push({ due: time + ms, run: resolve }), waiters.splice(0).forEach((wake) => wake()))),
+    async nextWake() {
+      while (!timers.some((timer) => timer.interval === undefined)) await new Promise<void>((wake) => waiters.push(wake));
+      return Math.min(...timers.filter((timer) => timer.interval === undefined).map((timer) => timer.due)) - time;
+    },
+    advance(ms: number) {
+      const target = time + ms;
+      for (;;) {
+        const next = timers.filter((timer) => timer.due <= target).sort((a, b) => a.due - b.due)[0];
+        if (!next) break;
+        time = next.due;
+        if (next.interval) next.due += next.interval;
+        else timers.splice(timers.indexOf(next), 1);
+        next.run();
+      }
+      time = target;
     },
   };
 }
 
+function longestBackoff() {
+  const random = spyOn(Math, "random").mockReturnValue(1);
+  stops.push(() => random.mockRestore());
+}
+
+const day = 24 * 60 * 60_000;
 const reaction = (ts: string, emoji = "t3code") => reactionAdded(person.team, person.user, { event: { type: "reaction_added", user: person.user, reaction: emoji, item: { type: "message", channel: "C1", ts }, event_ts: "1700000000.000200" } });
 const connectedLine = (line: string) => line.includes("connected to the shared Slack app");
 const connected = (lines: string[]) => lines.some(connectedLine);
@@ -116,19 +142,18 @@ describe("the hub's connection to the router, in shadow", () => {
     await secretStore(home, "slack").write("app", JSON.stringify(ownApp));
     await pairHome(home, router, slack.base, person);
     const log = watchedLog();
-    const clock = heldSleep();
-    const { deps, stop } = listenDeps(home, router, slack.base, log, { sleep: clock.sleep });
+    const time = fakeTime();
+    longestBackoff();
+    const { deps, stop } = listenDeps(home, router, slack.base, log, { sleep: time.sleep });
     const running = listen(deps);
     await log.until(connected);
     slack.failing.set("reactions.get", "internal_error");
 
     await router.slack.send(reaction("100.1"));
-    await clock.until(1);
-    expect(clock.held[0]!.ms).toBeGreaterThanOrEqual(500);
-    expect(clock.held[0]!.ms).toBeLessThanOrEqual(1_000);
+    expect(await time.nextWake()).toBe(1_000);
     expect(log.lines.filter(connectedLine)).toHaveLength(1);
     slack.failing.delete("reactions.get");
-    clock.held[0]!.wake();
+    time.advance(1_000);
     await log.until((lines) => lines.some((line) => line.includes("would start")));
     stop.abort();
     await running;
@@ -195,37 +220,39 @@ describe("the hub's connection to the router, in shadow", () => {
     const saved = await pairHome(home, router, slack.base, person);
     await secretStore(home, "slack").write("shared", JSON.stringify({ ...saved, credential: issueCredential("another-key-the-router-never-had-0000", credentialClaims({ ...person, fingerprint: "x", generation: 1 }, router.clock.now())) }));
     const log = watchedLog();
-    const clock = heldSleep();
-    const { deps, stop } = listenDeps(home, router, slack.base, log, { sleep: clock.sleep });
+    const { deps, stop } = listenDeps(home, router, slack.base, log);
     const running = listen(deps);
     await log.until((lines) => lines.some((line) => line.includes("no longer accepts")));
     stop.abort();
     await running;
 
     expect(log.lines.filter((line) => line.includes("shared Slack app:")).map((line) => line.replace(/^\S+ /, ""))).toEqual(["shared Slack app: the router no longer accepts this hub's pairing, so this hub stops taking its marks. Run hedge slack-trigger pair on this hub to pair it again."]);
-    expect(clock.held).toEqual([]);
   });
 
-  test("saves the credential the router renews beside the pairing, leaves the pairing as it is, and the router accepts the renewed credential", async () => {
+  test("saves the credential the router renews beside the pairing, leaves the pairing as it is, and connects with it after the first credential expired", async () => {
     const { router, slack } = rig([]);
     const home = temp.make("home-");
     await secretStore(home, "slack").write("app", JSON.stringify(ownApp));
     const saved = await pairHome(home, router, slack.base, person);
     const pairing = await secretStore(home, "slack").read("shared");
-    router.clock.time += 61 * 24 * 60 * 60_000;
+    router.clock.time += 61 * day;
     const log = watchedLog();
     const { deps, stop } = listenDeps(home, router, slack.base, log);
     const running = listen(deps);
     await log.until((lines) => lines.some((line) => line.includes("renewed credential")));
     stop.abort();
     await running;
+    router.clock.time += 30 * day;
+    const again = watchedLog();
+    const restarted = listenDeps(home, router, slack.base, again);
+    const runningAgain = listen(restarted.deps);
+    await again.until(connected);
+    restarted.stop.abort();
+    await runningAgain;
 
     expect(await secretStore(home, "slack").read("shared")).toBe(pairing);
-    const renewal = JSON.parse((await secretStore(home, "slack").read("shared.renewal"))!);
-    expect(renewal.credential).not.toBe(saved.credential);
-    const hub = await TestHub.connect(new URL(saved.router), await savedKeys(saved));
-    expect(await hub.reconnect(renewal.credential)).toEqual({ type: "ready" });
-    await hub.close();
+    expect(JSON.parse((await secretStore(home, "slack").read("shared.renewal"))!).credential).not.toBe(saved.credential);
+    expect(again.lines.filter((line) => line.includes("shared Slack app:")).map((line) => line.replace(/^\S+ /, ""))).toEqual([`shared Slack app: connected to the shared Slack app at ${router.router.url.origin}`]);
   });
 
   test("a new pairing after a renewal connects with its own credential, not with the renewal of the pairing it replaced", async () => {
@@ -233,7 +260,7 @@ describe("the hub's connection to the router, in shadow", () => {
     const home = temp.make("home-");
     await secretStore(home, "slack").write("app", JSON.stringify(ownApp));
     await pairHome(home, router, slack.base, person);
-    router.clock.time += 61 * 24 * 60 * 60_000;
+    router.clock.time += 61 * day;
     const log = watchedLog();
     const first = listenDeps(home, router, slack.base, log);
     const running = listen(first.deps);
@@ -297,10 +324,11 @@ describe("the hub's connection to the router, in shadow", () => {
   test("refuses a renewed credential that is not for this hub and keeps the one it has", async () => {
     const keys = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
     const signingKey = toBase64Url(await crypto.subtle.exportKey("spki", keys.publicKey));
+    const unsigned = `${toBase64Url(new TextEncoder().encode(JSON.stringify(credentialClaims({ team: person.team, user: person.user, fingerprint: fingerprintOf(signingKey), generation: 1 }, Date.now()))))}.AAAA`;
     const forAnother = issueCredential("any-key-0000000000000000000000000000", credentialClaims({ team: person.team, user: "U0000000002", fingerprint: "x", generation: 1 }, Date.now()));
     const router = scripted((frame, send) => {
       if (frame.type === "hello") send({ type: "challenge", nonce: toBase64Url(crypto.getRandomValues(new Uint8Array(32))) });
-      if (frame.type === "proof") [{ type: "ready" }, { type: "renewed", credential: "not-a-credential" }, { type: "renewed", credential: forAnother }].forEach(send);
+      if (frame.type === "proof") [{ type: "ready" }, { type: "renewed", credential: "not-a-credential" }, { type: "renewed", credential: forAnother }, { type: "renewed", credential: unsigned }].forEach(send);
     });
     const { router: clockRouter, slack } = rig([]);
     const home = temp.make("home-");
@@ -310,7 +338,7 @@ describe("the hub's connection to the router, in shadow", () => {
     const log = watchedLog();
     const { deps, stop } = listenDeps(home, clockRouter, slack.base, log);
     const running = listen(deps);
-    await log.until((lines) => lines.filter((line) => line.includes("not for this hub")).length === 2);
+    await log.until((lines) => lines.filter((line) => line.includes("not for this hub")).length === 3);
     stop.abort();
     await running;
 
@@ -410,6 +438,32 @@ describe("the hub's connection to the router, on", () => {
     expect(again.launched[0]).toMatchObject({ title: "Slack: checkout is broken" });
   });
 
+  test("a retry that is checking with Slack when another pairing takes over starts nothing", async () => {
+    const { router, slack } = rig([{ user: person.user, ts: "100.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [person.user] }] }]);
+    const home = temp.make("home-");
+    await secretStore(home, "slack").write("app", JSON.stringify(ownApp));
+    await pairHome(home, router, slack.base, person);
+    await failedLaunch(home, router, slack.base);
+
+    const again = restarted(home, router, slack.base);
+    await again.log.until((lines) => connected(lines) && lines.some((line) => line.endsWith(" connected")));
+    const checked = slack.method("reactions.get").length;
+    const release = slack.stall("reactions.get");
+    again.minutes[0]!();
+    await slack.until(() => slack.method("reactions.get").length === checked + 1);
+    const other = await pairHome(temp.make("home-"), router, slack.base, person);
+    const hub = await TestHub.connect(new URL(other.router), await savedKeys(other));
+    expect(await hub.reconnect(other.credential)).toEqual({ type: "ready" });
+    await again.log.until((lines) => lines.some((line) => line.includes("another pairing")));
+    release();
+    await again.log.until((lines) => lines.some((line) => line.includes("launch failed: the shared Slack app no longer passes marks to this hub")));
+    again.stop.abort();
+    await again.running;
+    await hub.close();
+
+    expect(again.launched).toEqual([]);
+  });
+
   test("once another pairing takes over, the minute tick retries no mark through the shared app", async () => {
     const { router, slack } = rig([{ user: person.user, ts: "100.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [person.user] }] }]);
     const home = temp.make("home-");
@@ -423,12 +477,14 @@ describe("the hub's connection to the router, on", () => {
     const hub = await TestHub.connect(new URL(other.router), await savedKeys(other));
     expect(await hub.reconnect(other.credential)).toEqual({ type: "ready" });
     await again.log.until((lines) => lines.some((line) => line.includes("another pairing")));
+    const checked = slack.method("reactions.get").length;
     again.minutes[0]!();
     again.stop.abort();
     await again.running;
     await hub.close();
 
     expect(again.launched).toEqual([]);
+    expect(slack.method("reactions.get")).toHaveLength(checked);
   });
 });
 
@@ -443,6 +499,7 @@ describe("the hub's connection to a router that misbehaves", () => {
       pairing: { router, team: person.team, credential: "a-credential", signingKey: toBase64Url(await crypto.subtle.exportKey("spki", keys.publicKey)), signingPrivateKey: toBase64Url(await crypto.subtle.exportKey("pkcs8", keys.privateKey)) },
       admit: async (event) => void admitted.push(event),
       renew: async () => true,
+      lost: () => {},
       log: log.print, now: () => 0, every: (work) => (checks.push(work), () => {}), sleep: async () => {}, stop: stop.signal, ...extra,
     };
     return { deps, stop, log, checks, admitted };
@@ -484,15 +541,13 @@ describe("the hub's connection to a router that misbehaves", () => {
 
   test("connects again when the router stays quiet for two minutes, and not before", async () => {
     const router = scripted(() => {});
-    let now = 0;
-    const { deps, stop, log, checks } = await followDeps(router.router, { now: () => now });
+    const time = fakeTime();
+    const { deps, stop, log } = await followDeps(router.router, { now: time.now, every: time.every });
     const following = followRouter(deps);
     await router.until(() => router.heard.length === 1);
-    now = 119_999;
-    checks.at(-1)!();
+    time.advance(119_999);
     expect(log.lines).toEqual([]);
-    now = 120_000;
-    checks.at(-1)!();
+    time.advance(1);
     await router.until(() => router.opened() === 2);
     stop.abort();
 
@@ -505,24 +560,22 @@ describe("the hub's connection to a router that misbehaves", () => {
       challenge(frame, send);
       if (frame.type === "proof") [{ type: "ready" }, event("Ev1")].forEach(send);
     });
-    const clock = heldSleep();
-    const { deps, stop } = await followDeps(router.router, { sleep: clock.sleep, admit: async () => Promise.reject(new Error("Slack failed")) });
+    const time = fakeTime();
+    longestBackoff();
+    const { deps, stop } = await followDeps(router.router, { sleep: time.sleep, admit: async () => Promise.reject(new Error("Slack failed")) });
     const following = followRouter(deps);
-    const ceilings = [1_000, 2_000, 4_000];
-    for (const [index, ceiling] of ceilings.entries()) {
-      await clock.until(index + 1);
+    for (const [index, wait] of [1_000, 2_000, 4_000].entries()) {
+      expect(await time.nextWake()).toBe(wait);
       expect(router.opened()).toBe(index + 1);
-      expect(clock.held[index]!.ms).toBeGreaterThanOrEqual(ceiling / 2);
-      expect(clock.held[index]!.ms).toBeLessThanOrEqual(ceiling);
-      clock.held[index]!.wake();
+      time.advance(wait);
+      await router.until(() => router.opened() === index + 2);
     }
-    await router.until(() => router.opened() === 4);
     stop.abort();
 
     expect(await following).toBe("stopped");
   });
 
-  test("drops the connection when more than 200 marks wait for their check, and connects again once the check in hand passes its deadline", async () => {
+  test("drops the connection when more than 1,000 marks wait for their check, and connects again once the check in hand passes its deadline", async () => {
     let push = (_frame: unknown) => {};
     const router = scripted((frame, send) => {
       challenge(frame, send);
@@ -535,9 +588,9 @@ describe("the hub's connection to a router that misbehaves", () => {
     const { deps, stop, log, checks } = await followDeps(router.router, { now: () => now, admit: () => (checking(), new Promise(() => {})) });
     const following = followRouter(deps);
     await checked;
-    for (let index = 1; index <= 200; index += 1) push(event(`Ev${index}`));
-    await log.until((lines) => lines.some((line) => line.includes("more than 200")));
-    expect(log.lines.filter((line) => !connectedLine(line))).toEqual(["shared Slack app: more than 200 marks wait for their check; connecting again"]);
+    for (let index = 1; index <= 1_000; index += 1) push(event(`Ev${index}`));
+    await log.until((lines) => lines.some((line) => line.includes("more than 1000")));
+    expect(log.lines.filter((line) => !connectedLine(line))).toEqual(["shared Slack app: more than 1000 marks wait for their check; connecting again"]);
     now = 120_000;
     checks.at(-1)!();
     await router.until(() => router.opened() === 2);
@@ -568,6 +621,20 @@ describe("the hub's connection to a router that misbehaves", () => {
     await following;
 
     expect(log.lines.filter((line) => !connectedLine(line))).toEqual(["shared Slack app: a mark's check took more than 2 minutes; connecting again"]);
+  });
+
+  test("drops a router that sends ready together with its challenge, before the hub sent its proof", async () => {
+    const router = scripted((frame, send) => {
+      if (frame.type === "hello" && router.opened() === 1) [{ type: "challenge", nonce: toBase64Url(crypto.getRandomValues(new Uint8Array(32))) }, { type: "ready" }, event("Ev1")].forEach(send);
+    });
+    const { deps, stop, log, admitted } = await followDeps(router.router);
+    const following = followRouter(deps);
+    await router.until(() => router.opened() === 2);
+    stop.abort();
+    await following;
+
+    expect(admitted).toEqual([]);
+    expect(log.lines[0]).toBe("shared Slack app: the router answered out of order; connecting again");
   });
 
   test("connects again after the router closes the connection while a check hangs, once the check passes its deadline", async () => {
@@ -615,12 +682,10 @@ describe("the hub's connection to a router that misbehaves", () => {
         challenge(frame, send);
         if (frame.type === "proof") [{ type: "ready" }, { type: end }].forEach(send);
       });
-      const clock = heldSleep();
-      const { deps } = await followDeps(router.router, { sleep: clock.sleep });
+      const { deps } = await followDeps(router.router);
 
       expect(await followRouter(deps)).toBe(end);
       expect(router.opened()).toBe(1);
-      expect(clock.held).toEqual([]);
     }
   });
 });

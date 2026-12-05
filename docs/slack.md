@@ -314,7 +314,7 @@ the mark again. The router keeps a mark it did not get an ack for 10 minutes,
 and at most 200 of them. The trigger connects again after 1 second, and
 waits twice as long after each connection that fails or drops, up to 5
 minutes. It also connects again when the router is quiet for 2 minutes, when
-a mark's check takes 2 minutes, or when more than 200 marks wait for their
+a mark's check takes 2 minutes, or when more than 1,000 marks wait for their
 check. It saves the credential the router renews in
 `~/.config/hedge/secrets/slack/shared.renewal`, next to the pairing, and uses
 it only while it belongs to that pairing.
