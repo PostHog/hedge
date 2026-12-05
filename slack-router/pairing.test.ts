@@ -326,6 +326,21 @@ describe("the exchange with Slack", () => {
     held.release();
   });
 
+  test("an exchange that Slack answers after 7,999 milliseconds still signs the person in", async () => {
+    const one = router();
+    const { hub, state } = await registeredHub(one);
+    const held = one.slackApi.holdNext();
+    const approval = one.slackApi.approve(person.team, person.user);
+    const pending = callback(one, { code: approval.code, state });
+    await held.exchangeArrived;
+    one.clock.advance(7_999);
+    held.release();
+    const page = await pending;
+    expect(page.status).toBe(200);
+    hub.typeCode((await readPage(await page.text())).code);
+    expect((await hub.next()).type).toBe("paired");
+  });
+
   test("an answer whose body stalls past eight seconds gets the same error page as a slow answer", async () => {
     const one = router();
     const { hub, state } = await registeredHub(one);
