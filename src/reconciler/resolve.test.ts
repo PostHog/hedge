@@ -850,10 +850,12 @@ describe("resolve", () => {
   describe("a pack command named like an engine command", () => {
     const routedByTheEngine = ["setup", "apply", "doctor", "update", "packs", "settings", "set", "devbox", "machine", "hub", "run", "credential", "triage", "refresh", "import-fleet", "retire-fleet", "help", "--help"];
     const filePack = (name: string) => withPack({ schema: 1, name: "rival", summary: "Rival.", files: [{ target: ".rival", path: "rival.txt" }] }, { [`commands/${name}.ts`]: "export {};\n", "commands/tool.ts": "export {};\n", "rival.txt": "kept\n" });
+    const codedPackSource = 'import names from "./names.json";\nexport default { sdk: 1, name: names.pack, summary: "Coded.", register(hedge) { hedge.command(names.name, { summary: "Clash.", run: async () => 0 }); hedge.command(`${names.pack}-helper`, { summary: "Help.", run: async () => 0 }); } };\n';
     const codePack = async (pack: string, name: string, file: boolean) => {
       const dir = temp.make("source-");
       mkdirSync(join(dir, "packs", pack, "commands"), { recursive: true });
-      writeFileSync(join(dir, "packs", pack, "pack.ts"), `export default { sdk: 1, name: ${JSON.stringify(pack)}, summary: "Coded.", register(hedge) { hedge.command(${JSON.stringify(name)}, { summary: "Clash.", run: async () => 0 }); hedge.command(${JSON.stringify(`${pack}-helper`)}, { summary: "Help.", run: async () => 0 }); } };\n`);
+      writeFileSync(join(dir, "packs", pack, "names.json"), JSON.stringify({ pack, name }));
+      writeFileSync(join(dir, "packs", pack, "pack.ts"), codedPackSource);
       if (file) writeFileSync(join(dir, "packs", pack, "commands", `${name}.ts`), "export {};\n");
       return { ref: { name: pack, repo: dir, ref: "v1" }, dir, packs: await loadPacks(dir) } satisfies AvailableSource;
     };
