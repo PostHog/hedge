@@ -5,7 +5,7 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import { Window } from "happy-dom";
 import { startTestRouter, TestHub, type HubKeys, type TestRouter } from "../../slack-router/test-hub.ts";
-import { fingerprintOf } from "../../slack-router/credential.ts";
+import { credentialClaims, fingerprintOf, issueCredential } from "../../slack-router/credential.ts";
 import { sealToken } from "../../slack-router/seal.ts";
 import { fromBase64Url, toBase64Url, type HubToRouter } from "../../slack-router/wire.ts";
 import { secretStore } from "../../src/runner/context.ts";
@@ -70,7 +70,7 @@ function scriptedRouter(replies: Reply[], sockets: Array<{ send(frame: string): 
   return `http://127.0.0.1:${server.port}/`;
 }
 
-const credentialFor = (who: { team: string; user: string }, signingKey = "") => `${toBase64Url(Buffer.from(JSON.stringify({ team: who.team, user: who.user, fingerprint: signingKey && fingerprintOf(signingKey), generation: 1, issuedAt: 0, expiresAt: 1 })))}.${toBase64Url(new Uint8Array(32))}`;
+const credentialFor = (who: { team: string; user: string }, signingKey = "") => issueCredential(["test", "credential", "key", "of", "enough", "length"].join("-"), credentialClaims({ team: who.team, user: who.user, fingerprint: signingKey && fingerprintOf(signingKey), generation: 1 }, Date.parse("2026-12-05T10:00:00Z")));
 
 const neverAsked = async (): Promise<string> => {
   throw new Error("pair asked for the six words");
@@ -492,7 +492,7 @@ describe("hedge slack-trigger pair", () => {
     const slack = slackFor((bearer) => (bearer === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }));
     const payload = (claims: unknown) => toBase64Url(Buffer.from(JSON.stringify(claims)));
     const signature = toBase64Url(new Uint8Array(32));
-    const otherHub = toBase64Url(new Uint8Array(91).fill(7));
+    const otherHub = toBase64Url(await crypto.subtle.exportKey("spki", (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"])).publicKey));
     for (const credentialOf of [
       () => "a-credential",
       () => `${payload(person)}.${signature}.more`,
