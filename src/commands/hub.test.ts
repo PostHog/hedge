@@ -249,6 +249,17 @@ describe("hedge hub here places a first hub", () => {
     chmodSync(join(profile, ".git/hooks/pre-push"), 0o755);
   };
 
+  test("with --branch, a rejected push names ways out that keep the branch, even when git push would pick another", async () => {
+    const { remote, profile, hedge, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
+    await spawnGit(profile, "switch", "-q", "-c", "staging", "--track", "origin/main");
+    await spawnGit(profile, "config", "push.default", "current");
+    rejectPushes(remote);
+    const output = (await hedge(["hub", "here", "hub-1", "--branch", "main"])).output;
+    expect(output).toContain(`run hedge hub here hub-1 --branch main again, which pulls the remote`);
+    expect(output).toContain(`push the commit with git -C ${profile} push origin HEAD:refs/heads/main, and run hedge apply`);
+    expect((await pushed()).hub).toBeUndefined();
+  });
+
   test("a push that the remote rejects keeps the hub's commit, and the message names both ways out", async () => {
     const { home, remote, profile, hedge, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
     const saved = machineFile();

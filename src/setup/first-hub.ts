@@ -89,10 +89,12 @@ export async function askFirstHub(terminal: Terminal, host: string, color: boole
 
 const placeAgain = (host: string) => `hedge hub place ${host} here`;
 
-export async function placeFirstHub({ terminal, machine, here, host, branch: asked }: FirstHubContext) {
+export async function placeFirstHub(context: FirstHubContext) {
+  const { terminal, machine, here, host, branch: asked } = context;
   terminal.print("");
   terminal.print(`▶ Make ${host} your hub`);
   const state = await hubState(here, machine);
+  if ("hub" in state && state.hub === host) return await applyOnHub(context);
   if ("hub" in state) return terminal.print(`· ${state.hub} is your hub already, so Hedge places no hub on ${host}. Run hedge update on this machine to take it.`), 0;
   if ("unknown" in state) return terminal.print(`${hubUnknown}: ${state.unknown}`), terminal.print(`✗ Hedge placed no hub on ${host}. Fix that, then run ${placeAgain(host)}.`), 1;
   const { branch } = state.none;
@@ -103,5 +105,15 @@ export async function placeFirstHub({ terminal, machine, here, host, branch: ask
   if (said) terminal.print(said);
   if (placed.code === 0) return terminal.print(`· ${host} is your hub now. Run hedge update on this machine, so it leaves the hub's jobs to ${host}.`), 0;
   terminal.print(`✗ hedge hub here on ${host} exited with ${placed.code}. ${said ? "Fix what it says above, then run" : "Run"} ${placeAgain(host)}; it checks the hub again before it places one.`);
+  return 1;
+}
+
+async function applyOnHub({ terminal, machine, host }: FirstHubContext) {
+  terminal.print(`· ${host} is your hub already, so Hedge applies your profile there, in case an earlier placement stopped before its apply.`);
+  const applied = await overSsh(machine, host).exec(["sh", "-c", `${userBus} hedge apply`], { timeoutMs: hubUpdateLimitMs });
+  const said = applied.output.trimEnd();
+  if (said) terminal.print(said);
+  if (applied.code === 0) return terminal.print(`· ${host} is your hub now. Run hedge update on this machine, so it leaves the hub's jobs to ${host}.`), 0;
+  terminal.print(`✗ hedge apply on ${host} exited with ${applied.code}. ${said ? "Fix what it says above, then run" : "Run"} ${placeAgain(host)}.`);
   return 1;
 }

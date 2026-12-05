@@ -362,7 +362,19 @@ describe("hedge hub place", () => {
     expect((await pushedAnswers(home)).hub).toBe("node-2");
     expect(boxMachineFile(home, "node-2").role).toBe("hub");
     const again = await hedge(home, ["hub", "place", "node-2"], box);
-    expect(again).toMatchObject({ code: 0, output: "\n▶ Make node-2 your hub\n· node-2 is your hub already, so Hedge places no hub on node-2. Run hedge update on this machine to take it." });
+    expect(again.code).toBe(0);
+    expect(again.output).toStartWith("\n▶ Make node-2 your hub\n· node-2 is your hub already, so Hedge applies your profile there, in case an earlier placement stopped before its apply.\n");
+    expect(again.output).toEndWith(placedNow);
+  });
+
+  test("a hub whose placement stopped before its apply gets the apply again, and a failed apply names the retry", async () => {
+    const home = await hedgeWithoutHub();
+    const box = realNode(home);
+    expect((await hedge(home, ["machine", "add", "node-2"], box, ["n"])).code).toBe(0);
+    await publishHub(home, "node-2");
+    const exec = box.machine.exec;
+    box.machine.exec = async (command, options) => command[0] === "ssh" && command.at(-1)?.includes(" hedge apply") ? { code: 1, output: "✗ Something stopped the apply.\n", stdout: "" } : exec(command, options);
+    expect(await hedge(home, ["hub", "place", "node-2"], box)).toMatchObject({ code: 1, output: "\n▶ Make node-2 your hub\n· node-2 is your hub already, so Hedge applies your profile there, in case an earlier placement stopped before its apply.\n✗ Something stopped the apply.\n✗ hedge apply on node-2 exited with 1. Fix what it says above, then run hedge hub place node-2 here." });
   });
 
   test("refuses a machine that is not added yet, and places nothing", async () => {
