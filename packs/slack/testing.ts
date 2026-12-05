@@ -1,9 +1,10 @@
 export type Message = { user: string; ts: string; text: string; files?: Array<{ id: string; title?: string; filetype?: string; permalink?: string }>; reactions?: Array<{ name: string; users: string[] }> };
 type Envelope = Record<string, unknown>;
 
-export function startSlackStub(thread: Message[], ownerId: string, appTokens?: Set<string>, channel = "C1") {
+export function startSlackStub(thread: Message[], ownerId: string, appTokens?: Set<string>) {
   const calls: Array<{ method: string; args: Record<string, string>; token: string | null }> = [];
   const failing = new Set<string>();
+  const refusing = new Map<string, string>();
   const stalled = new Map<string, Promise<void>>();
   const acked: string[] = [];
   const sockets: Array<{ send(text: string): void; close(): void }> = [];
@@ -22,16 +23,18 @@ export function startSlackStub(thread: Message[], ownerId: string, appTokens?: S
       stalled.delete(method);
       await stall;
       if (failing.has(method)) return Response.json({ ok: false, error: "fatal_error" });
+      if (refusing.has(method)) return Response.json({ ok: false, error: refusing.get(method) });
+      if (!request.headers.get("authorization")?.startsWith("Bearer ")) return Response.json({ ok: false, error: "not_authed" });
       if (method === "apps.connections.open") {
         const token = request.headers.get("authorization")?.replace(/^Bearer /, "") ?? "";
         return Response.json(!appTokens || appTokens.has(token) ? { ok: true, url: `ws://127.0.0.1:${server.port}/socket` } : { ok: false, error: "invalid_auth" });
       }
       if (method === "auth.test") return Response.json({ ok: true, user_id: ownerId, team_id: "T0TEAM" });
-      if ((method === "reactions.get" || method === "conversations.replies") && args.channel !== channel) return Response.json({ ok: false, error: "channel_not_found" });
+      if ((method === "reactions.get" || method === "conversations.replies" || method.startsWith("reactions.")) && args.channel !== "C1") return Response.json({ ok: false, error: "channel_not_found" });
       if (method === "reactions.get") {
         const message = thread.find((candidate) => candidate.ts === args.timestamp);
         if (!message) return Response.json({ ok: false, error: "message_not_found" });
-        const reactions = (message.reactions ?? []).filter((reaction) => reaction.users.length).map((reaction) => ({ ...reaction, users: args.full === "true" ? reaction.users : reaction.users.slice(0, 1), count: reaction.users.length }));
+        const reactions = (message.reactions ?? []).filter((reaction) => reaction.users.length).map((reaction) => ({ ...reaction, users: args.full === "true" ? reaction.users : [...new Set([reaction.users[0]!, ...reaction.users.filter((user) => user === ownerId)])], count: reaction.users.length }));
         return Response.json({ ok: true, type: "message", channel: args.channel, message: { type: "message", ...message, thread_ts: thread[0]!.ts, ...(reactions.length ? { reactions } : {}) } });
       }
       if (method === "conversations.replies") {
@@ -43,6 +46,14 @@ export function startSlackStub(thread: Message[], ownerId: string, appTokens?: S
         const before = (ts: string, bound?: string) => !bound || (args.inclusive === "true" ? Number(ts) <= Number(bound) : Number(ts) < Number(bound));
         const found = [parent, ...replies.filter((message) => after(message.ts, args.oldest) && before(message.ts, args.latest))];
         return Response.json({ ok: true, messages: found.slice(0, Number(args.limit ?? found.length)) });
+      }
+      if (method === "reactions.add" || method === "reactions.remove") {
+        const message = thread.find((candidate) => candidate.ts === args.timestamp);
+        if (!message) return Response.json({ ok: false, error: "message_not_found" });
+        const others = (message.reactions ?? []).find((reaction) => reaction.name === args.name)?.users.filter((user) => user !== ownerId) ?? [];
+        const users = method === "reactions.add" ? [...others, ownerId] : others;
+        message.reactions = [...(message.reactions ?? []).filter((reaction) => reaction.name !== args.name), ...(users.length ? [{ name: args.name!, users }] : [])];
+        return Response.json({ ok: true });
       }
       if (method === "chat.getPermalink") return Response.json({ ok: true, permalink: `https://example.slack.com/archives/${args.channel}/p${args.message_ts}` });
       if (method === "users.info") return Response.json({ ok: true, user: { real_name: args.user === ownerId ? "Nora" : "Sam" } });
@@ -66,10 +77,11 @@ export function startSlackStub(thread: Message[], ownerId: string, appTokens?: S
     calls,
     acked,
     failing,
+    refusing,
     stall(name: string) {
-      let release = () => {};
-      stalled.set(name, new Promise<void>((resolve) => (release = resolve)));
-      return () => release();
+      const { promise, resolve } = Promise.withResolvers<void>();
+      stalled.set(name, promise);
+      return () => resolve();
     },
     send(event: Envelope) {
       const envelope_id = `envelope-${++id}`;

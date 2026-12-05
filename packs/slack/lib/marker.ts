@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { SlackApi } from "./slack.ts";
 import type { Owner, Trigger } from "./trigger.ts";
 
@@ -5,15 +6,17 @@ export const ackEmoji = "eyes";
 export type Paired = { team: string; user: string; botId: string };
 export type Mark = { team: string; user: string; marker: "reaction"; emoji: string } | { team: string; user: string; marker: "mention"; botId: string };
 export type Marked = { channel: string; ts: string; mark: Mark };
+export type Confirmed = { kind: Trigger["kind"]; seen: string };
 type Reaction = { name?: string; users?: string[] };
 type Found = { user?: string; text?: string; reactions?: Reaction[] };
 
 export const withoutSkinTone = (reaction: string) => reaction.split("::")[0];
-export const mentions = (text: string | undefined, botId: string) => (text ?? "").includes(`<@${botId}>`);
+export const seenOf = (text: string | undefined) => createHash("sha256").update(text ?? "").digest("hex");
+const mentions = (text: string | undefined, botId: string) => (text ?? "").includes(`<@${botId}>`);
 
 const slackId = /^[A-Z0-9]+$/;
 const slackTs = /^\d+\.\d+$/;
-const goneFromSlack = /message_not_found|thread_not_found|channel_not_found|not_in_channel|is_archived/;
+const goneFromSlack = /: (message_not_found|channel_not_found|bad_timestamp)$/;
 const text = (value: unknown) => (typeof value === "string" ? value : undefined);
 const fields = (value: unknown): Record<string, unknown> => (typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {});
 const isOwnersEmoji = (emoji: string, owner: Owner) => emoji !== ackEmoji && (emoji === owner.emoji || emoji === owner.captureEmoji);
@@ -32,17 +35,18 @@ export function markOf(event: Record<string, unknown>, owner: Owner, paired: Pai
   return isOwnersEmoji(emoji, owner) ? { channel, ts, mark: { team, user, marker: "reaction", emoji } } : undefined;
 }
 
-export async function confirmedKind({ channel, ts, mark }: Marked, owner: Owner, paired: Paired, slack: SlackApi): Promise<Trigger["kind"] | undefined> {
+export async function confirmed({ channel, ts, mark }: Marked, owner: Owner, paired: Paired, slack: SlackApi): Promise<Confirmed | undefined> {
   if (!isPaired(mark, paired) || (mark.marker === "reaction" && !isOwnersEmoji(mark.emoji, owner))) return undefined;
   try {
     const found = await slack("reactions.get", { channel, timestamp: ts, full: "true" });
     const message = found.message as Found | undefined;
     if (found.type !== "message" || !message) return undefined;
-    if (mark.marker === "mention") return message.user === paired.user && mentions(message.text, mark.botId) ? "message" : undefined;
+    const seen = seenOf(message.text);
+    if (mark.marker === "mention") return message.user === paired.user && mentions(message.text, mark.botId) ? { kind: "message", seen } : undefined;
     const marked = (message.reactions ?? []).some((reaction) => withoutSkinTone(String(reaction.name ?? "")) === mark.emoji && (reaction.users ?? []).includes(paired.user));
     if (!marked) return undefined;
-    if (mark.emoji === owner.captureEmoji) return "capture";
-    return message.user === paired.user ? "message" : "reaction";
+    if (mark.emoji === owner.captureEmoji) return { kind: "capture", seen };
+    return { kind: message.user === paired.user ? "message" : "reaction", seen };
   } catch (error) {
     if (goneFromSlack.test((error as Error).message)) return undefined;
     throw error;

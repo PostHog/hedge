@@ -1,4 +1,4 @@
-import { confirmedKind, markOf, type Paired } from "./marker.ts";
+import { confirmed, markOf, type Paired } from "./marker.ts";
 import { admitTrigger, handleTrigger, retryPending, type TriggerDeps } from "./trigger.ts";
 
 export type Admission = { outcome: "ignored" | "rejected" | "duplicate" | "accepted"; work?: Promise<void> };
@@ -13,9 +13,9 @@ export async function sharedSource({ botId, ...deps }: TriggerDeps & { botId: st
     async admit(event: Record<string, unknown>): Promise<Admission> {
       const found = markOf(event, trigger.owner, paired);
       if (!found) return { outcome: "ignored" };
-      const kind = await confirmedKind(found, trigger.owner, paired, trigger.slack);
-      if (!kind) return { outcome: "rejected" };
-      const marked = { kind, ...found };
+      const shown = await confirmed(found, trigger.owner, paired, trigger.slack);
+      if (!shown) return { outcome: "rejected" };
+      const marked = { ...shown, ...found };
       if (!admitTrigger(marked, trigger)) return { outcome: "duplicate" };
       return { outcome: "accepted", work: handleTrigger(marked, trigger) };
     },
