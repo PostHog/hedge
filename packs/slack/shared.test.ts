@@ -69,7 +69,9 @@ async function rig(thread: Message[], { auth = ownerId, statePath = join(temp.ma
     const thread = t3.threads.find((one) => one.title === title);
     return thread ? slack.method("chat.postEphemeral").some((call) => call.args.text?.startsWith(`Started <https://app.t3.codes/threads/env-here/${thread.id}|${title}>`)) : false;
   };
-  return { slack, t3, source, admit, captured, logged, launched, started, writes, pending, statePath, later: (ms: number) => void (now += ms) };
+  const owners = slackApi(token, slack.base, async () => {});
+  const mark = (method: "reactions.add" | "reactions.remove", ts: string, name: string) => owners(method, { channel: "C1", timestamp: ts, name });
+  return { slack, t3, source, admit, captured, logged, launched, started, writes, pending, statePath, mark, later: (ms: number) => void (now += ms) };
 }
 
 describe("the shared source acts only on a mark Slack confirms the owner made", () => {
@@ -206,7 +208,7 @@ describe("the shared source takes the kind of work from what Slack shows", () =>
 
   test("a newer mark on an edited message, given while the last check of an older mark waited, starts the newer text", async () => {
     const edited = thread();
-    const { source, admit, slack, t3, launched, later } = await rig(edited);
+    const { source, admit, slack, t3, launched, mark, later } = await rig(edited);
     const release = slack.stall("chat.getPermalink");
     const admitted = await source.admit(reaction(ownerId, "t3code", "200.2"));
     await slack.until(() => slack.method("chat.getPermalink").length > 0);
@@ -215,6 +217,8 @@ describe("the shared source takes the kind of work from what Slack shows", () =>
     release();
     await slack.until(() => slack.method("reactions.get").length > checks);
     edited[1] = { ...edited[1]!, text: "add two retries to the checkout call", edited: { user: ownerId, ts: "950.1" } };
+    await mark("reactions.remove", "200.2", "t3code::skin-tone-2");
+    await mark("reactions.add", "200.2", "t3code::skin-tone-2");
     const marked = await admit({ ...reaction(ownerId, "t3code", "200.2"), event_ts: "960.1" });
     answer();
     await admitted.work;
@@ -228,10 +232,12 @@ describe("the shared source takes the kind of work from what Slack shows", () =>
 
   test("a delivery a router dates in the future is ignored, so a fresh mark still replaces the pinned text", async () => {
     const edited = thread();
-    const { admit, source, launched, t3, later } = await rig(edited, { t3: "refuses first" });
+    const { admit, source, launched, t3, mark, later } = await rig(edited, { t3: "refuses first" });
     await admit(reaction(ownerId, "t3code", "200.2"));
     const forged = await admit({ ...reaction(ownerId, "t3code", "200.2"), event_ts: "9999999999.000001" });
     edited[1] = { ...edited[1]!, text: "add two retries to the checkout call", edited: { user: ownerId, ts: "950.1" } };
+    await mark("reactions.remove", "200.2", "t3code::skin-tone-2");
+    await mark("reactions.add", "200.2", "t3code::skin-tone-2");
     const fresh = await admit({ ...reaction(ownerId, "t3code", "200.2"), event_ts: "960.1" });
     later(60_000);
     await source.retry();
@@ -524,9 +530,11 @@ describe("a retry of shared work", () => {
 
   test("a launch T3 may have started keeps its text when the owner edits the message and marks it again", async () => {
     const marked: Message[] = [{ user: "U0OTHER", ts: "300.8", text: "checkout fails", reactions: [{ name: "t3code", users: [ownerId] }] }];
-    const { admit, source, launched, t3, later } = await rig(marked, { t3: "loses first answer" });
+    const { admit, source, launched, t3, mark, later } = await rig(marked, { t3: "loses first answer" });
     await admit(reaction(ownerId, "t3code", "300.8"));
     marked[0] = { ...marked[0]!, text: "checkout fails on the card form", edited: { user: "U0OTHER", ts: "950.1" } };
+    await mark("reactions.remove", "300.8", "t3code");
+    await mark("reactions.add", "300.8", "t3code");
     const fresh = await admit({ ...reaction(ownerId, "t3code", "300.8"), event_ts: "960.1" });
     later(60_000);
     await source.retry();
