@@ -24,6 +24,6 @@ A code typed before the sign-in does not count. Five wrong codes, 10 minutes, a 
 
 The router checks the allowlist again on every reconnect: a hub whose person is no longer on it gets `re-pair`.
 
-The router needs these settings: Slack's signing secret, the app's client id, client secret, and redirect URL, the user scopes, a credential key of at least 32 characters, and the allowlist (one workspace and its people). The deploy PR adds the start command, which reads them and refuses blank ones; `startRouter` itself does not check them.
+The router needs these settings: Slack's signing secret, the app's client id, client secret, and redirect URL, the user scopes, a credential key of at least 32 characters, and the allowlist (one workspace and its people). The start command reads them and refuses blank ones.
 
 Tests drive the real router in process. `test-hub.ts` is a test hub client, and `fake-slack.ts` sends signed events the way Slack does. A hub's own tests can use both. `startFakeSlackApi` in `fake-slack.ts` answers Slack's OAuth code exchange.

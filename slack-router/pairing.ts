@@ -104,8 +104,7 @@ export function createPairing({ slackApp, allow, credentialKey, now, nextGenerat
       const query = new URL(request.url).searchParams;
       const state = query.get("state") ?? "";
       const registration = registrations.get(state);
-      if (!registration || registration.linkUsed) return spentLinkPage();
-      if (!isLive(state, registration)) return end(state), spentLinkPage();
+      if (!registration || registration.linkUsed || !isLive(state, registration)) return spentLinkPage();
       registration.linkUsed = true;
       const code = query.get("code");
       if (!code) return end(state), failurePage(400, "Slack did not sign you in. Run setup again.");
