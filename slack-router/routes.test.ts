@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { createCounts } from "./counts.ts";
 import { createRoutes, graceMs, type EventFrame } from "./routes.ts";
 
 const person = { team: "T0000000001", user: "U0000000001" };
@@ -9,7 +8,7 @@ describe("delivery paced by the socket's drain", () => {
   test("events that reach ten minutes while the socket drains are never sent", () => {
     let time = Date.parse("2026-12-05T10:00:00Z");
     const now = () => time;
-    const routes = createRoutes(now, createCounts(now, () => {}));
+    const routes = createRoutes(now);
     const sent: string[] = [];
     const socket = { send: (data: string) => (sent.push(JSON.parse(data).id) === 1 ? -1 : 1), close: () => {} };
     routes.attach(person, 1, socket, () => {});

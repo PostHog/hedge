@@ -1,4 +1,3 @@
-import type { Counts } from "./counts.ts";
 import { sendFrame, type FrameSocket, type RouterToHub } from "./wire.ts";
 
 export const graceMs = 10 * 60_000;
@@ -12,14 +11,12 @@ type Route = { generation: number; socket?: FrameSocket; waitsForDrain: boolean;
 
 const keyOf = ({ team, user }: Person) => JSON.stringify([team, user]);
 
-export function createRoutes(now: () => number, counts: Counts) {
+export function createRoutes(now: () => number) {
   const routes = new Map<string, Route>();
 
   const takesEvents = (route: Route) => route.socket !== undefined || now() - route.disconnectedAt < graceMs;
   const dropExpired = (route: Route) => {
-    const fresh = route.buffer.filter((outstanding) => now() - outstanding.receivedAt < graceMs);
-    for (let expired = route.buffer.length - fresh.length; expired > 0; expired -= 1) counts.expired();
-    route.buffer = fresh;
+    route.buffer = route.buffer.filter((outstanding) => now() - outstanding.receivedAt < graceMs);
   };
   const sendOutstanding = (route: Route) => {
     const { socket } = route;
@@ -29,7 +26,6 @@ export function createRoutes(now: () => number, counts: Counts) {
       if (outstanding.sentOn === socket) continue;
       const result = sendFrame(socket, outstanding.frame);
       if (result === "dropped") return;
-      if (outstanding.sentOn) counts.replayed();
       outstanding.sentOn = socket;
       if (result === "backpressure") {
         route.waitsForDrain = true;
@@ -65,17 +61,10 @@ export function createRoutes(now: () => number, counts: Counts) {
     },
     deliver(user: string, frame: EventFrame) {
       const route = routes.get(keyOf({ team: frame.team, user }));
-      if (!route || !takesEvents(route)) {
-        counts.dropped();
-        return;
-      }
+      if (!route || !takesEvents(route)) return;
       dropExpired(route);
       route.buffer.push({ frame, receivedAt: now() });
-      while (route.buffer.length > bufferLimit) {
-        route.buffer.shift();
-        counts.dropped();
-      }
-      counts.routed();
+      if (route.buffer.length > bufferLimit) route.buffer.shift();
       sendOutstanding(route);
     },
     drained(person: Person, socket: FrameSocket) {

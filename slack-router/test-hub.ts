@@ -114,14 +114,13 @@ export function testClock(start: number) {
   return clock;
 }
 
-type TestRouterSettings = { start?: number; signingSecret?: string; log?: (line: string) => unknown };
+type TestRouterSettings = { start?: number; signingSecret?: string };
 
-export function startTestRouter({ start = Date.parse("2026-12-05T10:00:00Z"), signingSecret = ["test", "signing", "secret"].join("-"), log }: TestRouterSettings = {}) {
+export function startTestRouter({ start = Date.parse("2026-12-05T10:00:00Z"), signingSecret = ["test", "signing", "secret"].join("-") }: TestRouterSettings = {}) {
   const clock = testClock(start);
-  const logs: string[] = [];
   const credentialKey = ["test", "credential", "key", "of", "enough", "length"].join("-");
-  const router = startRouter({ signingSecret, credentialKey, now: clock.now, every: clock.every, log: log ?? ((line) => void logs.push(line)) });
-  return { router, stop: router.stop, clock, logs, credentialKey, slack: fakeSlack(router.url, signingSecret, clock) };
+  const router = startRouter({ signingSecret, credentialKey, now: clock.now, every: clock.every });
+  return { router, stop: router.stop, clock, credentialKey, slack: fakeSlack(router.url, signingSecret, clock) };
 }
 
 export type TestRouter = ReturnType<typeof startTestRouter>;

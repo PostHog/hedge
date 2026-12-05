@@ -278,7 +278,6 @@ describe("the buffer per person", () => {
     const fresh = reactionAdded(person.team, person.user);
     await one.slack.send(fresh);
     expect(await again.next()).toMatchObject({ id: fresh.event_id });
-    expect(one.logs).toEqual([]);
   });
 
   test("a buffered event older than ten minutes is dropped before replay", async () => {

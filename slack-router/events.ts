@@ -1,11 +1,10 @@
-import type { Counts } from "./counts.ts";
 import type { createRoutes } from "./routes.ts";
 import { isSignedBySlack } from "./slack-signature.ts";
 
 const routedTypes = new Set(["reaction_added", "app_mention"]);
 const dedupeMs = 60 * 60_000;
 
-type EventsOptions = { signingSecret: string; now: () => number; counts: Counts; routes: ReturnType<typeof createRoutes> };
+type EventsOptions = { signingSecret: string; now: () => number; routes: ReturnType<typeof createRoutes> };
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -17,7 +16,7 @@ function parseJson(body: string): unknown {
   }
 }
 
-export function createSlackEvents({ signingSecret, now, counts, routes }: EventsOptions) {
+export function createSlackEvents({ signingSecret, now, routes }: EventsOptions) {
   const seen = new Map<string, number>();
   const forgetOld = () => {
     for (const [id, receivedAt] of seen) {
@@ -34,8 +33,7 @@ export function createSlackEvents({ signingSecret, now, counts, routes }: Events
   const receive = (envelope: Record<string, unknown>) => {
     const { event_id: id, team_id: team, event } = envelope;
     if (typeof id !== "string" || typeof team !== "string" || !isRecord(event) || typeof event.type !== "string") return;
-    if (isDuplicate(id)) return counts.duplicate();
-    counts.received(event.type);
+    if (isDuplicate(id)) return;
     if (!routedTypes.has(event.type) || typeof event.user !== "string") return;
     routes.deliver(event.user, { type: "event", id, team, event });
   };
@@ -48,7 +46,6 @@ export function createSlackEvents({ signingSecret, now, counts, routes }: Events
       if (!isRecord(envelope)) return new Response(null, { status: 400 });
       if (envelope.type === "url_verification" && typeof envelope.challenge === "string") return Response.json({ challenge: envelope.challenge });
       if (envelope.type === "event_callback") receive(envelope);
-      if (envelope.type === "app_rate_limited") counts.slackRateLimited();
       return new Response(null, { status: 200 });
     },
     sweep: forgetOld,
