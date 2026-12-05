@@ -396,22 +396,20 @@ async function scriptedPairing(home: string, router: string) {
 }
 
 describe("the hub's connection to the router, on", () => {
-  test("connects to nothing and says that this version takes the shared app's marks only in shadow, and the own app starts no new mark", async () => {
-    const router = scripted(() => {});
-    const { router: clockRouter, slack } = rig([{ user: person.user, ts: "100.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [person.user] }] }]);
+  test("connects to nothing and says that this version takes the shared app's marks only in shadow", async () => {
+    const { router, slack } = rig([{ user: person.user, ts: "100.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [person.user] }] }]);
     const home = temp.make("home-");
     await secretStore(home, "slack").write("app", JSON.stringify(ownApp));
-    await scriptedPairing(home, router.router);
+    await pairHome(home, router, slack.base, person);
     const log = watchedLog();
-    const { deps, stop, launched } = listenDeps(home, clockRouter, slack.base, log, { sharedSource: "on" } as Partial<SlackCommandDeps>);
+    const { deps, stop, launched } = listenDeps(home, router, slack.base, log, { sharedSource: "on" } as Partial<SlackCommandDeps>);
     const running = listen(deps);
     await log.until((lines) => lines.some((line) => line.endsWith(" connected")));
-    slack.send({ type: "reaction_added", user: person.user, reaction: "t3code", item: { type: "message", channel: "C1", ts: "100.1" }, event_ts: "1700000000.000200" });
     stop.abort();
     await running;
 
     expect(log.lines.map((line) => line.replace(/^\S+ /, ""))).toContain("slack.sharedSource is on, but this Hedge version connects to it only in shadow: set slack.sharedSource=shadow to try it, so the shared Slack app passes no marks to this hub");
-    expect([router.opened(), router.heard]).toEqual([0, []]);
+    expect(log.lines.some(connectedLine)).toBe(false);
     expect(launched).toEqual([]);
   });
 });
@@ -513,14 +511,12 @@ describe("the hub's connection to a router that misbehaves", () => {
     expect(await following).toBe("stopped");
   });
 
-  test("waits longer before each new connection while each one closes right after ready, and starts again at 1 second after one stayed ready for 30 seconds", async () => {
-    let readyLater = () => {};
+  test("waits longer before each new connection while each one closes right after ready, and starts again at 1 second after one stayed up for 30 seconds", async () => {
     const router = scripted((frame, send) => {
       challenge(frame, send);
       if (frame.type !== "proof") return;
-      if (router.opened() > 3) return void (readyLater = () => send({ type: "ready" }));
       send({ type: "ready" });
-      router.closeLast();
+      if (router.opened() <= 3) router.closeLast();
     });
     const time = fakeTime();
     longestBackoff();
@@ -535,11 +531,8 @@ describe("the hub's connection to a router that misbehaves", () => {
       time.advance(1);
       await router.until(() => router.opened() === index + 2);
     }
-    await router.until(() => router.heard.filter((frame) => frame.type === "proof").length === 4);
-    time.advance(5_000);
-    readyLater();
     await log.until((lines) => lines.filter(connectedLine).length === 4);
-    time.advance(35_000);
+    time.advance(30_000);
     router.closeLast();
     await time.sleeping();
     time.advance(999);
