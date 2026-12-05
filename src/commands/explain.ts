@@ -2,10 +2,11 @@ import { packAliases } from "../pack/aliases.ts";
 import { loadPacks } from "../pack/manifest.ts";
 import { FlagError } from "../setup/flags.ts";
 import { explainerCard } from "../explain/card.ts";
+import { hubExplainer } from "../explain/hub.ts";
 import { packsExplainer } from "../explain/packs.ts";
 import { explainerText } from "../explain/text.ts";
 
-const usage = "hedge explain packs [<pack>...] --profile <owner/repo> [--card]";
+const usage = "hedge explain packs [<pack>...] --profile <owner/repo> [--card], or hedge explain hub [--card]";
 
 export type ExplainOptions = { engineRoot: string; color: boolean; print: (text: string) => void };
 
@@ -16,9 +17,7 @@ function profileRepo(value: string | undefined) {
   return value;
 }
 
-function parseFlags(args: string[]) {
-  const [topic, ...rest] = args;
-  if (topic !== "packs") throw new FlagError(`usage: ${usage}`);
+function parseFlags(rest: string[]) {
   const flags: ExplainFlags = { packs: [], card: false };
   for (let index = 0; index < rest.length; index++) {
     const arg = rest[index]!;
@@ -31,9 +30,22 @@ function parseFlags(args: string[]) {
   return { ...flags, profile: flags.profile };
 }
 
+function hubFlags(rest: string[]) {
+  const unknown = rest.find((arg) => arg !== "--card");
+  if (unknown) throw new FlagError(`unknown option ${unknown}. usage: ${usage}`);
+  return { card: rest.length > 0 };
+}
+
 export async function explainCommand(args: string[], options: ExplainOptions): Promise<number> {
   try {
-    const { packs, profile, card } = parseFlags(args);
+    const [topic, ...rest] = args;
+    if (topic === "hub") {
+      const { card } = hubFlags(rest);
+      options.print(card ? explainerCard(hubExplainer(), options.engineRoot) : explainerText(hubExplainer(), options.color));
+      return 0;
+    }
+    if (topic !== "packs") throw new FlagError(`usage: ${usage}`);
+    const { packs, profile, card } = parseFlags(rest);
     const manifests = (await loadPacks(options.engineRoot)).map((pack) => pack.manifest);
     const aliases = packAliases(manifests);
     const names = [...new Set(packs)].filter((name) => name !== "base" && !aliases.has(name));

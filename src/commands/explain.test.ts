@@ -138,3 +138,52 @@ describe("hedge explain packs", () => {
     for (const profile of ["ada/..", "ada/"]) expect(await explain(["orchestration", "--profile", profile])).toMatchObject({ code: 2, output: expect.stringContaining("--profile") });
   });
 });
+
+describe("hedge explain hub", () => {
+  async function hub(args: string[] = [], terminal: { tty?: boolean } = {}) {
+    const lines: string[] = [];
+    const code = await main(["explain", "hub", ...args], { home: temp.make("home-"), engineRoot: repoRoot, platform: "linux", env: {}, tty: terminal.tty ?? false, print: (line) => lines.push(line) });
+    return { code, output: lines.join("\n") };
+  }
+
+  async function hubCard() {
+    const { code, output } = await hub(["--card"]);
+    expect(code).toBe(0);
+    const window = new Window();
+    windows.push(window);
+    window.document.write(output);
+    return { html: output, document: window.document };
+  }
+
+  test("the terminal text says what a hub is, that a Mac cannot be the hub yet, and fits 50 columns", async () => {
+    const { code, output } = await hub();
+    expect(code).toBe(0);
+    expect(output.split("\n").slice(0, 3)).toEqual(["Hedge · as you add your second machine", "", "One of your machines is the hub"]);
+    expect(output.split("\n").filter((line) => /[├└]─ /.test(line)).map((line) => line.replace(/^.*─ /, ""))).toEqual(["The hub", "Nodes"]);
+    expect(flat(output)).toContain("a mac cannot be the hub yet.");
+    expect(output.split("\n")).toContain("hedge hub here, on that machine.");
+    expect(output).toEndWith("How the hub works\nhttps://posthog.github.io/hedge/packs/hub/");
+    expect(Math.max(...output.split("\n").map((line) => line.length))).toBeLessThanOrEqual(50);
+    expect((await hub([], { tty: true })).output).toContain("\u001b[33mOne of your machines is the hub\u001b[0m");
+  });
+
+  test("the card says the same words as the terminal text, and carries hedgehogs that are the bytes of their files in page/art", async () => {
+    const { html, document } = await hubCard();
+    const text = await hub();
+    const words = cardWords(document);
+    const terminal = flat(terminalLines(text.output).join(" "));
+    expect(words.phrases.filter((phrase) => !terminal.includes(flat(phrase)))).toEqual([]);
+    expect(terminalLines(text.output).filter((line) => !words.text.includes(flat(line)))).toEqual([]);
+    expect(html).toStartWith("<!doctype html>");
+    const sources = [...document.querySelectorAll("img")].map((image) => image.getAttribute("src")!);
+    const bytes = sources.map((source) => Buffer.from(source.slice(source.indexOf(",") + 1), "base64"));
+    expect(bytes).toEqual([scenes.hedge.file, scenes.hub.file, scenes.vm.file].map((file) => readFileSync(join(repoRoot, "page/art", file))));
+    const list = document.querySelector('[aria-label="Your machines"]')!;
+    expect([...list.children].map((item) => item.querySelector("b")!.textContent)).toEqual(["The hub", "Nodes"]);
+    expect(document.querySelector('[aria-label="Your packs"]')).toBeNull();
+  });
+
+  test("an option it does not know is a usage error", async () => {
+    expect(await hub(["--profile", "ada/ada-hedge"])).toMatchObject({ code: 2, output: expect.stringContaining("hedge explain hub [--card]") });
+  });
+});

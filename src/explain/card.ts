@@ -68,7 +68,7 @@ export function explainerCard(explainer: Explainer, engineRoot: string) {
 <div class="hx-eyebrow"><span aria-hidden="true">${logoMark}</span><span>${esc(eyebrow(explainer))}</span></div>
 <h2>${esc(explainer.headline.lead)} <mark>${esc(explainer.headline.mark)}</mark></h2>
 <div class="hx-stage" style="background-color:${look.tone(explainer.tone)}">${art(explainer.art)}<div class="hx-strip">${phrase(explainer.strip)}</div></div>
-${items ? `<ul class="hx-items" aria-label="Your packs">${items}</ul>` : ""}
+${items ? `<ul class="hx-items" aria-label="${esc(explainer.itemsLabel)}">${items}</ul>` : ""}
 <ul class="hx-ticks">${ticks}</ul>
 <div class="hx-foot"><a href="${esc(explainer.link.url)}">${esc(explainer.link.label)}</a></div>
 </div></body></html>`;

@@ -4,12 +4,13 @@ import type { Machine } from "../setup/commands.ts";
 import { balanceThreads } from "../setup/devbox-balance.ts";
 import { removeDevbox } from "../setup/devbox-remove.ts";
 import { addressHere, devboxSteps, hubSteps, isStepOf, type LeftStep, linkId, nameBox, overSsh, printLeftForYou, profileForBox, startedId, stepHost } from "../setup/devbox.ts";
+import { askFirstHub, hasHub, placeFirstHub } from "../setup/first-hub.ts";
 import { FlagError, refuseUnusableDevbox } from "../setup/flags.ts";
 import { preflight } from "../setup/preflight.ts";
 import { runSteps, type Step } from "../setup/runner.ts";
 import { Stopped, type Terminal } from "../setup/terminal.ts";
 
-export type DevboxCommandContext = { home: string; terminal: Terminal; machine: Machine; machineFile: MachineFile; plan: Plan; typed?: string };
+export type DevboxCommandContext = { home: string; terminal: Terminal; machine: Machine; machineFile: MachineFile; plan: Plan; typed?: string; asksHub?: { color: boolean; placeHere(name: string): Promise<number> } };
 
 const usage = (typed: string) => `usage: hedge ${typed}, hedge ${typed} add <ssh host>, hedge ${typed} remove <ssh host>, or hedge ${typed} address`;
 
@@ -31,6 +32,7 @@ export async function devboxCommand(args: string[], context: DevboxCommandContex
   const checks = { rerun: `hedge machine add ${host}`, profileUrl: (await profileForBox(context.machine, machineFile.profileDir)).url };
   await preflight(box, host, checks);
   await nameBox(box, host);
+  const firstHub = context.asksHub && !(await hasHub(context.plan.machine)) ? await askFirstHub(terminal, host, context.plan.machine, context.asksHub.color) : undefined;
   const remember = () => saveMachine(context.home, machineFile);
   const unsettled = new Set<string>();
   const hub = hubSteps(host, { terminal, machine: context.machine, profileDir: machineFile.profileDir, unsettled, ...(machineFile.name ? { self: machineFile.name } : {}) });
@@ -67,7 +69,7 @@ export async function devboxCommand(args: string[], context: DevboxCommandContex
     terminal.print("");
     terminal.print(`${host} is your devbox now. It runs your profile, and T3 Code here and there can reach each other.`);
     await balanceThreads(context);
-    return 0;
+    return firstHub && context.asksHub ? await placeFirstHub(firstHub, { terminal, machine: context.machine, placeHere: context.asksHub.placeHere }) : 0;
   } catch (error) {
     if (!(error instanceof Stopped)) throw error;
     terminal.print("");
