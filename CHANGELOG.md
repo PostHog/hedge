@@ -35,11 +35,10 @@
   with URLs and secret-shaped values redacted, and names each unmet condition.
   `record` and the merge hook take a 🤖 override only while the newest gate
   rows at the head that did not land, in ledger order and every row tied with
-  the last, carry that mark, and while this machine's last pre-merge gate run
-  at the head marked it too. A gate run that stops on an error, or cannot read
-  the decision ledger, clears this machine's mark, and a `--landed` run leaves
-  it alone. So an agent never overrides an open blocker, a missing proof, or a
-  judge failure. A 👤 override works as before.
+  the last, carry that mark, so a newer failed run, a run that stopped on an
+  error, or a run that could not read the decision ledger takes the mark back.
+  So an agent never overrides an open blocker, a missing proof, or a judge
+  failure. A 👤 override works as before.
 - `hedge proof review --help` and the mode-full skill say what to merge at
   the read ceiling: only a head whose tree a read saw with no open blocker,
   unless a gate override covers it.

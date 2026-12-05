@@ -170,24 +170,6 @@ async function readsSpent(home: string, identity: ProofIdentity, dropping: strin
   return { ...spent, spent: spent.spent + elsewhere.filter((round) => !round.conflictRead).length, elsewhere: elsewhere.length };
 }
 
-export const gateOutcomePath = (home: string, ref: PrRef, commit: string) => join(pullRequestDirectory(home, { ...ref, commit }), "gate-outcome", `${commit}.json`);
-
-export const outcomeNotOverridable = (commit: string) => `the last \`hedge proof gate\` run on this machine at the head ${commit} did not mark its failure overridable, though the decision ledger may not hold that run: run the gate again, and fix what it fails on`;
-
-export const gateMarkPath = (home: string, ref: PrRef, commit: string) => join(pullRequestDirectory(home, { ...ref, commit }), "gate-outcome", `${commit}.mark.json`);
-
-export async function savedOverridable(home: string, ref: PrRef, commit: string) {
-  const saved = await readJson<{ overridable?: unknown } | undefined>(gateMarkPath(home, ref, commit), undefined).catch(() => ({ overridable: false }));
-  return saved === undefined ? undefined : saved.overridable === true;
-}
-
-export async function saveOverridable(home: string, ref: PrRef, commit: string, overridable: boolean, startedAt: Date) {
-  const path = gateMarkPath(home, ref, commit);
-  const saved = overridable ? await readJson<{ startedAt?: unknown } | undefined>(path, undefined).catch(() => undefined) : undefined;
-  if (typeof saved?.startedAt === "string" && Date.parse(saved.startedAt) > startedAt.getTime()) return;
-  await writeJson(path, { overridable, startedAt: startedAt.toISOString() });
-}
-
 async function readsState(reviews: string) {
   return Promise.all((await reviewNames(reviews)).map(async (name) => ({
     name,

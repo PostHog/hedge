@@ -3,7 +3,7 @@ import { renderReport } from "./decision-report.ts";
 import { laneSecretLines } from "../../hub/lib/secret-lane-source.ts";
 import { readPullRequest, runIn } from "./pr-ci.ts";
 import { ciAtHead, t3OverrideTrail, trailProblem, type FinalAnswer } from "./gate-override.ts";
-import { gapKind, outcomeNotOverridable, refuseInstructionQuote, savedOverridable, usedAnswer } from "./proof.ts";
+import { gapKind, refuseInstructionQuote, usedAnswer } from "./proof.ts";
 import { commandModes, t3Threads, type Modes, type ReadThreads } from "./mode.ts";
 import {
   agentOverrideBlock, answerUse, sameThread, askClasses, gateOverride, keepOpenChoice, isMergeCard, keptOpen, keptOpenSince, mergeCardChoice, mergeCardCondition, mergeCardQuestion, overrideChoice, covers, decisionLine, fold, hubLedger, HubUnreachable, isUsers, live, messageKey, namesKind, namesPr, prRef, refText, thisMachine, tierOf,
@@ -379,7 +379,7 @@ async function checkTrail(input: AgentDecision, thread: string, context: Decisio
   const run = runIn(context.cwd, context.env);
   const onGithub = readPullRequest(head, run).head;
   if (onGithub !== head.commit) throw new Error(`${refText(head)} is at ${onGithub} on GitHub, not ${head.commit}: a gate override covers the PR's current head only`);
-  const blocked = agentOverrideBlock(await ledger.read(), head) ?? (await savedOverridable(context.home, head, head.commit) === false ? outcomeNotOverridable(head.commit) : undefined);
+  const blocked = agentOverrideBlock(await ledger.read(), head);
   if (blocked) throw new Error(`${refText(head)}: ${blocked}`);
   const ci = ciAtHead(context.home, run, context.env, () => context.now?.() ?? new Date());
   const problem = await trailProblem(head, thread, input.link, t3OverrideTrail(context.home, ci, context.threads, context.finalAnswer));

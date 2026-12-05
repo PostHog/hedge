@@ -2,7 +2,7 @@ import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync } f
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { agentOverrideBlock, fold, gateOverride, isUsers, sameThread, live, keepOpenChoice, isMergeCard, keptOpenSince, mergeCardChoice, mergeCardCondition, mergeCardQuestion, namesId, overrideChoice, hubLedger, prRef, type DecisionState, type Env, type LedgerEvent } from "../../pull-requests/lib/decision-ledger.ts";
-import { isTextList, latestGateResult, outcomeNotOverridable, savedOverridable, type GateResult } from "../../pull-requests/lib/proof.ts";
+import { isTextList, latestGateResult, type GateResult } from "../../pull-requests/lib/proof.ts";
 import { grantFor, grantOf, noGrant, NoMode, t3Threads, threadMode, type Mode, type ReadThreads, type ResolvedMode } from "../../pull-requests/lib/mode.ts";
 import { normalized } from "../../pull-requests/lib/proof-answers.ts";
 import { ciAtHead } from "../../pull-requests/lib/gate-override.ts";
@@ -461,7 +461,6 @@ export type GateIO = {
   grants?: (repository: string, events: LedgerEvent[]) => Promise<Grants>;
   login?: () => Promise<string | undefined>;
   overrideCi?: (layer: Layer) => Promise<CiResult>;
-  savedOverridable?: (layer: Layer) => Promise<boolean | undefined>;
   thread?: string;
 };
 
@@ -525,7 +524,6 @@ async function agentOverrideIn(decisions: DecisionState[], layer: Layer, mode: M
   if (mode !== "full" || grants.granted !== "full") return `${named} counts only while the user's grant for thread ${io.thread}, its own or one it inherits, is mode full, and it runs in mode ${mode === "full" ? grants.granted ?? `${grants.repository.mode} (${grants.repository.from})` : mode}`;
   const blocked = agentOverrideBlock(events, { ...layer, commit: layer.head });
   if (blocked) return `${named} does not count: ${blocked}`;
-  if (await io.savedOverridable?.(layer) === false) return `${named} does not count: ${outcomeNotOverridable(layer.head)}`;
   const owed = decisions.find((decision) => live(decision) && isUsers(decision) && decision.class === "proof-gap" && decision.effect === "keep-owed" && namesLayer(decision, layer));
   if (owed) return `${named} does not count: the person keeps ${owed.scope.kinds?.join(", ") ?? "a proof"} owed (${owed.id}): a PR the person holds stays with them, and only their acceptance of the gap or their 👤 gate override lifts the gate`;
   const held = decisions.flatMap((decision) => { const since = heldSince(decision, layer); return since === undefined ? [] : [{ id: decision.id, since }]; }).sort((a, b) => a.since - b.since).at(-1);
@@ -817,7 +815,6 @@ export function realGateIO(home: string, env: Env, threads: ReadThreads = t3Thre
       repository: threadMode(undefined, { events }).of(repository),
     }),
     login: async () => (await (login ??= api("user")) as { login?: string } | undefined)?.login,
-    savedOverridable: ({ repository, pr, head }) => savedOverridable(home, { repository, pr }, head),
     overrideCi: async ({ repository, pr, head }) => ciAtHead(home, boundedRun(env, Math.min(Date.now() + overrideCiBudgetMs, hookEndsAt)), env)({ repository, pr, commit: head }),
     thread,
   };
