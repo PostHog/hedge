@@ -586,7 +586,7 @@ export async function refreshPool(coder: BoxCoder, here: Machine): Promise<numbe
   const boxes = registry.pooled(poolPath(here));
   const recycle = recycleScript(here.settings.keepDirs);
   const warm = here.settings.warmCommand ? `{\n${recycle}\n} && ${here.settings.warmCommand}` : recycle;
-  const peers = peersFor(here);
+  const peers = boxes.length ? peersFor(here) : [];
   const results = await Promise.all(boxes.map(async (box) => {
     const unlock = await tryLockBox(here.home, box);
     if (!unlock) return here.print(busyLine(box)), true;

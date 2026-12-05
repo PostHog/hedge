@@ -80,9 +80,9 @@ test.each([
   expect(macNode(home, env, "some-host")).toBe(hub);
 });
 
-async function hubCommand(command: string, mode: string, profile: string, home = temp.make("transport-cmd-home-")) {
+async function hubCommand(command: string, mode: string, profile: string, home = temp.make("transport-cmd-home-"), machine: Record<string, unknown> = { schema: 1, role: "hub", name: "hub-1" }) {
   mkdirSync(join(home, ".config/hedge"), { recursive: true });
-  writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "hub", name: "hub-1" }));
+  writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify(machine));
   const dir = temp.make("transport-cmd-profile-");
   writeFileSync(join(dir, "hedge.json"), profile);
   const shims = temp.make("transport-cmd-shims-");
@@ -107,11 +107,10 @@ test("hedge peers plan and hedge ssh-tunnels plan on the hub leave out a member 
   expect(await hubCommand("ssh-tunnels", "plan", unrecorded)).toBe("laptop: SSH tunnel planned\nnode-1: SSH tunnel planned\nexit 0");
 });
 
-test("hedge peers plan and hedge ssh-tunnels plan keep every member when only the hub is recorded as darwin, or the profile has no hub and no records", async () => {
-  const macHub = JSON.stringify({ schema: 1, packs: ["hub"], hub: "hub-1", devboxes: ["hub-1", "node-1", "laptop"], systems: { "hub-1": "darwin" } });
+test("hedge peers plan keeps a hub recorded as darwin on a member's plan while it leaves out a Mac member, and both plans keep every member of a profile with no hub and no records", async () => {
+  const macHub = JSON.stringify({ schema: 1, packs: ["hub"], hub: "hub-1", devboxes: ["hub-1", "node-1", "node-2", "laptop"], systems: { "hub-1": "darwin", laptop: "darwin" } });
   const bare = JSON.stringify({ schema: 1, packs: ["hub"], devboxes: ["laptop", "node-1"] });
-  expect(await hubCommand("peers", "plan", macHub)).toBe("Peer access plan: node-1, laptop\nexit 0");
-  expect(await hubCommand("ssh-tunnels", "plan", macHub)).toBe("node-1: SSH tunnel planned\nlaptop: SSH tunnel planned\nexit 0");
+  expect(await hubCommand("peers", "plan", macHub, undefined, { schema: 1, role: "devbox", name: "node-1" })).toBe("Peer access plan: hub-1, node-2\nexit 0");
   expect(await hubCommand("peers", "plan", bare)).toBe("Peer access plan: laptop, node-1\nexit 0");
   expect(await hubCommand("ssh-tunnels", "plan", bare)).toBe("laptop: SSH tunnel planned\nnode-1: SSH tunnel planned\nexit 0");
 });

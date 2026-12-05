@@ -297,7 +297,7 @@ test("a spawn reads the peers before it claims or creates a box, so a profile to
   const forwardKept = (calls: string[], name: string) => {
     const unit = `hedge-box-${name}-hub`;
     const started = calls.findLastIndex((call) => call.includes(`--unit=${unit} `) || call.includes(`--unit ${unit} `));
-    return started >= 0 && !calls.slice(started).some((call) => call.includes(`stop ${unit}`));
+    return started >= 0 && !calls.slice(started).some((call) => / stop /.test(call) && call.includes(unit));
   };
   const spawnTearing = async (home: string, listed: Box[], tearsOn: (command: string) => boolean) => {
     writeHome(profile, { "hedge.json": wholeProfile });
@@ -329,13 +329,16 @@ test("a spawn reads the peers before it claims or creates a box, so a profile to
   expect(registryOf(newHome).boxes["box-lane"]).toEqual({ id: "ws-box-lane", claim: expect.any(String) });
 }));
 
-test("the pool refresh reads the peers before any box starts: a profile torn from the start stops it before a box starts, and one torn mid-refresh still links, warms, and stops every box", () => withProfileDir(async (profile) => {
+test("the pool refresh reads the peers before any box starts: a torn profile leaves an empty pool refreshed and stops a full one before a box starts, and one torn mid-refresh still links, warms, and stops every box", () => withProfileDir(async (profile) => {
   const pooledTwo = () => {
     const home = hubHome();
     writePool(home, { free: ["box-a", "box-b"], boxes: { "box-a": { id: "ws-box-a" }, "box-b": { id: "ws-box-b" } } });
     return home;
   };
   writeHome(profile, { "hedge.json": tornProfile });
+  const empty = onHub(hubHome(), { peers: ["devbox-1"] });
+  expect(await refreshPool(spawnCoder(0).coder, empty.machine)).toBe(0);
+  expect(empty.lines.at(-1)).toBe("0 of 0 pooled boxes refreshed");
   const early = spawnCoder(0, [box("box-a", "stopped"), box("box-b", "stopped")]);
   await expect(refreshPool(early.coder, onHub(pooledTwo(), { peers: ["devbox-1"] }).machine)).rejects.toThrow("JSON Parse error");
   expect(early.done).toEqual([]);
