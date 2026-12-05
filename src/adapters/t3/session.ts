@@ -1,6 +1,6 @@
 import { readFileSync, readlinkSync } from "node:fs";
 import { join } from "node:path";
-import { pinnedT3Environment, realPath, t3Home } from "./launcher.ts";
+import { appLauncherState, launcherRefusal, pinnedT3Environment, realPath, t3Home } from "./launcher.ts";
 import type { T3Rpc, T3Server } from "./port.ts";
 
 type Runtime = { pid: number; origin: string };
@@ -134,14 +134,20 @@ export async function connect(origin: string, token: string) {
 
 const homeOn = (platform: NodeJS.Platform, home: string) => (platform === "darwin" ? realPath(home) : home);
 
+function trustedHome(platform: NodeJS.Platform, given: string) {
+  if (platform !== "darwin") return given;
+  const launcher = appLauncherState(given);
+  if ("problem" in launcher && launcher.problem !== "missing") throw new Error(`${launcherRefusal(launcher)}.`);
+  return given;
+}
+
 export const t3ServerOn = (platform: NodeJS.Platform): T3Server => ({
   answering: async (given) => {
     const home = homeOn(platform, given);
     return home !== undefined && runtimeOf(home) !== undefined;
   },
   async session(given, work) {
-    const home = homeOn(platform, given);
-    if (home === undefined) throw new Error("Hedge cannot find your home folder");
+    const home = trustedHome(platform, given);
     const runtime = runtimeOf(home);
     if (!runtime) throw new Error("T3 Code is not running");
     const cli = await serverCli(runtime.pid);

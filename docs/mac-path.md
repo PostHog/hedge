@@ -111,8 +111,14 @@ link:
   exception is a folder that root owns with the sticky bit set, such as
   `/tmp`: there, only the owner of an entry can remove or rename it.
 
-When a check fails, Hedge runs no `t3`. Setup's first step stops, and
-`hedge apply` and `hedge triage` show the same line:
+Hedge runs the same checks before each session with T3 Code's server, also
+the sessions in which `hedge apply` and `hedge retire-fleet` read and turn
+off an old Fleet's T3 Code tasks. A missing launcher does not stop a
+session.
+
+When a check fails, Hedge runs no `t3` and opens no session. Setup's first
+step stops, `hedge machine address` stops, and `hedge apply`,
+`hedge retire-fleet` and `hedge triage` show the same line:
 
 - Without a `~/.t3/bin/t3` that is a file its owner may run, the line says
   to open the T3 Code app once.
