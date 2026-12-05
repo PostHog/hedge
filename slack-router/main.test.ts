@@ -37,6 +37,11 @@ async function refusal(env: Record<string, string>) {
 
 async function listening(env: Record<string, string>) {
   const child = start(env);
+  const url = await listeningOn(child);
+  return url;
+}
+
+async function listeningOn(child: Bun.Subprocess<"ignore", "pipe", "pipe">) {
   let text = "";
   for await (const chunk of child.stdout.pipeThrough(new TextDecoderStream())) {
     text += chunk;
@@ -79,6 +84,13 @@ describe("the start command", () => {
     const url = await listening(settings);
     const response = await fakeSlack(url, signingSecret, { now: Date.now }).send({ type: "url_verification", challenge: "from-slack" });
     expect(await response.json()).toEqual({ challenge: "from-slack" });
+  });
+
+  test("stops cleanly on SIGTERM, as a container stop sends it", async () => {
+    const child = start(settings);
+    await listeningOn(child);
+    child.kill("SIGTERM");
+    expect(await child.exited).toBe(0);
   });
 
   test("trims each setting and list entry before the sign-in link uses it", async () => {
