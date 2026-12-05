@@ -124,33 +124,32 @@ export class TestHub {
 export function testClock(start: number) {
   type Timer = { intervalMs: number; due: number; run: () => void };
   const timers: Timer[] = [];
-  let wall = start;
-  let steps = 0;
+  let elapsed = start;
+  let wallOffset = 0;
   const clock = {
     get time() {
-      return wall;
+      return elapsed + wallOffset;
     },
     set time(value: number) {
-      steps += value - wall;
-      wall = value;
+      wallOffset = value - elapsed;
     },
-    now: () => wall,
-    monotonic: () => wall - steps,
+    now: () => elapsed + wallOffset,
+    monotonic: () => elapsed,
     every(intervalMs: number, run: () => void) {
-      const timer = { intervalMs, due: wall + intervalMs, run };
+      const timer = { intervalMs, due: elapsed + intervalMs, run };
       timers.push(timer);
       return () => void timers.splice(timers.indexOf(timer) >>> 0, 1);
     },
     advance(ms: number) {
-      const target = wall + ms;
+      const target = elapsed + ms;
       for (;;) {
         const next = timers.filter((timer) => timer.due <= target).sort((a, b) => a.due - b.due)[0];
         if (!next) break;
-        wall = next.due;
+        elapsed = next.due;
         next.due += next.intervalMs;
         next.run();
       }
-      wall = target;
+      elapsed = target;
     },
   };
   return clock;

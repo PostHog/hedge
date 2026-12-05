@@ -3,8 +3,9 @@ import { slackEvents } from "./events.ts";
 const userScopes = ["channels:history", "channels:read", "groups:history", "groups:read", "im:history", "mpim:history", "reactions:read", "reactions:write", "chat:write", "users:read"];
 
 function slackAppManifest(routerUrl: string) {
-  const base = URL.parse(routerUrl.trim());
-  if (base?.protocol !== "https:" || base.href !== `${base.origin}/`) throw new Error("the router URL must be an https origin, such as https://router.example");
+  const input = routerUrl.trim();
+  const base = URL.parse(input);
+  if (base?.protocol !== "https:" || ![base.origin, `${base.origin}/`].includes(input)) throw new Error("the router URL must be an https origin, such as https://router.example");
   return {
     display_information: { name: "Hedge", description: "Passes your Slack reactions and mentions to your own Hedge hub." },
     features: { bot_user: { display_name: "Hedge", always_online: false } },

@@ -92,12 +92,10 @@ export function createPairing({ slackApp, allow, credentialKey, now, after, coun
     return exchange(code, controller.signal).catch(() => (controller.signal.aborted ? "slow" : undefined));
   };
 
-  const refused = (outcome: SignInOutcome, status: number, message: string) => {
-    counts.signIn(outcome);
-    return failurePage(status, message);
-  };
+  type Refusal = { outcome: SignInOutcome; page: Response };
+  const refused = (outcome: SignInOutcome, status: number, message: string): Refusal => ({ outcome, page: failurePage(status, message) });
 
-  const signedInWith = async (registration: Registration, code: string): Promise<SignedIn | Response> => {
+  const signedInWith = async (registration: Registration, code: string): Promise<SignedIn | Refusal> => {
     const grant = await exchangeFor(registration, code);
     if (grant === "busy") return refused("slackBusy", 503, "Slack is busy. Run setup again in a minute.");
     if (grant === "slow") return refused("slackSlow", 504, "Slack took too long to answer. Run setup again.");
@@ -106,7 +104,6 @@ export function createPairing({ slackApp, allow, credentialKey, now, after, coun
     if (typeof grant.scopes !== "string" || !isSameScopeSet(grant.scopes, slackApp.userScopes)) return refused("otherScopes", 403, "Slack granted this app other permissions than it asks for. Remove the app from your Slack account's apps, then run setup again.");
     const token = await sealToken(registration.encryptionKey, grant.token).catch(() => undefined);
     if (!token) return refused("unsealable", 400, "Setup sent a key the router cannot seal to. Run setup again.");
-    counts.signIn("signedIn");
     return { team: grant.team, user: grant.user, token, code: pairingCode() };
   };
 
@@ -133,10 +130,10 @@ export function createPairing({ slackApp, allow, credentialKey, now, after, coun
       if (!isLive(state, registration)) return end(state), spentLinkPage();
       if (registration.exchange) return spentLinkPage();
       const code = query.get("code");
-      if (!code) return end(state), refused("declined", 400, "Slack did not sign you in. Run setup again.");
-      const outcome = await signedInWith(registration, code);
+      const outcome = code ? await signedInWith(registration, code) : refused("declined", 400, "Slack did not sign you in. Run setup again.");
       if (!isLive(state, registration)) return end(state), spentLinkPage();
-      if (outcome instanceof Response) return end(state), outcome;
+      if ("page" in outcome) return end(state), counts.signIn(outcome.outcome), outcome.page;
+      counts.signIn("signedIn");
       registration.signedIn = outcome;
       return codePage(registration.label, outcome.code);
     },
