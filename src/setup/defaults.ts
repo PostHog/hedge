@@ -12,7 +12,7 @@ export const defaultPlan = (machine: Pick<Machine, "has">): AiPlan => (machine.h
 export const makesOwnDevbox = (packs: string[]) => packs.some((pack) => ownDevboxPacks.includes(pack));
 
 export const defaultSources: SourceRef[] = [
-  { name: "agent-skills", repo: "Silthus/agent-skills", ref: "686a80d3f6bea936a5d8ea0c5375dde59b01e339" },
+  { name: "agent-skills", repo: "Silthus/agent-skills", ref: "9f169eff917ed72f383fe71efd473b11836240c9" },
   { name: "mattpocock-skills", repo: "mattpocock/skills", ref: "4ae2317ddb22b046e26455e4f9c9b3aaaf62212d" },
 ];
 

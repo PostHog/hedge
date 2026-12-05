@@ -63,7 +63,7 @@
 - The steps for machines without the `hedge` CLI are gone.
 - A Live run or a UI walk drives the product with the repository's verify
   skill when it has one. Each proof's Done line still holds.
-- The default `agent-skills` pin moves to `686a80d`, where the design pass
+- The default `agent-skills` pin moves to `9f169ef`, where the design pass
   falls back to the strongest model with a gap when the Review lane is out,
   and the plan pass, the prune pass, and the edge-case triage rule arrive.
 

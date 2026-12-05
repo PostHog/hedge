@@ -87,7 +87,7 @@ describe("a source pinned by an older engine default", () => {
     for (const ref of ["9713b08d301b842be2d212e4f5eca304bcb5ef65", "0ac25c4d831d4c4fa7ea1787fd9d255a8f7bde1a", "23523e177e06d451584a28a2aeec097b26d1bc34", "48da841bccb84998bdba544b962792ffbf1848b5", "40a75848c12ecabed44f3e918241c17c5be476dc", "1412a75a2162931c08aff66e9c6b807c1d62fe7f", "0e872bd2f2955242639b9ae0a2502673df4902bc", "6fb60439c8edffd24948d146727e0189f7dcff15", "1dc9c8e74c382cee7ecabb2187ddde93a794d4c7", "55a57966df0edd78b4d96c44a0d9486c13a69947", "a1cd105a1d2fd78dd3d6c40138697e5477537c06"]) {
       const previous = { name: "agent-skills", repo: "Silthus/agent-skills", ref };
       const dir = await profileRepo({ ...profile, sources: [previous] });
-      expect((await loadProfile(dir)).sources).toEqual([{ ...previous, ref: "686a80d3f6bea936a5d8ea0c5375dde59b01e339" }]);
+      expect((await loadProfile(dir)).sources).toEqual([{ ...previous, ref: "9f169eff917ed72f383fe71efd473b11836240c9" }]);
     }
   });
 
