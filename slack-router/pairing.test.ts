@@ -33,7 +33,7 @@ async function readPage(html: string) {
     .on("body", { text: (chunk) => void (page.text += chunk.text) })
     .transform(new Response(html))
     .text();
-  const named: Record<string, string> = { lt: "<", gt: ">", quot: '"', apos: "'", amp: "&" };
+  const named: Record<string, string> = { lt: "<", LT: "<", gt: ">", GT: ">", quot: '"', QUOT: '"', apos: "'", amp: "&", AMP: "&" };
   const decode = (text: string) =>
     text.replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi, (entity, name: string) => {
       if (name.startsWith("#x") || name.startsWith("#X")) return String.fromCodePoint(Number.parseInt(name.slice(2), 16));
@@ -269,8 +269,8 @@ describe("the code", () => {
     const one = router();
     const { hub, state } = await registeredHub(one);
     await signIn(one, state);
-    for (const triesLeft of [4, 3, 2, 1]) {
-      hub.typeCode("wrong words typed here by someone");
+    for (const [triesLeft, typed] of [[4, "wrong words typed here by someone"], [3, ""], [2, "wrong words typed here by someone"], [1, "wrong words typed here by someone"]] as const) {
+      hub.typeCode(typed);
       expect(await hub.next()).toEqual({ type: "code-refused", triesLeft });
     }
     hub.typeCode("wrong words typed here by someone");
@@ -390,6 +390,18 @@ describe("the allowlist", () => {
 });
 
 describe("pairing again", () => {
+  test("a pairing after a restart beats a credential from a host whose clock ran ahead", async () => {
+    const one = router();
+    const ahead = await connectPairedHub(one, { ...person, generation: one.clock.now() + 60_000 });
+    expect(ahead.first).toEqual({ type: "ready" });
+    const { hub, state } = await registeredHub(one);
+    hub.typeCode((await signIn(one, state)).code);
+    const { credential } = await hub.nextOf("paired");
+    const fresh = await TestHub.connect(one.router.url, hub.keys);
+    expect(await fresh.reconnect(credential)).toEqual({ type: "ready" });
+    expect(await ahead.hub.next()).toEqual({ type: "superseded" });
+  });
+
   test("a second paired hub supersedes the first, which cannot resume", async () => {
     const one = router();
     const pair = async () => {

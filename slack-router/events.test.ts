@@ -142,7 +142,10 @@ describe("starting the router", () => {
   });
 
   test("a Slack app without a client id, client secret, or redirect URL stops the start", () => {
-    for (const missing of ["clientId", "clientSecret", "redirectUri"] as const) expect(() => startRouter(options({ slackApp: { ...slackApp, [missing]: "" } }))).toThrow(missing);
+    for (const missing of ["clientId", "clientSecret", "redirectUri"] as const) {
+      expect(() => startRouter(options({ slackApp: { ...slackApp, [missing]: "" } }))).toThrow(missing);
+      expect(() => startRouter(options({ slackApp: { ...slackApp, [missing]: "  " } }))).toThrow(missing);
+    }
   });
 
   test("a Slack app without user scopes stops the start", () => {

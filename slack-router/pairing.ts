@@ -15,7 +15,7 @@ type SignedIn = { team: string; user: string; token: SealedToken; code: string[]
 type Registration = HubRegistration & { socket: FrameSocket; expiresAt: number; triesLeft: number; linkUsed: boolean; signedIn?: SignedIn };
 type Grant = { team: string; user: string; token: string };
 type OAuthAccess = { ok?: boolean; team?: { id?: unknown }; authed_user?: { id?: unknown; access_token?: unknown; token_type?: unknown } };
-type PairingOptions = { slackApp: SlackAppConfig; allow: Allowlist; credentialKey: string; now: () => number };
+type PairingOptions = { slackApp: SlackAppConfig; allow: Allowlist; credentialKey: string; now: () => number; nextGeneration: () => number };
 
 export const isAllowed = (allow: Allowlist, person: { team: string; user: string }) => person.team === allow.team && allow.users.includes(person.user);
 
@@ -39,9 +39,8 @@ const codePage = (label: string, code: string[]) =>
 const failurePage = (status: number, message: string) => page(status, `<h1>Sign-in failed</h1><p>${message}</p>`);
 const spentLinkPage = () => failurePage(400, "This sign-in link is no longer valid. Run setup again.");
 
-export function createPairing({ slackApp, allow, credentialKey, now }: PairingOptions) {
+export function createPairing({ slackApp, allow, credentialKey, now, nextGeneration }: PairingOptions) {
   const registrations = new Map<string, Registration>();
-  let lastGeneration = 0;
 
   const isLive = (state: string, registration: Registration) => registrations.get(state) === registration && registration.expiresAt > now();
   const end = (state: string) => {
@@ -128,8 +127,7 @@ export function createPairing({ slackApp, allow, credentialKey, now }: PairingOp
       }
       registrations.delete(state);
       const { team, user, token } = signedIn;
-      lastGeneration = Math.max(now(), lastGeneration + 1);
-      const credential = issueCredential(credentialKey, credentialClaims({ team, user, fingerprint: fingerprintOf(registration.signingKey), generation: lastGeneration }, now()));
+      const credential = issueCredential(credentialKey, credentialClaims({ team, user, fingerprint: fingerprintOf(registration.signingKey), generation: nextGeneration() }, now()));
       sendFrame(socket, { type: "paired", team, user, token, credential });
       socket.close(1000, "paired");
     },

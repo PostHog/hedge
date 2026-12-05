@@ -38,6 +38,7 @@ describe("replay", () => {
     slowToSerialize = true;
     const sentAt: number[] = [];
     routes.attach(person, 1, { send: () => sentAt.push(time), close: () => {} }, () => {});
+    expect(sentAt).toHaveLength(1);
     expect(sentAt.every((at) => at - receivedAt < graceMs)).toBe(true);
   });
 });

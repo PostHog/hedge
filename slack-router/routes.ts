@@ -15,6 +15,7 @@ const bytesOf = (buffer: Outstanding[]) => buffer.reduce((sum, outstanding) => s
 
 export function createRoutes(now: () => number) {
   const routes = new Map<string, Route>();
+  let highestGeneration = 0;
 
   const takesEvents = (route: Route) => route.socket !== undefined || now() - route.disconnectedAt < graceMs;
   const isFresh = (outstanding: Outstanding) => now() - outstanding.receivedAt < graceMs;
@@ -27,6 +28,7 @@ export function createRoutes(now: () => number) {
       const key = keyOf(person);
       const route = routes.get(key) ?? { generation, disconnectedAt: now(), buffer: [] };
       if (generation < route.generation) return "superseded";
+      highestGeneration = Math.max(highestGeneration, generation);
       const previous = route.socket;
       const supersedes = generation > route.generation;
       route.generation = generation;
@@ -40,6 +42,10 @@ export function createRoutes(now: () => number) {
       dropExpired(route);
       for (const outstanding of route.buffer) if (isFresh(outstanding)) socket.send(outstanding.text);
       return "attached";
+    },
+    nextGeneration() {
+      highestGeneration = Math.max(now(), highestGeneration + 1);
+      return highestGeneration;
     },
     disconnect(person: Person, socket: FrameSocket) {
       const route = routes.get(keyOf(person));
