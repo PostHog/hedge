@@ -12,8 +12,10 @@
 - A dropped confirmation read still counts, so a new HEAD does not refill
   them. The three-failing-reads cut still applies, and no full or fixes
   panel runs past the ceiling.
-- After them, revert the unread commit, or list the finding under Known
-  issues. Modes auto and supervised, the review levels, the merge gate, and
+- Only `hedge proof review` runs one: `review-start` and `review-finish`
+  refuse it. With candidate gating on, HEAD needs its candidate mark.
+- After them, revert or cut the unread commit, and list a finding a
+  finished read left open under Known issues. Modes auto and supervised, the review levels, the merge gate, and
   the decision ledger do not change.
 
 ### get.sh installs Hedge on every Mac

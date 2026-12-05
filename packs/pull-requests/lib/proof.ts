@@ -185,7 +185,9 @@ async function spellingsOf(home: string, identity: ProofIdentity) {
 export const levelLockDirectory = (home: string, identity: ProofIdentity) => join(dirname(ledgerRoot(home)), "proof-level-locks", ...identity.repository.toLowerCase().split("/"), String(identity.pr));
 
 async function reservationPlaces(home: string, identity: ProofIdentity) {
-  const reviews = (await spellingsOf(home, identity)).map((directory) => join(directory, "reviews"));
+  const spellings = (await spellingsOf(home, identity)).map((directory) => join(directory, "reviews"));
+  const inodes = await Promise.all(spellings.map(inodeOf));
+  const reviews = spellings.filter((_, index) => inodes[index] === undefined || inodes.indexOf(inodes[index]) === index);
   return (await Promise.all(reviews.map(async (directory) => {
     const dropped = droppedDirectory(directory);
     return [...(await reviewNames(directory)).map((round) => join(directory, round)), ...(await entries(dropped)).filter((entry) => droppedEntry.test(entry)).map((entry) => join(dropped, entry))];
@@ -236,8 +238,8 @@ const decideFinalDelta = (stop: Stop, remaining: number) => `${stop.lead} Up to 
 const finalOnlyPastBudget = (stop: Stop, limits: ReadLimits, remaining: number) => `${stop.lead} Past the base budget of ${capOf(limits)} reads at review level ${limits.level}, --agent runs only narrow --scope final reads (${remaining} remaining), never another full or fixes panel. Run --scope final --base <sha> --agent '<your reason>', or stop: ${stop.next}`;
 const askUser = (identity: ProofIdentity, lead: string, next: string) => `${lead} Stop here, or ask the user for one --override read instead of closing and recreating the PR. Question: "${roundQuestion} ${identity.repository}#${identity.pr}: ${lead}" Options: "${runOption}", "${stopOption}". When they choose "${runOption}", run this command again with --override '<date> "${runOption}"'. When they choose "${stopOption}": ${next}`;
 const autoCeilingReached = (identity: ProofIdentity, limits: ReadLimits, next: string) => `${ceilingLead(limits)}. Do not ask the user for another round. ${next} Only the user's --override runs one: when the user asks for it, confirm it with your question tool. Question: "${roundQuestion} ${identity.repository}#${identity.pr}: ${ceilingLead(limits)}." Options: "${runOption}", "${stopOption}". When they choose "${runOption}", run this command again with --override '<date> "${runOption}"'.`;
-const confirmationsLeft = (left: number) => left ? `Mode full has ${left} of ${confirmationReads} confirmation reads left: run --scope final --base <the latest reviewed commit> --agent '<your reason>' when hedge proof gate fails only because HEAD is not reviewed, and HEAD descends from that commit.` : `No further read runs in mode full: its ${confirmationReads} confirmation reads are spent.`;
-const fullCeilingReached = (limits: ReadLimits, next: string, left: number) => `${ceilingLead(limits)}. ${confirmationsLeft(left)} After them, revert the unread commit, or list the finding under Known issues. ${next}`;
+const confirmationsLeft = (left: number) => left ? `Mode full has ${left} of ${confirmationReads} confirmation reads left: run --scope final --base <the latest reviewed commit> --agent '<your reason>' when hedge proof gate fails only because HEAD is not reviewed, and HEAD descends from that commit; push HEAD first, and run hedge proof gate to see any other hold.` : `No further read runs in mode full: its ${confirmationReads} confirmation reads are spent.`;
+const fullCeilingReached = (limits: ReadLimits, next: string, left: number) => `${ceilingLead(limits)}. ${confirmationsLeft(left)} After them, revert or cut the unread commit, and list a finding a finished read left open under Known issues. ${next}`;
 
 type Permitted = { conflictRead?: true; quietRead?: true; pastBudget?: true; confirmation?: true; from?: string };
 
@@ -270,9 +272,9 @@ async function requireCut(home: string, identity: ProofIdentity, stop: Stop | un
   if (!cuts.some((question) => question.endsWith(suffix))) throw new Error(cutFirst(identity, stop, reads.map(({ name }) => name), suffix, Boolean(await agentDecides?.())));
 }
 
-type ReviewCheck = { spent: number; stop: Stop | undefined; finalRead: boolean; panel?: boolean; counts: boolean; bypassCut?: boolean; decision: DecisionMark | undefined; permit: Permit; confirmations?: number; fromAncestor?: boolean };
+type ReviewCheck = { spent: number; stop: Stop | undefined; finalRead: boolean; panel?: boolean; counts: boolean; bypassCut?: boolean; decision: DecisionMark | undefined; permit: Permit; confirmations?: number; mayConfirm?: boolean };
 
-async function permitReview(home: string, identity: ProofIdentity, { spent, stop, finalRead, panel, counts, bypassCut, decision, permit, confirmations, fromAncestor }: ReviewCheck): Promise<Permitted> {
+async function permitReview(home: string, identity: ProofIdentity, { spent, stop, finalRead, panel, counts, bypassCut, decision, permit, confirmations, mayConfirm }: ReviewCheck): Promise<Permitted> {
   const overBase = counts && spent >= capOf(permit.limits) ? { pastBudget: true as const } : {};
   if (decision?.mark === "👤") return overBase;
   if (!stop) {
@@ -291,7 +293,7 @@ async function permitReview(home: string, identity: ProofIdentity, { spent, stop
   }
   if (allowsOverride) throw new Error(agentDecides ? autoCeilingReached(identity, permit.limits, stop.next) : askUser(identity, `${ceilingLead(permit.limits)}.`, stop.next));
   const left = Math.max(0, confirmationReads - (confirmations ?? await confirmationsOf(home, identity)));
-  if (agentDecides && left && finalRead && !panel && decision?.mark === "🤖" && fromAncestor && await permit.confirmable?.()) {
+  if (agentDecides && left && finalRead && !panel && decision?.mark === "🤖" && mayConfirm && await permit.confirmable?.()) {
     await requireCut(home, identity, stop, permit);
     return { ...overBase, confirmation: true };
   }
@@ -371,7 +373,7 @@ async function startFinalRead(home: string, identity: ProofIdentity, base: strin
     if (unfinished) throw new Error("A review is unfinished. Finish it before a final read.");
     const quietRefresh = quiet && (readFrom === base || !quietMatch!.quiet.length);
     const stop = conflictRead || spent < cap ? undefined : carried ? budgetSpent(permit.limits) : quietRefresh ? undefined : fixesUnread(permit.limits, (latestOnHistory || latest).commit);
-    return { ...await permitReview(home, identity, { spent, stop, finalRead: true, panel: Boolean(stamping.panel), counts: !conflictRead, bypassCut: conflictRead || (quietRead && readFrom === base), decision, permit, confirmations, fromAncestor: base === latest.commit && Boolean(onHistory?.(base)) }), ...conflictRead ? { conflictRead: true as const } : {}, ...quietRead && readFrom === base ? { quietRead: true as const } : {}, from: readFrom };
+    return { ...await permitReview(home, identity, { spent, stop, finalRead: true, panel: Boolean(stamping.panel), counts: !conflictRead, bypassCut: conflictRead || (quietRead && readFrom === base), decision, permit, confirmations, mayConfirm: capturedBy === "hedge" && base === latest.commit && Boolean(onHistory?.(base)) }), ...conflictRead ? { conflictRead: true as const } : {}, ...quietRead && readFrom === base ? { quietRead: true as const } : {}, from: readFrom };
   };
   return reserveWeighed(reviews, lockBudget, snapshot, permitRead, async ({ dropping }, { conflictRead, quietRead, pastBudget, confirmation, from: readFrom }) => {
     await requireSamePin(identity, stamping.pin, stamping.pinNow);
@@ -536,7 +538,7 @@ export function requireChoice(answer: HeardAnswer, lead: string, [accept, declin
 }
 
 type RoundDecision = { decision?: Decision; recorded?: undefined } | { decision: DecisionMark; recorded: true };
-export type Reservation = ProofIdentity & { round: number | "final"; scope: string; base?: string; from?: string; forkBase?: string; pastBudget?: boolean; quietRead?: boolean; capturedBy?: CapturedBy; reviewer?: string; lastFailure?: string } & RoundDecision;
+export type Reservation = ProofIdentity & { round: number | "final"; scope: string; base?: string; from?: string; forkBase?: string; pastBudget?: boolean; quietRead?: boolean; confirmation?: boolean; capturedBy?: CapturedBy; reviewer?: string; lastFailure?: string } & RoundDecision;
 
 export const readReservation = (directory: string) => readJson<Reservation | undefined>(join(directory, "round.json"), undefined);
 
@@ -671,6 +673,7 @@ async function storeFindings(directory: string, identity: ProofIdentity, round: 
   const reservation = await readJson<Reservation | undefined>(join(directory, "round.json"), undefined);
   if (!reservation) throw new Error(`Review round ${round} is not reserved. Reserve it with review-start first`);
   if (reservation.commit !== identity.commit) throw new Error(`Round ${round} reviews ${reservation.commit}. Pass --commit ${short(reservation.commit)}, or reserve a round for this commit`);
+  if (capturedBy === "author" && reservation.confirmation) throw new Error(`A confirmation read takes only the findings Hedge captures. Run hedge proof review again to retry ${reviewLabel(String(round))}`);
   const destination = join(directory, "findings.md");
   if (!(await sameContent(destination, bytes))) {
     const temporary = join(directory, ".findings-" + crypto.randomUUID());
