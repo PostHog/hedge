@@ -60,9 +60,7 @@ export function profileMembers(env: Env): Pick<ProfileFile, "hub" | "devboxes" |
 }
 
 export function withoutMacNodes(names: string[], env: Env = Bun.env): string[] {
-  let members: Pick<ProfileFile, "hub" | "devboxes" | "systems">;
-  try { members = profileMembers(env); }
-  catch { return names; }
+  const members = profileMembers(env);
   return names.filter((name) => !isMacMember(members, name));
 }
 
