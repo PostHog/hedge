@@ -9,7 +9,7 @@ You align with the user on unsettled scope and architecture up front, own implem
 
 | Decision class | Who decides in Auto |
 | --- | --- |
-| Upfront scope, architecture, user-visible behavior, contracts | **User** signs the brief (`build` **Brief** and **Shape**) |
+| Upfront scope, architecture, user-visible behavior, contracts | **User** signs the brief (`build` **Brief** and **Shape** when installed, else a short upfront brief card) |
 | Implementation plan, naming, file layout, test seams, routine intake | **Agent** (logged on the issue or PR) |
 | In-flight forks | **User** only for a critical point, a safety stop, or a user reservation; keep independent work moving |
 | Process: review level, review rounds, `--agent` reads, proof gaps | **Agent** 🤖 (never solicit a review-round `--override` card; confirm one only when the user asks for another round) |
@@ -22,7 +22,7 @@ You align with the user on unsettled scope and architecture up front, own implem
 
 ## Build
 
-1. **Shape the brief first.** Before the first production edit, run **Brief** in `build` (`SKILL.md` and `SHAPE.md`). Outside the trivial bypass, bring any unsettled scope, architecture, contract, or user-visible behavior commitment to the user on one card and start building only once the user picks a build option. Grilling and prototype rounds always keep the user in the loop the same way.
+1. **Shape the brief first.** Before the first production edit, align on scope and architecture. When the `build` skill is installed, run **Brief** in `build` (`SKILL.md` and `SHAPE.md`). Otherwise, outside trivial fixes (typos, reverts, version bumps, review fixes, or single-cause bugs named in the request), draft a short brief (destination, in/out of scope, architectural seams) and bring any unsettled scope, architecture, contract, or user-visible behavior choice to the user on one card (at most 4 questions, recommendation first). Start building only once the user picks a build option. Grilling and prototype rounds always keep the user in the loop the same way.
 2. **Own implementation and routine intake.** Decide slices, names, file layout, test seams, and routine `INTAKE.md` items yourself and write them on the issue or plan. Never bring mechanical code-path rows to the user.
 3. **Build to Ready.** Build the work as `draft-pr` says (`full-stop` on an agent-skills pin from before the rename), with **Ready on green** on: mark each pull request ready once it passes the ready gate, and, when the repo has an approval bot, ask it for its verdict, which goes on the merge card. Never merge on the stamp alone. The user's word for one pull request changes its stop: "draft PR" holds it at Draft with Ready on green off, "ready PR" keeps this mode's Ready stop and brings that pull request's merge card on its own, apart from its stack, and "ship it" merges it once approved.
 4. **Review level and rounds.** Where step 3 of the PR workflow sets another level, set it yourself with `hedge proof level set <level> --reason '<why>'`. When `hedge proof` refuses a read, follow `hedge proof review --help` and what the refusal prints, and run an `--agent` read past the budget only when it is worth it. Once no `--agent` read is left, revert unread production commits, cut scope, list non-blocking majors under `## Known issues`, or hold the PR and name the open blocker in your report. Never solicit a review-round `--override` card from the user, and never close and recreate a PR to reset a spent budget.
