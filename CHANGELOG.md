@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+### get.sh installs Hedge on every Mac
+
+- The macOS stop and its preview switch are gone. On a Mac,
+  `curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | sh`
+  installs Hedge and runs `hedge setup`, as on Linux. `-- --dry-run` and
+  every other flag for `hedge` after `--` work as on Linux.
+- On a Mac that ran Fleet, `get.sh` keeps its stop: it stops and turns off
+  Fleet's launchd jobs, installs nothing, and says that Hedge does not move
+  an earlier Fleet on a Mac yet. It still leaves Hedge's own `dev.hedge.*`
+  jobs alone. `fleet` on a Mac says the same. When it cannot list the
+  launchd jobs or read `~/Library/LaunchAgents`, it cannot rule out Fleet,
+  so it stops and installs nothing.
+- On a Mac, `get.sh` never copies Fleet's setup, never stops Fleet's other
+  pieces, never relinks Fleet's `~/.local/bin/fleet`, and never applies a
+  Fleet copy that an earlier run left pending.
+- On a Mac, `hedge update`, `hedge apply`, and `hedge refresh` name plain
+  `get.sh` in their messages and no longer call Hedge on a Mac a preview. For
+  a profile in a Fleet path, they say that Hedge does not move an earlier
+  Fleet on a Mac yet, and name no `get.sh`.
+- The setup guide's Mac path is no longer marked as a preview. Its Coder path
+  no longer stops an earlier Fleet on the Mac: it leaves Fleet as it is.
+
 ### The hub reports cost per thread
 
 - `hedge cost report [--day <UTC day>] [--json]` on the hub joins the day's
@@ -565,10 +587,8 @@
 
 ### get.sh installs Hedge on a Mac, as a preview
 
-- On a Mac, `get.sh` goes past its stop only with `HEDGE_MAC_PREVIEW=1`, set
-  on the shell side of the pipe:
-  `curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | HEDGE_MAC_PREVIEW=1 sh`.
-  It then installs Bun and the engine, puts `hedge` on the login shell's
+- On a Mac, `get.sh` goes past its stop only with a preview switch, an
+  environment variable set on the shell side of the pipe. It then installs Bun and the engine, puts `hedge` on the login shell's
   `PATH`, and runs `hedge setup`. It needs the T3 Code app's `t3` on the
   Mac already.
 - Behind the switch, `get.sh` checks Apple's Command Line Tools through

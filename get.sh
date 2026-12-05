@@ -36,12 +36,27 @@ for arg in "$@"; do [ "$arg" != --dry-run ] || preview=1; done
 
 [ "$(id -u)" -ne 0 ] || fail "run this as your login user, without sudo."
 
+fleet_on_mac() {
+  unsure="so it cannot rule out an earlier Fleet on this Mac, and it installed nothing"
+  for dir in "$HOME/Library" "$HOME/Library/LaunchAgents"; do
+    if [ -e "$dir" ] || [ -L "$dir" ]; then
+      [ -d "$dir" ] && [ -r "$dir" ] && [ -x "$dir" ] || fail "get.sh could not read $dir, $unsure. Make it a folder you can read, then run $rerun again."
+    fi
+  done
+  listed=$(launchctl list 2>/dev/null) || fail "launchctl list failed, $unsure. Run launchctl list to see why, then run $rerun again."
+  old_jobs=$({
+    for plist in "$HOME"/Library/LaunchAgents/*.plist; do { [ -e "$plist" ] || [ -L "$plist" ]; } && basename "$plist" .plist; done
+    printf '%s\n' "$listed" | cut -f 3-
+  } | grep -E '^(dev[.]fleet|com[.]fleet)[.][A-Za-z0-9._-]+$' | sort -u) || fail "get.sh could not sort the launchd jobs on this Mac, $unsure. Run $rerun again."
+  [ -z "$old_jobs" ] || return 0
+  for old in .config/fleet .local/state/fleet .local/share/fleet .local/share/fleet-cli-proxy .local/share/fleet-hub-https .local/share/fleet-mcphub .ssh/fleet_ed25519 .ssh/fleet_ed25519.pub .ssh/fleet-allowed-signers .ssh/fleet-coder-git.pub .ssh/fleet-peers.conf; do
+    if [ -e "$HOME/$old" ] || [ -L "$HOME/$old" ]; then return 0; fi
+  done
+  return 1
+}
+
 retire_mac_jobs() {
   uid=$(id -u)
-  old_jobs=$({
-    for plist in "$HOME"/Library/LaunchAgents/*.plist; do [ -e "$plist" ] && basename "$plist" .plist; done
-    launchctl list 2>/dev/null | cut -f 3-
-  } | grep -E '^(dev[.]fleet|com[.]fleet)[.][A-Za-z0-9._-]+$' | sort -u)
   if [ -n "$preview" ]; then
     while IFS= read -r label; do
       [ -z "$label" ] || say "This is a preview, so Hedge did not stop or turn off the launchd job $label of an earlier Fleet. Without --dry-run, get.sh stops it and turns it off."
@@ -85,14 +100,13 @@ EOF_JOBS
 os=$(uname -s)
 rerun=get.sh
 [ "$os" != Darwin ] || rerun="the same command"
-if [ "$os" = Darwin ] && [ "${HEDGE_MAC_PREVIEW:-}" != 1 ]; then
-  for arg in "$@"; do [ "$arg" = --dry-run ] || fail "on a Mac, get.sh takes only --dry-run after --, not $arg."; done
+if [ "$os" = Darwin ] && fleet_on_mac; then
+  for arg in "$@"; do [ "$arg" = --dry-run ] || fail "on a Mac that ran Fleet, get.sh takes only --dry-run after --, not $arg."; done
   retire_mac_jobs
-  say "Hedge runs on cloud boxes, not on a Mac. Your Mac only runs the T3 Code app. To set up your hub, follow https://posthog.github.io/hedge/#start"
+  say "Hedge does not move an earlier Fleet on a Mac yet, so get.sh installed nothing here. To set up Hedge on a Linux machine instead, follow https://posthog.github.io/hedge/#start"
   [ -n "$old_jobs" ] || exit 1
   exit 0
 fi
-[ "$os" != Darwin ] || retire_mac_jobs
 
 engine_slug=PostHog/hedge
 default_engine_dir=$HOME/.local/share/hedge/engine
@@ -392,7 +406,7 @@ if [ "$os" = Darwin ]; then
   has bun || direct_bun
   ended tools
 else
-  [ "$os" = Linux ] || fail "Hedge runs on Linux, and on macOS as a preview, not on $os."
+  [ "$os" = Linux ] || fail "Hedge runs on Linux and macOS, not on $os."
   for tool in curl git tar sha256sum python3; do has "$tool" || fail "install $tool first."; done
   has gh || linux_gh
   has bun || direct_bun
@@ -414,20 +428,20 @@ say "Engine ready at $ref in $engine_dir."
 machine="$HOME/.config/hedge/machine.json"
 pending="$HOME/.local/state/hedge/fleet-apply-pending"
 renamed=
-[ "${launcher##*/}" != hedge ] || [ -n "$preview" ] || renamed=1
+[ "$os" = Darwin ] || [ "${launcher##*/}" != hedge ] || [ -n "$preview" ] || renamed=1
 if [ -n "$renamed" ]; then
   sh "$launcher" retire-fleet || fail "Fleet may still run, so Hedge copied and applied nothing. Stop each piece named above by hand, then run $rerun again."
   [ -e "$machine" ] || : >"$pending"
   sh "$launcher" import-fleet || fail "could not copy the setup from before the rename."
   grep -q '"profileDir"' "$machine" 2>/dev/null || rm -f "$pending"
 fi
-[ -n "$preview" ] || link_command fleet
+[ -n "$preview" ] || [ "$os" = Darwin ] || link_command fleet
 
 [ -z "$install_only" ] || exit 0
 
 if [ -n "$preview" ]; then
-  say "This is a preview, so Hedge did not copy or stop the setup from before the rename. Without --dry-run, get.sh stops each piece of Fleet named below before it applies."
-  if [ "${launcher##*/}" != hedge ]; then :
+  [ "$os" = Darwin ] || say "This is a preview, so Hedge did not copy or stop the setup from before the rename. Without --dry-run, get.sh stops each piece of Fleet named below before it applies."
+  if [ "$os" = Darwin ] || [ "${launcher##*/}" != hedge ]; then :
   elif grep -qF 'retire-fleet [--dry-run]' "$engine_dir/src/cli.ts"; then sh "$launcher" retire-fleet --dry-run || exit $?
   else say "The engine at $ref cannot list Fleet without stopping it, so this preview does not name what still runs."
   fi
@@ -441,7 +455,7 @@ if [ -n "$profile" ]; then
   [ -n "$preview" ] || rm -f "$pending"
   exit 0
 fi
-if [ -e "$pending" ] && [ $# -eq 0 ]; then
+if [ "$os" != Darwin ] && [ -e "$pending" ] && [ $# -eq 0 ]; then
   sh "$launcher" apply || exit $?
   rm -f "$pending"
   exit 0
