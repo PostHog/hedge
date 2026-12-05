@@ -18,8 +18,7 @@
   👤 route.
 - The merge hook counts the 🤖 override only at its head, only in the thread
   that recorded it, only while that thread's grant is mode full, and only
-  after `hedge proof gate` ran and failed at that head. It reads the check
-  thread and CI again. A proof the user keeps owed, or their "Keep it open",
+  after `hedge proof gate` ran and failed at that head. It reads CI again. A proof the user keeps owed, or their "Keep it open",
   still holds the pull request. On a dream pull request the override counts
   only in a thread the user granted mode full itself. A push leaves it
   behind. A merge card at that head counts the override as the gate pass.

@@ -46,7 +46,7 @@ thread the user granted mode full, its own grant or one it inherits, the agent r
 started itself, whose latest run completed with a final answer that is exactly the line
 "Approve <owner/repo>#<n> at <full head sha>", from the model family that did not write the PR. Record it only at the PR's head on GitHub and over green CI. The
 merge gate counts a 🤖 override only at its head, only in the thread that recorded it, only while that thread's
-grant is mode full, and only after hedge proof gate ran and failed there; it reads the check thread and CI again,
+grant is mode full, and only after hedge proof gate ran and failed there; it reads CI again,
 and a proof the user keeps owed or their "Keep it open" still holds the PR. Modes auto and supervised, and a
 repository grant alone, refuse it: ask the user. With --class merge and --condition '<full head sha>: merge card', the user's 👤 choice of "${mergeCardChoice}"
 on a merge card, which asks exactly "Merge [<owner/repo>#<n>](https://github.com/<owner/repo>/pull/<n>) at <full head sha>?",

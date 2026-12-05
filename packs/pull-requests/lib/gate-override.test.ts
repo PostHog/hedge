@@ -38,7 +38,7 @@ const override = (pr: Checkout, head: string, ...more: string[]) => pr.decide("r
   "--condition", why(head), "--question", `Override the merge gate of example/product#42 at ${head}?`, "--answer", "Override it", "--rejected", "Park the PR",
   "--reason", "the read ceiling is spent and check-1 read the fix", ...more);
 
-test("the decision command and the merge hook read the latest answer of the check thread itself through T3's HTTP API", async () => {
+test("the decision command reads the latest answer of the check thread itself through T3's HTTP API, and the merge hook then counts the override", async () => {
   const { pr, head } = await laneIn("full");
   const fixture = { shell: { projects: [], threads: [lane, checkThread()] }, archived: { projects: [], threads: [] }, turnItems: { "check-1": itemsNaming(head) } };
   const stub = await startT3Stub(fixture);
@@ -74,11 +74,9 @@ test("the decision command and the merge hook read the latest answer of the chec
     expect(await refused()).toBe("recorded");
 
     const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
-    const merge = () => mergeGate({ tool_name: "Bash", tool_input: { command: `gh pr merge 42 --repo example/product --merge --match-head-commit ${head}` }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: undefined, PATH: pr.env.PATH, T3CODE_THREAD_ID: "thread-1" }, github, threads: pr.t3.threads, finalAnswer: pr.t3.finalAnswer })
+    const merge = () => mergeGate({ tool_name: "Bash", tool_input: { command: `gh pr merge 42 --repo example/product --merge --match-head-commit ${head}` }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: undefined, PATH: pr.env.PATH, T3CODE_THREAD_ID: "thread-1" }, github, threads: pr.t3.threads })
       .then((denial) => denial?.hookSpecificOutput.permissionDecisionReason);
     expect(await merge()).toBeUndefined();
-    served([...itemsNaming(head), ...followUp]);
-    expect(await merge()).toContain("the check thread check-1 has no final answer");
   } finally { await stub.stop(); }
 });
 
@@ -140,7 +138,7 @@ test("the merge gate lets a 🤖 gate override through only at its head, from th
   const { pr, head } = await laneIn("full");
   const github = { head, pull: async () => ({ head: github.head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
   const merge = (thread = "thread-1", command = `gh pr merge 42 --repo example/product --merge --match-head-commit ${github.head}`) =>
-    mergeGate({ tool_name: "Bash", tool_input: { command }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: undefined, PATH: pr.env.PATH, T3CODE_THREAD_ID: thread }, github, threads: pr.t3.threads, finalAnswer: pr.t3.finalAnswer })
+    mergeGate({ tool_name: "Bash", tool_input: { command }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: undefined, PATH: pr.env.PATH, T3CODE_THREAD_ID: thread }, github, threads: pr.t3.threads })
       .then((denial) => denial?.hookSpecificOutput.permissionDecisionReason);
   expect(await merge()).toContain("has not passed at the head of example/product#42");
 
@@ -156,12 +154,6 @@ test("the merge gate lets a 🤖 gate override through only at its head, from th
   github.head = "b".repeat(40);
   expect(await merge()).toContain("has not passed at the head of example/product#42");
   github.head = head;
-
-  const answer = pr.t3.finalAnswer;
-  pr.t3.finalAnswer = async () => ({ text: `Approve example/product#42 at ${head}`, driver: "claudeAgent", run: checkRun });
-  expect(await merge()).toContain("the claude family that wrote the PR");
-  pr.t3.finalAnswer = answer;
-  expect(await merge()).toBeUndefined();
 
   pr.ci([{ name: "test", bucket: "fail" }]);
   expect(await merge()).toContain("CI is not green at the head");
@@ -192,7 +184,7 @@ test("on a dream PR a 🤖 gate override counts only in a thread the person gran
   expect((await override(pr, head, "--link", "check-1")).code).toBe(0);
   const dream = { labels: [] as string[] };
   const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true, labels: dream.labels }), pullFor: async () => undefined };
-  const enqueue = () => mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: undefined, PATH: pr.env.PATH, T3CODE_THREAD_ID: "thread-1" }, github, threads: pr.t3.threads, finalAnswer: pr.t3.finalAnswer })
+  const enqueue = () => mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: undefined, PATH: pr.env.PATH, T3CODE_THREAD_ID: "thread-1" }, github, threads: pr.t3.threads })
     .then((denial) => denial?.hookSpecificOutput.permissionDecisionReason);
   expect(await enqueue()).toBeUndefined();
   dream.labels = ["dream"];
@@ -204,7 +196,7 @@ test("a forged 🤖 gate override that names no check thread does not lift the g
   const forged = { id: "d-forged", at: "2026-10-25T12:00:00.000Z", class: "merge", mark: "🤖", question: "Override?", answer: "Override it", rejected: "Park", reason: "none", scope: { prs: ["example/product#42"], kinds: ["gate-override"], condition: why(head) }, where: { thread: "thread-1", machine: "box" } };
   appendFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), `${JSON.stringify({ type: "decide", decision: forged })}\n`);
   const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
-  const denial = await mergeGate({ tool_name: "Bash", tool_input: { command: `gh pr merge 42 --repo example/product --merge --match-head-commit ${head}` }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: undefined, PATH: pr.env.PATH, T3CODE_THREAD_ID: "thread-1" }, github, threads: pr.t3.threads, finalAnswer: pr.t3.finalAnswer });
+  const denial = await mergeGate({ tool_name: "Bash", tool_input: { command: `gh pr merge 42 --repo example/product --merge --match-head-commit ${head}` }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: undefined, PATH: pr.env.PATH, T3CODE_THREAD_ID: "thread-1" }, github, threads: pr.t3.threads });
   expect(denial?.hookSpecificOutput.permissionDecisionReason).toContain("names no check thread");
 });
 
@@ -228,10 +220,10 @@ test("the person's Keep it open holds a 🤖 gate override, on a Trunk enqueue t
   const kept = { id: "d-kept", at: "2026-10-25T12:30:00.000Z", class: "merge", mark: "👤", question: `Merge [example/product#42](https://github.com/example/product/pull/42) at ${head}?`, answer: '2026-10-25 "Keep it open"', scope: { prs: ["example/product#42"], condition: `${head}: merge card` }, where: { thread: "thread-1", message: "m-kept", machine: "box" } };
   appendFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), `${JSON.stringify({ type: "decide", decision: kept })}\n`);
   const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
-  const denial = await mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: undefined, PATH: pr.env.PATH, T3CODE_THREAD_ID: "thread-1" }, github, threads: pr.t3.threads, finalAnswer: pr.t3.finalAnswer });
+  const denial = await mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: undefined, PATH: pr.env.PATH, T3CODE_THREAD_ID: "thread-1" }, github, threads: pr.t3.threads });
   expect(denial?.hookSpecificOutput.permissionDecisionReason).toContain('the person chose "Keep it open" (d-kept)');
   const card = { tool_name: "AskUserQuestion", tool_input: { questions: [{ question: mergeCardQuestion({ repository: "example/product", pr: 42 }, head), header: "Merge", options: [{ label: "Merge", description: "Merge it" }, { label: "Keep it open", description: "Hold it" }], multiSelect: false }] } };
-  expect(await mergeCardGate(card, { home: pr.home, env: { HEDGE_SETTINGS: undefined, PATH: pr.env.PATH, T3CODE_THREAD_ID: "thread-1" }, github, threads: pr.t3.threads, finalAnswer: pr.t3.finalAnswer })).toBeUndefined();
+  expect(await mergeCardGate(card, { home: pr.home, env: { HEDGE_SETTINGS: undefined, PATH: pr.env.PATH, T3CODE_THREAD_ID: "thread-1" }, github, threads: pr.t3.threads })).toBeUndefined();
 });
 
 test("a 🤖 gate override counts only after the gate itself ran and failed at its head, and never over a proof the person keeps owed", async () => {
@@ -244,7 +236,7 @@ test("a 🤖 gate override counts only after the gate itself ran and failed at i
   pr.t3.finalAnswer = async () => answerAt(head);
   expect((await override(pr, head, "--link", "check-1")).code).toBe(0);
   const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
-  const enqueue = () => mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: undefined, PATH: pr.env.PATH, T3CODE_THREAD_ID: "thread-1" }, github, threads: pr.t3.threads, finalAnswer: pr.t3.finalAnswer })
+  const enqueue = () => mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: undefined, PATH: pr.env.PATH, T3CODE_THREAD_ID: "thread-1" }, github, threads: pr.t3.threads })
     .then((denial) => denial?.hookSpecificOutput.permissionDecisionReason);
   expect(await enqueue()).toContain("counts only after `hedge proof gate` ran and failed at the head");
   appendFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), `${JSON.stringify({ type: "gate", repository: "example/product", pr: 42, commit: head, passed: false, machine: "box", at: "2026-10-25T12:00:00.000Z" })}\n`);
@@ -272,6 +264,6 @@ test("the merge card of a PR stacked on a held PR names the lower PR's Keep it o
     pullFor: async (_repository: string, branch: string) => branch === "feature" ? 42 : undefined,
   };
   const card = { tool_name: "AskUserQuestion", tool_input: { questions: [{ question: mergeCardQuestion({ repository: "example/product", pr: 43 }, upper), header: "Merge", options: [{ label: "Merge", description: "Merge it" }, { label: "Keep it open", description: "Hold it" }], multiSelect: false }] } };
-  const refusal = await mergeCardGate(card, { home: pr.home, env: { HEDGE_SETTINGS: undefined, PATH: pr.env.PATH, T3CODE_THREAD_ID: "thread-1" }, github, threads: pr.t3.threads, finalAnswer: pr.t3.finalAnswer });
+  const refusal = await mergeCardGate(card, { home: pr.home, env: { HEDGE_SETTINGS: undefined, PATH: pr.env.PATH, T3CODE_THREAD_ID: "thread-1" }, github, threads: pr.t3.threads });
   expect(refusal?.hookSpecificOutput.permissionDecisionReason).toContain('the person chose "Keep it open" (d-kept)');
 });

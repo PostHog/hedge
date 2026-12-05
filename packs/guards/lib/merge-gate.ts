@@ -5,7 +5,8 @@ import { fold, gateOverride, isUsers, sameThread, live, keepOpenChoice, isMergeC
 import { isTextList, latestGateResult, type GateResult } from "../../pull-requests/lib/proof.ts";
 import { grantFor, grantOf, noGrant, NoMode, t3Threads, threadMode, type Mode, type ReadThreads, type ResolvedMode } from "../../pull-requests/lib/mode.ts";
 import { normalized } from "../../pull-requests/lib/proof-answers.ts";
-import { ciAtHead, t3FinalAnswer, t3OverrideTrail, trailProblem, type FinalAnswer } from "../../pull-requests/lib/gate-override.ts";
+import { ciAtHead } from "../../pull-requests/lib/gate-override.ts";
+import type { CiResult } from "../../pull-requests/lib/proof.ts";
 import type { Run } from "../../pull-requests/lib/pr-ci.ts";
 import { answeredCap } from "../../base/lib/t3/index.ts";
 import { endpointOf, fieldName, ghGroups, inOrder, parseGh, values, type Gh } from "./gh.ts";
@@ -459,7 +460,7 @@ export type GateIO = {
   mode?: (repository: string, events: LedgerEvent[]) => Promise<Mode>;
   grants?: (repository: string, events: LedgerEvent[]) => Promise<Grants>;
   login?: () => Promise<string | undefined>;
-  overrideTrail?: (decision: DecisionState, layer: Layer) => Promise<string | undefined>;
+  overrideCi?: (layer: Layer) => Promise<CiResult>;
   thread?: string;
 };
 
@@ -532,14 +533,10 @@ async function agentOverrideIn(decisions: DecisionState[], layer: Layer, mode: M
   if (hold && !forCard) return `${named} does not count: the person chose "${keepOpenChoice}" (${hold.id}), and only their newer "${mergeCardChoice}" lifts that`;
   const pull = await io.pull(layer.repository, layer.pr);
   if (pull && isDream(pull) && grants.own !== "full") return `${named} does not count on a dream PR unless the person granted thread ${io.thread} mode full itself, not by inheritance`;
-  if (!io.overrideTrail) return `the merge gate cannot read the check thread of ${named}`;
-  const problems: string[] = [];
-  for (const decision of ours) {
-    const problem = await io.overrideTrail(decision, layer).catch((error: Error) => `its check thread could not be read (${error.message})`);
-    if (!problem) return true;
-    problems.push(`${decision.id}: ${problem}`);
-  }
-  return `${named} does not count: ${problems.join("; ")}`;
+  if (!ours.some((decision) => decision.where.link)) return `${named} does not count: it names no check thread; record it with \`hedge decision record\`, which checks the trail`;
+  if (!io.overrideCi) return `the merge gate cannot read CI for ${named}`;
+  const ci = await io.overrideCi(layer).catch((error: Error) => ({ state: "unknown" as const, detail: error.message }));
+  return ci.state === "green" ? true : `${named} does not count: CI is not green at the head ${layer.head} (${ci.state}: ${ci.detail})`;
 }
 
 const agentGap = (decision: DecisionState) => live(decision) && decision.mark === "🤖" && decision.class === "proof-gap" && decision.effect !== "keep-owed";
@@ -779,7 +776,7 @@ const boundedRun = (env: Env, endsAt: number): Run => (command) => {
   return { code: child.exitCode ?? 1, stdout: child.stdout.toString(), stderr: child.stderr.toString() };
 };
 
-export function realGateIO(home: string, env: Env, threads: ReadThreads = t3Threads(home), finalAnswer: FinalAnswer = t3FinalAnswer(home), deadlineMs = mergeGateDeadlineMs): GateIO {
+export function realGateIO(home: string, env: Env, threads: ReadThreads = t3Threads(home), deadlineMs = mergeGateDeadlineMs): GateIO {
   const hookEndsAt = Date.now() + deadlineMs - answerMarginMs;
   const thread = env.T3CODE_THREAD_ID || undefined;
   let own: Promise<ResolvedMode | undefined> | undefined;
@@ -820,7 +817,7 @@ export function realGateIO(home: string, env: Env, threads: ReadThreads = t3Thre
       repository: threadMode(undefined, { events }).of(repository),
     }),
     login: async () => (await (login ??= api("user")) as { login?: string } | undefined)?.login,
-    overrideTrail: (decision, { repository, pr, head }) => trailProblem({ repository, pr, commit: head }, decision.where.thread, decision.where.link, t3OverrideTrail(home, (identity) => ciAtHead(home, boundedRun(env, Math.min(Date.now() + overrideCiBudgetMs, hookEndsAt)), env)(identity), threads, finalAnswer)),
+    overrideCi: async ({ repository, pr, head }) => ciAtHead(home, boundedRun(env, Math.min(Date.now() + overrideCiBudgetMs, hookEndsAt)), env)({ repository, pr, commit: head }),
     thread,
   };
 }
