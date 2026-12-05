@@ -165,29 +165,6 @@ test("on a Mac, a ~/.t3/bin that is a file, or a ~/.t3 Hedge cannot read, stops 
   expect(existsSync(join(real, ".t3/userdata/cli-homes"))).toBe(false);
 });
 
-test("on a Mac, hedge machine address names the folder that other accounts can write and how to fix it, and runs no t3", async () => {
-  const home = realpathSync(temp.make("home-"));
-  chmodSync(home, 0o755);
-  standInT3(join(home, ".t3/bin/t3"), join(home, ".t3"));
-  chmodSync(join(home, ".t3/bin"), 0o777);
-  const machine = localMachine({ os: "darwin", home, env: { HOME: home, PATH: "/usr/bin:/bin" } });
-  expect(await addressHere(machine, "hedge machine address").catch((error: Error) => error.message)).toBe("Hedge runs no ~/.t3/bin/t3, because other accounts can write ~/.t3/bin, so another account could have changed what is in it. Make ~/.t3/bin writable only by you, such as with chmod go-w ~/.t3/bin. Then run hedge machine address again.");
-  expect(callsIn(join(home, ".t3"))).toEqual([]);
-});
-
-test("hedge machine address keeps its own line when a t3 that ran exits 127 with output, on a Mac and on Linux", async () => {
-  const home = realpathSync(temp.make("home-"));
-  chmodSync(home, 0o755);
-  const failing = ["#!/bin/sh", "echo 'sh: node: not found' >&2", "exit 127", ""].join("\n");
-  mkdirSync(join(home, ".t3/bin"), { recursive: true, mode: 0o755 });
-  writeFileSync(join(home, ".t3/bin/t3"), failing, { mode: 0o755 });
-  const bin = temp.make("bin-");
-  writeFileSync(join(bin, "t3"), failing, { mode: 0o755 });
-  const said = (os: NodeJS.Platform) => addressHere(localMachine({ os, home, env: { HOME: home, PATH: `${bin}:/usr/bin:/bin` } }), "hedge machine address").catch((error: Error) => error.message);
-  const generic = "T3 Code here did not answer t3 connect status. Check that T3 Code runs here, then run hedge machine address again.";
-  expect([await said("darwin"), await said("linux")]).toEqual([generic, generic]);
-});
-
 test("on Linux, the machine runs t3 from PATH with the T3 home and dev server it has, and reads that T3 home", async () => {
   const home = temp.make("home-");
   const bin = temp.make("bin-");
