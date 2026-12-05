@@ -785,17 +785,20 @@ describe("the Own-account balancing workflow", () => {
       expect(await said(routedHome(true), ["claude-sonnet-5-5"])).toEqual({ code: 0, line: `Claude Code on this Mac reaches the hub's model proxy at ${proxyUrl}.` });
     });
 
-    test("its check runs the key command as Claude Code does, with the environment of Claude's settings over the shell's", async () => {
-      const home = routedHome(true);
+    test("its check runs the key command in a fixed environment that holds no setting of the person's, so the shell's own route never fails the launcher", async () => {
+      const home = routedHome(true, { ...routedClaude, env: { ...routedClaude.env, OTEL_EXPORTER_OTLP_HEADERS: "authorization=not-a-real-secret" } });
       writeFileSync(join(home, ".local/share/hedge/engine/hedge"), `[ "$ANTHROPIC_BASE_URL" = "${proxyUrl}" ] || exit 1\n${engineWithKey}`);
       const shell = { ANTHROPIC_BASE_URL: "https://gateway.example.com" };
       const { machine, printed } = macProxy(home, ["claude-sonnet-5-5"]);
+      const argvs: string[][] = [];
       const run = async (argv: string[]) => {
+        argvs.push(argv);
         const ran = Bun.spawnSync(argv, { env: { HOME: home, PATH: Bun.env.PATH, ...shell } });
         return { code: ran.exitCode, stdout: ran.stdout.toString(), stderr: ran.stderr.toString() };
       };
       expect(await cliProxy("check", { ...machine, env: shell, run }, "claude")).toBe(0);
       expect(printed).toEqual([`Claude Code on this Mac reaches the hub's model proxy at ${proxyUrl}.`]);
+      expect(argvs.flat().filter((arg) => arg.includes("not-a-real-secret"))).toEqual([]);
     });
 
     const providerSwitches = ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD", "CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_GATEWAY"];
@@ -902,9 +905,14 @@ describe("the Own-account balancing workflow", () => {
         const { claude, codex } = await both(env);
         expect([claude.code, codex.code]).toEqual([1, 1]);
       }
-      for (const env of [{ HTTP_PROXY: proxy, NO_PROXY: "example.com, 127.0.0.1" }, { HTTP_PROXY: proxy, NO_PROXY: "127.0.0.1", no_proxy: "127.0.0.1" }, { HTTPS_PROXY: proxy }, { HTTP_PROXY: "" }] as Record<string, string>[]) {
+      for (const env of [{ HTTP_PROXY: proxy, NO_PROXY: "example.com, 127.0.0.1" }, { HTTP_PROXY: proxy, NO_PROXY: "127.0.0.1", no_proxy: "127.0.0.1" }, { HTTPS_PROXY: proxy, NO_PROXY: "127.0.0.1" }, { HTTP_PROXY: "" }] as Record<string, string>[]) {
         const { claude, codex } = await both(env);
         expect([claude.code, codex.code]).toEqual([0, 0]);
+      }
+      for (const name of ["HTTPS_PROXY", "https_proxy"]) {
+        const { claude, codex } = await both({ [name]: proxy });
+        expect(claude).toEqual({ code: 1, line: `Claude Code on this Mac would send the hub's key through another proxy: ${name} in ~/.claude/settings.json or the environment Hedge runs in covers 127.0.0.1. Add 127.0.0.1 to NO_PROXY and no_proxy, then run hedge cli-proxy check.` });
+        expect(codex.code).toBe(0);
       }
       expect((await both({}, { HTTP_PROXY: proxy })).claude.code).toBe(1);
       const widened = await both({ HTTP_PROXY: proxy, NO_PROXY: "127.0.0.1,localhost", HEDGE_CALLER_NO_PROXY: JSON.stringify({ NO_PROXY: "a.invalid" }) });
@@ -953,6 +961,7 @@ describe("the Own-account balancing workflow", () => {
       for (const agent of ["claude", "codex"] as const) {
         expect(await helper(routedHome(true), { HTTP_PROXY: "http://proxy.example.com:3128" }, agent)).toEqual({ printed: [], failure: `${stops[agent]}HTTP_PROXY in the agent's environment sends the hub's key through another proxy. Add 127.0.0.1 to NO_PROXY and no_proxy.` });
         expect(await helper(routedHome(true), { HTTP_PROXY: "http://proxy.example.com:3128", NO_PROXY: "127.0.0.1" }, agent)).toEqual(handed);
+        expect(await helper(routedHome(true), { HTTPS_PROXY: "http://proxy.example.com:3128" }, agent)).toEqual(agent === "claude" ? { printed: [], failure: `${stops.claude}HTTPS_PROXY in the agent's environment sends the hub's key through another proxy. Add 127.0.0.1 to NO_PROXY and no_proxy.` } : handed);
         expect((await helper(routedHome(true), { HTTP_PROXY: "http://proxy.example.com:3128", NO_PROXY: "*" }, agent)).failure).toContain("through another proxy");
         const widenedByHedge = { HTTP_PROXY: "http://proxy.example.com:3128", NO_PROXY: "127.0.0.1,localhost" };
         expect((await helper(routedHome(true), { ...widenedByHedge, HEDGE_CALLER_NO_PROXY: JSON.stringify({}) }, agent)).failure).toBe(`${stops[agent]}HTTP_PROXY in the agent's environment sends the hub's key through another proxy. Add 127.0.0.1 to NO_PROXY and no_proxy.`);

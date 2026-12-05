@@ -557,12 +557,11 @@ const notRouted: Record<Exclude<Routed, "routed">, (agent: Agent) => string> = {
   elsewhere: (agent) => `its settings in ${settingsFile[agent]} name another route, which Hedge keeps because you set it. Remove that override from your profile, or run hedge apply --adopt ${settingsFile[agent].slice(2)} to let Hedge set the route.`,
 };
 const launcherPath = ".local/bin/hedge";
-const asAgentRuns = async (home: string, agent: Agent) => (agent === "claude" ? Object.entries((await readClaude(home)).settings.env ?? {}).filter(([name]) => /^[A-Za-z_]\w*$/.test(name)).map(([name, value]) => `${name}=${String(value)}`) : []);
 const launcherGivesKey = async (machine: ProxyMachine, agent: Agent, key: string) => {
   const launcher = join(machine.home, launcherPath);
   const own = (await readIfThere(launcher).catch(() => undefined))?.startsWith("#!/bin/sh\n# Hedge\n") === true;
   if (!own) return false;
-  const ran = await machine.run(["env", ...(await asAgentRuns(machine.home, agent)), "sh", launcher, "cli-proxy", "key", agent]);
+  const ran = await machine.run(["env", `ANTHROPIC_BASE_URL=${proxyUrl}`, "NO_PROXY=127.0.0.1", "no_proxy=127.0.0.1", "sh", launcher, "cli-proxy", "key", agent]);
   return ran.code === 0 && ran.stdout.trim() === key;
 };
 const brokenLauncher = `the key command runs ~/${launcherPath}, which does not hand over this Mac's key. Move any other program there away, then run get.sh again.`;
@@ -581,7 +580,7 @@ function setIn(settingsEnv: Record<string, unknown>, env: Env, names: string[], 
   });
 }
 
-const loopbackProxies = ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"];
+const loopbackProxies: Record<Agent, string[]> = { codex: ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"], claude: ["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"] };
 const bypassLists = ["NO_PROXY", "no_proxy"];
 const exceptionsOf = (env: Env): Env => {
   try {
@@ -596,7 +595,7 @@ const bypassesLoopback = (env: Env) => {
   const lists = bypassLists.filter((name) => exceptions[name] !== undefined).map((name) => exceptions[name]!.split(",").map((entry) => entry.trim()));
   return lists.length > 0 && lists.every((list) => list.includes("127.0.0.1"));
 };
-const proxiedLoopback = (env: Env, where: string) => (bypassesLoopback(env) ? [] : loopbackProxies.filter((name) => given(env[name])).map((name) => `${name} in ${where}`));
+const proxiedLoopback = (env: Env, where: string, agent: Agent) => (bypassesLoopback(env) ? [] : loopbackProxies[agent].filter((name) => given(env[name])).map((name) => `${name} in ${where}`));
 
 const configDirs = { claude: "CLAUDE_CONFIG_DIR", codex: "CODEX_HOME" };
 const movedConfig = (agent: Agent, env: Env) => (env[configDirs[agent]] === undefined ? undefined : `${agentNames[agent]} on this Mac does not use the hub's model proxy: ${configDirs[agent]} in ${fromHedge} moves its settings away from ${settingsFile[agent]}, where Hedge sets the route. Unset ${configDirs[agent]}, then run hedge cli-proxy check.`);
@@ -610,14 +609,14 @@ const claudeEnv = (settingsEnv: Record<string, unknown>, env: Env): Env => ({ ..
 
 async function claudeOverrides(home: string, env: Env) {
   const settingsEnv = (await readClaude(home)).settings.env ?? {};
-  return { switches: setIn(settingsEnv, env, providerSwitches, switchedOn), credentials: setIn(settingsEnv, env, claudeCredentials, given), proxies: proxiedLoopback(claudeEnv(settingsEnv, env), `${settingsFile.claude} or ${fromHedge}`) };
+  return { switches: setIn(settingsEnv, env, providerSwitches, switchedOn), credentials: setIn(settingsEnv, env, claudeCredentials, given), proxies: proxiedLoopback(claudeEnv(settingsEnv, env), `${settingsFile.claude} or ${fromHedge}`, "claude") };
 }
 
 async function overridden(machine: ProxyMachine, agent: Agent): Promise<string | undefined> {
   const env = machine.env ?? {};
   const moved = movedConfig(agent, env);
   if (moved) return moved;
-  if (agent === "codex") return proxiedLoopback(env, fromHedge).length ? throughProxy("Codex", proxiedLoopback(env, fromHedge)) : undefined;
+  if (agent === "codex") return proxiedLoopback(env, fromHedge, "codex").length ? throughProxy("Codex", proxiedLoopback(env, fromHedge, "codex")) : undefined;
   const { switches, credentials, proxies } = await claudeOverrides(machine.home, env);
   return switches.length ? pastTheProxy(switches) : credentials.length ? ownCredential(credentials) : proxies.length ? throughProxy("Claude Code", proxies) : undefined;
 }
@@ -635,7 +634,7 @@ async function keyRefusal(home: string, env: Env, agent: Agent): Promise<string 
   if ((agent === "claude" || callsKeyCommand(claude?.settings.apiKeyHelper)) && (!claudeBases.length || claudeBases.some((base) => base !== proxyUrl))) return pastProxy(settingsFile.claude);
   if (Object.values(codex?.providers ?? {}).some((table) => callsKeyCommand(authCommand(table)) && isObject(table) && table.base_url !== `${proxyUrl}/v1`)) return pastProxy(settingsFile.codex);
   if (agent === "claude" && given(env.ANTHROPIC_UNIX_SOCKET)) return "ANTHROPIC_UNIX_SOCKET in the agent's environment sends the hub's key past the hub's model proxy. Unset it.";
-  const proxies = proxiedLoopback(env, "the agent's environment");
+  const proxies = proxiedLoopback(env, "the agent's environment", agent);
   if (proxies.length) return `${listed(proxies)} ${proxies.length > 1 ? "send" : "sends"} the hub's key through another proxy. Add 127.0.0.1 to NO_PROXY and no_proxy.`;
   return undefined;
 }
