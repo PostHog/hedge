@@ -9,25 +9,28 @@ export type Counts = ReturnType<typeof createCounts>;
 export function createCounts(now: () => number, log: (line: string) => unknown) {
   let tally = emptyTally();
   let hourStart = Math.floor(now() / hour) * hour;
-  const flushFinishedHour = () => {
+  const finishedLines: string[] = [];
+  const rollToCurrentHour = () => {
     const currentHour = Math.floor(now() / hour) * hour;
     if (currentHour === hourStart) return;
-    const finished = { hour: new Date(hourStart).toISOString(), ...tally };
+    finishedLines.push(JSON.stringify({ hour: new Date(hourStart).toISOString(), ...tally }));
     tally = emptyTally();
     hourStart = currentHour;
+  };
+  const write = (line: string) => {
     try {
-      void Promise.resolve(log(JSON.stringify(finished))).catch(() => undefined);
+      void Promise.resolve(log(line)).catch(() => undefined);
     } catch {
       return;
     }
   };
   const add = (key: Exclude<keyof Tally, "received">) => () => {
-    flushFinishedHour();
+    rollToCurrentHour();
     tally[key] += 1;
   };
   return {
     received(eventType: string) {
-      flushFinishedHour();
+      rollToCurrentHour();
       tally.received[eventType] = (tally.received[eventType] ?? 0) + 1;
     },
     duplicate: add("duplicates"),
@@ -36,6 +39,9 @@ export function createCounts(now: () => number, log: (line: string) => unknown) 
     dropped: add("dropped"),
     expired: add("expired"),
     slackRateLimited: add("slackRateLimited"),
-    flushFinishedHour,
+    writeFinishedHours() {
+      rollToCurrentHour();
+      for (const line of finishedLines.splice(0)) write(line);
+    },
   };
 }

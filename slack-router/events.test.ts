@@ -138,15 +138,17 @@ describe("routing Slack's events to hubs", () => {
     await one.slack.send(reactionAdded("T0000000001", "U0000000001"));
     one.clock.advance(45_000);
     await one.slack.send(inNewHour);
+    expect(one.logs).toEqual([]);
+    one.clock.advance(15_000);
     return one.logs.map((line) => JSON.parse(line));
   };
   const finishedHour = { hour: "2026-12-05T10:00:00.000Z", received: { reaction_added: 1 }, duplicates: 0, routed: 0, replayed: 0, dropped: 1, expired: 0, slackRateLimited: 0 };
 
-  test("an event in a new hour opens that hour's count before the sweep runs", async () => {
+  test("an event in a new hour counts in that hour, and only the sweep writes the log", async () => {
     expect(await rollsOverWith(appMention("T0000000001", "U0000000001"))).toEqual([finishedHour]);
   });
 
-  test("a rate-limit notice in a new hour opens that hour's count before the sweep runs", async () => {
+  test("a rate-limit notice in a new hour counts in that hour, and only the sweep writes the log", async () => {
     expect(await rollsOverWith({ type: "app_rate_limited", token: "unused", team_id: "T0000000001", minute_rate_limited: 1764932400, api_app_id: "A0000000001" })).toEqual([finishedHour]);
   });
 
@@ -157,6 +159,10 @@ describe("routing Slack's events to hubs", () => {
     const envelope = reactionAdded("T0000000001", "U0000000001");
     expect((await one.slack.send(envelope)).status).toBe(200);
     expect(await hub.next()).toMatchObject({ type: "event", id: envelope.event_id });
+    one.clock.advance(15_000);
+    const later = reactionAdded("T0000000001", "U0000000001");
+    expect((await one.slack.send(later)).status).toBe(200);
+    expect(await hub.next()).toMatchObject({ type: "event", id: later.event_id });
   });
 
   test("a log sink whose promise rejects at the hour's end loses no event", async () => {
@@ -166,6 +172,10 @@ describe("routing Slack's events to hubs", () => {
     const envelope = reactionAdded("T0000000001", "U0000000001");
     expect((await one.slack.send(envelope)).status).toBe(200);
     expect(await hub.next()).toMatchObject({ type: "event", id: envelope.event_id });
+    one.clock.advance(15_000);
+    const later = reactionAdded("T0000000001", "U0000000001");
+    expect((await one.slack.send(later)).status).toBe(200);
+    expect(await hub.next()).toMatchObject({ type: "event", id: later.event_id });
   });
 
   test("Slack's rate-limit notice is counted", async () => {

@@ -98,21 +98,30 @@ describe("a hub reconnects with its credential", () => {
   test("past 100 unproven sockets the router refuses another", async () => {
     const one = router();
     const pending = await Promise.all(Array.from({ length: 100 }, () => TestHub.connect(one.router.url)));
-    expect(TestHub.connect(one.router.url)).rejects.toThrow("refused");
+    expect((await fetch(new URL("/hub", one.router.url))).status).toBe(503);
     await pending[0]?.close();
     const after = await TestHub.connect(one.router.url);
     await Promise.all([after, ...pending].map((hub) => hub.close()));
   });
 
-  test("a handshake past its minute frees its slot and gets no challenge, even before the sweep runs", async () => {
+  test("a handshake past its minute gets no challenge, even before the sweep runs", async () => {
+    const one = router();
+    one.clock.advance(1_000);
+    const { credential, hub: owner } = await connectPairedHub(one, person);
+    await owner.close();
+    const late = await TestHub.connect(one.router.url, owner.keys);
+    one.clock.advance(60_000);
+    late.send({ type: "hello", credential, signingKey: owner.keys.signingKey });
+    expect(late.next()).rejects.toThrow("1008");
+    expect((await late.closed).code).toBe(1008);
+  });
+
+  test("a handshake past its minute frees its slot for a new socket, even before the sweep runs", async () => {
     const one = router();
     one.clock.advance(1_000);
     const pending = await Promise.all(Array.from({ length: 100 }, () => TestHub.connect(one.router.url)));
     one.clock.advance(60_000);
     const fresh = await TestHub.connect(one.router.url);
-    const [late] = pending;
-    late?.send({ type: "hello", credential: "unused", signingKey: late.keys.signingKey });
-    expect(late?.next()).rejects.toThrow("1008");
     await Promise.all([fresh, ...pending].map((hub) => hub.close()));
   });
 

@@ -38,7 +38,7 @@ export function startRouter(options: RouterOptions & { hostname?: string; port?:
     routes.sweep();
     hubs.sweep();
     events.sweep();
-    counts.flushFinishedHour();
+    counts.writeFinishedHours();
   });
   return {
     url: server.url,
