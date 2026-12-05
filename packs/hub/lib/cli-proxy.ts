@@ -543,10 +543,11 @@ const macOnly = (name: string, reason: string) => `${name} on this Mac uses only
 const macRefused = (hub: string, refusal: string) => `${refusal} Fetch the hub's current key over SSH with: ${fetchKey(hub)}`;
 const macReason = (hub: string, reason: string) => (reason === silent ? macSilent(hub) : /refuses this machine's key \(HTTP 40[13]\)/.test(reason) ? macRefused(hub, reason) : reason);
 const keyWaitMs = 3000;
+const otherProvider = ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"];
 type Routed = "routed" | "missing" | "elsewhere" | "unreadable";
 const routeState = (held: boolean, empty: boolean): Routed => (held ? "routed" : empty ? "missing" : "elsewhere");
 const macRouted: Record<Agent, (home: string) => Promise<Routed>> = {
-  claude: async (home) => readClaude(home).then(({ settings }) => routeState(settings.env?.ANTHROPIC_BASE_URL === proxyUrl && settings.apiKeyHelper === macKeyHelper, settings.env?.ANTHROPIC_BASE_URL === undefined && settings.apiKeyHelper === undefined), (): Routed => "unreadable"),
+  claude: async (home) => readClaude(home).then(({ settings }) => routeState(settings.env?.ANTHROPIC_BASE_URL === proxyUrl && settings.apiKeyHelper === macKeyHelper && !otherProvider.some((name) => settings.env?.[name] !== undefined && settings.env[name] !== "0" && settings.env[name] !== ""), settings.env?.ANTHROPIC_BASE_URL === undefined && settings.apiKeyHelper === undefined), (): Routed => "unreadable"),
   codex: async (home) => readCodex(home).then(({ text, config, providers }) => routeState(config.model_provider === codexProvider && Bun.deepEquals(providers?.[codexProvider], macCodexProviderTable), (text === undefined || parse(text).model_provider === undefined) && providers?.[codexProvider] === undefined), (): Routed => "unreadable"),
 };
 const settingsFile = { claude: "~/.claude/settings.json", codex: "~/.codex/config.toml" };
