@@ -155,9 +155,10 @@ function fakeServer(options: { up?: boolean; settings?: Record<string, unknown>;
       throw new Error(`unknown path ${path}`);
     },
   };
-  const server: T3Server = { answering: async () => state.up, session: (_home, work) => work(rpc) };
+  const sessions: string[] = [];
+  const server: T3Server = { answering: async () => state.up, session: (home, work) => (sessions.push(home), work(rpc)) };
   const tags = () => calls.map((call) => call.tag);
-  return { state, calls, tags, server };
+  return { state, calls, tags, server, sessions };
 }
 
 type Machine = { home?: string; bus?: { runtime: string; address: string }; t3?: boolean; service?: "installed" | "not installed" | "unavailable"; manager?: boolean; linger?: "yes" | "no" | ""; sudo?: boolean; originHead?: string; refs?: string[]; remotes?: string[]; gitBroken?: boolean; feed?: string; installFailures?: number; env?: Record<string, string>; reloadFailures?: number; restartFailures?: number; sudoRefusal?: string };
@@ -1697,7 +1698,7 @@ describe("T3 on a Mac", () => {
     const server = fakeServer({ projects: [join(home, "code")] });
     const adapter = t3Adapter({ run: realRunner({ PATH: "/usr/bin:/bin" }), server: server.server, user: "octo", uid: 1000, env: {} });
     const report = await apply(plan("darwin", base, [job("~/code")]), { home, adapters: [adapter] });
-    expect(server.calls).toEqual([]);
+    expect({ sessions: server.sessions, calls: server.calls }).toEqual({ sessions: [], calls: [] });
     expect(readdirSync(other).sort()).toEqual(["bin"]);
     expect(report.findings).toEqual([{ id: "t3:home", pack: "engine", say: "Hedge runs only the t3 command that the T3 Code app writes to ~/.t3/bin, and ~/.t3 is a link, so Hedge runs no t3. Hedge does not support a linked T3 home: keep it as it is and report it as a Hedge issue.", repair: "human" }]);
   });
@@ -1710,7 +1711,7 @@ describe("T3 on a Mac", () => {
     const server = fakeServer({ projects: [join(home, "code")] });
     const adapter = t3Adapter({ run: realRunner({ PATH: "/usr/bin:/bin" }), server: server.server, user: "octo", uid: 1000, env: {} });
     const report = await apply(plan("darwin", base, [job("~/code")]), { home, adapters: [adapter] });
-    expect(server.calls).toEqual([]);
+    expect({ sessions: server.sessions, calls: server.calls }).toEqual({ sessions: [], calls: [] });
     expect(readdirSync(join(home, ".t3")).sort()).toEqual(["bin"]);
     expect(report.findings).toEqual([{ id: "t3:home", pack: "engine", say: "Hedge runs no ~/.t3/bin/t3, because other accounts can write ~/.t3/bin and could have changed it. Make ~/.t3/bin writable only by you, such as with chmod go-w ~/.t3/bin, then delete ~/.t3/bin/t3 and open the T3 Code app once, so it writes a fresh t3 command.", repair: "human" }]);
   });
