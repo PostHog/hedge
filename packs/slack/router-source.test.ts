@@ -121,6 +121,7 @@ describe("the hub's connection to the router, in shadow", () => {
     expect((await router.slack.send(reaction("100.1"))).status).toBe(200);
     expect((await router.slack.send(reaction("100.2"))).status).toBe(200);
     await log.until((lines) => lines.filter((line) => line.includes("would start")).length === 2);
+    await Bun.sleep(0);
     stop.abort();
     await running;
 
@@ -128,6 +129,7 @@ describe("the hub's connection to the router, in shadow", () => {
     expect(starts.map((line) => line.replace(/^\S+ /, ""))).toEqual(["C1:100.1:reaction: would start a thread to find the cause", "C1:100.2: would start nothing: Slack does not show the owner's :t3code: there"]);
     expect(launched).toEqual([]);
     expect(slack.notReads().filter((method) => method !== "apps.connections.open")).toEqual([]);
+    expect(slack.method("reactions.get").map((call) => call.token)).toEqual([`Bearer ${saved.userToken}`, `Bearer ${saved.userToken}`]);
     const hub = await TestHub.connect(new URL(saved.router), await savedKeys(saved));
     expect(await hub.reconnect(saved.credential)).toEqual({ type: "ready" });
     const fresh = reaction("100.3");
@@ -406,7 +408,8 @@ describe("the hub's connection to the router, on", () => {
     const { deps, stop, launched } = listenDeps(home, clockRouter, slack.base, log, { sharedSource: "on" } as Partial<SlackCommandDeps>);
     const running = listen(deps);
     await log.until((lines) => lines.some((line) => line.endsWith(" connected")));
-    slack.send({ type: "reaction_added", user: person.user, reaction: "t3code", item: { type: "message", channel: "C1", ts: "100.1" }, event_ts: "1700000000.000200" });
+    const delivered = slack.send({ type: "reaction_added", user: person.user, reaction: "t3code", item: { type: "message", channel: "C1", ts: "100.1" }, event_ts: "1700000000.000200" });
+    await slack.until(() => slack.acked.includes(delivered));
     stop.abort();
     await running;
 
@@ -675,6 +678,23 @@ describe("the hub's connection to a router that misbehaves", () => {
 
     expect(admitted).toEqual([]);
     expect(log.lines.slice(0, 2)).toEqual(["shared Slack app: the router answered out of order; connecting again", `shared Slack app: could not connect to the router at ${router.router}; trying again`]);
+  });
+
+  test("stops at once when the service stops while a mark's check hangs, so the service can start again without waiting for the check", async () => {
+    const router = scripted((frame, send) => {
+      challenge(frame, send);
+      if (frame.type === "proof") [{ type: "ready" }, event("Ev1")].forEach(send);
+    });
+    const time = fakeTime();
+    let checking = () => {};
+    const checked = new Promise<void>((resolve) => (checking = resolve));
+    const { deps, stop } = await followDeps(router.router, { now: time.now, every: time.every, admit: () => (checking(), new Promise(() => {})) });
+    const following = followRouter(deps);
+    await checked;
+    stop.abort();
+
+    expect(await following).toBe("stopped");
+    expect(router.heard.filter((frame) => frame.type === "ack")).toEqual([]);
   });
 
   test("a superseded or re-paired hub ends its connection at once and does not connect again", async () => {

@@ -95,7 +95,7 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
   const stopWatching = deps.every(watch, 30_000);
   const stopped = () => {
     ended.abort();
-    void queue.then(() => socket.close());
+    socket.close();
   };
   deps.stop.addEventListener("abort", stopped);
   socket.addEventListener("ping" as keyof WebSocketEventMap, () => void (heard = now()));
@@ -123,7 +123,7 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
   return new Promise((resolve) => {
     let closed = false;
     settle = () => {
-      if (!closed || (waiting > 0 && !stalled())) return;
+      if (!closed || (waiting > 0 && !stalled() && !deps.stop.aborted)) return;
       stopWatching();
       resolve(session);
     };
