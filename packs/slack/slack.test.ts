@@ -1048,11 +1048,22 @@ describe("hedge slack-trigger manifest, check, and launch", () => {
     expect(manifest("Nora Example").settings.socket_mode_enabled).toBe(true);
   });
 
-  test("the shared router's Slack app asks for the same user scopes as a person's own app", async () => {
+  test("the shared router's Slack app is a person's own app but for its name, its events over HTTP, and reactions alone as user events", async () => {
     const child = Bun.spawn([process.execPath, join(repoRoot, "slack-router", "manifest.ts"), "https://router.example"], { stdout: "pipe", stderr: "pipe" });
     const [exit, stdout] = await Promise.all([child.exited, new Response(child.stdout).text()]);
     expect(exit).toBe(0);
-    expect(JSON.parse(stdout).oauth_config.scopes.user.toSorted()).toEqual(manifest("Nora Example").oauth_config.scopes.user.toSorted());
+    const own = manifest("Nora Example");
+    expect(JSON.parse(stdout)).toEqual({
+      ...own,
+      display_information: { name: "Hedge", description: "Passes your Slack reactions and mentions to your own Hedge hub." },
+      features: { bot_user: { display_name: "Hedge", always_online: false } },
+      oauth_config: { ...own.oauth_config, redirect_urls: ["https://router.example/slack/oauth/callback"] },
+      settings: {
+        ...own.settings,
+        event_subscriptions: { request_url: "https://router.example/slack/events", bot_events: own.settings.event_subscriptions.bot_events, user_events: ["reaction_added"] },
+        socket_mode_enabled: false,
+      },
+    });
   });
 
   test("takes slack.emoji with or without colons, and keeps names such as +1", async () => {

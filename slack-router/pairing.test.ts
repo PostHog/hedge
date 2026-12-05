@@ -85,6 +85,30 @@ describe("registration checks", () => {
 });
 
 describe("the Slack callback", () => {
+  test("pairs from the answer Slack documents for oauth.v2.access on an install with a bot and a user token", async () => {
+    const one = router();
+    const userToken = ["xoxp", crypto.randomUUID()].join("-");
+    const documented = {
+      ok: true,
+      access_token: ["xoxb", crypto.randomUUID()].join("-"),
+      token_type: "bot",
+      scope: "commands,incoming-webhook",
+      bot_user_id: "U0000000002",
+      app_id: "A0000000001",
+      team: { name: "Test team", id: person.team },
+      enterprise: { name: "Test grid", id: "E0000000001" },
+      authed_user: { id: person.user, scope: "reactions:read,chat:write", access_token: userToken, token_type: "user" },
+    };
+    const { hub, state } = await registeredHub(one);
+    one.slackApi.answerNext(200, documented);
+    const page = await callback(one, { code: "a-code", state });
+    expect(page.status).toBe(200);
+    hub.typeCode((await readPage(await page.text())).code);
+    const paired = await hub.nextOf("paired");
+    expect({ team: paired.team, user: paired.user }).toEqual(person);
+    expect(await openSealedToken(hub.keys, paired.token)).toBe(userToken);
+  });
+
   test("pairs with the right code: the hub opens the token, and its credential reconnects", async () => {
     const one = router();
     const { hub, state } = await registeredHub(one, "work laptop");
