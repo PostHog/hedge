@@ -11,11 +11,20 @@ export async function runCommand(command: () => number | Promise<number>, label 
   }
 }
 
-/** Prints to stdout in order; `written` settles once a pipe took every byte, since an exit drops what process.stdout still queues. */
 export function stdoutPrinter() {
   let pending: Promise<unknown> = Promise.resolve();
+  let readerGone = false;
+  const write = async (text: string) => {
+    if (readerGone) return;
+    try {
+      await Bun.write(Bun.stdout, text);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EPIPE") throw error;
+      readerGone = true;
+    }
+  };
   return {
-    print: (text: string) => { pending = pending.then(() => Bun.write(Bun.stdout, text)); },
+    print: (text: string) => { pending = pending.then(() => write(text)); },
     written: () => pending,
   };
 }
