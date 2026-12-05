@@ -75,9 +75,9 @@ function fakeTime() {
       return () => void timers.splice(timers.indexOf(timer) >>> 0, 1);
     },
     sleep: (ms: number) => new Promise<void>((resolve) => (timers.push({ due: time + ms, run: resolve }), waiters.splice(0).forEach((wake) => wake()))),
-    async nextWake() {
+    asleep: () => timers.some((timer) => timer.interval === undefined),
+    async sleeping() {
       while (!timers.some((timer) => timer.interval === undefined)) await new Promise<void>((wake) => waiters.push(wake));
-      return Math.min(...timers.filter((timer) => timer.interval === undefined).map((timer) => timer.due)) - time;
     },
     advance(ms: number) {
       const target = time + ms;
@@ -150,11 +150,11 @@ describe("the hub's connection to the router, in shadow", () => {
     slack.failing.set("reactions.get", "internal_error");
 
     await router.slack.send(reaction("100.1"));
-    expect(await time.nextWake()).toBe(1_000);
+    await time.sleeping();
     expect(log.lines.filter(connectedLine)).toHaveLength(1);
     slack.failing.delete("reactions.get");
     time.advance(999);
-    await Bun.sleep(0);
+    expect(time.asleep()).toBe(true);
     expect(log.lines.filter(connectedLine)).toHaveLength(1);
     time.advance(1);
     await log.until((lines) => lines.some((line) => line.includes("would start")));
@@ -420,13 +420,13 @@ describe("the hub's connection to the router, on", () => {
     expect(slack.method("reactions.get").every((call) => call.token === `Bearer ${saved.userToken}`)).toBe(true);
   });
 
-  async function failedLaunch(home: string, router: ReturnType<typeof rig>["router"], slackBase: string) {
+  async function failedLaunch(home: string, router: ReturnType<typeof rig>["router"], slackBase: string, marks = ["100.1"]) {
     const log = watchedLog();
     const { deps, stop } = listenDeps(home, router, slackBase, log, { sharedSource: "on", threads: { start: async () => Promise.reject(new Error("T3 does not answer")), send: async () => true } } as Partial<SlackCommandDeps>);
     const running = listen(deps);
     await log.until((lines) => connected(lines) && lines.some((line) => line.endsWith(" connected")));
-    await router.slack.send(reaction("100.1"));
-    await log.until((lines) => lines.some((line) => line.includes("launch failed")));
+    for (const ts of marks) await router.slack.send(reaction(ts));
+    await log.until((lines) => lines.filter((line) => line.includes("launch failed")).length === marks.length);
     stop.abort();
     await running;
   }
@@ -456,12 +456,15 @@ describe("the hub's connection to the router, on", () => {
     expect(again.launched[0]).toMatchObject({ title: "Slack: checkout is broken" });
   });
 
-  test("a retry that is checking with Slack when another pairing takes over finishes, once", async () => {
-    const { router, slack } = rig([{ user: person.user, ts: "100.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [person.user] }] }]);
+  test("a retry that is checking with Slack when another pairing takes over finishes, and the pass starts no later mark", async () => {
+    const { router, slack } = rig([
+      { user: person.user, ts: "100.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [person.user] }] },
+      { user: person.user, ts: "100.2", text: "search is slow", reactions: [{ name: "t3code", users: [person.user] }] },
+    ]);
     const home = temp.make("home-");
     await secretStore(home, "slack").write("app", JSON.stringify(ownApp));
     await pairHome(home, router, slack.base, person);
-    await failedLaunch(home, router, slack.base);
+    await failedLaunch(home, router, slack.base, ["100.1", "100.2"]);
 
     const again = restarted(home, router, slack.base);
     await again.log.until((lines) => connected(lines) && lines.some((line) => line.endsWith(" connected")));
@@ -475,12 +478,14 @@ describe("the hub's connection to the router, on", () => {
     await again.log.until((lines) => lines.some((line) => line.includes("another pairing")));
     release();
     await again.log.until((lines) => lines.some((line) => line.includes("started")));
+    again.minutes[0]!();
     again.stop.abort();
     await again.running;
     await hub.close();
 
     expect(again.launched).toHaveLength(1);
     expect(again.launched[0]).toMatchObject({ title: "Slack: checkout is broken" });
+    expect(slack.method("reactions.get").slice(checked).map((call) => call.args.timestamp)).not.toContain("100.2");
   });
 
   test("retries no mark through the shared app while the router has not accepted this hub", async () => {
@@ -655,9 +660,9 @@ describe("the hub's connection to a router that misbehaves", () => {
     const { deps, stop } = await followDeps(router.router, { sleep: time.sleep, admit: async () => Promise.reject(new Error("Slack failed")) });
     const following = followRouter(deps);
     for (const [index, wait] of [1_000, 2_000, 4_000].entries()) {
-      expect(await time.nextWake()).toBe(wait);
+      await time.sleeping();
       time.advance(wait - 1);
-      await Bun.sleep(0);
+      expect(time.asleep()).toBe(true);
       expect(router.opened()).toBe(index + 1);
       time.advance(1);
       await router.until(() => router.opened() === index + 2);
@@ -679,9 +684,10 @@ describe("the hub's connection to a router that misbehaves", () => {
     const { deps, stop, log } = await followDeps(router.router, { now: time.now, every: time.every, sleep: time.sleep });
     const following = followRouter(deps);
     for (const [index, wait] of [1_000, 2_000, 4_000].entries()) {
-      expect(await time.nextWake()).toBe(wait);
+      await time.sleeping();
+      expect(log.lines.filter(connectedLine)).toHaveLength(index + 1);
       time.advance(wait - 1);
-      await Bun.sleep(0);
+      expect(time.asleep()).toBe(true);
       expect(router.opened()).toBe(index + 1);
       time.advance(1);
       await router.until(() => router.opened() === index + 2);
@@ -689,34 +695,42 @@ describe("the hub's connection to a router that misbehaves", () => {
     await log.until((lines) => lines.filter(connectedLine).length === 4);
     time.advance(30_000);
     router.closeLast();
-    expect(await time.nextWake()).toBe(1_000);
+    await time.sleeping();
+    time.advance(999);
+    expect(time.asleep()).toBe(true);
+    expect(router.opened()).toBe(4);
+    time.advance(1);
+    await router.until(() => router.opened() === 5);
     stop.abort();
 
     expect(await following).toBe("stopped");
   });
 
-  test("drops the connection when the marks that wait for their check hold more than 16 MiB", async () => {
-    let push = (_frame: unknown) => {};
-    const router = scripted((frame, send) => {
-      challenge(frame, send);
-      if (frame.type === "proof" && router.opened() === 1) [{ type: "ready" }, event("Ev0")].forEach(send);
-      push = send;
-    });
-    let checking = () => {};
-    const checked = new Promise<void>((resolve) => (checking = resolve));
-    const time = fakeTime();
-    const { deps, stop, log } = await followDeps(router.router, { now: time.now, every: time.every, admit: () => (checking(), new Promise(() => {})) });
-    const following = followRouter(deps);
-    await checked;
-    for (let index = 1; index <= 17; index += 1) push({ ...event(`Ev${index}`), event: { ...reaction(`${index}.1`).event, note: "x".repeat(1024 * 1024) } });
-    await log.until((lines) => lines.some((line) => line.includes("16 MiB")));
-    time.advance(120_000);
-    await router.until(() => router.opened() === 2);
-    stop.abort();
-    await following;
+  test("drops the connection when the marks or renewals that wait behind a check hold more than 16 MiB of UTF-8", async () => {
+    const big = "é".repeat(512 * 1024);
+    for (const frameOf of [(index: number) => ({ ...event(`Ev${index}`), event: { ...reaction(`${index}.1`).event, note: big } }), () => ({ type: "renewed", credential: big })]) {
+      let push = (_frame: unknown) => {};
+      const router = scripted((frame, send) => {
+        challenge(frame, send);
+        if (frame.type === "proof" && router.opened() === 1) [{ type: "ready" }, event("Ev0")].forEach(send);
+        push = send;
+      });
+      let checking = () => {};
+      const checked = new Promise<void>((resolve) => (checking = resolve));
+      const time = fakeTime();
+      const { deps, stop, log } = await followDeps(router.router, { now: time.now, every: time.every, admit: () => (checking(), new Promise(() => {})) });
+      const following = followRouter(deps);
+      await checked;
+      for (let index = 1; index <= 17; index += 1) push(frameOf(index));
+      await log.until((lines) => lines.some((line) => line.includes("16 MiB")));
+      time.advance(120_000);
+      await router.until(() => router.opened() === 2);
+      stop.abort();
+      await following;
 
-    expect(log.lines.filter((line) => !connectedLine(line))[0]).toBe("shared Slack app: the marks that wait for their check hold more than 16 MiB; connecting again");
-    expect(router.heard.filter((frame) => frame.type === "ack")).toEqual([]);
+      expect(log.lines.filter((line) => !connectedLine(line))[0]).toBe("shared Slack app: the marks that wait for their check hold more than 16 MiB; connecting again");
+      expect(router.heard.filter((frame) => frame.type === "ack")).toEqual([]);
+    }
   });
 
   test("drops the connection when more than 1,000 marks wait for their check, and connects again once the check in hand passes its deadline", async () => {

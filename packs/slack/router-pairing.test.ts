@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, jest, test } from "bun:test";
+import { afterEach, describe, expect, jest, setSystemTime, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { PassThrough } from "node:stream";
 import { hostname } from "node:os";
@@ -656,6 +656,22 @@ describe("hedge slack-trigger pair", () => {
     jest.advanceTimersByTime(1_000);
 
     expect([await pairing, printed.at(-1)]).toEqual([1, "The sign-in's time ran out. Nothing was saved. Run hedge slack-trigger pair again."]);
+  });
+
+  test("sends no words typed after the sign-in's time ran out, even before its timer fires", async () => {
+    const slack = slackFor(() => ({ ok: false, error: "invalid_auth" }));
+    const heard: HubToRouter[] = [];
+    const printed: string[] = [];
+    const router = scriptedRouter([challenge(), registered(slackLink), async (frame) => (heard.push(frame), JSON.stringify({ type: "code-refused", triesLeft: 0 }))]);
+    let answer = (_text: string) => {};
+    const prompted = Promise.withResolvers<void>();
+    const pairing = slackTrigger(["pair"], pairDeps(temp.make("home-"), router, slack.base, { print: (line) => printed.push(line), readSecret: () => new Promise<string>((resolve) => ((answer = resolve), prompted.resolve())) }));
+    await prompted.promise;
+    stops.push(() => setSystemTime());
+    setSystemTime(new Date(Date.now() + 61 * 60_000));
+    answer("acid acorn actor adapt agent alarm");
+
+    expect([await pairing, printed.at(-1), heard]).toEqual([1, "The sign-in's time ran out. Nothing was saved. Run hedge slack-trigger pair again.", []]);
   });
 
   test("sends no words when a router message came in the same write as the sign-in link", async () => {

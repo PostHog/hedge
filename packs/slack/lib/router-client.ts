@@ -104,6 +104,9 @@ async function openSocket(router: URL) {
   const queuedFrame = () => frames.length > 0 && endPairing(new PairingEnded(endsThePairing(frames[0]!) ? endedBeforeTheWords : outOfOrder));
   return {
     quietly: async <T>(work: () => Promise<T>, deadline: number): Promise<T> => {
+      const timeRanOut = () => {
+        if (Date.now() >= deadline) throw new PairingEnded("The sign-in's time ran out.");
+      };
       queuedFrame();
       if (failure) throw failure;
       quiet = true;
@@ -114,6 +117,7 @@ async function openSocket(router: URL) {
         await nextTurn();
         queuedFrame();
         if (failure) throw failure;
+        timeRanOut();
         return result;
       } finally {
         clearTimeout(expiry);

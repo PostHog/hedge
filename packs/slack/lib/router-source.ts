@@ -17,6 +17,7 @@ export type RouterEnd = "stopped" | "re-pair" | "superseded";
 const quietLimitMs = 120_000;
 const queueLimit = 1_000;
 const queueBytesLimit = 16 * 1024 * 1024;
+const healthyAfterMs = 30_000;
 const firstRetryMs = 1_000;
 const lastRetryMs = 5 * 60_000;
 const terminal = { "re-pair": "the router no longer accepts this hub's pairing", superseded: "another pairing of your Slack account took over" } as const;
@@ -55,11 +56,10 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
   };
   const drop = (why: string) => {
     if (!ended.signal.aborted) log(`shared Slack app: ${why}; connecting again`);
-    session.healthy = false;
     end();
   };
   let settle = () => {};
-  const inOrder = (work: () => Promise<void>, bytes = 0) => {
+  const inOrder = (work: () => Promise<void>, bytes: number) => {
     if (waiting >= queueLimit) return drop(`more than ${queueLimit} marks wait for their check`);
     if (waitingBytes + bytes > queueBytesLimit) return drop("the marks that wait for their check hold more than 16 MiB");
     waiting += 1;
@@ -89,7 +89,6 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
   };
   const stalled = () => busySince !== undefined && now() - busySince >= quietLimitMs;
   const watch = () => {
-    if (readyAt !== undefined && now() - readyAt >= 30_000 && !ended.signal.aborted) session.healthy = true;
     if (stalled()) drop("a mark's check took more than 2 minutes");
     else if (now() - heard >= quietLimitMs) drop("the router stopped answering");
     settle();
@@ -105,6 +104,7 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
   socket.onmessage = (message) => {
     heard = now();
     const text = String(message.data);
+    const bytes = Buffer.byteLength(text);
     const frame = readFrame(text);
     if (!frame) return drop("the router sent a message Hedge cannot read");
     if (frame.type === "re-pair" || frame.type === "superseded") return void ((session.end = frame.type), end());
@@ -114,11 +114,11 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
       return inOrder(async () => {
         send({ type: "proof", signature: toBase64Url(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, signing, fromBase64Url(nonce))) });
         proved = true;
-      });
+      }, bytes);
     }
     if (frame.type === "ready" && proved && !session.ready) return void ((session.ready = true), (readyAt = now()), deps.routed(true), log(`shared Slack app: connected to the shared Slack app at ${new URL(pairing.router).origin}`));
-    if (frame.type === "event" && session.ready) return inOrder(() => onEvent(frame), text.length);
-    if (frame.type === "renewed" && session.ready) return inOrder(() => onRenewed(frame));
+    if (frame.type === "event" && session.ready) return inOrder(() => onEvent(frame), bytes);
+    if (frame.type === "renewed" && session.ready) return inOrder(() => onRenewed(frame), bytes);
     drop("the router answered out of order");
   };
   return new Promise((resolve) => {
@@ -130,6 +130,7 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
     };
     socket.onclose = () => {
       deps.routed(false);
+      session.healthy = readyAt !== undefined && now() - readyAt >= healthyAfterMs;
       deps.stop.removeEventListener("abort", stopped);
       if (!ended.signal.aborted && session.ready) log("shared Slack app: the router closed the connection; connecting again");
       ended.abort();

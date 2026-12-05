@@ -73,7 +73,7 @@ export async function sharedLink(deps: SharedLinkDeps) {
   };
   let routed = false;
   const shadow = once(() => shadowSource({ botId, owner: trigger.owner, slack, log, now: trigger.now, statePath: join(deps.stateDir, "slack-shadow.json"), captures: false }));
-  const live = once(() => sharedSource({ ...trigger, slack, botId }));
+  const live = once(() => sharedSource({ ...trigger, slack, botId, holds: () => routed }));
   const admit = async (event: Record<string, unknown>, signal: AbortSignal) => {
     if (mode === "shadow") return void (await (await shadow()).admit(event, signal));
     const admitted = await (await live()).admit(event, signal);
@@ -92,7 +92,7 @@ export async function sharedLink(deps: SharedLinkDeps) {
   return {
     changed,
     minute(count: number) {
-      if (mode !== "on" || !routed) return;
+      if (mode !== "on") return;
       track(live().then((source) => source.retry()), (error) => log(`shared Slack app: retry failed: ${error}`));
       if (count % followMinutes === 0) track(live().then((source) => source.sync()), (error) => log(`shared Slack app: saved thread sync failed: ${error}`));
     },
