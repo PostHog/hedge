@@ -12,6 +12,8 @@ export function reviewRange(run: Run, from: string, head: string, branched: stri
   return { files, leftOut, diff };
 }
 
+export const wholeDiff = (run: Run, from: string, head: string) => diffOf(run, from, head);
+
 export const rangeIsEmpty = (run: Run, from: string, head: string, branched: string) => !rangeFiles(run, from, head, branched).kept.length;
 
 function rangeFiles(run: Run, from: string, head: string, branched: string) {

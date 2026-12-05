@@ -382,7 +382,7 @@ async function startFinalRead(home: string, identity: ProofIdentity, base: strin
     let read = 1;
     while (taken.has(finalReadPrefix + read)) read++;
     const name = finalReadPrefix + read;
-    await reserveDecided(reviews, name, { ...identity, round: "final", read, scope: "final", base, from: readFrom ?? from, ...forkBase ? { forkBase } : {}, phase, ...conflictRead ? { conflictRead } : {}, ...quietRead ? { quietRead } : {}, ...pastBudget ? { pastBudget } : {}, ...confirmation ? { confirmation } : {}, capturedBy }, decision, stamping);
+    await reserveDecided(reviews, name, { ...identity, round: "final", read, scope: "final", base, from: readFrom ?? from, phase, ...conflictRead ? { conflictRead } : {}, ...quietRead ? { quietRead } : {}, ...pastBudget ? { pastBudget } : {}, ...confirmation ? { confirmation } : {}, capturedBy }, decision, stamping);
     return { round: "final", id: name, directory: join(reviews, name), from: readFrom ?? from, ...pastBudget ? { pastBudget } : {}, ...quietRead ? { quietRead } : {} };
   });
 }
@@ -1103,7 +1103,7 @@ async function allFinishedReviews(home: string, identity: ProofIdentity) {
   return finished.sort((a, b) => (a.finishedAt < b.finishedAt ? -1 : a.finishedAt > b.finishedAt ? 1 : 0));
 }
 
-export async function finishedReviews(home: string, identity: ProofIdentity): Promise<FinishedReview[]> {
+export async function finishedReviews(home: string, identity: ProofIdentity): Promise<StoredReview[]> {
   return finishedReviewsIn(join(pullRequestDirectory(home, identity), "reviews"));
 }
 
@@ -1162,14 +1162,14 @@ const quietSince = (identity: ProofIdentity, counted: FinishedReview[], cleanBas
 const coversQuietBase = (base: string, match: ReturnType<typeof reviewedThrough>, merge: CleanBaseMerge, onHistory: OnHistory | undefined) =>
   match !== undefined && (base === match.from || (coversReview(base, match.from, merge) && (!onHistory || onHistory(base))));
 
-function rebasedOnto(identity: ProofIdentity, counted: FinishedReview[], samePatch: SamePatch | undefined, baseSha: string | undefined) {
+function rebasedOnto(identity: ProofIdentity, counted: StoredReview[], samePatch: SamePatch | undefined, baseSha: string | undefined) {
   const latest = counted.at(-1);
   if (!latest || !samePatch || !baseSha || latest.commit === identity.commit) return { found: undefined };
-  const match = samePatch(identity.commit, counted.map(({ commit, forkBase, scope, from }) => ({ commit, forkBase, scope, from })), baseSha);
+  const match = samePatch(identity.commit, counted.map(({ commit, scope, from, directory }) => ({ commit, scope, from, directory })), baseSha);
   return match === "same" ? { found: { from: latest.commit, merges: [] as string[], quiet: [] as string[], kinds: ["rebase" as DeltaKind] } } : { found: undefined, oldGit: match === "old git" };
 }
 
-function gateCarry(identity: ProofIdentity, finished: FinishedReview[], cleanBaseMerge: CleanBaseMerge, quietCommit: QuietCommit, sameTree?: SameTree, samePatch?: SamePatch, baseSha?: string) {
+function gateCarry(identity: ProofIdentity, finished: StoredReview[], cleanBaseMerge: CleanBaseMerge, quietCommit: QuietCommit, sameTree?: SameTree, samePatch?: SamePatch, baseSha?: string) {
   const firstPanel = finished.find((review) => review.panel);
   const counted = firstPanel ? finished.filter((review) => review.finishedAt >= firstPanel.finishedAt) : finished;
   const latest = counted.at(-1)?.commit;
@@ -1397,7 +1397,7 @@ export async function proofGate(home: string, identity: ProofIdentity, { ci, pus
   };
   const summary = `kinds: ${owed?.kinds.length ? owed.kinds.join(", ") : "none"}; review: ${review.covered}; CI: ${checks.covered}`;
   const evidence = kinds.map(({ proof, evidence }) => ({ kind: proof.kind, line: proof.line, directory: evidence, ...proof.state === "carried" ? { carriedFrom: proof.from } : {} }));
-  return { code, failure, lines: summaryLines(proofSummary), summary, owed, evidence, ci: ciResult, decisions, tier, grade, conditions, voided, proofSummary, onlyUnread };
+  return { code, failure, lines: summaryLines(proofSummary), summary, owed, evidence, ci: ciResult, decisions, tier, grade, conditions, voided, proofSummary, onlyUnread, rebased: Boolean(reviewed.rebased) && !baseMoved };
 }
 
 const receiptPath = (home: string, ref: PrRef) => join(prDirectory(home, ref), "receipt.json");
