@@ -56,7 +56,8 @@ async function placeHere(context: HubContext, name: string, profile: Profile, up
   try { await pushProfile(dir); }
   catch (error) {
     if (!(error instanceof ProfileError) || !committed) throw error;
-    throw new ProfileError(`${error.message} The push failed, so the remote does not name ${name} the hub yet, and ${dir} holds a commit that its remote lacks. See it with git -C ${quote(dir)} log ${quote(`${upstream}..HEAD`)}, then run hedge hub here again to retry.`);
+    const git = `git -C ${quote(dir)}`;
+    throw new ProfileError(`${error.message} The push failed, but the remote may hold the commit anyway, because git can report a failure after the remote takes a push. ${dir} holds a commit that names ${name} the hub. See it with ${git} log ${quote(`${upstream}..HEAD`)}. Then take one of two ways out: drop the commit with ${git} reset --keep @{upstream}, which also takes its changes out of the files, and run hedge hub here again; or push the commit with ${git} push, and run hedge apply, which saves the hub role.`);
   }
   context.print(`✓ Saved the hub, ${name}, on ${machine.os === "darwin" ? "macOS" : "Linux"}, in your profile and pushed it.`);
   await saveMachineFields(context, { name, role: "hub" });
