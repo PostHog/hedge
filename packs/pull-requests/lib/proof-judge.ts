@@ -272,13 +272,18 @@ async function askJudge(prompt: string, images: string[], readable: string[], cw
 }
 
 export async function judgeSpent(directory: string, failLimit: number) {
-  const readable = await readdir(directory).then(() => true, (error: NodeJS.ErrnoException) => error.code === "ENOENT");
-  return !readable || (await storedVerdicts(directory)).filter((item) => !passes(item.verdict)).length >= failLimit;
+  const names = await readdir(directory).catch((error: NodeJS.ErrnoException) => error.code === "ENOENT" ? [] : undefined);
+  if (names === undefined) return true;
+  const verdicts = await verdictsNamed(directory, names).catch(() => undefined);
+  return verdicts === undefined || verdicts.filter((item) => !passes(item.verdict)).length >= failLimit;
 }
 
 export async function storedVerdicts(directory: string) {
-  const names = (await readdir(directory).catch(() => [])).filter((name) => name.endsWith(".json"));
-  const records = await Promise.all(names.map(async (name) => JSON.parse(await readFile(join(directory, name), "utf8")) as JudgeRecord));
+  return verdictsNamed(directory, await readdir(directory).catch(() => []));
+}
+
+async function verdictsNamed(directory: string, names: string[]) {
+  const records = await Promise.all(names.filter((name) => name.endsWith(".json")).map(async (name) => JSON.parse(await readFile(join(directory, name), "utf8")) as JudgeRecord));
   return records.sort((a, b) => a.judgedAt.localeCompare(b.judgedAt));
 }
 

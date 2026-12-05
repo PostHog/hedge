@@ -7,7 +7,7 @@ import { covers, gateReasons, hubLedger, refText, riskCalloutOf, tierOf, type En
 import { ciOf, readPullRequest, type PullRequest, type Run } from "./pr-ci.ts";
 import { ghThrough } from "./gh.ts";
 import { openBotFindings } from "./pr-threads.ts";
-import { askGap, authorOf, ciRunningCode, gateOutcomePath, overrideReads, conditionName, decisionsStatus, isStandingCondition, judgeDirectory, judgeGap, judgeGapProof, listStanding, prDirectory, proofGate, pullRequestDirectory, readDecisions, readJson, pinnedLevel, readsOf, receiptOf, reviewRecords, withBrokenConditions, writeJson, type Decisions, type JudgeSummary, type ProofIdentity, type ProofSummary, type PushedHead } from "./proof.ts";
+import { askGap, authorOf, ciRunningCode, gateOutcomePath, overrideReads, saveOverridable, conditionName, decisionsStatus, isStandingCondition, judgeDirectory, judgeGap, judgeGapProof, listStanding, prDirectory, proofGate, pullRequestDirectory, readDecisions, readJson, pinnedLevel, readsOf, receiptOf, reviewRecords, withBrokenConditions, writeJson, type Decisions, type JudgeSummary, type ProofIdentity, type ProofSummary, type PushedHead } from "./proof.ts";
 import { answeredFindings } from "./proof-findings.ts";
 import { displayEntry } from "./proof-display.ts";
 import { isAttachmentRecord } from "./proof-publish.ts";
@@ -88,6 +88,7 @@ export async function finalGate(head: ProofIdentity, context: JudgingContext, { 
     verdict: verdictOf(judged.code, reason, `${checked.summary}; judge: ${judged.covered}`),
     summary: { ...checked.proofSummary, ...removed ? { decisions: removed.line } : {}, code: judged.code, judge: judged.judge, growth, reviewLevel: level ? levelValue(level) : "unknown", reads: await readsOf(home, head), gatedAt: (now?.() ?? new Date()).toISOString() },
   };
+  if (!landed) await saveOverridable(home, head, head.commit, overridable);
   if (!pull) return gate;
   const read = pull as PullRequest;
   await writeJson(savedPath(home, head, head.commit), { key: keyOf(read, landed, await fingerprintOf(home, head, files, checked.decisions)), gate, conditions: checked.conditions } satisfies SavedGate);
@@ -100,6 +101,7 @@ export async function finalGate(head: ProofIdentity, context: JudgingContext, { 
 async function overrideUnmet(checked: Checked, level: ReviewLevel | undefined, ceilingSpent: () => boolean, judgeCondition: () => Promise<boolean>, judgeSpent: () => Promise<boolean>) {
   if (level === undefined || "ungraded" in level) return ["override: hedge cannot tell the review level"];
   return [
+    ...Array.isArray(checked.decisions) ? [] : ["override: hedge cannot read the decision ledger"],
     ...checked.ci.state === "green" ? [] : [`override: CI is ${checked.ci.state}, not green`],
     ...checked.conditions.length || await judgeCondition() ? ["override: an accepted gap has a condition that only the judge checks"] : [],
     ...ceilingSpent() ? [] : ["override: the read ceiling is not spent in finished reads after a full panel on HEAD's history"],

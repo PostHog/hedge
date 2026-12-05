@@ -174,13 +174,14 @@ export const gateOutcomePath = (home: string, ref: PrRef, commit: string) => joi
 
 export const outcomeNotOverridable = (commit: string) => `the last \`hedge proof gate\` run on this machine at the head ${commit} did not mark its failure overridable, though the decision ledger may not hold that run: run the gate again, and fix what it fails on`;
 
+export const gateMarkPath = (home: string, ref: PrRef, commit: string) => join(pullRequestDirectory(home, { ...ref, commit }), "gate-outcome", `${commit}.mark.json`);
+
 export async function savedOverridable(home: string, ref: PrRef, commit: string) {
-  type Saved = { key?: { landed?: unknown }; gate?: { failedRow?: { overridable?: unknown } } };
-  const saved = await readJson<Saved | undefined>(gateOutcomePath(home, ref, commit), undefined).catch((): Saved => ({ gate: { failedRow: { overridable: false } } }));
-  return saved === undefined || saved.key?.landed === true ? undefined : saved.gate?.failedRow?.overridable === true;
+  const saved = await readJson<{ overridable?: unknown } | undefined>(gateMarkPath(home, ref, commit), undefined).catch(() => ({ overridable: false }));
+  return saved === undefined ? undefined : saved.overridable === true;
 }
 
-export const forgetOverridable = (home: string, ref: PrRef, commit: string) => writeJson(gateOutcomePath(home, ref, commit), { gate: { failedRow: {} } });
+export const saveOverridable = (home: string, ref: PrRef, commit: string, overridable: boolean) => writeJson(gateMarkPath(home, ref, commit), { overridable });
 
 export async function overrideReads(home: string, identity: ProofIdentity) {
   const elsewhere = (await otherStores(home, identity)).length > 0;

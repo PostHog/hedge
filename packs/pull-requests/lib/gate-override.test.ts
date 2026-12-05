@@ -25,6 +25,7 @@ const ledgerPath = (pr: Checkout) => join(pr.home, ".local/state/hedge/decisions
 const appendRow = (pr: Checkout, row: object) => appendFileSync(ledgerPath(pr), `${JSON.stringify(row)}\n`);
 const gateRow = (head: string, at: string, more: object = {}) => ({ type: "gate", repository: "example/product", pr: 42, commit: head, passed: false, machine: "box", at, ...more });
 const gateRows = (pr: Checkout) => readFileSync(ledgerPath(pr), "utf8").trim().split("\n").map((line) => JSON.parse(line)).filter((event) => event.type === "gate");
+const dropLastRow = (pr: Checkout) => writeFileSync(ledgerPath(pr), `${readFileSync(ledgerPath(pr), "utf8").trim().split("\n").slice(0, -1).join("\n")}\n`);
 const unreviewedAtCeiling = (pr: Checkout, head: string, at = "2026-10-25T12:30:00.000Z") => appendRow(pr, gateRow(head, at, { landed: false, reasons: ["review: HEAD not reviewed"], overridable: true }));
 
 async function laneIn(mode: Mode) {
@@ -358,6 +359,19 @@ test("at the read ceiling, a gate that fails only because no read reviewed HEAD 
   await pr.hedge("require", "--kinds", "live-run");
   await pr.hedge("gate", "--landed");
   expect(await mergeAt(pr, head)).toBeUndefined();
+  await pr.hedge("gate");
+  dropLastRow(pr);
+  await pr.hedge("gate", "--landed");
+  expect(await mergeAt(pr, head)).toContain(`the last \`hedge proof gate\` run on this machine at the head ${head} did not mark its failure overridable`);
+});
+
+test("a gate run that cannot read the decision ledger withholds the mark", async () => {
+  const { pr, head } = await pastReads(5);
+  await pr.hedge("gate");
+  expect(await refusedOverride(pr, head)).toBe("recorded");
+  chmodSync(ledgerPath(pr), 0o000);
+  try { await pr.hedge("gate"); } finally { chmodSync(ledgerPath(pr), 0o600); }
+  expect(await mergeAt(pr, head)).toContain(`the last \`hedge proof gate\` run on this machine at the head ${head} did not mark its failure overridable`);
 });
 
 test("a read that finishes on HEAD while the gate runs does not fill the read ceiling of that run", async () => {
@@ -381,8 +395,8 @@ test("a gate run that stops on an error withholds the mark on this machine, even
   writeFileSync(round, "{");
   expect((await pr.hedge("gate")).output).toContain("gate: fail");
   writeFileSync(round, kept);
-  const lines = readFileSync(ledgerPath(pr), "utf8").trim().split("\n");
-  writeFileSync(ledgerPath(pr), `${lines.slice(0, -1).join("\n")}\n`);
+  expect(gateRows(pr).at(-1).reasons).toEqual(["the gate stopped on an error, which its output on the machine that ran it names"]);
+  dropLastRow(pr);
   expect(gateRows(pr).at(-1).overridable).toBe(true);
   expect(await mergeAt(pr, head)).toContain(`the last \`hedge proof gate\` run on this machine at the head ${head} did not mark its failure overridable`);
 });
