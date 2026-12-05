@@ -167,7 +167,7 @@ describe("hedge hub here places a first hub", () => {
 
   const mayHold = (profile: string, range = "origin/main..HEAD") => `The push failed, but the remote may hold the commit anyway, because git can report a failure after the remote takes a push. ${profile} holds a commit that names hub-1 the hub. See it with git -C ${profile} log ${range}.`;
   const drop = (profile: string) => `drop the commit with git -C ${profile} reset --keep @{upstream}, which also takes its changes out of the files, and run hedge hub here again, which pulls the remote and checks the hub again`;
-  const waysOut = (profile: string, range = "origin/main..HEAD") => `${mayHold(profile, range)} Then take one of two ways out: ${drop(profile)}; or fix what stopped the push, push the commit with git -C ${profile} push, and run hedge apply, which saves the hub role. When the remote has changes that ${profile} lacks, take the first way: its rerun checks the hub again, and a pull would not.`;
+  const waysOut = (profile: string, range = "origin/main..HEAD", push = "origin HEAD:refs/heads/main") => `${mayHold(profile, range)} Then take one of two ways out: ${drop(profile)}; or fix what stopped the push, push the commit with git -C ${profile} push ${push}, and run hedge apply, which saves the hub role. When the remote has changes that ${profile} lacks, take the first way: its rerun checks the hub again, and a pull would not.`;
   const namedNotHub = (profile: string) => `✗ The profile names hub-1 the hub already, and this machine's file does not hold the hub role. If this is hub-1 and a hedge hub here stopped after its push, run hedge apply; it saves the role. The pull brought ${profile} up to date, and nothing else changed.`;
 
   const failTrackingRefUpdate = (profile: string) => {
@@ -211,7 +211,7 @@ describe("hedge hub here places a first hub", () => {
     const commit = await spawnGit(profile, "rev-parse", "HEAD");
     rmSync(join(remote, "hooks/pre-receive"));
 
-    await spawnGit(profile, "push", "-q");
+    await spawnGit(profile, "push", "-q", "origin", "HEAD:refs/heads/main");
     expect((await hedge(["apply"])).code).toBe(0);
     expect(await spawnGit(home, "--git-dir", remote, "rev-parse", "main")).toBe(commit);
     expect((await pushed()).hub).toBe("hub-1");
@@ -232,7 +232,7 @@ describe("hedge hub here places a first hub", () => {
     expect(machineFile().role).toBe("linux");
     rmSync(join(profile, ".git/hooks/reference-transaction"));
 
-    await spawnGit(profile, "push", "-q");
+    await spawnGit(profile, "push", "-q", "origin", "HEAD:refs/heads/main");
     expect((await hedge(["apply"])).code).toBe(0);
     expect(await spawnGit(home, "--git-dir", remote, "rev-parse", "main")).toBe(commit);
     expect(machineFile()).toMatchObject({ name: "hub-1", role: "hub" });
@@ -380,6 +380,21 @@ describe("hedge hub here places a first hub", () => {
     expect(machineFile().role).toBe("linux");
   });
 
+  test("a failed push from a branch named unlike its upstream, with push.default=current, names a push to the upstream branch, and that push then hedge apply place the hub where other machines read it", async () => {
+    const { remote, profile, hedge, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
+    await spawnGit(profile, "checkout", "-q", "-b", "work", "--track", "origin/main");
+    await spawnGit(profile, "config", "push.default", "current");
+    rejectPushes(remote);
+    const failed = await hedge(["hub", "here"]);
+    expect(failed.output).toEndWith(waysOut(profile));
+    rmSync(join(remote, "hooks/pre-receive"));
+
+    await spawnGit(profile, "push", "-q", "origin", "HEAD:refs/heads/main");
+    expect((await hedge(["apply"])).code).toBe(0);
+    expect((await pushed()).hub).toBe("hub-1");
+    expect(machineFile()).toMatchObject({ name: "hub-1", role: "hub" });
+  });
+
   test("a run with an explicit SSH name that stops right after its push recovers through hedge apply, which saves the hub role", async () => {
     const { home, remote, hedge, machineFile, pushed } = await hedgeMachine({}, { name: "old-name" });
     const machinePath = join(home, ".config/hedge/machine.json");
@@ -425,7 +440,7 @@ describe("hedge hub here places a first hub", () => {
     await spawnGit(profile, "checkout", "-q", "-b", "x;id$(id)");
     await spawnGit(profile, "push", "-q", "-u", "home-remote", "x;id$(id)");
     rejectPushes(remote);
-    expect((await hedge(["hub", "here"])).output).toEndWith(waysOut(profile, "'home-remote/x;id$(id)..HEAD'"));
+    expect((await hedge(["hub", "here"])).output).toEndWith(waysOut(profile, "'home-remote/x;id$(id)..HEAD'", "home-remote 'HEAD:refs/heads/x;id$(id)'"));
   });
 
   test("refuses a profile branch without an upstream before it pulls, names how to set one, and changes nothing", async () => {
