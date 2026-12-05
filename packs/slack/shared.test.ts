@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { t3Threads } from "../../src/integrations/t3/index.ts";
 import { startT3Stub } from "../../src/integrations/t3/testing.ts";
@@ -7,9 +7,9 @@ import type { ModelRow } from "../../src/pack/types.ts";
 import { tempDirs } from "../../src/testing/git.ts";
 import { slackTrigger, type SlackCommandDeps } from "./lib/command.ts";
 import { launchHere, launchOnNodes } from "./lib/launch.ts";
-import { sharedSource } from "./lib/shared.ts";
+import { shadowSource, sharedSource, type Admission } from "./lib/shared.ts";
 import { slackApi } from "./lib/slack.ts";
-import { handleTrigger, retryPending, syncFollowed, type Capture } from "./lib/trigger.ts";
+import { handleTrigger, retryPending, type Capture } from "./lib/trigger.ts";
 import { startSlackStub, type Message } from "./testing.ts";
 
 const temp = tempDirs();
@@ -25,6 +25,7 @@ const owner = { name: "Nora Example", slackUserId: "U0SETTING", emoji: "t3code",
 const models: ModelRow[] = [{ role: "implementation", work: "Build", provider: "claude", model: "claude-opus-5-5", effort: "high" }];
 const day = 86_400_000;
 
+const workOf = (admitted: Admission) => (admitted.outcome === "accepted" ? admitted.work : undefined);
 const reaction = (user: string, name: string, ts: string) => ({ type: "reaction_added", user, reaction: name, item: { type: "message", channel: "C1", ts }, event_ts: "900.1" });
 const mention = (user: string, ts: string) => ({ type: "app_mention", user, channel: "C1", ts, text: `<@${botId}> look`, event_ts: ts });
 
@@ -62,7 +63,7 @@ async function rig(thread: Message[], { auth = ownerId, statePath = join(temp.ma
   const pending = () => (existsSync(statePath) ? Object.keys(JSON.parse(readFileSync(statePath, "utf8")).pending) : []);
   const admit = async (event: Record<string, unknown>) => {
     const admitted = await source.admit(event);
-    await admitted.work;
+    await workOf(admitted);
     return admitted.outcome;
   };
   const started = (title: string) => {
@@ -187,7 +188,7 @@ describe("the shared source takes the kind of work from what Slack shows", () =>
     await slack.until(() => slack.method("conversations.replies").length > 0);
     edited[1] = { ...edited[1]!, text: "delete the staging database", edited: { user: ownerId, ts: "950.1" } };
     release();
-    await admitted.work;
+    await workOf(admitted);
     later(60_000);
     await source.retry();
     const redelivered = await admit(reaction(ownerId, "t3code", "200.2"));
@@ -221,7 +222,7 @@ describe("the shared source takes the kind of work from what Slack shows", () =>
     await mark("reactions.add", "200.2", "t3code::skin-tone-2");
     const marked = await admit({ ...reaction(ownerId, "t3code", "200.2"), event_ts: "960.1" });
     answer();
-    await admitted.work;
+    await workOf(admitted);
     later(60_000);
     await source.retry();
 
@@ -256,7 +257,7 @@ describe("the shared source takes the kind of work from what Slack shows", () =>
     await slack.until(() => slack.method("chat.getPermalink").length > 0);
     edited[2] = { ...edited[2]!, text: `<@${botId}> delete the logs`, edited: { user: ownerId, ts: "950.1" } };
     release();
-    await admitted.work;
+    await workOf(admitted);
 
     expect(admitted.outcome).toBe("accepted");
     expect(launched()).toEqual([]);
@@ -271,7 +272,7 @@ describe("the shared source takes the kind of work from what Slack shows", () =>
     await slack.until(() => slack.method("conversations.replies").length > 0);
     edited[2]!.text = "delete the staging database";
     release();
-    await admitted.work;
+    await workOf(admitted);
 
     expect(admitted.outcome).toBe("accepted");
     expect(launched()).toEqual([]);
@@ -320,7 +321,7 @@ describe("a capture through the shared source", () => {
 
     const first = [await admit(reaction(ownerId, "brain", "1700000000.000100")), await admit(reaction(ownerId, "brain", "1700000000.000100"))];
     later(32 * day);
-    await syncFollowed(source.trigger);
+    await source.sync();
     const again = await admit(reaction(ownerId, "brain", "1700000000.000100"));
 
     expect([...first, again]).toEqual(["accepted", "duplicate", "accepted"]);
@@ -335,7 +336,7 @@ describe("a capture through the shared source", () => {
     const keptLater = await rig(thread(), { statePath: kept.statePath });
     const repaired = await rig(thread(), { auth: "U0SOMEONE", statePath: moved.statePath });
 
-    for (const one of [keptLater, repaired]) one.later(31 * 60_000), await syncFollowed(one.source.trigger);
+    for (const one of [keptLater, repaired]) one.later(31 * 60_000), await one.source.sync();
 
     expect([keptLater.captured.length, repaired.captured.length]).toEqual([1, 0]);
     expect(repaired.logged.at(-1)).toEndWith("stopped following the saved thread: the hub paired with another Slack person since");
@@ -350,7 +351,7 @@ describe("a capture through the shared source", () => {
     copyFileSync(crashed.statePath, statePath);
     crashed.slack.failing.set("conversations.replies", "fatal_error");
     stalled();
-    await admitted.work;
+    await workOf(admitted);
     const { source, slack, captured } = await rig(replies(), { statePath });
     slack.failing.set("reactions.remove", "fatal_error");
     const release = slack.stall("reactions.get");
@@ -374,7 +375,7 @@ describe("a capture through the shared source", () => {
     copyFileSync(crashed.statePath, statePath);
     crashed.slack.failing.set("conversations.replies", "fatal_error");
     stalled();
-    await admitted.work;
+    await workOf(admitted);
     const unmarked = replies();
     unmarked[0]!.reactions = [];
     const { source, captured, writes } = await rig(unmarked, { statePath });
@@ -406,7 +407,7 @@ describe("a capture through the shared source", () => {
     const fresh = await admit({ ...reaction(ownerId, "brain", "1700000000.000100"), event_ts: "960.1" });
     slack.failing.set("conversations.replies", "fatal_error");
     release();
-    await first.work;
+    await workOf(first);
     slack.failing.delete("conversations.replies");
     later(60_000);
     await source.retry();
@@ -426,7 +427,7 @@ describe("a capture through the shared source", () => {
     const { source, admit, slack, captured } = await rig(thread, { auth: "U0SOMEONE", statePath });
     slack.failing.set("reactions.remove", "fatal_error");
     const release = slack.stall("conversations.replies");
-    const syncing = syncFollowed(source.trigger);
+    const syncing = source.sync();
     await slack.until(() => slack.method("conversations.replies").length === 1);
     const saved = await admit(reaction("U0SOMEONE", "brain", "1700000000.000200"));
     release();
@@ -450,7 +451,7 @@ describe("a capture through the shared source", () => {
     const latest = await rig(thread, { auth: "U0THIRD", statePath });
     latest.slack.failing.set("reactions.remove", "fatal_error");
     const release = older.slack.stall("conversations.replies");
-    const syncing = syncFollowed(older.source.trigger);
+    const syncing = older.source.sync();
     await older.slack.until(() => older.slack.method("conversations.replies").length === 1);
     const saved = await latest.admit(reaction("U0THIRD", "brain", "1700000000.000200"));
     release();
@@ -542,6 +543,17 @@ describe("a retry of shared work", () => {
     expect(fresh).toBe("duplicate");
     expect(launched().map((launch) => launch.initialMessage.text)).toEqual([expect.stringContaining("Sam (300.8): checkout fails\n")]);
     expect(t3.threads).toHaveLength(1);
+  });
+
+  test("starts the work again when the owner marks it more than 31 days after it started", async () => {
+    const { admit, launched, t3, later } = await rig(thread());
+    const first = await admit(reaction(ownerId, "t3code", "300.1"));
+    later(32 * day);
+
+    const again = await admit({ ...reaction(ownerId, "t3code", "300.1"), event_ts: "900.2" });
+
+    expect([first, again]).toEqual(["accepted", "accepted"]);
+    expect([launched().length, t3.threads.length]).toEqual([2, 2]);
   });
 
   test("a slow answer for an older mark never replaces the text of a newer mark", async () => {
@@ -829,5 +841,86 @@ describe("a retry of shared work", () => {
     await after.source.retry();
 
     expect([after.launched(), after.pending()]).toEqual([[], []]);
+  });
+});
+
+describe("the shared source in shadow", () => {
+  const thread = (): Message[] => [
+    { user: "U0OTHER", ts: "400.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [ownerId] }, { name: "brain", users: [ownerId] }] },
+    { user: "U0OTHER", ts: "400.2", text: "the logs are empty", reactions: [{ name: "t3code", users: ["U0OTHER"] }] },
+    { user: ownerId, ts: "400.3", text: `<@${botId}> look at the logs` },
+  ];
+  async function shadowRig(settings = owner, captures = true) {
+    const slack = startSlackStub(thread(), ownerId, undefined, "xoxp-test-u0owner");
+    stops.push(slack.stop);
+    const logged: string[] = [];
+    const dir = temp.make("state-");
+    const statePath = join(dir, "slack-shadow.json");
+    let now = 1_700_000_100_000;
+    const source = await shadowSource({ owner: settings, botId, statePath, captures, now: () => now, log: (line) => logged.push(line), slack: slackApi("xoxp-test-u0owner", slack.base, async () => {}) });
+    const admit = async (event: Record<string, unknown>) => (await source.admit(event)).outcome;
+    return { slack, source, admit, logged, dir, statePath, later: (ms: number) => void (now += ms) };
+  }
+
+  test("logs what it would start once per mark, and what it would not, and sends Slack no write", async () => {
+    const { slack, admit, logged, dir } = await shadowRig();
+
+    const outcomes = [];
+    for (const event of [reaction(ownerId, "t3code", "400.1"), reaction(ownerId, "t3code", "400.1"), mention(ownerId, "400.3"), reaction(ownerId, "t3code", "400.2"), reaction(ownerId, "brain", "400.1")]) outcomes.push(await admit(event));
+
+    expect(outcomes).toEqual(["accepted", "duplicate", "accepted", "rejected", "accepted"]);
+    expect(logged).toEqual([
+      "C1:400.1:reaction: would start a thread to find the cause",
+      "C1:400.3:message: would start a thread with this task",
+      "C1:400.2: would start nothing: Slack does not show the owner's :t3code: there",
+      "C1:400.1:capture: would start a capture",
+    ]);
+    expect(readdirSync(dir)).toEqual(["slack-shadow.json"]);
+    expect(slack.notReads()).toEqual([]);
+  });
+
+  test("logs a capture the own app already finished as one it would not start, so the dry run accounts for it", async () => {
+    const { slack, source, logged } = await shadowRig();
+    await slackApi("xoxp-test-u0owner", slack.base, async () => {})("reactions.remove", { channel: "C1", timestamp: "400.1", name: "brain" });
+
+    expect(await source.admit(reaction(ownerId, "brain", "400.1"))).toEqual({ outcome: "rejected" });
+    expect(logged).toEqual(["C1:400.1: would start nothing: Slack does not show the owner's :brain: there"]);
+  });
+
+  test("logs each delivery once, so a redelivered capture the own app finished since is not counted again", async () => {
+    const { slack, admit, logged } = await shadowRig();
+    const first = await admit(reaction(ownerId, "brain", "400.1"));
+    await slackApi("xoxp-test-u0owner", slack.base, async () => {})("reactions.remove", { channel: "C1", timestamp: "400.1", name: "brain" });
+
+    const replays = [await admit(reaction(ownerId, "brain", "400.1")), await admit(reaction(ownerId, "brain", "400.1"))];
+    const fresh = await admit({ ...reaction(ownerId, "brain", "400.1"), event_ts: "900.2" });
+
+    expect([first, ...replays, fresh]).toEqual(["accepted", "duplicate", "duplicate", "rejected"]);
+    expect(logged).toEqual(["C1:400.1:capture: would start a capture", "C1:400.1: would start nothing: Slack does not show the owner's :brain: there"]);
+  });
+
+  test("classifies the capture emoji as the live source does, with the context library on or off", async () => {
+    const both = { ...owner, captureEmoji: "t3code" };
+    const on = await shadowRig(both, true);
+    const off = await shadowRig(both, false);
+
+    const outcomes = [await on.admit(reaction(ownerId, "t3code", "400.1")), await off.admit(reaction(ownerId, "t3code", "400.1")), await off.admit(reaction(ownerId, "brain", "400.1"))];
+
+    expect(outcomes).toEqual(["accepted", "accepted", "ignored"]);
+    expect([...on.logged, ...off.logged]).toEqual(["C1:400.1:capture: would start a capture", "C1:400.1:reaction: would start a thread to find the cause"]);
+  });
+
+  test("answers a mark it saw before without a write, and logs it again once its record is older than 31 days", async () => {
+    const { admit, logged, statePath, later } = await shadowRig();
+    await admit(reaction(ownerId, "t3code", "400.1"));
+    utimesSync(statePath, 1_000, 1_000);
+    const again = await admit({ ...reaction(ownerId, "t3code", "400.1"), event_ts: "900.2" });
+    const untouched = statSync(statePath).mtimeMs;
+
+    later(32 * day);
+    const later31 = await admit({ ...reaction(ownerId, "t3code", "400.1"), event_ts: "900.3" });
+
+    expect([again, untouched, later31]).toEqual(["duplicate", 1_000_000, "accepted"]);
+    expect(logged).toHaveLength(2);
   });
 });

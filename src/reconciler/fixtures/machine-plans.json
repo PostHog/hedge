@@ -353,6 +353,7 @@
   "settings pull-requests.reviewTimeoutMinutes 20",
   "settings slack.captureEmoji \"brain\"",
   "settings slack.emoji \"t3code\"",
+  "settings slack.sharedSource \"off\"",
   "steps base claude-cli",
   "steps base codex-cli",
   "steps base settings-snapshot",

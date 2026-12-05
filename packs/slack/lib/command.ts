@@ -8,6 +8,7 @@ import { manifest, manifestLink, serve, slackApi, slackApiBase, slackApp, type S
 import { Interrupted, secretReader, type ReadSecret } from "./secret.ts";
 import { mentionPager, pagerSettingsProblem, type Page, type Pager, type PagerSettings } from "./pager.ts";
 import { followMinutes, handleTrigger, retryPending, syncFollowed, takeTurn, triggerOf, type Capture, type Owner, type Share, type Shared, type TriggerDeps } from "./trigger.ts";
+import { sharedSourceMode } from "./source-mode.ts";
 import { bunScript } from "../../../src/runner/bun.ts";
 
 type Env = Record<string, string | undefined>;
@@ -132,8 +133,9 @@ function pagerFor(deps: SlackCommandDeps, trigger: TriggerDeps, run: Run): Pager
   return mentionPager({ ownerId: trigger.owner.slackUserId, settings: deps.pager, stateDir: deps.stateDir, home: deps.home, slack: trigger.slack, now: trigger.now, log: trigger.log, page: hedgePage(deps.env, run) });
 }
 
-export async function listen(deps: SlackCommandDeps): Promise<void> {
+export async function listen(deps: SlackCommandDeps & { sharedSource: unknown }): Promise<void> {
   const run = deps.run ?? spawnRun;
+  const ownAppTriggers = sharedSourceMode(deps.sharedSource) !== "on";
   const handler = captureHandler(deps.env, run);
   const capture = handler?.capture;
   const owner = { ...(await ownerOf(deps, run)), ...(capture ? { captureEmoji: emojiName(deps.slackCaptureEmoji?.() ?? "brain", "slack.captureEmoji") } : {}) };
@@ -144,6 +146,7 @@ export async function listen(deps: SlackCommandDeps): Promise<void> {
   const replaced = new AbortController();
   const stop = deps.stop ? AbortSignal.any([deps.stop, replaced.signal]) : replaced.signal;
   const trigger: TriggerDeps = { owner, now, log, slack: slackApi(userToken, deps.slackBase, deps.sleep), launch: launcher(deps, run), capture, share: handler?.share, statePath: triggerState(deps) };
+  if (!ownAppTriggers) log("slack.sharedSource is on: the shared Slack app starts your threads, and this app only feeds the mention pager");
   const pager = pagerFor(deps, trigger, run);
   const active = new Set<Promise<void>>();
   const track = (work: Promise<void>, failed: (error: unknown) => void) => {
@@ -157,8 +160,8 @@ export async function listen(deps: SlackCommandDeps): Promise<void> {
       log("the Slack app changed: stopping, so the service starts again with it");
       return replaced.abort();
     }
-    if (++minutes % followMinutes === 0) track(syncFollowed(trigger), (error) => log(`saved thread sync failed: ${error}`));
     if (pager) track(pager.check(), (error) => log(`mention pager: check failed: ${error}`));
+    if (ownAppTriggers && ++minutes % followMinutes === 0) track(syncFollowed(trigger), (error) => log(`saved thread sync failed: ${error}`));
     await retryPending(trigger);
   };
   const stopMinutes = deps.every(() => track(minute(), (error) => log(`retry failed: ${error}`)), 60_000);
@@ -166,7 +169,7 @@ export async function listen(deps: SlackCommandDeps): Promise<void> {
     await serve({
       appToken, log, base: deps.slackBase, sleep: deps.sleep, stop,
       onEvent: (event) => {
-        const found = triggerOf(event, owner);
+        const found = ownAppTriggers ? triggerOf(event, owner) : undefined;
         if (found) track(handleTrigger(found, trigger), (error) => log(`${found.channel}:${found.ts}: failed: ${error}`));
         if (pager) track(pager.onEvent(event), (error) => log(`mention pager: ${error}`));
       },

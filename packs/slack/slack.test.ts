@@ -11,7 +11,9 @@ import { secretStore } from "../../src/runner/context.ts";
 import { launcher, listen, ownerOf, slackTrigger, type SlackCommandDeps } from "./lib/command.ts";
 import { launchHere, launchOnBox, launchOnNodes, spawnRunner, type Run } from "./lib/launch.ts";
 import { manifest, serve } from "./lib/slack.ts";
-import { handleTrigger, retryPending, syncFollowed, takeTurn, triggerOf, type Started, type TriggerDeps } from "./lib/trigger.ts";
+import { sharedSource } from "./lib/shared.ts";
+import { slackApi } from "./lib/slack.ts";
+import { followMinutes, handleTrigger, retryPending, syncFollowed, takeTurn, triggerOf, type Started, type TriggerDeps } from "./lib/trigger.ts";
 import { startSlackStub, type Message } from "./testing.ts";
 import { remoteLauncher } from "../../src/hub/ssh.ts";
 import { main, packEnvironment } from "../../src/cli.ts";
@@ -69,10 +71,10 @@ async function t3Server() {
   return stub;
 }
 
-function commandDeps(home: string, extra: Partial<SlackCommandDeps> = {}): SlackCommandDeps & { printed: string[] } {
+function commandDeps(home: string, extra: Partial<SlackCommandDeps & { sharedSource: unknown }> = {}): SlackCommandDeps & { sharedSource: unknown; printed: string[] } {
   const printed: string[] = [];
   return {
-    env: { HEDGE_SETTINGS: settings(), HEDGE_ENGINE_DIR: "/opt/fleet-engine" }, home, freeBytes: gigabytes(100), slackUserId: () => ownerId, slackEmoji: () => "t3code", secrets: secretStore(home, "slack"), stateDir: join(home, ".local/state/hedge/slack"), threads: t3Threads(models, { home }),
+    env: { HEDGE_SETTINGS: settings(), HEDGE_ENGINE_DIR: "/opt/fleet-engine" }, home, freeBytes: gigabytes(100), slackUserId: () => ownerId, slackEmoji: () => "t3code", secrets: secretStore(home, "slack"), stateDir: join(home, ".local/state/hedge/slack"), threads: t3Threads(models, { home }), sharedSource: "off",
     print: (line) => printed.push(line), readStdin: async () => "", every: () => () => {}, sleep: async () => {}, printed, ...extra,
   };
 }
@@ -1036,6 +1038,12 @@ describe("where the trigger runs", () => {
     expect(unset.unanswered).toEqual([]);
   });
 
+  test("keeps the shared source off until the owner turns it on, and never asks for it", () => {
+    const unset = resolve({ packs: ["slack"] });
+    expect([unset.settings["slack.sharedSource"], unset.unanswered]).toEqual(["off", []]);
+    expect(resolve({ packs: ["slack"], settings: { "slack.userId": ownerId, "slack.sharedSource": "shadow" } }).settings["slack.sharedSource"]).toBe("shadow");
+  });
+
   test("keeps the mention pager off, and the trigger running, until its time zone is set", () => {
     const pagerOn = (settings: Record<string, string>) => resolve({ packs: ["slack", "incident-io"], workflows: { "slack-thread": true, "page-owner": true, "mention-pager": true }, settings: { "slack.userId": ownerId, ...settings } });
     const unset = pagerOn({});
@@ -1074,6 +1082,61 @@ describe("the mention pager in the Slack trigger", () => {
     expect(printed.some((line) => line.endsWith("mention pager on"))).toBe(true);
   });
 
+  test("with the shared source on, the own app only pages: the owner's message, reaction, and mention start nothing", async () => {
+    const t3 = await t3Server();
+    const slack = slackStub([{ user: "U0OTHER", ts: "400.1", text: `<@${ownerId}> checkout is down` }, { user: ownerId, ts: "400.2", text: "why? :t3code:" }]);
+    const home = await homeWithTokens();
+    const stop = new AbortController();
+    let minute = () => {};
+    const deps = commandDeps(home, { pager, sharedSource: "on", slackBase: slack.base, stop: stop.signal, run: processes().run, threads: t3Threads(models, { home: t3.home }), now: () => 1_000, every: (work) => ((minute = work), () => {}) });
+    const running = listen(deps);
+    await slack.connected();
+
+    slack.send({ type: "message", user: ownerId, channel: "C1", channel_type: "channel", ts: "400.2", text: "why? :t3code:" });
+    slack.send({ type: "reaction_added", user: ownerId, reaction: "t3code", item: { type: "message", channel: "C1", ts: "400.1" } });
+    slack.send({ type: "app_mention", user: ownerId, channel: "C1", ts: "400.2", text: "<@B0APP> look" });
+    slack.send({ type: "message", user: "U0OTHER", channel: "C1", channel_type: "channel", ts: "400.1", text: `<@${ownerId}> checkout is down` });
+    minute();
+    await slack.until(() => slack.acked.length === 4);
+    stop.abort();
+    await running;
+
+    expect([t3.rpcCalls.filter((call) => call.tag === "orchestration.launchThread"), slack.method("chat.postEphemeral"), slack.method("reactions.add")]).toEqual([[], [], []]);
+    expect(deps.printed).toContainEqual(expect.stringMatching(/ slack\.sharedSource is on: the shared Slack app starts your threads, and this app only feeds the mention pager$/));
+    expect(readFileSync(pagerLog(home), "utf8").trim().split("\n").map((line) => JSON.parse(line))).toMatchObject([{ kind: "mention", channel: "C1", ts: "400.1", author: "Sam" }]);
+  });
+
+  test("with the shared source on, the own app still retries a launch it queued before the switch, once", async () => {
+    const t3 = await t3Server();
+    const slack = slackStub([{ user: ownerId, ts: "400.2", text: "why? :t3code:" }]);
+    const home = await homeWithTokens();
+    const listenIn = async (mode: string, free: number, sockets: number, act: (minute: () => void) => void, until: () => boolean) => {
+      const stop = new AbortController();
+      let minute = () => {};
+      const running = listen(commandDeps(home, { sharedSource: mode, freeBytes: gigabytes(free), slackBase: slack.base, stop: stop.signal, run: processes().run, threads: t3Threads(models, { home: t3.home }), now: () => 1_000, every: (work) => ((minute = work), () => {}) }));
+      await slack.connected(sockets);
+      act(minute);
+      await slack.until(until);
+      stop.abort();
+      await running;
+    };
+
+    await listenIn("off", 0, 1, () => slack.send({ type: "message", user: ownerId, channel: "C1", channel_type: "channel", ts: "400.2", text: "why? :t3code:" }), () => slack.method("chat.postEphemeral").length === 1);
+    await listenIn("on", 100, 2, (minute) => minute(), () => slack.method("reactions.add").length === 1);
+
+    expect(t3.threads.map((thread) => thread.title)).toEqual(["Slack: why?"]);
+    expect(slack.method("chat.postEphemeral").map((call) => call.args.text)).toEqual(["Could not start a T3 thread. Hedge retries every minute for a day.", expect.stringMatching(/^Started </)]);
+  });
+
+  test("refuses a hand-edited slack.sharedSource that is not off, shadow, or on, without printing the value", async () => {
+    const home = await homeWithTokens();
+    const deps = commandDeps(home, { sharedSource: "xoxp-pasted-by-mistake", run: processes().run });
+    const refused = listen(deps);
+    await expect(refused).rejects.toThrow("slack.sharedSource is not off, shadow, on. Set it with hedge set slack.sharedSource=off.");
+    await expect(refused).rejects.not.toThrow("xoxp-pasted-by-mistake");
+    expect(deps.printed.join("\n")).not.toContain("xoxp-pasted-by-mistake");
+  });
+
   test("while its workflow is off, or its settings are wrong, the trigger runs without it", async () => {
     const off = await mentionOverSocket({});
     const wrong = await mentionOverSocket({ pager: { ...pager, timeZone: "Mars/Olympus" } });
@@ -1096,5 +1159,184 @@ describe("the mention pager in the Slack trigger", () => {
   test("keeps the pager on with paging hours from 0 to 24 and GitHub facts set", async () => {
     const { home } = await mentionOverSocket({ pager: { ...pager, from: 0, until: 24, ignoredUsers: ["U0SAM", "W0BOT"], githubLogin: "nora-example", githubRepo: "octo-org/octo.repo" } });
     expect(existsSync(pagerLog(home))).toBe(true);
+  });
+});
+
+describe("the switch from the own app to the shared source", () => {
+  const botId = "U0HEDGEBOT";
+  const captureScript = "/opt/context/slack-capture.ts";
+  const note = { path: "notes/checkout.md", title: "Checkout", url: "https://notes.example.com/checkout.md", updated: false, text: "# Checkout" };
+  const reaction = (name: string, ts: string) => ({ type: "reaction_added", user: ownerId, reaction: name, item: { type: "message", channel: "C1", ts }, event_ts: "900.1" });
+  const asked = (ts: string) => ({ type: "message", user: ownerId, channel: "C1", channel_type: "channel", ts, text: "why? :t3code:" });
+
+  async function cutover(thread: Message[], { losesFirstAnswer = false } = {}) {
+    let next = 0;
+    let launches = 0;
+    const t3 = await startT3Stub({
+      shell: { projects: [], threads: [] },
+      environmentId: "env-here",
+      rpc: (tag) => (tag === "projects.ensureScratch" ? { projectId: "scratch" } : tag === "orchestration.launchThread" ? { threadId: `thread-${++next}` } : undefined),
+      loseAnswer: (tag) => losesFirstAnswer && tag === "orchestration.launchThread" && launches++ === 0,
+    });
+    stops.push(() => t3.stop());
+    const slack = slackStub(thread);
+    const home = await homeWithTokens();
+    const ran = processes((argv, input) => (argv.at(-1) !== captureScript ? undefined : { code: 0, stdout: `${JSON.stringify("note" in JSON.parse(input ?? "{}") ? { sent: [], failed: [] } : note)}\n` }));
+    const env = { HEDGE_SETTINGS: settings(), HEDGE_HANDLERS: JSON.stringify({ "slack-capture": captureScript }) };
+    let now = 1_000_000;
+    let sockets = 0;
+    const listenIn = async (mode: string, free: number, act: (minute: () => void) => unknown, until: () => boolean) => {
+      const stop = new AbortController();
+      let minute = () => {};
+      const running = listen(commandDeps(home, { env, sharedSource: mode, freeBytes: gigabytes(free), slackBase: slack.base, stop: stop.signal, run: ran.run, threads: t3Threads(models, { home: t3.home }), now: () => now, every: (work) => ((minute = work), () => {}) }));
+      await slack.connected(++sockets);
+      await act(minute);
+      await slack.until(until);
+      stop.abort();
+      await running;
+    };
+    const captured: string[] = [];
+    const source = await sharedSource({
+      owner: { ...owner, captureEmoji: "brain" }, botId, statePath: statePath(home), now: () => now, log: () => {},
+      slack: slackApi(userToken, slack.base, async () => {}),
+      launch: launchHere(t3Threads(models, { home: t3.home }), () => ({ critical: false, message: "" })),
+      capture: async (input) => (captured.push(input.source), note),
+    });
+    const admit = async (event: Record<string, unknown>) => {
+      const admitted = await source.admit(event);
+      if (admitted.outcome === "accepted") await admitted.work;
+      return admitted.outcome;
+    };
+    const ownCaptures = () => ran.calls.filter((call) => call.argv.at(-1) === captureScript && "source" in JSON.parse(call.input ?? "{}")).length;
+    const pairedWith = async (auth: string) => {
+      const other = startSlackStub(thread, auth);
+      stops.push(other.stop);
+      const logged: string[] = [];
+      const repaired = await sharedSource({
+        owner: { ...owner, captureEmoji: "brain" }, botId, statePath: statePath(home), now: () => now, log: (line) => logged.push(line),
+        slack: slackApi(userToken, other.base, async () => {}),
+        launch: launchHere(t3Threads(models, { home: t3.home }), () => ({ critical: false, message: "" })),
+        capture: async (input) => (captured.push(input.source), note),
+      });
+      return { slack: other, source: repaired, logged };
+    };
+    return { t3, slack, home, listenIn, admit, captured, ownCaptures, pairedWith, later: (ms: number) => void (now += ms) };
+  }
+
+  test("a mark the own app queued over Socket Mode before the switch starts one thread, whichever source sees it", async () => {
+    const { t3, slack, listenIn, admit } = await cutover([{ user: ownerId, ts: "400.2", text: "why? :t3code:", reactions: [{ name: "t3code", users: [ownerId] }] }]);
+    await listenIn("off", 0, () => slack.send(asked("400.2")), () => slack.method("chat.postEphemeral").length === 1);
+
+    const whileQueued = await admit(reaction("t3code", "400.2"));
+    await listenIn("on", 100, (minute) => minute(), () => slack.method("reactions.add").length === 1);
+    const afterStart = await admit(reaction("t3code", "400.2"));
+
+    expect([whileQueued, afterStart]).toEqual(["duplicate", "duplicate"]);
+    expect(t3.threads.map((thread) => thread.title)).toEqual(["Slack: why?"]);
+  });
+
+  test("still captures a message whose task the own app queued or started over Socket Mode before the switch", async () => {
+    const marked = [{ name: "t3code", users: [ownerId] }, { name: "brain", users: [ownerId] }];
+    const { t3, slack, listenIn, admit, captured } = await cutover([{ user: "U0OTHER", ts: "500.1", text: "checkout fails", reactions: marked }, { user: "U0OTHER", ts: "500.2", text: "the card form too", reactions: marked }]);
+    await listenIn("off", 0, () => slack.send(reaction("t3code", "500.1")), () => slack.method("chat.postEphemeral").length === 1);
+    await listenIn("off", 100, () => slack.send(reaction("t3code", "500.2")), () => slack.method("chat.postEphemeral").length === 2);
+
+    const outcomes = [await admit(reaction("brain", "500.1")), await admit(reaction("brain", "500.2"))];
+
+    expect(outcomes).toEqual(["accepted", "accepted"]);
+    expect([captured.length, t3.threads.length]).toEqual([2, 1]);
+  });
+
+  test("captures no thread again that the own app saved over Socket Mode, even when Slack kept its reaction", async () => {
+    const { slack, listenIn, admit, captured, ownCaptures } = await cutover([{ user: "U0OTHER", ts: "600.1", text: "postmortem notes", reactions: [{ name: "brain", users: [ownerId] }] }]);
+    slack.failing.set("reactions.remove", "message_not_found");
+    await listenIn("off", 100, () => slack.send(reaction("brain", "600.1")), () => slack.method("chat.postEphemeral").length === 1);
+
+    expect(await admit(reaction("brain", "600.1"))).toBe("duplicate");
+    expect([ownCaptures(), captured.length]).toEqual([1, 0]);
+  });
+
+  test("starts a fresh mark on a launch the own app gave up on after its day, and the own app starts no second one", async () => {
+    const { t3, slack, listenIn, admit, later } = await cutover([{ user: ownerId, ts: "400.2", text: "why? :t3code:", reactions: [{ name: "t3code", users: [ownerId] }] }]);
+    await listenIn("off", 0, () => slack.send(asked("400.2")), () => slack.method("chat.postEphemeral").length === 1);
+    later(86_400_000 + 60_000);
+
+    const fresh = await admit(reaction("t3code", "400.2"));
+    await listenIn("on", 100, (minute) => minute(), () => true);
+
+    expect(fresh).toBe("accepted");
+    expect(t3.threads.map((thread) => thread.title)).toEqual(["Slack: why?"]);
+  });
+
+  test("starts no second thread for a mark the own app is still retrying when its day ends", async () => {
+    const { t3, slack, listenIn, admit, later } = await cutover([{ user: ownerId, ts: "400.2", text: "why? :t3code:", reactions: [{ name: "t3code", users: [ownerId] }] }]);
+    await listenIn("off", 0, () => slack.send(asked("400.2")), () => slack.method("chat.postEphemeral").length === 1);
+    later(86_400_000 - 1);
+    let whileRetrying = "";
+
+    await listenIn("off", 100, async (minute) => {
+      const read = slack.method("conversations.replies").length;
+      const release = slack.stall("conversations.replies");
+      minute();
+      await slack.until(() => slack.method("conversations.replies").length > read);
+      later(2);
+      whileRetrying = await admit(reaction("t3code", "400.2"));
+      release();
+    }, () => slack.method("reactions.add").length === 1);
+
+    expect(whileRetrying).toBe("duplicate");
+    expect(t3.threads).toHaveLength(1);
+  });
+
+  test("starts no second thread for a mark whose own-app launch T3 may have started before the own app gave up on it", async () => {
+    const { t3, slack, listenIn, admit, later } = await cutover([{ user: ownerId, ts: "400.2", text: "why? :t3code:", reactions: [{ name: "t3code", users: [ownerId] }] }], { losesFirstAnswer: true });
+    await listenIn("off", 100, () => slack.send(asked("400.2")), () => slack.method("chat.postEphemeral").length === 1);
+    later(86_400_000 + 60_000);
+    await listenIn("on", 100, (minute) => minute(), () => true);
+
+    expect(await admit(reaction("t3code", "400.2"))).toBe("duplicate");
+    expect(t3.threads).toHaveLength(1);
+  });
+
+  test("with the shared source on, the own app syncs no thread it saved over Socket Mode, and with it off it does", async () => {
+    const syncs = async (mode: string) => {
+      const thread: Message[] = [{ user: "U0OTHER", ts: "600.1", text: "postmortem notes", reactions: [{ name: "brain", users: [ownerId] }] }];
+      const { slack, listenIn, ownCaptures, later } = await cutover(thread);
+      await listenIn("off", 100, () => slack.send(reaction("brain", "600.1")), () => slack.method("chat.postEphemeral").length === 1);
+      thread.push({ user: "U0OTHER", ts: "700.1", text: "the fix is out" });
+      later(700_100 + 31 * 60_000);
+      await listenIn(mode, 100, (minute) => {
+        for (let tick = 0; tick < followMinutes; tick++) minute();
+      }, () => true);
+      return ownCaptures();
+    };
+
+    expect([await syncs("on"), await syncs("off")]).toEqual([1, 2]);
+  });
+
+  test("the shared source syncs no thread the own app saved once it pairs with another person, nor one saved before follows named their owner", async () => {
+    const thread: Message[] = [{ user: "U0OTHER", ts: "600.1", text: "postmortem notes", reactions: [{ name: "brain", users: [ownerId] }] }];
+    const { slack, home, listenIn, captured, pairedWith, later } = await cutover(thread);
+    await listenIn("off", 100, () => slack.send(reaction("brain", "600.1")), () => slack.method("chat.postEphemeral").length === 1);
+    const state = JSON.parse(readFileSync(statePath(home), "utf8"));
+    state.followed["C1:500.1"] = { channel: "C1", threadTs: "500.1", latestTs: "500.1", failures: 0 };
+    writeFileSync(statePath(home), JSON.stringify(state));
+    thread.push({ user: "U0OTHER", ts: "700.1", text: "the fix is out" });
+    later(700_100 + 31 * 60_000);
+    const other = await pairedWith("U0SOMEONE");
+
+    await other.source.sync();
+
+    expect([other.slack.method("conversations.replies"), captured]).toEqual([[], []]);
+    expect(other.logged).toEqual([expect.stringMatching(/^C1:600\.1: stopped following the saved thread: the hub paired with another Slack person since$/)]);
+  });
+
+  test("starts a fresh mark on a message the own app started more than 31 days ago", async () => {
+    const { t3, slack, listenIn, admit, later } = await cutover([{ user: ownerId, ts: "400.2", text: "why? :t3code:", reactions: [{ name: "t3code", users: [ownerId] }] }]);
+    await listenIn("off", 100, () => slack.send(asked("400.2")), () => slack.method("chat.postEphemeral").length === 1);
+    later(32 * 86_400_000);
+
+    expect(await admit(reaction("t3code", "400.2"))).toBe("accepted");
+    expect(t3.threads).toHaveLength(2);
   });
 });

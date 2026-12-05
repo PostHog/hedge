@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { Claim, Launch } from "./launch.ts";
-import { ackEmoji, confirmed, seenOf, withoutSkinTone, type Mark, type Paired } from "./marker.ts";
+import { ackEmoji, confirmed, seenOf, withoutSkinTone, type Confirmed, type Mark, type Marked, type Paired } from "./marker.ts";
 import type { SlackApi } from "./slack.ts";
 
 const day = 86_400_000;
@@ -62,16 +62,29 @@ const inFlight = new Set<string>();
 
 const sameOwner = (one: Mark, other: { team: string; user: string }) => one.team === other.team && one.user === other.user;
 
-const keyOf = (trigger: Trigger) => (trigger.mark ? `${trigger.channel}:${trigger.ts}:${trigger.kind}` : `${trigger.channel}:${trigger.ts}`);
+export const keyOf = (trigger: Trigger) => (trigger.mark ? markKeyOf(trigger) : `${trigger.channel}:${trigger.ts}`);
+const markKeyOf = ({ channel, ts, kind }: Trigger) => `${channel}:${ts}:${kind}`;
+const recent = (at: number | undefined, now: number) => at !== undefined && now - at <= keepFor;
 
-export function admitTrigger(trigger: Trigger, deps: TriggerDeps): boolean {
-  const key = keyOf(trigger);
+function ownAppHolds(state: State, { channel, ts, kind }: Trigger, now: number): boolean {
+  if (inFlight.has(kind === "capture" ? `capture:${channel}:${ts}` : `${channel}:${ts}`)) return true;
+  const queued = state.pending[`${channel}:${ts}`];
+  const expired = queued && now - queued.since > retryFor && !queued.reachedT3;
+  if (queued && !expired && (queued.trigger.kind === "capture") === (kind === "capture")) return true;
+  return kind !== "capture" && recent(state.handled[`${channel}:${ts}`], now);
+}
+
+export function admitTrigger(trigger: Marked & Confirmed, deps: TriggerDeps): boolean {
+  const key = markKeyOf(trigger);
+  const now = deps.now();
   return updateState(deps.statePath, (state) => {
     const held = state.pending[key];
-    const fresher = held?.trigger.mark && trigger.mark && sameOwner(held.trigger.mark, trigger.mark) && Number(trigger.mark.at) >= Number(held.trigger.mark.at);
+    const fresher = held?.trigger.mark && sameOwner(held.trigger.mark, trigger.mark) && Number(trigger.mark.at) >= Number(held.trigger.mark.at);
     if (held && fresher && (!held.reachedT3 || held.trigger.seen === trigger.seen)) held.trigger = trigger;
-    if (held || state.handled[key] || Object.values(state.followed).some((entry) => entry.marks?.includes(key))) return false;
-    state.pending[key] = { trigger, since: deps.now(), commandId: randomUUID() };
+    if (held || recent(state.handled[key], now) || Object.values(state.followed).some((entry) => entry.marks?.includes(key))) return false;
+    if (ownAppHolds(state, trigger, now)) return false;
+    delete state.handled[key];
+    state.pending[key] = { trigger, since: now, commandId: randomUUID() };
     return true;
   });
 }
@@ -117,8 +130,7 @@ export async function handleTrigger(trigger: Trigger, deps: TriggerDeps): Promis
       return;
     }
     updateState(deps.statePath, (state) => {
-      for (const [old, at] of Object.entries(state.handled)) if (deps.now() - at > keepFor) delete state.handled[old];
-      state.handled[key] = deps.now();
+      keepHandled(state, key, deps.now());
       delete state.pending[key];
     });
     const { started, name, thread, incident } = outcome;
@@ -131,13 +143,27 @@ export async function handleTrigger(trigger: Trigger, deps: TriggerDeps): Promis
   }
 }
 
+export function recordOnce(key: string, deps: Pick<TriggerDeps, "statePath" | "now">): boolean {
+  const state = readState(deps.statePath);
+  const now = deps.now();
+  if (recent(state.handled[key], now)) return false;
+  keepHandled(state, key, now);
+  writeState(deps.statePath, state);
+  return true;
+}
+
+function keepHandled(state: State, key: string, now: number) {
+  for (const [old, at] of Object.entries(state.handled)) if (now - at > keepFor) delete state.handled[old];
+  state.handled[key] = now;
+}
+
 export async function retryPending(deps: TriggerDeps): Promise<void> {
   for (const key of Object.keys(readState(deps.statePath).pending)) {
     const entry = readState(deps.statePath).pending[key];
     if (!entry || inFlight.has(key) || inFlight.has(`capture:${key}`)) continue;
     const { trigger, since, reachedT3 } = entry;
     if (deps.now() - since > retryFor) {
-      await forget(key, deps, !!(trigger.mark && reachedT3));
+      await forget(key, deps, !!reachedT3);
       deps.log(`${key}: gave up after a day without a confirmed start`);
       continue;
     }
@@ -290,8 +316,8 @@ async function captureThread(channel: string, threadTs: string, capture: Capture
     updateState(deps.statePath, (state) => {
       const was = state.followed[key];
       const wisprLookAt = saved.wispr !== "pending" || wisprLook === "drop" ? undefined : wisprLook === "plan" ? deps.now() + wisprLookAfter : was?.wisprLookAt;
-      const marks = [...(was?.marks ?? []), ...(from?.mark ? [keyOf(from)] : [])];
-      const markedBy = from ? from.mark?.user : was?.markedBy;
+      const marks = [...new Set([...(was?.marks ?? []), ...(from ? [markKeyOf(from)] : [])])];
+      const markedBy = from ? (from.mark?.user ?? deps.owner.slackUserId) : was?.markedBy;
       if (from) delete state.pending[keyOf(from)];
       state.followed[key] = { channel, threadTs, latestTs, failures: 0, ...(wisprLookAt ? { wisprLookAt } : {}), ...(was?.shared ? { shared: was.shared } : {}), ...(marks.length ? { marks } : {}), ...(markedBy ? { markedBy } : {}) };
     });
@@ -310,7 +336,7 @@ export async function syncFollowed(deps: TriggerDeps): Promise<void> {
   try {
     for (const [key, inspected] of Object.entries(readState(deps.statePath).followed)) {
       const { channel, threadTs, latestTs, wisprLookAt, markedBy } = inspected;
-      if (inFlight.has(`note:${key}`)) continue;
+      if (inFlight.has(`note:${key}`) || (deps.paired && !markedBy)) continue;
       if (markedBy && markedBy !== deps.owner.slackUserId) {
         const stopped = updateState(deps.statePath, (state) => isDeepStrictEqual(state.followed[key], inspected) && delete state.followed[key]);
         if (stopped) deps.log(`${key}: stopped following the saved thread: the hub paired with another Slack person since`);
