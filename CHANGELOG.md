@@ -2,6 +2,48 @@
 
 ## Unreleased
 
+### Mode full confirms its last fixes with up to 2 more reads
+
+- At the agent ceiling, a thread in mode full may run up to 2 confirmation
+  reads in all: `hedge proof review --scope final --agent` of a new HEAD that
+  descends from the latest reviewed commit, each of the fixes since that read.
+  They run only while `hedge proof gate` fails on nothing but "HEAD not
+  reviewed", with pending CI allowed.
+- A dropped confirmation read still counts, so a new HEAD does not refill
+  them. The three-failing-reads cut still applies, and no full or fixes
+  panel runs past the ceiling.
+- A retry of a confirmation read with no findings checks mode full and the
+  gate again before its reviewer starts. When HEAD no longer qualifies,
+  Hedge refuses the retry, and the read still counts.
+- The push guard names only a retry, with its scope, base, and phase, for
+  an unfinished confirmation read, and lets a push through once its
+  reviewer failed or a retry was refused, so the next HEAD can drop it.
+- Only `hedge proof review` runs one: `review-start` and `review-finish`
+  refuse it, and the gate counts no author's findings for one. With
+  candidate gating on, HEAD needs its candidate mark.
+- After them, revert or cut the unread commit, and list a finding a
+  finished read left open under Known issues. Modes auto and supervised,
+  the review levels, the merge gate, and the decision ledger do not change.
+
+### Agents check plans and pull requests for overengineering
+
+- The new setting `pull-requests.antiOverengineering`, on by default, runs
+  the Anti-Overengineering lens at more points. The `build` skill runs the
+  plan pass on an issue or a map before the shape round. The plan pass is
+  the spec pass of `qa-swarm`, which now takes a spec, an issue, or a map.
+- `qa-swarm` runs a prune pass after the fixes of the last planned panel
+  round. It cuts the guards, fallbacks, and edge-case checks that review
+  fixes added without need, and a final read reviews the cuts.
+- Triage rejects a finding whose trigger no caller produces under intended
+  use. Guard, redaction, secret, untrusted-input, and send code are the
+  exception, and loss of data never counts as such a case.
+- With the setting `off`, `hedge proof review` leaves the
+  `anti-overengineering` lens out of a level-high panel, and the skills skip
+  the plan pass, the prune pass, the Edge cases rule, and the lens in the
+  design pass. `hedge pr size` still exits 1 above 1.5 times the estimate,
+  but no longer tells the agent to run the delete pass: the Size contract
+  decides that.
+
 ### get.sh installs Hedge on every Mac
 
 - The macOS stop and its preview switch are gone. On a Mac,
@@ -46,8 +88,9 @@
 - The steps for machines without the `hedge` CLI are gone.
 - A Live run or a UI walk drives the product with the repository's verify
   skill when it has one. Each proof's Done line still holds.
-- The default `agent-skills` pin moves to `a1cd105`, where the design pass
-  falls back to the strongest model with a gap when the Review lane is out.
+- The default `agent-skills` pin moves to `f6e69de`, where the design pass
+  falls back to the strongest model with a gap when the Review lane is out,
+  and the plan pass, the prune pass, and the edge-case triage rule arrive.
 
 ### Each machine maps its agent sessions to threads
 

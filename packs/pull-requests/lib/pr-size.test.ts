@@ -44,7 +44,7 @@ afterEach(() => {
 
 const lines = (count: number, line: string) => Array.from({ length: count }, (_, n) => `${line} ${n}`).join("\n") + "\n";
 
-test("counts authored lines without tests or lockfiles and runs the delete pass over 1.5 times the estimate", async () => {
+test("counts authored lines without tests or lockfiles and exits 1 over 1.5 times the estimate", async () => {
   configured = { GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "diff.renames", GIT_CONFIG_VALUE_0: "false", GIT_CONFIG_KEY_1: "diff.failing.textconv", GIT_CONFIG_VALUE_1: "false" };
   const size = await branch({ ".gitattributes": "*.ts diff=failing\n", "src/old.ts": "export {};\n", "src/gone.test.ts": lines(30, "// renamed"), "src/moving.ts": lines(12, "// moved") }, {
     "src/moving.ts": null,
@@ -58,7 +58,7 @@ test("counts authored lines without tests or lockfiles and runs the delete pass 
   });
 
   expect(await size("--lines", "7")).toMatchObject({ code: 0, out: "size: 10 authored lines, 1 new file (src/a.ts), 0 new concepts\nwithin the estimate of 7 lines" });
-  expect(await size("--lines", "6")).toMatchObject({ code: 1, out: "size: 10 authored lines, 1 new file (src/a.ts), 0 new concepts\nover 1.5 times the estimate of 6 lines: run the delete pass" });
+  expect(await size("--lines", "6")).toMatchObject({ code: 1, out: "size: 10 authored lines, 1 new file (src/a.ts), 0 new concepts\nover 1.5 times the estimate of 6 lines" });
 });
 
 test("counts flags, env vars and config keys the base does not name yet", async () => {
@@ -80,7 +80,7 @@ test("counts flags, env vars and config keys the base does not name yet", async 
   expect(await size("--lines", "100", "--concepts", "5")).toMatchObject({ code: 0, out: `${summary}\nwithin the estimate of 100 lines and 5 concepts` });
   subdirectory = "src";
   configured = { GIT_CONFIG_COUNT: "4", GIT_CONFIG_KEY_0: "color.ui", GIT_CONFIG_VALUE_0: "always", GIT_CONFIG_KEY_1: "diff.relative", GIT_CONFIG_VALUE_1: "true", GIT_CONFIG_KEY_2: "diff.noprefix", GIT_CONFIG_VALUE_2: "true", GIT_CONFIG_KEY_3: "diff.external", GIT_CONFIG_VALUE_3: "false" };
-  expect(await size("--lines", "100", "--concepts", "1")).toMatchObject({ code: 1, out: `${summary}\nover 1.5 times the estimate of 100 lines and 1 concept: run the delete pass` });
+  expect(await size("--lines", "100", "--concepts", "1")).toMatchObject({ code: 1, out: `${summary}\nover 1.5 times the estimate of 100 lines and 1 concept` });
 });
 
 test("compares nothing without an estimate", async () => {

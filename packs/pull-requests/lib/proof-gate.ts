@@ -16,6 +16,7 @@ import { baseRefs, cleanBaseMerge, diffOf, mergeBase, pullRequestDetails, remote
 import { gitCommitReader, quietCommitIn, sameTreeIn, testOnlyRange } from "./proof-delta.ts";
 import { isCommitSha, measureGrowth, type Growth } from "./proof-end-table.ts";
 import { autonomyOf } from "./proof-autonomy.ts";
+import { gatesOnCandidate, isCandidate } from "./proof-candidate.ts";
 import type { Modes } from "./mode.ts";
 import { heldNames, mergeCardLine, readTimeline } from "./proof-merge-card.ts";
 import { effectiveLevel, levelLine, levelValue } from "./review-level.ts";
@@ -88,6 +89,15 @@ export async function finalGate(head: ProofIdentity, context: JudgingContext, { 
   const seenGaps = Array.isArray(checked.decisions) ? checked.decisions.filter((decision) => decision.mark === "🤖" && decision.class === "proof-gap" && covers(decision, head)).map((decision) => decision.id) : [];
   const held = Array.isArray(checked.decisions) ? heldNames(gate.summary, checked.decisions) : [];
   return { ...gate, seenGaps, cardOf: () => mergeCardLine({ ref: head, summary: gate.summary, body: read.body, timeline: readTimeline(head, read, run), held }, now?.() ?? new Date()) };
+}
+
+export async function onlyHeadUnread(head: ProofIdentity, { home, env, run, now, ssh }: GateContext) {
+  if (gatesOnCandidate(env) && !await isCandidate(home, head)) return false;
+  const checked = await proofGate(home, head, {
+    cleanBaseMerge: cleanBaseMerge(head, run), quietCommit: quietCommitIn(run, () => baseRefs(head, run)), sameTree: sameTreeIn(run), ci: () => ciOf(home, head, run, now?.() ?? new Date(), env),
+    pushedHead: pushedHeadOf(head, run), openBotFindings: botFindingsOf(head, run), ledger: hubLedger(home, env, ssh), now: now?.(),
+  });
+  return checked.onlyUnread;
 }
 
 const verdictOf = (code: number, reason: string, covered: string) =>

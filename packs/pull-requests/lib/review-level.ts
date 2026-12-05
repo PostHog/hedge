@@ -1,3 +1,4 @@
+import { optionalStringSetting } from "../../base/lib/settings.ts";
 import { covers, live, refText, riskCalloutOf, tierOf, type DecisionState, type PrRef } from "./decision-ledger.ts";
 
 export const levels = ["low", "medium", "high"] as const;
@@ -8,11 +9,17 @@ export type ReadLimits = { level: Level };
 
 export const readCaps: Record<Level, number> = { low: 3, medium: 4, high: 5 };
 export const extraFinalReads = 2;
+export const confirmationReads = 2;
 export const levelLenses: Record<Level, string[]> = {
   low: ["correctness:other", "risk:other"],
   medium: ["correctness:other", "risk:other", "fresh-eyes:same"],
   high: ["fresh-eyes", "correctness", "risk", "design", "anti-overengineering", "security"],
 };
+
+export const antiOverengineeringSetting = "pull-requests.antiOverengineering";
+
+export const lensesOf = (level: Level, env: Record<string, string | undefined>) =>
+  optionalStringSetting(antiOverengineeringSetting, env) === "off" ? levelLenses[level].filter((name) => name !== "anti-overengineering") : levelLenses[level];
 
 export const capOf = ({ level }: ReadLimits) => readCaps[level];
 export const finalCeilingOf = (limits: ReadLimits) => capOf(limits) + extraFinalReads;

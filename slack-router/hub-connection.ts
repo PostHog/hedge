@@ -1,0 +1,133 @@
+import { createPublicKey, randomBytes, verify, type KeyObject } from "node:crypto";
+import type { ServerWebSocket } from "bun";
+import { credentialClaims, fingerprintOf, isRenewalDue, issueCredential, readCredential, type CredentialClaims } from "./credential.ts";
+import { isAllowed, type Allowlist, type createPairing } from "./pairing.ts";
+import type { createRoutes } from "./routes.ts";
+import { fromBase64Url, parseHubFrame, sendFrame, toBase64Url, type HubRegistration } from "./wire.ts";
+
+const proofDeadlineMs = 60_000;
+export const pendingSocketLimit = 100;
+
+type Purpose = { claims: CredentialClaims } | { registration: HubRegistration };
+
+type Stage =
+  | { name: "hello" }
+  | { name: "challenged"; purpose: Purpose; signingKey: KeyObject; nonce: Uint8Array }
+  | { name: "ready"; claims: CredentialClaims }
+  | { name: "registered"; state: string };
+
+export type HubSocketData = { stage: Stage; openedAt: number };
+type HubSocket = ServerWebSocket<HubSocketData>;
+type HubOptions = { credentialKey: string; allow: Allowlist; now: () => number; routes: ReturnType<typeof createRoutes>; pairing: ReturnType<typeof createPairing> };
+
+function p256PublicKey(spki: string) {
+  try {
+    const key = createPublicKey({ key: Buffer.from(fromBase64Url(spki)), format: "der", type: "spki" });
+    return key.asymmetricKeyType === "ec" && key.asymmetricKeyDetails?.namedCurve === "prime256v1" ? key : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function signs(key: KeyObject, nonce: Uint8Array, signature: string) {
+  try {
+    return verify("sha256", nonce, { key, dsaEncoding: "ieee-p1363" }, fromBase64Url(signature));
+  } catch {
+    return false;
+  }
+}
+
+export function createHubConnections({ credentialKey, allow, now, routes, pairing }: HubOptions) {
+  const open = new Set<HubSocket>();
+
+  const end = (socket: HubSocket, type: "re-pair" | "superseded") => {
+    sendFrame(socket, { type });
+    socket.close(1000, type);
+  };
+  const refuse = (socket: HubSocket) => {
+    open.delete(socket);
+    socket.close(1008, "protocol");
+  };
+  const isProving = (socket: HubSocket) => socket.data.stage.name === "hello" || socket.data.stage.name === "challenged";
+  const isLate = (socket: HubSocket) => isProving(socket) && now() - socket.data.openedAt >= proofDeadlineMs;
+  const refuseLateHandshakes = () => {
+    for (const socket of open) if (isLate(socket)) refuse(socket);
+  };
+
+  const renewIfDue = (socket: HubSocket) => {
+    const { stage } = socket.data;
+    if (stage.name !== "ready" || !isRenewalDue(stage.claims, now())) return;
+    const { team, user, fingerprint, generation } = stage.claims;
+    stage.claims = credentialClaims({ team, user, fingerprint, generation }, now());
+    sendFrame(socket, { type: "renewed", credential: issueCredential(credentialKey, stage.claims) });
+  };
+
+  const challenge = (socket: HubSocket, signingKey: KeyObject, purpose: Purpose) => {
+    const nonce = new Uint8Array(randomBytes(32));
+    socket.data.stage = { name: "challenged", purpose, signingKey, nonce };
+    sendFrame(socket, { type: "challenge", nonce: toBase64Url(nonce) });
+  };
+
+  const hello = (socket: HubSocket, credential: string, signingSpki: string) => {
+    const claims = readCredential(credentialKey, credential, now());
+    const signingKey = p256PublicKey(signingSpki);
+    if (!claims || !signingKey || fingerprintOf(signingSpki) !== claims.fingerprint) return end(socket, "re-pair");
+    challenge(socket, signingKey, { claims });
+  };
+
+  const register = (socket: HubSocket, registration: HubRegistration) => {
+    const signingKey = p256PublicKey(registration.signingKey);
+    if (!signingKey || !p256PublicKey(registration.encryptionKey)) return refuse(socket);
+    challenge(socket, signingKey, { registration });
+  };
+
+  const resume = (socket: HubSocket, claims: CredentialClaims) => {
+    if (claims.expiresAt <= now() || !isAllowed(allow, claims)) return end(socket, "re-pair");
+    const greet = () => {
+      socket.data.stage = { name: "ready", claims };
+      sendFrame(socket, { type: "ready" });
+      renewIfDue(socket);
+    };
+    if (routes.attach(claims, claims.generation, socket, greet) === "superseded") end(socket, "superseded");
+  };
+
+  const proof = (socket: HubSocket, stage: Extract<Stage, { name: "challenged" }>, signature: string) => {
+    if (!signs(stage.signingKey, stage.nonce, signature)) return refuse(socket);
+    if ("claims" in stage.purpose) return resume(socket, stage.purpose.claims);
+    const state = pairing.register(socket, stage.purpose.registration);
+    if (state) socket.data.stage = { name: "registered", state };
+  };
+
+  return {
+    socketData: (): HubSocketData => ({ stage: { name: "hello" }, openedAt: now() }),
+    hasRoomForAnother() {
+      refuseLateHandshakes();
+      return [...open].filter(isProving).length < pendingSocketLimit;
+    },
+    handlers: {
+      open(socket: HubSocket) {
+        open.add(socket);
+      },
+      message(socket: HubSocket, message: string | Buffer) {
+        if (isLate(socket)) return refuse(socket);
+        const frame = parseHubFrame(String(message));
+        const { stage } = socket.data;
+        if (frame?.type === "hello" && stage.name === "hello") return "credential" in frame ? hello(socket, frame.credential, frame.signingKey) : register(socket, frame.register);
+        if (frame?.type === "proof" && stage.name === "challenged") return proof(socket, stage, frame.signature);
+        if (frame?.type === "code" && stage.name === "registered") return pairing.code(stage.state, frame.code);
+        if (frame?.type === "ack" && stage.name === "ready") return routes.ack(stage.claims, socket, frame.id);
+        refuse(socket);
+      },
+      close(socket: HubSocket) {
+        open.delete(socket);
+        const { stage } = socket.data;
+        if (stage.name === "ready") routes.disconnect(stage.claims, socket);
+        if (stage.name === "registered") pairing.forget(stage.state);
+      },
+    },
+    sweep() {
+      refuseLateHandshakes();
+      for (const socket of open) renewIfDue(socket);
+    },
+  };
+}

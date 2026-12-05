@@ -86,6 +86,23 @@
       ]
     },
     {
+      "key": "pull-requests.antiOverengineering",
+      "question": "Should agents check plans and pull requests for overengineering? On runs the Anti-Overengineering lens on issue and map plans before the build, in the design pass before a pull request opens, in level-high review panels, and in a prune pass that cuts what review fixes added without need, and has triage reject edge-case findings that no caller reaches.",
+      "type": "choice",
+      "default": "on",
+      "ask": "never",
+      "choices": [
+        {
+          "value": "on",
+          "label": "Yes, check and prune"
+        },
+        {
+          "value": "off",
+          "label": "No, skip these passes"
+        }
+      ]
+    },
+    {
       "key": "pull-requests.mergeCommand",
       "question": "Which command merges a pull request when the repo names no merge method? Leave it empty to merge as the rollout skill says.",
       "type": "string",
@@ -218,7 +235,7 @@
         "pull-requests.reviewTimeoutMinutes",
         "pull-requests.panelSlots"
       ],
-      "sentence": "Every fix or feature ends as a proven, reviewed pull request, taken as far as the thread's mode allows: supervised asks you before each decision, auto brings it to your merge card, and full merges it."
+      "sentence": "Every fix or feature ends as a proven, reviewed pull request, taken as far as the thread's mode allows: supervised asks before scope, plan, detail, review, and proof decisions, auto aligns on unsettled scope and architecture up front and brings one merge card per ready stack, and full decides and merges on its own."
     },
     {
       "id": "pr-care",
