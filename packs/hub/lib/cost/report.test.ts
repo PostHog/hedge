@@ -438,10 +438,13 @@ test("a second hedge cost report ends at once while one runs", async () => {
   }
 });
 
-test("hedge cost report refuses unknown arguments and runs only on the hub", async () => {
+test("hedge cost report refuses unknown arguments", async () => {
   const home = hub();
   for (const args of [["--day", "2026-13-01"], ["--day"], ["--last", "0"], ["--last", "14"], ["--last", "2", "--json"], ["--day", "2026-12-04", "--last", "1"], ["--since", "2026-12-04"]]) {
     await expect(cost(home, ["report", ...args], at("00:50:00"))).rejects.toThrow("Usage: hedge cost report");
   }
+});
+
+test("hedge cost report runs only on the hub", async () => {
   await expect(cost(roleHome(temp.make("hedge-cost-node-"), "node"), ["report"], at("00:50:00"))).rejects.toThrow("runs only on the hub");
 });
