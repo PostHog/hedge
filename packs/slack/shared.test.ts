@@ -292,6 +292,38 @@ describe("the shared source takes the kind of work from what Slack shows", () =>
     expect(t3.threads).toHaveLength(1);
   });
 
+  test("a newer mark that arrives while a box launch whose answer is lost is under way never sends the new text under the started command", async () => {
+    const edited = thread();
+    const { source, admit, t3, mark, later } = await rig(edited);
+    const sent = Promise.withResolvers<void>();
+    const lost = Promise.withResolvers<void>();
+    const titles: string[] = [];
+    source.trigger.launch = launchOnBox("hedge", async (argv, input) => {
+      if (argv.slice(1).join(" ") === "box spawn") return { code: 0, stdout: "box-1 env-1\n", stderr: "" };
+      if (argv[2] !== "run") return { code: 0, stdout: "", stderr: "" };
+      titles.push(JSON.parse(input!).title);
+      if (titles.length > 1) return launchOnMachine(t3.home, input);
+      sent.resolve();
+      await lost.promise;
+      await launchOnMachine(t3.home, input);
+      return { code: 255, stdout: "", stderr: "Connection to box-1 closed by remote host." };
+    });
+    const admitted = await source.admit(reaction(ownerId, "t3code", "200.2"));
+    await sent.promise;
+    edited[1] = { ...edited[1]!, text: "add two retries to the checkout call", edited: { user: ownerId, ts: "950.1" } };
+    await mark("reactions.remove", "200.2", "t3code::skin-tone-2");
+    await mark("reactions.add", "200.2", "t3code::skin-tone-2");
+    const marked = await admit({ ...reaction(ownerId, "t3code", "200.2"), event_ts: "960.1" });
+    lost.resolve();
+    await workOf(admitted);
+    later(60_000);
+    await source.retry();
+
+    expect(marked).toBe("duplicate");
+    expect(titles.filter((title) => title === "Slack: add two retries to the checkout call")).toEqual([]);
+    expect(t3.threads).toHaveLength(1);
+  });
+
   test("a duplicate dated just inside the clock allowance never outranks the owner's mark on an edited message", async () => {
     const edited = thread();
     const { admit, source, launched, t3, mark, later } = await rig(edited, { t3: "refuses first" });
