@@ -627,7 +627,7 @@ describe("the Own-account balancing workflow", () => {
     });
 
     const key = "c1".repeat(32);
-    const macProxy = (home: string, proxy: "down" | "refuses" | "unavailable" | readonly string[]) => {
+    const macProxy = (home: string, proxy: "down" | "refuses" | "unavailable" | readonly string[], launcherExit = 0) => {
       const fetch = async (url: string | URL | Request, init?: RequestInit) => {
         if (proxy === "down") throw new TypeError("connection refused");
         if (String(url) !== `${proxyUrl}/v1/models` || (init?.method ?? "GET") !== "GET") return new Response("not found", { status: 404 });
@@ -636,7 +636,7 @@ describe("the Own-account balancing workflow", () => {
         return Response.json({ data: proxy.map((id) => ({ id })) });
       };
       const printed: string[] = [];
-      const machine: ProxyMachine = { home, uid: 501, user: "me", plan: "both", devboxes: [], macHub: "hub-1", release: { version: "", url: "", sha256: "" }, run: async () => ({ code: 0, stdout: "", stderr: "" }), fetch, now: () => 0, sleep: async () => {}, readStdin: async () => `${key}\n`, randomKey: () => key, print: (line) => printed.push(line) };
+      const machine: ProxyMachine = { home, uid: 501, user: "me", plan: "both", devboxes: [], macHub: "hub-1", release: { version: "", url: "", sha256: "" }, run: async (argv) => ({ code: Bun.deepEquals(argv, ["sh", join(home, ".local/bin/hedge"), "help"]) ? launcherExit : 99, stdout: "", stderr: "" }), fetch, now: () => 0, sleep: async () => {}, readStdin: async () => `${key}\n`, randomKey: () => key, print: (line) => printed.push(line) };
       return { machine, printed };
     };
     const macHome = (withKey: boolean) => {
@@ -717,8 +717,8 @@ describe("the Own-account balancing workflow", () => {
     });
 
     test("its check says why its agents stop and how to fix it, and waits for the person only for the key or a model", async () => {
-      const said = async (home: string, proxy: "down" | "refuses" | "unavailable" | string[], agent: "claude" | "codex" = "claude") => {
-        const { machine, printed } = macProxy(home, proxy);
+      const said = async (home: string, proxy: "down" | "refuses" | "unavailable" | string[], agent: "claude" | "codex" = "claude", launcherExit = 0) => {
+        const { machine, printed } = macProxy(home, proxy, launcherExit);
         return { code: await cliProxy("check", machine, agent), line: printed.join("\n") };
       };
       expect(await said(routedHome(false), ["claude-sonnet-5-5"])).toEqual({ code: 4, line: `Claude Code on this Mac uses only the hub's model proxy and stops: This Mac has no proxy key from the hub yet. Fetch it over SSH with: ssh -x -o ForwardAgent=no -o ClearAllForwardings=yes hub-1 'cat "$HOME/.config/hedge/cli-proxy.key"' | hedge cli-proxy connect` });
@@ -736,7 +736,12 @@ describe("the Own-account balancing workflow", () => {
       expect((await said(broken, ["gpt-6.1-sol"], "codex")).line).toEndWith("Hedge cannot read ~/.codex/config.toml. Fix it, then run hedge apply.");
       const foreign = routedHome(true);
       writeFileSync(join(foreign, ".local/bin/hedge"), "#!/bin/sh\necho another program\n");
-      expect(await said(foreign, ["claude-sonnet-5-5"])).toEqual({ code: 1, line: "Claude Code on this Mac uses only the hub's model proxy and stops: ~/.local/bin/hedge is not Hedge's launcher, and the key command runs it. Move that program away, then run get.sh again." });
+      const brokenLine = "Claude Code on this Mac uses only the hub's model proxy and stops: ~/.local/bin/hedge, which the key command runs, does not start Hedge. Move any other program there away, then run get.sh again.";
+      expect(await said(foreign, ["claude-sonnet-5-5"])).toEqual({ code: 1, line: brokenLine });
+      expect(await said(routedHome(true), ["claude-sonnet-5-5"], "claude", 2)).toEqual({ code: 1, line: brokenLine });
+      const fleet = routedHome(true);
+      writeFileSync(join(fleet, ".codex/config.toml"), 'model_provider = "fleet-proxy"\n\n[model_providers.fleet-proxy]\nname = "Fleet CLI proxy"\nbase_url = "http://127.0.0.1:8317/v1"\n');
+      expect((await said(fleet, ["gpt-6.1-sol"], "codex")).line).toContain("name another route");
       expect((await said(routedHome(true), "unavailable")).line).toEndWith(`The proxy at ${proxyUrl} refuses this machine's key (HTTP 503).`);
       expect(await said(routedHome(true), ["claude-sonnet-5-5"])).toEqual({ code: 0, line: `Claude Code on this Mac reaches the hub's model proxy at ${proxyUrl}.` });
     });
@@ -782,7 +787,7 @@ describe("the Own-account balancing workflow", () => {
       const { machine, printed } = macProxy(home, ["claude-sonnet-5-5"]);
       expect(await cliProxy("connect", machine)).toBe(0);
       expect(readFileSync(join(home, ".config/hedge/cli-proxy.key"), "utf8")).toBe(`${key}\n`);
-      expect(printed).toEqual([`Saved the proxy key. This Mac sends Claude Code and Codex to the hub's model proxy at ${proxyUrl}. Restart open Claude Code and Codex sessions that stopped.`]);
+      expect(printed).toEqual([`Saved the proxy key. Run hedge cli-proxy check to see whether Claude Code and Codex on this Mac reach the hub's model proxy at ${proxyUrl}, then restart open sessions that stopped.`]);
     });
   });
 
