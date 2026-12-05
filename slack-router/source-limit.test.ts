@@ -38,7 +38,7 @@ describe("the limit per source", () => {
     const from = { "x-forwarded-for": "203.0.113.7" };
     expect(new Set(await statuses(20, () => callback(one, from)))).toEqual(new Set([400]));
     expect((await callback(one, from)).status).toBe(429);
-    expect((await hub(one, from)).status).toBe(404);
+    expect(new Set(await statuses(60, () => hub(one, from)))).toEqual(new Set([404]));
   });
 
   test("the last entry of the header is the source, so a caller cannot pick its own by adding entries", async () => {
@@ -57,9 +57,8 @@ describe("the limit per source", () => {
   test("Slack's events have no limit per source", async () => {
     const one = router({ clientAddressHeader: "x-forwarded-for" });
     const from = { "x-forwarded-for": "203.0.113.7" };
-    await statuses(60, () => hub(one, from));
-    const posted = await fetch(new URL("/slack/events", one.router.url), { method: "POST", headers: from, body: "{}" });
-    expect(posted.status).toBe(401);
+    const post = () => fetch(new URL("/slack/events", one.router.url), { method: "POST", headers: from, body: "{}" });
+    expect(new Set(await statuses(61, post))).toEqual(new Set([401]));
   });
 
   test("the hourly counts name the refused requests, never their source", async () => {
