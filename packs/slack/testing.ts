@@ -1,6 +1,8 @@
 export type Message = { user: string; ts: string; text: string; edited?: { user: string; ts: string }; files?: Array<{ id: string; title?: string; filetype?: string; permalink?: string }>; reactions?: Array<{ name: string; users: string[] }> };
 type Envelope = Record<string, unknown>;
 
+const modeledReads = new Set(["auth.test", "reactions.get", "conversations.replies", "chat.getPermalink", "users.info"]);
+
 export function startSlackStub(thread: Message[], ownerId: string, appTokens?: Set<string>, userToken?: string) {
   const calls: Array<{ method: string; args: Record<string, string>; token: string | null }> = [];
   const failing = new Map<string, string>();
@@ -109,6 +111,7 @@ export function startSlackStub(thread: Message[], ownerId: string, appTokens?: S
       });
     },
     method: (name: string) => calls.filter((call) => call.method === name),
+    notReads: () => calls.map((call) => call.method).filter((method) => !modeledReads.has(method)),
     connected(count = 1) {
       return this.until(() => sockets.length >= count);
     },

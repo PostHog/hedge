@@ -7,7 +7,7 @@ import type { Started } from "./trigger.ts";
 export type Run = (argv: string[], input?: string, options?: { timeoutMs?: number }) => Promise<{ code: number; stdout: string; stderr: string }>;
 export type Claim = { box: string; environmentId?: string };
 /** noRoom: the machine refused before it asked T3, because its disk is below the start floor. */
-export type Failed = { failed: string; claim?: Claim; reachedT3?: true; noRoom?: true };
+export type Failed = { failed: string; claim?: Claim; reachedT3?: true; unanswered?: true; noRoom?: true };
 export type Timer = (fire: () => void, ms: number) => { cancel(): void };
 export type LaunchRequest = { title: string; prompt: string; commandId: string; claim?: Claim; replay?: boolean; modelRole?: string };
 export type Launch = ((request: LaunchRequest) => Promise<Started | Failed>) & { release?: (claim: Claim) => Promise<void> };
@@ -65,7 +65,7 @@ export function launchOnBox(hedge: string, run: Run): Launch {
     const answer = answerOf(lastLine(ran.stdout));
     if (ran.code === 0 && answer.threadId) return { threadId: answer.threadId, url: claim.environmentId ? threadUrl(claim.environmentId, answer.threadId) : undefined, where: claim.box };
     const failed = `hedge slack-trigger launch on ${claim.box}: ${answer.failed ?? why(ran)}`;
-    return answer.reachedT3 ? { failed, claim, reachedT3: true } : { failed, claim };
+    return answer.reachedT3 ? { failed, claim, reachedT3: true } : answer.failed === undefined ? { failed, claim, unanswered: true } : { failed, claim };
   };
   launch.release = async (claim) => void (await run([hedge, "box", "release", claim.box]));
   return launch;

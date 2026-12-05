@@ -1,13 +1,23 @@
-import { confirmed, markOf, type Paired } from "./marker.ts";
-import { admitTrigger, handleTrigger, retryPending, type TriggerDeps } from "./trigger.ts";
+import { confirmed, markOf, type Marked, type Paired } from "./marker.ts";
+import type { SlackApi } from "./slack.ts";
+import { admitTrigger, handleTrigger, keyOf, recordOnce, retryPending, syncFollowed, type Owner, type Trigger, type TriggerDeps } from "./trigger.ts";
 
-export type Admission = { outcome: "ignored" | "rejected" | "duplicate" | "accepted"; work?: Promise<void> };
+export type Admission = { outcome: "accepted"; work: Promise<void> } | { outcome: "ignored" | "rejected" | "duplicate" };
+export type ShadowAdmission = { outcome: "accepted" | "ignored" | "rejected" | "duplicate" };
+type ShadowDeps = Pick<TriggerDeps, "owner" | "statePath" | "now" | "log" | "slack"> & { botId: string; captures: boolean };
+
+async function pairing(slack: SlackApi, botId: string): Promise<Paired> {
+  const auth = await slack("auth.test", {});
+  return { team: String(auth.team_id), user: String(auth.user_id), botId };
+}
+
+function sourceOwner({ captureEmoji, ...owner }: Owner, paired: Paired, captures: boolean): Owner {
+  return { ...owner, slackUserId: paired.user, ...(captures ? { captureEmoji } : {}) };
+}
 
 export async function sharedSource({ botId, ...deps }: TriggerDeps & { botId: string }) {
-  const auth = await deps.slack("auth.test", {});
-  const paired: Paired = { team: String(auth.team_id), user: String(auth.user_id), botId };
-  const { captureEmoji, ...owner } = deps.owner;
-  const trigger: TriggerDeps = { ...deps, paired, owner: { ...owner, slackUserId: paired.user, ...(deps.capture ? { captureEmoji } : {}) } };
+  const paired = await pairing(deps.slack, botId);
+  const trigger: TriggerDeps = { ...deps, paired, owner: sourceOwner(deps.owner, paired, !!deps.capture) };
   return {
     trigger,
     async admit(event: Record<string, unknown>): Promise<Admission> {
@@ -20,5 +30,42 @@ export async function sharedSource({ botId, ...deps }: TriggerDeps & { botId: st
       return { outcome: "accepted", work: handleTrigger(marked, trigger) };
     },
     retry: () => retryPending(trigger),
+    sync: () => syncFollowed(trigger),
+  };
+}
+
+const rememberedDeliveries = 10_000;
+const deliveryOf = ({ channel, ts, mark }: Marked) => `${channel}:${ts}:${mark.at}:${mark.marker === "reaction" ? mark.emoji : "mention"}`;
+const wouldStart: Record<Trigger["kind"], string> = { message: "a thread with this task", reaction: "a thread to find the cause", capture: "a capture" };
+
+export async function shadowSource({ botId, owner, slack, log, now, statePath, captures }: ShadowDeps) {
+  const paired = await pairing(slack, botId);
+  const shadowOwner = sourceOwner(owner, paired, captures);
+  const delivered = new Set<string>();
+  const remember = (delivery: string) => {
+    delivered.add(delivery);
+    if (delivered.size > rememberedDeliveries) delivered.delete(delivered.values().next().value!);
+  };
+  return {
+    async admit(event: Record<string, unknown>): Promise<ShadowAdmission> {
+      const found = markOf(event, shadowOwner, paired, now());
+      if (!found) return { outcome: "ignored" };
+      const delivery = deliveryOf(found);
+      if (delivered.has(delivery)) return { outcome: "duplicate" };
+      const shown = await confirmed(found, shadowOwner, paired, slack);
+      if (delivered.has(delivery)) return { outcome: "duplicate" };
+      if (!shown) {
+        const { channel, ts, mark } = found;
+        remember(delivery);
+        log(`${channel}:${ts}: would start nothing: Slack does not show the owner's ${mark.marker === "reaction" ? `:${mark.emoji}:` : "mention"} there`);
+        return { outcome: "rejected" };
+      }
+      const marked = { ...shown, ...found };
+      const fresh = recordOnce(keyOf(marked), { statePath, now });
+      remember(delivery);
+      if (!fresh) return { outcome: "duplicate" };
+      log(`${marked.channel}:${marked.ts}:${marked.kind}: would start ${wouldStart[marked.kind]}`);
+      return { outcome: "accepted" };
+    },
   };
 }

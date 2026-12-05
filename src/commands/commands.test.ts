@@ -440,6 +440,16 @@ describe("hedge settings and hedge set", () => {
     expect((await pushed()).settings).toEqual({ "pull-requests.reviewCeiling": 4, "memory.repo": "me/notes" });
   });
 
+  test("refuses a mistyped slack.sharedSource and keeps the saved value", async () => {
+    const { home, pushed } = await machineWithProfile({ "slack.sharedSource": "shadow" });
+
+    const refused = await hedge(home, ["set", "slack.sharedSource=shadwo"]);
+
+    expect(refused.code).toBe(2);
+    expect(refused.output).toStartWith("hedge set: slack.sharedSource takes one of off, shadow, on");
+    expect((await pushed()).settings).toEqual({ "slack.sharedSource": "shadow" });
+  });
+
   test("saves a list of loop entries as JSON, and refuses an entry that misses a field or has one no entry takes", async () => {
     const { home, pushed } = await machineWithProfile();
     const loops = [{ project: " ~/code/web ", qualityArea: "src", ledger: "" }, { project: "~/code/api", qualityArea: "lib", signalSource: "Sentry" }];
