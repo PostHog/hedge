@@ -368,8 +368,7 @@ describe("a profile that turns on a pack with a command named machine", () => {
     await spawnGit(dir, "commit", "-qam", "Add the team source");
     await spawnGit(dir, "push", "-q");
     const added = await hedge(home, ["packs", "--add", "team"]);
-    expect(added).toMatchObject({ code: 2, applied: [] });
-    expect(added.output).toContain("Team ships hedge machine, which is a command of the engine. Older engines refuse a profile with that pack, so Hedge does not add it.");
+    expect(added).toMatchObject({ code: 2, output: "hedge packs: Team ships hedge machine, which is a command of the engine, so Hedge does not add it. Rename the command in the pack first." });
     expect((await pushed()).packs).toEqual(["pull-requests"]);
   });
 

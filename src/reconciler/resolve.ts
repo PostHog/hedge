@@ -741,6 +741,13 @@ function skillDir(pack: string, packDir: string, path: string, sources: FetchedS
   return "error" in source ? undefined : within(join(source.dir, "skills"), path.slice(colon + 1), pack);
 }
 
+/** The commands of a pack, from pack.ts and from commands/, whose names the engine keeps for itself. */
+export function engineNamedCommands({ dir, code }: LoadedPack) {
+  const root = join(dir, "commands");
+  const files = existsSync(root) ? readdirSync(root).filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts")).map((name) => name.slice(0, -3)) : [];
+  return [...new Set([...Object.keys(code?.commands ?? {}), ...files])].filter((name) => engineCommands.includes(name)).sort();
+}
+
 function packCommands(order: Candidate[], dropped: Plan["dropped"]) {
   const commands: Plan["commands"] = Object.create(null);
   const add = (name: string, pack: string, path: string, { on, workflow }: { on?: "hub"; workflow?: string } = {}, subcommands?: string[]) => {

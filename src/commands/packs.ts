@@ -3,6 +3,7 @@ import { oldNameOnly } from "../pack/aliases.ts";
 import { keptWorkflows, workflowDefaults } from "../profile/profile.ts";
 import { FlagError, parseSetupFlags } from "../setup/flags.ts";
 import { memoryRepo, namedMemory, newMemoryRepo, shareableProfileOrigin } from "../setup/profile.ts";
+import { engineNamedCommands } from "../reconciler/resolve.ts";
 import { catalogAliases, changedPacks, settingsFrom, title, unmetNeeds } from "../setup/questions.ts";
 import { activePacks, type ChangeContext, manifests, saveAndApply } from "./change.ts";
 
@@ -31,8 +32,8 @@ export async function packsCommand(args: string[], context: ChangeContext): Prom
   if (unmet) throw new FlagError(`${title(unmet.pack, context.packs)} needs ${unmet.needs.map((name) => title(name, context.packs)).join(", ")}. Add ${unmet.needs.join(", ")}, or remove ${unmet.pack}.`);
   const workflows = keptWorkflows(context.profile.workflows, flags.workflows, known);
   const added = (pack: string) => listed(flags.add, pack) && !listed(context.profile.packs, pack);
-  const clash = context.preview({ packs, workflows }).dropped.find((entry) => entry.item.startsWith("command ") && added(entry.pack));
-  if (clash) throw new FlagError(`${title(clash.pack, context.packs)} ships hedge ${clash.item.slice("command ".length)}, which is a command of the engine. Older engines refuse a profile with that pack, so Hedge does not add it. Rename the command in the pack first.`);
+  const clash = context.packs.filter((pack) => added(pack.manifest.name)).flatMap((pack) => engineNamedCommands(pack).map((name) => ({ pack: pack.manifest.name, name })))[0];
+  if (clash) throw new FlagError(`${title(clash.pack, context.packs)} ships hedge ${clash.name}, which is a command of the engine, so Hedge does not add it. Rename the command in the pack first.`);
   for (const manifest of known) {
     for (const workflow of manifest.workflows ?? []) {
       if (!workflow.risk) continue;
