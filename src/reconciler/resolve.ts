@@ -177,7 +177,7 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
   const whole = order.map((candidate) => (byOldName.has(candidate.manifest.name) ? { ...candidate, manifest: { ...candidate.manifest, instructions: undefined, guides: undefined, skills: undefined } } : candidate));
   const otherFiles = [...instructionFiles(whole, profile, plan.models, active), ...packFiles, ...guideFiles(whole, settings, plan, oldLoopValues(profile.settings, settings.map((setting) => setting.key)))];
   plan.files = checkTargets([...otherFiles, ...skillFiles(whole, profile, sources, plan, new Set(otherFiles.map((item) => item.target)))]);
-  plan.commands = packCommands(order);
+  plan.commands = packCommands(order, plan.dropped);
   return plan;
 }
 
@@ -741,10 +741,10 @@ function skillDir(pack: string, packDir: string, path: string, sources: FetchedS
   return "error" in source ? undefined : within(join(source.dir, "skills"), path.slice(colon + 1), pack);
 }
 
-function packCommands(order: Candidate[]) {
+function packCommands(order: Candidate[], dropped: Plan["dropped"]) {
   const commands: Plan["commands"] = Object.create(null);
   const add = (name: string, pack: string, path: string, { on, workflow }: { on?: "hub"; workflow?: string } = {}, subcommands?: string[]) => {
-    if (engineCommands.includes(name)) throw new ResolveError(`${pack}: command ${name} is reserved by the engine`);
+    if (engineCommands.includes(name)) return void dropped.push({ pack, item: `command ${name}`, reason: `the ${pack} pack ships it, but hedge ${name} is a command of the engine`, shown: true });
     const other = commands[name];
     if (other) throw new ResolveError(`command ${name} is shipped by both ${other.pack} and ${pack}`);
     commands[name] = { pack, path, ...(on ? { on } : {}), ...(workflow ? { workflow } : {}), ...(subcommands?.length ? { subcommands } : {}) };

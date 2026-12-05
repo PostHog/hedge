@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### A pack command with an engine command's name no longer stops Hedge
+
+- When a pack ships a command with the name of an engine command, such as
+  `doctor` or `machine`, Hedge leaves out only that command. This is true for
+  a file in `commands/` and for a command in `pack.ts`.
+- `hedge doctor` and `hedge apply` show a note that names the command and the
+  pack. `hedge <name>` runs the engine's command.
+- The other commands and items of the pack stay on. Your profile resolves
+  again, so `hedge packs --remove <pack>` takes the pack out.
+
 ### A Mac beside a hub dials the hub over plain SSH
 
 - The profile's `systems` records the system of each member, not only of

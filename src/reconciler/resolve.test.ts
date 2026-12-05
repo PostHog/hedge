@@ -2,10 +2,10 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadPacks, parseManifest } from "../pack/manifest.ts";
-import type { AvailableSource, FetchedSource, KnownMachine, MachineRole, PackManifest, Plan, Profile } from "../pack/types.ts";
+import type { AvailableSource, FetchedSource, KnownMachine, MachineRole, PackCode, PackManifest, Plan, Profile } from "../pack/types.ts";
 import { tempDirs } from "../testing/git.ts";
 import { apply, check } from "./apply.ts";
-import { resolve, ResolveError } from "./resolve.ts";
+import { engineCommands, resolve, ResolveError } from "./resolve.ts";
 
 const fixtures = join(import.meta.dir, "fixtures");
 let engine: AvailableSource;
@@ -840,15 +840,36 @@ describe("resolve", () => {
     expect(plan({ packs: ["posthog"] }, devbox).human).toEqual([]);
   });
 
-  test("discovers pack commands and rejects reserved names and clashes", () => {
+  test("discovers pack commands and rejects clashes between packs", () => {
     expect(plan({ packs: ["hub"] }).commands).toEqual({ box: { pack: "hub", path: join(fixtures, "engine/packs/hub/commands/box.ts") } });
     expect(plan().commands).toEqual({});
-    const reserved = withPack({ schema: 1, name: "rival", summary: "Rival." }, { "commands/doctor.ts": "export {};\n" });
-    expect(() => plan({ packs: ["rival"] }, mac, [engine, reserved])).toThrow("rival: command doctor is reserved by the engine");
-    const machineCommand = withPack({ schema: 1, name: "rival", summary: "Rival." }, { "commands/machine.ts": "export {};\n" });
-    expect(() => plan({ packs: ["rival"] }, mac, [engine, machineCommand])).toThrow("rival: command machine is reserved by the engine");
     const clash = withPack({ schema: 1, name: "rival", summary: "Rival." }, { "commands/box.ts": "export {};\n" });
     expect(() => plan({ packs: ["hub", "rival"] }, mac, [engine, clash])).toThrow("command box is shipped by both hub and rival");
+  });
+
+  describe("a pack command named like an engine command", () => {
+    const run = async () => 0;
+    const filePack = (name: string) => withPack({ schema: 1, name: "rival", summary: "Rival.", files: [{ target: ".rival", path: "rival.txt" }] }, { [`commands/${name}.ts`]: "export {};\n", "commands/tool.ts": "export {};\n", "rival.txt": "kept\n" });
+    const codePack = (name: string) => {
+      const source = withPack({ schema: 1, name: "coded", summary: "Coded." });
+      source.packs[0]!.code = { commands: { [name]: { run }, helper: { run } } } as unknown as PackCode;
+      return source;
+    };
+    const skipped = (pack: string, name: string) => ({ pack, item: `command ${name}`, reason: `the ${pack} pack ships it, but hedge ${name} is a command of the engine`, shown: true as const });
+
+    test.each(engineCommands)("skips %s from commands/ and from pack.ts, says why in doctor, and keeps the rest of each pack", async (name) => {
+      const files = filePack(name);
+      const code = codePack(name);
+      const result = plan({ packs: ["rival", "coded"] }, mac, [engine, files, code]);
+      expect(result.commands).toEqual({ helper: { pack: "coded", path: join(code.packs[0]!.dir, "pack.ts") }, tool: { pack: "rival", path: join(files.packs[0]!.dir, "commands/tool.ts") } });
+      expect(result.files.map((item) => item.target)).toContain(".rival");
+      expect(result.dropped.filter((entry) => entry.item === `command ${name}`)).toEqual([skipped("rival", name), skipped("coded", name)]);
+      const findings = (await check(result, { home: temp.make("home-") })).findings.filter((finding) => finding.id === `dropped:command ${name}`);
+      expect(findings.map((finding) => [finding.pack, finding.say])).toEqual([
+        ["rival", `Hedge leaves out the command ${name}: the rival pack ships it, but hedge ${name} is a command of the engine.`],
+        ["coded", `Hedge leaves out the command ${name}: the coded pack ships it, but hedge ${name} is a command of the engine.`],
+      ]);
+    });
   });
 
   test("hands a profile's secret rows and a pack's secret providers to hedge secret", () => {
