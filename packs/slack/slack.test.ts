@@ -962,6 +962,17 @@ describe("a launch that fails", () => {
     expect(box.launched()).toEqual(["b833f4bc-7057-4f66-816b-4feb20850732"]);
   });
 
+  test("a launch an older hub sent before it stopped, which never gets an answer, gives up as one T3 may have started", async () => {
+    const { deps, later } = rig([]);
+    const logged: string[] = [];
+    deps.log = (line) => void logged.push(line);
+    mkdirSync(dirname(deps.statePath), { recursive: true });
+    writeFileSync(deps.statePath, readFileSync(join(import.meta.dir, "fixtures/box-launch-at-call-before-dispatch-field.json")));
+    later(86_400_001);
+    await retryPending(deps);
+    expect(logged).toEqual(["C1:1.1: gave up after a day without a confirmed start; T3 may have started it, so the same message starts nothing for 31 days"]);
+  });
+
   test("on a box, a launch whose answer was lost all day starts again when the owner marks it more than 31 days later", async () => {
     let fixed = false;
     const hedge = processes((argv) => {
