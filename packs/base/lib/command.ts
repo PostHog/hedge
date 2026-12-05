@@ -12,20 +12,21 @@ export async function runCommand(command: () => number | Promise<number>, label 
 }
 
 export function stdoutPrinter() {
-  let pending: Promise<unknown> = Promise.resolve();
+  const sink = Bun.stdout.writer();
+  let pending: Promise<void> = Promise.resolve();
   let readerGone = false;
-  const write = async (text: string) => {
+  const guarded = async (step: () => unknown) => {
     if (readerGone) return;
     try {
-      await Bun.write(Bun.stdout, text);
+      await step();
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EPIPE") throw error;
       readerGone = true;
     }
   };
   return {
-    print: (text: string) => { pending = pending.then(() => write(text)); },
-    written: () => pending,
+    print: (text: string) => { pending = pending.then(() => guarded(() => sink.write(text))); },
+    written: () => pending.then(() => guarded(async () => { await sink.flush(); await sink.end(); })),
   };
 }
 
