@@ -147,7 +147,7 @@ esac`);
   return dir;
 }
 
-async function hubHere(devboxes: Record<string, [number, number]>) {
+async function hubHere(devboxes: Record<string, [number, number]>, extraEnv: Record<string, string> = {}) {
   const home = temp.make("disk-hub-");
   const bin = stubs(join(home, "bin"));
   for (const [box, [before, after]] of Object.entries(devboxes)) {
@@ -161,6 +161,7 @@ async function hubHere(devboxes: Record<string, [number, number]>) {
     PATH: `${bin}:/usr/bin:/bin`, HOME: home, HEDGE_ENGINE_DIR: engine,
     HEDGE_SETTINGS: JSON.stringify({ "hub.alias": "my-hub", "hub.diskSweepGigabytes": 15, "hub.diskAlertGigabytes": 10, "hub.threadFolder": "~/notes" }),
     HEDGE_MODELS: JSON.stringify([{ role: "lookup", work: "Lookups", provider: "claude", model: "small-model", effort: "medium" }]),
+    ...extraEnv,
   };
   const lines: string[] = [];
   const context = { home, env, self: "hub-host", now: () => start, log: (line: string) => lines.push(line), localFree: () => 40 * gigabyte, localInodes: () => 0.5 };
@@ -240,10 +241,11 @@ test("a devbox out of inodes with bytes to spare is swept, and alerts while it s
   expect(hub.lines).toContain("box-7: 14.0G free, 0% of inodes free; sweeping");
 });
 
-test("the disk watch samples no Mac member, which the profile records as darwin", () => {
-  const home = temp.make("disk-home-");
-  writeHome(home, { ".config/hedge/machine.json": JSON.stringify({ schema: 1, role: "hub", devboxes: ["laptop"] }) });
+test("hedge disk-watch on the hub samples each Linux member over SSH and never a Mac member the profile records as darwin", async () => {
   const profile = temp.make("disk-profile-");
   writeFileSync(join(profile, "hedge.json"), JSON.stringify({ hub: "my-hub", devboxes: ["laptop", "box-1"], systems: { laptop: "darwin" } }));
-  expect(diskWatchTargets({ HEDGE_PROFILE_DIR: profile }, home, "my-hub", "hub-host")).toEqual({ local: "my-hub", remote: ["box-1"] });
+  const hub = await hubHere({ "box-1": [40, 40], laptop: [40, 40] }, { HEDGE_PROFILE_DIR: profile });
+  expect(await diskWatchCommand([], hub.context)).toBe(0);
+  const sampled = hub.calls().filter((call) => call.startsWith("ssh ")).map((call) => call.split(" ")[5]);
+  expect(sampled).toEqual(["box-1"]);
 });

@@ -49,6 +49,7 @@ function readIfThere(path: string) {
   return existsSync(path) ? readFileSync(path, "utf8") : undefined;
 }
 
+const programOf = (plist: string | undefined) => [...((plist ?? "").match(/<key>ProgramArguments<\/key>\s*<array>([\s\S]*?)<\/array>/)?.[1] ?? "").matchAll(/<string>([^<]*)<\/string>/g)].map((match) => match[1]);
 const forwards = (plist: string | undefined) => [...(plist ?? "").matchAll(/<string>127\.0\.0\.1:(\d+):\d+<\/string>/g)].map((match) => Number(match[1]));
 
 test("the Mac's launch agent forwards only the MCP gateway port and the relay port from the hub, and never a proxy port", () => {
@@ -69,7 +70,9 @@ test("install writes the agent with mode 600, loads it, points the gateway key a
   mkdirSync(join(home, ".config/hedge"), { recursive: true });
   writeFileSync(join(home, ".config/hedge/mcphub.client.json"), JSON.stringify({ baseUrl: "https://hub.internal.example.com:60002/mcphub", token: "secret_token" }));
   expect(await hubTunnel("install", deps)).toBe(0);
-  expect(readFileSync(agent(home), "utf8")).toBe(agentPlist(coderProgram("/opt/bin/coder", "my-hub", [3317, 60002]), join(home, "Library/Logs/hedge-hub-tunnel.log")));
+  const plist = readFileSync(agent(home), "utf8");
+  expect(programOf(plist)).toEqual(["/opt/bin/coder", "port-forward", "my-hub", "--tcp", "127.0.0.1:3317:3317", "--tcp", "127.0.0.1:60002:60002", "--disable-autostart"]);
+  expect(plist).toContain(`<key>StandardErrorPath</key>\n  <string>${join(home, "Library/Logs/hedge-hub-tunnel.log")}</string>`);
   expect(modeOf(statSync(agent(home)))).toBe("600");
   expect(launchd.running).toBe(readFileSync(agent(home), "utf8"));
   expect(JSON.parse(readFileSync(join(home, ".config/hedge/mcphub.client.json"), "utf8"))).toEqual({ baseUrl: "http://127.0.0.1:3317/mcphub", token: "secret_token" });
@@ -300,7 +303,6 @@ test("once the old tunnel is stopped, install starts the new one and keeps the o
 });
 
 const sshArgs = (ports: number[], hub: string) => ["/usr/bin/ssh", "-S", "none", "-o", "ForwardX11=no", "-NT", "-o", "BatchMode=yes", "-o", "ConnectTimeout=30", "-o", "ForwardAgent=no", "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=3", ...ports.flatMap((port) => ["-L", `127.0.0.1:${port}:127.0.0.1:${port}`]), hub];
-const programOf = (plist: string | undefined) => [...(plist ?? "").matchAll(/<string>([^<]*)<\/string>/g)].map((match) => match[1]).slice(1, -2);
 
 test("a Mac node of a hub forwards the gateway and the relay over plain SSH, and needs no Coder CLI", async () => {
   const { deps, home, launchd, printed } = mac({ node: "hub-1", coder: undefined });
