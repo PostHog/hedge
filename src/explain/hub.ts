@@ -15,7 +15,7 @@ export function hubExplainer(): Explainer {
       { title: "Nodes", line: "Do the work: your T3 threads run there.", art: scenes.vm.file, tone: "cream" },
     ],
     ticks: [
-      "The hub runs what runs once, such as the Slack listener and the nightly loops, so nothing runs twice.",
+      "The hub runs what runs once, such as the Slack listener and the MCP gateway, so nothing runs twice.",
       "Pick a machine that stays on: while the hub sleeps, its jobs wait. A Mac cannot be the hub yet.",
       "The hub stays where you place it. Place it with `hedge hub here`, on that machine.",
     ],

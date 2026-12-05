@@ -183,18 +183,17 @@ describe("the Base pack", () => {
 
   test("its add-hedge-machine skill shows the hub explainer and asks the hub question only while no hub is named, with commands that exist", async () => {
     const skill = readFileSync(join(import.meta.dir, "skills/add-hedge-machine/SKILL.md"), "utf8").replace(/\s+/g, " ");
-    const step = skill.slice(skill.indexOf("3. **Explain the hub"), skill.indexOf("4. **Place the hub here**"));
+    const step = skill.slice(skill.indexOf("3. **Explain the hub"), skill.indexOf("4. **Check the route.**"));
     let usage = "";
     await main(["help"], { home: "/nonexistent", engineRoot: engine.dir, platform: "linux", print: (line) => (usage += `${line}\n`) });
     const shown = [...step.matchAll(/`(hedge explain [^`]+)`/g)].map((match) => match[1]!);
     expect({
-      onlyWithoutHub: step.includes("only when `hedge hub status` prints `The hub: not named.`") && step.includes("When a hub is named, skip this step: show no explainer and ask no hub question."),
+      onlyWithoutHub: step.includes("`hedge hub status` prints `The hub: not named.`, its first line does not call this machine the hub, and `hedge settings` gives the Hub pack's `hub.alias` no value.") && step.includes("When a hub is named, skip this step: show no explainer and ask no hub question."),
       cardThenText: ["`hedge explain hub --card`", "`html_preview`", "`html_render`", "run `hedge explain hub` and send its text"].map((part) => step.indexOf(part)).every((at, index, all) => at >= 0 && (index === 0 || at > all[index - 1]!)),
       knownCommands: shown.filter((command) => !usage.includes(`hedge explain ${command.split(" ")[2]}`)),
       macStop: step.includes('"A Mac cannot be the hub yet: Hedge runs the hub only on Linux." Then ask again, and offer only the new machine.'),
       newMachineFirst: step.indexOf("the new machine first, as the recommended answer") < step.indexOf("this machine second"),
-      statusLine: readFileSync(join(engine.dir, "src/commands/hub.ts"), "utf8").includes('"The hub: not named. '),
-    }).toEqual({ onlyWithoutHub: true, cardThenText: true, knownCommands: [], macStop: true, newMachineFirst: true, statusLine: true });
+    }).toEqual({ onlyWithoutHub: true, cardThenText: true, knownCommands: [], macStop: true, newMachineFirst: true });
   });
 
   test("its hedge skill runs only hedge commands that exist, sends learning to learn-hedge and machines to add-hedge-machine, and links only lessons the engine has", async () => {

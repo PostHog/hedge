@@ -31,9 +31,8 @@ function parseFlags(rest: string[]) {
 }
 
 function hubFlags(rest: string[]) {
-  const unknown = rest.find((arg) => arg !== "--card");
-  if (unknown) throw new FlagError(`unknown option ${unknown}. usage: ${usage}`);
-  return { card: rest.length > 0 };
+  if (rest.length > 1 || (rest.length === 1 && rest[0] !== "--card")) throw new FlagError(`unknown option ${rest.find((arg) => arg !== "--card") ?? rest.join(" ")}. usage: ${usage}`);
+  return { card: rest.length === 1 };
 }
 
 export async function explainCommand(args: string[], options: ExplainOptions): Promise<number> {
