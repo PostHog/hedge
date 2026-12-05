@@ -1,0 +1,83 @@
+name: Slack router image
+on:
+  pull_request:
+    paths:
+      - "slack-router/**"
+      - ".github/workflows/slack-router-image.yml"
+  push:
+    tags: ["slack-router-v*"]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux/amd64
+          - runner: ubuntu-24.04-arm
+            platform: linux/arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+      - name: Build the image from its folder
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: docker build --platform "$PLATFORM" --tag hedge-slack-router:ci slack-router
+      - name: Start the image and answer Slack's url_verification with a test signing secret
+        run: bun slack-router/smoke.ts hedge-slack-router:ci
+  push:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/slack-router-v')
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/posthog/hedge-slack-router
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+      - name: Read the version from the tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=${TAG#slack-router-v}
+          if ! printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "A release tag is slack-router-v<major>.<minor>.<patch>."
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Sign in to the GitHub Container Registry
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Build for amd64 and arm64 and push the version and commit tags
+        run: |
+          docker buildx create --use --driver docker-container --driver-opt image=moby/buildkit@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+          source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          docker buildx build --platform linux/amd64,linux/arm64 \
+            --label "org.opencontainers.image.source=$source" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=$VERSION" \
+            --annotation "index:org.opencontainers.image.source=$source" \
+            --tag "$IMAGE:$VERSION" --tag "$IMAGE:sha-$GITHUB_SHA" \
+            --push slack-router
+      - name: Pull the pushed image and run the same check on it
+        run: |
+          docker pull "$IMAGE:sha-$GITHUB_SHA"
+          bun slack-router/smoke.ts "$IMAGE:sha-$GITHUB_SHA"
+      - name: Sign out
+        if: always()
+        run: docker logout ghcr.io
