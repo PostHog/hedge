@@ -985,7 +985,7 @@ describe("a launch that fails", () => {
       if (stoppedAt === "afterLostAnswer") {
         boxes["box-8"].set(50, true);
         await boxes["box-8"].receive(JSON.stringify({ title: "Slack: why?", prompt: "why?", commandId }));
-        boxes["box-8"].answers.splice(0);
+        expect([boxes["box-8"].answers.splice(0).map((answer) => JSON.parse(answer)), boxes["box-8"].threads()]).toEqual([[expect.objectContaining({ reachedT3: true })], ["thread-1"]]);
       }
       const { deps, later } = rig([]);
       mkdirSync(dirname(deps.statePath), { recursive: true });
