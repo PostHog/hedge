@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { main } from "../cli.ts";
 import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
 import { hubHolder, loadMachine, loadProfile, saveMachine } from "../profile/profile.ts";
-import { hubLater, hubUnknown, noHubYet, profileFetchLimitMs } from "./first-hub.ts";
+import { hubLater, hubUnknown, noHubYet } from "./first-hub.ts";
 import { boxHome, engineRoot, fakeMachine, githubRepo, hedgeSetup, pushedAnswers, scripted } from "./testing.ts";
 
 isolateGit();
@@ -150,7 +150,7 @@ describe("hedge machine add in a Hedge without a hub", () => {
       return beforeStall(command, options);
     };
     expect(await main(["machine", "add", "node-2"], { home: stalled, engineRoot, platform: "linux", print: waiting.terminal.print, terminal: waiting.terminal, interactive: false, apply: async () => 0, setup: { machine: stalledBox.machine } })).toBe(0);
-    expect(fetches).toEqual([profileFetchLimitMs]);
+    expect(fetches).toEqual([60_000]);
     expect(waiting.output()).toEndWith(`${hubUnknown}: ${stalledDir}: could not fetch its remote within a minute, so Hedge cannot tell which hub it names. Run git -C ${stalledDir} fetch to see why, then try again.`);
   });
 
@@ -159,7 +159,7 @@ describe("hedge machine add in a Hedge without a hub", () => {
     const result = await add(home, "node-2", ["n"]);
     expect(result.code).toBe(0);
     expect(result.output).toContain(`${hubLater("node-2")}\n`);
-    expect(result.output).toContain("· No hub yet. To make another machine the hub, run hedge hub here <its SSH name> on it once the add is done, with the name your other machines reach it by, then hedge update on node-2.");
+    expect(result.output).toContain("· No hub yet. To make another machine the hub, run hedge hub here <its SSH name> on it once the add is done, with the name your other machines reach it by, then hedge update on each machine that is not the hub, such as node-2 and this one.");
     expect(result.output).toContain("node-2 is your devbox now.");
     expect(result.output).not.toContain("▶ Make");
     expect(result.placed).toEqual([]);
@@ -228,14 +228,32 @@ describe("hedge machine add in a Hedge without a hub", () => {
     const beforeStall = box.machine.exec;
     const pulls: Array<number | undefined> = [];
     box.machine.exec = async (command, options) => {
-      if (command.join(" ") === `git -C ${stalledDir} pull -q --ff-only`) return pulls.push(options?.timeoutMs), { code: 137, output: "", stdout: "" };
+      if (io.output().includes("▶ Apply your profile here") && command.join(" ") === `git -C ${stalledDir} fetch -q`) return pulls.push(options?.timeoutMs), { code: 128, output: "fatal: unable to access 'https://nora:hidden-token@example.com/nora-hedge.git/'", stdout: "" };
       return beforeStall(command, options);
     };
     const applied: string[] = [];
     expect(await main(["machine", "add", "node-2"], { home: stalled, engineRoot, platform: "linux", print: io.terminal.print, terminal: io.terminal, interactive: true, apply: async () => (applied.push("applied"), 0), setup: { machine: box.machine } })).toBe(1);
-    expect(pulls).toEqual([profileFetchLimitMs]);
+    expect(pulls).toEqual([60_000]);
     expect(applied).toEqual([]);
-    expect(io.output()).toEndWith(`✗ git pull in ${stalledDir} did not finish within a minute.\n· node-2 is your hub now. Fix what it says above, then run hedge update on this machine.`);
+    expect(io.output()).not.toContain("hidden-token");
+    expect(io.output()).toEndWith(`✗ Hedge could not fetch the remote of ${stalledDir} within a minute. Run git -C ${stalledDir} fetch to see why.\n· node-2 is your hub now. Fix what it says above, then run hedge update on this machine.`);
+  });
+
+  test("a profile commit made here during the placement stays, and this machine still takes the hub", async () => {
+    const home = await hedgeWithoutHub();
+    const dir = (await loadMachine(home))!.profileDir!;
+    const result = await add(home, "node-2", [""], {
+      place: async (remote) => {
+        await publishHub(home, remote.host);
+        writeFileSync(join(dir, "notes.md"), "kept\n");
+        await spawnGit(dir, "add", "notes.md");
+        await spawnGit(dir, "commit", "-q", "-m", "Keep a note here");
+        return 0;
+      },
+    });
+    expect(result.code).toBe(0);
+    expect(result.applied).toEqual(["node-2"]);
+    expect(readFileSync(join(dir, "notes.md"), "utf8")).toBe("kept\n");
   });
 
   test("a machine that holds the hub role in its own file counts as the hub, so the add asks nothing", async () => {

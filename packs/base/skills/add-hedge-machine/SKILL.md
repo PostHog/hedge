@@ -131,7 +131,8 @@ yet, and offer the nearest step that works:
    - **Not now.** Place nothing. Tell the person that `hedge hub here <its
      SSH name>`, run on the machine they want as the hub, places it, with
      the name their other machines reach it by, and that `hedge update` on
-     the new machine then takes the hub. Leave both steps to them.
+     each machine that is not the hub, the new machine and this one too,
+     then takes the hub. Leave these steps to them.
    - **Yes.** Run this, then run `hedge update` here, so this
      machine takes the new profile and leaves the hub's jobs to the new
      machine:

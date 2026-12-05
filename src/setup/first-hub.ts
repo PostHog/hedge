@@ -14,9 +14,9 @@ export const noHubYet = "· No hub is named yet. hedge explain hub says what the
 
 export const hubUnknown = "· Hedge cannot tell whether a hub is named";
 
-export const hubLater = (host: string) => `· No hub yet. To make another machine the hub, run hedge hub here <its SSH name> on it once the add is done, with the name your other machines reach it by, then hedge update on ${host}.`;
+export const hubLater = (host: string) => `· No hub yet. To make another machine the hub, run hedge hub here <its SSH name> on it once the add is done, with the name your other machines reach it by, then hedge update on each machine that is not the hub, such as ${host} and this one.`;
 
-export const profileFetchLimitMs = 60_000;
+const profileFetchLimitMs = 60_000;
 
 export async function namedHub(machine: KnownMachine, runner: Machine) {
   const savedRole = machine.role === "hub" ? (machine.name ?? "this machine") : undefined;
@@ -94,9 +94,15 @@ async function leaveHubJobs(context: FirstHubContext) {
 
 async function pulled(context: FirstHubContext) {
   const dir = context.here.profileDir;
-  if (dir === undefined || !(await defaultGit(dir)(["rev-parse", "--abbrev-ref", "@{upstream}"])).ok) return true;
-  const pull = await context.machine.exec(["git", "-C", dir, "pull", "-q", "--ff-only"], { timeoutMs: profileFetchLimitMs });
-  if (pull.code === 0) return true;
-  context.terminal.print(pull.output.trim() ? pull.output.trimEnd() : `✗ git pull in ${dir} did not finish within a minute.`);
+  if (dir === undefined) return true;
+  const git = defaultGit(dir);
+  if (!(await git(["rev-parse", "--abbrev-ref", "@{upstream}"])).ok) return true;
+  if ((await context.machine.exec(["git", "-C", dir, "fetch", "-q"], { timeoutMs: profileFetchLimitMs })).code !== 0) {
+    context.terminal.print(`✗ Hedge could not fetch the remote of ${dir} within a minute. Run git -C ${quote(dir)} fetch to see why.`);
+    return false;
+  }
+  if ((await git(["rebase", "-q", "--no-autostash", "@{upstream}"])).ok) return true;
+  await git(["rebase", "--abort"]);
+  context.terminal.print(`✗ Hedge could not put the changes in ${dir} on top of the hub's commit. Run git -C ${quote(dir)} pull --rebase to see why.`);
   return false;
 }
