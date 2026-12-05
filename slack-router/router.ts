@@ -17,9 +17,6 @@ export const realEvery: Every = (intervalMs, run) => {
 export function startRouter(options: RouterOptions & { hostname?: string; port?: number }) {
   if (!options.signingSecret) throw new Error("the router needs Slack's signing secret");
   if (options.credentialKey.length < minimumCredentialKeyLength) throw new Error(`the router needs a credential key of at least ${minimumCredentialKeyLength} characters`);
-  for (const name of ["clientId", "clientSecret", "redirectUri"] as const) if (!options.slackApp[name].trim()) throw new Error(`the router needs the Slack app's ${name}`);
-  if (options.slackApp.userScopes.length === 0 || options.slackApp.userScopes.some((scope) => !scope.trim())) throw new Error("the router needs the Slack app's user scopes");
-  if (!options.allow.team || options.allow.users.length === 0) throw new Error("the router needs an allowlist with a workspace and at least one person");
   const routes = createRoutes(options.now);
   const events = createSlackEvents({ signingSecret: options.signingSecret, now: options.now, routes });
   const pairing = createPairing({ slackApp: options.slackApp, allow: options.allow, credentialKey: options.credentialKey, now: options.now, nextGeneration: routes.nextGeneration });

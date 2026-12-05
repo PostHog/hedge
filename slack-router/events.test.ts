@@ -127,7 +127,7 @@ describe("routing Slack's events to hubs", () => {
 describe("starting the router", () => {
   const slackApp = { clientId: "1234.5678", clientSecret: ["test", "client", "secret"].join("-"), redirectUri: "https://router.example/slack/oauth/callback", userScopes: ["reactions:read"] };
   const allow = { team: "T0000000001", users: ["U0000000001"] };
-  type Overrides = Partial<{ signingSecret: string; credentialKey: string; slackApp: typeof slackApp; allow: typeof allow }>;
+  type Overrides = Partial<{ signingSecret: string; credentialKey: string }>;
   const options = (overrides: Overrides) => {
     const clock = testClock(Date.parse("2026-12-05T10:00:00Z"));
     return { signingSecret: ["test", "signing", "secret"].join("-"), credentialKey: ["test", "credential", "key", "of", "enough", "length"].join("-"), slackApp, allow, now: clock.now, every: clock.every, ...overrides };
@@ -141,21 +141,4 @@ describe("starting the router", () => {
     expect(() => startRouter(options({ credentialKey: "x".repeat(31) }))).toThrow("credential key");
   });
 
-  test("a Slack app without a client id, client secret, or redirect URL stops the start", () => {
-    for (const missing of ["clientId", "clientSecret", "redirectUri"] as const) {
-      expect(() => startRouter(options({ slackApp: { ...slackApp, [missing]: "" } }))).toThrow(missing);
-      expect(() => startRouter(options({ slackApp: { ...slackApp, [missing]: "  " } }))).toThrow(missing);
-    }
-  });
-
-  test("a Slack app without user scopes stops the start", () => {
-    expect(() => startRouter(options({ slackApp: { ...slackApp, userScopes: [] } }))).toThrow("user scopes");
-    expect(() => startRouter(options({ slackApp: { ...slackApp, userScopes: ["reactions:read", ""] } }))).toThrow("user scopes");
-    expect(() => startRouter(options({ slackApp: { ...slackApp, userScopes: ["  "] } }))).toThrow("user scopes");
-  });
-
-  test("an allowlist without a workspace or people stops the start", () => {
-    expect(() => startRouter(options({ allow: { team: "", users: ["U0000000001"] } }))).toThrow("allowlist");
-    expect(() => startRouter(options({ allow: { team: "T0000000001", users: [] } }))).toThrow("allowlist");
-  });
 });
