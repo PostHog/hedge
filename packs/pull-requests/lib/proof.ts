@@ -170,7 +170,22 @@ async function readsSpent(home: string, identity: ProofIdentity, dropping: strin
   return { ...spent, spent: spent.spent + elsewhere.filter((round) => !round.conflictRead).length, elsewhere: elsewhere.length };
 }
 
-export const ceilingSpent = async (home: string, identity: ProofIdentity, limits: ReadLimits) => (await readsSpent(home, identity)).spent >= finalCeilingOf(limits);
+export const gateOutcomePath = (home: string, ref: PrRef, commit: string) => join(pullRequestDirectory(home, { ...ref, commit }), "gate-outcome", `${commit}.json`);
+
+export const outcomeNotOverridable = (commit: string) => `the last \`hedge proof gate\` run on this machine at the head ${commit} did not mark its failure overridable, though the decision ledger may not hold that run: run the gate again, and fix what it fails on`;
+
+export async function savedOverridable(home: string, ref: PrRef, commit: string) {
+  const saved = await readJson<{ gate?: { failedRow?: { overridable?: unknown } } } | undefined>(gateOutcomePath(home, ref, commit), undefined).catch(() => ({ gate: { failedRow: { overridable: false } } }));
+  return saved === undefined ? undefined : saved.gate?.failedRow?.overridable === true;
+}
+
+export async function overrideReads(home: string, identity: ProofIdentity, limits: ReadLimits, onHistory: (commit: string) => boolean) {
+  if ((await otherStores(home, identity)).length) return false;
+  const reviews = join(pullRequestDirectory(home, identity), "reviews");
+  const finished = await finishedReviewsIn(reviews);
+  const panel = finished.some((review) => review.panel && review.scope === "full" && onHistory(review.commit));
+  return panel && finished.filter((review) => !review.conflictRead).length >= finalCeilingOf(limits);
+}
 
 export const readsOf = async (home: string, identity: ProofIdentity) => {
   const { names, elsewhere } = await readsSpent(home, identity);

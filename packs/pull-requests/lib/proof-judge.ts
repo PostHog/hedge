@@ -271,6 +271,8 @@ async function askJudge(prompt: string, images: string[], readable: string[], cw
   return { commit: deps.commit, model: answer.model, verdict, passed: passes(verdict), judgedAt: deps.now.toISOString() };
 }
 
+export const judgeSpent = async (directory: string, failLimit: number) => (await storedVerdicts(directory)).filter((item) => !passes(item.verdict)).length >= failLimit;
+
 export async function storedVerdicts(directory: string) {
   const names = (await readdir(directory).catch(() => [])).filter((name) => name.endsWith(".json"));
   const records = await Promise.all(names.map(async (name) => JSON.parse(await readFile(join(directory, name), "utf8")) as JudgeRecord));

@@ -3,11 +3,11 @@ import { mkdir, readdir, readFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import type { ModelRow } from "../../base/lib/models.ts";
 import { numberSetting } from "../../base/lib/settings.ts";
-import { covers, hubLedger, refText, riskCalloutOf, tierOf, type Env, type Ledger, type PrRef, type Ssh } from "./decision-ledger.ts";
+import { covers, gateReasons, hubLedger, refText, riskCalloutOf, tierOf, type Env, type GateRow, type Ledger, type PrRef, type Ssh } from "./decision-ledger.ts";
 import { ciOf, readPullRequest, type PullRequest, type Run } from "./pr-ci.ts";
 import { ghThrough } from "./gh.ts";
 import { openBotFindings } from "./pr-threads.ts";
-import { askGap, authorOf, ceilingSpent, ciRunningCode, conditionName, decisionsStatus, isStandingCondition, judgeDirectory, judgeGap, judgeGapProof, listStanding, prDirectory, proofGate, pullRequestDirectory, readDecisions, readJson, pinnedLevel, readsOf, receiptOf, reviewRecords, withBrokenConditions, writeJson, type Decisions, type JudgeSummary, type ProofIdentity, type ProofSummary, type PushedHead } from "./proof.ts";
+import { askGap, authorOf, ciRunningCode, gateOutcomePath, overrideReads, conditionName, decisionsStatus, isStandingCondition, judgeDirectory, judgeGap, judgeGapProof, listStanding, prDirectory, proofGate, pullRequestDirectory, readDecisions, readJson, pinnedLevel, readsOf, receiptOf, reviewRecords, withBrokenConditions, writeJson, type Decisions, type JudgeSummary, type ProofIdentity, type ProofSummary, type PushedHead } from "./proof.ts";
 import { answeredFindings } from "./proof-findings.ts";
 import { displayEntry } from "./proof-display.ts";
 import { isAttachmentRecord } from "./proof-publish.ts";
@@ -18,14 +18,14 @@ import { isCommitSha, measureGrowth, type Growth } from "./proof-end-table.ts";
 import { autonomyOf } from "./proof-autonomy.ts";
 import type { Modes } from "./mode.ts";
 import { heldNames, mergeCardLine, readTimeline } from "./proof-merge-card.ts";
-import { effectiveLevel, levelLine, levelValue } from "./review-level.ts";
-import { judge, readCriticalPaths, type JudgeInput } from "./proof-judge.ts";
+import { effectiveLevel, levelLine, levelValue, type Level, type ReviewLevel } from "./review-level.ts";
+import { judge, judgeSpent, readCriticalPaths, type JudgeInput } from "./proof-judge.ts";
 import { withRoundLock, type RoundLock } from "./proof-panel.ts";
 import { askModel, modelLabel, otherFamily, readRiskRubric, readRubric, reviewerRow, skillReferences } from "./proof-models.ts";
 
 export type GateContext = { home: string; cwd: string; env: Env; run: Run; now?: () => Date; ssh?: Ssh };
 export type JudgingContext = GateContext & { lock: () => Promise<RoundLock>; modes: Modes };
-export type FinalGate = { code: number; reason: string; lines: string[]; verdict: string; summary: ProofSummary; cardOf?: () => string; seenGaps?: string[]; blocking?: string[]; overridable?: true };
+export type FinalGate = { code: number; reason: string; lines: string[]; verdict: string; summary: ProofSummary; cardOf?: () => string; seenGaps?: string[]; failedRow?: Pick<GateRow, "reasons" | "overridable"> };
 
 type Checked = Awaited<ReturnType<typeof proofGate>>;
 type Judged = { code: number; lines: string[]; covered: string; judge: JudgeSummary; reason?: string };
@@ -35,7 +35,7 @@ type SavedGate = { key: GateKey; gate: FinalGate; conditions: Condition[] };
 
 export const reviewLimit = (env: Env) => numberSetting("pull-requests.reviewTimeoutMinutes", env) * 60_000;
 
-const savedPath = (home: string, ref: PrRef, commit: string) => join(pullRequestDirectory(home, { ...ref, commit }), "gate-outcome", `${commit}.json`);
+const savedPath = gateOutcomePath;
 const unhashed = new Set(["gate-outcome", "gate-record", "judge", "carried", "receipt.json", displayEntry]);
 
 async function proofFiles(home: string, ref: PrRef) {
@@ -74,13 +74,15 @@ export async function finalGate(head: ProofIdentity, context: JudgingContext, { 
   const growth = await measureGrowth(home, head, run, pull?.baseSha);
   const reason = judged.code === 0 ? "pass" : judged.reason?.replace(/\s*[\r\n]+\s*/g, " ").trim() || `exit ${judged.code} without a named check`;
   const level = effectiveLevel((pull as PullRequest | undefined)?.body, Array.isArray(checked.decisions) ? checked.decisions : undefined, head, await pinnedLevel(home, head));
-  const blocking = judged.code === 0 ? [] : checked.code !== 0 ? checked.blocking : [reason];
-  const overridable = checked.code !== 0 && checked.onlyUnreviewedHead && level !== undefined && !("ungraded" in level) && await ceilingSpent(home, head, { level: level.level });
+  const judgeFailures = judged.lines.filter((line) => /^judge [a-z]+: fail\b/.test(line));
+  const onHistory = (commit: string) => run(["git", "merge-base", "--is-ancestor", commit, head.commit]).code === 0;
+  const unmet = checked.code !== 0 && checked.onlyUnreviewedHead ? await overrideUnmet(checked, level, () => overrideReads(home, head, { level: (level as { level: Level }).level }, onHistory), () => judgeSpent(judgeDirectory(home, head), numberSetting("pull-requests.reviewCeiling", env))) : undefined;
+  const overridable = unmet?.length === 0;
+  const reasons = gateReasons([...checked.code !== 0 ? checked.blocking : judgeFailures.length && judged.reason === judgeFailures[0] ? judgeFailures : [reason], ...unmet ?? []]);
   const gate = {
     code: judged.code,
     reason,
-    ...blocking.length ? { blocking } : {},
-    ...overridable ? { overridable: true as const } : {},
+    ...judged.code === 0 ? {} : { failedRow: { reasons, ...overridable ? { overridable: true as const } : {} } },
     lines: [level ? levelLine(level) : "Review level: unknown: the decision ledger cannot be read, so hedge cannot tell whether a level is set", ...checked.lines, ...judged.lines, ...stale, ...unmeasured(head, run, pull, growth, landed)],
     verdict: verdictOf(judged.code, reason, `${checked.summary}; judge: ${judged.covered}`),
     summary: { ...checked.proofSummary, ...removed ? { decisions: removed.line } : {}, code: judged.code, judge: judged.judge, growth, reviewLevel: level ? levelValue(level) : "unknown", reads: await readsOf(home, head), gatedAt: (now?.() ?? new Date()).toISOString() },
@@ -92,6 +94,16 @@ export async function finalGate(head: ProofIdentity, context: JudgingContext, { 
   const seenGaps = Array.isArray(checked.decisions) ? checked.decisions.filter((decision) => decision.mark === "🤖" && decision.class === "proof-gap" && covers(decision, head)).map((decision) => decision.id) : [];
   const held = Array.isArray(checked.decisions) ? heldNames(gate.summary, checked.decisions) : [];
   return { ...gate, seenGaps, cardOf: () => mergeCardLine({ ref: head, summary: gate.summary, body: read.body, timeline: readTimeline(head, read, run), held }, now?.() ?? new Date()) };
+}
+
+async function overrideUnmet(checked: Checked, level: ReviewLevel | undefined, ceilingSpent: () => Promise<boolean>, judgeSpent: () => Promise<boolean>) {
+  if (level === undefined || "ungraded" in level) return ["override: hedge cannot tell the review level"];
+  return [
+    ...checked.ci.state === "green" ? [] : [`override: CI is ${checked.ci.state}, not green`],
+    ...checked.conditions.length ? ["override: an accepted gap has a condition that only the judge checks"] : [],
+    ...await ceilingSpent() ? [] : ["override: the read ceiling is not spent in finished reads after a full panel on HEAD's history"],
+    ...await judgeSpent() ? ["override: the judge budget is spent"] : [],
+  ];
 }
 
 const verdictOf = (code: number, reason: string, covered: string) =>

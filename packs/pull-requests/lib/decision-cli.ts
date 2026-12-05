@@ -3,7 +3,7 @@ import { renderReport } from "./decision-report.ts";
 import { laneSecretLines } from "../../hub/lib/secret-lane-source.ts";
 import { readPullRequest, runIn } from "./pr-ci.ts";
 import { ciAtHead, t3OverrideTrail, trailProblem, type FinalAnswer } from "./gate-override.ts";
-import { gapKind, refuseInstructionQuote, usedAnswer } from "./proof.ts";
+import { gapKind, outcomeNotOverridable, refuseInstructionQuote, savedOverridable, usedAnswer } from "./proof.ts";
 import { commandModes, t3Threads, type Modes, type ReadThreads } from "./mode.ts";
 import {
   agentOverrideBlock, answerUse, sameThread, askClasses, gateOverride, keepOpenChoice, isMergeCard, keptOpen, keptOpenSince, mergeCardChoice, mergeCardCondition, mergeCardQuestion, overrideChoice, covers, decisionLine, fold, hubLedger, HubUnreachable, isUsers, live, messageKey, namesKind, namesPr, prRef, refText, thisMachine, tierOf,
@@ -46,9 +46,8 @@ thread the user granted mode full, its own grant or one it inherits, the agent r
 started itself, whose latest run completed with a final answer that is exactly the line
 "Approve <owner/repo>#<n> at <full head sha>", from the model family that did not write the PR. Record it only at the PR's head on GitHub and over green CI. The
 merge gate counts a 🤖 override only at its head, only in the thread that recorded it, only while that thread's
-grant is mode full, and only while the newest hedge proof gate run at that head failed on nothing but "review: HEAD
-not reviewed", after a full panel, once the read ceiling is spent; record refuses it otherwise and names what the gate
-failed on. It reads CI again,
+grant is mode full, and only while the newest hedge proof gate run at that head marked its failure overridable, which
+hedge proof review --help says when it does; record refuses it otherwise and names what the gate failed on. It reads CI again,
 and a proof the user keeps owed or their "Keep it open" still holds the PR. Modes auto and supervised, and a
 repository grant alone, refuse it: ask the user. With --class merge and --condition '<full head sha>: merge card', the user's 👤 choice of "${mergeCardChoice}"
 on a merge card, which asks exactly "Merge [<owner/repo>#<n>](https://github.com/<owner/repo>/pull/<n>) at <full head sha>?",
@@ -359,8 +358,7 @@ export async function decideAlone(input: AgentDecision, context: DecisionContext
     if (body instanceof Error) throw new Error(`${refText(ref)}: hedge cannot read the PR body from GitHub (${body.message}), so it cannot tell its Tier line. Run this command again once gh reads the PR`);
     if (tierOf(body) === "ungraded") throw new Error(`${refText(ref)} is ungraded: its merge-risk callout has no Tier line at HEAD. An agent never decides alone on an ungraded PR; grade it with merge-risk, or ask the user`);
   }
-  if (isOverride(input)) await refuseUnlessOverridable(input, context);
-  if (isOverride(input)) await checkTrail(input, thread, context);
+  if (isOverride(input)) await checkTrail(input, thread, context, ledger);
   return {
     id: newId(), at: at(context), class: input.class, mark: "🤖", question: input.question, answer: input.answer,
     rejected: input.rejected, reason: input.reason, scope: scopeOf(input), ...input.class === "proof-gap" ? { effect: "accept" as const } : {},
@@ -375,18 +373,14 @@ async function refuseOutsideFull(prs: PrRef[], context: DecisionContext & { mode
   }
 }
 
-async function refuseUnlessOverridable(input: AgentDecision, context: DecisionContext) {
-  const [ref] = input.prs;
-  const blocked = agentOverrideBlock(await ledgerOf(context).read(), { ...ref!, commit: input.condition!.slice(0, 40) });
-  if (blocked) throw new Error(`${refText(ref!)}: ${blocked}`);
-}
-
-async function checkTrail(input: AgentDecision, thread: string, context: DecisionContext) {
+async function checkTrail(input: AgentDecision, thread: string, context: DecisionContext, ledger: Ledger) {
   const [ref] = input.prs;
   const head = { ...ref!, commit: input.condition!.slice(0, 40) };
   const run = runIn(context.cwd, context.env);
   const onGithub = readPullRequest(head, run).head;
   if (onGithub !== head.commit) throw new Error(`${refText(head)} is at ${onGithub} on GitHub, not ${head.commit}: a gate override covers the PR's current head only`);
+  const blocked = agentOverrideBlock(await ledger.read(), head) ?? (await savedOverridable(context.home, head, head.commit) === false ? outcomeNotOverridable(head.commit) : undefined);
+  if (blocked) throw new Error(`${refText(head)}: ${blocked}`);
   const ci = ciAtHead(context.home, run, context.env, () => context.now?.() ?? new Date());
   const problem = await trailProblem(head, thread, input.link, t3OverrideTrail(context.home, ci, context.threads, context.finalAnswer));
   if (problem) throw new Error(`${refText(head)}: the gate override has no trail the merge gate accepts: ${problem}`);

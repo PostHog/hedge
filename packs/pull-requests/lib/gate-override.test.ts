@@ -1,12 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { mergeCardGate, mergeGate } from "../../guards/hooks/merge-gate.ts";
 import { mergeCardQuestion } from "./decision-ledger.ts";
 import type { ShellThread, TurnItem } from "../../base/lib/t3/index.ts";
 import { finalAnswerOf, t3FinalAnswer } from "./gate-override.ts";
 import { startT3Stub } from "../../base/lib/t3/testing.ts";
-import { checkout, cleanFixtures, fakeModel, graded, inMode, inRepoMode, ledgerDecisions, reviewHead, type Checkout } from "./proof-testing.ts";
+import { acceptGap, answerFixed, checkout, cleanFixtures, fakeModel, graded, inMode, inRepoMode, ledgerDecisions, markPanel, productionMajor, verdict, type Checkout } from "./proof-testing.ts";
 import { t3Threads, type Mode } from "./mode.ts";
 
 afterEach(cleanFixtures);
@@ -35,7 +35,6 @@ async function laneIn(mode: Mode) {
   const head = await pr.git("rev-parse", "HEAD");
   pr.t3.threads = async () => [lane, checkThread()];
   pr.t3.finalAnswer = async (thread) => thread === "check-1" ? answerAt(head) : undefined;
-  if (mode !== "supervised") expect((await pr.hedge("gate")).code).toBe(1);
   unreviewedAtCeiling(pr, head);
   return { pr, head };
 }
@@ -186,7 +185,6 @@ test("on a dream PR a 🤖 gate override counts only in a thread the person gran
   const conductor: ShellThread = { id: "conductor", title: "conductor", projectId: "product", status: "running" };
   pr.t3.threads = async () => [conductor, { ...lane, lineage: { parentThreadId: "conductor" } }, checkThread()];
   pr.t3.finalAnswer = async (thread) => thread === "check-1" ? answerAt(head) : undefined;
-  expect((await pr.hedge("gate")).code).toBe(1);
   unreviewedAtCeiling(pr, head);
   expect((await override(pr, head, "--link", "check-1")).code).toBe(0);
   const dream = { labels: [] as string[] };
@@ -281,6 +279,11 @@ test("a 🤖 gate override counts only while the newest gate row at its head tha
   unreviewedAtCeiling(pr, head, "2026-10-25T13:00:00.000Z");
   appendRow(pr, gateRow(head, "2026-10-25T13:00:00.000Z", { landed: false, reasons: ["review: HEAD not reviewed"] }));
   expect(await enqueue()).toContain("failed on review: HEAD not reviewed");
+  unreviewedAtCeiling(pr, head, "2026-10-25T14:00:00.000Z");
+  expect(await enqueue()).toBeUndefined();
+  appendRow(pr, gateRow(head, "2026-10-25T15:00:00.000Z", { landed: false, reasons: ["known issues: an open blocker holds the merge"] }));
+  unreviewedAtCeiling(pr, head, "2026-10-25T14:30:00.000Z");
+  expect(await enqueue()).toContain("known issues: an open blocker holds the merge");
 });
 
 const major = (anchor: string) => `FINDINGS:\n- feature.ts:1 | major | Correctness | the greeting drops the name | greet by name | anchor: ${anchor}\nCOVERED: feature.ts\n`;
@@ -293,15 +296,24 @@ async function answerRound(pr: Checkout, round: string) {
   expect((await pr.hedge("respond", "--round", round, "responses.md")).code).toBe(0);
 }
 
-async function pastReads(reads: number) {
+async function panelRead(findings: string, ...kinds: string[]) {
   const pr = await checkout();
   inMode(pr, "full");
   pr.pullRequestState({ body: graded("non-critical", "low") });
   await pr.commit("feature.ts", "greet\n");
-  await pr.hedge("require", "--none", "--reason", "fixture");
-  const reviewer = fakeModel(pr, "REVIEWER", major("greet"));
+  if (kinds.length) await pr.hedge("require", "--kinds", kinds.join(","));
+  else await pr.hedge("require", "--none", "--reason", "fixture");
+  const reviewer = fakeModel(pr, "REVIEWER", findings);
   await pr.hedge("review");
   expect((await pr.hedge("review", "--wait")).code).toBe(0);
+  const head = await pr.git("rev-parse", "HEAD");
+  pr.t3.threads = async () => [lane, checkThread()];
+  pr.t3.finalAnswer = async (thread) => thread === "check-1" ? answerAt(head) : undefined;
+  return { pr, head, reviewer };
+}
+
+async function pastReads(reads: number) {
+  const { pr, reviewer } = await panelRead(major("greet"));
   await answerRound(pr, "1");
   let base = await pr.git("rev-parse", "HEAD");
   for (let read = 1; read < reads; read++) {
@@ -313,7 +325,6 @@ async function pastReads(reads: number) {
   }
   await pr.commit("feature.ts", "greet past the reads\n");
   const head = await pr.git("rev-parse", "HEAD");
-  pr.t3.threads = async () => [lane, checkThread()];
   pr.t3.finalAnswer = async (thread) => thread === "check-1" ? answerAt(head) : undefined;
   return { pr, head };
 }
@@ -321,6 +332,17 @@ async function pastReads(reads: number) {
 const refusedOverride = (pr: Checkout, head: string) => override(pr, head, "--link", "check-1").then(() => "recorded", (error: Error) => error.message);
 const mergeAt = (pr: Checkout, head: string) => mergeGate({ tool_name: "Bash", tool_input: { command: `gh pr merge 42 --repo example/product --merge --match-head-commit ${head}` }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: undefined, PATH: pr.env.PATH, T3CODE_THREAD_ID: "thread-1" }, github: { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined }, threads: pr.t3.threads })
   .then((denial) => denial?.hookSpecificOutput.permissionDecisionReason);
+const ceilingUnmet = "override: the read ceiling is not spent in finished reads after a full panel on HEAD's history";
+const overrides = (pr: Checkout) => ledgerDecisions(pr).filter((decision) => decision.class === "merge");
+
+async function refusedAfterGate(pr: Checkout, head: string, ...named: string[]) {
+  await pr.hedge("gate");
+  expect(gateRows(pr).at(-1).overridable).toBeUndefined();
+  const refusal = await refusedOverride(pr, head);
+  expect(refusal).toContain(`the newest \`hedge proof gate\` run at the head ${head} failed on`);
+  for (const reason of named) expect(refusal).toContain(reason);
+  expect(overrides(pr)).toEqual([]);
+}
 
 test("at the read ceiling, a gate that fails only because no read reviewed HEAD marks its row overridable, and a 🤖 override over it merges", async () => {
   const { pr, head } = await pastReads(5);
@@ -332,40 +354,113 @@ test("at the read ceiling, a gate that fails only because no read reviewed HEAD 
   expect(await mergeAt(pr, head)).toBeUndefined();
 });
 
-test("a gate that fails on HEAD not reviewed and on a missing proof at the read ceiling marks no row overridable, and the 🤖 override is refused", async () => {
+test("a gate that fails on HEAD not reviewed and on a missing proof at the read ceiling refuses the 🤖 override and names both", async () => {
   const { pr, head } = await pastReads(5);
   await pr.hedge("require", "--kinds", "live-run");
-  expect((await pr.hedge("gate")).code).toBe(1);
-  const row = gateRows(pr).at(-1);
-  expect(row.overridable).toBeUndefined();
-  expect(row.reasons).toEqual(expect.arrayContaining([expect.stringContaining("live-run"), expect.stringContaining("review: HEAD not reviewed")]));
-  const refusal = await refusedOverride(pr, head);
-  expect(refusal).toContain(`the newest \`hedge proof gate\` run at the head ${head} failed on`);
-  expect(refusal).toContain("live-run");
-  expect(ledgerDecisions(pr).filter((decision) => decision.class === "merge")).toEqual([]);
-  forgedOverride(pr, head);
-  expect(await mergeAt(pr, head)).toContain("live-run");
+  await refusedAfterGate(pr, head, "live-run", "review: HEAD not reviewed");
 });
 
-test("with reads left in the budget, a gate that fails only on HEAD not reviewed is not overridable", async () => {
+test("with reads left in the budget, a gate that fails only on HEAD not reviewed refuses the 🤖 override", async () => {
+  const { pr, head } = await pastReads(1);
+  await refusedAfterGate(pr, head, "review: HEAD not reviewed", ceilingUnmet);
+});
+
+test("at the read ceiling a spent judge budget or reads in another store refuse the 🤖 override, and a later gate run that the ledger lost still holds it on this machine", async () => {
+  const { pr, head } = await pastReads(5);
+  const judged = join(pr.pullRequest, "judge");
+  mkdirSync(judged, { recursive: true });
+  const failed = JSON.parse(verdict({ owed: { verdict: "fail", reason: "feature.ts is code", citations: ["feature.ts"] } }));
+  for (let index = 0; index < 6; index++) writeFileSync(join(judged, `${index}.json`), JSON.stringify({ commit: head, model: "judge-model", verdict: failed, passed: false, judgedAt: `2026-10-25T11:0${index}:00.000Z` }));
+  await refusedAfterGate(pr, head, "override: the judge budget is spent");
+  rmSync(judged, { recursive: true });
+  const other = join(pr.home, ".local/state/hedge/proof/Example/product/42/reviews/1");
+  mkdirSync(other, { recursive: true });
+  writeFileSync(join(other, "round.json"), JSON.stringify({ repository: "Example/product", pr: 42, commit: head, round: 1, scope: "full" }));
+  await refusedAfterGate(pr, head, ceilingUnmet);
+  rmSync(join(pr.home, ".local/state/hedge/proof/Example"), { recursive: true });
+  await pr.hedge("gate");
+  expect(await refusedOverride(pr, head)).toBe("recorded");
+  expect(await mergeAt(pr, head)).toBeUndefined();
+  await pr.hedge("require", "--kinds", "live-run");
+  await pr.hedge("gate");
+  expect(await mergeAt(pr, head)).toContain("live-run");
+  const lines = readFileSync(ledgerPath(pr), "utf8").trim().split("\n");
+  writeFileSync(ledgerPath(pr), `${lines.slice(0, -1).join("\n")}\n`);
+  expect(gateRows(pr).at(-1).overridable).toBe(true);
+  expect(await mergeAt(pr, head)).toContain(`the last \`hedge proof gate\` run on this machine at the head ${head} did not mark its failure overridable`);
+  expect(await refusedOverride(pr, head)).toContain(`the last \`hedge proof gate\` run on this machine at the head ${head} did not mark its failure overridable`);
+});
+
+test("at the read ceiling a 🤖 gap accepted with a condition only the judge checks refuses the 🤖 override", async () => {
+  const { pr, head } = await pastReads(5);
+  await pr.hedge("require", "--kinds", "live-run");
+  await pr.hedge("gap", "--kind", "live-run", "--reason", "no sandbox here");
+  expect((await pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "live-run", "--pr", "example/product#42", "--condition", "the greeting stays behind its flag", "--question", "Accept the live-run gap?", "--answer", "Accept it", "--rejected", "Ask the user", "--reason", "no sandbox")).code).toBe(0);
+  await refusedAfterGate(pr, head, "review: HEAD not reviewed", "override: an accepted gap has a condition that only the judge checks");
+});
+
+test("at the read ceiling red CI under the user's accepted CI gap refuses the 🤖 override", async () => {
+  const { pr, head } = await pastReads(5);
+  pr.ci([{ name: "test", bucket: "fail" }]);
+  await pr.hedge("gap", "--kind", "ci", "--reason", "the runner is down");
+  pr.chooseGap("ci", "the runner is down");
+  expect((await acceptGap(pr, "ci")).code).toBe(0);
+  await pr.hedge("gate");
+  expect(gateRows(pr).at(-1).reasons).toEqual([expect.stringContaining("review: HEAD not reviewed"), "override: CI is red, not green"]);
+  pr.ci([{ name: "test", bucket: "pass" }]);
+  const refusal = await refusedOverride(pr, head);
+  expect(refusal).toContain("override: CI is red, not green");
+  expect(overrides(pr)).toEqual([]);
+});
+
+test("a read that never finished does not count toward the read ceiling, and a panel off HEAD's history refuses the 🤖 override", async () => {
+  const unfinished = await pastReads(4);
+  const base = await unfinished.pr.git("rev-parse", "HEAD~1");
+  expect((await unfinished.pr.hedge("review-start", "--scope", "final", "--base", base, "--agent", "post-stage fix 4")).code).toBe(0);
+  await unfinished.pr.commit("feature.ts", "greet after the open read\n");
+  const open = await unfinished.pr.git("rev-parse", "HEAD");
+  unfinished.pr.t3.finalAnswer = async () => answerAt(open);
+  await refusedAfterGate(unfinished.pr, open, ceilingUnmet);
+
+  const rebased = await pastReads(5);
+  await rebased.pr.git("checkout", "-q", "--orphan", "rewritten");
+  await rebased.pr.git("commit", "-q", "-m", "Rewrite the history");
+  const rewritten = await rebased.pr.git("rev-parse", "HEAD");
+  rebased.pr.t3.finalAnswer = async () => answerAt(rewritten);
+  await refusedAfterGate(rebased.pr, rewritten, ceilingUnmet);
+});
+
+test("at the read ceiling a panel that read only the fixes, which only an older engine wrote, refuses the 🤖 override", async () => {
   const pr = await checkout();
   inMode(pr, "full");
+  pr.pullRequestState({ body: graded("non-critical", "low") });
   await pr.commit("feature.txt", "new\n");
   await pr.hedge("require", "--none", "--reason", "docs only");
-  await reviewHead(pr);
+  const read = async (round: string, findings = "No findings.\n") => {
+    writeFileSync(join(pr.repository, "findings.md"), findings);
+    expect((await pr.hedge("review-finish", "--round", round, "--reviewer", "gpt-6.1-sol", "findings.md")).code).toBe(0);
+    return pr.git("rev-parse", "HEAD");
+  };
+  expect((await pr.hedge("review-start", "--scope", "full")).code).toBe(0);
+  let base = await read("1", productionMajor("feature.txt:1", "new"));
+  await answerFixed(pr, "1");
+  await pr.commit("feature.txt", "fixed\n");
+  expect((await pr.hedge("review-start", "--scope", "fixes", "--base", base)).code).toBe(0);
+  base = await read("2");
+  markPanel(pr, "2");
+  for (let final = 1; final < 4; final++) {
+    await pr.commit("feature.txt", `new ${final}\n`);
+    expect((await pr.hedge("review-start", "--scope", "final", "--base", base, ...final >= 2 ? ["--agent", `post-stage fix ${final}`] : [])).code).toBe(0);
+    base = await read(`final-${final}`);
+  }
   await pr.commit("feature.txt", "newer\n");
   const head = await pr.git("rev-parse", "HEAD");
   pr.t3.threads = async () => [lane, checkThread()];
   pr.t3.finalAnswer = async () => answerAt(head);
-  const gate = await pr.hedge("gate");
-  expect(gate.output).toContain("review: HEAD not reviewed");
-  expect(gateRows(pr).at(-1)).toMatchObject({ passed: false, reasons: [expect.stringContaining("review: HEAD not reviewed")] });
-  expect(gateRows(pr).at(-1).overridable).toBeUndefined();
-  expect(await refusedOverride(pr, head)).toContain("failed on review: HEAD not reviewed");
-  expect(ledgerDecisions(pr)).toEqual([]);
+  await refusedAfterGate(pr, head, "review: HEAD not reviewed", ceilingUnmet);
 });
 
-test("at the read ceiling without a full panel, a gate that fails only on HEAD not reviewed is not overridable", async () => {
+test("at the read ceiling without a full panel, a gate that fails only on HEAD not reviewed refuses the 🤖 override", async () => {
   const pr = await checkout();
   inMode(pr, "full");
   pr.pullRequestState({ body: graded("non-critical", "low") });
@@ -387,29 +482,17 @@ test("at the read ceiling without a full panel, a gate that fails only on HEAD n
   }
   await pr.commit("feature.txt", "newer\n");
   const head = await pr.git("rev-parse", "HEAD");
-  const gate = await pr.hedge("gate");
-  expect(gate.output).toContain("review: HEAD not reviewed");
-  expect(gate.output).toContain("panel gap");
-  expect(gateRows(pr).at(-1)).toMatchObject({ commit: head, passed: false, landed: false });
-  expect(gateRows(pr).at(-1).overridable).toBeUndefined();
+  pr.t3.threads = async () => [lane, checkThread()];
+  pr.t3.finalAnswer = async () => answerAt(head);
+  await refusedAfterGate(pr, head, "review: HEAD not reviewed", "panel gap");
 });
 
 test.each([
-  ["an open blocker", "- blocker | feature.txt:1 | the change drops a case | anchor: new\n", []],
-  ["a missing proof", "No findings.\n", ["live-run"]],
-] as const)("a gate that fails on %s at a reviewed head is not overridable", async (_, findings, kinds) => {
-  const pr = await checkout();
-  inMode(pr, "full");
-  await pr.commit("feature.txt", "new\n");
-  if (kinds.length) await pr.hedge("require", "--kinds", kinds.join(","));
-  else await pr.hedge("require", "--none", "--reason", "docs only");
-  const head = await reviewHead(pr, findings);
-  pr.t3.threads = async () => [lane, checkThread()];
-  pr.t3.finalAnswer = async () => answerAt(head);
-  expect((await pr.hedge("gate")).code).not.toBe(0);
-  expect(gateRows(pr).at(-1).overridable).toBeUndefined();
-  expect(await refusedOverride(pr, head)).toContain(`the newest \`hedge proof gate\` run at the head ${head} failed on`);
-  expect(ledgerDecisions(pr)).toEqual([]);
+  ["an open blocker", "FINDINGS:\n- feature.ts:1 | blocker | Correctness | the greeting drops the name | greet by name | anchor: greet\nCOVERED: feature.ts\n", [], "unanswered findings"],
+  ["a missing proof", clean, ["live-run"], "live-run"],
+] as const)("a gate that fails on %s at a reviewed head refuses the 🤖 override", async (_, findings, kinds, named) => {
+  const { pr, head } = await panelRead(findings, ...kinds);
+  await refusedAfterGate(pr, head, named);
 });
 
 test("the merge card of a PR stacked on a held PR names the lower PR's Keep it open instead of asking a card that cannot lift it", async () => {

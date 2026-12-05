@@ -23,16 +23,20 @@ export type ModeGrant = GrantRow & { for: string };
 export type RepoGrant = GrantRow & { repo: string };
 export const isScope = (scope: string) => /^(?:\*|[A-Za-z0-9][\w-]*\/(?:\*|(?!\.+$)[\w.-]+))$/.test(scope);
 export type GateResult = { type: "gate"; repository: string; pr: number; commit: string; passed: boolean; machine: string; at: string; landed?: boolean; onEnd?: true; agentGaps?: string[]; seenGaps?: string[]; reasons?: string[]; overridable?: true };
+export type GateRow = Pick<GateResult, "onEnd" | "agentGaps" | "seenGaps" | "reasons" | "overridable">;
+export const gateReasons = (lines: string[]) => lines.map((line) => line.split(/[\r\n]/)[0]!.replace(/\b[a-z][\w+.-]*:\/\/\S+/gi, "<url>").slice(0, 300));
 
-const namedReasons = (row: GateResult) => row.passed ? ["nothing: it passed"]
+const namedReasons = (row: GateResult) => row.passed ? []
   : Array.isArray(row.reasons) && row.reasons.length && row.reasons.every((reason) => typeof reason === "string") ? row.reasons : ["reasons it does not name"];
 
 export function agentOverrideBlock(events: LedgerEvent[], { repository, pr, commit }: { repository: string; pr: number; commit: string }): string | undefined {
   const rows = events.filter((event): event is GateResult => event.type === "gate" && event.repository.toLowerCase() === repository.toLowerCase() && event.pr === pr && event.commit === commit && event.landed !== true);
-  const newestAt = Math.max(...rows.map((row) => Date.parse(row.at)));
-  const newest = rows.filter((row) => Date.parse(row.at) === newestAt);
-  if (!newest.length) return `no \`hedge proof gate\` ran and failed at the head ${commit}: run it, and override only what it fails on`;
+  const last = rows.at(-1);
+  if (!last) return `no \`hedge proof gate\` ran and failed at the head ${commit}: run it, and override only what it fails on`;
+  const lastAt = Date.parse(last.at);
+  const newest = rows.filter((row) => row === last || !(Date.parse(row.at) <= lastAt));
   if (newest.every((row) => row.passed === false && row.overridable === true)) return undefined;
+  if (newest.every((row) => row.passed)) return `the newest \`hedge proof gate\` run at the head ${commit} passed, but the merge gate does not count that pass, such as a pass from mode auto or full in a thread that is supervised now: run the gate again`;
   return `the newest \`hedge proof gate\` run at the head ${commit} failed on ${[...new Set(newest.flatMap(namedReasons))].join("; ")}. A 🤖 gate override lifts only a gate that failed on nothing but "review: HEAD not reviewed", after a full panel, once the PR's read ceiling is spent: fix what else holds the gate and run it again`;
 }
 export type LedgerEvent =

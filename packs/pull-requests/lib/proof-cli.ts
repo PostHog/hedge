@@ -5,7 +5,7 @@ import { askGap, levelLockDirectory, pinnedLevel, pullRequestDirectory, savedFin
 import { answerNumbers, earlierAnswers, type FinishedRead } from "./proof-findings.ts";
 import { ledgerRoot, type PullHead } from "./proof-store.ts";
 import { AnswerTaken, appendHeard, appendOnce, decideAlone, hearUser, ledgerHolds, ledgerOf, modesOf } from "./decision-cli.ts";
-import { HubUnreachable, covers, fold, keptOwed, live, refText, usersAcceptance, thisMachine, type Decision, type Ssh } from "./decision-ledger.ts";
+import { HubUnreachable, covers, fold, gateReasons, keptOwed, live, refText, usersAcceptance, thisMachine, type Decision, type GateRow, type Ssh } from "./decision-ledger.ts";
 import { autonomyOf, gradeOf, type Grade } from "./proof-autonomy.ts";
 import { NoMode, type Mode, type Modes, type ReadThreads } from "./mode.ts";
 import { ciOf, readComment, readPullRequest, restJson, runIn } from "./pr-ci.ts";
@@ -61,7 +61,8 @@ introduced, non-override reads wait for a scope decision that cuts the failing m
 those reads and a digest of its commit and findings, as the refusal prints.
 At the read ceiling, when you choose between a revert and a scope cut, merge only a head whose tree a read saw with no open blocker, unless a gate override covers the head. Never spend the last read on a scope cut over an unread fix. A scope cut never deletes a check that a read asked for. The head you merge
 must pass hedge proof gate or carry a valid gate override; a 🤖 gate override counts only when the newest gate run at the
-head failed on nothing but "review: HEAD not reviewed", after a full panel, once the read ceiling is spent.
+head failed on nothing but "review: HEAD not reviewed", after a full-scope panel on HEAD's history, once finished reads
+reach the read ceiling, with green CI, no accepted gap condition, and judge budget left.
 In mode supervised and mode auto, the user's --override runs a read past the base budget or agent ceiling (and after a clean round):
 when hedge proof asks for it, ask the question it prints with your question tool, with the options "Run one more round" and
 "Stop here". Only their choice of "Run one more round" there counts, quoted with the date they gave it, for example
@@ -569,7 +570,7 @@ code and the reason. The gate's lines and hedge decision report come from the sa
       try {
         const gateHead = () => finalGate(head, context, { landed });
         gate = await gateHead();
-        if (gate.code === ciRunningCode && wait) unshared = await shareGateResult(head, false, clock(), context, landed);
+        if (gate.code === ciRunningCode && wait) unshared = await shareGateResult(head, false, clock(), context, landed, { reasons: gateReasons([gate.reason]) });
         if (gate.code === ciRunningCode && wait && !unshared?.failed) {
           waited = await untilCiFinishes(head, context, wait);
           gatedAt = clock();
@@ -579,12 +580,12 @@ code and the reason. The gate's lines and hedge decision report come from the sa
         if (gate.code === 0) onEnd = await ranOnEnd(context, head.repository);
       } catch (error) {
         const message = `${String((error as Error).message ?? error)}${waited?.failedRead ? ` (--wait stopped early at a failed read of GitHub: ${waited.failedRead})` : ""}`;
-        const failure = error instanceof RoundBusy || error instanceof NoMode ? undefined : await shareGateResult(head, false, gatedAt, context, landed);
+        const failure = error instanceof RoundBusy || error instanceof NoMode ? undefined : await shareGateResult(head, false, gatedAt, context, landed, { reasons: gateReasons([`the gate stopped: ${message}`]) });
         if (failure?.failed) throw new Error(`${message}. ${failure.line}`);
         throw waited?.failedRead ? new Error(message) : error;
       }
       if (unshared?.failed) gate = unsharedGate(gate, `${gate.reason}. --wait did not wait: the decision ledger may not have taken the failure (${unshared.error})`);
-      const sharing = unshared?.failed ? unshared : await shareGateResult(head, gate.code === 0, gatedAt, context, landed, gate.code === 0 ? { ...onEnd, ...heldGaps(gate) } : failedRow(gate));
+      const sharing = unshared?.failed ? unshared : await shareGateResult(head, gate.code === 0, gatedAt, context, landed, gate.code === 0 ? { ...onEnd, ...heldGaps(gate) } : gate.failedRow);
       if (gate.code === 0 && sharing?.failed) gate = unsharedGate(gate, `the gate passed, but the decision ledger may not have taken the pass (${sharing.error}), and the merge gate counts only passes in the ledger`);
       const shared = sharing?.line;
       const waitLine = waited?.failedRead ? `ci: --wait stopped early at a failed read of GitHub: ${waited.failedRead}` : undefined;
@@ -1307,13 +1308,10 @@ function heldGaps({ code, summary, seenGaps }: FinalGate): { agentGaps?: string[
   return code === 0 ? { agentGaps: summaryGaps(summary).flatMap(({ kind, gap }) => gap.accepted?.mark === "🤖" ? [gap.accepted.id ?? kind] : []), seenGaps: seenGaps ?? [] } : {};
 }
 
-const failedRow = ({ blocking, overridable }: FinalGate): GateRow => ({ ...blocking?.length ? { reasons: blocking } : {}, ...overridable ? { overridable } : {} });
 
 function unsharedGate(gate: FinalGate, reason: string): FinalGate {
   return { ...gate, code: 1, reason, summary: { ...gate.summary, code: 1 }, verdict: `gate: fail (exit 1): ${reason}. Fix the ledger's reach, such as the hub connection, then run the gate again` };
 }
-
-type GateRow = { onEnd?: true; agentGaps?: string[]; seenGaps?: string[]; reasons?: string[]; overridable?: true };
 
 async function shareGateResult(head: ProofIdentity, passed: boolean, startedAt: Date, context: ProofContext, landed: boolean, row: GateRow = {}): Promise<Shared | undefined> {
   try {
