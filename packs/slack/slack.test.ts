@@ -1053,7 +1053,8 @@ describe("hedge slack-trigger manifest, check, and launch", () => {
     const [exit, stdout] = await Promise.all([child.exited, new Response(child.stdout).text()]);
     expect(exit).toBe(0);
     const own = manifest("Nora Example");
-    expect(JSON.parse(stdout)).toEqual({
+    const scopesAsSets = (app: typeof own) => ({ ...app, oauth_config: { ...app.oauth_config, scopes: { bot: app.oauth_config.scopes.bot.toSorted(), user: app.oauth_config.scopes.user.toSorted() } } });
+    expect(scopesAsSets(JSON.parse(stdout))).toEqual(scopesAsSets({
       ...own,
       display_information: { name: "Hedge", description: "Passes your Slack reactions and mentions to your own Hedge hub." },
       features: { bot_user: { display_name: "Hedge", always_online: false } },
@@ -1063,7 +1064,7 @@ describe("hedge slack-trigger manifest, check, and launch", () => {
         event_subscriptions: { request_url: "https://router.example/slack/events", bot_events: own.settings.event_subscriptions.bot_events, user_events: ["reaction_added"] },
         socket_mode_enabled: false,
       },
-    });
+    }));
   });
 
   test("takes slack.emoji with or without colons, and keeps names such as +1", async () => {
