@@ -840,15 +840,41 @@ describe("resolve", () => {
     expect(plan({ packs: ["posthog"] }, devbox).human).toEqual([]);
   });
 
-  test("discovers pack commands and rejects reserved names and clashes", () => {
+  test("discovers pack commands and rejects clashes between packs", () => {
     expect(plan({ packs: ["hub"] }).commands).toEqual({ box: { pack: "hub", path: join(fixtures, "engine/packs/hub/commands/box.ts") } });
     expect(plan().commands).toEqual({});
-    const reserved = withPack({ schema: 1, name: "rival", summary: "Rival." }, { "commands/doctor.ts": "export {};\n" });
-    expect(() => plan({ packs: ["rival"] }, mac, [engine, reserved])).toThrow("rival: command doctor is reserved by the engine");
-    const machineCommand = withPack({ schema: 1, name: "rival", summary: "Rival." }, { "commands/machine.ts": "export {};\n" });
-    expect(() => plan({ packs: ["rival"] }, mac, [engine, machineCommand])).toThrow("rival: command machine is reserved by the engine");
     const clash = withPack({ schema: 1, name: "rival", summary: "Rival." }, { "commands/box.ts": "export {};\n" });
     expect(() => plan({ packs: ["hub", "rival"] }, mac, [engine, clash])).toThrow("command box is shipped by both hub and rival");
+  });
+
+  describe("a pack command named like an engine command", () => {
+    const routedByTheEngine = ["setup", "apply", "doctor", "update", "packs", "settings", "set", "devbox", "machine", "hub", "run", "credential", "triage", "refresh", "import-fleet", "retire-fleet", "help", "--help"];
+    const filePack = (name: string) => withPack({ schema: 1, name: "rival", summary: "Rival.", files: [{ target: ".rival", path: "rival.txt" }] }, { [`commands/${name}.ts`]: "export {};\n", "commands/tool.ts": "export {};\n", "rival.txt": "kept\n" });
+    const codedPackSource = 'import names from "./names.json";\nexport default { sdk: 1, name: names.pack, summary: "Coded.", register(hedge) { hedge.command(names.name, { summary: "Clash.", run: async () => 0 }); hedge.command(`${names.pack}-helper`, { summary: "Help.", run: async () => 0 }); } };\n';
+    const codePack = async (pack: string, name: string, file: boolean) => {
+      const dir = temp.make("source-");
+      mkdirSync(join(dir, "packs", pack, "commands"), { recursive: true });
+      writeFileSync(join(dir, "packs", pack, "names.json"), JSON.stringify({ pack, name }));
+      writeFileSync(join(dir, "packs", pack, "pack.ts"), codedPackSource);
+      if (file) writeFileSync(join(dir, "packs", pack, "commands", `${name}.ts`), "export {};\n");
+      return { ref: { name: pack, repo: dir, ref: "v1" }, dir, packs: await loadPacks(dir) } satisfies AvailableSource;
+    };
+    const note = (pack: string, name: string) => `Hedge leaves out the command ${name}: the ${pack} pack ships it, but hedge ${name} is a command of the engine.`;
+
+    test.each(routedByTheEngine)("skips %s from commands/ and from pack.ts, notes each pack once in doctor, and keeps the rest of each pack", async (name) => {
+      const files = filePack(name);
+      const code = await codePack("coded", name, false);
+      const both = await codePack("both", name, true);
+      const result = plan({ packs: ["rival", "coded", "both"] }, mac, [engine, files, code, both]);
+      expect(result.commands).toEqual({
+        "both-helper": { pack: "both", path: join(both.dir, "packs/both/pack.ts") },
+        "coded-helper": { pack: "coded", path: join(code.dir, "packs/coded/pack.ts") },
+        tool: { pack: "rival", path: join(files.dir, "packs/rival/commands/tool.ts") },
+      });
+      expect(result.files.map((item) => item.target)).toContain(".rival");
+      const says = (await check(result, { home: temp.make("home-") })).findings.map((finding) => finding.say).filter((say) => say.includes(`command ${name}:`));
+      expect(says).toEqual([note("rival", name), note("coded", name), note("both", name)]);
+    });
   });
 
   test("hands a profile's secret rows and a pack's secret providers to hedge secret", () => {

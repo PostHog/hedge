@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### A pack command with an engine command's name no longer stops Hedge
+
+- When a pack ships a command with the name of an engine command, such as
+  `doctor` or `machine`, Hedge leaves out only that command. This is true for
+  a file in `commands/` and for a command in `pack.ts`.
+- `triage`, `refresh`, `import-fleet`, `retire-fleet`, `help` and `--help`
+  are engine commands too. Before, a pack command with one of these names
+  loaded but never ran.
+- `hedge doctor` and `hedge apply` show a note that names the command and the
+  pack. `hedge <name>` runs the engine's command.
+- The other commands and items of the pack stay on. Your profile resolves
+  again, so `hedge packs --remove <pack>` takes the pack out.
+
 ### A Mac beside a hub dials the hub over plain SSH
 
 - The profile's `systems` records the system of each member, not only of
@@ -522,9 +535,6 @@
   them. `hedge devbox add`, `hedge devbox remove`, and `hedge devbox` are the
   same commands and keep working.
 - Hedge's advice to run an add or a removal again names `hedge machine`.
-- A pack command named `machine` is reserved by the engine. A profile with
-  such a pack no longer resolves, not even for `hedge packs --remove`:
-  rename the command, or take the pack out of `hedge.json` by hand.
 
 ### An add redoes every step on the machine
 
