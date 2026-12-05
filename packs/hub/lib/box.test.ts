@@ -263,6 +263,102 @@ test("spawning a new box waits for hedge apply's machine file, hands over the hu
   expect(registryOf(home).boxes["box-lane-7"]).toEqual({ id: "ws-box-lane-7", claim: expect.any(String) });
 });
 
+test("a spawn for a Mac member links the box on the Linux peers only, and never dials the Mac, even one the peer list still names", async () => {
+  const profile = temp.make("hedge-box-profile-");
+  writeHome(profile, { "hedge.json": JSON.stringify({ hub: "my-hub", devboxes: ["laptop", "devbox-1"], systems: { laptop: "darwin" } }) });
+  const before = Bun.env.HEDGE_PROFILE_DIR;
+  Bun.env.HEDGE_PROFILE_DIR = profile;
+  try {
+    const { machine, calls } = onHub(hubHome(), { workspace: "my-hub", self: "hub-host", peers: ["laptop", "devbox-1"] });
+    expect(await spawn(spawnCoder().coder, machine, "Lane 8", { devbox: "laptop" })).toBe(0);
+    expect(calls.filter((call) => call.startsWith("peer")).sort()).toEqual([`peer devbox-1: ${launcher} box link box-lane-8`]);
+  } finally {
+    if (before === undefined) delete Bun.env.HEDGE_PROFILE_DIR;
+    else Bun.env.HEDGE_PROFILE_DIR = before;
+  }
+});
+
+const wholeProfile = JSON.stringify({ hub: "my-hub", devboxes: ["devbox-1"] });
+const tornProfile = wholeProfile.slice(0, 20);
+
+async function withProfileDir(run: (profile: string) => Promise<void>) {
+  const profile = temp.make("hedge-box-profile-");
+  const before = Bun.env.HEDGE_PROFILE_DIR;
+  Bun.env.HEDGE_PROFILE_DIR = profile;
+  try {
+    await run(profile);
+  } finally {
+    if (before === undefined) delete Bun.env.HEDGE_PROFILE_DIR;
+    else Bun.env.HEDGE_PROFILE_DIR = before;
+  }
+}
+
+test("a spawn reads the peers before it claims or creates a box, so a profile torn mid-spawn neither drops the box nor stops its hub forward", () => withProfileDir(async (profile) => {
+  const forwardKept = (calls: string[], name: string) => {
+    const unit = `hedge-box-${name}-hub`;
+    const started = calls.findLastIndex((call) => call.includes(`--unit=${unit} `) || call.includes(`--unit ${unit} `));
+    return started >= 0 && !calls.slice(started).some((call) => / stop /.test(call) && call.includes(unit));
+  };
+  const spawnTearing = async (home: string, listed: Box[], tearsOn: (command: string) => boolean) => {
+    writeHome(profile, { "hedge.json": wholeProfile });
+    const hub = onHub(home, { peers: ["devbox-1"] });
+    const spawned = spawnCoder(0, listed);
+    const ssh = spawned.coder.ssh;
+    spawned.coder.ssh = async (name, command, stdin) => {
+      if (tearsOn(command)) writeHome(profile, { "hedge.json": tornProfile });
+      return ssh(name, command, stdin);
+    };
+    return { ...hub, code: await spawn(spawned.coder, hub.machine, "lane") };
+  };
+  const pooledHome = hubHome();
+  writePool(pooledHome, { free: ["box-pooled"], boxes: { "box-pooled": { id: "ws-box-pooled" } } });
+  const pooledRun = await spawnTearing(pooledHome, [box("box-pooled", "stopped")], (command) => command.includes("hedge-heavy.slice"));
+  expect(pooledRun.code).toBe(0);
+  expect(pooledRun.lines.at(-1)).toBe("box-pooled env-box");
+  expect(pooledRun.lines.join("\n")).not.toContain("from the pool failed");
+  expect(forwardKept(pooledRun.calls, "box-pooled")).toBe(true);
+  expect(pooledRun.calls.some((call) => call.startsWith("peer devbox-1:") && call.includes(`${launcher} box link box-pooled`))).toBe(true);
+  expect(registryOf(pooledHome).boxes["box-pooled"]).toEqual({ id: "ws-box-pooled", claim: expect.any(String) });
+
+  const newHome = hubHome();
+  const newRun = await spawnTearing(newHome, [], (command) => command === machineFileCheck);
+  expect(newRun.code).toBe(0);
+  expect(newRun.lines.at(-1)).toBe("box-lane env-box");
+  expect(forwardKept(newRun.calls, "box-lane")).toBe(true);
+  expect(newRun.calls.filter((call) => call.startsWith("peer"))).toEqual([`peer devbox-1: ${launcher} box link box-lane`]);
+  expect(registryOf(newHome).boxes["box-lane"]).toEqual({ id: "ws-box-lane", claim: expect.any(String) });
+}));
+
+test("the pool refresh reads the peers before any box starts: a torn profile leaves an empty pool refreshed and stops a full one before a box starts, and one torn mid-refresh still links, warms, and stops every box", () => withProfileDir(async (profile) => {
+  const pooledTwo = () => {
+    const home = hubHome();
+    writePool(home, { free: ["box-a", "box-b"], boxes: { "box-a": { id: "ws-box-a" }, "box-b": { id: "ws-box-b" } } });
+    return home;
+  };
+  writeHome(profile, { "hedge.json": tornProfile });
+  const empty = onHub(hubHome(), { peers: ["devbox-1"] });
+  expect(await refreshPool(spawnCoder(0).coder, empty.machine)).toBe(0);
+  expect(empty.lines.at(-1)).toBe("0 of 0 pooled boxes refreshed");
+  const early = spawnCoder(0, [box("box-a", "stopped"), box("box-b", "stopped")]);
+  await expect(refreshPool(early.coder, onHub(pooledTwo(), { peers: ["devbox-1"] }).machine)).rejects.toThrow("JSON Parse error");
+  expect(early.done).toEqual([]);
+  expect(early.calls).toEqual([]);
+
+  writeHome(profile, { "hedge.json": wholeProfile });
+  const home = pooledTwo();
+  const { machine, calls } = onHub(home, { peers: ["devbox-1"] });
+  const late = spawnCoder(0, [box("box-a", "stopped"), box("box-b", "stopped")]);
+  const start = late.coder.start;
+  late.coder.start = async (id, ...rest) => {
+    if (id === "ws-box-a") writeHome(profile, { "hedge.json": tornProfile });
+    return start(id, ...rest);
+  };
+  expect(await refreshPool(late.coder, machine)).toBe(0);
+  expect(late.done.filter((entry) => entry.startsWith("stop")).sort()).toEqual(["stop box-a", "stop box-b"]);
+  expect(calls.filter((call) => call.startsWith("peer")).sort()).toEqual(["box-a", "box-b"].map((name) => `peer devbox-1: ${launcher} box link ${name}`));
+  expect(pooled(poolFile(home)).sort()).toEqual(["box-a", "box-b"]);
+}));
+
 test("a spawn without a Claude token still works and says Claude is not signed in on the box; with Codex in the plan it names Codex's sign-in", async () => {
   const { machine, lines } = onHub(hubHome(), { codex: true });
   const spawned = spawnCoder(0);

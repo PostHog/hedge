@@ -4,6 +4,7 @@ import { freeBytes, freeInodeShare, freeMapFile, inodeFloorShare, shownInodes, t
 import { numberSetting, stringSetting } from "../../base/lib/settings.ts";
 import type { Env } from "./coder.ts";
 import { threadModel, requireHubRole, spawnText, sshArgv, stateDir, threadScript, underLock, writeStateFile, type JobContext } from "./hub-job.ts";
+import { withoutMacNodes } from "./hub-transport.ts";
 import { devboxesOf, quote, remoteHedge } from "./machine.ts";
 
 const gigabyte = 1024 ** 3;
@@ -97,7 +98,7 @@ function readState(path: string): WatchState {
 }
 
 export function diskWatchTargets(env: Env, home: string, hub: string, self: string): { local: string; remote: string[] } {
-  return { local: hub, remote: devboxesOf(env, home).filter((box) => box !== hub && box !== self) };
+  return { local: hub, remote: withoutMacNodes(devboxesOf(env, home), env).filter((box) => box !== hub && box !== self) };
 }
 
 export type DiskWatchContext = JobContext & { localFree?: () => number; localInodes?: () => number };

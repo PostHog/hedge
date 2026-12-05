@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { optionalStringSetting } from "../../base/lib/settings.ts";
 import { onHub } from "../../../src/hub/ssh.ts";
 import { profileFile } from "../../../src/legacy.ts";
-import { isTheHub, thisMachine, validHost } from "../../../src/profile/profile.ts";
-import type { MachineFile } from "../../../src/pack/types.ts";
+import { isMacMember, isTheHub, macNodeHub, thisMachine, validHost } from "../../../src/profile/profile.ts";
+import type { MachineFile, Os, ProfileFile } from "../../../src/pack/types.ts";
 
 export class HubUnreachable extends Error {}
 
@@ -47,3 +47,23 @@ export function remoteHub(home: string, env: Env, host = hostname()) {
 
 export const hedgeOnHub = (hub: string, args: string[]) => onHub(hub, args).at(-1)!;
 
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+export function profileMembers(env: Env): Pick<ProfileFile, "hub" | "devboxes" | "systems"> {
+  const { hub, devboxes, systems } = profileFileOf(env);
+  return {
+    ...(typeof hub === "string" ? { hub } : {}),
+    ...(Array.isArray(devboxes) ? { devboxes: devboxes.filter((name): name is string => typeof name === "string") } : {}),
+    ...(isRecord(systems) ? { systems: Object.fromEntries(Object.entries(systems).filter(([, os]) => os === "darwin" || os === "linux")) as Record<string, Os> } : {}),
+  };
+}
+
+export function withoutMacNodes(names: string[], env: Env = Bun.env): string[] {
+  const members = profileMembers(env);
+  return names.filter((name) => !isMacMember(members, name));
+}
+
+export const withoutMacPeers = <T extends { peers: string[]; devboxes: string[] }>(machine: T, env: Env = Bun.env): T => ({ ...machine, peers: withoutMacNodes(machine.peers, env), devboxes: withoutMacNodes(machine.devboxes, env) });
+
+export const macNode = (home: string, env: Env, host = hostname()) => macNodeHub(profileMembers(env), thisMachine(savedMachine(home), process.platform, env, host).name);
