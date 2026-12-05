@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, jest, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { PassThrough } from "node:stream";
 import { hostname } from "node:os";
@@ -10,7 +10,6 @@ import { secretStore } from "../../src/runner/context.ts";
 import { tempDirs } from "../../src/testing/git.ts";
 import { slackTrigger, type SlackCommandDeps } from "./lib/command.ts";
 import { secretReader } from "./lib/secret.ts";
-import { spawnRunner } from "../../src/adapters/run.ts";
 
 const temp = tempDirs();
 const stops: Array<() => void> = [];
@@ -20,7 +19,12 @@ afterEach(() => {
 });
 
 const person = { team: "T0000000001", user: "U0000000001" };
-const gitConfigOverrides = ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "XDG_CONFIG_HOME"];
+const gitIn = (home: string) => async (argv: string[]) => {
+  const inherited = Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_") && name !== "XDG_CONFIG_HOME");
+  const child = Bun.spawn(argv, { cwd: home, env: { ...Object.fromEntries(inherited), HOME: home, GIT_CONFIG_NOSYSTEM: "1" }, stdout: "pipe", stderr: "pipe" });
+  const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+  return { code, stdout, stderr };
+};
 const sharedSecretPath = (home: string) => join(home, ".config/hedge/secrets/slack/shared");
 
 function routerUnderTest() {
@@ -239,7 +243,7 @@ describe("hedge slack-trigger pair", () => {
     const printed: string[] = [];
     const deps = pairDeps(home, router, slack.base, {
       slackUserId: () => { throw new Error("slack.userId has no value. Set it with hedge set slack.userId=<value>."); },
-      run: async (argv) => ({ stderr: "", ...(await spawnRunner(argv, { home, clearEnv: gitConfigOverrides })) }),
+      run: gitIn(home),
       print: (line) => printed.push(line),
       readSecret: async () => {
         const signedIn = await signIn(router, printed);
@@ -248,7 +252,7 @@ describe("hedge slack-trigger pair", () => {
       },
     });
     deps.env = { HEDGE_SETTINGS: JSON.stringify({ "slack.router": router.router.url.href }) };
-    expect(await spawnRunner(["git", "config", "--global", "--get", "user.name"], { home, clearEnv: gitConfigOverrides })).toMatchObject({ code: 1, stdout: "" });
+    expect(await gitIn(home)(["git", "config", "--get", "user.name"])).toEqual({ code: 1, stdout: "", stderr: "" });
     const code = await slackTrigger(["pair"], deps);
 
     expect(code).toBe(0);
@@ -323,7 +327,7 @@ describe("hedge slack-trigger pair", () => {
     const printed: string[] = [];
     const answers = [appToken, userToken];
     const code = await slackTrigger(["setup"], pairDeps(home, router, `http://127.0.0.1:${server.port}/api`, {
-      run: async (argv) => ({ stderr: "", ...(await spawnRunner(argv, { home, clearEnv: gitConfigOverrides })) }),
+      run: gitIn(home),
       print: (line) => printed.push(line),
       readSecret: async () => answers.shift()!,
     }));
@@ -512,13 +516,26 @@ describe("hedge slack-trigger pair", () => {
     expect([code, printed.at(-1)]).toEqual([1, `The router at ${router.router.url.origin} refused the hub's connection. It may be busy: wait a few minutes. Nothing was saved. Run hedge slack-trigger pair again.`]);
   });
 
-  test("says the router stopped answering when it goes silent before the pairing is done, and saves nothing", async () => {
+  test("says the router stopped answering after 30 seconds of silence, not before, and saves nothing", async () => {
+    let heardHello = () => {};
+    const hello = new Promise<void>((resolve) => (heardHello = resolve));
+    const silent = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (request, server) => (server.upgrade(request) ? undefined : new Response("not a socket", { status: 400 })), websocket: { message: () => heardHello() } });
+    stops.push(() => silent.stop(true));
     const slack = slackFor(() => ({ ok: false, error: "invalid_auth" }));
     const home = temp.make("home-");
     const printed: string[] = [];
-    const code = await slackTrigger(["pair"], pairDeps(home, scriptedRouter([]), slack.base, { print: (line) => printed.push(line), routerSilence: () => Promise.resolve(), readSecret: async () => { throw new Error("pair asked for the words of a silent router"); } }));
+    jest.useFakeTimers();
+    stops.push(() => jest.useRealTimers());
+    let exit: number | undefined;
+    const pairing = slackTrigger(["pair"], pairDeps(home, `http://127.0.0.1:${silent.port}/`, slack.base, { print: (line) => printed.push(line), readSecret: async () => { throw new Error("pair asked for the words of a silent router"); } })).then((code) => (exit = code));
+    await hello;
+    jest.advanceTimersByTime(29_999);
+    for (let turn = 0; turn < 10; turn++) await Promise.resolve();
+    expect(exit).toBeUndefined();
+    jest.advanceTimersByTime(1);
 
-    expect([code, printed.at(-1)]).toEqual([1, "The router stopped answering. Nothing was saved. Run hedge slack-trigger pair again."]);
+    expect(await pairing).toBe(1);
+    expect(printed.at(-1)).toBe("The router stopped answering. Nothing was saved. Run hedge slack-trigger pair again.");
     expect(existsSync(sharedSecretPath(home))).toBe(false);
   });
 
