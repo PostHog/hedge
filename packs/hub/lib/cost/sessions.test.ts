@@ -248,3 +248,38 @@ test("Hedge's claude -p and codex helpers carry the lane's thread into the sessi
   expect(claudeSession()).toMatch(/^[0-9a-f-]{36}$/);
   expect(existsSync(join(unmapped, ".local/state/hedge/cost"))).toBe(false);
 });
+
+function manySessions(count: number) {
+  const home = temp.make("hedge-cost-home-");
+  const dir = join(home, ".local/state/hedge/cost/sessions");
+  mkdirSync(dir, { recursive: true });
+  const at = Date.now() - 1000;
+  const rows = Array.from({ length: count }, (_, index) => ({ at, provider: "claude", session: `session-${index}`, repo: "example/product" }));
+  writeFileSync(join(dir, `${new Date(at).toISOString().slice(0, 10)}.jsonl`), rows.map((row) => `${JSON.stringify(row)}\n`).join(""));
+  return { cmd: ["bun", join(engine, "hub/commands/cost.ts"), "sessions", "--since", new Date(at - 1000).toISOString()], env: { PATH: process.env.PATH, HOME: home }, stdin: "ignore" as const, stderr: "pipe" as const };
+}
+
+test("hedge cost sessions writes its whole answer to a pipe before it exits", async () => {
+  const child = Bun.spawn({ ...manySessions(20_000), stdout: "pipe" });
+  const [stdout, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+  expect(code).toBe(0);
+  expect(stdout.length).toBeGreaterThan(65_536);
+  expect((JSON.parse(stdout) as { sessions: Row[] }).sessions).toHaveLength(20_000);
+});
+
+test("hedge cost sessions exits 0 when its reader closes the pipe early", async () => {
+  const child = Bun.spawn({ ...manySessions(20_000), stdout: "pipe" });
+  const reader = child.stdout.getReader();
+  expect((await reader.read()).done).toBe(false);
+  await reader.cancel();
+  const [stderr, code] = await Promise.all([new Response(child.stderr).text(), child.exited]);
+  expect({ code, stderr }).toEqual({ code: 0, stderr: "" });
+});
+
+test.skipIf(!existsSync("/dev/full"))("hedge cost sessions fails when stdout cannot take its answer", async () => {
+  const child = Bun.spawn({ ...manySessions(20_000), stdout: Bun.file("/dev/full") });
+  const [stderr, code] = await Promise.all([new Response(child.stderr).text(), child.exited]);
+  expect(code).toBe(1);
+  expect(stderr).toContain("hedge cost: ");
+  expect(stderr).toContain("ENOSPC");
+});
