@@ -71,25 +71,20 @@ test("a lean Claude call carries the apiKeyHelper of the user's settings, and on
   }
 });
 
-test("a lean Claude call keeps loopback in the proxy exceptions when the user's settings set their own", () => {
+const loopback = "127.0.0.1,localhost";
+test.each([
+  ["settings that name one spelling, beside the pack's loopback", { NO_PROXY: "corp.invalid" }, { NO_PROXY: loopback, no_proxy: loopback }, ["corp.invalid,127.0.0.1,localhost", "127.0.0.1,localhost,corp.invalid"]],
+  ["settings that name one spelling, beside the shell's other spelling", { NO_PROXY: "192.0.2.1" }, { NO_PROXY: `127.0.0.2,${loopback}`, no_proxy: `127.0.0.2,${loopback}` }, ["192.0.2.1,127.0.0.1,localhost", "127.0.0.2,127.0.0.1,localhost,192.0.2.1"]],
+  ["settings with a bare wildcard", { NO_PROXY: "*" }, { NO_PROXY: loopback, no_proxy: loopback }, ["*", "*"]],
+  ["settings whose values are not text", { NO_PROXY: false, no_proxy: 3 }, {}, ["false,3,127.0.0.1,localhost", "3,false,127.0.0.1,localhost"]],
+  ["settings whose env is not an object", true, { NO_PROXY: loopback, no_proxy: `a.invalid,${loopback}` }, [loopback, `a.invalid,${loopback}`]],
+])("a lean Claude call keeps each proxy exception it had, the settings' own, and loopback: %s", (_, settingsEnv, inherited, expected) => {
   const root = mkdtempSync(join(tmpdir(), "lean-claude-proxy-"));
   try {
     mkdirSync(join(root, ".claude"));
-    writeFileSync(join(root, ".claude", "settings.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:8317", HTTP_PROXY: "http://proxy.invalid:3128", NO_PROXY: "corp.invalid" } }));
-    const { env } = leanClaude(["claude", "-p"], root, { NO_PROXY: "127.0.0.1,localhost", no_proxy: "127.0.0.1,localhost" }, root);
-    expect([env.NO_PROXY, env.no_proxy]).toEqual(["corp.invalid,127.0.0.1,localhost", "corp.invalid,127.0.0.1,localhost"]);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("a lean Claude call keeps loopback in the proxy exceptions when the user's settings give one that is not text", () => {
-  const root = mkdtempSync(join(tmpdir(), "lean-claude-proxy-"));
-  try {
-    mkdirSync(join(root, ".claude"));
-    writeFileSync(join(root, ".claude", "settings.json"), JSON.stringify({ env: { NO_PROXY: false, no_proxy: 3 } }));
-    const { env } = leanClaude(["claude", "-p"], root, {}, root);
-    expect([env.NO_PROXY, env.no_proxy]).toEqual(["false,127.0.0.1,localhost", "3,127.0.0.1,localhost"]);
+    writeFileSync(join(root, ".claude", "settings.json"), JSON.stringify({ env: settingsEnv }));
+    const { env } = leanClaude(["claude", "-p"], root, inherited, root);
+    expect([env.NO_PROXY, env.no_proxy]).toEqual(expected);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
