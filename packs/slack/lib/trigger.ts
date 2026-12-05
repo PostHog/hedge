@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import type { Claim, Launch } from "./launch.ts";
 import { ackEmoji, confirmed, seenOf, withoutSkinTone, type Mark, type Paired } from "./marker.ts";
 import type { SlackApi } from "./slack.ts";
@@ -67,7 +68,8 @@ export function admitTrigger(trigger: Trigger, deps: TriggerDeps): boolean {
   const key = keyOf(trigger);
   return updateState(deps.statePath, (state) => {
     const held = state.pending[key];
-    if (held?.trigger.mark && trigger.mark && sameOwner(held.trigger.mark, trigger.mark) && Number(trigger.mark.at) >= Number(held.trigger.mark.at)) held.trigger = trigger;
+    const fresher = held?.trigger.mark && trigger.mark && sameOwner(held.trigger.mark, trigger.mark) && Number(trigger.mark.at) >= Number(held.trigger.mark.at);
+    if (held && fresher && (!held.reachedT3 || held.trigger.seen === trigger.seen)) held.trigger = trigger;
     if (held || state.handled[key] || Object.values(state.followed).some((entry) => entry.marks?.includes(key))) return false;
     state.pending[key] = { trigger, since: deps.now(), commandId: randomUUID() };
     return true;
@@ -166,11 +168,14 @@ async function markGone(trigger: Trigger, deps: TriggerDeps): Promise<string | u
   }
 }
 
-function markSent(key: string, deps: TriggerDeps, sent: boolean) {
-  updateState(deps.statePath, (state) => {
+function markSent(key: string, deps: TriggerDeps, sent: boolean, launching?: Trigger): boolean {
+  return updateState(deps.statePath, (state) => {
     const entry = state.pending[key];
-    if (entry && sent) entry.reachedT3 = true;
-    else if (entry) delete entry.reachedT3;
+    if (!entry) return false;
+    if (launching && entry.trigger.seen !== launching.seen) return false;
+    if (sent) entry.reachedT3 = true;
+    else delete entry.reachedT3;
+    return true;
   });
 }
 
@@ -206,7 +211,7 @@ async function start(trigger: Trigger, key: string, { commandId, claim, reachedT
   const incident = isIncident(message, deps.owner);
   const gone = await markGone(trigger, deps);
   if (gone) return { gone };
-  if (trigger.mark) markSent(key, deps, true);
+  if (trigger.mark && !markSent(key, deps, true, trigger)) return { gone: "the owner marked a newer revision of the message" };
   const launched = await deps.launch({ title: name, prompt: prompt(deps.owner, trigger, message.text ?? "", permalink, context), commandId, claim, replay: reachedT3, ...(incident ? { modelRole: incidentRole } : {}) });
   if (trigger.mark && "failed" in launched && !launched.reachedT3 && !reachedT3) markSent(key, deps, false);
   return "failed" in launched ? { failed: launched.failed, thread, claim: launched.claim, reachedT3: launched.reachedT3, answered: true } : { started: launched, name, thread, incident };
@@ -303,13 +308,11 @@ export async function syncFollowed(deps: TriggerDeps): Promise<void> {
   if (!capture || syncing) return;
   syncing = true;
   try {
-    for (const [key, { channel, threadTs, latestTs, wisprLookAt, markedBy }] of Object.entries(readState(deps.statePath).followed)) {
+    for (const [key, inspected] of Object.entries(readState(deps.statePath).followed)) {
+      const { channel, threadTs, latestTs, wisprLookAt, markedBy } = inspected;
       if (inFlight.has(`note:${key}`)) continue;
       if (markedBy && markedBy !== deps.owner.slackUserId) {
-        const stopped = updateState(deps.statePath, (state) => {
-          const current = state.followed[key]?.markedBy;
-          return !!current && current !== deps.owner.slackUserId && delete state.followed[key];
-        });
+        const stopped = updateState(deps.statePath, (state) => isDeepStrictEqual(state.followed[key], inspected) && delete state.followed[key]);
         if (stopped) deps.log(`${key}: stopped following the saved thread: the hub paired with another Slack person since`);
         continue;
       }

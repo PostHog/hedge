@@ -16,18 +16,19 @@ const mentions = (text: string | undefined, botId: string) => (text ?? "").inclu
 
 const slackId = /^[A-Z0-9]+$/;
 const slackTs = /^\d+\.\d+$/;
+const clockSkewMs = 300_000;
 const goneFromSlack = /: (message_not_found|channel_not_found|bad_timestamp)$/;
 const text = (value: unknown) => (typeof value === "string" ? value : undefined);
 const fields = (value: unknown): Record<string, unknown> => (typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {});
 const isOwnersEmoji = (emoji: string, owner: Owner) => emoji !== ackEmoji && (emoji === owner.emoji || emoji === owner.captureEmoji);
 const isPaired = (mark: Mark, paired: Paired) => mark.team === paired.team && mark.user === paired.user && (mark.marker === "reaction" || mark.botId === paired.botId);
 
-export function markOf(event: Record<string, unknown>, owner: Owner, paired: Paired): Marked | undefined {
+export function markOf(event: Record<string, unknown>, owner: Owner, paired: Paired, now: number): Marked | undefined {
   if (event.user !== paired.user) return undefined;
   const { team, user, botId } = paired;
   const item = event.type === "app_mention" ? event : fields(event.item);
   const [channel, ts, at] = [text(item.channel), text(item.ts), text(event.event_ts)];
-  if (!channel || !ts || !at || !slackId.test(channel) || !slackTs.test(ts) || !slackTs.test(at)) return undefined;
+  if (!channel || !ts || !at || !slackId.test(channel) || !slackTs.test(ts) || !slackTs.test(at) || Number(at) * 1000 > now + clockSkewMs) return undefined;
   if (event.type === "app_mention") return { channel, ts, mark: { team, user, at, marker: "mention", botId } };
   const reaction = text(event.reaction);
   if (event.type !== "reaction_added" || item.type !== "message" || !reaction) return undefined;

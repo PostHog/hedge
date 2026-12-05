@@ -51,7 +51,9 @@ export function startSlackStub(thread: Message[], ownerId: string, appTokens?: S
         if (method === "reactions.add" || method === "reactions.remove") {
           const message = thread.find((candidate) => candidate.ts === args.timestamp);
           if (!message) return Response.json({ ok: false, error: "message_not_found" });
-          const others = (message.reactions ?? []).find((reaction) => reaction.name === args.name)?.users.filter((user) => user !== ownerId) ?? [];
+          const named = (message.reactions ?? []).find((reaction) => reaction.name === args.name);
+          if (method === "reactions.remove" && !named?.users.includes(ownerId)) return Response.json({ ok: false, error: "no_reaction" });
+          const others = named?.users.filter((user) => user !== ownerId) ?? [];
           const users = method === "reactions.add" ? [...others, ownerId] : others;
           message.reactions = [...(message.reactions ?? []).filter((reaction) => reaction.name !== args.name), ...(users.length ? [{ name: args.name!, users }] : [])];
           return Response.json({ ok: true });

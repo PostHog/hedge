@@ -11,7 +11,7 @@ export async function sharedSource({ botId, ...deps }: TriggerDeps & { botId: st
   return {
     trigger,
     async admit(event: Record<string, unknown>): Promise<Admission> {
-      const found = markOf(event, trigger.owner, paired);
+      const found = markOf(event, trigger.owner, paired, trigger.now());
       if (!found) return { outcome: "ignored" };
       const shown = await confirmed(found, trigger.owner, paired, trigger.slack);
       if (!shown) return { outcome: "rejected" };
