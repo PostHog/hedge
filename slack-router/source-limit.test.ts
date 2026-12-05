@@ -99,6 +99,10 @@ describe("the limit per source", () => {
     expect((await hub(one, from("198.51.100.251"))).status).toBe(429);
     expect((await hub(one, from("203.0.113.1"))).status).toBe(404);
     expect((await callback(one, from("198.51.100.252"))).status).toBe(400);
+    one.clock.advance(minute);
+    await hub(one, from("203.0.113.1"));
+    await hub(one, from("203.0.113.2"));
+    expect((await hub(one, from("198.51.100.251"))).status).toBe(404);
   });
 
   test("past its table of sources, a source in the table keeps its own count on every path", async () => {
