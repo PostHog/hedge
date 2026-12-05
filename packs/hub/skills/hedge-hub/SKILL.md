@@ -238,7 +238,9 @@ the person's own subscriptions, never for someone else's.
   answer there, or the Mac has no key, `hedge cli-proxy key` prints one line
   that says so and how to fix it, and Claude Code or Codex stops with it.
   `hedge doctor` on the Mac says the same through its checks
-  `cli-proxy-mac` and `cli-proxy-mac-codex`. The hub never dials a Mac, so
+  `cli-proxy-mac` and `cli-proxy-mac-codex`. The Claude check also names a
+  provider switch, such as `CLAUDE_CODE_USE_BEDROCK`, that sends Claude Code
+  to another provider. The hub never dials a Mac, so
   the Mac fetches its key itself: run
   `ssh -x -o ForwardAgent=no -o ClearAllForwardings=yes <hub> 'cat "$HOME/.config/hedge/cli-proxy.key"' | hedge cli-proxy connect`
   on the Mac. `hedge cli-proxy doctor` on the hub prints that line for each

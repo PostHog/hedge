@@ -389,7 +389,15 @@ and Hedge does not wrap it in a unit.
     tunnel is the `hub-tunnel` step of Hub links. While Hub links is off and
     balancing is on, the Mac keeps the route and has no tunnel, so its
     agents stop; the check `hub-tunnel-proxy`, scoped `unless:
-    ["linked-hub"]`, says to turn Hub links on.
+    ["linked-hub"]`, says to turn Hub links on. `hedge cli-proxy key`
+    resolves its plan from the engine's packs alone, so it never waits on
+    a pack source's lock while another run fetches. The Claude check also
+    fails while a provider switch that Claude Code reads as on, such as
+    `CLAUDE_CODE_USE_BEDROCK`, sends Claude Code to another provider.
+  - *An outage does not hold a route that left:* while a pack source cannot
+    be fetched, apply keeps the settings that left the plan, since the
+    missing pack may own them. A part of the proxy route from a pack that
+    loaded is not one of them, so apply removes it.
   *Reason:* today the adapter writes the keys and then a step removes them
   (`route`, `packs/hub/lib/cli-proxy.ts:198-204`): two writers of one key.
 

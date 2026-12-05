@@ -21,6 +21,17 @@
   line that says so and how to fix it, without the key, and the agent stops
   with that line. `hedge doctor` names the same through the checks
   `cli-proxy-mac` and `cli-proxy-mac-codex`.
+- `hedge cli-proxy key` reads only the engine's packs, so it answers at once
+  while another Hedge run holds a pack source's lock.
+- The Claude check `cli-proxy-mac` fails while a provider switch that
+  Claude Code reads as on sends Claude Code to another provider, and names
+  each switch and where it is set: `CLAUDE_CODE_USE_BEDROCK`,
+  `CLAUDE_CODE_USE_VERTEX`, `CLAUDE_CODE_USE_FOUNDRY`,
+  `CLAUDE_CODE_USE_ANTHROPIC_AWS`, `CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD`,
+  `CLAUDE_CODE_USE_MANTLE`, or `CLAUDE_CODE_USE_GATEWAY`, in the `env` of
+  `~/.claude/settings.json` or in the environment Hedge runs in. A switch is
+  on when its value, as text, is `1`, `true`, `yes`, or `on`, in any case.
+  A switch in the settings outweighs the same switch in the environment.
 - A Mac fetches its key from the hub over SSH itself:
   `ssh -x -o ForwardAgent=no -o ClearAllForwardings=yes <hub> 'cat "$HOME/.config/hedge/cli-proxy.key"' | hedge cli-proxy connect`.
   The hub's `hedge cli-proxy doctor` prints it for each Mac member.
@@ -28,6 +39,9 @@
 - A pack item can say `"besideHub": true`: it lands only on a member that
   the profile lists beside the hub it names, a Mac only once recorded
   `darwin`, and never on the hub itself.
+- While a pack source cannot be fetched, `hedge apply` still removes a part
+  of Hedge's proxy route that left the plan when the pack that brought it
+  loaded, on every machine. Before, the outage kept it.
 - The hub, the devboxes, and boxes keep their routes, checks, and fallback
   as before.
 
