@@ -785,6 +785,19 @@ describe("the Own-account balancing workflow", () => {
       expect(await said(routedHome(true), ["claude-sonnet-5-5"])).toEqual({ code: 0, line: `Claude Code on this Mac reaches the hub's model proxy at ${proxyUrl}.` });
     });
 
+    test("its check runs the key command as Claude Code does, with the environment of Claude's settings over the shell's", async () => {
+      const home = routedHome(true);
+      writeFileSync(join(home, ".local/share/hedge/engine/hedge"), `[ "$ANTHROPIC_BASE_URL" = "${proxyUrl}" ] || exit 1\n${engineWithKey}`);
+      const shell = { ANTHROPIC_BASE_URL: "https://gateway.example.com" };
+      const { machine, printed } = macProxy(home, ["claude-sonnet-5-5"]);
+      const run = async (argv: string[]) => {
+        const ran = Bun.spawnSync(argv, { env: { HOME: home, PATH: Bun.env.PATH, ...shell } });
+        return { code: ran.exitCode, stdout: ran.stdout.toString(), stderr: ran.stderr.toString() };
+      };
+      expect(await cliProxy("check", { ...machine, env: shell, run }, "claude")).toBe(0);
+      expect(printed).toEqual([`Claude Code on this Mac reaches the hub's model proxy at ${proxyUrl}.`]);
+    });
+
     const providerSwitches = ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD", "CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_GATEWAY"];
     const claudeCheck = async (settingsEnv: Record<string, unknown>, env: Record<string, string> = {}) => {
       const { machine, printed } = macProxy(routedHome(true, { ...routedClaude, env: { ...routedClaude.env, ...settingsEnv } }), ["claude-sonnet-5-5"]);
@@ -926,7 +939,7 @@ describe("the Own-account balancing workflow", () => {
       writeFileSync(join(codexAway, ".codex/config.toml"), stringify({ ...routedCodex, model_providers: { "hedge-proxy": { ...macCodexProviderTable, base_url: "https://gateway.example.com/v1" } } }));
       expect((await helper(codexAway, {}, "codex")).failure).toBe(codexPast("codex"));
       expect((await helper(codexAway)).failure).toBe(codexPast("claude"));
-      const copiedForms = [macCodexProviderTable.auth, { command: "/bin/sh", args: ["-c", macKeyHelper] }, { command: "hedge", args: ["cli-proxy", "key"] }, { command: "sh", args: ["/Users/me/.local/bin/hedge", "cli-proxy", "key", "codex"] }, { command: "/bin/sh", args: ["-c", "sh \"$HOME/.local/bin/hedge\" 'cli-proxy' \"key\""] }, { command: "/bin/sh", args: ["-c", "hedge cli\\-proxy key"] }];
+      const copiedForms = [macCodexProviderTable.auth, { command: "/bin/sh", args: ["-c", macKeyHelper] }, { command: "hedge", args: ["cli-proxy", "key"] }, { command: "sh", args: ["/Users/me/.local/bin/hedge", "cli-proxy", "key", "codex"] }, { command: "/bin/sh", args: ["-c", "sh \"$HOME/.local/bin/hedge\" 'cli-proxy' \"key\""] }, { command: "/bin/sh", args: ["-c", "hedge cli\\-proxy key"] }, { command: "/bin/sh", args: ["-c", "hedge cli-pro\\\nxy \\\nkey"] }];
       for (const auth of copiedForms) {
         const copied = routedHome(true);
         writeFileSync(join(copied, ".codex/config.toml"), stringify({ ...routedCodex, model_providers: { "hedge-proxy": macCodexProviderTable, work: { name: "work", base_url: "https://gateway.example.com/v1", auth } } }));

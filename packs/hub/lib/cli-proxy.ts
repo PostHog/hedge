@@ -557,11 +557,12 @@ const notRouted: Record<Exclude<Routed, "routed">, (agent: Agent) => string> = {
   elsewhere: (agent) => `its settings in ${settingsFile[agent]} name another route, which Hedge keeps because you set it. Remove that override from your profile, or run hedge apply --adopt ${settingsFile[agent].slice(2)} to let Hedge set the route.`,
 };
 const launcherPath = ".local/bin/hedge";
+const asAgentRuns = async (home: string, agent: Agent) => (agent === "claude" ? Object.entries((await readClaude(home)).settings.env ?? {}).filter(([name]) => /^[A-Za-z_]\w*$/.test(name)).map(([name, value]) => `${name}=${String(value)}`) : []);
 const launcherGivesKey = async (machine: ProxyMachine, agent: Agent, key: string) => {
   const launcher = join(machine.home, launcherPath);
   const own = (await readIfThere(launcher).catch(() => undefined))?.startsWith("#!/bin/sh\n# Hedge\n") === true;
   if (!own) return false;
-  const ran = await machine.run(["sh", launcher, "cli-proxy", "key", agent]);
+  const ran = await machine.run(["env", ...(await asAgentRuns(machine.home, agent)), "sh", launcher, "cli-proxy", "key", agent]);
   return ran.code === 0 && ran.stdout.trim() === key;
 };
 const brokenLauncher = `the key command runs ~/${launcherPath}, which does not hand over this Mac's key. Move any other program there away, then run get.sh again.`;
@@ -621,7 +622,7 @@ async function overridden(machine: ProxyMachine, agent: Agent): Promise<string |
   return switches.length ? pastTheProxy(switches) : credentials.length ? ownCredential(credentials) : proxies.length ? throughProxy("Claude Code", proxies) : undefined;
 }
 
-const callsKeyCommand = (command: unknown) => /\bcli-proxy\s+key\b/.test(String(command ?? "").replace(/['"\\]/g, ""));
+const callsKeyCommand = (command: unknown) => /\bcli-proxy\s+key\b/.test(String(command ?? "").replace(/\\\n/g, "").replace(/['"\\]/g, ""));
 const authCommand = (table: unknown) => (isObject(table) && isObject(table.auth) ? [table.auth.command, ...(Array.isArray(table.auth.args) ? table.auth.args : [])].map(String).join(" ") : "");
 const pastProxy = (file: string) => `its settings in ${file} send the hub's key past the hub's model proxy. Remove that override from your profile, or run hedge apply --adopt ${file.slice(2)} to let Hedge set the route.`;
 

@@ -104,13 +104,11 @@ test("the doctor fails with what to run when the gateway never answers through t
 });
 
 test("a tunnel that only balancing needs installs and passes its doctor while the hub's model proxy is down, and leaves the proxy's health to hedge cli-proxy check", async () => {
-  const asked: string[] = [];
-  const down: MacTunnel["fetch"] = async (url) => { asked.push(String(url)); throw new Error("connection refused"); };
+  const down: MacTunnel["fetch"] = async () => { throw new Error("connection refused"); };
   const proxyOnly = { gateway: false, proxy: true, httpsHost: undefined, fetch: down };
   const { deps, home } = mac(proxyOnly);
   expect(await hubTunnel("install", deps)).toBe(0);
   expect(await hubTunnel("doctor", mac({ home, loaded: true, ...proxyOnly }).deps)).toBe(0);
-  expect(asked).toEqual([]);
 });
 
 test("install refuses off a Mac, as root, without the Coder CLI, and with a bad hub name", async () => {

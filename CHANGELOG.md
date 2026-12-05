@@ -52,8 +52,10 @@
   `ANTHROPIC_UNIX_SOCKET` is set for Claude Code, and while the agent's
   environment sends 127.0.0.1 through another proxy. In either agent it also
   refuses while a Claude setting or a Codex provider calls the key command
-  in any form with a base URL other than the proxy. The checks name the
-  same refusal.
+  with a base URL other than the proxy, also when quoted, escaped, or split
+  across lines. The checks name the same refusal. The Claude check runs the
+  key command with the environment from Claude's settings, as Claude Code
+  does.
 - The proxy checks and the key command read the proxy settings that the
   agent started with, not the loopback exception that Hedge adds for its
   own commands.
