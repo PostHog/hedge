@@ -42,18 +42,15 @@ const ghAuthFlags: Record<string, { switches: string[]; values: Record<string, s
   refresh: { switches: [], values: { "--hostname": "github.com", "--scopes": undefined }, withoutTerminal: "--hostname" },
 };
 
-const ghShortFlags: Record<string, string> = { "-a": "--active", "-h": "--hostname", "-p": "--git-protocol", "-w": "--web", "-s": "--scopes" };
-
 function ghAuth(command: string[]) {
   const [, , action = "", ...rest] = command;
   const known = ghAuthFlags[action];
   if (!known) return { refused: `unknown command "${action}" for "gh auth"\n` };
-  const words = rest.flatMap((word) => (word.startsWith("--") && word.includes("=") ? [word.slice(0, word.indexOf("=")), word.slice(word.indexOf("=") + 1)] : [ghShortFlags[word] ?? word]));
   const flags: Record<string, string | true> = {};
-  for (let at = 0; at < words.length; at++) {
-    const flag = words[at]!;
+  for (let at = 0; at < rest.length; at++) {
+    const flag = rest[at]!;
     if (known.switches.includes(flag)) flags[flag] = true;
-    else if (flag in known.values && words[at + 1] !== undefined && (known.values[flag] ?? words[at + 1]) === words[at + 1]) flags[flag] = words[++at]!;
+    else if (flag in known.values && rest[at + 1] !== undefined && (known.values[flag] ?? rest[at + 1]) === rest[at + 1]) flags[flag] = rest[++at]!;
     else return { refused: `unknown flag: ${flag}\n` };
   }
   if (known.withoutTerminal && !(known.withoutTerminal in flags)) return { refused: `${known.withoutTerminal} required when not running interactively\n` };
@@ -99,14 +96,9 @@ function onGitHub(box: ReturnType<typeof fakeMachine>, account: { token?: GitHub
       const kept = asked.action === "refresh" ? token!.scopes : [];
       let finish = (_code: number) => {};
       const exited = new Promise<number>((resolve) => (finish = resolve));
-      const pending = { scopes: [...new Set([...scopesEverySignInGets, ...kept, ...asked.scopes])], pollsLeft: account.pollsToSignIn ?? 0, finish };
-      signingIn = pending;
+      signingIn = { scopes: [...new Set([...scopesEverySignInGets, ...kept, ...asked.scopes])], pollsLeft: account.pollsToSignIn ?? 0, finish };
       deviceCodes++;
-      const stop = () => {
-        if (signingIn === pending) signingIn = undefined;
-        finish(143);
-      };
-      return { stop, exited };
+      return { stop: () => ((signingIn = undefined), finish(143)), exited };
     },
     async sleep(ms) {
       await box.machine.sleep(ms);
