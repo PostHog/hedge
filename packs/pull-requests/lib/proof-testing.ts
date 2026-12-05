@@ -8,7 +8,7 @@ import { proofCommand, type ProofContext } from "./proof-cli.ts";
 import type { ThreadWord, ThreadWords } from "./proof-answers.ts";
 import type { Mode, ReadThreads } from "./mode.ts";
 import { decisionCommand } from "./decision-cli.ts";
-import { appendedLine, ledgerPath, type LedgerClock, type ModeGrant, type RepoGrant, type Ssh, type SshResult } from "./decision-ledger.ts";
+import { ledgerPath, type LedgerClock, type ModeGrant, type RepoGrant, type Ssh, type SshResult } from "./decision-ledger.ts";
 
 const fixtures: string[] = [];
 export const cleanFixtures = () => fixtures.splice(0).forEach((path) => rmSync(path, { recursive: true, force: true }));
@@ -443,7 +443,7 @@ export function hubAt(pr: Checkout, hub: Hub | boolean = "up") {
     hosts.push(host);
     if (state.hub === "down") return refused;
     if (state.hub === "runs an old Hedge" && stdin !== undefined) return oldHubAppend;
-    if (state.hub === "drops appends" && stdin !== undefined) return { code: 0, stdout: `${appendedLine(Number(sentCount(command)))}\n`, stderr: "" };
+    if (state.hub === "drops appends" && stdin !== undefined) return { code: 0, stdout: "", stderr: "" };
     if (state.hub === "stalls on appends" && stdin !== undefined) return stall();
     const unreadable = state.hub === "fails to sync appends" && stdin !== undefined;
     if (unreadable) chmodSync(remote, 0o311);

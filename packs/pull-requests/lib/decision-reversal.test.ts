@@ -176,6 +176,25 @@ test("when the hub drops a reversal's void for older readers, running the same r
   await expect(reverse(pr, id, "2026-10-21", "Undo that one")).rejects.toThrow(`Decision ${id} is already reversed, on 2026-10-21`);
 });
 
+test("a void the hub stores without its acknowledgement is read back, so it counts as written and a retry finds it voided", async () => {
+  const pr = await checkout();
+  pr.pullRequestState({ body: graded("non-critical") });
+  hubAt(pr);
+  inMode(pr, "auto");
+  on(pr, "2026-10-20");
+  const id = idIn((await decideAlone(pr, "design", "First design call?")).output);
+  const ssh = pr.hub.ssh!;
+  pr.hub.ssh = async (host, command, stdin) => {
+    const result = await ssh(host, command, stdin);
+    return stdin?.includes('"type":"void"') ? { ...result, stdout: "" } : result;
+  };
+  const voids = () => readFileSync(join(pr.home, "hub-home/.local/state/hedge/decisions.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line)).filter((event) => event.type === "void" && event.id === id);
+
+  await pr.decide("void", id, "--reason", "HEAD now splits the parser");
+  expect(voids()).toEqual([{ type: "void", id, reason: "HEAD now splits the parser", at: "2026-10-20T10:00:00.000Z" }]);
+  await expect(pr.decide("void", id, "--reason", "HEAD now splits the parser")).rejects.toThrow(`Decision ${id} is already voided: HEAD now splits the parser`);
+});
+
 test("a reversal that another machine wrote with an answer already used counts no more, and neither does its void", async () => {
   const pr = await checkout();
   pr.pullRequestState({ body: graded("non-critical") });
