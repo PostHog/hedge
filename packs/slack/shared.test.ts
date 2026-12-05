@@ -294,15 +294,12 @@ describe("the shared source takes the kind of work from what Slack shows", () =>
 
   test("a newer mark that arrives while a box launch whose answer is lost is under way never sends the new text under the started command", async () => {
     const edited = thread();
-    const { source, admit, t3, mark, later } = await rig(edited);
+    const { source, admit, launched, t3, mark, later } = await rig(edited);
     const sent = Promise.withResolvers<void>();
     const lost = Promise.withResolvers<void>();
-    const titles: string[] = [];
     source.trigger.launch = launchOnBox("hedge", async (argv, input) => {
       if (argv.slice(1).join(" ") === "box spawn") return { code: 0, stdout: "box-1 env-1\n", stderr: "" };
       if (argv[2] !== "run") return { code: 0, stdout: "", stderr: "" };
-      titles.push(JSON.parse(input!).title);
-      if (titles.length > 1) return launchOnMachine(t3.home, input);
       sent.resolve();
       await lost.promise;
       await launchOnMachine(t3.home, input);
@@ -320,7 +317,7 @@ describe("the shared source takes the kind of work from what Slack shows", () =>
     await source.retry();
 
     expect(marked).toBe("duplicate");
-    expect(titles.filter((title) => title === "Slack: add two retries to the checkout call")).toEqual([]);
+    expect(launched().map((launch) => launch.title).filter((title) => title === "Slack: add two retries to the checkout call")).toEqual([]);
     expect(t3.threads).toHaveLength(1);
   });
 

@@ -223,7 +223,6 @@ function markSent(key: string, deps: TriggerDeps, sent: boolean, launching?: Tri
     if (sent) entry.dispatched = true;
     else {
       delete entry.dispatched;
-      delete entry.reachedT3;
       if (entry.next) [entry.trigger, entry.since] = [entry.next, entry.nextSince ?? deps.now()];
       delete entry.next;
       delete entry.nextSince;
