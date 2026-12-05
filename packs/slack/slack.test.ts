@@ -1102,7 +1102,7 @@ describe("the mention pager in the Slack trigger", () => {
     await running;
 
     expect([t3.rpcCalls.filter((call) => call.tag === "orchestration.launchThread"), slack.method("chat.postEphemeral"), slack.method("reactions.add")]).toEqual([[], [], []]);
-    expect(deps.printed).toContainEqual(expect.stringMatching(/ slack\.sharedSource is on: the shared Slack app starts your threads, and this app feeds the mention pager and updates the threads it saved before saved threads named their owner$/));
+    expect(deps.printed).toContainEqual(expect.stringMatching(/ slack\.sharedSource is on: the shared Slack app starts your threads, and this app only feeds the mention pager$/));
     expect(readFileSync(pagerLog(home), "utf8").trim().split("\n").map((line) => JSON.parse(line))).toMatchObject([{ kind: "mention", channel: "C1", ts: "400.1", author: "Sam" }]);
   });
 
@@ -1332,9 +1332,9 @@ describe("the switch from the own app to the shared source", () => {
     expect(other.logged).toEqual([expect.stringMatching(/^C1:600\.1: stopped following the saved thread: the hub paired with another Slack person since$/)]);
   });
 
-  test("a thread saved before follows named their owner stays with the own app, also with the shared source on", async () => {
+  test("a thread saved before follows named their owner stops updating with the shared source on, until the owner marks it again", async () => {
     const thread: Message[] = [{ user: "U0OTHER", ts: "600.1", text: "postmortem notes", reactions: [{ name: "brain", users: [ownerId] }] }];
-    const { home, listenIn, captured, ownCaptures, pairedWith, later } = await cutover(thread);
+    const { home, listenIn, admit, captured, ownCaptures, pairedWith, later } = await cutover(thread);
     savedOnMain(home);
     thread.push({ user: "U0OTHER", ts: "700.1", text: "the fix is out" });
     later(700_100 + 31 * 60_000);
@@ -1345,53 +1345,13 @@ describe("the switch from the own app to the shared source", () => {
     await listenIn("on", 100, (minute) => {
       for (let tick = 0; tick < followMinutes; tick++) minute();
     }, () => true);
+    const marked = await admit(reaction("brain", "600.1"));
+    thread.push({ user: "U0OTHER", ts: "3000.1", text: "and it holds" });
+    later(3_000_100 - 700_100);
+    await shared.source.sync();
 
-    expect([sharedReads, captured]).toEqual([0, []]);
-    expect(ownCaptures()).toBe(1);
-  });
-
-  test("the own app updates no thread the shared source saved while the own app read it", async () => {
-    const thread: Message[] = [{ user: "U0OTHER", ts: "600.1", text: "postmortem notes", reactions: [{ name: "brain", users: [ownerId] }] }];
-    const { slack, home, listenIn, admit, captured, ownCaptures, later } = await cutover(thread);
-    savedOnMain(home);
-    thread.push({ user: "U0OTHER", ts: "700.1", text: "the fix is out" });
-    later(700_100 + 31 * 60_000);
-    let saved = "";
-
-    await listenIn("on", 100, async (minute) => {
-      const reads = slack.method("conversations.replies").length;
-      const release = slack.stall("conversations.replies");
-      for (let tick = 0; tick < followMinutes; tick++) minute();
-      await slack.until(() => slack.method("conversations.replies").length > reads);
-      saved = await admit(reaction("brain", "600.1"));
-      release();
-    }, () => true);
-
-    expect(saved).toBe("accepted");
-    expect([captured.length, ownCaptures()]).toEqual([1, 0]);
-  });
-
-  test("the own app makes no due Wispr look on a thread the shared source saved while the own app read another thread", async () => {
-    const thread: Message[] = [{ user: "U0OTHER", ts: "600.1", text: "postmortem notes", reactions: [{ name: "brain", users: [ownerId] }] }];
-    const { slack, home, listenIn, admit, captured, ownCaptures } = await cutover(thread);
-    savedOnMain(home);
-    const state = JSON.parse(readFileSync(statePath(home), "utf8"));
-    const saved = state.followed["C1:600.1"];
-    state.followed = { "C1:100.1": { ...saved, threadTs: "100.1", latestTs: "999999.1" }, "C1:600.1": { ...saved, wisprLookAt: 1 } };
-    writeFileSync(statePath(home), JSON.stringify(state));
-    let outcome = "";
-
-    await listenIn("on", 100, async (minute) => {
-      const reads = slack.method("conversations.replies").length;
-      const release = slack.stall("conversations.replies");
-      for (let tick = 0; tick < followMinutes; tick++) minute();
-      await slack.until(() => slack.method("conversations.replies").length > reads);
-      outcome = await admit(reaction("brain", "600.1"));
-      release();
-    }, () => true);
-
-    expect(outcome).toBe("accepted");
-    expect([captured.length, ownCaptures()]).toEqual([1, 0]);
+    expect([sharedReads, ownCaptures(), marked]).toEqual([0, 0, "accepted"]);
+    expect(captured).toHaveLength(2);
   });
 
   test("a sync that finds another hub's update of the same thread running counts no failure", async () => {

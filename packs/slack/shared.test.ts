@@ -524,6 +524,52 @@ describe("a capture through the shared source", () => {
     expect(latest.captured).toHaveLength(1);
   });
 
+  test("an older pairing's sync saves no update of a thread a later pairing saved while the older sync read it", async () => {
+    const statePath = join(temp.make("state-"), "slack-trigger.json");
+    const thread = replies();
+    thread[0] = { ...thread[0]!, reactions: [{ name: "brain", users: ["U0SOMEONE"] }] };
+    thread[1] = { ...thread[1]!, reactions: [{ name: "brain", users: ["U0THIRD"] }] };
+    const older = await rig(thread, { auth: "U0SOMEONE", statePath });
+    await older.admit(reaction("U0SOMEONE", "brain", "1700000000.000100"));
+    const latest = await rig(thread, { auth: "U0THIRD", statePath });
+    thread.push({ user: "U0OTHER", ts: "1700000050.000100", text: "the fix is out" });
+    older.later(31 * 60_000);
+    const reads = older.slack.method("conversations.replies").length;
+    const release = older.slack.stall("conversations.replies");
+    const syncing = older.source.sync();
+    await older.slack.until(() => older.slack.method("conversations.replies").length > reads);
+    const saved = await latest.admit(reaction("U0THIRD", "brain", "1700000000.000200"));
+    release();
+    await syncing;
+
+    expect(saved).toBe("accepted");
+    expect([older.captured.length, latest.captured.length]).toEqual([1, 1]);
+  });
+
+  test("an older pairing's sync makes no due Wispr look on a thread a later pairing saved while the older sync read another thread", async () => {
+    const statePath = join(temp.make("state-"), "slack-trigger.json");
+    const thread = replies();
+    thread[0] = { ...thread[0]!, reactions: [{ name: "brain", users: ["U0SOMEONE"] }] };
+    thread[1] = { ...thread[1]!, reactions: [{ name: "brain", users: ["U0THIRD"] }] };
+    const older = await rig(thread, { auth: "U0SOMEONE", statePath });
+    await older.admit(reaction("U0SOMEONE", "brain", "1700000000.000100"));
+    const state = JSON.parse(readFileSync(statePath, "utf8"));
+    const followed = state.followed["C1:1700000000.000100"];
+    state.followed = { "C1:100.1": { ...followed, threadTs: "100.1", latestTs: "9999999999.1" }, "C1:1700000000.000100": { ...followed, wisprLookAt: 1 } };
+    writeFileSync(statePath, JSON.stringify(state));
+    const latest = await rig(thread, { auth: "U0THIRD", statePath });
+    const reads = older.slack.method("conversations.replies").length;
+    const release = older.slack.stall("conversations.replies");
+    const syncing = older.source.sync();
+    await older.slack.until(() => older.slack.method("conversations.replies").length > reads);
+    const saved = await latest.admit(reaction("U0THIRD", "brain", "1700000000.000200"));
+    release();
+    await syncing;
+
+    expect(saved).toBe("accepted");
+    expect([older.captured.length, latest.captured.length]).toEqual([1, 1]);
+  });
+
   test("keeps a thread a later pairing saved while the sync of an older pairing found it gone", async () => {
     const statePath = join(temp.make("state-"), "slack-trigger.json");
     const seen = replies();

@@ -361,15 +361,15 @@ class MarkUnconfirmed extends Error {}
 
 const syncing = new Set<string>();
 
-export async function syncFollowed(deps: TriggerDeps, follows: "all" | "unowned" = "all"): Promise<void> {
+export async function syncFollowed(deps: TriggerDeps): Promise<void> {
   const capture = deps.capture;
-  const role = JSON.stringify([deps.statePath, deps.paired ? "paired" : "own", follows]);
+  const role = JSON.stringify([deps.statePath, deps.paired ? "paired" : "own"]);
   if (!capture || syncing.has(role)) return;
   syncing.add(role);
   try {
     for (const [key, inspected] of Object.entries(readState(deps.statePath).followed)) {
       const { channel, threadTs, latestTs, wisprLookAt, markedBy } = inspected;
-      if (inFlight.has(`note:${key}`) || (deps.paired && !markedBy) || (follows === "unowned" && markedBy)) continue;
+      if (inFlight.has(`note:${key}`) || (deps.paired && !markedBy)) continue;
       if (markedBy && markedBy !== deps.owner.slackUserId) {
         const stopped = updateState(deps.statePath, (state) => isDeepStrictEqual(state.followed[key], inspected) && delete state.followed[key]);
         if (stopped) deps.log(`${key}: stopped following the saved thread: the hub paired with another Slack person since`);
