@@ -70,11 +70,18 @@ async function failedPushGuidance(dir: string, name: string, upstream: string, f
   const git = `git -C ${quote(dir)}`;
   const drop = `drop the commit with ${git} reset --keep @{upstream}, which also takes its changes out of the files, and run hedge hub here again`;
   const pullHint = ` Run git -C ${dir} pull --rebase, then try again.`;
-  if (failure.endsWith(` ${bothChanged(dir, "its remote")}${pullHint}`)) return `${failure.slice(0, -pullHint.length)} The remote turned down the commit that names ${name} the hub. To retry, ${drop}; the rerun takes the remote's changes and checks the hub again.`;
-  const reason = failure.replace(/ Fix that, then try again\.$/, "");
-  const ahead = await defaultGit(dir)(["rev-list", "--count", "@{upstream}..HEAD"]);
-  if (ahead.ok && ahead.output === "0") return `${reason} The remote holds the commit that names ${name} the hub anyway: git reported the failure after the remote took it. Run hedge apply; it saves the hub role.`;
+  const behind = failure.endsWith(` ${bothChanged(dir, "its remote")}${pullHint}`);
+  const reason = behind ? failure.slice(0, -pullHint.length) : failure.replace(/ Fix that, then try again\.$/, "");
+  if (await upstreamHoldsHead(dir)) return `${reason} The remote holds the commit that names ${name} the hub anyway: git reported the failure after the remote took it. Run hedge apply; it saves the hub role.`;
+  if (behind) return `${reason} The remote turned down the commit that names ${name} the hub. To retry, ${drop}; the rerun takes the remote's changes and checks the hub again.`;
   return `${reason} The push failed, but the remote may hold the commit anyway, because git can report a failure after the remote takes a push. ${dir} holds a commit that names ${name} the hub. See it with ${git} log ${quote(`${upstream}..HEAD`)}. Then take one of two ways out: ${drop}; or fix what stopped the push, push the commit with ${git} push, and run hedge apply, which saves the hub role.`;
+}
+
+async function upstreamHoldsHead(dir: string) {
+  const git = defaultGit(dir);
+  if (!(await git(["fetch", "-q"])).ok) return false;
+  const ahead = await git(["rev-list", "--count", "@{upstream}..HEAD"]);
+  return ahead.ok && ahead.output === "0";
 }
 
 async function saveMachineFields(context: HubContext, fields: { name: string; role?: "hub" }) {

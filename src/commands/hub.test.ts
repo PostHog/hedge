@@ -283,6 +283,36 @@ describe("hedge hub here places a first hub", () => {
     expect(machineFile()).toMatchObject({ name: "hub-1", role: "hub" });
   });
 
+  test("a push that a second push URL takes while the fetched remote turns it down names both ways out, not hedge apply alone", async () => {
+    const { remote, profile, hedge, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
+    const mirror = join(temp.make("mirror-"), "mirror.git");
+    await spawnGit(profile, "clone", "-q", "--bare", remote, mirror);
+    await spawnGit(profile, "remote", "set-url", "--add", "--push", "origin", remote);
+    await spawnGit(profile, "remote", "set-url", "--add", "--push", "origin", mirror);
+    rejectPushes(remote);
+    expect(await hedge(["hub", "here"])).toEqual({ code: 1, output: `✗ ${profile}: could not push answers: remote: protected branch. ${waysOut(profile)}` });
+    expect(JSON.parse(await spawnGit(profile, "--git-dir", mirror, "show", "main:hedge.json")).hub).toBe("hub-1");
+    expect((await pushed()).hub).toBeUndefined();
+  });
+
+  test("a push that takes the profile branch while it turns down another branch says the remote holds the commit, and hedge apply places the hub", async () => {
+    const { remote, profile, hedge, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
+    await spawnGit(profile, "config", "push.default", "matching");
+    await spawnGit(profile, "push", "-q", "origin", "main:side");
+    const other = temp.make("other-clone-");
+    await spawnGit(other, "clone", "-q", "-b", "side", remote, "profile");
+    await spawnGit(join(other, "profile"), "commit", "-q", "--allow-empty", "-m", "Move side on");
+    await spawnGit(join(other, "profile"), "push", "-q");
+    await spawnGit(profile, "branch", "-q", "side", "main");
+    const failed = await hedge(["hub", "here"]);
+    expect(failed.code).toBe(1);
+    expect(failed.output).toEndWith("The remote holds the commit that names hub-1 the hub anyway: git reported the failure after the remote took it. Run hedge apply; it saves the hub role.");
+    expect((await pushed()).hub).toBe("hub-1");
+
+    expect((await hedge(["apply"])).code).toBe(0);
+    expect(machineFile()).toMatchObject({ name: "hub-1", role: "hub" });
+  });
+
   test("a run with an explicit SSH name that stops right after its push recovers through hedge apply, which saves the hub role", async () => {
     const { home, remote, hedge, machineFile, pushed } = await hedgeMachine({}, { name: "old-name" });
     const machinePath = join(home, ".config/hedge/machine.json");
