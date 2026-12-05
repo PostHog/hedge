@@ -23,7 +23,8 @@ export async function balanceThreads(context: BalanceContext) {
   const { hub, devboxes = [] } = profile;
   const nodes = linuxMembers(profile).filter((host) => host !== machineFile.name);
   const macs = devboxes.filter((host) => host !== machineFile.name && !linuxMembers(profile).includes(host));
-  if (!nodes.length) return terminal.print("· New threads stay on this Mac until a node runs. Add one with hedge machine add <ssh host>.");
+  const stay = "· New threads stay on this Mac until a node runs. Add one with hedge machine add <ssh host>.";
+  if (!nodes.length && !macs.length) return terminal.print(stay);
   const userdata = join(context.home, ".t3", "userdata");
   const path = settingsPath(context.home);
   if (!existsSync(userdata)) return terminal.print(`· T3 Code has not run on this Mac yet. Once it has, ${manualSteps}`);
@@ -35,7 +36,7 @@ export async function balanceThreads(context: BalanceContext) {
   const document = await readDocument(path);
   if (!document) return terminal.print(`· Hedge cannot read ${path}, so it left it alone. ${manualSteps}`);
   const weights: Weights = { ...document.weights };
-  weights[here] ??= manualOnly;
+  if (nodes.length) weights[here] ??= manualOnly;
   for (const host of nodes) {
     const id = ids.get(host);
     if (id) weights[id] ??= normal;
@@ -46,6 +47,7 @@ export async function balanceThreads(context: BalanceContext) {
   }
   if (hubId && !devboxes.includes(hub!)) weights[hubId] ??= manualOnly;
   await writeDocument(path, document.with({ loadBalancingEnabled: true, loadBalancingWeights: weights }));
+  if (!nodes.length) return terminal.print(stay);
   const share = (id: string | undefined) => (id === undefined ? normal : (weights[id] ?? normal)) > 0;
   const taking = [...nodes.filter((host) => share(ids.get(host))), ...(share(here) ? ["this Mac"] : [])];
   terminal.print(taking.length ? `✓ T3 Code on this Mac starts new threads on ${taking.join(" and ")}. Quit and reopen T3 Code so it reads this.` : `· Every node is set to Manual only in T3 Code on this Mac, so new threads start where you choose. ${manualSteps}`);

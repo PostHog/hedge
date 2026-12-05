@@ -290,9 +290,10 @@ test("with a Mac member listed first, each once-per-Hedge item is in exactly one
   expect(placedOnce(placedPlan(withMacMember(["laptop"]), macNode)).filter((item) => items.includes(item))).toEqual([]);
 });
 
-test("with only Mac members and no hub, no once-per-Hedge item runs, since each needs an always-on devbox and a Mac sleeps", () => {
-  const profile: Profile = { ...withMacMember(["laptop", "desk"], undefined), systems: { laptop: "darwin", desk: "darwin" } };
-  const plans = [macNode, machineNamed("desk", "darwin")].map((machine) => placedPlan(profile, machine));
+test("with only Mac members and no hub, no once-per-Hedge item runs, not even on an unlisted Linux box, since the first Mac wins the election and a Mac is no always-on devbox", () => {
+  const profile: Profile = { ...withHub(undefined, ["laptop", "desk"]), systems: { laptop: "darwin", desk: "darwin" } };
+  expect(profile.hub).toBeUndefined();
+  const plans = [macNode, machineNamed("desk", "darwin"), machineNamed("box-lane", "linux")].map((machine) => placedPlan(profile, machine));
   const items = onceItems();
   expect(plans.flatMap((plan) => placedOnce(plan).filter((item) => items.includes(item)))).toEqual([]);
   expect(plans[0]?.workflows.find((state) => state.id === "pr-digest")).toMatchObject({ active: false, reason: "needs always-on devbox" });

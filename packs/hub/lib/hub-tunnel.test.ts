@@ -72,7 +72,7 @@ test("install writes the agent with mode 600, loads it, points the gateway key a
   expect(await hubTunnel("install", deps)).toBe(0);
   const plist = readFileSync(agent(home), "utf8");
   expect(programOf(plist)).toEqual(["/opt/bin/coder", "port-forward", "my-hub", "--tcp", "127.0.0.1:3317:3317", "--tcp", "127.0.0.1:60002:60002", "--disable-autostart"]);
-  expect(plist).toContain(`<key>StandardErrorPath</key>\n  <string>${join(home, "Library/Logs/hedge-hub-tunnel.log")}</string>`);
+  expect(plist.match(/<key>StandardErrorPath<\/key>\s*<string>([^<]*)<\/string>/)?.[1]).toBe(join(home, "Library/Logs/hedge-hub-tunnel.log"));
   expect(modeOf(statSync(agent(home)))).toBe("600");
   expect(launchd.running).toBe(readFileSync(agent(home), "utf8"));
   expect(JSON.parse(readFileSync(join(home, ".config/hedge/mcphub.client.json"), "utf8"))).toEqual({ baseUrl: "http://127.0.0.1:3317/mcphub", token: "secret_token" });
@@ -391,6 +391,9 @@ test("a hub forward that gains an SSH config forward after install fails the doc
   expect(await hubTunnel("install", deps)).toBe(0);
   const later = mac({ home, loaded: true, node: "hub-1", coder: undefined, sshConfig: { code: 0, stdout: "hostname 127.0.0.1\nremoteforward 9999 [127.0.0.1]:9999\n" } });
   await expect(hubTunnel("doctor", later.deps)).rejects.toThrow("Your SSH config adds port forwards for hub-1");
+  const clearing = mac({ node: "hub-1", coder: undefined, sshConfig: { code: 0, stdout: "hostname 127.0.0.1\nclearallforwardings yes\n" } });
+  await expect(hubTunnel("install", clearing.deps)).rejects.toThrow("Your SSH config sets ClearAllForwardings for hub-1, which drops the ports the hub tunnel forwards.");
+  expect(existsSync(agent(clearing.home))).toBe(false);
   const broken = mac({ node: "hub-1", coder: undefined, sshConfig: { code: 255, stdout: "" } });
   await expect(hubTunnel("install", broken.deps)).rejects.toThrow("ssh -G hub-1 failed, so Hedge cannot check the SSH settings this Mac uses for its hub.");
   expect(existsSync(agent(broken.home))).toBe(false);

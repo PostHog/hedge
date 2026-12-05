@@ -40,10 +40,12 @@ export const coderProgram = (coder: string, alias: string, ports: number[]) => [
 const sshProgram = (hub: string, ports: number[]) => [macSsh, "-S", "none", "-o", "ForwardX11=no", ...forwardArgs(hub, ports)];
 
 const ownForward = /^(localforward|remoteforward|dynamicforward) /m;
+const clearsForwards = /^clearallforwardings yes$/m;
 
 async function requireNoOwnForwards(mac: MacTunnel, hub: string) {
   const { code, stdout } = await mac.run([macSsh, "-G", hub]);
   if (code !== 0) throw new Error(`ssh -G ${hub} failed, so Hedge cannot check the SSH settings this Mac uses for its hub. Fix your SSH config, then run hedge hub-tunnel install.`);
+  if (clearsForwards.test(stdout)) throw new Error(`Your SSH config sets ClearAllForwardings for ${hub}, which drops the ports the hub tunnel forwards. Remove it from the Host entry that matches ${hub}, then run hedge hub-tunnel install.`);
   if (ownForward.test(stdout)) throw new Error(`Your SSH config adds port forwards for ${hub}, and the hub tunnel would keep them open from login. Remove LocalForward, RemoteForward, and DynamicForward from the Host entry that matches ${hub}, then run hedge hub-tunnel install.`);
 }
 

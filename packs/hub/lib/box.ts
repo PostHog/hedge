@@ -132,7 +132,7 @@ const poolPath = (here: Machine) => registry.poolFile(here.home);
 const change = <T>(here: Machine, step: (pool: registry.Pool) => T) => registry.withPool(poolPath(here), step, here);
 const liveBox = async (coder: Pick<BoxCoder, "boxes">, box: string, timeoutMs?: number) => (await coder.boxes(timeoutMs)).find((candidate) => candidate.name === box);
 const statusById = async (coder: Pick<BoxCoder, "boxes">, id: string, timeoutMs?: number) => (await coder.boxes(timeoutMs)).find((candidate) => candidate.id === id)?.status ?? "gone";
-const peersFor = (here: Machine, devbox?: string) => [...new Set([...here.peers, ...(devbox ? withoutMacNodes([devbox]) : [])])].filter((peer) => peer !== here.self && !(here.isHub && peer === here.settings.alias));
+const peersFor = (here: Machine, devbox?: string) => withoutMacNodes([...new Set([...here.peers, ...(devbox ? [devbox] : [])])]).filter((peer) => peer !== here.self && !(here.isHub && peer === here.settings.alias));
 
 export function lockWait(here: Machine, box: string, waitMs: number): LockOptions {
   const minutes = Math.ceil(waitMs / 60_000);
