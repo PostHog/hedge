@@ -40,12 +40,14 @@ export async function confirmed({ channel, ts, mark }: Marked, owner: Owner, pai
   try {
     const found = await slack("reactions.get", { channel, timestamp: ts, full: "true" });
     const message = found.message as Found | undefined;
-    if (found.type !== "message" || !message || Number(message.edited?.ts ?? 0) > Number(mark.at)) return undefined;
+    if (found.type !== "message" || !message) return undefined;
     const seen = seenOf(message.text);
-    if (mark.marker === "mention") return message.user === paired.user && mentions(message.text, mark.botId) ? { kind: "message", seen } : undefined;
+    const editedSince = Number(message.edited?.ts ?? 0) > Number(mark.at);
+    if (mark.marker === "mention") return !editedSince && message.user === paired.user && mentions(message.text, mark.botId) ? { kind: "message", seen } : undefined;
     const marked = (message.reactions ?? []).some((reaction) => withoutSkinTone(String(reaction.name ?? "")) === mark.emoji && (reaction.users ?? []).includes(paired.user));
     if (!marked) return undefined;
     if (mark.emoji === owner.captureEmoji) return { kind: "capture", seen };
+    if (editedSince) return undefined;
     return { kind: message.user === paired.user ? "message" : "reaction", seen };
   } catch (error) {
     if (goneFromSlack.test((error as Error).message)) return undefined;

@@ -67,7 +67,7 @@ export function admitTrigger(trigger: Trigger, deps: TriggerDeps): boolean {
   const key = keyOf(trigger);
   return updateState(deps.statePath, (state) => {
     const held = state.pending[key];
-    if (held?.trigger.mark && trigger.mark && sameOwner(held.trigger.mark, trigger.mark)) held.trigger = trigger;
+    if (held?.trigger.mark && trigger.mark && sameOwner(held.trigger.mark, trigger.mark) && Number(trigger.mark.at) >= Number(held.trigger.mark.at)) held.trigger = trigger;
     if (held || state.handled[key] || Object.values(state.followed).some((entry) => entry.marks?.includes(key))) return false;
     state.pending[key] = { trigger, since: deps.now(), commandId: randomUUID() };
     return true;
@@ -234,7 +234,7 @@ async function saveToContext(trigger: Trigger, key: string, capture: Capture, de
     return { thread, text: `:${emoji}: ${saved.updated ? "Updated" : "Added"} <${saved.url}|${slackText(saved.title)}> in your context library (\`${slackText(saved.path)}\`). It updates as the thread gets replies.${wispr}${shared ? `\n${shared}` : ""}` };
   } catch (error) {
     deps.log(`${key}: capture failed: ${(error as Error).message}`);
-    updateState(deps.statePath, (state) => void delete state.pending[key]);
+    updateState(deps.statePath, (state) => void (state.pending[key]?.trigger.mark?.at === trigger.mark?.at && delete state.pending[key]));
     await react("reactions.remove", ackEmoji);
     return { thread, text: `:${emoji}: Could not save this to your context library: ${slackText((error as Error).message)}. React again to retry.` };
   }
@@ -306,8 +306,11 @@ export async function syncFollowed(deps: TriggerDeps): Promise<void> {
     for (const [key, { channel, threadTs, latestTs, wisprLookAt, markedBy }] of Object.entries(readState(deps.statePath).followed)) {
       if (inFlight.has(`note:${key}`)) continue;
       if (markedBy && markedBy !== deps.owner.slackUserId) {
-        updateState(deps.statePath, (state) => void delete state.followed[key]);
-        deps.log(`${key}: stopped following the saved thread: the hub paired with another Slack person since`);
+        const stopped = updateState(deps.statePath, (state) => {
+          const current = state.followed[key]?.markedBy;
+          return !!current && current !== deps.owner.slackUserId && delete state.followed[key];
+        });
+        if (stopped) deps.log(`${key}: stopped following the saved thread: the hub paired with another Slack person since`);
         continue;
       }
       if (wisprLookAt && deps.now() >= wisprLookAt) {
