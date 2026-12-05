@@ -18,18 +18,9 @@ export type RouterToHub =
   | { type: "re-pair" }
   | { type: "superseded" };
 
-export type FrameSocket = { send(data: string): number; close(code?: number, reason?: string): void };
+export type FrameSocket = { send(data: string): unknown; close(code?: number, reason?: string): void };
 
-export type SendResult = "sent" | "backpressure" | "dropped";
-
-export function sendFrame(socket: FrameSocket, frame: RouterToHub): SendResult {
-  const status = socket.send(JSON.stringify(frame));
-  if (status === 0) {
-    socket.close(1013, "backpressure");
-    return "dropped";
-  }
-  return status < 0 ? "backpressure" : "sent";
-}
+export const sendFrame = (socket: FrameSocket, frame: RouterToHub) => void socket.send(JSON.stringify(frame));
 
 const base64Url = /^[A-Za-z0-9_-]*$/;
 
