@@ -25,7 +25,7 @@ export type HubClose = { code: number; reason: string };
 
 export class TestHub {
   private readonly frames: RouterToHub[] = [];
-  private readonly waiting: ((frame: RouterToHub | undefined) => void)[] = [];
+  private readonly waiting: ((received: { frame: RouterToHub } | undefined) => void)[] = [];
   private closeResult: HubClose | undefined;
   private pingWaiters: (() => void)[] = [];
   pings = 0;
@@ -66,9 +66,9 @@ export class TestHub {
   }
 
   async next(): Promise<RouterToHub> {
-    const frame = this.frames.shift() ?? (this.closeResult ? undefined : await new Promise<RouterToHub | undefined>((wake) => this.waiting.push(wake)));
-    if (!frame) throw new Error(`the router closed the hub socket (${this.closeResult?.code} ${this.closeResult?.reason})`);
-    return frame;
+    const received = this.frames.length > 0 ? { frame: this.frames.shift() as RouterToHub } : this.closeResult ? undefined : await new Promise<{ frame: RouterToHub } | undefined>((wake) => this.waiting.push(wake));
+    if (!received) throw new Error(`the router closed the hub socket (${this.closeResult?.code} ${this.closeResult?.reason})`);
+    return received.frame;
   }
 
   async nextOf<T extends RouterToHub["type"]>(type: T): Promise<Extract<RouterToHub, { type: T }>> {
@@ -109,7 +109,7 @@ export class TestHub {
 
   private receive(frame: RouterToHub) {
     const wake = this.waiting.shift();
-    if (wake) wake(frame);
+    if (wake) wake({ frame });
     else this.frames.push(frame);
   }
 }
