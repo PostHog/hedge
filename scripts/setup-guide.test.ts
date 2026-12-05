@@ -1055,7 +1055,8 @@ describe("the Mac path of the agent setup guide", () => {
       injection: each(sentences(explainer("guards"), /injection/), /risky command/),
       loopRoles: loop.roles.every((role: string) => loopText.includes(role)),
       notOnMacAlone: loop.roles.includes("mac") || /a Mac alone does not run it/.test(loopText),
+      notOnLinuxAlone: loop.roles.includes("linux") || /a Linux machine without a hub does not/.test(loopText),
       loopPresets: presets.filter((preset) => preset.workflows?.["quality-loop"]).every((preset) => loopText.includes(preset.name)),
-    }).toEqual({ preview: true, injection: true, loopRoles: true, notOnMacAlone: true, loopPresets: true });
+    }).toEqual({ preview: true, injection: true, loopRoles: true, notOnMacAlone: true, notOnLinuxAlone: true, loopPresets: true });
   });
 });

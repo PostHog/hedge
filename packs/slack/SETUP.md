@@ -56,5 +56,6 @@ explains the rest.
 
 A teammate reports a bug in a Slack thread. You react with your trigger
 emoji. While `slack-thread` is on, a T3 thread starts, with the Slack
-thread as its context. It needs your own Slack app. It runs on your hub, so
-it answers while your Mac sleeps.
+thread as its context. It needs your own Slack app. It runs on your hub, or
+on your Mac when Hedge runs only there, and it answers while that machine is
+awake.
