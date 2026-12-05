@@ -90,6 +90,24 @@ describe("the limit per source", () => {
     expect((await hub(one, from)).status).toBe(404);
   });
 
+  test("a wall clock stepped forward frees no exhausted source before a minute has passed", async () => {
+    const one = router({ clientAddressHeader: "x-forwarded-for" });
+    const from = { "x-forwarded-for": "203.0.113.7" };
+    await statuses(60, () => hub(one, from));
+    one.clock.time += 5 * minute;
+    expect((await hub(one, from)).status).toBe(429);
+  });
+
+  test("a wall clock stepped back and then restored frees no exhausted source before a minute has passed", async () => {
+    const one = router({ clientAddressHeader: "x-forwarded-for" });
+    const from = { "x-forwarded-for": "203.0.113.7" };
+    await statuses(60, () => hub(one, from));
+    one.clock.time -= minute;
+    expect((await hub(one, from)).status).toBe(429);
+    one.clock.time += minute;
+    expect((await hub(one, from)).status).toBe(429);
+  });
+
   test("past its table of sources, the router counts every new source against one shared limit", async () => {
     const one = router({ clientAddressHeader: "x-forwarded-for", limitPerMinute: { hub: 3, callback: 3, sources: 2 } });
     const from = (address: string) => ({ "x-forwarded-for": address });

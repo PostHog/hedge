@@ -341,6 +341,27 @@ describe("the exchange with Slack", () => {
     expect((await hub.next()).type).toBe("paired");
   });
 
+  test("the hourly counts name how each sign-in ended, and never who signed in", async () => {
+    const one = router();
+    const slow = await registeredHub(one);
+    const held = one.slackApi.holdNext();
+    const pending = callback(one, { code: one.slackApi.approve(person.team, person.user).code, state: slow.state });
+    await held.exchangeArrived;
+    one.clock.advance(8_000);
+    await held.exchangeAborted;
+    expect((await pending).status).toBe(504);
+    held.release();
+    const outsider = await registeredHub(one);
+    expect((await signIn(one, outsider.state, { team: person.team, user: "U0000000099" })).page.status).toBe(403);
+    const { hub, state } = await registeredHub(one);
+    const { code } = await signIn(one, state);
+    hub.typeCode(code);
+    expect((await hub.next()).type).toBe("paired");
+    one.clock.advance(60 * 60_000);
+    expect(JSON.parse(one.logs[0] ?? "{}")).toMatchObject({ signIns: { slackSlow: 1, notAllowed: 1, signedIn: 1, paired: 1 } });
+    expect(one.logs.join("\n")).not.toContain("U00000000");
+  });
+
   test("an answer whose body stalls past eight seconds gets the same error page as a slow answer", async () => {
     const one = router();
     const { hub, state } = await registeredHub(one);
