@@ -95,14 +95,15 @@ export async function slackTrigger(args: string[], deps: SlackCommandDeps): Prom
   if (rest.length || !["manifest", "setup", "check", "launch"].includes(mode)) return deps.print(usage), 2;
   const run = deps.run ?? spawnRun;
   if (mode === "launch") return launchFromStdin(deps);
+  const router = mode === "setup" ? optionalStringSetting("slack.router", deps.env) : undefined;
+  if (router) return pairSharedApp(router, deps);
   const owner = await ownerOf(deps, run);
   if (mode === "manifest") {
     deps.print(`Create the app: ${manifestLink(owner.name)}\n\n${JSON.stringify(manifest(owner.name), null, 2)}`);
     return 0;
   }
   if (mode === "check") return checkApp(owner, deps);
-  const router = optionalStringSetting("slack.router", deps.env);
-  return router ? pairSharedApp(router, deps) : setUpApp(owner, deps);
+  return setUpApp(owner, deps);
 }
 
 export function captureHandler(env: Env, run: Run): { capture: Capture; share: Share } | undefined {
@@ -192,7 +193,8 @@ async function pairSharedApp(router: string, deps: SlackCommandDeps): Promise<nu
   say(`Hedge pairs this hub with the shared Slack app at ${router}, so the app passes your Slack marks to it.`);
   try {
     const paired = await pairWithRouter({ router, label: hostname(), say, readCode: reader.read });
-    const shown = await slackApi(paired.userToken, deps.slackBase ?? slackApiBase, deps.sleep)("auth.test", {});
+    const shown = await slackApi(paired.userToken, deps.slackBase ?? slackApiBase, deps.sleep)("auth.test", {}).catch((error: Error) => error);
+    if (shown instanceof Error) return say(`Slack refused the token from the sign-in: ${shown.message}. Nothing was saved. Run hedge slack-trigger setup again.`), 1;
     if (shown.team_id !== paired.team || shown.user_id !== paired.user) return say(`Slack says the token belongs to ${shown.user_id} in ${shown.team_id}, not to ${paired.user} in ${paired.team}. Nothing was saved.`), 1;
     await deps.secrets.write(sharedSecret, `${JSON.stringify({ router, ...paired }, null, 2)}\n`);
     say(`Paired with ${paired.user} in ${paired.team}. Saved the shared app's token where only you can read it.`);

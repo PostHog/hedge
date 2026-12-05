@@ -1,4 +1,3 @@
-import { createDecipheriv, createPublicKey, diffieHellman, hkdfSync, KeyObject } from "node:crypto";
 import type { HubToRouter, RouterToHub, SealedToken } from "../../../slack-router/wire.ts";
 
 export type Pairing = { team: string; user: string; userToken: string; credential: string; signingKey: string; signingPrivateKey: string };
@@ -9,13 +8,13 @@ export class PairingEnded extends Error {}
 const base64url = (bytes: ArrayBuffer | Uint8Array) => Buffer.from(bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : bytes).toString("base64url");
 const bytesOf = (text: string) => Buffer.from(text, "base64url");
 
-function openSealed(privateKey: CryptoKey, sealed: SealedToken): string {
-  const shared = diffieHellman({ privateKey: KeyObject.from(privateKey), publicKey: createPublicKey({ key: bytesOf(sealed.epk), format: "der", type: "spki" }) });
-  const key = Buffer.from(hkdfSync("sha256", shared, Buffer.alloc(0), Buffer.from("hedge-slack-token-v1"), 32));
-  const sealedBytes = bytesOf(sealed.ciphertext);
-  const decipher = createDecipheriv("aes-256-gcm", key, bytesOf(sealed.iv));
-  decipher.setAuthTag(sealedBytes.subarray(sealedBytes.length - 16));
-  return Buffer.concat([decipher.update(sealedBytes.subarray(0, sealedBytes.length - 16)), decipher.final()]).toString("utf8");
+async function openSealed(privateKey: CryptoKey, sealed: SealedToken): Promise<string> {
+  const sender = await crypto.subtle.importKey("spki", bytesOf(sealed.epk), { name: "ECDH", namedCurve: "P-256" }, false, []);
+  const shared = await crypto.subtle.deriveBits({ name: "ECDH", public: sender }, privateKey, 256);
+  const hkdf = await crypto.subtle.importKey("raw", shared, "HKDF", false, ["deriveKey"]);
+  const info = new TextEncoder().encode("hedge-slack-token-v1");
+  const key = await crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info }, hkdf, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+  return new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytesOf(sealed.iv) }, key, bytesOf(sealed.ciphertext)));
 }
 
 const thisMachine = new Set(["127.0.0.1", "localhost", "[::1]"]);
@@ -75,7 +74,7 @@ export async function pairWithRouter({ router, label, say, readCode }: PairDeps)
       const answer = await socket.next();
       if (answer.type === "paired") {
         const signingPrivateKey = base64url(await crypto.subtle.exportKey("pkcs8", signing.privateKey));
-        return { team: answer.team, user: answer.user, userToken: openSealed(encryption.privateKey, answer.token), credential: answer.credential, signingKey, signingPrivateKey };
+        return { team: answer.team, user: answer.user, userToken: await openSealed(encryption.privateKey, answer.token), credential: answer.credential, signingKey, signingPrivateKey };
       }
       if (answer.type !== "code-refused") throw new PairingEnded(`The router answered ${answer.type}, not the pairing.`);
       if (answer.triesLeft <= 0) throw new PairingEnded("The router ended the pairing.");
