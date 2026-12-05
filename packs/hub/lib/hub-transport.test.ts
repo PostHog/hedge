@@ -1,8 +1,8 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDirs } from "../../../src/testing/git.ts";
-import { macNode, remoteHub, withoutMacNodes, withoutMacPeers } from "./hub-transport.ts";
+import { macNode, remoteHub, withoutMacNodes } from "./hub-transport.ts";
 
 const temp = tempDirs();
 afterAll(() => temp.cleanup());
@@ -80,18 +80,47 @@ test.each([
   expect(macNode(home, env, "some-host")).toBe(hub);
 });
 
-test("the hub's Linux-only work leaves out each Mac member, and keeps a Mac hub and every member without a darwin record", () => {
-  const { env } = machineWith({ schema: 1, role: "hub", name: "hub-1" }, { ...macBesideHub, devboxes: ["laptop", "node-1", "hub-1", "old-mac", "constructor"], systems: macBesideHub.systems });
-  expect(withoutMacNodes(["laptop", "node-1", "hub-1", "old-mac", "constructor", "box-lane"], env)).toEqual(["node-1", "hub-1", "old-mac", "constructor", "box-lane"]);
-  expect(withoutMacPeers({ peers: ["laptop", "node-1"], devboxes: ["laptop", "node-1"], self: "hub-1" }, env)).toEqual({ peers: ["node-1"], devboxes: ["node-1"], self: "hub-1" });
+async function hubCommand(command: string, mode: string, profile: string, home = temp.make("transport-cmd-home-")) {
+  mkdirSync(join(home, ".config/hedge"), { recursive: true });
+  writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "hub", name: "hub-1" }));
+  const dir = temp.make("transport-cmd-profile-");
+  writeFileSync(join(dir, "hedge.json"), profile);
+  const shims = temp.make("transport-cmd-shims-");
+  for (const tool of ["ssh", "sudo", "systemctl", "launchctl", "coder"]) {
+    writeFileSync(join(shims, tool), `#!/bin/sh\necho "refused ${tool}" >&2\nexit 97\n`);
+    chmodSync(join(shims, tool), 0o755);
+  }
+  const child = Bun.spawn(["bun", join(import.meta.dir, `../commands/${command}.ts`), mode], {
+    env: { PATH: `${shims}:${join(process.execPath, "..")}:/usr/bin:/bin`, HOME: home, HEDGE_PROFILE_DIR: dir, HEDGE_SETTINGS: JSON.stringify({ "hub.alias": "hub-1", "hub.relayPort": 60002 }) },
+    stdout: "pipe", stderr: "pipe",
+  });
+  const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+  return `${stdout}${stderr}exit ${code}`;
+}
+
+test("hedge peers plan and hedge ssh-tunnels plan on the hub leave out a member recorded as darwin, and keep it while the profile has no record", async () => {
+  const recorded = JSON.stringify({ schema: 1, packs: ["hub"], hub: "hub-1", devboxes: ["laptop", "node-1"], systems: { laptop: "darwin", "hub-1": "linux" } });
+  const unrecorded = JSON.stringify({ schema: 1, packs: ["hub"], hub: "hub-1", devboxes: ["laptop", "node-1"] });
+  expect(await hubCommand("peers", "plan", recorded)).toBe("Peer access plan: node-1\nexit 0");
+  expect(await hubCommand("ssh-tunnels", "plan", recorded)).toBe("node-1: SSH tunnel planned\nexit 0");
+  expect(await hubCommand("peers", "plan", unrecorded)).toBe("Peer access plan: laptop, node-1\nexit 0");
+  expect(await hubCommand("ssh-tunnels", "plan", unrecorded)).toBe("laptop: SSH tunnel planned\nnode-1: SSH tunnel planned\nexit 0");
+});
+
+test("a Mac hub and a profile without members keep every name the hub's work reads", () => {
   const macHub = machineWith({ schema: 1, role: "devbox", name: "node-1" }, { hub: "my-mac", devboxes: ["my-mac", "node-1"], systems: { "my-mac": "darwin" } });
   expect(withoutMacNodes(["my-mac", "node-1"], macHub.env)).toEqual(["my-mac", "node-1"]);
   expect(withoutMacNodes(["laptop"], machineWith({ schema: 1, role: "hub" }).env)).toEqual(["laptop"]);
 });
 
-test("a profile caught half-written stops the Mac before it picks a hub tunnel, and the hub's filters, as every other hub read of the profile does", () => {
-  const { home, env } = machineWith({ schema: 1, role: "mac", name: "laptop" }, macBesideHub);
-  writeFileSync(join(env.HEDGE_PROFILE_DIR!, "hedge.json"), '{"hub": "hub-1", "devb');
-  expect(() => macNode(home, env, "some-host")).toThrow();
-  expect(() => withoutMacNodes(["laptop", "node-1"], env)).toThrow();
+test("a profile caught half-written stops hedge hub-tunnel before it touches the agent, and stops the hub's plans as on the base", async () => {
+  const home = temp.make("transport-torn-home-");
+  const agent = join(home, "Library/LaunchAgents/com.hedge.hub-tunnel.plist");
+  mkdirSync(join(home, "Library/LaunchAgents"), { recursive: true });
+  writeFileSync(agent, "<!-- Managed by Hedge hub tunnel. --> a working agent");
+  const torn = '{"schema":1,"packs":["hub"],"hub":"hub-1","devb';
+  expect(await hubCommand("hub-tunnel", "install", torn, home)).toMatch(/JSON Parse error[\s\S]*exit 1$/);
+  expect(readFileSync(agent, "utf8")).toBe("<!-- Managed by Hedge hub tunnel. --> a working agent");
+  expect(await hubCommand("peers", "plan", torn)).toMatch(/^hedge peers: JSON Parse error.*\nexit 1$/);
+  expect(await hubCommand("ssh-tunnels", "plan", torn)).toMatch(/^hedge ssh-tunnels: JSON Parse error.*\nexit 1$/);
 });
