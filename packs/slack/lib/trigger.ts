@@ -22,7 +22,7 @@ export type Capture = (input: { source: string; material: string; canvases: stri
 export type Route = { host: string; id: string; title: string; message: string };
 export type Shared = { sent: (Route & { link?: string })[]; failed: { route: Route; error: string }[] };
 export type Share = (note: { title: string; url: string; text: string }, sentBefore: Route[]) => Promise<Shared>;
-type Pending = { trigger: Trigger; since: number; commandId: string; told?: true; claim?: Claim; reachedT3?: true; unanswered?: true; dispatched?: true; next?: Trigger; nextSince?: number };
+type Pending = { trigger: Trigger; since: number; commandId: string; told?: true; claim?: Claim; reachedT3?: true; dispatched?: true; next?: Trigger; nextSince?: number };
 type Followed = { channel: string; threadTs: string; latestTs: string; failures: number; wisprLookAt?: number; shared?: Route[]; marks?: string[]; markedBy?: string };
 type WisprLook = "plan" | "keep" | "drop";
 type State = { handled: Record<string, number>; pending: Record<string, Pending>; followed: Record<string, Followed>; next?: number };
@@ -523,17 +523,9 @@ function updateState<T>(path: string, change: (state: State) => T): T {
   return result;
 }
 
-function fromOlderHub(entry: Pending | null) {
-  if (!entry?.unanswered) return;
-  delete entry.reachedT3;
-  delete entry.unanswered;
-  entry.dispatched = true;
-}
-
 function readState(path: string): State {
   try {
     const state = JSON.parse(readFileSync(path, "utf8")) as Partial<State>;
-    for (const entry of Object.values(state.pending ?? {})) fromOlderHub(entry);
     return { handled: state.handled ?? {}, pending: state.pending ?? {}, followed: state.followed ?? {}, ...(typeof state.next === "number" ? { next: state.next } : {}) };
   } catch {
     return { handled: {}, pending: {}, followed: {} };

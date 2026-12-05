@@ -949,43 +949,6 @@ describe("a launch that fails", () => {
     expect(box.threads()).toEqual(["thread-1"]);
   });
 
-  test("on a box, a launch an older hub sent before it stopped checks the new box's room on the retry, and replays once the box reached T3", async () => {
-    const box = await boxWithT3();
-    const { deps, later } = rig([]);
-    mkdirSync(dirname(deps.statePath), { recursive: true });
-    writeFileSync(deps.statePath, readFileSync(join(import.meta.dir, "fixtures/box-launch-at-call-before-dispatch-field.json")));
-    deps.launch = launchOnBox("/opt/fleet-engine/hedge", async (argv, input) => {
-      if (argv.slice(1).join(" ") === "box spawn") return { code: 0, stdout: "box-9 env-box-9\n", stderr: "" };
-      return box.receive(input!);
-    });
-    for (const [gigabytes, losesAnswer] of [[3, false], [50, true], [3, false]] as const) {
-      box.set(gigabytes, losesAnswer);
-      later(60_000);
-      await retryPending(deps);
-    }
-    expect(box.answers).toEqual([expect.stringContaining("below the 25G floor"), expect.stringContaining('"reachedT3":true'), JSON.stringify({ threadId: "thread-1", url: "https://app.t3.codes/threads/env-here/thread-1" })]);
-    expect(box.threads()).toEqual(["thread-1"]);
-  });
-
-  test("a broken pending entry in the saved state leaves the rest of it as it was", async () => {
-    const { deps, titles } = rig([]);
-    mkdirSync(dirname(deps.statePath), { recursive: true });
-    writeFileSync(deps.statePath, JSON.stringify({ handled: { "C1:1.1": 1_700_000_000_000 }, pending: { "C9:9.9": null }, followed: {} }));
-    await handleTrigger({ kind: "message", channel: "C1", ts: "1.1" }, deps);
-    expect(titles).toEqual([]);
-  });
-
-  test("a launch an older hub sent before it stopped, which never gets an answer, gives up as one T3 may have started", async () => {
-    const { deps, later } = rig([]);
-    const logged: string[] = [];
-    deps.log = (line) => void logged.push(line);
-    mkdirSync(dirname(deps.statePath), { recursive: true });
-    writeFileSync(deps.statePath, readFileSync(join(import.meta.dir, "fixtures/box-launch-at-call-before-dispatch-field.json")));
-    later(86_400_001);
-    await retryPending(deps);
-    expect(logged).toEqual(["C1:1.1: gave up after a day without a confirmed start; T3 may have started it, so the same message starts nothing for 31 days"]);
-  });
-
   test("on a box, a launch whose answer was lost all day starts again when the owner marks it more than 31 days later", async () => {
     let fixed = false;
     const hedge = processes((argv) => {
