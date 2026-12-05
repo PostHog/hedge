@@ -2,10 +2,10 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../cli.ts";
-import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
+import { gitEnv, isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
 import { hubHolder, loadMachine, loadProfile, saveMachine } from "../profile/profile.ts";
 import { hubLater, hubUnknown, noHubYet } from "./first-hub.ts";
-import { boxHome, engineRoot, fakeMachine, githubRepo, hedgeSetup, pushedAnswers, scripted } from "./testing.ts";
+import { boxHome, boxMachineFile, engineRoot, fakeMachine, githubRepo, hedgeSetup, pushedAnswers, scripted } from "./testing.ts";
 
 isolateGit();
 const temp = tempDirs();
@@ -48,6 +48,21 @@ function machineThatPlaces(home: string, onPlace: (remote: Remote) => Promise<Pl
     return typeof placement === "number" ? { code: placement, output: "", stdout: "" } : { ...placement, stdout: placement.output };
   };
   return { box, placed };
+}
+
+const nodeIdentity = { GIT_AUTHOR_NAME: gitEnv.GIT_AUTHOR_NAME, GIT_AUTHOR_EMAIL: gitEnv.GIT_AUTHOR_EMAIL, GIT_COMMITTER_NAME: gitEnv.GIT_COMMITTER_NAME, GIT_COMMITTER_EMAIL: gitEnv.GIT_COMMITTER_EMAIL };
+
+async function addWithRealNode(home: string, duringQuestion: () => Promise<void>) {
+  const io = scripted([""]);
+  const box = fakeMachine(home, {}, { node: {}, boxEnv: nodeIdentity });
+  const exec = box.machine.exec;
+  let asked = false;
+  box.machine.exec = async (command, options) => {
+    if (!asked && io.output().includes(question)) await duringQuestion(), (asked = true);
+    return exec(command, options);
+  };
+  const code = await main(["machine", "add", "node-2"], { home, engineRoot, platform: "linux", print: io.terminal.print, terminal: io.terminal, interactive: true, apply: async () => 0, setup: { machine: box.machine } });
+  return { code, output: io.output() };
 }
 
 async function localHub(home: string) {
@@ -189,6 +204,27 @@ describe("hedge machine add in a Hedge without a hub", () => {
     expect(result.output).toEndWith("Stopped. Run hedge machine add node-2 again; it starts again from the start.");
     expect(result.output).not.toContain("List node-2 in your profile");
     expect(existsSync(join(boxHome(home, "node-2"), ".config/hedge/machine.json"))).toBe(false);
+  });
+
+  test("yes runs the real hedge hub here on the added machine, which publishes it as the hub and saves its hub role", async () => {
+    const home = await hedgeWithoutHub();
+    const result = await addWithRealNode(home, () => Promise.resolve());
+    expect(result.code).toBe(0);
+    expect(result.output).toContain("▶ Make node-2 your hub\n✓ Saved the hub, node-2, on Linux, in your profile and pushed it.");
+    expect(result.output).toEndWith("· node-2 is your hub now. Run hedge update on this machine, so it leaves the hub's jobs to node-2.");
+    expect((await pushedAnswers(home)).hub).toBe("node-2");
+    expect(boxMachineFile(home, "node-2").role).toBe("hub");
+    expect(await localHub(home)).toBe("no hub");
+  });
+
+  test("a hub published during the question makes the real hedge hub here refuse, and the add says to follow it", async () => {
+    const home = await hedgeWithoutHub();
+    const result = await addWithRealNode(home, () => publishHub(home, "other-hub"));
+    expect(result.code).toBe(1);
+    expect(result.output).toContain("✗ other-hub is the hub already, and moving an existing hub is not supported yet. The hub stays other-hub.");
+    expect(result.output).toEndWith("✗ hedge hub here on node-2 exited with 1. Follow what it says above, then hedge update on this machine.");
+    expect((await pushedAnswers(home)).hub).toBe("other-hub");
+    expect(boxMachineFile(home, "node-2").role).not.toBe("hub");
   });
 
   test("a placement that fails prints what hedge hub here said and says to follow it, or to run it again when it said nothing, then to update here", async () => {
