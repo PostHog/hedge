@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDirs } from "../../testing/git.ts";
 import { t3Command, thisAccount, type Account, type Entry } from "./launcher.ts";
@@ -41,7 +41,7 @@ const fresh = "open the T3 Code app once, so it writes a fresh t3 command.";
 const chmod = (path: string) => `Make ${path} writable only by you, such as with chmod go-w ${path}`;
 const inHome = (who: string, path: string, make: string) => refused(`Hedge runs no ~/.t3/bin/t3, because ${who} ${path}, so another account could have changed what is in it. ${make}.`);
 const writable = (path: string) => inHome("other accounts can write", path, chmod(path));
-const foreign = (path: string) => inHome("another account owns", path, `Make ${path} yours`);
+const foreign = (path: string) => inHome("another account owns", path, `Make ${path} itself yours, not what is in it, such as with sudo chown "$USER" ${path}`);
 const unsafeLauncher = (who: string) => refused(`Hedge runs no ~/.t3/bin/t3, because ${who} it and could have changed it. Delete ~/.t3/bin/t3 and ${fresh}`);
 const sudo = refused("Hedge runs no ~/.t3/bin/t3 as root. Run Hedge as yourself, not with sudo.");
 const above = (who: string) => refused(`Hedge runs no ~/.t3/bin/t3, because ${who} ~/.., a folder above your home, and could change what Hedge runs. Hedge supports only a home whose folders above it only you or root can change.`);
@@ -204,6 +204,15 @@ describe("the T3 Code app's launcher on a Mac", () => {
     mkdirSync(join(home, ".t3/bin/t3"));
     chmodSync(join(home, ".t3/bin/t3"), 0o777);
     expect(await runT3(home)).toEqual(missing);
+  });
+
+  test("refuses a launcher that is a hard link, since another file of yours can stand in for it, and says to delete it", async () => {
+    const home = homeWithLauncher();
+    const other = join(temp.make("other-"), "script");
+    linkSync(join(home, ".t3/bin/t3"), other);
+    expect(await runT3(home)).toEqual(refused(`Hedge runs no ~/.t3/bin/t3, because it is a hard link, so another file of yours can stand in for it. Delete ~/.t3/bin/t3 and ${fresh}`));
+    rmSync(other);
+    expect((await runT3(home)).code).toBe(0);
   });
 
   test("takes a home that is not a folder, or a ~/.t3 that is a file, as missing", async () => {

@@ -96,7 +96,7 @@ it never looks through a link:
 
 - `~/.t3`, `~/.t3/bin` and `~/.t3/bin/t3` are not links. `~/.t3` and
   `~/.t3/bin` are folders, and `~/.t3/bin/t3` is a regular file that its
-  owner may run.
+  owner may run and that has no other name, which a hard link would give it.
 - The home, `~/.t3`, `~/.t3/bin` and `~/.t3/bin/t3` belong to the account
   that Hedge runs as. So `sudo` with your `HOME` runs no `t3`.
 - None of them is writable by the group or by other accounts.
@@ -114,18 +114,22 @@ When a check fails, Hedge runs no `t3`. Setup's first step stops, and
   support a linked T3 home.
 - When Hedge runs as root on a home that another account owns, it says to
   run Hedge as yourself, not with `sudo`.
-- When another account owns `~/.t3/bin/t3`, or others can write it, it says
-  to delete `~/.t3/bin/t3` and open the T3 Code app once. It does not say to
+- When another account owns `~/.t3/bin/t3`, others can write it, or it is a
+  hard link, it says to delete `~/.t3/bin/t3` and open the T3 Code app once.
+  Every folder above it has passed the checks by then, so the delete stays
+  in your T3 home. It does not say to
   change the mode of the file, since another account may have changed the
   file already.
 - When another account owns `~`, `~/.t3` or `~/.t3/bin`, or others can
-  write it, it says to make it yours, or writable only by you, such as with
+  write it, it says to make that folder itself yours, such as with
+  `sudo chown "$USER" <path>`, or writable only by you, such as with
   `chmod go-w <path>`, and gives no step below it. Until you fix it, another
-  account could put a link, or a file or folder of its own, below it, which
-  the next run refuses with its own line. It could also move a file or
-  folder of yours into the place of the launcher, which no check of owner
-  and mode bits can tell apart, so the line says that another account could
-  have changed what is in the folder.
+  account could put a link, a hard link, or a file or folder of its own
+  below it. The next run refuses each of these with its own line, as long as
+  you change the owner of the folder only, not of what is in it. The checks
+  cannot tell a file of yours that another account moved into place from
+  the launcher, so the line says that another account could have changed
+  what is in the folder.
 - For a folder above the home, it names the folder from the home, such as
   `~/..`, and says that Hedge supports only a home whose folders above it
   only you or root can change.

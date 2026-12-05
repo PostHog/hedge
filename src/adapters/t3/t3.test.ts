@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { ConfigEntry, ModelRow, Owned, PackJob, Plan, T3ProjectScript } from "../../pack/types.ts";
 import { apply, check } from "../../reconciler/apply.ts";
 import { startT3Stub, type T3Stub } from "../../integrations/t3/testing.ts";
@@ -1606,6 +1606,19 @@ describe("T3 on a Mac", () => {
     expect(calledIn(join(home, ".t3/userdata"))).toEqual([`project add ${home}/code`]);
     expect(report.actions).toContainEqual({ target: "t3 project ~/code", operation: "create" });
     expect(refusals(report)).toEqual([]);
+  });
+
+  test("hands the T3 Code app an absolute project folder when HOME is a relative path", async () => {
+    const home = homeWithCode();
+    appLauncherFor(join(home, ".t3"), appCli(temp.make("app-")));
+    const before = process.cwd();
+    process.chdir(join(home, ".."));
+    try {
+      await apply(plan("darwin", [], [job("~/code")]), { home: basename(home), adapters: [adapterWith(realRunner({ PATH: "/usr/bin:/bin" }))] });
+    } finally {
+      process.chdir(before);
+    }
+    expect(calledIn(join(home, ".t3/userdata"))).toEqual([`project add ${home}/code`]);
   });
 
   test("keeps a launcher written for another T3 home, and a T3 home and dev server the session leaks, on this home's T3 Code", async () => {

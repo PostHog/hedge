@@ -1,6 +1,6 @@
 import { existsSync, statSync } from "node:fs";
 import { userInfo } from "node:os";
-import { isAbsolute } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import type { Finding, Plan } from "../../pack/types.ts";
 import type { Adapter, AdapterResult } from "../../reconciler/apply.ts";
 import type { T3Tasks } from "../jobs/adapter.ts";
@@ -33,8 +33,9 @@ export function t3Adapter(options: T3Options = {}): T3Adapter {
   return {
     name: "t3",
     targets: (plan) => (settingsFields(plan).length ? [settingsTarget] : []),
-    async apply(plan, { home, dryRun, adopt }) {
+    async apply(plan, { home: given, dryRun, adopt }) {
       live = undefined;
+      const home = plan.os === "darwin" ? resolve(given) : given;
       const result: AdapterResult = { actions: [], findings: [] };
       const skipped = await skipOtherHome("t3", "T3 Code", home, options);
       if (skipped) return skipped;

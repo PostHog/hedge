@@ -53,7 +53,8 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const machine: KnownMachine = thisMachine(await loadMachine(options.home), options.platform, options.env ?? process.env);
   const unfinished = Boolean(machine.setup?.done.length) && !checked(machine.setup?.done);
   const box: Machine = { ...realMachine, ...options.machine };
-  const launcher = options.platform === "darwin" && machine.setup?.done.includes("bootstrap") ? appLauncherState(options.home) : undefined;
+  const resumed = machine.profileDir !== undefined || machine.setup?.done.includes("bootstrap");
+  const launcher = options.platform === "darwin" && resumed ? appLauncherState(options.home) : undefined;
   if (launcher && "problem" in launcher) throw new Error(setupRefusal(launcher));
   if (machine.profileDir) await fastForward(box, options.home, machine.profileDir, terminal.print);
   const progress = { done: machine.setup?.done ?? [], draft: machine.profileDir ? profileDraft(await loadProfile(machine.profileDir)) : withInferred(machine.setup ?? { done: [] }) };

@@ -7,11 +7,11 @@ export const appLauncher = (home: string) => join(t3Home(home), "bin", "t3");
 
 type Scope = "above" | "home" | "launcher";
 
-export type LauncherProblem = { problem: "missing" } | { problem: "sudo" } | { problem: "linked"; link: string } | { problem: "foreign" | "writable"; at: string; scope: Scope };
+export type LauncherProblem = { problem: "missing" } | { problem: "sudo" } | { problem: "shared" } | { problem: "linked"; link: string } | { problem: "foreign" | "writable"; at: string; scope: Scope };
 
 export type AppLauncher = { path: string; home: string } | LauncherProblem;
 
-export type Entry = { kind: "folder" | "file" | "link" | "other"; uid: number; mode: number };
+export type Entry = { kind: "folder" | "file" | "link" | "other"; uid: number; mode: number; links: number };
 
 export type Account = { euid: number; inspect: (path: string) => Entry | undefined };
 
@@ -31,12 +31,13 @@ export const thisAccount: Account = { euid: process.geteuid?.() ?? -1, inspect: 
 export function launcherRefusal(launcher: LauncherProblem, then = ""): string {
   if (launcher.problem === "missing") return `T3 Code's t3 command is not in ~/.t3/bin. Open the T3 Code app once, so it writes its t3 command there${then}`;
   if (launcher.problem === "sudo") return "Hedge runs no ~/.t3/bin/t3 as root. Run Hedge as yourself, not with sudo";
+  if (launcher.problem === "shared") return `Hedge runs no ~/.t3/bin/t3, because it is a hard link, so another file of yours can stand in for it. Delete ~/.t3/bin/t3 and open the T3 Code app once, so it writes a fresh t3 command${then}`;
   if (launcher.problem === "linked") return `Hedge runs only the t3 command that the T3 Code app writes to ~/.t3/bin, and ${launcher.link} is a link, so Hedge runs no t3. Hedge does not support a linked T3 home: keep it as it is and report it as a Hedge issue`;
   const { at, scope } = launcher;
   const who = launcher.problem === "foreign" ? "another account owns" : "other accounts can write";
   if (scope === "above") return `Hedge runs no ~/.t3/bin/t3, because ${who} ${at}, a folder above your home, and could change what Hedge runs. Hedge supports only a home whose folders above it only you or root can change`;
   if (scope === "launcher") return `Hedge runs no ~/.t3/bin/t3, because ${who} it and could have changed it. Delete ~/.t3/bin/t3 and open the T3 Code app once, so it writes a fresh t3 command${then}`;
-  const make = launcher.problem === "foreign" ? `Make ${at} yours` : `Make ${at} writable only by you, such as with chmod go-w ${at}`;
+  const make = launcher.problem === "foreign" ? `Make ${at} itself yours, not what is in it, such as with sudo chown "$USER" ${at}` : `Make ${at} writable only by you, such as with chmod go-w ${at}`;
   return `Hedge runs no ~/.t3/bin/t3, because ${who} ${at}, so another account could have changed what is in it. ${make}${then}`;
 }
 
@@ -70,7 +71,7 @@ export function appLauncherState(home: string, account: Account = thisAccount): 
   ];
   for (const { path, scope } of walk) {
     const problem = problemOf(account.inspect(path), scope, account.euid);
-    if (problem === "sudo" || problem === "missing") return { problem };
+    if (problem === "sudo" || problem === "shared" || problem === "missing") return { problem };
     if (problem === "linked") return { problem, link: shown(path) };
     if (problem) return { problem, at: shown(path), scope };
   }
@@ -85,6 +86,7 @@ function problemOf(entry: Entry | undefined, scope: Scope, euid: number): Launch
   if (!owners.includes(entry.uid)) return euid === root && scope !== "above" ? "sudo" : "foreign";
   const sharedSafely = scope === "above" && entry.uid === root && (entry.mode & sticky) !== 0;
   if ((entry.mode & groupOrOthersWrite) !== 0 && !sharedSafely) return "writable";
+  if (scope === "launcher" && entry.links > 1) return "shared";
   if (scope === "launcher" && (entry.mode & ownerExecute) === 0) return "missing";
   return undefined;
 }
@@ -99,7 +101,7 @@ function entryAt(path: string): Entry | undefined {
     const stats = lstatSync(path, { throwIfNoEntry: false });
     if (!stats) return undefined;
     const kind = stats.isSymbolicLink() ? "link" : stats.isDirectory() ? "folder" : stats.isFile() ? "file" : "other";
-    return { kind, uid: stats.uid, mode: stats.mode };
+    return { kind, uid: stats.uid, mode: stats.mode, links: stats.nlink };
   } catch {
     return undefined;
   }

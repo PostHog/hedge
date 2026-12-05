@@ -110,6 +110,21 @@ describe("hedge setup questions", () => {
     expect(box.calls.filter((call) => call.command.includes("fetch"))).toEqual([]);
   });
 
+  test("on a Mac whose profile hedge apply --profile saved with no setup step done, setup checks the launcher before it fetches the profile", async () => {
+    const home = temp.make("home-");
+    mkdirSync(join(home, ".t3/bin"), { recursive: true, mode: 0o755 });
+    writeFileSync(join(home, ".t3/bin/t3"), "#!/bin/sh\n", { mode: 0o755 });
+    expect((await hedgeSetup(home, [], ["", "", ""], fakeMachine(home), undefined, 0, "darwin")).code).toBe(0);
+    const { setup: _setup, ...applied } = machine(home);
+    writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify(applied));
+    chmodSync(join(home, ".t3/bin"), 0o777);
+    const box = fakeMachine(home);
+    const again = await hedgeSetup(home, [], ["", "", ""], box, undefined, 0, "darwin");
+    expect(again.code).toBe(1);
+    expect(again.output).toContain("Hedge runs no ~/.t3/bin/t3, because other accounts can write ~/.t3/bin");
+    expect(box.calls.filter((call) => call.command.includes("fetch"))).toEqual([]);
+  });
+
   test("on Linux, a missing t3 still points to get.sh", async () => {
     const home = temp.make("home-");
     const result = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home, {}, { missing: ["t3"] }));
