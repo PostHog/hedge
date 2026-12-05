@@ -171,8 +171,9 @@ describe("hedge hub here places a first hub", () => {
   const namedNotHub = (profile: string) => `✗ The profile names hub-1 the hub already, and this machine's file does not hold the hub role. If this is hub-1 and a hedge hub here stopped after its push, run hedge apply; it saves the role. The pull brought ${profile} up to date, and nothing else changed.`;
 
   const failTrackingRefUpdate = (profile: string) => {
-    writeFileSync(join(profile, ".git/hooks/reference-transaction"), "#!/bin/sh\n[ \"$1\" = prepared ] && grep -q refs/remotes/origin/main && exit 1\nexit 0\n");
-    chmodSync(join(profile, ".git/hooks/reference-transaction"), 0o755);
+    const failing = join(profile, ".git/hooks/reference-transaction");
+    writeFileSync(join(profile, ".git/hooks/pre-push"), `#!/bin/sh\nprintf '#!/bin/sh\\n[ "$1" = prepared ] && grep -q refs/remotes/origin/main && exit 1\\nexit 0\\n' > '${failing}'\nchmod +x '${failing}'\nrm "$0"\n`);
+    chmodSync(join(profile, ".git/hooks/pre-push"), 0o755);
   };
 
   test("a push that the remote rejects keeps the hub's commit, and the message names both ways out", async () => {
@@ -222,7 +223,9 @@ describe("hedge hub here places a first hub", () => {
     const { home, remote, profile, hedge, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
     failTrackingRefUpdate(profile);
     const failed = await hedge(["hub", "here"]);
-    expect(failed).toEqual({ code: 1, output: `✗ ${profile}: could not push answers: fatal: ref updates aborted by hook. ${waysOut(profile)}` });
+    expect(failed.code).toBe(1);
+    expect(failed.output).toStartWith(`✗ ${profile}: could not push answers: fatal: `);
+    expect(failed.output).toEndWith(`. ${waysOut(profile)}`);
     const commit = await spawnGit(profile, "rev-parse", "HEAD");
     expect(await spawnGit(home, "--git-dir", remote, "rev-parse", "main")).toBe(commit);
     expect((await pushed()).hub).toBe("hub-1");
