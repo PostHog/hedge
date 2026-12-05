@@ -228,7 +228,24 @@ the person's own subscriptions, never for someone else's.
   on the box. When that apply exits 0, the hub says when an agent there
   keeps its own sign-in. When it exits nonzero, a timeout included, the hub
   says only the exit code and `hedge box run <box> -- hedge apply`.
-- **When the proxy is down.** Hedge's Claude settings wait for
+- **Macs.** A Mac member, which the profile lists beside the hub with
+  `darwin` in `systems`, uses the hub's proxy always. On the `claude` and `both` plans its Claude Code, and on the
+  `codex` and `both` plans its Codex, get the same route, with
+  `hedge cli-proxy key` as the key command. `hedge apply` writes that route
+  whether or not the proxy answers, and never falls back to the Mac's own
+  sign-in. The Mac's hub tunnel forwards port 8317. While the proxy does not
+  answer there, or the Mac has no key, `hedge cli-proxy key` prints one line
+  that says so and how to fix it, and Claude Code or Codex stops with it.
+  `hedge doctor` on the Mac says the same through its checks
+  `cli-proxy-mac` and `cli-proxy-mac-codex`. The hub never dials a Mac, so
+  the Mac fetches its key itself: run
+  `ssh <hub> 'cat "$HOME/.config/hedge/cli-proxy.key"' | hedge cli-proxy connect`
+  on the Mac. `hedge cli-proxy doctor` on the hub prints that line for each
+  Mac member, and `hedge cli-proxy check` on the Mac prints it with the hub's
+  name. `hedge cli-proxy disconnect` refuses on such a Mac; only turning
+  own-account balancing off for the whole Hedge takes the route away, and the
+  next `hedge apply` on the Mac then removes it.
+- **When the proxy is down.** On the hub and the devboxes, Hedge's Claude settings wait for
   `hedge cli-proxy check`, and its Codex settings wait for
   `hedge cli-proxy check codex`. Both checks only read. On the hub, both
   also fail while `hedge cli-proxy doctor` finds the proxy unsafe: a plugin

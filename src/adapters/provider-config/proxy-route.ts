@@ -5,7 +5,10 @@ export const proxyUrl = "http://127.0.0.1:8317";
 export const keyHelper = 'cat "$HOME/.config/hedge/cli-proxy.key"';
 export const codexProvider = "hedge-proxy";
 export const haikuModel = "claude-haiku-5-5";
-export const codexProviderTable = { name: "Hedge CLI proxy", base_url: `${proxyUrl}/v1`, wire_api: "responses", auth: { command: "/bin/sh", args: ["-c", keyHelper] } };
+export const macKeyHelper = 'sh "$HOME/.local/share/hedge/engine/hedge" cli-proxy key';
+const providerTable = (helper: string) => ({ name: "Hedge CLI proxy", base_url: `${proxyUrl}/v1`, wire_api: "responses", auth: { command: "/bin/sh", args: ["-c", helper] } });
+export const codexProviderTable = providerTable(keyHelper);
+export const macCodexProviderTable = providerTable(macKeyHelper);
 
 const loopbackHosts = ["127.0.0.1", "localhost"];
 
@@ -38,12 +41,12 @@ const leaves = (leaving: string[][], path: string[]) => leaving.some((item) => s
 export const proxyRoute: Partial<Record<Provider, Route>> = {
   claude: {
     agent: "Claude Code",
-    fields: [{ path: baseUrl, value: proxyUrl }, { path: ["apiKeyHelper"], value: keyHelper }, { path: ["env", "ANTHROPIC_DEFAULT_HAIKU_MODEL"], value: haikuModel, rides: true }],
+    fields: [{ path: baseUrl, value: proxyUrl }, { path: ["apiKeyHelper"], value: keyHelper }, { path: ["apiKeyHelper"], value: macKeyHelper }, { path: ["env", "ANTHROPIC_DEFAULT_HAIKU_MODEL"], value: haikuModel, rides: true }],
     beside: (document, leaving) => (leaves(leaving, baseUrl) ? claudeCredentials.filter((path) => get(document, path) !== undefined) : []),
   },
   codex: {
     agent: "Codex",
-    fields: [{ path: ["model_provider"], value: codexProvider }, { path: codexTable, value: codexProviderTable }],
+    fields: [{ path: ["model_provider"], value: codexProvider }, { path: codexTable, value: codexProviderTable }, { path: codexTable, value: macCodexProviderTable }],
     beside: (document, leaving) => (leaves(leaving, codexTable) && get(document, ["model_provider"]) === codexProvider ? [["model_provider"]] : []),
   },
 };
@@ -56,7 +59,8 @@ export function wholeRoutes(config: Entry[], dropped: Entry[]): Pick<Plan, "conf
     const anchors = (entry: Entry) => entry.provider === provider && anchorsRoute(provider as Provider, keyPath(entry.key), entry.value);
     const parts = config.filter((entry) => entry.provider === provider && hedgeRoute(provider as Provider, keyPath(entry.key), entry.value, entry.pack));
     const other = config.find((entry) => entry.provider === provider && !onRoute(entry) && route.fields.some((item) => !item.rides && overlaps(item.path, keyPath(entry.key))));
-    const gone = dropped.find(anchors);
+    const held = (entry: Entry) => config.some((kept) => kept.provider === entry.provider && kept.key === entry.key);
+    const gone = dropped.find((entry) => anchors(entry) && !held(entry));
     if (!parts.length || (!other && !gone)) return [];
     const reason = other ? `${other.pack === "profile" ? "your profile" : `the ${other.pack} pack`} sets ${provider}:${other.key}, so Hedge's ${route.agent} proxy route leaves as one unit` : `${provider}:${gone!.key} left the plan, so Hedge's ${route.agent} proxy route leaves as one unit`;
     return parts.map((entry) => ({ entry, reason }));
@@ -68,6 +72,7 @@ const hubOnly: Partial<Record<Provider, Array<{ path: string[]; value?: unknown;
   claude: [
     { path: baseUrl, value: proxyUrl, name: `env.ANTHROPIC_BASE_URL = ${proxyUrl}` },
     { path: ["apiKeyHelper"], value: keyHelper, name: `apiKeyHelper = ${keyHelper}` },
+    { path: ["apiKeyHelper"], value: macKeyHelper, name: `apiKeyHelper = ${macKeyHelper}` },
   ],
   codex: [
     { path: ["model_provider"], value: codexProvider, name: `model_provider = "${codexProvider}"` },

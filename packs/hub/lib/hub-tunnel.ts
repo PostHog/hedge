@@ -5,12 +5,12 @@ import { gatewayPort, localGatewayUrl, readGatewayClient, saveGatewayClient, typ
 import type { Run } from "../../mcp-gateway/lib/hub.ts";
 import { forwardArgs } from "../../../src/hub/ssh.ts";
 import { validHost } from "../../../src/profile/profile.ts";
-import { relayPortOf } from "./run.ts";
+import { proxyPort, relayPortOf } from "./run.ts";
 
 export type MacTunnelMode = "plan" | "install" | "doctor" | "remove" | "left";
 export type MacTunnel = {
-  /** gateway: the MCP gateway's workflow is on. httpsHost: hub HTTPS is on, and the browser reaches it through the relay port. node: the hub's SSH name, while the profile lists this Mac as a darwin member beside its hub. */
-  home: string; platform: NodeJS.Platform; uid: number; alias: string; relayPort: number; gateway: boolean; httpsHost?: string; coder?: string; node?: string;
+  /** gateway: the MCP gateway's workflow is on. proxy: own-account balancing is on, so this Mac's agents use the hub's model proxy. httpsHost: hub HTTPS is on, and the browser reaches it through the relay port. node: the hub's SSH name, while the profile lists this Mac as a darwin member beside its hub. */
+  home: string; platform: NodeJS.Platform; uid: number; alias: string; relayPort: number; gateway: boolean; proxy: boolean; httpsHost?: string; coder?: string; node?: string;
   run: Run; fetch: Fetch; sleep(ms: number): Promise<void>; print(line: string): void;
 };
 type Transport = { via: "ssh"; hub: string } | { via: "coder" };
@@ -81,7 +81,7 @@ export function agentPlist(program: string[], log: string): string {
   ].join("\n");
 }
 
-const nothingToForward = "The MCP gateway is off and hub.httpsHost is empty, so this Mac forwards nothing to the hub.";
+const nothingToForward = "The MCP gateway and own-account balancing are off and hub.httpsHost is empty, so this Mac forwards nothing to the hub.";
 
 /** The MCP gateway is on when the profile has its pack, or the Hub pack that carries it, and has not turned its workflow off. */
 export function gatewayOn(profile: { packs?: unknown; workflows?: unknown }): boolean {
@@ -90,9 +90,9 @@ export function gatewayOn(profile: { packs?: unknown; workflows?: unknown }): bo
   return (packs.includes("mcp-gateway") || packs.includes("hub")) && workflows["mcp-gateway"] !== false;
 }
 
-/** The hub ports this Mac forwards: the MCP gateway's while it is on, and the relay while hub HTTPS sends the browser through it. */
+/** The hub ports this Mac forwards: the MCP gateway's while it is on, the model proxy's while own-account balancing is on, and the relay while hub HTTPS sends the browser through it. */
 function forwardedPorts(mac: MacTunnel): number[] {
-  return [...(mac.gateway ? [gatewayPort] : []), ...(mac.httpsHost ? [relayPortOf(mac.relayPort)] : [])];
+  return [...(mac.gateway ? [gatewayPort] : []), ...(mac.proxy ? [proxyPort] : []), ...(mac.httpsHost ? [relayPortOf(mac.relayPort)] : [])];
 }
 
 export async function hubTunnel(mode: MacTunnelMode, mac: MacTunnel): Promise<number> {

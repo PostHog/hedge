@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDirs } from "../../../src/testing/git.ts";
 import { hedgeMachine, runHedge } from "../../orchestration/lib/testing.ts";
@@ -34,6 +34,21 @@ test("through hedge, the hub-only modes and the balancer refuse on a devbox, and
   const codex = await runHedge(["cli-proxy", "check", "codex"], { HOME: home });
   expect([codex.code, codex.stdout]).toEqual([4, expect.stringContaining("hedge apply keeps Codex on its own sign-in until the proxy serves it.")]);
   for (const args of [["check", "claude"], ["route"]]) expect((await runHedge(["cli-proxy", ...args], { HOME: home })).code).toBe(2);
+});
+
+test("through hedge, the key helper writes nothing to standard output and stops with its reason on standard error while there is no key it may read", async () => {
+  const home = await balancingDevbox();
+  const missing = await runHedge(["cli-proxy", "key"], { HOME: home });
+  expect(missing).toMatchObject({ code: 1, stdout: "", stderr: `hedge cli-proxy: This machine has no proxy key at ${join(home, ".config/hedge/cli-proxy.key")}. On the hub, hedge cli-proxy doctor prints the connect command.\n` });
+  const key = "e3".repeat(32);
+  const elsewhere = temp.make("hedge-key-elsewhere-");
+  writeFileSync(join(elsewhere, "key"), `${key}\n`);
+  symlinkSync(join(elsewhere, "key"), join(home, ".config/hedge/cli-proxy.key"));
+  const linked = await runHedge(["cli-proxy", "key"], { HOME: home });
+  expect([linked.code, linked.stdout]).toEqual([1, ""]);
+  expect(linked.stderr).toContain("cli-proxy.key");
+  expect(linked.stderr).not.toContain(key);
+  expect((await runHedge(["cli-proxy", "key", "extra"], { HOME: home })).code).toBe(2);
 });
 
 test("through hedge, the hub's proxy keeps its panel off until the Proxy panel workflow is on, and that workflow needs Own-account balancing", async () => {

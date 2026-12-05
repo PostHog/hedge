@@ -219,6 +219,17 @@ test("the doctor passes with enough of your own subscriptions, and prints how to
   expect(doctor.printed.join("\n")).not.toContain(clientKey);
 });
 
+test("the doctor tells each Mac member to fetch the key from the hub over SSH itself, since the hub never dials a Mac, and holds no key", async () => {
+  const { machine, home } = hubMachine();
+  await cliProxy("install", machine);
+  const doctor = hubMachine({ home, macMembers: { hub: "hub-1", names: ["laptop"] } });
+  expect(await cliProxy("doctor", doctor.machine)).toBe(0);
+  const lines = doctor.printed.join("\n");
+  expect(lines).toContain(`Connect laptop: on that Mac, run ssh hub-1 'cat "$HOME/.config/hedge/cli-proxy.key"' | hedge cli-proxy connect`);
+  expect(lines).not.toContain("ssh laptop");
+  expect(lines).not.toContain(clientKey);
+});
+
 const login = (home: string, agent: string) => `${join(dataDir(home), "cli-proxy-api")} -config ${join(dataDir(home), "config.yaml")} -${agent}-login -no-browser`;
 
 test("the doctor passes while the proxy holds too few subscriptions, none included, and names the login command as a To do", async () => {

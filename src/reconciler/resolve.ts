@@ -32,7 +32,7 @@ import { oldLoopValues, withLoopEntries } from "../profile/loop-entries.ts";
 import { entriesProblem, entryField } from "../pack/entries.ts";
 import { engineSettings } from "../pack/manifest.ts";
 import { oldNameOnly, packAliases, packNamed, packsNamed, type PackAliases } from "../pack/aliases.ts";
-import { isMember, kindOf, linuxMembers, placedMachine } from "../profile/profile.ts";
+import { besideTheHub, isMember, kindOf, linuxMembers, placedMachine } from "../profile/profile.ts";
 import { forwardId, hubForward } from "../hub/ssh.ts";
 import { asHedgeLine } from "./engine-command.ts";
 
@@ -98,7 +98,9 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
       item.on && !item.on.includes(os) ? `not on ${os}`
       : elected === false ? `runs on one of your machines only, ${onceRunner}`
       : !elected && item.roles && !item.roles.some((role) => kinds.has(role)) && !(solo && item.roles.includes("solo")) ? (hubless && item.roles.includes("hub") ? hublessReason : `not on a ${machine.role}`)
-      : item.notOnHub && machine.role === "hub" ? "it reaches the hub from another machine"
+      : (item.notOnHub || item.besideHub) && machine.role === "hub" ? "it reaches the hub from another machine"
+      : item.besideHub && !profile.hub ? "your profile names no hub"
+      : item.besideHub && !besideTheHub(profile, machine.name, os) ? (os === "darwin" ? "your profile does not list this Mac beside the hub" : "your profile does not list this machine beside the hub")
       : item.whenServed && !plan.catalog?.some((entry) => `${entry.pack}/${entry.id}` === item.whenServed) ? `the hub does not serve ${item.whenServed}`
       : item.plans && !item.plans.includes(profile.plan) ? `not for plan ${profile.plan}`
       : byOldName.has(pack) && !(item.workflow && byOldName.get(pack)!.has(item.workflow)) ? `your profile names ${pack} only by an old name`

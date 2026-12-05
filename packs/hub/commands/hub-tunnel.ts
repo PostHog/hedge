@@ -6,6 +6,7 @@ import { numberSetting, optionalStringSetting, stringSetting } from "../../base/
 import { gatewayOn, hubTunnel, type MacTunnelMode } from "../lib/hub-tunnel.ts";
 import { macNode } from "../lib/hub-transport.ts";
 import { run } from "../lib/run.ts";
+import { proxyOn } from "../lib/machine.ts";
 import { profileFile } from "../../../src/legacy.ts";
 
 const modes = ["plan", "install", "doctor", "remove", "left"];
@@ -13,7 +14,7 @@ const modes = ["plan", "install", "doctor", "remove", "left"];
 await runCommand(() => {
   const [mode = "plan", ...rest] = Bun.argv.slice(2);
   if (rest.length || !modes.includes(mode)) return console.error("Usage: hedge hub-tunnel [plan|install|doctor|remove|left]"), 2;
-  const quiet = { home: homedir(), platform: process.platform, uid: process.getuid?.() ?? 0, alias: "", relayPort: 0, gateway: false, run, fetch, sleep: (ms: number) => Bun.sleep(ms), print: (line: string) => console.log(line) };
+  const quiet = { home: homedir(), platform: process.platform, uid: process.getuid?.() ?? 0, alias: "", relayPort: 0, gateway: false, proxy: false, run, fetch, sleep: (ms: number) => Bun.sleep(ms), print: (line: string) => console.log(line) };
   if (mode === "remove" || mode === "left") return hubTunnel(mode, quiet);
   const relayPort = numberSetting("hub.relayPort");
   const coder = Bun.which("coder") ?? undefined;
@@ -22,7 +23,7 @@ await runCommand(() => {
   const httpsHost = optionalStringSetting("hub.httpsHost") || undefined;
   const node = macNode(homedir(), Bun.env);
   return hubTunnel(mode as MacTunnelMode, {
-    home: homedir(), platform: process.platform, uid: process.getuid?.() ?? 0, alias: stringSetting("hub.alias"), relayPort, gateway,
+    home: homedir(), platform: process.platform, uid: process.getuid?.() ?? 0, alias: stringSetting("hub.alias"), relayPort, gateway, proxy: proxyOn(Bun.env),
     ...(httpsHost ? { httpsHost } : {}), ...(coder ? { coder } : {}), ...(node ? { node } : {}),
     run, fetch, sleep: (ms) => Bun.sleep(ms), print: (line) => console.log(line),
   });

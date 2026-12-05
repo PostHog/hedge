@@ -31,7 +31,7 @@ function mac(fields: Partial<MacTunnel> & { loaded?: boolean; healthy?: number; 
   const slept: number[] = [];
   const printed: string[] = [];
   const deps: MacTunnel = {
-    home, platform: "darwin", uid: 501, alias: "my-hub", relayPort: 60002, gateway: true, httpsHost: "hub.internal.example.com", coder: "/opt/bin/coder",
+    home, platform: "darwin", uid: 501, alias: "my-hub", relayPort: 60002, gateway: true, proxy: false, httpsHost: "hub.internal.example.com", coder: "/opt/bin/coder",
     run: fake.run,
     fetch: async (url) => (asked++, new Response(null, { status: asked >= healthy && String(url) === "http://127.0.0.1:3317/health" ? 200 : 502 })),
     sleep: async (ms) => void slept.push(ms),
@@ -52,7 +52,7 @@ function readIfThere(path: string) {
 const programOf = (plist: string | undefined) => [...((plist ?? "").match(/<key>ProgramArguments<\/key>\s*<array>([\s\S]*?)<\/array>/)?.[1] ?? "").matchAll(/<string>([^<]*)<\/string>/g)].map((match) => match[1]);
 const forwards = (plist: string | undefined) => [...(plist ?? "").matchAll(/<string>127\.0\.0\.1:(\d+):\d+<\/string>/g)].map((match) => Number(match[1]));
 
-test("the Mac's launch agent forwards only the MCP gateway port and the relay port from the hub, and never a proxy port", () => {
+test("the Mac's launch agent forwards only the hub ports it is given, here the MCP gateway port and the relay port", () => {
   const plist = agentPlist(coderProgram("/opt/bin/coder", "my-hub", [3317, 60002]), "/Users/me/Library/Logs/hedge-hub-tunnel.log");
   const args = [...plist.matchAll(/<string>([^<]*)<\/string>/g)].map((match) => match[1]);
   expect(args).toEqual([tunnelLabel, "/opt/bin/coder", "port-forward", "my-hub", "--tcp", "127.0.0.1:3317:3317", "--tcp", "127.0.0.1:60002:60002", "--disable-autostart", "/Users/me/Library/Logs/hedge-hub-tunnel.log", "/Users/me/Library/Logs/hedge-hub-tunnel.log"]);
@@ -201,13 +201,13 @@ test("with the MCP gateway and without hub HTTPS the agent forwards only the gat
   expect(printed.at(-1)).toBe("Hub tunnel: forwards 127.0.0.1:3317 to my-hub from login.");
 });
 
-const notNeeded = "Hub tunnel: not needed. The MCP gateway is off and hub.httpsHost is empty, so this Mac forwards nothing to the hub.";
+const notNeeded = "Hub tunnel: not needed. The MCP gateway and own-account balancing are off and hub.httpsHost is empty, so this Mac forwards nothing to the hub.";
 
 test("without the MCP gateway or hub HTTPS the doctor fails while Hedge's agent is still there, and install takes it away", async () => {
   const { deps, home } = mac();
   await hubTunnel("install", deps);
   const off = { gateway: false, httpsHost: undefined };
-  await expect(hubTunnel("doctor", mac({ home, loaded: true, ...off }).deps)).rejects.toThrow("The hub tunnel should go. The MCP gateway is off and hub.httpsHost is empty, so this Mac forwards nothing to the hub. Run hedge hub-tunnel install to remove it.");
+  await expect(hubTunnel("doctor", mac({ home, loaded: true, ...off }).deps)).rejects.toThrow("The hub tunnel should go. The MCP gateway and own-account balancing are off and hub.httpsHost is empty, so this Mac forwards nothing to the hub. Run hedge hub-tunnel install to remove it.");
   const removing = mac({ home, loaded: true, ...off });
   expect(await hubTunnel("install", removing.deps)).toBe(0);
   expect(existsSync(agent(home))).toBe(false);
@@ -258,6 +258,44 @@ test("hedge hub-tunnel reads from the profile whether the MCP gateway is on, whi
   const relay = await hubTunnelCommand({ workflows: { "mcp-gateway": false } }, { "hub.httpsHost": "hub.internal.example.com" });
   expect(relay.code).not.toBe(0);
   expect(relay.output).toContain(tunnel);
+});
+
+test("hedge hub-tunnel needs the tunnel for the model proxy alone while own-account balancing is on, which the hub.proxyAccounts setting of its workflow carries", async () => {
+  const tunnel = process.platform === "darwin" ? "hub tunnel" : "Only a Mac opens its own hub tunnel";
+  const proxy = await hubTunnelCommand({ workflows: { "mcp-gateway": false, "own-account-balancing": true } }, { "hub.proxyAccounts": 2 });
+  expect(proxy.code).not.toBe(0);
+  expect(proxy.output).toContain(tunnel);
+  expect(await hubTunnelCommand({ workflows: { "mcp-gateway": false, "own-account-balancing": true } })).toEqual({ code: 0, output: `${notNeeded}
+` });
+});
+
+test("while own-account balancing is on, a Mac node forwards the model proxy port beside the gateway and the relay over plain SSH, and a kept Coder tunnel forwards it too", async () => {
+  const node = mac({ node: "hub-1", coder: undefined, proxy: true });
+  expect(await hubTunnel("install", node.deps)).toBe(0);
+  expect(programOf(readFileSync(agent(node.home), "utf8"))).toEqual(sshArgs([3317, 8317, 60002], "hub-1"));
+  expect(node.printed.at(-1)).toBe("Hub tunnel: forwards 127.0.0.1:3317 and 127.0.0.1:8317 and 127.0.0.1:60002 to hub-1 over SSH from login.");
+  expect(await hubTunnel("doctor", mac({ home: node.home, loaded: true, node: "hub-1", coder: undefined, proxy: true }).deps)).toBe(0);
+  await expect(hubTunnel("doctor", mac({ home: node.home, loaded: true, node: "hub-1", coder: undefined }).deps)).rejects.toThrow("Run hedge hub-tunnel install");
+  const kept = mac({ proxy: true });
+  expect(await hubTunnel("install", kept.deps)).toBe(0);
+  expect(forwards(kept.launchd.running)).toEqual([3317, 8317, 60002]);
+  const coderNode = mac({ home: kept.home, loaded: true, node: "hub-1", proxy: true });
+  expect(await hubTunnel("doctor", coderNode.deps)).toBe(0);
+  expect(coderNode.printed[0]).toContain("this Mac keeps its Coder tunnel");
+});
+
+test("with only own-account balancing on, a Mac node still needs its tunnel for the model proxy, and once balancing is off install takes the tunnel away", async () => {
+  const proxyOnly = { node: "hub-1", coder: undefined, gateway: false, httpsHost: undefined, healthy: 99 };
+  const { deps, home, launchd, printed } = mac({ ...proxyOnly, proxy: true });
+  expect(await hubTunnel("install", deps)).toBe(0);
+  expect(programOf(launchd.running)).toEqual(sshArgs([8317], "hub-1"));
+  expect(printed.at(-1)).toBe("Hub tunnel: forwards 127.0.0.1:8317 to hub-1 over SSH from login.");
+  expect(await hubTunnel("doctor", mac({ home, loaded: true, ...proxyOnly, proxy: true }).deps)).toBe(0);
+  await expect(hubTunnel("doctor", mac({ home, loaded: true, ...proxyOnly }).deps)).rejects.toThrow("The hub tunnel should go");
+  const off = mac({ home, loaded: true, ...proxyOnly });
+  expect(await hubTunnel("install", off.deps)).toBe(0);
+  expect(existsSync(agent(home))).toBe(false);
+  expect(off.launchd.running).toBeUndefined();
 });
 
 test("left reports a launch agent Hedge wrote or one that is loaded, and nothing once remove took it away", async () => {
