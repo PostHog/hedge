@@ -421,6 +421,18 @@ test("at review level high --lens adds to the level's lenses and never repeats o
   expect(started.output).toContain("Review level: high (derived: merge-risk grade high, Tier critical)");
 });
 
+test("at review level high the anti-overengineering lens stays out when its setting is off", async () => {
+  const pr = await checkout();
+  pr.pullRequestState({ body: graded("critical (b)", "high") });
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...JSON.parse(pr.env.HEDGE_SETTINGS!), "pull-requests.antiOverengineering": "off" });
+  await pr.commit("feature.ts", "export const greet = (name: string) => name;\n");
+  await pr.hedge("require", "--none", "--reason", "fixture");
+  fakeModel(pr, "REVIEWER", "FINDINGS:\n(none)\nCOVERED: feature.ts\n");
+
+  const started = await pr.hedge("review");
+  expect(lensNames(started.output)).toEqual(["fresh-eyes", "correctness", "risk", "design", "security"]);
+});
+
 test("each reviewer runs without the user's harness, and its token use lands in lenses/<lens>.json and round.json", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "greet\n");
