@@ -3,10 +3,10 @@ import { profileFileName } from "../legacy.ts";
 import { defaultGit, hubHolder, loadProfile, ProfileError, profileFrom, pullProfile, validHost } from "../profile/profile.ts";
 import type { KnownMachine } from "../pack/types.ts";
 import type { Machine } from "./commands.ts";
-import { overSsh } from "./devbox.ts";
+import { hubUpdateLimitMs, overSsh } from "./devbox.ts";
 import { userBus } from "./preflight.ts";
 import { askUntil, chooseFrom, yesNo } from "./questions.ts";
-import { quote } from "../hub/ssh.ts";
+import { onHub, quote } from "../hub/ssh.ts";
 import type { Terminal } from "./terminal.ts";
 
 export type FirstHub = { name: string; here: boolean };
@@ -67,7 +67,7 @@ export async function placeFirstHub(hub: FirstHub, context: FirstHubContext) {
   if (hub.here && !(await reachesHere(hub.name, context))) return 1;
   terminal.print(`▶ Make ${hub.name} your hub`);
   const code = hub.here ? await context.placeHere(hub.name) : await overSsh(context.machine, hub.name).run(["sh", "-c", `${userBus} hedge hub here ${quote(hub.name)}`]);
-  if (code === 0) return hub.here ? 0 : await leaveHubJobs(hub.name, context);
+  if (code === 0) return hub.here ? await updateNode(context) : await leaveHubJobs(hub.name, context);
   const published = await namedHub(context.here);
   const where = hub.here ? "this machine" : hub.name;
   if (published === hub.name) terminal.print(`· Your profile names ${hub.name} the hub now. Fix what it says above, then run hedge apply on ${where}.`);
@@ -94,4 +94,12 @@ async function leaveHubJobs(name: string, context: FirstHubContext) {
   const code = await context.applyHere();
   if (code !== 0) terminal.print(`· ${name} is your hub now. Fix what it says above, then run hedge apply on this machine.`);
   return code;
+}
+
+async function updateNode({ terminal, machine, host }: FirstHubContext) {
+  terminal.print(`▶ ${host} takes the hub with hedge update there`);
+  const updated = await machine.exec(onHub(host, ["update"]), { timeoutMs: hubUpdateLimitMs });
+  if (updated.code === 0) return terminal.print(`✓ ${host} took the hub: its hub jobs and credentials point at this machine now.`), 0;
+  terminal.print(`· ${host} could not update: ${lastLine(updated.output) || `it exited with ${updated.code}`}. Run hedge update there; it takes the hub then.`);
+  return 0;
 }

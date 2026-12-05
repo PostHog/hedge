@@ -141,7 +141,9 @@ yet, and offer the nearest step that works:
        prints here. When it fails or prints another name, tell the person
        what it printed, ask them to point `<ssh name>` at this machine in
        `~/.ssh/config` on the new machine, and place nothing until the check
-       passes. Then run `hedge hub here <ssh name>` here.
+       passes. Then run `hedge hub here <ssh name>` here, and then
+       `ssh <ssh host> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:$PATH"; hedge update'`,
+       so the new machine takes the hub now.
      - **The new machine.** Run this, then run `hedge apply` here, so this
        machine leaves the hub's jobs to the new machine:
 

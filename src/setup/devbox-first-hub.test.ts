@@ -64,7 +64,7 @@ async function add(home: string, host: string, replies: string[], options: { pla
   const applied: string[] = [];
   const apply = async () => (applied.push((await pushedAnswers(home)).hub ?? "no hub"), options.apply ?? 0);
   const code = await main(["machine", "add", host], { home, engineRoot, platform: options.platform ?? "linux", print: io.terminal.print, terminal: io.terminal, interactive: options.interactive ?? true, apply, setup: { machine: box.machine } });
-  return { code, output: io.output(), prompts: io.prompts, placed, reached, applied, calls: box.calls };
+  return { code, output: io.output(), prompts: io.prompts, placed, reached, applied, hubUpdates: box.hubUpdates };
 }
 
 function rejectPushes(home: string) {
@@ -129,6 +129,8 @@ describe("hedge machine add in a Hedge without a hub", () => {
     expect(result.placed).toEqual([]);
     expect(result.reached).toEqual(["node-2 -> my-hub within 30000ms"]);
     expect(result.applied).toEqual(["my-hub"]);
+    expect(result.hubUpdates).toEqual(["node-2"]);
+    expect(result.output).toEndWith("▶ node-2 takes the hub with hedge update there\n✓ node-2 took the hub: its hub jobs and credentials point at this machine now.");
   });
 
   test("picking this Linux machine under a name the added machine cannot reach, or that reaches another machine, places no hub, says why, and says to run the add again", async () => {
