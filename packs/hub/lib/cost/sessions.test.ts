@@ -11,6 +11,7 @@ import { costCommand } from "./collect.ts";
 import shellFixture from "./t3-shell.fixture.json";
 
 const temp = tempDirs();
+const noPeers = () => ({ aliases: [], ask: async () => ({ code: 1, stdout: "", stderr: "" }) });
 afterEach(() => temp.cleanup());
 
 const engine = join(import.meta.dir, "../../..");
@@ -52,7 +53,7 @@ const hookAt = (home: string, at: number, payload: object, env: Record<string, s
 async function sessions(home: string, since: string, at = Date.now()) {
   const out: string[] = [];
   const warnings: string[] = [];
-  const code = await costCommand(["sessions", "--since", since], { home, env: {}, fetch, now: () => at, log: () => {}, print: (text) => out.push(text), warn: (line) => warnings.push(line) });
+  const code = await costCommand(["sessions", "--since", since], { home, peers: noPeers, env: {}, fetch, now: () => at, log: () => {}, print: (text) => out.push(text), warn: (line) => warnings.push(line) });
   return { code, answer: JSON.parse(out.join("")), warnings };
 }
 
@@ -154,7 +155,7 @@ test("session rows keep 14 days on disk and in what hedge cost sessions reads, a
   expect(readdirSync(join(home, ".local/state/hedge/cost/sessions")).sort()).toEqual(["2026-12-16.jsonl", "2026-12-29.jsonl"]);
   expect((await sessions(home, "2026-12-01", Date.parse("2026-12-29T00:02:00Z"))).answer.sessions.map((row: Row) => row.session)).toEqual(["late", "latest", "next"]);
   for (const args of [["sessions"], ["sessions", "--since"], ["sessions", "--since", "yesterday"], ["sessions", "--from", "2026-12-01"]]) {
-    await expect(costCommand(args, { home, env: {}, fetch, now: () => now, log: () => {}, print: () => {}, warn: () => {} })).rejects.toThrow("Usage: hedge cost sessions --since <time>");
+    await expect(costCommand(args, { home, peers: noPeers, env: {}, fetch, now: () => now, log: () => {}, print: () => {}, warn: () => {} })).rejects.toThrow("Usage: hedge cost sessions --since <time>");
   }
 });
 
@@ -182,6 +183,15 @@ test("hedge cost sessions adds each named thread's parent and linked pull reques
       [lane]: { parent: conductor, prs: [{ url: "https://github.com/example/product/pull/110", state: "open" }] },
     });
     expect(warnings).toEqual([]);
+  } finally { await stub.stop(); }
+});
+
+test("hedge cost sessions also names the parents of each named thread, so a lane without its own pull request finds its conductor's", async () => {
+  const home = machine();
+  await hookAt(home, now, { session_id: "b", hook_event_name: "SessionStart" }, { T3CODE_THREAD_ID: lane });
+  const stub = await withT3(home, structuredClone(shellFixture) as unknown as ShellSnapshot);
+  try {
+    expect(Object.keys((await sessions(home, "2026-12-04", now)).answer.threads).sort()).toEqual([conductor, lane].sort());
   } finally { await stub.stop(); }
 });
 

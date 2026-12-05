@@ -7,6 +7,7 @@ import { costCommand } from "./collect.ts";
 import queueFixture from "./usage-queue.fixture.json";
 
 const temp = tempDirs();
+const noPeers = () => ({ aliases: [], ask: async () => ({ code: 1, stdout: "", stderr: "" }) });
 afterEach(() => temp.cleanup());
 
 const managementKey = "e3".repeat(32);
@@ -44,7 +45,7 @@ const rowsOf = (path: string) => readFileSync(path, "utf8").trim().split("\n").m
 
 async function collect(home: string, fetch: typeof globalThis.fetch | ReturnType<typeof fakeQueue>["fetch"], at = now) {
   const lines: string[] = [];
-  const code = await costCommand(["collect"], { home, env: { PATH: process.env.PATH }, fetch, now: () => at, log: (line) => lines.push(line), print: () => {}, warn: () => {} });
+  const code = await costCommand(["collect"], { home, peers: noPeers, env: { PATH: process.env.PATH }, fetch, now: () => at, log: (line) => lines.push(line), print: () => {}, warn: () => {} });
   return { code, lines };
 }
 
@@ -163,7 +164,7 @@ test("hedge cost collect runs only on the hub, records a failed drain without th
   expect(code).toBe(1);
   expect(lines.join("\n")).toContain("Run hedge cli-proxy install");
   expect(rowsOf(join(costDir(keyless), "drains.jsonl"))).toEqual([{ at: now, state: "started" }, { at: now, state: "failed", count: 0 }]);
-  await expect(costCommand(["spend"], { home: hub(), env: {}, fetch: queue.fetch, now: () => now, log: () => {}, print: () => {}, warn: () => {} })).rejects.toThrow("Usage: hedge cost collect");
+  await expect(costCommand(["spend"], { home: hub(), peers: noPeers, env: {}, fetch: queue.fetch, now: () => now, log: () => {}, print: () => {}, warn: () => {} })).rejects.toThrow("Usage: hedge cost collect");
 });
 
 async function collectInAnotherProcess(home: string, cwd: string, state: string) {
@@ -190,7 +191,7 @@ test("a second hedge cost collect, in another process with a relative XDG_STATE_
   const held: typeof queue.fetch = async (input, init) => { reached(); await released; return queue.fetch(input, init); };
   const run = async (env: Record<string, string | undefined>, fetch: typeof queue.fetch) => {
     const lines: string[] = [];
-    const code = await costCommand(["collect"], { home, env: { PATH: process.env.PATH, ...env }, fetch, now: () => now, log: (line) => lines.push(line), print: () => {}, warn: () => {} });
+    const code = await costCommand(["collect"], { home, peers: noPeers, env: { PATH: process.env.PATH, ...env }, fetch, now: () => now, log: (line) => lines.push(line), print: () => {}, warn: () => {} });
     return { code, lines };
   };
   try {

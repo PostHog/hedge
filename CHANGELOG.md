@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### The hub reports cost per thread
+
+- `hedge cost report [--day <UTC day>] [--json]` on the hub joins the day's
+  request rows with the session rows of the hub and its devboxes, and saves
+  `cost/daily/<day>.json`: tokens and pp per thread with its repository,
+  skills, parent and pull requests; the requests it could not join; join
+  coverage; drain gaps; and each subscription's rise, split by tokens weighted
+  at list prices (a heuristic). `--last <days>` does the same for each of the
+  days before today. A rebuild that gives a saved thread fewer tokens, or that
+  lacks a saved thread's parent and pull requests because a T3 did not answer,
+  keeps the saved report. A saved day is rebuilt only up to 2 days after it
+  ends.
+
 ### Skills point at `hedge` help instead of copying its rules
 
 - `qa-swarm`, `pr-description`, the mode skills and the PR guide no longer

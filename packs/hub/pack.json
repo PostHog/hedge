@@ -921,7 +921,8 @@
     ],
     "cost": [
       "collect",
-      "sessions"
+      "sessions",
+      "report"
     ]
   }
 }
