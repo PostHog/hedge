@@ -59,13 +59,15 @@ async function placeHere(context: HubContext, name: string, profile: Profile, up
   const answers = { hub: name, systems: { ...profile.systems, [name]: machine.os } };
   await pullAnswers(dir, answers);
   const pulled = await loadProfile(dir);
-  if (hubHolder(pulled) !== hubHolder(profile) || (branch !== undefined && !(pulled.devboxes ?? []).includes(name))) throw new ProfileError(`${dir} changed while hedge hub here ran. Run hedge hub here again.`);
+  if (hubHolder(pulled) !== hubHolder(profile) || (branch !== undefined && !(pulled.devboxes ?? []).includes(name))) throw new ProfileError(`${dir} changed while hedge hub here ran. ${branch === undefined ? "Run hedge hub here again." : `Run hedge hub place ${name} again on the machine you placed the hub from.`}`);
   await saveMachineFields(context, { name });
   const committed = await saveAnswers(dir, answers);
-  try { await pushProfile(dir, branch); }
-  catch (error) {
-    if (!(error instanceof ProfileError) || !committed) throw error;
-    throw new ProfileError(failedPushGuidance(dir, name, upstream, error.message, branch));
+  if (committed) {
+    try { await pushProfile(dir, branch); }
+    catch (error) {
+      if (!(error instanceof ProfileError)) throw error;
+      throw new ProfileError(failedPushGuidance(dir, name, upstream, error.message, branch));
+    }
   }
   context.print(committed ? `✓ Saved the hub, ${name}, on ${machine.os === "darwin" ? "macOS" : "Linux"}, in your profile and pushed it.` : `· Your profile names ${name} the hub already, so this machine takes the hub role and applies the profile.`);
   await saveMachineFields(context, { name, role: "hub" });
@@ -129,19 +131,13 @@ async function otherPlace(git: GitRunner, dir: string, branch: string, repo: str
   if (tracked?.remote !== "origin" || tracked.branch !== branch) return `${otherBranch} Switch it with git -C ${quote(dir)} switch ${quote(branch)}, then run hedge hub here again. Nothing changed.`;
   const [urls, fetchUrls, pushUrls, prefix] = await Promise.all([git(["config", "--get-all", "remote.origin.url"]), git(["remote", "get-url", "--all", "origin"]), git(["remote", "get-url", "--push", "--all", "origin"]), git(["rev-parse", "--show-prefix"])]);
   const [url, ...moreUrls] = urls.ok ? urls.output.split("\n") : [];
-  const fetchFrom = fetchUrls.ok ? fetchUrls.output : "";
-  const pushTo = pushUrls.ok ? pushUrls.output.split("\n") : [];
-  if (!url || moreUrls.length || !fetchFrom || !pushTo.every((address) => destination(address) === destination(fetchFrom))) return `✗ origin in ${dir} pushes to more than one address, or to another address than it fetches from, so hedge hub here cannot tell where the hub would land. Nothing changed.`;
-  const named = githubRepo(url);
-  if (repo !== undefined && named === undefined) return `✗ origin in ${dir} is not a GitHub repository that Hedge can name, so hedge hub here cannot tell which profile it holds. Nothing changed.`;
-  if (repo !== undefined && named?.toLowerCase() !== repo.toLowerCase()) return `✗ ${dir} holds the profile ${named}, not ${repo}, so hedge hub here would name the hub in another profile. Nothing changed.`;
+  if (!url || moreUrls.length || !fetchUrls.ok || !pushUrls.ok || pushUrls.output !== fetchUrls.output) return `✗ origin in ${dir} pushes to more than one address, or to another address than it fetches from, so hedge hub here cannot tell where the hub would land. Nothing changed.`;
+  const configured = githubRepo(url);
+  const other = [configured, githubRepo(fetchUrls.output)].find((named) => named !== undefined && named.toLowerCase() !== repo?.toLowerCase());
+  if (repo !== undefined && configured === undefined) return `✗ origin in ${dir} is not a GitHub repository that Hedge can name, so hedge hub here cannot tell which profile it holds. Nothing changed.`;
+  if (repo !== undefined && other !== undefined) return `✗ ${dir} holds the profile ${other}, not ${repo}, so hedge hub here would name the hub in another profile. Nothing changed.`;
   if (!prefix.ok || prefix.output) return `✗ ${dir} is not the top folder of its Git repository, so hedge hub here cannot tell which profile your other machines read. Nothing changed.`;
   return undefined;
-}
-
-function destination(url: string) {
-  const repo = githubRepo(url);
-  return repo === undefined ? url : `github.com/${repo.toLowerCase()}`;
 }
 
 async function upstreamGuess(git: ReturnType<typeof defaultGit>) {

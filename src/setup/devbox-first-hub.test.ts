@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../cli.ts";
 import { gitEnv, isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
@@ -392,20 +392,39 @@ describe("hedge hub place", () => {
     const placed = await hedge(home, ["hub", "place", "node-2"], box);
     expect(placed.code).toBe(0);
     expect(placed.output).toStartWith("\n▶ Make node-2 your hub\n· node-2 is your hub already, so Hedge runs hedge hub here there again, in case an earlier placement stopped before its apply.\n");
+    expect(placed.output).toContain("\nThis machine has it now. Your other machines pick it up at their next hedge update.\n");
     expect(placed.output).toEndWith(placedNow);
     expect(boxMachineFile(home, "node-2").role).toBe("hub");
   });
 
-  test("a hub named on origin whose machine now tracks another branch gets no apply and no change", async () => {
+  test("a retry whose apply fails on the hub says so and names the retry again", async () => {
     const home = await hedgeWithoutHub();
     const box = realNode(home);
     expect((await hedge(home, ["machine", "add", "node-2"], box, ["n"])).code).toBe(0);
     await publishHub(home, "node-2");
+    const unwritable = join(boxHome(home, "node-2"), ".agents");
+    rmSync(join(unwritable, "AGENTS.md"));
+    chmodSync(unwritable, 0o500);
+    const placed = await hedge(home, ["hub", "place", "node-2"], box).finally(() => chmodSync(unwritable, 0o700));
+    expect(placed.code).toBe(1);
+    expect(placed.output).not.toContain("This machine has it now.");
+    expect(placed.output).toEndWith("Fix what it says above, then run hedge hub place node-2 here; it checks the hub again before it places one.");
+  });
+
+  test("a hub named on origin whose machine now tracks another branch of origin gets no apply and no change on either branch", async () => {
+    const home = await hedgeWithoutHub();
+    const box = realNode(home);
+    expect((await hedge(home, ["machine", "add", "node-2"], box, ["n"])).code).toBe(0);
+    await publishHub(home, "node-2");
+    await spawnGit(home, "--git-dir", githubRepo(home, "nora/nora-hedge"), "branch", "team", "main~1");
     const nodeProfile = join(boxHome(home, "node-2"), ".local/share/hedge/profile");
-    await spawnGit(nodeProfile, "switch", "-q", "-c", "team");
+    await spawnGit(nodeProfile, "fetch", "-q", "origin");
+    await spawnGit(nodeProfile, "switch", "-q", "-c", "team", "--track", "origin/team");
     const placed = await hedge(home, ["hub", "place", "node-2"], box);
     expect(placed.code).toBe(1);
-    expect(placed.output).toContain(`✗ ${nodeProfile} has no upstream branch, so hedge hub here cannot tell what its remote holds.`);
+    expect(placed.output).toContain(`✗ ${nodeProfile} tracks team on origin, not main on origin, so hedge hub here would name the hub on another branch than your other machines read.`);
+    expect(await hubOnBranch(home, "team")).toBeUndefined();
+    expect(await hubOnBranch(home, "main")).toBe("node-2");
     expect(boxMachineFile(home, "node-2").role).not.toBe("hub");
   });
 
