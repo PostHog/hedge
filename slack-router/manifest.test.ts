@@ -23,13 +23,13 @@ describe("the Slack app manifest", () => {
     expect(settings.socket_mode_enabled).toBe(false);
   });
 
-  test.each([["https://ROUTER.example"], ["https://router.example:443"], ["https://router.example:443/"], ["https://xn--router-9ya.example"]])("takes %p as its origin", async (url) => {
+  test.each([["https://ROUTER.example"], ["https://router.example:443"], ["https://router.example:443/"], ["https://xn--router-9ya.example"], [`https://${"a".repeat(63)}.example`], [`https://${Array.from({ length: 4 }, () => "a".repeat(60)).join(".")}.example`]])("takes %p as its origin", async (url) => {
     const { exit, stdout } = await run(url);
     expect(exit).toBe(0);
     expect(JSON.parse(stdout).settings.event_subscriptions.request_url).toBe(`${new URL(url).origin}/slack/events`);
   });
 
-  test.each([[[]], [["http://router.example"]], [["https://router.example/?a=1"]], [["https://router.example/#a"]], [["https://example.org/router"]], [["router.example"]], [["https://user:password@router.example"]], [["https://user@router.example"]], [["https://router.example/prefix/.."]], [["https://router.example/."]], [["https://router.example\\.."]], [["https://router.example\\prefix"]], [["https://router.example:8\n443"]], [["https://router.example:8\t443"]], [["https://router.example:8\r443"]], [["https://router\t.example"]], [["https://router.example\u3002test"]], [["https://router%2eexample"]], [["https://router example"]], [["https://[::1]"]], [["https://router..example"]], [["https://.router.example"]], [["https://router.example."]], [["https://-router.example"]], [["https://router-.example"]], [["https://router"]], [["https://router.example:0"]], [["https://127.0.0.1"]], [["https://1.2.3"]], [["https://röuter.example"]]])("refuses %p and says how to call it", async (args) => {
+  test.each([[[]], [["http://router.example"]], [["https://router.example/?a=1"]], [["https://router.example/#a"]], [["https://example.org/router"]], [["router.example"]], [["https://user:password@router.example"]], [["https://user@router.example"]], [["https://router.example/prefix/.."]], [["https://router.example/."]], [["https://router.example\\.."]], [["https://router.example\\prefix"]], [["https://router.example:8\n443"]], [["https://router.example:8\t443"]], [["https://router.example:8\r443"]], [["https://router\t.example"]], [["https://router.example\u3002test"]], [["https://router%2eexample"]], [["https://router example"]], [["https://[::1]"]], [["https://router..example"]], [["https://.router.example"]], [["https://router.example."]], [["https://-router.example"]], [["https://router-.example"]], [["https://router"]], [["https://router.example:0"]], [["https://127.0.0.1"]], [["https://1.2.3"]], [["https://röuter.example"]], [[`https://${"a".repeat(64)}.example`]], [[`https://${Array.from({ length: 5 }, () => "a".repeat(60)).join(".")}.example`]]])("refuses %p and says how to call it", async (args) => {
     const { exit, stdout, stderr } = await run(...args);
     expect([exit, stdout]).toEqual([1, ""]);
     expect(stderr).toStartWith("usage: bun manifest.ts https://<router host>");
