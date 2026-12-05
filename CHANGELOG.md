@@ -13,7 +13,9 @@
   next `hedge apply` removes Hedge's.
 - The Mac's hub tunnel forwards port 8317 beside the gateway and the relay,
   over plain SSH and over a Coder tunnel it keeps, and stays while only the
-  proxy needs it.
+  proxy needs it. The tunnel belongs to Hub links: while Hub links is off,
+  the Mac has none, its agents stop, and the check `hub-tunnel-proxy` says
+  to turn Hub links on.
 - On the Mac, the key command is `hedge cli-proxy key`. While the proxy does
   not answer, refuses the key, or the Mac has no key, it exits 1 with one
   line that says so and how to fix it, without the key, and the agent stops
@@ -23,8 +25,9 @@
   `ssh <hub> 'cat "$HOME/.config/hedge/cli-proxy.key"' | hedge cli-proxy connect`.
   The hub's `hedge cli-proxy doctor` prints it for each Mac member.
   `hedge cli-proxy disconnect` refuses on such a Mac.
-- A pack item can say `"besideHub": true`: it lands only on a machine of a
-  profile that names a hub, and never on the hub itself.
+- A pack item can say `"besideHub": true`: it lands only on a member that
+  the profile lists beside the hub it names, a Mac only once recorded
+  `darwin`, and never on the hub itself.
 - The hub, the devboxes, and boxes keep their routes, checks, and fallback
   as before.
 

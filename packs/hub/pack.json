@@ -918,6 +918,23 @@
       "workflow": "own-account-balancing"
     },
     {
+      "id": "hub-tunnel-proxy",
+      "run": [
+        "hedge",
+        "hub-tunnel",
+        "doctor"
+      ],
+      "say": "Hub links is off, so this Mac keeps no tunnel to the hub, and Claude Code and Codex here, which use only the hub's model proxy, stop. Turn Hub links on with hedge packs --workflows linked-hub=on, then run hedge apply.",
+      "roles": [
+        "mac"
+      ],
+      "besideHub": true,
+      "workflow": "own-account-balancing",
+      "unless": [
+        "linked-hub"
+      ]
+    },
+    {
       "id": "cli-proxy-mac",
       "run": [
         "hedge",

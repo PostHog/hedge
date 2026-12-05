@@ -233,7 +233,8 @@ the person's own subscriptions, never for someone else's.
   `codex` and `both` plans its Codex, get the same route, with
   `hedge cli-proxy key` as the key command. `hedge apply` writes that route
   whether or not the proxy answers, and never falls back to the Mac's own
-  sign-in. The Mac's hub tunnel forwards port 8317. While the proxy does not
+  sign-in. The Mac's hub tunnel forwards port 8317; it needs Hub links on,
+  and the check `hub-tunnel-proxy` says so while it is off. While the proxy does not
   answer there, or the Mac has no key, `hedge cli-proxy key` prints one line
   that says so and how to fix it, and Claude Code or Codex stops with it.
   `hedge doctor` on the Mac says the same through its checks

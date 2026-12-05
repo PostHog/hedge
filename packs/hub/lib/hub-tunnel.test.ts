@@ -237,8 +237,11 @@ test("without the MCP gateway or hub HTTPS a Mac that never had the agent passes
 async function hubTunnelCommand(profile: Record<string, unknown>, settings: Record<string, unknown> = {}) {
   const dir = temp.make("hedge-profile-");
   writeFileSync(join(dir, "hedge.json"), JSON.stringify({ schema: 1, packs: ["hub"], workflows: {}, ...profile }));
+  const home = temp.make("hedge-mac-");
+  mkdirSync(join(home, ".config/hedge"), { recursive: true });
+  writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "mac", os: "darwin", name: "laptop" }));
   const child = Bun.spawn(["bun", join(import.meta.dir, "../commands/hub-tunnel.ts"), "doctor"], {
-    env: { ...Bun.env, HOME: temp.make("hedge-mac-"), HEDGE_PROFILE_DIR: dir, HEDGE_SETTINGS: JSON.stringify({ "hub.alias": "coder.my-hub", "hub.relayPort": 60002, ...settings }) },
+    env: { ...Bun.env, HOME: home, HEDGE_PROFILE_DIR: dir, HEDGE_SETTINGS: JSON.stringify({ "hub.alias": "coder.my-hub", "hub.relayPort": 60002, ...settings }) },
     stdout: "pipe", stderr: "pipe",
   });
   const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
@@ -260,13 +263,15 @@ test("hedge hub-tunnel reads from the profile whether the MCP gateway is on, whi
   expect(relay.output).toContain(tunnel);
 });
 
-test("hedge hub-tunnel needs the tunnel for the model proxy alone while own-account balancing is on, which the hub.proxyAccounts setting of its workflow carries", async () => {
+test("hedge hub-tunnel needs the tunnel for the model proxy alone on a Mac member while own-account balancing is on, which the hub.proxyAccounts setting of its workflow carries", async () => {
   const tunnel = process.platform === "darwin" ? "hub tunnel" : "Only a Mac opens its own hub tunnel";
-  const proxy = await hubTunnelCommand({ workflows: { "mcp-gateway": false, "own-account-balancing": true } }, { "hub.proxyAccounts": 2 });
+  const balancing = { workflows: { "mcp-gateway": false, "own-account-balancing": true }, hub: "my-hub", devboxes: ["my-hub", "laptop"] };
+  const proxy = await hubTunnelCommand({ ...balancing, systems: { laptop: "darwin" } }, { "hub.proxyAccounts": 2 });
   expect(proxy.code).not.toBe(0);
   expect(proxy.output).toContain(tunnel);
-  expect(await hubTunnelCommand({ workflows: { "mcp-gateway": false, "own-account-balancing": true } })).toEqual({ code: 0, output: `${notNeeded}
-` });
+  const nothing = { code: 0, output: `${notNeeded}\n` };
+  expect(await hubTunnelCommand({ ...balancing, systems: { laptop: "darwin" } })).toEqual(nothing);
+  expect(await hubTunnelCommand(balancing, { "hub.proxyAccounts": 2 })).toEqual(nothing);
 });
 
 test("while own-account balancing is on, a Mac node forwards the model proxy port beside the gateway and the relay over plain SSH, and a kept Coder tunnel forwards it too", async () => {

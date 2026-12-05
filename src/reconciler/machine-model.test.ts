@@ -117,7 +117,7 @@ function keptLines(dropped: string): string[] {
   return [`${kind === "human" ? kind : `${kind}s`} ${pack} ${item}`];
 }
 
-const macMemberItems = ["human hub-https-trust", "step hub-tunnel", "check cli-proxy-mac", "check cli-proxy-mac-codex", ...["claude:apiKeyHelper", "claude:env.ANTHROPIC_BASE_URL", "claude:env.ANTHROPIC_DEFAULT_HAIKU_MODEL", "codex:model_provider", "codex:model_providers.hedge-proxy"].map((key) => `config ${key}`)];
+const macMemberItems = ["human hub-https-trust", "step hub-tunnel", "check hub-tunnel-proxy", "check cli-proxy-mac", "check cli-proxy-mac-codex", ...["claude:apiKeyHelper", "claude:env.ANTHROPIC_BASE_URL", "claude:env.ANTHROPIC_DEFAULT_HAIKU_MODEL", "codex:model_provider", "codex:model_providers.hedge-proxy"].map((key) => `config ${key}`)];
 const macMemberLines = { lost: macMemberItems.map((item) => `dropped hub ${item}: not on a hub`), gained: macMemberItems.map((item) => `dropped hub ${item}: it reaches the hub from another machine`) };
 
 function onAMac(linuxPlan: string[], macPlan: string[], member: boolean): string[] {

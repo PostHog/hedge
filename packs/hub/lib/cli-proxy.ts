@@ -539,7 +539,7 @@ export const wholeRoute = {
 const fetchKey = (hub: string) => `ssh ${hub} ${quote('cat "$HOME/.config/hedge/cli-proxy.key"')} | hedge cli-proxy connect`;
 const macNoKey = (hub: string) => `This Mac has no proxy key from the hub yet. Fetch it over SSH with: ${fetchKey(hub)}`;
 const macSilent = (hub: string) => `Nothing answers at ${proxyUrl}, where this Mac's hub tunnel forwards the hub's model proxy. Run hedge hub-tunnel doctor here, and hedge cli-proxy doctor on ${hub}.`;
-const macOnly = (name: string) => `${name} on this Mac uses only the hub's model proxy and stops until this is fixed.`;
+const macOnly = (name: string, reason: string) => `${name} on this Mac uses only the hub's model proxy and stops: ${reason}`;
 const keyWaitMs = 3000;
 
 async function macCheck(machine: ProxyMachine, agent: Agent, hub: string): Promise<number> {
@@ -549,16 +549,16 @@ async function macCheck(machine: ProxyMachine, agent: Agent, hub: string): Promi
   const found = agent === "claude" ? unserved(models, "claude") : await codexUnserved(machine.home, models);
   const reason = found === silent ? macSilent(hub) : found;
   if (!reason) return machine.print(`${name} on this Mac reaches the hub's model proxy at ${proxyUrl}.`), 0;
-  machine.print(`${reason} ${macOnly(name)}`);
+  machine.print(macOnly(name, reason));
   return !key || reason === missingModel[agent] ? waitsForPerson : 1;
 }
 
 async function key(machine: ProxyMachine): Promise<number> {
   const hub = machine.macHub;
   const saved = await savedKey(machine.home);
-  if (!saved) throw new Error(hub ? `${macNoKey(hub)} ${macOnly("Claude Code or Codex")}` : `This machine has no proxy key at ${keyPath(machine.home)}. On the hub, hedge cli-proxy doctor prints the connect command.`);
+  if (!saved) throw new Error(hub ? macOnly("Claude Code or Codex", macNoKey(hub)) : `This machine has no proxy key at ${keyPath(machine.home)}. On the hub, hedge cli-proxy doctor prints the connect command.`);
   const models = await listModels(machine.fetch, saved, keyWaitMs);
-  if (typeof models === "string") throw new Error(hub ? `${models === silent ? macSilent(hub) : models} ${macOnly("Claude Code or Codex")}` : `${models} Run hedge cli-proxy check here to see why.`);
+  if (typeof models === "string") throw new Error(hub ? macOnly("Claude Code or Codex", models === silent ? macSilent(hub) : models) : `${models} Run hedge cli-proxy check here to see why.`);
   machine.print(saved);
   return 0;
 }

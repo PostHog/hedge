@@ -23,7 +23,7 @@ await runCommand(() => {
   const httpsHost = optionalStringSetting("hub.httpsHost") || undefined;
   const node = macNode(homedir(), Bun.env);
   return hubTunnel(mode as MacTunnelMode, {
-    home: homedir(), platform: process.platform, uid: process.getuid?.() ?? 0, alias: stringSetting("hub.alias"), relayPort, gateway, proxy: proxyOn(Bun.env),
+    home: homedir(), platform: process.platform, uid: process.getuid?.() ?? 0, alias: stringSetting("hub.alias"), relayPort, gateway, proxy: Boolean(node) && proxyOn(Bun.env),
     ...(httpsHost ? { httpsHost } : {}), ...(coder ? { coder } : {}), ...(node ? { node } : {}),
     run, fetch, sleep: (ms) => Bun.sleep(ms), print: (line) => console.log(line),
   });

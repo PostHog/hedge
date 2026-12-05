@@ -385,7 +385,11 @@ and Hedge does not wrap it in a unit.
     prints for each Mac member. `hedge cli-proxy disconnect` refuses on such
     a Mac: only turning the workflow off takes the route away. `wholeRoutes`
     counts a route part as gone only when no entry for its key is left, so
-    the Mac's copy and the Linux one never take each other out.
+    the Mac's copy and the Linux one never take each other out. The Mac's
+    tunnel is the `hub-tunnel` step of Hub links. While Hub links is off and
+    balancing is on, the Mac keeps the route and has no tunnel, so its
+    agents stop; the check `hub-tunnel-proxy`, scoped `unless:
+    ["linked-hub"]`, says to turn Hub links on.
   *Reason:* today the adapter writes the keys and then a step removes them
   (`route`, `packs/hub/lib/cli-proxy.ts:198-204`): two writers of one key.
 
