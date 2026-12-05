@@ -38,7 +38,10 @@ export function createRoutes(now: () => number) {
       }
       greet();
       dropExpired(route);
-      for (const outstanding of route.buffer) if (isFresh(outstanding)) sendFrame(socket, outstanding.frame);
+      for (const outstanding of route.buffer) {
+        const text = JSON.stringify(outstanding.frame);
+        if (isFresh(outstanding)) socket.send(text);
+      }
       return "attached";
     },
     disconnect(person: Person, socket: FrameSocket) {
