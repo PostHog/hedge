@@ -9,6 +9,7 @@ import { ledgerPath, localLedger, type Env, type LedgerEvent, type ModeGrant, ty
 import { modeCommand, type ModeContext } from "./mode-cli.ts";
 import { chainOf, commandModes, grantedBy, grantOf, lineage, modeQuestion, t3Threads, threadMode } from "./mode.ts";
 import type { ThreadWord } from "./proof-answers.ts";
+import { onFakeHub } from "./proof-testing.ts";
 
 const disclosure = "Full merges pull requests in every repository this scope covers on its own, also where a repository wants your approval for each one.";
 
@@ -144,7 +145,7 @@ const racingHub = (landsFirst: LedgerEvent): Ssh => {
       mkdirSync(dirname(ledgerPath(hub)), { recursive: true });
       appendFileSync(ledgerPath(hub), `${JSON.stringify(landsFirst)}\n`);
     }
-    const ran = Bun.spawnSync(["sh", "-c", command], { env: { HOME: hub, PATH: process.env.PATH }, stdin: input === undefined ? "ignore" : Buffer.from(input) });
+    const ran = Bun.spawnSync(["sh", "-c", onFakeHub(command)], { env: { HOME: hub, PATH: process.env.PATH }, stdin: input === undefined ? "ignore" : Buffer.from(input) });
     return { code: ran.exitCode, stdout: ran.stdout.toString(), stderr: ran.stderr.toString() };
   };
 };
@@ -486,7 +487,7 @@ describe("hedge mode", () => {
       ssh: async (_host, command, stdin) => {
         if (stdin !== undefined) appended = true;
         else if (appended && ++reads > 1) return { code: 255, stdout: "", stderr: "Connection refused" };
-        const child = Bun.spawn(["bash", "-c", command], { env: { HOME: remote, PATH: process.env.PATH }, stdin: stdin === undefined ? "ignore" : new Blob([stdin]), stdout: "pipe", stderr: "pipe" });
+        const child = Bun.spawn(["bash", "-c", onFakeHub(command)], { env: { HOME: remote, PATH: process.env.PATH }, stdin: stdin === undefined ? "ignore" : new Blob([stdin]), stdout: "pipe", stderr: "pipe" });
         const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
         return { code, stdout, stderr };
       },
@@ -601,7 +602,7 @@ describe("hedge mode", () => {
     const fakeHub = () => {
       const home = temp.make("mode-hub-");
       const run = (command: string, input?: string): SshResult => {
-        const ran = Bun.spawnSync(["sh", "-c", command], { env: { HOME: home, PATH: process.env.PATH }, stdin: input === undefined ? "ignore" : Buffer.from(input) });
+        const ran = Bun.spawnSync(["sh", "-c", onFakeHub(command)], { env: { HOME: home, PATH: process.env.PATH }, stdin: input === undefined ? "ignore" : Buffer.from(input) });
         return { code: ran.exitCode, stdout: ran.stdout.toString(), stderr: ran.stderr.toString() };
       };
       const held: Held[] = [];

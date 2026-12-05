@@ -1,17 +1,19 @@
 import { normalized, t3ThreadWords, type HeardAnswer, type ThreadWord, type ThreadWords } from "./proof-answers.ts";
 import { renderReport } from "./decision-report.ts";
 import { laneSecretLines } from "../../hub/lib/secret-lane-source.ts";
+import { remoteHub } from "../../hub/lib/hub-transport.ts";
 import { readPullRequest, runIn } from "./pr-ci.ts";
 import { gapKind, refuseInstructionQuote, usedAnswer } from "./proof.ts";
 import { commandModes, t3Threads, type Modes, type ReadThreads } from "./mode.ts";
 import {
-  answerUse, sameThread, askClasses, gateOverride, keepOpenChoice, isMergeCard, keptOpen, keptOpenSince, mergeCardChoice, mergeCardCondition, mergeCardQuestion, overrideChoice, covers, decisionLine, fold, hubLedger, HubUnreachable, isUsers, live, messageKey, namesKind, namesPr, prRef, refText, thisMachine, tierOf,
+  answerUse, appendedLine, appendUnder, sentEvents, withLedgerLock, sameThread, askClasses, gateOverride, keepOpenChoice, isMergeCard, keptOpen, keptOpenSince, mergeCardChoice, mergeCardCondition, mergeCardQuestion, overrideChoice, covers, decisionLine, fold, hubLedger, HubUnreachable, isUsers, live, messageKey, namesKind, namesPr, prRef, refText, thisMachine, tierOf,
   type AnswerUse, type AskClass, type Decision, type DecisionState, type Env, type Ledger, type LedgerEvent, type PrRef, type Reversal, type Ssh, type UsersMark,
 } from "./decision-ledger.ts";
 
 export type DecisionContext = {
   home: string; cwd: string; env: Env; print: (text: string) => void; now?: () => Date;
   threadWords?: ThreadWords; ssh?: Ssh; pendingCard?: (thread: string) => Promise<boolean>; threads?: ReadThreads; modes?: Modes;
+  stdin?: () => Promise<string>;
 };
 
 export const modesOf = (context: DecisionContext): Modes => context.modes ?? commandModes(context.env, () => ledgerOf(context).read(), context.threads ?? t3Threads(context.home));
@@ -23,6 +25,7 @@ const usage = `Usage:
   hedge decision void <id> --reason <why its condition no longer holds>
   hedge decision reverse <id> --words '<date> "<the user's words>"' --thread <id> [--message <id>]
   hedge decision report --pr <owner/repo#n>... [--thread <id>] [--lane <key>]
+  hedge decision append --events <n>
 
 The decision ledger holds every decision about a pull request's proof and process. It lives on the Hedge hub that
 the setting hub.alias names; other machines read and append it over SSH. Without a hub, it lives on this machine.
@@ -81,7 +84,11 @@ or a head, base, tier or callout that moves while the report reads it: run the g
 be checked. --thread defaults to this T3 thread. --lane adds the secret store's part for that lane key: still yours
 gets the revoke link of each lane secret, and a late secret puts section lists its puts whose why is not intake,
 misses marked. Both come from the store's event log on the hub, so they outlast drop and the sweep.
-Send it as the lane's final message, and post it once on the lane's ticket or bottom PR.`;
+Send it as the lane's final message, and post it once on the lane's ticket or bottom PR.
+append runs on the machine that holds the ledger. Other machines run it there over SSH, and you do not run it yourself.
+It reads --events lines of ledger events as JSON on stdin and checks each one before it writes any. When one line
+is cut off or is not an event, it writes nothing. It writes them under the ledger's lock, decisions.lock, and syncs
+them to disk before it answers.`;
 
 type Parsed = { options: Map<string, string>; lists: Map<string, string[]>; flags: Set<string>; positional: string[] };
 
@@ -471,6 +478,16 @@ async function list(parsed: Parsed, context: DecisionContext, ledger: Ledger) {
   return 0;
 }
 
+async function appendSent(parsed: Parsed, context: DecisionContext) {
+  if (parsed.positional.length) throw new Error(`Unexpected ${parsed.positional.join(" ")}. Run hedge decision --help`);
+  if (remoteHub(context.home, context.env)) throw new Error("hedge decision append runs only on the machine that holds the decision ledger. Other commands reach it themselves");
+  const count = Number(required(parsed, "--events"));
+  const events = sentEvents(await (context.stdin ?? (() => Bun.stdin.text()))(), count);
+  await withLedgerLock(context.home, (held) => appendUnder(held, events));
+  context.print(appendedLine(events.length));
+  return 0;
+}
+
 export const ledgerOf = (context: Pick<DecisionContext, "home" | "env" | "ssh">) => hubLedger(context.home, context.env, context.ssh);
 
 const pullBody = async (ref: PrRef, { cwd, env }: DecisionContext) => readPullRequest({ ...ref, commit: "" }, runIn(cwd, env)).body;
@@ -478,6 +495,7 @@ const pullBody = async (ref: PrRef, { cwd, env }: DecisionContext) => readPullRe
 export async function decisionCommand(args: string[], context: DecisionContext): Promise<number> {
   const name = args.shift();
   if (name === undefined || ["help", "--help", "-h"].includes(name) || args.includes("--help")) { context.print(usage); return name === undefined ? 1 : 0; }
+  if (name === "append") return appendSent(parse(args, ["--events"], [], []), context);
   const ledger = ledgerOf(context);
   if (name === "record") return record(parse(args, ["--mark", "--words", "--message", "--thread", "--class", "--condition", "--question", "--answer", "--rejected", "--reason", "--link"], ["--pr", "--kind"], ["--keep-owed"]), context, ledger);
   if (name === "list") return list(parse(args, ["--pr", "--class"], [], ["--live"]), context, ledger);
