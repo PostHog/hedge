@@ -63,7 +63,8 @@ async function importedBy(file: string, seen = new Set<string>()) {
 describe("the image", () => {
   test("copies the start command and every module it imports, and no test file", async () => {
     const dockerfile = await Bun.file(join(import.meta.dir, "Dockerfile")).text();
-    const copied = (/^COPY (.+) \.\/slack-router\/$/m.exec(dockerfile)?.[1] ?? "").split(" ");
+    const instructions = dockerfile.split("\n").map((line) => line.trim().split(/\s+/));
+    const copied = instructions.filter(([instruction = ""]) => ["COPY", "ADD"].includes(instruction.toUpperCase())).flatMap((words) => words.slice(1, -1));
     expect(copied.sort()).toEqual([...(await importedBy("main.ts"))].map((file) => `slack-router/${file}`).sort());
   });
 });

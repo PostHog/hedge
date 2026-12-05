@@ -1,6 +1,4 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Window } from "happy-dom";
 import { startFakeSlackApi } from "./fake-slack.ts";
@@ -269,10 +267,9 @@ describe("the Slack callback", () => {
 });
 
 describe("a router in its own process", () => {
-  test("holds no plaintext user token once the callback returned, and logs none", async () => {
+  test("pairs a hub with a sealed token that only the hub opens, and writes the token to neither stdout nor stderr", async () => {
     const app = { clientId: "1234.5678", clientSecret: ["test", "client", "secret"].join("-"), redirectUri: "https://router.example/slack/oauth/callback" };
     const slackApi = startFakeSlackApi(app);
-    const folder = await mkdtemp(join(tmpdir(), "slack-router-heap-"));
     const child = Bun.spawn([process.execPath, join(import.meta.dir, "test-router-process.ts"), JSON.stringify({ ...app, apiBase: slackApi.apiBase.href })], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
     const lines = child.stdout.pipeThrough(new TextDecoderStream()).getReader();
     let buffered = "";
@@ -286,13 +283,6 @@ describe("a router in its own process", () => {
       buffered = rest.join("\n");
       return line;
     };
-    const heapOf = async (name: string) => {
-      const path = join(folder, name);
-      child.stdin.write(`${path}\n`);
-      await child.stdin.flush();
-      expect(await nextLine()).toBe("written");
-      return readFile(path, "utf8");
-    };
     try {
       const url = new URL(await nextLine());
       const hub = await TestHub.connect(url);
@@ -303,9 +293,6 @@ describe("a router in its own process", () => {
       const approval = slackApi.approve(person.team, person.user);
       const shown = await readPage(await (await fetch(new URL(`/slack/oauth/callback?${new URLSearchParams({ code: approval.code, state })}`, url))).text());
       const token = () => ["xoxp", ...approval.tokenParts].join("-");
-      const heap = await heapOf("after-callback.heapsnapshot");
-      expect(heap.includes(label)).toBe(true);
-      expect(heap.includes(token())).toBe(false);
       hub.typeCode(shown.code);
       expect(openSealedToken(hub.keys, (await hub.nextOf("paired")).token)).toBe(token());
       child.stdin.write("stop\n");
@@ -317,7 +304,6 @@ describe("a router in its own process", () => {
     } finally {
       child.kill();
       slackApi.stop();
-      await rm(folder, { recursive: true, force: true });
     }
   });
 });

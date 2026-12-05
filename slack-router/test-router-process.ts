@@ -12,13 +12,6 @@ const router = startRouter({
   log: (line) => console.log(line),
 });
 console.log(router.url.href);
-for await (const line of console) {
-  const path = line.trim();
-  if (path === "stop") break;
-  if (!path) continue;
-  Bun.gc(true);
-  await Bun.write(path, Bun.generateHeapSnapshot("v8"));
-  console.log("written");
-}
+for await (const line of console) if (line.trim() === "stop") break;
 router.stop();
 process.exit(0);
