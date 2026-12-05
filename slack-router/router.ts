@@ -3,11 +3,13 @@ import { createSlackEvents } from "./events.ts";
 import { createHubConnections, type HubSocketData } from "./hub-connection.ts";
 import { createPairing, type Allowlist, type SlackAppConfig } from "./pairing.ts";
 import { createRoutes } from "./routes.ts";
+import { createSourceLimit, defaultLimitPerMinute, sourceOf, type LimitedPath, type LimitPerMinute } from "./source-limit.ts";
 
 export type Every = (intervalMs: number, run: () => void) => () => void;
-export type RouterOptions = { signingSecret: string; credentialKey: string; slackApp: SlackAppConfig; allow: Allowlist; now: () => number; every: Every; log: (line: string) => unknown };
+export type RouterOptions = { signingSecret: string; credentialKey: string; slackApp: SlackAppConfig; allow: Allowlist; now: () => number; every: Every; log: (line: string) => unknown; clientAddressHeader?: string; limitPerMinute?: LimitPerMinute };
 
 export const sweepIntervalMs = 60_000;
+export const pingIntervalMs = 30_000;
 export const minimumCredentialKeyLength = 32;
 
 const once = (every: Every) => (ms: number, run: () => void) => {
@@ -23,6 +25,8 @@ export const realEvery: Every = (intervalMs, run) => {
   return () => clearInterval(timer);
 };
 
+const limitedPathOf = (pathname: string): LimitedPath | undefined => (pathname === "/hub" ? "hub" : pathname === "/slack/oauth/callback" ? "callback" : undefined);
+
 export function startRouter(options: RouterOptions & { hostname?: string; port?: number }) {
   if (!options.signingSecret) throw new Error("the router needs Slack's signing secret");
   if (options.credentialKey.length < minimumCredentialKeyLength) throw new Error(`the router needs a credential key of at least ${minimumCredentialKeyLength} characters`);
@@ -30,6 +34,7 @@ export function startRouter(options: RouterOptions & { hostname?: string; port?:
   const routes = createRoutes(options.now, counts);
   const events = createSlackEvents({ signingSecret: options.signingSecret, now: options.now, counts, routes });
   const pairing = createPairing({ slackApp: options.slackApp, allow: options.allow, credentialKey: options.credentialKey, now: options.now, after: once(options.every), counts, nextGeneration: routes.nextGeneration });
+  const limit = createSourceLimit(options.now, options.limitPerMinute ?? defaultLimitPerMinute);
   const hubs = createHubConnections({ credentialKey: options.credentialKey, allow: options.allow, now: options.now, routes, pairing });
   const server = Bun.serve<HubSocketData>({
     hostname: options.hostname ?? "127.0.0.1",
@@ -37,6 +42,11 @@ export function startRouter(options: RouterOptions & { hostname?: string; port?:
     maxRequestBodySize: 1024 * 1024,
     fetch(request, server) {
       const { pathname } = new URL(request.url);
+      const limited = limitedPathOf(pathname);
+      if (limited && !limit.allows(limited, sourceOf(request, server.requestIP(request)?.address, options.clientAddressHeader))) {
+        counts.add("sourceLimited");
+        return new Response("Too many requests from this address. Try again in a minute.\n", { status: 429, headers: { "retry-after": limit.retryAfterSeconds() } });
+      }
       if (pathname === "/slack/events" && request.method === "POST") return events.fetch(request);
       if (pathname === "/slack/oauth/callback" && request.method === "GET") return pairing.callback(request);
       if (pathname === "/hub" && !hubs.hasRoomForAnother()) return new Response(null, { status: 503 });
@@ -45,6 +55,7 @@ export function startRouter(options: RouterOptions & { hostname?: string; port?:
     },
     websocket: { ...hubs.handlers, maxPayloadLength: 64 * 1024, backpressureLimit: 4 * 1024 * 1024, closeOnBackpressureLimit: true },
   });
+  const stopPinging = options.every(pingIntervalMs, hubs.ping);
   const stopSweeping = options.every(sweepIntervalMs, () => {
     routes.sweep();
     hubs.sweep();
@@ -59,6 +70,7 @@ export function startRouter(options: RouterOptions & { hostname?: string; port?:
       if (stopped) return;
       stopped = true;
       stopSweeping();
+      stopPinging();
       server.stop(true);
       counts.writeAllHours();
     },

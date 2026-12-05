@@ -1,9 +1,9 @@
 const hour = 60 * 60_000;
 
-type Tally = { received: Record<string, number>; retried: number; duplicates: number; routed: number; replayed: number; dropped: number; expired: number; slackRateLimited: number };
+type Tally = { received: Record<string, number>; retried: number; duplicates: number; routed: number; replayed: number; dropped: number; expired: number; slackRateLimited: number; sourceLimited: number };
 type Counter = Exclude<keyof Tally, "received">;
 
-const emptyTally = (): Tally => ({ received: {}, retried: 0, duplicates: 0, routed: 0, replayed: 0, dropped: 0, expired: 0, slackRateLimited: 0 });
+const emptyTally = (): Tally => ({ received: {}, retried: 0, duplicates: 0, routed: 0, replayed: 0, dropped: 0, expired: 0, slackRateLimited: 0, sourceLimited: 0 });
 const hourOf = (time: number) => Math.floor(time / hour) * hour;
 
 export type Counts = ReturnType<typeof createCounts>;

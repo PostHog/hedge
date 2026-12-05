@@ -2,6 +2,7 @@ import { createDecipheriv, createPublicKey, diffieHellman, hkdfSync, KeyObject }
 import { credentialClaims, fingerprintOf, issueCredential } from "./credential.ts";
 import { fakeSlack, grantedScopes, startFakeSlackApi } from "./fake-slack.ts";
 import { startRouter } from "./router.ts";
+import type { LimitPerMinute } from "./source-limit.ts";
 import { fromBase64Url, toBase64Url, type HubToRouter, type RouterToHub, type SealedToken } from "./wire.ts";
 
 export type HubKeys = { signing: CryptoKeyPair; signingKey: string; encryption: CryptoKeyPair; encryptionKey: string };
@@ -146,9 +147,9 @@ export function testClock(start: number) {
   return clock;
 }
 
-type TestRouterSettings = { start?: number; signingSecret?: string; log?: (line: string) => unknown; userScopes?: string[]; clientAddressHeader?: string };
+type TestRouterSettings = { start?: number; signingSecret?: string; log?: (line: string) => unknown; userScopes?: string[]; clientAddressHeader?: string; limitPerMinute?: LimitPerMinute };
 
-export function startTestRouter({ start = Date.parse("2026-12-05T10:00:00Z"), signingSecret = ["test", "signing", "secret"].join("-"), log, userScopes = grantedScopes, clientAddressHeader }: TestRouterSettings = {}) {
+export function startTestRouter({ start = Date.parse("2026-12-05T10:00:00Z"), signingSecret = ["test", "signing", "secret"].join("-"), log, userScopes = grantedScopes, clientAddressHeader, limitPerMinute = { hub: 10_000, callback: 10_000 } }: TestRouterSettings = {}) {
   const clock = testClock(start);
   const logs: string[] = [];
   const credentialKey = ["test", "credential", "key", "of", "enough", "length"].join("-");
@@ -156,7 +157,7 @@ export function startTestRouter({ start = Date.parse("2026-12-05T10:00:00Z"), si
   const slackApi = startFakeSlackApi(app);
   const allow = { team: "T0000000001", users: ["U0000000001", "U0000000002"] };
   const slackApp = { ...app, userScopes, apiBase: slackApi.apiBase.href };
-  const router = startRouter({ signingSecret, credentialKey, slackApp, allow, now: clock.now, every: clock.every, log: log ?? ((line) => void logs.push(line)), clientAddressHeader });
+  const router = startRouter({ signingSecret, credentialKey, slackApp, allow, now: clock.now, every: clock.every, log: log ?? ((line) => void logs.push(line)), clientAddressHeader, limitPerMinute });
   const stop = () => {
     router.stop();
     slackApi.stop();

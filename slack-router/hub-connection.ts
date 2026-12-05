@@ -129,5 +129,8 @@ export function createHubConnections({ credentialKey, allow, now, routes, pairin
       refuseLateHandshakes();
       for (const socket of open) renewIfDue(socket);
     },
+    ping() {
+      for (const socket of open) socket.ping();
+    },
   };
 }

@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { defaultLimitPerMinute } from "./source-limit.ts";
 import { startTestRouter } from "./test-hub.ts";
 
 const started: ReturnType<typeof startTestRouter>[] = [];
 const router = (settings?: Parameters<typeof startTestRouter>[0]) => {
-  const one = startTestRouter(settings);
+  const one = startTestRouter({ limitPerMinute: defaultLimitPerMinute, ...settings });
   started.push(one);
   return one;
 };

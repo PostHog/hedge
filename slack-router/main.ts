@@ -33,6 +33,7 @@ function readSettings(env: Env) {
       slackApp: { clientId: value("clientId"), clientSecret: value("clientSecret"), redirectUri: value("redirectUri"), userScopes: list("userScopes") },
       allow: { team: value("allowedTeam"), users: list("allowedUsers") },
       hostname: env.HOST?.trim() || "0.0.0.0",
+      clientAddressHeader: env.HEDGE_ROUTER_CLIENT_ADDRESS_HEADER?.trim().toLowerCase() || undefined,
       port,
     },
   };
