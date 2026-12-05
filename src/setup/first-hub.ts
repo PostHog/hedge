@@ -14,7 +14,7 @@ export const noHubYet = "· No hub is named yet. hedge explain hub says what the
 
 export const hubUnknown = "· Hedge cannot tell whether a hub is named";
 
-export const hubHereLater = "· To make this machine the hub, run hedge hub here <its SSH name> on it once the add is done, with the name your other machines reach it by. Hedge places no hub now.";
+export const hubHereLater = (host: string) => `· To make this machine the hub, run hedge hub here <its SSH name> on it once the add is done, with the name your other machines reach it by, then hedge update on ${host}. Hedge places no hub now.`;
 
 export const profileFetchLimitMs = 60_000;
 
@@ -67,7 +67,7 @@ export async function askFirstHub(terminal: Terminal, host: string, here: KnownM
   terminal.print("Which machine is your hub?");
   const hereLine = mac ? "This Mac. It sleeps when you close the lid, and the hub's jobs wait with it." : `This machine${here.name ? `, ${here.name}` : ""}.`;
   if ((await chooseFrom(terminal, [`${host}, the machine you add now. It stays on, so the hub's jobs never wait.`, hereLine], 0, host)) === 0) return host;
-  if (!mac) return terminal.print(hubHereLater), undefined;
+  if (!mac) return terminal.print(hubHereLater(host)), undefined;
   terminal.print("✗ A Mac cannot be the hub yet: Hedge runs the hub only on Linux.");
   if (await yesNo(terminal, `Make ${host} the hub instead?`, true)) return host;
   terminal.print("· No hub yet. Run hedge hub here on the machine that should be the hub.");

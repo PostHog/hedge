@@ -132,7 +132,8 @@ yet, and offer the nearest step that works:
      Linux, "This machine". Say that the hub stays where it is placed.
    - **This machine, on Linux.** Place nothing. Tell the person that
      `hedge hub here <its SSH name>`, run on this machine, makes it the
-     hub, with the name their other machines reach it by. Leave that step
+     hub, with the name their other machines reach it by, and that
+     `hedge update` on the new machine then takes the hub. Leave both steps
      to them.
    - **This Mac.** Say in one line: "A Mac cannot be the hub yet: Hedge runs
      the hub only on Linux." Then ask again, and offer only the new machine.

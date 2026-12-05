@@ -110,7 +110,9 @@ describe("hedge machine add in a Hedge without a hub", () => {
     expect(await main(["machine", "add", "node-2"], { home: raced, engineRoot, platform: "linux", print: io.terminal.print, terminal: io.terminal, interactive: false, apply: async () => 0, setup: { machine: box.machine } })).toBe(0);
     expect(published).toBe(true);
     expect(io.output()).not.toContain(noHubYet);
+  });
 
+  test("a closed-input add whose profile remote breaks or goes away during the add says Hedge cannot tell whether a hub is named", async () => {
     const offline = await hedgeWithoutHub();
     const quiet = scripted([]);
     const { box: lateBox } = machineThatPlaces(offline, async () => 0);
@@ -135,7 +137,9 @@ describe("hedge machine add in a Hedge without a hub", () => {
     };
     expect(await main(["machine", "add", "node-2"], { home: broken, engineRoot, platform: "linux", print: plain.terminal.print, terminal: plain.terminal, interactive: false, apply: async () => 0, setup: { machine: brokenBox.machine } })).toBe(0);
     expect(plain.output()).toEndWith(`${hubUnknown}: ${(await loadMachine(broken))!.profileDir}: the hedge.json on its remote is not a JSON object, so Hedge cannot tell which hub it names.`);
+  });
 
+  test("a closed-input add stops the fetch of a stalled profile remote after a minute and says Hedge cannot tell whether a hub is named", async () => {
     const stalled = await hedgeWithoutHub();
     const stalledDir = (await loadMachine(stalled))!.profileDir!;
     const waiting = scripted([]);
@@ -156,7 +160,8 @@ describe("hedge machine add in a Hedge without a hub", () => {
     const result = await add(home, "node-2", ["2"]);
     expect(result.code).toBe(0);
     expect(result.output).toContain("  2) This machine");
-    expect(result.output).toContain(`${hubHereLater}\n`);
+    expect(result.output).toContain(`${hubHereLater("node-2")}\n`);
+    expect(result.output).toContain("hedge hub here <its SSH name> on it once the add is done, with the name your other machines reach it by, then hedge update on node-2.");
     expect(result.output).toContain("node-2 is your devbox now.");
     expect(result.prompts).toEqual(["Press ↵ for node-2, or type a number: "]);
     expect(result.placed).toEqual([]);
