@@ -230,6 +230,7 @@ const roundSpent = (limits: ReadLimits): Stop => ({ lead: `${budgetLead(limits)}
 const decideFinalDelta = (stop: Stop, remaining: number) => `${stop.lead} Up to ${remaining} narrow --scope final read${remaining === 1 ? "" : "s"} remain${remaining === 1 ? "s" : ""} with --agent '<your reason>' (for fixes from a review bot, StampHog, the judge, or a proof failure). It lands in the ledger as a 🤖 review decision, and ${endTableNote}. When no read is worth it: ${stop.next}`;
 const finalOnlyPastBudget = (stop: Stop, limits: ReadLimits, remaining: number) => `${stop.lead} Past the base budget of ${capOf(limits)} reads at review level ${limits.level}, --agent runs only narrow --scope final reads (${remaining} remaining), never another full or fixes panel. Run --scope final --base <sha> --agent '<your reason>', or stop: ${stop.next}`;
 const askUser = (identity: ProofIdentity, lead: string, next: string) => `${lead} Stop here, or ask the user for one --override read instead of closing and recreating the PR. Question: "${roundQuestion} ${identity.repository}#${identity.pr}: ${lead}" Options: "${runOption}", "${stopOption}". When they choose "${runOption}", run this command again with --override '<date> "${runOption}"'. When they choose "${stopOption}": ${next}`;
+const autoCeilingReached = (identity: ProofIdentity, limits: ReadLimits, next: string) => `${ceilingLead(limits)}. Do not ask the user for another round. ${next} Only the user's --override runs one: when the user asks for it, confirm it with your question tool. Question: "${roundQuestion} ${identity.repository}#${identity.pr}: ${ceilingLead(limits)}." Options: "${runOption}", "${stopOption}". When they choose "${runOption}", run this command again with --override '<date> "${runOption}"'.`;
 const fullCeilingReached = (limits: ReadLimits, next: string) => `${ceilingLead(limits)}. No further read runs in mode full. ${next}`;
 
 type Permitted = { conflictRead?: true; quietRead?: true; pastBudget?: true; from?: string };
@@ -282,7 +283,7 @@ async function permitReview(home: string, identity: ProofIdentity, { spent, stop
     if (!decision) throw new Error(decideFinalDelta(stop, ceiling - spent));
     return overBase;
   }
-  if (allowsOverride) throw new Error(askUser(identity, `${ceilingLead(permit.limits)}.`, stop.next));
+  if (allowsOverride) throw new Error(agentDecides ? autoCeilingReached(identity, permit.limits, stop.next) : askUser(identity, `${ceilingLead(permit.limits)}.`, stop.next));
   throw new Error(fullCeilingReached(permit.limits, stop.next));
 }
 

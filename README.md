@@ -66,7 +66,7 @@ Base is in every Hedge. You pick the rest.
 
 - [Base](https://posthog.github.io/hedge/packs/base/): every machine gets safety rules, the model table, T3 Code defaults, and the jobs that keep it current.
 - [Quality gates](https://posthog.github.io/hedge/packs/pull-requests/): every change passes proof and a second-model review before it merges, and a risky change also passes a QA swarm.
-- [Orchestration](https://posthog.github.io/hedge/packs/orchestration/): type /build and say what you want: small work goes straight to a pull request, big work becomes a map that the thread you wrote in shapes with you and then builds on its own, and side work gets its own thread.
+- [Orchestration](https://posthog.github.io/hedge/packs/orchestration/): type /build and say what you want: small work goes straight to a pull request, big work becomes a map whose open scope and architecture follow your mode before building on its own, and side work gets its own thread.
 - [Communication](https://posthog.github.io/hedge/packs/communication/): agents write in your voice, give short updates, and share plans and previews as links.
 - [Guards](https://posthog.github.io/hedge/packs/guards/): hooks stop risky shell commands, such as a push past review or a polling loop.
 - [Memory](https://posthog.github.io/hedge/packs/memory/): one private repo holds what your agents learn and what you save, and every machine reads it.

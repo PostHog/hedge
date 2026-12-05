@@ -218,7 +218,7 @@
         "pull-requests.reviewTimeoutMinutes",
         "pull-requests.panelSlots"
       ],
-      "sentence": "Every fix or feature ends as a proven, reviewed pull request, taken as far as the thread's mode allows: supervised asks you before each decision, auto brings it to your merge card, and full merges it."
+      "sentence": "Every fix or feature ends as a proven, reviewed pull request, taken as far as the thread's mode allows: supervised asks before scope, plan, detail, review, and proof decisions, auto aligns on unsettled scope and architecture up front and brings one merge card per ready stack, and full decides and merges on its own."
     },
     {
       "id": "pr-care",

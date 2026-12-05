@@ -60,8 +60,8 @@ final read of a HEAD the gate already carries. After three final reads in a row 
 introduced, non-override reads wait for a scope decision that cuts the failing mechanism, whose question ends with the last of
 those reads and a digest of its commit and findings, as the refusal prints.
 In mode supervised and mode auto, the user's --override runs a read past the base budget or agent ceiling (and after a clean round):
-when hedge proof asks for it, ask the question it prints with your question tool, with the options "Run one more round" and
-"Stop here". Only their choice of "Run one more round" there counts, quoted with the date they gave it, for example
+in mode supervised, when hedge proof asks for it, ask the question it prints with your question tool, with the options "Run one more round" and
+"Stop here"; in mode auto, never solicit that card and confirm it with your question tool only when the user asks for another round. Only their choice of "Run one more round" there counts, quoted with the date they gave it, for example
 --override '2026-10-24 "Run one more round"'. --thread names the T3 thread where they answered and defaults to this
 one (T3CODE_THREAD_ID). A typed message, a refusal, or a general rule, such as "ship everything autonomously", does
 not answer a round. The question names the PR, and an answer to the question of another PR does not count. The
