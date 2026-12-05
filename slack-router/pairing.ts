@@ -32,7 +32,7 @@ const codePage = (label: string, code: string[]) =>
       "<h1>Signed in to Slack</h1>",
       `<p>Setup on <strong>${Bun.escapeHTML(label)}</strong> asked for this sign-in. Type these six words into it:</p>`,
       `<p id="code">${code.join(" ")}</p>`,
-      "<p>Type these only into the <code>hedge slack-trigger setup</code> you started yourself; never send them to anyone.</p>",
+      "<p>Type these only into the <code>hedge slack-trigger pair</code> you started yourself; never send them to anyone.</p>",
     ].join(""),
   );
 

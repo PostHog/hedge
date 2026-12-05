@@ -90,12 +90,12 @@ describe("the Slack callback", () => {
     expect(page.status).toBe(200);
     expect(page.headers.get("cache-control")).toBe("no-store");
     expect(shown.label).toBe("work laptop");
-    expect(shown.text).toContain("Type these only into the hedge slack-trigger setup you started yourself; never send them to anyone.");
+    expect(shown.text).toContain("Type these only into the hedge slack-trigger pair you started yourself; never send them to anyone.");
     expect(code.split(" ")).toHaveLength(6);
     hub.typeCode(code);
     const paired = await hub.nextOf("paired");
     expect({ team: paired.team, user: paired.user }).toEqual(person);
-    expect(openSealedToken(hub.keys, paired.token)).toBe(`xoxp-${tokenParts[0]}-${tokenParts[1]}`);
+    expect(await openSealedToken(hub.keys, paired.token)).toBe(`xoxp-${tokenParts[0]}-${tokenParts[1]}`);
     expect((await hub.closed).code).toBe(1000);
     const again = await TestHub.connect(one.router.url, hub.keys);
     expect(await again.reconnect(paired.credential)).toEqual({ type: "ready" });

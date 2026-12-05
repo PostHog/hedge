@@ -219,26 +219,27 @@ work in every channel you are in, without the app.
 
 ## Pair the hub with the shared Slack app
 
-A shared Hedge Slack app can pass your Slack marks to your hub through a
-router, so you need no app of your own for the trigger. Your own app still
-feeds the mention pager. Nothing uses the pairing yet: the shared app's source
-comes in a later change.
+A shared Hedge Slack app will pass your Slack marks to your hub through a
+router. Nothing uses the pairing yet: the shared app's source comes in a later
+change. Until then, the trigger and the mention pager still need your own app.
 
 Set the router's address, then pair on the hub:
 
 ```sh
 hedge set slack.router=https://<router>
-hedge slack-trigger setup
+hedge slack-trigger pair
 ```
 
-With `slack.router` set, `hedge slack-trigger setup` pairs the hub instead of
-setting up your own app:
+`slack.router` takes the router's `https://` address with no user name,
+password, query or fragment. `hedge slack-trigger setup` still sets up your
+own app.
 
 1. Open the link it shows, and sign in to Slack as yourself. The link lasts
    10 minutes.
 2. The page shows the hub's host name and six words. Type the words in the
-   terminal. The terminal does not show what you type. After five wrong tries,
-   run setup again.
+   terminal. The terminal does not show what you type, and Hedge sends only
+   six words to the router. After five wrong tries, or when the sign-in fails
+   or its time runs out, run `hedge slack-trigger pair` again.
 
 The router seals your Slack user token to a key that only this hub holds.
 Hedge opens it, checks with Slack that it belongs to the person and workspace
@@ -252,5 +253,7 @@ the router stops the old one.
 
 If you lose the hub, or its disk, remove your authorization of the shared app
 in Slack: on your workspace's **Manage apps** page, open the shared Hedge app
-and remove your authorization. That revokes the token the hub held. Then pair a
-new hub.
+and remove your authorization. That revokes the token the hub held. The lost
+hub still holds its credential for the router, so ask the router's operator to
+replace the router's credential key and restart it. That ends every hub's
+credential, and each person pairs their hub again. Then pair a new hub.
