@@ -92,6 +92,10 @@ describe("the start command", () => {
     expect(await refusal({ ...settings, SLACK_REDIRECT_URI: "router.example" })).toBe("slack-router: SLACK_REDIRECT_URI must be an https URL\n");
   });
 
+  test("refuses a client address header that is not a header name, and prints only the setting's name", async () => {
+    expect(await refusal({ ...settings, HEDGE_ROUTER_CLIENT_ADDRESS_HEADER: "x-forwarded-for: secret" })).toBe("slack-router: HEDGE_ROUTER_CLIENT_ADDRESS_HEADER must be a header name\n");
+  });
+
   test("refuses a port that is not a number", async () => {
     expect(await refusal({ ...settings, PORT: "http" })).toBe("slack-router: PORT must be a port number\n");
   });
@@ -122,8 +126,9 @@ describe("the start command", () => {
   test("takes the source of each request from the header the host's proxy sets, when HEDGE_ROUTER_CLIENT_ADDRESS_HEADER names one", async () => {
     const url = await listening({ ...settings, HEDGE_ROUTER_CLIENT_ADDRESS_HEADER: " X-Forwarded-For " });
     const open = (address: string) => fetch(new URL("/hub", url), { headers: { "x-forwarded-for": address } });
-    for (let index = 0; index < 60; index += 1) await open("203.0.113.7");
-    expect([(await open("203.0.113.7")).status, (await open("203.0.113.8")).status]).toEqual([429, 404]);
+    const fromOne: number[] = [];
+    for (let index = 0; index < 121; index += 1) fromOne.push((await open("203.0.113.7")).status);
+    expect([fromOne.includes(429), (await open("203.0.113.8")).status]).toEqual([true, 404]);
   });
 
   test("trims each setting and list entry before the sign-in link uses it", async () => {

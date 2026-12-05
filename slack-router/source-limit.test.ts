@@ -57,8 +57,25 @@ describe("the limit per source", () => {
   test("Slack's events have no limit per source", async () => {
     const one = router({ clientAddressHeader: "x-forwarded-for" });
     const from = { "x-forwarded-for": "203.0.113.7" };
-    const post = () => fetch(new URL("/slack/events", one.router.url), { method: "POST", headers: from, body: "{}" });
-    expect(new Set(await statuses(61, post))).toEqual(new Set([401]));
+    const post = () => one.slack.signedPost(JSON.stringify({ type: "url_verification", challenge: "from-slack" }), from);
+    expect(new Set(await statuses(61, post))).toEqual(new Set([200]));
+  });
+
+  test("a clock that steps back into an exhausted minute keeps it exhausted", async () => {
+    const one = router({ clientAddressHeader: "x-forwarded-for", start: Date.parse("2026-12-05T10:01:00Z") });
+    const from = { "x-forwarded-for": "203.0.113.7" };
+    await statuses(60, () => hub(one, from));
+    one.clock.time -= 30_000;
+    expect((await hub(one, from)).status).toBe(429);
+  });
+
+  test("past its table of sources, the router counts every new source against one shared limit", async () => {
+    const one = router({ clientAddressHeader: "x-forwarded-for", limitPerMinute: { hub: 3, callback: 3, sources: 2 } });
+    const from = (address: string) => ({ "x-forwarded-for": address });
+    expect([(await hub(one, from("203.0.113.1"))).status, (await hub(one, from("203.0.113.2"))).status]).toEqual([404, 404]);
+    expect(await statuses(3, async () => hub(one, from(`198.51.100.${Math.floor(Math.random() * 250)}`)))).toEqual([404, 404, 404]);
+    expect((await hub(one, from("198.51.100.251"))).status).toBe(429);
+    expect((await hub(one, from("203.0.113.1"))).status).toBe(404);
   });
 
   test("the hourly counts name the refused requests, never their source", async () => {
