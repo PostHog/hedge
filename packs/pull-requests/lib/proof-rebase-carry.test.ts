@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkout, cleanFixtures, fakeModel, graded, inMode, type Checkout } from "./proof-testing.ts";
 
@@ -154,4 +154,26 @@ test("a final read that recorded no fork base borrows the opening round's only w
   await bent.pr.git("rebase", "-q", "refs/remotes/origin/main");
   bent.pr.pullRequestState({ baseSha: await bent.pr.git("rev-parse", "refs/remotes/origin/main") });
   expect((await bent.pr.hedge("gate")).output).toContain(notReviewed(bentRead));
+});
+
+test("a base change to whitespace at the end of the PR diff, or to the function a hunk header names, still needs a read", async () => {
+  const trailing = await stackedReview(lines(30, { 15: "greet" }));
+  await squashAndRebase(trailing.pr, trailing.stack, { "feature.ts": lines(30, { 18: "line 18 " }) });
+  expect((await trailing.pr.hedge("gate")).output).toContain(notReviewed(trailing.reviewed));
+
+  const renamed = await stackedReview(lines(30, { 15: "greet" }));
+  await squashAndRebase(renamed.pr, renamed.stack, { "feature.ts": lines(30, { 11: "renamed" }) });
+  expect(await renamed.pr.git("diff", "HEAD~1", "HEAD")).toContain("@@ renamed\n");
+  expect((await renamed.pr.hedge("gate")).output).toContain(notReviewed(renamed.reviewed));
+});
+
+test("a Git without merge-tree --merge-base names the upgrade on the review line", async () => {
+  const { pr, stack, reviewed } = await stackedReview(lines(30, { 15: "greet" }));
+  await squashAndRebase(pr, stack, { "hub.ts": "unrelated\n" });
+  const shims = join(pr.home, "old-git");
+  mkdirSync(shims);
+  writeFileSync(join(shims, "git"), `#!/bin/sh\ncase "$*" in *merge-tree*--merge-base=*) echo "error: unknown option \\\`merge-base=..." >&2; exit 129;; esac\nexec ${Bun.which("git")} "$@"\n`);
+  chmodSync(join(shims, "git"), 0o755);
+  pr.env.PATH = `${shims}:${pr.env.PATH}`;
+  expect((await pr.hedge("gate")).output).toContain(`${notReviewed(reviewed)}; a rebase carry needs Git 2.40 or later for git merge-tree --merge-base`);
 });

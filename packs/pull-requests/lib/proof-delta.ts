@@ -1,7 +1,8 @@
 export type DeltaKind = "test" | "revert" | "unchanged" | "rebase";
 export type QuietStep = { parent: string; kinds: DeltaKind[]; cancels?: { commit: string; parent: string } };
 export type SameTree = (start: string, reviewed: Set<string>, limit: number) => { from: string; commits: string[] } | undefined;
-export type SamePatch = (start: string, reviewed: string, fork: { base: string; recordedAt: string }) => boolean;
+export type PatchMatch = "same" | "changed" | "old git";
+export type SamePatch = (start: string, reviewed: string, fork: { base: string; recordedAt: string }) => PatchMatch;
 type Run = (command: string[]) => { code: number; stdout: string; stderr: string };
 export type FileChange = { status: string; oldMode: string; newMode: string; oldBlob: string; newBlob: string; path: string };
 
@@ -148,24 +149,25 @@ export function sameTreeIn(run: Run): SameTree {
 }
 
 const hunkHeader = /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/;
-export const pullRequestPatch = (diff: string) => diff.split("\n").filter((line) => !line.startsWith("index ")).map((line) => hunkHeader.test(line) ? "@@" : line).join("\n");
+export const pullRequestPatch = (diff: string) => diff.split("\n").filter((line) => !line.startsWith("index ")).map((line) => line.replace(hunkHeader, "@@")).join("\n");
 
 export function samePatchIn(run: Run, baseSha: () => string | undefined): SamePatch {
-  const output = (command: string[]) => { const result = run(["env", "GIT_NO_LAZY_FETCH=1", ...command]); return result.code === 0 ? result.stdout.trim() || undefined : undefined; };
-  const descends = (commit: string, ancestor: string) => run(["env", "GIT_NO_LAZY_FETCH=1", "git", "merge-base", "--is-ancestor", ancestor, commit]).code;
+  const git = (...args: string[]) => run(["env", "GIT_NO_LAZY_FETCH=1", "git", ...args]);
+  const sha = (...args: string[]) => { const result = git(...args); return result.code === 0 ? result.stdout.trim() || undefined : undefined; };
   const patch = (from: string, to: string) => {
-    const diff = output(["git", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-relative", "--full-index", "--binary", "--ignore-submodules=none", "--unified=3", from, to]);
-    return diff && pullRequestPatch(diff);
+    const diff = git("diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-relative", "--full-index", "--binary", "--ignore-submodules=none", "--unified=3", from, to);
+    return diff.code === 0 && diff.stdout ? pullRequestPatch(diff.stdout) : undefined;
   };
   return (start, reviewed, fork) => {
     const base = baseSha();
-    if (!base || descends(start, reviewed) !== 1 || descends(reviewed, fork.recordedAt) !== 0) return false;
-    const reviewedBase = output(["git", "merge-base", reviewed, fork.base]);
-    const startBase = output(["git", "merge-base", start, base]);
-    if (!reviewedBase || !startBase) return false;
-    const replayed = output(["git", "merge-tree", "--write-tree", "--no-messages", `--merge-base=${reviewedBase}`, startBase, reviewed]);
-    if (!replayed || replayed !== output(["git", "rev-parse", "--verify", `${start}^{tree}`])) return false;
+    if (!base || git("merge-base", "--is-ancestor", reviewed, start).code !== 1 || git("merge-base", "--is-ancestor", fork.recordedAt, reviewed).code !== 0) return "changed";
+    const reviewedBase = sha("merge-base", reviewed, fork.base);
+    const startBase = sha("merge-base", start, base);
+    if (!reviewedBase || !startBase) return "changed";
+    const replay = git("merge-tree", "--write-tree", "--no-messages", `--merge-base=${reviewedBase}`, startBase, reviewed);
+    if (replay.code === 129 && replay.stderr.includes("merge-base")) return "old git";
+    if (replay.code !== 0 || replay.stdout.trim() !== sha("rev-parse", "--verify", `${start}^{tree}`)) return "changed";
     const reviewedPatch = patch(reviewedBase, reviewed);
-    return reviewedPatch !== undefined && reviewedPatch === patch(startBase, start);
+    return reviewedPatch !== undefined && reviewedPatch === patch(startBase, start) ? "same" : "changed";
   };
 }
