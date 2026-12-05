@@ -85,6 +85,7 @@ test.each([["low", "auto", "non-critical", 3], ["medium", "full", "non-critical"
     expect(refused).toContain("No further read runs in mode full.");
     await expect(pr.hedge(...atCeiling, "--override", override)).rejects.toThrow("In mode full the user is not asked about review rounds");
   } else {
+    expect(refused).toContain("Do not ask the user for another round.");
     expect(refused).toContain(`Question: "Run one more review round? example/product#42:`);
     pr.choose("Run one more round");
     reviewer.answer(clean);

@@ -35,6 +35,7 @@ const retiredDefaultRefs: Record<string, string[]> = {
     "1dc9c8e74c382cee7ecabb2187ddde93a794d4c7",
     "55a57966df0edd78b4d96c44a0d9486c13a69947",
     "a1cd105a1d2fd78dd3d6c40138697e5477537c06",
+    "012fa877079248614f9dfdfdeee8fe7557577fda",
   ],
 };
 
