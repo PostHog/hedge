@@ -47,10 +47,10 @@ export function t3Adapter(options: T3Options = {}): T3Adapter {
         if (plan.os === "linux") await reconcileTimeZone(run, home, String(plan.settings[timeZoneSetting] ?? "").trim(), dryRun, result, options.zoneInfo);
         if (plan.os === "linux") await reconcileService(run, wait, user, dryRun, result);
         if (plan.os === "linux") await reconcileClaudeToken(run, home, options.env ?? process.env, dryRun, result);
-        result.findings.push(...settingProblems(plan));
+        result.findings.push(...settingProblems(plan), ...unanchoredProjects(plan, home));
         if (!(await server.answering(home))) {
           if (!seeded) merge(result, await reconcileSettings(plan, home, settings));
-          const waiting = [...new Set(taskProjects(plan).map((item) => item.path))];
+          const waiting = [...new Set(taskProjects(plan).map((item) => item.path))].filter((path) => anchored(plan, home, path));
           if (waiting.length) result.findings.push(finding("projects", `T3 Code is not running, so ${waiting.join(", ")} ${waiting.length === 1 ? "waits to be added as a project" : "wait to be added as projects"}. The next hedge apply after T3 Code starts adds ${waiting.length === 1 ? "it" : "them"}.`, "apply"));
           result.findings.push(...waitingScripts(plan));
           return result;
@@ -95,9 +95,16 @@ function scriptProjects(plan: Plan, home: string): Wanted[] {
   return (plan.t3ProjectScripts ?? []).flatMap((script) => script.projects.filter(folder).map((path) => ({ path, owners: [{ who: `the ${script.pack} pack's ${script.name} script`, off: switchOf(script) }] })));
 }
 
+const anchored = (plan: Plan, home: string, path: string) => plan.os !== "darwin" || isAbsolute(expandHome(home, path).trimStart());
+
+function unanchoredProjects(plan: Plan, home: string): Finding[] {
+  const paths = new Set([...taskProjects(plan), ...scriptProjects(plan, home)].map((item) => item.path).filter((path) => !anchored(plan, home, path)));
+  return [...paths].map((path) => finding(`project:${path}`, `On a Mac, Hedge adds a T3 project only from an absolute path or one under ~/, and ${path} is neither, so Hedge does not add it.`, "human"));
+}
+
 function wantedProjects(plan: Plan, home: string): Wanted[] {
   const byFolder = new Map<string, Wanted>();
-  for (const item of [...taskProjects(plan), ...scriptProjects(plan, home)]) {
+  for (const item of [...taskProjects(plan), ...scriptProjects(plan, home)].filter((item) => anchored(plan, home, item.path))) {
     const key = realPath(expandHome(home, item.path));
     byFolder.set(key, { path: item.path, owners: [...(byFolder.get(key)?.owners ?? []), ...item.owners] });
   }
@@ -115,10 +122,6 @@ async function reconcileProjects(rpc: T3Rpc, plan: Plan, home: string, run: Comm
   if (!wanted.length) return;
   const active = new Set((await activeProjects(rpc)).map((project) => realPath(project.workspaceRoot)));
   for (const { path, owners } of wanted.filter((item) => !active.has(realPath(expandHome(home, item.path))))) {
-    if (plan.os === "darwin" && !isAbsolute(expandHome(home, path).trimStart())) {
-      result.findings.push(finding(`project:${path}`, `On a Mac, Hedge adds a T3 project only from an absolute path or one under ~/, and ${path} is neither, so Hedge does not add it.`, "human"));
-      continue;
-    }
     if (dryRun) {
       result.findings.push(finding(`project:${path}`, `T3 Code needs the project ${path}.`, "apply"));
       continue;

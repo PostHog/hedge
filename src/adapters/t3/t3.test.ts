@@ -1567,7 +1567,7 @@ function appLauncherFor(t3HomeDir: string, app: string, writtenFor = t3HomeDir) 
 
 function appCli(dir: string) {
   const app = join(dir, "T3 Code");
-  const body = ["#!/bin/sh", 'if [ -n "$VITE_DEV_SERVER_URL" ]; then state=dev; else state=userdata; fi', '/bin/mkdir -p "$T3CODE_HOME/$state"', 'echo "$*" >> "$T3CODE_HOME/$state/cli-calls"', '[ "$1 $2" != "project add" ] || [ -d "$3" ]', ""];
+  const body = ["#!/bin/sh", 'if [ -n "$VITE_DEV_SERVER_URL" ]; then state=dev; else state=userdata; fi', '/bin/mkdir -p "$T3CODE_HOME/$state"', 'echo "$*" >> "$T3CODE_HOME/$state/cli-calls"', '[ "$1 $2" != "project add" ] || [ -d "$(printf %s "$3" | sed "s/^ *//")" ]', ""];
   writeFileSync(app, body.join("\n"), { mode: 0o755 });
   return app;
 }
@@ -1618,18 +1618,42 @@ describe("T3 on a Mac", () => {
     expect(refusals(report)).toEqual([]);
   });
 
-  test("adds no relative project folder, since the launcher runs from /, and names it", async () => {
+  const notAnchored = { id: "t3:project:code", pack: "engine", say: "On a Mac, Hedge adds a T3 project only from an absolute path or one under ~/, and code is neither, so Hedge does not add it.", repair: "human" as const };
+
+  for (const order of ["relative first", "absolute first"]) {
+    test(`adds no relative project folder, since the launcher runs from /, names it, and still adds the same folder by its absolute path, ${order}`, async () => {
+      const home = homeWithCode();
+      appLauncherFor(join(home, ".t3"), appCli(temp.make("app-")));
+      const jobs = order === "relative first" ? [job("code"), job(`${home}/code`)] : [job(`${home}/code`), job("code")];
+      const before = process.cwd();
+      process.chdir(home);
+      try {
+        const report = await apply(plan("darwin", [], jobs), { home, adapters: [adapterWith(realRunner({ PATH: "/usr/bin:/bin" }))] });
+        expect(report.findings).toContainEqual(notAnchored);
+        expect(report.actions).toEqual([{ target: `t3 project ${home}/code`, operation: "create" }]);
+      } finally {
+        process.chdir(before);
+      }
+      expect(calledIn(join(home, ".t3/userdata"))).toEqual([`project add ${home}/code`]);
+    });
+  }
+
+  test("hands T3 an absolute project folder with a leading space as written, for T3 to trim", async () => {
     const home = homeWithCode();
     appLauncherFor(join(home, ".t3"), appCli(temp.make("app-")));
-    const before = process.cwd();
-    process.chdir(home);
-    try {
-      const report = await apply(plan("darwin", [], [job("code"), job(` ${home}/code`)]), { home, adapters: [adapterWith(realRunner({ PATH: "/usr/bin:/bin" }))] });
-      expect(report.findings).toContainEqual({ id: "t3:project:code", pack: "engine", say: "On a Mac, Hedge adds a T3 project only from an absolute path or one under ~/, and code is neither, so Hedge does not add it.", repair: "human" });
-    } finally {
-      process.chdir(before);
-    }
+    const report = await apply(plan("darwin", [], [job(` ${home}/code`)]), { home, adapters: [adapterWith(realRunner({ PATH: "/usr/bin:/bin" }))] });
+    expect(report.actions).toEqual([{ target: `t3 project  ${home}/code`, operation: "create" }]);
     expect(calledIn(join(home, ".t3/userdata"))).toEqual([`project add  ${home}/code`]);
+  });
+
+  test("with T3 Code closed, names a relative project folder now and promises nothing for it", async () => {
+    const home = homeWithCode();
+    appLauncherFor(join(home, ".t3"), appCli(temp.make("app-")));
+    const server = fakeServer({ up: false });
+    const adapter = t3Adapter({ run: realRunner({ PATH: "/usr/bin:/bin" }), server: server.server, user: "octo", uid: 1000, env: {} });
+    const report = await apply(plan("darwin", [], [job("code")]), { home, adapters: [adapter] });
+    expect(report.findings).toContainEqual(notAnchored);
+    expect(report.findings.filter((found) => found.id === "t3:projects")).toEqual([]);
   });
 
   test("without the app's launcher in the home, runs no t3 from PATH and says it cannot add the project", async () => {
@@ -1681,11 +1705,12 @@ describe("T3 on a Mac", () => {
   test("on Linux, hands T3 a relative project folder as the profile writes it, with its leading space", async () => {
     const home = homeWithCode();
     const host = temp.make("host-");
-    writeFileSync(join(host, "t3"), ['#!/bin/sh', `printf '%s\\n' "$3" >> '${join(host, "added")}'`, ""].join("\n"), { mode: 0o755 });
+    writeFileSync(join(host, "t3"), ['#!/bin/sh', '[ "$1 $2" != "project add" ] || [ -d "$(printf %s "$3" | sed "s/^ *//")" ] || exit 1', `printf '%s\\n' "$3" >> '${join(host, "added")}'`, ""].join("\n"), { mode: 0o755 });
     const before = process.cwd();
     process.chdir(home);
     try {
-      await apply(plan("linux", [], [job(" code")]), { home, adapters: [adapterWith(realRunner({ PATH: `${host}:/usr/bin:/bin` }))] });
+      const report = await apply(plan("linux", [], [job(" code")]), { home, adapters: [adapterWith(realRunner({ PATH: `${host}:/usr/bin:/bin` }))] });
+      expect(report.actions).toContainEqual({ target: "t3 project  code", operation: "create" });
     } finally {
       process.chdir(before);
     }
