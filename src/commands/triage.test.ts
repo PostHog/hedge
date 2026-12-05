@@ -227,7 +227,7 @@ describe("hedge triage", () => {
     appLauncherPrinting(shared, "t3 0.0.66 that another account wrote");
     chmodSync(join(shared, ".t3/bin"), 0o775);
     const untrusted = await triage(shared, [], ["", "3"]);
-    expect(untrusted.output).toContain("- T3 Code: Hedge runs no ~/.t3/bin/t3, because other accounts can write ~/.t3/bin and could have changed ~/.t3/bin/t3. Make ~/.t3/bin writable only by you, such as with chmod go-w ~/.t3/bin, then delete ~/.t3/bin/t3 and open the T3 Code app once, so it writes a fresh t3 command.");
+    expect(untrusted.output).toContain("- T3 Code: Hedge runs no ~/.t3/bin/t3, because other accounts can write ~/.t3/bin, so another account could have changed what is in it. Make ~/.t3/bin writable only by you, such as with chmod go-w ~/.t3/bin.");
     expect(untrusted.output).not.toContain("0.0.66");
   });
 

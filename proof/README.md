@@ -181,7 +181,7 @@ manages that home as the account's own.
    `~/.t3/bin` writable by the group, and then `~/.t3/bin/t3` writable by
    other accounts, and runs `hedge triage --print` each time. Triage must
    exit 0 and call no `~/.t3/bin/t3`. For the folder, it must name it with
-   the `chmod go-w` line. For the launcher, it must say to delete it and
+   the `chmod go-w` line and give no step below it. For the launcher, it must say to delete it and
    open the app, with no `chmod`. It removes the write bits after each run.
    Then it calls `check_update_track` in the same home. It adds a stand-in
    `t3` on `PATH` next to the app's launcher, both writing each call to

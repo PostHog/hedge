@@ -1714,7 +1714,7 @@ describe("T3 on a Mac", () => {
   });
 
   for (const [shown, mode, say] of [
-    ["~/.t3/bin", 0o775, "Hedge runs no ~/.t3/bin/t3, because other accounts can write ~/.t3/bin and could have changed ~/.t3/bin/t3. Make ~/.t3/bin writable only by you, such as with chmod go-w ~/.t3/bin, then delete ~/.t3/bin/t3 and open the T3 Code app once, so it writes a fresh t3 command."],
+    ["~/.t3/bin", 0o775, "Hedge runs no ~/.t3/bin/t3, because other accounts can write ~/.t3/bin, so another account could have changed what is in it. Make ~/.t3/bin writable only by you, such as with chmod go-w ~/.t3/bin."],
     ["~/.t3/bin/t3", 0o666, "Hedge runs no ~/.t3/bin/t3, because other accounts can write it and could have changed it. Delete ~/.t3/bin/t3 and open the T3 Code app once, so it writes a fresh t3 command."],
   ] as const) {
     test.if(process.platform === "linux")(`with a ${shown} that other accounts can write and T3 Code running, asks T3 Code for no session and names it`, async () => {
@@ -1725,6 +1725,17 @@ describe("T3 on a Mac", () => {
         expect({ cli: await stub.cliCalls(), rpc: stub.rpcTags }).toEqual({ cli: [], rpc: [] });
         expect(report.findings).toEqual([{ id: "t3:home", pack: "engine", say, repair: "human" }]);
       });
+    });
+
+    test(`with a ${shown} that other accounts can write and T3 Code closed, leaves T3 Code's settings as they are`, async () => {
+      const home = homeWithCode();
+      appLauncherFor(join(home, ".t3"), appCli(temp.make("app-")));
+      write(home, settingsFile, { theme: "dark" });
+      chmodSync(join(home, ".t3/userdata"), 0o755);
+      chmodSync(join(home, shown.slice(2)), mode);
+      const report = await applyOnMac(home);
+      expect({ settings: read(home, settingsFile), record: existsSync(join(home, ".config/hedge/t3-settings.json")) }).toEqual({ settings: { theme: "dark" }, record: false });
+      expect(report.findings).toEqual([{ id: "t3:home", pack: "engine", say, repair: "human" }]);
     });
   }
 

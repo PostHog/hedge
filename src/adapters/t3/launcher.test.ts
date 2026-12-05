@@ -40,9 +40,8 @@ const refused = (said: string) => ({ code: 127, ran: "", said });
 const fresh = "open the T3 Code app once, so it writes a fresh t3 command.";
 const chmod = (path: string) => `Make ${path} writable only by you, such as with chmod go-w ${path}`;
 const inHome = (who: string, path: string, make: string) => refused(`Hedge runs no ~/.t3/bin/t3, because ${who} ${path}, so another account could have changed what is in it. ${make}.`);
-const inBin = (who: string, make: string) => refused(`Hedge runs no ~/.t3/bin/t3, because ${who} ~/.t3/bin and could have changed ~/.t3/bin/t3. ${make}, then delete ~/.t3/bin/t3 and ${fresh}`);
-const writable = (path: string) => (path === "~/.t3/bin" ? inBin("other accounts can write", chmod(path)) : inHome("other accounts can write", path, chmod(path)));
-const foreign = (path: string) => (path === "~/.t3/bin" ? inBin("another account owns", `Make ${path} yours`) : inHome("another account owns", path, `Make ${path} yours`));
+const writable = (path: string) => inHome("other accounts can write", path, chmod(path));
+const foreign = (path: string) => inHome("another account owns", path, `Make ${path} yours`);
 const unsafeLauncher = (who: string) => refused(`Hedge runs no ~/.t3/bin/t3, because ${who} it and could have changed it. Delete ~/.t3/bin/t3 and ${fresh}`);
 const sudo = refused("Hedge runs no ~/.t3/bin/t3 as root. Run Hedge as yourself, not with sudo.");
 const above = (who: string) => refused(`Hedge runs no ~/.t3/bin/t3, because ${who} ~/.., a folder above your home, and could change what Hedge runs. Hedge supports only a home whose folders above it only you or root can change.`);
@@ -81,7 +80,7 @@ describe("the T3 Code app's launcher on a Mac", () => {
 
   for (const [who, bit] of [["the group", 0o020], ["every account", 0o002]] as const) {
     for (const [shown, below] of folders) {
-      test(`refuses when ${who} can write ${shown}, names it, and gives a delete step only for the launcher's own folder`, async () => {
+      test(`refuses when ${who} can write ${shown}, names it, and says only to fix it`, async () => {
         const home = homeWithLauncher();
         const path = join(home, below);
         chmodSync(path, statSync(path).mode | bit);
@@ -97,16 +96,17 @@ describe("the T3 Code app's launcher on a Mac", () => {
     });
   }
 
-  for (const [kind, change] of [
-    ["a linked ~/.t3", (home: string) => (rmSync(join(home, ".t3"), { recursive: true }), symlinkSync(join(homeWithLauncher(), ".t3"), join(home, ".t3")))],
-    ["a linked ~/.t3/bin", (home: string) => (rmSync(join(home, ".t3/bin"), { recursive: true }), symlinkSync(join(homeWithLauncher(), ".t3/bin"), join(home, ".t3/bin")))],
-    ["no launcher", (home: string) => rmSync(join(home, ".t3/bin/t3"))],
+  for (const [kind, change, shown, below] of [
+    ["a linked ~/.t3", (home: string) => (rmSync(join(home, ".t3"), { recursive: true }), symlinkSync(join(homeWithLauncher(), ".t3"), join(home, ".t3"))), "~", ""],
+    ["a linked ~/.t3/bin", (home: string) => (rmSync(join(home, ".t3/bin"), { recursive: true }), symlinkSync(join(homeWithLauncher(), ".t3/bin"), join(home, ".t3/bin"))), "~/.t3", ".t3"],
+    ["no launcher", (home: string) => rmSync(join(home, ".t3/bin/t3")), "~/.t3/bin", ".t3/bin"],
+    ["a folder that holds files at the launcher", (home: string) => (rmSync(join(home, ".t3/bin/t3")), mkdirSync(join(home, ".t3/bin/t3/data"), { recursive: true, mode: 0o755 })), "~/.t3/bin", ".t3/bin"],
   ] as const) {
-    test(`with ${kind} below a folder others can write, says only to fix that folder, never to delete through it`, async () => {
+    test(`with ${kind} below a ${shown} that others can write, says only to fix ${shown}, never to delete below it`, async () => {
       const home = homeWithLauncher();
       change(home);
-      chmodSync(home, 0o777);
-      expect(await runT3(home)).toEqual(writable("~"));
+      chmodSync(join(home, below), 0o777);
+      expect(await runT3(home)).toEqual(writable(shown));
     });
   }
 

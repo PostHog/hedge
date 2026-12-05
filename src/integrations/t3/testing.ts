@@ -64,7 +64,7 @@ const cliOfOneHome = [
   'folder=$(pwd); found=""',
   'while :; do [ -d "$folder/.t3" ] && { found="$folder/.t3"; break; }; [ "$folder" = / ] && break; folder=$(dirname "$folder"); done',
   'home=${found:-${T3CODE_HOME:-$here/.t3}}',
-  'ours=no; [ "$home" = "$here/.t3" ] && [ -z "${VITE_DEV_SERVER_URL:-}" ] && ours=yes',
+  'ours=no; [ "$home" -ef "$here/.t3" ] && [ -z "${VITE_DEV_SERVER_URL:-}" ] && ours=yes',
   'case "$*" in',
   `  "auth session issue"*) if [ $ours = yes ]; then rm -f "$here/revoked"; token=${shellToken}; else token=another-home-token; fi; printf '{"sessionId":"shell-session","token":"%s"}\\n' "$token" ;;`,
   '  "auth session revoke shell-session") [ $ours = no ] || : > "$here/revoked" ;;',

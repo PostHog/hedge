@@ -336,8 +336,8 @@ untrusted_app_t3() {
     fix="Delete ~/.t3/bin/t3 and $fresh"
     refusal="- T3 Code: Hedge runs no ~/.t3/bin/t3, because other accounts can write it and could have changed it. $fix"
   else
-    fix="Make $shown writable only by you, such as with chmod go-w $shown, then delete ~/.t3/bin/t3 and $fresh"
-    refusal="- T3 Code: Hedge runs no ~/.t3/bin/t3, because other accounts can write $shown and could have changed ~/.t3/bin/t3. $fix"
+    fix="Make $shown writable only by you, such as with chmod go-w $shown."
+    refusal="- T3 Code: Hedge runs no ~/.t3/bin/t3, because other accounts can write $shown, so another account could have changed what is in it. $fix"
   fi
   if [ "$code" = 0 ] && grep -q -F -x -- "$refusal" "$log" && [ ! -s "$home/.proof/t3-calls" ]; then
     pass "untrusted app t3: $shown" "with $shown writable by other accounts, hedge triage named it, said: $fix, and ran no ~/.t3/bin/t3"
