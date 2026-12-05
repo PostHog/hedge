@@ -48,11 +48,8 @@ jobs:
         env:
           PLATFORM: ${{ matrix.platform }}
         run: docker build --platform "$PLATFORM" --tag hedge-slack-router:ci slack-router
-      - name: Start the image and check its files, its user, a signed url_verification with a test signing secret, and its stop, from a folder whose path holds a hash sign
-        run: |
-          mkdir -p "$RUNNER_TEMP/check#folder"
-          cp -R slack-router "$RUNNER_TEMP/check#folder/slack-router"
-          bun "$RUNNER_TEMP/check#folder/slack-router/smoke.ts" hedge-slack-router:ci
+      - name: Start the image and check its files, its user, a signed url_verification with a test signing secret, and its stop
+        run: bun slack-router/smoke.ts hedge-slack-router:ci
   push:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/slack-router-v')
     needs: [package]

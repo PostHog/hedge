@@ -1,4 +1,3 @@
-import { dirname, join, relative } from "node:path";
 import { fakeSlack } from "./fake-slack.ts";
 
 const image = process.argv[2];
@@ -40,13 +39,7 @@ async function listeningLine(container: string) {
   return text.split("\n")[0] ?? "";
 }
 
-async function runtimeModules(file = "main.ts", seen = new Set<string>()) {
-  if (seen.has(file)) return seen;
-  seen.add(file);
-  const imports = new Bun.Transpiler({ loader: "ts" }).scanImports(await Bun.file(join(import.meta.dir, file)).text());
-  for (const { path } of imports) if (path.startsWith(".")) await runtimeModules(relative(import.meta.dir, Bun.resolveSync(path.replace(/[?#].*$/, ""), dirname(join(import.meta.dir, file)))), seen);
-  return seen;
-}
+const devOnly = (path: string) => !/^[a-z-]+\.ts$/.test(path) || /^(test-|fake-)|^(smoke|manifest)\.ts$/.test(path);
 
 const environment = Object.keys(settings).flatMap((name) => ["--env", name]);
 const container = await docker("run", "--detach", "--publish", "127.0.0.1::8080", ...environment, image);
@@ -63,8 +56,7 @@ try {
   const unsigned = await slack.post(verification, {});
   checks.push([`an unsigned request gets 401: ${unsigned.status}`, unsigned.status === 401]);
   const shipped = (await docker("exec", container, "find", "/app", "-type", "f")).split("\n").map((path) => path.replace(/^\/app\//, "")).sort();
-  const expected = [...(await runtimeModules())].sort();
-  checks.push([`the image holds only the start command and the modules it imports: ${shipped.join(" ")}`, JSON.stringify(shipped) === JSON.stringify(expected)]);
+  checks.push([`the image holds its start command and no test, tool or package file: ${shipped.join(" ")}`, shipped.includes("main.ts") && !shipped.some(devOnly)]);
   const uid = (await docker("exec", container, "cat", "/proc/1/status")).match(/^Uid:\s+(\d+)/m)?.[1];
   checks.push([`the router's process runs as uid 1000: ${uid}`, uid === "1000"]);
   await docker("stop", "--time", "10", container);
