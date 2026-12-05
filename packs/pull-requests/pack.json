@@ -87,7 +87,7 @@
     },
     {
       "key": "pull-requests.antiOverengineering",
-      "question": "Should agents check plans and pull requests for overengineering? On runs the Anti-Overengineering lens on issue and map plans before the build, in the design pass before a pull request opens, in level-high review panels, and in a prune pass that cuts what review fixes added without need.",
+      "question": "Should agents check plans and pull requests for overengineering? On runs the Anti-Overengineering lens on issue and map plans before the build, in the design pass before a pull request opens, in level-high review panels, and in a prune pass that cuts what review fixes added without need, and has triage reject edge-case findings that no caller reaches.",
       "type": "choice",
       "default": "on",
       "ask": "never",

@@ -8,15 +8,16 @@
   the Anti-Overengineering lens at more points. The `build` skill runs the
   plan pass on an issue or a map before the shape round. The plan pass is
   the spec pass of `qa-swarm`, which now takes a spec, an issue, or a map.
-- `qa-swarm` runs a prune pass right before the first final read. It cuts the
-  guards, fallbacks, and edge-case checks that review fixes added without
-  need, and the final read reviews the cuts.
+- `qa-swarm` runs a prune pass after the fixes of the last planned panel
+  round. It cuts the guards, fallbacks, and edge-case checks that review
+  fixes added without need, and a final read reviews the cuts.
 - Triage rejects a finding whose trigger no caller produces under intended
   use. Guard, redaction, secret, untrusted-input, and send code are the
-  exception.
+  exception, and loss of data never counts as such a case.
 - With the setting `off`, `hedge proof review` leaves the
   `anti-overengineering` lens out of a level-high panel, and the skills skip
-  the plan pass, the prune pass, and the lens in the design pass.
+  the plan pass, the prune pass, the Edge cases rule, and the lens in the
+  design pass.
 
 ### get.sh installs Hedge on every Mac
 
@@ -62,7 +63,7 @@
 - The steps for machines without the `hedge` CLI are gone.
 - A Live run or a UI walk drives the product with the repository's verify
   skill when it has one. Each proof's Done line still holds.
-- The default `agent-skills` pin moves to `87e583d`, where the design pass
+- The default `agent-skills` pin moves to `686a80d`, where the design pass
   falls back to the strongest model with a gap when the Review lane is out,
   and the plan pass, the prune pass, and the edge-case triage rule arrive.
 
