@@ -5,8 +5,8 @@ import { fold, gateOverride, isUsers, sameThread, live, keepOpenChoice, isMergeC
 import { isTextList, latestGateResult, type GateResult } from "../../pull-requests/lib/proof.ts";
 import { grantFor, grantOf, noGrant, NoMode, t3Threads, threadMode, type Mode, type ReadThreads, type ResolvedMode } from "../../pull-requests/lib/mode.ts";
 import { normalized } from "../../pull-requests/lib/proof-answers.ts";
-import { t3FinalAnswer, t3OverrideTrail, trailProblem, type FinalAnswer } from "../../pull-requests/lib/gate-override.ts";
-import { ciOf, type Run } from "../../pull-requests/lib/pr-ci.ts";
+import { ciAtHead, t3FinalAnswer, t3OverrideTrail, trailProblem, type FinalAnswer } from "../../pull-requests/lib/gate-override.ts";
+import type { Run } from "../../pull-requests/lib/pr-ci.ts";
 import { answeredCap } from "../../base/lib/t3/index.ts";
 import { endpointOf, fieldName, ghGroups, inOrder, parseGh, values, type Gh } from "./gh.ts";
 import { aliasesIn, githubSlug, operandsOf, stackArgs } from "./git.ts";
@@ -516,10 +516,8 @@ function overrideIn(decisions: DecisionState[], layer: Layer): boolean {
 const agentOverrideAt = (decision: DecisionState, layer: Layer) => live(decision) && decision.class === "merge" && decision.mark === "🤖" && namesLayer(decision, layer)
   && decision.scope.kinds?.includes(gateOverride) === true && decision.scope.condition?.startsWith(`${layer.head}:`) === true;
 
-const acceptedSince = (decisions: DecisionState[], layer: Layer, kind: string, since: string) => {
-  const accepted = usersAcceptance(decisions, layer, kind);
-  return accepted !== undefined && Date.parse(accepted.at) > Date.parse(since);
-};
+const acceptedSince = (decisions: DecisionState[], layer: Layer, kind: string, since: string) =>
+  decisions.some((decision) => usersAcceptance([decision], layer, kind) !== undefined && Date.parse(decision.at) > Date.parse(since));
 
 async function agentOverrideIn(decisions: DecisionState[], layer: Layer, mode: Mode, io: GateIO, events: LedgerEvent[], { forCard = false } = {}): Promise<true | string | undefined> {
   const recorded = decisions.filter((decision) => agentOverrideAt(decision, layer));
@@ -732,7 +730,7 @@ async function checkCard(ask: CardAsk, io: GateIO, exempt: string[], person: str
   return {};
 }
 
-const cardDeadlineMs = 8_000;
+export const cardDeadlineMs = 8_000;
 
 export async function mergeCardRisk(asks: CardAsk[], given: GateIO, exempt: string[], person: string, deadline: Promise<void> = after(cardDeadlineMs)): Promise<CardCheck> {
   let events: Promise<LedgerEvent[]> | undefined;
@@ -785,8 +783,8 @@ const boundedRun = (env: Env, endsAt: number): Run => (command) => {
   return { code: child.exitCode ?? 1, stdout: child.stdout.toString(), stderr: child.stderr.toString() };
 };
 
-export function realGateIO(home: string, env: Env, threads: ReadThreads = t3Threads(home), finalAnswer: FinalAnswer = t3FinalAnswer(home)): GateIO {
-  const hookEndsAt = Date.now() + mergeGateDeadlineMs - answerMarginMs;
+export function realGateIO(home: string, env: Env, threads: ReadThreads = t3Threads(home), finalAnswer: FinalAnswer = t3FinalAnswer(home), deadlineMs = mergeGateDeadlineMs): GateIO {
+  const hookEndsAt = Date.now() + deadlineMs - answerMarginMs;
   const thread = env.T3CODE_THREAD_ID || undefined;
   let own: Promise<ResolvedMode | undefined> | undefined;
   let login: Promise<unknown> | undefined;
@@ -826,7 +824,7 @@ export function realGateIO(home: string, env: Env, threads: ReadThreads = t3Thre
       repository: threadMode(undefined, { events }).of(repository),
     }),
     login: async () => (await (login ??= api("user")) as { login?: string } | undefined)?.login,
-    overrideTrail: (decision, { repository, pr, head }) => trailProblem({ repository, pr, commit: head }, decision.where.thread, decision.where.link, t3OverrideTrail(home, (identity) => ciOf(home, identity, boundedRun(env, Math.min(Date.now() + overrideCiBudgetMs, hookEndsAt)), new Date(), env), threads, finalAnswer)),
+    overrideTrail: (decision, { repository, pr, head }) => trailProblem({ repository, pr, commit: head }, decision.where.thread, decision.where.link, t3OverrideTrail(home, (identity) => ciAtHead(home, boundedRun(env, Math.min(Date.now() + overrideCiBudgetMs, hookEndsAt)), env)(identity), threads, finalAnswer)),
     thread,
   };
 }

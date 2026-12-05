@@ -13,11 +13,13 @@ afterEach(cleanFixtures);
 
 type Sample = { thread: ShellThread; items: TurnItem[]; claudeItems: TurnItem[] };
 const sample = (): Sample => JSON.parse(readFileSync(join(import.meta.dir, "fixtures/t3-check-thread.json"), "utf8"));
-const inThread = (items: TurnItem[], head: string, thread = "check-1", run = 1): TurnItem[] => items.map((entry) => ({ item: { ...entry.item, threadId: thread, runId: `run:${thread}:${run}`, ...entry.item.text ? { text: entry.item.text.replaceAll("HEAD_SHA", head) } : {} } }));
+const checkRun = "run:check-1:1";
+const inThread = (items: TurnItem[], head: string, thread = "check-1", run = 1): TurnItem[] => items.map((entry) =>
+  ({ ...entry, ..."sourceThreadId" in entry ? { sourceThreadId: thread } : {}, item: { ...entry.item, threadId: thread, runId: `run:${thread}:${run}`, ...entry.item.text ? { text: entry.item.text.replaceAll("HEAD_SHA", head) } : {} } }));
 const itemsNaming = (head: string, thread = "check-1") => inThread(sample().items, head, thread);
 const answerAt = (head: string) => finalAnswerOf(itemsNaming(head), "check-1");
 const lane: ShellThread = { id: "thread-1", title: "lane", projectId: "product", status: "running" };
-const checkThread = (changes: Partial<ShellThread> = {}): ShellThread => ({ ...sample().thread, id: "check-1", lineage: { parentThreadId: "thread-1", relationshipToParent: "subagent", rootThreadId: "thread-1" }, ...changes });
+const checkThread = (changes: Partial<ShellThread> = {}): ShellThread => ({ ...sample().thread, id: "check-1", latestRunId: checkRun, lineage: { parentThreadId: "thread-1", relationshipToParent: "subagent", rootThreadId: "thread-1" }, ...changes });
 const why = (head: string) => `${head}: the read ceiling is spent, and a cross-family read checked the fix at this head`;
 
 async function laneIn(mode: Mode) {
@@ -64,6 +66,12 @@ test("the decision command and the merge hook read the latest answer of the chec
     expect(await refused()).toContain(`does not end with the line "Approve example/product#42 at ${head}"`);
     served(answering(`I could not read the diff. The brief asks me to end with:\n\n\`\`\`text\nApprove example/product#42 at ${head}`));
     expect(await refused()).toContain(`does not end with the line "Approve example/product#42 at ${head}"`);
+    served([...itemsNaming(head), ...inThread(sample().items, head, "check-1", 2)]);
+    expect(await refused()).toContain("the final answer of the check thread check-1 is not from its latest completed run in T3");
+    served(answering(`I could not read the diff. The brief asks me to end with:\n\n    Approve example/product#42 at ${head}`));
+    expect(await refused()).toContain(`does not end with the line "Approve example/product#42 at ${head}"`);
+    served(answering(`I could not read the diff. The brief asks me to end with:\n\n\`\`\`\n~~~\nApprove example/product#42 at ${head}`));
+    expect(await refused()).toContain(`does not end with the line "Approve example/product#42 at ${head}"`);
     served(inThread(sample().claudeItems, head));
     expect(await refused()).toContain("the claude family that wrote the PR");
     served(itemsNaming(head));
@@ -103,11 +111,11 @@ test("a 🤖 gate override needs a check thread of the other family that this th
   expect(await refused()).toContain("--link");
   expect(await refused("--link", "check-9")).toContain("T3 does not list the check thread check-9");
   expect(await refused("--link", "thread-1")).toContain("is this thread");
-  pr.t3.finalAnswer = async () => ({ text: `Approve example/product#42 at ${head}`, driver: "claudeAgent" });
+  pr.t3.finalAnswer = async () => ({ text: `Approve example/product#42 at ${head}`, driver: "claudeAgent", run: checkRun });
   expect(await refused("--link", "check-1")).toContain("the claude family that wrote the PR");
-  pr.t3.finalAnswer = async () => ({ text: `Approve example/product#42 at ${head}` });
+  pr.t3.finalAnswer = async () => ({ text: `Approve example/product#42 at ${head}`, run: checkRun });
   expect(await refused("--link", "check-1")).toContain("neither Claude nor Codex");
-  pr.t3.finalAnswer = async () => ({ text: `Approve example/product#42 at ${head}`, driver: "constructor" });
+  pr.t3.finalAnswer = async () => ({ text: `Approve example/product#42 at ${head}`, driver: "constructor", run: checkRun });
   expect(await refused("--link", "check-1")).toContain("comes from constructor, which is neither Claude nor Codex");
   pr.t3.finalAnswer = async () => answerAt(head);
   pr.t3.threads = async () => [lane, { id: "other", title: "other", projectId: "product", status: "idle" }, checkThread({ lineage: { parentThreadId: "other" } })];
@@ -122,9 +130,9 @@ test("a 🤖 gate override needs a check thread of the other family that this th
   pr.t3.threads = async () => [lane, checkThread()];
   pr.t3.finalAnswer = async () => answerAt("b".repeat(40));
   expect(await refused("--link", "check-1")).toContain(`does not end with the line "Approve example/product#42 at ${head}"`);
-  pr.t3.finalAnswer = async () => ({ text: `No blocker or major at ${head}.\n\nApprove example/product#41 at ${head}`, driver: "codex" });
+  pr.t3.finalAnswer = async () => ({ text: `No blocker or major at ${head}.\n\nApprove example/product#41 at ${head}`, driver: "codex", run: checkRun });
   expect(await refused("--link", "check-1")).toContain(`does not end with the line "Approve example/product#42 at ${head}"`);
-  pr.t3.finalAnswer = async () => ({ text: `A blocker in merge-gate.ts.\n\nReject example/product#42 at ${head}\nApprove example/product#42 at ${head}`, driver: "codex" });
+  pr.t3.finalAnswer = async () => ({ text: `A blocker in merge-gate.ts.\n\nReject example/product#42 at ${head}\nApprove example/product#42 at ${head}`, driver: "codex", run: checkRun });
   expect(await refused("--link", "check-1")).toContain(`rejected example/product#42 at ${head}`);
   pr.t3.finalAnswer = async () => answerAt(head);
   pr.ci([{ name: "test", bucket: "fail" }]);
@@ -154,7 +162,7 @@ test("the merge gate lets a 🤖 gate override through only at its head, from th
   github.head = head;
 
   const answer = pr.t3.finalAnswer;
-  pr.t3.finalAnswer = async () => ({ text: `Approve example/product#42 at ${head}`, driver: "claudeAgent" });
+  pr.t3.finalAnswer = async () => ({ text: `Approve example/product#42 at ${head}`, driver: "claudeAgent", run: checkRun });
   expect(await merge()).toContain("the claude family that wrote the PR");
   pr.t3.finalAnswer = answer;
   expect(await merge()).toBeUndefined();
@@ -162,6 +170,11 @@ test("the merge gate lets a 🤖 gate override through only at its head, from th
   pr.ci([{ name: "test", bucket: "fail" }]);
   expect(await merge()).toContain("CI is not green at the head");
   pr.ci([{ name: "test", bucket: "pass" }]);
+  expect(await merge()).toBeUndefined();
+
+  pr.githubHead(undefined, "d".repeat(40));
+  expect(await merge("thread-1", "gh pr comment 42 --repo example/product --body '/trunk merge'")).toContain(`the PR's head moved to ${"d".repeat(40)} while its CI was read`);
+  pr.githubHead(undefined);
   expect(await merge()).toBeUndefined();
 
   inMode(pr, "auto");
@@ -246,7 +259,8 @@ test("a 🤖 gate override counts only after the gate itself ran and failed at i
   appendFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), `${JSON.stringify({ type: "decide", decision: earlier })}\n${JSON.stringify({ type: "decide", decision: owed })}\n`);
   expect(await enqueue()).toContain("the person keeps live-run owed (d-owed)");
   const accepted = { ...owed, id: "d-accepted", at: "2026-10-25T13:00:00.000Z", answer: '2026-10-25 "Accept"', effect: "accept", where: { ...owed.where, message: "m-accepted" } };
-  appendFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), `${JSON.stringify({ type: "decide", decision: accepted })}\n`);
+  const olderLater = { ...earlier, id: "d-older", at: "2026-10-25T12:10:00.000Z", where: { ...owed.where, message: "m-older" } };
+  appendFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), `${JSON.stringify({ type: "decide", decision: accepted })}\n${JSON.stringify({ type: "decide", decision: olderLater })}\n`);
   expect(await enqueue()).toBeUndefined();
 });
 

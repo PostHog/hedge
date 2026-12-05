@@ -4,7 +4,7 @@ import { type Hook, printing, runHook } from "../../base/lib/hook.ts";
 import type { Env } from "../../pull-requests/lib/decision-ledger.ts";
 import type { ReadThreads } from "../../pull-requests/lib/mode.ts";
 import type { FinalAnswer } from "../../pull-requests/lib/gate-override.ts";
-import { beforeDeadline, exemptList, mergeCardRisk, mergeGateRisk, mergeIntent, realGateIO, realIntentIO, unreadBody, unreadBodyNote, type CardAsk, type GateIO, type IntentIO, type ToolCall } from "../lib/merge-gate.ts";
+import { beforeDeadline, cardDeadlineMs, exemptList, mergeCardRisk, mergeGateRisk, mergeIntent, realGateIO, realIntentIO, unreadBody, unreadBodyNote, type CardAsk, type GateIO, type IntentIO, type ToolCall } from "../lib/merge-gate.ts";
 
 export type Denial = { hookSpecificOutput: { hookEventName: "PreToolUse"; permissionDecision: "deny"; permissionDecisionReason: string } };
 export type Where = { home: string; env: Env; gate?: GateIO; github?: Pick<GateIO, "pull" | "pullFor">; intent?: IntentIO; deadline?: Promise<void>; threads?: ReadThreads; finalAnswer?: FinalAnswer };
@@ -58,7 +58,7 @@ export async function mergeCardGate(call: ToolCall, where: Where): Promise<Denia
   try { settings = gateSettings(where.home); }
   catch { logUnchecked(where.home, "the guard settings could not be read"); return undefined; }
   const env = { ...where.env, HEDGE_SETTINGS: where.env.HEDGE_SETTINGS ?? settings.text };
-  const io = where.gate ?? { ...realGateIO(where.home, env, where.threads, where.finalAnswer), ...where.github };
+  const io = where.gate ?? { ...realGateIO(where.home, env, where.threads, where.finalAnswer, cardDeadlineMs), ...where.github };
   const check = await mergeCardRisk(asks, io, settings.exempt, settings.person, where.deadline);
   if (check.refusal) return deny(check.refusal);
   if (check.unchecked) logUnchecked(where.home, check.unchecked);

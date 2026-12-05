@@ -1,8 +1,8 @@
 import { normalized, t3ThreadWords, type HeardAnswer, type ThreadWord, type ThreadWords } from "./proof-answers.ts";
 import { renderReport } from "./decision-report.ts";
 import { laneSecretLines } from "../../hub/lib/secret-lane-source.ts";
-import { ciOf, readPullRequest, runIn } from "./pr-ci.ts";
-import { t3OverrideTrail, trailProblem, type FinalAnswer } from "./gate-override.ts";
+import { readPullRequest, runIn } from "./pr-ci.ts";
+import { ciAtHead, t3OverrideTrail, trailProblem, type FinalAnswer } from "./gate-override.ts";
 import { gapKind, refuseInstructionQuote, usedAnswer } from "./proof.ts";
 import { commandModes, t3Threads, type Modes, type ReadThreads } from "./mode.ts";
 import {
@@ -378,7 +378,7 @@ async function checkTrail(input: AgentDecision, thread: string, context: Decisio
   const run = runIn(context.cwd, context.env);
   const onGithub = readPullRequest(head, run).head;
   if (onGithub !== head.commit) throw new Error(`${refText(head)} is at ${onGithub} on GitHub, not ${head.commit}: a gate override covers the PR's current head only`);
-  const ci = (identity: typeof head) => ciOf(context.home, identity, run, context.now?.() ?? new Date(), context.env);
+  const ci = ciAtHead(context.home, run, context.env, () => context.now?.() ?? new Date());
   const problem = await trailProblem(head, thread, input.link, t3OverrideTrail(context.home, ci, context.threads, context.finalAnswer));
   if (problem) throw new Error(`${refText(head)}: the gate override has no trail the merge gate accepts: ${problem}`);
 }
