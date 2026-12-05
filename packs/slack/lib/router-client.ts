@@ -42,6 +42,7 @@ function readFrame(text: string): RouterToHub | PairingEnded {
 const sixWords = /^[a-z]+(?:\s+[a-z]+){5}$/i;
 const routerCodeLimit = 200;
 const outOfOrder = "The router answered out of order.";
+const connectionClosed = "The connection to the router closed before the pairing finished.";
 const endedBeforeTheWords = "The router ended the pairing before you typed the words: the Slack sign-in failed or its time ran out.";
 const endsThePairing = (frame: RouterToHub | PairingEnded) => !(frame instanceof PairingEnded) && frame.type === "code-refused" && frame.triesLeft <= 0;
 
@@ -70,7 +71,7 @@ async function openSocket(url: URL) {
   };
   socket.onclose = () => {
     closed = true;
-    endPairing(new PairingEnded(endedBeforeTheWords));
+    endPairing(new PairingEnded(connectionClosed));
     wake?.();
   };
   await new Promise<void>((resolve, reject) => {
@@ -92,7 +93,7 @@ async function openSocket(url: URL) {
       while (!frames.length && !closed) await new Promise<void>((resolve) => (wake = resolve));
       wake = undefined;
       const frame = frames.shift();
-      if (!frame) throw new PairingEnded("The router closed the connection before the pairing finished.");
+      if (!frame) throw new PairingEnded(connectionClosed);
       if (frame instanceof PairingEnded) throw frame;
       return frame;
     },
@@ -111,6 +112,7 @@ export async function pairWithRouter({ router, label, say, readCode }: PairDeps)
     if (challenge.type !== "challenge" || !isText(challenge.nonce)) throw new PairingEnded(outOfOrder);
     socket.send({ type: "proof", signature: toBase64Url(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, signing.privateKey, fromBase64Url(challenge.nonce))) });
     const registered = await socket.next();
+    if (endsThePairing(registered)) throw new PairingEnded("The router has too many pairings under way: wait a few minutes.");
     if (registered.type !== "registered") throw new PairingEnded(outOfOrder);
     const link = slackSignIn(String(registered.signInUrl));
     const expires = new Date(String(registered.expiresAt));
