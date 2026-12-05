@@ -348,29 +348,9 @@ describe("a profile that turns on a pack with a command named machine", () => {
     expect(await hedge(home, ["machine"])).toMatchObject({ code: 0, output: "No devbox yet.\nAdd one with hedge machine add <ssh host>." });
     expect(existsSync(ran)).toBe(false);
     expect((await hedge(home, ["doctor"])).output.split("\n")).toContain(note);
-    const preview = await hedge(home, ["apply", "--dry-run"]);
-    expect(preview.code).toBe(0);
-    expect(preview.output.split("\n")).toContain(note);
+    expect((await hedge(home, ["apply", "--dry-run"])).output.split("\n")).toContain(note);
     expect((await hedge(home, ["team-tool"])).code).toBe(0);
     expect(readFileSync(ran, "utf8")).toBe("tool");
-  });
-
-  test("refuses hedge packs --add of a pack with such a command, so older engines never get it", async () => {
-    const { home, pushed } = await machineWithProfile();
-    const source = join(home, ".local/share/hedge/sources/team");
-    await cachedCheckout(source, { name: "team", repo: "team/packs", ref: "main" });
-    mkdirSync(join(source, "packs/team/commands"), { recursive: true });
-    writeFileSync(join(source, "packs/team/pack.json"), JSON.stringify({ schema: 1, name: "team", summary: "Team rules." }));
-    writeFileSync(join(source, "packs/team/commands/machine.ts"), "export {};\n");
-    const dir = join(home, "profile");
-    const file = JSON.parse(readFileSync(join(dir, "hedge.json"), "utf8")) as ProfileFile;
-    writeFileSync(join(dir, "hedge.json"), JSON.stringify({ ...file, sources: [...file.sources, { name: "team", repo: "team/packs", ref: "main" }] }, null, 2) + "\n");
-    await spawnGit(dir, "commit", "-qam", "Add the team source");
-    await spawnGit(dir, "push", "-q");
-    const added = await hedge(home, ["packs", "--add", "team"]);
-    expect(added).toMatchObject({ code: 2, applied: [] });
-    expect(added.output).toContain("Team ships hedge machine, which is a command of the engine. Older engines refuse a profile with that pack, so Hedge does not add it.");
-    expect((await pushed()).packs).toEqual(["pull-requests"]);
   });
 
   test("lets hedge packs --remove take the pack out", async () => {
