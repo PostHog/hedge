@@ -47,7 +47,9 @@ function slackFor(answers: (token: string) => Record<string, unknown>) {
   return { base: `http://127.0.0.1:${server.port}/api` };
 }
 
-function scriptedRouter(replies: Array<string | string[]>, sockets: Array<{ send(frame: string): unknown; close(): unknown }> = []) {
+type Reply = string | string[] | ((heard: Record<string, any>) => Promise<string>);
+
+function scriptedRouter(replies: Reply[], sockets: Array<{ send(frame: string): unknown; close(): unknown }> = []) {
   const server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
@@ -56,29 +58,10 @@ function scriptedRouter(replies: Array<string | string[]>, sockets: Array<{ send
       open(socket) {
         sockets.push(socket);
       },
-      message(socket) {
-        const batch = [replies.shift() ?? []].flat();
-        socket.cork(() => batch.forEach((reply) => socket.send(reply)));
-      },
-    },
-  });
-  stops.push(() => server.stop(true));
-  return `http://127.0.0.1:${server.port}/`;
-}
-
-function sealingRouter(pairing: { team: string; user: string }, token: string) {
-  let encryptionKey = "";
-  const server = Bun.serve({
-    port: 0,
-    hostname: "127.0.0.1",
-    fetch: (request, server) => (server.upgrade(request) ? undefined : new Response("not a socket", { status: 400 })),
-    websocket: {
       async message(socket, text) {
-        const frame = JSON.parse(String(text));
-        if (frame.type === "hello") encryptionKey = frame.register.encryptionKey;
-        if (frame.type === "hello") socket.send(challenge());
-        if (frame.type === "proof") socket.send(registered(slackLink));
-        if (frame.type === "code") socket.send(JSON.stringify({ type: "paired", ...pairing, credential: "a-credential", token: await sealToken(encryptionKey, token) }));
+        const next = replies.shift() ?? [];
+        const batch = typeof next === "function" ? [await next(JSON.parse(String(text)))] : [next].flat();
+        socket.cork(() => batch.forEach((reply) => socket.send(reply)));
       },
     },
   });
@@ -430,25 +413,32 @@ describe("hedge slack-trigger pair", () => {
     expect(existsSync(sharedSecretPath(home))).toBe(false);
   });
 
-  test("prints no control or direction character the router sent in its team or user, whether Slack confirms them or not", async () => {
-    const sent = { team: "T0000000001\x1b[2J‮", user: "U0000000001\x1b]8;;https://example.com/\x07here\x1b]8;;\x07\r\x9b" };
-    const shown = { team: "T0000000001[2J", user: "U0000000001]8;;https://example.com/here]8;;" };
-    const token = ["xoxp-", "router-sent"].join("");
-    const unprintable = /[\p{Cc}؜‎‏‪-‮⁦-⁩]/u;
-    for (const [confirmed, said, code] of [
-      [person, `Slack says the token belongs to ${person.user} in ${person.team}, not to ${shown.user} in ${shown.team}. Nothing was saved. Run hedge slack-trigger pair again.`, 1],
-      [sent, `Paired with ${shown.user} in ${shown.team}. Saved the shared app's token where only you can read it.`, 0],
-    ] as const) {
-      const slack = slackFor((bearer) => (bearer === token ? { ok: true, team_id: confirmed.team, user_id: confirmed.user } : { ok: false, error: "invalid_auth" }));
+  test("refuses a pairing whose team or person is not a Slack ID, prints none of it, and saves nothing", async () => {
+    const token = ["xoxp-", "router-sealed"].join("");
+    const slack = slackFor((bearer) => (bearer === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }));
+    const unprintable = /[\p{Cc}\p{Bidi_Control}]/u;
+    for (const named of [
+      { team: "T0000000001\x1b[2J\u202e", user: person.user },
+      { team: person.team, user: "U0000000001\x1b]8;;https://example.com/\x07here\x1b]8;;\x07\r\x9b" },
+      { team: person.team, user: ["xoxp-", "a-token-in-place-of-the-id"].join("") },
+      { team: person.team, user: "U0000000001\u200b in T0000000001. Paired" },
+    ]) {
       const home = temp.make("home-");
       const printed: string[] = [];
-      const exit = await slackTrigger(["pair"], pairDeps(home, sealingRouter(sent, token), slack.base, { print: (line) => printed.push(line), readSecret: async () => "acid acorn actor adapt agent alarm" }));
+      let encryptionKey = "";
+      const router = scriptedRouter([
+        async (hello) => ((encryptionKey = hello.register.encryptionKey), challenge()),
+        registered(slackLink),
+        async () => JSON.stringify({ type: "paired", ...named, credential: "a-credential", token: await sealToken(encryptionKey, token) }),
+      ]);
+      const code = await slackTrigger(["pair"], pairDeps(home, router, slack.base, { print: (line) => printed.push(line), readSecret: async () => "acid acorn actor adapt agent alarm" }));
 
-      expect([exit, printed.at(-1), printed.filter((line) => unprintable.test(line))]).toEqual([code, said, []]);
+      expect([code, printed.at(-1), printed.filter((line) => unprintable.test(line) || line.includes(named.user) || line.includes(named.team))]).toEqual([1, "The router named a Slack team or person that is not a Slack ID. Nothing was saved. Run hedge slack-trigger pair again.", []]);
+      expect(existsSync(sharedSecretPath(home))).toBe(false);
     }
   });
 
-  test("refuses a message from the router it cannot read,a pairing without its credential, and a token it cannot open, and saves nothing", async () => {
+  test("refuses a message from the router it cannot read, a pairing without its credential, and a token it cannot open, and saves nothing", async () => {
     const slack = slackFor(() => ({ ok: true, team_id: person.team, user_id: person.user }));
     const incomplete = JSON.stringify({ type: "paired", team: person.team, user: person.user, token: { epk: "AAAA", iv: "AAAA", ciphertext: "AAAA" } });
     const unopenable = JSON.stringify({ type: "paired", team: person.team, user: person.user, credential: "a-credential", token: { epk: "AAAA", iv: "AAAA", ciphertext: "AAAA" } });

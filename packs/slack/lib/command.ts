@@ -14,7 +14,6 @@ import { pairWithRouter, PairingEnded, routerAddress } from "./router-client.ts"
 import { bunScript } from "../../../src/runner/bun.ts";
 
 const notSaved = "Nothing was saved. Run hedge slack-trigger pair again.";
-const unprintable = /[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu;
 
 type Env = Record<string, string | undefined>;
 export type Every = (work: () => void, ms: number) => () => void;
@@ -192,7 +191,7 @@ export async function listen(deps: SlackCommandDeps & { sharedSource: unknown })
 }
 
 async function pairSharedApp(deps: SlackCommandDeps): Promise<number> {
-  const say = (line: string) => deps.print(line.replace(unprintable, ""));
+  const say = deps.print;
   const setting = optionalStringSetting("slack.router", deps.env);
   if (!setting) return say("slack.router has no value. Set it with hedge set slack.router=https://<router>, then run hedge slack-trigger pair."), 1;
   const router = routerAddress(setting);

@@ -193,9 +193,9 @@ test("hedge set slack.emoji restarts the trigger, and the trigger then starts a 
 
 test("hedge slack-trigger pair reads slack.router whether Start a thread from Slack is on or off", async () => {
   const { profile, hedge } = await hub();
-  const closed = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response() });
-  const router = `http://127.0.0.1:${closed.port}`;
-  await closed.stop(true);
+  const refusing = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("no socket here", { status: 400 }) });
+  stops.push(() => refusing.stop(true));
+  const router = `http://127.0.0.1:${refusing.port}`;
   for (const on of [true, false]) {
     writeFileSync(join(profile, "hedge.json"), JSON.stringify({ schema: 1, engine: { repo: "example/engine", ref: "main", channel: "track" }, sources: [], packs: ["slack"], plan: "claude", settings: { "slack.userId": ownerId, "slack.router": router, "base.startFloorGigabytes": 0 }, workflows: { "slack-thread": on } }));
     await hedge("apply", "--profile", profile);

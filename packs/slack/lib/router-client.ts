@@ -21,6 +21,8 @@ function hubSocketUrl(router: URL): URL {
 
 const unreadable = "The router sent a message Hedge cannot read.";
 const base64Url = /^[A-Za-z0-9_-]+$/;
+const slackTeam = (value: unknown) => typeof value === "string" && /^T[A-Z0-9]+$/.test(value);
+const slackPerson = (value: unknown) => typeof value === "string" && /^[UW][A-Z0-9]+$/.test(value);
 const isText = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const isSealed = (value: unknown): value is SealedToken => isRecord(value) && [value.epk, value.iv, value.ciphertext].every((part) => isText(part) && base64Url.test(part));
@@ -37,6 +39,7 @@ function readFrame(text: string): RouterToHub | PairingEnded {
   if (frame.type === "code-refused" && !Number.isInteger(frame.triesLeft)) return new PairingEnded(unreadable);
   if (frame.type === "registered" && !(isText(frame.signInUrl) && isText(frame.expiresAt))) return new PairingEnded(unreadable);
   if (frame.type === "paired" && !(isText(frame.team) && isText(frame.user) && isText(frame.credential) && isSealed(frame.token))) return new PairingEnded("The router sent an incomplete pairing.");
+  if (frame.type === "paired" && !(slackTeam(frame.team) && slackPerson(frame.user))) return new PairingEnded("The router named a Slack team or person that is not a Slack ID.");
   return frame as RouterToHub;
 }
 
