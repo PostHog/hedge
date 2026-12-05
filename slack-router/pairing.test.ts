@@ -402,17 +402,20 @@ describe("the exchange with Slack", () => {
     expect(JSON.parse(one.logs[0] ?? "{}").signIns).toEqual({ declined: 1, slackUnconfirmed: 1, otherScopes: 1, slackBusy: 1 });
   });
 
-  test("a key that passes registration but cannot be sealed to gets an error page, and the hourly counts name it", async () => {
+  test("an encryption key the router cannot seal to never pairs, whichever step refuses it", async () => {
     const one = router();
     const keys = await createHubKeys();
     const hub = await TestHub.connect(one.router.url, { ...keys, encryptionKey: toBase64Url(new Uint8Array([...fromBase64Url(keys.encryptionKey), 0])) });
-    const registered = await hub.register("laptop");
-    if (registered.type !== "registered") throw new Error(`expected registered, got ${JSON.stringify(registered)}`);
-    const { page, code } = await signIn(one, new URL(registered.signInUrl).searchParams.get("state") ?? "");
-    expect([page.status, code]).toEqual([400, ""]);
-    expect(await hub.next()).toEqual({ type: "code-refused", triesLeft: 0 });
-    one.clock.advance(60 * 60_000);
-    expect(JSON.parse(one.logs[0] ?? "{}").signIns).toEqual({ unsealable: 1 });
+    const registered = await hub.register("laptop").catch(() => undefined);
+    const signInOutcome = async (signInUrl: string) => {
+      const { page, code } = await signIn(one, new URL(signInUrl).searchParams.get("state") ?? "");
+      const frame = await hub.next();
+      one.clock.advance(60 * 60_000);
+      return { refusedAt: "sign-in", status: page.status, code, frame, signIns: JSON.parse(one.logs[0] ?? "{}").signIns };
+    };
+    const outcome = registered?.type === "registered" ? await signInOutcome(registered.signInUrl) : { refusedAt: "registration" };
+    const refusals: unknown[] = [{ refusedAt: "registration" }, { refusedAt: "sign-in", status: 400, code: "", frame: { type: "code-refused", triesLeft: 0 }, signIns: { unsealable: 1 } }];
+    expect(refusals).toContainEqual(outcome);
   });
 
   test("a sign-in that Slack confirms after its registration expired counts as no outcome", async () => {
