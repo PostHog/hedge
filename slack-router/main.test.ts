@@ -86,11 +86,17 @@ describe("the start command", () => {
     expect(await response.json()).toEqual({ challenge: "from-slack" });
   });
 
-  test("stops cleanly on SIGTERM, as a container stop sends it", async () => {
+  test("stops cleanly on SIGTERM, as a container stop sends it, and writes the hour's counts first", async () => {
     const child = start(settings);
-    await listeningOn(child);
+    const output = child.stdout.pipeThrough(new TextDecoderStream()).getReader();
+    let text = "";
+    while (!text.includes("\n")) text += (await output.read()).value ?? "";
     child.kill("SIGTERM");
+    for (let read = await output.read(); !read.done; read = await output.read()) text += read.value;
     expect(await child.exited).toBe(0);
+    const [listeningLine, countsLine] = text.trim().split("\n");
+    expect(listeningLine).toMatch(/^slack-router listening on /);
+    expect(JSON.parse(countsLine ?? "{}")).toMatchObject({ received: {}, partial: true });
   });
 
   test("trims each setting and list entry before the sign-in link uses it", async () => {

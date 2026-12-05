@@ -15,7 +15,7 @@ afterEach(() => {
 const hour = 60 * 60_000;
 const team = "T0000000001";
 const user = "U0000000001";
-const zero = { received: {}, duplicates: 0, routed: 0, replayed: 0, dropped: 0, expired: 0, slackRateLimited: 0 };
+const zero = { received: {}, retried: 0, duplicates: 0, routed: 0, replayed: 0, dropped: 0, expired: 0, slackRateLimited: 0 };
 const logged = (one: ReturnType<typeof router>) => one.logs.map((line) => JSON.parse(line));
 const rateLimitNotice = { type: "app_rate_limited", token: "unused", team_id: team, minute_rate_limited: 1764932400, api_app_id: "A0000000001" };
 
@@ -42,6 +42,15 @@ describe("the hourly counts log", () => {
     one.clock.advance(hour);
     expect(logged(one)).toEqual([{ hour: "2026-12-05T10:00:00.000Z", ...zero, received: { reaction_added: 1, app_mention: 1, message: 1 }, duplicates: 1, routed: 2, expired: 2 }]);
     expect(one.logs.join("\n")).not.toMatch(/T000|U000|Ev0|C000/);
+  });
+
+  test("counts each delivery Slack marks as a retry, also one whose first try never arrived", async () => {
+    const one = router();
+    const reaction = reactionAdded(team, user);
+    await one.slack.retry(reaction, 1);
+    await one.slack.retry(reaction, 2);
+    one.clock.advance(hour);
+    expect(logged(one)).toEqual([{ hour: "2026-12-05T10:00:00.000Z", ...zero, received: { reaction_added: 1 }, retried: 2, duplicates: 1, dropped: 1 }]);
   });
 
   test("an acked event does not count as expired", async () => {
@@ -110,6 +119,30 @@ describe("the hourly counts log", () => {
     expect(logged(one)).toEqual([
       { hour: "2026-12-05T10:00:00.000Z", ...zero },
       { hour: "2026-12-05T11:00:00.000Z", ...zero },
+    ]);
+  });
+
+  test("a clock that steps back across the hour writes each hour once", async () => {
+    const one = router({ start: Date.parse("2026-12-05T10:59:30Z") });
+    await one.slack.send(reactionAdded(team, user));
+    one.clock.time += 35_000;
+    await one.slack.send(reactionAdded(team, user));
+    one.clock.time -= 60_000;
+    await one.slack.send(reactionAdded(team, user));
+    one.clock.advance(2 * hour);
+    expect(logged(one).map(({ hour }) => hour)).toEqual(["2026-12-05T10:00:00.000Z", "2026-12-05T11:00:00.000Z"]);
+    expect(logged(one)[1]).toMatchObject({ received: { reaction_added: 2 } });
+  });
+
+  test("a router that stops writes the hours it has not written yet, the last one marked partial", async () => {
+    const one = router({ start: Date.parse("2026-12-05T10:59:30Z") });
+    await one.slack.send(reactionAdded(team, user));
+    one.clock.time += 31_000;
+    await one.slack.send(rateLimitNotice);
+    one.router.stop();
+    expect(logged(one)).toEqual([
+      { hour: "2026-12-05T10:00:00.000Z", ...zero, received: { reaction_added: 1 }, dropped: 1 },
+      { hour: "2026-12-05T11:00:00.000Z", ...zero, slackRateLimited: 1, partial: true },
     ]);
   });
 

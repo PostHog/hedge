@@ -9,14 +9,15 @@ export function slackSignature(signingSecret: string, timestampSeconds: number, 
 export function fakeSlack(routerUrl: URL, signingSecret: string, clock: SlackClock) {
   const eventsUrl = new URL("/slack/events", routerUrl);
   const post = (body: string, headers: Record<string, string>) => fetch(eventsUrl, { method: "POST", headers: { "content-type": "application/json", ...headers }, body });
-  const signedPost = (body: string) => {
+  const signedPost = (body: string, headers: Record<string, string> = {}) => {
     const timestamp = Math.floor(clock.now() / 1000);
-    return post(body, { "x-slack-request-timestamp": String(timestamp), "x-slack-signature": slackSignature(signingSecret, timestamp, body) });
+    return post(body, { ...headers, "x-slack-request-timestamp": String(timestamp), "x-slack-signature": slackSignature(signingSecret, timestamp, body) });
   };
   return {
     post,
     signedPost,
-    send: (envelope: Record<string, unknown>) => signedPost(JSON.stringify(envelope)),
+    send: (envelope: Record<string, unknown>, headers: Record<string, string> = {}) => signedPost(JSON.stringify(envelope), headers),
+    retry: (envelope: Record<string, unknown>, attempt = 1) => signedPost(JSON.stringify(envelope), { "x-slack-retry-num": String(attempt), "x-slack-retry-reason": "http_timeout" }),
   };
 }
 
@@ -58,6 +59,7 @@ export function startFakeSlackApi(app: SlackApp) {
   const grants = new Map<string, Grant>();
   let nextAnswer: { status: number; body?: Record<string, unknown> } | undefined;
   let hold: { arrived: () => void; aborted: () => void; released: Promise<void> } | undefined;
+  let stall: { headersSent: () => void; aborted: () => void } | undefined;
   const exchanged: { code: string; redirectUri: string }[] = [];
   const isApp = (authorization: string | null) => authorization === `Basic ${btoa(`${app.clientId}:${app.clientSecret}`)}`;
   const server = Bun.serve({
@@ -72,6 +74,14 @@ export function startFakeSlackApi(app: SlackApp) {
         request.signal.addEventListener("abort", held.aborted);
         held.arrived();
         await held.released;
+      }
+      const stalled = stall;
+      stall = undefined;
+      if (stalled) {
+        request.signal.addEventListener("abort", stalled.aborted);
+        const body = new ReadableStream({ start: (controller) => controller.enqueue(new TextEncoder().encode('{"ok":true,')), cancel: stalled.aborted });
+        queueMicrotask(stalled.headersSent);
+        return new Response(body, { headers: { "content-type": "application/json" } });
       }
       const answer = nextAnswer;
       nextAnswer = undefined;
@@ -112,6 +122,14 @@ export function startFakeSlackApi(app: SlackApp) {
       const exchangeAborted = new Promise<void>((resolve) => (aborted = resolve));
       hold = { arrived, aborted, released: new Promise<void>((resolve) => (release = resolve)) };
       return { exchangeArrived, exchangeAborted, release };
+    },
+    stallBodyNext() {
+      let headersSent = () => {};
+      let aborted = () => {};
+      const answered = new Promise<void>((resolve) => (headersSent = resolve));
+      const exchangeAborted = new Promise<void>((resolve) => (aborted = resolve));
+      stall = { headersSent, aborted };
+      return { headersSent: answered.then(() => fetch(new URL("ping", server.url))).then(() => undefined), exchangeAborted };
     },
     stop: () => server.stop(true),
   };
