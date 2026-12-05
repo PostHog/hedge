@@ -259,7 +259,7 @@ describe("hedge hub here places a first hub", () => {
     const failed = await hedge(["hub", "here"]);
     expect(failed.code).toBe(1);
     expect(failed.output).toStartWith(`✗ ${profile}: could not push answers: `);
-    expect(failed.output).toEndWith(`${profile} and its remote both have changes the other lacks. ${mayHold(profile)} Then ${drop(profile)}.`);
+    expect(failed.output).toEndWith(`${profile} and its remote both have changes the other lacks. ${mayHold(profile)} If git names another cause above, fix it first. Then ${drop(profile)}.`);
     expect(failed.output).not.toContain("pull --rebase");
     expect((await pushed()).hub).toBeUndefined();
 
@@ -326,9 +326,35 @@ describe("hedge hub here places a first hub", () => {
     await spawnGit(profile, "branch", "-q", "side", "main");
     const failed = await hedge(["hub", "here"]);
     expect(failed.code).toBe(1);
-    expect(failed.output).toEndWith(`${profile} and its remote both have changes the other lacks. ${mayHold(profile)} Then ${drop(profile)}.`);
+    expect(failed.output).toEndWith(`${profile} and its remote both have changes the other lacks. ${mayHold(profile)} If git names another cause above, fix it first. Then ${drop(profile)}.`);
     expect((await pushed()).hub).toBe("hub-1");
 
+    await spawnGit(profile, "reset", "-q", "--keep", "@{upstream}");
+    expect(await hedge(["hub", "here"])).toEqual({ code: 1, output: namedNotHub(profile) });
+    expect((await hedge(["apply"])).code).toBe(0);
+    expect(machineFile()).toMatchObject({ name: "hub-1", role: "hub" });
+  });
+
+  test("a push that the remote turns down for a protected profile branch and a diverged other branch says to fix the other cause first, and the drop and reruns then place the hub", async () => {
+    const { remote, profile, hedge, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
+    await spawnGit(profile, "config", "push.default", "matching");
+    await spawnGit(profile, "push", "-q", "origin", "main:side");
+    const other = temp.make("other-clone-");
+    await spawnGit(other, "clone", "-q", "-b", "side", remote, "profile");
+    await spawnGit(join(other, "profile"), "commit", "-q", "--allow-empty", "-m", "Move side on");
+    await spawnGit(join(other, "profile"), "push", "-q");
+    await spawnGit(profile, "branch", "-q", "side", "main");
+    writeFileSync(join(remote, "hooks/update"), "#!/bin/sh\n[ \"$1\" = refs/heads/main ] && { echo 'main is protected' >&2; exit 1; }\nexit 0\n");
+    chmodSync(join(remote, "hooks/update"), 0o755);
+    const failed = await hedge(["hub", "here"]);
+    expect(failed.code).toBe(1);
+    expect(failed.output).toEndWith(`both have changes the other lacks. ${mayHold(profile)} If git names another cause above, fix it first. Then ${drop(profile)}.`);
+    expect((await pushed()).hub).toBeUndefined();
+
+    rmSync(join(remote, "hooks/update"));
+    await spawnGit(profile, "reset", "-q", "--keep", "@{upstream}");
+    expect((await hedge(["hub", "here"])).code).toBe(1);
+    expect((await pushed()).hub).toBe("hub-1");
     await spawnGit(profile, "reset", "-q", "--keep", "@{upstream}");
     expect(await hedge(["hub", "here"])).toEqual({ code: 1, output: namedNotHub(profile) });
     expect((await hedge(["apply"])).code).toBe(0);

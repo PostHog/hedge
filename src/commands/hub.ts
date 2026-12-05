@@ -73,7 +73,7 @@ function failedPushGuidance(dir: string, name: string, upstream: string, failure
   const reason = behind ? failure.slice(0, -pullHint.length) : failure.replace(/ Fix that, then try again\.$/, "");
   const mayHold = `The push failed, but the remote may hold the commit anyway, because git can report a failure after the remote takes a push. ${dir} holds a commit that names ${name} the hub. See it with ${git} log ${quote(`${upstream}..HEAD`)}.`;
   const drop = `drop the commit with ${git} reset --keep @{upstream}, which also takes its changes out of the files, and run hedge hub here again, which pulls the remote and checks the hub again`;
-  if (behind) return `${reason} ${mayHold} Then ${drop}.`;
+  if (behind) return `${reason} ${mayHold} If git names another cause above, fix it first. Then ${drop}.`;
   return `${reason} ${mayHold} Then take one of two ways out: ${drop}; or fix what stopped the push, push the commit with ${git} push, and run hedge apply, which saves the hub role.`;
 }
 
