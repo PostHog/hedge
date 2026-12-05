@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse, stringify } from "smol-toml";
 import { tempDirs } from "../../../../src/testing/git.ts";
-import { codexProviderTable } from "../../../../src/adapters/provider-config/proxy-route.ts";
+import { codexProviderTable, macCodexProviderTable } from "../../../../src/adapters/provider-config/proxy-route.ts";
 import { costCommand } from "../../../hub/lib/cost/collect.ts";
 import type { ModelRow } from "../../../base/lib/models.ts";
 import { AnalystFailure, modelAsk } from "./analyze.ts";
@@ -89,6 +89,14 @@ test("each Dream Codex launch reads the route again, so a route removed during a
   writeFileSync(join(home, ".codex/config.toml"), stringify({ model: "codex-small", model_provider: "openai" }));
   expect(await ask("input", home)).toEqual({ done: true });
   expect(Object.keys(configOf(codex.argv())).filter((key) => key.startsWith("model_provider"))).toEqual([]);
+});
+
+test("on a Mac beside the hub, a Dream Codex run passes on the Mac's own route, whose key command checks the proxy before it prints the key", async () => {
+  const macRoute = { model_provider: "hedge-proxy", model_providers: { "hedge-proxy": macCodexProviderTable } };
+  const home = machine({ codex: macRoute });
+  const codex = fakeCodex(fixture("codex-answered").replace("THREAD_ID", fakeId()));
+  expect(await modelAsk(lookup, home, codex.env, boundedSpawn(), "prompt", {})("input", home)).toEqual({ done: true });
+  expect(configOf(codex.argv())).toMatchObject(macRoute);
 });
 
 test("a failed Dream Codex run still writes its session, and names the error of the failed turn Codex reported in its events", async () => {

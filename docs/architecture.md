@@ -112,7 +112,11 @@ flowchart LR
   as an item with no `roles`, `roles` that name `hub`, or an elected
   `oncePerHedge` item. `notOnHub` leaves out only the machine that is the
   hub. A solo machine, which has no hub, still plans the item when its
-  other scopes match.
+  other scopes match. `"besideHub": true` leaves out the hub too, and
+  keeps the item only on a member that the profile lists beside a hub it
+  names. A Mac counts only once the profile's `systems` records it as
+  `darwin`, the same test that gives it a hub tunnel. The Mac's proxy route
+  uses it.
 - **Node facts for a `pack.ts`.** `MachineRole` mixes three questions. A
   `pack.ts` asks them apart: `os`, `isHub`, and `name`.
 
@@ -269,7 +273,9 @@ and Hedge does not wrap it in a unit.
   beside its hub, and records as `darwin` in `systems`, is a Mac member:
   its launchd agent dials the hub with plain `ssh -L` instead. A Mac that
   has a Coder tunnel keeps it until the person moves it with
-  `hedge hub-tunnel remove`, then `hedge hub-tunnel install`. The hub opens
+  `hedge hub-tunnel remove`, then `hedge hub-tunnel install`. While
+  own-account balancing is on, either tunnel also forwards the model proxy
+  port, 8317, and a Mac needs its tunnel for that port alone. The hub opens
   no tunnel to a Mac member, and a Mac member gets no `hub-forward`, which
   is for Linux nodes only. v1 supports one topology
   in full: a Linux hub and Linux devboxes. **The node dials the hub with
@@ -364,6 +370,26 @@ and Hedge does not wrap it in a unit.
     person: its check exits 4, so apply shows the check's `To do:`, which
     names the hub step that adds a subscription, and not a `Fix:`. The first apply whose probe passes writes both keys
     again. Between applies nothing changes the route.
+  - *A Mac has no fallback:* a Mac member of a profile that names a hub gets its
+    own copy of the route, scoped `roles: ["mac"]` and `besideHub`, with no
+    `after`. So `hedge apply` writes it whether or not the proxy answers,
+    and Claude Code and Codex there never fall back to the Mac's own
+    sign-in. Its key helper is `hedge cli-proxy key`, not `cat`: it prints
+    the key only once the proxy answers with it, and otherwise exits 1 with
+    one line on standard error that says what is missing and how to fix
+    it, without the key. Each agent then stops with that line. The Mac's own
+    checks, `cli-proxy-mac` and `cli-proxy-mac-codex`, say the same in
+    `hedge doctor`. The hub never dials a Mac, so a Mac fetches its key
+    itself: `ssh -x -o ForwardAgent=no -o ClearAllForwardings=yes <hub>
+    'cat "$HOME/.config/hedge/cli-proxy.key"' | hedge cli-proxy connect`, which the hub's `hedge cli-proxy doctor`
+    prints for each Mac member. `hedge cli-proxy disconnect` refuses on such
+    a Mac: only turning the workflow off takes the route away. `wholeRoutes`
+    counts a route part as gone only when no entry for its key is left, so
+    the Mac's copy and the Linux one never take each other out. The Mac's
+    tunnel is the `hub-tunnel` step of Hub links. While Hub links is off and
+    balancing is on, the Mac keeps the route and has no tunnel, so its
+    agents stop; the check `hub-tunnel-proxy`, scoped `unless:
+    ["linked-hub"]`, says to turn Hub links on.
   *Reason:* today the adapter writes the keys and then a step removes them
   (`route`, `packs/hub/lib/cli-proxy.ts:198-204`): two writers of one key.
 

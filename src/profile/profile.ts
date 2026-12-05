@@ -231,6 +231,8 @@ export const isMember = (profile: Pick<Profile, "devboxes">, machine: MachineFil
 
 export const isMacMember = (profile: Pick<ProfileFile, "hub" | "devboxes" | "systems">, name: string) => name !== profile.hub && Boolean(profile.devboxes?.includes(name)) && profile.systems?.[name] === "darwin";
 
+export const besideTheHub = (profile: Pick<ProfileFile, "hub" | "devboxes" | "systems">, name: string | undefined, os: Os) => Boolean(profile.hub) && name !== undefined && (os === "darwin" ? isMacMember(profile, name) : name !== profile.hub && Boolean(profile.devboxes?.includes(name)));
+
 export const linuxMembers = (profile: Pick<ProfileFile, "hub" | "devboxes" | "systems">) => (profile.devboxes ?? []).filter((name) => !isMacMember(profile, name));
 
 export const macNodeHub = (profile: Pick<ProfileFile, "hub" | "devboxes" | "systems">, name: string | undefined) => (name !== undefined && isMacMember(profile, name) ? profile.hub : undefined);

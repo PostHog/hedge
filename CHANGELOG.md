@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+### A Mac beside a hub uses the hub's model proxy, with no fallback
+
+- While own-account balancing is on, Claude Code and Codex on a Mac member
+  go through the hub's model proxy. A Mac member is a Mac that the profile
+  lists beside the hub it names, with `darwin` in `systems`. `hedge apply`
+  writes the route whether or not the proxy answers, and never falls back
+  to the Mac's own sign-in. With balancing off, no hub named, or a Mac the
+  profile does not list that way, the Mac gets no proxy settings, and the
+  next `hedge apply` removes Hedge's.
+- The Mac's hub tunnel forwards port 8317 beside the gateway and the relay,
+  over plain SSH and over a Coder tunnel it keeps, and stays while only the
+  proxy needs it. The tunnel belongs to Hub links: while Hub links is off,
+  the Mac has none, its agents stop, and the check `hub-tunnel-proxy` says
+  to turn Hub links on.
+- On the Mac, the key command is `hedge cli-proxy key`. While the proxy does
+  not answer, refuses the key, or the Mac has no key, it exits 1 with one
+  line that says so and how to fix it, without the key, and the agent stops
+  with that line. `hedge doctor` names the same through the checks
+  `cli-proxy-mac` and `cli-proxy-mac-codex`.
+- A Mac fetches its key from the hub over SSH itself:
+  `ssh -x -o ForwardAgent=no -o ClearAllForwardings=yes <hub> 'cat "$HOME/.config/hedge/cli-proxy.key"' | hedge cli-proxy connect`.
+  The hub's `hedge cli-proxy doctor` prints it for each Mac member.
+  `hedge cli-proxy disconnect` refuses on such a Mac.
+- A pack item can say `"besideHub": true`: it lands only on a member that
+  the profile lists beside the hub it names, a Mac only once recorded
+  `darwin`, and never on the hub itself.
+- The hub, the devboxes, and boxes keep their routes, checks, and fallback
+  as before.
+
 ### A pack command with an engine command's name no longer stops Hedge
 
 - When a pack ships a command with the name of an engine command, such as

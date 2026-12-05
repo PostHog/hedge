@@ -257,6 +257,8 @@ describe("loadPacks", () => {
     const human = [{ id: "trust", say: "Trust the hub", probe: ["trusted"], roles: ["devbox"], notOnHub: true }];
     await expect(loadPacks(sourceWith({ base: { ...base, human, steps: [{ id: "tunnel", run: ["tunnel"], after: "trust", roles: ["devbox"], notOnHub: true }] } }))).resolves.toHaveLength(1);
     await expect(loadPacks(sourceWith({ base: { ...base, human, steps: [{ id: "tunnel", run: ["tunnel"], after: "trust", roles: ["devbox"] }] } }))).rejects.toThrow("steps tunnel: runs where its human step trust does not; give it the same notOnHub");
+    await expect(loadPacks(sourceWith({ base: { ...base, human: [{ ...human[0], besideHub: true }], steps: [{ id: "tunnel", run: ["tunnel"], after: "trust", roles: ["devbox"], notOnHub: true }] } }))).rejects.toThrow("steps tunnel: runs where its human step trust does not; give it the same besideHub");
+    await expect(loadPacks(sourceWith({ base: { ...base, human, steps: [{ id: "tunnel", run: ["tunnel"], after: "trust", roles: ["devbox"], besideHub: true }] } }))).resolves.toHaveLength(1);
     const anywhere = [{ ...human[0], notOnHub: false }];
     for (const notOnHub of [undefined, false, true]) await expect(loadPacks(sourceWith({ base: { ...base, human: anywhere, steps: [{ id: "tunnel", run: ["tunnel"], after: "trust", roles: ["devbox"], ...(notOnHub === undefined ? {} : { notOnHub }) }] } }))).resolves.toHaveLength(1);
   });
@@ -299,6 +301,8 @@ describe("loadPacks", () => {
       [{ steps: [{ id: "cli", run: ["true"], plans: ["gemini"] }] }, "steps cli: plans must list claude, codex, or both"],
       [{ jobs: [{ ...base.jobs[0], oncePerHedge: "yes" }] }, "oncePerHedge must be true or false"],
       [{ steps: [{ id: "cli", run: ["true"], notOnHub: "yes" }] }, "notOnHub must be true or false"],
+      [{ config: [{ provider: "claude", key: "model", value: "opus", besideHub: "yes" }] }, "besideHub must be true or false"],
+      [{ served: [{ id: "api", port: 4600, health: "/health", besideHub: true }] }, "a served service runs on the hub, so it takes no besideHub"],
       [{ config: [{ provider: "codex", key: "mcp_servers.x", value: {}, whenServed: "no-slash" }] }, "whenServed must name a served service as pack/id"],
       [{ served: [{ id: "api", port: 4600, health: "/health", roles: ["hub"], notOnHub: true }] }, "a served service runs on the hub, so it takes no notOnHub"],
       [{ files: [{ path: "hook.ts" }] }, "files [0]: needs a path and a target"],
