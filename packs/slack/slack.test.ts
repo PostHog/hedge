@@ -54,6 +54,19 @@ function processes(answers: (argv: string[], input?: string) => { code: number; 
   return { calls, run };
 }
 
+async function boxBelowTheFloor() {
+  const t3 = await t3Server();
+  const answers: string[] = [];
+  const receive = async (input: string) => {
+    const deps = commandDeps(temp.make("box-home-"), { threads: t3Threads(models, { home: t3.home }), freeBytes: gigabytes(3), readStdin: async () => input });
+    const code = await slackTrigger(["launch"], deps);
+    answers.push(deps.printed.at(-1)!);
+    return { code, stdout: `${deps.printed.at(-1)}\n`, stderr: "" };
+  };
+  const launched = () => t3.rpcCalls.filter((call) => call.tag === "orchestration.launchThread").map((call) => (call.payload as { commandId: string }).commandId);
+  return { receive, answers, launched };
+}
+
 function slackStub(thread: Message[]) {
   const stub = startSlackStub(thread, ownerId);
   stops.push(stub.stop);
@@ -908,50 +921,45 @@ describe("a launch that fails", () => {
   });
 
   test("on a box, a retry after a lost box answer checks the box's room again, even when an earlier try said it reached T3", async () => {
-    const answers = [
-      { code: 1, stdout: `${JSON.stringify({ failed: "T3 did not answer", reachedT3: true })}\n` },
+    const box = await boxBelowTheFloor();
+    const lostOrTimedOut = [
+      { code: 1, stdout: `${JSON.stringify({ failed: "T3 did not answer", reachedT3: true })}\n`, stderr: "" },
       { code: 255, stdout: "", stderr: "Connection to box-8 closed by remote host.\n" },
-      { code: 0, stdout: `${JSON.stringify({ threadId: "thread-on-box" })}\n` },
     ];
-    const hedge = processes((argv) => {
-      if (argv.slice(1).join(" ") === "box spawn") return { code: 0, stdout: "box-8 env-box-8\n" };
-      if (argv[2] === "run") return answers.shift();
-      return undefined;
-    });
     const { deps, later } = rig([]);
-    deps.launch = launchOnBox("/opt/fleet-engine/hedge", hedge.run);
+    deps.launch = launchOnBox("/opt/fleet-engine/hedge", async (argv, input) => {
+      if (argv.slice(1).join(" ") === "box spawn") return { code: 0, stdout: "box-8 env-box-8\n", stderr: "" };
+      return lostOrTimedOut.shift() ?? (await box.receive(input!));
+    });
     await handleTrigger({ kind: "message", channel: "C1", ts: "1.1" }, deps);
     later(60_000);
     await retryPending(deps);
     later(60_000);
     await retryPending(deps);
-    const sent = hedge.calls.filter((call) => call.argv[2] === "run").map((call) => JSON.parse(call.input!));
-    expect(sent.map((request) => request.replay)).toEqual([undefined, true, undefined]);
+    expect(box.answers).toEqual([expect.stringContaining("below the 25G floor")]);
+    expect(box.launched()).toEqual([]);
   });
 
   test("on a box, a launch an older hub sent before it stopped checks the new box's room on the retry, and replays once the box says it reached T3", async () => {
-    const answers = [
-      { code: 1, stdout: `${JSON.stringify({ failed: "T3 did not answer", reachedT3: true })}\n` },
-      { code: 0, stdout: `${JSON.stringify({ threadId: "thread-on-box" })}\n` },
+    const box = await boxBelowTheFloor();
+    const transport = [
+      (input: string) => box.receive(input),
+      async () => ({ code: 1, stdout: `${JSON.stringify({ failed: "T3 did not answer", reachedT3: true })}\n`, stderr: "" }),
+      (input: string) => box.receive(input),
     ];
-    const hedge = processes((argv) => {
-      if (argv.slice(1).join(" ") === "box spawn") return { code: 0, stdout: "box-9 env-box-9\n" };
-      if (argv[2] === "run") return answers.shift();
-      return undefined;
-    });
     const { deps, later } = rig([]);
     mkdirSync(dirname(deps.statePath), { recursive: true });
     writeFileSync(deps.statePath, readFileSync(join(import.meta.dir, "fixtures/box-launch-at-call-before-dispatch-field.json")));
-    deps.launch = launchOnBox("/opt/fleet-engine/hedge", hedge.run);
-    later(60_000);
-    await retryPending(deps);
-    later(60_000);
-    await retryPending(deps);
-    const sent = hedge.calls.filter((call) => call.argv[2] === "run").map((call) => JSON.parse(call.input!));
-    expect(sent.map((request) => [request.commandId, request.replay])).toEqual([
-      ["b833f4bc-7057-4f66-816b-4feb20850732", undefined],
-      ["b833f4bc-7057-4f66-816b-4feb20850732", true],
-    ]);
+    deps.launch = launchOnBox("/opt/fleet-engine/hedge", async (argv, input) => {
+      if (argv.slice(1).join(" ") === "box spawn") return { code: 0, stdout: "box-9 env-box-9\n", stderr: "" };
+      return transport.shift()!(input!);
+    });
+    for (let attempt = 0; attempt < 3; attempt++) {
+      later(60_000);
+      await retryPending(deps);
+    }
+    expect(box.answers).toEqual([expect.stringContaining("below the 25G floor"), JSON.stringify({ threadId: "thread-1", url: "https://app.t3.codes/threads/env-here/thread-1" })]);
+    expect(box.launched()).toEqual(["b833f4bc-7057-4f66-816b-4feb20850732"]);
   });
 
   test("on a box, a launch whose answer was lost all day starts again when the owner marks it more than 31 days later", async () => {
