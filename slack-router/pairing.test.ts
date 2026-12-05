@@ -341,6 +341,21 @@ describe("the exchange with Slack", () => {
     expect((await hub.next()).type).toBe("paired");
   });
 
+  test("a wall clock stepped forward eight seconds during the exchange does not cut it short", async () => {
+    const one = router();
+    const { hub, state } = await registeredHub(one);
+    const held = one.slackApi.holdNext();
+    const pending = callback(one, { code: one.slackApi.approve(person.team, person.user).code, state });
+    await held.exchangeArrived;
+    one.clock.time += 8_000;
+    one.clock.advance(1);
+    held.release();
+    const page = await pending;
+    expect(page.status).toBe(200);
+    hub.typeCode((await readPage(await page.text())).code);
+    expect((await hub.next()).type).toBe("paired");
+  });
+
   test("the hourly counts name how each sign-in ended, and never who signed in", async () => {
     const one = router();
     const slow = await registeredHub(one);
@@ -360,6 +375,46 @@ describe("the exchange with Slack", () => {
     one.clock.advance(60 * 60_000);
     expect(JSON.parse(one.logs[0] ?? "{}")).toMatchObject({ signIns: { slackSlow: 1, notAllowed: 1, signedIn: 1, paired: 1 } });
     expect(one.logs.join("\n")).not.toContain("U00000000");
+  });
+
+  test("the hourly counts name a declined sign-in, a code Slack did not confirm, other scopes and Slack's 429", async () => {
+    const one = router();
+    expect((await callback(one, { error: "access_denied", state: (await registeredHub(one)).state })).status).toBe(400);
+    expect((await callback(one, { code: "a-code-slack-never-issued", state: (await registeredHub(one)).state })).status).toBe(502);
+    const extra = one.slackApi.approve(person.team, person.user, ["reactions:read", "chat:write", "files:read"]);
+    expect((await callback(one, { code: extra.code, state: (await registeredHub(one)).state })).status).toBe(403);
+    const busy = await registeredHub(one);
+    one.slackApi.answerNext(429, { ok: false, error: "ratelimited" });
+    expect((await callback(one, { code: "any", state: busy.state })).status).toBe(503);
+    one.clock.advance(60 * 60_000);
+    expect(JSON.parse(one.logs[0] ?? "{}").signIns).toEqual({ declined: 1, slackUnconfirmed: 1, otherScopes: 1, slackBusy: 1 });
+  });
+
+  test("a sign-in that Slack confirms after its registration expired counts as no outcome", async () => {
+    const one = router();
+    const { state } = await registeredHub(one);
+    const held = one.slackApi.holdNext();
+    const pending = callback(one, { code: one.slackApi.approve(person.team, person.user).code, state });
+    await held.exchangeArrived;
+    one.clock.time += 10 * 60_000;
+    held.release();
+    expect((await pending).status).toBe(400);
+    one.clock.advance(60 * 60_000);
+    expect(JSON.parse(one.logs[0] ?? "{}").signIns).toEqual({});
+  });
+
+  test("an exchange cancelled because its hub closed counts as no outcome", async () => {
+    const one = router();
+    const { hub, state } = await registeredHub(one);
+    const held = one.slackApi.holdNext();
+    const pending = callback(one, { code: one.slackApi.approve(person.team, person.user).code, state });
+    await held.exchangeArrived;
+    await hub.close();
+    await held.exchangeAborted;
+    expect((await pending).status).toBe(400);
+    held.release();
+    one.clock.advance(60 * 60_000);
+    expect(JSON.parse(one.logs[0] ?? "{}").signIns).toEqual({});
   });
 
   test("an answer whose body stalls past eight seconds gets the same error page as a slow answer", async () => {

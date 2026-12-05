@@ -25,7 +25,7 @@ describe("the Slack app manifest", () => {
     expect(settings.socket_mode_enabled).toBe(false);
   });
 
-  test.each([[[]], [["http://router.example"]], [["https://router.example/?a=1"]], [["https://router.example/#a"]], [["https://example.org/router"]], [["router.example"]], [["https://user:password@router.example"]], [["https://user@router.example"]]])("refuses %p and says how to call it", async (args) => {
+  test.each([[[]], [["http://router.example"]], [["https://router.example/?a=1"]], [["https://router.example/#a"]], [["https://example.org/router"]], [["router.example"]], [["https://user:password@router.example"]], [["https://user@router.example"]], [["https://router.example/prefix/.."]], [["https://router.example/."]]])("refuses %p and says how to call it", async (args) => {
     const { exit, stdout, stderr } = await run(...args);
     expect([exit, stdout]).toEqual([1, ""]);
     expect(stderr).toStartWith("usage: bun manifest.ts https://<router host>");
