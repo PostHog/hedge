@@ -256,11 +256,11 @@ function manySessions(count: number) {
   const at = Date.now() - 1000;
   const rows = Array.from({ length: count }, (_, index) => ({ at, provider: "claude", session: `session-${index}`, repo: "example/product" }));
   writeFileSync(join(dir, `${new Date(at).toISOString().slice(0, 10)}.jsonl`), rows.map((row) => `${JSON.stringify(row)}\n`).join(""));
-  return Bun.spawn(["bun", join(engine, "hub/commands/cost.ts"), "sessions", "--since", new Date(at - 1000).toISOString()], { env: { PATH: process.env.PATH, HOME: home }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  return { cmd: ["bun", join(engine, "hub/commands/cost.ts"), "sessions", "--since", new Date(at - 1000).toISOString()], env: { PATH: process.env.PATH, HOME: home }, stdin: "ignore" as const, stderr: "pipe" as const };
 }
 
 test("hedge cost sessions writes its whole answer to a pipe before it exits", async () => {
-  const child = manySessions(20_000);
+  const child = Bun.spawn({ ...manySessions(20_000), stdout: "pipe" });
   const [stdout, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
   expect(code).toBe(0);
   expect(stdout.length).toBeGreaterThan(65_536);
@@ -268,10 +268,18 @@ test("hedge cost sessions writes its whole answer to a pipe before it exits", as
 });
 
 test("hedge cost sessions exits 0 when its reader closes the pipe early", async () => {
-  const child = manySessions(20_000);
+  const child = Bun.spawn({ ...manySessions(20_000), stdout: "pipe" });
   const reader = child.stdout.getReader();
   expect((await reader.read()).done).toBe(false);
   await reader.cancel();
   const [stderr, code] = await Promise.all([new Response(child.stderr).text(), child.exited]);
   expect({ code, stderr }).toEqual({ code: 0, stderr: "" });
+});
+
+test.skipIf(!existsSync("/dev/full"))("hedge cost sessions fails when stdout cannot take its answer", async () => {
+  const child = Bun.spawn({ ...manySessions(20_000), stdout: Bun.file("/dev/full") });
+  const [stderr, code] = await Promise.all([new Response(child.stderr).text(), child.exited]);
+  expect(code).toBe(1);
+  expect(stderr).toContain("hedge cost: ");
+  expect(stderr).toContain("ENOSPC");
 });
