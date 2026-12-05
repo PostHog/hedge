@@ -1,7 +1,8 @@
 import { normalized, t3ThreadWords, type HeardAnswer, type ThreadWord, type ThreadWords } from "./proof-answers.ts";
 import { renderReport } from "./decision-report.ts";
 import { laneSecretLines } from "../../hub/lib/secret-lane-source.ts";
-import { readPullRequest, runIn } from "./pr-ci.ts";
+import { ciOf, readPullRequest, runIn } from "./pr-ci.ts";
+import { t3OverrideTrail, trailProblem, type FinalAnswer } from "./gate-override.ts";
 import { gapKind, refuseInstructionQuote, usedAnswer } from "./proof.ts";
 import { commandModes, t3Threads, type Modes, type ReadThreads } from "./mode.ts";
 import {
@@ -11,14 +12,14 @@ import {
 
 export type DecisionContext = {
   home: string; cwd: string; env: Env; print: (text: string) => void; now?: () => Date;
-  threadWords?: ThreadWords; ssh?: Ssh; pendingCard?: (thread: string) => Promise<boolean>; threads?: ReadThreads; modes?: Modes;
+  threadWords?: ThreadWords; ssh?: Ssh; pendingCard?: (thread: string) => Promise<boolean>; threads?: ReadThreads; modes?: Modes; finalAnswer?: FinalAnswer;
 };
 
 export const modesOf = (context: DecisionContext): Modes => context.modes ?? commandModes(context.env, () => ledgerOf(context).read(), context.threads ?? t3Threads(context.home));
 
 const usage = `Usage:
   hedge decision record --mark 👤|👍 --class <class> --pr <owner/repo#n>... [--kind <kind>...] [--thread <id>] [--message <id> | --words '<date> "<the user's words>"'] [--condition <text>] [--keep-owed]
-  hedge decision record --mark 🤖 --class <class> --pr <owner/repo#n>... --question <q> --answer <a> --rejected <option> --reason <why> [--kind <kind>...] [--condition <text>] [--thread <id>] [--link <side-fix thread>]
+  hedge decision record --mark 🤖 --class <class> --pr <owner/repo#n>... --question <q> --answer <a> --rejected <option> --reason <why> [--kind <kind>...] [--condition <text>] [--thread <id>] [--link <side-fix or check thread>]
   hedge decision list [--pr <owner/repo#n>] [--class <class>] [--live]
   hedge decision void <id> --reason <why its condition no longer holds>
   hedge decision reverse <id> --words '<date> "<the user's words>"' --thread <id> [--message <id>]
@@ -39,8 +40,12 @@ keeps them owed whatever an agent decides. A decision of the user's takes the ti
 hedge proof gap before you ask, since a judge gap counts only answers given after it was recorded. --condition names
 what must stay true at HEAD; the judge checks it. Classes: ${askClasses.join(", ")}.
 With --class merge --kind ${gateOverride} and --condition '<full head sha>: <incident and why>', the user's 👤 answer
-lets the merge gate pass that one PR at that head without a hedge proof gate pass; a push leaves it behind. Only 👤
-records it. With --class merge and --condition '<full head sha>: merge card', the user's 👤 choice of "${mergeCardChoice}"
+lets the merge gate pass that one PR at that head without a hedge proof gate pass; a push leaves it behind. In a
+thread that runs in mode full, the agent records it itself with --mark 🤖, --condition '<full head sha>: <why>' and
+--link with the T3 thread of an independent check: a thread this thread started, on the model family that did not
+write the PR, whose final answer names the full head. Record it only at the PR's head on GitHub and over green CI.
+The merge gate counts a 🤖 override only at its head, only in the thread that recorded it, and only while that
+thread runs in mode full; it reads the check thread again. Modes auto and supervised refuse it: ask the user. With --class merge and --condition '<full head sha>: merge card', the user's 👤 choice of "${mergeCardChoice}"
 on a merge card, which asks exactly "Merge [<owner/repo>#<n>](https://github.com/<owner/repo>/pull/<n>) at <full head sha>?",
 lifts the hold on each gap an agent accepted that the card adds as " An agent accepted <decisions>.", each named as the
 hook's refusal does, its id with every proof kind it accepts, such as d-1a2b3c4d for live-run/prod-shape. It lifts the hold only in the T3 thread that asked it, so record it there, and merge
@@ -64,7 +69,7 @@ takes the time they wrote them. The decision then prints as 👤 with their word
 and counts no more at the gate or in list --live; decide or ask again. Once the reversal holds, reverse writes a void
 too, so an older Hedge stops counting the decision; when the hub drops that void, run the same command again. It
 refuses the user's keep-owed, as void does, and a voided decision.
-record --mark 🤖 --class scope takes --link with the T3 thread a side fix started in.
+record --mark 🤖 --class scope takes --link with the T3 thread a side fix started in, and a 🤖 gate override the thread of its check.
 report prints the lane's end-of-run report in Markdown, in five sections: still yours (unaccepted gaps on critical
 heads first, judge gaps too, a question card that waits in --thread, PRs whose proofs it cannot read, PRs that no
 gate has judged at their HEAD with their current proofs, open PRs whose proofs do not pass as read now, then open
@@ -203,9 +208,12 @@ function checkMergeCard(scope: Scope, mark: string) {
   if (scope.prs.length !== 1) throw new Error("A merge card covers one PR at one head: pass one --pr");
 }
 
+const isOverride = ({ class: decisionClass, kinds }: Pick<Scope, "class" | "kinds">) => decisionClass === "merge" && kinds?.includes(gateOverride) === true;
+const usersOverride = (ref: string) => `hedge decision record --mark 👤 --class merge --kind ${gateOverride} --pr ${ref} --condition '<full head sha>: <incident and why>'`;
+
 function checkOverride({ class: decisionClass, prs, kinds, condition }: Scope, mark: string) {
-  if (decisionClass !== "merge" || !kinds?.includes(gateOverride)) return;
-  if (mark !== "👤") throw new Error("A gate override is the user's own answer on a question card: record it with --mark 👤. An agent never overrides the merge gate");
+  if (!isOverride({ class: decisionClass, kinds })) return;
+  if (mark !== "👤" && mark !== "🤖") throw new Error("A gate override is the user's own answer on a question card, recorded with --mark 👤, or in a thread that runs in mode full the agent's own decision, recorded with --mark 🤖");
   if (prs.length !== 1) throw new Error("A gate override covers one PR at one head: pass one --pr");
   if (!condition || !overrideCondition.test(condition)) throw new Error("A gate override needs --condition '<full 40-character head sha>: <the incident and why it cannot wait for the gate>'");
 }
@@ -333,23 +341,44 @@ export async function decideAlone(input: AgentDecision, context: DecisionContext
   for (const [name, value] of Object.entries({ "--question": input.question, "--answer": input.answer, "--rejected": input.rejected, "--reason": input.reason })) {
     if (!value.trim()) throw new Error(`An agent decision needs ${name}`);
   }
+  if (isOverride(input)) await refuseOutsideFull(input.prs, context);
   const supervised: PrRef[] = [];
   for (const ref of input.prs) if ((await context.modes(ref.repository)).mode === "supervised") supervised.push(ref);
   if (supervised.length) throw new Error(`${supervised.map(refText).join(", ")}: the thread runs in mode supervised (hedge mode show), where an agent decides nothing alone. Ask the user with your question tool`);
   const thread = context.env.T3CODE_THREAD_ID;
   if (!thread) throw new Error("An agent decision needs this lane's T3 thread: T3CODE_THREAD_ID is unset, so Hedge cannot tell whose mode lets the agent decide. Run it in the lane's T3 thread");
   if (input.thread !== undefined && !sameThread(input.thread, thread)) throw new Error(`--thread ${input.thread} is not this thread, ${thread}: an agent decides only in the thread it runs in, by that thread's mode. Drop --thread`);
-  if (input.link !== undefined && input.class !== "scope") throw new Error("--link belongs to a scope decision: the T3 thread its side fix started in");
+  if (input.link !== undefined && input.class !== "scope" && !isOverride(input)) throw new Error("--link belongs to a scope decision, the T3 thread its side fix started in, or to a gate override, the T3 thread of its cross-family check");
   for (const ref of input.prs) {
     const body = await pullBody(ref, context).catch((error: Error) => error);
     if (body instanceof Error) throw new Error(`${refText(ref)}: hedge cannot read the PR body from GitHub (${body.message}), so it cannot tell its Tier line. Run this command again once gh reads the PR`);
     if (tierOf(body) === "ungraded") throw new Error(`${refText(ref)} is ungraded: its merge-risk callout has no Tier line at HEAD. An agent never decides alone on an ungraded PR; grade it with merge-risk, or ask the user`);
   }
+  if (isOverride(input)) await checkTrail(input, thread, context);
   return {
     id: newId(), at: at(context), class: input.class, mark: "🤖", question: input.question, answer: input.answer,
     rejected: input.rejected, reason: input.reason, scope: scopeOf(input), ...input.class === "proof-gap" ? { effect: "accept" as const } : {},
     where: { thread, machine: thisMachine(context.env), ...input.link ? { link: input.link } : {} },
   };
+}
+
+async function refuseOutsideFull(prs: PrRef[], context: DecisionContext & { modes: Modes }) {
+  for (const ref of prs) {
+    const { mode } = await context.modes(ref.repository);
+    if (mode !== "full") throw new Error(`${refText(ref)}: the thread runs in mode ${mode} (hedge mode show), and an agent overrides the merge gate only in a thread that runs in mode full. Ask the user with your question tool, naming the PR and its full head sha, with the options "${overrideChoice}" and "Keep the gate closed", and record their answer with \`${usersOverride(refText(ref))}\``);
+  }
+}
+
+async function checkTrail(input: AgentDecision, thread: string, context: DecisionContext) {
+  const [ref] = input.prs;
+  const head = { ...ref!, commit: input.condition!.slice(0, 40) };
+  const run = runIn(context.cwd, context.env);
+  const onGithub = readPullRequest(head, run).head;
+  if (onGithub !== head.commit) throw new Error(`${refText(head)} is at ${onGithub} on GitHub, not ${head.commit}: a gate override covers the PR's current head only`);
+  const ci = ciOf(context.home, head, run, context.now?.() ?? new Date(), context.env);
+  if (ci.state !== "green") throw new Error(`${refText(head)}: CI is not green at the head ${head.commit} (${ci.state}: ${ci.detail}). An agent overrides the merge gate only over green CI`);
+  const problem = await trailProblem(head, thread, input.link, t3OverrideTrail(context.home, context.threads, context.finalAnswer));
+  if (problem) throw new Error(`${refText(head)}: the gate override has no independent check at the head: ${problem}`);
 }
 
 async function record(parsed: Parsed, context: DecisionContext, ledger: Ledger) {

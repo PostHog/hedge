@@ -5,6 +5,7 @@ import { fold, gateOverride, sameThread, live, keepOpenChoice, isMergeCard, kept
 import { isTextList, latestGateResult, type GateResult } from "../../pull-requests/lib/proof.ts";
 import { grantFor, grantOf, noGrant, NoMode, t3Threads, threadMode, type Mode, type ReadThreads, type ResolvedMode } from "../../pull-requests/lib/mode.ts";
 import { normalized } from "../../pull-requests/lib/proof-answers.ts";
+import { t3FinalAnswer, t3OverrideTrail, trailProblem, type FinalAnswer } from "../../pull-requests/lib/gate-override.ts";
 import { answeredCap } from "../../base/lib/t3/index.ts";
 import { endpointOf, fieldName, ghGroups, inOrder, parseGh, values, type Gh } from "./gh.ts";
 import { aliasesIn, githubSlug, operandsOf, stackArgs } from "./git.ts";
@@ -457,6 +458,7 @@ export type GateIO = {
   mode?: (repository: string, events: LedgerEvent[]) => Promise<Mode>;
   grants?: (repository: string, events: LedgerEvent[]) => Promise<Grants>;
   login?: () => Promise<string | undefined>;
+  overrideTrail?: (decision: DecisionState, layer: Layer) => Promise<string | undefined>;
   thread?: string;
 };
 
@@ -507,6 +509,29 @@ function overrideIn(decisions: DecisionState[], layer: Layer): boolean {
   return decisions.some((decision) => overrideAt(decision, layer));
 }
 
+const agentOverrideAt = (decision: DecisionState, layer: Layer) => live(decision) && decision.class === "merge" && decision.mark === "🤖" && namesLayer(decision, layer)
+  && decision.scope.kinds?.includes(gateOverride) === true && decision.scope.condition?.startsWith(`${layer.head}:`) === true;
+
+async function agentOverrideIn(decisions: DecisionState[], layer: Layer, mode: Mode, io: GateIO, events: LedgerEvent[]): Promise<true | string | undefined> {
+  const recorded = decisions.filter((decision) => agentOverrideAt(decision, layer));
+  if (!recorded.length) return undefined;
+  const named = `the 🤖 gate override ${recorded.map((decision) => decision.id).join(", ")}`;
+  const ours = recorded.filter((decision) => io.thread !== undefined && sameThread(decision.where.thread, io.thread));
+  if (!ours.length) return `${named} counts only in thread ${recorded.map((decision) => decision.where.thread).join(", ")}, which recorded it, not in this thread`;
+  const grants = await io.grants?.(layer.repository, events) ?? { repository: noGrant };
+  if (mode !== "full" || grants.granted !== "full") return `${named} counts only while thread ${io.thread} runs in mode full, and it runs in mode ${mode === "full" ? grants.granted ?? grants.repository.mode : mode}`;
+  const pull = await io.pull(layer.repository, layer.pr);
+  if (pull && isDream(pull) && grants.own !== "full") return `${named} does not count on a dream PR unless the person granted thread ${io.thread} mode full itself, not by inheritance`;
+  if (!io.overrideTrail) return `the merge gate cannot read the check thread of ${named}`;
+  const problems: string[] = [];
+  for (const decision of ours) {
+    const problem = await io.overrideTrail(decision, layer).catch((error: Error) => `its check thread could not be read (${error.message})`);
+    if (!problem) return true;
+    problems.push(`${decision.id}: ${problem}`);
+  }
+  return `${named} does not count: ${problems.join("; ")}`;
+}
+
 const agentGap = (decision: DecisionState) => live(decision) && decision.mark === "🤖" && decision.class === "proof-gap" && decision.effect !== "keep-owed";
 const inRepository = (decision: DecisionState, repository: string) => decision.scope.prs.some((ref) => sameRepo(prRef(ref).repository, repository));
 
@@ -554,7 +579,8 @@ const heldLayer = (decisions: DecisionState[], layer: Layer, gaps: string[]) => 
 
 const gateCommand = ({ repository, pr, head }: Layer) => `hedge proof gate --repo ${repository} --pr ${pr} --commit ${head}`;
 const overrideHint = (person: string) => `For an incident fix that cannot wait for the gate, ask ${person} with the question tool, naming the PR and its full head sha, with the options "${overrideChoice}" and "Keep the gate closed", and record the answer `
-  + `with \`hedge decision record --mark 👤 --class merge --kind ${gateOverride} --pr <owner/repo#n> --condition '<full head sha>: <incident and why>'\`.`;
+  + `with \`hedge decision record --mark 👤 --class merge --kind ${gateOverride} --pr <owner/repo#n> --condition '<full head sha>: <incident and why>'\`. `
+  + `In a thread that runs in mode full, ask no one: record your own 🤖 gate override with its cross-family check thread, as \`hedge decision --help\` says.`;
 
 const heldReason = (held: string[], person: string) => `Hedge blocked this merge: an agent accepted proof gaps of ${held.join("; ")} itself, so it merges only on ${person}'s word for that head, whatever else lets it merge: own tooling or a standing merge grant. Only a thread that runs in mode full, which ${person} granted with \`hedge mode set full\`, merges it on its own decision. `
   + `Show it on a merge card: ask ${person} with the question tool, with exactly the question \`Merge [<owner/repo>#<n>](https://github.com/<owner/repo>/pull/<n>) at <full head sha>? An agent accepted <each held decision as this message names it, such as d-1a2b3c4d for live-run/prod-shape, joined by commas>.\`, with the options "${mergeCardChoice}" and "${keepOpenChoice}". Record their answer, either one, in this thread with \`hedge decision record --mark 👤 --class merge --pr <owner/repo#n> --condition '<full 40-character head sha>: merge card'\`, and merge again only after "${mergeCardChoice}". The answer lifts only the decisions its question named that way, only in the T3 thread that asked it, and a push leaves it behind; a gate pass at the new head that saw no such gap lifts the hold.`;
@@ -589,8 +615,10 @@ export async function mergeGateRisk(intent: MergeIntent, given: GateIO, person: 
         const results = resultsAt(layer);
         const mode = await modeOf(layer.repository);
         if (overrideIn(decisions, layer) || latestPassed(results, mode !== "supervised")) { hold(results, layer, mode); continue; }
+        const agent = await agentOverrideIn(decisions, layer, mode, io, events ?? []);
+        if (agent === true) continue;
         const top = layer.pr === target.pr ? "" : ` (a lower layer of ${target.repository}#${target.pr})`;
-        missing.push(`${layer.repository}#${layer.pr}${top} at ${layer.head.slice(0, 12)}: run \`${gateCommand(layer)}\``);
+        missing.push(`${layer.repository}#${layer.pr}${top} at ${layer.head.slice(0, 12)}: run \`${gateCommand(layer)}\`${agent ? ` (${agent})` : ""}`);
       }
     }
     for (const target of intent.exempt ?? []) {
@@ -730,7 +758,7 @@ export async function beforeDeadline(check: () => Promise<string | undefined>, d
   catch (error) { return `Hedge blocked this merge: the merge gate failed (${(error as Error).message}).`; }
 }
 
-export function realGateIO(home: string, env: Env, threads: ReadThreads = t3Threads(home)): GateIO {
+export function realGateIO(home: string, env: Env, threads: ReadThreads = t3Threads(home), finalAnswer: FinalAnswer = t3FinalAnswer(home)): GateIO {
   const thread = env.T3CODE_THREAD_ID || undefined;
   let own: Promise<ResolvedMode | undefined> | undefined;
   let login: Promise<unknown> | undefined;
@@ -770,6 +798,7 @@ export function realGateIO(home: string, env: Env, threads: ReadThreads = t3Thre
       repository: threadMode(undefined, { events }).of(repository),
     }),
     login: async () => (await (login ??= api("user")) as { login?: string } | undefined)?.login,
+    overrideTrail: (decision, { repository, pr, head }) => trailProblem({ repository, pr, commit: head }, decision.where.thread, decision.where.link, t3OverrideTrail(home, threads, finalAnswer)),
     thread,
   };
 }

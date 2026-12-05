@@ -52,11 +52,11 @@ test("a valued option given twice is refused before anything is recorded, so a l
   expect(ledgerDecisions(pr)).toEqual([]);
 });
 
-test("a gate override is the user's 👤 answer for one PR at one full head, with the incident and why", async () => {
+test("outside mode full a gate override is the user's 👤 answer for one PR at one full head, with the incident and why", async () => {
   const pr = await checkout();
   const head = "a".repeat(40);
   const override = (...args: string[]) => pr.decide("record", "--class", "merge", "--kind", "gate-override", "--pr", "example/product#42", ...args);
-  await expect(override("--mark", "🤖", "--condition", `${head}: incident fix now`, "--question", "q", "--answer", "a", "--rejected", "r", "--reason", "x")).rejects.toThrow("An agent never overrides the merge gate");
+  await expect(override("--mark", "🤖", "--condition", `${head}: incident fix now`, "--question", "q", "--answer", "a", "--rejected", "r", "--reason", "x")).rejects.toThrow("an agent overrides the merge gate only in a thread that runs in mode full");
   await expect(override("--mark", "👍", "--condition", `${head}: incident fix now`)).rejects.toThrow("--mark 👤");
   await expect(override("--mark", "👤")).rejects.toThrow("full 40-character head sha");
   await expect(override("--mark", "👤", "--condition", "abc123: incident fix now")).rejects.toThrow("full 40-character head sha");

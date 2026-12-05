@@ -1,0 +1,118 @@
+{
+ "thread": {
+  "id": "thread:delegated-task:command%3Amcp%3A00000000-0000-4000-8000-000000000000%3Adelegate-task%3A00000001-0000-4000-8000-000000000001",
+  "status": "completed",
+  "activeRunId": null,
+  "modelSelection": {
+   "instanceId": "codex",
+   "model": "gpt-6.2-sol",
+   "options": [
+    {
+     "id": "reasoningEffort",
+     "value": "high"
+    }
+   ]
+  },
+  "providerInstanceId": "codex",
+  "lineage": {
+   "parentThreadId": "mcp:00000002-0000-4000-8000-000000000002",
+   "relationshipToParent": "subagent",
+   "rootThreadId": "mcp:00000002-0000-4000-8000-000000000002"
+  }
+ },
+ "items": [
+  {
+   "position": 2,
+   "visibility": "local",
+   "sourceThreadId": "thread:delegated-task:command%3Amcp%3A00000000-0000-4000-8000-000000000000%3Adelegate-task%3A00000001-0000-4000-8000-000000000001",
+   "sourceItemId": "turn-item:provider:codex:native-item:msg_0123456789abcdef",
+   "item": {
+    "id": "turn-item:provider:codex:native-item:msg_0123456789abcdef",
+    "threadId": "thread:delegated-task:command%3Amcp%3A00000000-0000-4000-8000-000000000000%3Adelegate-task%3A00000001-0000-4000-8000-000000000001",
+    "runId": "run:thread:thread%3Adelegated-task%3Acommand%253Amcp%253A00000000-0000-4000-8000-000000000000%253Adelegate-task%253A00000001-0000-4000-8000-000000000001:ordinal:1",
+    "nodeId": "node:provider:codex:native-item:msg_0123456789abcdef",
+    "providerThreadId": "provider-thread:provider:codex:native-thread:pending%3Arun%3Athread%3Athread%253Adelegated-task%253Acommand%25253Amcp%25253A00000000-0000-4000-8000-000000000000%25253Adelegate-task%25253A00000001-0000-4000-8000-000000000001%3Aordinal%3A1",
+    "providerTurnId": "provider-turn:provider:codex:native-turn:00000003-0000-4000-8000-000000000003",
+    "nativeItemRef": {
+     "driver": "codex",
+     "nativeId": "msg_0123456789abcdef",
+     "strength": "strong"
+    },
+    "parentItemId": null,
+    "ordinal": 1000003,
+    "status": "completed",
+    "title": null,
+    "startedAt": "2026-12-02T04:20:56.270Z",
+    "completedAt": "2026-12-02T04:20:56.950Z",
+    "updatedAt": "2026-12-02T04:20:56.950Z",
+    "type": "assistant_message",
+    "phase": "commentary",
+    "messageId": "message:provider:codex:native-item:msg_0123456789abcdef",
+    "text": "Reading the diff of example/product#42.",
+    "streaming": false
+   }
+  },
+  {
+   "position": 29,
+   "visibility": "local",
+   "sourceThreadId": "thread:delegated-task:command%3Amcp%3A00000000-0000-4000-8000-000000000000%3Adelegate-task%3A00000001-0000-4000-8000-000000000001",
+   "sourceItemId": "turn-item:provider:codex:native-item:msg_0123456789abcdef",
+   "item": {
+    "id": "turn-item:provider:codex:native-item:msg_0123456789abcdef",
+    "threadId": "thread:delegated-task:command%3Amcp%3A00000000-0000-4000-8000-000000000000%3Adelegate-task%3A00000001-0000-4000-8000-000000000001",
+    "runId": "run:thread:thread%3Adelegated-task%3Acommand%253Amcp%253A00000000-0000-4000-8000-000000000000%253Adelegate-task%253A00000001-0000-4000-8000-000000000001:ordinal:1",
+    "nodeId": "node:provider:codex:native-item:msg_0123456789abcdef",
+    "providerThreadId": "provider-thread:provider:codex:native-thread:pending%3Arun%3Athread%3Athread%253Adelegated-task%253Acommand%25253Amcp%25253A00000000-0000-4000-8000-000000000000%25253Adelegate-task%25253A00000001-0000-4000-8000-000000000001%3Aordinal%3A1",
+    "providerTurnId": "provider-turn:provider:codex:native-turn:00000003-0000-4000-8000-000000000003",
+    "nativeItemRef": {
+     "driver": "codex",
+     "nativeId": "msg_0123456789abcdef",
+     "strength": "strong"
+    },
+    "parentItemId": null,
+    "ordinal": 1000030,
+    "status": "completed",
+    "title": null,
+    "startedAt": "2026-12-02T04:22:05.027Z",
+    "completedAt": "2026-12-02T04:22:05.063Z",
+    "updatedAt": "2026-12-02T04:22:05.063Z",
+    "type": "assistant_message",
+    "phase": "commentary",
+    "messageId": "message:provider:codex:native-item:msg_0123456789abcdef",
+    "text": "Reading the diff of example/product#42.",
+    "streaming": false
+   }
+  },
+  {
+   "position": 48,
+   "visibility": "local",
+   "sourceThreadId": "thread:delegated-task:command%3Amcp%3A00000000-0000-4000-8000-000000000000%3Adelegate-task%3A00000001-0000-4000-8000-000000000001",
+   "sourceItemId": "turn-item:provider:codex:native-item:msg_0123456789abcdef",
+   "item": {
+    "id": "turn-item:provider:codex:native-item:msg_0123456789abcdef",
+    "threadId": "thread:delegated-task:command%3Amcp%3A00000000-0000-4000-8000-000000000000%3Adelegate-task%3A00000001-0000-4000-8000-000000000001",
+    "runId": "run:thread:thread%3Adelegated-task%3Acommand%253Amcp%253A00000000-0000-4000-8000-000000000000%253Adelegate-task%253A00000001-0000-4000-8000-000000000001:ordinal:1",
+    "nodeId": "node:provider:codex:native-item:msg_0123456789abcdef",
+    "providerThreadId": "provider-thread:provider:codex:native-thread:pending%3Arun%3Athread%3Athread%253Adelegated-task%253Acommand%25253Amcp%25253A00000000-0000-4000-8000-000000000000%25253Adelegate-task%25253A00000001-0000-4000-8000-000000000001%3Aordinal%3A1",
+    "providerTurnId": "provider-turn:provider:codex:native-turn:00000003-0000-4000-8000-000000000003",
+    "nativeItemRef": {
+     "driver": "codex",
+     "nativeId": "msg_0123456789abcdef",
+     "strength": "strong"
+    },
+    "parentItemId": null,
+    "ordinal": 1000049,
+    "status": "completed",
+    "title": null,
+    "startedAt": "2026-12-02T04:23:10.597Z",
+    "completedAt": "2026-12-02T04:23:11.914Z",
+    "updatedAt": "2026-12-02T04:23:11.914Z",
+    "type": "assistant_message",
+    "phase": "final_answer",
+    "messageId": "message:provider:codex:native-item:msg_0123456789abcdef",
+    "text": "No blocker or major at HEAD_SHA. Checked HEAD_SHA.",
+    "streaming": false
+   }
+  }
+ ]
+}

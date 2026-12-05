@@ -8,6 +8,7 @@ import { proofCommand, type ProofContext } from "./proof-cli.ts";
 import type { ThreadWord, ThreadWords } from "./proof-answers.ts";
 import type { Mode, ReadThreads } from "./mode.ts";
 import { decisionCommand } from "./decision-cli.ts";
+import type { FinalAnswer } from "./gate-override.ts";
 import { ledgerPath, type ModeGrant, type RepoGrant, type Ssh, type SshResult } from "./decision-ledger.ts";
 
 const fixtures: string[] = [];
@@ -224,7 +225,7 @@ printf '{"number":42,"url":"https://github.com/example/product/pull/42","baseRef
     return words;
   };
   const reader: { words?: ThreadWords } = { words: threadWords };
-  const t3: { threads: ReadThreads } = { threads: async () => [{ id: "thread-1", title: "thread-1", projectId: "product", status: "idle" }] };
+  const t3: { threads: ReadThreads; finalAnswer: FinalAnswer } = { threads: async () => [{ id: "thread-1", title: "thread-1", projectId: "product", status: "idle" }], finalAnswer: async () => undefined };
   const hub: { ssh?: Ssh } = {};
   const pendingCards = new Set<string>();
   const panel: { lostWorkers: boolean; onPause?: (ms?: number) => Promise<void>; beforeWorker?: () => Promise<void> } = { lostWorkers: false };
@@ -253,7 +254,7 @@ printf '{"number":42,"url":"https://github.com/example/product/pull/42","baseRef
   const hedgeAs = (pid: number, ...args: string[]) => hedgeAt(repository, pid, args);
   const decideIn = async (cwd: string, ...args: string[]) => {
     const lines: string[] = [];
-    const code = await decisionCommand(args, { home, cwd, env, print: (line) => lines.push(line), now: () => clock.now, threadWords: reader.words, ssh: hub.ssh, pendingCard: async (thread) => pendingCards.has(thread), threads: () => t3.threads() });
+    const code = await decisionCommand(args, { home, cwd, env, print: (line) => lines.push(line), now: () => clock.now, threadWords: reader.words, ssh: hub.ssh, pendingCard: async (thread) => pendingCards.has(thread), threads: () => t3.threads(), finalAnswer: (thread) => t3.finalAnswer(thread) });
     return { code, output: lines.join("\n") };
   };
   const decide = (...args: string[]) => decideIn(repository, ...args);
@@ -452,7 +453,7 @@ const person = "the person who runs this machine";
 const short = (sha: string) => sha.slice(0, 12);
 export const layer = ({ repository, pr }: Target, head: string) => `${repository}#${pr} at ${short(head)}`;
 export const heldText = (held: string) => `Hedge blocked this merge: an agent accepted proof gaps of ${held} itself, so it merges only on ${person}'s word for that head, whatever else lets it merge: own tooling or a standing merge grant. Only a thread that runs in mode full, which ${person} granted with \`hedge mode set full\`, merges it on its own decision. Show it on a merge card: ask ${person} with the question tool, with exactly the question \`Merge [<owner/repo>#<n>](https://github.com/<owner/repo>/pull/<n>) at <full head sha>? An agent accepted <each held decision as this message names it, such as d-1a2b3c4d for live-run/prod-shape, joined by commas>.\`, with the options "Merge" and "Keep it open". Record their answer, either one, in this thread with \`hedge decision record --mark 👤 --class merge --pr <owner/repo#n> --condition '<full 40-character head sha>: merge card'\`, and merge again only after "Merge". The answer lifts only the decisions its question named that way, only in the T3 thread that asked it, and a push leaves it behind; a gate pass at the new head that saw no such gap lifts the hold.`;
-export const missingText = (missing: string) => `Hedge blocked this merge: \`hedge proof gate\` has not passed at the head of ${missing}. A missing proof store, a pass at an older head, or a pass that a later failed run at the same head replaced does not count, nor a pass from while the mode let the agent decide alone, auto or full, once it is supervised again. Run the gate on each head until it exits 0, then enqueue again. For an incident fix that cannot wait for the gate, ask ${person} with the question tool, naming the PR and its full head sha, with the options "Override the gate" and "Keep the gate closed", and record the answer with \`hedge decision record --mark 👤 --class merge --kind gate-override --pr <owner/repo#n> --condition '<full head sha>: <incident and why>'\`.`;
+export const missingText = (missing: string) => `Hedge blocked this merge: \`hedge proof gate\` has not passed at the head of ${missing}. A missing proof store, a pass at an older head, or a pass that a later failed run at the same head replaced does not count, nor a pass from while the mode let the agent decide alone, auto or full, once it is supervised again. Run the gate on each head until it exits 0, then enqueue again. For an incident fix that cannot wait for the gate, ask ${person} with the question tool, naming the PR and its full head sha, with the options "Override the gate" and "Keep the gate closed", and record the answer with \`hedge decision record --mark 👤 --class merge --kind gate-override --pr <owner/repo#n> --condition '<full head sha>: <incident and why>'\`. In a thread that runs in mode full, ask no one: record your own 🤖 gate override with its cross-family check thread, as \`hedge decision --help\` says.`;
 export const missingAt = (target: Target, head: string) => missingText(`${layer(target, head)}: run \`hedge proof gate --repo ${target.repository} --pr ${target.pr} --commit ${head}\``);
 
 export async function finishRound(pr: Checkout, round: string) {

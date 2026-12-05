@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### A thread in mode full overrides a failed merge gate itself
+
+- In a thread that runs in mode full, an agent records its own gate override:
+  `hedge decision record --mark 🤖 --class merge --kind gate-override --pr <owner/repo#n> --condition '<full head sha>: <why>' --link <check thread>`,
+  with `--question`, `--answer`, `--rejected` and `--reason`. Before, only the
+  user's 👤 answer lifted a failed `hedge proof gate`, so a mode full thread
+  parked the pull request.
+- `record` takes the override only at the pull request's head on GitHub, over
+  green CI, and with a check thread that this thread started, that runs the
+  model family that did not write the pull request, and whose final answer
+  names the full head. Modes auto and supervised refuse it and name the 👤
+  route.
+- The merge hook counts the 🤖 override only at its head, only in the thread
+  that recorded it, and only while that thread runs in mode full. It reads
+  the check thread again. On a dream pull request it counts only in a thread
+  the user granted mode full itself. A push leaves it behind.
+- Decision lines in `hedge decision list`, `hedge decision report`, and the
+  proof receipt name the override, its head, and its check thread. The
+  mode-full skill says when to override the gate instead of parking.
+
 ### get.sh installs Hedge on every Mac
 
 - The macOS stop and its preview switch are gone. On a Mac,

@@ -213,11 +213,14 @@ const who = (mark: Mark) => mark === "🤖" ? "agent" : "the user";
 
 const rejectedText = (rejected: string | undefined) => rejected ? ` Rejected: ${rejected}.` : "";
 
+const overrideText = ({ class: decisionClass, scope, where }: DecisionState) => decisionClass === "merge" && scope.kinds?.includes(gateOverride)
+  ? ` ${gateOverride} at ${scope.condition?.slice(0, 12) ?? "no head"}${where.link ? `, checked in thread ${where.link}` : ""}` : "";
+
 export function decisionLine(decision: DecisionState) {
   const { reversed } = decision;
   const replaced = reversed ? ` (reversed ${reversed.at.slice(0, 10)} from ~~${reversed.mark} ${reversed.answer}${rejectedText(reversed.rejected)}~~)` : "";
   const state = decision.voided ? ` voided: ${decision.voided.reason}` : "";
-  return `- ${decision.mark} **${decision.question}** ${decision.answer}${rejectedText(decision.rejected)}${replaced} (${who(decision.mark)}, ${decision.class}, thread ${decision.where.thread}) [${decision.id}]${state}`;
+  return `- ${decision.mark} **${decision.question}** ${decision.answer}${rejectedText(decision.rejected)}${replaced} (${who(decision.mark)}, ${decision.class}${overrideText(decision)}, thread ${decision.where.thread}) [${decision.id}]${state}`;
 }
 
 export const live = (decision: DecisionState) => !decision.voided && !decision.reversed;
