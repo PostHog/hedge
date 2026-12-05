@@ -9,5 +9,5 @@
     "skipLibCheck": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["src/**/*.ts", "scripts/**/*.ts", "packs/**/*.ts", "page/**/*.ts"]
+  "include": ["src/**/*.ts", "slack-router/**/*.ts", "scripts/**/*.ts", "packs/**/*.ts", "page/**/*.ts"]
 }
