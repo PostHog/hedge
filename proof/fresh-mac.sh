@@ -329,11 +329,11 @@ check_app_t3_acl() {
   code=$(logged "$work/triage-acl" in_home "$home" env PATH="$path" "$home/.local/bin/hedge" triage --print)
   chmod -N "$home/.t3/bin/t3"
   note "exit $code"
-  if [ "$code" = 0 ] && grep -q -F -- "- T3 Code: not found" "$work/triage-acl" && [ ! -s "$home/.proof/t3-calls" ]; then
-    pass "app t3 ACL" "with an ACL that lets every account write ~/.t3/bin/t3, hedge triage ran no t3 and showed T3 Code as not found"
+  if [ "$code" = 0 ] && grep -q -F -- "- T3 Code: Hedge does not run ~/.t3/bin/t3, because another account can change $home/.t3/bin/t3." "$work/triage-acl" && [ ! -s "$home/.proof/t3-calls" ]; then
+    pass "app t3 ACL" "with an ACL that lets every account write ~/.t3/bin/t3, hedge triage ran no t3 and named the launcher another account can change"
   else
     sed 's/^/   called /' "$home/.proof/t3-calls"
-    fail "app t3 ACL" "expected hedge triage to exit 0, run no t3, and show T3 Code as not found while an ACL lets every account write ~/.t3/bin/t3, got exit $code"
+    fail "app t3 ACL" "expected hedge triage to exit 0, run no t3, and name ~/.t3/bin/t3 as changeable by another account while an ACL lets every account write it, got exit $code"
   fi
 }
 

@@ -1589,7 +1589,8 @@ describe("T3 on a Mac", () => {
     const server = fakeServer();
     return t3Adapter({ run, server: server.server, user: "octo", uid: 1000, env: {} });
   };
-  const cannotAdd = { id: "t3:project:~/code", pack: "engine", say: "Hedge cannot run t3 to add the project ~/code. Add the folder as a project in T3 Code, then run hedge apply.", repair: "human" as const };
+  const cannotAdd = (refusal: string) => ({ id: "t3:project:~/code", pack: "engine", say: `Hedge cannot add the T3 project ~/code. ${refusal} Then run hedge apply.`, repair: "human" as const });
+  const refusals = (report: { findings: { id: string; repair?: string }[] }) => report.findings.filter((found) => found.id === "t3:project:~/code" && found.repair === "human");
   const homeWithCode = () => {
     const home = temp.make("home-");
     mkdirSync(join(home, "code"));
@@ -1602,7 +1603,7 @@ describe("T3 on a Mac", () => {
     const report = await apply(plan("darwin", [], [job("~/code")]), { home, adapters: [adapterWith(realRunner({ PATH: "/usr/bin:/bin" }))] });
     expect(calledIn(join(home, ".t3/userdata"))).toEqual([`project add ${home}/code`]);
     expect(report.actions).toContainEqual({ target: "t3 project ~/code", operation: "create" });
-    expect(report.findings).not.toContainEqual(cannotAdd);
+    expect(refusals(report)).toEqual([]);
   });
 
   test("keeps a launcher written for another T3 home, and a T3 home and dev server the session leaks, on this home's T3 Code", async () => {
@@ -1614,7 +1615,7 @@ describe("T3 on a Mac", () => {
     const report = await apply(plan("darwin", [], [job("~/code")]), { home, adapters: [adapterWith(run)] });
     expect(calledIn(join(home, ".t3/userdata"))).toEqual([`project add ${home}/code`]);
     expect([existsSync(join(home, ".t3/dev")), existsSync(join(other, ".t3/userdata")), existsSync(join(leaked, ".t3"))]).toEqual([false, false, false]);
-    expect(report.findings).not.toContainEqual(cannotAdd);
+    expect(refusals(report)).toEqual([]);
   });
 
   test("adds a relative project folder as the folder Hedge runs in names, though the launcher runs from /", async () => {
@@ -1637,12 +1638,13 @@ describe("T3 on a Mac", () => {
     writeFileSync(join(host, "t3"), `#!/bin/sh\ntouch '${join(host, "ran")}'\n`, { mode: 0o755 });
     const report = await apply(plan("darwin", [], [job("~/code")]), { home, adapters: [adapterWith(realRunner({ PATH: `${host}:/usr/bin:/bin` }))] });
     expect(existsSync(join(host, "ran"))).toBe(false);
-    expect(report.findings).toContainEqual(cannotAdd);
+    expect(report.findings).toContainEqual(cannotAdd("T3 Code's t3 command is not in ~/.t3/bin. Open the T3 Code app once, so it writes its t3 command there."));
   });
 
-  const unsafeLaunchers: [string, (home: string, other: string) => void][] = [
-    ["sits in a folder any account can write", (home) => chmodSync(join(home, ".t3/bin"), 0o777)],
-    ["another account's group can change", (home) => chmodSync(join(home, ".t3/bin/t3"), 0o775)],
+  const changeable = (path: string) => `Hedge does not run ~/.t3/bin/t3, because another account can change ${path}. Make it yours and writable only by you.`;
+  const unsafeLaunchers: [string, (home: string, other: string) => void, (home: string) => string][] = [
+    ["sits in a folder any account can write", (home) => chmodSync(join(home, ".t3/bin"), 0o777), (home) => changeable(realpathSync(join(home, ".t3/bin")))],
+    ["another account's group can change", (home) => chmodSync(join(home, ".t3/bin/t3"), 0o775), (home) => changeable(realpathSync(join(home, ".t3/bin/t3")))],
     [
       "is a link to another home's launcher",
       (home, other) => {
@@ -1650,10 +1652,11 @@ describe("T3 on a Mac", () => {
         rmSync(join(home, ".t3/bin/t3"));
         symlinkSync(join(other, ".t3/bin/t3"), join(home, ".t3/bin/t3"));
       },
+      () => "Hedge runs only the t3 command that the T3 Code app writes to ~/.t3/bin, and ~/.t3/bin/t3 is a link. Remove the link and open the T3 Code app once, so it writes its t3 command there.",
     ],
   ];
 
-  for (const [name, loosen] of unsafeLaunchers) {
+  for (const [name, loosen, refusal] of unsafeLaunchers) {
     test(`runs no launcher that ${name}, and says it cannot add the project`, async () => {
       const home = homeWithCode();
       const other = temp.make("other-");
@@ -1661,9 +1664,17 @@ describe("T3 on a Mac", () => {
       loosen(home, other);
       const report = await apply(plan("darwin", [], [job("~/code")]), { home, adapters: [adapterWith(realRunner({ PATH: "/usr/bin:/bin" }))] });
       expect([calledIn(join(home, ".t3/userdata")), calledIn(join(other, ".t3/userdata"))]).toEqual([[], []]);
-      expect(report.findings).toContainEqual(cannotAdd);
+      expect(report.findings).toContainEqual(cannotAdd(refusal(home)));
     });
   }
+
+  test("on Linux, hands T3 an absolute project folder as the profile writes it, with its leading space, for T3 to trim", async () => {
+    const home = homeWithCode();
+    const host = temp.make("host-");
+    writeFileSync(join(host, "t3"), ['#!/bin/sh', `printf '%s\\n' "$3" >> '${join(host, "added")}'`, ""].join("\n"), { mode: 0o755 });
+    await apply(plan("linux", [], [job(` ${home}/code`)]), { home, adapters: [adapterWith(realRunner({ PATH: `${host}:/usr/bin:/bin` }))] });
+    expect(readFileSync(join(host, "added"), "utf8").split("\n")).toContain(` ${home}/code`);
+  });
 
   test("on Linux, runs the t3 on PATH as it is, with the T3 home the session has", async () => {
     const home = homeWithCode();

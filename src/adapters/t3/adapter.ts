@@ -121,12 +121,15 @@ async function reconcileProjects(rpc: T3Rpc, plan: Plan, home: string, run: Comm
     if (added.code === 0) {
       result.actions.push({ target: `t3 project ${path}`, operation: "create" });
       result.findings.push(addedNote(path, owners));
-    } else if (added.code === 127) result.findings.push(finding(`project:${path}`, `Hedge cannot run t3 to add the project ${path}. Add the folder as a project in T3 Code, then run hedge apply.`, "human"));
+    } else if (added.code === 127) result.findings.push(finding(`project:${path}`, cannotRun(path, plan.os === "darwin" ? added.stderr?.trim() : undefined), "human"));
     else result.findings.push(finding(`project:${path}`, `T3 Code did not add the project ${path} (exit ${added.code}). Check that the folder exists, then run hedge apply.`, "apply"));
   }
 }
 
-const fromHere = (path: string) => (isAbsolute(path) ? path : `${process.cwd()}/${path}`);
+const cannotRun = (path: string, refusal: string | undefined) =>
+  refusal ? `Hedge cannot add the T3 project ${path}. ${refusal} Then run hedge apply.` : `Hedge cannot run t3 to add the project ${path}. Add the folder as a project in T3 Code, then run hedge apply.`;
+
+const fromHere = (path: string) => (isAbsolute(path.trimStart()) ? path : `${process.cwd()}/${path.trimStart()}`);
 
 async function checkLinks(rpc: T3Rpc, result: AdapterResult) {
   let links: Link[];

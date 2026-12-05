@@ -78,8 +78,8 @@ so the `PATH` line goes into `~/.zprofile`. It installs no `t3`.
 On a Mac, Hedge talks to one T3 home: `~/.t3`, the folder whose
 `userdata/server-runtime.json` it reads. It runs the T3 Code app's own
 `t3`, `~/.t3/bin/t3`, which the app writes when it opens, and never a `t3`
-on `PATH`. It runs it from `/`, with `T3CODE_HOME` set to `~/.t3` and
-without `VITE_DEV_SERVER_URL`, so a launcher written for another T3 home, a
+on `PATH`. It runs it from `/`, with `T3CODE_HOME` set to the real path of
+`~/.t3` and without `VITE_DEV_SERVER_URL`, so a launcher written for another T3 home, a
 T3 home the session sets, or the `.t3` of a Git worktree still reaches the
 T3 Code in `~/.t3`. Setup, the T3 adapter, `hedge triage`, and the devbox
 flows all run `t3` this way. The session with T3 Code's server issues and
@@ -92,11 +92,13 @@ the folders `~/.t3` and `~/.t3/bin`, which are not links either. No other
 account may change it. The file and each folder from `~/.t3/bin` up to `/`
 must belong to the person or to root. No other account may write the file,
 or a folder that is not sticky, such as `/tmp`. On a Mac, no ACL may let
-another account write any of them. Without a `~/.t3/bin/t3`, setup's first
+another account write any of them. The check trusts the volume and the
+system's own tools, as Hedge's own files in the home must. Without a
+`~/.t3/bin/t3`, setup's first
 step stops and says to open the T3 Code app once. For a link, it names the
 link; when another account can change a part of the path, it names that
-part. Either way, Hedge runs no `t3`. Linux runs the `t3` on `PATH`, as
-before.
+part. `hedge apply` and `hedge triage` show the same line. Either way,
+Hedge runs no `t3`. Linux runs the `t3` on `PATH`, as before.
 
 **Code.** `t3Command`, `appLauncherState`, and `trustedAppLauncher` in
 `src/adapters/t3/launcher.ts`, `localMachine` in `src/setup/commands.ts`,

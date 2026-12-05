@@ -179,7 +179,8 @@ manages that home as the account's own.
    folder must stay absent.
    Then `check_app_t3_acl` adds an ACL that lets every account write
    `~/.t3/bin/t3` and runs `hedge triage --print` again. Triage must exit 0,
-   show T3 Code as not found, and run no `t3`. It removes the ACL after.
+   name `~/.t3/bin/t3` as a file another account can change, and run no
+   `t3`. It removes the ACL after.
    Then it calls `check_update_track` in the same home. It adds a stand-in
    `t3` on `PATH` next to the app's launcher, both writing each call to
    `~/.proof/t3-calls`, and runs `hedge agent-update`, the nightly job's

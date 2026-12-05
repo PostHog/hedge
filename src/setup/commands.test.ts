@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDirs } from "../testing/git.ts";
 import { localMachine, realMachine } from "./commands.ts";
@@ -55,7 +55,7 @@ test.if(process.platform === "linux")("a command with a time limit ends with eve
 
 function standInT3(path: string, home?: string) {
   mkdirSync(join(path, ".."), { recursive: true, mode: 0o755 });
-  const body = ["#!/bin/sh", ...(home ? [`export T3CODE_HOME="\${T3CODE_HOME:-${home}}"`] : []), 'if [ -n "$VITE_DEV_SERVER_URL" ]; then state=dev; else state=userdata; fi', '/bin/mkdir -p "$T3CODE_HOME/$state"', 'echo "$*" >> "$T3CODE_HOME/$state/cli-calls"', 'pwd >> "$T3CODE_HOME/$state/cli-folders"', ""];
+  const body = ["#!/bin/sh", ...(home ? [`export T3CODE_HOME="\${T3CODE_HOME:-${home}}"`] : []), 'if [ -n "$VITE_DEV_SERVER_URL" ]; then state=dev; else state=userdata; fi', '/bin/mkdir -p "$T3CODE_HOME/$state"', 'echo "$*" >> "$T3CODE_HOME/$state/cli-calls"', 'pwd >> "$T3CODE_HOME/$state/cli-folders"', 'echo "$T3CODE_HOME" >> "$T3CODE_HOME/$state/cli-homes"', ""];
   writeFileSync(path, body.join("\n"), { mode: 0o755 });
 }
 
@@ -139,6 +139,29 @@ test("on a Mac, runs no launcher that is a link or sits in a linked folder, and 
       calls: [],
     });
   }
+});
+
+test("on a Mac, a ~/.t3/bin that is a file, or a ~/.t3 Hedge cannot read, stops t3 with the open-the-app line, and a home reached through a link pins its real T3 home", async () => {
+  const home = temp.make("home-");
+  mkdirSync(join(home, ".t3"), { mode: 0o755 });
+  writeFileSync(join(home, ".t3/bin"), "");
+  const stopped = await localMachine({ os: "darwin", home, env: { HOME: home, PATH: "/usr/bin:/bin" } }).exec(["t3", "--version"]);
+  expect(stopped).toMatchObject({ code: 127, output: "T3 Code's t3 command is not in ~/.t3/bin. Open the T3 Code app once, so it writes its t3 command there.\n" });
+  const locked = temp.make("locked-");
+  standInT3(join(locked, ".t3/bin/t3"));
+  chmodSync(join(locked, ".t3"), 0o000);
+  try {
+    const unreadable = await localMachine({ os: "darwin", home: locked, env: { HOME: locked, PATH: "/usr/bin:/bin" } }).exec(["t3", "--version"]);
+    expect(unreadable).toMatchObject({ code: 127, output: "T3 Code's t3 command is not in ~/.t3/bin. Open the T3 Code app once, so it writes its t3 command there.\n" });
+  } finally {
+    chmodSync(join(locked, ".t3"), 0o755);
+  }
+  const real = temp.make("real-");
+  standInT3(join(real, ".t3/bin/t3"));
+  const alias = join(temp.make("alias-"), "home");
+  symlinkSync(real, alias);
+  expect((await localMachine({ os: "darwin", home: alias, env: { HOME: alias, PATH: "/usr/bin:/bin" } }).exec(["t3", "--version"])).code).toBe(0);
+  expect(readFileSync(join(real, ".t3/userdata/cli-homes"), "utf8")).toBe(`${join(realpathSync(real), ".t3")}\n`);
 });
 
 test("on Linux, the machine runs t3 from PATH with the T3 home and dev server it has, and reads that T3 home", async () => {

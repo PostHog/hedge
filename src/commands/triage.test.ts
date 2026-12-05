@@ -214,7 +214,7 @@ describe("hedge triage", () => {
     failedMachine(withoutApp);
     rmSync(join(withoutApp, ".t3"), { recursive: true });
     const missing = await triage(withoutApp, [], ["", "3"]);
-    expect(missing.output).toContain("- T3 Code: not found");
+    expect(missing.output).toContain("- T3 Code: T3 Code's t3 command is not in ~/.t3/bin. Open the T3 Code app once, so it writes its t3 command there.");
     expect(missing.output).not.toContain("9.9.9");
   });
 

@@ -123,14 +123,13 @@ const cell = (text: string) => text.replace(/\|/g, "\\|").replace(/\n/g, " ");
 async function versionLines(context: TriageContext, profile: Profile | undefined) {
   const os = context.platform === "darwin" ? ["sw_vers", "-productVersion"] : ["sh", "-c", '. /etc/os-release 2>/dev/null && echo "$PRETTY_NAME"'];
   const tools: Array<[string, string[]]> = [
-    ["T3 Code", t3Command(context.home, context.platform, ["--version"])],
     ["Claude Code", ["claude", "--version"]],
     ["Codex", ["codex", "--version"]],
     ["gh", ["gh", "--version"]],
     ["Git", ["git", "--version"]],
     ["OS", os],
   ];
-  const found = await Promise.all([["Engine", await engineVersion(context)] as const, ...tools.map(async ([label, command]) => [label, await firstLine(context, command)] as const)]);
+  const found = await Promise.all([["Engine", await engineVersion(context)] as const, ["T3 Code", await t3Version(context)] as const, ...tools.map(async ([label, command]) => [label, await firstLine(context, command)] as const)]);
   const lines = found.map(([label, value]) => `- ${label}: ${value ?? "not found"}`);
   const osLine = lines.pop()!;
   return [
@@ -149,6 +148,12 @@ async function engineVersion(context: TriageContext) {
   if (!release) return await firstLine(context, ["git", "-C", context.engineRoot, "describe", "--tags", "--always", "--dirty"]);
   const commit = await firstLine(context, ["git", "-C", context.engineRoot, "describe", "--always", "--dirty", "--exclude=*"]);
   return commit?.endsWith("-dirty") ? `${release}-dirty` : release;
+}
+
+async function t3Version(context: TriageContext) {
+  const answer = await context.capture(t3Command(context.home, context.platform, ["--version"]), { signal: AbortSignal.timeout(10_000) }).catch(() => undefined);
+  if (answer?.code === 0) return answer.stdout.trim().split("\n")[0]?.trim() || undefined;
+  return context.platform === "darwin" && answer?.code === 127 ? answer.stderr?.trim() || undefined : undefined;
 }
 
 async function firstLine(context: TriageContext, command: string[]) {

@@ -7,7 +7,7 @@ export const appLauncher = (home: string) => join(t3Home(home), "bin", "t3");
 
 export type LauncherProblem = { problem: "missing" } | { problem: "linked"; link: string } | { problem: "unsafe"; changeable: string };
 
-export type AppLauncher = { path: string; checked: string[] } | LauncherProblem;
+export type AppLauncher = { path: string; home: string; checked: string[] } | LauncherProblem;
 
 const t3Overrides = ["T3CODE_HOME", "VITE_DEV_SERVER_URL"];
 
@@ -40,7 +40,7 @@ export function t3Command(home: string, platform: NodeJS.Platform, args: string[
   const launcher = appLauncherState(home);
   if (!("path" in launcher)) return ["/bin/sh", "-c", refused, "t3", `${launcherRefusal(launcher)}.`];
   const checked = aclsApply() ? launcher.checked : [];
-  return ["/bin/sh", "-c", pinnedToHome, "t3", t3Home(home), String(checked.length), ...checked, launcher.path, ...args];
+  return ["/bin/sh", "-c", pinnedToHome, "t3", launcher.home, String(checked.length), ...checked, launcher.path, ...args];
 }
 
 export async function trustedAppLauncher(home: string): Promise<AppLauncher> {
@@ -60,18 +60,20 @@ export function pinnedT3Environment(home: string, env: Record<string, string | u
 }
 
 export function appLauncherState(home: string, uid: number = process.getuid?.() ?? 0): AppLauncher {
-  const entries = [t3Home(home), join(t3Home(home), "bin"), appLauncher(home)].map((path) => ({ path, entry: lstatSync(path, { throwIfNoEntry: false }) }));
-  const link = entries.find(({ entry }) => entry?.isSymbolicLink());
-  if (link) return { problem: "linked", link: link.path.replace(home, "~") };
+  for (const path of [t3Home(home), join(t3Home(home), "bin"), appLauncher(home)]) {
+    const entry = inspected(() => lstatSync(path, { throwIfNoEntry: false }));
+    if (entry?.isSymbolicLink()) return { problem: "linked", link: path.replace(home, "~") };
+    if (!(path === appLauncher(home) ? entry?.isFile() : entry?.isDirectory())) return { problem: "missing" };
+  }
   const base = realFolder(home);
-  const file = entries[2]!.entry;
-  if (base === undefined || !entries[1]!.entry?.isDirectory() || !file?.isFile() || !executable(appLauncher(home))) return { problem: "missing" };
+  const file = inspected(() => statSync(appLauncher(home)));
+  if (base === undefined || file === undefined || !executable(appLauncher(home))) return { problem: "missing" };
   const path = appLauncher(base);
   const ours = (stats: Stats) => stats.uid === uid || stats.uid === 0;
-  const safeFolder = (stats: Stats) => ours(stats) && ((stats.mode & 0o022) === 0 || (stats.mode & 0o1000) !== 0);
+  const safeFolder = (stats: Stats | undefined) => stats !== undefined && ours(stats) && ((stats.mode & 0o022) === 0 || (stats.mode & 0o1000) !== 0);
   const folders = withParents(dirname(path));
-  const changeable = ours(file) && (file.mode & 0o022) === 0 ? folders.find((folder) => !safeFolder(statSync(folder))) : path;
-  return changeable === undefined ? { path, checked: [path, ...folders] } : { problem: "unsafe", changeable };
+  const changeable = ours(file) && (file.mode & 0o022) === 0 ? folders.find((folder) => !safeFolder(inspected(() => statSync(folder)))) : path;
+  return changeable === undefined ? { path, home: t3Home(base), checked: [path, ...folders] } : { problem: "unsafe", changeable };
 }
 
 const aclsApply = () => process.platform === "darwin";
@@ -79,6 +81,14 @@ const aclsApply = () => process.platform === "darwin";
 function withParents(folder: string): string[] {
   const parent = dirname(folder);
   return parent === folder ? [folder] : [folder, ...withParents(parent)];
+}
+
+function inspected<T>(look: () => T): T | undefined {
+  try {
+    return look();
+  } catch {
+    return undefined;
+  }
 }
 
 function realFolder(path: string): string | undefined {
