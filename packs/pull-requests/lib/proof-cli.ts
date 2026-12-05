@@ -59,8 +59,8 @@ At the agent ceiling, mode full alone runs up to 2 confirmation reads in all: --
 that descends from the latest reviewed commit, each of the delta since that read, and only while hedge proof gate fails
 on nothing but "HEAD not reviewed" (pending CI aside), on a pushed HEAD, marked candidate when the gate needs one. Only
 hedge proof review runs one: review-start and review-finish refuse it, and the gate counts no author's findings for
-one. A dropped confirmation read still counts; one whose reviewer never ran or stopped is removed once HEAD no longer qualifies. After
-them, revert or cut the unread commit, and list a finding a finished read left open under Known issues. This amends the agent ceiling for this one case, since the user
+one. A dropped confirmation read still counts. A retry of one with no findings runs its reviewer only while HEAD still
+qualifies; a refused retry still counts. After them, revert or cut the unread commit, and list a finding a finished read left open under Known issues. This amends the agent ceiling for this one case, since the user
 asked mode full to work on its own; the review levels and their budgets stay as they are.
 Below the base budget, --agent also runs a read hedge would not start alone: a round with --scope full after round 1, or a
 final read of a HEAD the gate already carries. After three final reads in a row that each find a blocker or major the PR
@@ -690,9 +690,10 @@ async function runReview(options: Map<string, string>, head: ProofIdentity, cont
   return roundStep(reserved.directory, context, async () => {
     if (await readPlan(reserved.directory) || await stagedPlan(reserved.directory)) throw new Error(`${reserved.directory} is an unfinished panel. Rerun it with the same hedge proof review --lens command, or wait for it with --wait`);
     await takeOverride(reserved.directory, options, head, context);
-    if (pending) await dropLapsedConfirmation(reserved.directory, head, context);
+    const saved = () => existsSync(join(reserved.directory, "findings.md"));
+    if (pending && !saved()) await refuseLapsedConfirmation(reserved.directory, head, context);
     await recordRound(reserved.directory, context);
-    if (existsSync(join(reserved.directory, "findings.md"))) return printSavedReview(reserved, context);
+    if (saved()) return printSavedReview(reserved, context);
     if (pending?.reservation.confirmation) await clearFailure(reserved.directory);
     return askReviewer(reserved, head, author, context);
   });
@@ -912,11 +913,10 @@ async function takeOverride(directory: string, options: Map<string, string>, hea
   await writeJson(join(directory, "round.json"), { ...reservation, decision } satisfies Reservation);
 }
 
-async function dropLapsedConfirmation(directory: string, head: ProofIdentity, context: CommandContext) {
-  const reservation = await readReservation(directory);
-  if (!reservation?.confirmation || reservation.lastFailure !== undefined || await (await decisionOf(new Map(), head, context)).confirmable()) return;
-  await rm(directory, { recursive: true, force: true });
-  throw new Error(`${refText(head)}: ${basename(directory)} was a confirmation read whose reviewer never ran, and HEAD no longer qualifies for one, so Hedge removed it. A confirmation read needs mode full and a hedge proof gate that fails only because HEAD is not reviewed`);
+async function refuseLapsedConfirmation(directory: string, head: ProofIdentity, context: CommandContext) {
+  if (!(await readReservation(directory))?.confirmation || await (await decisionOf(new Map(), head, context)).confirmable()) return;
+  await recordFailure(directory, "HEAD no longer qualifies for a confirmation read");
+  throw new Error(`${refText(head)}: ${basename(directory)} is a confirmation read with no findings, and HEAD no longer qualifies for one, so Hedge did not run its reviewer. The read still counts, and the push guard lets a new HEAD through. A confirmation read needs mode full and a hedge proof gate that fails only because HEAD is not reviewed; once HEAD qualifies again, run this command again`);
 }
 
 async function recordRound(directory: string, context: CommandContext) {

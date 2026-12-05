@@ -12,12 +12,12 @@
 - A dropped confirmation read still counts, so a new HEAD does not refill
   them. The three-failing-reads cut still applies, and no full or fixes
   panel runs past the ceiling.
-- A retry checks mode full and the gate again before the reviewer of a
-  confirmation read starts, unless that reviewer already failed; when HEAD
-  no longer qualifies, Hedge removes the read that never ran.
-- The push guard names only a retry for an unfinished confirmation read,
-  and lets a push through once its reviewer failed and no retry runs, so
-  the next HEAD can drop it.
+- A retry of a confirmation read with no findings checks mode full and the
+  gate again before its reviewer starts. When HEAD no longer qualifies,
+  Hedge refuses the retry, and the read still counts.
+- The push guard names only a retry, with its scope, base, and phase, for
+  an unfinished confirmation read, and lets a push through once its
+  reviewer failed or a retry was refused, so the next HEAD can drop it.
 - Only `hedge proof review` runs one: `review-start` and `review-finish`
   refuse it, and the gate counts no author's findings for one. With
   candidate gating on, HEAD needs its candidate mark.

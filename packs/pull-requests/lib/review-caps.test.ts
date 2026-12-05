@@ -336,25 +336,27 @@ test("in mode full at the ceiling, when the gate fails only because HEAD is not 
   expect(refused).toContain(afterConfirmations);
 });
 
-async function strandedConfirmation() {
+async function strandedConfirmation(...phase: string[]) {
   const { pr, reviewer, base } = await atFullCeiling();
   const hub = hubAt(pr);
   inMode(pr, "full");
   hub.state.afterAppend = () => { hub.state.hub = "down"; };
-  const ask = ["review", "--scope", "final", "--base", base, "--agent", "confirm the fix"];
+  const ask = ["review", "--scope", "final", ...phase, "--base", base, "--agent", "confirm the fix"];
   expect(await refusal(pr.hedge(...ask))).toStartWith("Maybe recorded");
   hub.state.afterAppend = undefined;
   hub.state.hub = "up";
   return { pr, reviewer, ask, base };
 }
 
+const lapsed = "example/product#42: final-5 is a confirmation read with no findings, and HEAD no longer qualifies for one, so Hedge did not run its reviewer. The read still counts, and the push guard lets a new HEAD through. A confirmation read needs mode full and a hedge proof gate that fails only because HEAD is not reviewed; once HEAD qualifies again, run this command again";
+
 const pushRefusal = (pr: Checkout) => guard({ tool_name: "Bash", tool_input: { command: "git push origin feature" }, cwd: pr.repository }, pr.home, pr.repository)?.hookSpecificOutput.permissionDecisionReason;
 
 test.each([
-  ["the thread left mode full", (pr: Checkout) => inMode(pr, "auto"), false],
-  ["CI turned red", (pr: Checkout) => pr.ci([{ name: "test", bucket: "fail" }]), false],
-  ["HEAD still qualifies", () => undefined, true],
-] as const)("a confirmation read whose decision the hub took but never confirmed is checked again before its first reviewer runs: %s", async (_, change, runs) => {
+  ["the thread left mode full", (pr: Checkout) => inMode(pr, "auto"), (pr: Checkout) => inMode(pr, "full")],
+  ["CI turned red", (pr: Checkout) => pr.ci([{ name: "test", bucket: "fail" }]), (pr: Checkout) => pr.ci([{ name: "test", bucket: "pass" }])],
+  ["HEAD still qualifies", () => undefined, undefined],
+] as const)("a confirmation read whose decision the hub took but never confirmed is checked again before its reviewer runs, and stays charged when refused: %s", async (_, change, restore) => {
   const { pr, reviewer, ask, base } = await strandedConfirmation();
   const push = pushRefusal(pr);
   const head = await pr.git("rev-parse", "HEAD");
@@ -363,15 +365,21 @@ test.each([
   const asked = reviewer.prompts().length;
 
   change(pr);
-  const retried = await refusal(pr.hedge(...ask));
-  if (runs) {
-    expect(retried).toBe("ran");
-    expect(reviewer.prompts().length).toBe(asked + 1);
-    return;
+  if (restore) {
+    expect(await refusal(pr.hedge(...ask))).toBe(lapsed);
+    expect(reviewer.prompts().length).toBe(asked);
+    expect(existsSync(join(pr.pullRequest, "reviews/final-5/round.json"))).toBe(true);
+    expect(pushRefusal(pr)).toBeUndefined();
+    restore(pr);
   }
-  expect(retried).toBe("example/product#42: final-5 was a confirmation read whose reviewer never ran, and HEAD no longer qualifies for one, so Hedge removed it. A confirmation read needs mode full and a hedge proof gate that fails only because HEAD is not reviewed");
-  expect(reviewer.prompts().length).toBe(asked);
-  expect(pushRefusal(pr)).toBeUndefined();
+  expect(await refusal(pr.hedge(...ask))).toBe("ran");
+  expect(reviewer.prompts().length).toBe(asked + 1);
+});
+
+test("the push guard names the saved phase of an unfinished confirmation read in its retry command", async () => {
+  const { pr, base } = await strandedConfirmation("--phase", "babysit");
+  const head = await pr.git("rev-parse", "HEAD");
+  expect(pushRefusal(pr)).toContain(`\`hedge proof review --repo example/product --pr 42 --commit ${head} --scope final --base ${base} --phase babysit\``);
 });
 
 test("a recorded confirmation read whose reviewer never started, because GitHub failed first, is checked again before its reviewer starts", async () => {
@@ -387,7 +395,7 @@ test("a recorded confirmation read whose reviewer never started, because GitHub 
   const asked = reviewer.prompts().length;
 
   inMode(pr, "auto");
-  expect(await refusal(pr.hedge(...ask))).toContain("final-5 was a confirmation read whose reviewer never ran, and HEAD no longer qualifies for one, so Hedge removed it");
+  expect(await refusal(pr.hedge(...ask))).toBe(lapsed);
   expect(reviewer.prompts().length).toBe(asked);
 });
 
@@ -417,12 +425,20 @@ test("in mode full a confirmation read whose reviewer failed is dropped on the n
   pr.env.HEDGE_PROOF_REVIEWER = "cat >/dev/null; echo 'the reviewer stopped' >&2; exit 1";
   expect(await refusal(pr.hedge("review", "--scope", "final", "--base", base, "--agent", "confirm 1"))).toContain("gave no findings");
   expect(pushRefusal(pr)).toBeUndefined();
+  const record = join(pr.pullRequest, "reviews/final-5/round.json");
   const retrying = join(pr.home, "retrying.json");
-  pr.env.HEDGE_PROOF_REVIEWER = `cat >/dev/null; cp "${join(pr.pullRequest, "reviews/final-5/round.json")}" "${retrying}"; echo 'the reviewer stopped again' >&2; exit 1`;
+  pr.env.HEDGE_PROOF_REVIEWER = `cat >/dev/null; cp "${record}" "${retrying}"; echo 'the reviewer stopped again' >&2; exit 1`;
   expect(await refusal(pr.hedge("review", "--scope", "final", "--base", base, "--agent", "confirm 1"))).toContain("gave no findings");
-  expect(JSON.parse(readFileSync(retrying, "utf8")).lastFailure).toBeUndefined();
   expect(pushRefusal(pr)).toBeUndefined();
+  renameSync(retrying, record);
+  expect(pushRefusal(pr)).toContain("review round final-5 of example/product#42");
   pr.env.HEDGE_PROOF_REVIEWER = answering;
+  const asked = reviewer.prompts().length;
+  pr.ci([{ name: "test", bucket: "fail" }]);
+  expect(await refusal(pr.hedge("review", "--scope", "final", "--base", base, "--agent", "confirm 1"))).toBe(lapsed);
+  expect(reviewer.prompts().length).toBe(asked);
+  expect(pushRefusal(pr)).toBeUndefined();
+  pr.ci([{ name: "test", bucket: "pass" }]);
   reviewer.answer(clean);
   await pr.commit("feature.ts", "greet on a new head\n");
   const second = await confirm(pr, base, "confirmed 2");
