@@ -16,7 +16,7 @@ The router keeps routes and buffers in memory only. A restart loses them. Once a
 - `expired`: buffered events dropped because they were still unacked when the router checked their age, at 10 minutes or later;
 - `slackRateLimited`: Slack's `app_rate_limited` notices and 429s from the sign-in exchange;
 - `sourceLimited`: requests refused by the limit per source;
-- `signIns`: sign-ins by how they ended: `signedIn` (the page showed the six words), `paired`, `declined` (Slack sent no code), `slackBusy`, `slackSlow`, `slackUnconfirmed` (Slack refused the code), `notAllowed`, `otherScopes`, and `unsealable`. A run of failures with no `signedIn` means no one can pair.
+- `signIns`: sign-ins by how they ended: `signedIn` (the page showed the six words), `paired` (the hub then got its credential), `declined` (Slack sent no code), `slackBusy`, `slackSlow`, `slackUnconfirmed` (Slack refused the code), `notAllowed`, `otherScopes`, and `unsealable`. One sign-in can count `signedIn` in one hour and `paired` in the next. Failures over several hours with neither `signedIn` nor `paired` mean no one can pair.
 
 When the router stops, it writes the hours it has not written yet. The last one is marked `partial`, so an hour with a restart can have more than one line: add them up.
 
