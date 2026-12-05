@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { isolateGit, tempDirs } from "../testing/git.ts";
+import { git, isolateGit, tempDirs } from "../testing/git.ts";
 import { profilePath } from "./profile.ts";
 import { fakeMachine, hedgeSetup, machineFile, pushedAnswers, savedAnswers } from "./testing.ts";
 
@@ -97,20 +97,28 @@ describe("hedge setup questions", () => {
     expect(result.output).toContain("Hedge runs no ~/.t3/bin/t3, because other accounts can write ~/.t3/bin, so another account could have changed what is in it. Make ~/.t3/bin writable only by you, such as with chmod go-w ~/.t3/bin, then run hedge setup again.");
   });
 
-  test("on a Mac, setup checks the launcher again on a later run, though its first step was done, before it fetches the profile", async () => {
+  const originMovedAhead = (home: string) => {
+    const profile = profilePath(home);
+    const bare = git(profile, "remote", "get-url", "origin");
+    git(bare, "update-ref", "HEAD", git(bare, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "ahead"));
+    const now = () => git(profile, "rev-parse", "@{upstream}");
+    return { before: now(), now };
+  };
+
+  test("on a Mac, setup checks the launcher again on a later run, though its first step was done, and leaves the profile unfetched", async () => {
     const home = temp.make("home-");
     mkdirSync(join(home, ".t3/bin"), { recursive: true, mode: 0o755 });
     writeFileSync(join(home, ".t3/bin/t3"), "#!/bin/sh\n", { mode: 0o755 });
     expect((await hedgeSetup(home, [], ["", "", ""], fakeMachine(home), undefined, 0, "darwin")).code).toBe(0);
     chmodSync(join(home, ".t3/bin"), 0o777);
-    const box = fakeMachine(home);
-    const again = await hedgeSetup(home, [], ["", "", ""], box, undefined, 0, "darwin");
+    const tracked = originMovedAhead(home);
+    const again = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home), undefined, 0, "darwin");
     expect(again.code).toBe(1);
     expect(again.output).toContain("Hedge runs no ~/.t3/bin/t3, because other accounts can write ~/.t3/bin");
-    expect(box.calls.filter((call) => call.command.includes("fetch"))).toEqual([]);
+    expect(tracked.now()).toBe(tracked.before);
   });
 
-  test("on a Mac whose profile hedge apply --profile saved with no setup step done, setup checks the launcher before it fetches the profile", async () => {
+  test("on a Mac whose profile hedge apply --profile saved with no setup step done, setup checks the launcher and leaves the profile unfetched", async () => {
     const home = temp.make("home-");
     mkdirSync(join(home, ".t3/bin"), { recursive: true, mode: 0o755 });
     writeFileSync(join(home, ".t3/bin/t3"), "#!/bin/sh\n", { mode: 0o755 });
@@ -118,11 +126,11 @@ describe("hedge setup questions", () => {
     const { setup: _setup, ...applied } = machine(home);
     writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify(applied));
     chmodSync(join(home, ".t3/bin"), 0o777);
-    const box = fakeMachine(home);
-    const again = await hedgeSetup(home, [], ["", "", ""], box, undefined, 0, "darwin");
+    const tracked = originMovedAhead(home);
+    const again = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home), undefined, 0, "darwin");
     expect(again.code).toBe(1);
     expect(again.output).toContain("Hedge runs no ~/.t3/bin/t3, because other accounts can write ~/.t3/bin");
-    expect(box.calls.filter((call) => call.command.includes("fetch"))).toEqual([]);
+    expect(tracked.now()).toBe(tracked.before);
   });
 
   test("on Linux, a missing t3 still points to get.sh", async () => {

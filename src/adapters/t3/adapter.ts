@@ -1,6 +1,6 @@
 import { existsSync, statSync } from "node:fs";
 import { userInfo } from "node:os";
-import { isAbsolute, resolve } from "node:path";
+import { isAbsolute } from "node:path";
 import type { Finding, Plan } from "../../pack/types.ts";
 import type { Adapter, AdapterResult } from "../../reconciler/apply.ts";
 import type { T3Tasks } from "../jobs/adapter.ts";
@@ -9,7 +9,7 @@ import { withLock } from "../provider-config/store.ts";
 import { skipOtherHome, spawnRunner, type CommandRunner } from "../run.ts";
 import type { T3Rpc, T3Server } from "./port.ts";
 import { onUserBus, reconcileClaudeToken, reconcileService, reconcileTimeZone, timeZoneSetting, type Environment, type Wait } from "./service.ts";
-import { appLauncherRefusal, appLauncherState, launcherRefusal, t3Command } from "./launcher.ts";
+import { appLauncherRefusal, appLauncherState, launcherRefusal, realPath as realHome, t3Command } from "./launcher.ts";
 import { reconcileScripts, settingProblems, waitingScripts } from "./scripts.ts";
 import { localT3Server } from "./session.ts";
 import { reconcileSettings, settingsFields, settingsTarget } from "./settings.ts";
@@ -35,7 +35,7 @@ export function t3Adapter(options: T3Options = {}): T3Adapter {
     targets: (plan) => (settingsFields(plan).length ? [settingsTarget] : []),
     async apply(plan, { home: given, dryRun, adopt }) {
       live = undefined;
-      const home = plan.os === "darwin" ? resolve(given) : given;
+      const home = plan.os === "darwin" ? (realHome(given) ?? given) : given;
       const result: AdapterResult = { actions: [], findings: [] };
       const skipped = await skipOtherHome("t3", "T3 Code", home, options);
       if (skipped) return skipped;
