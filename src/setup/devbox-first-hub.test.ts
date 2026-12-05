@@ -401,9 +401,13 @@ describe("hedge machine add from a Linux machine that the profile does not list"
     expect(result.output).toStartWith(`${keepsHubWork}\n`);
     expect(result.output).toEndWith(added);
     expect(result.placed).toEqual([]);
-    const closed = await add(await unlistedLinuxWithoutHub(), "node-2", [], { interactive: false });
+    expect(await hubOnBranch(home, "main")).toBeUndefined();
+    const closedHome = await unlistedLinuxWithoutHub();
+    const closed = await add(closedHome, "node-2", [], { interactive: false });
+    expect(closed.code).toBe(0);
     expect(closed.output).toEndWith(`${added}\n${keepsHubWork}`);
     expect(closed.output).not.toContain("No hub is named yet");
+    expect(await hubOnBranch(closedHome, "main")).toBeUndefined();
   });
 
   test("hedge hub place refuses, so the machine keeps the hub's work, and origin names no hub", async () => {
