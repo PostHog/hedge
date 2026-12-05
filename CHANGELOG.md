@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-### The hub reports cost per thread
+### The hub reports cost per thread and per pull request
 
 - `hedge cost report [--day <UTC day>] [--json]` on the hub joins the day's
   request rows with the session rows of the hub and its devboxes, and saves
@@ -14,6 +14,9 @@
   lacks a saved thread's parent and pull requests because a T3 did not answer,
   keeps the saved report. A saved day is rebuilt only up to 2 days after it
   ends.
+- `hedge cost prs [--since <UTC day>] [--json]` sums the daily thread rows per
+  pull request, with the newest thread-to-pull-request links.
+- With Own-account balancing on, the hub builds the day before each night.
 
 ### Skills point at `hedge` help instead of copying its rules
 
