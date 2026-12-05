@@ -345,7 +345,7 @@ async function strandedConfirmation() {
   expect(await refusal(pr.hedge(...ask))).toStartWith("Maybe recorded");
   hub.state.afterAppend = undefined;
   hub.state.hub = "up";
-  return { pr, reviewer, ask, round: join(pr.pullRequest, "reviews/final-5") };
+  return { pr, reviewer, ask };
 }
 
 const pushRefusal = (pr: Checkout) => guard({ tool_name: "Bash", tool_input: { command: "git push origin feature" }, cwd: pr.repository }, pr.home, pr.repository)?.hookSpecificOutput.permissionDecisionReason;
@@ -355,7 +355,7 @@ test.each([
   ["CI turned red", (pr: Checkout) => pr.ci([{ name: "test", bucket: "fail" }]), false],
   ["HEAD still qualifies", () => undefined, true],
 ] as const)("a confirmation read whose decision never reached the ledger is checked again before its first reviewer runs: %s", async (_, change, runs) => {
-  const { pr, reviewer, ask, round } = await strandedConfirmation();
+  const { pr, reviewer, ask } = await strandedConfirmation();
   const push = pushRefusal(pr);
   expect(push).toContain(`review round final-5 of example/product#42 on ${(await pr.git("rev-parse", "HEAD")).slice(0, 12)} has no findings yet. Run a failed review again with \`hedge proof review --repo example/product --pr 42 --commit `);
   expect(push).not.toContain("review-finish");
@@ -370,14 +370,7 @@ test.each([
   }
   expect(retried).toBe("example/product#42: final-5 was a confirmation read whose reviewer never ran, and HEAD no longer qualifies for one, so Hedge removed it. A confirmation read needs mode full and a hedge proof gate that fails only because HEAD is not reviewed");
   expect(reviewer.prompts().length).toBe(asked);
-  expect(existsSync(round)).toBe(false);
-});
-
-test("the gate counts no confirmation read whose findings an older engine wrote before it named the reviewer", async () => {
-  const { pr, round } = await strandedConfirmation();
-  writeFileSync(join(round, "findings.md"), clean);
-  const gate = await pr.hedge("gate").then((run) => run.output, (error: Error) => error.message);
-  expect(gate).toContain("review: HEAD not reviewed");
+  expect(pushRefusal(pr)).toBeUndefined();
 });
 
 test("in mode full a confirmation read runs while CI at HEAD is still pending", async () => {
@@ -405,6 +398,11 @@ test("in mode full a confirmation read whose reviewer failed is dropped on the n
   const answering = pr.env.HEDGE_PROOF_REVIEWER;
   pr.env.HEDGE_PROOF_REVIEWER = "cat >/dev/null; echo 'the reviewer stopped' >&2; exit 1";
   expect(await refusal(pr.hedge("review", "--scope", "final", "--base", base, "--agent", "confirm 1"))).toContain("gave no findings");
+  expect(pushRefusal(pr)).toBeUndefined();
+  const retrying = join(pr.home, "retrying.json");
+  pr.env.HEDGE_PROOF_REVIEWER = `cat >/dev/null; cp "${join(pr.pullRequest, "reviews/final-5/round.json")}" "${retrying}"; echo 'the reviewer stopped again' >&2; exit 1`;
+  expect(await refusal(pr.hedge("review", "--scope", "final", "--base", base, "--agent", "confirm 1"))).toContain("gave no findings");
+  expect(JSON.parse(readFileSync(retrying, "utf8")).lastFailure).toBeUndefined();
   expect(pushRefusal(pr)).toBeUndefined();
   pr.env.HEDGE_PROOF_REVIEWER = answering;
   reviewer.answer(clean);

@@ -563,6 +563,11 @@ export async function unrecordedElsewhere(directory: string, commit: string) {
   return reservation.decision;
 }
 
+export async function clearFailure(directory: string) {
+  const { lastFailure, ...reservation } = await requireReservation(directory);
+  if (lastFailure !== undefined) await writeJson(join(directory, "round.json"), reservation satisfies Reservation);
+}
+
 export async function recordFailure(directory: string, cause: string) {
   await writeJson(join(directory, "round.json"), { ...await requireReservation(directory), lastFailure: redactSecrets(cause) } satisfies Reservation);
 }
@@ -1086,7 +1091,7 @@ async function finishedReviewsIn(reviews: string) {
     const reservation = await readJson<(ProofIdentity & { reviewer?: string; capturedBy?: CapturedBy; scope?: string; from?: string; forkBase?: string; conflictRead?: boolean; quietRead?: boolean; confirmation?: boolean }) | undefined>(join(directory, "round.json"), undefined);
     const findings = await stat(join(directory, "findings.md"), { bigint: true }).catch(() => undefined);
     const panel = await panelOutcome(directory);
-    const counted = (panel === "none" && (!reservation?.confirmation || (reservation.capturedBy === "hedge" && Boolean(reservation.reviewer)))) || (panel === "finished" && reservation?.capturedBy === "hedge");
+    const counted = (panel === "none" && (!reservation?.confirmation || reservation.capturedBy === "hedge")) || (panel === "finished" && reservation?.capturedBy === "hedge");
     if (reservation && findings && counted) finished.push({ name, directory, commit: reservation.commit, reviewer: reservation.reviewer, finishedAt: findings.mtimeNs, panel: panel === "finished", scope: reservation.scope, from: reservation.from, forkBase: reservation.forkBase, conflictRead: reservation.conflictRead, quietRead: reservation.quietRead });
   }
   return finished.sort((a, b) => (a.finishedAt < b.finishedAt ? -1 : a.finishedAt > b.finishedAt ? 1 : 0));
