@@ -268,13 +268,14 @@ describe("hedge slack-trigger pair", () => {
   });
 
   test.each([
-    ["echoes the token in its error", (sent: string) => ({ ok: false, error: `invalid_auth for ${sent}` }), "Hedge could not check the token from the sign-in with Slack."],
-    ["echoes the token with other separators", (sent: string) => ({ ok: false, error: sent.replaceAll("-", " ") }), "Hedge could not check the token from the sign-in with Slack."],
-    ["gives the token's letters as its error code", (sent: string) => ({ ok: false, error: sent.replace(/[^a-z]/g, "_") }), "Hedge could not check the token from the sign-in with Slack."],
+    ["echoes the token in its error", (sent: string) => ({ ok: false, error: `invalid_auth for ${sent}` }), "Slack did not confirm the token from the sign-in."],
+    ["echoes the token with other separators", (sent: string) => ({ ok: false, error: sent.replaceAll("-", " ") }), "Slack did not confirm the token from the sign-in."],
+    ["gives the token's letters as its error code", (sent: string) => ({ ok: false, error: sent.replace(/[^a-z]/g, "_") }), "Slack did not confirm the token from the sign-in."],
     ["names the token as the person", (sent: string) => ({ ok: true, team_id: person.team, user_id: sent }), `Slack says the token belongs to another Slack person or workspace than ${person.user} in ${person.team}.`],
     ["names the token as the team", (sent: string) => ({ ok: true, team_id: sent, user_id: person.user }), `Slack says the token belongs to another Slack person or workspace than ${person.user} in ${person.team}.`],
     ["names a part of the token shaped like a Slack ID as the person", (sent: string) => ({ ok: true, team_id: person.team, user_id: `U${sent.split("-")[1]!.toUpperCase()}` }), `Slack says the token belongs to another Slack person or workspace than ${person.user} in ${person.team}.`],
-    ["answers ok as text", () => ({ ok: "false", team_id: person.team, user_id: person.user }), "Hedge could not check the token from the sign-in with Slack."],
+    ["gives its error code in a list", () => ({ ok: false, error: ["token_revoked"] }), "Slack did not confirm the token from the sign-in."],
+    ["answers ok as text", () => ({ ok: "false", team_id: person.team, user_id: person.user }), "Slack did not confirm the token from the sign-in."],
   ])("never prints the token or a part of it when Slack %s, and saves nothing", async (_case, answer, said) => {
     const router = routerUnderTest();
     const slack = slackFor(answer);
@@ -318,7 +319,7 @@ describe("hedge slack-trigger pair", () => {
     }));
 
     expect(code).toBe(1);
-    expect(printed.at(-1)).toBe("Slack refused the token from the sign-in: auth.test: token_revoked. Nothing was saved. Run hedge slack-trigger pair again.");
+    expect(printed.at(-1)).toBe("Slack did not confirm the token from the sign-in. Nothing was saved. Run hedge slack-trigger pair again.");
     expect(existsSync(sharedSecretPath(home))).toBe(false);
   });
 

@@ -189,8 +189,6 @@ export async function listen(deps: SlackCommandDeps & { sharedSource: unknown })
   }
 }
 
-const slackRefusals = ["invalid_auth", "not_authed", "account_inactive", "token_revoked", "token_expired", "no_permission", "missing_scope", "team_disabled", "user_removed_from_team", "org_login_required", "ekm_access_denied", "ratelimited"];
-
 async function pairSharedApp(deps: SlackCommandDeps): Promise<number> {
   const say = deps.print;
   const setting = optionalStringSetting("slack.router", deps.env);
@@ -202,9 +200,7 @@ async function pairSharedApp(deps: SlackCommandDeps): Promise<number> {
   try {
     const paired = await pairWithRouter({ router, label: hostname(), say, readCode: reader.read });
     const shown = await slackApi(paired.userToken, deps.slackBase ?? slackApiBase, deps.sleep)("auth.test", {}).catch((error: Error) => error);
-    const refusal = shown instanceof Error ? slackRefusals.find((error) => shown.message === `auth.test: ${error}`) : undefined;
-    if (refusal) return say(`Slack refused the token from the sign-in: auth.test: ${refusal}. ${notSaved}`), 1;
-    if (shown instanceof Error || shown.ok !== true) return say(`Hedge could not check the token from the sign-in with Slack. ${notSaved}`), 1;
+    if (shown instanceof Error || shown.ok !== true) return say(`Slack did not confirm the token from the sign-in. ${notSaved}`), 1;
     if (shown.team_id !== paired.team || shown.user_id !== paired.user) return say(`Slack says the token belongs to another Slack person or workspace than ${paired.user} in ${paired.team}. ${notSaved}`), 1;
     await deps.secrets.write(sharedSecret, `${JSON.stringify({ router: router.origin, ...paired }, null, 2)}\n`);
     say(`Paired with ${paired.user} in ${paired.team}. Saved the shared app's token where only you can read it.`);

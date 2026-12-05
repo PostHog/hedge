@@ -251,7 +251,8 @@ own app's tokens. When a check fails, or you stop, it saves nothing.
 
 Pairing again replaces the hub's earlier pairing in this file. When the new
 pairing is with the same router, for the same Slack workspace and person, the
-router stops the old one once the new one connects. A pairing with another
+router stops the old one once the new one connects. After a router restart,
+the old one can connect again until the new one has reconnected. A pairing with another
 router, or as another person, leaves the old one connected to its router.
 Removing your authorization of the shared app in Slack revokes the old token,
 but it leaves the old hub's credential for the router valid, and the router
