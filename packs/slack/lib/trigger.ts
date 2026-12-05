@@ -22,7 +22,7 @@ export type Capture = (input: { source: string; material: string; canvases: stri
 export type Route = { host: string; id: string; title: string; message: string };
 export type Shared = { sent: (Route & { link?: string })[]; failed: { route: Route; error: string }[] };
 export type Share = (note: { title: string; url: string; text: string }, sentBefore: Route[]) => Promise<Shared>;
-type Pending = { trigger: Trigger; since: number; commandId: string; told?: true; claim?: Claim; reachedT3?: true; dispatched?: true; next?: Trigger; nextSince?: number };
+type Pending = { trigger: Trigger; since: number; commandId: string; told?: true; claim?: Claim; reachedT3?: true; unanswered?: true; dispatched?: true; next?: Trigger; nextSince?: number };
 type Followed = { channel: string; threadTs: string; latestTs: string; failures: number; wisprLookAt?: number; shared?: Route[]; marks?: string[]; markedBy?: string };
 type WisprLook = "plan" | "keep" | "drop";
 type State = { handled: Record<string, number>; pending: Record<string, Pending>; followed: Record<string, Followed>; next?: number };
@@ -139,7 +139,10 @@ export async function handleTrigger(trigger: Trigger, deps: TriggerDeps): Promis
         if (!entry) return false;
         if (outcome.claim) entry.claim = outcome.claim;
         else if (outcome.answered) delete entry.claim;
-        if (outcome.reachedT3) entry.reachedT3 = true;
+        if (outcome.reachedT3) {
+          entry.reachedT3 = true;
+          delete entry.unanswered;
+        } else if (outcome.unanswered) delete entry.reachedT3;
         if (entry.told) return false;
         entry.told = true;
         return true;
@@ -241,9 +244,9 @@ async function forget(key: string, deps: TriggerDeps, keepAsHandled = false) {
   if (claim) await deps.launch.release?.(claim).catch((error) => deps.log(`${key}: could not release ${claim.box}: ${error}`));
 }
 
-type Outcome = { started: Started; name: string; thread?: string; incident: boolean } | { failed: string; thread?: string; claim?: Claim; reachedT3?: true; answered?: true } | { gone: string };
+type Outcome = { started: Started; name: string; thread?: string; incident: boolean } | { failed: string; thread?: string; claim?: Claim; reachedT3?: true; unanswered?: true; answered?: true } | { gone: string };
 
-async function start(trigger: Trigger, key: string, { commandId, claim, reachedT3, dispatched }: Pending, deps: TriggerDeps): Promise<Outcome> {
+async function start(trigger: Trigger, key: string, { commandId, claim, reachedT3, unanswered, dispatched }: Pending, deps: TriggerDeps): Promise<Outcome> {
   const waiting = await markGone(trigger, deps);
   if (waiting) return { gone: waiting };
   const first = (await deps.slack("conversations.replies", { channel: trigger.channel, ts: trigger.ts, limit: "1" })).messages?.[0] as Message | undefined;
@@ -264,9 +267,9 @@ async function start(trigger: Trigger, key: string, { commandId, claim, reachedT
   const gone = await markGone(trigger, deps);
   if (gone) return { gone };
   if (!markSent(key, deps, true, trigger.mark ? trigger : undefined) && trigger.mark) return { gone: "the owner marked a newer revision of the message" };
-  const launched = await deps.launch({ title: name, prompt: prompt(deps.owner, trigger, message.text ?? "", permalink, context), commandId, claim, replay: reachedT3, ...(incident ? { modelRole: incidentRole } : {}) });
+  const launched = await deps.launch({ title: name, prompt: prompt(deps.owner, trigger, message.text ?? "", permalink, context), commandId, claim, replay: unanswered ? undefined : reachedT3, ...(incident ? { modelRole: incidentRole } : {}) });
   if ("failed" in launched && !launched.reachedT3 && !launched.unanswered && !reachedT3 && !dispatched) markSent(key, deps, false);
-  return "failed" in launched ? { failed: launched.failed, thread, claim: launched.claim, reachedT3: launched.reachedT3, answered: true } : { started: launched, name, thread, incident };
+  return "failed" in launched ? { failed: launched.failed, thread, claim: launched.claim, reachedT3: launched.reachedT3, unanswered: launched.unanswered, answered: true } : { started: launched, name, thread, incident };
 }
 
 async function saveToContext(trigger: Trigger, key: string, capture: Capture, deps: TriggerDeps): Promise<{ thread?: string; text: string } | undefined> {
