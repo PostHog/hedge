@@ -18,9 +18,11 @@ function openSealed(privateKey: CryptoKey, sealed: SealedToken): string {
   return Buffer.concat([decipher.update(sealedBytes.subarray(0, sealedBytes.length - 16)), decipher.final()]).toString("utf8");
 }
 
+const thisMachine = new Set(["127.0.0.1", "localhost", "[::1]"]);
+
 export function hubSocketUrl(router: string): URL {
-  const url = new URL("/hub", router);
-  if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error(`slack.router is ${JSON.stringify(router)}, not an https:// address. Set it with hedge set slack.router=https://<router>.`);
+  const url = URL.canParse(router) ? new URL("/hub", router) : undefined;
+  if (!url || !(url.protocol === "https:" || (url.protocol === "http:" && thisMachine.has(url.hostname)))) throw new PairingEnded(`slack.router is ${JSON.stringify(router)}, not an https:// address. Set it with hedge set slack.router=https://<router>.`);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   return url;
 }
@@ -41,7 +43,7 @@ async function openSocket(url: URL) {
   };
   await new Promise<void>((resolve, reject) => {
     socket.onopen = () => resolve();
-    socket.onerror = () => reject(new Error(`the router at ${url.origin} refused the hub's connection`));
+    socket.onerror = () => reject(new PairingEnded(`The router at ${url.origin} refused the hub's connection.`));
   });
   return {
     send: (frame: HubToRouter) => socket.send(JSON.stringify(frame)),
@@ -77,7 +79,7 @@ export async function pairWithRouter({ router, label, say, readCode }: PairDeps)
       }
       if (answer.type !== "code-refused") throw new PairingEnded(`The router answered ${answer.type}, not the pairing.`);
       if (answer.triesLeft <= 0) throw new PairingEnded("The router ended the pairing.");
-      say(`   Those words do not match. ${answer.triesLeft} ${answer.triesLeft === 1 ? "try" : "tries"} left.`);
+      say(`   Those words do not match, or the sign-in has not finished. ${answer.triesLeft} ${answer.triesLeft === 1 ? "try" : "tries"} left.`);
     }
   } finally {
     socket.close();
