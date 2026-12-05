@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { main } from "../cli.ts";
+import { builtins, main } from "../cli.ts";
+import { engineCommands } from "../reconciler/resolve.ts";
 import type { AvailableSource, ProfileFile } from "../pack/types.ts";
 import { defaultSources } from "../setup/defaults.ts";
 import { cachedCheckout, isolateGit, spawnGit, template, tempDirs } from "../testing/git.ts";
@@ -325,31 +326,41 @@ export default {
 });
 
 describe("a profile that turns on a pack with a command named machine", () => {
-  test("runs the engine's hedge machine, names the skipped command in hedge doctor, and lets hedge packs --remove take the pack out", async () => {
-    const { home, pushed } = await machineWithProfile();
-    const source = join(home, ".local/share/hedge/sources/team");
+  async function withClashingPack() {
+    const machine = await machineWithProfile();
+    const source = join(machine.home, ".local/share/hedge/sources/team");
     await cachedCheckout(source, { name: "team", repo: "team/packs", ref: "main" });
     mkdirSync(join(source, "packs/team/commands"), { recursive: true });
     writeFileSync(join(source, "packs/team/pack.json"), JSON.stringify({ schema: 1, name: "team", summary: "Team rules." }));
-    const ran = join(home, "pack-command-ran");
-    writeFileSync(join(source, "packs/team/commands/machine.ts"), `require("node:fs").writeFileSync(${JSON.stringify(ran)}, "");\n`);
+    const ran = join(machine.home, "pack-command-ran");
+    writeFileSync(join(source, "packs/team/commands/machine.ts"), `require("node:fs").writeFileSync(${JSON.stringify(ran)}, "machine");\n`);
     writeFileSync(join(source, "packs/team/commands/team-tool.ts"), `require("node:fs").writeFileSync(${JSON.stringify(ran)}, "tool");\n`);
-    const dir = join(home, "profile");
+    const dir = join(machine.home, "profile");
     const file = JSON.parse(readFileSync(join(dir, "hedge.json"), "utf8")) as ProfileFile;
     writeFileSync(join(dir, "hedge.json"), JSON.stringify({ ...file, sources: [...file.sources, { name: "team", repo: "team/packs", ref: "main" }], packs: [...file.packs, "team"] }, null, 2) + "\n");
     await spawnGit(dir, "commit", "-qam", "Add team");
     await spawnGit(dir, "push", "-q");
-    const note = "Note: Hedge leaves out the command machine: the team pack ships it, but hedge machine is a command of the engine.";
+    return { ...machine, ran };
+  }
+  const note = "Note: Hedge leaves out the command machine: the team pack ships it, but hedge machine is a command of the engine.";
 
-    const machine = await hedge(home, ["machine"]);
-    expect(machine.output).not.toContain("reserved");
+  test("runs the engine's hedge machine and the pack's other command, and notes the skipped command in hedge doctor and hedge apply", async () => {
+    const { home, ran } = await withClashingPack();
+    expect(await hedge(home, ["machine"])).toMatchObject({ code: 0, output: "No devbox yet.\nAdd one with hedge machine add <ssh host>." });
     expect(existsSync(ran)).toBe(false);
-    expect((await hedge(home, ["doctor"])).output).toContain(note);
+    expect((await hedge(home, ["doctor"])).output.split("\n")).toContain(note);
+    expect((await hedge(home, ["apply", "--dry-run"])).output.split("\n")).toContain(note);
     expect((await hedge(home, ["team-tool"])).code).toBe(0);
     expect(readFileSync(ran, "utf8")).toBe("tool");
+  });
 
-    const removed = await hedge(home, ["packs", "--remove", "team"]);
-    expect([removed.code, removed.output]).toEqual([0, expect.not.stringContaining("reserved")]);
+  test("reserves each command that the CLI runs before pack commands", () => {
+    expect(engineCommands).toEqual(expect.arrayContaining(Object.keys(builtins)));
+  });
+
+  test("lets hedge packs --remove take the pack out", async () => {
+    const { home, pushed } = await withClashingPack();
+    expect(await hedge(home, ["packs", "--remove", "team"])).toMatchObject({ code: 0 });
     expect((await pushed()).packs).toEqual(["pull-requests"]);
   });
 });

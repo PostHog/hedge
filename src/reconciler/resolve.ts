@@ -40,7 +40,7 @@ export class ResolveError extends Error {}
 
 const hubAlias = "hub.alias";
 
-export const engineCommands = ["setup", "apply", "doctor", "update", "packs", "settings", "set", "devbox", "machine", "hub", "run", "credential"];
+export const engineCommands = ["setup", "apply", "doctor", "update", "packs", "settings", "set", "devbox", "machine", "hub", "run", "credential", "triage", "refresh", "import-fleet", "retire-fleet", "help"];
 
 /** Why a machine leaves out an item of the hub while a profile with devboxes names no hub. */
 export const hublessReason = "your profile names no hub. Run hedge hub here on the machine that should be the hub.";
@@ -744,7 +744,11 @@ function skillDir(pack: string, packDir: string, path: string, sources: FetchedS
 function packCommands(order: Candidate[], dropped: Plan["dropped"]) {
   const commands: Plan["commands"] = Object.create(null);
   const add = (name: string, pack: string, path: string, { on, workflow }: { on?: "hub"; workflow?: string } = {}, subcommands?: string[]) => {
-    if (engineCommands.includes(name)) return void dropped.push({ pack, item: `command ${name}`, reason: `the ${pack} pack ships it, but hedge ${name} is a command of the engine`, shown: true });
+    if (engineCommands.includes(name)) {
+      const item = `command ${name}`;
+      if (!dropped.some((entry) => entry.pack === pack && entry.item === item)) dropped.push({ pack, item, reason: `the ${pack} pack ships it, but hedge ${name} is a command of the engine`, shown: true });
+      return;
+    }
     const other = commands[name];
     if (other) throw new ResolveError(`command ${name} is shipped by both ${other.pack} and ${pack}`);
     commands[name] = { pack, path, ...(on ? { on } : {}), ...(workflow ? { workflow } : {}), ...(subcommands?.length ? { subcommands } : {}) };
