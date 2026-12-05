@@ -18,4 +18,25 @@ describe("replay", () => {
     routes.attach(person, 1, slowSocket, () => {});
     expect(sent).toEqual(["Ev000000001"]);
   });
+
+  test("an event that reaches ten minutes while its frame is serialized is never sent", () => {
+    let time = Date.parse("2026-12-05T10:00:00Z");
+    let armed = false;
+    const routes = createRoutes(() => time);
+    routes.attach(person, 1, { send: () => 1, close: () => {} }, () => {});
+    const event = {
+      type: "app_mention",
+      user: person.user,
+      get text() {
+        if (armed) time += 1;
+        return "hello";
+      },
+    };
+    routes.deliver(person.user, { type: "event", id: "Ev000000001", team: person.team, event });
+    time += graceMs - 1;
+    armed = true;
+    const sent: string[] = [];
+    routes.attach(person, 1, { send: (data: string) => sent.push(data), close: () => {} }, () => {});
+    expect(sent).toEqual([]);
+  });
 });
