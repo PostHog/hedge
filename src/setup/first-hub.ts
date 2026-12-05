@@ -37,12 +37,8 @@ const lastLine = (output: string) => output.trim().split("\n").at(-1) ?? "";
 export async function refuseUnpublishedHub(machine: KnownMachine, host: string) {
   const dir = machine.profileDir;
   if (dir === undefined) return;
-  const published = await namedHub(machine).catch((error: unknown) => {
-    if (error instanceof ProfileError) return null;
-    throw error;
-  });
   const local = hubHolder(await loadProfile(dir));
-  if (published === null || !local || local === published) return;
+  if (!local || local === (await namedHub(machine))) return;
   throw new ProfileError(`${dir} names ${local} the hub in a commit that its remote lacks, so hedge machine add stops before it pushes that commit. See it with git -C ${quote(dir)} log @{upstream}..HEAD; to drop it, run git -C ${quote(dir)} reset --keep @{upstream}. Then place the hub with hedge hub here, or run hedge machine add ${host} again. Nothing changed.`);
 }
 

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../cli.ts";
 import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
@@ -243,6 +243,11 @@ describe("hedge machine add in a Hedge without a hub", () => {
     expect((await pushedAnswers(home)).hub).toBeUndefined();
 
     rmSync(join(githubRepo(home, "nora/nora-hedge"), "hooks", "pre-receive"));
+    renameSync(githubRepo(home, "nora/nora-hedge"), `${githubRepo(home, "nora/nora-hedge")}.away`);
+    const offline = await add(home, "node-3", [], { interactive: false });
+    renameSync(`${githubRepo(home, "nora/nora-hedge")}.away`, githubRepo(home, "nora/nora-hedge"));
+    expect(offline.code).toBe(1);
+    expect(offline.output).toContain("could not fetch its remote, so Hedge cannot tell which hub it names.");
     const retry = await add(home, "node-3", ["2", "my-hub"]);
     expect(retry.code).toBe(1);
     expect(retry.output).toContain("names my-hub the hub in a commit that its remote lacks, so hedge machine add stops before it pushes that commit.");
