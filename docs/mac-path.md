@@ -73,10 +73,20 @@ On every other Mac, it does the tools step:
 
 Then it installs the engine, puts `hedge` on the login shell's `PATH`, and
 starts `hedge setup`. With `SHELL` empty, a Mac takes zsh, the Mac default,
-so the `PATH` line goes into `~/.zprofile`. It installs no `t3`, so setup
-needs a `t3` on `PATH` already. Without one, setup stops and says to open
-the T3 Code app once, which writes its `t3` to `~/.t3/bin`, and to put
-`~/.t3/bin` on `PATH`.
+so the `PATH` line goes into `~/.zprofile`. It installs no `t3`.
+
+On a Mac, Hedge talks to one T3 home: `~/.t3`, the folder whose
+`userdata/server-runtime.json` it reads. It runs the T3 Code app's own
+`t3`, `~/.t3/bin/t3`, which the app writes when it opens, and never a `t3`
+on `PATH`. It runs it with `T3CODE_HOME` set to `~/.t3` and without
+`VITE_DEV_SERVER_URL`, so a launcher linked from another T3 home, or a T3
+home the session sets, still reaches the T3 Code in `~/.t3`. Setup, the T3
+adapter, `hedge triage`, and the devbox flows all run `t3` this way. Without
+`~/.t3/bin/t3`, setup stops at its first step and says to open the T3 Code
+app once. Linux runs the `t3` on `PATH`, as before.
+
+**Code.** `t3Command` in `src/adapters/t3/launcher.ts`, and
+`onThisMachine` in `src/setup/commands.ts`.
 
 `-- --dry-run` works as on Linux: it does the tools step,
 installs the engine and its packages, and the `PATH` line in the login

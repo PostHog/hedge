@@ -22,10 +22,10 @@ export type Machine = {
   has(tool: string): boolean;
 };
 
-export function onThisMachine(command: string[], os: NodeJS.Platform = platform(), home: string = homedir()): { command: string[]; env?: Record<string, string | undefined> } {
+export function onThisMachine(command: string[], os: NodeJS.Platform = platform(), home: string = homedir(), env: Record<string, string | undefined> = Bun.env): { command: string[]; env?: Record<string, string | undefined> } {
   if (os !== "darwin") return { command };
   const local = command[0] === "t3" ? t3Command(home, os, command.slice(1)) : command;
-  return { command: local, env: pinnedT3Environment(home, envFor(local)) };
+  return { command: local, env: pinnedT3Environment(home, envFor(local, env)) };
 }
 
 export const realMachine: Machine = {

@@ -130,15 +130,7 @@ fresh_home() {
   release_launchd
   mkdir -p "$home/.proof/bin" "$home/.ssh"
   chmod 700 "$home/.ssh"
-  cat >"$home/.proof/bin/t3" <<'EOF'
-#!/bin/sh
-echo "on PATH: t3 $*" >>"$HOME/.proof/t3-calls"
-case "${1:-}" in
-  --version) echo "t3 0.0.0 (hedge-proof stand-in)" ;;
-  *) echo "hedge-proof stand-in t3: $* is not part of the proof" >&2; exit 1 ;;
-esac
-EOF
-  chmod 755 "$home/.proof/bin/t3"
+  app_launcher "$home"
   homes="$homes $home"
   note "a new, empty home $home"
 }
@@ -252,7 +244,7 @@ app_launcher() {
   mkdir -p "$1/.t3/bin"
   cat >"$1/.t3/bin/t3" <<'EOF'
 #!/bin/sh
-echo "app launcher: ~/.t3/bin/t3 $*" >>"$HOME/.proof/t3-calls"
+echo "app launcher: ~/.t3/bin/t3 $* T3CODE_HOME=${T3CODE_HOME:-unset} dev server: ${VITE_DEV_SERVER_URL:-none}" >>"$HOME/.proof/t3-calls"
 case "${1:-}" in
   --version) echo "t3 0.0.0 (hedge-proof stand-in for the T3 Code app's launcher)" ;;
   *) echo "hedge-proof stand-in launcher: $* is not part of the proof" >&2; exit 1 ;;
@@ -262,12 +254,12 @@ EOF
 }
 
 without_t3() {
-  rm -f "$home/.proof/bin/t3"
+  rm -rf "$home/.t3"
   ln -s "$installed/.proof/real/gh" "$home/.proof/bin/gh"
   app_path="$home/.proof/bin:$installed/.bun/bin:$base_path"
   on_path=$(in_home "$home" env PATH="$app_path" /bin/sh -c 'command -v t3' || true)
   [ -z "$on_path" ] || fail "$1" "the check's PATH has a t3 at $on_path"
-  note "\$ hedge setup $setup_flags, with no t3 on PATH"
+  note "\$ hedge setup $setup_flags, with no t3 on PATH and no ~/.t3"
 }
 
 setup_here() { logged "$work/$1" in_home "$home" env PATH="$app_path" /bin/sh -c "'$installed/.local/bin/hedge' setup $setup_flags"; }
@@ -298,10 +290,29 @@ check_t3_app() {
   without_t3 "no t3 app"
   code=$(setup_here t3-app-none)
   note "exit $code"
-  if [ "$code" != 0 ] && grep -q "T3 Code's t3 command is not on PATH. Open the T3 Code app once" "$work/t3-app-none" && [ ! -e "$home/.local/bin/t3" ] && [ ! -L "$home/.local/bin/t3" ] && [ ! -e "$home/.t3" ] && [ ! -L "$home/.t3" ]; then
-    pass "no t3 app" "setup stopped at its first step and said to open the T3 Code app once and put its t3 on PATH (exit $code), and installed no t3"
+  if [ "$code" != 0 ] && grep -q "T3 Code's t3 command is not in ~/.t3/bin. Open the T3 Code app once" "$work/t3-app-none" && [ ! -e "$home/.local/bin/t3" ] && [ ! -L "$home/.local/bin/t3" ] && [ ! -e "$home/.t3" ] && [ ! -L "$home/.t3" ]; then
+    pass "no t3 app" "setup stopped at its first step and said to open the T3 Code app once (exit $code), and installed no t3"
   else
     fail "no t3 app" "expected setup to stop with the line to open the T3 Code app once and install no t3, got exit $code"
+  fi
+}
+
+check_app_t3() {
+  home="$work/home-main"
+  path="$home/.local/bin:$home/.bun/bin:$home/.proof/bin:$base_path"
+  elsewhere="$work/elsewhere-t3"
+  : >"$home/.proof/t3-calls"
+  on_path=$(in_home "$home" env PATH="$path" /bin/sh -c 'command -v t3' || true)
+  note "the stand-in for the app's launcher at ~/.t3/bin/t3 writes each call to ~/.proof/t3-calls, with the T3 home and dev server it gets; t3 on PATH: ${on_path:-none}"
+  note "\$ T3CODE_HOME=$elsewhere VITE_DEV_SERVER_URL=http://127.0.0.1:5733 hedge triage --print"
+  code=$(logged "$work/triage" in_home "$home" env PATH="$path" T3CODE_HOME="$elsewhere" VITE_DEV_SERVER_URL=http://127.0.0.1:5733 "$home/.local/bin/hedge" triage --print)
+  note "exit $code"
+  sed 's/^/   called /' "$home/.proof/t3-calls"
+  if [ "$code" = 0 ] && [ -z "$on_path" ] && grep -q -F -- "- T3 Code: t3 0.0.0 (hedge-proof stand-in for the T3 Code app's launcher)" "$work/triage" \
+    && [ "$(cat "$home/.proof/t3-calls")" = "app launcher: ~/.t3/bin/t3 --version T3CODE_HOME=$home/.t3 dev server: none" ] && [ ! -e "$elsewhere" ]; then
+    pass "app t3 home" "with no t3 on PATH and another T3 home in the session, hedge triage ran the app's ~/.t3/bin/t3 once, with T3CODE_HOME=~/.t3 and no dev server"
+  else
+    fail "app t3 home" "expected hedge triage to exit 0 and name the app's t3, after one call of ~/.t3/bin/t3 with T3CODE_HOME=~/.t3 and no dev server, got exit $code"
   fi
 }
 
@@ -309,6 +320,13 @@ check_update_track() {
   home="$work/home-main"
   path="$home/.local/bin:$home/.bun/bin:$home/.proof/bin:$base_path"
   app_launcher "$home"
+  cat >"$home/.proof/bin/t3" <<'EOF'
+#!/bin/sh
+echo "on PATH: t3 $*" >>"$HOME/.proof/t3-calls"
+echo "hedge-proof stand-in t3: $* is not part of the proof" >&2
+exit 1
+EOF
+  chmod 755 "$home/.proof/bin/t3"
   : >"$home/.proof/t3-calls"
   note "a stand-in t3 on PATH and one for the app's launcher at ~/.t3/bin/t3, both writing each call to ~/.proof/t3-calls"
   note "\$ hedge agent-update, the command of the nightly agent-update job"
@@ -526,6 +544,9 @@ else
   fail "Fleet stop" "expected exit 1 with the Fleet stop and nothing changed, got exit $code"
 fi
 check_launch_agents "$home"
+
+say "Hedge runs the T3 Code app's own t3 in this home"
+check_app_t3
 
 say "The T3 Code app keeps its own update track"
 check_update_track
