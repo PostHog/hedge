@@ -184,9 +184,10 @@ describe("the Slack callback", () => {
   test("a person outside the allowlist is refused and the registration ends", async () => {
     const one = router();
     const { hub, state } = await registeredHub(one);
-    const { page, code } = await signIn(one, state, { team: person.team, user: "U0000000077" });
+    const { page, code, shown } = await signIn(one, state, { team: person.team, user: "U0000000077" });
     expect(page.status).toBe(403);
     expect(code).toBe("");
+    expect(shown.text).toContain("Sign in with an account that may use it, and run hedge slack-trigger pair again.");
     expect(await hub.next()).toEqual({ type: "code-refused", triesLeft: 0 });
     expect((await hub.closed).code).toBe(1000);
   });

@@ -42,6 +42,8 @@ function readFrame(text: string): RouterToHub | PairingEnded {
 const sixWords = /^[a-z]+(?:\s+[a-z]+){5}$/i;
 const routerCodeLimit = 200;
 const outOfOrder = "The router answered out of order.";
+const endedBeforeTheWords = "The router ended the pairing before you typed the words: the Slack sign-in failed or its time ran out.";
+const endsThePairing = (frame: RouterToHub | PairingEnded) => !(frame instanceof PairingEnded) && frame.type === "code-refused" && frame.triesLeft <= 0;
 
 function slackSignIn(link: string): URL | undefined {
   const url = URL.parse(link);
@@ -53,6 +55,7 @@ async function openSocket(url: URL) {
   const frames: Array<RouterToHub | PairingEnded> = [];
   let wake: (() => void) | undefined;
   let closed = false;
+  let quiet = false;
   let endPairing = (_: PairingEnded) => {};
   const ended = new Promise<never>((_, reject) => {
     endPairing = reject;
@@ -61,12 +64,13 @@ async function openSocket(url: URL) {
   socket.onmessage = (message) => {
     const frame = readFrame(String(message.data));
     if (frame instanceof PairingEnded) endPairing(frame);
+    if (quiet) endPairing(new PairingEnded(endsThePairing(frame) ? endedBeforeTheWords : outOfOrder));
     frames.push(frame);
     wake?.();
   };
   socket.onclose = () => {
     closed = true;
-    endPairing(new PairingEnded("The router ended the pairing before you typed the words: the Slack sign-in failed or its time ran out."));
+    endPairing(new PairingEnded(endedBeforeTheWords));
     wake?.();
   };
   await new Promise<void>((resolve, reject) => {
@@ -74,7 +78,15 @@ async function openSocket(url: URL) {
     socket.onerror = () => reject(new PairingEnded(`The router at ${url.origin} refused the hub's connection.`));
   });
   return {
-    ended,
+    quietly: async <T>(work: Promise<T>): Promise<T> => {
+      if (frames.length) endPairing(new PairingEnded(endsThePairing(frames[0]!) ? endedBeforeTheWords : outOfOrder));
+      quiet = true;
+      try {
+        return await Promise.race([work, ended]);
+      } finally {
+        quiet = false;
+      }
+    },
     send: (frame: HubToRouter) => socket.send(JSON.stringify(frame)),
     next: async (): Promise<RouterToHub> => {
       while (!frames.length && !closed) await new Promise<void>((resolve) => (wake = resolve));
@@ -106,7 +118,7 @@ export async function pairWithRouter({ router, label, say, readCode }: PairDeps)
     say(`1. Open this link and sign in to Slack as yourself before ${expires.toISOString()}: ${link.href}`);
     say(`2. The page shows ${label} and six words. Type the words here.`);
     for (;;) {
-      const typed = (await Promise.race([readCode("   The six words: "), socket.ended])).trim();
+      const typed = (await socket.quietly(readCode("   The six words: "))).trim();
       const code = typed.toLowerCase().split(/\s+/).join(" ");
       if (!sixWords.test(typed) || code.length > routerCodeLimit) {
         say("   Type the six words from the page, with a space between each.");

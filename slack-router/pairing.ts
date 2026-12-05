@@ -79,7 +79,7 @@ export function createPairing({ slackApp, allow, credentialKey, now, nextGenerat
     const grant = await exchange(code).catch(() => undefined);
     if (grant === "busy") return failurePage(503, "Slack is busy. Run hedge slack-trigger pair again in a minute.");
     if (!grant) return failurePage(502, "Slack did not confirm the sign-in. Run hedge slack-trigger pair again.");
-    if (!isAllowed(allow, grant)) return failurePage(403, "This Slack account may not use this app yet.");
+    if (!isAllowed(allow, grant)) return failurePage(403, "This Slack account may not use this app yet. Sign in with an account that may use it, and run hedge slack-trigger pair again.");
     const token = await sealToken(registration.encryptionKey, grant.token).catch(() => undefined);
     if (!token) return failurePage(400, "Setup sent a key the router cannot seal to. Run hedge slack-trigger pair again.");
     return { team: grant.team, user: grant.user, token, code: pairingCode() };
