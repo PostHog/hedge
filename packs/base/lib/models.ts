@@ -54,5 +54,6 @@ export function leanClaude(argv: string[], home: string, env: Env, cwd: string):
     if (mapsSessions(home)) recordSession(home, env, { at: Date.now(), provider: "claude", session, ...sessionPlace(cwd, env) });
   } catch {}
   const merged = { ...env, ...settings.env };
-  return { argv: [binary, ...keyHelper, "--session-id", session, ...rest], env: { ...merged, ...loopbackBypass(merged), CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } };
+  const exceptions = settings.env && ("NO_PROXY" in settings.env || "no_proxy" in settings.env) ? settings.env : merged;
+  return { argv: [binary, ...keyHelper, "--session-id", session, ...rest], env: { ...merged, ...loopbackBypass(exceptions), CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } };
 }

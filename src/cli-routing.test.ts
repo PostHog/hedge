@@ -149,7 +149,8 @@ describe("hedge routing", () => {
     ["only no_proxy", { no_proxy: "a.invalid" }, ["a.invalid,127.0.0.1,localhost", "a.invalid,127.0.0.1,localhost"]],
     ["an empty NO_PROXY, which hides no_proxy from Codex", { NO_PROXY: "", no_proxy: "a.invalid" }, ["a.invalid,127.0.0.1,localhost", "a.invalid,127.0.0.1,localhost"]],
     ["two spellings that disagree, with spaces, blanks and repeats", { NO_PROXY: "a.invalid,localhost", no_proxy: " b.invalid , ,b.invalid" }, ["a.invalid,localhost,127.0.0.1", " b.invalid , ,b.invalid,127.0.0.1,localhost"]],
-    ["a bare wildcard, which curl reads as skip every proxy", { NO_PROXY: " * ", no_proxy: "b.invalid" }, [" * ", "b.invalid,127.0.0.1,localhost"]],
+    ["a bare wildcard, which curl reads as skip every proxy", { NO_PROXY: "*", no_proxy: "b.invalid" }, ["*", "b.invalid,127.0.0.1,localhost"]],
+    ["a padded wildcard and a blank value, which curl reads as one host and as no host", { NO_PROXY: " * ", no_proxy: " , " }, [" * ,127.0.0.1,localhost", " , ,127.0.0.1,localhost"]],
     ["a wildcard among other entries, which curl reads as a host", { NO_PROXY: "*,a.invalid", no_proxy: "*," }, ["*,a.invalid,127.0.0.1,localhost", "*,,127.0.0.1,localhost"]],
   ])("adds loopback to each proxy exception spelling of a pack command, and keeps what each already held: %s", async (_, exceptions, expected) => {
     const { home, engine } = await machineWith(["tools"]);

@@ -77,7 +77,7 @@ test("a lean Claude call keeps loopback in the proxy exceptions when the user's 
     mkdirSync(join(root, ".claude"));
     writeFileSync(join(root, ".claude", "settings.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:8317", HTTP_PROXY: "http://proxy.invalid:3128", NO_PROXY: "corp.invalid" } }));
     const { env } = leanClaude(["claude", "-p"], root, { NO_PROXY: "127.0.0.1,localhost", no_proxy: "127.0.0.1,localhost" }, root);
-    expect([env.NO_PROXY, env.no_proxy]).toEqual(["corp.invalid,127.0.0.1,localhost", "127.0.0.1,localhost"]);
+    expect([env.NO_PROXY, env.no_proxy]).toEqual(["corp.invalid,127.0.0.1,localhost", "corp.invalid,127.0.0.1,localhost"]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
