@@ -347,8 +347,13 @@ describe("a profile that turns on a pack with a command named machine", () => {
     const { home, ran } = await withClashingPack();
     expect(await hedge(home, ["machine"])).toMatchObject({ code: 0, output: "No devbox yet.\nAdd one with hedge machine add <ssh host>." });
     expect(existsSync(ran)).toBe(false);
-    expect((await hedge(home, ["doctor"])).output.split("\n")).toContain(note);
-    expect((await hedge(home, ["apply", "--dry-run"])).output.split("\n")).toContain(note);
+    const doctor = await hedge(home, ["doctor"]);
+    const apply = await hedge(home, ["apply", "--dry-run"]);
+    expect(doctor.output.split("\n")).toContain(note);
+    expect(doctor.output).toEndWith("Run hedge apply to fix what Hedge can fix.");
+    expect(apply.code).toBe(0);
+    expect(apply.output.split("\n")).toContain(note);
+    expect(apply.output).toMatch(/\nPreview: \d+ changes to apply\. Nothing was written\.$/);
     expect((await hedge(home, ["team-tool"])).code).toBe(0);
     expect(readFileSync(ran, "utf8")).toBe("tool");
   });
