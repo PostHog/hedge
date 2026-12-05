@@ -1,7 +1,7 @@
-import { createDecipheriv, createPublicKey, diffieHellman, hkdfSync, KeyObject } from "node:crypto";
 import { credentialClaims, fingerprintOf, issueCredential } from "./credential.ts";
 import { fakeSlack, grantedScopes, startFakeSlackApi } from "./fake-slack.ts";
 import { startRouter } from "./router.ts";
+import { openToken } from "./seal.ts";
 import type { LimitPerMinute } from "./source-limit.ts";
 import { fromBase64Url, toBase64Url, type HubToRouter, type RouterToHub, type SealedToken } from "./wire.ts";
 
@@ -14,14 +14,7 @@ export async function createHubKeys(): Promise<HubKeys> {
   return { signing, signingKey: await spki(signing.publicKey), encryption, encryptionKey: await spki(encryption.publicKey) };
 }
 
-export function openSealedToken(keys: HubKeys, sealed: SealedToken) {
-  const shared = diffieHellman({ privateKey: KeyObject.from(keys.encryption.privateKey), publicKey: createPublicKey({ key: Buffer.from(fromBase64Url(sealed.epk)), format: "der", type: "spki" }) });
-  const key = Buffer.from(hkdfSync("sha256", shared, Buffer.alloc(0), Buffer.from("hedge-slack-token-v1"), 32));
-  const sealedBytes = fromBase64Url(sealed.ciphertext);
-  const decipher = createDecipheriv("aes-256-gcm", key, fromBase64Url(sealed.iv));
-  decipher.setAuthTag(sealedBytes.subarray(sealedBytes.length - 16));
-  return Buffer.concat([decipher.update(sealedBytes.subarray(0, sealedBytes.length - 16)), decipher.final()]).toString("utf8");
-}
+export const openSealedToken = (keys: HubKeys, sealed: SealedToken) => openToken(keys.encryption.privateKey, sealed);
 
 export async function signNonce(keys: HubKeys, nonce: string) {
   const signature = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, keys.signing.privateKey, fromBase64Url(nonce));

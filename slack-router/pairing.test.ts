@@ -92,12 +92,13 @@ describe("the Slack callback", () => {
     expect(page.status).toBe(200);
     expect(page.headers.get("cache-control")).toBe("no-store");
     expect(shown.label).toBe("work laptop");
-    expect(shown.text).toContain("Type these only into the hedge slack-trigger setup you started yourself; never send them to anyone.");
+    expect(shown.text).toContain("hedge slack-trigger pair on work laptop asked for this sign-in. Type these six words into it:");
+    expect(shown.text).toContain("Type these only into the hedge slack-trigger pair you started yourself; never send them to anyone.");
     expect(code.split(" ")).toHaveLength(6);
     hub.typeCode(code);
     const paired = await hub.nextOf("paired");
     expect({ team: paired.team, user: paired.user }).toEqual(person);
-    expect(openSealedToken(hub.keys, paired.token)).toBe(`xoxp-${tokenParts[0]}-${tokenParts[1]}`);
+    expect(await openSealedToken(hub.keys, paired.token)).toBe(`xoxp-${tokenParts[0]}-${tokenParts[1]}`);
     expect((await hub.closed).code).toBe(1000);
     const again = await TestHub.connect(one.router.url, hub.keys);
     expect(await again.reconnect(paired.credential)).toEqual({ type: "ready" });
@@ -199,9 +200,10 @@ describe("the Slack callback", () => {
   test("a person outside the allowlist is refused and the registration ends", async () => {
     const one = router();
     const { hub, state } = await registeredHub(one);
-    const { page, code } = await signIn(one, state, { team: person.team, user: "U0000000077" });
+    const { page, code, shown } = await signIn(one, state, { team: person.team, user: "U0000000077" });
     expect(page.status).toBe(403);
     expect(code).toBe("");
+    expect(shown.text).toContain("Sign in with an account that may use it, and run hedge slack-trigger pair again.");
     expect(await hub.next()).toEqual({ type: "code-refused", triesLeft: 0 });
     expect((await hub.closed).code).toBe(1000);
   });
@@ -294,7 +296,7 @@ describe("a router in its own process", () => {
       const shown = await readPage(await (await fetch(new URL(`/slack/oauth/callback?${new URLSearchParams({ code: approval.code, state })}`, url))).text());
       const token = () => ["xoxp", ...approval.tokenParts].join("-");
       hub.typeCode(shown.code);
-      expect(openSealedToken(hub.keys, (await hub.nextOf("paired")).token)).toBe(token());
+      expect(await openSealedToken(hub.keys, (await hub.nextOf("paired")).token)).toBe(token());
       child.stdin.write("stop\n");
       await child.stdin.flush();
       let rest = buffered;
