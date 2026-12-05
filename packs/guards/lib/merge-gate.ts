@@ -533,7 +533,7 @@ async function agentOverrideIn(decisions: DecisionState[], layer: Layer, mode: M
   if (hold && !forCard) return `${named} does not count: the person chose "${keepOpenChoice}" (${hold.id}), and only their newer "${mergeCardChoice}" lifts that`;
   const pull = await io.pull(layer.repository, layer.pr);
   if (pull && isDream(pull) && grants.own !== "full") return `${named} does not count on a dream PR unless the person granted thread ${io.thread} mode full itself, not by inheritance`;
-  if (!ours.some((decision) => decision.where.link)) return `${named} does not count: it names no check thread; record it with \`hedge decision record\`, which checks the trail`;
+  if (!ours.some(({ where: { link } }) => typeof link === "string" && link.trim() !== "")) return `${named} does not count: it names no check thread; record it with \`hedge decision record\`, which checks the trail`;
   if (!io.overrideCi) return `the merge gate cannot read CI for ${named}`;
   const ci = await io.overrideCi(layer).catch((error: Error) => ({ state: "unknown" as const, detail: error.message }));
   return ci.state === "green" ? true : `${named} does not count: CI is not green at the head ${layer.head} (${ci.state}: ${ci.detail})`;
