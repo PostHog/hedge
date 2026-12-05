@@ -201,7 +201,7 @@ describe("credential renewal", () => {
 });
 
 describe("the buffer per person", () => {
-  test("a hub catches up on a full buffer of large events without being closed", async () => {
+  test("a buffer of large events keeps the newest 2 MiB, and the hub gets them all without being closed", async () => {
     const one = router();
     const { hub, credential } = await connectPairedHub(one, person);
     await hub.close();
@@ -209,16 +209,15 @@ describe("the buffer per person", () => {
     for (const envelope of large) await one.slack.send(envelope);
     const again = await TestHub.connect(one.router.url, hub.keys);
     expect(await again.reconnect(credential)).toEqual({ type: "ready" });
-    const received: string[] = [];
-    for (const _ of large) {
-      const frame = await again.nextOf("event");
-      received.push(frame.id);
-      again.ack(frame.id);
-    }
-    expect(received).toEqual(large.map((envelope) => envelope.event_id));
     const live = reactionAdded(person.team, person.user);
     await one.slack.send(live);
-    expect(await again.next()).toMatchObject({ type: "event", id: live.event_id });
+    const replayed: string[] = [];
+    for (let frame = await again.nextOf("event"); frame.id !== live.event_id; frame = await again.nextOf("event")) {
+      replayed.push(frame.id);
+      again.ack(frame.id);
+    }
+    expect(replayed.length).toBe(52);
+    expect(replayed).toEqual(large.slice(-52).map((envelope) => envelope.event_id));
   });
 
   test("an unacked event replays after reconnect, after ready and before newer events", async () => {

@@ -96,10 +96,6 @@ export function createHubConnections({ credentialKey, now, routes }: HubOptions)
         if (frame?.type === "ack" && stage.name === "ready") return routes.ack(stage.claims, socket, frame.id);
         refuse(socket);
       },
-      drain(socket: HubSocket) {
-        const { stage } = socket.data;
-        if (stage.name === "ready") routes.drained(stage.claims, socket);
-      },
       close(socket: HubSocket) {
         open.delete(socket);
         const { stage } = socket.data;
