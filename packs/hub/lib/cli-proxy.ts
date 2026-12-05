@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { chmod, copyFile, lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, rmdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { parse, stringify } from "smol-toml";
 import { balanceCommand, codexCatalogPath, loginExpired, modelRegistryPath, management, managementFile, managementPattern, proxyDir, proxyUrl, readManagementKey, shortId } from "./cli-proxy-balance.ts";
 import { requireHubRole } from "./hub-job.ts";
@@ -506,12 +506,13 @@ async function readCodex(home: string) {
   try { if (text !== undefined) config = parse(text); }
   catch { config = undefined; }
   if (!isObject(config) || (config.model_providers !== undefined && !isObject(config.model_providers))) throw new Error(`${path} is not a Codex config. Fix it, then run this again.`);
+  const selected = config.model_provider;
   const fleetRouted = withoutFleetProvider(config);
   const providers = config.model_providers as Record<string, unknown> | undefined;
   const table = providers?.[codexProvider];
   const url = isObject(table) ? table.base_url : undefined;
   const routed = config.model_provider === codexProvider && (url === undefined || url === codexUrl);
-  return { path, text, config, providers, routed: routed || fleetRouted, untouched: hedgeTables.some((own) => Bun.deepEquals(table, own)) };
+  return { path, text, config, selected, providers, routed: routed || fleetRouted, untouched: hedgeTables.some((own) => Bun.deepEquals(table, own)) };
 }
 
 const readableCodex = (home: string) => readCodex(home).catch(() => undefined);
@@ -547,7 +548,7 @@ type Routed = "routed" | "missing" | "elsewhere" | "unreadable";
 const routeState = (held: boolean, empty: boolean): Routed => (held ? "routed" : empty ? "missing" : "elsewhere");
 const macRouted: Record<Agent, (home: string) => Promise<Routed>> = {
   claude: async (home) => readClaude(home).then(({ settings }) => routeState(settings.env?.ANTHROPIC_BASE_URL === proxyUrl && settings.apiKeyHelper === macKeyHelper, settings.env?.ANTHROPIC_BASE_URL === undefined && settings.apiKeyHelper === undefined), (): Routed => "unreadable"),
-  codex: async (home) => readCodex(home).then(({ text, config, providers }) => routeState(config.model_provider === codexProvider && Bun.deepEquals(providers?.[codexProvider], macCodexProviderTable), (text === undefined || parse(text).model_provider === undefined) && providers?.[codexProvider] === undefined), (): Routed => "unreadable"),
+  codex: async (home) => readCodex(home).then(({ config, selected, providers }) => routeState(config.model_provider === codexProvider && Bun.deepEquals(providers?.[codexProvider], macCodexProviderTable), selected === undefined && providers?.[codexProvider] === undefined), (): Routed => "unreadable"),
 };
 const settingsFile = { claude: "~/.claude/settings.json", codex: "~/.codex/config.toml" };
 const notRouted: Record<Exclude<Routed, "routed">, (agent: Agent) => string> = {
@@ -576,12 +577,21 @@ async function switchesOn(home: string, env: Record<string, string | undefined>)
   });
 }
 
+const configDirs = { claude: { name: "CLAUDE_CONFIG_DIR", path: ".claude" }, codex: { name: "CODEX_HOME", path: ".codex" } };
+const movedConfig = (agent: Agent, home: string, env: Record<string, string | undefined>) => {
+  const { name, path } = configDirs[agent];
+  const set = env[name];
+  return set && resolve(home, set) !== join(home, path) ? `${agentNames[agent]} on this Mac does not use the hub's model proxy: ${name} in the environment Hedge runs in moves its settings out of ~/${path}, where Hedge sets the route. Unset ${name}, then run hedge cli-proxy check.` : undefined;
+};
+
 const pastTheProxy = (switches: string[]) => `Claude Code on this Mac does not use the hub's model proxy: ${switches.join(" and ")} ${switches.length > 1 ? "send it to another provider. Remove those switches" : "sends it to another provider. Remove that switch"}, then run hedge cli-proxy check.`;
 
 async function macCheck(machine: ProxyMachine, agent: Agent, hub: string): Promise<number> {
   const name = agentNames[agent];
   const routed = await macRouted[agent](machine.home);
   if (routed !== "routed") return machine.print(macOnly(name, notRouted[routed](agent))), 1;
+  const moved = movedConfig(agent, machine.home, machine.env ?? {});
+  if (moved) return machine.print(moved), 1;
   const switches = agent === "claude" ? await switchesOn(machine.home, machine.env ?? {}) : [];
   if (switches.length) return machine.print(pastTheProxy(switches)), 1;
   const key = await savedKey(machine.home);

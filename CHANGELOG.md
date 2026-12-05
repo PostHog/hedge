@@ -32,6 +32,10 @@
   `~/.claude/settings.json` or in the environment Hedge runs in. A switch is
   on when its value, as text, is `1`, `true`, `yes`, or `on`, in any case.
   A switch in the settings outweighs the same switch in the environment.
+- The checks `cli-proxy-mac` and `cli-proxy-mac-codex` fail while
+  `CLAUDE_CONFIG_DIR` or `CODEX_HOME` in the environment Hedge runs in moves
+  the agent's settings out of `~/.claude` or `~/.codex`, where Hedge sets the
+  route.
 - A Mac fetches its key from the hub over SSH itself:
   `ssh -x -o ForwardAgent=no -o ClearAllForwardings=yes <hub> 'cat "$HOME/.config/hedge/cli-proxy.key"' | hedge cli-proxy connect`.
   The hub's `hedge cli-proxy doctor` prints it for each Mac member.
@@ -40,8 +44,9 @@
   the profile lists beside the hub it names, a Mac only once recorded
   `darwin`, and never on the hub itself.
 - While a pack source cannot be fetched, `hedge apply` still removes a part
-  of Hedge's proxy route that left the plan when the pack that brought it
-  loaded, on every machine. Before, the outage kept it.
+  of Hedge's proxy route that left the plan, on every machine, unless the
+  Hub pack itself is missing. Only the Hub pack may bring that route. Before,
+  the outage kept it.
 - The hub, the devboxes, and boxes keep their routes, checks, and fallback
   as before.
 

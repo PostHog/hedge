@@ -213,10 +213,10 @@ function gatedKeys(plan: Plan) {
 }
 
 function outageHolds(plan: Plan, provider: Provider, outage: boolean, gated: string[]) {
-  const loaded = new Set(plan.packs.filter((pack) => pack.available).map((pack) => pack.name));
+  const missing = new Set(plan.packs.filter((pack) => !pack.available).map((pack) => pack.name));
   const gatedOut = gatedPath(gated, provider);
-  const routeOfLoadedPack = (field: Field) => field.pack !== undefined && loaded.has(field.pack) && hedgeRoute(provider, field.path, field.value, field.pack);
-  return (field: Field) => outage && !gatedOut(field.path) && !routeOfLoadedPack(field);
+  const routeOfKnownPack = (field: Field) => field.pack !== undefined && !missing.has(field.pack) && hedgeRoute(provider, field.path, field.value, field.pack);
+  return (field: Field) => outage && !gatedOut(field.path) && !routeOfKnownPack(field);
 }
 
 /** Whether a path overlaps a config key of this provider that the gate dropped, so an outage does not keep it. */

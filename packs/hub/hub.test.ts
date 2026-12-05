@@ -704,10 +704,10 @@ describe("the Own-account balancing workflow", () => {
       expect(off.codex).toEqual({});
     });
 
-    test("turning balancing off, or leaving the hub's side, takes the whole route off at the next apply while an unrelated pack source cannot be fetched", async () => {
+    test("turning balancing off, leaving the hub's side, or dropping the Hub pack takes the whole route off at the next apply while an unrelated pack source cannot be fetched", async () => {
       const unreachable = { ref: { name: "team", repo: "example/team-packs", ref: "main" }, error: "could not fetch" };
-      const offline = (profile: Partial<Profile>) => resolveEngine([...sources, unreachable], { settings: answers, ...profile, packs: ["hub", "team"] }, laptop);
-      for (const profile of [{ ...besideHub }, { ...balancing, hub: "hub-1", devboxes: ["hub-1", "laptop"] }]) {
+      const offline = (profile: Partial<Profile>) => resolveEngine([...sources, unreachable], { settings: answers, ...profile, packs: [...(profile.packs ?? ["hub"]), "team"] }, laptop);
+      for (const profile of [{ ...besideHub }, { ...balancing, hub: "hub-1", devboxes: ["hub-1", "laptop"] }, { ...besideHub, packs: [] }]) {
         const home = macHome(true);
         await macApply(home, ["claude-sonnet-5-5", "gpt-6.1-sol"]);
         const resolved = offline(profile);
@@ -810,6 +810,19 @@ describe("the Own-account balancing workflow", () => {
       const home = routedHome(true, { ...routedClaude, env: { ...routedClaude.env, CLAUDE_CODE_USE_BEDROCK: "1" } });
       const { machine } = macProxy(home, ["gpt-6.1-sol"]);
       expect(await cliProxy("check", { ...machine, env: { CLAUDE_CODE_USE_VERTEX: "1" } }, "codex")).toBe(0);
+    });
+
+    test("its check fails while the environment moves an agent's settings out of the folder that holds Hedge's route, and passes when it names that same folder", async () => {
+      const checked = async (agent: "claude" | "codex", env: Record<string, string>) => {
+        const home = routedHome(true);
+        const { machine, printed } = macProxy(home, ["claude-sonnet-5-5", "gpt-6.1-sol"]);
+        return { code: await cliProxy("check", { ...machine, env: Object.fromEntries(Object.entries(env).map(([name, value]) => [name, value.replace("~", home)])) }, agent), line: printed.join("\n") };
+      };
+      expect(await checked("claude", { CLAUDE_CONFIG_DIR: "/opt/claude-work" })).toEqual({ code: 1, line: "Claude Code on this Mac does not use the hub's model proxy: CLAUDE_CONFIG_DIR in the environment Hedge runs in moves its settings out of ~/.claude, where Hedge sets the route. Unset CLAUDE_CONFIG_DIR, then run hedge cli-proxy check." });
+      expect(await checked("codex", { CODEX_HOME: "~/work-codex" })).toEqual({ code: 1, line: "Codex on this Mac does not use the hub's model proxy: CODEX_HOME in the environment Hedge runs in moves its settings out of ~/.codex, where Hedge sets the route. Unset CODEX_HOME, then run hedge cli-proxy check." });
+      expect((await checked("claude", { CODEX_HOME: "/opt/codex-work" })).code).toBe(0);
+      for (const env of [{ CLAUDE_CONFIG_DIR: "~/.claude" }, { CLAUDE_CONFIG_DIR: "~/.claude/" }, { CLAUDE_CONFIG_DIR: "" }]) expect((await checked("claude", env)).code).toBe(0);
+      for (const env of [{ CODEX_HOME: "~/.codex" }, { CODEX_HOME: "" }]) expect((await checked("codex", env)).code).toBe(0);
     });
 
     test("its key helper prints only the key once the hub's proxy accepts it, and otherwise stops with a line that says why and never holds the key", async () => {
