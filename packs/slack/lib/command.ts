@@ -1,3 +1,4 @@
+import { hostname } from "node:os";
 import { join } from "node:path";
 import { freeBytes, startRoom } from "../../base/lib/disk.ts";
 import { optionalStringSetting } from "../../base/lib/settings.ts";
@@ -9,6 +10,7 @@ import { Interrupted, secretReader, type ReadSecret } from "./secret.ts";
 import { mentionPager, pagerSettingsProblem, type Page, type Pager, type PagerSettings } from "./pager.ts";
 import { followMinutes, handleTrigger, retryPending, syncFollowed, takeTurn, triggerOf, unownedFollows, type Capture, type Owner, type Share, type Shared, type TriggerDeps } from "./trigger.ts";
 import { sharedSourceMode } from "./source-mode.ts";
+import { pairWithRouter, PairingEnded } from "./router-client.ts";
 import { bunScript } from "../../../src/runner/bun.ts";
 
 type Env = Record<string, string | undefined>;
@@ -39,6 +41,7 @@ export type SlackCommandDeps = {
 export const usage = "Usage: hedge slack-trigger manifest | setup | check | launch";
 
 export const appSecret = "app";
+export const sharedSecret = "shared";
 const memberId = /^[UW][A-Z0-9]+$/;
 const emojiNamePattern = /^[^\s:]+$/;
 
@@ -98,7 +101,8 @@ export async function slackTrigger(args: string[], deps: SlackCommandDeps): Prom
     return 0;
   }
   if (mode === "check") return checkApp(owner, deps);
-  return setUpApp(owner, deps);
+  const router = optionalStringSetting("slack.router", deps.env);
+  return router ? pairSharedApp(router, deps) : setUpApp(owner, deps);
 }
 
 export function captureHandler(env: Env, run: Run): { capture: Capture; share: Share } | undefined {
@@ -179,6 +183,26 @@ export async function listen(deps: SlackCommandDeps & { sharedSource: unknown })
   } finally {
     stopMinutes();
     while (active.size) await Promise.all(active);
+  }
+}
+
+async function pairSharedApp(router: string, deps: SlackCommandDeps): Promise<number> {
+  const reader = deps.readSecret ? { read: deps.readSecret, close: () => {} } : secretReader();
+  const say = deps.print;
+  say(`Hedge pairs this hub with the shared Slack app at ${router}, so the app passes your Slack marks to it.`);
+  try {
+    const paired = await pairWithRouter({ router, label: hostname(), say, readCode: reader.read });
+    const shown = await slackApi(paired.userToken, deps.slackBase ?? slackApiBase, deps.sleep)("auth.test", {});
+    if (shown.team_id !== paired.team || shown.user_id !== paired.user) return say(`Slack says the token belongs to ${shown.user_id} in ${shown.team_id}, not to ${paired.user} in ${paired.team}. Nothing was saved.`), 1;
+    await deps.secrets.write(sharedSecret, `${JSON.stringify({ router, ...paired }, null, 2)}\n`);
+    say(`Paired with ${paired.user} in ${paired.team}. Saved the shared app's token where only you can read it.`);
+    return 0;
+  } catch (error) {
+    if (error instanceof Interrupted) return say("Stopped. Nothing was saved. Run hedge slack-trigger setup again."), 130;
+    if (error instanceof PairingEnded) return say(`${error.message} Nothing was saved. Run hedge slack-trigger setup again.`), 1;
+    throw error;
+  } finally {
+    reader.close();
   }
 }
 

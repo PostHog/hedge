@@ -65,11 +65,18 @@ export default {
       ask: "never",
       question: "Which nodes start the threads that Slack asks for, as SSH names separated by spaces, such as devbox-1 devbox-2? Hedge takes them in turn. Leave it empty to start them on the hub, or on a box while Boxes is on.",
     });
+    const router = hedge.setting({
+      key: "slack.router",
+      type: "string",
+      optional: true,
+      ask: "never",
+      question: "Which https:// address does the shared Hedge Slack app's router have? hedge slack-trigger setup pairs this hub with it.",
+    });
     const threads = hedge.workflow({
       id: "slack-thread",
       name: "Start a thread from Slack",
       default: true,
-      settings: [userId, emoji, captureEmoji, nodes, sharedSource],
+      settings: [userId, emoji, captureEmoji, nodes, sharedSource, router],
       sentence: "Your own Slack message or reaction with your trigger emoji (default :t3code:), or a mention of your Slack app starts a T3 thread, and Slack shows you its link. With the context library of the Memory pack on, your :brain: reaction saves the thread to your notes.",
       risk: "Your Slack messages and the threads they belong to become agent prompts. Only your own messages, reactions, and mentions start a thread.",
     });
