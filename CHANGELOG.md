@@ -22,7 +22,7 @@
   with that line. `hedge doctor` names the same through the checks
   `cli-proxy-mac` and `cli-proxy-mac-codex`.
 - A Mac fetches its key from the hub over SSH itself:
-  `ssh -o ForwardAgent=no -o ClearAllForwardings=yes <hub> 'cat "$HOME/.config/hedge/cli-proxy.key"' | hedge cli-proxy connect`.
+  `ssh -x -o ForwardAgent=no -o ClearAllForwardings=yes <hub> 'cat "$HOME/.config/hedge/cli-proxy.key"' | hedge cli-proxy connect`.
   The hub's `hedge cli-proxy doctor` prints it for each Mac member.
   `hedge cli-proxy disconnect` refuses on such a Mac.
 - A pack item can say `"besideHub": true`: it lands only on a member that

@@ -536,23 +536,34 @@ export const wholeRoute = {
   codex: async (home: string) => readableCodex(home).then((read) => (read?.config.model_provider === codexProvider && read.untouched ? read.providers![codexProvider] : undefined)),
 };
 
-const fetchKey = (hub: string) => `ssh -o ForwardAgent=no -o ClearAllForwardings=yes ${hub} ${quote('cat "$HOME/.config/hedge/cli-proxy.key"')} | hedge cli-proxy connect`;
+const fetchKey = (hub: string) => `ssh -x -o ForwardAgent=no -o ClearAllForwardings=yes ${hub} ${quote('cat "$HOME/.config/hedge/cli-proxy.key"')} | hedge cli-proxy connect`;
 const macNoKey = (hub: string) => `This Mac has no proxy key from the hub yet. Fetch it over SSH with: ${fetchKey(hub)}`;
 const macSilent = (hub: string) => `Nothing answers at ${proxyUrl}, where this Mac's hub tunnel forwards the hub's model proxy. Run hedge hub-tunnel doctor here, and hedge cli-proxy doctor on ${hub}.`;
 const macOnly = (name: string, reason: string) => `${name} on this Mac uses only the hub's model proxy and stops: ${reason}`;
 const macRefused = (hub: string, refusal: string) => `${refusal} Fetch the hub's current key over SSH with: ${fetchKey(hub)}`;
-const macReason = (hub: string, reason: string) => (reason === silent ? macSilent(hub) : reason.includes("refuses this machine's key") ? macRefused(hub, reason) : reason);
+const macReason = (hub: string, reason: string) => (reason === silent ? macSilent(hub) : /refuses this machine's key \(HTTP 40[13]\)/.test(reason) ? macRefused(hub, reason) : reason);
 const keyWaitMs = 3000;
-const macRouted = {
-  claude: async (home: string) => readClaude(home).then(({ settings }) => settings.env?.ANTHROPIC_BASE_URL === proxyUrl && settings.apiKeyHelper === macKeyHelper).catch(() => false),
-  codex: async (home: string) => readableCodex(home).then((read) => read?.config.model_provider === codexProvider && Bun.deepEquals(read.providers?.[codexProvider], macCodexProviderTable)),
+type Routed = "routed" | "missing" | "elsewhere" | "unreadable";
+const routeState = (held: boolean, empty: boolean): Routed => (held ? "routed" : empty ? "missing" : "elsewhere");
+const macRouted: Record<Agent, (home: string) => Promise<Routed>> = {
+  claude: async (home) => readClaude(home).then(({ settings }) => routeState(settings.env?.ANTHROPIC_BASE_URL === proxyUrl && settings.apiKeyHelper === macKeyHelper, settings.env?.ANTHROPIC_BASE_URL === undefined && settings.apiKeyHelper === undefined), (): Routed => "unreadable"),
+  codex: async (home) => readCodex(home).then(({ config, providers }) => routeState(config.model_provider === codexProvider && Bun.deepEquals(providers?.[codexProvider], macCodexProviderTable), config.model_provider === undefined && providers?.[codexProvider] === undefined), (): Routed => "unreadable"),
 };
 const settingsFile = { claude: "~/.claude/settings.json", codex: "~/.codex/config.toml" };
-const macElsewhere = (agent: Agent) => `its settings in ${settingsFile[agent]} name another route, which Hedge keeps because you set it. Remove that override from your profile, or run hedge apply --adopt ${settingsFile[agent].slice(2)} to let Hedge set the route.`;
+const notRouted: Record<Exclude<Routed, "routed">, (agent: Agent) => string> = {
+  missing: (agent) => `its settings in ${settingsFile[agent]} do not hold Hedge's route yet. Run hedge apply.`,
+  unreadable: (agent) => `Hedge cannot read ${settingsFile[agent]}. Fix it, then run hedge apply.`,
+  elsewhere: (agent) => `its settings in ${settingsFile[agent]} name another route, which Hedge keeps because you set it. Remove that override from your profile, or run hedge apply --adopt ${settingsFile[agent].slice(2)} to let Hedge set the route.`,
+};
+const launcherPath = ".local/bin/hedge";
+const ownLauncher = async (home: string) => (await readIfThere(join(home, launcherPath)).catch(() => undefined))?.startsWith("#!/bin/sh\n# Hedge\n") === true;
+const foreignLauncher = `~/${launcherPath} is not Hedge's launcher, and the key command runs it. Move that program away, then run get.sh again.`;
 
 async function macCheck(machine: ProxyMachine, agent: Agent, hub: string): Promise<number> {
   const name = agentNames[agent];
-  if (!(await macRouted[agent](machine.home))) return machine.print(macOnly(name, macElsewhere(agent))), 1;
+  const routed = await macRouted[agent](machine.home);
+  if (routed !== "routed") return machine.print(macOnly(name, notRouted[routed](agent))), 1;
+  if (!(await ownLauncher(machine.home))) return machine.print(macOnly(name, foreignLauncher)), 1;
   const key = await savedKey(machine.home);
   const models = key ? await listModels(machine.fetch, key) : macNoKey(hub);
   const found = agent === "claude" ? unserved(models, "claude") : await codexUnserved(machine.home, models);

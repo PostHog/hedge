@@ -581,10 +581,21 @@ describe("the Own-account balancing workflow", () => {
       expect(linked.steps.map((step) => step.id)).toContain("hub-tunnel");
     });
 
-    test("its plan hands the hub-tunnel and cli-proxy commands the setting that says balancing is on, and no such setting once balancing is off", () => {
-      const settingsOf = (result: Plan) => packEnvironment(result, { home: "/Users/me", engineRoot: "/engine", env: {} }).HEDGE_SETTINGS;
-      expect(proxyOn({ HEDGE_SETTINGS: settingsOf(plan({ ...balancing, ...besideHub }, laptop)) })).toBe(true);
-      expect(proxyOn({ HEDGE_SETTINGS: settingsOf(plan({ packs: ["hub"], workflows: { "own-account-balancing": false }, ...besideHub }, laptop)) })).toBe(false);
+    test("the hub-tunnel command, run with the environment its plan hands it, needs a tunnel for the model proxy alone while balancing is on, and none once it is off", async () => {
+      const tunnelDoctor = (workflows: Record<string, boolean>) => {
+        const profile = { packs: ["hub"], workflows: { "mcp-gateway": false, ...workflows }, ...besideHub, settings: { "hub.alias": "coder.hub-1" } };
+        const home = temp.make("hedge-mac-command-");
+        mkdirSync(join(home, ".config/hedge"), { recursive: true });
+        writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify(laptop));
+        const dir = temp.make("hedge-mac-profile-");
+        writeFileSync(join(dir, "hedge.json"), JSON.stringify({ schema: 1, ...profile }));
+        const env = { ...packEnvironment(plan(profile, laptop), { home, engineRoot: "/engine", env: { PATH: Bun.env.PATH } }), HEDGE_PROFILE_DIR: dir };
+        const child = Bun.spawnSync([process.execPath, join(import.meta.dir, "commands/hub-tunnel.ts"), "doctor"], { env });
+        return `${child.stdout}${child.stderr}`;
+      };
+      const needed = process.platform === "darwin" ? "hub tunnel" : "Only a Mac opens its own hub tunnel";
+      expect(tunnelDoctor({ "own-account-balancing": true })).toContain(needed);
+      expect(tunnelDoctor({ "own-account-balancing": false })).toStartWith("Hub tunnel: not needed.");
     });
 
     test("gets nothing while balancing is off, while the profile names no hub, or while it does not list the Mac beside the hub as darwin, and says why", () => {
@@ -616,10 +627,11 @@ describe("the Own-account balancing workflow", () => {
     });
 
     const key = "c1".repeat(32);
-    const macProxy = (home: string, proxy: "down" | "refuses" | readonly string[]) => {
+    const macProxy = (home: string, proxy: "down" | "refuses" | "unavailable" | readonly string[]) => {
       const fetch = async (url: string | URL | Request, init?: RequestInit) => {
         if (proxy === "down") throw new TypeError("connection refused");
         if (String(url) !== `${proxyUrl}/v1/models` || (init?.method ?? "GET") !== "GET") return new Response("not found", { status: 404 });
+        if (proxy === "unavailable") return new Response("busy", { status: 503 });
         if (proxy === "refuses" || new Headers(init?.headers).get("authorization") !== `Bearer ${key}`) return new Response("no", { status: 401 });
         return Response.json({ data: proxy.map((id) => ({ id })) });
       };
@@ -629,23 +641,25 @@ describe("the Own-account balancing workflow", () => {
     };
     const macHome = (withKey: boolean) => {
       const home = temp.make("hedge-mac-route-");
+      mkdirSync(join(home, ".local/bin"), { recursive: true });
+      writeFileSync(join(home, ".local/bin/hedge"), `#!/bin/sh\n# Hedge\nexec sh "$HOME/.local/share/hedge/engine/hedge" "$@"\n`);
       if (withKey) {
         mkdirSync(join(home, ".config/hedge"), { recursive: true });
         writeFileSync(join(home, ".config/hedge/cli-proxy.key"), `${key}\n`);
       }
       return home;
     };
-    const macApply = async (home: string, proxy: "down" | readonly string[], on = true) => {
+    const macApply = async (home: string, proxy: "down" | readonly string[], on = true, adopt: string[] = []) => {
       const { machine } = macProxy(home, proxy);
       const resolved = plan(on ? { ...balancing, ...besideHub } : { packs: ["hub"], ...besideHub }, laptop);
       const shaped: Plan = { ...resolved, config: resolved.config.filter((entry) => entry.pack === "hub"), checks: resolved.checks.filter((item) => item.pack === "hub"), steps: [], jobs: [], human: [], files: [] };
-      const checks: Record<string, "claude" | "codex"> = { "/bin/sh hedge cli-proxy check": "claude", "/bin/sh hedge cli-proxy check codex": "codex" };
+      const launcher = ["/bin/sh", join(resolved.engineRoot ?? "", "hedge"), "cli-proxy", "check"];
       const run = async (command: string[]) => {
-        const agent = checks[[command[0], command[1] === join(resolved.engineRoot ?? "", "hedge") ? "hedge" : command[1], ...command.slice(2)].join(" ")];
+        const agent = Bun.deepEquals(command, launcher) ? "claude" : Bun.deepEquals(command, [...launcher, "codex"]) ? "codex" : undefined;
         if (!agent) throw new Error(`not a Mac check: ${command.join(" ")}`);
         return cliProxy("check", machine, agent);
       };
-      const report = await apply(shaped, { home, adapters: [providerConfigAdapter()], run });
+      const report = await apply(shaped, { home, adapters: [providerConfigAdapter()], run, adopt });
       const claude = existsSync(join(home, ".claude/settings.json")) ? JSON.parse(readFileSync(join(home, ".claude/settings.json"), "utf8")) : {};
       const codex = existsSync(join(home, ".codex/config.toml")) ? parse(readFileSync(join(home, ".codex/config.toml"), "utf8")) : {};
       return { report, claude, codex };
@@ -660,7 +674,7 @@ describe("the Own-account balancing workflow", () => {
       writeFileSync(join(home, ".codex/config.toml"), stringify(routedCodex));
       return home;
     };
-    const fetchKey = `ssh -o ForwardAgent=no -o ClearAllForwardings=yes hub-1 'cat "$HOME/.config/hedge/cli-proxy.key"' | hedge cli-proxy connect`;
+    const fetchKey = `ssh -x -o ForwardAgent=no -o ClearAllForwardings=yes hub-1 'cat "$HOME/.config/hedge/cli-proxy.key"' | hedge cli-proxy connect`;
 
     test("hedge apply writes the whole route while the hub's proxy does not answer and while this Mac has no key, and names each in its check", async () => {
       for (const [home, proxy] of [[macHome(true), "down"], [macHome(false), ["claude-sonnet-5-5", "gpt-6.1-sol"]]] as const) {
@@ -684,18 +698,46 @@ describe("the Own-account balancing workflow", () => {
       expect(off.codex).toEqual({});
     });
 
+    test("a base URL of the person's own keeps the check failing with the adopt command it names, and that command puts the route in place", async () => {
+      const home = macHome(true);
+      mkdirSync(join(home, ".claude"), { recursive: true });
+      writeFileSync(join(home, ".claude/settings.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://gateway.example.com" } }));
+      const models = ["claude-sonnet-5-5", "gpt-6.1-sol"];
+      const kept = await macApply(home, models);
+      expect(kept.claude.env.ANTHROPIC_BASE_URL).toBe("https://gateway.example.com");
+      const named = kept.report.findings.find((finding) => finding.id === "check:cli-proxy-mac");
+      expect(named).toBeDefined();
+      const { machine, printed } = macProxy(home, models);
+      expect(await cliProxy("check", machine, "claude")).toBe(1);
+      const target = printed.join("\n").match(/hedge apply --adopt (\S+) /)?.[1];
+      expect(target).toBe(".claude/settings.json");
+      const adopted = await macApply(home, models, true, [target!]);
+      expect(adopted.claude).toEqual(routedClaude);
+      expect(adopted.report.findings.map((finding) => finding.id)).not.toContain("check:cli-proxy-mac");
+    });
+
     test("its check says why its agents stop and how to fix it, and waits for the person only for the key or a model", async () => {
-      const said = async (home: string, proxy: "down" | "refuses" | string[], agent: "claude" | "codex" = "claude") => {
+      const said = async (home: string, proxy: "down" | "refuses" | "unavailable" | string[], agent: "claude" | "codex" = "claude") => {
         const { machine, printed } = macProxy(home, proxy);
         return { code: await cliProxy("check", machine, agent), line: printed.join("\n") };
       };
-      expect(await said(routedHome(false), ["claude-sonnet-5-5"])).toEqual({ code: 4, line: `Claude Code on this Mac uses only the hub's model proxy and stops: This Mac has no proxy key from the hub yet. Fetch it over SSH with: ssh -o ForwardAgent=no -o ClearAllForwardings=yes hub-1 'cat "$HOME/.config/hedge/cli-proxy.key"' | hedge cli-proxy connect` });
+      expect(await said(routedHome(false), ["claude-sonnet-5-5"])).toEqual({ code: 4, line: `Claude Code on this Mac uses only the hub's model proxy and stops: This Mac has no proxy key from the hub yet. Fetch it over SSH with: ssh -x -o ForwardAgent=no -o ClearAllForwardings=yes hub-1 'cat "$HOME/.config/hedge/cli-proxy.key"' | hedge cli-proxy connect` });
       expect(await said(routedHome(true), "down", "codex")).toEqual({ code: 1, line: `Codex on this Mac uses only the hub's model proxy and stops: Nothing answers at ${proxyUrl}, where this Mac's hub tunnel forwards the hub's model proxy. Run hedge hub-tunnel doctor here, and hedge cli-proxy doctor on hub-1.` });
       expect((await said(routedHome(true), ["gpt-6.1-sol"])).code).toBe(4);
       expect(await said(routedHome(true), "refuses")).toEqual({ code: 1, line: `Claude Code on this Mac uses only the hub's model proxy and stops: The proxy at ${proxyUrl} refuses this machine's key (HTTP 401). Fetch the hub's current key over SSH with: ${fetchKey}` });
       const gateway = { ...routedClaude, env: { ...routedClaude.env, ANTHROPIC_BASE_URL: "https://gateway.example.com" } };
       expect(await said(routedHome(true, gateway), ["claude-sonnet-5-5"])).toEqual({ code: 1, line: "Claude Code on this Mac uses only the hub's model proxy and stops: its settings in ~/.claude/settings.json name another route, which Hedge keeps because you set it. Remove that override from your profile, or run hedge apply --adopt .claude/settings.json to let Hedge set the route." });
-      expect((await said(macHome(true), ["gpt-6.1-sol"], "codex")).line).toContain("its settings in ~/.codex/config.toml name another route");
+      const ownCodex = routedHome(true);
+      writeFileSync(join(ownCodex, ".codex/config.toml"), 'model_provider = "openai"\n');
+      expect((await said(ownCodex, ["gpt-6.1-sol"], "codex")).line).toContain("its settings in ~/.codex/config.toml name another route");
+      expect((await said(macHome(true), ["claude-sonnet-5-5"])).line).toEndWith("its settings in ~/.claude/settings.json do not hold Hedge's route yet. Run hedge apply.");
+      const broken = routedHome(true);
+      writeFileSync(join(broken, ".codex/config.toml"), "model_provider = [");
+      expect((await said(broken, ["gpt-6.1-sol"], "codex")).line).toEndWith("Hedge cannot read ~/.codex/config.toml. Fix it, then run hedge apply.");
+      const foreign = routedHome(true);
+      writeFileSync(join(foreign, ".local/bin/hedge"), "#!/bin/sh\necho another program\n");
+      expect(await said(foreign, ["claude-sonnet-5-5"])).toEqual({ code: 1, line: "Claude Code on this Mac uses only the hub's model proxy and stops: ~/.local/bin/hedge is not Hedge's launcher, and the key command runs it. Move that program away, then run get.sh again." });
+      expect((await said(routedHome(true), "unavailable")).line).toEndWith(`The proxy at ${proxyUrl} refuses this machine's key (HTTP 503).`);
       expect(await said(routedHome(true), ["claude-sonnet-5-5"])).toEqual({ code: 0, line: `Claude Code on this Mac reaches the hub's model proxy at ${proxyUrl}.` });
     });
 
@@ -713,7 +755,7 @@ describe("the Own-account balancing workflow", () => {
       expect(refused.failure).toStartWith(`Claude Code or Codex on this Mac uses only the hub's model proxy and stops: The proxy at ${proxyUrl} refuses this machine's key (HTTP 401).`);
       expect(refused.failure).not.toContain(key);
       expect(refused.failure).toEndWith(`Fetch the hub's current key over SSH with: ${fetchKey}`);
-      expect(await helper(macHome(false), [])).toEqual({ printed: [], failure: `Claude Code or Codex on this Mac uses only the hub's model proxy and stops: This Mac has no proxy key from the hub yet. Fetch it over SSH with: ssh -o ForwardAgent=no -o ClearAllForwardings=yes hub-1 'cat "$HOME/.config/hedge/cli-proxy.key"' | hedge cli-proxy connect` });
+      expect(await helper(macHome(false), [])).toEqual({ printed: [], failure: `Claude Code or Codex on this Mac uses only the hub's model proxy and stops: This Mac has no proxy key from the hub yet. Fetch it over SSH with: ssh -x -o ForwardAgent=no -o ClearAllForwardings=yes hub-1 'cat "$HOME/.config/hedge/cli-proxy.key"' | hedge cli-proxy connect` });
       const linked = macHome(false);
       const elsewhere = temp.make("hedge-key-elsewhere-");
       writeFileSync(join(elsewhere, "key"), `${key}\n`);
@@ -736,7 +778,7 @@ describe("the Own-account balancing workflow", () => {
       const home = macHome(false);
       const before = macProxy(home, ["claude-sonnet-5-5"]);
       expect(await cliProxy("plan", before.machine)).toBe(0);
-      expect(before.printed).toEqual([`CLI proxy plan (no changes): this Mac sends Claude Code and Codex only to the hub's model proxy at ${proxyUrl}, through the hub tunnel to hub-1, with no fallback while it does not answer. This Mac has no proxy key yet. Fetch it over SSH with: ssh -o ForwardAgent=no -o ClearAllForwardings=yes hub-1 'cat "$HOME/.config/hedge/cli-proxy.key"' | hedge cli-proxy connect`]);
+      expect(before.printed).toEqual([`CLI proxy plan (no changes): this Mac sends Claude Code and Codex only to the hub's model proxy at ${proxyUrl}, through the hub tunnel to hub-1, with no fallback while it does not answer. This Mac has no proxy key yet. Fetch it over SSH with: ssh -x -o ForwardAgent=no -o ClearAllForwardings=yes hub-1 'cat "$HOME/.config/hedge/cli-proxy.key"' | hedge cli-proxy connect`]);
       const { machine, printed } = macProxy(home, ["claude-sonnet-5-5"]);
       expect(await cliProxy("connect", machine)).toBe(0);
       expect(readFileSync(join(home, ".config/hedge/cli-proxy.key"), "utf8")).toBe(`${key}\n`);

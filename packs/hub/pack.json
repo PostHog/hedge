@@ -942,7 +942,7 @@
         "cli-proxy",
         "check"
       ],
-      "say": "Claude Code on this Mac goes only through the hub's model proxy, which does not answer here or refuses this Mac's key, so Claude Code stops until it does. Run hedge cli-proxy check here to see why, and hedge hub-tunnel doctor to check the forward to the hub.",
+      "say": "Claude Code on this Mac goes only through the hub's model proxy, and stops: the proxy does not answer here or refuses this Mac's key, or this Mac's settings or launcher do not reach it. Run hedge cli-proxy check here to see why, and hedge hub-tunnel doctor to check the forward to the hub.",
       "todo": "Claude Code on this Mac goes only through the hub's model proxy, and stops until this Mac has a proxy key from the hub and the proxy lists a Claude model. Run hedge cli-proxy check here: it says which is missing, and prints the command that fetches the key from the hub over SSH.",
       "roles": [
         "mac"
@@ -962,7 +962,7 @@
         "check",
         "codex"
       ],
-      "say": "Codex on this Mac goes only through the hub's model proxy, which does not answer here or refuses this Mac's key, so Codex stops until it does. Run hedge cli-proxy check codex here to see why, and hedge hub-tunnel doctor to check the forward to the hub.",
+      "say": "Codex on this Mac goes only through the hub's model proxy, and stops: the proxy does not answer here or refuses this Mac's key, or this Mac's settings or launcher do not reach it. Run hedge cli-proxy check codex here to see why, and hedge hub-tunnel doctor to check the forward to the hub.",
       "todo": "Codex on this Mac goes only through the hub's model proxy, and stops until this Mac has a proxy key from the hub and the proxy lists a Codex model. Run hedge cli-proxy check codex here: it says which is missing, and prints the command that fetches the key from the hub over SSH.",
       "roles": [
         "mac"

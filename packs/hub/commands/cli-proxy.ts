@@ -40,7 +40,8 @@ function panel(historyDays: number): Panel {
 
 function macMembers() {
   const members = profileMembers(Bun.env);
-  return (members.devboxes ?? []).filter((name) => isMacMember(members, name));
+  const names = (members.devboxes ?? []).filter((name) => isMacMember(members, name));
+  return members.hub && names.length ? { hub: members.hub, names } : undefined;
 }
 
 await runCommand(() => {
@@ -49,11 +50,11 @@ await runCommand(() => {
   if (!agent || !modes.includes(mode)) return console.error("Usage: hedge cli-proxy [plan|install|doctor|accounts|usage|catalog|check [codex]|key|disconnect|remove|left], or hedge cli-proxy connect < key file"), 2;
   const days = panelDays(Bun.env);
   const macHub = process.platform === "darwin" && proxyOn(Bun.env) ? macNode(homedir(), Bun.env) : undefined;
-  const macs = mode === "doctor" ? macMembers() : [];
+  const macs = mode === "doctor" ? macMembers() : undefined;
   return cliProxy(mode as ProxyMode, {
     home: homedir(), env: Bun.env, uid: process.getuid?.() ?? 0, user: userInfo().username, ...(plans.includes(Bun.env.HEDGE_PLAN ?? "") ? { plan: Bun.env.HEDGE_PLAN as AiPlan } : {}), ...(proxyOn(Bun.env) ? { accounts: numberSetting("hub.proxyAccounts") } : {}), ...(days === undefined ? {} : { panel: panel(days) }),
     devboxes: mode === "doctor" ? tunnelTargets(stringSetting("hub.alias"), withoutMacNodes(peerMachine().devboxes), hostname()) : [],
-    ...(macHub ? { macHub } : {}), ...(macs.length ? { macMembers: { hub: stringSetting("hub.alias"), names: macs } } : {}),
+    ...(macHub ? { macHub } : {}), ...(macs ? { macMembers: macs } : {}),
     release: release(), run, fetch, now: Date.now, sleep: (ms) => Bun.sleep(ms), readStdin: () => Bun.stdin.text(), randomKey: () => randomBytes(32).toString("hex"), print: (line) => console.log(line),
   }, agent as Agent);
 }, "hedge cli-proxy", failedExit(Bun.argv[2]));
