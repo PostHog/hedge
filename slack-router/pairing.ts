@@ -14,7 +14,7 @@ export type SlackAppConfig = { clientId: string; clientSecret: string; redirectU
 export type Allowlist = { team: string; users: string[] };
 
 type SignedIn = { team: string; user: string; token: SealedToken; code: string[] };
-type Registration = HubRegistration & { socket: FrameSocket; expiresAt: number; triesLeft: number; linkUsed: boolean; exchange?: AbortController; signedIn?: SignedIn };
+type Registration = HubRegistration & { socket: FrameSocket; expiresAt: number; triesLeft: number; exchange?: AbortController; signedIn?: SignedIn };
 type Grant = { team: string; user: string; token: string; scopes: string };
 type OAuthAccess = { ok?: boolean; team?: { id?: unknown }; authed_user?: { id?: unknown; scope?: unknown; access_token?: unknown; token_type?: unknown } };
 type After = (ms: number, run: () => void) => unknown;
@@ -113,7 +113,7 @@ export function createPairing({ slackApp, allow, credentialKey, now, after, coun
       }
       const state = toBase64Url(randomBytes(32));
       const expiresAt = now() + registrationMs;
-      registrations.set(state, { ...hub, socket, expiresAt, triesLeft: codeTries, linkUsed: false });
+      registrations.set(state, { ...hub, socket, expiresAt, triesLeft: codeTries });
       const signInUrl = new URL("https://slack.com/oauth/v2/authorize");
       signInUrl.search = new URLSearchParams({ client_id: slackApp.clientId, user_scope: slackApp.userScopes.join(","), redirect_uri: slackApp.redirectUri, state, team: allow.team }).toString();
       sendFrame(socket, { type: "registered", signInUrl: signInUrl.href, expiresAt: new Date(expiresAt).toISOString() });
@@ -125,8 +125,7 @@ export function createPairing({ slackApp, allow, credentialKey, now, after, coun
       const registration = registrations.get(state);
       if (!registration) return spentLinkPage();
       if (!isLive(state, registration)) return end(state), spentLinkPage();
-      if (registration.linkUsed) return spentLinkPage();
-      registration.linkUsed = true;
+      if (registration.exchange) return spentLinkPage();
       const code = query.get("code");
       if (!code) return end(state), failurePage(400, "Slack did not sign you in. Run setup again.");
       const outcome = await signedInWith(registration, code);

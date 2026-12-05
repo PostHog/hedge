@@ -8,7 +8,7 @@ const hourOf = (time: number) => Math.floor(time / hour) * hour;
 
 export type Counts = ReturnType<typeof createCounts>;
 
-export function createCounts(now: () => number, log: (line: string) => unknown) {
+export function createCounts(now: () => number, log: (line: string) => void) {
   let tally = emptyTally();
   let hourStart = hourOf(now());
   const finished: string[] = [];
@@ -21,7 +21,7 @@ export function createCounts(now: () => number, log: (line: string) => unknown) 
   };
   const write = (line: string) => {
     try {
-      void Promise.resolve(log(line)).catch(() => undefined);
+      log(line);
     } catch {
       return;
     }

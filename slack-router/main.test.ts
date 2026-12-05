@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fakeSlack } from "./fake-slack.ts";
 import { TestHub } from "./test-hub.ts";
 
@@ -51,6 +51,22 @@ async function listeningOn(child: Bun.Subprocess<"ignore", "pipe", "pipe">) {
   expect(line).toMatch(/^slack-router listening on 127\.0\.0\.1:\d+$/);
   return new URL(`http://${line.split(" ").at(-1)}/`);
 }
+
+async function importedBy(file: string, seen = new Set<string>()) {
+  if (seen.has(file)) return seen;
+  seen.add(file);
+  const imports = new Bun.Transpiler({ loader: "ts" }).scanImports(await Bun.file(join(import.meta.dir, file)).text());
+  for (const { path } of imports) if (path.startsWith("./")) await importedBy(path.slice(2), seen);
+  return seen;
+}
+
+describe("the image", () => {
+  test("copies the start command and every module it imports, and no test file", async () => {
+    const dockerfile = await Bun.file(join(import.meta.dir, "Dockerfile")).text();
+    const copied = (/^COPY (.+) \.\/slack-router\/$/m.exec(dockerfile)?.[1] ?? "").split(" ").map((path) => basename(path));
+    expect(copied.sort()).toEqual([...(await importedBy("main.ts"))].sort());
+  });
+});
 
 describe("the start command", () => {
   test("names every missing setting and prints no value", async () => {

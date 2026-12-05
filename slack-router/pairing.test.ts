@@ -393,23 +393,22 @@ describe("the exchange with Slack", () => {
     expect((await exchanging.hub.next()).type).toBe("paired");
   });
 
-  test("a grant with a scope the app does not ask for is refused and the registration ends", async () => {
-    const one = router();
-    const { hub, state } = await registeredHub(one);
-    const approval = one.slackApi.approve(person.team, person.user, ["reactions:read", "chat:write", "files:read"]);
-    const page = await callback(one, { code: approval.code, state });
-    expect(page.status).toBe(403);
-    expect((await readPage(await page.text())).code).toBe("");
-    expect(await hub.next()).toEqual({ type: "code-refused", triesLeft: 0 });
-  });
-
-  test("a grant that swaps a scope the app asks for for another is refused", async () => {
-    const one = router();
-    const { hub, state } = await registeredHub(one);
-    const approval = one.slackApi.approve(person.team, person.user, ["reactions:read", "files:read"]);
-    expect((await callback(one, { code: approval.code, state })).status).toBe(403);
-    expect(await hub.next()).toEqual({ type: "code-refused", triesLeft: 0 });
-  });
+  for (const [name, scopes] of [
+    ["an extra scope", ["reactions:read", "chat:write", "files:read"]],
+    ["a scope swapped for another", ["reactions:read", "files:read"]],
+    ["a missing scope", ["reactions:read"]],
+  ] as const) {
+    test(`a grant with ${name} is refused, shows no words, and ends the registration`, async () => {
+      const one = router();
+      const { hub, state } = await registeredHub(one);
+      const approval = one.slackApi.approve(person.team, person.user, [...scopes]);
+      const page = await callback(one, { code: approval.code, state });
+      expect(page.status).toBe(403);
+      const shown = await readPage(await page.text());
+      expect([shown.code, shown.text.includes("other permissions than it asks for")]).toEqual(["", true]);
+      expect(await hub.next()).toEqual({ type: "code-refused", triesLeft: 0 });
+    });
+  }
 
   test("a registration that the sweep ends during its exchange cancels the exchange", async () => {
     const one = router();
@@ -424,14 +423,6 @@ describe("the exchange with Slack", () => {
     expect(await hub.next()).toEqual({ type: "code-refused", triesLeft: 0 });
     expect((await pending).status).toBe(400);
     held.release();
-  });
-
-  test("a grant without every scope the app asks for is refused", async () => {
-    const one = router();
-    const { hub, state } = await registeredHub(one);
-    const approval = one.slackApi.approve(person.team, person.user, ["reactions:read"]);
-    expect((await callback(one, { code: approval.code, state })).status).toBe(403);
-    expect(await hub.next()).toEqual({ type: "code-refused", triesLeft: 0 });
   });
 });
 

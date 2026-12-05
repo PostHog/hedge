@@ -8,7 +8,15 @@ One always-on server for a shared Hedge Slack app. It receives Slack's events ov
 
 Delivery is at least once. The router sends an unacked event again when the hub reconnects, or to a newer pairing of the same person, so a hub acts on each event `id` once. Each person's buffer keeps the newest 200 events and at most 2 MiB, so a whole replay fits in the socket's 4 MiB send queue. Bun closes a socket that overfills its queue; its hub reconnects and gets the unacked events again.
 
-The router keeps routes and buffers in memory only. A restart loses them. Once an hour it writes one JSON line of counts to stdout, never the content of an event: events received per type, Slack's retries, routed, replayed, dropped at intake or past the buffer, expired after 10 minutes unacked, and Slack's rate limits (its `app_rate_limited` notices and 429s from the sign-in exchange).
+The router keeps routes and buffers in memory only. A restart loses them. Once an hour it writes one JSON line of counts to stdout, never the content of an event:
+
+- `received`: events per type, each `event_id` once;
+- `retried`: deliveries that Slack marks as a retry, and `duplicates`: deliveries of an `event_id` the router already has;
+- `routed`: events put in a person's buffer, `replayed`: buffered events sent again, and `dropped`: events with no route, or pushed out of a full buffer after they were routed;
+- `expired`: buffered events that reached 10 minutes unacked;
+- `slackRateLimited`: Slack's `app_rate_limited` notices and 429s from the sign-in exchange.
+
+When the router stops, it writes the hours it has not written yet. The last one is marked `partial`, so an hour with a restart can have more than one line: add them up.
 
 ## Pairing
 
@@ -39,6 +47,6 @@ The router checks the allowlist again on every reconnect: a hub whose person is 
 | `HEDGE_ROUTER_ALLOWED_TEAM` | The Slack workspace id whose people may sign in | no |
 | `HEDGE_ROUTER_ALLOWED_USERS` | The Slack user ids that may sign in, comma-separated | no |
 
-Run one replica: routes, buffers and registrations live in its memory. The host must keep query strings out of its logs, since the Slack callback carries the sign-in code, and must limit requests to `/hub` and `/slack/oauth/callback` per source before the router takes public traffic. This change chooses no host.
+Run one replica: routes, buffers and registrations live in its memory. The host must keep query strings out of its logs, since the Slack callback carries the sign-in code, and must limit requests to `/hub` and `/slack/oauth/callback` per source before the router takes public traffic. Only that limiting proxy may reach the router's port: set `HOST=127.0.0.1` when the proxy runs on the same machine, and publish a container's port to the proxy only. This change chooses no host.
 
 Tests drive the real router in process. `test-hub.ts` is a test hub client, and `fake-slack.ts` sends signed events the way Slack does. A hub's own tests can use both. `startFakeSlackApi` in `fake-slack.ts` answers Slack's OAuth code exchange. `test-router-process.ts` runs a router in its own process, so a test can read that process's heap.

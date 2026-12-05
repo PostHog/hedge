@@ -13,7 +13,7 @@ const names = {
 
 type Env = Record<string, string | undefined>;
 
-const isHttpsUrl = (value: string) => URL.canParse(value) && new URL(value).protocol === "https:";
+const isHttpsUrl = (value: string) => URL.parse(value)?.protocol === "https:";
 
 function readSettings(env: Env) {
   const missing = Object.values(names).filter((name) => !env[name]?.trim());

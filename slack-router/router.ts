@@ -5,7 +5,7 @@ import { createPairing, type Allowlist, type SlackAppConfig } from "./pairing.ts
 import { createRoutes } from "./routes.ts";
 
 export type Every = (intervalMs: number, run: () => void) => () => void;
-export type RouterOptions = { signingSecret: string; credentialKey: string; slackApp: SlackAppConfig; allow: Allowlist; now: () => number; every: Every; log: (line: string) => unknown };
+export type RouterOptions = { signingSecret: string; credentialKey: string; slackApp: SlackAppConfig; allow: Allowlist; now: () => number; every: Every; log: (line: string) => void };
 
 export const sweepIntervalMs = 60_000;
 export const minimumCredentialKeyLength = 32;

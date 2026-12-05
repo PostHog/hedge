@@ -136,7 +136,7 @@ export function testClock(start: number) {
   return clock;
 }
 
-type TestRouterSettings = { start?: number; signingSecret?: string; log?: (line: string) => unknown };
+type TestRouterSettings = { start?: number; signingSecret?: string; log?: (line: string) => void };
 
 export function startTestRouter({ start = Date.parse("2026-12-05T10:00:00Z"), signingSecret = ["test", "signing", "secret"].join("-"), log }: TestRouterSettings = {}) {
   const clock = testClock(start);
