@@ -251,7 +251,7 @@ describe("hedge hub here places a first hub", () => {
     expect(machineFile()).toMatchObject({ name: "hub-1", role: "hub" });
   });
 
-  test("a push that the remote turns down because another machine changed hedge.json names only the drop, and the rerun takes that change and places the hub", async () => {
+  test("a push that the remote turns down because another machine changed hedge.json names both ways out without the pull hint, and dropping the commit then the rerun takes that change and places the hub", async () => {
     const { remote, profile, hedge, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
     const other = temp.make("other-machine-");
     writeFileSync(join(profile, ".git/hooks/pre-push"), `#!/bin/sh\nunset GIT_DIR GIT_INDEX_FILE\nmkdir '${other}/ran' 2>/dev/null || exit 0\ngit clone -q '${remote}' '${other}/profile' && cd '${other}/profile' && sed 's/"node-2"/"node-2", "node-3"/' hedge.json > next.json && mv next.json hedge.json && git commit -qam 'Add a devbox' && git push -q\n`);
@@ -259,7 +259,7 @@ describe("hedge hub here places a first hub", () => {
     const failed = await hedge(["hub", "here"]);
     expect(failed.code).toBe(1);
     expect(failed.output).toStartWith(`✗ ${profile}: could not push answers: `);
-    expect(failed.output).toEndWith(`${profile} and its remote both have changes the other lacks. ${mayHold(profile)} If git names another cause above, fix it first. Then ${drop(profile)}.`);
+    expect(failed.output).toEndWith(`${profile} and its remote both have changes the other lacks. ${waysOut(profile)}`);
     expect(failed.output).not.toContain("pull --rebase");
     expect((await pushed()).hub).toBeUndefined();
 
@@ -315,7 +315,7 @@ describe("hedge hub here places a first hub", () => {
     expect((await pushed()).hub).toBeUndefined();
   });
 
-  test("a push that takes the profile branch while it turns down another branch names only the drop, and the rerun points to hedge apply, which places the hub", async () => {
+  test("a push that takes the profile branch while it turns down another branch names both ways out, and dropping the commit then the rerun points to hedge apply, which places the hub", async () => {
     const { remote, profile, hedge, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
     await spawnGit(profile, "config", "push.default", "matching");
     await spawnGit(profile, "push", "-q", "origin", "main:side");
@@ -326,7 +326,7 @@ describe("hedge hub here places a first hub", () => {
     await spawnGit(profile, "branch", "-q", "side", "main");
     const failed = await hedge(["hub", "here"]);
     expect(failed.code).toBe(1);
-    expect(failed.output).toEndWith(`${profile} and its remote both have changes the other lacks. ${mayHold(profile)} If git names another cause above, fix it first. Then ${drop(profile)}.`);
+    expect(failed.output).toEndWith(`${profile} and its remote both have changes the other lacks. ${waysOut(profile)}`);
     expect((await pushed()).hub).toBe("hub-1");
 
     await spawnGit(profile, "reset", "-q", "--keep", "@{upstream}");
@@ -335,7 +335,7 @@ describe("hedge hub here places a first hub", () => {
     expect(machineFile()).toMatchObject({ name: "hub-1", role: "hub" });
   });
 
-  test("a push that the remote turns down for a protected profile branch and a diverged other branch says to fix the other cause first, and the drop and reruns then place the hub", async () => {
+  test("a push that the remote turns down for a protected profile branch and a diverged other branch names both ways out, and once the causes are fixed the drop and reruns place the hub", async () => {
     const { remote, profile, hedge, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
     await spawnGit(profile, "config", "push.default", "matching");
     await spawnGit(profile, "push", "-q", "origin", "main:side");
@@ -348,7 +348,7 @@ describe("hedge hub here places a first hub", () => {
     chmodSync(join(remote, "hooks/update"), 0o755);
     const failed = await hedge(["hub", "here"]);
     expect(failed.code).toBe(1);
-    expect(failed.output).toEndWith(`both have changes the other lacks. ${mayHold(profile)} If git names another cause above, fix it first. Then ${drop(profile)}.`);
+    expect(failed.output).toEndWith(`both have changes the other lacks. ${waysOut(profile)}`);
     expect((await pushed()).hub).toBeUndefined();
 
     rmSync(join(remote, "hooks/update"));
