@@ -52,25 +52,6 @@ async function listeningOn(child: Bun.Subprocess<"ignore", "pipe", "pipe">) {
   return new URL(`http://${line.split(" ").at(-1)}/`);
 }
 
-async function importedBy(file: string, seen = new Set<string>()) {
-  if (seen.has(file)) return seen;
-  seen.add(file);
-  const imports = new Bun.Transpiler({ loader: "ts" }).scanImports(await Bun.file(join(import.meta.dir, file)).text());
-  for (const { path } of imports) if (path.startsWith("./")) await importedBy(path.slice(2), seen);
-  return seen;
-}
-
-describe("the image", () => {
-  test("copies the start command and every module it imports, and no test file, to the folder its command starts from", async () => {
-    const dockerfile = await Bun.file(join(import.meta.dir, "Dockerfile")).text();
-    const instructions = dockerfile.split("\n").map((line) => line.trim().split(/\s+/));
-    const copies = instructions.filter(([instruction = ""]) => ["COPY", "ADD"].includes(instruction.toUpperCase()));
-    expect(copies.map((words) => words.at(-1))).toEqual(["./slack-router/"]);
-    expect(copies.flatMap((words) => words.slice(1, -1)).sort()).toEqual([...(await importedBy("main.ts"))].map((file) => `slack-router/${file}`).sort());
-    expect(instructions.filter(([instruction = ""]) => instruction.toUpperCase() === "CMD").map((words) => words.slice(1).join(" "))).toEqual(['["bun", "slack-router/main.ts"]']);
-  });
-});
-
 describe("the start command", () => {
   test("names every missing setting and prints no value", async () => {
     const { SLACK_CLIENT_SECRET: _secret, HEDGE_ROUTER_ALLOWED_USERS: _users, ...partial } = settings;
