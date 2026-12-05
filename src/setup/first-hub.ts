@@ -87,8 +87,12 @@ export async function placeFirstHub(context: FirstHubContext) {
 async function leaveHubJobs(context: FirstHubContext) {
   const { terminal, host } = context;
   terminal.print(`▶ Apply your profile here, so this machine leaves the hub's jobs to ${host}`);
-  const code = (await pulled(context)) ? await context.applyHere() : 1;
-  if (code !== 0) terminal.print(`· ${host} is your hub now. Fix what it says above, then run hedge update on this machine.`);
+  let code = 1;
+  try {
+    code = (await pulled(context)) ? await context.applyHere() : 1;
+  } finally {
+    if (code !== 0) terminal.print(`· ${host} is your hub now. Once the failure is fixed, run hedge update on this machine.`);
+  }
   return code;
 }
 

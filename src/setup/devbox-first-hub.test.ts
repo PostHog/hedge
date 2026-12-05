@@ -51,11 +51,15 @@ async function localHub(home: string) {
   return hubHolder(await loadProfile((await loadMachine(home))!.profileDir!)) ?? "no hub";
 }
 
-async function add(home: string, host: string, replies: string[], options: { platform?: "linux" | "darwin"; interactive?: boolean; apply?: number; place?: (remote: Remote) => Promise<number> } = {}) {
+async function add(home: string, host: string, replies: string[], options: { platform?: "linux" | "darwin"; interactive?: boolean; apply?: number | Error; place?: (remote: Remote) => Promise<number> } = {}) {
   const io = scripted(replies);
   const { box, placed } = machineThatPlaces(home, options.place ?? (async (remote) => (await publishHub(home, remote.host), 0)));
   const applied: string[] = [];
-  const apply = async () => (applied.push(await localHub(home)), options.apply ?? 0);
+  const apply = async () => {
+    applied.push(await localHub(home));
+    if (options.apply instanceof Error) throw options.apply;
+    return options.apply ?? 0;
+  };
   const code = await main(["machine", "add", host], { home, engineRoot, platform: options.platform ?? "linux", print: io.terminal.print, terminal: io.terminal, interactive: options.interactive ?? true, apply, setup: { machine: box.machine } });
   return { code, output: io.output(), prompts: io.prompts, placed, applied };
 }
@@ -216,10 +220,14 @@ describe("hedge machine add in a Hedge without a hub", () => {
     expect(nothingSaved.applied).toEqual([]);
   });
 
-  test("after the placement, a failed apply here or a pull that stalls past a minute says to run hedge update here", async () => {
+  test("after the placement, an apply here that fails or throws, or a fetch that fails, says to run hedge update here", async () => {
     const applyFails = await add(await hedgeWithoutHub(), "node-2", [""], { apply: 3 });
     expect(applyFails.code).toBe(3);
-    expect(applyFails.output).toEndWith("· node-2 is your hub now. Fix what it says above, then run hedge update on this machine.");
+    expect(applyFails.output).toEndWith("· node-2 is your hub now. Once the failure is fixed, run hedge update on this machine.");
+
+    const applyThrows = await add(await hedgeWithoutHub(), "node-2", [""], { apply: new Error("could not write an adapter file") });
+    expect(applyThrows.code).toBe(1);
+    expect(applyThrows.output).toEndWith("· node-2 is your hub now. Once the failure is fixed, run hedge update on this machine.\nhedge: could not write an adapter file");
 
     const stalled = await hedgeWithoutHub();
     const stalledDir = (await loadMachine(stalled))!.profileDir!;
@@ -236,7 +244,7 @@ describe("hedge machine add in a Hedge without a hub", () => {
     expect(pulls).toEqual([60_000]);
     expect(applied).toEqual([]);
     expect(io.output()).not.toContain("hidden-token");
-    expect(io.output()).toEndWith(`✗ Hedge could not fetch the remote of ${stalledDir} within a minute. Run git -C ${stalledDir} fetch to see why.\n· node-2 is your hub now. Fix what it says above, then run hedge update on this machine.`);
+    expect(io.output()).toEndWith(`✗ Hedge could not fetch the remote of ${stalledDir} within a minute. Run git -C ${stalledDir} fetch to see why.\n· node-2 is your hub now. Once the failure is fixed, run hedge update on this machine.`);
   });
 
   test("a profile commit made here during the placement stays, and this machine still takes the hub", async () => {
