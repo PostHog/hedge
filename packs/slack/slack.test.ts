@@ -1102,7 +1102,7 @@ describe("the mention pager in the Slack trigger", () => {
     await running;
 
     expect([t3.rpcCalls.filter((call) => call.tag === "orchestration.launchThread"), slack.method("chat.postEphemeral"), slack.method("reactions.add")]).toEqual([[], [], []]);
-    expect(deps.printed).toContainEqual(expect.stringMatching(/ slack\.sharedSource is on: the shared Slack app starts your threads, and this app only feeds the mention pager$/));
+    expect(deps.printed).toContainEqual(expect.stringMatching(/ slack\.sharedSource is on: the shared Slack app starts your threads, and this app feeds the mention pager and updates the threads it saved before saved threads named their owner$/));
     expect(readFileSync(pagerLog(home), "utf8").trim().split("\n").map((line) => JSON.parse(line))).toMatchObject([{ kind: "mention", channel: "C1", ts: "400.1", author: "Sam" }]);
   });
 
@@ -1169,13 +1169,13 @@ describe("the switch from the own app to the shared source", () => {
   const reaction = (name: string, ts: string) => ({ type: "reaction_added", user: ownerId, reaction: name, item: { type: "message", channel: "C1", ts }, event_ts: "900.1" });
   const asked = (ts: string) => ({ type: "message", user: ownerId, channel: "C1", channel_type: "channel", ts, text: "why? :t3code:" });
 
-  async function cutover(thread: Message[], { losesFirstAnswer = false } = {}) {
+  async function cutover(thread: Message[], { losesFirstAnswer = false, onLaunch = () => {} } = {}) {
     let next = 0;
     let launches = 0;
     const t3 = await startT3Stub({
       shell: { projects: [], threads: [] },
       environmentId: "env-here",
-      rpc: (tag) => (tag === "projects.ensureScratch" ? { projectId: "scratch" } : tag === "orchestration.launchThread" ? { threadId: `thread-${++next}` } : undefined),
+      rpc: (tag) => (tag === "projects.ensureScratch" ? { projectId: "scratch" } : tag === "orchestration.launchThread" ? (onLaunch(), { threadId: `thread-${++next}` }) : undefined),
       loseAnswer: (tag) => losesFirstAnswer && tag === "orchestration.launchThread" && launches++ === 0,
     });
     stops.push(() => t3.stop());
@@ -1314,13 +1314,10 @@ describe("the switch from the own app to the shared source", () => {
     expect([await syncs("on"), await syncs("off")]).toEqual([1, 2]);
   });
 
-  test("the shared source syncs no thread the own app saved once it pairs with another person, nor one saved before follows named their owner", async () => {
+  test("the shared source syncs no thread the own app saved once it pairs with another person", async () => {
     const thread: Message[] = [{ user: "U0OTHER", ts: "600.1", text: "postmortem notes", reactions: [{ name: "brain", users: [ownerId] }] }];
-    const { slack, home, listenIn, captured, pairedWith, later } = await cutover(thread);
+    const { slack, listenIn, captured, pairedWith, later } = await cutover(thread);
     await listenIn("off", 100, () => slack.send(reaction("brain", "600.1")), () => slack.method("chat.postEphemeral").length === 1);
-    const state = JSON.parse(readFileSync(statePath(home), "utf8"));
-    state.followed["C1:500.1"] = { channel: "C1", threadTs: "500.1", latestTs: "500.1", failures: 0 };
-    writeFileSync(statePath(home), JSON.stringify(state));
     thread.push({ user: "U0OTHER", ts: "700.1", text: "the fix is out" });
     later(700_100 + 31 * 60_000);
     const other = await pairedWith("U0SOMEONE");
@@ -1329,6 +1326,40 @@ describe("the switch from the own app to the shared source", () => {
 
     expect([other.slack.method("conversations.replies"), captured]).toEqual([[], []]);
     expect(other.logged).toEqual([expect.stringMatching(/^C1:600\.1: stopped following the saved thread: the hub paired with another Slack person since$/)]);
+  });
+
+  test("a thread saved before follows named their owner stays with the own app, also with the shared source on", async () => {
+    const thread: Message[] = [{ user: "U0OTHER", ts: "600.1", text: "postmortem notes", reactions: [{ name: "brain", users: [ownerId] }] }];
+    const { slack, home, listenIn, captured, ownCaptures, pairedWith, later } = await cutover(thread);
+    await listenIn("off", 100, () => slack.send(reaction("brain", "600.1")), () => slack.method("chat.postEphemeral").length === 1);
+    const saved = JSON.parse(readFileSync(statePath(home), "utf8"));
+    delete saved.followed["C1:600.1"].markedBy;
+    writeFileSync(statePath(home), JSON.stringify(saved));
+    thread.push({ user: "U0OTHER", ts: "700.1", text: "the fix is out" });
+    later(700_100 + 31 * 60_000);
+    const shared = await pairedWith(ownerId);
+
+    await shared.source.sync();
+    const sharedReads = shared.slack.method("conversations.replies").length;
+    await listenIn("on", 100, (minute) => {
+      for (let tick = 0; tick < followMinutes; tick++) minute();
+    }, () => true);
+
+    expect([sharedReads, captured]).toEqual([0, []]);
+    expect(ownCaptures()).toBe(2);
+  });
+
+  test("starts no second thread for a mark whose own-app launch reached T3 just before the hub stopped", async () => {
+    let home = "";
+    let stopped = "";
+    const rig = await cutover([{ user: ownerId, ts: "400.2", text: "why? :t3code:", reactions: [{ name: "t3code", users: [ownerId] }] }], { onLaunch: () => void (stopped ||= readFileSync(statePath(home), "utf8")) });
+    home = rig.home;
+    await rig.listenIn("off", 100, () => rig.slack.send(asked("400.2")), () => rig.slack.method("chat.postEphemeral").length === 1);
+    writeFileSync(statePath(home), stopped);
+    rig.later(86_400_000 + 60_000);
+
+    expect(await rig.admit(reaction("t3code", "400.2"))).toBe("duplicate");
+    expect(rig.t3.threads).toHaveLength(1);
   });
 
   test("starts a fresh mark on a message the own app started more than 31 days ago", async () => {

@@ -15,14 +15,14 @@ const wisprLookAfter = 30 * 60_000;
 export const followMinutes = 10;
 
 export type Owner = { name: string; slackUserId: string; emoji: string; captureEmoji?: string };
-export type Trigger = { kind: "message" | "reaction" | "capture"; channel: string; ts: string; mark?: Mark; seen?: string };
+export type Trigger = { kind: "message" | "reaction" | "capture"; channel: string; ts: string; mark?: Mark; seen?: string; revision?: string };
 type Message = { user?: string; text?: string; ts: string; thread_ts?: string; files?: Array<{ id?: string; title?: string; filetype?: string; permalink?: string }> };
 export type Captured = { path: string; title: string; url: string; updated: boolean; text?: string; wispr?: string };
 export type Capture = (input: { source: string; material: string; canvases: string[]; startedAt: string }) => Promise<Captured>;
 export type Route = { host: string; id: string; title: string; message: string };
 export type Shared = { sent: (Route & { link?: string })[]; failed: { route: Route; error: string }[] };
 export type Share = (note: { title: string; url: string; text: string }, sentBefore: Route[]) => Promise<Shared>;
-type Pending = { trigger: Trigger; since: number; commandId: string; told?: true; claim?: Claim; reachedT3?: true };
+type Pending = { trigger: Trigger; since: number; commandId: string; told?: true; claim?: Claim; reachedT3?: true; next?: Trigger };
 type Followed = { channel: string; threadTs: string; latestTs: string; failures: number; wisprLookAt?: number; shared?: Route[]; marks?: string[]; markedBy?: string };
 type WisprLook = "plan" | "keep" | "drop";
 type State = { handled: Record<string, number>; pending: Record<string, Pending>; followed: Record<string, Followed>; next?: number };
@@ -66,6 +66,19 @@ export const keyOf = (trigger: Trigger) => (trigger.mark ? markKeyOf(trigger) : 
 const markKeyOf = ({ channel, ts, kind }: Trigger) => `${channel}:${ts}:${kind}`;
 const recent = (at: number | undefined, now: number) => at !== undefined && now - at <= keepFor;
 
+function newer(candidate: Trigger, held: Trigger): boolean {
+  const [mine, theirs] = [Number(candidate.revision ?? 0), Number(held.revision ?? 0)];
+  return mine !== theirs ? mine > theirs : Number(candidate.mark?.at) >= Number(held.mark?.at);
+}
+
+function pin(held: Pending, trigger: Trigger) {
+  if (!newer(trigger, held.next ?? held.trigger)) return;
+  if (!held.reachedT3 || held.trigger.seen === trigger.seen) {
+    held.trigger = trigger;
+    delete held.next;
+  } else held.next = trigger;
+}
+
 function ownAppHolds(state: State, { channel, ts, kind }: Trigger, now: number): boolean {
   if (inFlight.has(kind === "capture" ? `capture:${channel}:${ts}` : `${channel}:${ts}`)) return true;
   const queued = state.pending[`${channel}:${ts}`];
@@ -79,8 +92,7 @@ export function admitTrigger(trigger: Marked & Confirmed, deps: TriggerDeps): bo
   const now = deps.now();
   return updateState(deps.statePath, (state) => {
     const held = state.pending[key];
-    const fresher = held?.trigger.mark && sameOwner(held.trigger.mark, trigger.mark) && Number(trigger.mark.at) >= Number(held.trigger.mark.at);
-    if (held && fresher && (!held.reachedT3 || held.trigger.seen === trigger.seen)) held.trigger = trigger;
+    if (held?.trigger.mark && sameOwner(held.trigger.mark, trigger.mark)) pin(held, trigger);
     if (held || recent(state.handled[key], now) || Object.values(state.followed).some((entry) => entry.marks?.includes(key))) return false;
     if (ownAppHolds(state, trigger, now)) return false;
     delete state.handled[key];
@@ -200,7 +212,11 @@ function markSent(key: string, deps: TriggerDeps, sent: boolean, launching?: Tri
     if (!entry) return false;
     if (launching && entry.trigger.seen !== launching.seen) return false;
     if (sent) entry.reachedT3 = true;
-    else delete entry.reachedT3;
+    else {
+      delete entry.reachedT3;
+      if (entry.next) entry.trigger = entry.next;
+      delete entry.next;
+    }
     return true;
   });
 }
@@ -237,9 +253,9 @@ async function start(trigger: Trigger, key: string, { commandId, claim, reachedT
   const incident = isIncident(message, deps.owner);
   const gone = await markGone(trigger, deps);
   if (gone) return { gone };
-  if (trigger.mark && !markSent(key, deps, true, trigger)) return { gone: "the owner marked a newer revision of the message" };
+  if (!markSent(key, deps, true, trigger.mark ? trigger : undefined) && trigger.mark) return { gone: "the owner marked a newer revision of the message" };
   const launched = await deps.launch({ title: name, prompt: prompt(deps.owner, trigger, message.text ?? "", permalink, context), commandId, claim, replay: reachedT3, ...(incident ? { modelRole: incidentRole } : {}) });
-  if (trigger.mark && "failed" in launched && !launched.reachedT3 && !reachedT3) markSent(key, deps, false);
+  if ("failed" in launched && !launched.reachedT3 && !reachedT3) markSent(key, deps, false);
   return "failed" in launched ? { failed: launched.failed, thread, claim: launched.claim, reachedT3: launched.reachedT3, answered: true } : { started: launched, name, thread, incident };
 }
 
@@ -329,14 +345,14 @@ async function captureThread(channel: string, threadTs: string, capture: Capture
 
 let syncing = false;
 
-export async function syncFollowed(deps: TriggerDeps): Promise<void> {
+export async function syncFollowed(deps: TriggerDeps, follows: "all" | "unowned" = "all"): Promise<void> {
   const capture = deps.capture;
   if (!capture || syncing) return;
   syncing = true;
   try {
     for (const [key, inspected] of Object.entries(readState(deps.statePath).followed)) {
       const { channel, threadTs, latestTs, wisprLookAt, markedBy } = inspected;
-      if (inFlight.has(`note:${key}`) || (deps.paired && !markedBy)) continue;
+      if (inFlight.has(`note:${key}`) || (deps.paired && !markedBy) || (follows === "unowned" && markedBy)) continue;
       if (markedBy && markedBy !== deps.owner.slackUserId) {
         const stopped = updateState(deps.statePath, (state) => isDeepStrictEqual(state.followed[key], inspected) && delete state.followed[key]);
         if (stopped) deps.log(`${key}: stopped following the saved thread: the hub paired with another Slack person since`);
@@ -353,8 +369,7 @@ export async function syncFollowed(deps: TriggerDeps): Promise<void> {
       if (!page) continue;
       const newest = Math.max(Number(latestTs), ...((page.messages ?? []) as Message[]).map((message) => Number(message.ts)));
       if (page.gone || deps.now() - newest * 1000 > keepFor) {
-        updateState(deps.statePath, (state) => void delete state.followed[key]);
-        deps.log(`${key}: stopped following the saved thread`);
+        if (updateState(deps.statePath, (state) => isDeepStrictEqual(state.followed[key], inspected) && delete state.followed[key])) deps.log(`${key}: stopped following the saved thread`);
         continue;
       }
       if (newest <= Number(latestTs) || deps.now() - newest * 1000 < quietFor) continue;
@@ -365,7 +380,7 @@ export async function syncFollowed(deps: TriggerDeps): Promise<void> {
         deps.log(`${key}: note update failed: ${(error as Error).message}`);
         const failures = updateState(deps.statePath, (state) => {
           const entry = state.followed[key];
-          if (!entry) return 0;
+          if (!entry || entry.markedBy !== markedBy) return 0;
           if (++entry.failures >= followFailures) delete state.followed[key];
           return entry.failures;
         });

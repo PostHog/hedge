@@ -146,7 +146,7 @@ export async function listen(deps: SlackCommandDeps & { sharedSource: unknown })
   const replaced = new AbortController();
   const stop = deps.stop ? AbortSignal.any([deps.stop, replaced.signal]) : replaced.signal;
   const trigger: TriggerDeps = { owner, now, log, slack: slackApi(userToken, deps.slackBase, deps.sleep), launch: launcher(deps, run), capture, share: handler?.share, statePath: triggerState(deps) };
-  if (!ownAppTriggers) log("slack.sharedSource is on: the shared Slack app starts your threads, and this app only feeds the mention pager");
+  if (!ownAppTriggers) log("slack.sharedSource is on: the shared Slack app starts your threads, and this app feeds the mention pager and updates the threads it saved before saved threads named their owner");
   const pager = pagerFor(deps, trigger, run);
   const active = new Set<Promise<void>>();
   const track = (work: Promise<void>, failed: (error: unknown) => void) => {
@@ -161,7 +161,7 @@ export async function listen(deps: SlackCommandDeps & { sharedSource: unknown })
       return replaced.abort();
     }
     if (pager) track(pager.check(), (error) => log(`mention pager: check failed: ${error}`));
-    if (ownAppTriggers && ++minutes % followMinutes === 0) track(syncFollowed(trigger), (error) => log(`saved thread sync failed: ${error}`));
+    if (++minutes % followMinutes === 0) track(syncFollowed(trigger, ownAppTriggers ? "all" : "unowned"), (error) => log(`saved thread sync failed: ${error}`));
     await retryPending(trigger);
   };
   const stopMinutes = deps.every(() => track(minute(), (error) => log(`retry failed: ${error}`)), 60_000);

@@ -6,7 +6,7 @@ export const ackEmoji = "eyes";
 export type Paired = { team: string; user: string; botId: string };
 export type Mark = { team: string; user: string; at: string; marker: "reaction"; emoji: string } | { team: string; user: string; at: string; marker: "mention"; botId: string };
 export type Marked = { channel: string; ts: string; mark: Mark };
-export type Confirmed = { kind: Trigger["kind"]; seen: string };
+export type Confirmed = { kind: Trigger["kind"]; seen: string; revision: string };
 type Reaction = { name?: string; users?: string[] };
 type Found = { user?: string; text?: string; edited?: { ts?: string }; reactions?: Reaction[] };
 
@@ -14,8 +14,8 @@ export const withoutSkinTone = (reaction: string) => reaction.split("::")[0];
 export const seenOf = (text: string | undefined) => createHash("sha256").update(text ?? "").digest("hex");
 const mentions = (text: string | undefined, botId: string) => (text ?? "").includes(`<@${botId}>`);
 
-const slackId = /^[A-Z0-9]+$/;
-const slackTs = /^\d+\.\d+$/;
+const slackId = /^[A-Z0-9]{1,24}$/;
+const slackTs = /^\d{1,12}\.\d{1,9}$/;
 const clockSkewMs = 300_000;
 const goneFromSlack = /: (message_not_found|channel_not_found|bad_timestamp)$/;
 const text = (value: unknown) => (typeof value === "string" ? value : undefined);
@@ -43,13 +43,14 @@ export async function confirmed({ channel, ts, mark }: Marked, owner: Owner, pai
     const message = found.message as Found | undefined;
     if (found.type !== "message" || !message) return undefined;
     const seen = seenOf(message.text);
+    const revision = message.edited?.ts ?? "0";
     const editedSince = Number(message.edited?.ts ?? 0) > Number(mark.at);
-    if (mark.marker === "mention") return !editedSince && message.user === paired.user && mentions(message.text, mark.botId) ? { kind: "message", seen } : undefined;
+    if (mark.marker === "mention") return !editedSince && message.user === paired.user && mentions(message.text, mark.botId) ? { kind: "message", seen, revision } : undefined;
     const marked = (message.reactions ?? []).some((reaction) => withoutSkinTone(String(reaction.name ?? "")) === mark.emoji && (reaction.users ?? []).includes(paired.user));
     if (!marked) return undefined;
-    if (mark.emoji === owner.captureEmoji) return { kind: "capture", seen };
+    if (mark.emoji === owner.captureEmoji) return { kind: "capture", seen, revision };
     if (editedSince) return undefined;
-    return { kind: message.user === paired.user ? "message" : "reaction", seen };
+    return { kind: message.user === paired.user ? "message" : "reaction", seen, revision };
   } catch (error) {
     if (goneFromSlack.test((error as Error).message)) return undefined;
     throw error;

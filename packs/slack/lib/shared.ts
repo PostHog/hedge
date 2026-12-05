@@ -53,14 +53,17 @@ export async function shadowSource({ botId, owner, slack, log, now, statePath, c
       const delivery = deliveryOf(found);
       if (delivered.has(delivery)) return { outcome: "duplicate" };
       const shown = await confirmed(found, shadowOwner, paired, slack);
-      remember(delivery);
+      if (delivered.has(delivery)) return { outcome: "duplicate" };
       if (!shown) {
         const { channel, ts, mark } = found;
+        remember(delivery);
         log(`${channel}:${ts}: would start nothing: Slack does not show the owner's ${mark.marker === "reaction" ? `:${mark.emoji}:` : "mention"} there`);
         return { outcome: "rejected" };
       }
       const marked = { ...shown, ...found };
-      if (!recordOnce(keyOf(marked), { statePath, now })) return { outcome: "duplicate" };
+      const fresh = recordOnce(keyOf(marked), { statePath, now });
+      remember(delivery);
+      if (!fresh) return { outcome: "duplicate" };
       log(`${marked.channel}:${marked.ts}:${marked.kind}: would start ${wouldStart[marked.kind]}`);
       return { outcome: "accepted" };
     },
