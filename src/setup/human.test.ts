@@ -35,7 +35,26 @@ type GitHubToken = { scopes: string[]; from: "keyring" | "GH_TOKEN" };
 
 const ghResult = (code: number, output: string) => ({ code, output, stdout: output });
 
-const askedScopes = (command: string[]) => (command.includes("--scopes") ? command[command.indexOf("--scopes") + 1]!.split(",") : []);
+const ghAuthFlags: Record<string, { switches: string[]; values: Record<string, string | undefined> }> = {
+  status: { switches: ["--active"], values: { "--hostname": "github.com" } },
+  "setup-git": { switches: [], values: { "--hostname": "github.com" } },
+  login: { switches: ["--web"], values: { "--hostname": "github.com", "--git-protocol": "https", "--scopes": undefined } },
+  refresh: { switches: [], values: { "--hostname": "github.com", "--scopes": undefined } },
+};
+
+function ghAuth(command: string[]) {
+  const [, , action = "", ...rest] = command;
+  const known = ghAuthFlags[action];
+  if (!known) return { refused: `unknown command "${action}" for "gh auth"\n` };
+  const flags: Record<string, string | true> = {};
+  for (let at = 0; at < rest.length; at++) {
+    const flag = rest[at]!;
+    if (known.switches.includes(flag)) flags[flag] = true;
+    else if (flag in known.values && rest[at + 1] !== undefined && (known.values[flag] ?? rest[at + 1]) === rest[at + 1]) flags[flag] = rest[++at]!;
+    else return { refused: `unknown flag: ${flag}\n` };
+  }
+  return { action, flags, scopes: typeof flags["--scopes"] === "string" ? flags["--scopes"].split(",") : [] };
+}
 
 const tokenStatus = (token: GitHubToken) => [`  ✓ Logged in to github.com account nora (${token.from})`, "  - Active account: true", "  - Git operations protocol: https", `  - Token scopes: ${[...token.scopes].sort().map((scope) => `'${scope}'`).join(", ")}`];
 
@@ -58,19 +77,24 @@ function onGitHub(box: ReturnType<typeof fakeMachine>, account: { token?: GitHub
   const machine: Machine = {
     ...box.machine,
     async exec(command, run) {
-      if (command.join(" ") === "gh auth setup-git") return token ? ((gitCredentials = true), ghResult(0, "")) : status(true);
-      if (command.slice(0, 3).join(" ") === "gh auth status") return status(command.includes("--active"));
-      return box.machine.exec(command, run);
+      if (command[0] !== "gh" || command[1] !== "auth") return box.machine.exec(command, run);
+      const asked = ghAuth(command);
+      if (asked.refused !== undefined) return ghResult(1, asked.refused);
+      if (asked.action === "status") return status(asked.flags["--active"] === true);
+      if (asked.action === "setup-git") return token ? ((gitCredentials = true), ghResult(0, "")) : status(true);
+      return ghResult(1, `gh auth ${asked.action} needs a terminal\n`);
     },
     start(command) {
-      const [tool, group, action] = command;
-      if (tool !== "gh" || group !== "auth") return box.machine.start(command);
-      if (token?.from === "GH_TOKEN") return { stop: () => {}, exited: Promise.resolve(1) };
-      if (action === "refresh" && !token) return { stop: () => {}, exited: Promise.resolve(1) };
-      const kept = action === "refresh" ? token!.scopes : scopesEveryLoginGets;
+      if (command[0] !== "gh" || command[1] !== "auth") return box.machine.start(command);
+      const ended = (code: number) => ({ stop: () => {}, exited: Promise.resolve(code) });
+      const asked = ghAuth(command);
+      if (asked.refused !== undefined || !["login", "refresh"].includes(asked.action)) return ended(1);
+      if (token?.from === "GH_TOKEN") return ended(1);
+      if (asked.action === "refresh" && !token) return ended(1);
+      const kept = asked.action === "refresh" ? token!.scopes : scopesEveryLoginGets;
       let finish = (_code: number) => {};
       const exited = new Promise<number>((resolve) => (finish = resolve));
-      signingIn = { scopes: [...new Set([...kept, ...askedScopes(command)])], pollsLeft: account.pollsToSignIn ?? 0, finish };
+      signingIn = { scopes: [...new Set([...kept, ...asked.scopes])], pollsLeft: account.pollsToSignIn ?? 0, finish };
       return { stop: () => finish(143), exited };
     },
     async sleep(ms) {
@@ -91,7 +115,7 @@ describe("hedge setup sign-ins", () => {
     const github = onGitHub(fakeMachine(home), { pollsToSignIn: 3 });
     const result = await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""], github);
     expect(result.code).toBe(0);
-    expect(github.grantedScopes()).toEqual(expect.arrayContaining(everyScopeHedgeNeeds));
+    expect(github.grantedScopes()).toEqual([...everyScopeHedgeNeeds, "gist"].sort());
     expect(github.opened).toEqual(["https://github.com/login/device"]);
     expect(github.sleeps).toEqual([2000, 2000, 2000]);
     expect(result.prompts).toEqual(["Press ↵ to keep them, or e to change them: ", "  Go ahead? (Y/n, or type another name for your profile repo) "]);
@@ -108,6 +132,7 @@ describe("hedge setup sign-ins", () => {
     expect(unattended.code).toBe(2);
     expect(unattended.output).toContain("  Sign in to GitHub: do it once in a terminal, then run hedge setup again");
     expect(listed.grantedScopes()).toEqual(narrow.scopes);
+    expect(listed.opened).toEqual([]);
 
     const home = temp.make("home-");
     const github = onGitHub(fakeMachine(home), { token: narrow });
