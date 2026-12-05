@@ -75,9 +75,9 @@ function realNode(home: string, beforePlacement: () => Promise<void> = () => Pro
   return box;
 }
 
-async function hedge(home: string, args: string[], box: ReturnType<typeof fakeMachine>, replies: string[] = [], interactive = true) {
+async function hedge(home: string, args: string[], box: ReturnType<typeof fakeMachine>, replies: string[] = [], interactive = true, platform: NodeJS.Platform = "linux") {
   const io = scripted(replies);
-  const code = await main(args, { home, engineRoot, platform: "linux", print: io.terminal.print, terminal: io.terminal, interactive, apply: async () => 0, setup: { machine: box.machine } });
+  const code = await main(args, { home, engineRoot, platform, print: io.terminal.print, terminal: io.terminal, interactive, apply: async () => 0, setup: { machine: box.machine } });
   return { code, output: io.output(), prompts: io.prompts };
 }
 
@@ -115,12 +115,14 @@ async function addWhileFetchStalls(home: string, interactive: boolean) {
   const box = fakeMachine(home);
   const exec = box.machine.exec;
   box.machine.exec = async (command, run) => ((interactive || io.output().includes(added)) && remote.arm(), exec(command, run));
-  const adding = main(["machine", "add", "node-2"], { home, engineRoot, platform: "linux", print: io.terminal.print, terminal: io.terminal, interactive, apply: async () => 0, setup: { machine: box.machine } });
+  let ended = false;
+  const adding = main(["machine", "add", "node-2"], { home, engineRoot, platform: "linux", print: io.terminal.print, terminal: io.terminal, interactive, apply: async () => 0, setup: { machine: box.machine } }).finally(() => (ended = true));
   await until(() => remote.failed() && box.openConnections() === 1);
   await box.passTime(59_999);
-  const openBeforeDeadline = box.openConnections();
+  await new Promise((resolve) => setImmediate(resolve));
+  const beforeDeadline = { open: box.openConnections(), ended };
   await box.passTime(1);
-  return { code: await adding, openBeforeDeadline, output: io.output(), prompts: io.prompts };
+  return { code: await adding, beforeDeadline, output: io.output(), prompts: io.prompts };
 }
 
 const fetchFailed = (dir: string) => `${cannotTell}: ${dir}: git fetch failed or took more than a minute, so Hedge cannot tell which hub origin names. Run git -C ${dir} fetch to see why.`;
@@ -145,7 +147,7 @@ describe("hedge machine add in a Hedge without a hub", () => {
 
   test("the next add from the same terminal takes the hub that the added machine published, and asks nothing", async () => {
     const home = await hedgeWithoutHub();
-    expect((await add(home, "node-2", [""])).code).toBe(0);
+    expect((await addWithRealNode(home)).code).toBe(0);
     const later = await add(home, "node-3", []);
     expect(later.code).toBe(0);
     expect(later.output).not.toContain(explainerHeadline);
@@ -186,7 +188,7 @@ describe("hedge machine add in a Hedge without a hub", () => {
   test("a closed-input add stops a stalled fetch of the profile remote at one minute and says Hedge cannot tell whether a hub is named", async () => {
     const home = await hedgeWithoutHub();
     const result = await addWhileFetchStalls(home, false);
-    expect(result.openBeforeDeadline).toBe(1);
+    expect(result.beforeDeadline).toEqual({ open: 1, ended: false });
     expect(result.code).toBe(0);
     expect(result.output).toEndWith(`${added}\n${fetchFailed(await profileDir(home))}`);
   });
@@ -194,7 +196,7 @@ describe("hedge machine add in a Hedge without a hub", () => {
   test("an add in a terminal whose profile fetch stalls asks no hub question, stops the fetch at one minute, and adds the machine", async () => {
     const home = await hedgeWithoutHub();
     const result = await addWhileFetchStalls(home, true);
-    expect(result.openBeforeDeadline).toBe(1);
+    expect(result.beforeDeadline).toEqual({ open: 1, ended: false });
     expect(result.code).toBe(0);
     expect(result.prompts).toEqual([]);
     expect(result.output).not.toContain(explainerHeadline);
@@ -229,11 +231,12 @@ describe("hedge machine add in a Hedge without a hub", () => {
 
   test("an add from a Mac asks the same question and places the hub on the added machine", async () => {
     const home = await hedgeWithoutHub();
-    const result = await add(home, "node-2", [""], { platform: "darwin" });
+    const result = await hedge(home, ["machine", "add", "node-2"], realNode(home), [""], true, "darwin");
     expect(result.code).toBe(0);
     expect(result.output).toContain("A Mac cannot be the hub");
-    expect(result.placed.map((remote) => remote.host)).toEqual(["node-2"]);
+    expect(result.output).toEndWith(placedNow);
     expect((await pushedAnswers(home)).hub).toBe("node-2");
+    expect(boxMachineFile(home, "node-2").role).toBe("hub");
   });
 
   test("Ctrl-C at the hub question stops the add as any other stop does, before it touches the new machine", async () => {

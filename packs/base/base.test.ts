@@ -183,7 +183,7 @@ describe("the Base pack", () => {
 
   test("its add-hedge-machine skill shows the hub explainer and asks the hub question only while no hub is named, with commands that exist", async () => {
     const skill = readFileSync(join(import.meta.dir, "skills/add-hedge-machine/SKILL.md"), "utf8").replace(/\s+/g, " ");
-    const step = skill.slice(skill.indexOf("6. **Explain the hub"), skill.indexOf("7. **Check.**"));
+    const step = skill.slice(skill.indexOf("**Explain the hub and ask"), skill.indexOf("**Check.**"));
     let usage = "";
     await main(["help"], { home: "/nonexistent", engineRoot: engine.dir, platform: "linux", print: (line) => (usage += `${line}\n`) });
     const shown = [...step.matchAll(/`(hedge (?:explain|hub) [^`]+)`/g)].map((match) => match[1]!.replace(/<[^>]+>/g, "").trim());
