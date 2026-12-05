@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { appendFileSync, chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { mergeCardGate, mergeGate } from "../../guards/hooks/merge-gate.ts";
 import { gateReasons, mergeCardQuestion } from "./decision-ledger.ts";
@@ -376,10 +376,7 @@ test("a gate run that cannot read the decision ledger withholds the mark", async
 
 test("a read that finishes on HEAD while the gate runs does not fill the read ceiling of that run", async () => {
   const { pr, head } = await pastReads(4);
-  const staged = join(pr.home, "late-read");
-  mkdirSync(staged);
-  writeFileSync(join(staged, "round.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(pr.pullRequest, "reviews/final-3/round.json"), "utf8")), commit: head }));
-  writeFileSync(join(staged, "findings.md"), major("greet past the reads"));
+  const staged = stagedRead(pr, head, major("greet past the reads"));
   const late = join(pr.pullRequest, "reviews/final-4");
   pr.whileGithubReadsPull(`echo 'cp -r "${staged}" "${late}"' > "$(dirname "$0")/while-reading"`);
   await refusedAfterGate(pr, head, ceilingUnmet);
@@ -397,6 +394,42 @@ test("a gate run that stops on an error withholds the mark on this machine, even
   writeFileSync(round, kept);
   expect(gateRows(pr).at(-1).reasons).toEqual(["the gate stopped on an error, which its output on the machine that ran it names"]);
   dropLastRow(pr);
+  expect(gateRows(pr).at(-1).overridable).toBe(true);
+  expect(await mergeAt(pr, head)).toContain(`the last \`hedge proof gate\` run on this machine at the head ${head} did not mark its failure overridable`);
+});
+
+function stagedRead(pr: Checkout, head: string, findings?: string) {
+  const staged = join(pr.home, "staged-read");
+  mkdirSync(staged);
+  writeFileSync(join(staged, "round.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(pr.pullRequest, "reviews/final-3/round.json"), "utf8")), commit: head }));
+  if (findings !== undefined) writeFileSync(join(staged, "findings.md"), findings);
+  return staged;
+}
+
+test("a read of HEAD that has not finished withholds the mark", async () => {
+  const { pr, head } = await pastReads(5);
+  cpSync(stagedRead(pr, head), join(pr.pullRequest, "reviews/final-5"), { recursive: true });
+  await refusedAfterGate(pr, head, "override: a read of HEAD has not finished");
+});
+
+test("a read that starts while the gate runs withholds the mark", async () => {
+  const { pr, head } = await pastReads(5);
+  const staged = stagedRead(pr, head);
+  pr.whileGithubReadsPull(`echo 'cp -r "${staged}" "${join(pr.pullRequest, "reviews/final-5")}"' > "$(dirname "$0")/while-reading"`);
+  await refusedAfterGate(pr, head, "override: a read started or finished while the gate ran");
+});
+
+test("a gate run that started earlier never marks the head over the refusal of a run that started later", async () => {
+  const { pr, head } = await pastReads(5);
+  await pr.hedge("gate");
+  expect(await refusedOverride(pr, head)).toBe("recorded");
+  pr.clock.now = new Date("2026-10-25T12:30:00Z");
+  pr.ci([{ name: "test", bucket: "fail" }]);
+  await pr.hedge("gate");
+  dropLastRow(pr);
+  pr.ci([{ name: "test", bucket: "pass" }]);
+  pr.clock.now = new Date("2026-10-25T12:15:00Z");
+  await pr.hedge("gate");
   expect(gateRows(pr).at(-1).overridable).toBe(true);
   expect(await mergeAt(pr, head)).toContain(`the last \`hedge proof gate\` run on this machine at the head ${head} did not mark its failure overridable`);
 });
@@ -462,7 +495,7 @@ test("at the read ceiling a judge store hedge cannot read refuses the 🤖 overr
   try { await refusedAfterGate(pr, head, "override: the judge budget is spent"); } finally { chmodSync(judged, 0o700); }
 });
 
-test("a gate row keeps every failed judge check beside the judge gap that holds the gate", async () => {
+test("a gate row names every failed judge check, without its explanation, beside the judge gap that holds the gate", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "greet new members\n");
   await reviewHead(pr);
@@ -470,7 +503,7 @@ test("a gate row keeps every failed judge check beside the judge gap that holds 
   fakeModel(pr, "JUDGE", verdict({ owed: { verdict: "fail", reason: "feature.txt is code, not docs", citations: ["feature.txt"] }, review: { verdict: "fail", reason: "The findings ignore feature.txt", citations: [] } }));
   await pr.hedge("gap", "--kind", "judge", "--reason", "The judge reads feature.txt as code");
   expect((await pr.hedge("gate")).code).toBe(3);
-  expect(gateRows(pr).at(-1).reasons).toEqual([expect.stringContaining("judge owed: fail"), expect.stringContaining("judge review: fail"), expect.stringContaining("judge gap: not accepted")]);
+  expect(gateRows(pr).at(-1).reasons).toEqual(["judge owed: fail", "judge review: fail", expect.stringContaining("judge gap: not accepted")]);
 });
 
 test("a gate reason keeps its first line, with no URL and no secret-shaped value", () => {

@@ -58,6 +58,7 @@ const keyOf = (pull: PullRequest, landed: boolean, fingerprint: string): GateKey
 
 export async function finalGate(head: ProofIdentity, context: JudgingContext, { landed = false }: { landed?: boolean } = {}): Promise<FinalGate> {
   const { home, env, run, now, ssh } = context;
+  const startedAt = now?.() ?? new Date();
   let pull: PullRequest | undefined;
   const pushedHead = pushedHeadOf(head, run, (read) => { pull ??= read; });
   const files = await proofFiles(home, head);
@@ -77,9 +78,11 @@ export async function finalGate(head: ProofIdentity, context: JudgingContext, { 
   const level = effectiveLevel((pull as PullRequest | undefined)?.body, Array.isArray(checked.decisions) ? checked.decisions : undefined, head, await pinnedLevel(home, head));
   const judgeFailures = judged.lines.filter((line) => /^judge [a-z]+: fail\b/.test(line));
   const onHistory = (commit: string) => run(["git", "merge-base", "--is-ancestor", commit, head.commit]).code === 0;
-  const unmet = checked.code !== 0 && checked.onlyUnreviewedHead ? await overrideUnmet(checked, level, () => readsBefore({ level: (level as { level: Level }).level }, onHistory), async () => (await judgeGap(home, head, now?.() ?? new Date(), checked.decisions, checked.tier))?.condition !== undefined, () => judgeSpent(judgeDirectory(home, head), numberSetting("pull-requests.reviewCeiling", env))) : undefined;
+  const unmet = checked.code !== 0 && checked.onlyUnreviewedHead ? await overrideUnmet(checked, level, () => readsBefore.ceilingSpent({ level: (level as { level: Level }).level }, onHistory), readsBefore.unsettled, async () => (await judgeGap(home, head, now?.() ?? new Date(), checked.decisions, checked.tier))?.condition !== undefined, () => judgeSpent(judgeDirectory(home, head), numberSetting("pull-requests.reviewCeiling", env))) : undefined;
   const overridable = unmet?.length === 0;
-  const reasons = gateReasons([...checked.code !== 0 ? checked.blocking : [...new Set([...judgeFailures, reason])], ...unmet ?? []]);
+  const judgeNames = judgeFailures.map((line) => /^judge [a-z]+: fail/.exec(line)![0]);
+  const judgeReasons = [...judgeNames, ...judgeFailures.includes(judged.reason ?? "") ? [] : [reason]];
+  const reasons = gateReasons([...checked.code !== 0 ? checked.blocking : judgeReasons, ...unmet ?? []]);
   const gate = {
     code: judged.code,
     reason,
@@ -88,7 +91,7 @@ export async function finalGate(head: ProofIdentity, context: JudgingContext, { 
     verdict: verdictOf(judged.code, reason, `${checked.summary}; judge: ${judged.covered}`),
     summary: { ...checked.proofSummary, ...removed ? { decisions: removed.line } : {}, code: judged.code, judge: judged.judge, growth, reviewLevel: level ? levelValue(level) : "unknown", reads: await readsOf(home, head), gatedAt: (now?.() ?? new Date()).toISOString() },
   };
-  if (!landed) await saveOverridable(home, head, head.commit, overridable);
+  if (!landed) await saveOverridable(home, head, head.commit, overridable, startedAt);
   if (!pull) return gate;
   const read = pull as PullRequest;
   await writeJson(savedPath(home, head, head.commit), { key: keyOf(read, landed, await fingerprintOf(home, head, files, checked.decisions)), gate, conditions: checked.conditions } satisfies SavedGate);
@@ -98,7 +101,7 @@ export async function finalGate(head: ProofIdentity, context: JudgingContext, { 
   return { ...gate, seenGaps, cardOf: () => mergeCardLine({ ref: head, summary: gate.summary, body: read.body, timeline: readTimeline(head, read, run), held }, now?.() ?? new Date()) };
 }
 
-async function overrideUnmet(checked: Checked, level: ReviewLevel | undefined, ceilingSpent: () => boolean, judgeCondition: () => Promise<boolean>, judgeSpent: () => Promise<boolean>) {
+async function overrideUnmet(checked: Checked, level: ReviewLevel | undefined, ceilingSpent: () => boolean, unsettled: () => Promise<string | undefined>, judgeCondition: () => Promise<boolean>, judgeSpent: () => Promise<boolean>) {
   if (level === undefined || "ungraded" in level) return ["override: hedge cannot tell the review level"];
   return [
     ...Array.isArray(checked.decisions) ? [] : ["override: hedge cannot read the decision ledger"],
@@ -106,6 +109,7 @@ async function overrideUnmet(checked: Checked, level: ReviewLevel | undefined, c
     ...checked.conditions.length || await judgeCondition() ? ["override: an accepted gap has a condition that only the judge checks"] : [],
     ...ceilingSpent() ? [] : ["override: the read ceiling is not spent in finished reads after a full panel on HEAD's history"],
     ...await judgeSpent() ? ["override: the judge budget is spent"] : [],
+    ...[await unsettled()].filter((line) => line !== undefined),
   ];
 }
 

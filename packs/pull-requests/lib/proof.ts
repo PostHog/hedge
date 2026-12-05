@@ -181,14 +181,33 @@ export async function savedOverridable(home: string, ref: PrRef, commit: string)
   return saved === undefined ? undefined : saved.overridable === true;
 }
 
-export const saveOverridable = (home: string, ref: PrRef, commit: string, overridable: boolean) => writeJson(gateMarkPath(home, ref, commit), { overridable });
+export async function saveOverridable(home: string, ref: PrRef, commit: string, overridable: boolean, startedAt: Date) {
+  const path = gateMarkPath(home, ref, commit);
+  const saved = overridable ? await readJson<{ startedAt?: unknown } | undefined>(path, undefined).catch(() => undefined) : undefined;
+  if (typeof saved?.startedAt === "string" && Date.parse(saved.startedAt) > startedAt.getTime()) return;
+  await writeJson(path, { overridable, startedAt: startedAt.toISOString() });
+}
+
+async function readsState(reviews: string) {
+  return Promise.all((await reviewNames(reviews)).map(async (name) => ({
+    name,
+    commit: (await readJson<{ commit?: unknown } | undefined>(join(reviews, name, "round.json"), undefined).catch(() => undefined))?.commit,
+    finished: await stat(join(reviews, name, "findings.md")).then(() => true, () => false),
+  })));
+}
 
 export async function overrideReads(home: string, identity: ProofIdentity) {
+  const reviews = join(pullRequestDirectory(home, identity), "reviews");
+  const before = await readsState(reviews);
   const elsewhere = (await otherStores(home, identity)).length > 0;
-  const finished = await finishedReviewsIn(join(pullRequestDirectory(home, identity), "reviews"));
-  return (limits: ReadLimits, onHistory: (commit: string) => boolean) => !elsewhere
-    && finished.some((review) => review.panel && review.scope === "full" && onHistory(review.commit))
-    && finished.filter((review) => !review.conflictRead).length >= finalCeilingOf(limits);
+  const finished = await finishedReviewsIn(reviews);
+  return {
+    ceilingSpent: (limits: ReadLimits, onHistory: (commit: string) => boolean) => !elsewhere
+      && finished.some((review) => review.panel && review.scope === "full" && onHistory(review.commit))
+      && finished.filter((review) => !review.conflictRead).length >= finalCeilingOf(limits),
+    unsettled: async () => before.some((read) => read.commit === identity.commit && !read.finished) ? "override: a read of HEAD has not finished"
+      : JSON.stringify(await readsState(reviews)) !== JSON.stringify(before) ? "override: a read started or finished while the gate ran: run the gate again" : undefined,
+  };
 }
 
 export const readsOf = async (home: string, identity: ProofIdentity) => {

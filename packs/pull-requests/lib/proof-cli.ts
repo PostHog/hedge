@@ -62,7 +62,8 @@ those reads and a digest of its commit and findings, as the refusal prints.
 At the read ceiling, when you choose between a revert and a scope cut, merge only a head whose tree a read saw with no open blocker, unless a gate override covers the head. Never spend the last read on a scope cut over an unread fix. A scope cut never deletes a check that a read asked for. The head you merge
 must pass hedge proof gate or carry a valid gate override; a 🤖 gate override counts only when the newest gate run at the
 head failed on nothing but "review: HEAD not reviewed", after a full-scope panel on HEAD's history, once finished reads
-reach the read ceiling, with green CI, no accepted gap condition, and judge budget left.
+reach the read ceiling, with no read of HEAD unfinished and no read started or finished during the run, a readable decision
+ledger, green CI, no accepted gap condition, and judge budget left.
 In mode supervised and mode auto, the user's --override runs a read past the base budget or agent ceiling (and after a clean round):
 when hedge proof asks for it, ask the question it prints with your question tool, with the options "Run one more round" and
 "Stop here". Only their choice of "Run one more round" there counts, quoted with the date they gave it, for example
@@ -580,7 +581,7 @@ code and the reason. The gate's lines and hedge decision report come from the sa
         if (gate.code === 0) onEnd = await ranOnEnd(context, head.repository);
       } catch (error) {
         const message = `${String((error as Error).message ?? error)}${waited?.failedRead ? ` (--wait stopped early at a failed read of GitHub: ${waited.failedRead})` : ""}`;
-        if (!landed && !(error instanceof RoundBusy || error instanceof NoMode)) await saveOverridable(context.home, head, head.commit, false).catch(() => undefined);
+        if (!landed && !(error instanceof RoundBusy || error instanceof NoMode)) await saveOverridable(context.home, head, head.commit, false, gatedAt).catch(() => undefined);
         const failure = error instanceof RoundBusy || error instanceof NoMode ? undefined : await shareGateResult(head, false, gatedAt, context, landed, { reasons: ["the gate stopped on an error, which its output on the machine that ran it names"] });
         if (failure?.failed) throw new Error(`${message}. ${failure.line}`);
         throw waited?.failedRead ? new Error(message) : error;
