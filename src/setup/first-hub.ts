@@ -31,7 +31,6 @@ export async function hubState(here: KnownMachine, runner: Machine): Promise<Hub
     return named ? { hub: named } : await publishedState(here.profileDir, runner);
   } catch (error) {
     if (error instanceof ProfileError) return { unknown: error.message };
-    if (error instanceof SyntaxError) return { unknown: `the ${profileFileName} in ${here.profileDir} is not JSON Hedge can read.` };
     throw error;
   }
 }

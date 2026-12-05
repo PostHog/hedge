@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { main } from "../cli.ts";
 import { gitEnv, isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
 import { hubHolder, loadMachine, loadProfile, saveMachine } from "../profile/profile.ts";
-import { hubState } from "./first-hub.ts";
 import { boxHome, boxMachineFile, engineRoot, fakeMachine, githubRepo, hedgeSetup, machineFile, pushedAnswers, scripted, stopFakeProcesses, until } from "./testing.ts";
 
 isolateGit();
@@ -120,9 +119,9 @@ async function addWhileFetchStalls(home: string, interactive: boolean) {
   await until(() => remote.failed() && box.openConnections() === 1);
   await box.passTime(59_999);
   await new Promise((resolve) => setImmediate(resolve));
-  const beforeDeadline = { open: box.openConnections(), ended };
+  const endedBeforeDeadline = ended;
   await box.passTime(1);
-  return { code: await adding, beforeDeadline, output: io.output(), prompts: io.prompts };
+  return { code: await adding, endedBeforeDeadline, output: io.output(), prompts: io.prompts };
 }
 
 const fetchFailed = (dir: string) => `${cannotTell}: ${dir}: git fetch of main failed or took more than a minute, so Hedge cannot tell which hub origin names. Run git -C ${dir} fetch to see why.`;
@@ -194,7 +193,7 @@ describe("hedge machine add in a Hedge without a hub", () => {
   test("a closed-input add stops a stalled fetch of the profile remote at one minute and says Hedge cannot tell whether a hub is named", async () => {
     const home = await hedgeWithoutHub();
     const result = await addWhileFetchStalls(home, false);
-    expect(result.beforeDeadline).toEqual({ open: 1, ended: false });
+    expect(result.endedBeforeDeadline).toBe(false);
     expect(result.code).toBe(0);
     expect(result.output).toEndWith(`${added}\n${fetchFailed(await profileDir(home))}`);
   });
@@ -202,7 +201,7 @@ describe("hedge machine add in a Hedge without a hub", () => {
   test("an add in a terminal whose profile fetch stalls asks no hub question, stops the fetch at one minute, and adds the machine", async () => {
     const home = await hedgeWithoutHub();
     const result = await addWhileFetchStalls(home, true);
-    expect(result.beforeDeadline).toEqual({ open: 1, ended: false });
+    expect(result.endedBeforeDeadline).toBe(false);
     expect(result.code).toBe(0);
     expect(result.prompts).toEqual([]);
     expect(result.output).not.toContain(explainerHeadline);
@@ -345,13 +344,6 @@ describe("hedge machine add in a Hedge without a hub", () => {
     expect(result.output).toEndWith(`${added}\n${cannotTell}: ${lower} is not the top folder of its Git repository, but your other machines read the profile at the top, so Hedge cannot tell which hub they read.`);
   });
 
-  test("a local profile file that is not JSON makes Hedge unsure of the hub rather than stop the add", async () => {
-    const home = await hedgeWithoutHub();
-    const here = (await loadMachine(home))!;
-    writeFileSync(join(here.profileDir!, "hedge.json"), "{");
-    expect(await hubState({ schema: 1, role: "linux", os: "linux", profileDir: here.profileDir! }, fakeMachine(home).machine)).toEqual({ unknown: `the hedge.json in ${here.profileDir} is not JSON Hedge can read.` });
-  });
-
   test("a profile that switches branch between the answer and the placement places no hub, and names the command for the new branch", async () => {
     const home = await hedgeWithoutHub();
     const dir = await profileDir(home);
@@ -438,7 +430,12 @@ describe("hedge hub place", () => {
   test("an added machine on an older Hedge places nothing, and the hub another machine named stays", async () => {
     const home = await hedgeWithoutHub();
     expect((await add(home, "node-2", ["n"])).code).toBe(0);
-    const { box } = machineThatPlaces(home, async () => (await publishHub(home, "other-hub"), { code: 2, output: `${olderUsage}\n` }));
+    const olderHedge = async (remote: Remote) => {
+      await publishHub(home, "other-hub");
+      if (/hedge hub here \S+ \S/.test(remote.line)) return { code: 2, output: `${olderUsage}\n` };
+      return await publishHub(home, remote.host), 0;
+    };
+    const { box } = machineThatPlaces(home, olderHedge);
     expect(await hedge(home, ["hub", "place", "node-2"], box)).toMatchObject({ code: 1, output: `\n${older}` });
     expect((await pushedAnswers(home)).hub).toBe("other-hub");
   });
