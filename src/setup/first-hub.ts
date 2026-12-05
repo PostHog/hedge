@@ -1,10 +1,10 @@
 import { legacyProfileFileName, profileFileName } from "../legacy.ts";
-import { defaultGit, hubHolder, loadProfile, ProfileError, profileFrom, pullProfile } from "../profile/profile.ts";
+import { defaultGit, hubHolder, loadProfile, ProfileError, profileFrom } from "../profile/profile.ts";
 import type { KnownMachine } from "../pack/types.ts";
 import type { Machine } from "./commands.ts";
 import { hubUpdateLimitMs, overSsh } from "./devbox.ts";
 import { userBus } from "./preflight.ts";
-import { chooseFrom, yesNo } from "./questions.ts";
+import { yesNo } from "./questions.ts";
 import { quote } from "../hub/ssh.ts";
 import type { Terminal } from "./terminal.ts";
 
@@ -14,7 +14,7 @@ export const noHubYet = "· No hub is named yet. hedge explain hub says what the
 
 export const hubUnknown = "· Hedge cannot tell whether a hub is named";
 
-export const hubHereLater = (host: string) => `· To make this machine the hub, run hedge hub here <its SSH name> on it once the add is done, with the name your other machines reach it by, then hedge update on ${host}. Hedge places no hub now.`;
+export const hubLater = (host: string) => `· No hub yet. To make another machine the hub, run hedge hub here <its SSH name> on it once the add is done, with the name your other machines reach it by, then hedge update on ${host}.`;
 
 export const profileFetchLimitMs = 60_000;
 
@@ -59,18 +59,12 @@ export async function sayWhenNoHub(terminal: Terminal, here: KnownMachine, runne
   }
 }
 
-export async function askFirstHub(terminal: Terminal, host: string, here: KnownMachine, color: boolean): Promise<string | undefined> {
-  const mac = here.os === "darwin";
+export async function askFirstHub(terminal: Terminal, host: string, color: boolean): Promise<string | undefined> {
   const [{ hubExplainer }, { explainerText }] = await Promise.all([import("../explain/hub.ts"), import("../explain/text.ts")]);
   terminal.print(explainerText(hubExplainer(), color));
   terminal.print("");
-  terminal.print("Which machine is your hub?");
-  const hereLine = mac ? "This Mac. It sleeps when you close the lid, and the hub's jobs wait with it." : `This machine${here.name ? `, ${here.name}` : ""}.`;
-  if ((await chooseFrom(terminal, [`${host}, the machine you add now. It stays on, so the hub's jobs never wait.`, hereLine], 0, host)) === 0) return host;
-  if (!mac) return terminal.print(hubHereLater(host)), undefined;
-  terminal.print("✗ A Mac cannot be the hub yet: Hedge runs the hub only on Linux.");
-  if (await yesNo(terminal, `Make ${host} the hub instead?`, true)) return host;
-  terminal.print("· No hub yet. Run hedge hub here on the machine that should be the hub.");
+  if (await yesNo(terminal, `Make ${host}, the machine you add now, your hub? It stays on, so the hub's jobs never wait.`, true)) return host;
+  terminal.print(hubLater(host));
   return undefined;
 }
 
@@ -93,8 +87,16 @@ export async function placeFirstHub(context: FirstHubContext) {
 async function leaveHubJobs(context: FirstHubContext) {
   const { terminal, host } = context;
   terminal.print(`▶ Apply your profile here, so this machine leaves the hub's jobs to ${host}`);
-  if (context.here.profileDir !== undefined) await pullProfile(context.here.profileDir);
-  const code = await context.applyHere();
-  if (code !== 0) terminal.print(`· ${host} is your hub now. Fix what it says above, then run hedge apply on this machine.`);
+  const code = (await pulled(context)) ? await context.applyHere() : 1;
+  if (code !== 0) terminal.print(`· ${host} is your hub now. Fix what it says above, then run hedge update on this machine.`);
   return code;
+}
+
+async function pulled(context: FirstHubContext) {
+  const dir = context.here.profileDir;
+  if (dir === undefined || !(await defaultGit(dir)(["rev-parse", "--abbrev-ref", "@{upstream}"])).ok) return true;
+  const pull = await context.machine.exec(["git", "-C", dir, "pull", "-q", "--ff-only"], { timeoutMs: profileFetchLimitMs });
+  if (pull.code === 0) return true;
+  context.terminal.print(pull.output.trim() ? pull.output.trimEnd() : `✗ git pull in ${dir} did not finish within a minute.`);
+  return false;
 }

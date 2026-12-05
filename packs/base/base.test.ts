@@ -191,10 +191,9 @@ describe("the Base pack", () => {
       onlyWithoutHub: step.includes("only when the add prints `· No hub is named yet.`") && step.includes("When the add does not print that line, skip this step: show no explainer and ask no hub question.") && skill.includes("**The hub.** Never ask it here"),
       cardThenText: ["`hedge explain hub --card`", "`html_preview`", "`html_render`", "run `hedge explain hub` and send its text"].map((part) => step.indexOf(part)).every((at, index, all) => at >= 0 && (index === 0 || at > all[index - 1]!)),
       knownCommands: shown.filter((command) => !usage.includes(`hedge explain ${command.split(" ")[2]}`)),
-      macStop: step.includes('"A Mac cannot be the hub yet: Hedge runs the hub only on Linux." Then ask again, and offer only the new machine.'),
-      newMachineFirst: step.indexOf("the new machine first, as the recommended answer") < step.indexOf("this machine second"),
-      thisLinuxPlacesNothing: step.includes("**This machine, on Linux.** Place nothing.") && !step.includes("hedge hub here <ssh name>"),
-    }).toEqual({ onlyWithoutHub: true, cardThenText: true, knownCommands: [], macStop: true, newMachineFirst: true, thisLinuxPlacesNothing: true });
+      yesFirst: step.indexOf('"Yes (Recommended)') >= 0 && step.indexOf('"Yes (Recommended)') < step.indexOf('"Not now"'),
+      notNowPlacesNothing: step.includes("**Not now.** Place nothing.") && step.indexOf("**Not now.**") < step.indexOf("**Yes.**"),
+    }).toEqual({ onlyWithoutHub: true, cardThenText: true, knownCommands: [], yesFirst: true, notNowPlacesNothing: true });
   });
 
   test("its hedge skill runs only hedge commands that exist, sends learning to learn-hedge and machines to add-hedge-machine, and links only lessons the engine has", async () => {

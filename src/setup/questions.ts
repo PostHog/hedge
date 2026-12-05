@@ -273,7 +273,7 @@ export async function yesNo(terminal: Terminal, question: string, fallback: bool
   });
 }
 
-export async function askUntil<T>(terminal: Terminal, prompt: string, read: (text: string) => T | undefined): Promise<T> {
+async function askUntil<T>(terminal: Terminal, prompt: string, read: (text: string) => T | undefined): Promise<T> {
   for (;;) {
     const value = read(await terminal.ask(prompt));
     if (value !== undefined) return value;

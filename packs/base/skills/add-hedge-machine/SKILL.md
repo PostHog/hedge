@@ -109,7 +109,7 @@ yet, and offer the nearest step that works:
 5. **Finish the steps left for the person.** When the add prints
    `Left for you on <ssh host>:`, give the person each line and its
    command. When they are done, run `hedge apply` on that machine.
-6. **Explain the hub and ask which machine it is**, only when the add
+6. **Explain the hub and ask whether the new machine is it**, only when the add
    prints `· No hub is named yet.` The add prints it last, once the
    machine is added, only when the profile's remote names no hub and the
    new machine is not this machine.
@@ -124,22 +124,15 @@ yet, and offer the nearest step that works:
      output to `~/.cache/hedge-setup/hub-explainer.html`. Show the file with
      T3's `html_preview` tool, then with `html_render`. When those tools are
      missing, run `hedge explain hub` and send its text as it is.
-   - **Ask.** Ask "Which machine is your hub?" with your question tool. Offer
-     the new machine first, as the recommended answer: "<ssh host>
-     (Recommended): it stays on, so the hub's jobs never wait." Offer this
-     machine second, by what `uname -s` prints here: on a Mac, "This Mac:
-     it sleeps when you close the lid, and the hub's jobs wait with it"; on
-     Linux, "This machine". Say that the hub stays where it is placed.
-   - **This machine, on Linux.** Place nothing. Tell the person that
-     `hedge hub here <its SSH name>`, run on this machine, makes it the
-     hub, with the name their other machines reach it by, and that
-     `hedge update` on the new machine then takes the hub. Leave both steps
-     to them.
-   - **This Mac.** Say in one line: "A Mac cannot be the hub yet: Hedge runs
-     the hub only on Linux." Then ask again, and offer only the new machine.
-     When the person says no, place no hub, and tell them that
-     `hedge hub here` places it later.
-   - **The new machine.** Run this, then run `hedge update` here, so this
+   - **Ask.** Ask "Make <ssh host>, the new machine, your hub?" with your
+     question tool. Offer "Yes (Recommended): it stays on, so the hub's
+     jobs never wait" first, and "Not now" second. Say that the hub stays
+     where it is placed.
+   - **Not now.** Place nothing. Tell the person that `hedge hub here <its
+     SSH name>`, run on the machine they want as the hub, places it, with
+     the name their other machines reach it by, and that `hedge update` on
+     the new machine then takes the hub. Leave both steps to them.
+   - **Yes.** Run this, then run `hedge update` here, so this
      machine takes the new profile and leaves the hub's jobs to the new
      machine:
 

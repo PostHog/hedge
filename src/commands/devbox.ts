@@ -33,7 +33,7 @@ export async function devboxCommand(args: string[], context: DevboxCommandContex
   await preflight(box, host, checks);
   let firstHub: string | undefined;
   try {
-    if (context.asksHub && context.plan.machine.name !== host && !(await namedHub(context.plan.machine, context.machine))) firstHub = await askFirstHub(terminal, host, context.plan.machine, context.asksHub.color);
+    if (context.asksHub && context.plan.machine.name !== host && !(await namedHub(context.plan.machine, context.machine))) firstHub = await askFirstHub(terminal, host, context.asksHub.color);
   } catch (error) {
     if (!(error instanceof Stopped)) throw error;
     return stopped(terminal, host);
