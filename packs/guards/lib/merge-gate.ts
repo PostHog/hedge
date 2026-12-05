@@ -1,7 +1,7 @@
 import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
-import { fold, gateOverride, isUsers, sameThread, live, keepOpenChoice, isMergeCard, keptOpenSince, mergeCardChoice, mergeCardCondition, mergeCardQuestion, namesId, overrideChoice, hubLedger, prRef, type DecisionState, type Env, type LedgerEvent } from "../../pull-requests/lib/decision-ledger.ts";
+import { agentOverrideBlock, fold, gateOverride, isUsers, sameThread, live, keepOpenChoice, isMergeCard, keptOpenSince, mergeCardChoice, mergeCardCondition, mergeCardQuestion, namesId, overrideChoice, hubLedger, prRef, type DecisionState, type Env, type LedgerEvent } from "../../pull-requests/lib/decision-ledger.ts";
 import { isTextList, latestGateResult, type GateResult } from "../../pull-requests/lib/proof.ts";
 import { grantFor, grantOf, noGrant, NoMode, t3Threads, threadMode, type Mode, type ReadThreads, type ResolvedMode } from "../../pull-requests/lib/mode.ts";
 import { normalized } from "../../pull-requests/lib/proof-answers.ts";
@@ -493,9 +493,6 @@ function sharedResults(events: LedgerEvent[], layer: Layer): GateResult[] {
     ? [{ passed: event.passed, at: Date.parse(event.at), ...event.onEnd === true ? { onEnd: true as const } : {}, ...isTextList(event.agentGaps) ? { agentGaps: event.agentGaps } : {}, ...isTextList(event.seenGaps) ? { seenGaps: event.seenGaps } : {} }] : []);
 }
 
-const gateRanAndFailed = (events: LedgerEvent[], layer: Layer) => events.some((event) => event.type === "gate" && sameRepo(event.repository, layer.repository)
-  && event.pr === layer.pr && event.commit === layer.head && event.passed === false && event.landed === false);
-
 function latestPassed(results: GateResult[], decidesAllNow: boolean) {
   const latest = latestGateResult(results);
   return latest?.passed === true && (!latest.onEnd || decidesAllNow);
@@ -525,7 +522,8 @@ async function agentOverrideIn(decisions: DecisionState[], layer: Layer, mode: M
   if (!ours.length) return `${named} counts only in thread ${recorded.map((decision) => decision.where.thread).join(", ")}, which recorded it, not in this thread`;
   const grants = await io.grants?.(layer.repository, events) ?? { repository: noGrant };
   if (mode !== "full" || grants.granted !== "full") return `${named} counts only while the user's grant for thread ${io.thread}, its own or one it inherits, is mode full, and it runs in mode ${mode === "full" ? grants.granted ?? `${grants.repository.mode} (${grants.repository.from})` : mode}`;
-  if (!gateRanAndFailed(events, layer)) return `${named} counts only after \`hedge proof gate\` ran and failed at the head ${layer.head}: run it, and override only what it fails on`;
+  const blocked = agentOverrideBlock(events, { ...layer, commit: layer.head });
+  if (blocked) return `${named} does not count: ${blocked}`;
   const owed = decisions.find((decision) => live(decision) && isUsers(decision) && decision.class === "proof-gap" && decision.effect === "keep-owed" && namesLayer(decision, layer));
   if (owed) return `${named} does not count: the person keeps ${owed.scope.kinds?.join(", ") ?? "a proof"} owed (${owed.id}): a PR the person holds stays with them, and only their acceptance of the gap or their 👤 gate override lifts the gate`;
   const held = decisions.flatMap((decision) => { const since = heldSince(decision, layer); return since === undefined ? [] : [{ id: decision.id, since }]; }).sort((a, b) => a.since - b.since).at(-1);

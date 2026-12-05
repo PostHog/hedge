@@ -6,7 +6,7 @@ import { ciAtHead, t3OverrideTrail, trailProblem, type FinalAnswer } from "./gat
 import { gapKind, refuseInstructionQuote, usedAnswer } from "./proof.ts";
 import { commandModes, t3Threads, type Modes, type ReadThreads } from "./mode.ts";
 import {
-  answerUse, sameThread, askClasses, gateOverride, keepOpenChoice, isMergeCard, keptOpen, keptOpenSince, mergeCardChoice, mergeCardCondition, mergeCardQuestion, overrideChoice, covers, decisionLine, fold, hubLedger, HubUnreachable, isUsers, live, messageKey, namesKind, namesPr, prRef, refText, thisMachine, tierOf,
+  agentOverrideBlock, answerUse, sameThread, askClasses, gateOverride, keepOpenChoice, isMergeCard, keptOpen, keptOpenSince, mergeCardChoice, mergeCardCondition, mergeCardQuestion, overrideChoice, covers, decisionLine, fold, hubLedger, HubUnreachable, isUsers, live, messageKey, namesKind, namesPr, prRef, refText, thisMachine, tierOf,
   type AnswerUse, type AskClass, type Decision, type DecisionState, type Env, type Ledger, type LedgerEvent, type PrRef, type Reversal, type Ssh, type UsersMark,
 } from "./decision-ledger.ts";
 
@@ -46,7 +46,9 @@ thread the user granted mode full, its own grant or one it inherits, the agent r
 started itself, whose latest run completed with a final answer that is exactly the line
 "Approve <owner/repo>#<n> at <full head sha>", from the model family that did not write the PR. Record it only at the PR's head on GitHub and over green CI. The
 merge gate counts a 🤖 override only at its head, only in the thread that recorded it, only while that thread's
-grant is mode full, and only after hedge proof gate ran and failed there; it reads CI again,
+grant is mode full, and only while the newest hedge proof gate run at that head failed on nothing but "review: HEAD
+not reviewed", after a full panel, once the read ceiling is spent; record refuses it otherwise and names what the gate
+failed on. It reads CI again,
 and a proof the user keeps owed or their "Keep it open" still holds the PR. Modes auto and supervised, and a
 repository grant alone, refuse it: ask the user. With --class merge and --condition '<full head sha>: merge card', the user's 👤 choice of "${mergeCardChoice}"
 on a merge card, which asks exactly "Merge [<owner/repo>#<n>](https://github.com/<owner/repo>/pull/<n>) at <full head sha>?",
@@ -357,6 +359,7 @@ export async function decideAlone(input: AgentDecision, context: DecisionContext
     if (body instanceof Error) throw new Error(`${refText(ref)}: hedge cannot read the PR body from GitHub (${body.message}), so it cannot tell its Tier line. Run this command again once gh reads the PR`);
     if (tierOf(body) === "ungraded") throw new Error(`${refText(ref)} is ungraded: its merge-risk callout has no Tier line at HEAD. An agent never decides alone on an ungraded PR; grade it with merge-risk, or ask the user`);
   }
+  if (isOverride(input)) await refuseUnlessOverridable(input, context);
   if (isOverride(input)) await checkTrail(input, thread, context);
   return {
     id: newId(), at: at(context), class: input.class, mark: "🤖", question: input.question, answer: input.answer,
@@ -370,6 +373,12 @@ async function refuseOutsideFull(prs: PrRef[], context: DecisionContext & { mode
     const { mode, repo } = await context.modes(ref.repository);
     if (mode !== "full" || repo !== undefined) throw new Error(`${refText(ref)}: the thread runs in mode ${mode}${repo === undefined ? "" : " from a repository grant"} (hedge mode show), and an agent overrides the merge gate only in a thread that the user granted mode full, its own grant or one it inherits. Ask the user with your question tool, naming the PR and its full head sha, with the options "${overrideChoice}" and "Keep the gate closed", and record their answer with \`${usersOverride(refText(ref))}\``);
   }
+}
+
+async function refuseUnlessOverridable(input: AgentDecision, context: DecisionContext) {
+  const [ref] = input.prs;
+  const blocked = agentOverrideBlock(await ledgerOf(context).read(), { ...ref!, commit: input.condition!.slice(0, 40) });
+  if (blocked) throw new Error(`${refText(ref!)}: ${blocked}`);
 }
 
 async function checkTrail(input: AgentDecision, thread: string, context: DecisionContext) {

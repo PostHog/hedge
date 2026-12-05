@@ -59,6 +59,9 @@ Below the base budget, --agent also runs a read hedge would not start alone: a r
 final read of a HEAD the gate already carries. After three final reads in a row that each find a blocker or major the PR
 introduced, non-override reads wait for a scope decision that cuts the failing mechanism, whose question ends with the last of
 those reads and a digest of its commit and findings, as the refusal prints.
+At the read ceiling, when you choose between a revert and a scope cut, merge only a head whose tree a read saw with no open blocker, unless a gate override covers the head. Never spend the last read on a scope cut over an unread fix. A scope cut never deletes a check that a read asked for. The head you merge
+must pass hedge proof gate or carry a valid gate override; a 🤖 gate override counts only when the newest gate run at the
+head failed on nothing but "review: HEAD not reviewed", after a full panel, once the read ceiling is spent.
 In mode supervised and mode auto, the user's --override runs a read past the base budget or agent ceiling (and after a clean round):
 when hedge proof asks for it, ask the question it prints with your question tool, with the options "Run one more round" and
 "Stop here". Only their choice of "Run one more round" there counts, quoted with the date they gave it, for example
@@ -581,7 +584,7 @@ code and the reason. The gate's lines and hedge decision report come from the sa
         throw waited?.failedRead ? new Error(message) : error;
       }
       if (unshared?.failed) gate = unsharedGate(gate, `${gate.reason}. --wait did not wait: the decision ledger may not have taken the failure (${unshared.error})`);
-      const sharing = unshared?.failed ? unshared : await shareGateResult(head, gate.code === 0, gatedAt, context, landed, { ...onEnd, ...heldGaps(gate) });
+      const sharing = unshared?.failed ? unshared : await shareGateResult(head, gate.code === 0, gatedAt, context, landed, gate.code === 0 ? { ...onEnd, ...heldGaps(gate) } : failedRow(gate));
       if (gate.code === 0 && sharing?.failed) gate = unsharedGate(gate, `the gate passed, but the decision ledger may not have taken the pass (${sharing.error}), and the merge gate counts only passes in the ledger`);
       const shared = sharing?.line;
       const waitLine = waited?.failedRead ? `ci: --wait stopped early at a failed read of GitHub: ${waited.failedRead}` : undefined;
@@ -1304,13 +1307,17 @@ function heldGaps({ code, summary, seenGaps }: FinalGate): { agentGaps?: string[
   return code === 0 ? { agentGaps: summaryGaps(summary).flatMap(({ kind, gap }) => gap.accepted?.mark === "🤖" ? [gap.accepted.id ?? kind] : []), seenGaps: seenGaps ?? [] } : {};
 }
 
+const failedRow = ({ blocking, overridable }: FinalGate): GateRow => ({ ...blocking?.length ? { reasons: blocking } : {}, ...overridable ? { overridable } : {} });
+
 function unsharedGate(gate: FinalGate, reason: string): FinalGate {
   return { ...gate, code: 1, reason, summary: { ...gate.summary, code: 1 }, verdict: `gate: fail (exit 1): ${reason}. Fix the ledger's reach, such as the hub connection, then run the gate again` };
 }
 
-async function shareGateResult(head: ProofIdentity, passed: boolean, startedAt: Date, context: ProofContext, landed: boolean, held: { onEnd?: true; agentGaps?: string[]; seenGaps?: string[] } = {}): Promise<Shared | undefined> {
+type GateRow = { onEnd?: true; agentGaps?: string[]; seenGaps?: string[]; reasons?: string[]; overridable?: true };
+
+async function shareGateResult(head: ProofIdentity, passed: boolean, startedAt: Date, context: ProofContext, landed: boolean, row: GateRow = {}): Promise<Shared | undefined> {
   try {
-    await ledgerOf(context).append({ type: "gate", repository: head.repository, pr: head.pr, commit: head.commit, passed, machine: thisMachine(context.env), at: startedAt.toISOString(), landed, ...passed ? held : {} });
+    await ledgerOf(context).append({ type: "gate", repository: head.repository, pr: head.pr, commit: head.commit, passed, machine: thisMachine(context.env), at: startedAt.toISOString(), landed, ...row });
     return passed ? { line: "merge gate: pass recorded in the decision ledger", failed: false } : undefined;
   } catch (failure) {
     const error = String((failure as Error).message ?? failure).split(/[\r\n]/)[0]!;

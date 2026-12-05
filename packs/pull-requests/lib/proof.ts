@@ -170,6 +170,8 @@ async function readsSpent(home: string, identity: ProofIdentity, dropping: strin
   return { ...spent, spent: spent.spent + elsewhere.filter((round) => !round.conflictRead).length, elsewhere: elsewhere.length };
 }
 
+export const ceilingSpent = async (home: string, identity: ProofIdentity, limits: ReadLimits) => (await readsSpent(home, identity)).spent >= finalCeilingOf(limits);
+
 export const readsOf = async (home: string, identity: ProofIdentity) => {
   const { names, elsewhere } = await readsSpent(home, identity);
   return names.length + elsewhere;
@@ -990,7 +992,7 @@ async function provedCommits(home: string, identity: ProofIdentity, kind: ProofK
   return proved;
 }
 
-type Status = { problem: "missing" | "gap" | undefined; line: string; covered?: string; evidence?: string; condition?: Condition; lapsed?: string };
+type Status = { problem: "missing" | "gap" | undefined; line: string; covered?: string; evidence?: string; condition?: Condition; lapsed?: string; unreviewedHead?: true };
 
 export type KindProof = { kind: ProofKind; line: string } & (
   | { state: "pending" }
@@ -1164,7 +1166,10 @@ async function reviewStatus(weigh: Weigh, cleanBaseMerge: CleanBaseMerge, quietC
   const { home, identity, decisions } = weigh;
   const all = await finishedReviews(home, identity);
   const carry = gateCarry(identity, all, cleanBaseMerge, quietCommit, sameTree);
-  if (all.some(isFullPanel)) return headReview(home, identity, carry);
+  if (all.some(isFullPanel)) {
+    const head = await headReview(home, identity, carry);
+    return head.problem ? { ...head, unreviewedHead: true } : head;
+  }
   const gap = await readJson<Gap | undefined>(gapPath(home, identity, "panel"), undefined);
   const weighed = await gapAcceptance(weigh, gap, "panel");
   const acceptance = weighed.acceptance;
@@ -1347,6 +1352,9 @@ export async function proofGate(home: string, identity: ProofIdentity, { ci, pus
   const weighed = [...kinds, review, checks];
   const lapsed = [...new Set(weighed.flatMap((status) => status.problem && status.lapsed ? [status.lapsed] : []))];
   const conditions = weighed.flatMap((status) => status.condition ? [status.condition] : []);
+  const failing = held.filter((status) => status.problem !== undefined);
+  const blocking = failing.map((status) => (status.line ?? "").split("\n")[0]!);
+  const onlyUnreviewedHead = failing.length > 0 && failing.every((status) => status === review) && review.unreviewedHead === true;
   const holding = (["missing", "gap", "pending"] as const).find((problem) => held.some((status) => status.problem === problem));
   const code = holding ? gateCodes[holding] : 0;
   const failure = holding === "pending" ? `CI is still running: ${ciResult.detail}` : held.find((status) => status.problem === holding)?.line?.split("\n")[0];
@@ -1361,7 +1369,7 @@ export async function proofGate(home: string, identity: ProofIdentity, { ci, pus
   };
   const summary = `kinds: ${owed?.kinds.length ? owed.kinds.join(", ") : "none"}; review: ${review.covered}; CI: ${checks.covered}`;
   const evidence = kinds.map(({ proof, evidence }) => ({ kind: proof.kind, line: proof.line, directory: evidence, ...proof.state === "carried" ? { carriedFrom: proof.from } : {} }));
-  return { code, failure, lines: summaryLines(proofSummary), summary, owed, evidence, ci: ciResult, decisions, tier, grade, conditions, voided, proofSummary };
+  return { code, failure, blocking, onlyUnreviewedHead, lines: summaryLines(proofSummary), summary, owed, evidence, ci: ciResult, decisions, tier, grade, conditions, voided, proofSummary };
 }
 
 const receiptPath = (home: string, ref: PrRef) => join(prDirectory(home, ref), "receipt.json");
