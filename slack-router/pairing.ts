@@ -15,7 +15,7 @@ export type Allowlist = { team: string; users: string[] };
 
 type SignedIn = { team: string; user: string; token: SealedToken; code: string[] };
 type Registration = HubRegistration & { socket: FrameSocket; expiresAt: number; triesLeft: number; exchange?: AbortController; signedIn?: SignedIn };
-type Grant = { team: string; user: string; token: string; scopes: string };
+type Grant = { team: string; user: string; token: string; scopes: unknown };
 type OAuthAccess = { ok?: boolean; team?: { id?: unknown }; authed_user?: { id?: unknown; scope?: unknown; access_token?: unknown; token_type?: unknown } };
 type After = (ms: number, run: () => void) => unknown;
 type PairingOptions = { slackApp: SlackAppConfig; allow: Allowlist; credentialKey: string; now: () => number; after: After; counts: Counts; nextGeneration: () => number };
@@ -82,7 +82,7 @@ export function createPairing({ slackApp, allow, credentialKey, now, after, coun
     const team = access?.team?.id;
     const user = access?.authed_user;
     if (access?.ok !== true || typeof team !== "string" || user?.token_type !== "user" || typeof user.id !== "string" || typeof user.access_token !== "string") return undefined;
-    return { team, user: user.id, token: user.access_token, scopes: typeof user.scope === "string" ? user.scope : "" };
+    return { team, user: user.id, token: user.access_token, scopes: user.scope };
   };
 
   const exchangeFor = async (registration: Registration, code: string) => {
@@ -98,7 +98,7 @@ export function createPairing({ slackApp, allow, credentialKey, now, after, coun
     if (grant === "slow") return failurePage(504, "Slack took too long to answer. Run setup again.");
     if (!grant) return failurePage(502, "Slack did not confirm the sign-in. Run setup again.");
     if (!isAllowed(allow, grant)) return failurePage(403, "This Slack account may not use this app yet.");
-    if (!isSameScopeSet(grant.scopes, slackApp.userScopes)) return failurePage(403, "Slack granted this app other permissions than it asks for. Remove the app from your Slack account's apps, then run setup again.");
+    if (typeof grant.scopes !== "string" || !isSameScopeSet(grant.scopes, slackApp.userScopes)) return failurePage(403, "Slack granted this app other permissions than it asks for. Remove the app from your Slack account's apps, then run setup again.");
     const token = await sealToken(registration.encryptionKey, grant.token).catch(() => undefined);
     if (!token) return failurePage(400, "Setup sent a key the router cannot seal to. Run setup again.");
     return { team: grant.team, user: grant.user, token, code: pairingCode() };
