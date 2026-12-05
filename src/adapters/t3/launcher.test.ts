@@ -38,17 +38,20 @@ async function runT3(home: string, account?: Account) {
 
 const refused = (said: string) => ({ code: 127, ran: "", said });
 const fresh = "delete ~/.t3/bin/t3 and open the T3 Code app once, so it writes a fresh t3 command.";
-const writable = (path: string) => refused(`Hedge runs no ~/.t3/bin/t3, because other accounts can write ${path} and could have changed it. Make ${path} writable only by you, such as with chmod go-w ${path}, then ${fresh}`);
-const foreign = (path: string) => refused(`Hedge runs no ~/.t3/bin/t3, because another account owns ${path} and could have changed it. Run Hedge as yourself, not with sudo. If you do, make ${path} yours, then ${fresh}`);
+const chmod = (path: string) => `Make ${path} writable only by you, such as with chmod go-w ${path}`;
+const writable = (path: string) => refused(`Hedge runs no ~/.t3/bin/t3, because other accounts can write ${path} and could have changed ~/.t3/bin/t3. ${chmod(path)}, then ${fresh}`);
+const foreign = (path: string) => refused(`Hedge runs no ~/.t3/bin/t3, because another account owns ${path} and could have changed ~/.t3/bin/t3. Make ${path} yours, then ${fresh}`);
+const unsafeLauncher = (who: string) => refused(`Hedge runs no ~/.t3/bin/t3, because ${who} it and could have changed it. Delete ~/.t3/bin/t3 and open the T3 Code app once, so it writes a fresh t3 command.`);
+const writableOnly = (path: string) => refused(`Hedge runs no ~/.t3/bin/t3, because other accounts can write ${path} and could change what Hedge runs. ${chmod(path)}.`);
+const sudo = refused("Hedge runs no ~/.t3/bin/t3 as root. Run Hedge as yourself, not with sudo.");
 const above = (who: string) => refused(`Hedge runs no ~/.t3/bin/t3, because ${who} ~/.., a folder above your home, and could change what Hedge runs. Hedge supports only a home whose folders above it only you or root can change.`);
 const linked = (path: string) => refused(`Hedge runs only the t3 command that the T3 Code app writes to ~/.t3/bin, and ${path} is a link, so Hedge runs no t3. Hedge does not support a linked T3 home: keep it as it is and report it as a Hedge issue.`);
 const missing = refused("T3 Code's t3 command is not in ~/.t3/bin. Open the T3 Code app once, so it writes its t3 command there.");
 
-const levels = [
+const folders = [
   ["~", ""],
   ["~/.t3", ".t3"],
   ["~/.t3/bin", ".t3/bin"],
-  ["~/.t3/bin/t3", ".t3/bin/t3"],
 ] as const;
 
 function seenAs(euid: number, changes: Record<string, Partial<Entry>>): Account {
@@ -75,18 +78,39 @@ describe("the T3 Code app's launcher on a Mac", () => {
     expect((await runT3(home)).code).toBe(0);
   });
 
-  for (const [shown, below] of levels) {
-    for (const [who, bit] of [["the group", 0o020], ["every account", 0o002]] as const) {
-      test(`refuses when ${who} can write ${shown}, names it, and runs nothing`, async () => {
+  for (const [who, bit] of [["the group", 0o020], ["every account", 0o002]] as const) {
+    for (const [shown, below] of folders) {
+      test(`refuses when ${who} can write ${shown}, names it, and says to replace the launcher`, async () => {
         const home = homeWithLauncher();
         const path = join(home, below);
         chmodSync(path, statSync(path).mode | bit);
         expect(await runT3(home)).toEqual(writable(shown));
       });
     }
+
+    test(`refuses when ${who} can write ~/.t3/bin/t3, and says to delete it rather than to change its mode`, async () => {
+      const home = homeWithLauncher();
+      const path = join(home, ".t3/bin/t3");
+      chmodSync(path, statSync(path).mode | bit);
+      expect(await runT3(home)).toEqual(unsafeLauncher("other accounts can write"));
+    });
   }
 
-  for (const [shown, below] of levels.slice(1)) {
+  for (const [kind, change] of [
+    ["a linked ~/.t3", (home: string) => (rmSync(join(home, ".t3"), { recursive: true }), symlinkSync(join(homeWithLauncher(), ".t3"), join(home, ".t3")))],
+    ["a linked ~/.t3/bin", (home: string) => (rmSync(join(home, ".t3/bin"), { recursive: true }), symlinkSync(join(homeWithLauncher(), ".t3/bin"), join(home, ".t3/bin")))],
+    ["no launcher", (home: string) => rmSync(join(home, ".t3/bin/t3"))],
+    ["a folder at the launcher", (home: string) => (rmSync(join(home, ".t3/bin/t3")), mkdirSync(join(home, ".t3/bin/t3"), { mode: 0o755 }))],
+  ] as const) {
+    test(`with ${kind} below a folder others can write, says only to fix that folder, never to delete through it`, async () => {
+      const home = homeWithLauncher();
+      change(home);
+      chmodSync(home, 0o777);
+      expect(await runT3(home)).toEqual(writableOnly("~"));
+    });
+  }
+
+  for (const [shown, below] of folders.slice(1)) {
     test(`refuses a link at ${shown}, names it, and runs nothing`, async () => {
       const home = homeWithLauncher();
       const elsewhere = homeWithLauncher();
@@ -96,12 +120,17 @@ describe("the T3 Code app's launcher on a Mac", () => {
     });
   }
 
-  for (const [shown, below] of levels) {
+  for (const [shown, below] of folders) {
     test(`refuses when another account owns ${shown}`, async () => {
       const home = homeWithLauncher();
       expect(await runT3(home, claimedBy(me + 1, join(home, below)))).toEqual(foreign(shown));
     });
   }
+
+  test("refuses a launcher that another account owns, and says to delete it", async () => {
+    const home = homeWithLauncher();
+    expect(await runT3(home, claimedBy(me + 1, join(home, ".t3/bin/t3")))).toEqual(unsafeLauncher("another account owns"));
+  });
 
   test("refuses a home that root owns for an account that is not root", async () => {
     const home = homeWithLauncher();
@@ -110,7 +139,14 @@ describe("the T3 Code app's launcher on a Mac", () => {
 
   test("refuses to run the account's launcher as root, as sudo with the account's HOME would", async () => {
     const home = underSharedTmp();
-    expect(await runT3(home, { euid: 0, inspect: thisAccount.inspect })).toEqual(foreign("~"));
+    expect(await runT3(home, { euid: 0, inspect: thisAccount.inspect })).toEqual(sudo);
+  });
+
+  test("as root, names a folder above the home that another account owns, rather than taking it for sudo", async () => {
+    const folder = realpathSync(temp.make("above-"));
+    const home = homeWithLauncher(join(folder, "home"));
+    const rootOwns = Object.fromEntries([home, join(home, ".t3"), join(home, ".t3/bin"), join(home, ".t3/bin/t3")].map((path) => [path, { uid: 0 }]));
+    expect(await runT3(home, seenAs(0, { ...rootOwns, [folder]: { uid: me + 1 } }))).toEqual(above("another account owns"));
   });
 
   test("as root, refuses a root-owned sticky ~/.t3/bin that every account can write, which it allows only above the home", async () => {
@@ -147,7 +183,7 @@ describe("the T3 Code app's launcher on a Mac", () => {
   test("refuses a launcher that other accounts can write though no one may run it, rather than taking it as missing", async () => {
     const home = homeWithLauncher();
     chmodSync(join(home, ".t3/bin/t3"), 0o666);
-    expect(await runT3(home)).toEqual(writable("~/.t3/bin/t3"));
+    expect(await runT3(home)).toEqual(unsafeLauncher("other accounts can write"));
   });
 
   for (const [kind, replace] of [

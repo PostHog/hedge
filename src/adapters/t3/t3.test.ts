@@ -3,6 +3,8 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, st
 import { join } from "node:path";
 import type { ConfigEntry, ModelRow, Owned, PackJob, Plan, T3ProjectScript } from "../../pack/types.ts";
 import { apply, check } from "../../reconciler/apply.ts";
+import { startT3Stub, type T3Stub } from "../../integrations/t3/testing.ts";
+import { t3ServerOn } from "./session.ts";
 import { tempDirs } from "../../testing/git.ts";
 import { engineAdapters } from "../index.ts";
 import type { HedgeTask } from "../jobs/adapter.ts";
@@ -155,10 +157,9 @@ function fakeServer(options: { up?: boolean; settings?: Record<string, unknown>;
       throw new Error(`unknown path ${path}`);
     },
   };
-  const sessions: string[] = [];
-  const server: T3Server = { answering: async () => state.up, session: (home, work) => (sessions.push(home), work(rpc)) };
+  const server: T3Server = { answering: async () => state.up, session: (_home, work) => work(rpc) };
   const tags = () => calls.map((call) => call.tag);
-  return { state, calls, tags, server, sessions };
+  return { state, calls, tags, server };
 }
 
 type Machine = { home?: string; bus?: { runtime: string; address: string }; t3?: boolean; service?: "installed" | "not installed" | "unavailable"; manager?: boolean; linger?: "yes" | "no" | ""; sudo?: boolean; originHead?: string; refs?: string[]; remotes?: string[]; gitBroken?: boolean; feed?: string; installFailures?: number; env?: Record<string, string>; reloadFailures?: number; restartFailures?: number; sudoRefusal?: string };
@@ -1690,30 +1691,44 @@ describe("T3 on a Mac", () => {
     });
   }
 
-  test("with a linked ~/.t3 and T3 Code running, opens no session, writes no setting, and names the link", async () => {
-    const home = homeWithCode();
-    const other = temp.make("other-");
-    appLauncherFor(other, appCli(temp.make("app-")));
-    symlinkSync(other, join(home, ".t3"));
-    const server = fakeServer({ projects: [join(home, "code")] });
-    const adapter = t3Adapter({ run: realRunner({ PATH: "/usr/bin:/bin" }), server: server.server, user: "octo", uid: 1000, env: {} });
-    const report = await apply(plan("darwin", base, [job("~/code")]), { home, adapters: [adapter] });
-    expect({ sessions: server.sessions, calls: server.calls }).toEqual({ sessions: [], calls: [] });
-    expect(readdirSync(other).sort()).toEqual(["bin"]);
-    expect(report.findings).toEqual([{ id: "t3:home", pack: "engine", say: "Hedge runs only the t3 command that the T3 Code app writes to ~/.t3/bin, and ~/.t3 is a link, so Hedge runs no t3. Hedge does not support a linked T3 home: keep it as it is and report it as a Hedge issue.", repair: "human" }]);
+  const withRunningT3 = async (work: (stub: T3Stub) => Promise<void>) => {
+    const stub = await startT3Stub({ shell: { projects: [], threads: [] } });
+    try {
+      chmodSync(join(stub.home, ".t3"), 0o755);
+      appLauncherFor(join(stub.home, ".t3"), appCli(temp.make("app-")));
+      await work(stub);
+    } finally {
+      await stub.stop();
+    }
+  };
+  const applyOnMac = (home: string) => apply(plan("darwin", base, [job("~/code")]), { home, adapters: [t3Adapter({ run: realRunner({ PATH: "/usr/bin:/bin" }), server: t3ServerOn("darwin"), user: "octo", uid: 1000, env: {} })] });
+
+  test.if(process.platform === "linux")("with a linked ~/.t3 and T3 Code running, asks T3 Code for no session and names the link", async () => {
+    await withRunningT3(async (stub) => {
+      const home = homeWithCode();
+      symlinkSync(join(stub.home, ".t3"), join(home, ".t3"));
+      const report = await applyOnMac(home);
+      expect({ cli: await stub.cliCalls(), rpc: stub.rpcTags }).toEqual({ cli: [], rpc: [] });
+      expect(report.findings).toEqual([{ id: "t3:home", pack: "engine", say: "Hedge runs only the t3 command that the T3 Code app writes to ~/.t3/bin, and ~/.t3 is a link, so Hedge runs no t3. Hedge does not support a linked T3 home: keep it as it is and report it as a Hedge issue.", repair: "human" }]);
+    });
   });
 
-  test("with a ~/.t3/bin that other accounts can write and T3 Code running, opens no session, writes no setting, runs no launcher, and names the folder", async () => {
-    const home = homeWithCode();
-    const app = temp.make("app-");
-    appLauncherFor(join(home, ".t3"), appCli(app));
-    chmodSync(join(home, ".t3/bin"), 0o775);
-    const server = fakeServer({ projects: [join(home, "code")] });
-    const adapter = t3Adapter({ run: realRunner({ PATH: "/usr/bin:/bin" }), server: server.server, user: "octo", uid: 1000, env: {} });
-    const report = await apply(plan("darwin", base, [job("~/code")]), { home, adapters: [adapter] });
-    expect({ sessions: server.sessions, calls: server.calls }).toEqual({ sessions: [], calls: [] });
-    expect(readdirSync(join(home, ".t3")).sort()).toEqual(["bin"]);
-    expect(report.findings).toEqual([{ id: "t3:home", pack: "engine", say: "Hedge runs no ~/.t3/bin/t3, because other accounts can write ~/.t3/bin and could have changed it. Make ~/.t3/bin writable only by you, such as with chmod go-w ~/.t3/bin, then delete ~/.t3/bin/t3 and open the T3 Code app once, so it writes a fresh t3 command.", repair: "human" }]);
+  test.if(process.platform === "linux")("with a ~/.t3/bin that other accounts can write and T3 Code running, asks T3 Code for no session and names the folder", async () => {
+    await withRunningT3(async (stub) => {
+      mkdirSync(join(stub.home, "code"));
+      chmodSync(join(stub.home, ".t3/bin"), 0o775);
+      const report = await applyOnMac(stub.home);
+      expect({ cli: await stub.cliCalls(), rpc: stub.rpcTags }).toEqual({ cli: [], rpc: [] });
+      expect(report.findings).toEqual([{ id: "t3:home", pack: "engine", say: "Hedge runs no ~/.t3/bin/t3, because other accounts can write ~/.t3/bin and could have changed ~/.t3/bin/t3. Make ~/.t3/bin writable only by you, such as with chmod go-w ~/.t3/bin, then delete ~/.t3/bin/t3 and open the T3 Code app once, so it writes a fresh t3 command.", repair: "human" }]);
+    });
+  });
+
+  test.if(process.platform === "linux")("with a trusted launcher and T3 Code running, asks T3 Code for a session", async () => {
+    await withRunningT3(async (stub) => {
+      mkdirSync(join(stub.home, "code"));
+      await applyOnMac(stub.home);
+      expect((await stub.cliCalls()).filter((call) => call.startsWith("auth session"))).toEqual(["auth session issue --json --ttl 5m --label hedge --subject hedge", "auth session revoke shell-session"]);
+    });
   });
 
   test("on Linux, hands T3 a relative project folder as the profile writes it, with its leading space", async () => {

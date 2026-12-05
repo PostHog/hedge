@@ -180,8 +180,9 @@ manages that home as the account's own.
    Then it calls `check_untrusted_app_t3` in the same home. It makes
    `~/.t3/bin` writable by the group, and then `~/.t3/bin/t3` writable by
    other accounts, and runs `hedge triage --print` each time. Triage must
-   exit 0, name the path with the `chmod go-w` line, and call no
-   `~/.t3/bin/t3`. It removes the write bits after each run.
+   exit 0 and call no `~/.t3/bin/t3`. For the folder, it must name it with
+   the `chmod go-w` line. For the launcher, it must say to delete it and
+   open the app, with no `chmod`. It removes the write bits after each run.
    Then it calls `check_update_track` in the same home. It adds a stand-in
    `t3` on `PATH` next to the app's launcher, both writing each call to
    `~/.proof/t3-calls`, and runs `hedge agent-update`, the nightly job's

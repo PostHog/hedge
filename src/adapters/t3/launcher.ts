@@ -5,7 +5,9 @@ export const t3Home = (home: string) => join(home, ".t3");
 
 export const appLauncher = (home: string) => join(t3Home(home), "bin", "t3");
 
-export type LauncherProblem = { problem: "missing" } | { problem: "linked"; link: string } | { problem: "foreign" | "writable"; at: string; above: boolean };
+type Scope = "above" | "folder" | "launcher";
+
+export type LauncherProblem = { problem: "missing" } | { problem: "sudo" } | { problem: "linked"; link: string } | { problem: "foreign" | "writable"; at: string; scope: Scope; replaceable: boolean };
 
 export type AppLauncher = { path: string; home: string } | LauncherProblem;
 
@@ -28,16 +30,18 @@ export const thisAccount: Account = { euid: process.geteuid?.() ?? -1, inspect: 
 
 const freshLauncher = "delete ~/.t3/bin/t3 and open the T3 Code app once, so it writes a fresh t3 command";
 
-export function launcherRefusal(launcher: LauncherProblem): string {
-  if (launcher.problem === "missing") return "T3 Code's t3 command is not in ~/.t3/bin. Open the T3 Code app once, so it writes its t3 command there";
+export function launcherRefusal(launcher: LauncherProblem, then = ""): string {
+  if (launcher.problem === "missing") return `T3 Code's t3 command is not in ~/.t3/bin. Open the T3 Code app once, so it writes its t3 command there${then}`;
+  if (launcher.problem === "sudo") return "Hedge runs no ~/.t3/bin/t3 as root. Run Hedge as yourself, not with sudo";
   if (launcher.problem === "linked") return `Hedge runs only the t3 command that the T3 Code app writes to ~/.t3/bin, and ${launcher.link} is a link, so Hedge runs no t3. Hedge does not support a linked T3 home: keep it as it is and report it as a Hedge issue`;
+  const { at, scope } = launcher;
   const who = launcher.problem === "foreign" ? "another account owns" : "other accounts can write";
-  if (launcher.above) return `Hedge runs no ~/.t3/bin/t3, because ${who} ${launcher.at}, a folder above your home, and could change what Hedge runs. Hedge supports only a home whose folders above it only you or root can change`;
-  if (launcher.problem === "foreign") return `Hedge runs no ~/.t3/bin/t3, because ${who} ${launcher.at} and could have changed it. Run Hedge as yourself, not with sudo. If you do, make ${launcher.at} yours, then ${freshLauncher}`;
-  return `Hedge runs no ~/.t3/bin/t3, because ${who} ${launcher.at} and could have changed it. Make ${launcher.at} writable only by you, such as with chmod go-w ${launcher.at}, then ${freshLauncher}`;
+  if (scope === "above") return `Hedge runs no ~/.t3/bin/t3, because ${who} ${at}, a folder above your home, and could change what Hedge runs. Hedge supports only a home whose folders above it only you or root can change`;
+  if (scope === "launcher") return `Hedge runs no ~/.t3/bin/t3, because ${who} it and could have changed it. Delete ~/.t3/bin/t3 and open the T3 Code app once, so it writes a fresh t3 command${then}`;
+  const make = launcher.problem === "foreign" ? `Make ${at} yours` : `Make ${at} writable only by you, such as with chmod go-w ${at}`;
+  if (!launcher.replaceable) return `Hedge runs no ~/.t3/bin/t3, because ${who} ${at} and could change what Hedge runs. ${make}${then}`;
+  return `Hedge runs no ~/.t3/bin/t3, because ${who} ${at} and could have changed ~/.t3/bin/t3. ${make}, then ${freshLauncher}${then}`;
 }
-
-export const fixedByThePerson = (launcher: LauncherProblem) => launcher.problem === "missing" || ((launcher.problem === "foreign" || launcher.problem === "writable") && !launcher.above);
 
 export function t3Command(home: string, platform: NodeJS.Platform, args: string[], account: Account = thisAccount): string[] {
   if (platform !== "darwin") return ["t3", ...args];
@@ -58,33 +62,35 @@ export function pinnedT3Environment(t3HomeDir: string, env: Record<string, strin
   return { ...withoutT3Overrides(env), T3CODE_HOME: t3HomeDir };
 }
 
-export const realT3Home = (home: string) => t3Home(realPath(home) ?? home);
-
 export function appLauncherState(home: string, account: Account = thisAccount): AppLauncher {
   const base = realPath(home);
   if (base === undefined) return { problem: "missing" };
   const shown = (path: string) => (path === base ? "~" : `~/${relative(base, path)}`);
-  for (const folder of foldersAbove(base)) {
-    const problem = problemOf(folder, "folder", account, shown, { owners: [root, account.euid], above: true });
-    if (problem) return problem;
-  }
-  for (const [path, kind] of [[base, "folder"], [t3Home(base), "folder"], [join(t3Home(base), "bin"), "folder"], [appLauncher(base), "file"]] as const) {
-    const problem = problemOf(path, kind, account, shown, { owners: [account.euid], above: false });
-    if (problem) return problem;
+  const levels = [[base, "folder"], [t3Home(base), "folder"], [join(t3Home(base), "bin"), "folder"], [appLauncher(base), "file"]] as const;
+  const entries = levels.map(([path]) => account.inspect(path));
+  const replaceable = levels.every(([, kind], index) => entries[index]?.kind === kind);
+  const inspected = [
+    ...foldersAbove(base).map((path) => ({ path, kind: "folder" as const, entry: account.inspect(path), scope: "above" as const })),
+    ...levels.map(([path, kind], index) => ({ path, kind, entry: entries[index], scope: kind === "file" ? ("launcher" as const) : ("folder" as const) })),
+  ];
+  for (const { path, kind, entry, scope } of inspected) {
+    const problem = problemOf(entry, kind, scope, account.euid);
+    if (problem === "sudo") return { problem };
+    if (problem === "missing") return { problem };
+    if (problem === "linked") return { problem, link: shown(path) };
+    if (problem) return { problem, at: shown(path), scope, replaceable };
   }
   return { path: appLauncher(base), home: t3Home(base) };
 }
 
-type Trust = { owners: number[]; above: boolean };
-
-function problemOf(path: string, kind: Entry["kind"], account: Account, shown: (path: string) => string, trust: Trust): LauncherProblem | undefined {
-  const entry = account.inspect(path);
-  if (entry === undefined) return { problem: "missing" };
-  if (entry.kind === "link") return { problem: "linked", link: shown(path) };
-  if (!trust.owners.includes(entry.uid)) return { problem: "foreign", at: shown(path), above: trust.above };
-  const sharedSafely = trust.above && entry.uid === root && (entry.mode & sticky) !== 0;
-  if ((entry.mode & groupOrOthersWrite) !== 0 && !sharedSafely) return { problem: "writable", at: shown(path), above: trust.above };
-  if (entry.kind !== kind || (kind === "file" && (entry.mode & ownerExecute) === 0)) return { problem: "missing" };
+function problemOf(entry: Entry | undefined, kind: Entry["kind"], scope: Scope, euid: number): LauncherProblem["problem"] | undefined {
+  if (entry === undefined) return "missing";
+  if (entry.kind === "link") return "linked";
+  const owners = scope === "above" ? [root, euid] : [euid];
+  if (!owners.includes(entry.uid)) return euid === root && scope !== "above" ? "sudo" : "foreign";
+  const sharedSafely = scope === "above" && entry.uid === root && (entry.mode & sticky) !== 0;
+  if ((entry.mode & groupOrOthersWrite) !== 0 && !sharedSafely) return "writable";
+  if (entry.kind !== kind || (kind === "file" && (entry.mode & ownerExecute) === 0)) return "missing";
   return undefined;
 }
 
@@ -104,7 +110,7 @@ function entryAt(path: string): Entry | undefined {
   }
 }
 
-function realPath(path: string): string | undefined {
+export function realPath(path: string): string | undefined {
   try {
     return realpathSync.native(path);
   } catch {

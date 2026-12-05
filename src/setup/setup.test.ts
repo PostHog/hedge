@@ -94,7 +94,18 @@ describe("hedge setup questions", () => {
     const result = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home), undefined, 0, "darwin");
     expect(result.code).toBe(1);
     expect(result.output).not.toContain("Sign in to GitHub");
-    expect(result.output).toContain("Hedge runs no ~/.t3/bin/t3, because other accounts can write ~/.t3/bin and could have changed it. Make ~/.t3/bin writable only by you, such as with chmod go-w ~/.t3/bin, then delete ~/.t3/bin/t3 and open the T3 Code app once, so it writes a fresh t3 command, then run hedge setup again.");
+    expect(result.output).toContain("Hedge runs no ~/.t3/bin/t3, because other accounts can write ~/.t3/bin and could have changed ~/.t3/bin/t3. Make ~/.t3/bin writable only by you, such as with chmod go-w ~/.t3/bin, then delete ~/.t3/bin/t3 and open the T3 Code app once, so it writes a fresh t3 command, then run hedge setup again.");
+  });
+
+  test("on a Mac, setup checks the launcher again on a later run, though its first step was done", async () => {
+    const home = temp.make("home-");
+    mkdirSync(join(home, ".t3/bin"), { recursive: true, mode: 0o755 });
+    writeFileSync(join(home, ".t3/bin/t3"), "#!/bin/sh\n", { mode: 0o755 });
+    expect((await hedgeSetup(home, [], ["", "", ""], fakeMachine(home), undefined, 0, "darwin")).code).toBe(0);
+    chmodSync(join(home, ".t3/bin"), 0o777);
+    const again = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home), undefined, 0, "darwin");
+    expect(again.code).toBe(1);
+    expect(again.output).toContain("Hedge runs no ~/.t3/bin/t3, because other accounts can write ~/.t3/bin");
   });
 
   test("on Linux, a missing t3 still points to get.sh", async () => {

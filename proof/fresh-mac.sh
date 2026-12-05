@@ -331,11 +331,18 @@ untrusted_app_t3() {
   code=$(logged "$log" in_home "$home" env PATH="$path" "$home/.local/bin/hedge" triage --print)
   chmod go-w "$target"
   note "exit $code"
-  refusal="- T3 Code: Hedge runs no ~/.t3/bin/t3, because other accounts can write $shown and could have changed it. Make $shown writable only by you, such as with chmod go-w $shown, then delete ~/.t3/bin/t3 and open the T3 Code app once, so it writes a fresh t3 command."
-  if [ "$code" = 0 ] && grep -q -F -x -- "$refusal" "$log" && [ ! -s "$home/.proof/t3-calls" ]; then
-    pass "untrusted app t3: $shown" "with $shown writable by other accounts, hedge triage named it with the chmod go-w line and ran no ~/.t3/bin/t3"
+  fresh="open the T3 Code app once, so it writes a fresh t3 command."
+  if [ "$below" = .t3/bin/t3 ]; then
+    fix="Delete ~/.t3/bin/t3 and $fresh"
+    refusal="- T3 Code: Hedge runs no ~/.t3/bin/t3, because other accounts can write it and could have changed it. $fix"
   else
-    fail "untrusted app t3: $shown" "expected hedge triage to exit 0, name $shown with the chmod go-w line, and run no ~/.t3/bin/t3; got exit $code"
+    fix="Make $shown writable only by you, such as with chmod go-w $shown, then delete ~/.t3/bin/t3 and $fresh"
+    refusal="- T3 Code: Hedge runs no ~/.t3/bin/t3, because other accounts can write $shown and could have changed ~/.t3/bin/t3. $fix"
+  fi
+  if [ "$code" = 0 ] && grep -q -F -x -- "$refusal" "$log" && [ ! -s "$home/.proof/t3-calls" ]; then
+    pass "untrusted app t3: $shown" "with $shown writable by other accounts, hedge triage named it, said: $fix, and ran no ~/.t3/bin/t3"
+  else
+    fail "untrusted app t3: $shown" "expected hedge triage to exit 0, name $shown, say: $fix, and run no ~/.t3/bin/t3; got exit $code"
   fi
 }
 
