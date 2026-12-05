@@ -325,6 +325,11 @@ describe("the background work guard", () => {
     expect(blocked?.reason).toContain("ask Robin");
   });
 
+  test("tells a turn that ends on a plain device-code ask to end again with the complete ask", async () => {
+    const blocked = await background([...started("blogin1"), claudeSays("Open https://example.com/device and enter code ABCD-1234.")], [running("blogin1")]);
+    expect(blocked?.reason).toContain("asks Robin to act, such as a sign-in or a code, and the task waits on them, end the turn again with the complete ask, word for word");
+  });
+
   test("names only the task nothing waits on", async () => {
     const blocked = await background([...started("bgate1"), ...started("btest2"), waitOn("btest2"), claudeSays("Done.")], [running("bgate1"), running("btest2")]);
     expect(blocked?.reason).toContain('taskIds ["bgate1"]');
@@ -337,6 +342,7 @@ describe("the background work guard", () => {
     ["only a subagent runs", [claudeSays("Done.")], [running("a1", "subagent")], {}, "lane"],
     ["the stop was sent back once", [...started("bgate1"), claudeSays("Done.")], [running("bgate1")], { stop_hook_active: true }, "lane"],
     ["the session is outside T3", [...started("bgate1"), claudeSays("Done.")], [running("bgate1")], {}, ""],
+    ["the last message asks the person", [...started("blogin1"), claudeSays("Open https://example.com/device and enter code ABCD-1234. Tell me once you are signed in?")], [running("blogin1")], {}, "lane"],
   ] as const)("lets the stop through when %s", async (_, lines, inFlight, extra, threadId) => {
     expect(await background([...lines], [...inFlight], extra, threadId)).toBeUndefined();
   });
