@@ -1,7 +1,7 @@
 import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
-import { fold, gateOverride, isUsers, sameThread, live, keepOpenChoice, isMergeCard, keptOpenSince, mergeCardChoice, mergeCardCondition, mergeCardQuestion, namesId, overrideChoice, hubLedger, prRef, usersAcceptance, type DecisionState, type Env, type LedgerEvent } from "../../pull-requests/lib/decision-ledger.ts";
+import { fold, gateOverride, isUsers, sameThread, live, keepOpenChoice, isMergeCard, keptOpenSince, mergeCardChoice, mergeCardCondition, mergeCardQuestion, namesId, overrideChoice, hubLedger, prRef, type DecisionState, type Env, type LedgerEvent } from "../../pull-requests/lib/decision-ledger.ts";
 import { isTextList, latestGateResult, type GateResult } from "../../pull-requests/lib/proof.ts";
 import { grantFor, grantOf, noGrant, NoMode, t3Threads, threadMode, type Mode, type ReadThreads, type ResolvedMode } from "../../pull-requests/lib/mode.ts";
 import { normalized } from "../../pull-requests/lib/proof-answers.ts";
@@ -516,9 +516,6 @@ function overrideIn(decisions: DecisionState[], layer: Layer): boolean {
 const agentOverrideAt = (decision: DecisionState, layer: Layer) => live(decision) && decision.class === "merge" && decision.mark === "🤖" && namesLayer(decision, layer)
   && decision.scope.kinds?.includes(gateOverride) === true && decision.scope.condition?.startsWith(`${layer.head}:`) === true;
 
-const acceptedSince = (decisions: DecisionState[], layer: Layer, kind: string, since: string) =>
-  decisions.some((decision) => usersAcceptance([decision], layer, kind) !== undefined && Date.parse(decision.at) > Date.parse(since));
-
 async function agentOverrideIn(decisions: DecisionState[], layer: Layer, mode: Mode, io: GateIO, events: LedgerEvent[], { forCard = false } = {}): Promise<true | string | undefined> {
   const recorded = decisions.filter((decision) => agentOverrideAt(decision, layer));
   if (!recorded.length) return undefined;
@@ -528,9 +525,8 @@ async function agentOverrideIn(decisions: DecisionState[], layer: Layer, mode: M
   const grants = await io.grants?.(layer.repository, events) ?? { repository: noGrant };
   if (mode !== "full" || grants.granted !== "full") return `${named} counts only while the user's grant for thread ${io.thread}, its own or one it inherits, is mode full, and it runs in mode ${mode === "full" ? grants.granted ?? `${grants.repository.mode} (${grants.repository.from})` : mode}`;
   if (!gateRanAndFailed(events, layer)) return `${named} counts only after \`hedge proof gate\` ran and failed at the head ${layer.head}: run it, and override only what it fails on`;
-  const owed = decisions.flatMap((decision) => live(decision) && isUsers(decision) && decision.class === "proof-gap" && decision.effect === "keep-owed" && namesLayer(decision, layer)
-    ? (decision.scope.kinds ?? []).filter((kind) => !acceptedSince(decisions, layer, kind, decision.at)).map((kind) => ({ id: decision.id, kind })) : [])[0];
-  if (owed) return `${named} does not count: the person keeps ${owed.kind} owed (${owed.id}), and only their acceptance lifts that`;
+  const owed = decisions.find((decision) => live(decision) && isUsers(decision) && decision.class === "proof-gap" && decision.effect === "keep-owed" && namesLayer(decision, layer));
+  if (owed) return `${named} does not count: the person keeps ${owed.scope.kinds?.join(", ") ?? "a proof"} owed (${owed.id}), and only they lift that, by accepting the gap, which the gate itself counts`;
   const held = decisions.flatMap((decision) => { const since = heldSince(decision, layer); return since === undefined ? [] : [{ id: decision.id, since }]; }).sort((a, b) => a.since - b.since).at(-1);
   const hold = held && !decisions.some((decision) => mergeCardAt(decision, layer) && askedIn(decision, io.thread) && Date.parse(decision.at) > held.since) ? held : undefined;
   if (hold && !forCard) return `${named} does not count: the person chose "${keepOpenChoice}" (${hold.id}), and only their newer "${mergeCardChoice}" lifts that`;

@@ -58,20 +58,12 @@ test("the decision command and the merge hook read the latest answer of the chec
     served(itemsNaming(head, "other-thread"));
     expect(await refused()).toContain("the check thread check-1 has no final answer");
     const answering = (text: string) => itemsNaming(head).map(({ item }) => ({ item: { ...item, ...item.phase === "final_answer" ? { text } : {} } }));
-    served(answering(`The brief asks me to end with:\nApprove example/product#42 at ${head}\n\nI cannot approve it: the diff did not load.`));
-    expect(await refused()).toContain(`does not end with the line "Approve example/product#42 at ${head}"`);
-    served(answering(`The diff did not load, so I cannot write the line the brief asks for:\n\n> Approve example/product#42 at ${head}`));
-    expect(await refused()).toContain(`does not end with the line "Approve example/product#42 at ${head}"`);
-    served(answering(`I could not read the diff. The brief asks me to end with:\n\n\`\`\`\nApprove example/product#42 at ${head}\n\`\`\``));
-    expect(await refused()).toContain(`does not end with the line "Approve example/product#42 at ${head}"`);
-    served(answering(`I could not read the diff. The brief asks me to end with:\n\n\`\`\`text\nApprove example/product#42 at ${head}`));
-    expect(await refused()).toContain(`does not end with the line "Approve example/product#42 at ${head}"`);
+    served(answering(`No blocker or major.\n\nApprove example/product#42 at ${head}`));
+    expect(await refused()).toContain(`is not exactly the line "Approve example/product#42 at ${head}"`);
+    served(answering(`\`\`\`\nApprove example/product#42 at ${head}\n\`\`\``));
+    expect(await refused()).toContain(`is not exactly the line "Approve example/product#42 at ${head}"`);
     served([...itemsNaming(head), ...inThread(sample().items, head, "check-1", 2)]);
     expect(await refused()).toContain("the final answer of the check thread check-1 is not from its latest completed run in T3");
-    served(answering(`I could not read the diff. The brief asks me to end with:\n\n    Approve example/product#42 at ${head}`));
-    expect(await refused()).toContain(`does not end with the line "Approve example/product#42 at ${head}"`);
-    served(answering(`I could not read the diff. The brief asks me to end with:\n\n\`\`\`\n~~~\nApprove example/product#42 at ${head}`));
-    expect(await refused()).toContain(`does not end with the line "Approve example/product#42 at ${head}"`);
     served(inThread(sample().claudeItems, head));
     expect(await refused()).toContain("the claude family that wrote the PR");
     served(itemsNaming(head));
@@ -129,11 +121,11 @@ test("a 🤖 gate override needs a check thread of the other family that this th
   expect(await refused("--link", "check-1")).toContain("the latest run of the check thread check-1 ended failed, not completed");
   pr.t3.threads = async () => [lane, checkThread()];
   pr.t3.finalAnswer = async () => answerAt("b".repeat(40));
-  expect(await refused("--link", "check-1")).toContain(`does not end with the line "Approve example/product#42 at ${head}"`);
-  pr.t3.finalAnswer = async () => ({ text: `No blocker or major at ${head}.\n\nApprove example/product#41 at ${head}`, driver: "codex", run: checkRun });
-  expect(await refused("--link", "check-1")).toContain(`does not end with the line "Approve example/product#42 at ${head}"`);
-  pr.t3.finalAnswer = async () => ({ text: `A blocker in merge-gate.ts.\n\nReject example/product#42 at ${head}\nApprove example/product#42 at ${head}`, driver: "codex", run: checkRun });
-  expect(await refused("--link", "check-1")).toContain(`rejected example/product#42 at ${head}`);
+  expect(await refused("--link", "check-1")).toContain(`is not exactly the line "Approve example/product#42 at ${head}"`);
+  pr.t3.finalAnswer = async () => ({ text: `Approve example/product#41 at ${head}`, driver: "codex", run: checkRun });
+  expect(await refused("--link", "check-1")).toContain(`is not exactly the line "Approve example/product#42 at ${head}"`);
+  pr.t3.finalAnswer = async () => ({ text: `A blocker in merge-gate.ts.`, driver: "codex", run: checkRun });
+  expect(await refused("--link", "check-1")).toContain(`is not exactly the line "Approve example/product#42 at ${head}"`);
   pr.t3.finalAnswer = async () => answerAt(head);
   pr.ci([{ name: "test", bucket: "fail" }]);
   expect(await refused("--link", "check-1")).toContain("CI is not green at the head");
@@ -237,7 +229,7 @@ test("the person's Keep it open holds a 🤖 gate override, on a Trunk enqueue t
   expect(await mergeCardGate(card, { home: pr.home, env: { HEDGE_SETTINGS: undefined, PATH: pr.env.PATH, T3CODE_THREAD_ID: "thread-1" }, github, threads: pr.t3.threads, finalAnswer: pr.t3.finalAnswer })).toBeUndefined();
 });
 
-test("a 🤖 gate override counts only after the gate itself ran and failed at its head, and never over a proof the person keeps owed until they accept it again", async () => {
+test("a 🤖 gate override counts only after the gate itself ran and failed at its head, and never over a proof the person keeps owed", async () => {
   const pr = await checkout();
   inMode(pr, "full");
   await pr.commit("feature.txt", "new\n");
@@ -255,13 +247,11 @@ test("a 🤖 gate override counts only after the gate itself ran and failed at i
   expect((await pr.hedge("gate")).code).toBe(1);
   expect(await enqueue()).toBeUndefined();
   const owed = { id: "d-owed", at: "2026-10-25T12:30:00.000Z", class: "proof-gap", mark: "👤", question: "Accept the live-run gap? example/product#42: no sandbox", answer: '2026-10-25 "Keep it owed"', scope: { prs: ["example/product#42"], kinds: ["live-run"] }, effect: "keep-owed", where: { thread: "thread-1", message: "m-owed", machine: "box" } };
-  const earlier = { ...owed, id: "d-earlier", at: "2026-10-25T12:00:00.000Z", answer: '2026-10-25 "Accept"', effect: "accept", where: { ...owed.where, message: "m-earlier" } };
-  appendFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), `${JSON.stringify({ type: "decide", decision: earlier })}\n${JSON.stringify({ type: "decide", decision: owed })}\n`);
+  appendFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), `${JSON.stringify({ type: "decide", decision: owed })}\n`);
   expect(await enqueue()).toContain("the person keeps live-run owed (d-owed)");
   const accepted = { ...owed, id: "d-accepted", at: "2026-10-25T13:00:00.000Z", answer: '2026-10-25 "Accept"', effect: "accept", where: { ...owed.where, message: "m-accepted" } };
-  const olderLater = { ...earlier, id: "d-older", at: "2026-10-25T12:10:00.000Z", where: { ...owed.where, message: "m-older" } };
-  appendFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), `${JSON.stringify({ type: "decide", decision: accepted })}\n${JSON.stringify({ type: "decide", decision: olderLater })}\n`);
-  expect(await enqueue()).toBeUndefined();
+  appendFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), `${JSON.stringify({ type: "decide", decision: accepted })}\n`);
+  expect(await enqueue()).toContain("the person keeps live-run owed (d-owed)");
 });
 
 test("the merge card of a PR stacked on a held PR names the lower PR's Keep it open instead of asking a card that cannot lift it", async () => {

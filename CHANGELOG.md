@@ -13,7 +13,7 @@
   its own grant or one it inherits, at the pull request's head on GitHub,
   over green CI, and with a check thread that this thread started itself,
   whose final answer comes from the model family that did not write the pull
-  request and ends with `Approve <owner/repo>#<n> at <full head sha>`. Modes
+  request and is exactly `Approve <owner/repo>#<n> at <full head sha>`. Modes
   auto and supervised, and a repository grant alone, refuse it and name the
   👤 route.
 - The merge hook counts the 🤖 override only at its head, only in the thread

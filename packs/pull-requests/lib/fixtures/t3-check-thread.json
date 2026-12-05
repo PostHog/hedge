@@ -110,7 +110,7 @@
     "type": "assistant_message",
     "phase": "final_answer",
     "messageId": "message:provider:codex:native-item:msg_0123456789abcdef",
-    "text": "No blocker or major at HEAD_SHA.\n\nApprove example/product#42 at HEAD_SHA",
+    "text": "Approve example/product#42 at HEAD_SHA",
     "streaming": false
    }
   }
@@ -138,7 +138,7 @@
     "updatedAt": "2026-12-02T04:23:11.914Z",
     "type": "assistant_message",
     "messageId": "message:provider:claudeAgent:native-item:msg_0123456789abcdef:text:0",
-    "text": "No blocker or major at HEAD_SHA.\n\nApprove example/product#42 at HEAD_SHA",
+    "text": "Approve example/product#42 at HEAD_SHA",
     "streaming": false
    }
   }

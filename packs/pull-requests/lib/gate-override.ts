@@ -27,27 +27,7 @@ export const t3FinalAnswer = (home: string): FinalAnswer => (thread) =>
 export const t3OverrideTrail = (home: string, ci: OverrideTrail["ci"], threads: ReadThreads = t3Threads(home), finalAnswer: FinalAnswer = t3FinalAnswer(home)): OverrideTrail =>
   ({ threads, finalAnswer, author: (head) => authorOf(home, head), ci });
 
-const verdictLine = (verdict: "Approve" | "Reject", { repository, pr, commit }: ProofIdentity) => `${verdict} ${repository}#${pr} at ${commit}`;
-const bare = (line: string) => line.trim().replace(/^[`*_]+|[`*_.]+$/g, "").toLowerCase();
-function openFenceAfter(lines: string[]) {
-  let open: string | undefined;
-  for (const line of lines) {
-    const fence = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
-    if (!fence) continue;
-    if (!open) open = fence;
-    else if (fence[0] === open[0] && fence.length >= open.length && line.trim() === fence) open = undefined;
-  }
-  return open;
-}
-
-function verdictOf(answer: string, head: ProofIdentity) {
-  const lines = answer.split("\n").map((line) => line.trimEnd()).filter(Boolean);
-  if (lines.map(bare).includes(bare(verdictLine("Reject", head)))) return "rejected";
-  const last = lines.at(-1);
-  const plain = last !== undefined && last === last.trimStart() && openFenceAfter(lines) === undefined;
-  return plain && bare(last) === bare(verdictLine("Approve", head)) ? "approved" : undefined;
-}
-
+const approvalOf = ({ repository, pr, commit }: ProofIdentity) => `Approve ${repository}#${pr} at ${commit}`;
 export const ciAtHead = (home: string, run: Run, env: Record<string, string | undefined>, now: () => Date = () => new Date()) => (head: ProofIdentity): CiResult => {
   const ci = ciOf(home, head, run, now(), env);
   try {
@@ -76,9 +56,7 @@ export async function trailProblem(head: ProofIdentity, recorder: string, link: 
   const family = answer.driver === undefined ? undefined : familyOfDriver.get(answer.driver);
   if (!family) return `the final answer of the check thread ${link} comes from ${answer.driver ?? "a provider T3 does not name"}, which is neither Claude nor Codex`;
   if (family === author) return `the final answer of the check thread ${link} comes from the ${author} family that wrote the PR; the check must come from the other family`;
-  const verdict = verdictOf(answer.text, head);
-  if (verdict === "rejected") return `the check thread ${link} rejected ${head.repository}#${head.pr} at ${head.commit}`;
-  if (!verdict) return `the final answer of the check thread ${link} does not end with the line "${verdictLine("Approve", head)}": brief the checker to end with that line when it finds no blocker or major at the head, and with "${verdictLine("Reject", head)}" otherwise`;
+  if (answer.text.trim() !== approvalOf(head)) return `the final answer of the check thread ${link} is not exactly the line "${approvalOf(head)}": brief the checker to answer with only that line when it finds no blocker or major at the head, and with its findings otherwise`;
   const ci = trail.ci(head);
   if (ci.state !== "green") return `CI is not green at the head ${head.commit} (${ci.state}: ${ci.detail})`;
   return undefined;
