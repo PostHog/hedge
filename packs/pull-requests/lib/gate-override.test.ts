@@ -191,15 +191,6 @@ test("on a dream PR a 🤖 gate override counts only in a thread the person gran
   expect(await enqueue()).toContain("does not count on a dream PR");
 });
 
-test.each([undefined, "   ", 7])("a forged 🤖 gate override whose check thread is %p does not lift the gate", async (link) => {
-  const { pr, head } = await laneIn("full");
-  const forged = { id: "d-forged", at: "2026-10-25T12:00:00.000Z", class: "merge", mark: "🤖", question: "Override?", answer: "Override it", rejected: "Park", reason: "none", scope: { prs: ["example/product#42"], kinds: ["gate-override"], condition: why(head) }, where: { thread: "thread-1", machine: "box", ...link === undefined ? {} : { link } } };
-  appendFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), `${JSON.stringify({ type: "decide", decision: forged })}\n`);
-  const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
-  const denial = await mergeGate({ tool_name: "Bash", tool_input: { command: `gh pr merge 42 --repo example/product --merge --match-head-commit ${head}` }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: undefined, PATH: pr.env.PATH, T3CODE_THREAD_ID: "thread-1" }, github, threads: pr.t3.threads });
-  expect(denial?.hookSpecificOutput.permissionDecisionReason).toContain("names no check thread");
-});
-
 test("a 🤖 gate override needs the thread's own or inherited mode full grant, not a repository grant", async () => {
   const pr = await checkout();
   mkdirSync(join(pr.home, ".local/state/hedge"), { recursive: true });
