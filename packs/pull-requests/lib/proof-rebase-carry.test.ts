@@ -330,11 +330,11 @@ test("a gate pass that rests on a rebase carry holds only while the PR keeps the
   inRepoMode(pr.home, "full");
   const mergeOn = (baseSha: string) => mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" },
     { home: pr.home, env: { HEDGE_SETTINGS: undefined }, github: { pull: async () => ({ head, base: "main", baseSha, defaultBranch: "main", open: true }), pullFor: async () => undefined } });
-  expect(JSON.stringify(await mergeOn(main) ?? "allowed")).not.toContain("has not passed");
+  expect(await mergeOn(main)).toBeUndefined();
   expect(JSON.stringify(await mergeOn(stack) ?? "allowed")).toContain("has not passed at the head of example/product#42");
   const ledger = join(pr.home, ".local/state/hedge/decisions.jsonl");
   writeFileSync(ledger, readFileSync(ledger, "utf8").replaceAll('"type":"carried-gate"', '"type":"gate"'));
-  expect(JSON.stringify(await mergeOn(main) ?? "allowed")).not.toContain("has not passed");
+  expect(await mergeOn(main)).toBeUndefined();
   expect(JSON.stringify(await mergeOn(stack) ?? "allowed")).toContain("has not passed at the head of example/product#42");
 });
 
