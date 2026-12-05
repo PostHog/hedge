@@ -35,6 +35,7 @@ function readFrame(text: string): RouterToHub | PairingEnded {
   if (!isRecord(frame) || !isText(frame.type)) return new PairingEnded(unreadable);
   if (frame.type === "challenge" && !(isText(frame.nonce) && base64Url.test(frame.nonce))) return new PairingEnded(unreadable);
   if (frame.type === "code-refused" && !Number.isInteger(frame.triesLeft)) return new PairingEnded(unreadable);
+  if (frame.type === "registered" && !(isText(frame.signInUrl) && isText(frame.expiresAt))) return new PairingEnded(unreadable);
   if (frame.type === "paired" && !(isText(frame.team) && isText(frame.user) && isText(frame.credential) && isSealed(frame.token))) return new PairingEnded("The router sent an incomplete pairing.");
   return frame as RouterToHub;
 }
@@ -51,16 +52,22 @@ function slackSignIn(link: string): URL | undefined {
   return url?.origin === "https://slack.com" && url.pathname === "/oauth/v2/authorize" && !url.username && !url.password ? url : undefined;
 }
 
-async function openSocket(url: URL) {
+async function openSocket(router: URL) {
+  const url = hubSocketUrl(router);
   const socket = new WebSocket(url);
   const frames: Array<RouterToHub | PairingEnded> = [];
   let wake: (() => void) | undefined;
   let closed = false;
   let quiet = false;
-  let endPairing = (_: PairingEnded) => {};
-  const ended = new Promise<never>((_, reject) => {
-    endPairing = reject;
+  let failure: PairingEnded | undefined;
+  let reject = (_: PairingEnded) => {};
+  const ended = new Promise<never>((_, rejectEnded) => {
+    reject = rejectEnded;
   });
+  const endPairing = (error: PairingEnded) => {
+    failure ??= error;
+    reject(error);
+  };
   ended.catch(() => {});
   socket.onmessage = (message) => {
     const frame = readFrame(String(message.data));
@@ -74,16 +81,19 @@ async function openSocket(url: URL) {
     endPairing(new PairingEnded(connectionClosed));
     wake?.();
   };
-  await new Promise<void>((resolve, reject) => {
+  await new Promise<void>((resolve, refuse) => {
     socket.onopen = () => resolve();
-    socket.onerror = () => reject(new PairingEnded(`The router at ${url.origin} refused the hub's connection.`));
+    socket.onerror = () => refuse(new PairingEnded(`The router at ${router.origin} refused the hub's connection. It may be busy: wait a few minutes.`));
   });
   return {
-    quietly: async <T>(work: Promise<T>): Promise<T> => {
+    quietly: async <T>(work: () => Promise<T>): Promise<T> => {
       if (frames.length) endPairing(new PairingEnded(endsThePairing(frames[0]!) ? endedBeforeTheWords : outOfOrder));
+      if (failure) throw failure;
       quiet = true;
       try {
-        return await Promise.race([work, ended]);
+        const result = await Promise.race([work(), ended]);
+        if (failure) throw failure;
+        return result;
       } finally {
         quiet = false;
       }
@@ -105,7 +115,7 @@ export async function pairWithRouter({ router, label, say, readCode }: PairDeps)
   const signing = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
   const encryption = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"]);
   const signingKey = toBase64Url(await crypto.subtle.exportKey("spki", signing.publicKey));
-  const socket = await openSocket(hubSocketUrl(router));
+  const socket = await openSocket(router);
   try {
     socket.send({ type: "hello", register: { signingKey, encryptionKey: toBase64Url(await crypto.subtle.exportKey("spki", encryption.publicKey)), label } });
     const challenge = await socket.next();
@@ -114,13 +124,13 @@ export async function pairWithRouter({ router, label, say, readCode }: PairDeps)
     const registered = await socket.next();
     if (endsThePairing(registered)) throw new PairingEnded("The router has too many pairings under way: wait a few minutes.");
     if (registered.type !== "registered") throw new PairingEnded(outOfOrder);
-    const link = slackSignIn(String(registered.signInUrl));
-    const expires = new Date(String(registered.expiresAt));
+    const link = slackSignIn(registered.signInUrl);
+    const expires = new Date(registered.expiresAt);
     if (!link || Number.isNaN(expires.getTime())) throw new PairingEnded("The router sent a sign-in link that is not Slack's.");
     say(`1. Open this link and sign in to Slack as yourself before ${expires.toISOString()}: ${link.href}`);
     say(`2. The page shows ${label} and six words. Type the words here.`);
     for (;;) {
-      const typed = (await socket.quietly(readCode("   The six words: "))).trim();
+      const typed = (await socket.quietly(() => readCode("   The six words: "))).trim();
       const code = typed.toLowerCase().split(/\s+/).join(" ");
       if (!sixWords.test(typed) || code.length > routerCodeLimit) {
         say("   Type the six words from the page, with a space between each.");
