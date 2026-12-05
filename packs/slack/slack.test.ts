@@ -945,7 +945,7 @@ describe("a launch that fails", () => {
     box.set(3, false);
     later(60_000);
     await retryPending(deps);
-    expect(box.answers).toEqual([expect.stringContaining('"reachedT3":true'), expect.stringContaining("below the 25G floor")]);
+    expect(box.answers.map((answer) => JSON.parse(answer))).toEqual([expect.objectContaining({ reachedT3: true }), expect.objectContaining({ noRoom: true, failed: expect.stringContaining("below the 25G floor") })]);
     expect(box.threads()).toEqual(["thread-1"]);
   });
 
