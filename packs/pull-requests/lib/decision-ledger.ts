@@ -1,4 +1,4 @@
-import { closeSync, constants, existsSync, fstatSync, fsyncSync, mkdirSync, openSync, readSync, writeSync } from "node:fs";
+import { closeSync, constants, fstatSync, fsyncSync, mkdirSync, openSync, readSync, writeSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
@@ -122,16 +122,9 @@ function syncDir(dir: string) {
   try { fsyncSync(file); } finally { closeSync(file); }
 }
 
-function madeDurable(dir: string) {
-  const missing: string[] = [];
-  for (let at = dir; !existsSync(at); at = dirname(at)) missing.push(at);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  for (const created of missing) syncDir(dirname(created));
-}
-
 export async function withLedgerLock<T>(home: string, work: (held: LedgerHeld) => Promise<T> | T, clock: LedgerClock = realClock): Promise<T> {
   await checkParents(home, lockRelativePath);
-  madeDurable(dirname(ledgerLockPath(home)));
+  mkdirSync(dirname(ledgerLockPath(home)), { recursive: true, mode: 0o700 });
   await checkParents(home, lockRelativePath);
   const lock = await waitLock(ledgerLockPath(home), clock.sleep, ledgerLockWaitMs, ledgerLockPollMs, clock.now);
   if (!lock) throw new LedgerBusy(`another Hedge process held ${ledgerLockPath(home)} for ${ledgerLockWaitMs / 1000} seconds, so nothing was written. Run the same command again`);
@@ -175,10 +168,14 @@ export function appendUnder(held: LedgerHeld, events: LedgerEvent[]) {
   try {
     if (!fstatSync(file).isFile()) throw new Error(`${held.path} is not a regular file`);
     writeAll(file, (endsMidLine(file) ? "\n" : "") + lines(events));
-    fsyncSync(file);
+    try {
+      fsyncSync(file);
+      for (let dir = dirname(held.path), left = 4; left > 0; dir = dirname(dir), left--) syncDir(dir);
+    } catch (error) { throw new Error(unsyncedReason((error as Error).message)); }
   } finally { closeSync(file); }
-  syncDir(dirname(held.path));
 }
+
+export const unsyncedReason = (cause: string) => `the events are in the decision ledger but not synced to disk (${cause}). Look for them with hedge decision list before you run the same command again`;
 
 export function localLedger(home: string, clock: LedgerClock = realClock): Ledger {
   const path = ledgerPath(home);
@@ -235,7 +232,7 @@ const remoteFile = `"$HOME/${relativePath}"`;
 
 export const ledgerBusyExit = 75;
 const unknownAppend = ({ code, stdout, stderr }: SshResult) => (code === 1 && /\bUnknown command append\b/.test(stderr)) || (code === 2 && /^hedge: unknown command decision$/m.test(stdout));
-const answered = ({ code, stdout, stderr }: SshResult) => code === 1 || code === 2 ? (stderr.trim().split("\n").at(-1) || stdout.trim().split("\n")[0] || undefined) : undefined;
+const answered = ({ code, stdout, stderr }: SshResult) => code === 1 || code === 2 ? `${stderr}\n${stdout}`.split("\n").find((line) => /^hedge[: ]/.test(line)) : undefined;
 
 function sshLedger(hub: string, ssh: Ssh): Ledger {
   const unreachable = ({ stderr }: SshResult) => new HubUnreachable(`hub ${hub} unreachable over SSH${stderr.trim() ? ` (${stderr.trim().split("\n").at(-1)})` : ""}`);
@@ -252,7 +249,7 @@ function sshLedger(hub: string, ssh: Ssh): Ledger {
       if (result.code === ledgerBusyExit) throw new LedgerBusy(`the hub ${hub} held decisions.lock for ${ledgerLockWaitMs / 1000} seconds, so nothing was written. Run the same command again`);
       if (unknownAppend(result)) throw new Error(`the hub ${hub} runs a Hedge too old to take decision ledger appends, so nothing was written. Run hedge update on ${hub}, then run the same command again`);
       const answer = answered(result);
-      if (answer) throw new Error(`the hub ${hub} refused the append: ${answer.replace(/^hedge: /, "").replace(/\.$/, "")}. Fix that on ${hub}, then run the same command again`);
+      if (answer) throw new Error(`the hub ${hub} answered the append with an error: ${answer.replace(/^hedge: /, "")}`);
       throw unreachable(result);
     },
   };

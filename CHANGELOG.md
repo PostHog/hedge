@@ -12,8 +12,10 @@
   checks each event it gets on stdin before it takes the lock, and refuses an
   event with a missing or wrongly typed field. When the SSH connection drops
   in the middle of the events, the hub writes nothing.
-- The hub syncs the ledger and its folder to disk, and each folder it made
-  for them, before it exits 0.
+- The hub syncs the ledger, its folder and each folder above it up to the
+  home folder to disk before it exits 0. When a sync fails after the write,
+  it says so and asks you to look for the events before you run the command
+  again.
 - An append waits up to 5 seconds for the lock, then stops and writes
   nothing.
 - When the hub answers an append with an error, such as a failed sync, the

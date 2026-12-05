@@ -66,6 +66,10 @@ export async function waitLock(path: string, sleep: (ms: number) => Promise<void
   const waited = () => now ? now() - start : slept;
   for (;;) {
     const held = tryLock(path);
+    if (held && waited() > limitMs) {
+      held.release();
+      return undefined;
+    }
     if (held || waited() >= limitMs) return held;
     await sleep(poll);
     slept += poll;

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFile
 import { dirname, join } from "node:path";
 import { tempDirs } from "../../../src/testing/git.ts";
 import { decisionCommand } from "./decision-cli.ts";
-import { appendUnder, hubLedger, HubUnreachable, LedgerBusy, ledgerLockPath, ledgerPath, localLedger, withLedgerLock, type LedgerClock, type LedgerEvent, type Ssh } from "./decision-ledger.ts";
+import { appendUnder, hubLedger, HubUnreachable, LedgerBusy, ledgerLockPath, ledgerPath, localLedger, unsyncedReason, withLedgerLock, type LedgerClock, type LedgerEvent, type Ssh } from "./decision-ledger.ts";
 import { ancientHubAppend, checkout, cleanFixtures, graded, hubAt, inMode, oldHubAppend, servedAppend, withFakeEngine } from "./proof-testing.ts";
 
 const temp = tempDirs();
@@ -191,22 +191,30 @@ test("the command a node sends over SSH, run unchanged by the hub's shell, appen
   expect(rows(hub)).toBe(jsonl([voidOf(1), voidOf(2)]));
 });
 
-for (const [age, answer] of [["without decision append", oldHubAppend], ["without hedge decision at all", ancientHubAppend]] as const) test(`a hub ${age} gets an error that asks to update Hedge there, and no raw write`, async () => {
-  const commands: string[] = [];
-  const failure = await hubLedger(temp.make("hedge-node-"), hubEnv, async (_host, command) => { commands.push(command); return answer; }).append(voidOf(1)).catch((error: Error) => error);
-  expect(failure).not.toBeInstanceOf(HubUnreachable);
-  expect((failure as Error).message).toBe("the hub hedge-hub runs a Hedge too old to take decision ledger appends, so nothing was written. Run hedge update on hedge-hub, then run the same command again");
-  expect(commands.length).toBe(1);
-  expect(commands[0]).not.toContain(">>");
-});
-
-for (const [what, answer, reason] of [
-  ["refuses a line", { code: 1, stdout: "", stderr: "hedge: line 1 is not a whole decision ledger event. Nothing was written\n" }, "line 1 is not a whole decision ledger event. Nothing was written"],
-  ["has the pull-requests pack off", { code: 2, stdout: "hedge decision comes from the Pull requests pack, which is off. Turn it on with hedge packs.\n", stderr: "" }, "hedge decision comes from the Pull requests pack, which is off. Turn it on with hedge packs"],
-] as const) test(`a hub that ${what} is a refusal with its reason, not an unreachable hub`, async () => {
+for (const [age, answer] of [["without decision append", oldHubAppend], ["without hedge decision at all", ancientHubAppend]] as const) test(`a hub ${age} gets an error that asks to update Hedge there`, async () => {
   const failure = await hubLedger(temp.make("hedge-node-"), hubEnv, async () => answer).append(voidOf(1)).catch((error: Error) => error);
   expect(failure).not.toBeInstanceOf(HubUnreachable);
-  expect((failure as Error).message).toBe(`the hub hedge-hub refused the append: ${reason}. Fix that on hedge-hub, then run the same command again`);
+  expect((failure as Error).message).toBe("the hub hedge-hub runs a Hedge too old to take decision ledger appends, so nothing was written. Run hedge update on hedge-hub, then run the same command again");
+});
+
+test("the command a node sends to a hub with the old engine leaves the hub's ledger as it was", async () => {
+  const hub = withFakeEngine(temp.make("hedge-hub-"), "old");
+  mkdirSync(dirname(ledgerPath(hub)), { recursive: true });
+  writeFileSync(ledgerPath(hub), jsonl([voidOf(1)]));
+  const failure = await hubLedger(temp.make("hedge-node-"), hubEnv, runUnchanged(hub)).append(voidOf(2)).catch((error: Error) => error);
+  expect((failure as Error).message).toContain("runs a Hedge too old to take decision ledger appends");
+  expect(rows(hub)).toBe(jsonl([voidOf(1)]));
+});
+
+const pastWarning = "Warning: Permanently added 'hedge-hub' (ED25519) to the list of known hosts.\n";
+for (const [what, answer, reason] of [
+  ["refuses a line", { code: 1, stdout: "", stderr: "hedge: line 1 is not a whole decision ledger event. Nothing was written\n" }, "line 1 is not a whole decision ledger event. Nothing was written"],
+  ["has the pull-requests pack off, behind an SSH warning", { code: 2, stdout: "hedge decision comes from the Pull requests pack, which is off. Turn it on with hedge packs.\n", stderr: pastWarning }, "hedge decision comes from the Pull requests pack, which is off. Turn it on with hedge packs."],
+  ["prints a stack after its error", { code: 1, stdout: "", stderr: "hedge: Will not write the decision ledger through a symlink: /h/decisions.jsonl\n    at openLedger (decision-ledger.ts:150:11)\n    at appendUnder (decision-ledger.ts:172:16)\n" }, "Will not write the decision ledger through a symlink: /h/decisions.jsonl"],
+] as const) test(`a hub that ${what} answers with its reason, not as an unreachable hub`, async () => {
+  const failure = await hubLedger(temp.make("hedge-node-"), hubEnv, async () => answer).append(voidOf(1)).catch((error: Error) => error);
+  expect(failure).not.toBeInstanceOf(HubUnreachable);
+  expect((failure as Error).message).toBe(`the hub hedge-hub answered the append with an error: ${reason}`);
 });
 
 test("an SSH failure or a cut connection leaves the append unconfirmed, so callers read the ledger back", async () => {
@@ -222,7 +230,7 @@ test("a record whose hub wrote the row but failed to sync it fails with the hub'
   const { remote } = hubAt(pr, "fails to sync appends");
   inMode(pr, "auto");
   const failure = await pr.decide("record", "--mark", "🤖", "--class", "scope", "--pr", "example/product#42", "--question", "Cut the parser?", "--answer", "Cut it", "--rejected", "Fix it again", "--reason", "Each read finds a new case").then(() => "recorded", (error: Error) => error.message);
-  expect(failure).toBe("the hub hedge-hub refused the append: EIO: i/o error, fsync. Fix that on hedge-hub, then run the same command again");
+  expect(failure).toBe(`the hub hedge-hub answered the append with an error: ${unsyncedReason("EIO: i/o error, fsync")}`);
   expect(rows(remote).split("\n").filter(Boolean).map((line) => JSON.parse(line).type)).toEqual(["mode", "decide"]);
 });
 

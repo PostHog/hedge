@@ -8,6 +8,7 @@ import { devbox, engineSource, resolveEngine, skillSources } from "../../src/tes
 import { hook as nameAModelHook } from "../base/hooks/name-a-model.ts";
 import { dispatch, type RunHook } from "../base/hooks/run.ts";
 import type { Hook, HookResult } from "../base/lib/hook.ts";
+import { hedgeOnHub } from "../hub/lib/hub-transport.ts";
 import { guard, hook as guardsHook, type ToolCall } from "./hooks/guards.ts";
 
 isolateGit();
@@ -1090,6 +1091,10 @@ describe("the ledger guard", () => {
     "rm ~/.local/state/hedge/decisions.lock",
     "mv /tmp/other.lock ~/.local/state/hedge/decisions.lock",
     "ssh hub 'rm .local/state/hedge/decisions.lock'",
+    `ssh hub '${hedgeOnHub("hub", ["decision", "append", "--events", "1"])}' < grant.json`,
+    "ssh hub -o BatchMode=yes hedge decision append --events 1 < grant.json",
+    "bun --cwd ~/.local/share/hedge/engine src/cli.ts decision append --events 1 < grant.json",
+    `sh "$(echo ~/.local/share/hedge/engine/hedge)" decision append --events 1 < grant.json`,
   ])("refuses an agent's write to the decision ledger or a guards. setting: %s", (command) => {
     expect(refusal(bash(command))).toContain("Hedge blocked this command: only Hedge's own commands write the decision ledger");
   });
@@ -1113,6 +1118,8 @@ describe("the ledger guard", () => {
     "echo 'hedge decision append --events 1'",
     "ls -l ~/.local/state/hedge/decisions.lock",
     "ssh hub hedge decision list",
+    "hedge decision record --mark 🤖 --class design --pr example/product#1 --question 'Should decisions.lock stay beside decisions.jsonl?' --answer 'Keep it there' --rejected 'Move it' --reason 'One folder'",
+    "ssh hub ls -l .local/state/hedge/decisions.lock",
   ])("allows a read of the ledger and any other setting: %s", (command) => {
     expect(refusal(bash(command))).toBeUndefined();
   });

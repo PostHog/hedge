@@ -8,7 +8,7 @@ import { proofCommand, type ProofContext } from "./proof-cli.ts";
 import type { ThreadWord, ThreadWords } from "./proof-answers.ts";
 import type { Mode, ReadThreads } from "./mode.ts";
 import { decisionCommand } from "./decision-cli.ts";
-import { ledgerPath, type LedgerClock, type ModeGrant, type RepoGrant, type Ssh, type SshResult } from "./decision-ledger.ts";
+import { ledgerPath, unsyncedReason, type LedgerClock, type ModeGrant, type RepoGrant, type Ssh, type SshResult } from "./decision-ledger.ts";
 
 const fixtures: string[] = [];
 export const cleanFixtures = () => fixtures.splice(0).forEach((path) => rmSync(path, { recursive: true, force: true }));
@@ -403,10 +403,11 @@ export const ancientHubAppend = { code: 2, stdout: "hedge: unknown command decis
 const sentCount = (command: string) => /\sdecision append --events (\d+)$/.exec(command)?.[1];
 const decisionEntry = join(import.meta.dir, "../commands/decision.ts");
 
-export function withFakeEngine(hubHome: string) {
+export function withFakeEngine(hubHome: string, engine: "current" | "old" = "current") {
   const launcher = join(hubHome, ".local/share/hedge/engine/hedge");
   mkdirSync(dirname(launcher), { recursive: true });
-  writeFileSync(launcher, `[ "$1 $2" = "decision append" ] || { echo "hedge: this hub stand-in runs only decision append" >&2; exit 2; }\nshift 2\nHEDGE_SETTINGS='{}' exec bun ${JSON.stringify(decisionEntry)} append "$@"\n`);
+  const append = engine === "old" ? `printf %s ${JSON.stringify(oldHubAppend.stderr)} >&2\nexit 1\n` : `shift 2\nHEDGE_SETTINGS='{}' exec bun ${JSON.stringify(decisionEntry)} append "$@"\n`;
+  writeFileSync(launcher, `[ "$1 $2" = "decision append" ] || { echo "hedge: this hub stand-in runs only decision append" >&2; exit 2; }\n${append}`);
   return hubHome;
 }
 
@@ -449,7 +450,7 @@ export function hubAt(pr: Checkout, hub: Hub | boolean = "up") {
     if (stdin === undefined) state.afterRead?.();
     if (state.hub === "stalls after it lands an append" && stdin !== undefined) return stall();
     if (state.hub === "loses the acknowledgement of appends" && stdin !== undefined) return refused;
-    if (state.hub === "fails to sync appends" && stdin !== undefined && code === 0) return { code: 1, stdout: "", stderr: "hedge: EIO: i/o error, fsync\n" };
+    if (state.hub === "fails to sync appends" && stdin !== undefined && code === 0) return { code: 1, stdout: "", stderr: `hedge: ${unsyncedReason("EIO: i/o error, fsync")}\n` };
     return { code, stdout, stderr };
   };
   return { remote, hosts, state, appendStalled, releaseAppends };
