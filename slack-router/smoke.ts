@@ -44,7 +44,7 @@ async function runtimeModules(file = "main.ts", seen = new Set<string>()) {
   if (seen.has(file)) return seen;
   seen.add(file);
   const imports = new Bun.Transpiler({ loader: "ts" }).scanImports(await Bun.file(join(import.meta.dir, file)).text());
-  for (const { path } of imports) if (path.startsWith(".")) await runtimeModules(relative(import.meta.dir, Bun.resolveSync(path, dirname(join(import.meta.dir, file))).replace(/[?#].*$/, "")), seen);
+  for (const { path } of imports) if (path.startsWith(".")) await runtimeModules(relative(import.meta.dir, Bun.resolveSync(path.replace(/[?#].*$/, ""), dirname(join(import.meta.dir, file)))), seen);
   return seen;
 }
 

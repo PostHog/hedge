@@ -5,9 +5,7 @@
   "scripts": {
     "start": "bun main.ts",
     "test": "bun test",
-    "typecheck": "tsc --noEmit",
-    "manifest": "bun manifest.ts",
-    "smoke": "bun smoke.ts"
+    "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
     "@types/bun": "^1.3.11",
