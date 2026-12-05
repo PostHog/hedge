@@ -35,7 +35,7 @@ The router checks the allowlist again on every reconnect: a hub whose person is 
 
 ## Run it
 
-`bun slack-router/main.ts` starts the router. `slack-router/Dockerfile` builds an image from the repo root: `docker build -f slack-router/Dockerfile .`. The router listens on `PORT` (8080) and `HOST` (0.0.0.0) and stops on SIGTERM. Every setting comes from the environment. The start command trims each value and each list entry, and stops with the names of the settings it refuses: a missing or blank one, an empty list entry, a credential key under 32 characters, a redirect URL that is not https, or a `PORT` that is not a port number. It never prints a value.
+`bun slack-router/main.ts` starts the router. The folder is its own package: it imports nothing from the rest of the repository, `bun run test` and `bun run typecheck` in it check only the router, and `docker build slack-router` builds its image from the folder alone. The router listens on `PORT` (8080) and `HOST` (0.0.0.0) and stops on SIGTERM. Every setting comes from the environment. The start command trims each value and each list entry, and stops with the names of the settings it refuses: a missing or blank one, an empty list entry, a credential key under 32 characters, a redirect URL that is not https, or a `PORT` that is not a port number. It never prints a value.
 
 | Name | Holds | Secret |
 | --- | --- | --- |
@@ -55,6 +55,27 @@ The router limits requests per source: 60 a minute to `/hub` and 20 a minute to 
 
 The router sends a WebSocket ping on every hub socket every 30 seconds, so a proxy that cuts idle connections after a minute or more keeps them open. Bun closes a socket that answers nothing for 120 seconds. A restart or a deploy drops every socket and every buffered event; a hub reconnects with jittered backoff.
 
-A host that builds on each push should track a release branch that only a reviewed pull request moves, never `main`. The image builds from the repository root with `slack-router/Dockerfile`.
+A host that builds on each push should track a release branch that only a reviewed pull request moves, never `main`. The image builds from the `slack-router` folder with its `Dockerfile`.
+
+## Host it yourself
+
+1. Make the Slack app. Run `bun slack-router/manifest.ts https://<router host>`, with the public https origin of your router. It prints the app's manifest: Slack's events go to `/slack/events`, the sign-in returns to `/slack/oauth/callback`, a mention comes as a bot event and a reaction as a user event. On [Slack's app page](https://api.slack.com/apps), choose **Create New App**, then **From a manifest**, and paste it. Install the app to the workspace once, so its bot hears mentions. Each person grants the user scopes when they pair their hub.
+2. Set the environment from the table above. Take `SLACK_SIGNING_SECRET`, `SLACK_CLIENT_ID` and `SLACK_CLIENT_SECRET` from the app's **Basic Information** page. `SLACK_REDIRECT_URI` is `https://<router host>/slack/oauth/callback`. `SLACK_USER_SCOPES` is the manifest's user scopes: `bun slack-router/manifest.ts https://<router host> | jq -r '.oauth_config.scopes.user | join(",")'`. Make the credential key once, such as with `openssl rand -base64 48`, and keep it: a new key makes every hub pair again. Keep the secrets in a file only you can read, such as `router.env`.
+3. Run the image. Each release tag `slack-router-v<version>` publishes `ghcr.io/posthog/hedge-slack-router:<version>` for amd64 and arm64, and the same image as `sha-<commit>`:
+
+   ```sh
+   docker run --detach --name hedge-slack-router --restart unless-stopped \
+     --env-file router.env --publish 127.0.0.1:8080:8080 \
+     ghcr.io/posthog/hedge-slack-router:<version>
+   ```
+
+   To build it yourself instead: `docker build --tag hedge-slack-router slack-router`.
+4. Put a TLS proxy in front, on the router host's origin, and pass three paths to port 8080:
+   - `POST /slack/events` for Slack's events;
+   - `GET /slack/oauth/callback` for the sign-in;
+   - `/hub` for each hub's WebSocket: the proxy must pass the upgrade, and keep a socket open through the router's ping every 30 seconds.
+
+   Set `HEDGE_ROUTER_CLIENT_ADDRESS_HEADER` to the header the proxy appends the caller's address to, such as `X-Forwarded-For`, and keep query strings out of its logs.
+5. Point each hub at the router: `hedge set slack.router=https://<router host>`, then `hedge slack-trigger setup` pairs it. Add each person's Slack user id to `HEDGE_ROUTER_ALLOWED_USERS` first.
 
 Tests drive the real router in process. `test-hub.ts` is a test hub client, and `fake-slack.ts` sends signed events the way Slack does. A hub's own tests can use both. `startFakeSlackApi` in `fake-slack.ts` answers Slack's OAuth code exchange. `test-router-process.ts` runs a router in its own process against a fake Slack API, so a test can read everything that process writes to stdout and stderr.
