@@ -907,6 +907,44 @@ describe("a launch that fails", () => {
     expect(replies).toEqual(["Could not start a T3 thread. Hedge retries every minute for a day.", "Started <https://app.t3.codes/threads/env-box-8/thread-on-box|Slack: why?> on box-8."]);
   });
 
+  test("on a box, a retry after a lost box answer checks the box's room again, even when an earlier try said it reached T3", async () => {
+    const answers = [
+      { code: 1, stdout: `${JSON.stringify({ failed: "T3 did not answer", reachedT3: true })}\n` },
+      { code: 255, stdout: "", stderr: "Connection to box-8 closed by remote host.\n" },
+      { code: 0, stdout: `${JSON.stringify({ threadId: "thread-on-box" })}\n` },
+    ];
+    const hedge = processes((argv) => {
+      if (argv.slice(1).join(" ") === "box spawn") return { code: 0, stdout: "box-8 env-box-8\n" };
+      if (argv[2] === "run") return answers.shift();
+      return undefined;
+    });
+    const { deps, later } = rig([]);
+    deps.launch = launchOnBox("/opt/fleet-engine/hedge", hedge.run);
+    await handleTrigger({ kind: "message", channel: "C1", ts: "1.1" }, deps);
+    later(60_000);
+    await retryPending(deps);
+    later(60_000);
+    await retryPending(deps);
+    const sent = hedge.calls.filter((call) => call.argv[2] === "run").map((call) => JSON.parse(call.input!));
+    expect(sent.map((request) => request.replay)).toEqual([undefined, true, undefined]);
+  });
+
+  test("on a box, a launch an older hub sent before it stopped checks the new box's room on the retry", async () => {
+    const hedge = processes((argv) => {
+      if (argv.slice(1).join(" ") === "box spawn") return { code: 0, stdout: "box-9 env-box-9\n" };
+      if (argv[2] === "run") return { code: 0, stdout: `${JSON.stringify({ threadId: "thread-on-box" })}\n` };
+      return undefined;
+    });
+    const { deps, later } = rig([]);
+    mkdirSync(dirname(deps.statePath), { recursive: true });
+    writeFileSync(deps.statePath, readFileSync(join(import.meta.dir, "fixtures/box-launch-at-call-before-dispatch-field.json")));
+    deps.launch = launchOnBox("/opt/fleet-engine/hedge", hedge.run);
+    later(60_000);
+    await retryPending(deps);
+    const sent = hedge.calls.filter((call) => call.argv[2] === "run").map((call) => JSON.parse(call.input!));
+    expect(sent.map((request) => [request.commandId, request.replay])).toEqual([["b833f4bc-7057-4f66-816b-4feb20850732", undefined]]);
+  });
+
   test("on a box, a launch whose answer was lost all day starts again when the owner marks it more than 31 days later", async () => {
     let fixed = false;
     const hedge = processes((argv) => {
