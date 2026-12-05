@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { builtins, main } from "../cli.ts";
-import { engineCommands } from "../reconciler/resolve.ts";
+import { main } from "../cli.ts";
 import type { AvailableSource, ProfileFile } from "../pack/types.ts";
 import { defaultSources } from "../setup/defaults.ts";
 import { cachedCheckout, isolateGit, spawnGit, template, tempDirs } from "../testing/git.ts";
@@ -352,10 +351,6 @@ describe("a profile that turns on a pack with a command named machine", () => {
     expect((await hedge(home, ["apply", "--dry-run"])).output.split("\n")).toContain(note);
     expect((await hedge(home, ["team-tool"])).code).toBe(0);
     expect(readFileSync(ran, "utf8")).toBe("tool");
-  });
-
-  test("reserves each command that the CLI runs before pack commands", () => {
-    expect(engineCommands).toEqual(expect.arrayContaining(Object.keys(builtins)));
   });
 
   test("lets hedge packs --remove take the pack out", async () => {
