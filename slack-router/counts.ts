@@ -6,7 +6,7 @@ const emptyTally = (): Tally => ({ received: {}, duplicates: 0, routed: 0, repla
 
 export type Counts = ReturnType<typeof createCounts>;
 
-export function createCounts(now: () => number, log: (line: string) => void) {
+export function createCounts(now: () => number, log: (line: string) => unknown) {
   let tally = emptyTally();
   let hourStart = Math.floor(now() / hour) * hour;
   const flushFinishedHour = () => {
@@ -16,7 +16,7 @@ export function createCounts(now: () => number, log: (line: string) => void) {
     tally = emptyTally();
     hourStart = currentHour;
     try {
-      log(JSON.stringify(finished));
+      void Promise.resolve(log(JSON.stringify(finished))).catch(() => undefined);
     } catch {
       return;
     }

@@ -4,7 +4,7 @@ import { createHubConnections, type HubSocketData } from "./hub-connection.ts";
 import { createRoutes } from "./routes.ts";
 
 export type Every = (intervalMs: number, run: () => void) => () => void;
-export type RouterOptions = { signingSecret: string; credentialKey: string; now: () => number; every: Every; log: (line: string) => void };
+export type RouterOptions = { signingSecret: string; credentialKey: string; now: () => number; every: Every; log: (line: string) => unknown };
 
 export const sweepIntervalMs = 60_000;
 export const minimumCredentialKeyLength = 32;

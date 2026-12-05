@@ -24,6 +24,7 @@ export function createRoutes(now: () => number, counts: Counts) {
   const sendOutstanding = (route: Route) => {
     const { socket } = route;
     if (!socket || route.waitsForDrain) return;
+    dropExpired(route);
     for (const outstanding of route.buffer) {
       if (outstanding.sentOn === socket) continue;
       const result = sendFrame(socket, outstanding.frame);
@@ -53,7 +54,6 @@ export function createRoutes(now: () => number, counts: Counts) {
         previous.close(supersedes ? 1000 : 4000, supersedes ? "superseded" : "replaced");
       }
       greet();
-      dropExpired(route);
       sendOutstanding(route);
       return "attached";
     },
