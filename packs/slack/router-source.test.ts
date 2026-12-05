@@ -75,7 +75,6 @@ function fakeTime() {
       return () => void timers.splice(timers.indexOf(timer) >>> 0, 1);
     },
     sleep: (ms: number) => new Promise<void>((resolve) => (timers.push({ due: time + ms, run: resolve }), waiters.splice(0).forEach((wake) => wake()))),
-    asleep: () => timers.some((timer) => timer.interval === undefined),
     async sleeping() {
       while (!timers.some((timer) => timer.interval === undefined)) await new Promise<void>((wake) => waiters.push(wake));
     },
@@ -92,6 +91,19 @@ function fakeTime() {
       time = target;
     },
   };
+}
+
+function countedSockets() {
+  const Real = globalThis.WebSocket;
+  let made = 0;
+  globalThis.WebSocket = class extends Real {
+    constructor(...args: ConstructorParameters<typeof WebSocket>) {
+      super(...args);
+      if (new URL(String(args[0])).pathname === "/hub") made += 1;
+    }
+  } as typeof WebSocket;
+  stops.push(() => (globalThis.WebSocket = Real));
+  return () => made;
 }
 
 function longestBackoff() {
@@ -154,6 +166,7 @@ describe("the hub's connection to the router, in shadow", () => {
     const time = fakeTime();
     longestBackoff();
     const { deps, stop } = listenDeps(home, router, slack.base, log, { sleep: time.sleep });
+    const made = countedSockets();
     const running = listen(deps);
     await log.until(connected);
     slack.failing.set("reactions.get", "internal_error");
@@ -163,7 +176,8 @@ describe("the hub's connection to the router, in shadow", () => {
     expect(log.lines.filter(connectedLine)).toHaveLength(1);
     slack.failing.delete("reactions.get");
     time.advance(999);
-    expect(time.asleep()).toBe(true);
+    await Bun.sleep(0);
+    expect(made()).toBe(1);
     expect(log.lines.filter(connectedLine)).toHaveLength(1);
     time.advance(1);
     await log.until((lines) => lines.some((line) => line.includes("would start")));
@@ -509,12 +523,13 @@ describe("the hub's connection to a router that misbehaves", () => {
     const time = fakeTime();
     longestBackoff();
     const { deps, stop } = await followDeps(router.router, { sleep: time.sleep, admit: async () => Promise.reject(new Error("Slack failed")) });
+    const made = countedSockets();
     const following = followRouter(deps);
     for (const [index, wait] of [1_000, 2_000, 4_000].entries()) {
       await time.sleeping();
       time.advance(wait - 1);
-      expect(time.asleep()).toBe(true);
-      expect(router.opened()).toBe(index + 1);
+      await Bun.sleep(0);
+      expect([made(), router.opened()]).toEqual([index + 1, index + 1]);
       time.advance(1);
       await router.until(() => router.opened() === index + 2);
     }
@@ -535,13 +550,14 @@ describe("the hub's connection to a router that misbehaves", () => {
     const time = fakeTime();
     longestBackoff();
     const { deps, stop, log } = await followDeps(router.router, { now: time.now, every: time.every, sleep: time.sleep });
+    const made = countedSockets();
     const following = followRouter(deps);
     for (const [index, wait] of [1_000, 2_000, 4_000].entries()) {
       await time.sleeping();
       expect(log.lines.filter(connectedLine)).toHaveLength(index + 1);
       time.advance(wait - 1);
-      expect(time.asleep()).toBe(true);
-      expect(router.opened()).toBe(index + 1);
+      await Bun.sleep(0);
+      expect([made(), router.opened()]).toEqual([index + 1, index + 1]);
       time.advance(1);
       await router.until(() => router.opened() === index + 2);
     }
@@ -553,8 +569,8 @@ describe("the hub's connection to a router that misbehaves", () => {
     router.closeLast();
     await time.sleeping();
     time.advance(999);
-    expect(time.asleep()).toBe(true);
-    expect(router.opened()).toBe(4);
+    await Bun.sleep(0);
+    expect([made(), router.opened()]).toEqual([4, 4]);
     time.advance(1);
     await router.until(() => router.opened() === 5);
     stop.abort();
