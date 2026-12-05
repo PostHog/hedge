@@ -4,8 +4,8 @@ const userScopes = ["channels:history", "channels:read", "groups:history", "grou
 
 function slackAppManifest(routerUrl: string) {
   const input = routerUrl.trim();
-  const base = /^https:\/\/[^/\\?#@]+\/?$/i.test(input) ? URL.parse(input) : null;
-  if (base?.protocol !== "https:") throw new Error("the router URL must be an https origin, such as https://router.example");
+  const base = /^https:\/\/[a-z0-9.-]+(:[0-9]+)?\/?$/i.test(input) ? URL.parse(input) : null;
+  if (base?.protocol !== "https:") throw new Error("the router URL must be an https origin, such as https://router.example, with a DNS name and an optional port");
   return {
     display_information: { name: "Hedge", description: "Passes your Slack reactions and mentions to your own Hedge hub." },
     features: { bot_user: { display_name: "Hedge", always_online: false } },
