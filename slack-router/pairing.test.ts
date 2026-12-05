@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { Window } from "happy-dom";
 import { startFakeSlackApi } from "./fake-slack.ts";
-import { connectPairedHub, createHubKeys, openSealedToken, startTestRouter, TestHub, type TestRouter } from "./test-hub.ts";
+import { connectPairedHub, createHubKeys, openSealedToken, signNonce, startTestRouter, TestHub, type TestRouter } from "./test-hub.ts";
 import { fromBase64Url, toBase64Url } from "./wire.ts";
 
 const started: TestRouter[] = [];
@@ -406,7 +406,11 @@ describe("the exchange with Slack", () => {
     const one = router();
     const keys = await createHubKeys();
     const hub = await TestHub.connect(one.router.url, { ...keys, encryptionKey: toBase64Url(new Uint8Array([...fromBase64Url(keys.encryptionKey), 0])) });
-    const registered = await hub.register("laptop").catch(async () => ({ type: "closed", close: await hub.closed }) as const);
+    const frameOrClose = () => hub.next().catch(async () => ({ type: "closed", close: await hub.closed }) as const);
+    hub.send({ type: "hello", register: { signingKey: hub.keys.signingKey, encryptionKey: hub.keys.encryptionKey, label: "laptop" } });
+    const challenge = await frameOrClose();
+    if (challenge.type === "challenge") hub.send({ type: "proof", signature: await signNonce(hub.keys, challenge.nonce) });
+    const registered = challenge.type === "challenge" ? await frameOrClose() : challenge;
     const signInOutcome = async (signInUrl: string) => {
       const { page, code } = await signIn(one, new URL(signInUrl).searchParams.get("state") ?? "");
       const frame = await hub.next();
