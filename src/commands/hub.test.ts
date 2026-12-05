@@ -166,8 +166,8 @@ describe("hedge hub here places a first hub", () => {
   });
 
   const mayHold = (profile: string, range = "origin/main..HEAD") => `The push failed, but the remote may hold the commit anyway, because git can report a failure after the remote takes a push. ${profile} holds a commit that names hub-1 the hub. See it with git -C ${profile} log ${range}.`;
-  const rerun = "run hedge hub here again: it pulls the remote, then either names the commits the remote lacks and how to drop them before one more run, or says to run hedge apply when the remote names the hub already";
-  const waysOut = (profile: string, range = "origin/main..HEAD") => `${mayHold(profile, range)} Then take one of two ways out: ${rerun}; or fix what stopped the push, push the commit with git -C ${profile} push, and run hedge apply, which saves the hub role. When the remote has changes that ${profile} lacks, take the first way: its rerun checks the hub again, and a pull would not.`;
+  const drop = (profile: string) => `drop the commit with git -C ${profile} reset --keep @{upstream}, which also takes its changes out of the files, and run hedge hub here again, which pulls the remote and checks the hub again`;
+  const waysOut = (profile: string, range = "origin/main..HEAD") => `${mayHold(profile, range)} Then take one of two ways out: ${drop(profile)}; or fix what stopped the push, push the commit with git -C ${profile} push, and run hedge apply, which saves the hub role. When the remote has changes that ${profile} lacks, take the first way: its rerun checks the hub again, and a pull would not.`;
   const namedNotHub = (profile: string) => `✗ The profile names hub-1 the hub already, and this machine's file does not hold the hub role. If this is hub-1 and a hedge hub here stopped after its push, run hedge apply; it saves the role. The pull brought ${profile} up to date, and nothing else changed.`;
 
   const failTrackingRefUpdate = (profile: string) => {
@@ -238,13 +238,14 @@ describe("hedge hub here places a first hub", () => {
     expect(machineFile()).toMatchObject({ name: "hub-1", role: "hub" });
   });
 
-  test("a push that the remote takes before git reports a failure: running hedge hub here again pulls and points to hedge apply, which places the hub", async () => {
+  test("a push that the remote takes before git reports a failure: dropping the commit and running hedge hub here again pulls it back and points to hedge apply, which places the hub", async () => {
     const { home, remote, profile, hedge, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
     failTrackingRefUpdate(profile);
     expect((await hedge(["hub", "here"])).code).toBe(1);
     const commit = await spawnGit(profile, "rev-parse", "HEAD");
     rmSync(join(profile, ".git/hooks/reference-transaction"));
 
+    await spawnGit(profile, "reset", "-q", "--keep", "@{upstream}");
     expect(await hedge(["hub", "here"])).toEqual({ code: 1, output: `✗ The profile names hub-1 the hub already, and this machine's file does not hold the hub role. If this is hub-1 and a hedge hub here stopped after its push, run hedge apply; it saves the role. The pull brought ${profile} up to date, and nothing else changed.` });
     expect(await spawnGit(profile, "rev-parse", "HEAD")).toBe(commit);
     expect((await hedge(["apply"])).code).toBe(0);
