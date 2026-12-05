@@ -139,10 +139,8 @@ export async function handleTrigger(trigger: Trigger, deps: TriggerDeps): Promis
         if (!entry) return false;
         if (outcome.claim) entry.claim = outcome.claim;
         else if (outcome.answered) delete entry.claim;
-        if (outcome.reachedT3) {
-          entry.reachedT3 = true;
-          delete entry.unanswered;
-        } else if (outcome.unanswered) delete entry.reachedT3;
+        if (outcome.reachedT3) entry.reachedT3 = true;
+        else if (outcome.unanswered) delete entry.reachedT3;
         if (entry.told) return false;
         entry.told = true;
         return true;
@@ -218,19 +216,22 @@ async function markGone(trigger: Trigger, deps: TriggerDeps): Promise<string | u
   }
 }
 
-function markSent(key: string, deps: TriggerDeps, sent: boolean, launching?: Trigger): boolean {
+function markSent(key: string, deps: TriggerDeps, sent: boolean, launching?: Trigger): Pending | undefined {
   return updateState(deps.statePath, (state) => {
     const entry = state.pending[key];
-    if (!entry) return false;
-    if (launching && entry.trigger.seen !== launching.seen) return false;
-    if (sent) entry.dispatched = true;
-    else {
+    if (!entry) return undefined;
+    if (launching && entry.trigger.seen !== launching.seen) return undefined;
+    if (sent) {
+      if (entry.unanswered) delete entry.reachedT3;
+      delete entry.unanswered;
+      entry.dispatched = true;
+    } else {
       delete entry.dispatched;
       if (entry.next) [entry.trigger, entry.since] = [entry.next, entry.nextSince ?? deps.now()];
       delete entry.next;
       delete entry.nextSince;
     }
-    return true;
+    return { ...entry };
   });
 }
 
@@ -246,7 +247,7 @@ async function forget(key: string, deps: TriggerDeps, keepAsHandled = false) {
 
 type Outcome = { started: Started; name: string; thread?: string; incident: boolean } | { failed: string; thread?: string; claim?: Claim; reachedT3?: true; unanswered?: true; answered?: true } | { gone: string };
 
-async function start(trigger: Trigger, key: string, { commandId, claim, reachedT3, unanswered, dispatched }: Pending, deps: TriggerDeps): Promise<Outcome> {
+async function start(trigger: Trigger, key: string, { commandId, claim, reachedT3, dispatched }: Pending, deps: TriggerDeps): Promise<Outcome> {
   const waiting = await markGone(trigger, deps);
   if (waiting) return { gone: waiting };
   const first = (await deps.slack("conversations.replies", { channel: trigger.channel, ts: trigger.ts, limit: "1" })).messages?.[0] as Message | undefined;
@@ -266,8 +267,9 @@ async function start(trigger: Trigger, key: string, { commandId, claim, reachedT
   const incident = isIncident(message, deps.owner);
   const gone = await markGone(trigger, deps);
   if (gone) return { gone };
-  if (!markSent(key, deps, true, trigger.mark ? trigger : undefined) && trigger.mark) return { gone: "the owner marked a newer revision of the message" };
-  const launched = await deps.launch({ title: name, prompt: prompt(deps.owner, trigger, message.text ?? "", permalink, context), commandId, claim, replay: unanswered ? undefined : reachedT3, ...(incident ? { modelRole: incidentRole } : {}) });
+  const sending = markSent(key, deps, true, trigger.mark ? trigger : undefined);
+  if (!sending && trigger.mark) return { gone: "the owner marked a newer revision of the message" };
+  const launched = await deps.launch({ title: name, prompt: prompt(deps.owner, trigger, message.text ?? "", permalink, context), commandId, claim, replay: sending?.reachedT3, ...(incident ? { modelRole: incidentRole } : {}) });
   if ("failed" in launched && !launched.reachedT3 && !launched.unanswered && !reachedT3 && !dispatched) markSent(key, deps, false);
   return "failed" in launched ? { failed: launched.failed, thread, claim: launched.claim, reachedT3: launched.reachedT3, unanswered: launched.unanswered, answered: true } : { started: launched, name, thread, incident };
 }
