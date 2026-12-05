@@ -107,10 +107,21 @@ test("hedge peers plan and hedge ssh-tunnels plan on the hub leave out a member 
   expect(await hubCommand("ssh-tunnels", "plan", unrecorded)).toBe("laptop: SSH tunnel planned\nnode-1: SSH tunnel planned\nexit 0");
 });
 
-test("a Mac hub and a profile without members keep every name the hub's work reads", () => {
-  const macHub = machineWith({ schema: 1, role: "devbox", name: "node-1" }, { hub: "my-mac", devboxes: ["my-mac", "node-1"], systems: { "my-mac": "darwin" } });
-  expect(withoutMacNodes(["my-mac", "node-1"], macHub.env)).toEqual(["my-mac", "node-1"]);
-  expect(withoutMacNodes(["laptop"], machineWith({ schema: 1, role: "hub" }).env)).toEqual(["laptop"]);
+test("hedge peers plan and hedge ssh-tunnels plan keep every member when only the hub is recorded as darwin, or the profile has no hub and no records", async () => {
+  const macHub = JSON.stringify({ schema: 1, packs: ["hub"], hub: "hub-1", devboxes: ["hub-1", "node-1", "laptop"], systems: { "hub-1": "darwin" } });
+  const bare = JSON.stringify({ schema: 1, packs: ["hub"], devboxes: ["laptop", "node-1"] });
+  expect(await hubCommand("peers", "plan", macHub)).toBe("Peer access plan: node-1, laptop\nexit 0");
+  expect(await hubCommand("ssh-tunnels", "plan", macHub)).toBe("node-1: SSH tunnel planned\nlaptop: SSH tunnel planned\nexit 0");
+  expect(await hubCommand("peers", "plan", bare)).toBe("Peer access plan: laptop, node-1\nexit 0");
+  expect(await hubCommand("ssh-tunnels", "plan", bare)).toBe("laptop: SSH tunnel planned\nnode-1: SSH tunnel planned\nexit 0");
+});
+
+test("a Mac member whose profile is caught half-written gets an error from the transport choice, never no hub, which would keep the Coder tunnel", () => {
+  const { home, env } = machineWith({ schema: 1, role: "mac", name: "laptop" }, macBesideHub);
+  expect(macNode(home, env, "some-host")).toBe("hub-1");
+  writeFileSync(join(env.HEDGE_PROFILE_DIR!, "hedge.json"), JSON.stringify(macBesideHub).slice(0, 30));
+  expect(() => macNode(home, env, "some-host")).toThrow("JSON Parse error");
+  expect(() => withoutMacNodes(["laptop", "node-1"], env)).toThrow("JSON Parse error");
 });
 
 test("a profile caught half-written stops hedge hub-tunnel before it touches the agent, and stops the hub's plans as on the base", async () => {

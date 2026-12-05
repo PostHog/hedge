@@ -550,8 +550,7 @@ export async function list(coder: BoxCoder, here: Machine): Promise<number> {
   return 0;
 }
 
-async function refreshOne(coder: BoxCoder, here: Machine, box: string, warm: string): Promise<boolean> {
-  const peers = peersFor(here);
+async function refreshOne(coder: BoxCoder, here: Machine, box: string, warm: string, peers: string[]): Promise<boolean> {
   const entry = registry.recorded(poolPath(here))[box];
   if (!entry || !registry.pooled(poolPath(here)).includes(box)) return true;
   const live = await liveBox(coder, box);
@@ -587,11 +586,12 @@ export async function refreshPool(coder: BoxCoder, here: Machine): Promise<numbe
   const boxes = registry.pooled(poolPath(here));
   const recycle = recycleScript(here.settings.keepDirs);
   const warm = here.settings.warmCommand ? `{\n${recycle}\n} && ${here.settings.warmCommand}` : recycle;
+  const peers = peersFor(here);
   const results = await Promise.all(boxes.map(async (box) => {
     const unlock = await tryLockBox(here.home, box);
     if (!unlock) return here.print(busyLine(box)), true;
     try {
-      return await unlock.during(() => refreshOne(coder, here, box, warm));
+      return await unlock.during(() => refreshOne(coder, here, box, warm, peers));
     } finally {
       unlock();
     }
