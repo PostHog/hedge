@@ -9,6 +9,8 @@ const readers = new Set(["cat", "head", "tail", "less", "more", "grep", "rg", "j
 const isLedger = (text: string) => text.split(/[\s;&|<>'"`()=]+/).some((word) => basename(word) === "decisions.jsonl" || basename(word) === "decisions.lock" || word.split("/").includes("mode-ledger"));
 const setsGuard = (arg: string) => /^guards\.[^=\s]*=/.test(arg);
 const launchers = new Set(["hedge", "fleet"]);
+const proseOptions = new Set(["--question", "--answer", "--rejected", "--reason", "--words", "--message", "--condition"]);
+const operands = (args: string[]) => args.filter((_, index) => !proseOptions.has(args[index - 1] ?? ""));
 const sshValueOptions = new Set("BbcDEeFIiJLlmOoPpQRSWw");
 const remoteDepth = 4;
 type Words = { args: string[]; loose: (index: number) => boolean };
@@ -64,8 +66,8 @@ function writesLedger(command: Command, depth = 0): boolean {
     const remote = remoteCommands(command, depth);
     return remote === undefined ? args.some(isLedger) : sshParts(args).local.some(isLedger) || remote.some((each) => writesLedger(each, depth + 1));
   }
-  const { cli, decision } = hedgeWords(command);
-  return !readers.has(basename(name)) && (isLedger(chdir ?? "") || (!cli && !decision && args.some(isLedger)));
+  const hedge = Object.values(hedgeWords(command)).length > 0;
+  return !readers.has(basename(name)) && (isLedger(chdir ?? "") || (hedge ? operands(args) : args).some(isLedger));
 }
 
 const changesGuard = ({ name, args }: Command) => launchers.has(basename(name)) && args.some((arg, index) => setsGuard(arg) && (args[0] === "set" || args[index - 1] === "--set"));

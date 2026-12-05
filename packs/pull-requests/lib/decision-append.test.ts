@@ -120,6 +120,14 @@ test("a holder whose decisions.lock was replaced on disk writes nothing, since a
   expect(rows(home)).toBe(jsonl([voidOf(1)]));
 });
 
+test("a local append of a batch with one event the reader would drop writes none of the batch", async () => {
+  const home = temp.make("hedge-ledger-");
+  await localLedger(home).append(voidOf(1));
+  const gate: LedgerEvent = { type: "gate", repository: "example/product", pr: 0, commit: "a".repeat(40), passed: true, machine: "node", at: "2026-10-25T09:00:00.000Z" };
+  await expect(localLedger(home).append(voidOf(2), gate)).rejects.toThrow("event 2 of 2 is not a whole decision ledger event. Nothing was written");
+  expect(rows(home)).toBe(jsonl([voidOf(1)]));
+});
+
 const appendSent = (home: string, stdin: string, count: string) => decisionCommand(["append", "--events", count], { home, cwd: home, env: { HEDGE_SETTINGS: "{}" }, print: () => {}, stdin: async () => stdin });
 
 for (const [what, plant, refusal] of [

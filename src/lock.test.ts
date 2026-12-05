@@ -33,6 +33,22 @@ test("a lock file replaced while held leaves its holder off the path, and the ne
   tryLock(path)!.release();
 });
 
+test("a lock file replaced between its open and its flock is opened again, and the lock taken is the file now at the path", () => {
+  const dir = temp.make("hedge-lock-");
+  const path = join(dir, "held.lock");
+  let opens = 0;
+  const held = tryLock(path, () => {
+    if (opens++ > 0) return;
+    writeFileSync(join(dir, "replacement"), "");
+    renameSync(join(dir, "replacement"), path);
+  })!;
+  expect(opens).toBe(2);
+  expect(held.atPath()).toBe(true);
+  expect(tryLock(path)).toBeUndefined();
+  held.release();
+  tryLock(path)!.release();
+});
+
 function fakeClock(onSleep: (now: number) => void = () => {}) {
   let now = 0;
   return { now: () => now, sleep: async (ms: number) => { now += ms; onSleep(now); }, at: () => now };

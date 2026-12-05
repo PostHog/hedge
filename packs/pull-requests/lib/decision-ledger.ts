@@ -164,6 +164,8 @@ function writeAll(file: number, text: string) {
 export function appendUnder(held: LedgerHeld, events: LedgerEvent[]) {
   if (!held[holding]()) throw new Error("appendUnder needs the decisions.lock that withLedgerLock still holds at its path, so nothing was written");
   if (!events.length) return;
+  const unwritable = events.findIndex((event) => !writableEvent(event));
+  if (unwritable >= 0) throw new Error(`event ${unwritable + 1} of ${events.length} is not a whole decision ledger event. Nothing was written`);
   const file = openLedger(held.path);
   try {
     if (!fstatSync(file).isFile()) throw new Error(`${held.path} is not a regular file`);

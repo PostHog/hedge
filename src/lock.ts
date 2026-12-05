@@ -34,11 +34,12 @@ function stillAtPath(fd: number, path: string): boolean {
  * Takes an exclusive flock on the file at path without waiting.
  * The kernel drops the lock when its process ends, so a dead holder never blocks the next run.
  */
-export function tryLock(path: string): Held | undefined {
+export function tryLock(path: string, opened: () => void = () => {}): Held | undefined {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   libc ??= openLibc();
   for (let attempt = 0; attempt < reopenLimit; attempt++) {
     const fd = openLockFile(path);
+    opened();
     let kept = false;
     try {
       if (libc.symbols.flock(fd, exclusive | noWait) !== 0) return undefined;
