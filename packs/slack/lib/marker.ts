@@ -49,7 +49,7 @@ export async function confirmed({ channel, ts, mark }: Marked, owner: Owner, pai
     const marked = (message.reactions ?? []).some((reaction) => withoutSkinTone(String(reaction.name ?? "")) === mark.emoji && (reaction.users ?? []).includes(paired.user));
     if (!marked) return undefined;
     if (mark.emoji === owner.captureEmoji) return { kind: "capture", seen, revision };
-    if (editedSince) return undefined;
+    if (editedSince || (message.edited && message.user !== paired.user)) return undefined;
     return { kind: message.user === paired.user ? "message" : "reaction", seen, revision };
   } catch (error) {
     if (goneFromSlack.test((error as Error).message)) return undefined;

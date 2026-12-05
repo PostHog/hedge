@@ -22,7 +22,7 @@ export type Capture = (input: { source: string; material: string; canvases: stri
 export type Route = { host: string; id: string; title: string; message: string };
 export type Shared = { sent: (Route & { link?: string })[]; failed: { route: Route; error: string }[] };
 export type Share = (note: { title: string; url: string; text: string }, sentBefore: Route[]) => Promise<Shared>;
-type Pending = { trigger: Trigger; since: number; commandId: string; told?: true; claim?: Claim; reachedT3?: true; next?: Trigger };
+type Pending = { trigger: Trigger; since: number; commandId: string; told?: true; claim?: Claim; reachedT3?: true; next?: Trigger; nextSince?: number };
 type Followed = { channel: string; threadTs: string; latestTs: string; failures: number; wisprLookAt?: number; shared?: Route[]; marks?: string[]; markedBy?: string };
 type WisprLook = "plan" | "keep" | "drop";
 type State = { handled: Record<string, number>; pending: Record<string, Pending>; followed: Record<string, Followed>; next?: number };
@@ -71,12 +71,17 @@ function newer(candidate: Trigger, held: Trigger): boolean {
   return mine !== theirs ? mine > theirs : Number(candidate.mark?.at) >= Number(held.mark?.at);
 }
 
-function pin(held: Pending, trigger: Trigger) {
+function pin(held: Pending, trigger: Trigger, now: number) {
   if (!newer(trigger, held.next ?? held.trigger)) return;
   if (!held.reachedT3 || held.trigger.seen === trigger.seen) {
+    if (held.trigger.seen !== trigger.seen) held.since = now;
     held.trigger = trigger;
     delete held.next;
-  } else held.next = trigger;
+    delete held.nextSince;
+  } else {
+    held.nextSince = held.next?.seen === trigger.seen ? (held.nextSince ?? now) : now;
+    held.next = trigger;
+  }
 }
 
 function ownAppHolds(state: State, { channel, ts, kind }: Trigger, now: number): boolean {
@@ -92,7 +97,7 @@ export function admitTrigger(trigger: Marked & Confirmed, deps: TriggerDeps): bo
   const now = deps.now();
   return updateState(deps.statePath, (state) => {
     const held = state.pending[key];
-    if (held?.trigger.mark && sameOwner(held.trigger.mark, trigger.mark)) pin(held, trigger);
+    if (held?.trigger.mark && sameOwner(held.trigger.mark, trigger.mark)) pin(held, trigger, now);
     if (held || recent(state.handled[key], now) || Object.values(state.followed).some((entry) => entry.marks?.includes(key))) return false;
     if (ownAppHolds(state, trigger, now)) return false;
     delete state.handled[key];
@@ -214,8 +219,9 @@ function markSent(key: string, deps: TriggerDeps, sent: boolean, launching?: Tri
     if (sent) entry.reachedT3 = true;
     else {
       delete entry.reachedT3;
-      if (entry.next) entry.trigger = entry.next;
+      if (entry.next) [entry.trigger, entry.since] = [entry.next, entry.nextSince ?? deps.now()];
       delete entry.next;
+      delete entry.nextSince;
     }
     return true;
   });
@@ -326,6 +332,8 @@ async function captureThread(channel: string, threadTs: string, capture: Capture
       ...(files.length ? ["", "Files in the thread:", ...files.map((file) => `- ${[file.id, file.filetype, file.title, file.permalink].filter(Boolean).join(" ")}`)] : []),
     ].join("\n");
     const canvases = [...new Set(files.filter((file) => file.filetype === "canvas" || file.filetype === "quip").map((file) => file.id!))].slice(0, 10);
+    const gone = from?.mark ? await markGone(from, deps) : undefined;
+    if (gone) throw new Error(gone);
     const saved = await capture({ source: permalink, material, canvases, startedAt: new Date(Number(threadTs) * 1000).toISOString() });
     deps.log(`${key}: ${saved.updated ? "updated" : "saved"} ${saved.path}`);
     const latestTs = messages.reduce((latest, message) => (Number(message.ts) > Number(latest) ? message.ts : latest), threadTs);
@@ -343,12 +351,13 @@ async function captureThread(channel: string, threadTs: string, capture: Capture
   }
 }
 
-let syncing = false;
+const syncing = new Set<string>();
 
 export async function syncFollowed(deps: TriggerDeps, follows: "all" | "unowned" = "all"): Promise<void> {
   const capture = deps.capture;
-  if (!capture || syncing) return;
-  syncing = true;
+  const role = JSON.stringify([deps.statePath, deps.paired ? "paired" : "own", follows]);
+  if (!capture || syncing.has(role)) return;
+  syncing.add(role);
   try {
     for (const [key, inspected] of Object.entries(readState(deps.statePath).followed)) {
       const { channel, threadTs, latestTs, wisprLookAt, markedBy } = inspected;
@@ -373,6 +382,8 @@ export async function syncFollowed(deps: TriggerDeps, follows: "all" | "unowned"
         continue;
       }
       if (newest <= Number(latestTs) || deps.now() - newest * 1000 < quietFor) continue;
+      const current = readState(deps.statePath).followed[key];
+      if (!current || current.markedBy !== markedBy) continue;
       try {
         const saved = await captureThread(channel, threadTs, capture, deps, "keep");
         if (wisprLookAt && hasWispr(saved)) await tellWispr(channel, threadTs, saved, deps);
@@ -392,7 +403,7 @@ export async function syncFollowed(deps: TriggerDeps, follows: "all" | "unowned"
       }
     }
   } finally {
-    syncing = false;
+    syncing.delete(role);
   }
 }
 
