@@ -1,6 +1,6 @@
 import { readFileSync, readlinkSync } from "node:fs";
 import { join } from "node:path";
-import { pinnedT3Environment, t3Home } from "./launcher.ts";
+import { pinnedT3Environment } from "./launcher.ts";
 import type { T3Rpc, T3Server } from "./port.ts";
 
 type Runtime = { pid: number; origin: string };
@@ -60,7 +60,7 @@ async function serverCli(pid: number): Promise<Cli | undefined> {
 function runCli(cli: Cli, home: string, platform: NodeJS.Platform, argv: string[]) {
   const onMac = platform === "darwin";
   const env = onMac ? pinnedT3Environment(home, Bun.env) : Bun.env;
-  return capture([cli.command, ...cli.args, ...argv], cli.args.length ? { ...env, ELECTRON_RUN_AS_NODE: "1" } : env, onMac ? t3Home(home) : undefined);
+  return capture([cli.command, ...cli.args, ...argv], cli.args.length ? { ...env, ELECTRON_RUN_AS_NODE: "1" } : env, onMac ? "/" : undefined);
 }
 
 async function issueSession(cli: Cli, home: string, platform: NodeJS.Platform) {

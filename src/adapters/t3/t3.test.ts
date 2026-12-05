@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ConfigEntry, ModelRow, Owned, PackJob, Plan, T3ProjectScript } from "../../pack/types.ts";
 import { apply, check } from "../../reconciler/apply.ts";
@@ -1617,6 +1617,20 @@ describe("T3 on a Mac", () => {
     expect(calledIn(join(home, ".t3/userdata"))).toEqual([`project add ${home}/code`]);
     expect([existsSync(join(home, ".t3/dev")), existsSync(join(other, ".t3/userdata")), existsSync(join(leaked, ".t3"))]).toEqual([false, false, false]);
     expect(report.findings).not.toContainEqual(cannotAdd);
+  });
+
+  test("adds a relative project folder as the folder Hedge runs in names, though the launcher runs from /", async () => {
+    const home = homeWithCode();
+    appLauncherFor(join(home, ".t3"), appCli(temp.make("app-")));
+    const before = process.cwd();
+    process.chdir(home);
+    try {
+      const report = await apply(plan("darwin", [], [job("code")]), { home, adapters: [adapterWith(realRunner({ PATH: "/usr/bin:/bin" }))] });
+      expect(report.actions).toContainEqual({ target: "t3 project code", operation: "create" });
+    } finally {
+      process.chdir(before);
+    }
+    expect(calledIn(join(home, ".t3/userdata"))).toEqual([`project add ${realpathSync(home)}/code`]);
   });
 
   test("without the app's launcher in the home, runs no t3 from PATH and says it cannot add the project", async () => {

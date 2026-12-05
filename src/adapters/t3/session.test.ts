@@ -52,9 +52,9 @@ test.if(process.platform === "linux")("on a Mac, issues and revokes the session 
       else process.env[name] = value;
     }
   }
-  const pinned = `T3CODE_HOME=${stub.home}/.t3 dev=none cwd=${stub.home}/.t3`;
+  const pinned = `T3CODE_HOME=${stub.home}/.t3 dev=none cwd=/`;
   const kept = `T3CODE_HOME=/elsewhere/.t3 dev=http://127.0.0.1:5733 cwd=${process.cwd()}`;
-  expect(await stub.cliEnvironments()).toEqual([pinned, pinned, kept, kept]);
+  expect(await stub.cliEnvironments()).toEqual([`auth session issue ${pinned}`, `auth session revoke ${pinned}`, `auth session issue ${kept}`, `auth session revoke ${kept}`]);
 });
 
 test("rejects calls at once after T3 closes the connection, rather than waiting for the timeout", async () => {

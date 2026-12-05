@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 
 import { join } from "node:path";
 import { tempDirs } from "../testing/git.ts";
 import { localMachine, realMachine } from "./commands.ts";
-import { t3HomeGuard } from "./devbox.ts";
+import { addressHere } from "./devbox.ts";
 
 const temp = tempDirs();
 afterEach(() => temp.cleanup());
@@ -63,8 +63,6 @@ const leaky = (home: string, leaked: string, path = "/usr/bin:/bin") => ({ HOME:
 
 const callsIn = (t3HomeDir: string, state = "userdata") => (existsSync(join(t3HomeDir, state, "cli-calls")) ? readFileSync(join(t3HomeDir, state, "cli-calls"), "utf8").split("\n").filter(Boolean) : []);
 
-const readRuntime = ["sh", "-c", `${t3HomeGuard} cat "\${T3CODE_HOME:-$HOME/.t3}/userdata/server-runtime.json"`];
-
 test("on a Mac, the machine's t3 commands and T3 home reads reach this home's T3 Code, past a linked launcher, a space in the home, and a leaked T3 home and dev server", async () => {
   const home = temp.make("home with space-");
   const other = temp.make("other-");
@@ -83,9 +81,64 @@ test("on a Mac, the machine's t3 commands and T3 home reads reach this home's T3
   expect(await machine.run(["t3", "pair", "--ttl", "5m"])).toBe(0);
   expect(await machine.start(["t3", "serve"]).exited).toBe(0);
   expect(callsIn(join(home, ".t3"))).toEqual(["environment list --json", "pair --ttl 5m", "serve"]);
-  expect(readFileSync(join(home, ".t3/userdata/cli-folders"), "utf8")).toBe(`${join(home, ".t3")}\n`.repeat(3));
+  expect(readFileSync(join(home, ".t3/userdata/cli-folders"), "utf8")).toBe("/\n".repeat(3));
   expect([existsSync(join(other, ".t3/userdata")), callsIn(leaked), callsIn(leaked, "dev")]).toEqual([false, [], []]);
-  expect(await machine.exec(readRuntime)).toMatchObject({ code: 0, stdout: "this T3\n" });
+});
+
+function connectStandIn(path: string, home: string) {
+  mkdirSync(join(path, ".."), { recursive: true, mode: 0o755 });
+  const body = [
+    "#!/bin/sh",
+    `export T3CODE_HOME="\${T3CODE_HOME:-${home}}"`,
+    'case "$1 $2 $3" in',
+    "  'connect status --json') echo '{\"desired\":true,\"authenticated\":true,\"linked\":true}' ;;",
+    '  \'auth session issue\') echo "{\\"sessionId\\":\\"hedge-1\\",\\"token\\":\\"$(cat "$T3CODE_HOME/token")\\"}" ;;',
+    '  \'auth session revoke\') echo "$4" >> "$T3CODE_HOME/revoked" ;;',
+    "  *) exit 2 ;;",
+    "esac",
+    "",
+  ];
+  writeFileSync(path, body.join("\n"), { mode: 0o755 });
+}
+
+function t3HomeWith(t3HomeDir: string, origin: string, token: string) {
+  mkdirSync(join(t3HomeDir, "userdata"), { recursive: true, mode: 0o755 });
+  writeFileSync(join(t3HomeDir, "userdata/server-runtime.json"), JSON.stringify({ origin, pid: process.pid }));
+  writeFileSync(join(t3HomeDir, "token"), token);
+}
+
+test("on a Mac, the tunnel address comes from this home's T3 server, past a home with a space, a linked launcher, and a leaked T3 home and dev server", async () => {
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (request) => (request.headers.get("authorization") === "Bearer this-home" ? Response.json({ tunnelHostname: "this-mac.example.test" }) : new Response("no", { status: 401 })) });
+  try {
+    const home = temp.make("home with space-");
+    const other = temp.make("other-");
+    const leaked = join(temp.make("leaked-"), ".t3");
+    t3HomeWith(join(home, ".t3"), `http://127.0.0.1:${server.port}`, "this-home");
+    t3HomeWith(leaked, `http://127.0.0.1:${server.port}`, "another-home");
+    connectStandIn(join(other, ".t3/bin/t3"), join(other, ".t3"));
+    mkdirSync(join(home, ".t3/bin"), { recursive: true, mode: 0o755 });
+    symlinkSync(join(other, ".t3/bin/t3"), join(home, ".t3/bin/t3"));
+    const machine = localMachine({ os: "darwin", home, env: leaky(home, leaked) });
+    expect(await addressHere(machine, "hedge machine add")).toEqual({ on: true, address: "https://this-mac.example.test" });
+    expect(readFileSync(join(home, ".t3/revoked"), "utf8")).toBe("hedge-1\n");
+  } finally {
+    await server.stop(true);
+  }
+});
+
+test("on a Mac, runs the launcher a link names as the file system follows it, a linked folder before its ..", async () => {
+  const home = temp.make("home-");
+  const tools = temp.make("tools-");
+  const marking = (path: string, mark: string) => writeFileSync(path, `#!/bin/sh\n/usr/bin/touch '${join(tools, mark)}'\n`, { mode: 0o755 });
+  mkdirSync(join(tools, "versions/2/bin"), { recursive: true, mode: 0o755 });
+  marking(join(tools, "versions/2/t3"), "right");
+  marking(join(tools, "t3"), "wrong");
+  symlinkSync(join(tools, "versions/2/bin"), join(tools, "current"));
+  mkdirSync(join(home, ".t3/bin"), { recursive: true, mode: 0o755 });
+  symlinkSync(`${tools}/current/../t3`, join(home, ".t3/bin/t3"));
+  const machine = localMachine({ os: "darwin", home, env: { HOME: home, PATH: "/usr/bin:/bin" } });
+  expect((await machine.exec(["t3", "--version"])).code).toBe(0);
+  expect([existsSync(join(tools, "right")), existsSync(join(tools, "wrong"))]).toEqual([true, false]);
 });
 
 test("on Linux, the machine runs t3 from PATH with the T3 home and dev server it has, and reads that T3 home", async () => {

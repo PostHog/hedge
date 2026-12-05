@@ -50,7 +50,7 @@ const runningLine = "t3-stub-running";
 
 const fakeCli = `[ $# -eq 0 ] && { echo ${runningLine}; read -r _; exit 0; }
 echo "$*" >> "$(dirname "$0")/cli.log"
-echo "T3CODE_HOME=\${T3CODE_HOME:-unset} dev=\${VITE_DEV_SERVER_URL:-none} cwd=$(pwd)" >> "$(dirname "$0")/cli-env.log"
+echo "$(echo "$*" | grep -o 'auth session [a-z]*') T3CODE_HOME=\${T3CODE_HOME:-unset} dev=\${VITE_DEV_SERVER_URL:-none} cwd=$(pwd)" >> "$(dirname "$0")/cli-env.log"
 case "$*" in
   *"auth session issue"*mcp-client*orchestration:operate*) echo '{"sessionId":"mcp-session","token":"${mcpOperateToken}"}' ;;
   *"auth session issue"*mcp-client*) echo '{"sessionId":"mcp-session","token":"${mcpToken}"}' ;;

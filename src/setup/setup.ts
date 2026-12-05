@@ -342,7 +342,7 @@ function bootstrapStep(terminal: Terminal, has: Machine["has"], platform: SetupO
     async run() {
       const missing = ["git", "gh", "bun"].filter((tool) => !has(tool));
       const launcher = platform === "darwin" ? appLauncherState(home) : undefined;
-      const appProblem = launcher && "problem" in launcher ? `${launcherRefusal[launcher.problem]}, then run hedge setup again.` : undefined;
+      const appProblem = launcher && "problem" in launcher ? `${launcherRefusal(launcher)}, then run hedge setup again.` : undefined;
       if (platform !== "darwin" && !has("t3")) missing.push("t3");
       const problems = [...(missing.length ? [installWithGetSh(missing)] : []), ...(appProblem ? [appProblem] : [])];
       if (problems.length) throw new Error(problems.join(" "));

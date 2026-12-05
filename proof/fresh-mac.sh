@@ -310,12 +310,30 @@ check_app_t3() {
   code=$(logged "$work/triage" in_home "$home" env PATH="$path" T3CODE_HOME="$elsewhere" VITE_DEV_SERVER_URL=http://127.0.0.1:5733 "$home/.local/bin/hedge" triage --print)
   note "exit $code"
   sed 's/^/   called /' "$home/.proof/t3-calls"
-  pinned=" T3CODE_HOME=$home/.t3 dev server: none in $home/.t3"
+  pinned=" T3CODE_HOME=$home/.t3 dev server: none in /"
   if [ "$code" = 0 ] && [ -z "$on_path" ] && grep -q -F -- "- T3 Code: t3 0.0.0 (hedge-proof stand-in for the T3 Code app's launcher)" "$work/triage" \
     && grep -q -F -x -- "app launcher: ~/.t3/bin/t3 --version$pinned" "$home/.proof/t3-calls" && ! grep -q -v -F -- "$pinned" "$home/.proof/t3-calls" && [ ! -e "$elsewhere" ]; then
-    pass "app t3 home" "with no t3 on PATH and another T3 home and dev server in the session, hedge triage ran the app's ~/.t3/bin/t3 in ~/.t3, with T3CODE_HOME=~/.t3 and no dev server on every call, and the other T3 home stayed absent"
+    pass "app t3 home" "with no t3 on PATH and another T3 home and dev server in the session, hedge triage ran the app's ~/.t3/bin/t3 from /, with T3CODE_HOME=~/.t3 and no dev server on every call, and the other T3 home stayed absent"
   else
-    fail "app t3 home" "expected hedge triage to exit 0 and name the app's t3, with every call of ~/.t3/bin/t3 in ~/.t3, with T3CODE_HOME=~/.t3 and no dev server, and no other T3 home; got exit $code"
+    fail "app t3 home" "expected hedge triage to exit 0 and name the app's t3, with every call of ~/.t3/bin/t3 from /, with T3CODE_HOME=~/.t3 and no dev server, and no other T3 home; got exit $code"
+  fi
+}
+
+check_app_t3_acl() {
+  home="$work/home-main"
+  path="$home/.local/bin:$home/.bun/bin:$home/.proof/bin:$base_path"
+  : >"$home/.proof/t3-calls"
+  chmod +a "everyone allow write" "$home/.t3/bin/t3"
+  /bin/ls -le "$home/.t3/bin/t3" | sed 's/^/   /'
+  note "\$ hedge triage --print, with an ACL that lets every account write ~/.t3/bin/t3"
+  code=$(logged "$work/triage-acl" in_home "$home" env PATH="$path" "$home/.local/bin/hedge" triage --print)
+  chmod -N "$home/.t3/bin/t3"
+  note "exit $code"
+  if [ "$code" = 0 ] && grep -q -F -- "- T3 Code: not found" "$work/triage-acl" && [ ! -s "$home/.proof/t3-calls" ]; then
+    pass "app t3 ACL" "with an ACL that lets every account write ~/.t3/bin/t3, hedge triage ran no t3 and showed T3 Code as not found"
+  else
+    sed 's/^/   called /' "$home/.proof/t3-calls"
+    fail "app t3 ACL" "expected hedge triage to exit 0, run no t3, and show T3 Code as not found while an ACL lets every account write ~/.t3/bin/t3, got exit $code"
   fi
 }
 
@@ -550,6 +568,7 @@ check_launch_agents "$home"
 
 say "Hedge runs the T3 Code app's own t3 in this home"
 check_app_t3
+check_app_t3_acl
 
 say "The T3 Code app keeps its own update track"
 check_update_track
