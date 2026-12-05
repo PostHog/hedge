@@ -4,13 +4,13 @@ import type { Machine } from "../setup/commands.ts";
 import { balanceThreads } from "../setup/devbox-balance.ts";
 import { removeDevbox } from "../setup/devbox-remove.ts";
 import { addressHere, devboxSteps, hubSteps, isStepOf, type LeftStep, linkId, nameBox, overSsh, printLeftForYou, profileForBox, startedId, stepHost } from "../setup/devbox.ts";
-import { askFirstHub, type FirstHub, namedHub, placeFirstHub, refuseUnpublishedHub, sayWhenNoHub } from "../setup/first-hub.ts";
+import { askFirstHub, namedHub, placeFirstHub, sayWhenNoHub } from "../setup/first-hub.ts";
 import { FlagError, refuseUnusableDevbox } from "../setup/flags.ts";
 import { preflight } from "../setup/preflight.ts";
 import { runSteps, type Step } from "../setup/runner.ts";
 import { Stopped, type Terminal } from "../setup/terminal.ts";
 
-export type DevboxCommandContext = { home: string; terminal: Terminal; machine: Machine; machineFile: MachineFile; plan: Plan; typed?: string; asksHub?: { color: boolean; placeHere(name: string): Promise<number>; applyHere(): Promise<number> } };
+export type DevboxCommandContext = { home: string; terminal: Terminal; machine: Machine; machineFile: MachineFile; plan: Plan; typed?: string; asksHub?: { color: boolean; applyHere(): Promise<number> } };
 
 const usage = (typed: string) => `usage: hedge ${typed}, hedge ${typed} add <ssh host>, hedge ${typed} remove <ssh host>, or hedge ${typed} address`;
 
@@ -31,8 +31,7 @@ export async function devboxCommand(args: string[], context: DevboxCommandContex
   const box = overSsh(context.machine, host);
   const checks = { rerun: `hedge machine add ${host}`, profileUrl: (await profileForBox(context.machine, machineFile.profileDir)).url };
   await preflight(box, host, checks);
-  let firstHub: FirstHub | undefined;
-  if (context.plan.machine.name !== host) await refuseUnpublishedHub(context.plan.machine);
+  let firstHub: string | undefined;
   try {
     if (context.asksHub && context.plan.machine.name !== host && !(await namedHub(context.plan.machine))) firstHub = await askFirstHub(terminal, host, context.plan.machine, context.asksHub.color);
   } catch (error) {
@@ -76,7 +75,7 @@ export async function devboxCommand(args: string[], context: DevboxCommandContex
     terminal.print("");
     terminal.print(`${host} is your devbox now. It runs your profile, and T3 Code here and there can reach each other.`);
     await balanceThreads(context);
-    if (firstHub && context.asksHub) return await placeFirstHub(firstHub, { terminal, machine: context.machine, host, here: context.plan.machine, placeHere: context.asksHub.placeHere, applyHere: context.asksHub.applyHere });
+    if (firstHub && context.asksHub) return await placeFirstHub({ terminal, machine: context.machine, host, here: context.plan.machine, applyHere: context.asksHub.applyHere });
     if (!context.asksHub && context.plan.machine.name !== host) await sayWhenNoHub(terminal, context.plan.machine);
     return 0;
   } catch (error) {

@@ -193,7 +193,8 @@ describe("the Base pack", () => {
       knownCommands: shown.filter((command) => !usage.includes(`hedge explain ${command.split(" ")[2]}`)),
       macStop: step.includes('"A Mac cannot be the hub yet: Hedge runs the hub only on Linux." Then ask again, and offer only the new machine.'),
       newMachineFirst: step.indexOf("the new machine first, as the recommended answer") < step.indexOf("this machine second"),
-    }).toEqual({ onlyWithoutHub: true, cardThenText: true, knownCommands: [], macStop: true, newMachineFirst: true });
+      thisLinuxPlacesNothing: step.includes("**This machine, on Linux.** Place nothing.") && !step.includes("hedge hub here <ssh name>"),
+    }).toEqual({ onlyWithoutHub: true, cardThenText: true, knownCommands: [], macStop: true, newMachineFirst: true, thisLinuxPlacesNothing: true });
   });
 
   test("its hedge skill runs only hedge commands that exist, sends learning to learn-hedge and machines to add-hedge-machine, and links only lessons the engine has", async () => {

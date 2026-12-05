@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../cli.ts";
 import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
 import { hubHolder, loadMachine, loadProfile, saveMachine } from "../profile/profile.ts";
-import { hubUnknown, noHubYet, whoAmI } from "./first-hub.ts";
+import { hubHereLater, hubUnknown, noHubYet } from "./first-hub.ts";
 import { boxHome, engineRoot, fakeMachine, githubRepo, hedgeSetup, pushedAnswers, scripted } from "./testing.ts";
 
 isolateGit();
@@ -33,51 +33,31 @@ const publishHub = (home: string, hub: string) => publishProfile(home, (answers)
 
 type Remote = { host: string; line: string; timeoutMs?: number };
 
-type Route = "this machine" | "no machine" | "another machine" | "another account";
-
-function machineThatPlaces(home: string, onPlace: (remote: Remote) => Promise<number>, route: Route = "this machine", nodeUpdate = 0) {
+function machineThatPlaces(home: string, onPlace: (remote: Remote) => Promise<number>) {
   const box = fakeMachine(home);
   const placed: Remote[] = [];
-  const reached: string[] = [];
-  const updated: Remote[] = [];
   const exec = box.machine.exec;
   box.machine.exec = async (command, options) => {
-    if (command.join(" ") === `sh -c ${whoAmI}`) return { code: 0, output: "nora\nmachine-here\n", stdout: "nora\nmachine-here\n" };
     const line = command[0] === "ssh" ? (command.at(-1) ?? "") : "";
-    if (line.includes("hedge hub here")) {
-      const remote = { host: command.at(-2)!, line, timeoutMs: options?.timeoutMs };
-      placed.push(remote);
-      return { code: await onPlace(remote), output: "", stdout: "" };
-    }
-    if (line.includes("hedge update")) return updated.push({ host: command.at(-2)!, line }), { code: nodeUpdate, output: nodeUpdate ? "hedge update: the engine has local changes\n" : "", stdout: "" };
-    const routeCheck = line.match(/ (\S+) '?id -un;/);
-    if (!routeCheck) return exec(command, options);
-    const name = routeCheck[1]!;
-    reached.push(`${command.at(-2)} -> ${name} within ${options?.timeoutMs}ms`);
-    if (route === "no machine") return { code: 255, output: `ssh: Could not resolve hostname ${name}: Name or service not known\n`, stdout: "" };
-    const answer = { "this machine": "nora\nmachine-here\n", "another machine": "nora\nold-box\n", "another account": "root\nmachine-here\n" }[route];
-    return { code: 0, output: answer, stdout: answer };
+    if (!line.includes("hedge hub here")) return exec(command, options);
+    const remote = { host: command.at(-2)!, line, timeoutMs: options?.timeoutMs };
+    placed.push(remote);
+    return { code: await onPlace(remote), output: "", stdout: "" };
   };
-  return { box, placed, reached, updated };
+  return { box, placed };
 }
 
 async function localHub(home: string) {
   return hubHolder(await loadProfile((await loadMachine(home))!.profileDir!)) ?? "no hub";
 }
 
-async function add(home: string, host: string, replies: string[], options: { platform?: "linux" | "darwin"; interactive?: boolean; apply?: number; place?: (remote: Remote) => Promise<number>; route?: Route; nodeUpdate?: number } = {}) {
+async function add(home: string, host: string, replies: string[], options: { platform?: "linux" | "darwin"; interactive?: boolean; apply?: number; place?: (remote: Remote) => Promise<number> } = {}) {
   const io = scripted(replies);
-  const { box, placed, reached, updated } = machineThatPlaces(home, options.place ?? (async (remote) => (await publishHub(home, remote.host), 0)), options.route, options.nodeUpdate);
+  const { box, placed } = machineThatPlaces(home, options.place ?? (async (remote) => (await publishHub(home, remote.host), 0)));
   const applied: string[] = [];
   const apply = async () => (applied.push(await localHub(home)), options.apply ?? 0);
   const code = await main(["machine", "add", host], { home, engineRoot, platform: options.platform ?? "linux", print: io.terminal.print, terminal: io.terminal, interactive: options.interactive ?? true, apply, setup: { machine: box.machine } });
-  return { code, output: io.output(), prompts: io.prompts, placed, reached, applied, updated };
-}
-
-function rejectPushes(home: string) {
-  const hook = join(githubRepo(home, "nora/nora-hedge"), "hooks", "pre-receive");
-  writeFileSync(hook, "#!/bin/sh\necho 'push declined by a test hook' >&2\nexit 1\n");
-  chmodSync(hook, 0o755);
+  return { code, output: io.output(), prompts: io.prompts, placed, applied };
 }
 
 describe("hedge machine add in a Hedge without a hub", () => {
@@ -150,45 +130,24 @@ describe("hedge machine add in a Hedge without a hub", () => {
     const beforeBreak = brokenBox.machine.exec;
     let malformed = false;
     brokenBox.machine.exec = async (command, options) => {
-      if (!malformed && plain.output().includes("▶ Link T3 Code here")) await publishProfile(broken, () => "{ not json"), (malformed = true);
+      if (!malformed && plain.output().includes("▶ Link T3 Code here")) await publishProfile(broken, () => "null\n"), (malformed = true);
       return beforeBreak(command, options);
     };
     expect(await main(["machine", "add", "node-2"], { home: broken, engineRoot, platform: "linux", print: plain.terminal.print, terminal: plain.terminal, interactive: false, apply: async () => 0, setup: { machine: brokenBox.machine } })).toBe(0);
-    expect(plain.output()).toEndWith(`${hubUnknown}: ${(await loadMachine(broken))!.profileDir}: the hedge.json on its remote is not valid JSON, so Hedge cannot tell which hub it names.`);
+    expect(plain.output()).toEndWith(`${hubUnknown}: ${(await loadMachine(broken))!.profileDir}: the hedge.json on its remote is not a JSON object, so Hedge cannot tell which hub it names.`);
   });
 
-  test("picking this Linux machine asks its SSH name, refuses the added machine's name, and places the hub here with hedge hub here", async () => {
+  test("picking this Linux machine places no hub, and says to run hedge hub here on it under the name the other machines reach it by", async () => {
     const home = await hedgeWithoutHub();
-    const result = await add(home, "node-2", ["2", "node-2", "my-hub"]);
+    const result = await add(home, "node-2", ["2"]);
     expect(result.code).toBe(0);
     expect(result.output).toContain("  2) This machine");
-    expect(result.prompts.slice(1).map((prompt) => prompt.startsWith("The SSH name your other machines reach this machine by, not node-2"))).toEqual([true, true]);
-    expect(result.output).toContain("▶ Make my-hub your hub");
-    expect(result.output).toContain("✓ Saved the hub, my-hub, on Linux, in your profile and pushed it.");
-    expect((await pushedAnswers(home)).hub).toBe("my-hub");
+    expect(result.output).toContain(`${hubHereLater}\n`);
+    expect(result.output).toContain("node-2 is your devbox now.");
+    expect(result.prompts).toEqual(["Press ↵ for node-2, or type a number: "]);
     expect(result.placed).toEqual([]);
-    expect(result.reached).toEqual(["node-2 -> my-hub within 30000ms"]);
-    expect(result.applied).toEqual(["my-hub"]);
-    expect(result.updated).toEqual([{ host: "node-2", line: expect.stringContaining(`export XDG_RUNTIME_DIR="\${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; hedge update`) }]);
-    expect(result.output).toEndWith("▶ node-2 takes the hub with hedge update there\n✓ node-2 took the hub: its hub jobs and credentials point at this machine now.");
-  });
-
-  test("picking this Linux machine under a name the added machine cannot reach, or that reaches another machine, places no hub, says why, and says to run the add again", async () => {
-    const unreachable = await add(await hedgeWithoutHub(), "node-2", ["2", "my-hub"], { route: "no machine" });
-    expect(unreachable.code).toBe(1);
-    expect(unreachable.output).toContain("node-2 is your devbox now.");
-    expect(unreachable.output).toEndWith("✗ node-2 cannot reach this machine as my-hub over SSH: ssh: Could not resolve hostname my-hub: Name or service not known. Make ssh my-hub work on node-2, then run hedge machine add node-2 again. Hedge does not place the hub until then.");
-    expect(unreachable.applied).toEqual([]);
-
-    const home = await hedgeWithoutHub();
-    const elsewhere = await add(home, "node-2", ["2", "my-hub"], { route: "another machine" });
-    expect(elsewhere.code).toBe(1);
-    expect(elsewhere.output).toEndWith("✗ On node-2, my-hub reaches another machine or account, not nora on this machine. Point my-hub at this machine and account on node-2, then run hedge machine add node-2 again. Hedge does not place the hub until then.");
+    expect(result.applied).toEqual([]);
     expect((await pushedAnswers(home)).hub).toBeUndefined();
-
-    const root = await add(await hedgeWithoutHub(), "node-2", ["2", "my-hub"], { route: "another account" });
-    expect(root.code).toBe(1);
-    expect(root.output).toEndWith("✗ On node-2, my-hub reaches another machine or account, not nora on this machine. Point my-hub at this machine and account on node-2, then run hedge machine add node-2 again. Hedge does not place the hub until then.");
   });
 
   test("picking this Mac says in one line that a Mac cannot be the hub yet, and offers the added machine instead", async () => {
@@ -235,49 +194,21 @@ describe("hedge machine add in a Hedge without a hub", () => {
     expect(placed).toEqual([]);
   });
 
-  test("a placement whose apply fails says the hub is saved and to run hedge apply, one that saves nothing says to place it again, and a node that cannot take the hub fails the add", async () => {
-    const applyFails = await add(await hedgeWithoutHub(), "node-2", ["2", "my-hub"], { apply: 3 });
-    expect(applyFails.code).toBe(1);
-    expect(applyFails.output).toContain("node-2 is your devbox now.");
-    expect(applyFails.output).toEndWith("· Your profile names my-hub the hub now. Fix what it says above, then run hedge apply on this machine, and hedge update on node-2.");
+  test("a placement that names the hub but fails after says to finish on both machines, one that names nothing says to place it again, and a failed apply here says to apply here", async () => {
+    const half = await hedgeWithoutHub();
+    const halfDone = await add(half, "node-2", [""], { place: async (remote) => (await publishHub(half, remote.host), 1) });
+    expect(halfDone.code).toBe(1);
+    expect(halfDone.output).toEndWith("· Your profile names node-2 the hub now. Fix what it says above, then run hedge apply on node-2, and hedge update on this machine.");
+    expect(halfDone.applied).toEqual([]);
 
     const nothingSaved = await add(await hedgeWithoutHub(), "node-2", [""], { place: async () => 255 });
     expect(nothingSaved.code).toBe(1);
-    expect(nothingSaved.output).toEndWith("✗ node-2 is not your hub yet. Fix what it says above, then run hedge hub here node-2 on node-2, and hedge update on this machine.");
+    expect(nothingSaved.output).toEndWith("✗ node-2 is not your hub yet: hedge hub here exited with 255. Fix what it says above, then run hedge hub here node-2 on node-2, and hedge update on this machine.");
     expect(nothingSaved.applied).toEqual([]);
 
-    const nodeFails = await add(await hedgeWithoutHub(), "node-2", ["2", "my-hub"], { nodeUpdate: 1 });
-    expect(nodeFails.code).toBe(1);
-    expect(nodeFails.output).toEndWith("✗ This machine is your hub, but node-2 could not take it: hedge update: the engine has local changes. Fix that, then run hedge update on node-2.");
-  });
-
-  test("a placement here whose push the remote rejects says the hub is not placed, and a later add stops before it pushes the commit that names it", async () => {
-    const home = await hedgeWithoutHub();
-    const io = scripted(["2", "my-hub"]);
-    const { box } = machineThatPlaces(home, async () => 0);
-    const routeCheck = box.machine.exec;
-    box.machine.exec = async (command, options) => {
-      if (command.at(-1)?.includes("id -un;")) rejectPushes(home);
-      return routeCheck(command, options);
-    };
-    const code = await main(["machine", "add", "node-2"], { home, engineRoot, platform: "linux", print: io.terminal.print, terminal: io.terminal, interactive: true, apply: async () => 0, setup: { machine: box.machine } });
-    expect(code).toBe(1);
-    expect(io.output()).toContain("The push failed, so the remote does not name my-hub the hub yet");
-    expect(io.output()).toEndWith("✗ my-hub is not your hub yet. Fix what it says above, then run hedge hub here my-hub on this machine, and hedge update on node-2.");
-    expect((await pushedAnswers(home)).hub).toBeUndefined();
-
-    rmSync(join(githubRepo(home, "nora/nora-hedge"), "hooks", "pre-receive"));
-    renameSync(githubRepo(home, "nora/nora-hedge"), `${githubRepo(home, "nora/nora-hedge")}.away`);
-    const offline = await add(home, "node-3", [], { interactive: false });
-    renameSync(`${githubRepo(home, "nora/nora-hedge")}.away`, githubRepo(home, "nora/nora-hedge"));
-    expect(offline.code).toBe(1);
-    expect(offline.output).toContain("could not fetch its remote, so Hedge cannot tell which hub it names.");
-    const retry = await add(home, "node-3", ["2", "my-hub"]);
-    expect(retry.code).toBe(1);
-    expect(retry.output).toContain("names my-hub the hub in a commit that its remote lacks, so hedge machine add stops before it pushes that commit.");
-    expect(retry.output).not.toContain(question);
-    expect((await pushedAnswers(home)).hub).toBeUndefined();
-    expect((await pushedAnswers(home)).devboxes).not.toContain("node-3");
+    const applyFails = await add(await hedgeWithoutHub(), "node-2", [""], { apply: 3 });
+    expect(applyFails.code).toBe(3);
+    expect(applyFails.output).toEndWith("· node-2 is your hub now. Fix what it says above, then run hedge apply on this machine.");
   });
 
   test("a machine that holds the hub role in its own file counts as the hub, so the add asks nothing", async () => {
@@ -288,41 +219,6 @@ describe("hedge machine add in a Hedge without a hub", () => {
     expect(result.code).toBe(0);
     expect(result.output).not.toContain(question);
     expect(result.placed).toEqual([]);
-  });
-
-  test("this machine's SSH name cannot be the name of a machine already in the profile", async () => {
-    const home = await hedgeWithoutHub();
-    expect((await add(home, "node-2", [], { interactive: false })).code).toBe(0);
-    const result = await add(home, "node-3", ["2", "node-2", "my-hub"]);
-    expect(result.code).toBe(0);
-    expect(result.prompts.slice(1)).toEqual(["The SSH name your other machines reach this machine by, not node-3 or node-2. Press ↵ for hedge-node-2: ", "The SSH name your other machines reach this machine by, not node-3 or node-2. Press ↵ for hedge-node-2: "]);
-    expect((await pushedAnswers(home)).hub).toBe("my-hub");
-  });
-
-  test("a name that another machine takes in the profile during the add is not placed as this machine's hub", async () => {
-    const home = await hedgeWithoutHub();
-    const io = scripted(["2", "my-hub"]);
-    const { box, placed } = machineThatPlaces(home, async () => 0);
-    const linkStep = box.machine.exec;
-    let enrolled = false;
-    box.machine.exec = async (command, options) => {
-      if (!enrolled && io.output().includes("▶ Link T3 Code here")) await publishProfile(home, (answers) => ({ ...answers, devboxes: [...((answers.devboxes as string[]) ?? []), "my-hub"] })), (enrolled = true);
-      return linkStep(command, options);
-    };
-    expect(await main(["machine", "add", "node-2"], { home, engineRoot, platform: "linux", print: io.terminal.print, terminal: io.terminal, interactive: true, apply: async () => 0, setup: { machine: box.machine } })).toBe(1);
-    expect(io.output()).toEndWith("✗ my-hub is the name of another machine in your profile now, so Hedge does not place the hub. Run hedge machine add node-2 again and pick another name.");
-    expect(placed).toEqual([]);
-    expect((await pushedAnswers(home)).hub).toBeUndefined();
-  });
-
-  test("a machine already in the profile keeps its own name as the hub's SSH name", async () => {
-    const home = await hedgeWithoutHub();
-    const name = (await loadMachine(home))!.name!;
-    await publishProfile(home, (answers) => ({ ...answers, devboxes: [name] }));
-    const result = await add(home, "node-3", ["2", ""]);
-    expect(result.code).toBe(0);
-    expect(result.prompts.at(-1)).toBe(`The SSH name your other machines reach this machine by, not node-3. Press ↵ for ${name}: `);
-    expect((await pushedAnswers(home)).hub).toBe(name);
   });
 
   test("the skill asks the hub question on the line that a closed-input add prints in a Hedge without a hub", () => {
