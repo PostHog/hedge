@@ -9,14 +9,13 @@ export const codexProviderTable = { name: "Hedge CLI proxy", base_url: `${proxyU
 
 const loopbackHosts = ["127.0.0.1", "localhost"];
 
-const exceptionNames = ["NO_PROXY", "no_proxy"] as const;
 const entriesOf = (value: string) => value.split(",").map((entry) => entry.trim()).filter(Boolean);
 const withLoopback = (value: string) => (value === "*" ? value : [value, ...loopbackHosts.filter((host) => !entriesOf(value).includes(host))].filter(Boolean).join(","));
 const textOf = (value: unknown) => String(value ?? "");
 
 export function loopbackBypass(env: Record<string, unknown>): Record<string, string> {
-  const held = exceptionNames.filter((name) => env[name] !== undefined);
-  return Object.fromEntries((held.length ? held : ["NO_PROXY"]).map((name) => [name, withLoopback(textOf(env[name]))]));
+  const [upper, lower] = [textOf(env.NO_PROXY), textOf(env.no_proxy)];
+  return { ...(env.NO_PROXY !== undefined || !lower ? { NO_PROXY: withLoopback(upper) } : {}), ...(lower ? { no_proxy: withLoopback(lower) } : {}) };
 }
 
 type RouteField = { path: string[]; value: unknown; rides?: true };
