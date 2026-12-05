@@ -1,8 +1,9 @@
 import { openToken } from "../../../slack-router/seal.ts";
 import { fromBase64Url, toBase64Url, type HubToRouter, type RouterToHub, type SealedToken } from "../../../slack-router/wire.ts";
+import { couldBeCode, typedCode } from "../../../slack-router/words.ts";
 
 export type Pairing = { team: string; user: string; userToken: string; credential: string; signingKey: string; signingPrivateKey: string };
-export type PairDeps = { router: URL; label: string; say: (line: string) => void; readCode: (prompt: string) => Promise<string>; silence?: () => Promise<void> };
+export type PairDeps = { router: URL; label: string; say: (line: string) => void; readCode: (prompt: string) => Promise<string> };
 
 export class PairingEnded extends Error {}
 
@@ -11,12 +12,6 @@ export function routerAddress(router: string): URL | undefined {
   if (!url || url.username || url.password || url.search || url.hash) return undefined;
   if (url.protocol === "https:" || (url.protocol === "http:" && url.hostname === "127.0.0.1")) return new URL(url.origin);
   return undefined;
-}
-
-function hubSocketUrl(router: URL): URL {
-  const url = new URL("/hub", router);
-  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-  return url;
 }
 
 const unreadable = "The router sent a message Hedge cannot read.";
@@ -43,12 +38,10 @@ function readFrame(text: string): RouterToHub | PairingEnded {
   return frame as RouterToHub;
 }
 
-const sixWords = /^[a-z]+(?:\s+[a-z]+){5}$/i;
-const routerCodeLimit = 200;
 const outOfOrder = "The router answered out of order.";
-const routerSilence = () => new Promise<void>((resolve) => setTimeout(resolve, 30_000).unref());
+const silence = () => new Promise<void>((resolve) => setTimeout(resolve, 30_000).unref());
 const connectionClosed = "The connection to the router closed before the pairing finished.";
-const endedBeforeTheWords = "The router ended the pairing before you typed the words: the Slack sign-in failed or its time ran out.";
+const endedBeforeTheWords = "The router ended the pairing before you typed the words.";
 const endsThePairing = (frame: RouterToHub | PairingEnded) => !(frame instanceof PairingEnded) && frame.type === "code-refused" && frame.triesLeft <= 0;
 
 function slackSignIn(link: string): URL | undefined {
@@ -56,9 +49,8 @@ function slackSignIn(link: string): URL | undefined {
   return url?.origin === "https://slack.com" && url.pathname === "/oauth/v2/authorize" && !url.username && !url.password ? url : undefined;
 }
 
-async function openSocket(router: URL, silence: () => Promise<void>) {
-  const url = hubSocketUrl(router);
-  const socket = new WebSocket(url);
+async function openSocket(router: URL) {
+  const socket = new WebSocket(new URL("/hub", router));
   const frames: Array<RouterToHub | PairingEnded> = [];
   let wake: (() => void) | undefined;
   let closed = false;
@@ -87,7 +79,7 @@ async function openSocket(router: URL, silence: () => Promise<void>) {
   };
   await new Promise<void>((resolve, refuse) => {
     socket.onopen = () => resolve();
-    socket.onerror = () => refuse(new PairingEnded(`The router at ${router.origin} refused the hub's connection. It may be busy: wait a few minutes.`));
+    socket.onerror = () => refuse(new PairingEnded(`Hedge could not connect to the router at ${router.origin}. Check slack.router, or wait a few minutes if the router is busy.`));
   });
   return {
     quietly: async <T>(work: () => Promise<T>): Promise<T> => {
@@ -119,11 +111,11 @@ async function openSocket(router: URL, silence: () => Promise<void>) {
   };
 }
 
-export async function pairWithRouter({ router, label, say, readCode, silence = routerSilence }: PairDeps): Promise<Pairing> {
+export async function pairWithRouter({ router, label, say, readCode }: PairDeps): Promise<Pairing> {
   const signing = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
   const encryption = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"]);
   const signingKey = toBase64Url(await crypto.subtle.exportKey("spki", signing.publicKey));
-  const socket = await openSocket(router, silence);
+  const socket = await openSocket(router);
   try {
     socket.send({ type: "hello", register: { signingKey, encryptionKey: toBase64Url(await crypto.subtle.exportKey("spki", encryption.publicKey)), label } });
     const challenge = await socket.next();
@@ -138,9 +130,8 @@ export async function pairWithRouter({ router, label, say, readCode, silence = r
     say(`1. Open this link and sign in to Slack as yourself before ${expires.toISOString()}: ${link.href}`);
     say(`2. The page shows ${label} and six words. Type the words here.`);
     for (;;) {
-      const typed = (await socket.quietly(() => readCode("   The six words: "))).trim();
-      const code = typed.toLowerCase().split(/\s+/).join(" ");
-      if (!sixWords.test(typed) || code.length > routerCodeLimit) {
+      const code = typedCode(await socket.quietly(() => readCode("   The six words: ")));
+      if (!couldBeCode(code)) {
         say("   Type the six words from the page, with a space between each.");
         continue;
       }

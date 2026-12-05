@@ -33,7 +33,6 @@ export type SlackCommandDeps = {
   every: Every;
   readSecret?: ReadSecret;
   terminal?: () => SecretReader;
-  routerSilence?: () => Promise<void>;
   run?: Run;
   slackBase?: string;
   sleep?: Sleep;
@@ -199,9 +198,9 @@ async function pairSharedApp(deps: SlackCommandDeps): Promise<number> {
   const reader = deps.readSecret ? { read: deps.readSecret, close: () => {} } : (deps.terminal ?? secretReader)();
   say(`Hedge pairs this hub with the shared Slack app at ${router.origin}, so the app passes your Slack marks to it.`);
   try {
-    const paired = await pairWithRouter({ router, label: hostname(), say, readCode: reader.read, silence: deps.routerSilence });
+    const paired = await pairWithRouter({ router, label: hostname(), say, readCode: reader.read });
     const shown = await slackApi(paired.userToken, deps.slackBase ?? slackApiBase, deps.sleep)("auth.test", {}).catch((error: Error) => error);
-    if (shown instanceof Error) return say(`Slack refused the token from the sign-in: ${shown.message}. ${notSaved}`), 1;
+    if (shown instanceof Error) return say(`Slack refused the token from the sign-in: ${shown.message.replaceAll(paired.userToken, "…")}. ${notSaved}`), 1;
     if (shown.team_id !== paired.team || shown.user_id !== paired.user) return say(`Slack says the token belongs to ${shown.user_id} in ${shown.team_id}, not to ${paired.user} in ${paired.team}. ${notSaved}`), 1;
     await deps.secrets.write(sharedSecret, `${JSON.stringify({ router: router.origin, ...paired }, null, 2)}\n`);
     say(`Paired with ${paired.user} in ${paired.team}. Saved the shared app's token where only you can read it.`);

@@ -223,10 +223,11 @@ A shared Hedge Slack app will pass your Slack marks to your hub through a
 router. Nothing uses the pairing yet: the shared app's source comes in a later
 change. Until then, the trigger and the mention pager still need your own app.
 
-Set the router's address, then pair on the hub:
+Set the router's address, then pair on the hub. Put your router's address in
+place of `https://router.example.com`:
 
 ```sh
-hedge set slack.router=https://<router>
+hedge set slack.router=https://router.example.com
 hedge slack-trigger pair
 ```
 
@@ -248,8 +249,11 @@ credential for the router, and the hub's signing key in
 `~/.config/hedge/secrets/slack/shared`, readable only by you, apart from your
 own app's tokens. When a check fails, or you stop, it saves nothing.
 
-Pairing again replaces the hub's earlier pairing: once the new pairing connects,
-the router stops the old one.
+Pairing again replaces the hub's earlier pairing in this file. When the new
+pairing is with the same router, for the same Slack workspace and person, the
+router stops the old one once the new one connects. A pairing with another
+router, or as another person, leaves the old one working on its router until
+you remove your authorization of the shared app in Slack.
 
 If you lose the hub, or its disk, remove your authorization of the shared app
 in Slack: on your workspace's **Manage apps** page, open the shared Hedge app

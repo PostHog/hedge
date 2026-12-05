@@ -203,7 +203,7 @@ test("hedge slack-trigger pair reads slack.router whether Start a thread from Sl
     try {
       expect(await hedge("slack-trigger", "pair")).toEqual({ code: 1, lines: [
         `Hedge pairs this hub with the shared Slack app at ${router}, so the app passes your Slack marks to it.`,
-        `The router at ${router} refused the hub's connection. It may be busy: wait a few minutes. Nothing was saved. Run hedge slack-trigger pair again.`,
+        `Hedge could not connect to the router at ${router}. Check slack.router, or wait a few minutes if the router is busy. Nothing was saved. Run hedge slack-trigger pair again.`,
       ] });
     } finally {
       restore();
