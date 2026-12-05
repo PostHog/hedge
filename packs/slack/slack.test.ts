@@ -97,7 +97,7 @@ function commandDeps(home: string, extra: Partial<SlackCommandDeps & { sharedSou
   const printed: string[] = [];
   return {
     env: { HEDGE_SETTINGS: settings(), HEDGE_ENGINE_DIR: "/opt/fleet-engine" }, home, freeBytes: gigabytes(100), slackUserId: () => ownerId, slackEmoji: () => "t3code", secrets: secretStore(home, "slack"), stateDir: join(home, ".local/state/hedge/slack"), threads: t3Threads(models, { home }), sharedSource: "off",
-    print: (line) => printed.push(line), readStdin: async () => "", every: () => () => {}, sleep: async () => {}, printed, ...extra,
+    print: (line) => printed.push(line), readStdin: async () => "", every: () => () => {}, sleep: async () => {}, onHub: true, printed, ...extra,
   };
 }
 

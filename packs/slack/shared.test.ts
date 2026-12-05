@@ -1335,3 +1335,38 @@ describe("the shared source in shadow", () => {
     expect(logged).toHaveLength(2);
   });
 });
+
+describe("a mark whose connection to the router ends while Slack checks it", () => {
+  test("starts nothing and records nothing, so the hub that takes over can start it", async () => {
+    const { source, slack, launched, pending, admit } = await rig([{ user: "U0OTHER", ts: "500.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [ownerId] }] }]);
+    const ended = new AbortController();
+    const release = slack.stall("reactions.get");
+    const admitting = source.admit(reaction(ownerId, "t3code", "500.1"), ended.signal);
+    await slack.until(() => slack.method("reactions.get").length === 1);
+    ended.abort();
+    release();
+
+    await expect(admitting).rejects.toThrow();
+    expect([launched(), pending()]).toEqual([[], []]);
+    expect(await admit(reaction(ownerId, "t3code", "500.1"))).toBe("accepted");
+    expect(launched()).toHaveLength(1);
+  });
+
+  test("in shadow, logs nothing and records nothing, so the hub that takes over logs it once", async () => {
+    const slack = startSlackStub([{ user: "U0OTHER", ts: "500.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [ownerId] }] }], ownerId, undefined, "xoxp-test-u0owner");
+    stops.push(slack.stop);
+    const logged: string[] = [];
+    const source = await shadowSource({ owner, botId, statePath: join(temp.make("state-"), "slack-shadow.json"), captures: false, now: () => 1_700_000_100_000, log: (line) => logged.push(line), slack: slackApi("xoxp-test-u0owner", slack.base, async () => {}) });
+    const ended = new AbortController();
+    const release = slack.stall("reactions.get");
+    const admitting = source.admit(reaction(ownerId, "t3code", "500.1"), ended.signal);
+    await slack.until(() => slack.method("reactions.get").length === 1);
+    ended.abort();
+    release();
+
+    await expect(admitting).rejects.toThrow();
+    expect(logged).toEqual([]);
+    expect(await source.admit(reaction(ownerId, "t3code", "500.1"))).toEqual({ outcome: "accepted" });
+    expect(logged).toEqual(["C1:500.1:reaction: would start a thread to find the cause"]);
+  });
+});

@@ -302,7 +302,8 @@ hedge set slack.sharedSource=on
 ```
 
 Then the shared app starts your threads and saves captures, and your own app
-only feeds the mention pager. Before it acts on a mark, the trigger checks
+only feeds the mention pager. Keep your own app set up: the trigger still
+needs its saved tokens to start. Before it acts on a mark, the trigger checks
 with Slack, with the shared app's token, that your mark is there.
 
 The trigger proves this hub's key to the router each time it connects, and
@@ -310,13 +311,17 @@ acks each mark once it recorded the mark, or once Slack showed it is not
 yours. When a check fails before that, for example because Slack did not
 answer, the trigger does not ack it, connects again, and the router passes
 the mark again. The router keeps a mark it did not get an ack for 10 minutes,
-and at most 200 of them. The trigger connects again after 1 second, then
-waits up to 5 minutes between tries, and also connects again when the router
-is quiet for 2 minutes. It saves the credential the router renews in
-`~/.config/hedge/secrets/slack/shared`.
+and at most 200 of them. The trigger connects again after 1 second, and
+waits twice as long after each connection that fails or drops, up to 5
+minutes. It also connects again when the router is quiet for 2 minutes, when
+a mark's check takes 2 minutes, or when more than 200 marks wait for their
+check. It saves the credential the router renews in
+`~/.config/hedge/secrets/slack/shared.renewal`, next to the pairing, and uses
+it only while it belongs to that pairing.
 
 The trigger stops taking the shared app's marks, and logs why, when the hub
-is not paired, when `slack.sharedBotId` has no value, when the router no
-longer accepts the hub's pairing, or when another pairing of your Slack
-account took over. Your own app keeps running. Run `hedge slack-trigger pair`
+is not paired, when the saved pairing cannot be read or is for another
+person than `slack.userId`, when `slack.sharedBotId` has no value, when the
+router no longer accepts the hub's pairing, or when another pairing of your
+Slack account took over. Your own app keeps running. Run `hedge slack-trigger pair`
 on the hub; the trigger starts again with the new pairing within a minute.

@@ -30,7 +30,7 @@ export function pairDeps(home: string, router: TestRouter | string, slackBase: s
   return {
     env: { HEDGE_SETTINGS: JSON.stringify({ "slack.userId": "U0SETTING", "slack.router": typeof router === "string" ? router : router.router.url.href }) },
     home, slackUserId: () => "U0SETTING", slackEmoji: () => "t3code", secrets: secretStore(home, "slack"), stateDir: join(home, "state"), threads,
-    print: () => {}, readStdin: async () => "", every: () => () => {}, run: async () => ({ code: 1, stdout: "", stderr: "pairing runs no program" }), slackBase, ...extra,
+    print: () => {}, readStdin: async () => "", every: () => () => {}, run: async () => ({ code: 1, stdout: "", stderr: "pairing runs no program" }), slackBase, onHub: true, ...extra,
   };
 }
 

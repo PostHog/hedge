@@ -7,7 +7,6 @@ import { startTestRouter, TestHub, type TestRouter } from "../../slack-router/te
 import { credentialClaims, fingerprintOf, issueCredential } from "../../slack-router/credential.ts";
 import { sealToken } from "../../slack-router/seal.ts";
 import { toBase64Url, type HubToRouter } from "../../slack-router/wire.ts";
-import { secretStore } from "../../src/runner/context.ts";
 import { tempDirs } from "../../src/testing/git.ts";
 import { slackTrigger } from "./lib/command.ts";
 import { pairDeps, savedKeys, signIn as signInAs } from "./router-testing.ts";
@@ -30,7 +29,7 @@ const gitIn = (home: string) => async (argv: string[]) => {
 const sharedSecretPath = (home: string) => join(home, ".config/hedge/secrets/slack/shared");
 
 function routerUnderTest() {
-  const router = startTestRouter();
+  const router = startTestRouter({ start: Date.now() });
   stops.push(router.stop);
   return router;
 }
@@ -72,7 +71,7 @@ function scriptedRouter(replies: Reply[], sockets: Array<{ send(frame: string): 
 
 const signIn = (router: TestRouter, printed: string[], who = person) => signInAs(router, printed, who);
 
-const credentialFor = (who: { team: string; user: string }, signingKey = "") => issueCredential(["test", "credential", "key", "of", "enough", "length"].join("-"), credentialClaims({ team: who.team, user: who.user, fingerprint: signingKey && fingerprintOf(signingKey), generation: 1 }, Date.parse("2026-12-05T10:00:00Z")));
+const credentialFor = (who: { team: string; user: string }, signingKey = "") => issueCredential(["test", "credential", "key", "of", "enough", "length"].join("-"), credentialClaims({ team: who.team, user: who.user, fingerprint: signingKey && fingerprintOf(signingKey), generation: 1 }, Date.now()));
 
 const neverAsked = async (): Promise<string> => {
   throw new Error("pair asked for the six words");
@@ -608,6 +607,31 @@ describe("hedge slack-trigger pair", () => {
     const pairing = slackTrigger(["pair"], pairDeps(temp.make("home-"), router, slack.base, { print: (line) => printed.push(line), readSecret: () => (atPrompt(), new Promise<string>(() => {})) })).then((code) => (exit = code));
     await prompted;
     jest.advanceTimersByTime(599_000);
+    for (let turn = 0; turn < 10; turn++) await Promise.resolve();
+    expect(exit).toBeUndefined();
+    jest.advanceTimersByTime(1_000);
+
+    expect([await pairing, printed.at(-1)]).toEqual([1, "The sign-in's time ran out. Nothing was saved. Run hedge slack-trigger pair again."]);
+  });
+
+  test("keeps one deadline across prompts, so words that are not the six words add no time", async () => {
+    const slack = slackFor(() => ({ ok: false, error: "invalid_auth" }));
+    const answers: Array<(text: string) => void> = [];
+    const waiting: Array<() => void> = [];
+    const prompt = () => new Promise<void>((resolve) => waiting.push(resolve));
+    jest.useFakeTimers();
+    stops.push(() => jest.useRealTimers());
+    let exit: number | undefined;
+    const router = scriptedRouter([challenge(), JSON.stringify({ type: "registered", signInUrl: slackLink, expiresAt: new Date(Date.now() - 3_600_000).toISOString() })]);
+    const printed: string[] = [];
+    const first = prompt();
+    const pairing = slackTrigger(["pair"], pairDeps(temp.make("home-"), router, slack.base, { print: (line) => printed.push(line), readSecret: () => new Promise<string>((resolve) => (answers.push(resolve), waiting.splice(0).forEach((wake) => wake()))) })).then((code) => (exit = code));
+    await first;
+    jest.advanceTimersByTime(500_000);
+    const second = prompt();
+    answers[0]!("not the words");
+    await second;
+    jest.advanceTimersByTime(99_000);
     for (let turn = 0; turn < 10; turn++) await Promise.resolve();
     expect(exit).toBeUndefined();
     jest.advanceTimersByTime(1_000);

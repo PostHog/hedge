@@ -23,7 +23,7 @@ const isText = (value: unknown): value is string => typeof value === "string" &&
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const isSealed = (value: unknown): value is SealedToken => isRecord(value) && [value.epk, value.iv, value.ciphertext].every((part) => isText(part) && base64Url.test(part));
 
-function isCredentialFor(credential: string, team: string, user: string, signingKey: string) {
+export function isCredentialFor(credential: string, team: string, user: string, signingKey: string) {
   const [payload, signature, ...rest] = credential.split(".");
   if (!payload || !signature || rest.length > 0 || !base64Url.test(payload) || !base64Url.test(signature)) return false;
   try {
@@ -100,12 +100,12 @@ async function openSocket(router: URL) {
   });
   const queuedFrame = () => frames.length > 0 && endPairing(new PairingEnded(endsThePairing(frames[0]!) ? endedBeforeTheWords : outOfOrder));
   return {
-    quietly: async <T>(work: () => Promise<T>, until: Date): Promise<T> => {
+    quietly: async <T>(work: () => Promise<T>, deadline: number): Promise<T> => {
       queuedFrame();
       if (failure) throw failure;
       quiet = true;
       let expiry: Timer | undefined;
-      const expired = new Promise<never>((_, reject) => (expiry = setTimeout(() => reject(new PairingEnded("The sign-in's time ran out.")), Math.max(signInMs, until.getTime() - Date.now()))));
+      const expired = new Promise<never>((_, reject) => (expiry = setTimeout(() => reject(new PairingEnded("The sign-in's time ran out.")), Math.max(0, deadline - Date.now()))));
       try {
         const result = await Promise.race([work(), ended, expired]);
         await nextTurn();
@@ -150,10 +150,11 @@ export async function pairWithRouter({ router, label, say, readCode }: PairDeps)
     const link = slackSignIn(registered.signInUrl);
     const expires = new Date(registered.expiresAt);
     if (!link || Number.isNaN(expires.getTime())) throw new PairingEnded("The router sent a sign-in link that is not Slack's.");
+    const deadline = Date.now() + Math.max(signInMs, expires.getTime() - Date.now());
     say(`1. Open this link and sign in to Slack as yourself before ${expires.toISOString()}: ${link.href}`);
     say(`2. The page shows ${label} and six words. Type the words here.`);
     for (;;) {
-      const code = typedCode(await socket.quietly(() => readCode("   The six words: "), expires));
+      const code = typedCode(await socket.quietly(() => readCode("   The six words: "), deadline));
       if (!couldBeCode(code)) {
         say("   Type the six words from the page, with a space between each.");
         continue;

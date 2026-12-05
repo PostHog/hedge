@@ -3,30 +3,24 @@ import { fromBase64Url, toBase64Url, type HubToRouter } from "../../../slack-rou
 export type RouterPairing = { router: string; team: string; credential: string; signingKey: string; signingPrivateKey: string };
 export type RouterFollow = {
   pairing: RouterPairing;
-  admit: (event: Record<string, unknown>) => Promise<unknown>;
-  renew: (credential: string) => Promise<void>;
+  admit: (event: Record<string, unknown>, ended: AbortSignal) => Promise<unknown>;
+  renew: (credential: string) => Promise<boolean>;
   log: (line: string) => void;
   now: () => number;
   every: (work: () => void, ms: number) => () => void;
   sleep: (ms: number) => Promise<void>;
   stop: AbortSignal;
-  random?: () => number;
 };
 export type RouterEnd = "stopped" | "re-pair" | "superseded";
 
-export const quietLimitMs = 120_000;
+const quietLimitMs = 120_000;
+const queueLimit = 200;
 const firstRetryMs = 1_000;
 const lastRetryMs = 5 * 60_000;
 const terminal = { "re-pair": "the router no longer accepts this hub's pairing", superseded: "another pairing of your Slack account took over" } as const;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const isText = (value: unknown): value is string => typeof value === "string" && value.length > 0;
-
-function hubUrl(router: string) {
-  const url = new URL("/hub", router);
-  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-  return url;
-}
 
 function readFrame(text: string): Record<string, unknown> | undefined {
   try {
@@ -37,37 +31,63 @@ function readFrame(text: string): Record<string, unknown> | undefined {
   }
 }
 
-type Session = { ready: boolean; end?: keyof typeof terminal };
+type Session = { ready: boolean; healthy: boolean; end?: keyof typeof terminal };
 
 function connect(deps: RouterFollow, signing: CryptoKey, credential: () => string, renewed: (credential: string) => void): Promise<Session> {
   const { pairing, log, now } = deps;
-  const session: Session = { ready: false };
-  const socket = new WebSocket(hubUrl(pairing.router));
+  const session: Session = { ready: false, healthy: false };
+  const socket = new WebSocket(new URL("/hub", pairing.router));
+  const ended = new AbortController();
+  let proved = false;
   let heard = now();
-  let failed = false;
+  let busySince: number | undefined;
+  let waiting = 0;
   let queue = Promise.resolve();
   const send = (frame: HubToRouter) => socket.readyState === WebSocket.OPEN && socket.send(JSON.stringify(frame));
-  const drop = (why: string) => {
-    if (!failed) log(`shared Slack app: ${why}; connecting again`);
-    failed = true;
+  const end = () => {
+    ended.abort();
     socket.close();
   };
+  const drop = (why: string) => {
+    if (!ended.signal.aborted) log(`shared Slack app: ${why}; connecting again`);
+    session.healthy = false;
+    end();
+  };
+  let settle = () => {};
   const inOrder = (work: () => Promise<void>) => {
-    queue = queue.then(() => (failed ? undefined : work())).catch((error) => drop(`${(error as Error).message}`));
+    if (waiting >= queueLimit) return drop(`more than ${queueLimit} marks wait for their check`);
+    waiting += 1;
+    queue = queue
+      .then(async () => {
+        if (ended.signal.aborted) return;
+        busySince = now();
+        await work();
+      })
+      .catch((error) => drop(`${(error as Error).message}`))
+      .finally(() => {
+        waiting -= 1;
+        busySince = undefined;
+        settle();
+      });
   };
   const onEvent = async (frame: Record<string, unknown>) => {
     if (!isText(frame.id) || !isRecord(frame.event)) return drop("the router sent an event Hedge cannot read");
-    if (frame.team === pairing.team) await deps.admit(frame.event);
+    if (frame.team === pairing.team) await deps.admit(frame.event, ended.signal);
     send({ type: "ack", id: frame.id });
   };
   const onRenewed = async (frame: Record<string, unknown>) => {
-    if (!isText(frame.credential)) return drop("the router sent a credential Hedge cannot read");
-    await deps.renew(frame.credential);
-    renewed(frame.credential);
+    if (isText(frame.credential) && (await deps.renew(frame.credential))) return renewed(frame.credential);
+    log("shared Slack app: the router sent a renewed credential that is not for this hub, so the hub keeps the one it has");
   };
-  const stopWatching = deps.every(() => now() - heard >= quietLimitMs && drop("the router stopped answering"), 30_000);
+  const stalled = () => busySince !== undefined && now() - busySince >= quietLimitMs;
+  const watch = () => {
+    if (stalled()) drop("a mark's check took more than 2 minutes");
+    else if (now() - heard >= quietLimitMs) drop("the router stopped answering");
+    settle();
+  };
+  const stopWatching = deps.every(watch, 30_000);
   const stopped = () => {
-    failed = true;
+    ended.abort();
     void queue.then(() => socket.close());
   };
   deps.stop.addEventListener("abort", stopped);
@@ -77,22 +97,30 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
     heard = now();
     const frame = readFrame(String(message.data));
     if (!frame) return drop("the router sent a message Hedge cannot read");
-    if (frame.type === "re-pair" || frame.type === "superseded") return void ((session.end = frame.type), (failed = true), socket.close());
-    if (frame.type === "challenge" && !session.ready && isText(frame.nonce)) {
+    if (frame.type === "re-pair" || frame.type === "superseded") return void ((session.end = frame.type), end());
+    if (frame.type === "challenge" && !proved && isText(frame.nonce)) {
       const nonce = frame.nonce;
+      proved = true;
       return inOrder(async () => void send({ type: "proof", signature: toBase64Url(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, signing, fromBase64Url(nonce))) }));
     }
-    if (frame.type === "ready" && !session.ready) return void ((session.ready = true), log(`shared Slack app: connected to the shared Slack app at ${new URL(pairing.router).origin}`));
+    if (frame.type === "ready" && proved && !session.ready) return void ((session.ready = session.healthy = true), log(`shared Slack app: connected to the shared Slack app at ${new URL(pairing.router).origin}`));
     if (frame.type === "event" && session.ready) return inOrder(() => onEvent(frame));
     if (frame.type === "renewed" && session.ready) return inOrder(() => onRenewed(frame));
     drop("the router answered out of order");
   };
   return new Promise((resolve) => {
-    socket.onclose = () => {
+    let closed = false;
+    settle = () => {
+      if (!closed || (waiting > 0 && !stalled())) return;
       stopWatching();
+      resolve(session);
+    };
+    socket.onclose = () => {
       deps.stop.removeEventListener("abort", stopped);
-      failed = true;
-      void queue.then(() => resolve(session));
+      if (!ended.signal.aborted && session.ready) log("shared Slack app: the router closed the connection; connecting again");
+      ended.abort();
+      closed = true;
+      settle();
     };
   });
 }
@@ -112,16 +140,19 @@ export async function followRouter(deps: RouterFollow): Promise<RouterEnd> {
   const signing = await crypto.subtle.importKey("pkcs8", fromBase64Url(deps.pairing.signingPrivateKey), { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
   let credential = deps.pairing.credential;
   let failures = 0;
+  let unreachable = false;
   while (!deps.stop.aborted) {
     const session = await connect(deps, signing, () => credential, (renewed) => void (credential = renewed));
     if (session.end) {
       deps.log(`shared Slack app: ${terminal[session.end]}, so this hub stops taking its marks. Run hedge slack-trigger pair on this hub to pair it again.`);
       return session.end;
     }
-    failures = session.ready ? 1 : failures + 1;
     if (deps.stop.aborted) break;
+    failures = session.healthy ? 1 : failures + 1;
+    if (!session.ready && !unreachable) deps.log(`shared Slack app: could not connect to the router at ${new URL(deps.pairing.router).origin}; trying again`);
+    unreachable = !session.ready;
     const ceiling = Math.min(lastRetryMs, firstRetryMs * 2 ** (failures - 1));
-    await pause(deps, Math.round(ceiling / 2 + (ceiling / 2) * (deps.random ?? Math.random)()));
+    await pause(deps, Math.round(ceiling / 2 + (ceiling / 2) * Math.random()));
   }
   return "stopped";
 }
