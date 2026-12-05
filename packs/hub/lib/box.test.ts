@@ -278,6 +278,50 @@ test("a spawn for a Mac member links the box on the Linux peers only, and never 
   }
 });
 
+test("a spawn reads the peers before it claims or creates a box, so a profile torn mid-spawn neither drops the box nor stops its hub forward", async () => {
+  const profile = temp.make("hedge-box-profile-");
+  const whole = JSON.stringify({ hub: "my-hub", devboxes: ["devbox-1"] });
+  const before = Bun.env.HEDGE_PROFILE_DIR;
+  Bun.env.HEDGE_PROFILE_DIR = profile;
+  const forwardKept = (calls: string[], name: string) => {
+    const started = calls.findLastIndex((call) => call.startsWith(`run systemd-run --user --collect --unit=hedge-box-${name}-hub `));
+    return started >= 0 && calls.lastIndexOf(`run systemctl --user stop hedge-box-${name}-hub.service`) < started;
+  };
+  const spawnTearing = async (home: string, listed: Box[], tearsOn: (command: string) => boolean) => {
+    writeHome(profile, { "hedge.json": whole });
+    const hub = onHub(home, { peers: ["devbox-1"] });
+    const spawned = spawnCoder(0, listed);
+    const ssh = spawned.coder.ssh;
+    spawned.coder.ssh = async (name, command, stdin) => {
+      if (tearsOn(command)) writeHome(profile, { "hedge.json": whole.slice(0, 20) });
+      return ssh(name, command, stdin);
+    };
+    return { ...hub, code: await spawn(spawned.coder, hub.machine, "lane") };
+  };
+  try {
+    const pooledHome = hubHome();
+    writePool(pooledHome, { free: ["box-pooled"], boxes: { "box-pooled": { id: "ws-box-pooled" } } });
+    const pooledRun = await spawnTearing(pooledHome, [box("box-pooled", "stopped")], (command) => command.includes("hedge-heavy.slice"));
+    expect(pooledRun.code).toBe(0);
+    expect(pooledRun.lines.at(-1)).toBe("box-pooled env-box");
+    expect(pooledRun.lines.join("\n")).not.toContain("from the pool failed");
+    expect(forwardKept(pooledRun.calls, "box-pooled")).toBe(true);
+    expect(pooledRun.calls.some((call) => call.startsWith("peer devbox-1:") && call.includes(`${launcher} box link box-pooled`))).toBe(true);
+    expect(registryOf(pooledHome).boxes["box-pooled"]).toEqual({ id: "ws-box-pooled", claim: expect.any(String) });
+
+    const newHome = hubHome();
+    const newRun = await spawnTearing(newHome, [], (command) => command === machineFileCheck);
+    expect(newRun.code).toBe(0);
+    expect(newRun.lines.at(-1)).toBe("box-lane env-box");
+    expect(forwardKept(newRun.calls, "box-lane")).toBe(true);
+    expect(newRun.calls.filter((call) => call.startsWith("peer"))).toEqual([`peer devbox-1: ${launcher} box link box-lane`]);
+    expect(registryOf(newHome).boxes["box-lane"]).toEqual({ id: "ws-box-lane", claim: expect.any(String) });
+  } finally {
+    if (before === undefined) delete Bun.env.HEDGE_PROFILE_DIR;
+    else Bun.env.HEDGE_PROFILE_DIR = before;
+  }
+});
+
 test("a spawn without a Claude token still works and says Claude is not signed in on the box; with Codex in the plan it names Codex's sign-in", async () => {
   const { machine, lines } = onHub(hubHome(), { codex: true });
   const spawned = spawnCoder(0);

@@ -242,7 +242,7 @@ function finish(here: Machine, box: string, environmentId: string, unlinked: str
 }
 
 export type SpawnOptions = { reuse?: boolean; devbox?: string; waitMs?: number };
-type Lane = { label: string; by: string; devbox?: string };
+type Lane = { label: string; by: string; peers: string[] };
 
 async function setUpPooled(coder: BoxCoder, here: Machine, lane: Lane, box: Workspace, claim: string): Promise<boolean> {
   const live = await liveBox(coder, box.name);
@@ -275,7 +275,7 @@ async function setUpPooled(coder: BoxCoder, here: Machine, lane: Lane, box: Work
       await restoreForward(coder, here, box.name);
     }
     const relink = `r=~/.config/hedge/boxes/${box.name}.json && if test -n "$(find "$r" -mtime -21 2>/dev/null)"; then systemctl --user try-restart ${t3}; else ${remoteHedge(`box link ${box.name}`)}; fi`;
-    const unlinked = await onEvery(here, peersFor(here, lane.devbox), relink);
+    const unlinked = await onEvery(here, lane.peers, relink);
     if (gateway) await checkGatewayOn(coder, here, box.name);
     watch.step("link");
     watch.done(true);
@@ -334,7 +334,7 @@ async function spawnNew(coder: BoxCoder, here: Machine, lane: Lane, box: string)
     if ((await coder.ssh(box, `bash -lc ${quote(setUpScript(claimLine(here, lane.label, lane.by, claim)))}`)).code !== 0) throw new Error(`Setting up ${box} failed: T3 did not answer after its restart.`);
     watch.step("setup");
     const environmentId = await link(coder, here, box);
-    const unlinked = await onEvery(here, peersFor(here, lane.devbox), remoteHedge(`box link ${box}`));
+    const unlinked = await onEvery(here, lane.peers, remoteHedge(`box link ${box}`));
     if (gateway) await checkGatewayOn(coder, here, box);
     watch.step("link");
     watch.done(true);
@@ -351,7 +351,7 @@ async function spawnNew(coder: BoxCoder, here: Machine, lane: Lane, box: string)
 }
 
 export async function spawn(coder: BoxCoder, here: Machine, name: string | undefined, { reuse = true, devbox, waitMs = userWaitMs }: SpawnOptions = {}): Promise<number> {
-  const lane: Lane = { label: name ?? "a lane", by: devbox ?? here.self, ...(devbox ? { devbox } : {}) };
+  const lane: Lane = { label: name ?? "a lane", by: devbox ?? here.self, peers: peersFor(here, devbox) };
   if (reuse && (await claimFromPool(coder, here, lane))) return 0;
   const box = boxNameFor(name ?? crypto.randomUUID().slice(0, 6));
   return withBoxLock(here.home, box, lockWait(here, box, waitMs), () => spawnNew(coder, here, lane, box));
@@ -477,12 +477,13 @@ async function resume(coder: BoxCoder, here: Machine, box: Workspace, claim: str
 
 export async function startBox(coder: BoxCoder, here: Machine, box: string, { devbox, waitMs = userWaitMs }: StartOptions = {}): Promise<number> {
   assertBox(box);
+  const peers = peersFor(here, devbox);
   return withBoxLock(here.home, box, lockWait(here, box, waitMs), async () => {
     if (!(await bringUp(coder, here, box, devbox))) return 1;
     const unit = `${unitOf(box, "t3")}.service`;
     await here.run(["systemctl", "--user", "try-restart", unit]);
     await restoreForward(coder, here, box);
-    await onEvery(here, peersFor(here, devbox), `systemctl --user try-restart ${unit}; true`);
+    await onEvery(here, peers, `systemctl --user try-restart ${unit}; true`);
     here.say(`${box} is up; its T3 forwards reconnect within a minute`);
     return 0;
   });
@@ -550,6 +551,7 @@ export async function list(coder: BoxCoder, here: Machine): Promise<number> {
 }
 
 async function refreshOne(coder: BoxCoder, here: Machine, box: string, warm: string): Promise<boolean> {
+  const peers = peersFor(here);
   const entry = registry.recorded(poolPath(here))[box];
   if (!entry || !registry.pooled(poolPath(here)).includes(box)) return true;
   const live = await liveBox(coder, box);
@@ -567,7 +569,7 @@ async function refreshOne(coder: BoxCoder, here: Machine, box: string, warm: str
     const record = linkFile(here, box);
     if (!existsSync(record) || here.now() - statSync(record).mtimeMs >= linkFreshMs) {
       await link(coder, here, box);
-      await onEvery(here, peersFor(here), remoteHedge(`box link ${box}`));
+      await onEvery(here, peers, remoteHedge(`box link ${box}`));
     }
     await sameWorkspace(coder, workspace);
     const warmed = await coder.ssh(box, `bash -lc ${quote(warm)}`, undefined, warmLimitMs);
