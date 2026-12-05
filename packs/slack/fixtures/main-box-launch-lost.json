@@ -1,0 +1,41 @@
+{
+  "atCall": {
+    "handled": {
+      "C1:2.2": 1700000000000
+    },
+    "pending": {
+      "C1:1.1": {
+        "trigger": {
+          "kind": "message",
+          "channel": "C1",
+          "ts": "1.1"
+        },
+        "since": 1700000000000,
+        "commandId": "81d06edf-a967-4f78-854d-8d356c70557e"
+      }
+    },
+    "followed": {}
+  },
+  "afterLostAnswer": {
+    "handled": {
+      "C1:2.2": 1700000000000
+    },
+    "pending": {
+      "C1:1.1": {
+        "trigger": {
+          "kind": "message",
+          "channel": "C1",
+          "ts": "1.1"
+        },
+        "since": 1700000000000,
+        "commandId": "81d06edf-a967-4f78-854d-8d356c70557e",
+        "claim": {
+          "box": "box-8",
+          "environmentId": "env-box-8"
+        },
+        "told": true
+      }
+    },
+    "followed": {}
+  }
+}
