@@ -13,7 +13,9 @@
   event with a missing or wrongly typed field. When the SSH connection drops
   in the middle of the events, the hub writes nothing.
 - The hub syncs the ledger, its folder and each folder above it up to the
-  home folder to disk before it exits 0. When a sync fails after the write,
+  home folder to disk, then says how many events it appended. The other
+  machine counts an append as written only when it gets that answer, and
+  reads the ledger back when it does not. When a sync fails after the write,
   it says so and asks you to look for the events in the ledger before you run
   the command again.
 - An append waits up to 5 seconds for the lock, then stops and writes

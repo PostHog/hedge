@@ -233,6 +233,7 @@ export function sentEvents(text: string, count: number): LedgerEvent[] {
 const remoteFile = `"$HOME/${relativePath}"`;
 
 export const ledgerBusyExit = 75;
+export const appendedLine = (count: number) => `appended ${count}`;
 const unknownAppend = ({ code, stdout, stderr }: SshResult) => (code === 1 && /\bUnknown command append\b/.test(stderr)) || (code === 2 && /^hedge: unknown command decision$/m.test(stdout));
 const lastLine = (text: string) => text.trim().split("\n").at(-1);
 const answered = ({ code, stdout, stderr }: SshResult) => code > 0 && code < 128 && code !== ledgerBusyExit
@@ -250,7 +251,8 @@ function sshLedger(hub: string, ssh: Ssh): Ledger {
     append: async (...events) => {
       if (!events.length) return;
       const result = await ssh(hub, hedgeOnHub(hub, ["decision", "append", "--events", String(events.length)]), lines(events));
-      if (result.code === 0) return;
+      if (result.code === 0 && result.stdout.split("\n").includes(appendedLine(events.length))) return;
+      if (result.code === 0) throw new HubUnreachable(`the hub ${hub} ended the append without saying it synced the events`);
       if (result.code === ledgerBusyExit) throw new LedgerBusy(`the hub ${hub} held decisions.lock for ${ledgerLockWaitMs / 1000} seconds, so nothing was written. Run the same command again`);
       if (unknownAppend(result)) throw new Error(`the hub ${hub} runs a Hedge too old to take decision ledger appends, so nothing was written. Run hedge update on ${hub}, then run the same command again`);
       const answer = answered(result);

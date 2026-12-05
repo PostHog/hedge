@@ -72,8 +72,9 @@ export async function waitLock(path: string, sleep: (ms: number) => Promise<void
       return undefined;
     }
     if (held || waited() >= limitMs) return held;
-    await sleep(poll);
-    slept += poll;
+    const pause = Math.min(poll, limitMs - waited());
+    await sleep(pause);
+    slept += pause;
     if (waited() > limitMs) return undefined;
   }
 }

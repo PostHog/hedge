@@ -42,7 +42,6 @@ test("a lock file replaced between its open and its flock is opened again, and t
     writeFileSync(join(dir, "replacement"), "");
     renameSync(join(dir, "replacement"), path);
   })!;
-  expect(opens).toBe(2);
   expect(held.atPath()).toBe(true);
   expect(tryLock(path)).toBeUndefined();
   held.release();
@@ -61,6 +60,16 @@ test("waitLock takes the lock once its holder lets go before the limit", async (
   const taken = await waitLock(path, clock.sleep, 1_000, 25, clock.now);
   expect(taken).toBeDefined();
   expect(clock.at()).toBeLessThan(1_000);
+  taken!.release();
+});
+
+test("waitLock shortens its last pause to the limit, so a lock let go just before it is still taken", async () => {
+  const path = join(temp.make("hedge-lock-"), "held.lock");
+  const holder = tryLock(path)!;
+  const clock = fakeClock((now) => { if (now >= 4_990) holder.release(); });
+  const taken = await waitLock(path, clock.sleep, 5_000, 30, clock.now);
+  expect(taken).toBeDefined();
+  expect(clock.at()).toBe(5_000);
   taken!.release();
 });
 

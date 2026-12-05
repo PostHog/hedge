@@ -177,7 +177,7 @@ test("the real decision append command writes a whole batch, and refuses a cut-o
   const batch = jsonl([voidOf(1), voidOf(2)]);
   expect(await appendCli(home, batch.slice(0, -5), "--events", "2")).toEqual({ code: 1, stdout: "", stderr: "hedge: the events end mid-line, so the connection likely dropped. Nothing was written\n" });
   expect(existsSync(dirname(ledgerPath(home)))).toBe(false);
-  expect(await appendCli(home, batch, "--events", "2")).toEqual({ code: 0, stdout: "", stderr: "" });
+  expect(await appendCli(home, batch, "--events", "2")).toEqual({ code: 0, stdout: "appended 2\n", stderr: "" });
   expect(rows(home)).toBe(batch);
 });
 
@@ -244,6 +244,15 @@ test("an SSH failure or a cut connection leaves the append unconfirmed, so calle
     const failure = await hubLedger(temp.make("hedge-node-"), hubEnv, async () => answer).append(voidOf(1)).catch((error: Error) => error);
     expect(failure).toBeInstanceOf(HubUnreachable);
   }
+});
+
+test("a hub command that exits 0 without the receiver's acknowledgement leaves the append unconfirmed, so callers read the ledger back", async () => {
+  for (const stdout of ["", "appended 1\n", "hedge decision comes from the Pull requests pack, which is off.\n"]) {
+    const failure = await hubLedger(temp.make("hedge-node-"), hubEnv, async () => ({ code: 0, stdout, stderr: "" })).append(voidOf(1), voidOf(2)).catch((error: Error) => error);
+    expect(failure).toBeInstanceOf(HubUnreachable);
+    expect((failure as Error).message).toBe("the hub hedge-hub ended the append without saying it synced the events");
+  }
+  expect(await hubLedger(temp.make("hedge-node-"), hubEnv, async () => ({ code: 0, stdout: "Warning: one line before\nappended 2\n", stderr: "" })).append(voidOf(1), voidOf(2))).toBeUndefined();
 });
 
 const asRoot = process.getuid?.() === 0;
