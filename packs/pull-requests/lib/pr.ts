@@ -27,7 +27,7 @@ export const help = `hedge pr: review threads, blockers, review bots, and handov
                      2 without a bot, 3 when the bot's forecast fails
   hedge pr size --base <ref> [--lines <n>] [--concepts <n>]
                      Count the branch's authored non-test lines, new files, and new flags, env vars and config keys;
-                     exit 1 when it is over 1.5 times the Cost estimate, so the delete pass runs before the PR opens
+                     exit 1 when it is over 1.5 times the Cost estimate, where the qa-swarm Size contract decides on a delete pass
   hedge pr handover --pr <PR URL> --to <thread id>
                      Record that another open thread took over the PR, so this thread may settle; that thread must link the PR first
   hedge pr settle-check --action <settle|snooze|archive> --thread <thread id>

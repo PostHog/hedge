@@ -27,7 +27,7 @@ import { baseRefs, baseTip, cleanBaseMerge, mergeBase, pullRequestDetails, topLe
 import { finalGate, onlyHeadUnread, reviewLimit, type FinalGate } from "./proof-gate.ts";
 import { candidateMarks, candidateSetting, checkMarksRef, gatesOnCandidate, isCandidate, markCandidate, refusal } from "./proof-candidate.ts";
 import { anchorCheck } from "./finding-anchors.ts";
-import { answeredLevel, levelCardChoice, levelDecisionOf, levelLenses, levelLine, levelName, levelQuestion, levelValue, effectiveLevel, type Level, type ReviewLevel } from "./review-level.ts";
+import { answeredLevel, levelCardChoice, levelDecisionOf, lensesOf, levelLine, levelName, levelQuestion, levelValue, effectiveLevel, type Level, type ReviewLevel } from "./review-level.ts";
 import { reviewRules } from "./review-rules.ts";
 import type { ThreadWords } from "./proof-answers.ts";
 import { numberSetting } from "../../base/lib/settings.ts";
@@ -271,7 +271,7 @@ review-codex row for one that Codex wrote when the table has one. The recorded f
     summary: `First prints the PR's review level, as hedge proof level does, and refuses an ungraded PR. Without --lens,
 --scope full runs the panel of the level. Low: one combined Correctness and Risk lens on the other family. Medium: the
 lenses correctness:other, risk:other, and fresh-eyes:same. High: the lenses fresh-eyes, correctness, risk, design,
-anti-overengineering, and security. --lens adds lenses to the level's set, such as ui, systems, or a Team perspective;
+anti-overengineering, and security; pull-requests.antiOverengineering off leaves anti-overengineering out. --lens adds lenses to the level's set, such as ui, systems, or a Team perspective;
 it never removes one. The output and hedge proof show name the level. An unfinished panel
 runs again with the lenses it started with when you pass no --lens.
 --single, --scope fixes, and --scope final reserve a review round and run one reviewer yourself from the model table of your AI plan: the review
@@ -997,7 +997,7 @@ async function runPanel({ options, lists }: Parsed, head: ProofIdentity, context
   const pending = await unfinishedReview(context.home, head, "hedge");
   const planned = pending && (await readPlan(pending.directory) ?? await stagedPlan(pending.directory));
   const planLevel = planned ? planned.level : level;
-  const chosen = planned ? planned.arguments ?? (planned.lenses.some(({ name }) => name === "combined") ? [] : planned.lenses.map(({ name }) => name)) : ((options.get("--scope") ?? "full") === "full" ? levelLenses[level.level] : []);
+  const chosen = planned ? planned.arguments ?? (planned.lenses.some(({ name }) => name === "combined") ? [] : planned.lenses.map(({ name }) => name)) : ((options.get("--scope") ?? "full") === "full" ? lensesOf(level.level, env) : []);
   const lensArguments = withLenses(chosen, lists.get("--lens") ?? []);
   const requested = lensArguments.map((argument) => resolveLens(argument, author, knowledge, env));
   const combined = planned ? planned.lenses.map(({ name }) => name).join() === "combined" : level.level === "low";
