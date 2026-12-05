@@ -1,7 +1,7 @@
 import { basename } from "node:path";
 import { quote } from "../hub/ssh.ts";
 import { legacyProfileFileName, profileFileName } from "../legacy.ts";
-import { defaultGit, hubHolder, loadMachine, loadProfile, ProfileError, pullAnswers, pullProfile, pushProfile, saveAnswers, saveMachine, validHost } from "../profile/profile.ts";
+import { bothChanged, defaultGit, hubHolder, loadMachine, loadProfile, ProfileError, pullAnswers, pullProfile, pushProfile, saveAnswers, saveMachine, validHost } from "../profile/profile.ts";
 import type { Profile } from "../pack/types.ts";
 import { FlagError } from "../setup/flags.ts";
 import type { ChangeContext } from "./change.ts";
@@ -56,8 +56,7 @@ async function placeHere(context: HubContext, name: string, profile: Profile, up
   try { await pushProfile(dir); }
   catch (error) {
     if (!(error instanceof ProfileError) || !committed) throw error;
-    const git = `git -C ${quote(dir)}`;
-    throw new ProfileError(`${error.message} The push failed, but the remote may hold the commit anyway, because git can report a failure after the remote takes a push. ${dir} holds a commit that names ${name} the hub. See it with ${git} log ${quote(`${upstream}..HEAD`)}. Then take one of two ways out: drop the commit with ${git} reset --keep @{upstream}, which also takes its changes out of the files, and run hedge hub here again; or push the commit with ${git} push, and run hedge apply, which saves the hub role.`);
+    throw new ProfileError(await failedPushGuidance(dir, name, upstream, error.message));
   }
   context.print(`✓ Saved the hub, ${name}, on ${machine.os === "darwin" ? "macOS" : "Linux"}, in your profile and pushed it.`);
   await saveMachineFields(context, { name, role: "hub" });
@@ -65,6 +64,17 @@ async function placeHere(context: HubContext, name: string, profile: Profile, up
   if (code !== 0) return context.print("The change is saved. Fix what it says above, then run hedge apply."), code;
   context.print("This machine has it now. Your other machines pick it up at their next hedge update.");
   return 0;
+}
+
+async function failedPushGuidance(dir: string, name: string, upstream: string, failure: string) {
+  const git = `git -C ${quote(dir)}`;
+  const drop = `drop the commit with ${git} reset --keep @{upstream}, which also takes its changes out of the files, and run hedge hub here again`;
+  const pullHint = ` Run git -C ${dir} pull --rebase, then try again.`;
+  if (failure.endsWith(` ${bothChanged(dir, "its remote")}${pullHint}`)) return `${failure.slice(0, -pullHint.length)} The remote turned down the commit that names ${name} the hub. To retry, ${drop}; the rerun takes the remote's changes and checks the hub again.`;
+  const reason = failure.replace(/ Fix that, then try again\.$/, "");
+  const ahead = await defaultGit(dir)(["rev-list", "--count", "@{upstream}..HEAD"]);
+  if (ahead.ok && ahead.output === "0") return `${reason} The remote holds the commit that names ${name} the hub anyway: git reported the failure after the remote took it. Run hedge apply; it saves the hub role.`;
+  return `${reason} The push failed, but the remote may hold the commit anyway, because git can report a failure after the remote takes a push. ${dir} holds a commit that names ${name} the hub. See it with ${git} log ${quote(`${upstream}..HEAD`)}. Then take one of two ways out: ${drop}; or fix what stopped the push, push the commit with ${git} push, and run hedge apply, which saves the hub role.`;
 }
 
 async function saveMachineFields(context: HubContext, fields: { name: string; role?: "hub" }) {

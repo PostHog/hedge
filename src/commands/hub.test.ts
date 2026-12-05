@@ -165,7 +165,7 @@ describe("hedge hub here places a first hub", () => {
     expect((await hedge(["settings"])).output).toMatch(/hub\.alias\s.*old-hub/);
   });
 
-  const waysOut = (profile: string, range = "origin/main..HEAD") => `The push failed, but the remote may hold the commit anyway, because git can report a failure after the remote takes a push. ${profile} holds a commit that names hub-1 the hub. See it with git -C ${profile} log ${range}. Then take one of two ways out: drop the commit with git -C ${profile} reset --keep @{upstream}, which also takes its changes out of the files, and run hedge hub here again; or push the commit with git -C ${profile} push, and run hedge apply, which saves the hub role.`;
+  const waysOut = (profile: string, range = "origin/main..HEAD") => `The push failed, but the remote may hold the commit anyway, because git can report a failure after the remote takes a push. ${profile} holds a commit that names hub-1 the hub. See it with git -C ${profile} log ${range}. Then take one of two ways out: drop the commit with git -C ${profile} reset --keep @{upstream}, which also takes its changes out of the files, and run hedge hub here again; or fix what stopped the push, push the commit with git -C ${profile} push, and run hedge apply, which saves the hub role.`;
 
   const failTrackingRefUpdate = (profile: string) => {
     writeFileSync(join(profile, ".git/hooks/reference-transaction"), "#!/bin/sh\n[ \"$1\" = prepared ] && grep -q refs/remotes/origin/main && exit 1\nexit 0\n");
@@ -176,7 +176,7 @@ describe("hedge hub here places a first hub", () => {
     const { home, remote, profile, hedge, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
     const saved = machineFile();
     rejectPushes(remote);
-    expect(await hedge(["hub", "here"])).toEqual({ code: 1, output: `✗ ${profile}: could not push answers: remote: protected branch. Fix that, then try again. ${waysOut(profile)}` });
+    expect(await hedge(["hub", "here"])).toEqual({ code: 1, output: `✗ ${profile}: could not push answers: remote: protected branch. ${waysOut(profile)}` });
     expect(JSON.parse(await spawnGit(profile, "show", "HEAD:hedge.json")).hub).toBe("hub-1");
     expect((await spawnGit(home, "--git-dir", remote, "rev-list", "main")).split("\n")).not.toContain(await spawnGit(profile, "rev-parse", "HEAD"));
     expect(machineFile()).toEqual({ ...saved, name: "hub-1" });
@@ -219,7 +219,7 @@ describe("hedge hub here places a first hub", () => {
     const { home, remote, profile, hedge, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
     failTrackingRefUpdate(profile);
     const failed = await hedge(["hub", "here"]);
-    expect(failed).toEqual({ code: 1, output: `✗ ${profile}: could not push answers: fatal: ref updates aborted by hook. Fix that, then try again. ${waysOut(profile)}` });
+    expect(failed).toEqual({ code: 1, output: `✗ ${profile}: could not push answers: fatal: ref updates aborted by hook. ${waysOut(profile)}` });
     const commit = await spawnGit(profile, "rev-parse", "HEAD");
     expect(await spawnGit(home, "--git-dir", remote, "rev-parse", "main")).toBe(commit);
     expect((await pushed()).hub).toBe("hub-1");
@@ -245,6 +245,41 @@ describe("hedge hub here places a first hub", () => {
     expect((await hedge(["apply"])).code).toBe(0);
     expect(await spawnGit(home, "--git-dir", remote, "rev-parse", "main")).toBe(commit);
     expect((await pushed()).hub).toBe("hub-1");
+    expect(machineFile()).toMatchObject({ name: "hub-1", role: "hub" });
+  });
+
+  test("a push that the remote turns down because another machine changed hedge.json names only the drop, and the rerun takes that change and places the hub", async () => {
+    const { remote, profile, hedge, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
+    const other = temp.make("other-machine-");
+    writeFileSync(join(profile, ".git/hooks/pre-push"), `#!/bin/sh\nunset GIT_DIR GIT_INDEX_FILE\nmkdir '${other}/ran' 2>/dev/null || exit 0\ngit clone -q '${remote}' '${other}/profile' && cd '${other}/profile' && sed 's/"node-2"/"node-2", "node-3"/' hedge.json > next.json && mv next.json hedge.json && git commit -qam 'Add a devbox' && git push -q\n`);
+    chmodSync(join(profile, ".git/hooks/pre-push"), 0o755);
+    const failed = await hedge(["hub", "here"]);
+    expect(failed.code).toBe(1);
+    expect(failed.output).toStartWith(`✗ ${profile}: could not push answers: `);
+    expect(failed.output).toEndWith(`${profile} and its remote both have changes the other lacks. The remote turned down the commit that names hub-1 the hub. To retry, drop the commit with git -C ${profile} reset --keep @{upstream}, which also takes its changes out of the files, and run hedge hub here again; the rerun takes the remote's changes and checks the hub again.`);
+    expect(failed.output).not.toContain("pull --rebase");
+    expect((await pushed()).hub).toBeUndefined();
+
+    await spawnGit(profile, "reset", "-q", "--keep", "@{upstream}");
+    expect((await hedge(["hub", "here"])).code).toBe(0);
+    expect(await pushed()).toMatchObject({ hub: "hub-1", devboxes: ["node-2", "node-3"] });
+    expect(machineFile()).toMatchObject({ name: "hub-1", role: "hub" });
+  });
+
+  test("a push whose branch the remote takes while it turns down a tag says the remote holds the commit, and hedge apply places the hub", async () => {
+    const { home, remote, profile, hedge, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
+    await spawnGit(profile, "config", "push.followTags", "true");
+    await spawnGit(profile, "tag", "-a", "-m", "Start", "start");
+    writeFileSync(join(remote, "hooks/update"), "#!/bin/sh\ncase \"$1\" in refs/tags/*) echo 'tags are protected' >&2; exit 1;; esac\n");
+    chmodSync(join(remote, "hooks/update"), 0o755);
+    const failed = await hedge(["hub", "here"]);
+    expect(failed.code).toBe(1);
+    expect(failed.output).toStartWith(`✗ ${profile}: could not push answers: remote: tags are protected.`);
+    expect(failed.output).toEndWith("The remote holds the commit that names hub-1 the hub anyway: git reported the failure after the remote took it. Run hedge apply; it saves the hub role.");
+    expect(await spawnGit(home, "--git-dir", remote, "rev-parse", "main")).toBe(await spawnGit(profile, "rev-parse", "HEAD"));
+    expect((await pushed()).hub).toBe("hub-1");
+
+    expect((await hedge(["apply"])).code).toBe(0);
     expect(machineFile()).toMatchObject({ name: "hub-1", role: "hub" });
   });
 
