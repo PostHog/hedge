@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { main } from "../cli.ts";
 import { loadPacks } from "../pack/manifest.ts";
 import type { FetchedSource, SourceRef } from "../pack/types.ts";
 import { isolateGit, tempDirs } from "../testing/git.ts";
-import { deadEnvironmentToken, fakeMachine, hedgeSetup, machineFile, savedAnswers } from "./testing.ts";
+import { deadEnvironmentToken, engineRoot, fakeMachine, hedgeSetup, machineFile, savedAnswers, scripted } from "./testing.ts";
 import type { Machine } from "./commands.ts";
 import { humanStep, packSignIn } from "./human.ts";
 
@@ -63,26 +64,25 @@ const staleAccountStatus = ["", "  X Failed to log in to github.com account old-
 
 const expiredOtherHostStatus = ["", "ghe.example.com", "  X Failed to log in to ghe.example.com account nora (keyring)", "  - Active account: true", "  - The token in keyring is invalid."];
 
-function onGitHub(box: ReturnType<typeof fakeMachine>, account: { token?: GitHubToken; staleLogins?: true; gitProtocol?: "https" | "ssh"; personDoneAfterMs?: number } = {}) {
+function onGitHub(box: ReturnType<typeof fakeMachine>, account: { token?: GitHubToken; staleLogins?: true; gitProtocol?: "https" | "ssh"; defaultHost?: string; personDoneAfterMs?: number } = {}) {
   let token = account.token;
   let gitProtocol: string = account.gitProtocol ?? "https";
   let gitCredentials = false;
-  let signingIn: { scopes: string[]; gitProtocol?: string; doneAt: number; finish: (code: number) => void } | undefined;
-  let lastSignIn: { doneAt: number; noticedAt?: number } | undefined;
+  let signingIn: { host: string; scopes: string[]; gitProtocol?: string; doneAt: number; finish: (code: number) => void } | undefined;
+  let personDoneAt: number | undefined;
   let deviceCodes = 0;
   const printed: string[] = [];
   const signInIfDone = () => {
     if (!signingIn || box.clock.now() < signingIn.doneAt) return;
-    token = { scopes: signingIn.scopes, from: "keyring" };
-    gitProtocol = signingIn.gitProtocol ?? gitProtocol;
-    lastSignIn = { doneAt: signingIn.doneAt };
+    if (signingIn.host === "github.com") token = { scopes: signingIn.scopes, from: "keyring" };
+    if (signingIn.host === "github.com") gitProtocol = signingIn.gitProtocol ?? gitProtocol;
+    personDoneAt = signingIn.doneAt;
     signingIn.finish(0);
     signingIn = undefined;
   };
   const status = (activeOnly: boolean, githubOnly: boolean) => {
     signInIfDone();
     if (!token) return ghResult(1, "You are not logged into any GitHub hosts. To log in, run: gh auth login\n");
-    if (lastSignIn && lastSignIn.noticedAt === undefined) lastSignIn.noticedAt = box.clock.now();
     const failed = [...(account.staleLogins && !activeOnly ? staleAccountStatus : []), ...(account.staleLogins && !githubOnly ? expiredOtherHostStatus : [])];
     return ghResult(failed.length ? 1 : 0, ["github.com", ...tokenStatus(token, gitProtocol), ...failed, ""].join("\n"));
   };
@@ -108,13 +108,21 @@ function onGitHub(box: ReturnType<typeof fakeMachine>, account: { token?: GitHub
       let finish = (_code: number) => {};
       const exited = new Promise<number>((resolve) => (finish = resolve));
       const protocol = asked.flags["--git-protocol"];
-      signingIn = { scopes: [...new Set([...scopesEverySignInGets, ...kept, ...asked.scopes])], ...(typeof protocol === "string" ? { gitProtocol: protocol } : {}), doneAt: box.clock.now() + (account.personDoneAfterMs ?? 0), finish };
+      const host = asked.flags["--hostname"] ?? account.defaultHost ?? "github.com";
+      signingIn = { host: String(host), scopes: [...new Set([...scopesEverySignInGets, ...kept, ...asked.scopes])], ...(typeof protocol === "string" ? { gitProtocol: protocol } : {}), doneAt: box.clock.now() + (account.personDoneAfterMs ?? 0), finish };
       deviceCodes++;
       return { stop: () => ((signingIn = undefined), finish(143)), exited };
     },
   };
-  const noticedAfterMs = () => (lastSignIn?.noticedAt === undefined ? undefined : lastSignIn.noticedAt - lastSignIn.doneAt);
-  return { ...box, machine, grantedScopes: () => (token ? [...token.scopes].sort() : []), gitProtocol: () => gitProtocol, deviceCodesIssued: () => deviceCodes, ghPrinted: () => printed, noticedAfterMs, hasGitCredentials: () => gitCredentials };
+  return { ...box, machine, grantedScopes: () => (token ? [...token.scopes].sort() : []), gitProtocol: () => gitProtocol, deviceCodesIssued: () => deviceCodes, ghPrinted: () => printed, personDoneAt: () => personDoneAt, hasGitCredentials: () => gitCredentials };
+}
+
+async function setupPrintingAt(home: string, args: string[], replies: string[], box: ReturnType<typeof onGitHub>) {
+  const io = scripted(replies);
+  const printedAt = new Map<string, number>();
+  const print = (line: string) => (printedAt.has(line) || printedAt.set(line, box.clock.now()), io.terminal.print(line));
+  const code = await main(["setup", ...args], { home, engineRoot, platform: "linux", print, terminal: { ...io.terminal, print }, apply: async () => 0, setup: { machine: box.machine, clock: box.clock, doctor: async () => 0, env: {}, timeZone: "UTC" } });
+  return { code, prompts: io.prompts, output: io.output(), printedAt: (line: string) => printedAt.get(line) };
 }
 
 function behindGitCredentials(github: { hasGitCredentials(): boolean }, fetch: (ref: SourceRef) => Promise<FetchedSource>) {
@@ -125,13 +133,13 @@ describe("hedge setup sign-ins", () => {
   test("GitHub opens the device page, notices the sign-in within 2 s with no key press, and leaves an HTTPS token with all five scopes", async () => {
     for (const personDoneAfterMs of [1, 2100]) {
       const home = temp.make("home-");
-      const github = onGitHub(fakeMachine(home), { gitProtocol: "ssh", personDoneAfterMs });
-      const result = await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""], github);
+      const github = onGitHub(fakeMachine(home), { gitProtocol: "ssh", defaultHost: "ghe.example.com", personDoneAfterMs });
+      const result = await setupPrintingAt(home, ["--preset", "starter", "--plan", "claude"], ["", ""], github);
       expect(result.code).toBe(0);
       expect(github.grantedScopes()).toEqual([...everyScopeHedgeNeeds, "gist"].sort());
       expect(github.gitProtocol()).toBe("https");
       expect(github.opened).toEqual(["https://github.com/login/device"]);
-      expect(github.noticedAfterMs()).toBeLessThanOrEqual(2000);
+      expect(result.printedAt("  ✓ Sign in to GitHub: done")! - github.personDoneAt()!).toBeLessThanOrEqual(2000);
       expect(result.prompts).toEqual(["Press ↵ to keep them, or e to change them: ", "  Go ahead? (Y/n, or type another name for your profile repo) "]);
       expect(result.output).toContain("  Waiting for you. Nothing to press here: setup notices when you are done.");
       expect(result.output).toContain("  ✓ Sign in to GitHub: done");
