@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { tryLock } from "../../../src/lock.ts";
 import { tempDirs } from "../../../src/testing/git.ts";
 import { hedgeMachine, runHedge } from "../../orchestration/lib/testing.ts";
 
@@ -49,6 +50,28 @@ test("through hedge, the key helper writes nothing to standard output and stops 
   expect(linked.stderr).toContain("cli-proxy.key");
   expect(linked.stderr).not.toContain(key);
   expect((await runHedge(["cli-proxy", "key", "extra"], { HOME: home })).code).toBe(2);
+});
+
+test("through hedge, the key helper answers at once while another Hedge run holds a pack source's lock, and never prints the key it could not hand over", async () => {
+  const home = await balancingDevbox();
+  const profilePath = join(home, "profile/hedge.json");
+  const team = { name: "team", repo: "https://example.com/team-packs.git", ref: "main" };
+  writeFileSync(profilePath, JSON.stringify({ ...JSON.parse(readFileSync(profilePath, "utf8")), sources: [team], packs: ["hub", "team-tools"] }));
+  const cache = join(home, ".local/share/hedge/sources");
+  mkdirSync(join(cache, "team/.git"), { recursive: true });
+  const held = tryLock(join(cache, "team.lock"))!;
+  try {
+    const missing = await runHedge(["cli-proxy", "key"], { HOME: home });
+    expect(missing).toMatchObject({ code: 1, stdout: "", stderr: `hedge cli-proxy: This machine has no proxy key at ${join(home, ".config/hedge/cli-proxy.key")}. On the hub, hedge cli-proxy doctor prints the connect command.\n` });
+    const key = "d4".repeat(32);
+    writeFileSync(join(home, ".config/hedge/cli-proxy.key"), `${key}\n`, { mode: 0o600 });
+    const unserved = await runHedge(["cli-proxy", "key"], { HOME: home });
+    expect([unserved.code, unserved.stdout]).toEqual([1, ""]);
+    expect(unserved.stderr).toStartWith("hedge cli-proxy: The proxy at http://127.0.0.1:8317 ");
+    expect(unserved.stderr).not.toContain(key);
+  } finally {
+    held.release();
+  }
 });
 
 test("through hedge, the hub's proxy keeps its panel off until the Proxy panel workflow is on, and that workflow needs Own-account balancing", async () => {
