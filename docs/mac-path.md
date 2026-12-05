@@ -118,9 +118,11 @@ missing launcher does not stop such a session. The sessions that pack
 commands open, such as `hedge thread read`, go through `withT3Session` in
 `src/integrations/t3/session.ts`, which runs no such check yet.
 
-When a check fails, Hedge runs no `t3` and the adapter opens no session. Setup's first
-step stops, `hedge machine address` stops, and `hedge apply`,
-`hedge retire-fleet` and `hedge triage` show the same line:
+When a check fails, Hedge runs no `t3` and the adapter opens no session.
+Setup's first step stops, and `hedge apply`, `hedge retire-fleet` and
+`hedge triage` show the same line. The devbox commands, such as
+`hedge machine address`, run no `t3` either, and give their own line. The
+lines are:
 
 - Without a `~/.t3/bin/t3` that is a file its owner may run, the line says
   to open the T3 Code app once.
