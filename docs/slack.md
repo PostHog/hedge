@@ -319,6 +319,6 @@ Run `hedge slack-trigger pair` on the hub to pair it again; the trigger
 starts again with the new pairing within a minute.
 
 `hedge set slack.sharedSource=on`, where the shared app starts your threads,
-does not work yet: this Hedge version logs that it connects only in shadow,
-and in `on` neither app starts your threads. Set it back to `shadow` or
-`off`.
+does not work yet, whatever the setting or the trigger's first log line
+says: this Hedge version connects only in shadow, and in `on` neither app
+starts threads from new marks. Set it back to `shadow` or `off`.
