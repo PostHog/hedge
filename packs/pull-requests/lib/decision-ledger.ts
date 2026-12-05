@@ -203,7 +203,10 @@ const remoteFile = `"$HOME/${relativePath}"`;
 export class HubOutdated extends Error {}
 
 export const appendedLine = (count: number) => `appended ${count}`;
-const unknownAppend = ({ code, stderr }: SshResult) => code === 1 && /\bUnknown command append\b/.test(stderr);
+export const ledgerBusyExit = 75;
+export const ledgerBusyLine = "decisions.lock busy";
+const said = (text: string, line: string) => text.split("\n").includes(line);
+const unknownAppend = ({ code, stdout, stderr }: SshResult) => (code === 1 && /\bUnknown command append\b/.test(stderr)) || (code === 2 && /^hedge: unknown command decision$/m.test(stdout));
 
 function sshLedger(hub: string, ssh: Ssh): Ledger {
   const unreachable = ({ stderr }: SshResult) => new HubUnreachable(`hub ${hub} unreachable over SSH${stderr.trim() ? ` (${stderr.trim().split("\n").at(-1)})` : ""}`);
@@ -218,7 +221,8 @@ function sshLedger(hub: string, ssh: Ssh): Ledger {
       const invalid = events.findIndex((event) => !validEvent(event));
       if (invalid >= 0) throw new Error(`event ${invalid + 1} is not a decision ledger event, so nothing was sent`);
       const result = await ssh(hub, hedgeOnHub(hub, ["decision", "append", "--events", String(events.length)]), lines(events));
-      if (result.code === 0 && result.stdout.split("\n").includes(appendedLine(events.length))) return;
+      if (result.code === 0 && said(result.stdout, appendedLine(events.length))) return;
+      if (result.code === ledgerBusyExit && said(result.stdout, ledgerBusyLine)) throw new LedgerBusy(`the hub ${hub} held decisions.lock for ${ledgerLockWaitMs / 1000} seconds, so nothing was written. Run the same command again`);
       if (unknownAppend(result)) throw new HubOutdated(`the hub ${hub} runs a Hedge too old to take decision ledger appends, so nothing was written. Run hedge update on ${hub}, then run the same command again`);
       throw unreachable(result);
     },

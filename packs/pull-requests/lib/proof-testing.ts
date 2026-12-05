@@ -407,12 +407,14 @@ export function onFakeHub(command: string): string {
   return count === undefined ? command : `HEDGE_SETTINGS='{}' exec bun ${JSON.stringify(decisionEntry)} append --events ${count}`;
 }
 
-export async function servedAppend(home: string, command: string, stdin: string): Promise<SshResult> {
+export const ancientHubAppend = { code: 2, stdout: "hedge: unknown command decision\n\nUsage: hedge <command>\n", stderr: "" };
+
+export async function servedAppend(home: string, command: string, stdin: string, sleep?: (ms: number) => Promise<void>): Promise<SshResult> {
   const count = sentCount(command);
   if (count === undefined) return { code: 127, stdout: "", stderr: `not a hedge decision append: ${command}\n` };
   const printed: string[] = [];
   try {
-    const code = await decisionCommand(["append", "--events", count], { home, cwd: home, env: { HOME: home, HEDGE_SETTINGS: "{}" }, print: (line) => printed.push(`${line}\n`), stdin: async () => stdin });
+    const code = await decisionCommand(["append", "--events", count], { home, cwd: home, env: { HOME: home, HEDGE_SETTINGS: "{}" }, print: (line) => printed.push(`${line}\n`), stdin: async () => stdin, ...sleep ? { sleep } : {} });
     return { code, stdout: printed.join(""), stderr: "" };
   } catch (error) {
     return { code: 1, stdout: printed.join(""), stderr: `hedge: ${(error as Error).message}\n` };

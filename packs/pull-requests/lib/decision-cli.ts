@@ -6,14 +6,14 @@ import { readPullRequest, runIn } from "./pr-ci.ts";
 import { gapKind, refuseInstructionQuote, usedAnswer } from "./proof.ts";
 import { commandModes, t3Threads, type Modes, type ReadThreads } from "./mode.ts";
 import {
-  answerUse, appendedLine, appendUnder, sentEvents, withLedgerLock, sameThread, askClasses, gateOverride, keepOpenChoice, isMergeCard, keptOpen, keptOpenSince, mergeCardChoice, mergeCardCondition, mergeCardQuestion, overrideChoice, covers, decisionLine, fold, hubLedger, HubUnreachable, isUsers, live, messageKey, namesKind, namesPr, prRef, refText, thisMachine, tierOf,
+  answerUse, appendedLine, appendUnder, LedgerBusy, ledgerBusyExit, ledgerBusyLine, type Sleep, sentEvents, withLedgerLock, sameThread, askClasses, gateOverride, keepOpenChoice, isMergeCard, keptOpen, keptOpenSince, mergeCardChoice, mergeCardCondition, mergeCardQuestion, overrideChoice, covers, decisionLine, fold, hubLedger, HubUnreachable, isUsers, live, messageKey, namesKind, namesPr, prRef, refText, thisMachine, tierOf,
   type AnswerUse, type AskClass, type Decision, type DecisionState, type Env, type Ledger, type LedgerEvent, type PrRef, type Reversal, type Ssh, type UsersMark,
 } from "./decision-ledger.ts";
 
 export type DecisionContext = {
   home: string; cwd: string; env: Env; print: (text: string) => void; now?: () => Date;
   threadWords?: ThreadWords; ssh?: Ssh; pendingCard?: (thread: string) => Promise<boolean>; threads?: ReadThreads; modes?: Modes;
-  stdin?: () => Promise<string>;
+  stdin?: () => Promise<string>; sleep?: Sleep;
 };
 
 export const modesOf = (context: DecisionContext): Modes => context.modes ?? commandModes(context.env, () => ledgerOf(context).read(), context.threads ?? t3Threads(context.home));
@@ -483,7 +483,12 @@ async function appendSent(parsed: Parsed, context: DecisionContext) {
   if (remoteHub(context.home, context.env)) throw new Error("hedge decision append runs only on the machine that holds the decision ledger. Other commands reach it themselves");
   const count = Number(required(parsed, "--events"));
   const events = sentEvents(await (context.stdin ?? (() => Bun.stdin.text()))(), count);
-  await withLedgerLock(context.home, (held) => appendUnder(held, events));
+  try { await withLedgerLock(context.home, (held) => appendUnder(held, events), context.sleep); }
+  catch (error) {
+    if (!(error instanceof LedgerBusy)) throw error;
+    context.print(ledgerBusyLine);
+    return ledgerBusyExit;
+  }
   context.print(appendedLine(events.length));
   return 0;
 }

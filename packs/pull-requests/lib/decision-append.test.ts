@@ -5,7 +5,7 @@ import { tempDirs } from "../../../src/testing/git.ts";
 import { hedgeOnHub } from "../../hub/lib/hub-transport.ts";
 import { decisionCommand } from "./decision-cli.ts";
 import { appendUnder, hubLedger, HubOutdated, HubUnreachable, LedgerBusy, ledgerLockPath, ledgerPath, localLedger, withLedgerLock, type LedgerEvent, type Ssh } from "./decision-ledger.ts";
-import { checkout, cleanFixtures, graded, hubAt, inMode, oldHubAppend, servedAppend } from "./proof-testing.ts";
+import { ancientHubAppend, checkout, cleanFixtures, graded, hubAt, inMode, oldHubAppend, servedAppend } from "./proof-testing.ts";
 
 const temp = tempDirs();
 afterEach(() => { temp.cleanup(); cleanFixtures(); });
@@ -43,34 +43,49 @@ test("appends from many writers at once land whole, each on its own line, none l
   }
 });
 
+async function holdLedger(home: string) {
+  let release = () => {};
+  let acquired = () => {};
+  const taken = new Promise<void>((resolve) => { acquired = resolve; });
+  const held = withLedgerLock(home, () => { acquired(); return new Promise<void>((resolve) => { release = resolve; }); });
+  await taken;
+  return async () => { release(); await held; };
+}
+
 test("an append waits while another process holds decisions.lock, and lands once it is released", async () => {
   const home = temp.make("hedge-ledger-");
-  let pauses = 0;
-  let release = () => {};
-  const held = withLedgerLock(home, () => new Promise<void>((resolve) => { release = resolve; }));
-  await nextTask();
-  const waiting = localLedger(home, async () => { pauses++; await nextTask(); }).append(voidOf(1));
-  while (pauses < 3) await nextTask();
-  expect(existsSync(ledgerPath(home))).toBe(false);
-  release();
-  await held;
-  await waiting;
+  const release = await holdLedger(home);
+  let unwritten: boolean | undefined;
+  await localLedger(home, async () => {
+    if (unwritten !== undefined) return;
+    unwritten = !existsSync(ledgerPath(home));
+    await release();
+  }).append(voidOf(1));
+  expect(unwritten).toBe(true);
   expect(rows(home)).toBe(`${JSON.stringify(voidOf(1))}\n`);
 });
 
 test("an append that waits past the limit writes nothing and says so", async () => {
   const home = temp.make("hedge-ledger-");
-  let release = () => {};
-  const held = withLedgerLock(home, () => new Promise<void>((resolve) => { release = resolve; }));
-  await nextTask();
+  const release = await holdLedger(home);
   const waited: number[] = [];
   const failure = await localLedger(home, async (ms) => { waited.push(ms); }).append(voidOf(1)).catch((error: Error) => error);
   expect(failure).toBeInstanceOf(LedgerBusy);
   expect((failure as Error).message).toBe(`another Hedge process held ${ledgerLockPath(home)} for 5 seconds, so nothing was written. Run the same command again`);
   expect(waited.reduce((sum, ms) => sum + ms, 0)).toBe(5_000);
   expect(existsSync(ledgerPath(home))).toBe(false);
-  release();
-  await held;
+  await release();
+});
+
+test("a node whose hub keeps decisions.lock busy is told nothing was written and to run again, not that the hub is down", async () => {
+  const hub = temp.make("hedge-hub-");
+  const release = await holdLedger(hub);
+  const failure = await hubLedger(temp.make("hedge-node-"), hubEnv, (_host, command, stdin) => servedAppend(hub, command, stdin!, async () => {})).append(voidOf(1)).catch((error: Error) => error);
+  expect(failure).toBeInstanceOf(LedgerBusy);
+  expect(failure).not.toBeInstanceOf(HubUnreachable);
+  expect((failure as Error).message).toBe("the hub hedge-hub held decisions.lock for 5 seconds, so nothing was written. Run the same command again");
+  expect(existsSync(ledgerPath(hub))).toBe(false);
+  await release();
 });
 
 test("a caller that holds decisions.lock appends under it more than once without waiting on itself, and not after it lets go", async () => {
@@ -146,10 +161,10 @@ test("a node appends to the hub's ledger through hedge decision append over SSH,
   expect(existsSync(ledgerPath(home))).toBe(false);
 });
 
-test("a hub without decision append gets a distinct error that asks to update Hedge there, and no raw write", async () => {
+for (const [age, answer] of [["without decision append", oldHubAppend], ["without hedge decision at all", ancientHubAppend]] as const) test(`a hub ${age} gets a distinct error that asks to update Hedge there, and no raw write`, async () => {
   const home = temp.make("hedge-node-");
   const commands: string[] = [];
-  const failure = await hubLedger(home, hubEnv, async (_host, command) => { commands.push(command); return oldHubAppend; }).append(voidOf(1)).catch((error: Error) => error);
+  const failure = await hubLedger(home, hubEnv, async (_host, command) => { commands.push(command); return answer; }).append(voidOf(1)).catch((error: Error) => error);
   expect(failure).toBeInstanceOf(HubOutdated);
   expect(failure).not.toBeInstanceOf(HubUnreachable);
   expect((failure as Error).message).toBe("the hub hedge-hub runs a Hedge too old to take decision ledger appends, so nothing was written. Run hedge update on hedge-hub, then run the same command again");
