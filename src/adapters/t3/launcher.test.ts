@@ -37,12 +37,11 @@ async function runT3(home: string, account?: Account) {
 }
 
 const refused = (said: string) => ({ code: 127, ran: "", said });
-const fresh = "open the T3 Code app once, so it writes a fresh t3 command.";
-const chmod = (path: string) => `Make ${path} writable only by you, such as with chmod go-w ${path}`;
-const inHome = (who: string, path: string, make: string) => refused(`Hedge runs no ~/.t3/bin/t3, because ${who} ${path}, so another account could have changed what is in it. ${make}.`);
-const writable = (path: string) => inHome("other accounts can write", path, chmod(path));
-const foreign = (path: string) => inHome("another account owns", path, `Make ${path} itself yours, not what is in it, such as with sudo chown "$USER" ${path}`);
-const unsafeLauncher = (who: string) => refused(`Hedge runs no ~/.t3/bin/t3, because ${who} it and could have changed it. Delete ~/.t3/bin/t3 and ${fresh}`);
+const reportIt = "Keep it as it is and report it as a Hedge issue.";
+const changed = (who: string, path: string) => `Hedge runs no ~/.t3/bin/t3, because ${who} ${path}, so another account could have changed what is in it.`;
+const writable = (path: string) => refused(`${changed("other accounts can write", path)} Make ${path} writable only by you, such as with chmod go-w ${path}.`);
+const foreign = (path: string) => refused(`${changed("another account owns", path)} ${reportIt}`);
+const unsafeLauncher = (who: string) => refused(`Hedge runs no ~/.t3/bin/t3, because ${who} it and could have changed it. ${reportIt}`);
 const sudo = refused("Hedge runs no ~/.t3/bin/t3 as root. Run Hedge as yourself, not with sudo.");
 const above = (who: string) => refused(`Hedge runs no ~/.t3/bin/t3, because ${who} ~/.., a folder above your home, and could change what Hedge runs. Hedge supports only a home whose folders above it only you or root can change.`);
 const linked = (path: string) => refused(`Hedge runs only the t3 command that the T3 Code app writes to ~/.t3/bin, and ${path} is a link, so Hedge runs no t3. Hedge does not support a linked T3 home: keep it as it is and report it as a Hedge issue.`);
@@ -88,7 +87,7 @@ describe("the T3 Code app's launcher on a Mac", () => {
       });
     }
 
-    test(`refuses when ${who} can write ~/.t3/bin/t3, and says to delete it rather than to change its mode`, async () => {
+    test(`refuses when ${who} can write ~/.t3/bin/t3, and gives no step that would let a changed launcher pass`, async () => {
       const home = homeWithLauncher();
       const path = join(home, ".t3/bin/t3");
       chmodSync(path, statSync(path).mode | bit);
@@ -127,7 +126,7 @@ describe("the T3 Code app's launcher on a Mac", () => {
     });
   }
 
-  test("refuses a launcher that another account owns, and says to delete it", async () => {
+  test("refuses a launcher that another account owns", async () => {
     const home = homeWithLauncher();
     expect(await runT3(home, claimedBy(me + 1, join(home, ".t3/bin/t3")))).toEqual(unsafeLauncher("another account owns"));
   });
@@ -198,7 +197,7 @@ describe("the T3 Code app's launcher on a Mac", () => {
     });
   }
 
-  test("takes a folder at ~/.t3/bin/t3 that other accounts can write as missing, never says to delete it", async () => {
+  test("takes a folder at ~/.t3/bin/t3 that other accounts can write as missing", async () => {
     const home = homeWithLauncher();
     rmSync(join(home, ".t3/bin/t3"));
     mkdirSync(join(home, ".t3/bin/t3"));
@@ -206,11 +205,11 @@ describe("the T3 Code app's launcher on a Mac", () => {
     expect(await runT3(home)).toEqual(missing);
   });
 
-  test("refuses a launcher that is a hard link, since another file of yours can stand in for it, and says to delete it", async () => {
+  test("refuses a launcher that is a hard link, since another file can stand in for it", async () => {
     const home = homeWithLauncher();
     const other = join(temp.make("other-"), "script");
     linkSync(join(home, ".t3/bin/t3"), other);
-    expect(await runT3(home)).toEqual(refused(`Hedge runs no ~/.t3/bin/t3, because it is a hard link, so another file of yours can stand in for it. Delete ~/.t3/bin/t3 and ${fresh}`));
+    expect(await runT3(home)).toEqual(refused(`Hedge runs no ~/.t3/bin/t3, because it is a hard link, so another file can stand in for it. ${reportIt}`));
     rmSync(other);
     expect((await runT3(home)).code).toBe(0);
   });

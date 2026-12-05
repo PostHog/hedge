@@ -331,9 +331,8 @@ untrusted_app_t3() {
   code=$(logged "$log" in_home "$home" env PATH="$path" "$home/.local/bin/hedge" triage --print)
   chmod go-w "$target"
   note "exit $code"
-  fresh="open the T3 Code app once, so it writes a fresh t3 command."
   if [ "$below" = .t3/bin/t3 ]; then
-    fix="Delete ~/.t3/bin/t3 and $fresh"
+    fix="Keep it as it is and report it as a Hedge issue."
     refusal="- T3 Code: Hedge runs no ~/.t3/bin/t3, because other accounts can write it and could have changed it. $fix"
   else
     fix="Make $shown writable only by you, such as with chmod go-w $shown."
