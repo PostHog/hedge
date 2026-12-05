@@ -8,7 +8,7 @@ export const isReviewName = (name: string) => /^(\d+|final-\d+)$/.test(name);
 
 export type PullHead = { repository: string | null; branch: string };
 
-export type OpenRound = { repository: string; pr: number; round: string; commit: string; pullHead: PullHead; panel: boolean }
+export type OpenRound = { repository: string; pr: number; round: string; commit: string; pullHead: PullHead; panel: boolean; confirmation: boolean }
   & ({ state: "unfinished" } | { state: "unanswered"; findings: number[] } | { state: "unreadable"; path: string });
 
 const slugPart = /^[A-Za-z0-9_.-]+$/;
@@ -21,12 +21,12 @@ function textOf(path: string): string | null | undefined {
   try { return readFileSync(path, "utf8"); } catch (error) { return (error as NodeJS.ErrnoException).code === "ENOENT" ? null : undefined; }
 }
 
-function reservationOf(path: string): { commit: string; pullHead: PullHead; panel: boolean } | undefined {
+function reservationOf(path: string): { commit: string; pullHead: PullHead; panel: boolean; confirmation: boolean } | undefined {
   try {
-    const { commit, pullHead, panel } = JSON.parse(textOf(path) ?? "") as { commit?: unknown; pullHead?: { repository?: unknown; branch?: unknown }; panel?: unknown };
+    const { commit, pullHead, panel, confirmation } = JSON.parse(textOf(path) ?? "") as { commit?: unknown; pullHead?: { repository?: unknown; branch?: unknown }; panel?: unknown; confirmation?: unknown };
     const { repository, branch } = pullHead ?? {};
     if (typeof commit !== "string" || !/^[0-9a-f]{40}$/.test(commit) || (typeof repository !== "string" && repository !== null) || typeof branch !== "string") return undefined;
-    return { commit, pullHead: { repository, branch }, panel: panel === true };
+    return { commit, pullHead: { repository, branch }, panel: panel === true, confirmation: confirmation === true };
   } catch { return undefined; }
 }
 

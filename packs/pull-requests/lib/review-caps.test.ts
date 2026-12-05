@@ -1,8 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { checkout, cleanFixtures, fakeModel, graded, inMode, settings, type Checkout } from "./proof-testing.ts";
+import { checkout, cleanFixtures, fakeModel, graded, hubAt, inMode, settings, type Checkout } from "./proof-testing.ts";
 import { spawnAsync } from "../../../src/testing/spawn.ts";
+import { guard } from "../../guards/hooks/guards.ts";
 
 afterEach(cleanFixtures);
 
@@ -335,11 +336,53 @@ test("in mode full at the ceiling, when the gate fails only because HEAD is not 
   expect(refused).toContain(afterConfirmations);
 });
 
+test("a confirmation read whose decision never reached the ledger sends no reviewer once the thread has left mode full, and stops counting", async () => {
+  const { pr, reviewer, base } = await atFullCeiling();
+  const hub = hubAt(pr);
+  inMode(pr, "full");
+  hub.state.afterAppend = () => { hub.state.hub = "down"; };
+  const ask = ["review", "--scope", "final", "--base", base, "--agent", "confirm the fix"];
+  expect(await refusal(pr.hedge(...ask))).toStartWith("Maybe recorded");
+  const round = join(pr.pullRequest, "reviews/final-5");
+  expect(existsSync(round)).toBe(true);
+  const asked = reviewer.prompts().length;
+
+  hub.state.afterAppend = undefined;
+  hub.state.hub = "up";
+  inMode(pr, "auto");
+  expect(await refusal(pr.hedge(...ask))).toBe("example/product#42: final-5 was a confirmation read whose reviewer never ran, and the thread no longer runs in mode full, so Hedge removed it. Only mode full runs a confirmation read");
+  expect(reviewer.prompts().length).toBe(asked);
+  expect(existsSync(round)).toBe(false);
+});
+
+test("in mode full a confirmation read runs while CI at HEAD is still pending", async () => {
+  const { pr, base } = await atFullCeiling();
+  pr.ci([{ name: "test", bucket: "pending" }]);
+  expect((await pr.hedge("review", "--scope", "final", "--base", base, "--agent", "confirm while CI runs")).code).toBe(0);
+});
+
+test("in mode full the three-failing-reads cut holds a confirmation read too", async () => {
+  const { pr, reviewer } = await pullRequestAt("low", "non-critical", "full");
+  pr.ci([{ name: "test", bucket: "pass" }]);
+  let base = await panel(pr);
+  for (const read of [1, 2, 3, 4]) base = await finalRead(pr, reviewer, base, read, read > 2 ? major(`greet ${read}`) : clean, ...read > 2 ? ["--agent", `post-stage fix ${read}`] : []);
+  await pr.commit("feature.ts", "greet past 5\n");
+  reviewer.answer(major("greet 5"));
+  const first = await confirm(pr, base, "confirmed 1");
+  await answer(pr, "final-5");
+
+  const refused = await refusal(pr.hedge("review", "--scope", "final", "--base", first, "--agent", "confirm 2"));
+  expect(refused).toContain("Final reads final-3, final-4 and final-5 each found a blocker or major the PR introduced");
+});
+
 test("in mode full a confirmation read whose reviewer failed is dropped on the next HEAD and still counts, so a new HEAD does not refill the allowance", async () => {
   const { pr, reviewer, base } = await atFullCeiling();
   const answering = pr.env.HEDGE_PROOF_REVIEWER;
   pr.env.HEDGE_PROOF_REVIEWER = "cat >/dev/null; echo 'the reviewer stopped' >&2; exit 1";
   expect(await refusal(pr.hedge("review", "--scope", "final", "--base", base, "--agent", "confirm 1"))).toContain("gave no findings");
+  const push = guard({ tool_name: "Bash", tool_input: { command: "git push origin feature" }, cwd: pr.repository }, pr.home, pr.repository)?.hookSpecificOutput.permissionDecisionReason;
+  expect(push).toContain(`review round final-5 of example/product#42 on ${(await pr.git("rev-parse", "HEAD")).slice(0, 12)} has no findings yet. Run a failed review again with \`hedge proof review --repo example/product --pr 42 --commit `);
+  expect(push).not.toContain("review-finish");
   pr.env.HEDGE_PROOF_REVIEWER = answering;
   reviewer.answer(clean);
   await pr.commit("feature.ts", "greet on a new head\n");

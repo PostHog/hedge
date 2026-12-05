@@ -59,7 +59,7 @@ At the agent ceiling, mode full alone runs up to 2 confirmation reads in all: --
 that descends from the latest reviewed commit, each of the delta since that read, and only while hedge proof gate fails
 on nothing but "HEAD not reviewed" (pending CI aside), on a pushed HEAD, marked candidate when the gate needs one. Only
 hedge proof review runs one: review-start and review-finish refuse it, and the gate counts no author's findings for
-one. A dropped confirmation read still counts. After
+one. A dropped confirmation read still counts; one whose reviewer never ran is removed once the thread leaves mode full. After
 them, revert or cut the unread commit, and list a finding a finished read left open under Known issues. This amends the agent ceiling for this one case, since the user
 asked mode full to work on its own; the review levels and their budgets stay as they are.
 Below the base budget, --agent also runs a read hedge would not start alone: a round with --scope full after round 1, or a
@@ -690,6 +690,7 @@ async function runReview(options: Map<string, string>, head: ProofIdentity, cont
   return roundStep(reserved.directory, context, async () => {
     if (await readPlan(reserved.directory) || await stagedPlan(reserved.directory)) throw new Error(`${reserved.directory} is an unfinished panel. Rerun it with the same hedge proof review --lens command, or wait for it with --wait`);
     await takeOverride(reserved.directory, options, head, context);
+    if (pending) await dropLapsedConfirmation(reserved.directory, head, context);
     await recordRound(reserved.directory, context);
     if (existsSync(join(reserved.directory, "findings.md"))) return printSavedReview(reserved, context);
     return askReviewer(reserved, head, author, context);
@@ -908,6 +909,13 @@ async function takeOverride(directory: string, options: Map<string, string>, hea
   if (!options.has("--override") || !reservation?.decision || reservation.recorded || reservation.decision.mark !== "🤖") return;
   const { decision } = await decisionOf(options, head, context);
   await writeJson(join(directory, "round.json"), { ...reservation, decision } satisfies Reservation);
+}
+
+async function dropLapsedConfirmation(directory: string, head: ProofIdentity, context: CommandContext) {
+  const reservation = await readReservation(directory);
+  if (!reservation?.confirmation || reservation.recorded || (await context.modes(head.repository)).mode === "full") return;
+  await rm(directory, { recursive: true, force: true });
+  throw new Error(`${refText(head)}: ${basename(directory)} was a confirmation read whose reviewer never ran, and the thread no longer runs in mode full, so Hedge removed it. Only mode full runs a confirmation read`);
 }
 
 async function recordRound(directory: string, context: CommandContext) {
