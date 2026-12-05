@@ -46,8 +46,9 @@
   checks name each setting, never its value.
 - The key command checks the agent that calls it. It refuses, without the
   key, while that agent's settings cannot be read, while the agent's
-  settings folder is moved, while Claude Code's base URL, as Claude Code
-  hands it to the key command, is not the proxy, while
+  settings folder is moved, while Claude Code's base URL, in its user
+  settings or as Claude Code hands it to the key command, is not the proxy,
+  while
   `ANTHROPIC_UNIX_SOCKET` is set for Claude Code, and while the agent's
   environment sends 127.0.0.1 through another proxy. In either agent it also
   refuses while a Claude setting or a Codex provider calls the key command

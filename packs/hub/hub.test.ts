@@ -912,6 +912,7 @@ describe("the Own-account balancing workflow", () => {
       expect(await helper(routedHome(true))).toEqual(handed);
       const gateway = routedHome(true, { ...routedClaude, env: { ...routedClaude.env, ANTHROPIC_BASE_URL: "https://gateway.example.com" } });
       expect(await helper(gateway)).toEqual({ printed: [], failure: claudePast });
+      expect(await helper(gateway, { ANTHROPIC_BASE_URL: proxyUrl })).toEqual({ printed: [], failure: claudePast });
       expect((await helper(gateway, {}, "codex")).failure).toBe(`${stops.codex}its settings in ~/.claude/settings.json send the hub's key past the hub's model proxy. Remove that override from your profile, or run hedge apply --adopt .claude/settings.json to let Hedge set the route.`);
       expect(await helper(routedHome(true), { ANTHROPIC_BASE_URL: "https://gateway.example.com" })).toEqual({ printed: [], failure: claudePast });
       expect(await helper(routedHome(true), { ANTHROPIC_BASE_URL: "https://gateway.example.com" }, "codex")).toEqual(handed);

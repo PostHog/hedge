@@ -629,8 +629,8 @@ async function keyRefusal(home: string, env: Env, agent: Agent): Promise<string 
   const claude = await readClaude(home).catch(() => undefined);
   const codex = await readCodex(home).catch(() => undefined);
   if (!(agent === "claude" ? claude : codex)) return `Hedge cannot read ${settingsFile[agent]}. Fix it, then run hedge apply.`;
-  const claudeBase = (agent === "claude" ? env.ANTHROPIC_BASE_URL : undefined) ?? claude?.settings.env?.ANTHROPIC_BASE_URL;
-  if ((agent === "claude" || callsKeyCommand(claude?.settings.apiKeyHelper)) && claudeBase !== proxyUrl) return pastProxy(settingsFile.claude);
+  const claudeBases = [...(agent === "claude" ? [env.ANTHROPIC_BASE_URL] : []), claude?.settings.env?.ANTHROPIC_BASE_URL].filter((base) => base !== undefined);
+  if ((agent === "claude" || callsKeyCommand(claude?.settings.apiKeyHelper)) && (!claudeBases.length || claudeBases.some((base) => base !== proxyUrl))) return pastProxy(settingsFile.claude);
   if (Object.values(codex?.providers ?? {}).some((table) => callsKeyCommand(authCommand(table)) && isObject(table) && table.base_url !== `${proxyUrl}/v1`)) return pastProxy(settingsFile.codex);
   if (agent === "claude" && given(env.ANTHROPIC_UNIX_SOCKET)) return "ANTHROPIC_UNIX_SOCKET in the agent's environment sends the hub's key past the hub's model proxy. Unset it.";
   const proxies = proxiedLoopback(env, "the agent's environment");

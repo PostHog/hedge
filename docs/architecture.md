@@ -399,7 +399,8 @@ and Hedge does not wrap it in a unit.
     Claude check fails while `CLAUDE_CONFIG_DIR` is set, and the Codex check
     while `CODEX_HOME` is set. Each check fails while an HTTP proxy covers
     127.0.0.1. The key command checks the agent that calls it: that agent's
-    settings, the base URL that Claude Code hands it, and the agent's
+    settings, the base URL in Claude's user settings and the one that
+    Claude Code hands it, which must both be the proxy, and the agent's
     environment. It also refuses while any Claude setting or Codex provider
     calls it with another base URL. The proxy checks read the caller's own
     `NO_PROXY` and `no_proxy`, which `packEnvironment` passes as
