@@ -57,6 +57,7 @@ export function startRouter(options: RouterOptions & { hostname?: string; port?:
     stop() {
       stopSweeping();
       server.stop(true);
+      counts.writeAllHours();
     },
   };
 }

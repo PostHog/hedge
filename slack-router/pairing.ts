@@ -15,7 +15,7 @@ export type Allowlist = { team: string; users: string[] };
 
 type SignedIn = { team: string; user: string; token: SealedToken; code: string[] };
 type Registration = HubRegistration & { socket: FrameSocket; expiresAt: number; triesLeft: number; linkUsed: boolean; exchange?: AbortController; signedIn?: SignedIn };
-type Grant = { team: string; user: string; token: string };
+type Grant = { team: string; user: string; token: string; scopes: string };
 type OAuthAccess = { ok?: boolean; team?: { id?: unknown }; authed_user?: { id?: unknown; scope?: unknown; access_token?: unknown; token_type?: unknown } };
 type After = (ms: number, run: () => void) => unknown;
 type PairingOptions = { slackApp: SlackAppConfig; allow: Allowlist; credentialKey: string; now: () => number; after: After; counts: Counts; nextGeneration: () => number };
@@ -70,7 +70,7 @@ export function createPairing({ slackApp, allow, credentialKey, now, after, coun
     return waiting !== undefined;
   };
 
-  const exchange = async (code: string, signal: AbortSignal): Promise<Grant | "busy" | "slow" | "scopes" | undefined> => {
+  const exchange = async (code: string, signal: AbortSignal): Promise<Grant | "busy" | "slow" | undefined> => {
     const response = await fetch(new URL("oauth.v2.access", slackApp.apiBase ?? "https://slack.com/api/"), {
       method: "POST",
       signal,
@@ -78,12 +78,11 @@ export function createPairing({ slackApp, allow, credentialKey, now, after, coun
       body: new URLSearchParams({ code, redirect_uri: slackApp.redirectUri }),
     });
     if (response.status === 429) return counts.add("slackRateLimited"), "busy";
-    const access = (await response.json().catch(() => undefined)) as OAuthAccess | undefined;
+    const access = (await response.json()) as OAuthAccess | undefined;
     const team = access?.team?.id;
     const user = access?.authed_user;
     if (access?.ok !== true || typeof team !== "string" || user?.token_type !== "user" || typeof user.id !== "string" || typeof user.access_token !== "string") return undefined;
-    if (typeof user.scope !== "string" || !isSameScopeSet(user.scope, slackApp.userScopes)) return "scopes";
-    return { team, user: user.id, token: user.access_token };
+    return { team, user: user.id, token: user.access_token, scopes: typeof user.scope === "string" ? user.scope : "" };
   };
 
   const exchangeFor = async (registration: Registration, code: string) => {
@@ -97,9 +96,9 @@ export function createPairing({ slackApp, allow, credentialKey, now, after, coun
     const grant = await exchangeFor(registration, code);
     if (grant === "busy") return failurePage(503, "Slack is busy. Run setup again in a minute.");
     if (grant === "slow") return failurePage(504, "Slack took too long to answer. Run setup again.");
-    if (grant === "scopes") return failurePage(403, "Slack granted this app other permissions than it asks for. Remove the app from your Slack account's apps, then run setup again.");
     if (!grant) return failurePage(502, "Slack did not confirm the sign-in. Run setup again.");
     if (!isAllowed(allow, grant)) return failurePage(403, "This Slack account may not use this app yet.");
+    if (!isSameScopeSet(grant.scopes, slackApp.userScopes)) return failurePage(403, "Slack granted this app other permissions than it asks for. Remove the app from your Slack account's apps, then run setup again.");
     const token = await sealToken(registration.encryptionKey, grant.token).catch(() => undefined);
     if (!token) return failurePage(400, "Setup sent a key the router cannot seal to. Run setup again.");
     return { team: grant.team, user: grant.user, token, code: pairingCode() };
@@ -124,8 +123,9 @@ export function createPairing({ slackApp, allow, credentialKey, now, after, coun
       const query = new URL(request.url).searchParams;
       const state = query.get("state") ?? "";
       const registration = registrations.get(state);
-      if (!registration || registration.linkUsed) return spentLinkPage();
+      if (!registration) return spentLinkPage();
       if (!isLive(state, registration)) return end(state), spentLinkPage();
+      if (registration.linkUsed) return spentLinkPage();
       registration.linkUsed = true;
       const code = query.get("code");
       if (!code) return end(state), failurePage(400, "Slack did not sign you in. Run setup again.");

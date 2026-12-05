@@ -47,6 +47,7 @@ export function createSlackEvents({ signingSecret, now, counts, routes }: Events
       const envelope = parseJson(body);
       if (!isRecord(envelope)) return new Response(null, { status: 400 });
       if (envelope.type === "url_verification" && typeof envelope.challenge === "string") return Response.json({ challenge: envelope.challenge });
+      if (envelope.type === "event_callback" && request.headers.has("x-slack-retry-num")) counts.add("retried");
       if (envelope.type === "event_callback") receive(envelope);
       if (envelope.type === "app_rate_limited") counts.add("slackRateLimited");
       return new Response(null, { status: 200 });
