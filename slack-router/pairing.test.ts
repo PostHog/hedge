@@ -90,6 +90,7 @@ describe("the Slack callback", () => {
     expect(page.status).toBe(200);
     expect(page.headers.get("cache-control")).toBe("no-store");
     expect(shown.label).toBe("work laptop");
+    expect(shown.text).toContain("hedge slack-trigger pair on work laptop asked for this sign-in. Type these six words into it:");
     expect(shown.text).toContain("Type these only into the hedge slack-trigger pair you started yourself; never send them to anyone.");
     expect(code.split(" ")).toHaveLength(6);
     hub.typeCode(code);

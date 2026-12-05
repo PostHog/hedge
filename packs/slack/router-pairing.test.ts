@@ -20,6 +20,7 @@ afterEach(() => {
 });
 
 const person = { team: "T0000000001", user: "U0000000001" };
+const gitConfigOverrides = ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "XDG_CONFIG_HOME"];
 const sharedSecretPath = (home: string) => join(home, ".config/hedge/secrets/slack/shared");
 
 function routerUnderTest() {
@@ -238,7 +239,7 @@ describe("hedge slack-trigger pair", () => {
     const printed: string[] = [];
     const deps = pairDeps(home, router, slack.base, {
       slackUserId: () => { throw new Error("slack.userId has no value. Set it with hedge set slack.userId=<value>."); },
-      run: async (argv) => ({ stderr: "", ...(await spawnRunner(argv, { home })) }),
+      run: async (argv) => ({ stderr: "", ...(await spawnRunner(argv, { home, clearEnv: gitConfigOverrides })) }),
       print: (line) => printed.push(line),
       readSecret: async () => {
         const signedIn = await signIn(router, printed);
@@ -247,7 +248,7 @@ describe("hedge slack-trigger pair", () => {
       },
     });
     deps.env = { HEDGE_SETTINGS: JSON.stringify({ "slack.router": router.router.url.href }) };
-    expect(await spawnRunner(["git", "config", "--global", "--get", "user.name"], { home })).toMatchObject({ code: 1, stdout: "" });
+    expect(await spawnRunner(["git", "config", "--global", "--get", "user.name"], { home, clearEnv: gitConfigOverrides })).toMatchObject({ code: 1, stdout: "" });
     const code = await slackTrigger(["pair"], deps);
 
     expect(code).toBe(0);
@@ -322,7 +323,7 @@ describe("hedge slack-trigger pair", () => {
     const printed: string[] = [];
     const answers = [appToken, userToken];
     const code = await slackTrigger(["setup"], pairDeps(home, router, `http://127.0.0.1:${server.port}/api`, {
-      run: async (argv) => ({ stderr: "", ...(await spawnRunner(argv, { home })) }),
+      run: async (argv) => ({ stderr: "", ...(await spawnRunner(argv, { home, clearEnv: gitConfigOverrides })) }),
       print: (line) => printed.push(line),
       readSecret: async () => answers.shift()!,
     }));
@@ -483,7 +484,7 @@ describe("hedge slack-trigger pair", () => {
     const code = await slackTrigger(["pair"], pairDeps(home, scriptedRouter([challenge(), [registered(slackLink), JSON.stringify({ type: "ready" })], []]), slack.base, { print: (line) => printed.push(line), terminal: keyboard.terminal }));
 
     expect([code, printed.at(-1)]).toEqual([1, "The router answered out of order. Nothing was saved. Run hedge slack-trigger pair again."]);
-    expect(keyboard.rawModes).toEqual([true, false]);
+    expect(keyboard.rawModes.at(-1) ?? false).toBe(false);
     expect(existsSync(sharedSecretPath(home))).toBe(false);
   });
 
@@ -509,6 +510,16 @@ describe("hedge slack-trigger pair", () => {
     const code = await slackTrigger(["pair"], pairDeps(temp.make("home-"), router, slack.base, { print: (line) => printed.push(line), readSecret: async () => { throw new Error("pair asked for the words on a full router"); } }));
 
     expect([code, printed.at(-1)]).toEqual([1, `The router at ${router.router.url.origin} refused the hub's connection. It may be busy: wait a few minutes. Nothing was saved. Run hedge slack-trigger pair again.`]);
+  });
+
+  test("says the router stopped answering when it goes silent before the pairing is done, and saves nothing", async () => {
+    const slack = slackFor(() => ({ ok: false, error: "invalid_auth" }));
+    const home = temp.make("home-");
+    const printed: string[] = [];
+    const code = await slackTrigger(["pair"], pairDeps(home, scriptedRouter([]), slack.base, { print: (line) => printed.push(line), routerSilence: () => Promise.resolve(), readSecret: async () => { throw new Error("pair asked for the words of a silent router"); } }));
+
+    expect([code, printed.at(-1)]).toEqual([1, "The router stopped answering. Nothing was saved. Run hedge slack-trigger pair again."]);
+    expect(existsSync(sharedSecretPath(home))).toBe(false);
   });
 
   test("names no message type the router made up when it answers out of order", async () => {

@@ -2,7 +2,7 @@ import { openToken } from "../../../slack-router/seal.ts";
 import { fromBase64Url, toBase64Url, type HubToRouter, type RouterToHub, type SealedToken } from "../../../slack-router/wire.ts";
 
 export type Pairing = { team: string; user: string; userToken: string; credential: string; signingKey: string; signingPrivateKey: string };
-export type PairDeps = { router: URL; label: string; say: (line: string) => void; readCode: (prompt: string) => Promise<string> };
+export type PairDeps = { router: URL; label: string; say: (line: string) => void; readCode: (prompt: string) => Promise<string>; silence?: () => Promise<void> };
 
 export class PairingEnded extends Error {}
 
@@ -43,6 +43,7 @@ function readFrame(text: string): RouterToHub | PairingEnded {
 const sixWords = /^[a-z]+(?:\s+[a-z]+){5}$/i;
 const routerCodeLimit = 200;
 const outOfOrder = "The router answered out of order.";
+const routerSilence = () => new Promise<void>((resolve) => setTimeout(resolve, 30_000).unref());
 const connectionClosed = "The connection to the router closed before the pairing finished.";
 const endedBeforeTheWords = "The router ended the pairing before you typed the words: the Slack sign-in failed or its time ran out.";
 const endsThePairing = (frame: RouterToHub | PairingEnded) => !(frame instanceof PairingEnded) && frame.type === "code-refused" && frame.triesLeft <= 0;
@@ -52,7 +53,7 @@ function slackSignIn(link: string): URL | undefined {
   return url?.origin === "https://slack.com" && url.pathname === "/oauth/v2/authorize" && !url.username && !url.password ? url : undefined;
 }
 
-async function openSocket(router: URL) {
+async function openSocket(router: URL, silence: () => Promise<void>) {
   const url = hubSocketUrl(router);
   const socket = new WebSocket(url);
   const frames: Array<RouterToHub | PairingEnded> = [];
@@ -100,7 +101,11 @@ async function openSocket(router: URL) {
     },
     send: (frame: HubToRouter) => socket.send(JSON.stringify(frame)),
     next: async (): Promise<RouterToHub> => {
-      while (!frames.length && !closed) await new Promise<void>((resolve) => (wake = resolve));
+      const silent = silence().then(() => {
+        throw new PairingEnded("The router stopped answering.");
+      });
+      silent.catch(() => {});
+      while (!frames.length && !closed) await Promise.race([new Promise<void>((resolve) => (wake = resolve)), silent]);
       wake = undefined;
       const frame = frames.shift();
       if (!frame) throw new PairingEnded(connectionClosed);
@@ -111,11 +116,11 @@ async function openSocket(router: URL) {
   };
 }
 
-export async function pairWithRouter({ router, label, say, readCode }: PairDeps): Promise<Pairing> {
+export async function pairWithRouter({ router, label, say, readCode, silence = routerSilence }: PairDeps): Promise<Pairing> {
   const signing = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
   const encryption = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"]);
   const signingKey = toBase64Url(await crypto.subtle.exportKey("spki", signing.publicKey));
-  const socket = await openSocket(router);
+  const socket = await openSocket(router, silence);
   try {
     socket.send({ type: "hello", register: { signingKey, encryptionKey: toBase64Url(await crypto.subtle.exportKey("spki", encryption.publicKey)), label } });
     const challenge = await socket.next();
