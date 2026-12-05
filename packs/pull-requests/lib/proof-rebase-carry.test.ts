@@ -1,7 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { checkout, cleanFixtures, fakeModel, graded, inMode, type Checkout } from "./proof-testing.ts";
+import { mergeGate } from "../../guards/hooks/merge-gate.ts";
+import { checkout, cleanFixtures, fakeModel, graded, inMode, inRepoMode, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -174,6 +175,39 @@ test("a rebase carries a regular file whose name looks like a submodule entry", 
   expect((await pr.hedge("gate")).output).toContain(rebaseCarry(read));
 });
 
+test("a panel retry that captured another diff keeps the diff the finished lenses read, so a rebase carries nothing", async () => {
+  const pr = await checkout();
+  inMode(pr, "full");
+  await commitFile(pr, "feature.ts", lines(30));
+  await pr.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  const stack = await pr.commit("stack.ts", "stacked change\n");
+  await pr.git("update-ref", "refs/remotes/origin/stack", "HEAD");
+  pr.pullRequestState({ body: graded("non-critical", "medium"), base: "stack", baseSha: stack });
+  const other = await commitFile(pr, "other.ts", "never read\n");
+  await commitFile(pr, "feature.ts", lines(30, { 15: "greet" }));
+  await pr.hedge("require", "--none", "--reason", "fixture");
+  const answer = join(pr.home, "reviewer-answer");
+  writeFileSync(answer, "FINDINGS:\n(none)\nCOVERED: feature.ts\n");
+  pr.env.HEDGE_PROOF_REVIEWER = `prompt=$(cat); case "$prompt" in *"hostile caller"*) echo "Looks fine to me." ;; *) cat "${answer}" ;; esac`;
+  const github = join(dirname(pr.home), "github");
+  const round = join(pr.pullRequest, "reviews", "1");
+  pr.whileGithubReadsPull(`if [ -f "${round}/round.json" ]; then git -C "${pr.repository}" update-ref refs/remotes/origin/stack ${other}; else cp "$0" "${github}/while-reading"; fi`);
+  await pr.hedge("review");
+  expect((await pr.hedge("review", "--wait")).output).toContain("risk: failed");
+  const narrow = readFileSync(join(round, "diff.patch"), "utf8");
+  expect(narrow).not.toContain("other.ts");
+  await pr.git("update-ref", "refs/remotes/origin/stack", stack);
+  writeFileSync(answer, "FINDINGS:\n(none)\nCOVERED: feature.ts, other.ts\n");
+  pr.env.HEDGE_PROOF_REVIEWER = `cat > /dev/null; cat "${answer}"`;
+  await pr.hedge("review");
+  expect((await pr.hedge("review", "--wait")).code).toBe(0);
+  expect(readFileSync(join(round, "diff.patch"), "utf8")).toContain("other.ts");
+  expect(readFileSync(join(round, "diff-1.patch"), "utf8")).toBe(narrow);
+  const reviewed = await pr.git("rev-parse", "HEAD");
+  await squashAndRebase(pr, stack, { "hub.ts": "unrelated\n" });
+  expect((await pr.hedge("gate")).output).toContain(notReviewed(reviewed));
+});
+
 test("a final read extends the reviewed diff only from a commit that an earlier read covered in full", async () => {
   const straight = await stackedReview(lines(30, { 15: "greet" }));
   await straight.pr.commit("feature.ts", lines(30, { 15: "greet", 16: "wave" }));
@@ -199,14 +233,18 @@ test("a final read extends the reviewed diff only from a commit that an earlier 
 
 test("a read whose start no earlier read covered links nothing to the reviewed chain", async () => {
   const { pr, stack, reviewed } = await stackedReview(lines(30, { 15: "greet" }));
-  const unread = await pr.commit("feature.ts", lines(30, { 5: "never read", 15: "greet" }));
-  await pr.commit("feature.ts", lines(30, { 5: "never read", 15: "greet", 16: "wave" }));
-  expect((await pr.hedge("review", "--scope", "final", "--base", reviewed)).code).toBe(0);
+  await pr.git("checkout", "-q", "-b", "stack-next", stack);
+  const moved = await pr.commit("stack-only.ts", "never read in this PR\n");
+  await pr.git("checkout", "-q", "feature");
+  await pr.git("merge", "-q", "--no-edit", moved);
+  const merge = await pr.git("rev-parse", "HEAD");
+  await pr.git("update-ref", "refs/remotes/origin/stack", moved);
+  pr.pullRequestState({ baseSha: moved });
+  await pr.commit("feature.ts", lines(30, { 15: "greet", 16: "wave" }));
+  expect((await pr.hedge("review", "--scope", "final", "--base", merge, "--phase", "babysit")).code).toBe(0);
   const read = await pr.git("rev-parse", "HEAD");
-  const directory = join(pr.pullRequest, "reviews", "final-1");
-  writeFileSync(join(directory, "round.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(directory, "round.json"), "utf8")), from: unread }));
-  writeFileSync(join(directory, "diff.patch"), await pr.git("diff", "--no-ext-diff", "--no-textconv", "--find-renames", "--no-relative", unread, read) + "\n");
   await squashAndRebase(pr, stack, { "hub.ts": "unrelated\n" });
+  expect(await pr.git("diff", "--name-only", "refs/remotes/origin/main", "HEAD")).toContain("stack-only.ts");
   expect((await pr.hedge("gate")).output).toContain(notReviewed(read));
 });
 
@@ -248,6 +286,18 @@ test("after a retarget to main, a rebase carries the PR's own reviewed diff but 
   kept.pr.pullRequestState({ baseSha: await kept.pr.git("rev-parse", "refs/remotes/origin/main") });
   expect(await kept.pr.git("diff", "--name-only", "refs/remotes/origin/main", "HEAD")).toContain("stack.ts");
   expect((await kept.pr.hedge("gate")).output).toContain(notReviewed(kept.read));
+});
+
+test("a gate pass that rests on a rebase carry holds only while the PR keeps the base it checked", async () => {
+  const { pr, stack } = await stackedReview(lines(30, { 15: "greet" }));
+  const head = await squashAndRebase(pr, stack, { "hub.ts": "unrelated\n" });
+  const main = await pr.git("rev-parse", "refs/remotes/origin/main");
+  expect((await pr.hedge("gate")).code).toBe(0);
+  inRepoMode(pr.home, "full");
+  const mergeOn = (baseSha: string) => mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" },
+    { home: pr.home, env: { HEDGE_SETTINGS: undefined }, github: { pull: async () => ({ head, base: "main", baseSha, defaultBranch: "main", open: true }), pullFor: async () => undefined } });
+  expect(JSON.stringify(await mergeOn(main) ?? "allowed")).not.toContain("has not passed");
+  expect(JSON.stringify(await mergeOn(stack) ?? "allowed")).toContain("has not passed at the head of example/product#42");
 });
 
 test("a base that moves while the gate runs voids the rebase carry", async () => {

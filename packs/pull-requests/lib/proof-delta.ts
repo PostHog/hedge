@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { wholeDiff } from "./proof-range.ts";
 
@@ -168,7 +168,9 @@ export function samePatchIn(run: Run): SamePatch {
   const savedDiffIsWhole = ({ from, commit, directory }: ReviewedRead) => {
     if (!from || !directory) return false;
     try {
-      return wholeDiff((command) => run(["env", "GIT_NO_LAZY_FETCH=1", ...command]), from, commit) === readFileSync(join(directory, "diff.patch"), "utf8");
+      const whole = wholeDiff((command) => run(["env", "GIT_NO_LAZY_FETCH=1", ...command]), from, commit);
+      const saved = readdirSync(directory).filter((name) => /^diff(-\d+)?\.patch$/.test(name));
+      return saved.includes("diff.patch") && saved.every((name) => readFileSync(join(directory, name), "utf8") === whole);
     } catch { return false; }
   };
   const coveredFrom = (reads: ReviewedRead[], latest: string) => {

@@ -447,7 +447,7 @@ export function mergeIntent(call: ToolCall, command: string, exempt: string[], i
   return { ...intent, targets: intent.targets.filter((target) => !skipping.includes(target)), ...skipping.length ? { exempt: skipping } : {} };
 }
 
-export type Pull = { head: string; base: string; defaultBranch: string; open: boolean; author?: string; labels?: string[]; branch?: string };
+export type Pull = { head: string; base: string; baseSha?: string; defaultBranch: string; open: boolean; author?: string; labels?: string[]; branch?: string };
 export type Grants = { own?: Mode; granted?: Mode; repository: ResolvedMode };
 export type GateIO = {
   pull: (repository: string, pr: number) => Promise<Pull | undefined>;
@@ -460,7 +460,7 @@ export type GateIO = {
   thread?: string;
 };
 
-type Layer = { repository: string; pr: number; head: string };
+type Layer = { repository: string; pr: number; head: string; baseSha?: string };
 const stackDepth = 12;
 
 async function layersOf(target: MergeTarget, io: GateIO): Promise<Layer[]> {
@@ -476,7 +476,7 @@ async function layersOf(target: MergeTarget, io: GateIO): Promise<Layer[]> {
       if (seen.size === 1 && target.via.includes("comment") && await io.isIssue(target.repository, pr)) return [];
       throw new Error(`cannot read ${target.repository}#${pr} on GitHub`);
     }
-    if (pull.open) layers.push({ repository: target.repository, pr, head: pull.head });
+    if (pull.open) layers.push({ repository: target.repository, pr, head: pull.head, baseSha: pull.baseSha });
     pr = pull.base === pull.defaultBranch ? undefined : await io.pullFor(target.repository, pull.base);
   }
   return layers;
@@ -485,7 +485,7 @@ async function layersOf(target: MergeTarget, io: GateIO): Promise<Layer[]> {
 const sameRepo = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 function sharedResults(events: LedgerEvent[], layer: Layer): GateResult[] {
-  return events.flatMap((event) => event.type === "gate" && sameRepo(event.repository, layer.repository) && event.pr === layer.pr && event.commit === layer.head
+  return events.flatMap((event) => event.type === "gate" && sameRepo(event.repository, layer.repository) && event.pr === layer.pr && event.commit === layer.head && (event.base === undefined || event.base === layer.baseSha)
     ? [{ passed: event.passed, at: Date.parse(event.at), ...event.onEnd === true ? { onEnd: true as const } : {}, ...isTextList(event.agentGaps) ? { agentGaps: event.agentGaps } : {}, ...isTextList(event.seenGaps) ? { seenGaps: event.seenGaps } : {} }] : []);
 }
 
@@ -744,8 +744,8 @@ export function realGateIO(home: string, env: Env, threads: ReadThreads = t3Thre
   };
   return {
     pull: async (repository, pr) => {
-      const pull = await api(`repos/${repository}/pulls/${pr}`) as { head: { sha: string; ref: string }; base: { ref: string; repo: { default_branch: string } }; state: string; user?: { login?: string }; labels?: { name?: string }[] } | undefined;
-      return pull && { head: pull.head.sha, base: pull.base.ref, defaultBranch: pull.base.repo.default_branch, open: pull.state === "open", author: pull.user?.login, labels: (pull.labels ?? []).flatMap((label) => label.name ?? []), branch: pull.head.ref };
+      const pull = await api(`repos/${repository}/pulls/${pr}`) as { head: { sha: string; ref: string }; base: { ref: string; sha: string; repo: { default_branch: string } }; state: string; user?: { login?: string }; labels?: { name?: string }[] } | undefined;
+      return pull && { head: pull.head.sha, base: pull.base.ref, baseSha: pull.base.sha, defaultBranch: pull.base.repo.default_branch, open: pull.state === "open", author: pull.user?.login, labels: (pull.labels ?? []).flatMap((label) => label.name ?? []), branch: pull.head.ref };
     },
     pullFor: async (repository, branch) => {
       const head = `head=${repository.split("/")[0]}:${encodeURIComponent(branch)}`;
