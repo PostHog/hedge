@@ -4,6 +4,7 @@ import { changedFiles, readOwned, requireInstalled, writeFiles, type Managed } f
 import { gatewayPort, localGatewayUrl, readGatewayClient, saveGatewayClient, type Fetch } from "../../mcp-gateway/lib/client.ts";
 import type { Run } from "../../mcp-gateway/lib/hub.ts";
 import { forwardArgs } from "../../../src/hub/ssh.ts";
+import { validHost } from "../../../src/profile/profile.ts";
 import { relayPortOf } from "./run.ts";
 
 export type MacTunnelMode = "plan" | "install" | "doctor" | "remove" | "left";
@@ -28,11 +29,9 @@ export function hubWorkspace(alias: string): string {
   return workspace;
 }
 
-const sshPart = /^\w[\w.-]*$/;
-
 function sshHub(hub: string): string {
   const parts = hub.split("@");
-  if (parts.length > 2 || !parts.every((part) => sshPart.test(part))) throw new Error(`The profile's hub must be an SSH host name, or user@host, for this Mac to reach it, not ${JSON.stringify(hub)}.`);
+  if (parts.length > 2 || !parts.every(validHost)) throw new Error(`The profile's hub must be an SSH host name, or user@host, for this Mac to reach it, not ${JSON.stringify(hub)}.`);
   return hub;
 }
 
