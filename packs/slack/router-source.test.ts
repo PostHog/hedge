@@ -114,14 +114,21 @@ describe("the hub's connection to the router, in shadow", () => {
     await secretStore(home, "slack").write("app", JSON.stringify(ownApp));
     const saved = await pairHome(home, router, slack.base, person);
     const log = watchedLog();
+    const acks: string[] = [];
+    const send = WebSocket.prototype.send;
+    const sent = spyOn(WebSocket.prototype, "send").mockImplementation(function (this: WebSocket, data) {
+      if (typeof data === "string" && JSON.parse(data).type === "ack") acks.push(JSON.parse(data).id);
+      send.call(this, data);
+      log.print("");
+    });
+    stops.push(() => sent.mockRestore());
     const { deps, launched, stop } = listenDeps(home, router, slack.base, log);
     const running = listen(deps);
     await log.until(connected);
 
     expect((await router.slack.send(reaction("100.1"))).status).toBe(200);
     expect((await router.slack.send(reaction("100.2"))).status).toBe(200);
-    await log.until((lines) => lines.filter((line) => line.includes("would start")).length === 2);
-    await Bun.sleep(0);
+    await log.until((lines) => lines.filter((line) => line.includes("would start")).length === 2 && acks.length === 2);
     stop.abort();
     await running;
 
