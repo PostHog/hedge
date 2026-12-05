@@ -1,3 +1,5 @@
+import { writeSync } from "node:fs";
+
 /** The exit code of a check that cannot tell, such as a probe that could not read what it looks for. */
 export const cannotTell = 3;
 
@@ -12,21 +14,24 @@ export async function runCommand(command: () => number | Promise<number>, label 
 }
 
 export function stdoutPrinter() {
-  const sink = Bun.stdout.writer();
   let pending: Promise<void> = Promise.resolve();
   let readerGone = false;
-  const guarded = async (step: () => unknown) => {
-    if (readerGone) return;
-    try {
-      await step();
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EPIPE") throw error;
-      readerGone = true;
+  const write = async (text: string) => {
+    const bytes = Buffer.from(text);
+    for (let offset = 0; offset < bytes.length && !readerGone; ) {
+      try {
+        offset += writeSync(1, bytes, offset);
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === "EPIPE") readerGone = true;
+        else if (code === "EAGAIN") await Bun.sleep(1);
+        else throw error;
+      }
     }
   };
   return {
-    print: (text: string) => { pending = pending.then(() => guarded(() => sink.write(text))); },
-    written: () => pending.then(() => guarded(async () => { await sink.flush(); await sink.end(); })),
+    print: (text: string) => { pending = pending.then(() => write(text)); },
+    written: () => pending,
   };
 }
 
