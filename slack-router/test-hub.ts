@@ -136,21 +136,22 @@ export function testClock(start: number) {
   return clock;
 }
 
-type TestRouterSettings = { start?: number; signingSecret?: string };
+type TestRouterSettings = { start?: number; signingSecret?: string; log?: (line: string) => unknown };
 
-export function startTestRouter({ start = Date.parse("2026-12-05T10:00:00Z"), signingSecret = ["test", "signing", "secret"].join("-") }: TestRouterSettings = {}) {
+export function startTestRouter({ start = Date.parse("2026-12-05T10:00:00Z"), signingSecret = ["test", "signing", "secret"].join("-"), log }: TestRouterSettings = {}) {
   const clock = testClock(start);
+  const logs: string[] = [];
   const credentialKey = ["test", "credential", "key", "of", "enough", "length"].join("-");
   const app = { clientId: "1234.5678", clientSecret: ["test", "client", "secret"].join("-"), redirectUri: "https://router.example/slack/oauth/callback" };
   const slackApi = startFakeSlackApi(app);
   const allow = { team: "T0000000001", users: ["U0000000001", "U0000000002"] };
   const slackApp = { ...app, userScopes: grantedScopes, apiBase: slackApi.apiBase.href };
-  const router = startRouter({ signingSecret, credentialKey, slackApp, allow, now: clock.now, every: clock.every });
+  const router = startRouter({ signingSecret, credentialKey, slackApp, allow, now: clock.now, every: clock.every, log: log ?? ((line) => void logs.push(line)) });
   const stop = () => {
     router.stop();
     slackApi.stop();
   };
-  return { router, stop, clock, credentialKey, slack: fakeSlack(router.url, signingSecret, clock), slackApi, allow };
+  return { router, stop, clock, logs, credentialKey, slack: fakeSlack(router.url, signingSecret, clock), slackApi, allow };
 }
 
 export type TestRouter = ReturnType<typeof startTestRouter>;
