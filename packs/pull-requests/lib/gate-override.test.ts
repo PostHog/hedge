@@ -1,7 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { mergeGate } from "../../guards/hooks/merge-gate.ts";
+import { mergeCardGate, mergeGate } from "../../guards/hooks/merge-gate.ts";
+import { mergeCardQuestion } from "./decision-ledger.ts";
 import type { ShellThread, TurnItem } from "../../base/lib/t3/index.ts";
 import { finalAnswerOf } from "./gate-override.ts";
 import { checkout, cleanFixtures, inMode, inRepoMode, ledgerDecisions, type Checkout } from "./proof-testing.ts";
@@ -9,7 +10,7 @@ import type { Mode } from "./mode.ts";
 
 afterEach(cleanFixtures);
 
-type Sample = { thread: ShellThread; items: TurnItem[] };
+type Sample = { thread: ShellThread; items: TurnItem[]; claudeItems: TurnItem[] };
 const sample = (): Sample => JSON.parse(readFileSync(join(import.meta.dir, "fixtures/t3-check-thread.json"), "utf8"));
 const itemsNaming = (head: string) => sample().items.map((entry) => ({ item: { ...entry.item, ...entry.item.text ? { text: entry.item.text.replaceAll("HEAD_SHA", head) } : {} } }));
 const lane: ShellThread = { id: "thread-1", title: "lane", projectId: "product", status: "running" };
@@ -24,6 +25,7 @@ async function laneIn(mode: Mode) {
   const head = await pr.git("rev-parse", "HEAD");
   pr.t3.threads = async () => [lane, checkThread()];
   pr.t3.finalAnswer = async (thread) => thread === "check-1" ? finalAnswerOf(itemsNaming(head)) : undefined;
+  if (mode !== "supervised") expect((await pr.hedge("gate")).code).toBe(1);
   return { pr, head };
 }
 
@@ -31,11 +33,13 @@ const override = (pr: Checkout, head: string, ...more: string[]) => pr.decide("r
   "--condition", why(head), "--question", `Override the merge gate of example/product#42 at ${head}?`, "--answer", "Override it", "--rejected", "Park the PR",
   "--reason", "the read ceiling is spent and check-1 read the fix", ...more);
 
-test("the final answer of a T3 check thread is its final_answer item, not its commentary", () => {
+test("the final answer of a T3 check thread is its last answer, not commentary, with the provider that wrote it", () => {
   const head = "a".repeat(40);
-  expect(finalAnswerOf(itemsNaming(head))).toBe(`No blocker or major at ${head}.\n\nApprove ${head}`);
+  const approval = `No blocker or major at ${head}.\n\nApprove example/product#42 at ${head}`;
+  expect(finalAnswerOf(itemsNaming(head))).toEqual({ text: approval, driver: "codex" });
   expect(finalAnswerOf(itemsNaming(head).filter(({ item }) => item.phase !== "final_answer"))).toBeUndefined();
   expect(finalAnswerOf(itemsNaming(head).map(({ item }) => ({ item: { ...item, streaming: true } })))).toBeUndefined();
+  expect(finalAnswerOf(sample().claudeItems.map(({ item }) => ({ item: { ...item, text: item.text!.replaceAll("HEAD_SHA", head) } })))).toEqual({ text: approval, driver: "claudeAgent" });
 });
 
 test("in mode full an agent records a 🤖 gate override at the head, with the check thread that read it", async () => {
@@ -63,8 +67,11 @@ test("a 🤖 gate override needs a check thread of the other family that this th
   expect(await refused()).toContain("--link");
   expect(await refused("--link", "check-9")).toContain("T3 does not list the check thread check-9");
   expect(await refused("--link", "thread-1")).toContain("is this thread");
-  pr.t3.threads = async () => [lane, checkThread({ modelSelection: { model: "claude-opus-5-5" } })];
+  pr.t3.finalAnswer = async () => ({ text: `Approve example/product#42 at ${head}`, driver: "claudeAgent" });
   expect(await refused("--link", "check-1")).toContain("the claude family that wrote the PR");
+  pr.t3.finalAnswer = async () => ({ text: `Approve example/product#42 at ${head}` });
+  expect(await refused("--link", "check-1")).toContain("neither Claude nor Codex");
+  pr.t3.finalAnswer = async () => finalAnswerOf(itemsNaming(head));
   pr.t3.threads = async () => [lane, { id: "other", title: "other", projectId: "product", status: "idle" }, checkThread({ lineage: { parentThreadId: "other" } })];
   expect(await refused("--link", "check-1")).toContain("thread thread-1 did not start the check thread check-1");
   pr.t3.threads = async () => [lane, checkThread()];
@@ -74,11 +81,11 @@ test("a 🤖 gate override needs a check thread of the other family that this th
   expect(await refused("--link", "check-1")).toContain("is still running");
   pr.t3.threads = async () => [lane, checkThread()];
   pr.t3.finalAnswer = async () => finalAnswerOf(itemsNaming("b".repeat(40)));
-  expect(await refused("--link", "check-1")).toContain(`has no line "Approve ${head}"`);
-  pr.t3.finalAnswer = async () => `No blocker or major at ${head}, I checked ${head}.`;
-  expect(await refused("--link", "check-1")).toContain(`has no line "Approve ${head}"`);
-  pr.t3.finalAnswer = async () => `A blocker in merge-gate.ts.\n\nReject ${head}\nApprove ${head}`;
-  expect(await refused("--link", "check-1")).toContain(`rejected the head ${head}`);
+  expect(await refused("--link", "check-1")).toContain(`has no line "Approve example/product#42 at ${head}"`);
+  pr.t3.finalAnswer = async () => ({ text: `No blocker or major at ${head}.\n\nApprove example/product#41 at ${head}`, driver: "codex" });
+  expect(await refused("--link", "check-1")).toContain(`has no line "Approve example/product#42 at ${head}"`);
+  pr.t3.finalAnswer = async () => ({ text: `A blocker in merge-gate.ts.\n\nReject example/product#42 at ${head}\nApprove example/product#42 at ${head}`, driver: "codex" });
+  expect(await refused("--link", "check-1")).toContain(`rejected example/product#42 at ${head}`);
   pr.t3.finalAnswer = async () => finalAnswerOf(itemsNaming(head));
   pr.ci([{ name: "test", bucket: "fail" }]);
   expect(await refused("--link", "check-1")).toContain("CI is not green at the head");
@@ -106,9 +113,10 @@ test("the merge gate lets a 🤖 gate override through only at its head, from th
   expect(await merge()).toContain("has not passed at the head of example/product#42");
   github.head = head;
 
-  pr.t3.threads = async () => [lane, checkThread({ modelSelection: { model: "claude-opus-5-5" } })];
+  const answer = pr.t3.finalAnswer;
+  pr.t3.finalAnswer = async () => ({ text: `Approve example/product#42 at ${head}`, driver: "claudeAgent" });
   expect(await merge()).toContain("the claude family that wrote the PR");
-  pr.t3.threads = async () => [lane, checkThread()];
+  pr.t3.finalAnswer = answer;
   expect(await merge()).toBeUndefined();
 
   pr.ci([{ name: "test", bucket: "fail" }]);
@@ -117,7 +125,7 @@ test("the merge gate lets a 🤖 gate override through only at its head, from th
   expect(await merge()).toBeUndefined();
 
   inMode(pr, "auto");
-  expect(await merge("thread-1", "gh pr comment 42 --repo example/product --body '/trunk merge'")).toContain("counts only while thread thread-1 runs in mode full, and it runs in mode auto");
+  expect(await merge("thread-1", "gh pr comment 42 --repo example/product --body '/trunk merge'")).toContain("counts only while the user's grant for thread thread-1, its own or one it inherits, is mode full, and it runs in mode auto");
 });
 
 test("on a dream PR a 🤖 gate override counts only in a thread the person granted mode full itself, not by inheritance", async () => {
@@ -130,6 +138,7 @@ test("on a dream PR a 🤖 gate override counts only in a thread the person gran
   const conductor: ShellThread = { id: "conductor", title: "conductor", projectId: "product", status: "running" };
   pr.t3.threads = async () => [conductor, { ...lane, lineage: { parentThreadId: "conductor" } }, checkThread()];
   pr.t3.finalAnswer = async (thread) => thread === "check-1" ? finalAnswerOf(itemsNaming(head)) : undefined;
+  expect((await pr.hedge("gate")).code).toBe(1);
   expect((await override(pr, head, "--link", "check-1")).code).toBe(0);
   const dream = { labels: [] as string[] };
   const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true, labels: dream.labels }), pullFor: async () => undefined };
@@ -171,4 +180,26 @@ test("the person's Keep it open holds a 🤖 gate override, on a Trunk enqueue t
   const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
   const denial = await mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: undefined, PATH: pr.env.PATH, T3CODE_THREAD_ID: "thread-1" }, github, threads: pr.t3.threads, finalAnswer: pr.t3.finalAnswer });
   expect(denial?.hookSpecificOutput.permissionDecisionReason).toContain('the person chose "Keep it open" (d-kept)');
+  const card = { tool_name: "AskUserQuestion", tool_input: { questions: [{ question: mergeCardQuestion({ repository: "example/product", pr: 42 }, head), header: "Merge", options: [{ label: "Merge", description: "Merge it" }, { label: "Keep it open", description: "Hold it" }], multiSelect: false }] } };
+  expect(await mergeCardGate(card, { home: pr.home, env: { HEDGE_SETTINGS: undefined, PATH: pr.env.PATH, T3CODE_THREAD_ID: "thread-1" }, github, threads: pr.t3.threads, finalAnswer: pr.t3.finalAnswer })).toBeUndefined();
+});
+
+test("a 🤖 gate override counts only after the gate ran and failed at its head, and never over a proof the person keeps owed", async () => {
+  const pr = await checkout();
+  inMode(pr, "full");
+  await pr.commit("feature.txt", "new\n");
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  const head = await pr.git("rev-parse", "HEAD");
+  pr.t3.threads = async () => [lane, checkThread()];
+  pr.t3.finalAnswer = async () => finalAnswerOf(itemsNaming(head));
+  expect((await override(pr, head, "--link", "check-1")).code).toBe(0);
+  const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
+  const enqueue = () => mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: undefined, PATH: pr.env.PATH, T3CODE_THREAD_ID: "thread-1" }, github, threads: pr.t3.threads, finalAnswer: pr.t3.finalAnswer })
+    .then((denial) => denial?.hookSpecificOutput.permissionDecisionReason);
+  expect(await enqueue()).toContain("counts only after `hedge proof gate` ran and failed at the head");
+  expect((await pr.hedge("gate")).code).toBe(1);
+  expect(await enqueue()).toBeUndefined();
+  const owed = { id: "d-owed", at: "2026-10-25T12:30:00.000Z", class: "proof-gap", mark: "👤", question: "Accept the live-run gap? example/product#42: no sandbox", answer: '2026-10-25 "Keep it owed"', scope: { prs: ["example/product#42"], kinds: ["live-run"] }, effect: "keep-owed", where: { thread: "thread-1", message: "m-owed", machine: "box" } };
+  appendFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), `${JSON.stringify({ type: "decide", decision: owed })}\n`);
+  expect(await enqueue()).toContain("the person keeps live-run owed (d-owed)");
 });

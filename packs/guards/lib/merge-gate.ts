@@ -1,7 +1,7 @@
 import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
-import { fold, gateOverride, sameThread, live, keepOpenChoice, isMergeCard, keptOpenSince, mergeCardChoice, mergeCardCondition, mergeCardQuestion, namesId, overrideChoice, hubLedger, prRef, type DecisionState, type Env, type LedgerEvent } from "../../pull-requests/lib/decision-ledger.ts";
+import { fold, gateOverride, isUsers, sameThread, live, keepOpenChoice, isMergeCard, keptOpenSince, mergeCardChoice, mergeCardCondition, mergeCardQuestion, namesId, overrideChoice, hubLedger, prRef, type DecisionState, type Env, type LedgerEvent } from "../../pull-requests/lib/decision-ledger.ts";
 import { isTextList, latestGateResult, type GateResult } from "../../pull-requests/lib/proof.ts";
 import { grantFor, grantOf, noGrant, NoMode, t3Threads, threadMode, type Mode, type ReadThreads, type ResolvedMode } from "../../pull-requests/lib/mode.ts";
 import { normalized } from "../../pull-requests/lib/proof-answers.ts";
@@ -513,17 +513,20 @@ function overrideIn(decisions: DecisionState[], layer: Layer): boolean {
 const agentOverrideAt = (decision: DecisionState, layer: Layer) => live(decision) && decision.class === "merge" && decision.mark === "🤖" && namesLayer(decision, layer)
   && decision.scope.kinds?.includes(gateOverride) === true && decision.scope.condition?.startsWith(`${layer.head}:`) === true;
 
-async function agentOverrideIn(decisions: DecisionState[], layer: Layer, mode: Mode, io: GateIO, events: LedgerEvent[]): Promise<true | string | undefined> {
+async function agentOverrideIn(decisions: DecisionState[], layer: Layer, mode: Mode, io: GateIO, events: LedgerEvent[], { forCard = false } = {}): Promise<true | string | undefined> {
   const recorded = decisions.filter((decision) => agentOverrideAt(decision, layer));
   if (!recorded.length) return undefined;
   const named = `the 🤖 gate override ${recorded.map((decision) => decision.id).join(", ")}`;
   const ours = recorded.filter((decision) => io.thread !== undefined && sameThread(decision.where.thread, io.thread));
   if (!ours.length) return `${named} counts only in thread ${recorded.map((decision) => decision.where.thread).join(", ")}, which recorded it, not in this thread`;
   const grants = await io.grants?.(layer.repository, events) ?? { repository: noGrant };
-  if (mode !== "full" || grants.granted !== "full") return `${named} counts only while thread ${io.thread} runs in mode full, and it runs in mode ${mode === "full" ? grants.granted ?? grants.repository.mode : mode}`;
+  if (mode !== "full" || grants.granted !== "full") return `${named} counts only while the user's grant for thread ${io.thread}, its own or one it inherits, is mode full, and it runs in mode ${mode === "full" ? grants.granted ?? `${grants.repository.mode} (${grants.repository.from})` : mode}`;
+  if (!sharedResults(events, layer).some((result) => !result.passed)) return `${named} counts only after \`hedge proof gate\` ran and failed at the head ${layer.head}: run it, and override only what it fails on`;
+  const owed = decisions.find((decision) => live(decision) && isUsers(decision) && decision.class === "proof-gap" && decision.effect === "keep-owed" && namesLayer(decision, layer));
+  if (owed) return `${named} does not count: the person keeps ${owed.scope.kinds?.join(", ") ?? "a proof"} owed (${owed.id}), and only their acceptance lifts that`;
   const held = decisions.flatMap((decision) => { const since = heldSince(decision, layer); return since === undefined ? [] : [{ id: decision.id, since }]; }).sort((a, b) => a.since - b.since).at(-1);
   const hold = held && !decisions.some((decision) => mergeCardAt(decision, layer) && askedIn(decision, io.thread) && Date.parse(decision.at) > held.since) ? held : undefined;
-  if (hold) return `${named} does not count: the person chose "${keepOpenChoice}" (${hold.id}), and only their newer "${mergeCardChoice}" lifts that`;
+  if (hold && !forCard) return `${named} does not count: the person chose "${keepOpenChoice}" (${hold.id}), and only their newer "${mergeCardChoice}" lifts that`;
   const pull = await io.pull(layer.repository, layer.pr);
   if (pull && isDream(pull) && grants.own !== "full") return `${named} does not count on a dream PR unless the person granted thread ${io.thread} mode full itself, not by inheritance`;
   if (!io.overrideTrail) return `the merge gate cannot read the check thread of ${named}`;
@@ -693,7 +696,7 @@ async function checkCard(ask: CardAsk, io: GateIO, exempt: string[], person: str
     const results = sharedResults(events, layer);
     const mode = io.mode ? await io.mode(layer.repository, events) : "supervised";
     const skips = isExempt(layer.repository, exempt);
-    if (!skips && !overrideIn(decisions, layer) && !latestPassed(results, mode !== "supervised")) ungated.push(`\`${gateCommand(layer)}\``);
+    if (!skips && !overrideIn(decisions, layer) && !latestPassed(results, mode !== "supervised") && await agentOverrideIn(decisions, layer, mode, io, events, { forCard: true }) !== true) ungated.push(`\`${gateCommand(layer)}\``);
     const scans = !skips || decisions.some((decision) => agentGap(decision) && inRepository(decision, layer.repository));
     const held = mode === "full" || !scans ? [] : heldGaps(results, decisions, layer, io.thread);
     if (layer.pr === top.pr) gaps = held;

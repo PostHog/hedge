@@ -30,7 +30,7 @@ type QuestionAnswer = { questionTextById: Record<string, string>; answers: Recor
 export type TurnItem = {
   item: {
     id?: string; type: string; createdBy?: string; creationSource?: string; messageId?: string; text?: string;
-    startedAt: string; completedAt?: string | null; updatedAt?: string | null; requestId?: string; phase?: string; streaming?: boolean;
+    startedAt: string; completedAt?: string | null; updatedAt?: string | null; requestId?: string; phase?: string; streaming?: boolean; nativeItemRef?: { driver?: string } | null;
     questions?: Question[]; questionAnswer?: QuestionAnswer;
   };
 };

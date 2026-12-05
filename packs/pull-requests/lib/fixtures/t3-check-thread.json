@@ -110,7 +110,35 @@
     "type": "assistant_message",
     "phase": "final_answer",
     "messageId": "message:provider:codex:native-item:msg_0123456789abcdef",
-    "text": "No blocker or major at HEAD_SHA.\n\nApprove HEAD_SHA",
+    "text": "No blocker or major at HEAD_SHA.\n\nApprove example/product#42 at HEAD_SHA",
+    "streaming": false
+   }
+  }
+ ],
+ "claudeItems": [
+  {
+   "item": {
+    "id": "turn-item:provider:claudeAgent:native-item:msg_0123456789abcdef:text:0",
+    "threadId": "thread:check-claude",
+    "runId": "run:thread:check-claude:ordinal:1",
+    "nodeId": "node:provider:claudeAgent:native-item:msg_0123456789abcdef:text:0",
+    "providerThreadId": "provider-thread:provider:claudeAgent:native-thread:check-claude",
+    "providerTurnId": "provider-turn:provider:claudeAgent:native-turn:check-claude",
+    "nativeItemRef": {
+     "driver": "claudeAgent",
+     "nativeId": "msg_0123456789abcdef:text:0",
+     "strength": "strong"
+    },
+    "parentItemId": null,
+    "ordinal": 1000020,
+    "status": "completed",
+    "title": null,
+    "startedAt": "2026-12-02T04:23:10.597Z",
+    "completedAt": "2026-12-02T04:23:11.914Z",
+    "updatedAt": "2026-12-02T04:23:11.914Z",
+    "type": "assistant_message",
+    "messageId": "message:provider:claudeAgent:native-item:msg_0123456789abcdef:text:0",
+    "text": "No blocker or major at HEAD_SHA.\n\nApprove example/product#42 at HEAD_SHA",
     "streaming": false
    }
   }
