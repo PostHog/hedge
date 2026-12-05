@@ -219,11 +219,12 @@ work in every channel you are in, without the app.
 
 ## Pair the hub with the shared Slack app
 
-A shared Hedge Slack app will pass your Slack marks to your hub through a
-router. Nothing uses the pairing yet: the shared app's source comes in a later
-change. Until then, the trigger and the mention pager still need your own app.
+A shared Hedge Slack app passes your Slack marks to your hub through a
+router. The mention pager, and the trigger until you turn the shared app on,
+still need your own app.
 
-Set the router's address, then pair on the hub. Put your router's address in
+Set the router's address, then pair on the hub. `pair` runs only on the hub,
+where the trigger runs, and refuses on any other machine. Put your router's address in
 place of `https://router.example.com`:
 
 ```sh
@@ -240,7 +241,9 @@ own app.
 2. The page shows the hub's host name and six words. Type the words in the
    terminal. The terminal does not show what you type, and Hedge sends only
    six words to the router. After five wrong tries, or when the sign-in fails
-   or its time runs out, run `hedge slack-trigger pair` again.
+   or its time runs out, run `hedge slack-trigger pair` again. The prompt
+   ends when the sign-in's time runs out, and never before the link's 10
+   minutes.
 
 The router seals your Slack user token to a key that only this hub holds.
 Hedge opens it, checks with Slack that it belongs to the person and workspace
@@ -268,3 +271,52 @@ and remove your authorization. That revokes the token the hub held. The lost
 hub still holds its credential for the router, so ask the router's operator to
 replace the router's credential key and restart it. That ends every hub's
 credential, and each person pairs their hub again. Then pair a new hub.
+
+## Take marks from the shared Slack app
+
+Set the shared app's Slack member ID, so a mention of it counts. In Slack,
+open the shared app's profile, then More, then Copy member ID:
+
+```sh
+hedge set slack.sharedBotId=U012ABCDEF
+```
+
+Then try the shared app in shadow:
+
+```sh
+hedge set slack.sharedSource=shadow
+```
+
+In shadow, your own app still starts your threads. The trigger also
+connects to the router, and for each mark the shared app passes, it logs
+`would start` and what it would start, or `would start nothing` when Slack
+does not show your mark there. It writes nothing to Slack, starts no thread,
+saves no capture, and keeps its own record of handled marks in
+`~/.local/state/hedge/slack/slack-shadow.json`. Compare the log with the
+threads your own app started.
+
+When the log matches, turn the shared app on:
+
+```sh
+hedge set slack.sharedSource=on
+```
+
+Then the shared app starts your threads and saves captures, and your own app
+only feeds the mention pager. Before it acts on a mark, the trigger checks
+with Slack, with the shared app's token, that your mark is there.
+
+The trigger proves this hub's key to the router each time it connects, and
+acks each mark once it recorded the mark, or once Slack showed it is not
+yours. When a check fails before that, for example because Slack did not
+answer, the trigger does not ack it, connects again, and the router passes
+the mark again. The router keeps a mark it did not get an ack for 10 minutes,
+and at most 200 of them. The trigger connects again after 1 second, then
+waits up to 5 minutes between tries, and also connects again when the router
+is quiet for 2 minutes. It saves the credential the router renews in
+`~/.config/hedge/secrets/slack/shared`.
+
+The trigger stops taking the shared app's marks, and logs why, when the hub
+is not paired, when `slack.sharedBotId` has no value, when the router no
+longer accepts the hub's pairing, or when another pairing of your Slack
+account took over. Your own app keeps running. Run `hedge slack-trigger pair`
+on the hub; the trigger starts again with the new pairing within a minute.

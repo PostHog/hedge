@@ -123,6 +123,25 @@ describe("the hub's connection to the router, in shadow", () => {
     expect(slept[0]).toBeLessThanOrEqual(1_000);
   });
 
+  test("keeps the own app running when Slack does not answer for the shared app's token at the start, and handles the mark once Slack answers", async () => {
+    const { router, slack } = rig([{ user: "U0OTHER", ts: "100.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [person.user] }] }]);
+    const home = temp.make("home-");
+    await secretStore(home, "slack").write("app", JSON.stringify(ownApp));
+    await pairHome(home, router, slack.base, person);
+    slack.failing.set("auth.test", "internal_error");
+    const log = watchedLog();
+    const { deps, stop } = listenDeps(home, router, slack.base, log, { sleep: async () => void slack.failing.delete("auth.test") });
+    const running = listen(deps);
+    await log.until((lines) => connected(lines) && lines.some((line) => line.endsWith(" connected")));
+
+    await router.slack.send(reaction("100.1"));
+    await log.until((lines) => lines.some((line) => line.includes("would start")));
+    stop.abort();
+    await running;
+
+    expect(log.lines.filter((line) => line.includes("would start"))).toHaveLength(1);
+  });
+
   test("a second pairing of the same person supersedes the hub, which stops taking marks and does not connect again, while its own app keeps running", async () => {
     const { router, slack } = rig([{ user: "U0OTHER", ts: "100.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [person.user] }] }]);
     const home = temp.make("home-");
@@ -193,6 +212,44 @@ describe("the hub's connection to the router, in shadow", () => {
     const hub = await TestHub.connect(new URL(saved.router), await savedKeys(saved));
     expect(await hub.reconnect(renewed.credential)).toEqual({ type: "ready" });
     await hub.close();
+  });
+
+  test("leaves a pairing saved while it ran in place of a renewal, and stops at once so it starts again with it", async () => {
+    const { router, slack } = rig([]);
+    const home = temp.make("home-");
+    await secretStore(home, "slack").write("app", JSON.stringify(ownApp));
+    const saved = await pairHome(home, router, slack.base, person);
+    const claims = JSON.parse(Buffer.from(saved.credential.split(".")[0]!, "base64url").toString("utf8"));
+    await secretStore(home, "slack").write("shared", JSON.stringify({ ...saved, credential: issueCredential(router.credentialKey, credentialClaims({ team: claims.team, user: claims.user, fingerprint: claims.fingerprint, generation: claims.generation }, router.clock.now() - 61 * 24 * 60 * 60_000)) }));
+    const log = watchedLog();
+    const store = secretStore(home, "slack");
+    const newer = `${JSON.stringify({ ...saved, credential: "a-newer-pairing" })}\n`;
+    let reads = 0;
+    const secrets = { write: store.write, read: async (name: string) => (name === "shared" && ++reads === 2 && (await store.write("shared", newer)), store.read(name)) };
+    const { deps } = listenDeps(home, router, slack.base, log, { secrets });
+    await listen(deps);
+
+    expect(await secretStore(home, "slack").read("shared")).toBe(newer);
+    expect(log.lines.filter((line) => line.includes("Slack app:") || line.includes("changed")).map((line) => line.replace(/^\S+ /, ""))).toEqual([
+      `shared Slack app: connected to the shared Slack app at ${router.router.url.origin}`,
+      "the pairing with the shared Slack app changed: stopping, so the service starts again with it",
+    ]);
+  });
+
+  test("starts again at the next minute once a hub that was not paired is paired", async () => {
+    const { router, slack } = rig([]);
+    const home = temp.make("home-");
+    await secretStore(home, "slack").write("app", JSON.stringify(ownApp));
+    const log = watchedLog();
+    const minutes: Array<() => void> = [];
+    const { deps } = listenDeps(home, router, slack.base, log, { every: (work, ms) => (ms === 60_000 && minutes.push(work), () => {}) });
+    const running = listen(deps);
+    await log.until((lines) => lines.some((line) => line.endsWith(" connected")));
+    await pairHome(home, router, slack.base, person);
+    minutes[0]!();
+    await running;
+
+    expect(log.lines.at(-1)!.replace(/^\S+ /, "")).toBe("the pairing with the shared Slack app changed: stopping, so the service starts again with it");
   });
 
   test("keeps the own app running and says why when the hub is not paired or the shared app's member ID is not set", async () => {

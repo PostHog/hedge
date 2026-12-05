@@ -158,23 +158,26 @@ function sharedPairing(text: string): SharedPairing | undefined {
   }
 }
 
-async function routerIntake(deps: SlackCommandDeps, mode: Exclude<SharedSourceMode, "off">, trigger: TriggerDeps, track: Track) {
+async function routerIntake(deps: SlackCommandDeps, mode: Exclude<SharedSourceMode, "off">, saved: string | undefined, trigger: TriggerDeps, track: Track) {
   const { log } = trigger;
   const off = (why: string) => (log(`slack.sharedSource is ${mode}, but ${why}, so the shared Slack app passes no marks to this hub`), undefined);
-  const saved = await deps.secrets.read(sharedSecret);
   const pairing = saved && sharedPairing(saved);
   if (!pairing) return off(`this hub is not paired with it: run hedge slack-trigger pair on this hub`);
   const botId = optionalStringSetting("slack.sharedBotId", deps.env);
   if (!botId) return off("slack.sharedBotId has no value: set it to the shared app's Slack member ID with hedge set slack.sharedBotId=<member ID>");
   const slack = slackApi(pairing.userToken, deps.slackBase, deps.sleep);
-  const shadow = mode === "shadow" ? await shadowSource({ botId, owner: trigger.owner, slack, log, now: trigger.now, statePath: join(deps.stateDir, "slack-shadow.json"), captures: false }) : undefined;
-  const live = shadow ? undefined : await sharedSource({ ...trigger, slack, botId });
+  let live: Awaited<ReturnType<typeof sharedSource>> | undefined;
+  let shadow: Awaited<ReturnType<typeof shadowSource>> | undefined;
   const admit = async (event: Record<string, unknown>) => {
-    if (shadow) return void (await shadow.admit(event));
-    const admitted = await live!.admit(event);
+    if (mode === "shadow") {
+      shadow ??= await shadowSource({ botId, owner: trigger.owner, slack, log, now: trigger.now, statePath: join(deps.stateDir, "slack-shadow.json"), captures: false });
+      return void (await shadow.admit(event));
+    }
+    live ??= await sharedSource({ ...trigger, slack, botId });
+    const admitted = await live.admit(event);
     if (admitted.outcome === "accepted") track(admitted.work, (error) => log(`shared Slack app: failed: ${error}`));
   };
-  return { pairing, saved: saved!, admit, retry: live?.retry, sync: live?.sync };
+  return { pairing, admit, retry: async () => live?.retry(), sync: mode === "on" ? async () => live?.sync() : undefined };
 }
 
 export async function listen(deps: SlackCommandDeps & { sharedSource: unknown }): Promise<void> {
@@ -200,8 +203,14 @@ export async function listen(deps: SlackCommandDeps & { sharedSource: unknown })
     const tracked = work.catch(failed).finally(() => active.delete(tracked));
     active.add(tracked);
   };
-  const shared = mode === "off" ? undefined : await routerIntake(deps, mode, trigger, track);
-  let sharedSaved = shared?.saved;
+  let sharedSaved = mode === "off" ? undefined : await deps.secrets.read(sharedSecret);
+  const shared = mode === "off" ? undefined : await routerIntake(deps, mode, sharedSaved, trigger, track);
+  const pairingChanged = async () => {
+    if (mode === "off" || (await deps.secrets.read(sharedSecret)) === sharedSaved) return false;
+    if (!replaced.signal.aborted) log("the pairing with the shared Slack app changed: stopping, so the service starts again with it");
+    replaced.abort();
+    return true;
+  };
   let minutes = 0;
   const minute = async () => {
     if (stop.aborted) return;
@@ -209,18 +218,15 @@ export async function listen(deps: SlackCommandDeps & { sharedSource: unknown })
       log("the Slack app changed: stopping, so the service starts again with it");
       return replaced.abort();
     }
-    if (shared && (await deps.secrets.read(sharedSecret)) !== sharedSaved) {
-      log("the pairing with the shared Slack app changed: stopping, so the service starts again with it");
-      return replaced.abort();
-    }
+    if (await pairingChanged()) return;
     if (pager) track(pager.check(), (error) => log(`mention pager: check failed: ${error}`));
     const sync = ownAppTriggers ? () => syncFollowed(trigger) : shared?.sync;
     if (sync && ++minutes % followMinutes === 0) track(sync(), (error) => log(`saved thread sync failed: ${error}`));
     await retryPending(trigger);
-    await shared?.retry?.();
+    await shared?.retry();
   };
   const renew = async (credential: string) => {
-    if ((await deps.secrets.read(sharedSecret)) !== sharedSaved) throw new Error("the pairing with the shared Slack app changed on this hub");
+    if (await pairingChanged()) return;
     const next = `${JSON.stringify({ ...shared!.pairing, credential }, null, 2)}\n`;
     await deps.secrets.write(sharedSecret, next);
     sharedSaved = next;
