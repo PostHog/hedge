@@ -152,12 +152,22 @@ describe("hedge machine add in a Hedge without a hub", () => {
     expect((await loadMachine(home))!.role).not.toBe("hub");
   });
 
-  test("a Linux machine names itself with --from, so the added machine refuses if the profile drops it; a Mac sends no --from", async () => {
-    const linux = await add(await hedgeWithoutHub(), "node-2", [""]);
-    expect(linux.placed.map((remote) => remote.line)).toEqual([expect.stringContaining("--branch main --repo nora/nora-hedge --from home-1")]);
-    const mac = await add(await hedgeWithoutHub(), "node-2", [""], { platform: "darwin" });
-    expect(mac.placed).toHaveLength(1);
-    expect(mac.placed[0]!.line).not.toContain("--from");
+  test("the real node refuses a Linux machine's placement when the profile drops that machine after its own check, and origin names no hub", async () => {
+    const home = await hedgeWithoutHub();
+    const result = await hedge(home, ["machine", "add", "node-2"], realNode(home, () => publishProfile(home, (answers) => ({ ...answers, devboxes: ["node-2"] }))), [""]);
+    expect(result.code).toBe(1);
+    expect(result.output).toContain("✗ The profile on main does not list home-1, the machine you placed the hub from, so a hub here would leave home-1 without the hub's work.");
+    expect((await pushedAnswers(home)).hub).toBeUndefined();
+    expect(boxMachineFile(home, "node-2").role).not.toBe("hub");
+  });
+
+  test("a Mac that the profile does not list places the hub with the real node, since a Mac does none of the hub's work", async () => {
+    const home = await unlistedLinuxWithoutHub();
+    const result = await hedge(home, ["machine", "add", "node-2"], realNode(home), [""], true, "darwin");
+    expect(result.code).toBe(0);
+    expect(result.output).toEndWith(placedNow);
+    expect((await pushedAnswers(home)).hub).toBe("node-2");
+    expect(boxMachineFile(home, "node-2").role).toBe("hub");
   });
 
   test("reads the hub from its own fetch, so a fetch that ends in the same checkout right after it cannot change the answer, and leaves no ref behind", async () => {

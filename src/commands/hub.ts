@@ -50,7 +50,9 @@ export async function hubCommand(args: string[], context: HubContext): Promise<n
     if (branch !== undefined && file?.name !== name) return context.print(`✗ This machine's file ${file?.name === undefined ? "names no machine" : `names it ${file.name}`}, not ${name}, so hedge hub here names no hub here. Check which machine the SSH name ${name} reaches. ${pulled}`), 1;
     if (branch !== undefined && !listed(profile, name)) return context.print(`✗ The profile on ${branch} does not list ${name} among your machines, so hedge hub here names no hub. Add ${name} with hedge machine add ${name} first. ${pulled}`), 1;
     if (from !== undefined && !listed(profile, from)) return context.print(`✗ The profile on ${branch} does not list ${from}, the machine you placed the hub from, so a hub here would leave ${from} without the hub's work. To keep it, make ${from} the hub: run hedge hub here ${from} on ${from}. ${pulled}`), 1;
-    return await placeHere(context, name, profile, upstream.output, branch === undefined ? await trackedBranch(git) : { remote: "origin", branch }, branch === undefined ? undefined : { branch, from });
+    const tracked = await trackedBranch(git);
+    const target = branch !== undefined ? { remote: "origin", branch } : tracked?.remote === "." ? undefined : tracked;
+    return await placeHere(context, name, profile, upstream.output, target, branch === undefined ? undefined : { branch, from });
   } catch (error) {
     if (error instanceof ProfileError) return context.print(`✗ ${error.message}`), 1;
     throw error;

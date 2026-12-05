@@ -69,7 +69,7 @@ async function publishedState(dir: string, runner: Machine): Promise<HubState> {
     }
     throw new ProfileError(`${dir}: origin holds no ${profileFileName} on ${branch}, so Hedge cannot tell which hub it names.`);
   } finally {
-    await git(["update-ref", "-d", probe]);
+    await runner.exec(["git", "-C", dir, "update-ref", "-d", probe], { timeoutMs: profileFetchLimitMs });
   }
 }
 

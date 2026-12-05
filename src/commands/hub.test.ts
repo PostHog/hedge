@@ -610,6 +610,16 @@ describe("hedge hub here places a first hub", () => {
     expect(machineFile()).toMatchObject({ name: "hub-1", role: "hub" });
   });
 
+  test("a checkout that tracks a local branch pushes as git push does, so remote.pushDefault still publishes the hub on origin", async () => {
+    const { profile, hedge, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
+    await spawnGit(profile, "branch", "-q", "profile-base", "main");
+    await spawnGit(profile, "branch", "-q", "--set-upstream-to", "profile-base", "main");
+    await spawnGit(profile, "config", "remote.pushDefault", "origin");
+    expect((await hedge(["hub", "here"])).code).toBe(0);
+    expect((await pushed()).hub).toBe("hub-1");
+    expect(machineFile()).toMatchObject({ name: "hub-1", role: "hub" });
+  });
+
   test("a push that the remote turns down for a protected profile branch names both ways out, and once the cause is fixed the drop and rerun place the hub", async () => {
     const { remote, profile, hedge, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
     writeFileSync(join(remote, "hooks/update"), "#!/bin/sh\n[ \"$1\" = refs/heads/main ] && { echo 'main is protected' >&2; exit 1; }\nexit 0\n");
