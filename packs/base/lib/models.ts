@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, isAbsolute } from "node:path";
 import { costThread, mapsSessions, recordSession, sessionPlace } from "./cost-log.ts";
 import { isRowProvider } from "../../../src/pack/t3-slug.ts";
-import { joinExceptions, loopbackBypass } from "../../../src/adapters/provider-config/proxy-route.ts";
+import { loopbackBypass } from "../../../src/adapters/provider-config/proxy-route.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -53,8 +53,6 @@ export function leanClaude(argv: string[], home: string, env: Env, cwd: string):
   try {
     if (mapsSessions(home)) recordSession(home, env, { at: Date.now(), provider: "claude", session, ...sessionPlace(cwd, env) });
   } catch {}
-  const own: Env = settings.env ?? {};
-  const merged = { ...env, ...own };
-  const exceptions = { NO_PROXY: joinExceptions(merged.NO_PROXY, own.no_proxy), no_proxy: joinExceptions(merged.no_proxy, own.NO_PROXY) };
-  return { argv: [binary, ...keyHelper, "--session-id", session, ...rest], env: { ...merged, ...loopbackBypass(exceptions), CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } };
+  const merged = { ...env, ...settings.env };
+  return { argv: [binary, ...keyHelper, "--session-id", session, ...rest], env: { ...merged, ...loopbackBypass(merged), CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } };
 }

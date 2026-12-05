@@ -9,18 +9,14 @@ export const codexProviderTable = { name: "Hedge CLI proxy", base_url: `${proxyU
 
 const loopbackHosts = ["127.0.0.1", "localhost"];
 
+const exceptionNames = ["NO_PROXY", "no_proxy"] as const;
 const entriesOf = (value: string) => value.split(",").map((entry) => entry.trim()).filter(Boolean);
-const withEntries = (value: string, added: string[]) => (value === "*" ? value : [value, ...added.filter((entry) => !entriesOf(value).includes(entry))].filter(Boolean).join(","));
+const withLoopback = (value: string) => (value === "*" ? value : [value, ...loopbackHosts.filter((host) => !entriesOf(value).includes(host))].filter(Boolean).join(","));
 const textOf = (value: unknown) => String(value ?? "");
 
-export function joinExceptions(own: unknown, added: unknown) {
-  const extra = textOf(added);
-  return extra === "*" ? extra : withEntries(textOf(own), entriesOf(extra));
-}
-
-export function loopbackBypass(env: Record<string, unknown>) {
-  const [upper, lower] = [textOf(env.NO_PROXY), textOf(env.no_proxy)];
-  return { NO_PROXY: withEntries(upper || lower, loopbackHosts), no_proxy: withEntries(lower || upper, loopbackHosts) };
+export function loopbackBypass(env: Record<string, unknown>): Record<string, string> {
+  const held = exceptionNames.filter((name) => textOf(env[name]) !== "");
+  return Object.fromEntries((held.length ? held : ["NO_PROXY"]).map((name) => [name, withLoopback(textOf(env[name]))]));
 }
 
 type RouteField = { path: string[]; value: unknown; rides?: true };
