@@ -1,13 +1,25 @@
+import { createDecipheriv, createPublicKey, diffieHellman, hkdfSync, KeyObject } from "node:crypto";
 import { credentialClaims, fingerprintOf, issueCredential } from "./credential.ts";
-import { fakeSlack } from "./fake-slack.ts";
+import { fakeSlack, startFakeSlackApi } from "./fake-slack.ts";
 import { startRouter } from "./router.ts";
-import { fromBase64Url, toBase64Url, type HubToRouter, type RouterToHub } from "./wire.ts";
+import { fromBase64Url, toBase64Url, type HubToRouter, type RouterToHub, type SealedToken } from "./wire.ts";
 
-export type HubKeys = { signing: CryptoKeyPair; signingKey: string };
+export type HubKeys = { signing: CryptoKeyPair; signingKey: string; encryption: CryptoKeyPair; encryptionKey: string };
 
 export async function createHubKeys(): Promise<HubKeys> {
   const signing = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
-  return { signing, signingKey: toBase64Url(await crypto.subtle.exportKey("spki", signing.publicKey)) };
+  const encryption = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+  const spki = async (key: CryptoKey) => toBase64Url(await crypto.subtle.exportKey("spki", key));
+  return { signing, signingKey: await spki(signing.publicKey), encryption, encryptionKey: await spki(encryption.publicKey) };
+}
+
+export function openSealedToken(keys: HubKeys, sealed: SealedToken) {
+  const shared = diffieHellman({ privateKey: KeyObject.from(keys.encryption.privateKey), publicKey: createPublicKey({ key: Buffer.from(fromBase64Url(sealed.epk)), format: "der", type: "spki" }) });
+  const key = Buffer.from(hkdfSync("sha256", shared, Buffer.alloc(0), Buffer.from("hedge-slack-token-v1"), 32));
+  const sealedBytes = fromBase64Url(sealed.ciphertext);
+  const decipher = createDecipheriv("aes-256-gcm", key, fromBase64Url(sealed.iv));
+  decipher.setAuthTag(sealedBytes.subarray(sealedBytes.length - 16));
+  return Buffer.concat([decipher.update(sealedBytes.subarray(0, sealedBytes.length - 16)), decipher.final()]).toString("utf8");
 }
 
 export async function signNonce(keys: HubKeys, nonce: string) {
@@ -72,6 +84,16 @@ export class TestHub {
     return this.next();
   }
 
+  async register(label: string) {
+    this.send({ type: "hello", register: { signingKey: this.keys.signingKey, encryptionKey: this.keys.encryptionKey, label } });
+    await this.prove();
+    return this.next();
+  }
+
+  typeCode(code: string) {
+    this.send({ type: "code", code });
+  }
+
   ack(id: string) {
     this.send({ type: "ack", id });
   }
@@ -119,8 +141,16 @@ type TestRouterSettings = { start?: number; signingSecret?: string };
 export function startTestRouter({ start = Date.parse("2026-12-05T10:00:00Z"), signingSecret = ["test", "signing", "secret"].join("-") }: TestRouterSettings = {}) {
   const clock = testClock(start);
   const credentialKey = ["test", "credential", "key", "of", "enough", "length"].join("-");
-  const router = startRouter({ signingSecret, credentialKey, now: clock.now, every: clock.every });
-  return { router, stop: router.stop, clock, credentialKey, slack: fakeSlack(router.url, signingSecret, clock) };
+  const app = { clientId: "1234.5678", clientSecret: ["test", "client", "secret"].join("-"), redirectUri: "https://router.example/slack/oauth/callback" };
+  const slackApi = startFakeSlackApi(app);
+  const allow = { team: "T0000000001", users: ["U0000000001", "U0000000002"] };
+  const slackApp = { ...app, userScopes: ["reactions:read", "chat:write"], apiBase: slackApi.apiBase.href };
+  const router = startRouter({ signingSecret, credentialKey, slackApp, allow, now: clock.now, every: clock.every });
+  const stop = () => {
+    router.stop();
+    slackApi.stop();
+  };
+  return { router, stop, clock, credentialKey, slack: fakeSlack(router.url, signingSecret, clock), slackApi, allow };
 }
 
 export type TestRouter = ReturnType<typeof startTestRouter>;

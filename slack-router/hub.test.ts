@@ -10,7 +10,7 @@ const router = () => {
   return one;
 };
 afterEach(() => {
-  for (const one of started.splice(0)) one.router.stop();
+  for (const one of started.splice(0)) one.stop();
 });
 
 const day = 24 * 60 * 60_000;

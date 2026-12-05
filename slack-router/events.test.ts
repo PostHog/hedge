@@ -10,7 +10,7 @@ const router = (settings?: Parameters<typeof startTestRouter>[0]) => {
   return one;
 };
 afterEach(() => {
-  for (const one of started.splice(0)) one.router.stop();
+  for (const one of started.splice(0)) one.stop();
 });
 
 describe("Slack's signature", () => {
@@ -125,9 +125,12 @@ describe("routing Slack's events to hubs", () => {
 });
 
 describe("starting the router", () => {
-  const options = (overrides: { signingSecret?: string; credentialKey?: string }) => {
+  const slackApp = { clientId: "1234.5678", clientSecret: ["test", "client", "secret"].join("-"), redirectUri: "https://router.example/slack/oauth/callback", userScopes: ["reactions:read"] };
+  const allow = { team: "T0000000001", users: ["U0000000001"] };
+  type Overrides = Partial<{ signingSecret: string; credentialKey: string; slackApp: typeof slackApp; allow: typeof allow }>;
+  const options = (overrides: Overrides) => {
     const clock = testClock(Date.parse("2026-12-05T10:00:00Z"));
-    return { signingSecret: ["test", "signing", "secret"].join("-"), credentialKey: ["test", "credential", "key", "of", "enough", "length"].join("-"), now: clock.now, every: clock.every, ...overrides };
+    return { signingSecret: ["test", "signing", "secret"].join("-"), credentialKey: ["test", "credential", "key", "of", "enough", "length"].join("-"), slackApp, allow, now: clock.now, every: clock.every, ...overrides };
   };
 
   test("an empty signing secret stops the start", () => {
@@ -136,5 +139,14 @@ describe("starting the router", () => {
 
   test("a credential key under 32 characters stops the start", () => {
     expect(() => startRouter(options({ credentialKey: "x".repeat(31) }))).toThrow("credential key");
+  });
+
+  test("a Slack app without a client id, client secret, or redirect URL stops the start", () => {
+    for (const missing of ["clientId", "clientSecret", "redirectUri"] as const) expect(() => startRouter(options({ slackApp: { ...slackApp, [missing]: "" } }))).toThrow(missing);
+  });
+
+  test("an allowlist without a workspace or people stops the start", () => {
+    expect(() => startRouter(options({ allow: { team: "", users: ["U0000000001"] } }))).toThrow("allowlist");
+    expect(() => startRouter(options({ allow: { team: "T0000000001", users: [] } }))).toThrow("allowlist");
   });
 });
