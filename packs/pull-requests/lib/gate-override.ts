@@ -9,26 +9,30 @@ export type FinalAnswer = (thread: string) => Promise<CheckAnswer | undefined>;
 export type OverrideTrail = { threads: ReadThreads; finalAnswer: FinalAnswer; author: (head: ProofIdentity) => Promise<Family>; ci: (head: ProofIdentity) => CiResult };
 
 const t3ReadMs = 3_000;
-const familyOfDriver: Record<string, Family> = { claudeAgent: "claude", codex: "gpt" };
+const familyOfDriver = new Map<string, Family>([["claudeAgent", "claude"], ["codex", "gpt"]]);
 
-export function finalAnswerOf(items: TurnItem[]): CheckAnswer | undefined {
-  const found = items.findLast(({ item }) => item.type === "assistant_message" && item.phase !== "commentary" && item.streaming !== true && Boolean(item.text))?.item;
+export function finalAnswerOf(items: TurnItem[], thread: string): CheckAnswer | undefined {
+  const own = items.filter(({ item }) => item.threadId === thread);
+  const latestRun = own.at(-1)?.item.runId;
+  if (!latestRun) return undefined;
+  const found = own.findLast(({ item }) => item.runId === latestRun && item.type === "assistant_message" && item.phase !== "commentary"
+    && item.streaming !== true && item.status === "completed" && Boolean(item.text))?.item;
   return found && { text: found.text!, ...found.nativeItemRef?.driver ? { driver: found.nativeItemRef.driver } : {} };
 }
 
 export const t3FinalAnswer = (home: string): FinalAnswer => (thread) =>
-  withT3Session(async (client) => finalAnswerOf(await readTurnItems(client, thread, () => false)), { home, ttl: "1m", timeoutMs: t3ReadMs, runCli: t3CliRunner({ timeoutMs: t3ReadMs }) });
+  withT3Session(async (client) => finalAnswerOf(await readTurnItems(client, thread, () => false), thread), { home, ttl: "1m", timeoutMs: t3ReadMs, runCli: t3CliRunner({ timeoutMs: t3ReadMs }) });
 
 export const t3OverrideTrail = (home: string, ci: OverrideTrail["ci"], threads: ReadThreads = t3Threads(home), finalAnswer: FinalAnswer = t3FinalAnswer(home)): OverrideTrail =>
   ({ threads, finalAnswer, author: (head) => authorOf(home, head), ci });
 
 const verdictLine = (verdict: "Approve" | "Reject", { repository, pr, commit }: ProofIdentity) => `${verdict} ${repository}#${pr} at ${commit}`;
-const bare = (line: string) => line.trim().replace(/^[`*_>\s]+|[`*_.\s]+$/g, "").toLowerCase();
+const bare = (line: string) => line.trim().replace(/^[`*_]+|[`*_.]+$/g, "").toLowerCase();
 
 function verdictOf(answer: string, head: ProofIdentity) {
-  const lines = answer.split("\n").map(bare);
+  const lines = answer.split("\n").map(bare).filter(Boolean);
   if (lines.includes(bare(verdictLine("Reject", head)))) return "rejected";
-  return lines.includes(bare(verdictLine("Approve", head))) ? "approved" : undefined;
+  return lines.at(-1) === bare(verdictLine("Approve", head)) ? "approved" : undefined;
 }
 
 export async function trailProblem(head: ProofIdentity, recorder: string, link: string | undefined, trail: OverrideTrail): Promise<string | undefined> {
@@ -44,12 +48,12 @@ export async function trailProblem(head: ProofIdentity, recorder: string, link: 
   const answer = await trail.finalAnswer(checker.id);
   if (!answer) return `the check thread ${link} has no final answer`;
   const author = await trail.author(head);
-  const family = answer.driver === undefined ? undefined : familyOfDriver[answer.driver];
+  const family = answer.driver === undefined ? undefined : familyOfDriver.get(answer.driver);
   if (!family) return `the final answer of the check thread ${link} comes from ${answer.driver ?? "a provider T3 does not name"}, which is neither Claude nor Codex`;
   if (family === author) return `the final answer of the check thread ${link} comes from the ${author} family that wrote the PR; the check must come from the other family`;
   const verdict = verdictOf(answer.text, head);
   if (verdict === "rejected") return `the check thread ${link} rejected ${head.repository}#${head.pr} at ${head.commit}`;
-  if (!verdict) return `the final answer of the check thread ${link} has no line "${verdictLine("Approve", head)}": brief the checker to end with that line when it finds no blocker or major at the head, and with "${verdictLine("Reject", head)}" otherwise`;
+  if (!verdict) return `the final answer of the check thread ${link} does not end with the line "${verdictLine("Approve", head)}": brief the checker to end with that line when it finds no blocker or major at the head, and with "${verdictLine("Reject", head)}" otherwise`;
   const ci = trail.ci(head);
   if (ci.state !== "green") return `CI is not green at the head ${head.commit} (${ci.state}: ${ci.detail})`;
   return undefined;

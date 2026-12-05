@@ -29,7 +29,7 @@ type Question = { id: string; options?: QuestionOption[] };
 type QuestionAnswer = { questionTextById: Record<string, string>; answers: Record<string, string | string[]> };
 export type TurnItem = {
   item: {
-    id?: string; type: string; createdBy?: string; creationSource?: string; messageId?: string; text?: string;
+    id?: string; threadId?: string; runId?: string; status?: string; type: string; createdBy?: string; creationSource?: string; messageId?: string; text?: string;
     startedAt: string; completedAt?: string | null; updatedAt?: string | null; requestId?: string; phase?: string; streaming?: boolean; nativeItemRef?: { driver?: string } | null;
     questions?: Question[]; questionAnswer?: QuestionAnswer;
   };

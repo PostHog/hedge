@@ -1,7 +1,7 @@
 import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
-import { fold, gateOverride, isUsers, sameThread, live, keepOpenChoice, isMergeCard, keptOpenSince, mergeCardChoice, mergeCardCondition, mergeCardQuestion, namesId, overrideChoice, hubLedger, prRef, type DecisionState, type Env, type LedgerEvent } from "../../pull-requests/lib/decision-ledger.ts";
+import { fold, gateOverride, isUsers, sameThread, live, keepOpenChoice, isMergeCard, keptOpenSince, mergeCardChoice, mergeCardCondition, mergeCardQuestion, namesId, overrideChoice, hubLedger, prRef, usersAcceptance, type DecisionState, type Env, type LedgerEvent } from "../../pull-requests/lib/decision-ledger.ts";
 import { isTextList, latestGateResult, type GateResult } from "../../pull-requests/lib/proof.ts";
 import { grantFor, grantOf, noGrant, NoMode, t3Threads, threadMode, type Mode, type ReadThreads, type ResolvedMode } from "../../pull-requests/lib/mode.ts";
 import { normalized } from "../../pull-requests/lib/proof-answers.ts";
@@ -492,6 +492,9 @@ function sharedResults(events: LedgerEvent[], layer: Layer): GateResult[] {
     ? [{ passed: event.passed, at: Date.parse(event.at), ...event.onEnd === true ? { onEnd: true as const } : {}, ...isTextList(event.agentGaps) ? { agentGaps: event.agentGaps } : {}, ...isTextList(event.seenGaps) ? { seenGaps: event.seenGaps } : {} }] : []);
 }
 
+const gateRanAndFailed = (events: LedgerEvent[], layer: Layer) => events.some((event) => event.type === "gate" && sameRepo(event.repository, layer.repository)
+  && event.pr === layer.pr && event.commit === layer.head && event.passed === false && typeof event.landed === "boolean");
+
 function latestPassed(results: GateResult[], decidesAllNow: boolean) {
   const latest = latestGateResult(results);
   return latest?.passed === true && (!latest.onEnd || decidesAllNow);
@@ -521,9 +524,10 @@ async function agentOverrideIn(decisions: DecisionState[], layer: Layer, mode: M
   if (!ours.length) return `${named} counts only in thread ${recorded.map((decision) => decision.where.thread).join(", ")}, which recorded it, not in this thread`;
   const grants = await io.grants?.(layer.repository, events) ?? { repository: noGrant };
   if (mode !== "full" || grants.granted !== "full") return `${named} counts only while the user's grant for thread ${io.thread}, its own or one it inherits, is mode full, and it runs in mode ${mode === "full" ? grants.granted ?? `${grants.repository.mode} (${grants.repository.from})` : mode}`;
-  if (!sharedResults(events, layer).some((result) => !result.passed)) return `${named} counts only after \`hedge proof gate\` ran and failed at the head ${layer.head}: run it, and override only what it fails on`;
-  const owed = decisions.find((decision) => live(decision) && isUsers(decision) && decision.class === "proof-gap" && decision.effect === "keep-owed" && namesLayer(decision, layer));
-  if (owed) return `${named} does not count: the person keeps ${owed.scope.kinds?.join(", ") ?? "a proof"} owed (${owed.id}), and only their acceptance lifts that`;
+  if (!gateRanAndFailed(events, layer)) return `${named} counts only after \`hedge proof gate\` ran and failed at the head ${layer.head}: run it, and override only what it fails on`;
+  const owed = decisions.flatMap((decision) => live(decision) && isUsers(decision) && decision.class === "proof-gap" && decision.effect === "keep-owed" && namesLayer(decision, layer)
+    ? (decision.scope.kinds ?? []).filter((kind) => !usersAcceptance(decisions, layer, kind)).map((kind) => ({ id: decision.id, kind })) : [])[0];
+  if (owed) return `${named} does not count: the person keeps ${owed.kind} owed (${owed.id}), and only their acceptance lifts that`;
   const held = decisions.flatMap((decision) => { const since = heldSince(decision, layer); return since === undefined ? [] : [{ id: decision.id, since }]; }).sort((a, b) => a.since - b.since).at(-1);
   const hold = held && !decisions.some((decision) => mergeCardAt(decision, layer) && askedIn(decision, io.thread) && Date.parse(decision.at) > held.since) ? held : undefined;
   if (hold && !forCard) return `${named} does not count: the person chose "${keepOpenChoice}" (${hold.id}), and only their newer "${mergeCardChoice}" lifts that`;
@@ -765,8 +769,12 @@ export async function beforeDeadline(check: () => Promise<string | undefined>, d
   catch (error) { return `Hedge blocked this merge: the merge gate failed (${(error as Error).message}).`; }
 }
 
-const boundedRun = (env: Env): Run => (command) => {
-  const child = Bun.spawnSync(command, { env: { ...process.env, ...env, GH_PAGER: "cat" } as Record<string, string>, stdout: "pipe", stderr: "pipe", timeout: 8_000 });
+const overrideCiBudgetMs = 6_000;
+
+const boundedRun = (env: Env, endsAt: number): Run => (command) => {
+  const left = endsAt - Date.now();
+  if (left <= 0) return { code: 1, stdout: "", stderr: "the merge gate ran out of time to read CI" };
+  const child = Bun.spawnSync(command, { env: { ...process.env, ...env, GH_PAGER: "cat" } as Record<string, string>, stdout: "pipe", stderr: "pipe", timeout: left });
   return { code: child.exitCode ?? 1, stdout: child.stdout.toString(), stderr: child.stderr.toString() };
 };
 
@@ -810,7 +818,7 @@ export function realGateIO(home: string, env: Env, threads: ReadThreads = t3Thre
       repository: threadMode(undefined, { events }).of(repository),
     }),
     login: async () => (await (login ??= api("user")) as { login?: string } | undefined)?.login,
-    overrideTrail: (decision, { repository, pr, head }) => trailProblem({ repository, pr, commit: head }, decision.where.thread, decision.where.link, t3OverrideTrail(home, (identity) => ciOf(home, identity, boundedRun(env), new Date(), env), threads, finalAnswer)),
+    overrideTrail: (decision, { repository, pr, head }) => trailProblem({ repository, pr, commit: head }, decision.where.thread, decision.where.link, t3OverrideTrail(home, (identity) => ciOf(home, identity, boundedRun(env, Date.now() + overrideCiBudgetMs), new Date(), env), threads, finalAnswer)),
     thread,
   };
 }
