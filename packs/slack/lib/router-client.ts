@@ -92,6 +92,7 @@ async function openSocket(router: URL) {
       quiet = true;
       try {
         const result = await Promise.race([work(), ended]);
+        await new Promise<void>((resolve) => setImmediate(resolve));
         if (failure) throw failure;
         return result;
       } finally {
