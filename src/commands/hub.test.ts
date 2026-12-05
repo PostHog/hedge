@@ -124,10 +124,35 @@ describe("hedge hub here", () => {
 
   test("refuses a name that is not an SSH host name, and changes nothing", async () => {
     const { hedge, machineFile, pushed } = await hedgeMachine();
-    expect(await hedge(["hub", "here", "not a host"])).toEqual({ code: 2, output: "hedge hub: usage: hedge hub here [<ssh name>], or hedge hub status" });
-    expect(await hedge(["hub"])).toEqual({ code: 2, output: "hedge hub: usage: hedge hub here [<ssh name>], or hedge hub status" });
+    expect(await hedge(["hub", "here", "not a host"])).toEqual({ code: 2, output: "hedge hub: usage: hedge hub here [<ssh name>] [--branch <branch>], or hedge hub status" });
+    expect(await hedge(["hub"])).toEqual({ code: 2, output: "hedge hub: usage: hedge hub here [<ssh name>] [--branch <branch>], or hedge hub status" });
     expect((await pushed()).hub).toBeUndefined();
     expect(machineFile().role).toBe("linux");
+  });
+
+  test("with --branch, places the hub when the profile tracks that branch", async () => {
+    const { hedge, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
+    const named = await hedge(["hub", "here", "my-hub", "--branch", "main"]);
+    expect(named.code).toBe(0);
+    expect(named.output).toContain("✓ Saved the hub, my-hub, on Linux, in your profile and pushed it.");
+    expect((await pushed()).hub).toBe("my-hub");
+    expect(machineFile()).toMatchObject({ name: "my-hub", role: "hub" });
+  });
+
+  test("with --branch, refuses a profile that tracks another branch, says how to switch, and changes nothing", async () => {
+    const { home, remote, profile, hedge, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
+    await spawnGit(profile, "push", "-q", "origin", "main:team");
+    const saved = machineFile();
+    expect(await hedge(["hub", "here", "my-hub", "--branch", "team"])).toEqual({ code: 1, output: `✗ ${profile} tracks main on origin, not team, so hedge hub here would name the hub on another branch than your other machines read. Switch it with git -C ${profile} switch team, then run hedge hub here again. Nothing changed.` });
+    expect(machineFile()).toEqual(saved);
+    expect((await pushed()).hub).toBeUndefined();
+    expect(JSON.parse(await spawnGit(home, "--git-dir", remote, "show", "team:hedge.json")).hub).toBeUndefined();
+  });
+
+  test("refuses a --branch without a branch name, or with one that is not a branch name, and changes nothing", async () => {
+    const { hedge, pushed } = await hedgeMachine();
+    for (const args of [["--branch"], ["my-hub", "--branch"], ["my-hub", "--branch", "-x"], ["my-hub", "--branch", "a..b"], ["my-hub", "--branch", "main", "--branch", "main"], ["my-hub", "--branch", "a;b"]]) expect(await hedge(["hub", "here", ...args])).toEqual({ code: 2, output: "hedge hub: usage: hedge hub here [<ssh name>] [--branch <branch>], or hedge hub status" });
+    expect((await pushed()).hub).toBeUndefined();
   });
 
   test("never writes the machine file through a file planted at a temporary name", async () => {

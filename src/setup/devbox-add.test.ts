@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { main } from "../cli.ts";
 import { git, isolateGit, tempDirs } from "../testing/git.ts";
 import { boxHome, coderToken, engineRoot, fakeMachine, hedgeSetup, machineFile, personCoderToken, scripted } from "./testing.ts";
+import { noHubYet } from "./first-hub.ts";
 
 isolateGit();
 const temp = tempDirs();
@@ -58,7 +59,7 @@ describe("hedge devbox add", () => {
 
     const box = fakeMachine(home);
     expect(await main(["devbox", "add", "node-2"], { ...options, setup: { machine: box.machine } })).toBe(0);
-    expect(io.output()).toEndWith("node-2 is your devbox now. It runs your profile, and T3 Code here and there can reach each other.");
+    expect(io.output()).toEndWith(`node-2 is your devbox now. It runs your profile, and T3 Code here and there can reach each other.\n${noHubYet("main")}`);
     expect(machineFile(home).devboxes).toEqual(["node-2"]);
 
     expect(await main(["devbox"], { ...options, setup: { machine: box.machine } })).toBe(0);

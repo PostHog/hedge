@@ -1,0 +1,103 @@
+import { legacyProfileFileName, profileFileName } from "../legacy.ts";
+import { defaultGit, hubHolder, loadProfile, ProfileError, profileFrom, trackedBranch, validHost } from "../profile/profile.ts";
+import type { KnownMachine } from "../pack/types.ts";
+import type { Machine } from "./commands.ts";
+import { hubUpdateLimitMs, overSsh } from "./devbox.ts";
+import { userBus } from "./preflight.ts";
+import { yesNo } from "./questions.ts";
+import { quote } from "../hub/ssh.ts";
+import type { Terminal } from "./terminal.ts";
+
+export type HubState = { hub: string } | { none: { branch: string } } | { unknown: string };
+
+export type FirstHubContext = { terminal: Terminal; machine: Machine; here: KnownMachine; host: string };
+
+export const noHubYet = (branch: string) => `· No hub is named yet on the ${branch} branch of your profile. hedge explain hub says what the hub is, and hedge hub here places it.`;
+
+export const hubUnknown = "· Hedge cannot tell whether a hub is named";
+
+export const hubLater = (host: string) => `· No hub yet. To make another machine the hub, run hedge hub here <its SSH name> on it once the add is done, with the name your other machines reach it by, then hedge update on each machine that is not the hub, such as ${host} and this one.`;
+
+export const olderHubHere = "usage: hedge hub here [<ssh name>], or hedge hub status";
+
+export const profileFetchLimitMs = 60_000;
+
+export async function hubState(here: KnownMachine, runner: Machine): Promise<HubState> {
+  if (here.role === "hub") return { hub: here.name ?? "this machine" };
+  if (here.profileDir === undefined) return { unknown: "this machine has no profile." };
+  try {
+    const named = hubHolder(await loadProfile(here.profileDir));
+    return named ? { hub: named } : await publishedState(here.profileDir, runner);
+  } catch (error) {
+    if (!(error instanceof ProfileError)) throw error;
+    return { unknown: error.message };
+  }
+}
+
+async function publishedState(dir: string, runner: Machine): Promise<HubState> {
+  const git = defaultGit(dir);
+  const tracked = await trackedBranch(git);
+  if (!tracked) throw new ProfileError(`${dir} tracks no branch of a remote, so Hedge cannot tell which hub your other machines read. Set one with git -C ${quote(dir)} branch --set-upstream-to origin/<branch>.`);
+  if (tracked.remote !== "origin") throw new ProfileError(`${dir} tracks ${tracked.branch} on ${tracked.remote}, but your other machines take the profile from origin, so Hedge cannot tell which hub they read.`);
+  const fetched = await runner.exec(["git", "-C", dir, "fetch", "-q", "origin"], { timeoutMs: profileFetchLimitMs });
+  if (fetched.code !== 0) throw new ProfileError(`${dir}: git fetch failed or took more than a minute, so Hedge cannot tell which hub origin names. Run git -C ${quote(dir)} fetch to see why.`);
+  for (const name of [profileFileName, legacyProfileFileName]) {
+    const file = await git(["show", `@{upstream}:${name}`]);
+    if (!file.ok) continue;
+    const named = hubHolder(publishedProfile(file.output, dir, name));
+    return named ? { hub: named } : { none: { branch: tracked.branch } };
+  }
+  throw new ProfileError(`${dir}: origin holds no ${profileFileName} on ${tracked.branch}, so Hedge cannot tell which hub it names.`);
+}
+
+function publishedProfile(text: string, dir: string, name: string) {
+  const unreadable = new ProfileError(`${dir}: the ${name} on origin is not a profile Hedge can read, so Hedge cannot tell which hub it names.`);
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    throw unreadable;
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) throw unreadable;
+  const file = value as Record<string, unknown>;
+  if (file.devboxes !== undefined && !(Array.isArray(file.devboxes) && file.devboxes.every((host) => typeof host === "string" && validHost(host)))) throw unreadable;
+  try {
+    return profileFrom(file, dir);
+  } catch (error) {
+    if (error instanceof ProfileError) throw unreadable;
+    throw error;
+  }
+}
+
+export async function sayWhenNoHub(terminal: Terminal, here: KnownMachine, runner: Machine) {
+  const state = await hubState(here, runner);
+  if ("none" in state) terminal.print(noHubYet(state.none.branch));
+  if ("unknown" in state) terminal.print(`${hubUnknown}: ${state.unknown}`);
+}
+
+export async function askFirstHub(terminal: Terminal, host: string, color: boolean) {
+  const [{ hubExplainer }, { explainerText }] = await Promise.all([import("../explain/hub.ts"), import("../explain/text.ts")]);
+  terminal.print(explainerText(hubExplainer(), color));
+  terminal.print("");
+  if (await yesNo(terminal, `Make ${host}, the machine you add now, your hub? It stays on, so the hub's jobs never wait.`, true)) return true;
+  terminal.print(hubLater(host));
+  return false;
+}
+
+const byHand = (host: string) => `Once hedge hub status on ${host} names no hub, run hedge hub here ${host} there, then hedge update on this machine.`;
+
+export async function placeFirstHub({ terminal, machine, here, host }: FirstHubContext) {
+  terminal.print("");
+  terminal.print(`▶ Make ${host} your hub`);
+  const state = await hubState(here, machine);
+  if ("hub" in state) return terminal.print(`· ${state.hub} became your hub while the add ran, so Hedge places no hub on ${host}. Run hedge update on this machine to take it.`), 0;
+  if ("unknown" in state) return terminal.print(`${hubUnknown}: ${state.unknown}`), terminal.print(`✗ Hedge placed no hub on ${host}. ${byHand(host)}`), 1;
+  const { branch } = state.none;
+  const placed = await overSsh(machine, host).exec(["sh", "-c", `${userBus} hedge hub here ${quote(host)} --branch ${quote(branch)}`], { timeoutMs: hubUpdateLimitMs });
+  if (placed.code === 2 && placed.output.includes(olderHubHere)) return terminal.print(`✗ ${host} runs an older Hedge, which can replace a hub that another machine placed, so Hedge placed no hub there. Run hedge update on ${host}. ${byHand(host)}`), 1;
+  const said = placed.output.trimEnd();
+  if (said) terminal.print(said);
+  if (placed.code === 0) return terminal.print(`· ${host} is your hub now. Run hedge update on this machine, so it leaves the hub's jobs to ${host}.`), 0;
+  terminal.print(`✗ hedge hub here on ${host} exited with ${placed.code}. ${said ? "Fix what it says above, then run" : "Run"} hedge hub here ${host} --branch ${quote(branch)} on ${host}, then hedge update on this machine.`);
+  return 1;
+}

@@ -8,6 +8,7 @@ import { apply } from "../../src/reconciler/apply.ts";
 import type { AiPlan, AvailableSource, KnownMachine, Plan, Profile } from "../../src/pack/types.ts";
 import { resolve } from "../../src/reconciler/resolve.ts";
 import { ownDevboxPacks } from "../../src/setup/defaults.ts";
+import { olderHubHere } from "../../src/setup/first-hub.ts";
 
 const plans: AiPlan[] = ["claude", "codex", "both"];
 const mac: KnownMachine = { schema: 1, role: "mac", os: "darwin" };
@@ -179,6 +180,22 @@ describe("the Base pack", () => {
       teamPacks: ownDevboxPacks.filter((pack) => new RegExp(`\\b${pack}\\b`, "i").test(skill)),
       sections: ["### Linux 1. Reach the machine", "## Hedge on a Linux machine", "**A plain Linux machine.**"].map((heading) => guide.includes(heading)),
     }).toEqual({ readsPacks: true, plainFirst: true, coderOnlyWhenUsed: [true], teamPacks: [], sections: [true, true, true] });
+  });
+
+  test("its add-hedge-machine skill shows the hub explainer and asks the hub question only while no hub is named, with commands that exist", async () => {
+    const skill = readFileSync(join(import.meta.dir, "skills/add-hedge-machine/SKILL.md"), "utf8").replace(/\s+/g, " ");
+    const step = skill.slice(skill.indexOf("6. **Explain the hub"), skill.indexOf("7. **Check.**"));
+    let usage = "";
+    await main(["help"], { home: "/nonexistent", engineRoot: engine.dir, platform: "linux", print: (line) => (usage += `${line}\n`) });
+    const shown = [...step.matchAll(/`(hedge explain [^`]+)`/g)].map((match) => match[1]!);
+    expect({
+      onlyWithoutHub: step.includes("only when the add prints a line that starts with `· No hub is named yet`") && step.includes("When the add does not print that line, skip this step: show no explainer and ask no hub question.") && skill.includes("**The hub.** Never ask it here"),
+      cardThenText: ["`hedge explain hub --card`", "`html_preview`", "`html_render`", "run `hedge explain hub` and send its text"].map((part) => step.indexOf(part)).every((at, index, all) => at >= 0 && (index === 0 || at > all[index - 1]!)),
+      knownCommands: shown.filter((command) => !usage.includes(`hedge explain ${command.split(" ")[2]}`)),
+      yesFirst: step.indexOf('"Yes (Recommended)') >= 0 && step.indexOf('"Yes (Recommended)') < step.indexOf('"Not now"'),
+      notNowPlacesNothing: step.includes("**Not now.** Place nothing.") && step.indexOf("**Not now.**") < step.indexOf("**Yes.**"),
+      placesOnTheBranchOnly: step.includes("hedge hub here <ssh host> --branch <branch>'") && step.includes(`prints \`${olderHubHere}\``),
+    }).toEqual({ onlyWithoutHub: true, cardThenText: true, knownCommands: [], yesFirst: true, notNowPlacesNothing: true, placesOnTheBranchOnly: true });
   });
 
   test("its hedge skill runs only hedge commands that exist, sends learning to learn-hedge and machines to add-hedge-machine, and links only lessons the engine has", async () => {

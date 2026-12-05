@@ -16,14 +16,14 @@ afterEach(async () => {
 
 const everyday = ["pull-requests", "orchestration", "communication", "memory"];
 
-async function explain(args: string[], terminal: { tty?: boolean; env?: Record<string, string | undefined> } = {}) {
+async function explain(args: string[], terminal: { tty?: boolean; env?: Record<string, string | undefined> } = {}, topic = "packs") {
   const lines: string[] = [];
-  const code = await main(["explain", "packs", ...args], { home: temp.make("home-"), engineRoot: repoRoot, platform: "linux", env: terminal.env ?? {}, tty: terminal.tty ?? false, print: (line) => lines.push(line) });
+  const code = await main(["explain", topic, ...args], { home: temp.make("home-"), engineRoot: repoRoot, platform: "linux", env: terminal.env ?? {}, tty: terminal.tty ?? false, print: (line) => lines.push(line) });
   return { code, output: lines.join("\n") };
 }
 
-async function card(args: string[]) {
-  const { code, output } = await explain([...args, "--card"]);
+async function card(args: string[], topic = "packs") {
+  const { code, output } = await explain([...args, "--card"], {}, topic);
   expect(code).toBe(0);
   const window = new Window();
   windows.push(window);
@@ -136,5 +136,42 @@ describe("hedge explain packs", () => {
     expect(await explain(["orchestration"])).toMatchObject({ code: 2, output: expect.stringContaining("--profile") });
     expect(await explain(["orchestration", "--profile", "--card", "--profile", "ada/ada-hedge"])).toMatchObject({ code: 2, output: expect.stringContaining("--profile") });
     for (const profile of ["ada/..", "ada/"]) expect(await explain(["orchestration", "--profile", profile])).toMatchObject({ code: 2, output: expect.stringContaining("--profile") });
+  });
+});
+
+describe("hedge explain hub", () => {
+  const hub = (args: string[] = [], terminal: { tty?: boolean } = {}) => explain(args, terminal, "hub");
+
+  test("the terminal text says what a hub is, that a Mac cannot be the hub yet, and fits 50 columns", async () => {
+    const { code, output } = await hub();
+    expect(code).toBe(0);
+    expect(output.split("\n").slice(0, 3)).toEqual(["Hedge · as you add your second machine", "", "One of your machines is the hub"]);
+    expect(output.split("\n").filter((line) => /[├└]─ /.test(line)).map((line) => line.replace(/^.*─ /, ""))).toEqual(["The hub", "Nodes"]);
+    expect(flat(output)).toContain("a mac cannot be the hub yet.");
+    expect(output.split("\n")).toContain("hedge hub here, on that machine.");
+    expect(output).toEndWith("How the hub works\nhttps://posthog.github.io/hedge/packs/hub/");
+    expect(Math.max(...output.split("\n").map((line) => line.length))).toBeLessThanOrEqual(50);
+    expect((await hub([], { tty: true })).output).toContain("\u001b[33mOne of your machines is the hub\u001b[0m");
+  });
+
+  test("the card says the same words as the terminal text, and carries hedgehogs that are the bytes of their files in page/art", async () => {
+    const { html, document } = await card([], "hub");
+    const text = await hub();
+    const words = cardWords(document);
+    const terminal = flat(terminalLines(text.output).join(" "));
+    expect(words.phrases.filter((phrase) => !terminal.includes(flat(phrase)))).toEqual([]);
+    expect(terminalLines(text.output).filter((line) => !words.text.includes(flat(line)))).toEqual([]);
+    expect(html).toStartWith("<!doctype html>");
+    const sources = [...document.querySelectorAll("img")].map((image) => image.getAttribute("src")!);
+    const bytes = sources.map((source) => Buffer.from(source.slice(source.indexOf(",") + 1), "base64"));
+    expect(bytes).toEqual([scenes.hedge.file, scenes.hub.file, scenes.vm.file].map((file) => readFileSync(join(repoRoot, "page/art", file))));
+    const list = document.querySelector('[aria-label="Your machines"]')!;
+    const titles = ["The hub", "Nodes"];
+    expect([...list.children].map((item) => titles.find((title) => item.textContent!.trim().startsWith(title)))).toEqual(titles);
+    expect(document.querySelector('[aria-label="Your packs"]')).toBeNull();
+  });
+
+  test("anything but nothing or one --card is a usage error, an empty argument too", async () => {
+    for (const args of [["--profile", "ada/ada-hedge"], ["", "--profile", "ada/ada-hedge"], [""], ["--card", "--card"]]) expect(await hub(args)).toMatchObject({ code: 2, output: expect.stringContaining("hedge explain hub [--card]") });
   });
 });

@@ -12,6 +12,7 @@ const explainer = (tick: string, items: Explainer["items"] = []): Explainer => (
   tone: "sky",
   strip: "A strip.",
   diagramRoot: "ada/ada-hedge",
+  itemsLabel: "Your packs",
   items,
   ticks: [tick],
   link: { label: "All packs", url: "https://posthog.github.io/hedge/packs/" },

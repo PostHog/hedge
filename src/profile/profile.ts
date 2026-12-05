@@ -110,6 +110,16 @@ export const defaultGit = (dir: string): GitRunner => async (args) => {
   return { ok: result.ok, output: result.ok ? result.stdout : result.stderr || result.stdout };
 };
 
+export async function trackedBranch(git: GitRunner): Promise<{ remote: string; branch: string } | undefined> {
+  const head = await git(["symbolic-ref", "-q", "HEAD"]);
+  if (!head.ok) return undefined;
+  const upstream = await git(["for-each-ref", "--format=%(upstream:remotename) %(upstream:remoteref)", head.output.trim()]);
+  const [remote, ref] = upstream.output.trim().split(" ");
+  return upstream.ok && remote && ref?.startsWith("refs/heads/") ? { remote, branch: ref.slice("refs/heads/".length) } : undefined;
+}
+
+export const validBranch = (branch: string) => /^\w[\w./-]*$/.test(branch) && !branch.includes("..");
+
 export async function rebaseNonProfileChanges(dir: string, remoteRef?: string, git: GitRunner = defaultGit(dir)) {
   const fetchArgs = remoteRef ? ["fetch", "-q", "origin", remoteRef] : ["fetch", "-q"];
   if (!(await git(fetchArgs)).ok) return false;

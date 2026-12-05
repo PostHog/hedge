@@ -64,8 +64,9 @@ const usage = `Hedge: one setup for T3 Code, agents, and your workflows
                      The same as hedge machine
   hedge machine address
                      Print this machine's T3 Connect address
-  hedge hub here [<ssh name>]
-                     Make this machine the hub of your profile
+  hedge hub here [<ssh name>] [--branch <branch>]
+                     Make this machine the hub of your profile, when it names none yet.
+                     With --branch, only when its profile tracks that branch
   hedge hub status   Show this machine's name and the hub
   hedge run <pack>/<id> [--repair]
                      Run a pack's service, test one of its checks, or run its repair
@@ -75,6 +76,8 @@ const usage = `Hedge: one setup for T3 Code, agents, and your workflows
                      Show a report of this machine's setup, then send it to the Hedge maintainer
   hedge explain packs [<pack>...] --profile <owner/repo> [--card]
                      Explain packs and your profile as text, or as a card for the chat
+  hedge explain hub [--card]
+                     Explain what the hub is as text, or as a card for the chat
   hedge <command>    Run a command that one of your packs ships`;
 
 const changes = { packs: packsCommand, settings: settingsCommand, set: setCommand };
@@ -100,7 +103,7 @@ export async function main(argv: string[], options: CliOptions): Promise<number>
     if (command === "credential") return await credential(rest, options);
     if (command === "setup") return await runSetup(rest, options);
     if (command === "triage") return await triage(rest, options);
-    if (command === "explain" && rest[0] === "packs") return await (await import("./commands/explain.ts")).explainCommand(rest, { engineRoot: options.engineRoot, color: colorTerminal(options), print: options.print });
+    if (command === "explain" && (rest[0] === "packs" || rest[0] === "hub")) return await (await import("./commands/explain.ts")).explainCommand(rest, { engineRoot: options.engineRoot, color: colorTerminal(options), print: options.print });
     return await runPackCommand(command, rest, options);
   } catch (error) {
     if (!(error instanceof Error)) throw error;
@@ -227,7 +230,8 @@ async function devbox(command: string, args: string[], options: CliOptions) {
   if (asksAddress(args)) return await printAddress({ terminal, machine });
   const { plan } = await loadPlan(options, undefined, { fetch: false });
   try {
-    return await devboxCommand(args, { home: options.home, terminal, machine, machineFile: plan.machine, plan, typed: command });
+    const asksHub = (options.terminal ? options.interactive === true : Boolean(process.stdin.isTTY)) ? { color: colorTerminal(options) } : undefined;
+    return await devboxCommand(args, { home: options.home, terminal, machine, machineFile: plan.machine, plan, typed: command, ...(asksHub ? { asksHub } : {}) });
   } catch (error) {
     if (!(error instanceof FlagError)) throw error;
     options.print(`hedge ${command}: ${error.message}`);

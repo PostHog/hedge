@@ -1,29 +1,35 @@
 import { basename } from "node:path";
 import { quote } from "../hub/ssh.ts";
 import { legacyProfileFileName, profileFileName } from "../legacy.ts";
-import { bothChanged, defaultGit, hubHolder, loadMachine, loadProfile, ProfileError, pullAnswers, pullProfile, pushProfile, saveAnswers, saveMachine, validHost } from "../profile/profile.ts";
+import { bothChanged, defaultGit, type GitRunner, hubHolder, loadMachine, loadProfile, ProfileError, pullAnswers, pullProfile, pushProfile, saveAnswers, saveMachine, trackedBranch, validBranch, validHost } from "../profile/profile.ts";
 import type { Profile } from "../pack/types.ts";
 import { FlagError } from "../setup/flags.ts";
 import type { ChangeContext } from "./change.ts";
 
-const usage = "usage: hedge hub here [<ssh name>], or hedge hub status";
+const usage = "usage: hedge hub here [<ssh name>] [--branch <branch>], or hedge hub status";
 
 type HubContext = ChangeContext & { home: string };
 
 export async function hubCommand(args: string[], context: HubContext): Promise<number> {
   const { machine } = context.plan;
-  const [action, name = machine.name, ...rest] = args;
+  const [action, ...given] = args;
   if (action === "status" && args.length === 1) {
     context.print(`This machine: ${machine.name ?? "not named"}, ${machine.role === "hub" ? "the hub" : `a ${machine.role}`}.`);
     context.print(context.profile.hub ? `The hub: ${context.profile.hub}.` : "The hub: not named. Run hedge hub here on the machine that should be the hub.");
     return 0;
   }
-  if (action !== "here" || !name || rest.length || !validHost(name)) throw new FlagError(usage);
+  const { branch, rest } = branchFlag(given);
+  const [name = machine.name, ...extra] = rest;
+  if (action !== "here" || !name || extra.length || !validHost(name)) throw new FlagError(usage);
   const dir = context.profileDir;
   const git = defaultGit(dir);
   try {
     const upstream = await git(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]);
     if (!upstream.ok) return context.print(`✗ ${dir} has no upstream branch, so hedge hub here cannot tell what its remote holds. Set one with git -C ${quote(dir)} branch --set-upstream-to ${quote(await upstreamGuess(git))}, then run hedge hub here again. Nothing changed.`), 1;
+    if (branch !== undefined) {
+      const wrongBranch = await otherBranch(git, dir, branch);
+      if (wrongBranch) return context.print(wrongBranch), 1;
+    }
     const unsaved = await git(["status", "--porcelain", "--untracked-files=all", "--", profileFileName, legacyProfileFileName]);
     if (!unsaved.ok || unsaved.output) return context.print(`✗ ${dir} holds profile files that are untracked or not committed: ${unsaved.ok ? unsaved.output.split("\n").map((line) => basename(line.slice(3))).join(", ") : unsaved.output}. Commit or discard them, then run hedge hub here again. Nothing changed.`), 1;
     await pullProfile(dir);
@@ -77,6 +83,21 @@ function failedPushGuidance(dir: string, name: string, upstream: string, failure
 
 async function saveMachineFields(context: HubContext, fields: { name: string; role?: "hub" }) {
   await saveMachine(context.home, { ...((await loadMachine(context.home)) ?? context.plan.machine), profileDir: context.profileDir, ...fields });
+}
+
+function branchFlag(args: string[]) {
+  const at = args.indexOf("--branch");
+  if (at < 0) return { rest: args };
+  const branch = args[at + 1];
+  if (branch === undefined || !validBranch(branch) || args.indexOf("--branch", at + 1) >= 0) throw new FlagError(usage);
+  return { branch, rest: args.toSpliced(at, 2) };
+}
+
+async function otherBranch(git: GitRunner, dir: string, branch: string) {
+  const tracked = await trackedBranch(git);
+  if (tracked?.branch === branch) return undefined;
+  const now = tracked ? `tracks ${tracked.branch} on ${tracked.remote}` : "tracks no branch of a remote";
+  return `✗ ${dir} ${now}, not ${branch}, so hedge hub here would name the hub on another branch than your other machines read. Switch it with git -C ${quote(dir)} switch ${quote(branch)}, then run hedge hub here again. Nothing changed.`;
 }
 
 async function upstreamGuess(git: ReturnType<typeof defaultGit>) {

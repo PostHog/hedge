@@ -4,12 +4,13 @@ import type { Machine } from "../setup/commands.ts";
 import { balanceThreads } from "../setup/devbox-balance.ts";
 import { removeDevbox } from "../setup/devbox-remove.ts";
 import { addressHere, devboxSteps, hubSteps, isStepOf, type LeftStep, linkId, nameBox, overSsh, printLeftForYou, profileForBox, startedId, stepHost } from "../setup/devbox.ts";
+import { askFirstHub, hubState, hubUnknown, placeFirstHub, sayWhenNoHub } from "../setup/first-hub.ts";
 import { FlagError, refuseUnusableDevbox } from "../setup/flags.ts";
 import { preflight } from "../setup/preflight.ts";
 import { runSteps, type Step } from "../setup/runner.ts";
 import { Stopped, type Terminal } from "../setup/terminal.ts";
 
-export type DevboxCommandContext = { home: string; terminal: Terminal; machine: Machine; machineFile: MachineFile; plan: Plan; typed?: string };
+export type DevboxCommandContext = { home: string; terminal: Terminal; machine: Machine; machineFile: MachineFile; plan: Plan; typed?: string; asksHub?: { color: boolean } };
 
 const usage = (typed: string) => `usage: hedge ${typed}, hedge ${typed} add <ssh host>, hedge ${typed} remove <ssh host>, or hedge ${typed} address`;
 
@@ -30,6 +31,14 @@ export async function devboxCommand(args: string[], context: DevboxCommandContex
   const box = overSsh(context.machine, host);
   const checks = { rerun: `hedge machine add ${host}`, profileUrl: (await profileForBox(context.machine, machineFile.profileDir)).url };
   await preflight(box, host, checks);
+  const offersHub = context.plan.machine.name !== host;
+  let placesHub = false;
+  try {
+    if (context.asksHub && offersHub) placesHub = await offerHub(context, host, context.asksHub.color);
+  } catch (error) {
+    if (!(error instanceof Stopped)) throw error;
+    return stopped(terminal, host);
+  }
   await nameBox(box, host);
   const remember = () => saveMachine(context.home, machineFile);
   const unsettled = new Set<string>();
@@ -67,15 +76,27 @@ export async function devboxCommand(args: string[], context: DevboxCommandContex
     terminal.print("");
     terminal.print(`${host} is your devbox now. It runs your profile, and T3 Code here and there can reach each other.`);
     await balanceThreads(context);
+    if (placesHub) return await placeFirstHub({ terminal, machine: context.machine, here: context.plan.machine, host });
+    if (!context.asksHub && offersHub) await sayWhenNoHub(terminal, context.plan.machine, context.machine);
     return 0;
   } catch (error) {
     if (!(error instanceof Stopped)) throw error;
-    terminal.print("");
-    terminal.print(`Stopped. Run hedge machine add ${host} again; it starts again from the start.`);
-    return 130;
+    return stopped(terminal, host);
   } finally {
     printLeftForYou(terminal, host, left);
   }
+}
+
+async function offerHub(context: DevboxCommandContext, host: string, color: boolean) {
+  const state = await hubState(context.plan.machine, context.machine);
+  if ("unknown" in state) context.terminal.print(`${hubUnknown}: ${state.unknown}`);
+  return "none" in state && (await askFirstHub(context.terminal, host, color));
+}
+
+function stopped(terminal: Terminal, host: string) {
+  terminal.print("");
+  terminal.print(`Stopped. Run hedge machine add ${host} again; it starts again from the start.`);
+  return 130;
 }
 
 const notAddedYet = (host: string) => `${host} is not added yet. Run hedge machine add ${host} to finish adding it.`;
