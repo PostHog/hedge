@@ -75,7 +75,7 @@ export async function devboxCommand(args: string[], context: DevboxCommandContex
     terminal.print("");
     terminal.print(`${host} is your devbox now. It runs your profile, and T3 Code here and there can reach each other.`);
     await balanceThreads(context);
-    return firstHub && context.asksHub ? await placeFirstHub(firstHub, { terminal, machine: context.machine, here: context.plan.machine, placeHere: context.asksHub.placeHere }) : 0;
+    return firstHub && context.asksHub ? await placeFirstHub(firstHub, { terminal, machine: context.machine, host, here: context.plan.machine, placeHere: context.asksHub.placeHere }) : 0;
   } catch (error) {
     if (!(error instanceof Stopped)) throw error;
     return stopped(terminal, host);

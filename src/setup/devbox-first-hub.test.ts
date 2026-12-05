@@ -29,9 +29,17 @@ async function publishHub(home: string, hub: string) {
 
 type Remote = { host: string; line: string };
 
-function machineThatPlaces(home: string, onPlace: (remote: Remote) => Promise<number>) {
+function machineThatPlaces(home: string, onPlace: (remote: Remote) => Promise<number>, reachesHere = true) {
   const box = fakeMachine(home);
   const placed: Remote[] = [];
+  const reached: string[] = [];
+  const exec = box.machine.exec;
+  box.machine.exec = async (command, options) => {
+    const routeCheck = command[0] === "ssh" ? command.at(-1)?.match(/ssh -o BatchMode=yes -o ConnectTimeout=10 (\S+) true$/) : null;
+    if (!routeCheck) return exec(command, options);
+    reached.push(`${command.at(-2)} -> ${routeCheck[1]}`);
+    return { code: reachesHere ? 0 : 255, output: reachesHere ? "" : `ssh: Could not resolve hostname ${routeCheck[1]}`, stdout: "" };
+  };
   const run = box.machine.run;
   box.machine.run = async (command, options) => {
     const line = command.at(-1) ?? "";
@@ -40,14 +48,14 @@ function machineThatPlaces(home: string, onPlace: (remote: Remote) => Promise<nu
     placed.push(remote);
     return onPlace(remote);
   };
-  return { box, placed };
+  return { box, placed, reached };
 }
 
-async function add(home: string, host: string, replies: string[], options: { platform?: "linux" | "darwin"; interactive?: boolean; apply?: number; place?: (remote: Remote) => Promise<number> } = {}) {
+async function add(home: string, host: string, replies: string[], options: { platform?: "linux" | "darwin"; interactive?: boolean; apply?: number; place?: (remote: Remote) => Promise<number>; reachesHere?: boolean } = {}) {
   const io = scripted(replies);
-  const { box, placed } = machineThatPlaces(home, options.place ?? (async (remote) => (await publishHub(home, remote.host), 0)));
+  const { box, placed, reached } = machineThatPlaces(home, options.place ?? (async (remote) => (await publishHub(home, remote.host), 0)), options.reachesHere);
   const code = await main(["machine", "add", host], { home, engineRoot, platform: options.platform ?? "linux", print: io.terminal.print, terminal: io.terminal, interactive: options.interactive ?? true, apply: async () => options.apply ?? 0, setup: { machine: box.machine } });
-  return { code, output: io.output(), prompts: io.prompts, placed };
+  return { code, output: io.output(), prompts: io.prompts, placed, reached };
 }
 
 describe("hedge machine add in a Hedge without a hub", () => {
@@ -96,6 +104,16 @@ describe("hedge machine add in a Hedge without a hub", () => {
     expect(result.output).toContain("✓ Saved the hub, my-hub, on Linux, in your profile and pushed it.");
     expect((await pushedAnswers(home)).hub).toBe("my-hub");
     expect(result.placed).toEqual([]);
+    expect(result.reached).toEqual(["node-2 -> my-hub"]);
+  });
+
+  test("picking this Linux machine under a name the added machine cannot reach over SSH places no hub, and says how to fix the route", async () => {
+    const home = await hedgeWithoutHub();
+    const result = await add(home, "node-2", ["2", "my-hub"], { reachesHere: false });
+    expect(result.code).toBe(1);
+    expect(result.output).toContain("node-2 is your devbox now.");
+    expect(result.output).toEndWith("✗ node-2 cannot reach this machine as my-hub over SSH, so Hedge does not place the hub. Add my-hub to ~/.ssh/config on node-2, then run hedge hub here my-hub on this machine.");
+    expect((await pushedAnswers(home)).hub).toBeUndefined();
   });
 
   test("picking this Mac says in one line that a Mac cannot be the hub yet, and offers the added machine instead", async () => {

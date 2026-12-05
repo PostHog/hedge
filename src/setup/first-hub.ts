@@ -9,7 +9,7 @@ import type { Terminal } from "./terminal.ts";
 
 export type FirstHub = { name: string; here: boolean };
 
-export type FirstHubContext = { terminal: Terminal; machine: Machine; here: KnownMachine; placeHere(name: string): Promise<number> };
+export type FirstHubContext = { terminal: Terminal; machine: Machine; host: string; here: KnownMachine; placeHere(name: string): Promise<number> };
 
 export async function namedHub(machine: KnownMachine) {
   if (machine.role === "hub") return machine.name ?? "this machine";
@@ -48,6 +48,10 @@ export async function placeFirstHub(hub: FirstHub, context: FirstHubContext) {
   terminal.print("");
   const already = await namedHub(context.here);
   if (already) return terminal.print(`· ${already} is your hub already, so Hedge places no other hub.`), 0;
+  if (hub.here && (await overSsh(context.machine, context.host).exec(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", hub.name, "true"])).code !== 0) {
+    terminal.print(`✗ ${context.host} cannot reach this machine as ${hub.name} over SSH, so Hedge does not place the hub. Add ${hub.name} to ~/.ssh/config on ${context.host}, then run hedge hub here ${hub.name} on this machine.`);
+    return 1;
+  }
   terminal.print(`▶ Make ${hub.name} your hub`);
   const code = hub.here ? await context.placeHere(hub.name) : await overSsh(context.machine, hub.name).run(["sh", "-c", `${userBus} hedge hub here ${quote(hub.name)}`]);
   if (code === 0) return 0;

@@ -133,7 +133,11 @@ yet, and offer the nearest step that works:
    step 6 covers.
 
    **Place the hub**, when the person picked a machine in step 3. For this
-   machine, run `hedge hub here <ssh name>` here. For the new machine, run:
+   machine, first check that the new machine reaches it under its SSH name:
+   `ssh -o BatchMode=yes <ssh host> 'ssh -o BatchMode=yes <ssh name> true'`
+   passes. When it fails, ask the person to add `<ssh name>` to
+   `~/.ssh/config` on the new machine, and place nothing until it passes.
+   Then run `hedge hub here <ssh name>` here. For the new machine, run:
 
    ```sh
    ssh <ssh host> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:$PATH"; export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; hedge hub here <ssh host>'
