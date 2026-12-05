@@ -56,16 +56,21 @@ async function profileTarget(dir: string) {
 async function publishedState(dir: string, runner: Machine): Promise<HubState> {
   const git = defaultGit(dir);
   const { branch, repo } = await profileTarget(dir);
-  const fetched = await runner.exec(["git", "-C", dir, "fetch", "-q", "--no-tags", "origin", `refs/heads/${branch}`], { timeoutMs: profileFetchLimitMs });
-  if (fetched.code !== 0) throw new ProfileError(`${dir}: git fetch of ${branch} failed or took more than a minute, so Hedge cannot tell which hub origin names. Run git -C ${quote(dir)} fetch to see why.`);
-  for (const name of [profileFileName, legacyProfileFileName]) {
-    const file = await git(["show", `FETCH_HEAD:${name}`]);
-    if (!file.ok) continue;
-    const published = publishedProfile(file.output, dir, name);
-    const named = hubHolder(published);
-    return named ? { hub: named } : { none: { branch, repo, devboxes: published.devboxes ?? [] } };
+  const probe = `refs/hedge/hub-check/${crypto.randomUUID()}`;
+  try {
+    const fetched = await runner.exec(["git", "-C", dir, "fetch", "-q", "--no-tags", "origin", `+refs/heads/${branch}:${probe}`], { timeoutMs: profileFetchLimitMs });
+    if (fetched.code !== 0) throw new ProfileError(`${dir}: git fetch of ${branch} failed or took more than a minute, so Hedge cannot tell which hub origin names. Run git -C ${quote(dir)} fetch to see why.`);
+    for (const name of [profileFileName, legacyProfileFileName]) {
+      const file = await git(["show", `${probe}:${name}`]);
+      if (!file.ok) continue;
+      const published = publishedProfile(file.output, dir, name);
+      const named = hubHolder(published);
+      return named ? { hub: named } : { none: { branch, repo, devboxes: published.devboxes ?? [] } };
+    }
+    throw new ProfileError(`${dir}: origin holds no ${profileFileName} on ${branch}, so Hedge cannot tell which hub it names.`);
+  } finally {
+    await git(["update-ref", "-d", probe]);
   }
-  throw new ProfileError(`${dir}: origin holds no ${profileFileName} on ${branch}, so Hedge cannot tell which hub it names.`);
 }
 
 function publishedProfile(text: string, dir: string, name: string) {
@@ -119,7 +124,8 @@ export async function placeFirstHub(context: FirstHubContext) {
   if (asked !== undefined && asked.branch !== branch) return terminal.print(`✗ Your profile now tracks the ${branch} branch, not ${asked.branch}, the branch you answered for, so Hedge placed no hub on ${host}. To place it on ${branch}, run ${placeAgain(host)}.`), 1;
   if (asked !== undefined && asked.repo.toLowerCase() !== repo.toLowerCase()) return terminal.print(`✗ Your profile is now ${repo}, not ${asked.repo}, the profile you answered for, so Hedge placed no hub on ${host}. To place it in ${repo}, run ${placeAgain(host)}.`), 1;
   if ("placed" in found) terminal.print(`· ${host} is your hub already, so Hedge runs hedge hub here there again, in case an earlier placement stopped before its apply.`);
-  const placed = await overSsh(machine, host).exec(["sh", "-c", `${userBus} hedge hub here ${quote(host)} --branch ${quote(branch)} --repo ${quote(repo)}`], { timeoutMs: hubUpdateLimitMs });
+  const from = "none" in found && here.os === "linux" && here.name !== undefined ? ` --from ${quote(here.name)}` : "";
+  const placed = await overSsh(machine, host).exec(["sh", "-c", `${userBus} hedge hub here ${quote(host)} --branch ${quote(branch)} --repo ${quote(repo)}${from}`], { timeoutMs: hubUpdateLimitMs });
   if (placed.code === 2 && placed.output.includes(olderHubHere)) return terminal.print(`✗ ${host} runs an older Hedge, which can replace a hub that another machine placed, so Hedge placed no hub there. Run hedge update on ${host}, after you point your profile at a newer engine if it pins an older one, then run ${placeAgain(host)}.`), 1;
   const said = placed.output.trimEnd();
   if (said) terminal.print(said);

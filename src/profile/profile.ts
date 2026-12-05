@@ -128,8 +128,8 @@ export async function rebaseNonProfileChanges(dir: string, remoteRef?: string, g
   return false;
 }
 
-export async function pushProfile(dir: string, branch?: string) {
-  const push = ["git", "push", "-q", ...(branch === undefined ? [] : ["origin", `HEAD:refs/heads/${branch}`])];
+export async function pushProfile(dir: string, target?: { remote: string; branch: string }) {
+  const push = ["git", "push", "-q", ...(target === undefined ? [] : [target.remote, `HEAD:refs/heads/${target.branch}`])];
   const pushed = await run(dir, ...push);
   if (pushed.ok) return;
   if (!pushedBehind(pushed.stderr)) throw pushFailed(dir, pushed.stderr);

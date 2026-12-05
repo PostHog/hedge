@@ -152,6 +152,37 @@ describe("hedge machine add in a Hedge without a hub", () => {
     expect((await loadMachine(home))!.role).not.toBe("hub");
   });
 
+  test("a Linux machine names itself with --from, so the added machine refuses if the profile drops it; a Mac sends no --from", async () => {
+    const linux = await add(await hedgeWithoutHub(), "node-2", [""]);
+    expect(linux.placed.map((remote) => remote.line)).toEqual([expect.stringContaining("--branch main --repo nora/nora-hedge --from home-1")]);
+    const mac = await add(await hedgeWithoutHub(), "node-2", [""], { platform: "darwin" });
+    expect(mac.placed).toHaveLength(1);
+    expect(mac.placed[0]!.line).not.toContain("--from");
+  });
+
+  test("reads the hub from its own fetch, so a fetch that ends in the same checkout right after it cannot change the answer, and leaves no ref behind", async () => {
+    const home = await hedgeWithoutHub();
+    const dir = await profileDir(home);
+    const elsewhere = join(temp.make("elsewhere-"), "profile");
+    await spawnGit(home, "clone", "-q", githubRepo(home, "nora/nora-hedge"), elsewhere);
+    writeFileSync(join(elsewhere, "hedge.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(elsewhere, "hedge.json"), "utf8")), hub: "node-9" }, null, 2) + "\n");
+    await spawnGit(elsewhere, "commit", "-q", "-am", "Name a hub on side");
+    await spawnGit(elsewhere, "push", "-q", "origin", "HEAD:side");
+    const io = scripted(["n"]);
+    const box = fakeMachine(home);
+    const exec = box.machine.exec;
+    box.machine.exec = async (command, run) => {
+      const result = await exec(command, run);
+      if (command.includes("--no-tags")) await spawnGit(dir, "fetch", "-q", "origin", "side");
+      return result;
+    };
+    const code = await main(["machine", "add", "node-2"], { home, engineRoot, platform: "linux", print: io.terminal.print, terminal: io.terminal, interactive: true, apply: async () => 0, setup: { machine: box.machine } });
+    expect(code).toBe(0);
+    expect(io.prompts).toEqual([`${question} The hub should stay on, so its jobs never wait. (Y/n) `]);
+    expect(await spawnGit(dir, "for-each-ref", "refs/hedge")).toBe("");
+    expect(await hubOnBranch(home, "main")).toBeUndefined();
+  });
+
   test("the next add from the same terminal takes the hub that the added machine published, and asks nothing", async () => {
     const home = await hedgeWithoutHub();
     expect((await addWithRealNode(home)).code).toBe(0);
@@ -393,21 +424,19 @@ describe("hedge machine add in a Hedge without a hub", () => {
 describe("hedge machine add from a Linux machine that the profile does not list", () => {
   const keepsHubWork = "· This Linux machine does the hub's work while no hub is named, and your profile does not list it among your machines, so a hub elsewhere would leave it without that work. To keep it, make this machine the hub: run hedge hub here <its SSH name> here.";
 
-  test("asks nothing, says to make this machine the hub, and adds the machine", async () => {
-    const home = await unlistedLinuxWithoutHub();
-    const result = await add(home, "node-2", []);
-    expect(result.code).toBe(0);
-    expect(result.prompts).toEqual([]);
-    expect(result.output).toStartWith(`${keepsHubWork}\n`);
-    expect(result.output).toEndWith(added);
-    expect(result.placed).toEqual([]);
-    expect(await hubOnBranch(home, "main")).toBeUndefined();
-    const closedHome = await unlistedLinuxWithoutHub();
-    const closed = await add(closedHome, "node-2", [], { interactive: false });
-    expect(closed.code).toBe(0);
-    expect(closed.output).toEndWith(`${added}\n${keepsHubWork}`);
-    expect(closed.output).not.toContain("No hub is named yet");
-    expect(await hubOnBranch(closedHome, "main")).toBeUndefined();
+  test("asks nothing, says to make this machine the hub, and adds the machine, with the real node left without the hub", async () => {
+    for (const interactive of [true, false]) {
+      const home = await unlistedLinuxWithoutHub();
+      const result = await hedge(home, ["machine", "add", "node-2"], realNode(home), [], interactive);
+      expect(result.code).toBe(0);
+      expect(result.prompts).toEqual([]);
+      expect(result.output).not.toContain(explainerHeadline);
+      expect(result.output).not.toContain("No hub is named yet");
+      expect(result.output).toContain(keepsHubWork);
+      expect(result.output).toContain(added);
+      expect((await pushedAnswers(home)).hub).toBeUndefined();
+      expect(boxMachineFile(home, "node-2").role).not.toBe("hub");
+    }
   });
 
   test("hedge hub place refuses, so the machine keeps the hub's work, and origin names no hub", async () => {
