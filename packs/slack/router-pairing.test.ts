@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { Window } from "happy-dom";
 import { startTestRouter, TestHub, type HubKeys, type TestRouter } from "../../slack-router/test-hub.ts";
 import { sealToken } from "../../slack-router/seal.ts";
-import { fromBase64Url, toBase64Url } from "../../slack-router/wire.ts";
+import { fromBase64Url, toBase64Url, type HubToRouter } from "../../slack-router/wire.ts";
 import { secretStore } from "../../src/runner/context.ts";
 import { tempDirs } from "../../src/testing/git.ts";
 import { slackTrigger, type SlackCommandDeps } from "./lib/command.ts";
@@ -47,7 +47,7 @@ function slackFor(answers: (token: string) => Record<string, unknown>) {
   return { base: `http://127.0.0.1:${server.port}/api` };
 }
 
-type Reply = string | string[] | ((heard: Record<string, any>) => Promise<string>);
+type Reply = string | string[] | ((heard: HubToRouter) => Promise<string>);
 
 function scriptedRouter(replies: Reply[], sockets: Array<{ send(frame: string): unknown; close(): unknown }> = []) {
   const server = Bun.serve({
@@ -60,7 +60,7 @@ function scriptedRouter(replies: Reply[], sockets: Array<{ send(frame: string): 
       },
       async message(socket, text) {
         const next = replies.shift() ?? [];
-        const batch = typeof next === "function" ? [await next(JSON.parse(String(text)))] : [next].flat();
+        const batch = typeof next === "function" ? [await next(JSON.parse(String(text)) as HubToRouter)] : [next].flat();
         socket.cork(() => batch.forEach((reply) => socket.send(reply)));
       },
     },
@@ -427,7 +427,7 @@ describe("hedge slack-trigger pair", () => {
       const printed: string[] = [];
       let encryptionKey = "";
       const router = scriptedRouter([
-        async (hello) => ((encryptionKey = hello.register.encryptionKey), challenge()),
+        async (hello) => ((encryptionKey = "register" in hello ? hello.register.encryptionKey : ""), challenge()),
         registered(slackLink),
         async () => JSON.stringify({ type: "paired", ...named, credential: "a-credential", token: await sealToken(encryptionKey, token) }),
       ]);
