@@ -71,7 +71,7 @@ A host that builds on each push should track a release branch that only a review
      ghcr.io/posthog/hedge-slack-router:<version>
    ```
 
-   When the proxy runs in a container too, attach it alone to that network. The container reads `router.env` when it starts: after a change, stop it with `docker stop hedge-slack-router`, so it writes its last counts line, then `docker rm hedge-slack-router`, and run it again. To build the image yourself instead: `docker build --tag hedge-slack-router slack-router`.
+   When the proxy runs in a container too, attach it alone to that network. The container reads `router.env` when it starts: after a change, stop it with `docker stop hedge-slack-router`, so it writes its last counts line, save `docker logs hedge-slack-router` when you keep the counts, then `docker rm hedge-slack-router`, and run it again. To build the image yourself instead: `docker build --tag hedge-slack-router slack-router`.
 4. Put a TLS proxy in front, on the router host's origin, and pass three paths to port 8080:
    - `POST /slack/events` for Slack's events;
    - `GET /slack/oauth/callback` for the sign-in;
