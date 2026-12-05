@@ -546,28 +546,76 @@ describe("a capture through the shared source", () => {
     expect([older.captured.length, latest.captured.length]).toEqual([1, 1]);
   });
 
-  test("an older pairing's sync makes no due Wispr look on a thread a later pairing saved while the older sync read another thread", async () => {
+  async function meetingRigs() {
     const statePath = join(temp.make("state-"), "slack-trigger.json");
-    const thread = replies();
-    thread[0] = { ...thread[0]!, reactions: [{ name: "brain", users: ["U0SOMEONE"] }] };
-    thread[1] = { ...thread[1]!, reactions: [{ name: "brain", users: ["U0THIRD"] }] };
-    const older = await rig(thread, { auth: "U0SOMEONE", statePath });
-    await older.admit(reaction("U0SOMEONE", "brain", "1700000000.000100"));
-    const state = JSON.parse(readFileSync(statePath, "utf8"));
-    const followed = state.followed["C1:1700000000.000100"];
-    state.followed = { "C1:100.1": { ...followed, threadTs: "100.1", latestTs: "9999999999.1" }, "C1:1700000000.000100": { ...followed, wisprLookAt: 1 } };
-    writeFileSync(statePath, JSON.stringify(state));
-    const latest = await rig(thread, { auth: "U0THIRD", statePath });
-    const reads = older.slack.method("conversations.replies").length;
-    const release = older.slack.stall("conversations.replies");
-    const syncing = older.source.sync();
-    await older.slack.until(() => older.slack.method("conversations.replies").length > reads);
-    const saved = await latest.admit(reaction("U0THIRD", "brain", "1700000000.000200"));
-    release();
-    await syncing;
+    const elsewhere: Message[] = [{ user: "U0OTHER", ts: "1699999000.000100", text: "the deploy is stuck", reactions: [{ name: "brain", users: ["U0SOMEONE"] }] }];
+    const side = await rig(elsewhere, { auth: "U0SOMEONE", statePath });
+    await side.admit(reaction("U0SOMEONE", "brain", "1699999000.000100"));
+    const meeting = replies();
+    meeting[0] = { ...meeting[0]!, reactions: [{ name: "brain", users: ["U0SOMEONE"] }] };
+    meeting[1] = { ...meeting[1]!, reactions: [{ name: "brain", users: ["U0SOMEONE", "U0THIRD"] }] };
+    const looks: string[] = [];
+    const notes = await rig(meeting, { auth: "U0SOMEONE", statePath, capture: async (input) => (looks.push(input.source), { path: "notes/standup.md", title: "Standup", url: "https://notes.example.com/standup.md", updated: looks.length > 1, wispr: "pending" }) });
+    await notes.admit(reaction("U0SOMEONE", "brain", "1700000000.000100"));
+    const older = await rig(meeting, { auth: "U0SOMEONE", statePath });
+    older.later(31 * 60_000);
+    const whileOlderReads = async (act: () => Promise<unknown>) => {
+      const reads = older.slack.method("conversations.replies").length;
+      const release = older.slack.stall("conversations.replies");
+      const syncing = older.source.sync();
+      await older.slack.until(() => older.slack.method("conversations.replies").length > reads);
+      const outcome = await act();
+      release();
+      await syncing;
+      return outcome;
+    };
+    return { statePath, older, notes, meeting, looks, whileOlderReads };
+  }
+
+  test("an older pairing's sync makes no due Wispr look on a thread a later pairing saved while the older sync read another thread", async () => {
+    const { statePath, older, looks, meeting, whileOlderReads } = await meetingRigs();
+    const latest = await rig(meeting, { auth: "U0THIRD", statePath });
+
+    const saved = await whileOlderReads(() => latest.admit(reaction("U0THIRD", "brain", "1700000000.000200")));
 
     expect(saved).toBe("accepted");
-    expect([older.captured.length, latest.captured.length]).toEqual([1, 1]);
+    expect([older.captured.length, looks.length, latest.captured.length]).toEqual([0, 1, 1]);
+  });
+
+  test("a sync makes no Wispr look whose time a newer save of the thread moved while the sync read another thread", async () => {
+    const { older, notes, looks, whileOlderReads } = await meetingRigs();
+    notes.later(60_000);
+
+    const saved = await whileOlderReads(() => notes.admit(reaction("U0SOMEONE", "brain", "1700000000.000200")));
+    notes.later(31 * 60_000);
+    await notes.source.sync();
+
+    expect(saved).toBe("accepted");
+    expect([older.captured.length, looks.length]).toEqual([0, 3]);
+  });
+
+  test("a sync that meets a capture of the same thread counts no failure, and the next sync saves the update", async () => {
+    const thread = replies();
+    const { source, slack, captured, logged, later } = await rig(thread);
+    await source.admit(reaction(ownerId, "brain", "1700000000.000100")).then(workOf);
+    thread.push({ user: ownerId, ts: "1700000050.000100", text: "fixed", reactions: [{ name: "brain", users: [ownerId] }] });
+    later(31 * 60_000);
+    const releaseRead = slack.stall("conversations.replies");
+    const syncing = source.sync();
+    await slack.until(() => slack.method("conversations.replies").length > 1);
+    const releaseSave = slack.stall("chat.getPermalink");
+    const capturing = await source.admit(reaction(ownerId, "brain", "1700000050.000100"));
+    await slack.until(() => slack.method("chat.getPermalink").length > 1);
+    releaseRead();
+    await syncing;
+    releaseSave();
+    await workOf(capturing);
+    thread.push({ user: "U0OTHER", ts: "1700002100.000100", text: "and it holds" });
+    later(31 * 60_000 + 2_000_000);
+    await source.sync();
+
+    expect(logged.filter((line) => line.includes("note update failed"))).toEqual([]);
+    expect(captured).toHaveLength(3);
   });
 
   test("keeps a thread a later pairing saved while the sync of an older pairing found it gone", async () => {
@@ -609,6 +657,24 @@ describe("a capture through the shared source", () => {
     await source.retry();
 
     expect([whileFailing, captured]).toEqual([[], ["https://example.slack.com/archives/C1/p1700000000.000100"]]);
+  });
+
+  test("retires a capture whose mark Slack shows gone right before the save, so a fresh mark near the end of its day saves", async () => {
+    const { source, slack, captured, mark, later } = await rig(replies());
+    const release = slack.stall("chat.getPermalink");
+    const admitted = await source.admit(reaction(ownerId, "brain", "1700000000.000100"));
+    await slack.until(() => slack.method("chat.getPermalink").length > 0);
+    await mark("reactions.remove", "1700000000.000100", "brain");
+    release();
+    await workOf(admitted);
+    later(day - 30_000);
+    await mark("reactions.add", "1700000000.000100", "brain");
+    const fresh = await source.admit({ ...reaction(ownerId, "brain", "1700000000.000100"), event_ts: "1700086000.000001" });
+    await workOf(fresh);
+    later(60_000);
+    await source.retry();
+
+    expect([fresh.outcome, captured.length]).toEqual(["accepted", 1]);
   });
 
   test("saves nothing when the owner takes the capture mark back while the thread is read", async () => {
@@ -920,6 +986,28 @@ describe("a retry of shared work", () => {
 
     expect(answers).toEqual(["", expect.stringContaining('"noRoom":true')]);
     expect([again, t3.threads.length]).toEqual(["duplicate", 0]);
+  });
+
+  test("checks a new box's room when the hub stopped before a box launch answered", async () => {
+    const { admit, source, t3, statePath, later } = await rig(thread());
+    const answers: string[] = [];
+    let boxes = 0;
+    let stopped = "";
+    source.trigger.launch = launchOnBox("hedge", async (argv, input) => {
+      if (argv.slice(1).join(" ") === "box spawn") return { code: 0, stdout: `box-${++boxes} env-${boxes}\n`, stderr: "" };
+      if (argv[2] !== "run") return { code: 0, stdout: "", stderr: "" };
+      if (!stopped) return (stopped = readFileSync(statePath, "utf8")), { code: 1, stdout: "", stderr: "the hub stopped" };
+      const ran = await launchOnMachine(t3.home, input, 1e9);
+      answers.push(ran.stdout);
+      return ran;
+    });
+    await admit(reaction(ownerId, "t3code", "300.1"));
+    writeFileSync(statePath, stopped);
+    later(60_000);
+    await source.retry();
+
+    expect(answers).toEqual([expect.stringContaining('"noRoom":true')]);
+    expect(t3.threads).toHaveLength(0);
   });
 
   test("gives a newer mark that waited behind a refused launch a day of its own", async () => {

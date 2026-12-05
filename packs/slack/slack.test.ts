@@ -1192,12 +1192,14 @@ describe("the switch from the own app to the shared source", () => {
     const listenIn = async (mode: string, free: number, act: (minute: () => void) => unknown, until: () => boolean) => {
       const stop = new AbortController();
       let minute = () => {};
-      const running = listen(commandDeps(home, { env, sharedSource: mode, freeBytes: gigabytes(free), slackBase: slack.base, stop: stop.signal, run: ran.run, threads: t3Threads(models, { home: t3.home }), now: () => now, every: (work) => ((minute = work), () => {}) }));
+      const deps = commandDeps(home, { env, sharedSource: mode, freeBytes: gigabytes(free), slackBase: slack.base, stop: stop.signal, run: ran.run, threads: t3Threads(models, { home: t3.home }), now: () => now, every: (work) => ((minute = work), () => {}) });
+      const running = listen(deps);
       await slack.connected(++sockets);
       await act(minute);
       await slack.until(until);
       stop.abort();
       await running;
+      return deps.printed;
     };
     const captured: string[] = [];
     const source = await sharedSource({
@@ -1342,7 +1344,7 @@ describe("the switch from the own app to the shared source", () => {
 
     await shared.source.sync();
     const sharedReads = shared.slack.method("conversations.replies").length;
-    await listenIn("on", 100, (minute) => {
+    const printed = await listenIn("on", 100, (minute) => {
       for (let tick = 0; tick < followMinutes; tick++) minute();
     }, () => true);
     const marked = await admit(reaction("brain", "600.1"));
@@ -1350,63 +1352,9 @@ describe("the switch from the own app to the shared source", () => {
     later(3_000_100 - 700_100);
     await shared.source.sync();
 
+    expect(printed).toContainEqual(expect.stringMatching(/ 1 saved thread was saved before saved threads named their owner, so it stops updating: react with :brain: on it again to resume it: C1:600\.1$/));
     expect([sharedReads, ownCaptures(), marked]).toEqual([0, 0, "accepted"]);
     expect(captured).toHaveLength(2);
-  });
-
-  test("a sync that finds another hub's update of the same thread running counts no failure", async () => {
-    const stuckThread: Message[] = [{ user: "U0OTHER", ts: "600.1", text: "postmortem notes", reactions: [{ name: "brain", users: [ownerId] }] }];
-    const stuck = await cutover(stuckThread);
-    await stuck.listenIn("off", 100, () => stuck.slack.send(reaction("brain", "600.1")), () => stuck.slack.method("chat.postEphemeral").length === 1);
-    stuckThread.push({ user: "U0OTHER", ts: "700.1", text: "the fix is out" });
-    stuck.later(700_100 + 31 * 60_000);
-    const thread: Message[] = [{ user: "U0OTHER", ts: "600.1", text: "postmortem notes", reactions: [{ name: "brain", users: [ownerId] }] }];
-    const other = await cutover(thread);
-    await other.admit(reaction("brain", "600.1"));
-    thread.push({ user: "U0OTHER", ts: "700.1", text: "the fix is out" });
-    other.later(700_100 + 31 * 60_000);
-    const shared = await other.pairedWith(ownerId);
-
-    await stuck.listenIn("off", 100, async (minute) => {
-      const releaseRead = shared.slack.stall("conversations.replies");
-      const syncing = shared.source.sync();
-      await shared.slack.until(() => shared.slack.method("conversations.replies").length > 0);
-      const releaseSave = stuck.slack.stall("chat.getPermalink");
-      const before = stuck.slack.method("chat.getPermalink").length;
-      for (let tick = 0; tick < followMinutes; tick++) minute();
-      await stuck.slack.until(() => stuck.slack.method("chat.getPermalink").length > before);
-      releaseRead();
-      await syncing;
-      releaseSave();
-    }, () => true);
-
-    expect(shared.logged.filter((line) => line.includes("note update failed"))).toEqual([]);
-    expect(JSON.parse(readFileSync(statePath(other.home), "utf8")).followed["C1:600.1"].failures).toBe(0);
-  });
-
-  test("a saved-thread sync that waits on Slack holds back no sync of another hub", async () => {
-    const stuck = await cutover([{ user: "U0OTHER", ts: "600.1", text: "postmortem notes", reactions: [{ name: "brain", users: [ownerId] }] }]);
-    await stuck.listenIn("off", 100, () => stuck.slack.send(reaction("brain", "600.1")), () => stuck.slack.method("chat.postEphemeral").length === 1);
-    const thread: Message[] = [{ user: "U0OTHER", ts: "600.1", text: "postmortem notes", reactions: [{ name: "brain", users: [ownerId] }] }];
-    const other = await cutover(thread);
-    await other.admit(reaction("brain", "600.1"));
-    thread.push({ user: "U0OTHER", ts: "700.1", text: "the fix is out" });
-    other.later(700_100 + 31 * 60_000);
-    const shared = await other.pairedWith(ownerId);
-    let reads = 0;
-
-    await stuck.listenIn("off", 100, async (minute) => {
-      const before = stuck.slack.method("conversations.replies").length;
-      const release = stuck.slack.stall("conversations.replies");
-      for (let tick = 0; tick < followMinutes; tick++) minute();
-      await stuck.slack.until(() => stuck.slack.method("conversations.replies").length > before);
-      await shared.source.sync();
-      reads = shared.slack.method("conversations.replies").length;
-      release();
-    }, () => true);
-
-    expect(reads).toBeGreaterThan(0);
-    expect(other.captured).toHaveLength(2);
   });
 
   test("starts no second thread for a mark whose own-app launch reached T3 just before the hub stopped", async () => {
