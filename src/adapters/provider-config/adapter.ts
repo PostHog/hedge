@@ -51,7 +51,7 @@ export function providerConfigAdapter(options: { run?: CommandRunner } = {}): Ad
         return result;
       };
       const result = context.dryRun ? await reconcile() : await withLock(context.home, reconcile);
-      if (outage) result.findings.push({ id: "config:outage", pack: "engine", say: "Kept every provider setting and plugin that Hedge would remove until all your pack sources can be fetched.", repair: "apply" });
+      if (outage) result.findings.push({ id: "config:outage", pack: "engine", say: "Kept every provider setting and plugin that Hedge would remove, except a part of its proxy route that the Hub pack no longer plans, until all your pack sources can be fetched.", repair: "apply" });
       return result;
     },
   };

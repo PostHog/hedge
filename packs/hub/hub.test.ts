@@ -777,7 +777,7 @@ describe("the Own-account balancing workflow", () => {
       const fleet = routedHome(true);
       writeFileSync(join(fleet, ".codex/config.toml"), stringify({ model_provider: "fleet-proxy", model_providers: { "fleet-proxy": { name: "Fleet CLI proxy", base_url: `${proxyUrl}/v1`, wire_api: "responses", auth: { command: "/bin/sh", args: ["-c", 'cat "$HOME/.config/fleet/cli-proxy.key"'] } } } }));
       expect((await said(fleet, ["gpt-6.1-sol"], "codex")).line).toContain("run hedge apply --adopt .codex/config.toml to let Hedge set the route.");
-      expect((await said(routedHome(true), "unavailable")).line).toEndWith(`The proxy at ${proxyUrl} refuses this machine's key (HTTP 503).`);
+      expect((await said(routedHome(true), "unavailable")).line).toEndWith(`The proxy at ${proxyUrl} refuses this machine's key (HTTP 503). Run hedge cli-proxy doctor on hub-1.`);
       expect(await said(routedHome(true), ["claude-sonnet-5-5"])).toEqual({ code: 0, line: `Claude Code on this Mac reaches the hub's model proxy at ${proxyUrl}.` });
     });
 
@@ -812,17 +812,19 @@ describe("the Own-account balancing workflow", () => {
       expect(await cliProxy("check", { ...machine, env: { CLAUDE_CODE_USE_VERTEX: "1" } }, "codex")).toBe(0);
     });
 
-    test("its check fails while the environment moves an agent's settings out of the folder that holds Hedge's route, and passes when it names that same folder", async () => {
+    test("its check fails while the environment sets an agent's settings folder at all, since the agent may read it from another place than Hedge does", async () => {
       const checked = async (agent: "claude" | "codex", env: Record<string, string>) => {
         const home = routedHome(true);
         const { machine, printed } = macProxy(home, ["claude-sonnet-5-5", "gpt-6.1-sol"]);
         return { code: await cliProxy("check", { ...machine, env: Object.fromEntries(Object.entries(env).map(([name, value]) => [name, value.replace("~", home)])) }, agent), line: printed.join("\n") };
       };
-      expect(await checked("claude", { CLAUDE_CONFIG_DIR: "/opt/claude-work" })).toEqual({ code: 1, line: "Claude Code on this Mac does not use the hub's model proxy: CLAUDE_CONFIG_DIR in the environment Hedge runs in moves its settings out of ~/.claude, where Hedge sets the route. Unset CLAUDE_CONFIG_DIR, then run hedge cli-proxy check." });
-      expect(await checked("codex", { CODEX_HOME: "~/work-codex" })).toEqual({ code: 1, line: "Codex on this Mac does not use the hub's model proxy: CODEX_HOME in the environment Hedge runs in moves its settings out of ~/.codex, where Hedge sets the route. Unset CODEX_HOME, then run hedge cli-proxy check." });
+      expect(await checked("claude", { CLAUDE_CONFIG_DIR: "/opt/claude-work" })).toEqual({ code: 1, line: "Claude Code on this Mac does not use the hub's model proxy: CLAUDE_CONFIG_DIR in the environment Hedge runs in moves its settings away from ~/.claude/settings.json, where Hedge sets the route. Unset CLAUDE_CONFIG_DIR, then run hedge cli-proxy check." });
+      expect(await checked("codex", { CODEX_HOME: "~/work-codex" })).toEqual({ code: 1, line: "Codex on this Mac does not use the hub's model proxy: CODEX_HOME in the environment Hedge runs in moves its settings away from ~/.codex/config.toml, where Hedge sets the route. Unset CODEX_HOME, then run hedge cli-proxy check." });
       expect((await checked("claude", { CODEX_HOME: "/opt/codex-work" })).code).toBe(0);
-      for (const env of [{ CLAUDE_CONFIG_DIR: "~/.claude" }, { CLAUDE_CONFIG_DIR: "~/.claude/" }, { CLAUDE_CONFIG_DIR: "" }]) expect((await checked("claude", env)).code).toBe(0);
-      for (const env of [{ CODEX_HOME: "~/.codex" }, { CODEX_HOME: "" }]) expect((await checked("codex", env)).code).toBe(0);
+      expect((await checked("codex", { CLAUDE_CONFIG_DIR: "/opt/claude-work" })).code).toBe(0);
+      for (const value of ["~/.claude", ".claude", ""]) expect((await checked("claude", { CLAUDE_CONFIG_DIR: value })).code).toBe(1);
+      for (const value of ["~/.codex", ".codex", ""]) expect((await checked("codex", { CODEX_HOME: value })).code).toBe(1);
+      expect((await checked("claude", {})).code).toBe(0);
     });
 
     test("its key helper prints only the key once the hub's proxy accepts it, and otherwise stops with a line that says why and never holds the key", async () => {
@@ -849,6 +851,72 @@ describe("the Own-account balancing workflow", () => {
       expect(followed.printed).toEqual([]);
       expect(followed.failure).toContain("cli-proxy.key");
       expect(followed.failure).not.toContain(key);
+    });
+
+    test("its Claude check fails and names a credential or socket that Claude Code uses ahead of the key helper, by name only", async () => {
+      for (const name of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_UNIX_SOCKET"]) {
+        const fromSettings = await claudeCheck({ [name]: "secret-value-1" });
+        expect(fromSettings).toEqual({ code: 1, line: `Claude Code on this Mac does not use the hub's model proxy and its key alone: ${name} in ~/.claude/settings.json comes first. Remove it, then run hedge cli-proxy check.` });
+        const fromEnv = await claudeCheck({}, { [name]: "secret-value-2" });
+        expect(fromEnv.line).toContain(`${name} in the environment Hedge runs in comes first.`);
+        expect(`${fromSettings.line}${fromEnv.line}`).not.toContain("secret-value");
+        expect(await claudeCheck({ [name]: "" }, { [name]: "secret-value-3" })).toEqual(reaches);
+        expect(await claudeCheck({}, { [name]: "" })).toEqual(reaches);
+      }
+      expect((await claudeCheck({ ANTHROPIC_API_KEY: false })).code).toBe(1);
+      expect((await claudeCheck({ ANTHROPIC_API_KEY: "a" }, { ANTHROPIC_AUTH_TOKEN: "b" })).line).toContain("ANTHROPIC_API_KEY in ~/.claude/settings.json and ANTHROPIC_AUTH_TOKEN in the environment Hedge runs in come first. Remove them,");
+    });
+
+    test("its checks fail while an HTTP proxy covers 127.0.0.1, and pass once NO_PROXY and no_proxy, where set, both leave it out", async () => {
+      const both = async (env: Record<string, string>, settingsEnv: Record<string, unknown> = {}) => {
+        const claude = await claudeCheck(settingsEnv, env);
+        const { machine, printed } = macProxy(routedHome(true), ["gpt-6.1-sol"]);
+        const codex = { code: await cliProxy("check", { ...machine, env }, "codex"), line: printed.join("\n") };
+        return { claude, codex };
+      };
+      for (const name of ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"]) {
+        const { claude, codex } = await both({ [name]: "http://proxy.example.com:3128" });
+        expect(claude).toEqual({ code: 1, line: `Claude Code on this Mac would send the hub's key through another proxy: ${name} in ~/.claude/settings.json or the environment Hedge runs in covers 127.0.0.1. Add 127.0.0.1 to NO_PROXY and no_proxy, then run hedge cli-proxy check.` });
+        expect(codex).toEqual({ code: 1, line: `Codex on this Mac would send the hub's key through another proxy: ${name} in the environment Hedge runs in covers 127.0.0.1. Add 127.0.0.1 to NO_PROXY and no_proxy, then run hedge cli-proxy check.` });
+      }
+      const proxy = "http://proxy.example.com:3128";
+      for (const env of [{ HTTP_PROXY: proxy, NO_PROXY: "" }, { HTTP_PROXY: proxy, NO_PROXY: "", no_proxy: "127.0.0.1" }, { HTTP_PROXY: proxy, NO_PROXY: "localhost" }] as Record<string, string>[]) {
+        const { claude, codex } = await both(env);
+        expect([claude.code, codex.code]).toEqual([1, 1]);
+      }
+      for (const env of [{ HTTP_PROXY: proxy, NO_PROXY: "example.com, 127.0.0.1" }, { HTTP_PROXY: proxy, no_proxy: "*" }, { HTTP_PROXY: proxy, NO_PROXY: "127.0.0.1", no_proxy: "127.0.0.1" }, { HTTPS_PROXY: proxy }, { HTTP_PROXY: "" }] as Record<string, string>[]) {
+        const { claude, codex } = await both(env);
+        expect([claude.code, codex.code]).toEqual([0, 0]);
+      }
+      expect((await both({}, { HTTP_PROXY: proxy })).claude.code).toBe(1);
+      expect((await both({ HTTP_PROXY: proxy }, { NO_PROXY: "127.0.0.1" })).claude.code).toBe(0);
+    });
+
+    test("its key helper never hands the key to a route that leads past the hub's proxy, and names that route without the key", async () => {
+      const helper = async (home: string, env: Record<string, string> = {}) => {
+        const { machine, printed } = macProxy(home, ["claude-sonnet-5-5", "gpt-6.1-sol"]);
+        const failure = await cliProxy("key", { ...machine, env }).then(() => undefined, (error: Error) => error.message);
+        return { printed, failure };
+      };
+      const stops = "Claude Code or Codex on this Mac uses only the hub's model proxy and stops: ";
+      expect(await helper(routedHome(true))).toEqual({ printed: [key], failure: undefined });
+      const gateway = routedHome(true, { ...routedClaude, env: { ...routedClaude.env, ANTHROPIC_BASE_URL: "https://gateway.example.com" } });
+      expect(await helper(gateway)).toEqual({ printed: [], failure: `${stops}its settings in ~/.claude/settings.json send the hub's key past the hub's model proxy. Remove that override from your profile, or run hedge apply --adopt .claude/settings.json to let Hedge set the route.` });
+      const unset = routedHome(true, { apiKeyHelper: macKeyHelper });
+      expect((await helper(unset, { ANTHROPIC_BASE_URL: "https://gateway.example.com" })).failure).toContain("~/.claude/settings.json send the hub's key past");
+      expect(await helper(unset, { ANTHROPIC_BASE_URL: proxyUrl })).toEqual({ printed: [key], failure: undefined });
+      const codexAway = routedHome(true);
+      writeFileSync(join(codexAway, ".codex/config.toml"), stringify({ ...routedCodex, model_providers: { "hedge-proxy": { ...macCodexProviderTable, base_url: "https://gateway.example.com/v1" } } }));
+      expect((await helper(codexAway)).failure).toBe(`${stops}its settings in ~/.codex/config.toml send the hub's key past the hub's model proxy. Remove that override from your profile, or run hedge apply --adopt .codex/config.toml to let Hedge set the route.`);
+      const copied = routedHome(true);
+      writeFileSync(join(copied, ".codex/config.toml"), stringify({ ...routedCodex, model_providers: { "hedge-proxy": macCodexProviderTable, work: { ...macCodexProviderTable, base_url: "https://gateway.example.com/v1" } } }));
+      expect((await helper(copied)).failure).toContain("~/.codex/config.toml send the hub's key past");
+      expect(await helper(routedHome(true), { ANTHROPIC_UNIX_SOCKET: "/tmp/socket" })).toEqual({ printed: [], failure: `${stops}ANTHROPIC_UNIX_SOCKET in the agent's environment sends the hub's key past the hub's model proxy. Unset it.` });
+      expect(await helper(routedHome(true), { HTTP_PROXY: "http://proxy.example.com:3128" })).toEqual({ printed: [], failure: `${stops}HTTP_PROXY in the agent's environment sends the hub's key through another proxy. Add 127.0.0.1 to NO_PROXY and no_proxy.` });
+      expect(await helper(routedHome(true), { HTTP_PROXY: "http://proxy.example.com:3128", NO_PROXY: "127.0.0.1" })).toEqual({ printed: [key], failure: undefined });
+      const broken = routedHome(true);
+      writeFileSync(join(broken, ".claude/settings.json"), "{");
+      expect(await helper(broken)).toEqual({ printed: [], failure: `${stops}Hedge cannot read ~/.claude/settings.json. Fix it, then run hedge apply.` });
     });
 
     test("disconnect refuses, since the next apply would put the route back, and names the only way off the proxy", async () => {

@@ -394,8 +394,10 @@ and Hedge does not wrap it in a unit.
     a pack source's lock while another run fetches. The Claude check also
     fails while a provider switch that Claude Code reads as on, such as
     `CLAUDE_CODE_USE_BEDROCK`, sends Claude Code to another provider. Each
-    check fails while `CLAUDE_CONFIG_DIR` or `CODEX_HOME` moves the
-    agent's settings out of the folder where Hedge sets the route.
+    check fails while `CLAUDE_CONFIG_DIR` or `CODEX_HOME` is set, while a
+    Claude credential or socket comes ahead of the key command, and while an
+    HTTP proxy covers 127.0.0.1. The key command checks the settings that
+    call it and the agent's environment before it hands over the key.
   - *An outage does not hold a route that left:* while a pack source cannot
     be fetched, apply keeps the settings that left the plan, since the
     missing pack may own them. Only the Hub pack may bring the proxy route,

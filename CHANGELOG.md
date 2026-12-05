@@ -33,9 +33,21 @@
   on when its value, as text, is `1`, `true`, `yes`, or `on`, in any case.
   A switch in the settings outweighs the same switch in the environment.
 - The checks `cli-proxy-mac` and `cli-proxy-mac-codex` fail while
-  `CLAUDE_CONFIG_DIR` or `CODEX_HOME` in the environment Hedge runs in moves
-  the agent's settings out of `~/.claude` or `~/.codex`, where Hedge sets the
-  route.
+  `CLAUDE_CONFIG_DIR` or `CODEX_HOME` is set in the environment Hedge runs
+  in, with any value, since the agent can then read settings other than
+  `~/.claude` or `~/.codex`, where Hedge sets the route.
+- The Claude check also fails while `ANTHROPIC_API_KEY`,
+  `ANTHROPIC_AUTH_TOKEN`, or `ANTHROPIC_UNIX_SOCKET` is set, since Claude
+  Code uses it ahead of the key command. Both checks fail while
+  `HTTP_PROXY`, `ALL_PROXY`, or their lowercase forms send 127.0.0.1 through
+  another proxy: each of `NO_PROXY` and `no_proxy` that is set must name
+  `127.0.0.1` or `*`. The checks name each setting, never its value.
+- The key command refuses, without the key, while the agent's settings point
+  the key command at a route other than the proxy, or while the agent's
+  environment sets `ANTHROPIC_UNIX_SOCKET` or sends 127.0.0.1 through another
+  proxy.
+- `hedge hub-tunnel doctor` fails while nothing answers on port 8317 through
+  a tunnel that forwards the model proxy.
 - A Mac fetches its key from the hub over SSH itself:
   `ssh -x -o ForwardAgent=no -o ClearAllForwardings=yes <hub> 'cat "$HOME/.config/hedge/cli-proxy.key"' | hedge cli-proxy connect`.
   The hub's `hedge cli-proxy doctor` prints it for each Mac member.

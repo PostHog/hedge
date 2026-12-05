@@ -240,9 +240,10 @@ the person's own subscriptions, never for someone else's.
   `hedge doctor` on the Mac says the same through its checks
   `cli-proxy-mac` and `cli-proxy-mac-codex`. The Claude check also names a
   provider switch, such as `CLAUDE_CODE_USE_BEDROCK`, that sends Claude Code
-  to another provider. Each check fails while `CLAUDE_CONFIG_DIR` or
-  `CODEX_HOME` moves the agent's settings out of `~/.claude` or `~/.codex`,
-  where Hedge sets the route. The hub never dials a Mac, so
+  to another provider, or a credential such as `ANTHROPIC_API_KEY` that Claude
+  Code uses ahead of the key command. Each check fails while
+  `CLAUDE_CONFIG_DIR` or `CODEX_HOME` is set, and while `HTTP_PROXY` or
+  `ALL_PROXY` sends 127.0.0.1 through another proxy. The hub never dials a Mac, so
   the Mac fetches its key itself: run
   `ssh -x -o ForwardAgent=no -o ClearAllForwardings=yes <hub> 'cat "$HOME/.config/hedge/cli-proxy.key"' | hedge cli-proxy connect`
   on the Mac. `hedge cli-proxy doctor` on the hub prints that line for each

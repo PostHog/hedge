@@ -308,7 +308,8 @@ async function runPackCommand(name: string, args: string[], options: CliOptions)
   const typed = ["hedge", name, ...args];
   const undone = options.env?.[undoVariable] ? await runUndo(name, args, options) : undefined;
   if (undone !== undefined) return undone;
-  const { plan, sources } = await loadPlan(options, undefined, { fetch: false, inherit: true, engineOnly: Bun.deepEquals([name, ...args], keyHelperCommand) });
+  const keyHelper = Bun.deepEquals([name, ...args], keyHelperCommand);
+  const { plan, sources } = await loadPlan(options, undefined, { fetch: false, inherit: true, engineOnly: keyHelper });
   const command = plan.commands[name];
   if (!command) {
     const owner = sources.flatMap((source) => ("error" in source ? [] : source.packs)).find((pack) => existsSync(join(pack.dir, "commands", `${name}.ts`)) || Object.hasOwn(pack.code?.commands ?? {}, name));
@@ -316,7 +317,7 @@ async function runPackCommand(name: string, args: string[], options: CliOptions)
     options.print(owner ? `hedge ${name} comes from the ${owner.manifest.title ?? owner.manifest.name} pack, which is off. Turn it on with hedge packs.` : [`hedge: unknown command ${name}`, ...unloaded].join("\n") + `\n\n${usage}`);
     return 2;
   }
-  if (name !== "usage") trackCommand(options.home, name, args, command.subcommands ?? [], options.env ?? {}, options.interactive);
+  if (name !== "usage" && !keyHelper) trackCommand(options.home, name, args, command.subcommands ?? [], options.env ?? {}, options.interactive);
   if (command.on === "hub" && !plan.onHub) return runOnHub(name, args, plan, options);
   const workflow = command.workflow ? plan.workflows.find((entry) => entry.id === command.workflow) : undefined;
   if (workflow && !workflow.active) throw new Error(`hedge ${name} belongs to the ${workflow.id} workflow, which ${workflow.reason === "turned off" ? `is off. Turn it on with hedge packs --workflows ${workflow.id}=on.` : `is off on this machine: it ${workflow.reason}.`}`);

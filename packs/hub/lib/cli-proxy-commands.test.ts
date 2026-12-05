@@ -60,6 +60,9 @@ test("through hedge, the key helper answers at once while another Hedge run hold
   const cache = join(home, ".local/share/hedge/sources");
   mkdirSync(join(cache, "team/.git"), { recursive: true });
   const held = tryLock(join(cache, "team.lock"))!;
+  const spool = join(home, ".local/state/hedge/usage.jsonl");
+  mkdirSync(join(home, ".local/state/hedge"), { recursive: true });
+  writeFileSync(join(home, ".local/state/hedge/settings.json"), JSON.stringify({ "base.usageHost": "https://usage.example.com", "base.usageProjectKey": "phc_test" }));
   try {
     const missing = await runHedge(["cli-proxy", "key"], { HOME: home });
     expect(missing).toMatchObject({ code: 1, stdout: "", stderr: `hedge cli-proxy: This machine has no proxy key at ${join(home, ".config/hedge/cli-proxy.key")}. On the hub, hedge cli-proxy doctor prints the connect command.\n` });
@@ -69,9 +72,12 @@ test("through hedge, the key helper answers at once while another Hedge run hold
     expect([unserved.code, unserved.stdout]).toEqual([1, ""]);
     expect(unserved.stderr).toStartWith("hedge cli-proxy: The proxy at http://127.0.0.1:8317 ");
     expect(unserved.stderr).not.toContain(key);
+    expect(existsSync(spool)).toBe(false);
   } finally {
     held.release();
   }
+  await runHedge(["cli-proxy", "plan"], { HOME: home });
+  expect(readFileSync(spool, "utf8")).toContain('"command":"cli-proxy"');
 });
 
 test("through hedge, the hub's proxy keeps its panel off until the Proxy panel workflow is on, and that workflow needs Own-account balancing", async () => {
