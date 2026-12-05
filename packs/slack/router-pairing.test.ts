@@ -369,12 +369,14 @@ describe("hedge slack-trigger pair", () => {
     expect(existsSync(sharedSecretPath(home))).toBe(false);
   });
 
-  test("refuses a message from the router it cannot read, and a pairing without its credential, and saves nothing", async () => {
+  test("refuses a message from the router it cannot read, a pairing without its credential, and a token it cannot open, and saves nothing", async () => {
     const slack = slackFor(() => ({ ok: true, team_id: person.team, user_id: person.user }));
     const incomplete = JSON.stringify({ type: "paired", team: person.team, user: person.user, token: { epk: "", iv: "", ciphertext: "" } });
+    const unopenable = JSON.stringify({ type: "paired", team: person.team, user: person.user, credential: "a-credential", token: { epk: "AAAA", iv: "AAAA", ciphertext: "AAAA" } });
     for (const [replies, said] of [
       [["not json"], "The router sent a message Hedge cannot read."],
       [[challenge(), registered(slackLink), incomplete], "The router sent an incomplete pairing."],
+      [[challenge(), registered(slackLink), unopenable], "The router sent a token Hedge cannot open."],
     ] as const) {
       const home = temp.make("home-");
       const printed: string[] = [];
