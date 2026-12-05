@@ -1,10 +1,9 @@
 export type Message = { user: string; ts: string; text: string; files?: Array<{ id: string; title?: string; filetype?: string; permalink?: string }>; reactions?: Array<{ name: string; users: string[] }> };
 type Envelope = Record<string, unknown>;
 
-export function startSlackStub(thread: Message[], ownerId: string, appTokens?: Set<string>) {
+export function startSlackStub(thread: Message[], ownerId: string, appTokens?: Set<string>, userToken?: string) {
   const calls: Array<{ method: string; args: Record<string, string>; token: string | null }> = [];
-  const failing = new Set<string>();
-  const refusing = new Map<string, string>();
+  const failing = new Map<string, string>();
   const stalled = new Map<string, Promise<void>>();
   const acked: string[] = [];
   const sockets: Array<{ send(text: string): void; close(): void }> = [];
@@ -22,9 +21,9 @@ export function startSlackStub(thread: Message[], ownerId: string, appTokens?: S
       const stall = stalled.get(method);
       stalled.delete(method);
       await stall;
-      if (failing.has(method)) return Response.json({ ok: false, error: "fatal_error" });
-      if (refusing.has(method)) return Response.json({ ok: false, error: refusing.get(method) });
+      if (failing.has(method)) return Response.json({ ok: false, error: failing.get(method) });
       if (!request.headers.get("authorization")?.startsWith("Bearer ")) return Response.json({ ok: false, error: "not_authed" });
+      if (userToken && method !== "apps.connections.open" && request.headers.get("authorization") !== `Bearer ${userToken}`) return Response.json({ ok: false, error: "invalid_auth" });
       if (method === "apps.connections.open") {
         const token = request.headers.get("authorization")?.replace(/^Bearer /, "") ?? "";
         return Response.json(!appTokens || appTokens.has(token) ? { ok: true, url: `ws://127.0.0.1:${server.port}/socket` } : { ok: false, error: "invalid_auth" });
@@ -77,7 +76,6 @@ export function startSlackStub(thread: Message[], ownerId: string, appTokens?: S
     calls,
     acked,
     failing,
-    refusing,
     stall(name: string) {
       const { promise, resolve } = Promise.withResolvers<void>();
       stalled.set(name, promise);

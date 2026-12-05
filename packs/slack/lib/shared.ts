@@ -7,7 +7,7 @@ export async function sharedSource({ botId, ...deps }: TriggerDeps & { botId: st
   const auth = await deps.slack("auth.test", {});
   const paired: Paired = { team: String(auth.team_id), user: String(auth.user_id), botId };
   const { captureEmoji, ...owner } = deps.owner;
-  const trigger: TriggerDeps = { ...deps, owner: { ...owner, slackUserId: paired.user, ...(deps.capture ? { captureEmoji } : {}) } };
+  const trigger: TriggerDeps = { ...deps, paired, owner: { ...owner, slackUserId: paired.user, ...(deps.capture ? { captureEmoji } : {}) } };
   return {
     trigger,
     async admit(event: Record<string, unknown>): Promise<Admission> {
@@ -19,6 +19,6 @@ export async function sharedSource({ botId, ...deps }: TriggerDeps & { botId: st
       if (!admitTrigger(marked, trigger)) return { outcome: "duplicate" };
       return { outcome: "accepted", work: handleTrigger(marked, trigger) };
     },
-    retry: () => retryPending(trigger, paired),
+    retry: () => retryPending(trigger),
   };
 }
