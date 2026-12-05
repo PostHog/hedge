@@ -364,7 +364,7 @@ async function startFinalRead(home: string, identity: ProofIdentity, base: strin
     const conflictMatch = !quietMatch ? quietSince(identity, counted, baseMerge, quietCommit) : undefined;
     const conflictRead = coversQuietBase(base, conflictMatch, baseMerge, onHistory);
     const quietRead = !conflictRead && !decision && quiet;
-    const carriedNote = carried ? `HEAD needs no final read: ${carried.quiet.length ? `final read carried from ${short(carried.from)}: ${quietReason(carried.kinds)}. hedge proof gate counts the carry.` : `hedge proof gate carries the review of ${short(carried.from)} across ${carried.merges.length} clean merge(s) of the base.`}` : "";
+    const carriedNote = carried ? `HEAD needs no final read: ${carried.kinds.length ? `final read carried from ${short(carried.from)}: ${quietReason(carried.kinds)}. hedge proof gate counts the carry.` : `hedge proof gate carries the review of ${short(carried.from)} across ${carried.merges.length} clean merge(s) of the base.`}` : "";
     if (carried && emptyRange?.(from ?? base)) throw new Error(nothingToRead(from ?? base, carried));
     const readFrom = (!conflictRead && spent >= cap && (decision !== undefined || (!quiet && !carried))) || (quietRead && !carried && !emptyRange?.(base)) ? base : (from ?? base);
     if (emptyRange?.(readFrom)) throw new Error(nothingToRead(readFrom, carried));
@@ -388,7 +388,7 @@ async function startFinalRead(home: string, identity: ProofIdentity, base: strin
 }
 
 const nothingToRead = (from: string, carried: ReturnType<typeof reviewedThrough>) => `HEAD needs no final read: the commits since ${short(from)} change no file of the PR, so the read would see nothing. ${carried
-  ? carried.quiet.length
+  ? carried.kinds.length
     ? `hedge proof gate counts the carry: final read carried from ${short(carried.from)}: ${quietReason(carried.kinds)}`
     : `hedge proof gate carries the review of ${short(carried.from)} across ${carried.merges.length} clean merge(s) of the base`
   : "hedge proof gate does not carry the review to HEAD: run a full round, which reads the whole PR"}`;
@@ -1163,9 +1163,9 @@ const coversQuietBase = (base: string, match: ReturnType<typeof reviewedThrough>
   match !== undefined && (base === match.from || (coversReview(base, match.from, merge) && (!onHistory || onHistory(base))));
 
 function rebasedOnto(identity: ProofIdentity, finished: FinishedReview[], latest: FinishedReview | undefined, samePatch: SamePatch | undefined) {
-  const forkBase = latest && (latest.forkBase ?? finished.findLast((review) => review.finishedAt <= latest.finishedAt && review.forkBase)?.forkBase);
-  if (!latest || !forkBase || latest.commit === identity.commit || !samePatch?.(identity.commit, latest.commit, forkBase)) return undefined;
-  return { from: latest.commit, merges: [] as string[], quiet: [identity.commit], kinds: ["rebase" as DeltaKind] };
+  const recorded = latest && (latest.forkBase ? latest : finished.findLast((review) => review.finishedAt <= latest.finishedAt && review.forkBase));
+  if (!latest || !recorded?.forkBase || latest.commit === identity.commit || !samePatch?.(identity.commit, latest.commit, { base: recorded.forkBase, recordedAt: recorded.commit })) return undefined;
+  return { from: latest.commit, merges: [] as string[], quiet: [] as string[], kinds: ["rebase" as DeltaKind] };
 }
 
 function gateCarry(identity: ProofIdentity, finished: FinishedReview[], cleanBaseMerge: CleanBaseMerge, quietCommit: QuietCommit, sameTree?: SameTree, samePatch?: SamePatch) {
@@ -1178,8 +1178,8 @@ function gateCarry(identity: ProofIdentity, finished: FinishedReview[], cleanBas
 }
 
 async function carryForward(home: string, identity: ProofIdentity, found: ReturnType<typeof reviewedThrough>) {
-  if (!found || (!found.merges.length && !found.quiet.length)) return undefined;
-  const quiet = found.quiet.length ? { quiet: found.quiet, reason: quietReason(found.kinds) } : {};
+  if (!found || (!found.merges.length && !found.kinds.length)) return undefined;
+  const quiet = found.kinds.length ? { quiet: found.quiet, reason: quietReason(found.kinds) } : {};
   const carried: Carried = { commit: identity.commit, from: found.from, merges: found.merges, ...quiet, recordedAt: new Date().toISOString() };
   await writeJson(carriedPath(home, identity, identity.commit), carried);
   return carried;

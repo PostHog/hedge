@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkout, cleanFixtures, fakeModel, graded, inMode, type Checkout } from "./proof-testing.ts";
 
@@ -27,15 +27,21 @@ async function stackedReview(feature: string, base = lines(30)) {
   return { pr, stack, reviewed };
 }
 
-async function squashAndRebase(pr: Checkout, stack: string, mainChanges: Record<string, string>) {
+async function squashAndRebase(pr: Checkout, stack: string, mainChanges: Record<string, string>, squashed = "stacked change\n") {
   await pr.git("checkout", "-q", "-b", "main-next", "refs/remotes/origin/main");
-  await pr.commit("stack.ts", "stacked change\n");
+  await pr.commit("stack.ts", squashed);
   for (const [file, content] of Object.entries(mainChanges)) await pr.commit(file, content);
   await pr.git("update-ref", "refs/remotes/origin/main", "HEAD");
   await pr.git("checkout", "-q", "feature");
   await pr.git("rebase", "-q", "--onto", "refs/remotes/origin/main", stack);
   pr.pullRequestState({ base: "main", baseSha: await pr.git("rev-parse", "refs/remotes/origin/main") });
   return pr.git("rev-parse", "HEAD");
+}
+
+async function amendPullRequest(pr: Checkout, file: string, content: string | Buffer) {
+  writeFileSync(join(pr.repository, file), content);
+  await pr.git("add", file);
+  await pr.git("commit", "-q", "--amend", "--no-edit");
 }
 
 test("a rebase after the stacked base was squash-merged carries the review when the PR's own diff is unchanged", async () => {
@@ -77,13 +83,75 @@ test("a rebase onto a base that changed a file the PR touches carries only when 
   expect((await whitespace.pr.hedge("gate")).output).toContain(notReviewed(whitespace.reviewed));
 });
 
-test("a final read records the PR's fork base, so a later rebase carries from it", async () => {
+test("a rebase carries only when the PR diff matches against the base SHA that GitHub reports, not a local tracking ref", async () => {
   const { pr, stack, reviewed } = await stackedReview(lines(30, { 15: "greet" }));
+  const rebased = await squashAndRebase(pr, stack, { "hub.ts": "unrelated\n" });
+  await pr.git("checkout", "-q", "-B", "feature", "refs/remotes/origin/main");
+  await pr.commit("unread.ts", "never read\n");
+  await pr.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  await pr.git("cherry-pick", rebased);
+  expect((await pr.hedge("gate")).output).toContain(notReviewed(reviewed));
+});
+
+test("a rebase carries only when replaying the reviewed changes gives HEAD's tree byte for byte", async () => {
+  const bytes = await stackedReview(lines(30, { 15: "greet" }));
+  await amendPullRequest(bytes.pr, "latin.txt", Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]));
+  const read = await bytes.pr.git("rev-parse", "HEAD");
+  bytes.pr.pullRequestState({ baseSha: bytes.stack });
+  await bytes.pr.hedge("review", "--scope", "final", "--base", bytes.reviewed);
+  await squashAndRebase(bytes.pr, bytes.stack, { "hub.ts": "unrelated\n" });
+  expect((await bytes.pr.hedge("gate")).output).toContain(rebaseCarry(read));
+  await amendPullRequest(bytes.pr, "latin.txt", Buffer.from([0x63, 0x61, 0x66, 0xe8, 0x0a]));
+  expect((await bytes.pr.hedge("gate")).output).toContain(notReviewed(read));
+
+  const block = ["k1", "k2", "k3", "same", "k4", "k5", "k6"];
+  const twice = (change: number) => [...block.map((line, index) => change === 1 && index === 3 ? "changed" : line), ...Array.from({ length: 10 }, (_, index) => `gap ${index}`), ...block.map((line, index) => change === 2 && index === 3 ? "changed" : line)].join("\n") + "\n";
+  const moved = await stackedReview(twice(2), twice(0));
+  await squashAndRebase(moved.pr, moved.stack, { "hub.ts": "unrelated\n" });
+  expect((await moved.pr.hedge("gate")).output).toContain(rebaseCarry(moved.reviewed));
+  await amendPullRequest(moved.pr, "feature.ts", twice(1));
+  expect((await moved.pr.hedge("gate")).output).toContain(notReviewed(moved.reviewed));
+});
+
+test("a final read records the PR's fork base, so a rebase after a retarget between reads carries from it", async () => {
+  const { pr, stack, reviewed } = await stackedReview(lines(30, { 15: "greet" }));
+  await pr.git("checkout", "-q", "-b", "stack-next", stack);
+  const moved = await pr.commit("stack.ts", "stacked change 2\n");
+  await pr.git("checkout", "-q", "feature");
+  await pr.git("merge", "-q", "--no-edit", moved);
   await pr.commit("feature.ts", lines(30, { 15: "greet", 16: "wave" }));
+  pr.pullRequestState({ baseSha: moved });
   expect((await pr.hedge("review", "--scope", "final", "--base", reviewed)).code).toBe(0);
   const read = await pr.git("rev-parse", "HEAD");
-  const round = JSON.parse(readFileSync(join(pr.pullRequest, "reviews", "final-1", "round.json"), "utf8")) as { forkBase?: string };
-  expect(round.forkBase).toBe(stack);
-  await squashAndRebase(pr, stack, { "hub.ts": "unrelated\n" });
+  await squashAndRebase(pr, moved, { "hub.ts": "unrelated\n" }, "stacked change 2\n");
   expect((await pr.hedge("gate")).output).toContain(rebaseCarry(read));
+});
+
+test("a final read that recorded no fork base borrows the opening round's only when it descends from that round's head", async () => {
+  const straight = await stackedReview(lines(30, { 15: "greet" }));
+  await straight.pr.commit("feature.ts", lines(30, { 15: "greet", 16: "wave" }));
+  expect((await straight.pr.hedge("review", "--scope", "final", "--base", straight.reviewed)).code).toBe(0);
+  const read = await straight.pr.git("rev-parse", "HEAD");
+  const round = join(straight.pr.pullRequest, "reviews", "final-1", "round.json");
+  const { forkBase: _, ...legacy } = JSON.parse(readFileSync(round, "utf8")) as Record<string, unknown>;
+  writeFileSync(round, JSON.stringify(legacy));
+  await squashAndRebase(straight.pr, straight.stack, { "hub.ts": "unrelated\n" });
+  expect((await straight.pr.hedge("gate")).output).toContain(rebaseCarry(read));
+
+  const bent = await stackedReview(lines(30, { 15: "greet" }));
+  await bent.pr.git("rebase", "-q", "--onto", "refs/remotes/origin/main", bent.stack);
+  await bent.pr.commit("feature.ts", lines(30, { 15: "greet", 16: "wave" }));
+  bent.pr.pullRequestState({ base: "main", baseSha: await bent.pr.git("rev-parse", "refs/remotes/origin/main") });
+  expect((await bent.pr.hedge("review", "--scope", "final", "--base", bent.reviewed)).code).toBe(0);
+  const bentRead = await bent.pr.git("rev-parse", "HEAD");
+  const bentRound = join(bent.pr.pullRequest, "reviews", "final-1", "round.json");
+  const { forkBase: __, ...bentLegacy } = JSON.parse(readFileSync(bentRound, "utf8")) as Record<string, unknown>;
+  writeFileSync(bentRound, JSON.stringify(bentLegacy));
+  await bent.pr.git("checkout", "-q", "-b", "main-next", "refs/remotes/origin/main");
+  await bent.pr.commit("hub.ts", "unrelated\n");
+  await bent.pr.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  await bent.pr.git("checkout", "-q", "feature");
+  await bent.pr.git("rebase", "-q", "refs/remotes/origin/main");
+  bent.pr.pullRequestState({ baseSha: await bent.pr.git("rev-parse", "refs/remotes/origin/main") });
+  expect((await bent.pr.hedge("gate")).output).toContain(notReviewed(bentRead));
 });

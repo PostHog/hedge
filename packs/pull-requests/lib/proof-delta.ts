@@ -1,7 +1,7 @@
 export type DeltaKind = "test" | "revert" | "unchanged" | "rebase";
 export type QuietStep = { parent: string; kinds: DeltaKind[]; cancels?: { commit: string; parent: string } };
 export type SameTree = (start: string, reviewed: Set<string>, limit: number) => { from: string; commits: string[] } | undefined;
-export type SamePatch = (start: string, reviewed: string, forkBase: string) => boolean;
+export type SamePatch = (start: string, reviewed: string, fork: { base: string; recordedAt: string }) => boolean;
 type Run = (command: string[]) => { code: number; stdout: string; stderr: string };
 export type FileChange = { status: string; oldMode: string; newMode: string; oldBlob: string; newBlob: string; path: string };
 
@@ -150,20 +150,22 @@ export function sameTreeIn(run: Run): SameTree {
 const hunkHeader = /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/;
 export const pullRequestPatch = (diff: string) => diff.split("\n").filter((line) => !line.startsWith("index ")).map((line) => hunkHeader.test(line) ? "@@" : line).join("\n");
 
-export function samePatchIn(run: Run, baseRefs: () => string[]): SamePatch {
-  const output = (command: string[]) => { const result = run(command); return result.code === 0 ? result.stdout : undefined; };
-  const mergeBase = (commit: string, ref: string) => output(["git", "merge-base", commit, ref])?.trim() || undefined;
+export function samePatchIn(run: Run, baseSha: () => string | undefined): SamePatch {
+  const output = (command: string[]) => { const result = run(["env", "GIT_NO_LAZY_FETCH=1", ...command]); return result.code === 0 ? result.stdout.trim() || undefined : undefined; };
+  const descends = (commit: string, ancestor: string) => run(["env", "GIT_NO_LAZY_FETCH=1", "git", "merge-base", "--is-ancestor", ancestor, commit]).code;
   const patch = (from: string, to: string) => {
     const diff = output(["git", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-relative", "--full-index", "--binary", "--ignore-submodules=none", "--unified=3", from, to]);
-    return diff?.trim() ? pullRequestPatch(diff) : undefined;
+    return diff && pullRequestPatch(diff);
   };
-  return (start, reviewed, forkBase) => {
-    if (run(["git", "merge-base", "--is-ancestor", reviewed, start]).code !== 1) return false;
-    const reviewedBase = mergeBase(reviewed, forkBase);
-    const refs = (() => { try { return baseRefs(); } catch { return []; } })();
-    const startBase = refs.map((ref) => mergeBase(start, ref)).find(Boolean);
+  return (start, reviewed, fork) => {
+    const base = baseSha();
+    if (!base || descends(start, reviewed) !== 1 || descends(reviewed, fork.recordedAt) !== 0) return false;
+    const reviewedBase = output(["git", "merge-base", reviewed, fork.base]);
+    const startBase = output(["git", "merge-base", start, base]);
     if (!reviewedBase || !startBase) return false;
-    const before = patch(reviewedBase, reviewed);
-    return before !== undefined && before === patch(startBase, start);
+    const replayed = output(["git", "merge-tree", "--write-tree", "--no-messages", `--merge-base=${reviewedBase}`, startBase, reviewed]);
+    if (!replayed || replayed !== output(["git", "rev-parse", "--verify", `${start}^{tree}`])) return false;
+    const reviewedPatch = patch(reviewedBase, reviewed);
+    return reviewedPatch !== undefined && reviewedPatch === patch(startBase, start);
   };
 }
