@@ -11,7 +11,7 @@ import type { Terminal } from "./terminal.ts";
 
 type HubState = { hub: string } | { none: { branch: string; repo: string; devboxes: string[] } } | { unknown: string };
 
-type FirstHubContext = { terminal: Pick<Terminal, "print">; machine: Machine; here: KnownMachine; host: string; branch?: string };
+type FirstHubContext = { terminal: Pick<Terminal, "print">; machine: Machine; here: KnownMachine; host: string; asked?: { branch: string; repo: string } };
 
 const noHubYet = (branch: string, host: string) => `· No hub is named yet on the ${branch} branch of your profile. hedge explain hub says what the hub is, and hedge hub place ${host} makes ${host} the hub.`;
 
@@ -101,7 +101,7 @@ export async function askFirstHub(terminal: Terminal, host: string, color: boole
 const placeAgain = (host: string) => `hedge hub place ${host} here`;
 
 export async function placeFirstHub(context: FirstHubContext) {
-  const { terminal, machine, here, host, branch: asked } = context;
+  const { terminal, machine, here, host, asked } = context;
   terminal.print("");
   terminal.print(`▶ Make ${host} your hub`);
   const state = await hubState(here, machine);
@@ -110,7 +110,8 @@ export async function placeFirstHub(context: FirstHubContext) {
   if ("unknown" in found) return terminal.print(`${hubUnknown}: ${found.unknown}`), terminal.print(`✗ Hedge placed no hub on ${host}. Fix that, then run ${placeAgain(host)}.`), 1;
   const { branch, repo } = "placed" in found ? found.placed : found.none;
   if ("none" in found && !found.none.devboxes.includes(host)) return terminal.print(`✗ Your profile on origin does not list ${host} among your machines, so Hedge placed no hub there. Add it with hedge machine add ${host}, then run ${placeAgain(host)}.`), 1;
-  if (asked !== undefined && asked !== branch) return terminal.print(`✗ Your profile now tracks the ${branch} branch, not ${asked}, the branch you answered for, so Hedge placed no hub on ${host}. To place it on ${branch}, run ${placeAgain(host)}.`), 1;
+  if (asked !== undefined && asked.branch !== branch) return terminal.print(`✗ Your profile now tracks the ${branch} branch, not ${asked.branch}, the branch you answered for, so Hedge placed no hub on ${host}. To place it on ${branch}, run ${placeAgain(host)}.`), 1;
+  if (asked !== undefined && asked.repo.toLowerCase() !== repo.toLowerCase()) return terminal.print(`✗ Your profile is now ${repo}, not ${asked.repo}, the profile you answered for, so Hedge placed no hub on ${host}. To place it in ${repo}, run ${placeAgain(host)}.`), 1;
   if ("placed" in found) terminal.print(`· ${host} is your hub already, so Hedge runs hedge hub here there again, in case an earlier placement stopped before its apply.`);
   const placed = await overSsh(machine, host).exec(["sh", "-c", `${userBus} hedge hub here ${quote(host)} --branch ${quote(branch)} --repo ${quote(repo)}`], { timeoutMs: hubUpdateLimitMs });
   if (placed.code === 2 && placed.output.includes(olderHubHere)) return terminal.print(`✗ ${host} runs an older Hedge, which can replace a hub that another machine placed, so Hedge placed no hub there. Run hedge update on ${host}, after you point your profile at a newer engine if it pins an older one, then run ${placeAgain(host)}.`), 1;

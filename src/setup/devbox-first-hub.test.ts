@@ -364,6 +364,22 @@ describe("hedge machine add in a Hedge without a hub", () => {
     expect(result.output).toEndWith("▶ Make node-2 your hub\n✗ Your profile now tracks the team branch, not main, the branch you answered for, so Hedge placed no hub on node-2. To place it on team, run hedge hub place node-2 here.");
     expect([await hubOnBranch(home, "main"), await hubOnBranch(home, "team")]).toEqual([undefined, undefined]);
   });
+
+  test("a profile whose origin moves to another repository between the answer and the placement places no hub in either", async () => {
+    const home = await hedgeWithoutHub();
+    const dir = await profileDir(home);
+    const other = githubRepo(home, "nora/other-hedge");
+    const result = await add(home, "node-2", [""], { duringAdd: async () => {
+      await spawnGit(home, "clone", "-q", "--bare", githubRepo(home, "nora/nora-hedge"), other);
+      await spawnGit(dir, "remote", "set-url", "origin", "https://github.com/nora/other-hedge");
+      await spawnGit(dir, "fetch", "-q", "origin");
+    } });
+    expect(result.code).toBe(1);
+    expect(result.placed).toEqual([]);
+    expect(result.output).toEndWith("▶ Make node-2 your hub\n✗ Your profile is now nora/other-hedge, not nora/nora-hedge, the profile you answered for, so Hedge placed no hub on node-2. To place it in nora/other-hedge, run hedge hub place node-2 here.");
+    expect(await hubOnBranch(home, "main")).toBeUndefined();
+    expect(JSON.parse(await spawnGit(home, "--git-dir", other, "show", "main:hedge.json")).hub).toBeUndefined();
+  });
 });
 
 describe("hedge hub place", () => {

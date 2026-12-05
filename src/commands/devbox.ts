@@ -32,7 +32,7 @@ export async function devboxCommand(args: string[], context: DevboxCommandContex
   const checks = { rerun: `hedge machine add ${host}`, profileUrl: (await profileForBox(context.machine, machineFile.profileDir)).url };
   await preflight(box, host, checks);
   const offersHub = context.plan.machine.name !== host;
-  let placesHub: string | undefined;
+  let placesHub: { branch: string; repo: string } | undefined;
   try {
     if (context.asksHub && offersHub) placesHub = await offerHub(context, host, context.asksHub.color);
   } catch (error) {
@@ -76,7 +76,7 @@ export async function devboxCommand(args: string[], context: DevboxCommandContex
     terminal.print("");
     terminal.print(`${host} is your devbox now. It runs your profile, and T3 Code here and there can reach each other.`);
     await balanceThreads(context);
-    if (placesHub !== undefined) return await placeFirstHub({ terminal, machine: context.machine, here: context.plan.machine, host, branch: placesHub });
+    if (placesHub !== undefined) return await placeFirstHub({ terminal, machine: context.machine, here: context.plan.machine, host, asked: placesHub });
     if (!context.asksHub && offersHub) await sayWhenNoHub(terminal, context.plan.machine, context.machine, host);
     return 0;
   } catch (error) {
@@ -90,7 +90,7 @@ export async function devboxCommand(args: string[], context: DevboxCommandContex
 async function offerHub(context: DevboxCommandContext, host: string, color: boolean) {
   const state = await hubState(context.plan.machine, context.machine);
   if ("unknown" in state) context.terminal.print(`${hubUnknown}: ${state.unknown}`);
-  return "none" in state && (await askFirstHub(context.terminal, host, color)) ? state.none.branch : undefined;
+  return "none" in state && (await askFirstHub(context.terminal, host, color)) ? { branch: state.none.branch, repo: state.none.repo } : undefined;
 }
 
 function stopped(terminal: Terminal, host: string) {

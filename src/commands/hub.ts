@@ -29,7 +29,7 @@ export async function hubCommand(args: string[], context: HubContext): Promise<n
     const upstream = await git(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]);
     if (!upstream.ok) return context.print(`✗ ${dir} has no upstream branch, so hedge hub here cannot tell what its remote holds. Set one with git -C ${quote(dir)} branch --set-upstream-to ${quote(await upstreamGuess(git))}, then run hedge hub here again. Nothing changed.`), 1;
     if ((branch !== undefined && !(await isBranchName(git, branch))) || (repo !== undefined && !/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(repo))) throw new FlagError(usage);
-    const elsewhere = branch === undefined ? undefined : await otherPlace(git, dir, branch, repo);
+    const elsewhere = branch === undefined ? undefined : await otherPlace(git, dir, name, branch, repo);
     if (elsewhere) return context.print(elsewhere), 1;
     const unsaved = await git(["status", "--porcelain", "--untracked-files=all", "--", profileFileName, legacyProfileFileName]);
     if (!unsaved.ok || unsaved.output) return context.print(`✗ ${dir} holds profile files that are untracked or not committed: ${unsaved.ok ? unsaved.output.split("\n").map((line) => basename(line.slice(3))).join(", ") : unsaved.output}. Commit or discard them, then run hedge hub here again. Nothing changed.`), 1;
@@ -45,7 +45,8 @@ export async function hubCommand(args: string[], context: HubContext): Promise<n
     const hubRole = (await loadMachine(context.home))?.role === "hub";
     if (hub && thisHub && !hubRole && branch === undefined) return context.print(profile.hub ? `✗ The profile names ${name} the hub already, and this machine's file does not hold the hub role. If this is ${name} and a hedge hub here stopped after its push, run hedge apply; it saves the role. ${pulled}` : `✗ The Hub pack's hub.alias names ${name} the hub already, and this machine's file does not hold the hub role. ${pulled}`), 1;
     if (hub && !thisHub) return context.print(`✗ ${hub} is the hub already, and moving an existing hub is not supported yet. The hub stays ${hub}. ${pulled}`), 1;
-    if (branch !== undefined && !(profile.devboxes ?? []).includes(name)) return context.print(`✗ The profile on ${branch} does not list ${name} among your machines, so hedge hub here names no hub. Add ${name} with hedge machine add ${name} first. ${pulled}`), 1;
+    if (branch !== undefined && machine.name !== name) return context.print(`✗ This machine is ${machine.name ?? "not named"}, not ${name}, so hedge hub here names no hub here. Check which machine the SSH name ${name} reaches. ${pulled}`), 1;
+    if (branch !== undefined && !listed(profile, name)) return context.print(`✗ The profile on ${branch} does not list ${name} among your machines, so hedge hub here names no hub. Add ${name} with hedge machine add ${name} first. ${pulled}`), 1;
     return await placeHere(context, name, profile, upstream.output, branch);
   } catch (error) {
     if (error instanceof ProfileError) return context.print(`✗ ${error.message}`), 1;
@@ -59,7 +60,7 @@ async function placeHere(context: HubContext, name: string, profile: Profile, up
   const answers = { hub: name, systems: { ...profile.systems, [name]: machine.os } };
   await pullAnswers(dir, answers);
   const pulled = await loadProfile(dir);
-  if (hubHolder(pulled) !== hubHolder(profile) || (branch !== undefined && !(pulled.devboxes ?? []).includes(name))) throw new ProfileError(`${dir} changed while hedge hub here ran. ${branch === undefined ? "Run hedge hub here again." : `Run hedge hub place ${name} again on the machine you placed the hub from.`}`);
+  if (hubHolder(pulled) !== hubHolder(profile) || (branch !== undefined && !listed(pulled, name))) throw new ProfileError(`${dir} changed while hedge hub here ran. ${branch === undefined ? "Run hedge hub here again." : `Run hedge hub place ${name} again on the machine you placed the hub from.`}`);
   await saveMachineFields(context, { name });
   const committed = await saveAnswers(dir, answers);
   if (committed) {
@@ -123,12 +124,13 @@ async function isBranchName(git: GitRunner, branch: string) {
   return !branch.startsWith("-") && (await git(["check-ref-format", `refs/heads/${branch}`])).ok;
 }
 
-async function otherPlace(git: GitRunner, dir: string, branch: string, repo: string | undefined) {
+async function otherPlace(git: GitRunner, dir: string, name: string, branch: string, repo: string | undefined) {
   const tracked = await trackedBranch(git);
   const now = tracked ? `tracks ${tracked.branch} on ${tracked.remote}` : "tracks no branch of a remote";
   const otherBranch = `✗ ${dir} ${now}, not ${branch} on origin, so hedge hub here would name the hub on another branch than your other machines read.`;
-  if (tracked?.branch === branch && tracked.remote !== "origin") return `${otherBranch} Point it at origin with git -C ${quote(dir)} branch --set-upstream-to ${quote(`origin/${branch}`)}, then run hedge hub here again. Nothing changed.`;
-  if (tracked?.remote !== "origin" || tracked.branch !== branch) return `${otherBranch} Switch it with git -C ${quote(dir)} switch ${quote(branch)}, then run hedge hub here again. Nothing changed.`;
+  const again = `then run hedge hub place ${name} again on the machine you placed the hub from. Nothing changed.`;
+  if (tracked?.branch === branch && tracked.remote !== "origin") return `${otherBranch} Point it at origin with git -C ${quote(dir)} branch --set-upstream-to ${quote(`origin/${branch}`)}, ${again}`;
+  if (tracked?.remote !== "origin" || tracked.branch !== branch) return `${otherBranch} Switch it with git -C ${quote(dir)} switch ${quote(branch)}, ${again}`;
   const [urls, fetchUrls, pushUrls, prefix] = await Promise.all([git(["config", "--get-all", "remote.origin.url"]), git(["remote", "get-url", "--all", "origin"]), git(["remote", "get-url", "--push", "--all", "origin"]), git(["rev-parse", "--show-prefix"])]);
   const [url, ...moreUrls] = urls.ok ? urls.output.split("\n") : [];
   if (!url || moreUrls.length || !fetchUrls.ok || !pushUrls.ok || pushUrls.output !== fetchUrls.output) return `✗ origin in ${dir} pushes to more than one address, or to another address than it fetches from, so hedge hub here cannot tell where the hub would land. Nothing changed.`;
@@ -138,6 +140,10 @@ async function otherPlace(git: GitRunner, dir: string, branch: string, repo: str
   if (repo !== undefined && other !== undefined) return `✗ ${dir} holds the profile ${other}, not ${repo}, so hedge hub here would name the hub in another profile. Nothing changed.`;
   if (!prefix.ok || prefix.output) return `✗ ${dir} is not the top folder of its Git repository, so hedge hub here cannot tell which profile your other machines read. Nothing changed.`;
   return undefined;
+}
+
+function listed(profile: Profile, name: string) {
+  return Array.isArray(profile.devboxes) && profile.devboxes.includes(name);
 }
 
 async function upstreamGuess(git: ReturnType<typeof defaultGit>) {
