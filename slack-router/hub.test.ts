@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { credentialClaims, fingerprintOf, issueCredential } from "./credential.ts";
 import { reactionAdded } from "./fake-slack.ts";
-import { connectPairedHub, createHubKeys, startTestRouter, TestHub, type TestRouter } from "./test-hub.ts";
+import { pendingSocketLimit } from "./hub-connection.ts";
+import { connectPairedHub, createHubKeys, signNonce, startTestRouter, TestHub, type TestRouter } from "./test-hub.ts";
 
 const started: TestRouter[] = [];
 const router = () => {
@@ -56,6 +57,7 @@ describe("a hub reconnects with its credential", () => {
     const thief = await TestHub.connect(one.router.url, { ...(await createHubKeys()), signingKey: owner.keys.signingKey });
     thief.send({ type: "hello", credential, signingKey: owner.keys.signingKey });
     await thief.prove();
+    expect(thief.next()).rejects.toThrow("1008");
     expect((await thief.closed).code).toBe(1008);
   });
 
@@ -64,6 +66,43 @@ describe("a hub reconnects with its credential", () => {
     const hub = await TestHub.connect(one.router.url);
     hub.send({ type: "ack", id: "Ev000000001" });
     expect((await hub.closed).code).toBe(1008);
+  });
+
+  test("a proof that arrives after the minute is refused, even before the sweep runs", async () => {
+    const one = router();
+    const { credential, hub: owner } = await connectPairedHub(one, person);
+    await owner.close();
+    one.clock.advance(30_000);
+    const late = await TestHub.connect(one.router.url, owner.keys);
+    late.send({ type: "hello", credential, signingKey: owner.keys.signingKey });
+    const challenge = await late.nextOf("challenge");
+    one.clock.advance(61_000);
+    late.send({ type: "proof", signature: await signNonce(owner.keys, challenge.nonce) });
+    expect(late.next()).rejects.toThrow("1008");
+    expect((await late.closed).code).toBe(1008);
+  });
+
+  test("a credential that expires between hello and proof gets re-pair", async () => {
+    const one = router();
+    const keys = await createHubKeys();
+    const credential = issueCredential(one.credentialKey, credentialClaims({ ...person, fingerprint: fingerprintOf(keys.signingKey), generation: 1 }, one.clock.now()));
+    one.clock.advance(90 * day - 10_000);
+    const hub = await TestHub.connect(one.router.url, keys);
+    hub.send({ type: "hello", credential, signingKey: keys.signingKey });
+    const challenge = await hub.nextOf("challenge");
+    one.clock.advance(20_000);
+    hub.send({ type: "proof", signature: await signNonce(keys, challenge.nonce) });
+    expect(await hub.next()).toEqual({ type: "re-pair" });
+    expect((await hub.closed).code).toBe(1000);
+  });
+
+  test("past 100 unproven sockets the router refuses another", async () => {
+    const one = router();
+    const pending = await Promise.all(Array.from({ length: pendingSocketLimit }, () => TestHub.connect(one.router.url)));
+    expect(TestHub.connect(one.router.url)).rejects.toThrow("refused");
+    await pending[0]?.close();
+    const after = await TestHub.connect(one.router.url);
+    await Promise.all([after, ...pending].map((hub) => hub.close()));
   });
 
   test("a socket that does not prove itself within a minute is closed", async () => {
@@ -129,10 +168,14 @@ describe("credential renewal", () => {
 
   test("a fresh credential gets no renewal on reconnect", async () => {
     const one = router();
-    const { hub } = await connectPairedHub(one, person);
+    const { hub, credential } = await connectPairedHub(one, person);
+    await hub.close();
+    one.clock.advance(59 * day);
+    const again = await TestHub.connect(one.router.url, hub.keys);
+    expect(await again.reconnect(credential)).toEqual({ type: "ready" });
     const envelope = reactionAdded(person.team, person.user);
     await one.slack.send(envelope);
-    expect(await hub.next()).toMatchObject({ type: "event", id: envelope.event_id });
+    expect(await again.next()).toMatchObject({ type: "event", id: envelope.event_id });
   });
 });
 

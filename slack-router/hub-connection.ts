@@ -5,6 +5,7 @@ import type { createRoutes } from "./routes.ts";
 import { fromBase64Url, parseHubFrame, sendFrame, toBase64Url } from "./wire.ts";
 
 const proofDeadlineMs = 60_000;
+export const pendingSocketLimit = 100;
 
 type Stage =
   | { name: "hello" }
@@ -59,16 +60,19 @@ export function createHubConnections({ credentialKey, now, routes }: HubOptions)
   };
 
   const proof = (socket: HubSocket, stage: Extract<Stage, { name: "challenged" }>, signature: string) => {
-    if (!signs(stage.signingKey, stage.nonce, signature)) return refuse(socket);
-    if (routes.activate(stage.claims, stage.claims.generation, socket) === "superseded") return end(socket, "superseded");
-    socket.data.stage = { name: "ready", claims: stage.claims };
-    sendFrame(socket, { type: "ready" });
-    renewIfDue(socket);
-    routes.replay(stage.claims, socket);
+    if (now() - socket.data.openedAt >= proofDeadlineMs || !signs(stage.signingKey, stage.nonce, signature)) return refuse(socket);
+    if (stage.claims.expiresAt <= now()) return end(socket, "re-pair");
+    const greet = () => {
+      socket.data.stage = { name: "ready", claims: stage.claims };
+      sendFrame(socket, { type: "ready" });
+      renewIfDue(socket);
+    };
+    if (routes.attach(stage.claims, stage.claims.generation, socket, greet) === "superseded") end(socket, "superseded");
   };
 
   return {
     socketData: (): HubSocketData => ({ stage: { name: "hello" }, openedAt: now() }),
+    hasRoomForAnother: () => [...open].filter((socket) => socket.data.stage.name !== "ready").length < pendingSocketLimit,
     handlers: {
       open(socket: HubSocket) {
         open.add(socket);

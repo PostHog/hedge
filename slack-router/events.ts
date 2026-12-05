@@ -37,7 +37,7 @@ export function createSlackEvents({ signingSecret, now, counts, routes }: Events
     if (isDuplicate(id)) return counts.duplicate();
     counts.received(event.type);
     if (!routedTypes.has(event.type) || typeof event.user !== "string") return;
-    routes.deliver({ team, user: event.user }, { id, team, event });
+    routes.deliver(event.user, { type: "event", id, team, event });
   };
 
   return {
@@ -48,6 +48,7 @@ export function createSlackEvents({ signingSecret, now, counts, routes }: Events
       if (!isRecord(envelope)) return new Response(null, { status: 400 });
       if (envelope.type === "url_verification" && typeof envelope.challenge === "string") return Response.json({ challenge: envelope.challenge });
       if (envelope.type === "event_callback") receive(envelope);
+      if (envelope.type === "app_rate_limited") counts.slackRateLimited();
       return new Response(null, { status: 200 });
     },
     sweep: forgetOld,

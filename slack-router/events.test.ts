@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { appMention, reactionAdded, slackSignature } from "./fake-slack.ts";
-import { connectPairedHub, startTestRouter } from "./test-hub.ts";
+import { startRouter } from "./router.ts";
+import { connectPairedHub, startTestRouter, testClock } from "./test-hub.ts";
 
 const started: ReturnType<typeof startTestRouter>[] = [];
-const router = () => {
-  const one = startTestRouter();
+const router = (settings?: Parameters<typeof startTestRouter>[0]) => {
+  const one = startTestRouter(settings);
   started.push(one);
   return one;
 };
@@ -113,10 +114,10 @@ describe("routing Slack's events to hubs", () => {
     expect((await one.slack.send(envelope)).status).toBe(200);
     expect(one.logs).toEqual([]);
     one.clock.advance(60 * 60_000);
-        expect(one.logs.map((line) => JSON.parse(line))).toEqual([{ hour: "2026-12-05T10:00:00.000Z", received: { reaction_added: 1 }, duplicates: 0, routed: 0, replayed: 0, dropped: 1 }]);
+        expect(one.logs.map((line) => JSON.parse(line))).toEqual([{ hour: "2026-12-05T10:00:00.000Z", received: { reaction_added: 1 }, duplicates: 0, routed: 0, replayed: 0, dropped: 1, expired: 0, slackRateLimited: 0 }]);
   });
 
-  test("the hourly log holds counts per event type and nothing from the events, unacked events expiring as dropped", async () => {
+  test("the hourly log holds counts per event type and nothing from the events, unacked events counted as expired", async () => {
     const one = router();
     const { hub } = await connectPairedHub(one, { team: "T0000000001", user: "U0000000001" });
     const reaction = reactionAdded("T0000000001", "U0000000001");
@@ -128,7 +129,46 @@ describe("routing Slack's events to hubs", () => {
     await hub.next();
         expect(one.logs).toEqual([]);
     one.clock.advance(60 * 60_000);
-        expect(one.logs.map((line) => JSON.parse(line))).toEqual([{ hour: "2026-12-05T10:00:00.000Z", received: { reaction_added: 1, app_mention: 1, message: 1 }, duplicates: 1, routed: 2, replayed: 0, dropped: 2 }]);
+        expect(one.logs.map((line) => JSON.parse(line))).toEqual([{ hour: "2026-12-05T10:00:00.000Z", received: { reaction_added: 1, app_mention: 1, message: 1 }, duplicates: 1, routed: 2, replayed: 0, dropped: 0, expired: 2, slackRateLimited: 0 }]);
     expect(one.logs.join("\n")).not.toMatch(/T000|U000|Ev0|C000/);
+  });
+
+  const rollsOverWith = async (inNewHour: Record<string, unknown>) => {
+    const one = router({ start: Date.parse("2026-12-05T10:59:30Z") });
+    await one.slack.send(reactionAdded("T0000000001", "U0000000001"));
+    one.clock.advance(45_000);
+    await one.slack.send(inNewHour);
+    return one.logs.map((line) => JSON.parse(line));
+  };
+  const finishedHour = { hour: "2026-12-05T10:00:00.000Z", received: { reaction_added: 1 }, duplicates: 0, routed: 0, replayed: 0, dropped: 1, expired: 0, slackRateLimited: 0 };
+
+  test("an event in a new hour opens that hour's count before the sweep runs", async () => {
+    expect(await rollsOverWith(appMention("T0000000001", "U0000000001"))).toEqual([finishedHour]);
+  });
+
+  test("a rate-limit notice in a new hour opens that hour's count before the sweep runs", async () => {
+    expect(await rollsOverWith({ type: "app_rate_limited", token: "unused", team_id: "T0000000001", minute_rate_limited: 1764932400, api_app_id: "A0000000001" })).toEqual([finishedHour]);
+  });
+
+  test("Slack's rate-limit notice is counted", async () => {
+    const one = router();
+    expect((await one.slack.send({ type: "app_rate_limited", token: "unused", team_id: "T0000000001", minute_rate_limited: 1518467820, api_app_id: "A0000000001" })).status).toBe(200);
+    one.clock.advance(60 * 60_000);
+    expect(JSON.parse(one.logs[0] ?? "{}")).toMatchObject({ slackRateLimited: 1, received: {} });
+  });
+});
+
+describe("starting the router", () => {
+  const options = (overrides: { signingSecret?: string; credentialKey?: string }) => {
+    const clock = testClock(Date.parse("2026-12-05T10:00:00Z"));
+    return { signingSecret: ["test", "signing", "secret"].join("-"), credentialKey: ["test", "credential", "key", "of", "enough", "length"].join("-"), now: clock.now, every: clock.every, log: () => {}, ...overrides };
+  };
+
+  test("an empty signing secret stops the start", () => {
+    expect(() => startRouter(options({ signingSecret: "" }))).toThrow("signing secret");
+  });
+
+  test("a credential key under 32 characters stops the start", () => {
+    expect(() => startRouter(options({ credentialKey: "x".repeat(31) }))).toThrow("credential key");
   });
 });
