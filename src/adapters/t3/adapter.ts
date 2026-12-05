@@ -1,5 +1,6 @@
 import { existsSync, statSync } from "node:fs";
 import { userInfo } from "node:os";
+import { isAbsolute } from "node:path";
 import type { Finding, Plan } from "../../pack/types.ts";
 import type { Adapter, AdapterResult } from "../../reconciler/apply.ts";
 import type { T3Tasks } from "../jobs/adapter.ts";
@@ -8,6 +9,7 @@ import { withLock } from "../provider-config/store.ts";
 import { skipOtherHome, spawnRunner, type CommandRunner } from "../run.ts";
 import type { T3Rpc, T3Server } from "./port.ts";
 import { onUserBus, reconcileClaudeToken, reconcileService, reconcileTimeZone, timeZoneSetting, type Environment, type Wait } from "./service.ts";
+import { appLauncherRefusal, appLauncherState, launcherRefusal, t3Command } from "./launcher.ts";
 import { reconcileScripts, settingProblems, waitingScripts } from "./scripts.ts";
 import { localT3Server } from "./session.ts";
 import { reconcileSettings, settingsFields, settingsTarget } from "./settings.ts";
@@ -36,6 +38,8 @@ export function t3Adapter(options: T3Options = {}): T3Adapter {
       const result: AdapterResult = { actions: [], findings: [] };
       const skipped = await skipOtherHome("t3", "T3 Code", home, options);
       if (skipped) return skipped;
+      const launcher = plan.os === "darwin" ? appLauncherState(home) : undefined;
+      if (launcher && "problem" in launcher && launcher.problem !== "missing") return { actions: [], findings: [finding("home", `${launcherRefusal(launcher)}.`, "human")] };
       const reconcile = async () => {
         const settings = { adopt, dryRun, outage: sourceOutage(plan) };
         const seeded = !(await server.answering(home));
@@ -43,10 +47,10 @@ export function t3Adapter(options: T3Options = {}): T3Adapter {
         if (plan.os === "linux") await reconcileTimeZone(run, home, String(plan.settings[timeZoneSetting] ?? "").trim(), dryRun, result, options.zoneInfo);
         if (plan.os === "linux") await reconcileService(run, wait, user, dryRun, result);
         if (plan.os === "linux") await reconcileClaudeToken(run, home, options.env ?? process.env, dryRun, result);
-        result.findings.push(...settingProblems(plan));
+        result.findings.push(...settingProblems(plan), ...unanchoredProjects(plan, home));
         if (!(await server.answering(home))) {
           if (!seeded) merge(result, await reconcileSettings(plan, home, settings));
-          const waiting = [...new Set(taskProjects(plan).map((item) => item.path))];
+          const waiting = [...new Set(taskProjects(plan).map((item) => item.path))].filter((path) => anchored(plan, home, path));
           if (waiting.length) result.findings.push(finding("projects", `T3 Code is not running, so ${waiting.join(", ")} ${waiting.length === 1 ? "waits to be added as a project" : "wait to be added as projects"}. The next hedge apply after T3 Code starts adds ${waiting.length === 1 ? "it" : "them"}.`, "apply"));
           result.findings.push(...waitingScripts(plan));
           return result;
@@ -91,9 +95,16 @@ function scriptProjects(plan: Plan, home: string): Wanted[] {
   return (plan.t3ProjectScripts ?? []).flatMap((script) => script.projects.filter(folder).map((path) => ({ path, owners: [{ who: `the ${script.pack} pack's ${script.name} script`, off: switchOf(script) }] })));
 }
 
+const anchored = (plan: Plan, home: string, path: string) => plan.os !== "darwin" || isAbsolute(expandHome(home, path).trimStart());
+
+function unanchoredProjects(plan: Plan, home: string): Finding[] {
+  const paths = new Set(taskProjects(plan).map((item) => item.path).filter((path) => !anchored(plan, home, path)));
+  return [...paths].map((path) => finding(`project:${path}`, `On a Mac, Hedge adds a T3 project only from an absolute path or one under ~/, and ${path} is neither, so Hedge does not add it.`, "human"));
+}
+
 function wantedProjects(plan: Plan, home: string): Wanted[] {
   const byFolder = new Map<string, Wanted>();
-  for (const item of [...taskProjects(plan), ...scriptProjects(plan, home)]) {
+  for (const item of [...taskProjects(plan), ...scriptProjects(plan, home)].filter((item) => anchored(plan, home, item.path))) {
     const key = realPath(expandHome(home, item.path));
     byFolder.set(key, { path: item.path, owners: [...(byFolder.get(key)?.owners ?? []), ...item.owners] });
   }
@@ -115,14 +126,17 @@ async function reconcileProjects(rpc: T3Rpc, plan: Plan, home: string, run: Comm
       result.findings.push(finding(`project:${path}`, `T3 Code needs the project ${path}.`, "apply"));
       continue;
     }
-    const added = await run(["t3", "project", "add", expandHome(home, path)]);
+    const added = await run(t3Command(home, plan.os, ["project", "add", expandHome(home, path)]));
     if (added.code === 0) {
       result.actions.push({ target: `t3 project ${path}`, operation: "create" });
       result.findings.push(addedNote(path, owners));
-    } else if (added.code === 127) result.findings.push(finding(`project:${path}`, `Hedge cannot run t3 to add the project ${path}. Add the folder as a project in T3 Code, then run hedge apply.`, "human"));
+    } else if (added.code === 127) result.findings.push(finding(`project:${path}`, cannotRun(path, plan.os === "darwin" ? appLauncherRefusal(home) : undefined), "human"));
     else result.findings.push(finding(`project:${path}`, `T3 Code did not add the project ${path} (exit ${added.code}). Check that the folder exists, then run hedge apply.`, "apply"));
   }
 }
+
+const cannotRun = (path: string, refusal: string | undefined) =>
+  refusal ? `Hedge cannot add the T3 project ${path}. ${refusal}` : `Hedge cannot run t3 to add the project ${path}. Add the folder as a project in T3 Code, then run hedge apply.`;
 
 async function checkLinks(rpc: T3Rpc, result: AdapterResult) {
   let links: Link[];

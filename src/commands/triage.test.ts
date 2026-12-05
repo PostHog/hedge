@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { afterAll, afterEach, describe, expect, test } from "bun:test";
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { main } from "../cli.ts";
 import type { CommandRunner } from "../adapters/run.ts";
@@ -51,14 +52,33 @@ const secretParts = (leaked: ReturnType<typeof secrets>) => Object.values(leaked
 
 type Sent = { command: string[]; input?: string };
 
+function writeScript(path: string, body: string) {
+  mkdirSync(join(path, ".."), { recursive: true, mode: 0o755 });
+  writeFileSync(path, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+}
+
+const appLauncherPrinting = (home: string, line: string) => writeScript(join(home, ".t3/bin/t3"), `echo "${line}"`);
+
+const hostBin = mkdtempSync(join(tmpdir(), "host-bin-"));
+writeScript(join(hostBin, "t3"), 'echo "t3 9.9.9 on the host PATH"');
+afterAll(() => rmSync(hostBin, { recursive: true, force: true }));
+const hostPath = `${hostBin}:/usr/bin:/bin`;
+
+async function onShell(command: string[], path: string) {
+  const child = Bun.spawn(command, { env: { PATH: path }, stdout: "pipe", stderr: "pipe" });
+  const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+  return { code, stdout, stderr };
+}
+
 function capture(sent: Sent[], gh: { code: number; stdout: string; stderr?: string } = { code: 0, stdout: "https://github.com/PostHog/hedge/issues/999\n" }): CommandRunner {
-  const versions: Record<string, string> = { t3: "t3 0.0.42\n", claude: "2.1.300 (Claude Code)\n", codex: "codex-cli 0.170.0\n", gh: "gh version 2.80.0 (2026-10-01)\nhttps://github.com/cli/cli/releases/tag/v2.80.0\n" };
+  const versions: Record<string, string> = { claude: "2.1.300 (Claude Code)\n", codex: "codex-cli 0.170.0\n", gh: "gh version 2.80.0 (2026-10-01)\nhttps://github.com/cli/cli/releases/tag/v2.80.0\n" };
   return async (command, options = {}) => {
     sent.push({ command, ...(options.input === undefined ? {} : { input: options.input }) });
     if (command[0] === "gh" && command[1] === "issue") return gh;
     if (command[0] === "git" && command.includes("user.name")) return { code: 0, stdout: "Nora Quill\n" };
     if (command[0] === "git" && command.includes("describe")) return { code: 0, stdout: "v1.4.0-3-gabc1234\n" };
     if (command[0] === "git" && command.includes("get-url")) return { code: 0, stdout: "https://github.com/nora/team-dotfiles.git\n" };
+    if (command[0] === "/bin/sh" || command[0] === "t3") return await onShell(command, hostPath);
     const version = versions[command[0]!];
     return version ? { code: 0, stdout: version } : { code: 1, stdout: "", stderr: "not found" };
   };
@@ -66,6 +86,7 @@ function capture(sent: Sent[], gh: { code: number; stdout: string; stderr?: stri
 
 /** A machine whose last setup failed, with secrets and private names in its transcript and errors. */
 function failedMachine(home: string, leaked = secrets()) {
+  appLauncherPrinting(home, "t3 0.0.42");
   const profileDir = join(home, "profile");
   mkdirSync(profileDir, { recursive: true });
   writeFileSync(join(profileDir, "hedge.json"), JSON.stringify({ schema: 1, engine: { repo: "PostHog/hedge", ref: "v1", channel: "release" }, sources: [{ name: "team", repo: "secret-org/team-packs", ref: "main" }], packs: ["pull-requests", "team"], plan: "both", settings: { "memory.repo": "nora/agent-notes" }, workflows: {}, hub: "hub-big-box", devboxes: ["node-west-7"] }));
@@ -182,6 +203,34 @@ const refusal = "Hedge cannot prove this report holds no private names, so it sa
 const teamSource = { name: "acme-tools", repo: "acme/acme-tools", ref: "main" };
 
 describe("hedge triage", () => {
+  test("on a Mac, names the version of the T3 Code app's t3 in ~/.t3/bin, never a t3 on PATH", async () => {
+    const withApp = temp.make("home-");
+    failedMachine(withApp);
+    appLauncherPrinting(withApp, "t3 0.0.77 from the app");
+    const found = await triage(withApp, [], ["", "3"]);
+    expect(found.output).toContain("- T3 Code: t3 0.0.77 from the app");
+    expect(found.output).not.toContain("9.9.9");
+    const withoutApp = temp.make("home-");
+    failedMachine(withoutApp);
+    rmSync(join(withoutApp, ".t3"), { recursive: true });
+    const missing = await triage(withoutApp, [], ["", "3"]);
+    expect(missing.output).toContain("- T3 Code: T3 Code's t3 command is not in ~/.t3/bin. Open the T3 Code app once, so it writes its t3 command there.");
+    expect(missing.output).not.toContain("9.9.9");
+    const failing = temp.make("home-");
+    failedMachine(failing);
+    writeScript(join(failing, ".t3/bin/t3"), 'echo "fatal: cannot reach git@github.com:acme/private-plans.git" >&2; exit 127');
+    const quiet = await triage(failing, [], ["", "3"]);
+    expect(quiet.output).toContain("- T3 Code: not found");
+    expect(quiet.output).not.toContain("private-plans");
+    const shared = temp.make("home-");
+    failedMachine(shared);
+    appLauncherPrinting(shared, "t3 0.0.66 that another account wrote");
+    chmodSync(join(shared, ".t3/bin"), 0o775);
+    const untrusted = await triage(shared, [], ["", "3"]);
+    expect(untrusted.output).toContain("- T3 Code: Hedge runs no ~/.t3/bin/t3, because other accounts can write ~/.t3/bin and could change what Hedge runs. Make it writable only by its owner, such as with chmod go-w ~/.t3/bin.");
+    expect(untrusted.output).not.toContain("0.0.66");
+  });
+
   test("shows what went wrong, the failed step, versions, doctor and the transcript, with every secret and name removed, and saves it on ↵", async () => {
     const home = temp.make("home-");
     const leaked = failedMachine(home);

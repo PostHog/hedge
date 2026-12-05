@@ -131,10 +131,13 @@ manages that home as the account's own.
    request's head commit.
 3. Each run starts from a controlled `PATH`: the home's `~/.proof/bin`, then
    `/usr/bin:/bin:/usr/sbin:/sbin`. This `PATH` holds no `gh`, so `get.sh`
-   installs `gh` from its pinned release into `~/.local/bin`. `~/.proof/bin`
-   holds only a stand-in `t3`, because setup checks for `t3` before the
-   GitHub sign-in. The stand-in writes each call to
-   `~/.proof/t3-calls`. `check_t3_app` removes that stand-in.
+   installs `gh` from its pinned release into `~/.local/bin`. No `t3` is
+   on this `PATH`. Each home gets a stand-in for the T3 Code app's launcher
+   at `~/.t3/bin/t3`, because setup checks for it before the GitHub
+   sign-in. The stand-in writes each call to `~/.proof/t3-calls`, with the
+   `T3CODE_HOME` and `VITE_DEV_SERVER_URL` it gets and the folder it runs
+   in. It also makes the state folder of the T3 home it gets, as T3 Code
+   does. `check_t3_app` removes `~/.t3`.
 4. The newcomer runs
    `curl -fsSL <get.sh> | sh -s -- -- --non-interactive --preset everyday --plan both`.
    Setup stops at the GitHub sign-in with its instruction. The installed
@@ -168,8 +171,19 @@ manages that home as the account's own.
    folder of an earlier Fleet, and runs the one-liner once more. It must exit
    1 with the Fleet stop and change no file, LaunchAgent, or launchd switch
    of Hedge.
-8. It calls `check_update_track` in the same home. It adds a stand-in for
-   the app's launcher at `~/.t3/bin/t3`, which also writes each call to
+8. It calls `check_app_t3` in the same home. With no `t3` on `PATH`, it
+   runs `hedge triage --print` with `T3CODE_HOME` set to another folder and
+   `VITE_DEV_SERVER_URL` set. Triage must exit 0 and name the stand-in's
+   version after a call of `~/.t3/bin/t3 --version`. Every call must run
+   from `/`, with `T3CODE_HOME` set to `~/.t3` and no dev server. The other
+   folder must stay absent.
+   Then it calls `check_untrusted_app_t3` in the same home. It makes
+   `~/.t3/bin` writable by the group, and then `~/.t3/bin/t3` writable by
+   other accounts, and runs `hedge triage --print` each time. Triage must
+   exit 0, name the path with the `chmod go-w` line, and call no
+   `~/.t3/bin/t3`. It removes the write bits after each run.
+   Then it calls `check_update_track` in the same home. It adds a stand-in
+   `t3` on `PATH` next to the app's launcher, both writing each call to
    `~/.proof/t3-calls`, and runs `hedge agent-update`, the nightly job's
    command. The command must say that the T3 Code app updates itself and
    call neither `t3`. Setup and its reruns must have written no
@@ -186,10 +200,10 @@ manages that home as the account's own.
    over the old record.
 9. It calls `check_t3_app` and `check_first_run`. Each starts from a new
    home of its own with `fresh_home`, which first boots out the jobs the
-   homes before it loaded. `check_t3_app` takes the stand-in `t3` off
-   `PATH`, links the `gh` that `get.sh` installed, signed out, and runs the
-   installed `hedge setup`. It must stop at its first step with the line to
-   open the T3 Code app once and put its `t3` on `PATH`, and leave no
+   homes before it loaded. `check_t3_app` removes the home's `~/.t3`,
+   links the `gh` that `get.sh` installed, signed out, and runs the
+   installed `hedge setup` with no `t3` on `PATH`. It must stop at its first
+   step with the line to open the T3 Code app once, and leave no
    `~/.local/bin/t3` and no `~/.t3`.
    `check_first_run` signs in to the sandbox GitHub account, which has no
    profile repo yet, and puts a signed-in stand-in `claude` on the `PATH`,

@@ -73,10 +73,66 @@ On every other Mac, it does the tools step:
 
 Then it installs the engine, puts `hedge` on the login shell's `PATH`, and
 starts `hedge setup`. With `SHELL` empty, a Mac takes zsh, the Mac default,
-so the `PATH` line goes into `~/.zprofile`. It installs no `t3`, so setup
-needs a `t3` on `PATH` already. Without one, setup stops and says to open
-the T3 Code app once, which writes its `t3` to `~/.t3/bin`, and to put
-`~/.t3/bin` on `PATH`.
+so the `PATH` line goes into `~/.zprofile`. It installs no `t3`.
+
+On a Mac, Hedge talks to one T3 home: `~/.t3`, the folder whose
+`userdata/server-runtime.json` it reads. It runs the T3 Code app's own
+`t3`, `~/.t3/bin/t3`, which the app writes when it opens, and never a `t3`
+on `PATH`. It runs it from `/`, with `T3CODE_HOME` set to the real path of
+`~/.t3` and without `VITE_DEV_SERVER_URL`, so a launcher written for another T3 home, a
+T3 home the session sets, or the `.t3` of a Git worktree still reaches the
+T3 Code in `~/.t3`. Setup, the T3 adapter, `hedge triage`, and the devbox
+flows all run `t3` this way. The session with T3 Code's server issues and
+revokes its token with the same T3 home. Other commands that Hedge runs and
+reads the output of drop the session's `T3CODE_HOME` and
+`VITE_DEV_SERVER_URL`, and keep `HOME` set, so a read of `~/.t3/userdata`
+finds this home. Commands that Hedge runs in the terminal, or starts in the
+background, keep the session's environment as it is. A `t3` among them still
+runs pinned as above.
+
+Before each run, Hedge checks the launcher and every folder on its way, by
+the real path of the home:
+
+- `~/.t3`, `~/.t3/bin` and `~/.t3/bin/t3` are not links. `~/.t3` and
+  `~/.t3/bin` are folders, and `~/.t3/bin/t3` is a regular file that its
+  owner may run.
+- The home, `~/.t3`, `~/.t3/bin` and `~/.t3/bin/t3` belong to the account
+  that Hedge runs as. So `sudo` with your `HOME` runs no `t3`.
+- None of them is writable by the group or by other accounts.
+- Each folder above the home belongs to root or to the account that Hedge
+  runs as, and is not writable by the group or by other accounts. The one
+  exception is a folder that root owns with the sticky bit set, such as
+  `/tmp`: there, only the owner of an entry can remove or rename it.
+
+When a check fails, Hedge runs no `t3`. Setup's first step stops, and
+`hedge apply` and `hedge triage` show the same line:
+
+- Without a `~/.t3/bin/t3` that its owner may run, the line says to open
+  the T3 Code app once.
+- For a link, it names the link and says to report it, since Hedge does not
+  support a linked T3 home.
+- For a file or folder of another account, it names the path and says to run
+  Hedge as yourself, not with `sudo`.
+- For a file or folder that others can write, it names the path and says to
+  make it writable only by its owner, such as with `chmod go-w <path>`.
+
+`hedge apply` then changes no T3 Code state. A missing launcher stops only
+the project adds.
+
+These checks read only the POSIX owner and mode bits. They do not read
+macOS access control lists (ACLs), so an ACL that lets another account write
+one of these paths passes the checks. They also trust what the volume
+reports, so a volume that ignores ownership passes too. Your own account,
+and root, can still change the launcher between the check and the run.
+Linux runs the `t3` on `PATH`, as before, without these checks.
+
+Hedge runs the launcher from `/`, so on a Mac it adds a T3 project only from
+an absolute path or one under `~/`, as pack scripts name theirs. It names any
+other path and does not add it.
+
+**Code.** `t3Command` and `appLauncherState` in
+`src/adapters/t3/launcher.ts`, `localMachine` in `src/setup/commands.ts`,
+and `t3ServerOn` in `src/adapters/t3/session.ts`.
 
 `-- --dry-run` works as on Linux: it does the tools step,
 installs the engine and its packages, and the `PATH` line in the login
