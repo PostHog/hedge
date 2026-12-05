@@ -377,6 +377,18 @@ describe("the exchange with Slack", () => {
     expect(one.logs.join("\n")).not.toContain("U00000000");
   });
 
+  test("a sign-in counts signedIn in the hour its page showed the words, and paired in the hour the hub typed them", async () => {
+    const one = router();
+    one.clock.advance(60 * 60_000 - 5_000);
+    const { hub, state } = await registeredHub(one);
+    const { code } = await signIn(one, state);
+    one.clock.advance(10_000);
+    hub.typeCode(code);
+    expect((await hub.next()).type).toBe("paired");
+    one.clock.advance(60 * 60_000);
+    expect(one.logs.map((line) => JSON.parse(line).signIns)).toEqual([{ signedIn: 1 }, { paired: 1 }]);
+  });
+
   test("the hourly counts name a declined sign-in, a code Slack did not confirm, other scopes and Slack's 429", async () => {
     const one = router();
     expect((await callback(one, { error: "access_denied", state: (await registeredHub(one)).state })).status).toBe(400);

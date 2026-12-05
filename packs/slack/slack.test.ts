@@ -1052,7 +1052,7 @@ describe("hedge slack-trigger manifest, check, and launch", () => {
     const child = Bun.spawn([process.execPath, join(repoRoot, "slack-router", "manifest.ts"), "https://router.example"], { stdout: "pipe", stderr: "pipe" });
     const [exit, stdout] = await Promise.all([child.exited, new Response(child.stdout).text()]);
     expect(exit).toBe(0);
-    expect(JSON.parse(stdout).oauth_config.scopes.user).toEqual(manifest("Nora Example").oauth_config.scopes.user);
+    expect(JSON.parse(stdout).oauth_config.scopes.user.toSorted()).toEqual(manifest("Nora Example").oauth_config.scopes.user.toSorted());
   });
 
   test("takes slack.emoji with or without colons, and keeps names such as +1", async () => {
