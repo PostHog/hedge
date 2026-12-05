@@ -485,7 +485,7 @@ async function layersOf(target: MergeTarget, io: GateIO): Promise<Layer[]> {
 const sameRepo = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 function sharedResults(events: LedgerEvent[], layer: Layer): GateResult[] {
-  return events.flatMap((event) => event.type === "gate" && sameRepo(event.repository, layer.repository) && event.pr === layer.pr && event.commit === layer.head && (event.base === undefined || event.base === layer.baseSha)
+  return events.flatMap((event) => (event.type === "gate" || event.type === "carried-gate" && event.base === layer.baseSha) && sameRepo(event.repository, layer.repository) && event.pr === layer.pr && event.commit === layer.head
     ? [{ passed: event.passed, at: Date.parse(event.at), ...event.onEnd === true ? { onEnd: true as const } : {}, ...isTextList(event.agentGaps) ? { agentGaps: event.agentGaps } : {}, ...isTextList(event.seenGaps) ? { seenGaps: event.seenGaps } : {} }] : []);
 }
 

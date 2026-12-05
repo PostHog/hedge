@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { mergeGate } from "../../guards/hooks/merge-gate.ts";
 import { checkout, cleanFixtures, fakeModel, graded, inMode, inRepoMode, type Checkout } from "./proof-testing.ts";
@@ -175,7 +175,7 @@ test("a rebase carries a regular file whose name looks like a submodule entry", 
   expect((await pr.hedge("gate")).output).toContain(rebaseCarry(read));
 });
 
-test("a panel retry that captured another diff keeps the diff the finished lenses read, so a rebase carries nothing", async () => {
+test("a panel whose finished lenses read another diff than its retry carries nothing across a rebase", async () => {
   const pr = await checkout();
   inMode(pr, "full");
   await commitFile(pr, "feature.ts", lines(30));
@@ -187,22 +187,25 @@ test("a panel retry that captured another diff keeps the diff the finished lense
   await commitFile(pr, "feature.ts", lines(30, { 15: "greet" }));
   await pr.hedge("require", "--none", "--reason", "fixture");
   const answer = join(pr.home, "reviewer-answer");
+  const prompts = join(pr.home, "reviewer-prompts");
+  mkdirSync(prompts);
   writeFileSync(answer, "FINDINGS:\n(none)\nCOVERED: feature.ts\n");
-  pr.env.HEDGE_PROOF_REVIEWER = `prompt=$(cat); case "$prompt" in *"hostile caller"*) echo "Looks fine to me." ;; *) cat "${answer}" ;; esac`;
+  pr.env.HEDGE_PROOF_REVIEWER = `prompt=$(cat); printf '%s' "$prompt" > "${prompts}/$(date +%s%N)"; case "$prompt" in *"hostile caller"*) echo "Looks fine to me." ;; *) cat "${answer}" ;; esac`;
+  const received = () => readdirSync(prompts).sort().map((name) => readFileSync(join(prompts, name), "utf8"));
   const github = join(dirname(pr.home), "github");
   const round = join(pr.pullRequest, "reviews", "1");
   pr.whileGithubReadsPull(`if [ -f "${round}/round.json" ]; then git -C "${pr.repository}" update-ref refs/remotes/origin/stack ${other}; else cp "$0" "${github}/while-reading"; fi`);
   await pr.hedge("review");
   expect((await pr.hedge("review", "--wait")).output).toContain("risk: failed");
-  const narrow = readFileSync(join(round, "diff.patch"), "utf8");
-  expect(narrow).not.toContain("other.ts");
+  const first = received();
+  expect(first.some((prompt) => prompt.includes("+greet") && !prompt.includes("hostile caller"))).toBe(true);
+  expect(first.every((prompt) => !prompt.includes("other.ts"))).toBe(true);
   await pr.git("update-ref", "refs/remotes/origin/stack", stack);
   writeFileSync(answer, "FINDINGS:\n(none)\nCOVERED: feature.ts, other.ts\n");
-  pr.env.HEDGE_PROOF_REVIEWER = `cat > /dev/null; cat "${answer}"`;
+  pr.env.HEDGE_PROOF_REVIEWER = `prompt=$(cat); printf '%s' "$prompt" > "${prompts}/$(date +%s%N)"; cat "${answer}"`;
   await pr.hedge("review");
   expect((await pr.hedge("review", "--wait")).code).toBe(0);
-  expect(readFileSync(join(round, "diff.patch"), "utf8")).toContain("other.ts");
-  expect(readFileSync(join(round, "diff-1.patch"), "utf8")).toBe(narrow);
+  expect(received().slice(first.length).every((prompt) => prompt.includes("hostile caller") && prompt.includes("other.ts"))).toBe(true);
   const reviewed = await pr.git("rev-parse", "HEAD");
   await squashAndRebase(pr, stack, { "hub.ts": "unrelated\n" });
   expect((await pr.hedge("gate")).output).toContain(notReviewed(reviewed));
@@ -293,6 +296,8 @@ test("a gate pass that rests on a rebase carry holds only while the PR keeps the
   const head = await squashAndRebase(pr, stack, { "hub.ts": "unrelated\n" });
   const main = await pr.git("rev-parse", "refs/remotes/origin/main");
   expect((await pr.hedge("gate")).code).toBe(0);
+  const gates = readFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line)).filter((event) => event.commit === head && event.passed === true);
+  expect(gates).toEqual([expect.objectContaining({ type: "carried-gate", base: main })]);
   inRepoMode(pr.home, "full");
   const mergeOn = (baseSha: string) => mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" },
     { home: pr.home, env: { HEDGE_SETTINGS: undefined }, github: { pull: async () => ({ head, base: "main", baseSha, defaultBranch: "main", open: true }), pullFor: async () => undefined } });

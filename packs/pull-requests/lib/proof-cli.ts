@@ -1,5 +1,5 @@
 import { closeSync, existsSync, openSync } from "node:fs";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { askGap, clearFailure, confirmationCaptured, levelLockDirectory, pinnedLevel, pullRequestDirectory, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireChoice, requireNone, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewRecords, roundId, roundQuestion, runOption, saveProof, startReview, stopOption, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity, type ScopeCut } from "./proof.ts";
 import { answerNumbers, earlierAnswers, type FinishedRead } from "./proof-findings.ts";
@@ -1047,14 +1047,6 @@ async function startIdleLenses(directory: string, context: CommandContext) {
   return directory;
 }
 
-async function keepEarlierDiff(directory: string, diff: string) {
-  const earlier = await readFile(join(directory, "diff.patch"), "utf8").catch(() => undefined);
-  if (earlier === undefined || earlier === diff) return;
-  let number = 1;
-  while (existsSync(join(directory, `diff-${number}.patch`))) number++;
-  await rename(join(directory, "diff.patch"), join(directory, `diff-${number}.patch`));
-}
-
 async function panelBriefs(reserved: { directory: string; from?: string }, head: ProofIdentity, lenses: Lens[], rubric: string, context: CommandContext) {
   const { home, cwd, env, run } = context;
   const from = reserved.from!;
@@ -1063,7 +1055,6 @@ async function panelBriefs(reserved: { directory: string; from?: string }, head:
   const settled = (await reviewRecords(home, head)).filter((review) => review.responses).map((review) => `${review.label}:\n${review.responses!.trim()}`).join("\n\n");
   const { files: changedFiles, leftOut, diff } = reviewRange(run, from, head.commit, mergeBase(head, run));
   const diffFile = join(reserved.directory, "diff.patch");
-  await keepEarlierDiff(reserved.directory, diff);
   await writeFile(diffFile, diff, { mode: 0o600 });
   const input = {
     title: pr.title, body: pr.body, base: pr.baseRefName, from, commit: head.commit, diff, diffFile, note: leftOutNote(leftOut), settled,
@@ -1335,7 +1326,7 @@ function unsharedGate(gate: FinalGate, reason: string): FinalGate {
 
 async function shareGateResult(head: ProofIdentity, passed: boolean, startedAt: Date, context: ProofContext, landed: boolean, held: { onEnd?: true; agentGaps?: string[]; seenGaps?: string[]; base?: string } = {}): Promise<Shared | undefined> {
   try {
-    await ledgerOf(context).append({ type: "gate", repository: head.repository, pr: head.pr, commit: head.commit, passed, machine: thisMachine(context.env), at: startedAt.toISOString(), landed, ...passed ? held : {} });
+    await ledgerOf(context).append({ type: passed && held.base ? "carried-gate" : "gate", repository: head.repository, pr: head.pr, commit: head.commit, passed, machine: thisMachine(context.env), at: startedAt.toISOString(), landed, ...passed ? held : {} });
     return passed ? { line: "merge gate: pass recorded in the decision ledger", failed: false } : undefined;
   } catch (failure) {
     const error = String((failure as Error).message ?? failure).split(/[\r\n]/)[0]!;

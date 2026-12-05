@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { wholeDiff } from "./proof-range.ts";
 
@@ -169,8 +169,9 @@ export function samePatchIn(run: Run): SamePatch {
     if (!from || !directory) return false;
     try {
       const whole = wholeDiff((command) => run(["env", "GIT_NO_LAZY_FETCH=1", ...command]), from, commit);
-      const saved = readdirSync(directory).filter((name) => /^diff(-\d+)?\.patch$/.test(name));
-      return saved.includes("diff.patch") && saved.every((name) => readFileSync(join(directory, name), "utf8") === whole);
+      const lenses = join(directory, "lenses");
+      const prompts = existsSync(lenses) ? readdirSync(lenses).filter((name) => name.endsWith(".prompt.md")) : [];
+      return readFileSync(join(directory, "diff.patch"), "utf8") === whole && prompts.every((name) => readFileSync(join(lenses, name), "utf8").includes(`<diff>\n${whole}\n</diff>`));
     } catch { return false; }
   };
   const coveredFrom = (reads: ReviewedRead[], latest: string) => {
