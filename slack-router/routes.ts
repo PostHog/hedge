@@ -15,15 +15,15 @@ export function createRoutes(now: () => number) {
   const routes = new Map<string, Route>();
 
   const takesEvents = (route: Route) => route.socket !== undefined || now() - route.disconnectedAt < graceMs;
+  const isFresh = (outstanding: Outstanding) => now() - outstanding.receivedAt < graceMs;
   const dropExpired = (route: Route) => {
-    route.buffer = route.buffer.filter((outstanding) => now() - outstanding.receivedAt < graceMs);
+    route.buffer = route.buffer.filter(isFresh);
   };
   const sendOutstanding = (route: Route) => {
     const { socket } = route;
     if (!socket || route.waitsForDrain) return;
-    dropExpired(route);
     for (const outstanding of route.buffer) {
-      if (outstanding.sentOn === socket) continue;
+      if (outstanding.sentOn === socket || !isFresh(outstanding)) continue;
       const result = sendFrame(socket, outstanding.frame);
       if (result === "dropped") return;
       outstanding.sentOn = socket;

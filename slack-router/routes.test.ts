@@ -17,4 +17,20 @@ describe("delivery paced by the socket's drain", () => {
     routes.drained(person, socket);
     expect(sent).toEqual(["Ev000000001"]);
   });
+
+  test("an event that reaches ten minutes during a paced send is never sent", () => {
+    let time = Date.parse("2026-12-05T10:00:00Z");
+    const now = () => time;
+    const routes = createRoutes(now);
+    const sent: string[] = [];
+    const socket = { send: (data: string) => { sent.push(JSON.parse(data).id); return sent.length === 1 ? -1 : 1; }, close: () => {} };
+    routes.attach(person, 1, socket, () => {});
+    routes.deliver(person.user, frame("Ev000000001"));
+    routes.deliver(person.user, frame("Ev000000002"));
+    time += graceMs - 1;
+    routes.deliver(person.user, frame("Ev000000003"));
+    const slowSocket = { send: (data: string) => { sent.push(JSON.parse(data).id); time += 1; return 1; }, close: () => {} };
+    routes.attach(person, 1, slowSocket, () => {});
+    expect(sent).toEqual(["Ev000000001", "Ev000000001", "Ev000000003"]);
+  });
 });

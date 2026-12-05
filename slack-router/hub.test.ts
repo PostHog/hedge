@@ -98,7 +98,8 @@ describe("a hub reconnects with its credential", () => {
   test("past 100 unproven sockets the router refuses another", async () => {
     const one = router();
     const pending = await Promise.all(Array.from({ length: 100 }, () => TestHub.connect(one.router.url)));
-    expect((await fetch(new URL("/hub", one.router.url))).status).toBe(503);
+    const upgrade = { connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": Buffer.from("sixteen byte key").toString("base64") };
+    expect((await fetch(new URL("/hub", one.router.url), { headers: upgrade })).status).toBe(503);
     await pending[0]?.close();
     const after = await TestHub.connect(one.router.url);
     await Promise.all([after, ...pending].map((hub) => hub.close()));
