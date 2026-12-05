@@ -3,6 +3,7 @@ import { open } from "node:fs/promises";
 import { arch, release } from "node:os";
 import { join, resolve } from "node:path";
 import type { CommandRunner } from "../adapters/run.ts";
+import { t3Command } from "../adapters/t3/launcher.ts";
 import type { MachineFile, Profile } from "../pack/types.ts";
 import { defaultSources, engineRepo } from "../setup/defaults.ts";
 import { FlagError } from "../setup/flags.ts";
@@ -122,7 +123,7 @@ const cell = (text: string) => text.replace(/\|/g, "\\|").replace(/\n/g, " ");
 async function versionLines(context: TriageContext, profile: Profile | undefined) {
   const os = context.platform === "darwin" ? ["sw_vers", "-productVersion"] : ["sh", "-c", '. /etc/os-release 2>/dev/null && echo "$PRETTY_NAME"'];
   const tools: Array<[string, string[]]> = [
-    ["T3 Code", ["t3", "--version"]],
+    ["T3 Code", t3Command(context.home, context.platform, ["--version"])],
     ["Claude Code", ["claude", "--version"]],
     ["Codex", ["codex", "--version"]],
     ["gh", ["gh", "--version"]],

@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, wri
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { parse as parseToml } from "smol-toml";
 import { main } from "../cli.ts";
+import { appLauncher } from "../adapters/t3/launcher.ts";
 import type { FetchedSource, SourceRef } from "../pack/types.ts";
 import type { ExecResult, Machine } from "./commands.ts";
 import { quote } from "../hub/ssh.ts";
@@ -749,6 +750,10 @@ export async function hedgeSetup(home: string, args: string[], replies: string[]
   const doctored: string[] = [];
   const apply = async (dir: string, skip: string[] = []) => (applied.push(dir), skipped.push(skip), await onApply(dir), 0);
   const doctor = async (dir: string) => (doctored.push(dir), doctorCode);
+  if (platform === "darwin" && box.machine.has("t3") && !existsSync(appLauncher(home))) {
+    mkdirSync(dirname(appLauncher(home)), { recursive: true });
+    writeFileSync(appLauncher(home), "#!/bin/sh\n", { mode: 0o755 });
+  }
   const code = await main(["setup", ...args], { home, engineRoot, platform, print: io.terminal.print, terminal: io.terminal, apply, setup: { machine: box.machine, clock: box.clock, doctor, env: {}, timeZone: "UTC", ...(fetchSource ? { fetchSource } : {}) } });
   return { code, prompts: io.prompts, output: io.output(), applied, skipped, doctored };
 }

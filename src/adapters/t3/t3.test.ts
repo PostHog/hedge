@@ -1560,6 +1560,81 @@ describe("T3 on Linux", () => {
   });
 });
 
+/** The launcher the T3 Code app writes to <its T3 home>/bin/t3, in the shape of T3 Code's own DesktopCliShim. */
+function appLauncherFor(t3HomeDir: string, app: string) {
+  mkdirSync(join(t3HomeDir, "bin"), { recursive: true });
+  writeFileSync(join(t3HomeDir, "bin/t3"), ["#!/bin/sh", `home='${t3HomeDir}'`, 'export T3CODE_HOME="${T3CODE_HOME:-$home}"', `app='${app}'`, 'exec "$app" "$@"', ""].join("\n"), { mode: 0o755 });
+}
+
+/** The app's CLI: it records each call in the T3 home it would talk to, its dev folder when a dev server URL is set. */
+function appCli(dir: string) {
+  const app = join(dir, "T3 Code");
+  writeFileSync(app, ["#!/bin/sh", 'state="$T3CODE_HOME/${VITE_DEV_SERVER_URL:+dev}${VITE_DEV_SERVER_URL:-userdata}"', 'mkdir -p "$state"', 'echo "$*" >> "$state/cli-calls"', ""].join("\n"), { mode: 0o755 });
+  return app;
+}
+
+const calledIn = (folder: string) => (existsSync(join(folder, "cli-calls")) ? readFileSync(join(folder, "cli-calls"), "utf8").trim().split("\n") : []);
+
+function realRunner(env: Record<string, string>): CommandRunner {
+  return async (command) => {
+    if (!Bun.which(command[0]!, { PATH: env.PATH })) return { code: 127, stdout: "" };
+    const child = Bun.spawn(command, { env, stdout: "pipe", stderr: "pipe" });
+    const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+    return { code, stdout, stderr };
+  };
+}
+
+describe("T3 on a Mac", () => {
+  const job = (path: string) => ({ ...loop, task: { ...loop.task!, project: path } });
+  const adapterWith = (run: CommandRunner) => {
+    const server = fakeServer();
+    return t3Adapter({ run, server: server.server, user: "octo", uid: 1000, env: {} });
+  };
+
+  test("adds a project through the T3 Code app's ~/.t3/bin/t3 when no t3 is on PATH", async () => {
+    const home = temp.make("home-");
+    const tools = temp.make("app-");
+    appLauncherFor(join(home, ".t3"), appCli(tools));
+    const report = await apply(plan("darwin", [], [job("~/code")]), { home, adapters: [adapterWith(realRunner({ PATH: "/usr/bin:/bin" }))] });
+    expect(calledIn(join(home, ".t3/userdata"))).toEqual([`project add ${home}/code`]);
+    expect(report.actions).toContainEqual({ target: "t3 project ~/code", operation: "create" });
+  });
+
+  test("keeps a launcher linked from another T3 home, and a T3 home the session leaks, on this home's T3 Code", async () => {
+    const home = temp.make("home-");
+    const other = temp.make("other-");
+    const leaked = temp.make("leaked-");
+    appLauncherFor(join(other, ".t3"), appCli(temp.make("app-")));
+    mkdirSync(join(home, ".t3/bin"), { recursive: true });
+    symlinkSync(join(other, ".t3/bin/t3"), join(home, ".t3/bin/t3"));
+    const run = realRunner({ PATH: "/usr/bin:/bin", T3CODE_HOME: join(leaked, ".t3"), VITE_DEV_SERVER_URL: "http://127.0.0.1:5733" });
+    await apply(plan("darwin", [], [job("~/code")]), { home, adapters: [adapterWith(run)] });
+    expect(calledIn(join(home, ".t3/userdata"))).toEqual([`project add ${home}/code`]);
+    expect(existsSync(join(home, ".t3/dev"))).toBe(false);
+    expect(existsSync(join(other, ".t3/userdata"))).toBe(false);
+    expect(existsSync(join(leaked, ".t3"))).toBe(false);
+  });
+
+  test("without the app's launcher in the home, runs no t3 from PATH and says it cannot add the project", async () => {
+    const home = temp.make("home-");
+    const host = temp.make("host-");
+    writeFileSync(join(host, "t3"), `#!/bin/sh\ntouch '${join(host, "ran")}'\n`, { mode: 0o755 });
+    const report = await apply(plan("darwin", [], [job("~/code")]), { home, adapters: [adapterWith(realRunner({ PATH: `${host}:/usr/bin:/bin` }))] });
+    expect(existsSync(join(host, "ran"))).toBe(false);
+    expect(report.findings).toContainEqual({ id: "t3:project:~/code", pack: "engine", say: "Hedge cannot run t3 to add the project ~/code. Add the folder as a project in T3 Code, then run hedge apply.", repair: "human" });
+  });
+
+  test("on Linux, runs the t3 on PATH as it is, with the T3 home the session has, and reaches no other tool", async () => {
+    const home = temp.make("home-");
+    const host = temp.make("host-");
+    const linuxHome = join(temp.make("t3-home-"), ".t3");
+    writeFileSync(join(host, "t3"), ["#!/bin/sh", '/bin/mkdir -p "$T3CODE_HOME/userdata"', 'echo "$*" >> "$T3CODE_HOME/userdata/cli-calls"', ""].join("\n"), { mode: 0o755 });
+    const run = realRunner({ PATH: host, T3CODE_HOME: linuxHome });
+    await apply(plan("linux", [], [job("~/code")]), { home, adapters: [adapterWith(run)] });
+    expect(calledIn(join(linuxHome, "userdata"))).toEqual(["--version", `project add ${home}/code`]);
+  });
+});
+
 describe("T3 adapter guards", () => {
   test("does nothing outside the user's home when no runner is injected", async () => {
     const home = temp.make("home-");

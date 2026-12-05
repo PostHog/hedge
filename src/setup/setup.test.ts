@@ -46,15 +46,31 @@ describe("hedge setup questions", () => {
     expect(result.skipped).toEqual([["base/codex-cli"], []]);
   });
 
-  test("on a Mac without t3 on PATH, stops at the first step and says to put the T3 Code app's t3 on PATH, though the app wrote it", async () => {
+  test("on a Mac, takes the T3 Code app's t3 in ~/.t3/bin though no t3 is on PATH", async () => {
     const home = temp.make("home-");
     mkdirSync(join(home, ".t3/bin"), { recursive: true });
     writeFileSync(join(home, ".t3/bin/t3"), "#!/bin/sh\n", { mode: 0o755 });
     const result = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home, {}, { missing: ["t3"] }), undefined, 0, "darwin");
+    expect(result.code).toBe(0);
+    expect(result.output).toContain("  ✓ Git, gh, Bun and T3 Code are installed");
+  });
+
+  test("on a Mac without the T3 Code app's t3 in ~/.t3/bin, stops at the first step and says to open the app once", async () => {
+    const home = temp.make("home-");
+    const result = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home, {}, { missing: ["t3"] }), undefined, 0, "darwin");
     expect(result.code).toBe(1);
     expect(result.output).not.toContain("Sign in to GitHub");
-    expect(result.output).toContain("T3 Code's t3 command is not on PATH. Open the T3 Code app once, so it writes its t3 command to ~/.t3/bin, put ~/.t3/bin on your PATH, then run hedge setup again.");
+    expect(result.output).toContain("T3 Code's t3 command is not in ~/.t3/bin. Open the T3 Code app once, so it writes its t3 command there, then run hedge setup again.");
     expect(result.output).not.toContain("get.sh");
+  });
+
+  test("on a Mac, a t3 on PATH does not stand in for an app launcher in ~/.t3/bin that does not run", async () => {
+    const home = temp.make("home-");
+    mkdirSync(join(home, ".t3/bin"), { recursive: true });
+    writeFileSync(join(home, ".t3/bin/t3"), "#!/bin/sh\n", { mode: 0o644 });
+    const result = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home), undefined, 0, "darwin");
+    expect(result.code).toBe(1);
+    expect(result.output).toContain("T3 Code's t3 command is not in ~/.t3/bin.");
   });
 
   test("on Linux, a missing t3 still points to get.sh", async () => {

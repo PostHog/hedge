@@ -8,6 +8,7 @@ import { withLock } from "../provider-config/store.ts";
 import { skipOtherHome, spawnRunner, type CommandRunner } from "../run.ts";
 import type { T3Rpc, T3Server } from "./port.ts";
 import { onUserBus, reconcileClaudeToken, reconcileService, reconcileTimeZone, timeZoneSetting, type Environment, type Wait } from "./service.ts";
+import { t3Command } from "./launcher.ts";
 import { reconcileScripts, settingProblems, waitingScripts } from "./scripts.ts";
 import { localT3Server } from "./session.ts";
 import { reconcileSettings, settingsFields, settingsTarget } from "./settings.ts";
@@ -115,7 +116,7 @@ async function reconcileProjects(rpc: T3Rpc, plan: Plan, home: string, run: Comm
       result.findings.push(finding(`project:${path}`, `T3 Code needs the project ${path}.`, "apply"));
       continue;
     }
-    const added = await run(["t3", "project", "add", expandHome(home, path)]);
+    const added = await run(t3Command(home, plan.os, ["project", "add", expandHome(home, path)]));
     if (added.code === 0) {
       result.actions.push({ target: `t3 project ${path}`, operation: "create" });
       result.findings.push(addedNote(path, owners));
