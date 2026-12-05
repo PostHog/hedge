@@ -118,7 +118,6 @@ export class LedgerBusy extends Error {}
 
 export async function withLedgerLock<T>(home: string, work: (held: LedgerHeld) => Promise<T> | T, sleep: Sleep = Bun.sleep): Promise<T> {
   await checkParents(home, lockRelativePath);
-  await checkParents(home, relativePath);
   mkdirSync(dirname(ledgerLockPath(home)), { recursive: true, mode: 0o700 });
   await checkParents(home, lockRelativePath);
   const lock = await waitLock(ledgerLockPath(home), sleep, ledgerLockWaitMs, ledgerLockPollMs);
