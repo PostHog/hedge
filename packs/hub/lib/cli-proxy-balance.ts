@@ -11,7 +11,7 @@ export { proxyUrl };
 
 export type UsageWindow = { id?: string; utilization: number; resetsAt?: number };
 /** `extraUsage` is true when the account keeps answering past its windows and bills the overage. */
-export type Usage = { fiveHour?: UsageWindow; sevenDay?: UsageWindow; scoped: UsageWindow[]; extraUsage?: boolean };
+export type Usage = { fiveHour?: UsageWindow; sevenDay?: UsageWindow; scoped: UsageWindow[]; extraUsage?: boolean; freePlan?: boolean };
 export type Provider = "claude" | "codex";
 export type Credential = { name: string; authIndex: string; provider: Provider; priority: number; usage?: Usage; quotaCooldown: boolean; blocked: string | false; loginExpired?: true; paused?: true };
 /** `pausedPath` lists the subscriptions the balancer turned off, so it turns on only those again. */
@@ -60,10 +60,15 @@ export function shortId(file: { name?: string; auth_index?: string }): string {
 
 const label = ({ name, authIndex, provider }: Credential) => `${providerNames[provider]} subscription ${shortId({ name, auth_index: authIndex })}`;
 const hasCapacity = (credential: Credential) => quotaStatus(credential) === "available";
-const weeklyReset = ({ usage }: Credential) => usage?.sevenDay?.resetsAt ?? Number.POSITIVE_INFINITY;
+const planTier = ({ usage }: Credential) => (usage?.freePlan ? 1 : 0);
+const monthlyWindow = (usage?: Usage) => usage?.scoped.find((window) => window.id === "monthly");
+const resetTime = ({ provider, usage }: Credential) =>
+  provider === "codex"
+    ? (usage?.sevenDay?.resetsAt ?? monthlyWindow(usage)?.resetsAt ?? usage?.fiveHour?.resetsAt ?? Number.POSITIVE_INFINITY)
+    : (usage?.sevenDay?.resetsAt ?? Number.POSITIVE_INFINITY);
 
 export function priorities(credentials: Credential[]): Map<string, number> {
-  const ladder = credentials.filter(hasCapacity).sort((a, b) => weeklyReset(a) - weeklyReset(b) || a.name.localeCompare(b.name));
+  const ladder = credentials.filter(hasCapacity).sort((a, b) => planTier(a) - planTier(b) || resetTime(a) - resetTime(b) || a.name.localeCompare(b.name));
   return new Map(credentials.map((credential) => {
     const rank = ladder.indexOf(credential);
     return [credential.name, rank === -1 ? 0 : ladder.length - rank];
@@ -131,9 +136,10 @@ export async function balance(options: Balance): Promise<void> {
     if (paused.length !== pausedBefore.size) writeStateFile(options.pausedPath, paused);
   }
   const claude = credentials.filter((credential) => credential.provider === "claude");
+  const codex = credentials.filter((credential) => credential.provider === "codex");
   if (!credentials.length && !(options.dryRun && pause.length)) options.log("The proxy holds no enabled Claude or Codex subscription.");
-  const planned = new Map([...credentials.map((credential) => [credential.name, credential.priority] as const), ...priorities(claude)]);
-  const changed = claude.filter((credential) => !fallbackResumes.has(credential) && planned.get(credential.name) !== credential.priority);
+  const planned = new Map([...priorities(claude), ...priorities(codex)]);
+  const changed = credentials.filter((credential) => !fallbackResumes.has(credential) && planned.get(credential.name) !== credential.priority);
   if (options.dryRun || changed.length || pause.length || credentials.some((credential) => !credential.usage)) {
     for (const credential of credentials) options.log(describe(credential, planned.get(credential.name)!, options.now));
     for (const credential of all.filter((item) => !credentials.includes(item))) options.log(describe(credential, undefined, options.now));
@@ -205,8 +211,8 @@ async function readCodexUsage(call: Call, authIndex: string, account: string | u
     const header = { Authorization: "Bearer $TOKEN$", ...(account ? { "Chatgpt-Account-Id": account } : {}) };
     const response = (await call("api-call", { method: "POST", body: JSON.stringify({ auth_index: authIndex, method: "GET", url: codexUsageUrl, header }) })) as { status_code: number; body: string };
     if (response.status_code !== 200) return undefined;
-    const raw = JSON.parse(response.body) as { rate_limit?: CodexLimit; additional_rate_limits?: { rate_limit?: CodexLimit }[] };
-    const usage: Usage = { scoped: [] };
+    const raw = JSON.parse(response.body) as { plan_type?: unknown; rate_limit?: CodexLimit; additional_rate_limits?: { rate_limit?: CodexLimit }[] };
+    const usage: Usage = { scoped: [], ...(typeof raw.plan_type === "string" && raw.plan_type.trim().toLowerCase() === "free" ? { freePlan: true } : {}) };
     for (const [index, limit] of [raw.rate_limit, ...(raw.additional_rate_limits ?? []).map((item) => item?.rate_limit)].entries()) {
       if (typeof limit?.allowed !== "boolean" || typeof limit.limit_reached !== "boolean" || !limit.primary_window) return undefined;
       for (const value of [limit.primary_window, limit.secondary_window]) {
@@ -258,7 +264,9 @@ function describe(credential: Credential, priority: number | undefined, now: num
   const change = priority === undefined ? (credential.paused ? `priority ${credential.priority}, paused` : `priority ${credential.priority} -> paused`) : credential.paused ? `priority ${credential.priority}, paused -> priority ${priority}` : credential.priority === priority ? `priority ${priority}` : `priority ${credential.priority} -> ${priority}`;
   if (!credential.usage) return `${label(credential)}: ${change}, usage unreadable${credential.loginExpired ? ": its login expired. Sign it in again on the hub; hedge cli-proxy doctor names the command" : ""}`;
   const window = (span: string, value?: UsageWindow) => (value ? `${span} ${value.utilization}% resets in ${value.resetsAt === undefined ? "unknown" : duration(value.resetsAt - now)}` : `${span} unknown`);
-  return `${label(credential)}: ${change}, ${window("7d", credential.usage.sevenDay)}, ${window("5h", credential.usage.fiveHour)}`;
+  const monthly = monthlyWindow(credential.usage);
+  const longWindow = credential.usage.sevenDay || !monthly ? window("7d", credential.usage.sevenDay) : window("30d", monthly);
+  return `${label(credential)}: ${change}, ${longWindow}, ${window("5h", credential.usage.fiveHour)}`;
 }
 
 function duration(milliseconds: number): string {

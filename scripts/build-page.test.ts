@@ -4,8 +4,9 @@ import { join, posix } from "node:path";
 import type { LoadedPack, PackManifest } from "../src/pack/types.ts";
 import { tempDirs } from "../src/testing/git.ts";
 import { spawnAsync } from "../src/testing/spawn.ts";
+import { packFlows } from "../page/flows.ts";
 import { logoMark } from "../page/logo.ts";
-import { firstStart, installPrompt, promptData, startPrompt, toggleSelected, type PageData, type PromptData } from "../page/model.ts";
+import { firstStart, installLine, installPrompt, macLine, promptData, startPrompt, toggleSelected, type PageData, type PromptData } from "../page/model.ts";
 import { buildSite, pageData, type SiteFiles } from "./build-page.ts";
 import { withLessons } from "../src/testing/lessons.ts";
 
@@ -43,6 +44,8 @@ const promptOn = (html: string, id: string) => unescaped(html.match(new RegExp(`
 const t3LinkOn = (html: string, id: string) => unescaped(html.match(new RegExp(`<a class="btn btn-ghost" id="${id}-t3" href="([^"]*)"`))![1]!);
 const carried = (html: string) => JSON.parse(html.match(/<script id="hedge-data" type="application\/json">([\s\S]*?)<\/script>/)![1]!) as PromptData;
 const boxOf = (html: string) => html.match(/<section class="box">[\s\S]*?<\/section>/)![0];
+const stepOf = (html: string, id: string) => html.match(new RegExp(`<li class="step" id="${id}">[\\s\\S]*?</li>\\s*(?=<li class="step"|</ol>)`))![0];
+const growCards = (html: string) => [...html.matchAll(/<li class="grow-card">([\s\S]*?)<\/li>/g)].map((match) => match[1]!);
 
 function localTargets(path: string, html: string) {
   const links = [...html.matchAll(/\s(?:href|src|srcset)="([^"]*)"/g)].map((match) => unescaped(match[1]!));
@@ -55,9 +58,9 @@ function localTargets(path: string, html: string) {
 }
 
 describe("the site build", () => {
-  test("writes one page for the landing, one for the packs, one for every pack, one for the lessons, and one for every lesson", () => {
-    expect(pagesOf(files).map(([path]) => path)).toEqual(["index.html", "packs/index.html", ...data.packs.map((pack) => `packs/${pack.name}/index.html`), "learn/index.html", "learn/tour/index.html"]);
-    expect(data.packs.map((pack) => pack.name)).toEqual(["base", "hub", "pull-requests", "orchestration", "communication", "guards", "memory", "slack", "incident-io", "mcp-gateway", "security"]);
+  test("writes one page for the landing, one for the start route, one for the packs, one for every pack, one for the lessons, and one for every lesson", () => {
+    expect(pagesOf(files).map(([path]) => path)).toEqual(["index.html", "start/index.html", "packs/index.html", ...data.packs.map((pack) => `packs/${pack.name}/index.html`), "learn/index.html", "learn/tour/index.html"]);
+    expect(data.packs.map((pack) => pack.name)).toEqual(["base", "pull-requests", "orchestration", "communication", "guards", "memory", "slack", "incident-io", "mcp-gateway", "security", "hub"]);
   });
 
   test("every link and asset on every page leads to a file of the site, from any folder the site is served under", () => {
@@ -77,59 +80,128 @@ describe("the site build", () => {
     }
   });
 
-  test("the landing page's first screen says that Hedge runs agents in the cloud, not on the Mac, and why", () => {
-    const hero = visibleText(page("index.html").match(/<section class="hero">[\s\S]*?<\/section>/)![0]).replaceAll(" ,", ",");
-    expect(hero).toContain(
-      "Hedge runs your agents in the cloud, not on your Mac. Always on. Agents keep working when you close your Mac or go to sleep. Secure. Agents run on isolated cloud boxes. The sign-ins and tokens of your packs stay on your hub. Your Mac stays clean. With you everywhere. Read and steer every thread from your Mac or your phone. Grows with your work. Add a node when you need more agents at once.",
-    );
+  test("the first screen says Start on your Mac. Grow to any Linux VM., with Get started to the start route and Browse the packs, and the #start anchor of the landing page lands on it", () => {
+    const hero = page("index.html").match(/<section class="hero hero-first" id="start"[^>]*>[\s\S]*?<\/section>/)![0];
+    expect(visibleText(hero.match(/<h1[\s\S]*?<\/h1>/)![0]).trim()).toBe("Start on your Mac. Grow to any Linux VM.");
+    expect([...hero.matchAll(/<a class="btn[^"]*" href="([^"]*)">([^<]*)<\/a>/g)].map((match) => [match[1], match[2]])).toEqual([["start/", "Get started"], ["packs/", "Browse the packs"]]);
+    expect(page("index.html").match(/ id="start"/g)).toHaveLength(1);
   });
 
-  test("the landing page says the first setup runs from T3 Code on the Mac, and that the phone reads and steers once the boxes are linked", () => {
-    const lead = visibleText(page("index.html").match(/<header class="band-head"><p class="eyebrow">Get started<\/p>[\s\S]*?<\/header>/)![0]);
-    expect(lead).toContain("Paste it into T3 Code on your Mac. The first setup runs from there, because it creates the cloud boxes and reaches them over SSH. The agent sets up the cloud boxes, and installs nothing from Hedge on your Mac. Once the boxes are linked, read and steer them from your phone too.");
+  test("no page says that Hedge runs only in the cloud or not on the Mac, in its text, its title, or its description", () => {
+    for (const [path, html] of pagesOf(files)) expect([path, `${html.match(/<head>[\s\S]*?<\/head>/)![0]} ${visibleText(html)}`.match(/in the cloud|not on your Mac|not on my Mac|cloud boxes|a hub and a node/gi)]).toEqual([path, null]);
+    expect(page("index.html")).toContain("<title>PostHog Hedge: start on your Mac, grow to any Linux VM</title>");
+    expect(visibleText(page("index.html").match(/<footer[\s\S]*?<\/footer>/)![0])).toContain("Start on your Mac. Grow to any Linux VM.");
   });
 
-  test("the landing page offers one setup, a hub and a node, with a switch for every default pack, all on, and the Hub pack always on", () => {
-    const html = page("index.html");
-    expect(html.match(/<section class="box">/g)).toHaveLength(1);
-    const switches = [...boxOf(html).matchAll(/<input type="checkbox" role="switch" class="switch" name="([^"]+)"[^>]*?( checked)?>/g)].map((match) => [match[1], Boolean(match[2])]);
+  test("three cards say how Hedge grows: start on your Mac, add any Linux VM over SSH, and add a hub", () => {
+    const cards = growCards(page("index.html")).map((card) => visibleText(card).trim().replace(/ ([.,])/g, "$1"));
+    expect(cards).toHaveLength(3);
+    expect(cards[0]).toStartWith("Today Start on your Mac Download T3 Code and paste one prompt.");
+    expect(cards[0]).toContain("hands you a first prompt for your project.");
+    expect(cards[1]).toStartWith("When you need always-on Add any Linux VM Add any Linux machine you reach over SSH: AWS, Hetzner, a cloud workspace, or a box at home. It needs x86_64 or arm64, systemd with lingering on, and a user that is not root.");
+    expect(cards[2]).toStartWith("For many machines Add a hub Make one always-on Linux VM your hub with hedge hub here.");
+  });
+
+  test("a card marks each part that is not live yet, in plain words, and the first card has none", () => {
+    const marks = growCards(page("index.html")).map((card) => [...card.matchAll(/<p class="not-yet">([\s\S]*?)<\/p>/g)].map((mark) => visibleText(mark[1]!).trim()));
+    expect(marks).toEqual([[], ["Not live yet adding a Mac over SSH."], ["Not live yet a Mac as the hub, and moving the hub to another machine."]]);
+  });
+
+  test("the landing page plays the first lesson in place, with its poster and English captions, and links its page and all lessons", () => {
+    const band = page("index.html").match(/<section class="band band-ink" id="watch"[\s\S]*?<\/section>/)![0];
+    expect(visibleText(band.match(/<header[\s\S]*?<\/header>/)![0]).trim()).toStartWith("See how Hedge works · 3 min The tour");
+    const video = attributesOf(band.match(/<video\b[^>]*>/)![0]);
+    expect([video.src, video.poster, video.controls, video.autoplay]).toEqual(["./assets/lessons/tour.mp4", "./assets/lessons/tour.jpg", true, undefined]);
+    expect(attributesOf(band.match(/<track\b[^>]*>/)![0])).toMatchObject({ kind: "captions", srclang: "en", src: "./assets/lessons/tour.vtt", default: true });
+    expect(localTargets("index.html", band).filter((target) => target.startsWith("learn/"))).toEqual(["learn/tour/index.html", "learn/index.html"]);
+  });
+
+  test("a build without the lesson media leaves out the lesson band and the lesson in step 3, and every link still leads to a file of the site", async () => {
+    const plain = await buildSite({ audience: "public", lessons: [] });
+    expect(page("index.html", plain)).not.toMatch(/id="watch"|<video|assets\/lessons\//);
+    expect(stepOf(page("start/index.html", plain), "how-it-works")).not.toContain("<video");
+    expect(visibleText(stepOf(page("start/index.html", plain), "prompt"))).toContain("Read how Hedge works while setup runs.");
+    expect(visibleText(stepOf(page("start/index.html", plain), "how-it-works"))).toContain("Read this while it runs");
+    expect(visibleText(page("start/index.html", plain))).not.toMatch(/\bWatch\b/);
+    for (const [path, html] of pagesOf(plain)) expect([path, localTargets(path, html).filter((target) => !(target in plain))]).toEqual([path, []]);
+  });
+
+  test("every Get started link leads to the start route", () => {
+    for (const [path, html] of pagesOf(files)) {
+      const targets = [...html.matchAll(/<a [^>]*href="([^"]*)"[^>]*>(?:No Hedge yet\? )?Get started/g)].map((match) => posix.join(posix.dirname(path), match[1]!));
+      expect([path, targets.length > 0, targets.filter((target) => target !== "start/")]).toEqual([path, true, []]);
+    }
+  });
+
+  test("the start route has three steps in order, Download T3 Code, the packs and the start prompt, and How Hedge works with the first lesson", () => {
+    const html = page("start/index.html");
+    expect([...html.matchAll(/<li class="step" id="([^"]+)">\s*<h2 class="step-title"[^>]*>([^<]+)<\/h2>/g)].map((match) => [match[1], match[2]])).toEqual([
+      ["download", "Download T3 Code"],
+      ["prompt", "Pick your packs, and paste the prompt"],
+      ["how-it-works", "How Hedge works"],
+    ]);
+    expect(stepOf(html, "download")).toContain('href="https://t3.codes"');
+    expect(attributesOf(stepOf(html, "how-it-works").match(/<video\b[^>]*>/)![0]).src).toBe("../assets/lessons/tour.mp4");
+    expect(stepOf(html, "how-it-works")).toContain('<a href="../#grow">How Hedge grows</a>');
+    expect(visibleText(stepOf(html, "download"))).toContain("Starting on a Linux VM instead? Install it there with one line");
+    expect(stepOf(html, "download")).toContain('<a href="#linux">Install it there with one line</a>');
+    expect(visibleText(stepOf(html, "how-it-works"))).toContain("Setup ends with a first prompt: your agent gives it to you in T3 Code, or the terminal of your Linux VM shows it. Start a new thread in a project of yours, and paste it.");
+    expect(visibleText(html)).not.toContain("/build");
+  });
+
+  test("step 2 of the start route offers the packs of the first setup on your Mac, each switch on, and no hub", () => {
+    const html = page("start/index.html");
+    const box = boxOf(stepOf(html, "prompt"));
+    expect(visibleText(box.match(/<span class="box-name">[^<]*<\/span>/)![0]).trim()).toBe("Your Mac");
+    const switches = [...box.matchAll(/<input type="checkbox" role="switch" class="switch" name="([^"]+)"[^>]*?( checked)?>/g)].map((match) => [match[1], Boolean(match[2])]);
     expect(switches).toEqual(["pull-requests", "orchestration", "communication", "memory"].map((pack) => [`start:${pack}`, true]));
-    expect(visibleText(boxOf(html))).toContain("Hub The hub links your boxes and keeps your pack secrets. Turn on recovery, and it continues threads after a usage limit. Always on");
+    expect(visibleText(box)).not.toMatch(/\bHub\b/);
+    expect(localTargets("start/index.html", box)).toContain("packs/index.html");
   });
 
-  test("the landing page shows the Getting Started prompt after the box, with a link that opens it in T3 Code", () => {
-    const html = page("index.html");
+  test("step 2 of the start route shows the Mac start prompt after the packs, with a link that opens it in T3 Code, and both move on to step 3", () => {
+    const html = page("start/index.html");
     const prompt = startPrompt(data, firstStart);
+    expect(prompt.split("\n")[1]).toBe(macLine);
     expect(promptOn(html, "start")).toBe(prompt);
     expect(t3LinkOn(html, "start")).toBe(`https://app.t3.codes/new?prompt=${encodeURIComponent(prompt)}`);
     expect(html.indexOf('id="start-text"')).toBeGreaterThan(html.lastIndexOf('class="box"'));
-    expect(html).toContain('<button type="button" class="btn btn-yellow" data-copy="start-text">Copy prompt</button>');
-    for (const text of ["Download T3 Code", "Sign in with T3 Connect", "Paste this prompt", "https://t3.codes"]) expect(html).toContain(text);
+    expect(stepOf(html, "prompt")).toContain('<button type="button" class="btn btn-yellow" data-copy="start-text" data-next="how-it-works">Copy prompt</button>');
     expect(startPrompt(carried(html), { off: ["communication"] })).toBe(startPrompt(data, { off: ["communication"] }));
   });
 
-  test("the landing page lists no pack beyond the packs of the box, and links the packs page", () => {
-    const html = page("index.html");
-    const boxed = [...data.startPacks, ...data.hubStartPacks];
-    const others = data.packs.filter((pack) => !boxed.includes(pack.name));
-    expect(others.map((pack) => pack.title)).toEqual(["Base", "Guards", "Slack", "Paging (incident.io)", "MCP gateway", "Security"]);
-    const text = visibleText(html);
-    expect(others.filter((pack) => new RegExp(`\\b${pack.title}\\b`).test(text)).map((pack) => pack.title)).toEqual([]);
-    expect(localTargets("index.html", html).filter((target) => target.startsWith("packs/"))).toEqual(expect.arrayContaining(["packs/index.html"]));
-    expect(localTargets("index.html", html).filter((target) => /^packs\/.+\//.test(target))).toEqual([]);
+  test("step 2 of the start route offers a Linux VM instead, with the one line that installs Hedge there and what the machine needs", () => {
+    const linux = stepOf(page("start/index.html"), "prompt").match(/<details class="by-hand" id="linux">[\s\S]*?<\/details>/)![0];
+    expect(visibleText(linux.match(/<summary>[\s\S]*?<\/summary>/)![0]).trim()).toBe("Start on a Linux VM instead");
+    expect(visibleText(linux)).toContain("It needs x86_64 or arm64, systemd with lingering on, a user that is not root, and curl, git, tar, sha256sum, and python3.");
+    expect(unescaped(linux.match(/<pre id="by-hand-text"[^>]*>([\s\S]*?)<\/pre>/)![1]!)).toBe(installLine(data.engineRepo));
+    expect(installLine(data.engineRepo)).toBe(readFileSync(join(root, "README.md"), "utf8").match(/```sh\n(curl -fsSL [^\n]+get\.sh \| sh)\n```/)![1]!);
   });
 
-  test("the packs page shows Base and Hub in every Hedge without a switch, then the picks in three groups, leaves Integrations off the site, and lets a visitor add Hub from its page", async () => {
+  test("the start route lists no pack beyond the switches of step 2", () => {
+    const html = page("start/index.html");
+    const others = data.packs.filter((pack) => !data.startPacks.includes(pack.name));
+    expect(others.map((pack) => pack.title)).toEqual(["Base", "Guards", "Slack", "Paging (incident.io)", "MCP gateway", "Security", "Hub"]);
+    const text = visibleText(html);
+    expect(others.filter((pack) => new RegExp(`\\b${pack.title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(text)).map((pack) => pack.title)).toEqual([]);
+  });
+
+  test("the lessons page describes what the lessons teach, without the hub and the nodes", () => {
+    expect(page("learn/index.html")).toContain('<meta name="description" content="Video lessons that show how Hedge works: packs, your profile, building features, and shipping safely. Each lesson has its full text.">');
+  });
+
+  test("the packs page shows Base in every Hedge without a switch, then the picks in three groups and Hub for many machines, leaves Integrations off the site, and lets a visitor add Hub from its page", async () => {
     const groupsOf = (html: string) =>
       [...html.matchAll(/<section[^>]*aria-labelledby="(group-\d+)"[^>]*>([\s\S]*?)<\/section>/g)].map(([, id, body]) => [
         visibleText(body!.match(new RegExp(`<h2[^>]*id="${id}"[^>]*>([\\s\\S]*?)</h2>`))![1]!).trim(),
         [...body!.matchAll(/<li[\s\S]*?<\/li>/g)].map(([card]) => `${unescaped(card.match(/aria-label="([^"]+) details"/)![1]!)}${/type="checkbox"/.test(card) ? " (switch)" : ""}`),
       ]);
     expect(groupsOf(page("packs/index.html"))).toEqual([
-      ["In every Hedge", ["Base", "Hub"]],
+      ["In every Hedge", ["Base"]],
       ["How your agents work", ["Quality gates (switch)", "Orchestration (switch)", "Communication (switch)", "Guards (switch)"]],
       ["What your agents know", ["Memory (switch)"]],
       ["What your agents reach", ["Slack (switch)", "Paging (incident.io) (switch)", "MCP gateway (switch)", "Security (switch)"]],
+      ["For many machines", ["Hub (switch)"]],
     ]);
     const hub = page("packs/hub/index.html");
     expect([visibleText(hub).includes("You add nothing"), visibleText(hub).includes("Add to your Hedge")]).toEqual([false, true]);
@@ -152,9 +224,21 @@ describe("the site build", () => {
     expect(html).toContain('id="install-t3"');
   });
 
+  test("each pack's card and page says where it runs: on a Mac and on Linux, or only with an always-on Linux hub", () => {
+    const whereOf = (html: string) => [...html.matchAll(/<span class="tag where">([^<]*)<\/span>/g)].map((match) => unescaped(match[1]!));
+    const hubOnly = ["slack", "incident-io", "mcp-gateway", "security", "hub"];
+    const expected = data.packs.map((pack) => [pack.name, [hubOnly.includes(pack.name) ? "Needs an always-on Linux hub" : "Mac & Linux"]]);
+    expect(data.packs.map((pack) => [pack.name, whereOf(page(`packs/${pack.name}/index.html`))])).toEqual(expected);
+    expect(page("packs/index.html").split('<li class="pack-card').slice(1).map((card) => [card.match(/<a class="more" href="([a-z-]+)\/"/)![1], whereOf(card)])).toEqual(expected);
+    const cardLines = [...page("packs/index.html").matchAll(/<p class="pack-line">([^<]*)<\/p>/g)].map((match) => unescaped(match[1]!));
+    const flowSteps = data.packs.flatMap((pack) => [...(page(`packs/${pack.name}/index.html`).match(/<ol class="flow" id="flow-steps">[\s\S]*?<\/ol>/)?.[0] ?? "").matchAll(/<span class="flow-step">([^<]*)<\/span>/g)].map((match) => unescaped(match[1]!)));
+    expect([cardLines.length, flowSteps.length]).toEqual([data.packs.length, Object.values(packFlows).flat().length]);
+    expect([...cardLines, ...flowSteps].filter((words) => /\bbox(es)?\b/i.test(words))).toEqual([]);
+    for (const [path, html] of pagesOf(files)) expect([path, visibleText(html).match(/Needs a hub\b/g)]).toEqual([path, null]);
+  });
+
   test("each pack's page carries the prompt that adds that pack and the packs it requires, in its copy box and its T3 Code link", () => {
     const commands: Record<string, string> = {
-      hub: "hedge packs --add hub",
       "pull-requests": "hedge packs --add pull-requests",
       orchestration: "hedge packs --add pull-requests --add orchestration",
       communication: "hedge packs --add communication",
@@ -164,13 +248,14 @@ describe("the site build", () => {
       "incident-io": "hedge packs --add incident-io",
       "mcp-gateway": "hedge packs --add mcp-gateway",
       security: "hedge packs --add mcp-gateway --add security",
+      hub: "hedge packs --add hub",
     };
     expect(data.packs.filter((pack) => pack.name !== "base").map((pack) => pack.name)).toEqual(Object.keys(commands));
     for (const [name, command] of Object.entries(commands)) {
       const html = page(`packs/${name}/index.html`);
       const copied = promptOn(html, "install");
       expect([name, copied.match(/^ {3}(hedge packs .*)$/m)?.[1], new URL(t3LinkOn(html, "install")).searchParams.get("prompt")]).toEqual([name, command, copied]);
-      expect(html).toContain(name === "hub" ? "" : `data-select="${name}"`);
+      expect(html).toContain(`data-select="${name}"`);
       expect(visibleText(html)).toContain(data.packs.find((pack) => pack.name === name)!.summary);
     }
     const base = page("packs/base/index.html");
@@ -232,7 +317,7 @@ describe("the site build", () => {
 
   test("the credits name the source of every picture in the art folder, and the folder holds no picture that no build shows but the ones kept for a later page", async () => {
     const artDir = join(root, "page/art");
-    const keptUnshown = ["desk-hog.png", "hospital-hog.png"];
+    const keptUnshown = ["hospital-hog.png"];
     const held = readdirSync(artDir).filter((name) => !name.endsWith(".md") && name !== "LICENSE");
     const credits = readFileSync(join(artDir, "README.md"), "utf8");
     expect(held.filter((name) => !new RegExp(`^\\| \`${name}\` \\| \`[^\`]+/${name}\` \\| \`[0-9a-f]{40}\` \\|$`, "m").test(credits))).toEqual([]);
@@ -255,11 +340,11 @@ describe("the site build", () => {
       return watch.length ? [[card.match(/<a class="more" href="([a-z-]+)\/"/)![1], ...watch.flat()]] : [];
     });
     expect(watched).toEqual([
-      ["hub", "Watch · 29 s"],
       ["pull-requests", "Watch · 29 s"],
       ["orchestration", "Watch · 30 s"],
       ["memory", "Watch · 29 s"],
       ["slack", "Watch · 20 s"],
+      ["hub", "Watch · 29 s"],
     ]);
     expect(html.match(/<dialog\b/g)).toHaveLength(1);
     expect(html.match(/<video\b/g)).toHaveLength(1);
@@ -294,7 +379,7 @@ describe("the site build", () => {
       const after = html.slice(html.indexOf("<video"));
       expect([pack.name, /^How it works\b/.test(visibleText(after).trim())]).toEqual([pack.name, true]);
     }
-    expect(page("index.html")).not.toMatch(/<video|assets\/video\//);
+    for (const path of ["index.html", "start/index.html"]) expect([path, page(path).match(/assets\/video\//)]).toEqual([path, null]);
   });
 
   test("a build ships each video and poster its pages show, unchanged, and a pack without a video adds no file", async () => {
@@ -334,21 +419,26 @@ describe("the site build", () => {
     expect(buildSite({ ...withLessons(), audience: "public", team: [teamPack()] })).rejects.toThrow("no pack from a private source");
   });
 
-  test("a team build puts the team pack in the box and in the first setup, and gives it a page", async () => {
+  test("a team build puts the team pack in the box of the start route and in the first setup, and gives it a page", async () => {
     const team = [teamPack({ title: "PostHog" })];
     const teamData = await pageData({ audience: "posthog", team });
     const site = await buildSite({ ...withLessons(), audience: "posthog", team });
     expect(teamData.teamPacks).toEqual(["posthog"]);
     expect(startPrompt(teamData, firstStart)).toContain("- Packs on the first setup: pull-requests, orchestration, communication, memory, posthog\n");
     expect(startPrompt(teamData, { off: teamData.startPacks })).toContain("- Packs on the first setup: posthog\n");
-    const landing = page("index.html", site);
-    expect(promptOn(landing, "start")).toBe(startPrompt(teamData, firstStart));
-    expect(visibleText(boxOf(landing))).toContain("PostHog A team pack. Your team's pack");
-    expect(boxOf(landing)).not.toContain('name="start:posthog"');
+    const start = page("start/index.html", site);
+    expect(promptOn(start, "start")).toBe(startPrompt(teamData, firstStart));
+    expect(visibleText(boxOf(start))).toContain("PostHog A team pack. Your team's pack");
+    expect(boxOf(start)).not.toContain('name="start:posthog"');
     expect(visibleText(page("packs/posthog/index.html", site))).toContain("Team devbox");
     expect(promptOn(page("packs/posthog/index.html", site), "install")).toContain("hedge packs --add posthog");
     expect(teamData.packs.flatMap((pack) => pack.workflows).map((workflow) => workflow.id)).toContain("previews");
     for (const [path, html] of pagesOf(site)) expect([path, localTargets(path, html).filter((target) => !(target in site))]).toEqual([path, []]);
+  });
+
+  test("a team pack that requires recovery, the Hub pack's old name, is left out with recovery when no hub is named", async () => {
+    const teamData = await pageData({ audience: "posthog", team: [teamPack({ title: "PostHog", requires: ["recovery"] })] });
+    expect(installPrompt(teamData, ["posthog"])).toContain("leave recovery and PostHog out of every command of this prompt");
   });
 
   test("a team pack that requires a hidden, an old or an unknown pack builds, and a hidden team pack stays off the site", async () => {
@@ -399,7 +489,9 @@ describe("the site build", () => {
     const out = join(temp.make("out-"), "site");
     const run = await spawnAsync(["bun", join(root, "scripts/build-page.ts"), "--audience", "posthog", "--source", source, "--out", out], { cwd: root });
     expect([run.exitCode, run.stderr]).toEqual([0, ""]);
-    expect(readFileSync(join(out, "index.html"), "utf8")).toContain('"teamPacks":["posthog"]');
+    const written = readFileSync(join(out, "start/index.html"), "utf8");
+    expect(visibleText(boxOf(stepOf(written, "prompt")))).toContain("Posthog");
+    expect(promptOn(written, "start")).toContain("- Packs on the first setup: pull-requests, orchestration, communication, memory, posthog");
     for (const path of ["packs/index.html", "packs/posthog/index.html", "assets/art/posthog-logo-light.svg", "assets/art/heart-hog.png"]) expect([path, existsSync(join(out, path))]).toEqual([path, true]);
     const single = await spawnAsync(["bun", join(root, "scripts/build-page.ts"), "--out", join(out, "index.html")], { cwd: root });
     expect([single.exitCode, single.stderr.trim()]).toEqual([2, "build-page: --out takes a directory. The site has one HTML file for each route"]);

@@ -1,25 +1,25 @@
-import { optionalStringSetting } from "../../base/lib/settings.ts";
-import { matchThread, readThreadWords, t3CliRunner, t3UserData, withT3Session, type ShellThread } from "../../base/lib/t3/index.ts";
-import { t3StatePath } from "../../base/lib/prune.ts";
-import { sameThread, type Env, type LedgerEvent, type ModeGrant } from "./decision-ledger.ts";
-import { type ThreadWord, type ThreadWords } from "./proof-answers.ts";
+import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { resolvedSettings } from "../../base/lib/settings.ts";
+import { answeredCap, matchThread, t3CliRunner, withT3Session, type ShellThread } from "../../base/lib/t3/index.ts";
+import { sameThread, validEvent, type Env, type LedgerEvent, type ModeGrant, type RepoGrant } from "./decision-ledger.ts";
 import { normalized } from "./proof-answers.ts";
 
 export const modes = ["supervised", "auto", "full"] as const;
 export type Mode = (typeof modes)[number];
-export type ResolvedMode = { mode: Mode; from: string };
-
-export const unreadLedger: ResolvedMode = { mode: "supervised", from: "the decision ledger could not be read, so the thread has no grant to go by" };
+export type ResolvedMode = { mode: Mode; from: string; repo?: string };
 
 export const isMode = (value: unknown): value is Mode => (modes as readonly unknown[]).includes(value);
 export const modeName = (mode: Mode) => `${mode[0]!.toUpperCase()}${mode.slice(1)}`;
 export const modeLine = (mode: Mode) => `Mode: ${modeName(mode)}`;
 export const modeLabel = (mode: Mode) => `mode:${mode}`;
 
-export const threadModeKey = "pull-requests.threadMode";
-const legacyAutonomy = "pull-requests.autonomy";
-
 export const modeQuestion = (thread: string) => `Which mode should thread ${thread} run in?`;
+export const repoFullDisclosure = "Full merges pull requests in every repository this scope covers on its own, also where a repository wants your approval for each one.";
+export const repoQuestionStart = (scope: string) => `Which mode should repository \`${scope}\` run in?`;
+export const repoModeQuestion = (scope: string) => `${repoQuestionStart(scope)} ${repoFullDisclosure}`;
+const plainText = (text: string) => text.replace(/[`*_"“”‘’']/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+export const disclosesFull = (question: string, scope: string) => question.length < answeredCap && plainText(question) === plainText(repoModeQuestion(scope));
 export const modeChoices = modes.map((mode) => `mode ${mode}`);
 
 export function grantedBy(choice: string): Mode | undefined {
@@ -27,174 +27,194 @@ export function grantedBy(choice: string): Mode | undefined {
   return match ? match[1] as Mode : undefined;
 }
 
-function parsedMode(value: string, from: string): Mode {
-  const mode = value.trim().toLowerCase();
-  if (!isMode(mode)) throw new Error(`${from} is ${value}, not one of ${modes.join(", ")}`);
-  return mode;
+export const covers = (entry: string, repository: string) => entry === repository.toLowerCase() || (entry.endsWith("/*") && repository.toLowerCase().startsWith(entry.slice(0, -1)));
+
+export class NoMode extends Error {}
+
+const noMode = (source: string, problem: string) => new NoMode(`No mode: ${source} could not be read (${problem}). Hedge gives no lower or higher mode in its place. Run the same command again once; when it fails again, stop and ask the user`);
+
+export async function readModeLedger(env: Env, read: () => Promise<LedgerEvent[]>): Promise<LedgerEvent[]> {
+  resolvedSettings(env);
+  try { return await read(); } catch (error) { throw noMode("the decision ledger", (error as Error).message); }
 }
 
-export function repositoryModes(env: Env): [string, Mode][] {
-  const pairs = (optionalStringSetting("pull-requests.repoModes", env) ?? "").split(/[\s,]+/).filter(Boolean);
-  return pairs.map((pair) => {
-    const split = pair.indexOf("=");
-    if (split <= 0) throw new Error(`pull-requests.repoModes takes owner/name=mode pairs, not ${pair}`);
-    return [pair.slice(0, split).toLowerCase(), parsedMode(pair.slice(split + 1), `the mode of ${pair.slice(0, split)} in pull-requests.repoModes`)];
-  });
+export const lastReadLimitHours = 24;
+const hourMs = 3_600_000;
+const readsDirectory = (home: string) => join(home, ".local/state/hedge/logs/mode-ledger");
+const readName = /^(\d{15})-[\d-]+\.json$/;
+const isModeRow = (value: unknown): value is LedgerEvent => validEvent(value) && value.type === "mode";
+const isWrittenTime = (value: unknown): value is string => typeof value === "string" && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
+const count = (amount: number, unit: string) => `${amount} ${unit}${amount === 1 ? "" : "s"}`;
+const ageText = (ms: number) => ms < hourMs ? count(Math.floor(ms / 60_000), "minute") : count(Math.floor(ms / hourMs), "hour");
+
+type SavedRead = { name: string; at: number; source: string; events: LedgerEvent[] };
+const laterFirst = (a: SavedRead, b: SavedRead) => b.events.length - a.events.length || b.at - a.at || b.name.localeCompare(a.name);
+let written = 0;
+
+async function savedFile(directory: string, name: string, named: number): Promise<SavedRead | undefined> {
+  const saved: unknown = await readFile(join(directory, name), "utf8").then(JSON.parse).catch(() => undefined);
+  if (typeof saved !== "object" || saved === null) return undefined;
+  const { at, source, events } = saved as { at?: unknown; source?: unknown; events?: unknown };
+  if (typeof source !== "string" || !isWrittenTime(at) || Date.parse(at) !== named || !Array.isArray(events) || !events.every(isModeRow)) return undefined;
+  return { name, at: named, source, events };
 }
 
-const covers = (entry: string, repository: string) => entry === repository.toLowerCase() || (entry.endsWith("/*") && repository.toLowerCase().startsWith(entry.slice(0, -1)));
-
-export function configuredMode(env: Env, repository?: string): ResolvedMode {
-  const granted = optionalStringSetting(threadModeKey, env);
-  if (granted) return { mode: parsedMode(granted, threadModeKey), from: "this thread's grant" };
-  const repo = repository ? repositoryModes(env).find(([entry]) => covers(entry, repository)) : undefined;
-  if (repo) return { mode: repo[1], from: `the default of ${repository}` };
-  const mode = optionalStringSetting("pull-requests.mode", env);
-  if (mode) return { mode: parsedMode(mode, "pull-requests.mode"), from: "the profile default" };
-  return { mode: optionalStringSetting(legacyAutonomy, env) === "end" ? "auto" : "supervised", from: "the profile default" };
+async function savedReads(home: string) {
+  const directory = readsDirectory(home);
+  const names = (await readdir(directory).catch(() => [])).flatMap((name) => { const time = readName.exec(name)?.[1]; return time ? [{ name, at: Number(time) }] : []; });
+  return Promise.all(names.map(async ({ name, at }) => ({ name, at, read: await savedFile(directory, name, at) })));
 }
 
-export const decidesAlone = (env: Env, repository?: string) => configuredMode(env, repository).mode !== "supervised";
+async function savedRead(home: string, source: string, now: Date) {
+  const reads = await savedReads(home);
+  if (reads.some(({ read }) => !read)) return undefined;
+  const same = reads.flatMap(({ read }) => read?.source === source ? [read] : []);
+  const longest = Math.max(...same.map(({ events }) => events.length));
+  return same.filter(({ events, at }) => events.length === longest && at <= now.getTime()).sort(laterFirst)[0];
+}
 
-export type Lineage = { threads: string[]; complete: boolean };
+async function keepModeRead(home: string, source: string, events: LedgerEvent[], readAt: Date) {
+  const directory = readsDirectory(home);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const own: SavedRead = { name: `${String(readAt.getTime()).padStart(15, "0")}-${process.pid}-${written++}.json`, at: readAt.getTime(), source, events: events.filter(isModeRow) };
+  const staged = join(directory, `.${own.name}`);
+  await writeFile(staged, JSON.stringify({ at: readAt.toISOString(), source, events: own.events }), { mode: 0o600 });
+  await rename(staged, join(directory, own.name));
+  const stale = (await savedReads(home)).filter(({ read }) => read?.source === source && laterFirst(own, read) < 0);
+  for (const { name } of stale) await rm(join(directory, name), { force: true });
+}
 
-export function lineage(threads: ShellThread[], thread: string): Lineage {
+export type ShownLedger = { events: LedgerEvent[]; lastRead?: string };
+export type SourcedLedger = { read(): Promise<LedgerEvent[]>; source: string };
+
+export function savingReads<L extends SourcedLedger>(home: string, ledger: L, clock: () => Date): L {
+  return {
+    ...ledger,
+    read: async () => {
+      const readAt = clock();
+      const events = await ledger.read();
+      await keepModeRead(home, ledger.source, events, readAt).catch(() => undefined);
+      return events;
+    },
+  };
+}
+
+export async function readShownLedger(home: string, env: Env, ledger: SourcedLedger, clock: () => Date): Promise<ShownLedger> {
+  resolvedSettings(env);
+  let problem: string;
+  try { return { events: await savingReads(home, ledger, clock).read() }; } catch (error) { problem = (error as Error).message; }
+  const now = clock();
+  const kept = await savedRead(home, ledger.source, now);
+  if (!kept) throw noMode("the decision ledger", problem);
+  const at = new Date(kept.at).toISOString();
+  const age = now.getTime() - kept.at;
+  if (age > lastReadLimitHours * hourMs) throw noMode("the decision ledger", `${problem}; this machine's last read of it, of ${at}, is older than ${lastReadLimitHours} hours`);
+  return { events: kept.events, lastRead: `the decision ledger could not be read (${problem}). This is this machine's last read of it, of ${at}, ${ageText(age)} old: a grant since then does not show. The proof and decision commands and the merge hook still need the ledger itself.` };
+}
+
+export type ReadThreads = (thread?: string) => Promise<ShellThread[]>;
+
+const t3CallMs = 3_000;
+
+const whole = (threads: ShellThread[], thread: string) => { try { return lineage(threads, thread).length > 0; } catch { return false; } };
+
+const listOf = (snapshot: { threads?: unknown } | undefined, which: string): ShellThread[] => {
+  if (!Array.isArray(snapshot?.threads)) throw new Error(`T3 gave no list of ${which} threads`);
+  return snapshot.threads;
+};
+
+export const t3Threads = (home: string): ReadThreads => (thread) =>
+  withT3Session(async (client) => {
+    const active = listOf(await client.getShell<{ threads: ShellThread[] }>(), "active");
+    if (thread && whole(active, thread)) return active;
+    return [...active, ...listOf(await client.call<{ threads: ShellThread[] }>("orchestration.getArchivedShellSnapshot", {}), "archived").filter((item) => typeof item?.id === "string")];
+  }, { home, ttl: "1m", timeoutMs: t3CallMs, runCli: t3CliRunner({ timeoutMs: t3CallMs }) });
+
+export function lineage(threads: ShellThread[], thread: string): string[] {
   const chain: string[] = [];
+  const broken = (problem: string) => noMode(`the T3 lineage of thread ${thread}`, problem);
   let current: ShellThread | undefined = matchThread(threads, thread, (item) => item.id);
-  if (!current) return { threads: [thread], complete: false };
+  if (!current) throw broken(`T3 does not list thread ${thread}`);
   while (current) {
-    if (chain.includes(current.id)) return { threads: chain, complete: false };
+    if (chain.includes(current.id)) throw broken(`it loops at thread ${current.id}`);
     chain.push(current.id);
-    const parent: string | null | undefined = current.lineage?.parentThreadId;
-    if (!parent) return { threads: chain, complete: true };
+    const link: unknown = current.lineage;
+    if (link !== undefined && link !== null && (typeof link !== "object" || !("parentThreadId" in link))) throw broken(`T3 gives thread ${current.id} the lineage ${JSON.stringify(link)}`);
+    const parent = parentOf(current);
+    if (parent === undefined || parent === null) return chain;
+    if (typeof parent !== "string" || !parent) throw broken(`T3 gives thread ${current.id} the parent ${JSON.stringify(parent)}`);
     current = matchThread(threads, parent, (item) => item.id);
+    if (!current) throw broken(`T3 does not list thread ${parent}, which started thread ${chain.at(-1)}`);
   }
-  return { threads: chain, complete: false };
+  return chain;
 }
 
-const isGrant = (event: LedgerEvent): event is ModeGrant => event.type === "mode" && grantedBy(event.words) === event.mode;
+const parentOf = (thread: ShellThread): unknown => (thread.lineage as { parentThreadId?: unknown } | null | undefined)?.parentThreadId;
+
+export async function chainOf(thread: string, threads: ReadThreads): Promise<string[]> {
+  let listed: unknown;
+  try { listed = await threads(thread); } catch (error) { throw noMode(`the T3 lineage of thread ${thread}`, (error as Error).message); }
+  if (!Array.isArray(listed) || !listed.every((item) => typeof item?.id === "string")) throw noMode(`the T3 lineage of thread ${thread}`, "T3 gave no list of threads");
+  return lineage(listed, thread);
+}
+
+const isGrant = (event: LedgerEvent): event is ModeGrant => event.type === "mode" && "for" in event && grantedBy(event.words) === event.mode;
+export const isRepoGrant = (event: LedgerEvent): event is RepoGrant => event.type === "mode" && "repo" in event && grantedBy(event.words) === event.mode;
+const reach = (scope: string) => scope === "*" ? 0 : scope.endsWith("/*") ? 1 : 2;
+
+export const newestRepoGrants = (events: LedgerEvent[]) => [...new Map(events.filter(isRepoGrant).sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || strictness(b.mode) - strictness(a.mode)).map((grant) => [grant.repo.toLowerCase(), { ...grant, repo: grant.repo.toLowerCase() }])).values()];
+
+const resolvedGrant = (grant: RepoGrant): ResolvedMode => ({ mode: grant.mode, from: `the repository grant for ${grant.repo} of ${grant.at.slice(0, 10)} in thread ${grant.thread}`, repo: grant.repo });
+
+export function repoGrantOf(events: LedgerEvent[], repository?: string): ResolvedMode | undefined {
+  const grant = newestRepoGrants(events).filter(({ repo }) => repository !== undefined && (repo === "*" || covers(repo, repository)))
+    .sort((a, b) => reach(a.repo) - reach(b.repo)).at(-1);
+  return grant && resolvedGrant(grant);
+}
+
+const byAnswer = (a: ModeGrant, b: ModeGrant) => Date.parse(a.at) - Date.parse(b.at) || strictness(b.mode) - strictness(a.mode);
 
 export function grantFor(events: LedgerEvent[], chain: string[]): (ModeGrant & { inherited: boolean }) | undefined {
   const grants = events.filter(isGrant);
   for (const [index, thread] of chain.entries()) {
-    const latest = grants.filter((grant) => sameThread(grant.for, thread)).sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).at(-1);
+    const latest = grants.filter((grant) => sameThread(grant.for, thread)).sort(byAnswer).at(-1);
     if (latest) return { ...latest, inherited: index > 0 };
   }
   return undefined;
 }
 
-const counted = (chain: Lineage) => chain.complete ? chain.threads : chain.threads.slice(0, 1);
+export const newerGrant = (events: LedgerEvent[], grant: ModeGrant, chain: string[], lineageUnknown: boolean) => lineageUnknown
+  ? events.filter(isGrant).find((one) => Date.parse(one.at) >= Date.parse(grant.at))
+  : [grantFor(events, chain)].find((one) => one !== undefined && byAnswer(one, grant) > 0);
 
-export type ModeRead = { events: LedgerEvent[]; lineage: Lineage };
-export type ThreadMode = { own?: ResolvedMode; of: (repository?: string) => ResolvedMode };
-
-const unreadSession: ResolvedMode = { mode: "supervised", from: "the session's settings could not be read" };
-
-function ownMode({ events, lineage: chain }: ModeRead): ResolvedMode | undefined {
-  const grant = grantFor(events, counted(chain));
-  if (!grant) return chain.complete ? undefined : { mode: "supervised", from: "the thread's lineage could not be read in full, so it has no grant of its own to go by" };
+export async function grantOf(events: LedgerEvent[], thread: string | undefined, threads: ReadThreads): Promise<ResolvedMode | undefined> {
+  if (!thread) return undefined;
+  const grant = grantFor(events, [thread]) ?? grantFor(events, await chainOf(thread, threads));
+  if (!grant) return undefined;
   const said = `${grant.at.slice(0, 10)} in thread ${grant.thread}`;
   return { mode: grant.mode, from: grant.inherited ? `inherited from thread ${grant.for}, granted ${said}` : `granted ${said}` };
 }
 
-export function threadMode(env: Env, read: ModeRead | undefined, { session }: { session?: string } = {}): ThreadMode {
-  const own = read ? ownMode(read) : unreadLedger;
-  const of = (repository?: string) => {
-    const configured = (settings: string | undefined) => own ?? configuredMode({ ...env, HEDGE_SETTINGS: withoutThreadMode(settings) }, repository);
-    const applied = configured(env.HEDGE_SETTINGS);
-    if (session === undefined) return applied;
-    const held = (settings: string) => { try { return configured(settings); } catch { return unreadSession; } };
-    if (held(session).mode === applied.mode) return applied;
-    const lowered = held(fullHeldAtAuto(session));
-    return stricter(applied.mode, lowered.mode) === applied.mode ? applied : lowered;
-  };
-  return { own, of };
+export type ThreadMode = { of: (repository?: string) => ResolvedMode };
+
+export const noGrant: ResolvedMode = { mode: "supervised", from: "no grant for this thread or its repository" };
+
+export function threadMode(own: ResolvedMode | undefined, { events = [] }: { events?: LedgerEvent[] } = {}): ThreadMode {
+  return { of: (repository?: string) => own ?? repoGrantOf(events, repository) ?? noGrant };
 }
 
-function withoutThreadMode(settings: string | undefined) {
-  if (!settings) return settings;
-  const { [threadModeKey]: _, ...rest } = JSON.parse(settings) as Record<string, unknown>;
-  return JSON.stringify(rest);
-}
+export type Modes = (repository?: string) => Promise<ResolvedMode>;
 
-export function fullHeldAtAuto(text: string | undefined): string {
-  try {
-    const settings: unknown = JSON.parse(text ?? "{}");
-    return typeof settings === "object" && settings !== null && !Array.isArray(settings) ? JSON.stringify(heldAtAuto(settings as Record<string, unknown>)) : "{}";
-  } catch { return "{}"; }
+export function commandModes(env: Env, ledger: () => Promise<LedgerEvent[]>, threads: ReadThreads): Modes {
+  const thread = env.T3CODE_THREAD_ID || undefined;
+  let read: Promise<{ events: LedgerEvent[]; own?: ResolvedMode }> | undefined;
+  const grants = () => read ??= readModeLedger(env, ledger).then(async (events) => ({ events, own: await grantOf(events, thread, threads) }));
+  return async (repository) => { const { events, own } = await grants(); return threadMode(own, { events }).of(repository); };
 }
 
 const strictness = (mode: Mode) => modes.indexOf(mode);
 export const stricter = (a: Mode, b: Mode) => strictness(a) <= strictness(b) ? a : b;
 
-const sameGrant = (a: ModeGrant, b: ModeGrant) => a.message === b.message && Date.parse(a.at) === Date.parse(b.at) && sameThread(a.thread, b.thread) && sameThread(a.for, b.for);
-
-const askedAbove = (grant: ModeGrant, chain: Lineage) => {
-  const from = chain.threads.findIndex((link) => sameThread(link, grant.for));
-  return from >= 0 && chain.threads.slice(from).some((link) => sameThread(link, grant.thread));
-};
-
-export async function heardGrant(grant: ModeGrant, chain: Lineage, words: ThreadWords): Promise<boolean> {
-  if (!askedAbove(grant, chain)) return false;
-  const answers = await words(grant.thread).catch(() => []);
-  return answers.some((answer) => answer.id === grant.message && answer.source === "question" && Date.parse(answer.at) === Date.parse(grant.at)
-    && sameThread(askedFor(answer.answered) ?? "", grant.for) && grantedBy(answer.text) === grant.mode);
-}
-
-export async function withHeardFull(events: LedgerEvent[], chain: Lineage, words: ThreadWords): Promise<LedgerEvent[]> {
-  let kept = events;
-  for (let grant = grantFor(kept, counted(chain)); grant?.mode === "full" && !(await heardGrant(grant, chain, words)); grant = grantFor(kept, counted(chain))) {
-    const unheard = grant;
-    kept = kept.filter((event) => event.type !== "mode" || event.mode !== "full" || !sameGrant(event, unheard));
-  }
-  return kept;
-}
-
-export type ThreadReads = { threads: ReadThreads; words: ThreadWords };
-export type T3Reader = <T>(run: (reads: ThreadReads) => Promise<T>) => Promise<T>;
-export type HeardLedger = ModeRead;
-
-export const givenReader = (reads: ThreadReads): T3Reader => (run) => run(reads);
-
-export const t3Reader = (home: string): T3Reader => (run) => withT3Session((client) => {
-  const read = new Map<string, Promise<ThreadWord[]>>();
-  const words = (thread: string) => read.get(thread) ?? read.set(thread, readThreadWords(client, thread, t3StatePath(t3UserData(home)))).get(thread)!;
-  return run({ threads: () => client.getShell<{ threads: ShellThread[] }>().then((shell) => shell.threads), words });
-}, { home, ttl: "1m", timeoutMs: t3CallMs, runCli: t3CliRunner({ timeoutMs: t3CallMs }) });
-
-export async function heardLedger(thread: string | undefined, events: LedgerEvent[], reader: T3Reader): Promise<HeardLedger> {
-  if (!thread) return { lineage: { threads: [], complete: true }, events };
-  try {
-    return await reader(async (reads) => {
-      const lineage = await chainOf(thread, reads.threads);
-      return { lineage, events: await withHeardFull(events, lineage, reads.words) };
-    });
-  } catch {
-    return { lineage: { threads: [thread], complete: false }, events: events.filter((event) => event.type !== "mode" || event.mode !== "full") };
-  }
-}
-
-export const askedFor = (question: string) => /^which mode should thread (\S+) run in\?/i.exec(question.replace(/[`*"“”‘’']/g, "").trim())?.[1];
-
-const heldAtAuto = (settings: Record<string, unknown>) => ({
-  ...settings,
-  ...String(settings["pull-requests.mode"]).trim().toLowerCase() === "full" ? { "pull-requests.mode": "auto" } : {},
-  ...typeof settings["pull-requests.repoModes"] === "string" ? { "pull-requests.repoModes": settings["pull-requests.repoModes"].replace(/=\s*full\b/gi, "=auto") } : {},
-});
-
-export function withThreadMode(env: Env, own: ResolvedMode | undefined): Env {
-  const settings = JSON.parse(withoutThreadMode(env.HEDGE_SETTINGS) ?? "{}") as Record<string, unknown>;
-  return { ...env, HEDGE_SETTINGS: JSON.stringify(own ? { ...settings, [threadModeKey]: own.mode } : settings) };
-}
-
-export type ReadThreads = () => Promise<ShellThread[]>;
-
-const t3CallMs = 3_000;
-
-export const t3Threads = (home: string): ReadThreads => () =>
-  withT3Session((client) => client.getShell<{ threads: ShellThread[] }>(), { home, ttl: "1m", timeoutMs: t3CallMs, runCli: t3CliRunner({ timeoutMs: t3CallMs }) }).then((shell) => shell.threads);
-
-export async function chainOf(thread: string | undefined, threads: ReadThreads): Promise<Lineage> {
-  if (!thread) return { threads: [], complete: true };
-  try { return lineage(await threads(), thread); } catch { return { threads: [thread], complete: false }; }
-}
+const asked = (kind: string, question: string) => new RegExp(`^which mode should ${kind} (\\S+) run in\\?`, "i").exec(question.replace(/[`"“”‘’']/g, "").trim())?.[1];
+export const askedFor = (question: string) => asked("thread", question.replace(/\*/g, ""));
+export const repoAskedFor = (question: string) => /^which mode should repository `([^`\s]+)` run in\?/i.exec(question.replace(/^[\s"“”‘’']+/, ""))?.[1];

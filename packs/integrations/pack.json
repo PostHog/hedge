@@ -88,7 +88,22 @@
     },
     {
       "provider": "claude",
-      "key": "enabledPlugins.convex@claude-plugins-official",
+      "key": "extraKnownMarketplaces.convex",
+      "value": {
+        "source": {
+          "source": "github",
+          "repo": "get-convex/convex-backend-skill"
+        }
+      },
+      "workflow": "convex",
+      "plans": [
+        "claude",
+        "both"
+      ]
+    },
+    {
+      "provider": "claude",
+      "key": "enabledPlugins.convex@convex",
       "value": true,
       "workflow": "convex",
       "plans": [

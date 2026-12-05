@@ -53,7 +53,7 @@ test("through hedge, plan and install on a hub without the proxy binary yet name
   const home = await balancingDevbox();
   writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(home, ".config/hedge/machine.json"), "utf8")), role: "hub" }));
   const plan = await runHedge(["cli-proxy", "plan"], { HOME: home });
-  expect([plan.code, plan.stderr, plan.stdout]).toEqual([0, "", expect.stringContaining(`  Install CLIProxyAPI 8.0.46 at ${join(home, ".local/share/hedge-cli-proxy/cli-proxy-api")}.\n`)]);
+  expect([plan.code, plan.stderr, plan.stdout]).toEqual([0, "", expect.stringContaining(`  Install CLIProxyAPI 8.1.11 at ${join(home, ".local/share/hedge-cli-proxy/cli-proxy-api")}.\n`)]);
 });
 
 function fakeProxy(dir: string, offline = false) {

@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { acceptGap, answerFixed, checkout, cleanFixtures, fakeModel, graded, hubAt, inMode, productionMajor, reviewHead, reviewHeadFixed, verdict, type Checkout } from "./proof-testing.ts";
+import { acceptGap, answerFixed, checkout, cleanFixtures, fakeModel, graded, noDecisions, hubAt, inMode, productionMajor, reviewHead, reviewHeadFixed, verdict, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -76,7 +76,7 @@ test("the body section shows each owed proof, the review and the judge in the te
   const section = block(body);
   expect(body.replace(section, "")).toBe(template.replace("- [x] I ticked this box\n\n", "- [x] I ticked this box\n\n\n\n"));
   expect(section.split("\n").slice(1, -1)).toEqual([
-    expect.stringMatching(/^\*\*Merge card:\*\* medium, two-way door · 1 round · gaps: cross-version \(👤 the user d-[0-9a-f]+\) · no known issues · minutes not known$/),
+    expect.stringMatching(/^\*\*Merge card:\*\* medium, two-way door · Review level medium · reads 1 · n\/a · gaps: cross-version \(👤 the user d-[0-9a-f]+\) · no known issues · minutes not known$/),
     "",
     "| Proof | What ran | Result | Commit |",
     "| --- | --- | --- | --- |",
@@ -421,7 +421,7 @@ test("the first receipt written into a body, and each refresh, leave the judge's
   const { pr } = await provedPr();
   installRiskSkill(pr);
   const judge = fakeModel(pr, "JUDGE", verdict({ risk: { verdict: "pass", reason: "One text file changes: low, two-way", citations: [] } }));
-  for (const body of [template, `${template}\r\n`, template.replace("## Testing\n\nTest rationale: the send path and the settings page.\n\n- [x] I ticked this box\n\n", ""), `Adds the greeting.\n\n## Testing\n`]) {
+  for (const body of [template, `${template}\r\n`, template.replace("## Testing\n\nTest rationale: the send path and the settings page.\n\n- [x] I ticked this box\n\n", ""), `Adds the greeting.\n${noDecisions}\n## Testing\n`]) {
     pr.pullRequestState({ body });
     expect((await pr.hedge("gate")).code).toBe(0);
     const asked = judge.prompts().length;
@@ -563,7 +563,7 @@ test("commits are listed in the order they were proved or reviewed, HEAD last", 
   inMode(pr, "auto");
   pr.pullRequestState({ body: template });
   const reviewed: string[] = [];
-  for (const [round, text] of ["greet", "greet them", "greet them all", "greet them all by name"].entries()) {
+  for (const [round, text] of ["greet", "greet them", "greet them all"].entries()) {
     reviewed.push(await pr.commit("feature.txt", `${text}\n`));
     if (round === 0) await reviewHead(pr, productionMajor("feature.txt:1", text)); else await reviewAgain(pr, round + 1, "gpt-6.1-sol", productionMajor("feature.txt:1", text));
     await answerFixed(pr, String(round + 1));
@@ -600,7 +600,7 @@ test("a commit with only reused evidence is listed by when the reuse was recorde
 test("evidence reused and then carried across a base merge shows the lines and notes of the commit that ran it", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "greet\n");
-  pr.pullRequestState({ body: "Adds the greeting." });
+  pr.pullRequestState({ body: `Adds the greeting.\n\n${graded("non-critical", "medium")}` });
   await reviewHead(pr);
   await pr.hedge("require", "--kinds", "live-run");
   writeFileSync(join(pr.repository, "run.log"), "delivered\n");

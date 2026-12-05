@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { cleanFixtures, settings, checkout, clean, verdict, fakeModel, recordingModel, fixture, stalledOnQuota, panelGuide, acceptGap, answerFixed, hubAt, exitedPid, productionMajor, reviewHead, reviewHeadFixed, models, type Checkout } from "./proof-testing.ts";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { cleanFixtures, settings, checkout, clean, verdict, fakeModel, recordingModel, fixture, stalledOnQuota, acceptGap, answerFixed, hubAt, exitedPid, productionMajor, reviewHead, reviewHeadFixed, models, type Checkout, reviewJson, graded } from "./proof-testing.ts";
 import { askModel } from "./proof-models.ts";
 import { processStart, readPlan, withSlot, type PanelIO } from "./proof-panel.ts";
 
@@ -9,7 +9,7 @@ afterEach(cleanFixtures);
 
 const pairLenses = 3;
 
-test("hedge proof review --lens runs each PANEL.md lens on its lane's family, and the judge weighs their joined answers as findings captured by hedge", async () => {
+test("hedge proof review --lens runs each lens on its lane's family, and the judge weighs their joined answers as findings captured by hedge", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "greet the new member\n");
   await pr.hedge("require", "--none", "--reason", "docs only");
@@ -18,13 +18,13 @@ test("hedge proof review --lens runs each PANEL.md lens on its lane's family, an
   await expect(pr.hedge("review", "--lens", "team")).rejects.toThrow("--knowledge <perspective>=<file");
 
   const started = await pr.hedge("review", "--lens", "fresh-eyes", "--lens", "correctness", "--lens", "design:same", "--knowledge", "correctness=incidents.md");
-  expect(JSON.parse(started.output.split("\n")[0]!)).toMatchObject({ round: 1, lenses: [{ name: "fresh-eyes", family: "claude" }, { name: "correctness", family: "gpt" }, { name: "design", family: "claude" }, { name: "risk", family: "gpt" }] });
+  expect(reviewJson(started.output)).toMatchObject({ round: 1, lenses: [{ name: "fresh-eyes", family: "claude" }, { name: "correctness", family: "gpt" }, { name: "design", family: "claude" }, { name: "risk", family: "gpt" }] });
   const [freshEyes, correctness, design] = reviewer.prompts();
   for (const prompt of [freshEyes, correctness, design]) for (const part of ["Goal: Greet new members", "+greet the new member", "- Keep things simple."]) expect(prompt).toContain(part);
-  expect(freshEyes).toContain("Lens: Fresh eyes\n\nRead it as a senior engineer");
+  expect(freshEyes).toContain("Lens: Fresh eyes\n\nThe fresh-eyes lane's second opinion on the whole change.");
   expect(correctness).toContain("PR description: Adds the greeting.");
   expect(correctness).toContain("A greeting once leaked a member's email.");
-  expect(design).toContain("Find the code judo move.");
+  expect(design).toContain("Lens: Design\n\n");
   expect(design).not.toContain("Adds the greeting.");
 
   const waited = await pr.hedge("review", "--wait");
@@ -52,7 +52,7 @@ COVERED: feature.txt
   await pr.hedge("review", "--lens", "correctness", "--lens", "sweep");
   expect((await pr.hedge("review", "--wait")).code).toBe(0);
   const sweep = reviewer.prompts().at(-1)!;
-  expect(sweep).toContain("Find what the other lenses missed.");
+  expect(sweep).toContain("Lens: Sweep\n\nWhat did every other lens miss?");
   expect(sweep).toContain("The findings of the other lenses, which you sweep:\n\n### Correctness\n\nFINDINGS:\n- feature.txt:1 | major");
   const check = readFileSync(join(pr.pullRequest, "reviews/1/anchors.md"), "utf8");
   expect(readFileSync(join(pr.pullRequest, "reviews/1/findings.md"), "utf8")).not.toContain("## Anchor check");
@@ -432,7 +432,7 @@ test("the gate needs a finished --lens panel round: a single reviewer never cove
   await answerFixed(single, "1");
   const refused = await single.hedge("gate");
   expect(refused.code).toBe(1);
-  expect(refused.output).toContain("review: no finished panel round on the PR; 1 single-reviewer review(s) do not count. Run hedge proof review, which runs the lenses of the PR's review tier");
+  expect(refused.output).toContain("review: no finished panel round on the PR; 1 single-reviewer review(s) do not count. Run hedge proof review, which runs the lenses of the PR's review level");
   const before = await single.git("rev-parse", "HEAD");
   await single.commit("feature.txt", "greet the member\n");
   fakeModel(single, "REVIEWER", clean);
@@ -635,18 +635,39 @@ test("after a base merge, a round keeps the PR's renames and non-ASCII file name
   expect(brief).toContain("It leaves out 1 file(s)");
 });
 
+test("the panel takes its brief, lenses and lanes from hedge, so rewording or deleting the qa-swarm PANEL.md changes no panel", async () => {
+  const pr = await checkout();
+  await pr.commit("feature.txt", "greet\n");
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  const reviewer = fakeModel(pr, "REVIEWER", clean);
+  const guide = join(pr.home, ".agents/skills/qa-swarm/PANEL.md");
+  mkdirSync(dirname(guide), { recursive: true });
+  writeFileSync(guide, "# QA swarm panel\n\nEach lens gets the brief that hedge proof review fills. The Fresh eyes and UI lenses run on the author's family.\n\n## The brief\n\nGoal: the title\n");
+  const started = await pr.hedge("review", "--lens", "correctness", "--lens", "fresh-eyes");
+  expect(reviewJson(started.output).lenses).toEqual(expect.arrayContaining([{ name: "correctness", family: "gpt" }, { name: "fresh-eyes", family: "claude" }]));
+  expect((await pr.hedge("review", "--wait")).code).toBe(0);
+  for (const prompt of reviewer.prompts()) expect(prompt).toStartWith("You review a pull request. You did not write it.");
+  rmSync(guide);
+  const base = await pr.git("rev-parse", "HEAD");
+  await pr.commit("feature.txt", "greet again\n");
+  expect((await pr.hedge("review", "--scope", "final", "--base", base)).code).toBe(0);
+  expect(reviewer.prompts().at(-1)).toContain("Read it with the Correctness lens:\n\nDoes the code do what the goal asks, for every input it will meet?");
+});
+
+const failPullReadsOnceReserved = (pr: Checkout) => pr.whileGithubReadsPull(`cp "$0" "$(dirname "$0")/while-reading"; [ -f "${join(pr.pullRequest, "reviews/1/round.json")}" ] && printf 'gh: Server Error (HTTP 502)' > "$(dirname "$0")/pull-error-42"; true`);
+const healGithub = (pr: Checkout) => pr.whileGithubReadsPull(`rm -f "$(dirname "$0")/pull-error-42"`);
+
 test("a panel that fails to plan gives its round back, so the same command plans it again", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "greet\n");
   await pr.hedge("require", "--none", "--reason", "docs only");
   fakeModel(pr, "REVIEWER", clean);
-  const guide = join(pr.home, ".agents/skills/qa-swarm/PANEL.md");
-  writeFileSync(guide, panelGuide.replace("Goal: <goal>", "Goal: the title"));
-  await expect(pr.hedge("review", "--lens", "correctness")).rejects.toThrow("has no <goal>");
+  failPullReadsOnceReserved(pr);
+  await expect(pr.hedge("review", "--lens", "correctness")).rejects.toThrow("Server Error (HTTP 502)");
 
-  writeFileSync(guide, panelGuide);
+  healGithub(pr);
   const started = await pr.hedge("review", "--lens", "correctness");
-  expect(JSON.parse(started.output.split("\n")[0]!)).toMatchObject({ round: 1 });
+  expect(reviewJson(started.output)).toMatchObject({ round: 1 });
   expect((await pr.hedge("review", "--wait")).code).toBe(0);
 });
 
@@ -655,15 +676,14 @@ test("a panel the user's override starts but that fails to plan keeps the answer
   await pr.commit("feature.txt", "greet\n");
   await pr.hedge("require", "--none", "--reason", "docs only");
   fakeModel(pr, "REVIEWER", clean);
-  const guide = join(pr.home, ".agents/skills/qa-swarm/PANEL.md");
-  writeFileSync(guide, panelGuide.replace("Goal: <goal>", "Goal: the title"));
+  failPullReadsOnceReserved(pr);
   pr.choose("Run one more round");
   const review = () => pr.hedge("review", "--lens", "correctness", "--override", `2026-10-25 "Run one more round"`);
-  await expect(review()).rejects.toThrow("has no <goal>");
+  await expect(review()).rejects.toThrow("Server Error (HTTP 502)");
 
-  writeFileSync(guide, panelGuide);
+  healGithub(pr);
   const started = await review();
-  expect(JSON.parse(started.output.split("\n")[0]!)).toMatchObject({ round: 1 });
+  expect(reviewJson(started.output)).toMatchObject({ round: 1 });
 });
 
 const overrideReview = ["review", "--lens", "correctness", "--override", `2026-10-25 "Run one more round"`];
@@ -871,7 +891,7 @@ test("a review at a newer commit leaves alone the panel round that a command at 
 
   const review = await pr.hedge("review", "--scope", "fixes", "--base", reviewed);
   expect(review.code).toBe(0);
-  expect(JSON.parse(review.output.split("\n")[0]!)).toMatchObject({ round: 2, id: "2" });
+  expect(reviewJson(review.output)).toMatchObject({ round: 2, id: "2" });
   hub.releaseAppends();
   expect((await first).code).toBe(0);
   expect((await pr.hedge("review", "--wait", "--round", "final")).code).toBe(0);
@@ -948,17 +968,27 @@ test("a Security lane lens runs on the security row of the model table at its ef
 
   const claude = recordingModel(pr, "claude", clean);
   recordingModel(pr, "codex", clean);
+  const bin = pr.env.PATH!.split(":")[0]!;
+  const argvDir = join(pr.home, "claude-argv");
+  mkdirSync(argvDir);
+  renameSync(join(bin, "claude"), join(bin, "claude-recorded"));
+  writeFileSync(join(bin, "claude"), `#!/bin/sh\nprintf '%s\\0' "$@" > "$(mktemp "${argvDir}/call-XXXXXX")"\nexec "${bin}/claude-recorded" "$@"\n`, { mode: 0o755 });
   await pr.hedge("review", "--lens", "security:same", "--lens", "correctness");
-  expect(claude.calls()).toEqual([expect.stringMatching(/^-p --model candidate-model --effort high /), expect.stringMatching(/^-p --model candidate-model --effort high /)]);
+  expect(claude.calls()).toEqual([expect.stringMatching(/(?:^| )-p --model candidate-model --effort high /), expect.stringMatching(/(?:^| )-p --model candidate-model --effort high /)]);
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  const sessionIds = readdirSync(argvDir).map((file) => readFileSync(join(argvDir, file), "utf8").split("\0").slice(0, -1))
+    .map((argv) => (argv.filter((arg) => arg === "--session-id").length === 1 ? argv[argv.indexOf("--session-id") + 1] : undefined));
+  expect(sessionIds).toEqual([expect.stringMatching(uuid), expect.stringMatching(uuid)]);
+  expect(sessionIds[0]).not.toBe(sessionIds[1]);
   const security = (await readPlan(directory))!.lenses[0]!;
   expect([security.family, security.model, security.security]).toEqual(["claude", "candidate-model", undefined]);
   expect((await pr.hedge("review", "--wait")).code).toBe(0);
 });
 
-test("a Read tier review of Codex's PR casts its combined lens on the Codex row, not on a review-codex row of another T3 provider, whichever lens comes first", async () => {
+test("a review at level low of Codex's PR casts its combined lens on the Codex row, not on a review-codex row of another T3 provider, whichever lens comes first", async () => {
   for (const moved of [["correctness:same"], ["correctness:other", "risk:same"]]) {
     const pr = await checkout();
-    pr.pullRequestState({ body: "Greets new members." });
+    pr.pullRequestState({ body: `Greets new members.\n\n${graded("non-critical", "low")}` });
     await pr.commit("README.md", "Greet new members.\n");
     pr.env.CLAUDE_CODE_SESSION_ID = undefined;
     pr.env.CODEX_THREAD_ID = "codex-thread";

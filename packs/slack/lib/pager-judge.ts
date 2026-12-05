@@ -38,7 +38,7 @@ function verdictOf(stdout: string): Verdict | undefined {
 
 async function askOnce(prompt: string, { claude = "claude", home, dir }: JudgeOptions): Promise<Call> {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const lean = leanClaude(claudeArgv(claude), home, modelSessionEnv(process.env));
+  const lean = leanClaude(claudeArgv(claude), home, modelSessionEnv(process.env), dir);
   try {
     const child = Bun.spawn(lean.argv, { cwd: dir, env: lean.env, stdin: Buffer.from(prompt), stdout: "pipe", stderr: "pipe", timeout: timeoutMs });
     const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);

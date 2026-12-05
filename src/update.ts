@@ -8,14 +8,13 @@ import { repoUrl, withoutUserinfo } from "./pack/sources.ts";
 import type { ProfileFile } from "./pack/types.ts";
 import { engineRepo } from "./setup/defaults.ts";
 import { withoutRepoEnv } from "./repo-env.ts";
-import { getShOn } from "./mac-preview.ts";
+import { addedEntries, whatChanged } from "./whats-new.ts";
 
 export type UpdateOptions = {
   home: string;
   engineDir: string;
   profileDir: string;
   engine: ProfileFile["engine"];
-  platform: NodeJS.Platform;
   print: (line: string) => void;
   runApply: () => Promise<number>;
 };
@@ -53,6 +52,7 @@ async function moveEngine(options: UpdateOptions) {
   if (!moved) return 1;
   const failed = await installPackages(options.engineDir);
   if (failed !== undefined) return await rollBack(options, before, failed), 1;
+  if (moved.commit) await printWhatChanged(options, before, moved.commit);
   if (moved.notice) await saveNotice(options, moved.notice.newMajor);
   if (!(await recordRelease(options, moved))) return 1;
   if (!(await saveOrigin(options, origin))) return 1;
@@ -103,7 +103,7 @@ async function saveOrigin(options: UpdateOptions, origin: Origin) {
   return true;
 }
 
-type Moved = false | { release?: { tag: string; commit: string }; notice?: { newMajor?: string } };
+type Moved = false | { commit?: string; release?: { tag: string; commit: string }; notice?: { newMajor?: string } };
 
 async function recordRelease(options: UpdateOptions, moved: Exclude<Moved, false>) {
   if (!moved.release) return true;
@@ -131,8 +131,8 @@ async function trackMain(options: UpdateOptions, url: string): Promise<Moved> {
   return withFetched(options, url, "refs/heads/main", async (commit) => {
     const checkedOut = await git(options.engineDir, "checkout", "-q", "--detach", commit);
     if (!checkedOut.ok) return options.print(`hedge update: could not check out main: ${checkedOut.err}`), false;
-    options.print(`Engine follows main at ${(await git(options.engineDir, "rev-parse", "--short", "HEAD")).out}.`);
-    return {};
+    options.print(`Engine follows main at ${(await git(options.engineDir, "rev-parse", "--short", commit)).out}.`);
+    return { commit };
   });
 }
 
@@ -168,7 +168,7 @@ async function moveToRelease(options: UpdateOptions, url: string, switched: bool
   const installed = versions.filter((version) => version.commit === head).sort(compare).at(-1);
   if (switched) return checkOutRelease(options, url, target);
   if (!installed) {
-    options.print(`Engine stays at ${head.slice(0, 7)}, which is not a release, so hedge update does not move it back. Set engine.channel to track to follow main, or run ${getShOn(options.platform, ` --ref ${target.tag}`)}.`);
+    options.print(`Engine stays at ${head.slice(0, 7)}, which is not a release, so hedge update does not move it back. Set engine.channel to track to follow main, or run get.sh --ref ${target.tag}.`);
     return {};
   }
   if (compare(installed, target) >= 0) return options.print(`Engine is at ${installed.tag}.`), { release: { tag: installed.tag, commit: head } };
@@ -180,7 +180,7 @@ async function checkOutRelease(options: UpdateOptions, url: string, target: Vers
     const checkedOut = await git(options.engineDir, "checkout", "-q", "--detach", commit);
     if (!checkedOut.ok) return options.print(`hedge update: could not check out ${target.tag}: ${checkedOut.err}`), false;
     options.print(`Engine is at ${target.tag}.`);
-    return { release: { tag: target.tag, commit } };
+    return { commit, release: { tag: target.tag, commit } };
   });
 }
 
@@ -193,10 +193,20 @@ async function installPackages(engineDir: string) {
 async function rollBack(options: UpdateOptions, before: string, installError: string) {
   const failed = `hedge update: could not install the engine's packages in ${options.engineDir}`;
   const restored = await git(options.engineDir, "checkout", "-q", "--force", "--detach", before);
-  const repairHint = `, so run ${getShOn(options.platform, " again")} to repair it`;
+  const repairHint = ", so run get.sh again to repair it";
   if (!restored.ok) return options.print(`${failed}, and could not roll the engine back to ${before.slice(0, 7)}: ${restored.err}${repairHint}.\n${installError}`);
   const repair = (await installPackages(options.engineDir)) === undefined ? "" : ` Its packages did not install either${repairHint}.`;
   options.print(`${failed}, so the update was rolled back. The engine stays at ${before.slice(0, 7)}.${repair}\n${installError}`);
+}
+
+async function printWhatChanged(options: UpdateOptions, before: string, after: string) {
+  const added = addedEntries(await changelogAt(options.engineDir, before), await changelogAt(options.engineDir, after));
+  if (added.length) options.print(whatChanged(added));
+}
+
+async function changelogAt(engineDir: string, commit: string) {
+  const shown = await git(engineDir, "show", `${commit}:CHANGELOG.md`);
+  return shown.ok ? shown.out : "";
 }
 
 async function saveNotice(options: UpdateOptions, newMajor: string | undefined) {

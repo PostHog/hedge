@@ -70,6 +70,10 @@ describe("lessons", () => {
     ]);
   });
 
+  test("a lesson may send the person to /learn-hedge for the next lesson and to /add-hedge-machine for another machine, which the Base pack ships", () => {
+    expect(lessonProblems(withText("Say `/learn-hedge` for the next lesson. Say `/add-hedge-machine` to add a machine."), names, testVoice)).toEqual([]);
+  });
+
   test("the check fails a cut whose narration, voice, chapters, or captions no longer match the lesson", () => {
     const built = builtLesson();
     expect(lessonProblems(built, names, testVoice)).toEqual([]);
@@ -126,15 +130,21 @@ describe("lessons", () => {
 });
 
 describe("the lessons on the site", () => {
-  test("the landing page shows the lessons of Start here, links the library, and offers the first lesson beside the Getting started prompt", () => {
+  test("the landing page plays the first lesson, shows the next lessons once, links the library, and the start route plays the first lesson while setup runs", async () => {
     const html = page("index.html");
     expect(html).toContain('<a href="./learn/">Learn</a>');
-    const band = html.match(/<section class="band" aria-labelledby="learn-h">[\s\S]*?<\/section>/)![0];
-    expect(band).toContain('href="./learn/tour/"');
-    expect(band).toContain('src="./assets/lessons/tour.jpg"');
+    const learnBand = (landing: string) => landing.match(/<section class="band" aria-labelledby="learn-h">[\s\S]*?<\/section>/)?.[0];
+    expect(learnBand(html)).toBeUndefined();
+    const second = { ...builtLesson("second", tourSource.replace("title: The tour", "title: The second lesson").replace("shelf: start", "shelf: build")), cut: builtLesson().cut };
+    const landing = (await buildSite({ audience: "public", lessons: [builtLesson(), second], lessonMedia }))["index.html"] as string;
+    expect(landing.match(/<section class="band band-ink" id="watch"[\s\S]*?<\/section>/)![0]).toContain('<video class="clip" src="./assets/lessons/tour.mp4"');
+    const band = learnBand(landing)!;
+    expect(band).toContain('href="./learn/second/"');
+    expect(band).toContain('src="./assets/lessons/second.jpg"');
+    expect(band).not.toContain('href="./learn/tour/"');
     expect(band).toContain('href="./learn/"');
-    expect(html.indexOf("learn-h")).toBeLessThan(html.indexOf('id="start"'));
-    expect(html.slice(html.indexOf('id="start"'))).toMatch(/<a class="link-arrow" href="learn\/tour\/">Watch while it runs: The tour · 3 min/);
+    const howItWorks = page("start/index.html").match(/<li class="step" id="how-it-works">[\s\S]*?<\/li>\s*<\/ol>/)![0];
+    expect(howItWorks).toContain('<video class="clip" src="../assets/lessons/tour.mp4" poster="../assets/lessons/tour.jpg"');
   });
 
   test("a lesson page plays the video with its captions, lists the chapters at their times, prints the narration under each headline, and links the next lesson", () => {

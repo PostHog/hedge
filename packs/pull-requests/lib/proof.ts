@@ -1,28 +1,40 @@
 import { createHash } from "node:crypto";
+import { existsSync, readdirSync } from "node:fs";
 import { access, link, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
 import { normalized, type HeardAnswer } from "./proof-answers.ts";
 import { agentsAcceptance, covers, fold, keptOwed, usersAcceptance, type Decision, type DecisionState, type Ledger, type Mark, type PrRef, type Tier } from "./decision-ledger.ts";
 import type { Family, Usage } from "./proof-models.ts";
-import { quietReason, type DeltaKind, type QuietStep } from "./proof-delta.ts";
+import { quietReason, type DeltaKind, type QuietStep, type SameTree } from "./proof-delta.ts";
 import { captureText, runnerCapture, type Capture } from "./proof-provenance.ts";
 import { isProductionFile } from "./proof-checkout.ts";
 import { panelOutcome, unansweredPanelCause } from "./proof-panel.ts";
 import { redactSecrets } from "../../base/hooks/secret-guard.ts";
-import { anchorHeading } from "./finding-anchors.ts";
+import { isReviewName, ledgerRoot, type PullHead } from "./proof-store.ts";
+import { answeredFindings, answerNumbers, fenceLine, fieldsOutsideCode, knownBlockers, statedSeverity, numbersPast, spans, unanswered, unlistedKnown } from "./proof-findings.ts";
 import type { Growth } from "./proof-end-table.ts";
 import type { Thread } from "./pr-threads.ts";
-import type { ReadBudget, TriageMark } from "./proof-triage.ts";
-import { endTableNote, gradeOf, shellQuoted, type Autonomy, type ReviewAutonomy } from "./proof-autonomy.ts";
+import { capOf, confirmationReads, extraFinalReads, finalCeilingOf, isPin, type Pin, type ReadLimits } from "./review-level.ts";
+import { endTableNote, gradeOf, shellQuoted, type Autonomy } from "./proof-autonomy.ts";
 
 export type ProofIdentity = { repository: string; pr: number; commit: string };
 const sha = /^[0-9a-f]{40}$/;
-export const ledgerRoot = (home: string) => join(home, ".local/state/hedge/proof");
 
 export function prDirectory(home: string, { repository, pr }: PrRef) {
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) || repository.split("/").some((part) => part === "." || part === "..")) throw new Error(`Invalid repository ${repository || "(none)"}. Use owner/name`);
   if (!Number.isSafeInteger(pr) || pr < 1) throw new Error("Use a positive PR number and a full commit SHA");
-  return join(ledgerRoot(home), repository, String(pr));
+  const exact = join(ledgerRoot(home), repository, String(pr));
+  return existsSync(exact) ? exact : recordedSpelling(ledgerRoot(home), repository, String(pr)) ?? exact;
+}
+
+function recordedSpelling(root: string, repository: string, pr: string) {
+  const [owner, name] = repository.toLowerCase().split("/");
+  const variants = (directory: string, part: string) => (existsSync(directory) ? readdirSync(directory) : []).filter((entry) => entry.toLowerCase() === part).sort();
+  for (const ownerSpelling of variants(root, owner!)) for (const nameSpelling of variants(join(root, ownerSpelling), name!)) {
+    const directory = join(root, ownerSpelling, nameSpelling, pr);
+    if (existsSync(directory)) return directory;
+  }
+  return undefined;
 }
 
 export function pullRequestDirectory(home: string, identity: ProofIdentity) {
@@ -35,61 +47,11 @@ export function proofDirectory(home: string, identity: ProofIdentity) {
   return join(pullRequestDirectory(home, identity), identity.commit);
 }
 
-export type GateRecord = { code: number; reason: string; onEnd?: true; agentGaps?: string[]; seenGaps?: string[] };
-
-export const gateRunDirectory = (home: string, identity: ProofIdentity) =>
-  join(pullRequestDirectory(home, { ...identity, repository: identity.repository.toLowerCase() }), "gate-record", identity.commit);
-
-const unfinishedGateRun: GateRecord = { code: 1, reason: "the gate run has not finished: it still runs, or it stopped without a result" };
-
-const gateRunNames = async (directory: string) =>
-  (await readdir(directory).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return []; throw error; })).filter((name) => /^\d+\.json$/.test(name));
-
-async function lastRunNumber(directory: string): Promise<number> {
-  return Math.max(0, ...(await gateRunNames(directory)).map((name) => parseInt(name, 10)));
-}
-
-export type GateRun = ((record: GateRecord) => Promise<void>) & { discard: () => Promise<void> };
-
-export async function startGateRun(home: string, identity: ProofIdentity, startedAt = new Date()): Promise<GateRun> {
-  const started = { startedAt: startedAt.toISOString() };
-  const directory = gateRunDirectory(home, identity);
-  await mkdir(directory, { recursive: true, mode: 0o700 });
-  for (let number = await lastRunNumber(directory) + 1; ; number++) {
-    const path = join(directory, `${number}.json`);
-    try {
-      await writeFile(path, JSON.stringify({ ...unfinishedGateRun, ...started }) + "\n", { flag: "wx", mode: 0o600 });
-      return Object.assign((record: GateRecord) => writeJson(path, { ...record, ...started }), { discard: () => rm(path, { force: true }) });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    }
-  }
-}
-
 export type GateResult = { passed: boolean; at: number; onEnd?: true; agentGaps?: string[]; seenGaps?: string[] };
 
 export const isTextList = (value: unknown): value is string[] => Array.isArray(value) && value.every((item) => typeof item === "string");
 
 export const latestGateResult = (results: GateResult[]) => results.toSorted((a, b) => a.at - b.at || Number(b.passed) - Number(a.passed)).at(-1);
-
-export async function lastGateResult(home: string, identity: ProofIdentity): Promise<GateResult | undefined> {
-  const directory = gateRunDirectory(home, identity);
-  const results = await Promise.all((await gateRunNames(directory)).map(async (name) => {
-    const { code, startedAt, onEnd, agentGaps, seenGaps } = (await readJson<{ code?: unknown; startedAt?: unknown; onEnd?: unknown; agentGaps?: unknown; seenGaps?: unknown } | null>(join(directory, name), null)) ?? {};
-    const at = typeof startedAt === "string" ? Date.parse(startedAt) : Number.NaN;
-    return Number.isNaN(at) ? { passed: false, at: -Infinity } : { passed: code === 0, at, ...onEnd === true ? { onEnd: true as const } : {}, ...isTextList(agentGaps) ? { agentGaps } : {}, ...isTextList(seenGaps) ? { seenGaps } : {} };
-  }));
-  return latestGateResult(results);
-}
-
-export async function lastGateRun(home: string, identity: ProofIdentity): Promise<GateRecord | undefined> {
-  const directory = gateRunDirectory(home, identity);
-  const last = await lastRunNumber(directory);
-  if (!last) return undefined;
-  const { code, reason } = (await readJson<Partial<GateRecord> | null>(join(directory, `${last}.json`), null)) ?? {};
-  if (!Number.isInteger(code) || typeof reason !== "string") throw new Error(`Malformed gate record ${last}.json in ${directory}`);
-  return { code: code!, reason };
-}
 
 const screenshotSignatures = [
   Buffer.from("89504e470d0a1a0a", "hex"),
@@ -139,12 +101,12 @@ export async function reuseProof(home: string, identity: ProofIdentity, kind: st
 export type LockRound = (directory: string) => Promise<void>;
 export type LockBudget = <T>(reviews: string, step: () => Promise<T>) => Promise<T>;
 
-async function reserve(reviews: string, name: string, record: object, { lock, now }: Stamping) {
+async function reserve(reviews: string, name: string, record: object, { lock, now, pullHead, panel, pin }: Stamping) {
   const temporary = join(reviews, `.reservation-${crypto.randomUUID()}`);
   await mkdir(temporary, { mode: 0o700 });
   try {
     await lock?.(temporary);
-    await writeFile(join(temporary, "round.json"), JSON.stringify({ ...record, reservationId: crypto.randomUUID(), startedAt: now().toISOString() }) + "\n", { flag: "wx", mode: 0o600 });
+    await writeFile(join(temporary, "round.json"), JSON.stringify({ ...record, ...pullHead ? { pullHead } : {}, ...panel ? { panel } : {}, ...pin ? { pin } : {}, reservationId: crypto.randomUUID(), startedAt: now().toISOString() }) + "\n", { flag: "wx", mode: 0o600 });
     await rename(temporary, join(reviews, name));
     return true;
   } catch (error) {
@@ -157,7 +119,6 @@ const finalReadPrefix = "final-";
 const finalReadPhases = ["review", "babysit"] as const;
 type FinalReadPhase = (typeof finalReadPhases)[number];
 
-const isReviewName = (name: string) => /^(\d+|final-\d+)$/.test(name);
 const reviewNames = async (reviews: string) => (await entries(reviews)).filter(isReviewName);
 
 function finalReadPhase(value: string): FinalReadPhase {
@@ -165,9 +126,8 @@ function finalReadPhase(value: string): FinalReadPhase {
   return value as FinalReadPhase;
 }
 
-type Spending = "unfinished spends" | "finished only";
 type Spent = { spent: number; names: string[]; reservations: string[]; finished: string[] };
-type ReservedAs = { reservationId?: string; startedAt?: string; commit?: string; scope?: string; phase?: FinalReadPhase };
+type ReservedAs = { reservationId?: string; startedAt?: string; commit?: string; scope?: string; phase?: FinalReadPhase; conflictRead?: boolean; confirmation?: boolean };
 const reservationOf = ({ reservationId, startedAt, commit, scope, phase }: ReservedAs) => JSON.stringify([reservationId, startedAt, commit, scope, phase]);
 
 export async function savedFindings(directory: string) {
@@ -175,17 +135,80 @@ export async function savedFindings(directory: string) {
   catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined; throw error; }
 }
 
-async function reviewsSpent(reviews: string, phase: FinalReadPhase, spending: Spending, dropping: string[] = []): Promise<Spent> {
+async function reviewsSpent(reviews: string, dropping: string[] = []): Promise<Spent> {
   const rounds = await Promise.all((await reviewNames(reviews)).filter((name) => !dropping.includes(name)).map(async (name) => {
     const round = await readJson<ReservedAs | undefined>(join(reviews, name, "round.json"), undefined);
     if (!round) return undefined;
-    const findings = await savedFindings(join(reviews, name));
-    const leadsToFixes = findings === undefined ? spending === "unfinished spends" : unanswered(findings, "").length > 0;
-    const inPhase = (round.phase ?? "review") === phase;
-    return { name, reservation: reservationOf(round), finished: findings !== undefined, spends: inPhase && leadsToFixes };
+    const finished = await savedFindings(join(reviews, name)) !== undefined;
+    return { name, reservation: reservationOf(round), finished, spends: !round.conflictRead };
   }));
   const present = rounds.filter((round) => round !== undefined).sort((a, b) => a.name.localeCompare(b.name));
   return { spent: present.filter(({ spends }) => spends).length, names: present.map(({ name }) => name), reservations: present.map(({ reservation }) => reservation), finished: present.filter(({ finished }) => finished).map(({ name }) => name) };
+}
+
+async function otherStores(home: string, identity: ProofIdentity) {
+  const own = join(pullRequestDirectory(home, identity), "reviews");
+  const seen = new Set([await inodeOf(own)]);
+  const others: string[] = [];
+  for (const directory of await spellingsOf(home, identity)) {
+    const reviews = join(directory, "reviews");
+    const inode = await inodeOf(reviews);
+    if (inode === undefined || seen.has(inode)) continue;
+    seen.add(inode);
+    others.push(reviews);
+  }
+  return others;
+}
+
+const inodeOf = (path: string) => stat(path, { bigint: true }).then(({ dev, ino }) => `${dev}:${ino}`, (error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return undefined; throw error; });
+
+const reservationsIn = async (reviews: string) => (await Promise.all((await reviewNames(reviews)).map((name) => readJson<ReservedAs | undefined>(join(reviews, name, "round.json"), undefined)))).filter((round) => round !== undefined);
+
+async function readsSpent(home: string, identity: ProofIdentity, dropping: string[] = []) {
+  const spent = await reviewsSpent(join(pullRequestDirectory(home, identity), "reviews"), dropping);
+  const elsewhere = (await Promise.all((await otherStores(home, identity)).map(reservationsIn))).flat();
+  return { ...spent, spent: spent.spent + elsewhere.filter((round) => !round.conflictRead).length, elsewhere: elsewhere.length };
+}
+
+export const readsOf = async (home: string, identity: ProofIdentity) => {
+  const { names, elsewhere } = await readsSpent(home, identity);
+  return names.length + elsewhere;
+};
+
+async function spellingsOf(home: string, identity: ProofIdentity) {
+  const [owner, name] = identity.repository.toLowerCase().split("/");
+  const matching = async (directory: string, part: string) => (await readdir(directory).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return [] as string[]; throw error; })).filter((entry) => entry.toLowerCase() === part).map((entry) => join(directory, entry));
+  const names = (await Promise.all((await matching(ledgerRoot(home), owner!)).map((directory) => matching(directory, name!)))).flat();
+  return [...new Set([pullRequestDirectory(home, identity), ...names.map((directory) => join(directory, String(identity.pr)))])];
+}
+
+export const levelLockDirectory = (home: string, identity: ProofIdentity) => join(dirname(ledgerRoot(home)), "proof-level-locks", ...identity.repository.toLowerCase().split("/"), String(identity.pr));
+
+async function reservationPlaces(home: string, identity: ProofIdentity) {
+  const spellings = (await spellingsOf(home, identity)).map((directory) => join(directory, "reviews"));
+  const inodes = await Promise.all(spellings.map(inodeOf));
+  const reviews = spellings.filter((_, index) => inodes[index] === undefined || inodes.indexOf(inodes[index]) === index);
+  return (await Promise.all(reviews.map(async (directory) => {
+    const dropped = droppedDirectory(directory);
+    return [...(await reviewNames(directory)).map((round) => join(directory, round)), ...(await entries(dropped)).filter((entry) => droppedEntry.test(entry)).map((entry) => join(dropped, entry))];
+  }))).flat();
+}
+
+const confirmationsOf = async (home: string, identity: ProofIdentity) => (await Promise.all((await reservationPlaces(home, identity)).map((directory) => readJson<ReservedAs | undefined>(join(directory, "round.json"), undefined)))).filter((round) => round?.confirmation).length;
+
+export async function pinnedLevel(home: string, identity: ProofIdentity): Promise<Pin | undefined> {
+  const rounds = await Promise.all((await reservationPlaces(home, identity)).map(pinOf));
+  return rounds.filter((round) => round !== undefined).sort((a, b) => a.startedAt.localeCompare(b.startedAt))[0]?.pin;
+}
+
+async function pinOf(directory: string) {
+  const round = await readJson<{ startedAt?: string; pin?: unknown } | undefined>(join(directory, "round.json"), undefined);
+  return round && isPin(round.pin) ? { startedAt: round.startedAt ?? "", pin: round.pin } : undefined;
+}
+
+async function requireSamePin(identity: ProofIdentity, pin: Pin | undefined, pinNow: (() => Promise<Pin>) | undefined) {
+  const now = pin && await pinNow?.();
+  if (now && (now.level !== pin!.level || (now.user === true) !== (pin!.user === true))) throw new Error(`The review level of ${identity.repository}#${identity.pr} is ${now.level}${now.user ? ", set by the user," : ""} now: another command set or pinned it while this one resolved ${pin!.level}${pin!.user ? ", set by the user" : ""}. Run this command again`);
 }
 
 const budgetState = (weighed: unknown) => JSON.stringify(weighed, (_, value) => typeof value === "bigint" ? String(value) : value);
@@ -201,30 +224,80 @@ async function reserveWeighed<T>(reviews: string, lockBudget: LockBudget, snapsh
 
 const weighAgain = "Run this command again to weigh it anew";
 
-export type ReviewLimits = { ceiling: number };
-
-const knownIssuesStep = `For each open blocker or major, revert the fix that brought it in, or list it in a "## Known issues" section of the PR body, one "- <blocker|major>: <file:line> <finding>" item each, and answer its finding "<n>. known: <why>". A blocker or major that the last read found in the fixes since the panel is reverted, never listed. An open blocker holds the merge; the user's merge word accepts the rest.`;
+const noRecreateNote = "Never close and recreate the PR or split a small fix into a stack to reset a spent read budget.";
+const knownIssuesStep = `For each open non-blocking major, list it in a "## Known issues" section of the PR body, one "- major: <file:line> <finding>" item each, and answer its finding "<n>. known: <why>". An open blocker holds the merge; the user's merge word accepts listed majors. ${noRecreateNote}`;
 type Stop = { lead: string; next: string };
-const budgetSpent = ({ ceiling }: ReviewLimits): Stop => ({ lead: `The review budget of ${ceiling} reviews is spent.`, next: knownIssuesStep });
-const revertSince = (latest: string) => `Revert each commit of the PR since ${short(latest)} that changes production code, never a merge of the base: the gate carries a revert of a PR commit.`;
-const fixesUnread = ({ ceiling }: ReviewLimits, latest: string): Stop => ({ lead: `The review budget of ${ceiling} reviews is spent, and no read checks the production changes since ${short(latest)}.`, next: `${revertSince(latest)} When a merge of the base holds them, such as a conflict resolution, a revert cannot reach them, and the PR stays held until a read checks them. ${knownIssuesStep}` });
+const budgetLead = (limits: ReadLimits) => `The review budget of ${capOf(limits)} reads at review level ${limits.level} is spent`;
+const ceilingLead = (limits: ReadLimits) => `The review ceiling of ${finalCeilingOf(limits)} reads (${capOf(limits)} base + ${extraFinalReads} post-stage final reads) at review level ${limits.level} is spent`;
+const budgetSpent = (limits: ReadLimits): Stop => ({ lead: `${budgetLead(limits)}.`, next: knownIssuesStep });
+const revertSince = (latest: string) => `If no further read runs, cut or revert only the unread production commit(s) since ${short(latest)} (never a merge of the base: the gate carries a revert of a PR commit).`;
+const fixesUnread = (limits: ReadLimits, latest: string): Stop => ({ lead: `${budgetLead(limits)}, and no read checks the production changes since ${short(latest)}.`, next: `${revertSince(latest)} When a merge of the base holds them, such as a conflict resolution, a revert cannot reach them, and the PR stays held until a read checks them. ${knownIssuesStep}` });
+const roundSpent = (limits: ReadLimits): Stop => ({ lead: `${budgetLead(limits)}.`, next: `If no further read runs, no Known issues item stands in for an unreviewed production change; revert only unread production commits. ${knownIssuesStep}` });
 
-const decideAlone = (stop: Stop) => `${stop.lead} Decide yourself whether one more read is worth it: run this command again with --agent '<your reason>'. It lands in the ledger as a 🤖 review decision, and ${endTableNote}. Ask the user nothing about it. When no read is worth it: ${stop.next}`;
-const addTier = (stop: Stop) => `${stop.lead} hedge reads no Tier line in the merge-risk callout of the PR body, so the read is not yours to decide yet. Add the callout with its Tier line, then run this command again with --agent '<your reason>'. Ask the user nothing about it. When no read is worth it: ${stop.next}`;
-const unreadBody = (stop: Stop) => `${stop.lead} hedge cannot read the PR body from GitHub, so it cannot tell whether the read is yours to decide. Run this command again once gh reads the PR. When no read is worth it: ${stop.next}`;
-const askUser = (identity: ProofIdentity, stop: Stop) => `${stop.lead} Ask the user with your question tool. Question: "${roundQuestion} ${identity.repository}#${identity.pr}: ${stop.lead}" Options: "${runOption}", "${stopOption}". When they choose "${runOption}", run this command again with --override '<date> "${runOption}"'. When they choose "${stopOption}": ${stop.next}`;
+const decideFinalDelta = (stop: Stop, remaining: number) => `${stop.lead} Up to ${remaining} narrow --scope final read${remaining === 1 ? "" : "s"} remain${remaining === 1 ? "s" : ""} with --agent '<your reason>' (for fixes from a review bot, StampHog, the judge, or a proof failure). It lands in the ledger as a 🤖 review decision, and ${endTableNote}. When no read is worth it: ${stop.next}`;
+const finalOnlyPastBudget = (stop: Stop, limits: ReadLimits, remaining: number) => `${stop.lead} Past the base budget of ${capOf(limits)} reads at review level ${limits.level}, --agent runs only narrow --scope final reads (${remaining} remaining), never another full or fixes panel. Run --scope final --base <sha> --agent '<your reason>', or stop: ${stop.next}`;
+const askUser = (identity: ProofIdentity, lead: string, next: string) => `${lead} Stop here, or ask the user for one --override read instead of closing and recreating the PR. Question: "${roundQuestion} ${identity.repository}#${identity.pr}: ${lead}" Options: "${runOption}", "${stopOption}". When they choose "${runOption}", run this command again with --override '<date> "${runOption}"'. When they choose "${stopOption}": ${next}`;
+const autoCeilingReached = (identity: ProofIdentity, limits: ReadLimits, next: string) => `${ceilingLead(limits)}. Do not ask the user for another round. ${next} Only the user's --override runs one: when the user asks for it, confirm it with your question tool. Question: "${roundQuestion} ${identity.repository}#${identity.pr}: ${ceilingLead(limits)}." Options: "${runOption}", "${stopOption}". When they choose "${runOption}", run this command again with --override '<date> "${runOption}"'.`;
+const confirmationsLeft = (left: number) => left ? `Mode full has ${left} of ${confirmationReads} confirmation reads left: run --scope final --base <the latest reviewed commit> --agent '<your reason>' when hedge proof gate fails only because HEAD is not reviewed, and HEAD descends from that commit; push HEAD first, and run hedge proof gate to see any other hold.` : `No further read runs in mode full: its ${confirmationReads} confirmation reads are spent.`;
+const fullCeilingReached = (limits: ReadLimits, next: string, left: number) => `${ceilingLead(limits)}. ${confirmationsLeft(left)} After them, revert or cut the unread commit, and list a finding a finished read left open under Known issues. ${next}`;
 
-type Permitted = { pastBudget?: true };
+type Permitted = { conflictRead?: true; quietRead?: true; pastBudget?: true; confirmation?: true; from?: string };
 
-function permitReview(identity: ProofIdentity, stop: Stop | undefined, decision: DecisionMark | undefined, autonomy: (() => ReviewAutonomy) | undefined): Permitted {
-  if (!stop) return {};
-  if (decision?.mark === "👤") return { pastBudget: true };
-  const decides = autonomy?.();
-  if (decides === "ungraded") throw new Error(addTier(stop));
-  if (decides === "unread") throw new Error(unreadBody(stop));
-  if (decides !== "end") throw new Error(askUser(identity, stop));
-  if (!decision) throw new Error(decideAlone(stop));
-  return { pastBudget: true };
+const cutAfter = 3;
+const cutAlone = (identity: ProofIdentity, suffix: string, again: string) => `hedge decision record --mark 🤖 --class scope --pr ${identity.repository}#${identity.pr} --question 'Cut <what>${suffix}' --answer 'Cut' --rejected 'No cut' --reason '<why>'. Then run this command again${again}. Ask the user nothing about it.`;
+const cutAsked = (identity: ProofIdentity, suffix: string) => `ask the user with your question tool, in a question that names ${identity.repository}#${identity.pr}, names the concrete cut, and ends with '${suffix.trim()}', with options "Cut" and "No cut", and record their answer with hedge decision record --mark 👤 --class scope --pr ${identity.repository}#${identity.pr}. Then run this command again.`;
+const cutFirst = (identity: ProofIdentity, stop: Stop | undefined, reads: string[], suffix: string, alone: boolean) => `${stop ? `${stop.lead} ` : ""}Final reads ${listed(reads)} each found a blocker or major the PR introduced. Cut the mechanism that keeps drawing them, never a rebuild of it, and record the cut first: ${alone ? cutAlone(identity, suffix, stop ? " with --agent '<your reason>'" : "") : cutAsked(identity, suffix)} When no read is worth it: ${stop?.next ?? knownIssuesStep}`;
+const listed = (names: string[]) => `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+
+async function failingReads(home: string, identity: ProofIdentity) {
+  const reads: StoredReview[] = [];
+  for (const review of (await allFinishedReviews(home, identity)).reverse()) {
+    if (!review.name.startsWith(finalReadPrefix)) break;
+    if (!await foundIntroducedBug(review.directory, true)) {
+      if (review.conflictRead || review.quietRead) continue;
+      break;
+    }
+    reads.unshift(review);
+  }
+  return reads;
+}
+
+async function requireCut(home: string, identity: ProofIdentity, stop: Stop | undefined, { scopeCut, agentDecides }: Permit) {
+  const reads = await failingReads(home, identity);
+  if (reads.length < cutAfter) return;
+  const last = reads.at(-1)!;
+  const findings = createHash("sha256").update(`${last.commit}\n`).update(await readFile(join(last.directory, "findings.md"))).digest("hex").slice(0, 12);
+  const suffix = ` after ${last.name} (findings ${findings})?`;
+  const cuts = await scopeCut?.() ?? [];
+  if (!cuts.some((question) => question.endsWith(suffix))) throw new Error(cutFirst(identity, stop, reads.map(({ name }) => name), suffix, Boolean(await agentDecides?.())));
+}
+
+type ReviewCheck = { spent: number; stop: Stop | undefined; finalRead: boolean; panel?: boolean; counts: boolean; bypassCut?: boolean; decision: DecisionMark | undefined; permit: Permit; confirmations?: number; mayConfirm?: boolean };
+
+async function permitReview(home: string, identity: ProofIdentity, { spent, stop, finalRead, panel, counts, bypassCut, decision, permit, confirmations, mayConfirm }: ReviewCheck): Promise<Permitted> {
+  const overBase = counts && spent >= capOf(permit.limits) ? { pastBudget: true as const } : {};
+  if (decision?.mark === "👤") return overBase;
+  if (!stop) {
+    if (!bypassCut) await requireCut(home, identity, undefined, permit);
+    return overBase;
+  }
+  const ceiling = finalCeilingOf(permit.limits);
+  const agentDecides = Boolean(await permit.agentDecides?.());
+  const allowsOverride = Boolean(await permit.allowsOverride?.());
+  if (spent < ceiling) {
+    if (!agentDecides) throw new Error(askUser(identity, stop.lead, stop.next));
+    if (!finalRead || panel) throw new Error(finalOnlyPastBudget(stop, permit.limits, ceiling - spent));
+    await requireCut(home, identity, stop, permit);
+    if (!decision) throw new Error(decideFinalDelta(stop, ceiling - spent));
+    return overBase;
+  }
+  if (allowsOverride) throw new Error(agentDecides ? autoCeilingReached(identity, permit.limits, stop.next) : askUser(identity, `${ceilingLead(permit.limits)}.`, stop.next));
+  const left = Math.max(0, confirmationReads - (confirmations ?? await confirmationsOf(home, identity)));
+  if (agentDecides && left && finalRead && !panel && decision?.mark === "🤖" && mayConfirm && await permit.confirmable?.()) {
+    await requireCut(home, identity, stop, permit);
+    return { ...overBase, confirmation: true };
+  }
+  throw new Error(fullCeilingReached(permit.limits, stop.next, left));
 }
 
 export const roundQuestion = "Run one more review round?";
@@ -235,16 +308,17 @@ export type CapturedBy = "hedge" | "author";
 export type DecisionMark = Pick<Decision, "mark" | "id">;
 export type DropRead = (directory: string) => Promise<boolean>;
 export type OnHistory = (commit: string) => boolean;
-export type ReviewRequest = { dropUnanswered?: DropRead; onHistory?: OnHistory; autonomy?: () => ReviewAutonomy; opening?: () => Promise<boolean>; scope: string; base?: string; from?: string; forkBase?: string; decision?: Decision; phase?: string; limits: ReviewLimits; cleanBaseMerge?: CleanBaseMerge; quietCommit?: QuietCommit; capturedBy?: CapturedBy; lock?: LockRound; lockBudget: LockBudget; now: () => Date; emptyRange?: () => boolean; triage?: TriageMark; budget?: ReadBudget };
-export type Reserved = { round: number | "final"; id: string; directory: string };
-type Permit = { limits: ReviewLimits; autonomy?: () => ReviewAutonomy };
+export type ScopeCut = () => Promise<string[]>;
+export type ReviewRequest = { pullHead?: PullHead; panel?: boolean; dropUnanswered?: DropRead; onHistory?: OnHistory; agentDecides?: () => Promise<boolean>; allowsOverride?: () => Promise<boolean>; confirmable?: () => Promise<boolean>; scopeCut?: ScopeCut; opening?: () => Promise<boolean>; scope: string; base?: string; from?: string; forkBase?: string; decision?: Decision; phase?: string; limits: ReadLimits; pin?: Pin; pinNow?: () => Promise<Pin>; cleanBaseMerge?: CleanBaseMerge; baseMerge?: CleanBaseMerge; quietCommit?: QuietCommit; sameTree?: SameTree; capturedBy?: CapturedBy; lock?: LockRound; lockBudget: LockBudget; now: () => Date; emptyRange?: (start: string) => boolean };
+export type Reserved = { round: number | "final"; id: string; directory: string; from?: string; pastBudget?: true; quietRead?: true };
+type Permit = { limits: ReadLimits; agentDecides?: () => Promise<boolean>; allowsOverride?: () => Promise<boolean>; confirmable?: () => Promise<boolean>; scopeCut?: ScopeCut };
 
 async function reserveDecided(reviews: string, name: string, record: object, decision: Decision | undefined, stamping: Stamping) {
   if (!await reserve(reviews, name, { ...record, ...decision ? { decision } : {} }, stamping)) throw new Error(`Review ${name} started while this one weighed the budget. ${weighAgain}`);
 }
 
-type Stamping = { lock: LockRound | undefined; now: () => Date };
-type Reserving = Stamping & { lockBudget: LockBudget; dropUnanswered?: DropRead; emptyRange?: () => boolean; onHistory?: OnHistory; triage?: TriageMark; budget?: ReadBudget };
+type Stamping = { lock: LockRound | undefined; now: () => Date; pullHead?: PullHead; panel?: boolean; pin?: Pin; pinNow?: () => Promise<Pin> };
+type Reserving = Stamping & { lockBudget: LockBudget; dropUnanswered?: DropRead; emptyRange?: (start: string) => boolean; onHistory?: OnHistory; baseMerge?: CleanBaseMerge; sameTree?: SameTree };
 
 async function droppableReads(reviews: string, identity: ProofIdentity, dropUnanswered: DropRead | undefined) {
   if (!dropUnanswered) return [];
@@ -253,18 +327,20 @@ async function droppableReads(reviews: string, identity: ProofIdentity, dropUnan
   return names.filter((_, index) => unanswered[index]);
 }
 
-async function startFinalRead(home: string, identity: ProofIdentity, base: string | undefined, decision: Decision | undefined, phase: FinalReadPhase, permit: Permit, cleanBaseMerge: CleanBaseMerge, quietCommit: QuietCommit, capturedBy: CapturedBy, from: string | undefined, { lockBudget, dropUnanswered, emptyRange, onHistory, triage, budget, ...stamping }: Reserving): Promise<Reserved> {
+async function startFinalRead(home: string, identity: ProofIdentity, base: string | undefined, decision: Decision | undefined, phase: FinalReadPhase, permit: Permit, cleanBaseMerge: CleanBaseMerge, quietCommit: QuietCommit, capturedBy: CapturedBy, from: string | undefined, { lockBudget, dropUnanswered, emptyRange, onHistory, baseMerge = () => undefined, sameTree, ...stamping }: Reserving): Promise<Reserved> {
   if (base === undefined) throw new Error("A final read needs --base with the latest reviewed commit");
   if (base === identity.commit) throw new Error("HEAD is already reviewed. Skip the final read.");
   const reviews = join(pullRequestDirectory(home, identity), "reviews");
-  const { ceiling } = permit.limits;
+  const cap = capOf(permit.limits);
+  const ceiling = finalCeilingOf(permit.limits);
   const snapshot = async () => {
     const dropping = await droppableReads(reviews, identity, dropUnanswered);
     const counted = await finishedReviews(home, identity);
-    return { ...await reviewsSpent(reviews, phase, "unfinished spends", dropping), reviews: counted, dropping };
+    const failing = (await failingReads(home, identity)).map(({ name, commit }) => ({ name, commit }));
+    return { ...await readsSpent(home, identity, dropping), reviews: counted, dropping, failing, confirmations: await confirmationsOf(home, identity) };
   };
-  const permitRead = async ({ spent, names, finished: saved, reviews: finished }: Awaited<ReturnType<typeof snapshot>>) => {
-    const { counted, found: carried } = gateCarry(identity, finished, cleanBaseMerge, quietCommit);
+  const permitRead = async ({ spent, names, finished: saved, reviews: finished, confirmations }: Awaited<ReturnType<typeof snapshot>>): Promise<Permitted> => {
+    const { counted, found: carried } = gateCarry(identity, finished, cleanBaseMerge, quietCommit, sameTree);
     const latest = finished.at(-1);
     if (!latest) throw new Error("A final read needs a finished earlier review");
     const latestOnHistory = onHistory && finished.findLast((review) => onHistory(review.commit));
@@ -274,23 +350,40 @@ async function startFinalRead(home: string, identity: ProofIdentity, base: strin
     const offPanel = !fromLatest && finished.find((review) => review.panel && !onHistory?.(review.commit));
     if (offPanel) throw new Error(`The first panel read ${offPanel.commit}, which is not on HEAD's history, so a final read from ${short(base)} would skip what no panel of this PR read. Ask the user how to review this PR again`);
     const unfinished = (await Promise.all(names.map(async (name) => !saved.includes(name) || await panelOutcome(join(reviews, name)) === "unfinished"))).some(Boolean);
-    const decidesAtEnd = permit.autonomy?.() === "end";
-    const agentMayRead = spent < ceiling || decidesAtEnd;
-    const retry = unfinished ? "" : decidesAtEnd ? " To read it anyway, pass --agent '<your reason>'" : ` To read it anyway, pass ${agentMayRead ? "--agent '<your reason>', or " : ""}the user's --override`;
-    if (emptyRange?.()) throw new Error(nothingToRead(from ?? base, carried));
-    if (!decision && carried) throw new Error(`HEAD needs no final read: ${carried.quiet.length ? `final read carried from ${short(carried.from)}: ${quietReason(carried.kinds)}. hedge proof gate counts the carry.` : `hedge proof gate carries the review of ${short(carried.from)} across ${carried.merges.length} clean merge(s) of the base.`}${retry}`);
+    const retry = async () => {
+      if (unfinished) return "";
+      const agentMayRead = Boolean(await permit.agentDecides?.()) && spent < cap;
+      const overrideMayRead = Boolean(await permit.allowsOverride?.());
+      if (agentMayRead && overrideMayRead) return " To read it anyway, pass --agent '<your reason>', or the user's --override";
+      if (agentMayRead) return " To read it anyway, pass --agent '<your reason>'";
+      if (overrideMayRead) return " To read it anyway, pass the user's --override";
+      return "";
+    };
+    const quietMatch = quietSince(identity, counted, cleanBaseMerge, quietCommit);
+    const quiet = coversQuietBase(base, quietMatch, cleanBaseMerge, onHistory);
+    const conflictMatch = !quietMatch ? quietSince(identity, counted, baseMerge, quietCommit) : undefined;
+    const conflictRead = coversQuietBase(base, conflictMatch, baseMerge, onHistory);
+    const quietRead = !conflictRead && !decision && quiet;
+    const carriedNote = carried ? `HEAD needs no final read: ${carried.quiet.length ? `final read carried from ${short(carried.from)}: ${quietReason(carried.kinds)}. hedge proof gate counts the carry.` : `hedge proof gate carries the review of ${short(carried.from)} across ${carried.merges.length} clean merge(s) of the base.`}` : "";
+    if (carried && emptyRange?.(from ?? base)) throw new Error(nothingToRead(from ?? base, carried));
+    const readFrom = (!conflictRead && spent >= cap && (decision !== undefined || (!quiet && !carried))) || (quietRead && !carried && !emptyRange?.(base)) ? base : (from ?? base);
+    if (emptyRange?.(readFrom)) throw new Error(nothingToRead(readFrom, carried));
+    if (!decision && carried) throw new Error(`${carriedNote}${await retry()}`);
+    if (decision?.mark === "🤖" && carried && spent >= cap) throw new Error(`${carriedNote} Past the base budget of ${cap} reads at review level ${permit.limits.level}, --agent runs only on unread production changes.`);
     if (unfinished) throw new Error("A review is unfinished. Finish it before a final read.");
-    const stop = spent < ceiling ? undefined : carried ? budgetSpent(permit.limits) : onlyQuietSince(identity, counted, cleanBaseMerge, quietCommit) ? undefined : fixesUnread(permit.limits, (latestOnHistory || latest).commit);
-    return permitReview(identity, stop, decision, permit.autonomy);
+    const quietRefresh = quiet && (readFrom === base || !quietMatch!.quiet.length);
+    const stop = conflictRead || spent < cap ? undefined : carried ? budgetSpent(permit.limits) : quietRefresh ? undefined : fixesUnread(permit.limits, (latestOnHistory || latest).commit);
+    return { ...await permitReview(home, identity, { spent, stop, finalRead: true, panel: Boolean(stamping.panel), counts: !conflictRead, bypassCut: conflictRead || (quietRead && readFrom === base), decision, permit, confirmations, mayConfirm: capturedBy === "hedge" && base === latest.commit && Boolean(onHistory?.(base)) }), ...conflictRead ? { conflictRead: true as const } : {}, ...quietRead && readFrom === base ? { quietRead: true as const } : {}, from: readFrom };
   };
-  return reserveWeighed(reviews, lockBudget, snapshot, permitRead, async ({ dropping }, { pastBudget }) => {
+  return reserveWeighed(reviews, lockBudget, snapshot, permitRead, async ({ dropping }, { conflictRead, quietRead, pastBudget, confirmation, from: readFrom }) => {
+    await requireSamePin(identity, stamping.pin, stamping.pinNow);
     for (const name of dropping) if (!await dropUnanswered!(join(reviews, name))) throw new Error(`The reviews changed while this one weighed the budget. ${weighAgain}`);
     const taken = new Set([...await reviewNames(reviews), ...(await entries(droppedDirectory(reviews))).filter((entry) => droppedEntry.test(entry)).map(droppedName)]);
     let read = 1;
     while (taken.has(finalReadPrefix + read)) read++;
     const name = finalReadPrefix + read;
-    await reserveDecided(reviews, name, { ...identity, round: "final", read, scope: "final", base, from, phase, ...pastBudget ? { pastBudget } : {}, capturedBy, ...triage ? { ...budget, triage } : {} }, decision, stamping);
-    return { round: "final", id: name, directory: join(reviews, name) };
+    await reserveDecided(reviews, name, { ...identity, round: "final", read, scope: "final", base, from: readFrom ?? from, phase, ...conflictRead ? { conflictRead } : {}, ...quietRead ? { quietRead } : {}, ...pastBudget ? { pastBudget } : {}, ...confirmation ? { confirmation } : {}, capturedBy }, decision, stamping);
+    return { round: "final", id: name, directory: join(reviews, name), from: readFrom ?? from, ...pastBudget ? { pastBudget } : {}, ...quietRead ? { quietRead } : {} };
   });
 }
 
@@ -305,33 +398,36 @@ const coversReview = (base: string, reviewed: string, cleanBaseMerge: CleanBaseM
 export async function startReview(home: string, identity: ProofIdentity, request: ReviewRequest): Promise<Reserved> {
   const { scope, base, phase, decision, cleanBaseMerge = () => undefined, quietCommit = () => undefined, capturedBy = "author", lock, lockBudget, now } = request;
   const from = request.from ?? base;
-  const permit = { limits: request.limits, autonomy: request.autonomy };
+  const permit = { limits: request.limits, agentDecides: request.agentDecides, allowsOverride: request.allowsOverride, confirmable: request.confirmable, scopeCut: request.scopeCut };
   if (!["full", "fixes", "final"].includes(scope)) throw new Error("Review scope must be full, fixes, or final");
   if (phase !== undefined && scope !== "final") throw new Error("--phase applies only to final reads");
   if (base !== undefined && !sha.test(base)) throw new Error("Review base needs a full commit SHA");
   if (base !== undefined && scope === "full") throw new Error("--scope full reads the diff from the merge base. Drop --base");
   const reviews = join(pullRequestDirectory(home, identity), "reviews");
   await mkdir(reviews, { recursive: true, mode: 0o700 });
-  if (scope === "final") return startFinalRead(home, identity, base, decision, finalReadPhase(phase ?? "review"), permit, cleanBaseMerge, quietCommit, capturedBy, from, { lock, lockBudget, now, dropUnanswered: request.dropUnanswered, emptyRange: request.emptyRange, onHistory: request.onHistory, triage: request.triage, budget: request.budget });
-  return startRound(home, identity, reviews, { scope, base, from, forkBase: request.forkBase, decision, permit, cleanBaseMerge, capturedBy, opening: request.opening ?? (async () => false), reserving: { lock, lockBudget, now, triage: request.triage, budget: request.budget } });
+  if (scope === "final") return startFinalRead(home, identity, base, decision, finalReadPhase(phase ?? "review"), permit, cleanBaseMerge, quietCommit, capturedBy, from, { lock, lockBudget, now, pullHead: request.pullHead, panel: request.panel, pin: request.pin, pinNow: request.pinNow, dropUnanswered: request.dropUnanswered, emptyRange: request.emptyRange, onHistory: request.onHistory, baseMerge: request.baseMerge, sameTree: request.sameTree });
+  return startRound(home, identity, reviews, { scope, base, from, forkBase: request.forkBase, decision, permit, cleanBaseMerge, capturedBy, opening: request.opening ?? (async () => false), reserving: { lock, lockBudget, now, pullHead: request.pullHead, panel: request.panel, pin: request.pin, pinNow: request.pinNow } });
 }
 
 type RoundStart = { scope: string; base?: string; from?: string; forkBase?: string; decision: Decision | undefined; permit: Permit; cleanBaseMerge: CleanBaseMerge; capturedBy: CapturedBy; opening: () => Promise<boolean>; reserving: Reserving };
 
-async function startRound(home: string, identity: ProofIdentity, reviews: string, { scope, base, from, forkBase, decision, permit, cleanBaseMerge, capturedBy, opening, reserving: { lockBudget, triage, budget, ...stamping } }: RoundStart): Promise<Reserved> {
-  const { ceiling } = permit.limits;
-  const snapshot = async () => ({ ...await reviewsSpent(reviews, "review", "unfinished spends"), round: await nextRound(reviews) });
+async function startRound(home: string, identity: ProofIdentity, reviews: string, { scope, base, from, forkBase, decision, permit, cleanBaseMerge, capturedBy, opening, reserving: { lockBudget, ...stamping } }: RoundStart): Promise<Reserved> {
+  const snapshot = async () => ({ ...await readsSpent(home, identity), round: await nextRound(reviews), failing: (await failingReads(home, identity)).map(({ name, commit }) => ({ name, commit })) });
   const permitRound = async ({ round, spent }: Awaited<ReturnType<typeof snapshot>>) => {
     if (round === 1 && scope !== "full") throw new Error("Round 1 is --scope full: it reviews the whole PR diff. Drop --base");
     if (round > 1) await requireFinished(reviews, round);
-    const opened = round > 1 && scope === "full" && await opening();
+    const first = await opening();
+    const opened = round > 1 && scope === "full" && first;
+    const lowPanel = first && permit.limits.level === "low";
+    const permitted = await permitReview(home, identity, { spent, stop: spent >= capOf(permit.limits) && !lowPanel ? roundSpent(permit.limits) : undefined, finalRead: false, panel: Boolean(stamping.panel), counts: true, bypassCut: false, decision, permit });
     if (round > 1 && decision?.mark !== "👤" && !opened) await requireBoughtRound(home, identity);
     if (round > 1 && !opened) await checkLaterRound(reviews, round, scope, base, decision, cleanBaseMerge);
-    return permitReview(identity, spent >= ceiling ? budgetSpent(permit.limits) : undefined, decision, permit.autonomy);
+    return permitted;
   };
   return reserveWeighed(reviews, lockBudget, snapshot, permitRound, async ({ round }, { pastBudget }) => {
-    await reserveDecided(reviews, String(round), { ...identity, round, scope, base, from, ...forkBase ? { forkBase } : {}, ...pastBudget ? { pastBudget } : {}, capturedBy, ...triage ? { ...budget, triage } : {} }, decision, stamping);
-    return { round, id: String(round), directory: join(reviews, String(round)) };
+    await requireSamePin(identity, stamping.pin, stamping.pinNow);
+    await reserveDecided(reviews, String(round), { ...identity, round, scope, base, from, ...forkBase ? { forkBase } : {}, ...pastBudget ? { pastBudget } : {}, capturedBy }, decision, stamping);
+    return { round, id: String(round), directory: join(reviews, String(round)), ...pastBudget ? { pastBudget } : {} };
   });
 }
 
@@ -361,13 +457,16 @@ async function checkLaterRound(reviews: string, round: number, scope: string, ba
   if (!coversReview(base, previous.commit, cleanBaseMerge)) throw new Error(`Round ${round} needs --base ${previous.commit}, the commit of round ${round - 1}`);
 }
 
+async function foundIntroducedBug(directory: string, countKnown = false) {
+  const findings = await readFile(join(directory, "findings.md"), "utf8");
+  const responses = await readFile(join(directory, "responses.md"), "utf8").catch(() => "");
+  return answeredFindings(findings, responses).findings.some(countKnown ? countsTowardCut : buysRound);
+}
+
 async function requireBoughtRound(home: string, identity: ProofIdentity) {
   const last = (await finishedReviews(home, identity)).at(-1);
   if (!last) return;
-  const directory = join(pullRequestDirectory(home, identity), "reviews", last.name);
-  const findings = await readFile(join(directory, "findings.md"), "utf8");
-  const responses = await readFile(join(directory, "responses.md"), "utf8").catch(() => "");
-  if (answeredFindings(findings, responses).findings.some(buysRound)) return;
+  if (await foundIntroducedBug(join(pullRequestDirectory(home, identity), "reviews", last.name))) return;
   const label = reviewLabel(last.name);
   const stop = `${label[0]!.toUpperCase()}${label.slice(1)} found no bug in production code that the PR introduced, so the review loop stops.`;
   throw new Error(`${stop} Reject a finding the base has too with its base lines, and list it under Known issues. When fixes since ${label} changed production code, give them a final read with --scope final. Do not ask the user for another round. Only the user's --override runs one: when the user asks for it, confirm it with your question tool. Question: "${roundQuestion} ${identity.repository}#${identity.pr}: ${stop}" Options: "${runOption}", "${stopOption}". When they choose "${runOption}", run this command again with --override '<date> "${runOption}"'`);
@@ -390,8 +489,8 @@ function locationOf(field: string) {
 }
 const tailField = /^(?:anchor|sites):/i;
 
-function buysRound({ text, note, test, answer }: AnsweredFinding) {
-  if (note || test || answer?.verdict === "rejected" || answer?.verdict === "known") return false;
+function isIntroducedProductionDefect({ text, note, test, answer }: AnsweredFinding, countKnown: boolean) {
+  if (note || test || answer?.verdict === "rejected" || (!countKnown && answer?.verdict === "known")) return false;
   const fields = fieldsOutsideCode(text);
   const severity = fields && statedSeverity(fields);
   if (!fields || (severity !== "blocker" && severity !== "major")) return false;
@@ -400,6 +499,9 @@ function buysRound({ text, note, test, answer }: AnsweredFinding) {
   const site = fields.slice(0, 2).map(locationOf).find(Boolean);
   return site === undefined || isProductionFile(site);
 }
+
+const buysRound = (finding: AnsweredFinding) => isIntroducedProductionDefect(finding, false);
+const countsTowardCut = (finding: AnsweredFinding) => isIntroducedProductionDefect(finding, true);
 
 function claimedOn(text: string) {
   try {
@@ -436,7 +538,7 @@ export function requireChoice(answer: HeardAnswer, lead: string, [accept, declin
 }
 
 type RoundDecision = { decision?: Decision; recorded?: undefined } | { decision: DecisionMark; recorded: true };
-export type Reservation = ProofIdentity & { round: number | "final"; scope: string; base?: string; from?: string; forkBase?: string; capturedBy?: CapturedBy; reviewer?: string; lastFailure?: string } & RoundDecision;
+export type Reservation = ProofIdentity & { round: number | "final"; scope: string; base?: string; from?: string; forkBase?: string; pastBudget?: boolean; quietRead?: boolean; confirmation?: boolean; capturedBy?: CapturedBy; reviewer?: string; lastFailure?: string } & RoundDecision;
 
 export const readReservation = (directory: string) => readJson<Reservation | undefined>(join(directory, "round.json"), undefined);
 
@@ -459,6 +561,11 @@ export async function unrecordedElsewhere(directory: string, commit: string) {
   const reservation = await readReservation(directory);
   if (!reservation?.decision || reservation.recorded || reservation.commit === commit || await hasFindings(directory)) return undefined;
   return reservation.decision;
+}
+
+export async function clearFailure(directory: string) {
+  const { lastFailure, ...reservation } = await requireReservation(directory);
+  if (lastFailure !== undefined) await writeJson(join(directory, "round.json"), reservation satisfies Reservation);
 }
 
 export async function recordFailure(directory: string, cause: string) {
@@ -571,6 +678,7 @@ async function storeFindings(directory: string, identity: ProofIdentity, round: 
   const reservation = await readJson<Reservation | undefined>(join(directory, "round.json"), undefined);
   if (!reservation) throw new Error(`Review round ${round} is not reserved. Reserve it with review-start first`);
   if (reservation.commit !== identity.commit) throw new Error(`Round ${round} reviews ${reservation.commit}. Pass --commit ${short(reservation.commit)}, or reserve a round for this commit`);
+  if (capturedBy === "author" && reservation.confirmation) throw new Error(confirmationCaptured(String(round)));
   const destination = join(directory, "findings.md");
   if (!(await sameContent(destination, bytes))) {
     const temporary = join(directory, ".findings-" + crypto.randomUUID());
@@ -585,7 +693,7 @@ async function storeFindings(directory: string, identity: ProofIdentity, round: 
   await writeJson(join(directory, "round.json"), { ...await readReservation(directory) ?? reservation, reviewer, capturedBy, ...usage ? { usage } : {} });
 }
 
-export async function respondToReview(home: string, identity: ProofIdentity, round: RoundId, responses: string, ceiling: number) {
+export async function respondToReview(home: string, identity: ProofIdentity, round: RoundId, responses: string, limitsNow: () => Promise<ReadLimits>, lockBudget: LockBudget) {
   const bytes = await readFile(responses);
   if (!bytes.toString().trim()) throw new Error(`${responses} is empty. Answer each finding: fixed in which commit, or rejected and why`);
   const directory = await roundDirectory(home, identity, round);
@@ -597,210 +705,24 @@ export async function respondToReview(home: string, identity: ProofIdentity, rou
   if (past.length) throw new Error(`Round ${round} has ${count} findings; answers numbered past them: ${spans(past)}. Number your answers by this list, which hedge proof show --round ${round} prints too:\n${answerNumbers(findings)}`);
   const missing = unanswered(findings, bytes.toString());
   if (missing.length) throw new Error(`Answer findings ${missing.join(", ")} too: one line each, numbered by the list below, such as "${missing[0]}. fixed in 1a2b3c4: <how>", "${missing[0]}. rejected: <why>", or, at the review budget, "${missing[0]}. known: <why>" for a finding listed under Known issues. Minor and nit findings need no answer; a TESTS item gets a test-only rewrite or delete\n${answerNumbers(findings)}`);
-  if (answeredFindings(findings, bytes.toString()).findings.some(({ answer }) => answer?.verdict === "known")) {
-    const reviews = join(pullRequestDirectory(home, identity), "reviews");
-    const phase = (await readJson<{ phase?: FinalReadPhase }>(join(directory, "round.json"), {})).phase ?? "review";
-    const { spent } = await reviewsSpent(reviews, phase, "finished only");
-    if (spent < ceiling) throw new Error(`Answer a finding "known" only once the review budget of ${ceiling} reviews is spent; ${spent} ran. Fix or reject it now`);
-  }
-  const destination = join(directory, "responses.md");
-  const temporary = `${destination}.${crypto.randomUUID()}`;
-  await writeFile(temporary, bytes, { flag: "wx", mode: 0o600 });
-  await rename(temporary, destination);
-  return destination;
-}
-
-const findingItem = /^\s*(?:[-*]|\d+[.)])\s+\S/;
-const fenceLine = /^\uFEFF?\s*(?:(?:[-*+]|\d+[.)])\s+)*(?:`{3}|~{3})/;
-const answerItem = /^\s*(?:[-*]\s+)?(\d+)[.):]\s+\**(fixed|rejected|known)\b/i;
-
-const noFinding = /^(?:#.*|no findings\.?|findings:?|\(none\))$/i;
-
-const findingsBlock = /^\s*FINDINGS\b:?/;
-const testsBlock = /^\s*(?:#+\s*)?\**TESTS\b/;
-const listItem = /^\s*(?:[-*]|\d+[.)])\s+(.*)/;
-const severityField = /^\**(blocker|major|minor|nit)\**$/i;
-const severityShorthand = /^\**(?:minor|nit)(?:[,:]\**|\**[,:])\s/i;
-
-function closingRun(line: string, size: number, from: number) {
-  let at = from;
-  for (;;) {
-    at = line.indexOf("`".repeat(size), at);
-    if (at < 0 || (line[at - 1] !== "`" && line[at + size] !== "`")) return at;
-    while (line[at] === "`") at++;
-  }
-}
-
-function splitOutsideCode(line: string) {
-  const fields: string[] = [];
-  let start = 0, at = 0;
-  while (at < line.length) {
-    if (line[at] === "\\") { at += 2; continue; }
-    if (line[at] === "|") { fields.push(line.slice(start, at)); start = ++at; continue; }
-    if (line[at] !== "`") { at++; continue; }
-    let end = at;
-    while (line[end] === "`") end++;
-    const close = closingRun(line, end - at, end);
-    at = close < 0 ? end : close + end - at;
-  }
-  return [...fields, line.slice(start)].map((field) => field.trim());
-}
-
-const fieldsOutsideCode = (text: string) => {
-  const item = listItem.exec(text.split("\n").map((line) => line.trim()).join(" "))?.[1];
-  return item === undefined ? undefined : splitOutsideCode(item);
-};
-
-const itemFields = (text: string) => listItem.exec(text.split("\n")[0]!)?.[1]?.split("|").map((field) => field.trim());
-
-const statedSeverity = (fields: string[]) => fields.slice(0, Math.min(2, fields.length - 1)).map((field) => severityField.exec(field)?.[1]?.toLowerCase()).find(Boolean);
-
-function flooredItem(text: string) {
-  const fields = itemFields(text);
-  if (fields === undefined) return false;
-  const stated = statedSeverity(fields);
-  return stated ? stated === "minor" || stated === "nit" : severityShorthand.test(fields.join("|"));
-}
-
-const anchorIntro = /^(?:fleet|hedge) compared each finding's anchor with the diff and with earlier reviews of this PR\.$/;
-const anchorNote = /^- (?:Not in the diff, so check it before triage: \S|Seen before in [^:\n]+: \S|\d+ findings? quotes? no anchor\.$)/;
-
-type ReviewedLine = { text: string; note: boolean };
-
-function anchorCheckLines(lines: string[]) {
-  const notes = new Set<number>();
-  lines.forEach((line, index) => {
-    if (line.trim() !== anchorHeading) return;
-    let next = index + 1;
-    while (next < lines.length && !lines[next]!.trim()) next++;
-    if (!anchorIntro.test(lines[next]?.trim() ?? "")) return;
-    notes.add(index).add(next);
-    for (next++; next < lines.length && (!lines[next]!.trim() || anchorNote.test(lines[next]!)); next++) notes.add(next);
+  const limits = answeredFindings(findings, bytes.toString()).findings.some(({ answer }) => answer?.verdict === "known") ? await limitsNow() : undefined;
+  const reviews = join(pullRequestDirectory(home, identity), "reviews");
+  await mkdir(reviews, { recursive: true, mode: 0o700 });
+  return lockBudget(reviews, async () => {
+    if (limits) {
+      const cap = capOf(limits);
+      const { spent } = await readsSpent(home, identity);
+      if (spent < cap) throw new Error(`Answer a finding "known" only once the review budget of ${cap} reads at review level ${limits.level} is spent; ${spent} ran. Fix or reject it now`);
+    }
+    const destination = join(directory, "responses.md");
+    const temporary = `${destination}.${crypto.randomUUID()}`;
+    await writeFile(temporary, bytes, { flag: "wx", mode: 0o600 });
+    await rename(temporary, destination);
+    return destination;
   });
-  return notes;
 }
 
-function reviewedLines(findings: string) {
-  const lines = findings.replace(/\r\n?/g, "\n").split("\n");
-  const notes = anchorCheckLines(lines);
-  const lensAnswer = lines.some((line) => findingsBlock.test(line));
-  let inside = !lensAnswer;
-  let tests = false;
-  const kept: ReviewedLine[] = [];
-  const tested: ReviewedLine[] = [];
-  lines.forEach((line, index) => {
-    const note = notes.has(index);
-    if (testsBlock.test(line)) { tests = true; inside = false; return; }
-    if (findingsBlock.test(line)) { tests = false; inside = true; kept.push({ text: line.replace(findingsBlock, ""), note }); return; }
-    if (/^COVERED\b/.test(line)) { tests = false; inside = false; }
-    else if (/^#/.test(line)) { tests = false; if (!lensAnswer) inside = true; }
-    if (tests) tested.push({ text: line, note });
-    else if (inside) kept.push({ text: line, note });
-  });
-  return { kept, tested };
-}
-
-const continued = /^\s+\S/;
-const lazyContinued = /^[^\s#]/;
-
-/** The findings, then the TESTS items. Each part on its own: prose without list items is one finding of its part, and prose beside only Anchor check notes is one finding after all items, so no earlier number moves. */
-export function reviewedFindings(findings: string) {
-  return reviewedItems(findings).map(({ text }) => text);
-}
-
-function reviewedItems(findings: string) {
-  const { kept, tested } = reviewedLines(findings);
-  const parts = [listedItems(kept), testItems(listedItems(tested))];
-  return [...parts.flatMap(({ items }) => items), ...parts.flatMap(({ recovered }) => recovered)];
-}
-
-function testItems({ items, recovered }: { items: ReviewedItem[]; recovered: ReviewedItem[] }) {
-  const mark = (item: ReviewedItem) => ({ ...item, test: true });
-  return { items: items.map(mark), recovered: recovered.map(mark) };
-}
-
-type ReviewedItem = ReviewedLine & { test?: boolean };
-
-function listedItems(reviewed: ReviewedLine[]): { items: ReviewedItem[]; recovered: ReviewedItem[] } {
-  const items: ReviewedLine[] = [];
-  let open = false;
-  for (const { text: line, note } of reviewed) {
-    const joins: boolean = items.length > 0 && (continued.test(line) || (open && lazyContinued.test(line)));
-    if (findingItem.test(line)) items.push({ text: line.trim(), note });
-    else if (joins) items[items.length - 1]!.text += `\n${line.trim()}`;
-    open = Boolean(line.trim()) && (findingItem.test(line) || joins);
-  }
-  const text = reviewed.flatMap(({ text: line, note }) => note || !line.trim() ? [] : [line.trim()]);
-  if (items.some(({ note }) => !note) || text.every((line) => noFinding.test(line))) return { items, recovered: [] };
-  const prose = { text: text.join("\n"), note: false };
-  return items.length ? { items, recovered: [prose] } : { items: [prose], recovered: [] };
-}
-
-export type Answer = { verdict: "fixed" | "rejected" | "known"; text: string };
-
-const listMark = /^[^\S\n]*(?:[-*]|\d+[.)])[^\S\n]+/;
-
-export function answerNumbers(findings: string) {
-  const items = reviewedItems(findings);
-  if (!items.length) return "";
-  const lines = items.map(({ text, test, note }, index) => `${index + 1}. ${note ? "anchor check note, no answer needed: " : test ? "TESTS: " : ""}${text.replace(listMark, "").split("\n").join("\n   ")}`);
-  return ["Answer each finding by these numbers, in hedge proof respond:", ...lines].join("\n");
-}
-
-function numbersPast(findings: string, responses: string) {
-  const count = reviewedItems(findings).length;
-  const written = new Map<bigint, string>();
-  for (const line of responses.split("\n")) {
-    const digits = answerItem.exec(line)?.[1];
-    if (digits && BigInt(digits) > BigInt(count) && !written.has(BigInt(digits))) written.set(BigInt(digits), digits);
-  }
-  return { count, past: [...written].sort(([a], [b]) => a < b ? -1 : 1) };
-}
-
-function spans(numbers: [bigint, string][]) {
-  const runs: [bigint, string][][] = [];
-  for (const number of numbers) {
-    const run = runs.at(-1);
-    if (run && run.at(-1)![0] === number[0] - 1n) run.push(number);
-    else runs.push([number]);
-  }
-  return runs.map((run) => run.length > 2 ? `${run[0]![1]} to ${run.at(-1)![1]}` : run.map(([, digits]) => digits).join(", ")).join(", ");
-}
-
-export function answeredFindings(findings: string, responses: string) {
-  const items = reviewedItems(findings);
-  const answers = new Map<number, Answer>();
-  const other: string[] = [];
-  let last: Answer | undefined;
-  for (const line of responses.split("\n")) {
-    const match = answerItem.exec(line);
-    const number = Number(match?.[1]);
-    if (match && number >= 1 && number <= items.length && !answers.has(number)) answers.set(number, last = { verdict: match[2]!.toLowerCase() as Answer["verdict"], text: line.trim() });
-    else if (!match && last && continued.test(line)) last.text += `\n${line.trim()}`;
-    else if (line.trim()) { last = undefined; other.push(line.trim()); }
-  }
-  return { findings: items.map(({ text, note, test }, index) => ({ text, ...note ? { note } : {}, ...test ? { test } : {}, ...answers.has(index + 1) ? { answer: answers.get(index + 1)! } : {} })), other: other.join("\n") };
-}
-
-const majorItem = /^\s*(?:[-*]|\d+[.)])\s+(?:[^|\n]*\|)?\s*\**major\**\s*\|/i;
-
-const knownBlockers = (findings: string, responses: string) =>
-  answeredFindings(findings, responses).findings.flatMap((finding, index) => finding.answer?.verdict === "known" && !majorItem.test(finding.text) && !needsNoAnswer(finding) ? [index + 1] : []);
-
-const locations = (text: string) => [...text.matchAll(/(?<![\w./-])([\w./-]+:\d+)(?![\w:])/g)].map((match) => match[1]!);
-
-const unlistedKnown = (findings: string, responses: string, listed: string[]) =>
-  answeredFindings(findings, responses).findings.flatMap(({ text, answer }, index) => {
-    const location = locations(text)[0];
-    return answer?.verdict === "known" && !(location && listed.some((item) => locations(item).includes(location))) ? [index + 1] : [];
-  });
-
-const needsNoAnswer = ({ text, note, test }: { text: string; note?: boolean; test?: boolean }) => note || (!test && flooredItem(text));
-
-const unanswered = (findings: string, responses: string) =>
-  answeredFindings(findings, responses).findings.flatMap((finding, index) => finding.answer || needsNoAnswer(finding) ? [] : [index + 1]);
-
-export const proofKinds = ["live-run", "ui-walk", "prod-shape", "cross-version", "shadow-diff", "post-deploy-watch", "dev-observed"] as const;
+export const proofKinds = ["live-run", "ui-walk", "prod-shape", "cross-version", "shadow-diff", "post-deploy-watch"] as const;
 export type ProofKind = (typeof proofKinds)[number];
 const gapKinds = [...proofKinds, "ci", "judge", "panel"] as const;
 export type GapKind = (typeof gapKinds)[number];
@@ -827,17 +749,8 @@ export async function writeJson(path: string, value: unknown) {
   await rename(temporary, path);
 }
 
-/** The dev PR whose observed result a prod PR waits on, when infrastructure goes to dev first. */
-export type DevPr = { repository: string; pr: number };
-export type Owed = { kinds: ProofKind[]; none?: { reason: string; recordedAt: string }; author?: Family; afterDev?: DevPr };
+export type Owed = { kinds: ProofKind[]; none?: { reason: string; recordedAt: string }; author?: Family };
 
-export function devPr(value: string): DevPr {
-  const match = /^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#([1-9][0-9]*)$/.exec(value.trim());
-  if (!match) throw new Error(`--after-dev takes the dev PR as <owner/name>#<number>, not ${value}`);
-  return { repository: match[1]!, pr: Number(match[2]) };
-}
-
-export const devText = (dev: DevPr) => `${dev.repository}#${dev.pr}`;
 const requiredPath = (home: string, identity: ProofIdentity) => join(pullRequestDirectory(home, identity), "required.json");
 
 export async function readOwed(home: string, identity: ProofIdentity): Promise<Owed | undefined> {
@@ -852,17 +765,12 @@ function settleAuthor(recorded: Owed | undefined, author: Family | undefined): F
   return settled;
 }
 
-/** afterDev names the dev PR whose observed result the PR waits on, and adds dev-observed. It is recorded once. */
-export async function requireProofs(home: string, identity: ProofIdentity, kinds: string[], author?: Family, afterDev?: DevPr) {
+export async function requireProofs(home: string, identity: ProofIdentity, kinds: string[], author?: Family) {
   const recorded = await readOwed(home, identity);
-  if (afterDev && recorded?.afterDev && devText(afterDev).toLowerCase() !== devText(recorded.afterDev).toLowerCase()) throw new Error(`The PR already waits on dev PR ${devText(recorded.afterDev)}. The dev PR does not change`);
-  const dev = recorded?.afterDev ?? afterDev;
   const owed = new Set(recorded?.kinds ?? []);
   for (const kind of kinds) owed.add(proofKind(kind));
-  if (dev) owed.add("dev-observed");
-  if (owed.has("dev-observed") && !dev) throw new Error("dev-observed needs --after-dev <owner/name>#<number>: the dev PR whose observed result this PR waits on");
   const sorted = proofKinds.filter((kind) => owed.has(kind));
-  await writeJson(requiredPath(home, identity), { kinds: sorted, author: settleAuthor(recorded, author), ...dev ? { afterDev: dev } : {} } satisfies Owed);
+  await writeJson(requiredPath(home, identity), { kinds: sorted, author: settleAuthor(recorded, author) } satisfies Owed);
   return sorted;
 }
 
@@ -1023,11 +931,11 @@ export async function readDecisions(ledger: Ledger): Promise<Decisions> {
 
 type Acceptance = { by: "the user" | "agent" | "standing rule"; line: string; id?: string; mark?: Mark };
 export type Condition = { id: string; kind: string; condition: string };
-type Weigh = { home: string; identity: ProofIdentity; now: Date; decisions: Decisions; tier: Tier; ci?: CiResult };
+type Weigh = { home: string; identity: ProofIdentity; now: Date; decisions: Decisions; tier: Tier; unread?: string; ci?: CiResult };
 type Weighed = { acceptance?: Acceptance; lapsed?: { id: string; reason: string }; condition?: Condition; kept?: string };
 
 async function gapAcceptance(weigh: Weigh, gap: Gap | undefined, kind: GapKind): Promise<Weighed> {
-  const { home, identity, now, decisions, tier, ci } = weigh;
+  const { home, identity, now, decisions, tier, unread, ci } = weigh;
   if (gap?.acceptance) return { acceptance: { by: "the user", line: `accepted ("${gap.acceptance.instruction}")` } };
   const afterGap = (decision: DecisionState) => kind !== "judge" || !gap || decision.at >= gap.recordedAt;
   const ledger = (Array.isArray(decisions) ? decisions : []).filter(afterGap);
@@ -1040,7 +948,7 @@ async function gapAcceptance(weigh: Weigh, gap: Gap | undefined, kind: GapKind):
   const kept = keptOwed(ledger, identity, kind);
   const agent = agentsAcceptance(ledger, identity, kind);
   const lapse = agent && (kept ? `the user keeps it owed, decision ${kept.id}`
-    : tier === "ungraded" ? "ungraded" : kind === "ci" && ci?.state !== "none" ? `CI on HEAD is ${ci?.state ?? "unknown"}` : undefined);
+    : unread ? `the PR body is unread: ${unread}` : tier === "ungraded" ? "ungraded" : kind === "ci" && ci?.state !== "none" ? `CI on HEAD is ${ci?.state ?? "unknown"}` : undefined);
   if (agent && !lapse) return accepted(agent, "agent");
   const lapsed = agent && lapse ? { id: agent.id, reason: lapse } : undefined;
   const standing = kept || !Array.isArray(decisions) ? undefined : await standingFor(home, kind, now, identity.repository);
@@ -1102,11 +1010,10 @@ async function provedCommits(home: string, identity: ProofIdentity, kind: ProofK
   return proved;
 }
 
-type Status = { problem: "missing" | "gap" | undefined; line: string; covered?: string; evidence?: string; condition?: Condition; lapsed?: string };
+type Status = { problem: "missing" | "gap" | undefined; line: string; covered?: string; evidence?: string; condition?: Condition; lapsed?: string; unread?: true };
 
 export type KindProof = { kind: ProofKind; line: string } & (
   | { state: "pending" }
-  | { state: "waiting"; dev: string; reason: string }
   | { state: "ran"; commit: string; directory: string; capture?: Capture }
   | { state: "reused"; from: string; reason: string; directory: string }
   | { state: "carried"; from: string; origin?: string; merges: number; quiet?: number; reason?: string; directory: string; capture?: Capture }
@@ -1117,7 +1024,6 @@ type KindState = KindProof extends infer P ? P extends KindProof ? Omit<P, "kind
 function kindLine(kind: ProofKind, proof: KindState) {
   switch (proof.state) {
     case "pending": return `${kind}: pending until the PR lands`;
-    case "waiting": return `${kind}: waiting on the dev result of ${proof.dev}: ${proof.reason}`;
     case "ran": return `${kind}: evidence at HEAD in ${proof.directory}${captured(proof.capture)}`;
     case "reused": return `${kind}: evidence reused from ${short(proof.from)}: ${proof.reason}`;
     case "carried": return `${kind}: evidence of ${short(proof.from)} carried across ${carriedAcross(proof)}${captured(proof.capture)}`;
@@ -1145,13 +1051,12 @@ async function carriedState(found: NonNullable<ReturnType<typeof reviewedThrough
   return { state: "carried", from: found.from, origin: proof.reuse?.from ?? found.from, merges: found.merges.length, ...quiet, directory, ...capture ? { capture } : {} };
 }
 
-type KindStatus = Pick<Status, "problem" | "condition" | "lapsed"> & { proof: KindProof; evidence?: string; dev?: DevResult };
+type KindStatus = Pick<Status, "problem" | "condition" | "lapsed"> & { proof: KindProof; evidence?: string };
 
 const kindStatusOf = (kind: ProofKind, problem: Status["problem"], state: KindState, evidence?: string): KindStatus =>
   ({ problem, proof: { kind, line: kindLine(kind, state), ...state } as KindProof, evidence });
 
-async function kindStatus(weigh: Weigh, kind: ProofKind, landed: boolean, cleanBaseMerge: CleanBaseMerge, quietCommit: QuietCommit, dev?: DevState): Promise<KindStatus> {
-  if (kind === "dev-observed") return devObservedStatus(weigh, cleanBaseMerge, quietCommit, dev);
+async function kindStatus(weigh: Weigh, kind: ProofKind, landed: boolean, cleanBaseMerge: CleanBaseMerge, quietCommit: QuietCommit, sameTree?: SameTree): Promise<KindStatus> {
   const { home, identity, decisions } = weigh;
   const status = (problem: Status["problem"], state: KindState, evidence?: string) => kindStatusOf(kind, problem, state, evidence);
   if (kind === "post-deploy-watch" && !landed) return status(undefined, { state: "pending" });
@@ -1163,7 +1068,7 @@ async function kindStatus(weigh: Weigh, kind: ProofKind, landed: boolean, cleanB
   const proved = await provedCommits(home, identity, kind);
   const head = proved.get(identity.commit);
   if (head) { const directory = evidenceDirectory(home, identity, kind, head); return status(undefined, await evidenceState(identity, head, directory), directory); }
-  const carried = reviewedThrough(identity.commit, new Set(proved.keys()), cleanBaseMerge, quietCommit);
+  const carried = reviewedThrough(identity.commit, new Set(proved.keys()), cleanBaseMerge, quietCommit, carryLimits, sameTree);
   if (carried) {
     const proof = proved.get(carried.from)!;
     const directory = evidenceDirectory(home, identity, kind, proof);
@@ -1174,73 +1079,32 @@ async function kindStatus(weigh: Weigh, kind: ProofKind, landed: boolean, cleanB
   return { ...status("missing", newest ? { state: "missing", newest } : { state: "missing" }), ...lapseOf(weighed) };
 }
 
-/** The dev PR as GitHub shows it: mergedAt once it merged. */
-export type DevPull = { mergedAt?: string; mergeCommit?: string };
-type DevState = DevPull & { ref: DevPr; error?: string };
-/** The dev result in the proof summary, once dev-observed evidence saved after the dev merge counts. */
-export type DevResult = { pr: string; mergedAt: string; mergeCommit?: string; savedAt: string; line: string };
+type FinishedReview = { name: string; commit: string; reviewer?: string; finishedAt: bigint; panel: boolean; scope?: string; from?: string; forkBase?: string };
+type StoredReview = FinishedReview & { directory: string; conflictRead?: boolean; quietRead?: boolean };
 
-const nanosOf = (iso: string) => BigInt(Date.parse(iso)) * 1_000_000n;
-const isoOf = (nanos: bigint) => new Date(Number(nanos / 1_000_000n)).toISOString();
+export const confirmationCaptured = (round: string) => `A confirmation read takes only the findings Hedge captures. Run hedge proof review again to retry ${reviewLabel(round)}`;
 
-/**
- * dev-observed counts only evidence saved after the dev PR merged: an observation before the merge saw the old dev.
- * Until then the kind waits on the dev result, and a gap stands in as for any kind.
- */
-async function devObservedStatus(weigh: Weigh, cleanBaseMerge: CleanBaseMerge, quietCommit: QuietCommit, dev: DevState | undefined): Promise<KindStatus> {
-  const { home, identity, decisions } = weigh;
-  const kind = "dev-observed";
-  const status = (problem: Status["problem"], state: KindState, evidence?: string) => kindStatusOf(kind, problem, state, evidence);
-  const gap = await readJson<Gap | undefined>(gapPath(home, identity, kind), undefined);
-  const weighed = await gapAcceptance(weigh, gap, kind);
-  const acceptance = weighed.acceptance;
-  const gapState = (): KindState => ({ state: "gap", accepted: acceptance !== undefined, gap: gapProof(gap, weighed, decisions) });
-  if (acceptance?.by === "the user") return { ...status(undefined, gapState()), ...countedGap(weighed) };
-  const proved = await provedCommits(home, identity, kind);
-  const savedAt = new Map(await Promise.all([...proved].map(async ([commit, proof]) => [commit, await newestFile(evidenceDirectory(home, identity, kind, proof))] as const)));
-  const mergedAt = dev?.mergedAt !== undefined && !Number.isNaN(Date.parse(dev.mergedAt)) ? nanosOf(dev.mergedAt) : undefined;
-  const afterMerge = new Set([...savedAt].filter(([, saved]) => mergedAt !== undefined && saved !== undefined && saved >= mergedAt).map(([commit]) => commit));
-  const locate = (commits: Set<string>) => {
-    if (commits.has(identity.commit)) return { from: identity.commit, carried: undefined };
-    const carried = reviewedThrough(identity.commit, commits, cleanBaseMerge, quietCommit);
-    return carried && { from: carried.from, carried };
-  };
-  const located = (afterMerge.size ? locate(afterMerge) : undefined) ?? locate(new Set(proved.keys()));
-  const found = located && proved.get(located.from);
-  const directory = found && evidenceDirectory(home, identity, kind, found);
-  const saved = located && savedAt.get(located.from);
-  if (dev?.mergedAt && mergedAt !== undefined && found && directory && saved !== undefined && saved >= mergedAt) {
-    const result: DevResult = {
-      pr: devText(dev.ref), mergedAt: dev.mergedAt, ...dev.mergeCommit ? { mergeCommit: dev.mergeCommit } : {}, savedAt: isoOf(saved),
-      line: `dev result: ${devText(dev.ref)} merged at ${dev.mergedAt}${dev.mergeCommit ? ` as ${short(dev.mergeCommit)}` : ""}; the dev-observed evidence was saved at ${isoOf(saved)}, after the merge`,
-    };
-    const state: KindState = located.carried ? await carriedState(located.carried, found, directory) : await evidenceState(identity, found, directory);
-    return { ...status(undefined, state, directory), dev: result };
-  }
-  if (gap) return { ...status(acceptance ? undefined : "gap", gapState()), ...countedGap(weighed) };
-  const merged = dev?.mergedAt && `the dev PR merged at ${dev.mergedAt}${dev.mergeCommit ? ` as ${short(dev.mergeCommit)}` : ""}`;
-  const reason = !dev ? "no dev PR is recorded; run hedge proof require --after-dev <owner/name>#<number>"
-    : dev.error ? `cannot read the dev PR (${dev.error})`
-    : dev.mergedAt !== undefined && mergedAt === undefined ? `cannot read the dev PR's merge time (${dev.mergedAt})`
-    : !merged ? "the dev PR is not merged yet"
-    : saved !== undefined ? `${merged}, after the newest dev-observed evidence, saved at ${isoOf(saved)}. Observe dev again and save the result with hedge proof run --kind dev-observed -- <command>`
-    : `${merged}. Observe dev and save the result with hedge proof run --kind dev-observed -- <command>`;
-  return { ...status("missing", { state: "waiting", dev: dev ? devText(dev.ref) : "an unrecorded dev PR", reason }), ...lapseOf(weighed) };
-}
-
-type FinishedReview = { name: string; commit: string; reviewer?: string; finishedAt: bigint; panel: boolean; scope?: string; from?: string; forkBase?: string; pastBudget: boolean };
-
-export async function finishedReviews(home: string, identity: ProofIdentity) {
-  const reviews = join(pullRequestDirectory(home, identity), "reviews");
-  const finished: FinishedReview[] = [];
+async function finishedReviewsIn(reviews: string) {
+  const finished: StoredReview[] = [];
   for (const name of await reviewNames(reviews)) {
-    const reservation = await readJson<(ProofIdentity & { reviewer?: string; capturedBy?: CapturedBy; scope?: string; from?: string; forkBase?: string; pastBudget?: unknown }) | undefined>(join(reviews, name, "round.json"), undefined);
-    const findings = await stat(join(reviews, name, "findings.md"), { bigint: true }).catch(() => undefined);
-    const panel = await panelOutcome(join(reviews, name));
-    const counted = panel === "none" || (panel === "finished" && reservation?.capturedBy === "hedge");
-    if (reservation && findings && counted) finished.push({ name, commit: reservation.commit, reviewer: reservation.reviewer, finishedAt: findings.mtimeNs, panel: panel === "finished", scope: reservation.scope, from: reservation.from, forkBase: reservation.forkBase, pastBudget: reservation.pastBudget === true });
+    const directory = join(reviews, name);
+    const reservation = await readJson<(ProofIdentity & { reviewer?: string; capturedBy?: CapturedBy; scope?: string; from?: string; forkBase?: string; conflictRead?: boolean; quietRead?: boolean; confirmation?: boolean }) | undefined>(join(directory, "round.json"), undefined);
+    const findings = await stat(join(directory, "findings.md"), { bigint: true }).catch(() => undefined);
+    const panel = await panelOutcome(directory);
+    const counted = (panel === "none" && (!reservation?.confirmation || reservation.capturedBy === "hedge")) || (panel === "finished" && reservation?.capturedBy === "hedge");
+    if (reservation && findings && counted) finished.push({ name, directory, commit: reservation.commit, reviewer: reservation.reviewer, finishedAt: findings.mtimeNs, panel: panel === "finished", scope: reservation.scope, from: reservation.from, forkBase: reservation.forkBase, conflictRead: reservation.conflictRead, quietRead: reservation.quietRead });
   }
   return finished.sort((a, b) => (a.finishedAt < b.finishedAt ? -1 : a.finishedAt > b.finishedAt ? 1 : 0));
+}
+
+async function allFinishedReviews(home: string, identity: ProofIdentity) {
+  const stores = [join(pullRequestDirectory(home, identity), "reviews"), ...await otherStores(home, identity)];
+  const finished = (await Promise.all(stores.map(finishedReviewsIn))).flat();
+  return finished.sort((a, b) => (a.finishedAt < b.finishedAt ? -1 : a.finishedAt > b.finishedAt ? 1 : 0));
+}
+
+export async function finishedReviews(home: string, identity: ProofIdentity): Promise<FinishedReview[]> {
+  return finishedReviewsIn(join(pullRequestDirectory(home, identity), "reviews"));
 }
 
 const reviewLabel = (name: string) => name.startsWith(finalReadPrefix) ? `final read ${name.slice(finalReadPrefix.length)}` : `round ${name}`;
@@ -1257,7 +1121,7 @@ function reviewedThroughMerges(start: string, reviewed: Set<string>, cleanBaseMe
   return found && { from: found.from, merges: found.merges };
 }
 
-function reviewedThrough(start: string, reviewed: Set<string>, cleanBaseMerge: CleanBaseMerge, quietCommit: QuietCommit, limits = carryLimits) {
+function reviewedThrough(start: string, reviewed: Set<string>, cleanBaseMerge: CleanBaseMerge, quietCommit: QuietCommit, limits = carryLimits, sameTree?: SameTree) {
   const merges: string[] = [];
   const quiet: string[] = [];
   const kinds = new Set<DeltaKind>();
@@ -1270,22 +1134,40 @@ function reviewedThrough(start: string, reviewed: Set<string>, cleanBaseMerge: C
     const merged = cleanBaseMerge(commit);
     if (merged) { merges.push(commit); commit = merged; continue; }
     const step = quietCommit(commit);
-    if (!step) return undefined;
-    quiet.push(commit);
-    if (step.cancels) cancelled.set(step.cancels.commit, step.cancels.parent);
-    step.kinds.forEach((kind) => kinds.add(kind));
-    commit = step.parent;
+    if (step) {
+      quiet.push(commit);
+      if (step.cancels) cancelled.set(step.cancels.commit, step.cancels.parent);
+      step.kinds.forEach((kind) => kinds.add(kind));
+      commit = step.parent;
+      continue;
+    }
+    if (!cancelled.size && sameTree) {
+      const restored = sameTree(commit, reviewed, limits.quiet - quiet.length);
+      if (restored) {
+        quiet.push(...restored.commits);
+        kinds.add("unchanged");
+        return { from: restored.from, merges, quiet, kinds: [...kinds] };
+      }
+    }
+    break;
   }
-  return undefined;
+  if (!sameTree) return undefined;
+  const restored = sameTree(start, reviewed, limits.quiet);
+  return restored ? { from: restored.from, merges: [], quiet: restored.commits, kinds: ["unchanged" as const] } : undefined;
 }
 
-const onlyQuietSince = (identity: ProofIdentity, counted: FinishedReview[], cleanBaseMerge: CleanBaseMerge, quietCommit: QuietCommit) =>
-  reviewedThrough(identity.commit, new Set(counted.map((review) => review.commit)), cleanBaseMerge, quietCommit, unlimited) !== undefined;
+const quietSince = (identity: ProofIdentity, counted: FinishedReview[], cleanBaseMerge: CleanBaseMerge, quietCommit: QuietCommit) =>
+  reviewedThrough(identity.commit, new Set(counted.map((review) => review.commit)), cleanBaseMerge, quietCommit, unlimited);
 
-function gateCarry(identity: ProofIdentity, finished: FinishedReview[], cleanBaseMerge: CleanBaseMerge, quietCommit: QuietCommit) {
+const coversQuietBase = (base: string, match: ReturnType<typeof reviewedThrough>, merge: CleanBaseMerge, onHistory: OnHistory | undefined) =>
+  match !== undefined && (base === match.from || (coversReview(base, match.from, merge) && (!onHistory || onHistory(base))));
+
+function gateCarry(identity: ProofIdentity, finished: FinishedReview[], cleanBaseMerge: CleanBaseMerge, quietCommit: QuietCommit, sameTree?: SameTree) {
   const firstPanel = finished.find((review) => review.panel);
   const counted = firstPanel ? finished.filter((review) => review.finishedAt >= firstPanel.finishedAt) : finished;
-  return { counted, found: reviewedThrough(identity.commit, new Set(counted.map((review) => review.commit)), cleanBaseMerge, quietCommit) };
+  const latest = counted.at(-1)?.commit;
+  const latestTree: SameTree | undefined = sameTree && latest ? (start, _, limit) => sameTree(start, new Set([latest]), limit) : undefined;
+  return { counted, found: reviewedThrough(identity.commit, new Set(counted.map((review) => review.commit)), cleanBaseMerge, quietCommit, carryLimits, latestTree) };
 }
 
 async function carryForward(home: string, identity: ProofIdentity, found: ReturnType<typeof reviewedThrough>) {
@@ -1296,13 +1178,15 @@ async function carryForward(home: string, identity: ProofIdentity, found: Return
   return carried;
 }
 
-const panelHint = "Run hedge proof review, which runs the lenses of the PR's review tier, or, for a PR that the user's rules exempt from the swarm, record hedge proof gap --kind panel --reason <the exception>";
+const panelHint = "Run hedge proof review, which runs the lenses of the PR's review level, or, for a PR that the user's rules exempt from the swarm, record hedge proof gap --kind panel --reason <the exception>";
 
-async function reviewStatus(weigh: Weigh, cleanBaseMerge: CleanBaseMerge, quietCommit: QuietCommit): Promise<Status & { panelGap?: GapProof }> {
+const isFullPanel = (review: Pick<FinishedReview, "panel" | "scope">) => review.panel && review.scope !== "final";
+
+async function reviewStatus(weigh: Weigh, cleanBaseMerge: CleanBaseMerge, quietCommit: QuietCommit, sameTree?: SameTree): Promise<Status & { panelGap?: GapProof }> {
   const { home, identity, decisions } = weigh;
   const all = await finishedReviews(home, identity);
-  const carry = gateCarry(identity, all, cleanBaseMerge, quietCommit);
-  if (all.some((review) => review.panel)) return headReview(home, identity, carry);
+  const carry = gateCarry(identity, all, cleanBaseMerge, quietCommit, sameTree);
+  if (all.some(isFullPanel)) return headReview(home, identity, carry);
   const gap = await readJson<Gap | undefined>(gapPath(home, identity, "panel"), undefined);
   const weighed = await gapAcceptance(weigh, gap, "panel");
   const acceptance = weighed.acceptance;
@@ -1329,7 +1213,7 @@ async function headReview(home: string, identity: ProofIdentity, { counted: fini
   }
   if (carried) return { problem: undefined, line: `review: HEAD carried forward from the review of ${short(carried.from)} across ${carried.merges.length} clean merge(s) of the base`, covered: `carried from ${short(carried.from)}` };
   const latest = finished.at(-1);
-  return { problem: "missing", line: latest ? `review: HEAD not reviewed, last review covered ${short(latest.commit)}` : "review: HEAD not reviewed" };
+  return { problem: "missing", line: latest ? `review: HEAD not reviewed, last review covered ${short(latest.commit)}` : "review: HEAD not reviewed", unread: true };
 }
 
 async function responseStatuses(home: string, identity: ProofIdentity, body: string | undefined): Promise<Status[]> {
@@ -1375,8 +1259,7 @@ function headStatus(identity: ProofIdentity, before: PushedHead, after: PushedHe
   return { problem: undefined, line: `head: ${short(identity.commit)} is the PR's head on GitHub` };
 }
 
-/** devPull reads the dev PR that a prod PR waits on (hedge proof require --after-dev). */
-export type GateOptions = { ci: () => CiResult; pushedHead: () => PushedHead; openBotFindings: () => Promise<Thread[]>; ledger: Ledger; landed?: boolean; cleanBaseMerge?: CleanBaseMerge; quietCommit?: QuietCommit; now?: Date; devPull?: (dev: DevPr) => DevPull | Promise<DevPull> };
+export type GateOptions = { ci: () => CiResult; pushedHead: () => PushedHead; openBotFindings: () => Promise<Thread[]>; ledger: Ledger; landed?: boolean; cleanBaseMerge?: CleanBaseMerge; quietCommit?: QuietCommit; sameTree?: SameTree; now?: Date };
 
 // A fenced block is an example, never the section: drop it before looking for the heading.
 const unfenced = (body: string) => body.replace(/^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?^ {0,3}\1[^\n]*$/gm, "");
@@ -1393,22 +1276,53 @@ async function botFindingStatus(identity: ProofIdentity, openBotFindings: () => 
   return { problem: "missing", line: `bot threads: ${waiting} for an answer: ${threads}. Fix each one and run hedge pr bot-threads --repo ${identity.repository} --pr ${identity.pr} --fixed <URL>, or reply in the thread with why it does not hold, then run the gate again` };
 }
 
+const decisionsColumns = ["question", "answer", "who", "where"];
+const noDecisionsLine = "No load-bearing decisions.";
+type Shown = { row?: string[]; paragraph?: string; code: number; quote: number };
+
+export function showsDecisions(body: string) {
+  if (typeof Bun.markdown?.html !== "function") return undefined;
+  let shows = false;
+  const shown: Shown = { code: 0, quote: 0 };
+  const endParagraph = () => { shows ||= shown.paragraph?.split("\n").some((line) => line.trim() === noDecisionsLine) ?? false; shown.paragraph = undefined; };
+  new HTMLRewriter()
+    .on("blockquote", { element(quote) { shown.quote += 1; quote.onEndTag(() => { shown.quote -= 1; }); } })
+    .on("table tr", { element(row) { if (shown.quote) return; shown.row = []; row.onEndTag(() => { shows ||= Bun.deepEquals(shown.row?.map((cell) => cell.trim().toLowerCase()), decisionsColumns); shown.row = undefined; }); } })
+    .on("th", { element() { shown.row?.push(""); } })
+    .on("p", { element(paragraph) { if (shown.quote) return; endParagraph(); shown.paragraph = ""; paragraph.onEndTag(endParagraph); } })
+    .on("br", { element() { if (shown.paragraph !== undefined) shown.paragraph += "\n"; } })
+    .on("pre, code, del, s", { element(code) { shown.code += 1; code.onEndTag(() => { shown.code -= 1; }); } })
+    .onDocument({ text({ text }) {
+      if (shown.row?.length) shown.row[shown.row.length - 1] += text;
+      if (shown.paragraph !== undefined) shown.paragraph += shown.code ? "\0" : text;
+    } })
+    .transform(Bun.markdown.html(body));
+  endParagraph();
+  return shows;
+}
+
+export function decisionsStatus(identity: ProofIdentity, head: PushedHead): Status | undefined {
+  if (!("body" in head) || head.body === undefined) return undefined;
+  const shows = showsDecisions(head.body);
+  if (shows) return undefined;
+  if (shows === undefined) return { problem: "missing", line: `decisions: Bun ${Bun.version} cannot render the PR body as Markdown to find its Decisions table; run bun upgrade to Bun 1.3.8 or newer, then run the gate again` };
+  return { problem: "missing", line: `decisions: the PR body has no Decisions table and no "No load-bearing decisions." line; run hedge decision list --pr ${identity.repository}#${identity.pr} and write the table with the pr-description skill, or that line when no decision is on record` };
+}
+
 function heldStatus(head: PushedHead): Status | undefined {
   const blocker = "body" in head && head.body !== undefined ? knownBlocker(head.body) : undefined;
   return blocker ? { problem: "missing", line: `known issues: an open blocker holds the merge: ${blocker}` } : undefined;
 }
 
 export type ProofSummary = {
-  repository: string; pr: number; commit: string; tier: Tier; code: number;
+  repository: string; pr: number; commit: string; tier: Tier; code: number; reviewLevel?: string; reads?: number; gatedAt?: string;
   owed: { state: "unrecorded" | "none" | "owed"; kinds: ProofKind[]; reason?: string; line?: string };
   kinds: KindProof[];
-  /** The dev PR's merge and when its observed result was saved, once dev-observed evidence counts. */
-  dev?: DevResult;
   review: { state: "covered" | "missing" | "gap"; covered?: string; panelGap?: GapProof; unanswered: string[]; line: string; dropped?: string[] };
   head: { state: "pushed" | "missing"; line: string };
   ci: { state: CiResult["state"]; detail: string; checks?: string[]; gap?: GapProof; line: string };
   judge: JudgeSummary;
-  lapsed: string[]; lapsedLine?: string; voided: string[]; receipt?: string; held?: string; botFindings?: string; growth?: Growth;
+  lapsed: string[]; lapsedLine?: string; voided: string[]; receipt?: string; held?: string; decisions?: string; botFindings?: string; growth?: Growth;
 };
 
 export type JudgeSummary = { state: "pass" | "fail" | "unavailable" | "skipped"; model?: string; gap?: GapProof; lines: string[] };
@@ -1422,8 +1336,8 @@ export const summaryGaps = (summary: ProofSummary): { kind: string; gap: GapProo
 ];
 
 export const summaryLines = (summary: CheckedSummary) => [
-  ...summary.owed.line ? [summary.owed.line] : [], ...summary.kinds.map((kind) => kind.line), ...summary.dev ? [summary.dev.line] : [], summary.review.line, ...summary.review.dropped ?? [], ...summary.review.unanswered,
-  summary.head.line, summary.ci.line, ...summary.lapsedLine ? [summary.lapsedLine] : [], ...summary.held ? [summary.held] : [], ...summary.botFindings ? [summary.botFindings] : [],
+  ...summary.owed.line ? [summary.owed.line] : [], ...summary.kinds.map((kind) => kind.line), summary.review.line, ...summary.review.dropped ?? [], ...summary.review.unanswered,
+  summary.head.line, summary.ci.line, ...summary.lapsedLine ? [summary.lapsedLine] : [], ...summary.held ? [summary.held] : [], ...summary.decisions ? [summary.decisions] : [], ...summary.botFindings ? [summary.botFindings] : [],
 ];
 
 const owedPart = (owed: Owed | undefined): CheckedSummary["owed"] =>
@@ -1433,50 +1347,44 @@ const owedPart = (owed: Owed | undefined): CheckedSummary["owed"] =>
 
 const lapsedLine = (ids: string[]) => ids.length ? `lapsed: ${ids.map((id) => `🤖 decision ${id}`).join(", ")} no longer count${ids.length === 1 ? "s" : ""}; ask the user, or decide again once the reason is gone` : undefined;
 
-async function readDev(dev: DevPr | undefined, devPull: GateOptions["devPull"]): Promise<DevState | undefined> {
-  if (!dev) return undefined;
-  if (!devPull) return { ref: dev, error: "no GitHub reader here" };
-  try { return { ref: dev, ...await devPull(dev) }; }
-  catch (error) { return { ref: dev, error: (error as Error).message.trim().split("\n")[0] || "unknown error" }; }
-}
-
-export async function proofGate(home: string, identity: ProofIdentity, { ci, pushedHead, openBotFindings, ledger, landed = false, cleanBaseMerge = () => undefined, quietCommit = () => undefined, now = new Date(), devPull }: GateOptions) {
+export async function proofGate(home: string, identity: ProofIdentity, { ci, pushedHead, openBotFindings, ledger, landed = false, cleanBaseMerge = () => undefined, quietCommit = () => undefined, sameTree, now = new Date() }: GateOptions) {
   const before = pushedHead();
   const grade = gradeOf("error" in before ? undefined : before.body);
   const tier = grade.tier;
   const decisions = await readDecisions(ledger);
-  const weigh: Weigh = { home, identity, now, decisions, tier };
+  const weigh: Weigh = { home, identity, now, decisions, tier, ...("error" in before ? { unread: before.error } : {}) };
   const owed = await readOwed(home, identity);
-  const dev = owed?.kinds.includes("dev-observed") ? await readDev(owed.afterDev, devPull) : undefined;
-  const kinds = await Promise.all((owed?.kinds ?? []).map((kind) => kindStatus(weigh, kind, landed, cleanBaseMerge, quietCommit, dev)));
-  const devResult = kinds.find((kind) => kind.dev)?.dev;
-  const review = await reviewStatus(weigh, cleanBaseMerge, quietCommit);
+  const kinds = await Promise.all((owed?.kinds ?? []).map((kind) => kindStatus(weigh, kind, landed, cleanBaseMerge, quietCommit, sameTree)));
+  const review = await reviewStatus(weigh, cleanBaseMerge, quietCommit, sameTree);
   const responses = await responseStatuses(home, identity, landed || !("body" in before) ? undefined : before.body ?? "");
   const dropped = (await droppedFinalReads(home, identity)).map(({ line, cause }) => `review: ${line}${cause ? "; hedge proof show prints its cause" : ""}`);
   const ciResult = ci();
-  const head = headStatus(identity, before, pushedHead());
+  const after = pushedHead();
+  const head = headStatus(identity, before, after);
   const checks = await ciStatus(weigh, ciResult);
   const knownHold = landed ? undefined : heldStatus(before);
+  const decisionsHold = decisionsStatus(identity, before) ?? decisionsStatus(identity, after);
   const botFindings = await botFindingStatus(identity, openBotFindings);
-  const held = [{ problem: owed ? undefined : "missing", line: owedPart(owed).line }, ...kinds.map((kind) => ({ problem: kind.problem, line: kind.proof.line })), review, ...responses, head, checks, ...knownHold ? [knownHold] : [], ...botFindings ? [botFindings] : []];
+  const held = [{ problem: owed ? undefined : "missing", line: owedPart(owed).line }, ...kinds.map((kind) => ({ problem: kind.problem, line: kind.proof.line })), review, ...responses, head, checks, ...knownHold ? [knownHold] : [], ...decisionsHold ? [decisionsHold] : [], ...botFindings ? [botFindings] : []];
   const weighed = [...kinds, review, checks];
   const lapsed = [...new Set(weighed.flatMap((status) => status.problem && status.lapsed ? [status.lapsed] : []))];
   const conditions = weighed.flatMap((status) => status.condition ? [status.condition] : []);
   const holding = (["missing", "gap", "pending"] as const).find((problem) => held.some((status) => status.problem === problem));
+  const onlyUnread = Boolean(review.unread) && held.every((status) => !status.problem || status === review || (status === checks && status.problem === "pending"));
   const code = holding ? gateCodes[holding] : 0;
   const failure = holding === "pending" ? `CI is still running: ${ciResult.detail}` : held.find((status) => status.problem === holding)?.line?.split("\n")[0];
   const voided = (Array.isArray(decisions) ? decisions : []).filter((decision) => decision.voided && covers(decision, identity)).map((decision) => decision.id);
   const receipt = await receiptOf(home, identity);
   const proofSummary: CheckedSummary = {
-    repository: identity.repository, pr: identity.pr, commit: identity.commit, tier, code, owed: owedPart(owed), kinds: kinds.map((kind) => kind.proof), ...devResult ? { dev: devResult } : {},
+    repository: identity.repository, pr: identity.pr, commit: identity.commit, tier, code, owed: owedPart(owed), kinds: kinds.map((kind) => kind.proof),
     review: { state: review.problem ?? "covered", ...review.covered ? { covered: review.covered } : {}, ...review.panelGap ? { panelGap: review.panelGap } : {}, unanswered: responses.map((response) => response.line), line: review.line, ...dropped.length ? { dropped } : {} },
     head: { state: head.problem ? "missing" : "pushed", line: head.line },
     ci: { state: ciResult.state, detail: ciResult.detail, ...ciResult.checks ? { checks: ciResult.checks } : {}, ...checks.gap ? { gap: checks.gap } : {}, line: checks.line },
-    lapsed, ...lapsed.length ? { lapsedLine: lapsedLine(lapsed) } : {}, voided, ...receipt ? { receipt } : {}, ...knownHold ? { held: knownHold.line } : {}, ...botFindings ? { botFindings: botFindings.line } : {},
+    lapsed, ...lapsed.length ? { lapsedLine: lapsedLine(lapsed) } : {}, voided, ...receipt ? { receipt } : {}, ...knownHold ? { held: knownHold.line } : {}, ...decisionsHold ? { decisions: decisionsHold.line } : {}, ...botFindings ? { botFindings: botFindings.line } : {},
   };
   const summary = `kinds: ${owed?.kinds.length ? owed.kinds.join(", ") : "none"}; review: ${review.covered}; CI: ${checks.covered}`;
   const evidence = kinds.map(({ proof, evidence }) => ({ kind: proof.kind, line: proof.line, directory: evidence, ...proof.state === "carried" ? { carriedFrom: proof.from } : {} }));
-  return { code, failure, lines: summaryLines(proofSummary), summary, owed, evidence, ci: ciResult, decisions, tier, grade, conditions, voided, proofSummary };
+  return { code, failure, lines: summaryLines(proofSummary), summary, owed, evidence, ci: ciResult, decisions, tier, grade, conditions, voided, proofSummary, onlyUnread };
 }
 
 const receiptPath = (home: string, ref: PrRef) => join(prDirectory(home, ref), "receipt.json");
@@ -1495,13 +1403,6 @@ export async function reviewRecords(home: string, identity: ProofIdentity) {
   }));
 }
 
-export const panelCommit = async (home: string, identity: ProofIdentity) => (await finishedReviews(home, identity)).find((review) => review.panel)?.commit;
-
-export async function reviewOfCommit(home: string, identity: ProofIdentity) {
-  const review = (await finishedReviews(home, identity)).filter((finished) => finished.commit === identity.commit).at(-1);
-  if (!review) return undefined;
-  const reservation = await readJson<Reservation | undefined>(join(pullRequestDirectory(home, identity), "reviews", review.name, "round.json"), undefined);
-  return { label: reviewLabel(review.name), scope: reservation?.scope ?? "full", from: reservation?.from ?? reservation?.base, reviewer: review.reviewer };
-}
+export const panelCommit = async (home: string, identity: ProofIdentity) => (await finishedReviews(home, identity)).find(isFullPanel)?.commit;
 
 export const judgeDirectory = (home: string, identity: ProofIdentity) => join(pullRequestDirectory(home, identity), "judge");

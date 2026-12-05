@@ -5,7 +5,7 @@ import { withDirectories } from "./directories.ts";
 import { shortCluster } from "./kill.ts";
 import { type Command, commandsIn } from "./shell-words.ts";
 
-export type Repo = { config: (key: string) => string | undefined; values: (key: string) => string[]; branch?: string; branches: () => string[]; refs: (prefixes: string[]) => string[]; agents?: string; stack?: number };
+export type Repo = { config: (key: string) => string | undefined; values: (key: string) => string[]; branch?: string; branches: () => string[]; refs: (prefixes: string[]) => string[]; agents?: string; stack?: number; symref: (ref: string) => string | undefined };
 export type ReadRepo = (dir: string, selectors: string[]) => Repo | undefined;
 
 export const largestForcePush = 5;
@@ -41,6 +41,26 @@ const configReason = (person: string) => "Hedge blocked this command: it runs gh
   + `If you need it, stop and ask ${person}.`;
 
 export const githubSlug = (url: string) => url.match(/github\.com[:/]+([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i)?.slice(1, 3).join("/");
+const githubSlugs = (urls: string[]) => urls.map(githubSlug).filter((slug): slug is string => slug !== undefined);
+function remoteHost(url: string): { host: string; path: string } | "local" | undefined {
+  if (/^[A-Za-z][A-Za-z0-9+.-]*::/.test(url)) return undefined;
+  if (url.startsWith("file://")) return "local";
+  if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(url)) {
+    if (!/^(?:https?|ssh|git|git\+ssh|ssh\+git):\/\//.test(url)) return undefined;
+    try { const { hostname, pathname } = new URL(url); return { host: hostname, path: pathname }; } catch { return undefined; }
+  }
+  const colon = url.indexOf(":"), slash = url.indexOf("/");
+  if (colon < 0 || (slash >= 0 && slash < colon)) return "local";
+  return { host: url.slice(0, colon).replace(/^.*@/, ""), path: url.slice(colon + 1) };
+}
+
+function pushedRepositories(urls: string[]) {
+  const remotes = urls.map(remoteHost);
+  const slugs = remotes.flatMap((remote) => typeof remote === "object" && /^(?:www\.)?github\.com$/i.test(remote.host)
+    ? [remote.path.match(/^\/{0,2}([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/)?.slice(1, 3).join("/")]
+    : []);
+  return { repositories: slugs.filter((slug): slug is string => slug !== undefined), unplaced: remotes.includes(undefined) || slugs.includes(undefined) };
+}
 
 /** An AGENTS.md line such as "Commit and push directly to `main`", without a "never" or "not". */
 export const agentsPushToMain = (text = "") => text.split("\n").some((line) =>
@@ -89,6 +109,7 @@ export const readRepo: ReadRepo = (dir, selectors) => {
     branches: () => (branches ??= refs(["refs/heads/"]).map(branchName)),
     agents: agents && existsSync(agents) ? readFileSync(agents, "utf8") : undefined,
     stack: commonDir && branch ? stackSize(join(commonDir, "gh-stack"), branch) : undefined,
+    symref: (ref) => git(["symbolic-ref", "-q", ref], false)?.trim() || undefined,
   };
 };
 
@@ -108,7 +129,7 @@ export function stackSize(catalog: string, branch: string): number | undefined {
 const stackPushActions = new Set(["push", "submit", "sync"]);
 const stackValued = new Set(["--base", "--remote", "-b", "-r", "-R", "--repo"]);
 
-const operandsOf = (args: string[]) => args.filter((arg, index) => !arg.startsWith("-") && !stackValued.has(args[index - 1] ?? ""));
+export const operandsOf = (args: string[]) => args.filter((arg, index) => !arg.startsWith("-") && !stackValued.has(args[index - 1] ?? ""));
 const extensionGroups = new Set(["extension", "extensions", "ext"]);
 const stackActions = new Set([...stackPushActions, "link", "alias"]);
 const largestWrapper = 4096;
@@ -122,7 +143,7 @@ function stackWrapper(name: string): boolean {
   }
 }
 
-function stackArgs(name: string, args: string[]): string[] | undefined {
+export function stackArgs(name: string, args: string[]): string[] | undefined {
   if (name === "gh") {
     const [group, action, extension] = operandsOf(args);
     if (extensionGroups.has(group ?? "") && action === "exec" && extension === "stack") return args.slice(args.indexOf("exec") + 1);
@@ -238,7 +259,7 @@ function ghAliases(): Record<string, unknown> | undefined {
  * and U+2029, and Bun does not, so those and a lone CR refuse it. gh reads a reference such as `*name` in the aliases as
  * the anchor's name, and Bun as its value, so a reference there refuses it too.
  */
-function aliasesIn(text: string): Record<string, unknown> | undefined {
+export function aliasesIn(text: string): Record<string, unknown> | undefined {
   if (/[\r\u0085\u2028\u2029](?<!\r(?=\n))/.test(text)) return undefined;
   let parsed: { aliases?: Record<string, unknown> } | null;
   try {
@@ -553,13 +574,69 @@ export function gitRisk(command: string, cwd: string, person: string, mainPushRe
     if (forcesWithoutLease(push, repo, remote.name)) return forceReason(person);
     const landing = targets(push, repo, remote.name);
     if (push.lease) forced += landing.length;
-    const slugs = remote.urls.map(githubSlug).filter((slug): slug is string => slug !== undefined);
+    const slugs = githubSlugs(remote.urls);
     const guarded = slugs.find((slug) => !mainPushRepos.has(slug.toLowerCase()));
     if (!guarded || agentsPushToMain(repo.agents)) continue;
     const main = landing.find((target) => mainBranches.has(target.name));
     if (main) return mainReason(main.name, guarded, main.upstream, person);
   }
   return forced > largestForcePush ? burstReason(forced, person) : undefined;
+}
+
+export type Pushed = { repositories: string[]; unplaced: boolean; destinations: string[] };
+
+function expandTags(specs: string[]) {
+  const kept: string[] = [];
+  for (let at = 0; at < specs.length; at++) {
+    if (specs[at] !== "tag") kept.push(specs[at]!);
+    else if (specs[++at] !== undefined) kept.push(`refs/tags/${specs[at]}`);
+  }
+  return kept;
+}
+
+function updatesOnlyOtherRefs(spec: string, repo: Repo) {
+  const destination = spec.slice(spec.indexOf(":") + 1);
+  const fixed = destination.split("*")[0]!;
+  if (!destination.startsWith("refs/") || fixed.startsWith("refs/heads/") || "refs/heads/".startsWith(fixed)) return false;
+  return spec.includes(":") || spec.includes("*") || repo.refs([spec]).includes(spec);
+}
+
+function tagDestinations(spec: string, repo: Repo, remoteBranch: (ref: string) => string[]): string[] | undefined {
+  const explicit = spec.startsWith("refs/tags/");
+  if (spec.includes(":") || (spec.startsWith("refs/") && !explicit)) return undefined;
+  const name = explicit ? spec.slice("refs/tags/".length) : spec === "@" ? "HEAD" : spec;
+  const tag = `refs/tags/${name}`;
+  if ((!explicit && name !== "HEAD" && repo.branches().includes(name)) || !repo.refs([tag]).includes(tag)) return undefined;
+  const target = repo.symref(tag);
+  return target?.startsWith("refs/heads/") ? [branchName(target)] : remoteBranch(tag);
+}
+
+function updatedBranches(push: Push, repo: Repo, remote: string | undefined): string[] {
+  if (push.deletes || (push.tags && push.refspecs.length === 0)) return [];
+  if (push.all || mirrors(repo, remote)) return repo.branches();
+  const tracked = new Set(remote ? repo.refs([`refs/remotes/${remote}/`]).map((ref) => ref.slice(`refs/remotes/${remote}/`.length)) : []);
+  const matching = () => repo.branches().filter((branch) => tracked.has(branch));
+  const remoteBranch = (ref: string) => tracked.has(ref) ? [ref] : [];
+  const configured = configuredSpecs(push, repo, remote).map((spec) => spec.replace(/^\+/, ""));
+  if (!configured.length) return (repo.config("push.default") ?? "simple") === "matching" ? matching() : targets({ ...push, refspecs: [] }, repo, remote).map((target) => target.name);
+  return expandTags(configured).filter((spec) => spec === ":" || !spec.startsWith(":"))
+    .flatMap((spec) => spec === ":" ? matching() : tagDestinations(spec, repo, remoteBranch) ?? (updatesOnlyOtherRefs(spec, repo) ? remoteBranch(spec.slice(spec.indexOf(":") + 1)) : targets({ ...push, refspecs: [spec] }, repo, remote).map((target) => target.name)));
+}
+
+export function pushesIn(command: string, cwd: string): Pushed[] {
+  const pushes: Pushed[] = [];
+  for (const [call, directory] of withDirectories(commandsIn(command), cwd)) {
+    if (call.name !== "git") continue;
+    const { dir, selectors, settings, sub, args } = gitCall(call.args, directory, call.env);
+    if (sub !== "push" || dir === undefined) continue;
+    const push = parsePush(args);
+    const found = push.dryRun ? undefined : readRepo(dir, selectors);
+    if (!found) continue;
+    const repo = withSettings(found, settings);
+    const remote = remoteOf(push, repo);
+    pushes.push({ ...pushedRepositories(remote.urls), destinations: updatedBranches(push, repo, remote.name) });
+  }
+  return pushes;
 }
 
 export const repoList = (value: unknown) => new Set(typeof value === "string" ? value.split(/[\s,]+/).map((repo) => repo.trim().toLowerCase()).filter(Boolean) : []);

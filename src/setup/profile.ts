@@ -9,8 +9,8 @@ import { profileFile } from "../legacy.ts";
 import { knowGitHub } from "./known-hosts.ts";
 import { withoutCredentials } from "../credentials.ts";
 import { releaseIn, releaseRefsAtHead } from "../update.ts";
-import type { Draft } from "./questions.ts";
-import type { Step } from "./runner.ts";
+import { answered, chooseFrom, type Draft } from "./questions.ts";
+import type { Step, StepOutcome } from "./runner.ts";
 import { Stopped, type Terminal } from "./terminal.ts";
 
 export const profileRepoName = (login: string) => `${login.toLowerCase()}-hedge`;
@@ -20,6 +20,7 @@ const oldProfileRepoName = "hedge-profile";
 const legacyProfileRepoName = "fleet-profile";
 const legacyMemoryRepoName = "fleet-memory";
 export const profilePath = (home: string) => join(home, ".local", "share", "hedge", "profile");
+export const ownerSetting = "base.profileOwner";
 
 export type ProfileContext = {
   terminal: Terminal;
@@ -31,12 +32,38 @@ export type ProfileContext = {
   defaultPlan: AiPlan;
   current?: string;
   packs(): PackManifest[];
+  answer(fields: Draft): Promise<void>;
   /** Called once hedge.json holds every answer and is pushed: the draft is no longer needed. */
   saved(dir: string): Promise<void>;
 };
 
-export function profileStep(context: ProfileContext): Step {
-  return { id: "profile", title: "Make your profile", minutes: 1, kind: "auto", run: () => makeProfile(context) };
+export function profileSteps(context: ProfileContext): Step[] {
+  const profile: Step = { id: "profile", title: "Make your profile", minutes: 1, kind: "auto", run: () => makeProfile(context) };
+  const org = profileOrg(context.packs(), context.draft.packs ?? []);
+  return org ? [ownerStep(context, org), profile] : [profile];
+}
+
+const owners = (org: string) => [
+  { value: "org", label: `In the ${org} GitHub org: teammates and their agents can read it, but you may not be allowed to delete or move it`, chosen: `Your profile repo lives in the ${org} GitHub org` },
+  { value: "own", label: "In your own GitHub account", chosen: "Your profile repo lives in your own GitHub account" },
+];
+
+function ownerStep(context: ProfileContext, org: string): Step {
+  return { id: `setting:${ownerSetting}`, title: "Where should your profile repo live?", minutes: 0.5, kind: "question", run: () => askOwner(context, org) };
+}
+
+async function askOwner(context: ProfileContext, org: string): Promise<StepOutcome> {
+  const { terminal, machine, home, draft } = context;
+  const chosen = owners(org).find((choice) => choice.value === draft.settings?.[ownerSetting]);
+  if (chosen) return terminal.print(`  ✓ ${chosen.chosen}`);
+  const { found } = await locate(machine, home, context.packs(), draft.packs ?? [], context.current);
+  if (found) return terminal.print(`  ✓ Your profile repo is ${found}`);
+  if (context.nonInteractive) return "unanswered";
+  terminal.print("? Where should your profile repo live?");
+  const choices = owners(org);
+  const picked = choices[await chooseFrom(terminal, choices.map((choice) => choice.label), 0, "the org")]!;
+  await context.answer(answered(draft, { [ownerSetting]: picked.value }));
+  terminal.print(`  ✓ ${picked.chosen}`);
 }
 
 function github(machine: Machine) {
@@ -139,7 +166,7 @@ function githubSlug(named: string, key: string) {
   return slug;
 }
 
-async function lookUp(machine: Machine, home: string, packs: PackManifest[], picked: string[], current?: string) {
+async function locate(machine: Machine, home: string, packs: PackManifest[], picked: string[], current?: string) {
   const { gh, exists, login: signedIn } = github(machine);
   const login = await signedIn();
   const name = profileRepoName(login);
@@ -154,10 +181,16 @@ async function lookUp(machine: Machine, home: string, packs: PackManifest[], pic
   let found: string | undefined;
   for (const repo of [inUse, team, oldTeam, `${login}/${name}`, personal, legacyTeam, `${login}/${legacyProfileRepoName}`]) if (!found && repo && (await exists(repo))) found = repo;
   found ??= await markedProfile(gh, login);
+  return { gh, login, exists, name, org, team, dir, found, personal };
+}
+
+async function lookUp(machine: Machine, home: string, packs: PackManifest[], picked: string[], current?: string) {
+  const located = await locate(machine, home, packs, picked, current);
+  const { found, personal, login, dir } = located;
   if (found && !same(found, personal)) await requirePrivate(machine, found);
   if (found) await checkout(machine, home, dir, found);
   const movable = found !== undefined && same(owner(found), login) && !found.toLowerCase().endsWith(`/${legacyProfileRepoName}`);
-  return { gh, login, exists, name, org, team, dir, found, movable };
+  return { ...located, movable };
 }
 
 type Topics = { repositoryTopics: Array<{ name: string }> | null };
@@ -181,6 +214,8 @@ async function makeProfile(context: ProfileContext) {
   const { gh, login, exists, name, org, team, dir, found, movable } = await lookUp(machine, home, context.packs(), draft.packs ?? [], context.current);
   const create = (repo: string) => machine.exec(["gh", "repo", "create", repo, "--private", "--description", "My Hedge profile"]);
   const saved = found ? savedSettings(dir) : {};
+  const owned = { ...saved, ...draft.settings }[ownerSetting];
+  const inOrg = owned === "own" ? undefined : team;
   const chosen = namedMemory({ ...saved, ...draft.settings });
   const shared = draft.packs?.includes("memory") ? chosen : chosen.kind === "context" && chosen.named !== undefined && draft.packs?.includes("context-library") ? chosen : undefined;
   let memory = shared && (await memoryRepo(machine, shared.named, login, shared.kind));
@@ -188,17 +223,22 @@ async function makeProfile(context: ProfileContext) {
   const shareProfile = Boolean(shared && !memory) && (!found || ((await supportsMain(machine, dir)) && (!same(found, personal) || isPrivate(await github(machine).visibility(found)))));
   if (shared && !memory && !shareProfile) memory = await newMemoryRepo(machine, login);
   const own = `${login}/${name}`;
-  const proposed = found || team ? undefined : own;
-  const others = [...(found || !team ? [] : [team]), ...(memory?.missing ? [memory.slug ?? memory.repo] : [])];
-  const sharesAtConfirm = shareProfile || Boolean(memory && same(memory.slug, proposed ?? team));
+  refuseOtherOwner(found ?? inOrg ?? own, Boolean(found), owned, login, org, dir);
+  const proposed = found || inOrg ? undefined : own;
+  const others = [...(found || !inOrg ? [] : [inOrg]), ...(memory?.missing ? [memory.slug ?? memory.repo] : [])];
+  const sharesAtConfirm = shareProfile || Boolean(memory && same(memory.slug, proposed ?? inOrg));
   const shareOrg = shareProfile && found && !same(owner(found), login) ? found : undefined;
-  const typed = await confirm(context, proposed, others, org && !found ? org : undefined, exists, sharesAtConfirm, shareOrg);
-  let profileRepo = found ?? team ?? typed ?? own;
+  const typed = await confirm(context, proposed, others, inOrg && !found ? org : undefined, exists, sharesAtConfirm, shareOrg);
+  let profileRepo = found ?? inOrg ?? typed ?? own;
   if (!found) {
+    await refuseOtherClone(machine, dir, profileRepo);
     const made = await create(profileRepo);
     if (made.code !== 0 && same(profileRepo, team) && !(await exists(profileRepo))) {
-      terminal.print(`  · The ${org} org did not let you create ${team} (${lastLine(made.output).replace(/^GraphQL: /, "")}), so Hedge uses your own account.`);
+      const refused = lastLine(made.output).replace(/^GraphQL: /, "");
+      if (owned === "org") throw new Error(`The ${org} org did not let you create ${team} (${refused}). ${ownerSetting}=org keeps your profile out of your own account, so Hedge wrote nothing: ask an ${org} owner to create ${team}, or set ${ownerSetting}=own, then run hedge setup again.`);
+      terminal.print(`  · The ${org} org did not let you create ${team} (${refused}), so Hedge uses your own account.`);
       profileRepo = own;
+      await refuseOtherClone(machine, dir, own);
       await gh("repo", "create", own, "--private", "--description", "My Hedge profile");
     } else if (made.code !== 0 && !same(profileRepo, team)) throw new Error(`gh repo create failed: ${lastLine(made.output)}`);
     if (same(profileRepo, team)) await requirePrivate(machine, profileRepo);
@@ -210,12 +250,13 @@ async function makeProfile(context: ProfileContext) {
   } else terminal.print(`  ✓ Reusing your repo ${found}`);
   if (shareProfile || (memory && same(memory.slug, profileRepo))) terminal.print(`  ✓ Using ${profileRepo} for memory and context`);
   else await memory?.make((line) => terminal.print(`  ${line}`));
-  if (team && movable) {
+  if (team && movable && owned !== "own") {
     const movedKey = shareProfile ? "context.repo" : memory && same(memory.slug, found) ? memory.key : (["context.repo", "memory.repo"] as const).find((key) => typeof saved[key] === "string" && same(githubRepoOf(saved[key]) ?? saved[key], found));
     terminal.print(`  · Your team keeps profiles in the ${org} org. To move yours there, run:`);
     terminal.print(`      gh api -X POST repos/${found}/transfer -f new_owner=${org} -f new_name=${name}`);
     terminal.print(`      git -C ${dir} remote set-url origin https://github.com/${team}.git`);
     if (movedKey) terminal.print(`      hedge set ${movedKey}=${team}`);
+    terminal.print(`    To keep it in your account and stop this note, run: hedge set ${ownerSetting}=own`);
   }
 
   if (!found) await checkout(machine, home, dir, profileRepo);
@@ -379,11 +420,27 @@ async function confirm({ terminal, nonInteractive }: ProfileContext, proposed: s
   }
 }
 
+function refuseOtherOwner(repo: string, found: boolean, owned: unknown, login: string, org: string | undefined, dir: string) {
+  if (owned !== "own" && owned !== "org") return;
+  const target = owned === "own" ? login : org;
+  if (target ? same(owner(repo), target) : !same(owner(repo), login)) return;
+  const where = owned === "own" ? "your own account" : org ? `the ${org} org` : "your team's org";
+  const other = owned === "own" ? "org" : "own";
+  const named = found ? repo : `${repo}, the repo Hedge would create,`;
+  const fix = found && target ? `move the repo there and run git -C ${dir} remote set-url origin https://github.com/${target}/${repo.split("/")[1]}.git` : "add your team's pack again";
+  throw new Error(`${named} is not in ${where}, where ${ownerSetting}=${owned} puts your profile. Hedge created no repo and saved no answers: ${fix}, or set ${ownerSetting}=${other}, then run hedge setup again.`);
+}
+
+async function refuseOtherClone(machine: Machine, dir: string, repo: string) {
+  if (!existsSync(join(dir, ".git"))) return;
+  const urls = (await machine.exec(["git", "-C", dir, "config", "--get-regexp", "^remote\\.origin\\.(push)?url$"])).output.trim().split("\n").map((line) => line.split(" ").slice(1).join(" "));
+  const other = urls.find((url) => githubRepoOf(url)?.toLowerCase() !== repo.toLowerCase());
+  if (other !== undefined) throw new Error(`${dir} is a clone of ${other ? (githubRepoOf(other) ?? "another remote") : "nothing"}, not ${repo}. Move it away or point its origin at ${repo}, then run hedge setup again.`);
+}
+
 async function checkout(machine: Machine, home: string, dir: string, repo: string) {
   if (existsSync(join(dir, ".git"))) {
-    const urls = (await machine.exec(["git", "-C", dir, "config", "--get-regexp", "^remote\\.origin\\.(push)?url$"])).output.trim().split("\n").map((line) => line.split(" ").slice(1).join(" "));
-    const other = urls.find((url) => githubRepoOf(url)?.toLowerCase() !== repo.toLowerCase());
-    if (other !== undefined) throw new Error(`${dir} is a clone of ${other ? (githubRepoOf(other) ?? "another remote") : "nothing"}, not ${repo}. Move it away, then run hedge setup again.`);
+    await refuseOtherClone(machine, dir, repo);
     if (await takeOrigin(machine, home, dir)) throw new Error(`${bothChanged(dir, repo)} Move ${dir} away, then run hedge setup again: it clones ${repo} and saves your answers on top.`);
     return;
   }

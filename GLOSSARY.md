@@ -36,6 +36,10 @@ _Avoid_: Import, install (for an outside pack), seeds (for packs)
 A Git repo that holds packs, fetched at a pinned ref. The engine repo is one, and a profile can list more, such as a private team repo.
 _Avoid_: Registry, marketplace, tap
 
+**Required skill**:
+A skill that a linked skill names in `metadata.requires` in its `SKILL.md`, as a space-separated string of skill names of lowercase letters, digits and hyphens. Hedge links it from `skills/<name>` or `skills/<group>/<name>` in the fetched skill sources at their pinned refs, even when no pack names it, and never from a `deprecated` or `in-progress` folder. A skill that a pack or the profile already links counts. Hedge reads `metadata.requires` only from a `SKILL.md` that is a plain file, and links a required skill only when its `SKILL.md` is one. `hedge doctor` names a required skill that no source has, or that the sources have more than one copy of.
+_Avoid_: Dependency, transitive skill
+
 **Profile**:
 One person's private repo of answers and files: `hedge.json`, an optional `about-me.md`, `install.sh`, and `overrides/`. It is also their dotfiles repo, and when Memory is on it holds their memory and context too unless they pick a separate repo.
 _Avoid_: Personal layer, config, dotfiles
@@ -85,7 +89,7 @@ A Linux machine in the cloud, such as a Coder workspace: the hub or a node. It s
 _Avoid_: Server, remote box
 
 **Devbox**:
-A cloud box that Hedge set up, where agents and T3 threads run. A Coder workspace is a devbox from its first `hedge apply`, and signs Git commits with its Coder key.
+A Linux machine that Hedge set up, where agents and T3 threads run: a cloud box, or a plain Linux machine that `hedge machine add` reached over SSH. A Coder workspace is a devbox from its first `hedge apply`, and signs Git commits with its Coder key.
 _Avoid_: Coding box, agent box
 
 **Node**:
@@ -93,11 +97,11 @@ A devbox that stays on, where T3 threads do the work. The hub links the nodes an
 _Avoid_: Worker box
 
 **Member**:
-A machine whose name the profile lists in `devboxes`. The hub can be a member too: it then gets the items of the hub and of a member of its system, except the items a pack marks `"notOnHub": true`.
+A machine whose name the profile lists in `devboxes`. The hub can be a member too: it then gets the items of the hub and of a member of its system, except the items a pack marks `"notOnHub": true`. The profile's `systems` records each member's system, `darwin` or `linux`. A member without a record is Linux. A Mac member gets no work that needs a Linux devbox: no SSH tunnel from the hub, peer link, disk sample, Coder grant, or once-per-Hedge item.
 _Avoid_: Listed box
 
 **Hub**:
-The one cloud box that the profile's `hub` names, with `hedge hub here`. Setup starts on it. It runs the items placed on the hub, keeps the pack secrets, such as the Slack, incident.io, and MCP gateway sign-ins, adds the nodes with `hedge devbox add`, and manages them.
+The one always-on Linux machine that the profile's `hub` names. Hedge can start on a Mac or on a Linux machine, and the person makes one always-on Linux machine the hub with `hedge hub here`, on that machine. It runs the items placed on the hub, keeps the pack secrets, such as the Slack, incident.io, and MCP gateway sign-ins, adds the nodes with `hedge machine add`, and manages them.
 _Avoid_: Controller, master box
 
 **T3 Connect**:
@@ -128,8 +132,12 @@ _Avoid_: Decision type, category
 The `Tier:` line of a pull request's merge-risk callout at HEAD: critical or non-critical. A pull request without it is ungraded, and an agent decides nothing alone on it.
 _Avoid_: Risk level, grade
 
+**Review level**:
+How much review a pull request gets: `low`, `medium`, or `high`. `hedge proof level` derives it from the merge-risk grade and the Tier line, and `hedge proof level set` records another one as a review decision. The first review read pins it. It picks the panel's lenses, the base read budget, and when the review loop ends. The base budget is 3 reads at low, 4 at medium, and 5 at high. Panel rounds and final reads count against it. Past the base budget, `--agent` in mode auto or full may run up to 2 narrow `--scope final` reads (capped at 5, 6, and 7 reads, subject to the three-failing-final-reads scope-cut brake), and the user's `--override` still runs a read in mode supervised or auto. These reads also run past any budget: at `low` the first panel of the pull request, a final read of a merge of the base that resolved a conflict, and a final read of a HEAD whose commits since the last read are only clean base merges and quiet commits.
+_Avoid_: Review tier, review budget
+
 **Mode**:
-How far an agent takes a thread's work on its own: `supervised`, `auto`, or `full`, each a skill of the Pull requests pack. Supervised asks the user before every decision. Auto decides review rounds, proof gaps, and routine asks alone as 🤖 decisions, and brings each pull request to the user's merge card. Full also accepts gaps, stamps, and merges alone, and reports once at the end. A thread takes its mode from the user's grant in it (`hedge mode set`), else from the thread that started it, else from `pull-requests.repoModes` for its repository, else from `pull-requests.mode`. Only the user's answer to the question "Which mode should thread <id> run in?" grants a mode. A thread that starts on its own, such as a side fix, takes the defaults. The older setting `pull-requests.autonomy` stands for a mode when `pull-requests.mode` is not set: `ask` is supervised and `end` is auto.
+How far an agent takes a thread's work on its own: `supervised`, `auto`, or `full`, each a skill of the Pull requests pack. Supervised asks the user before scope, plan, detail, review, and proof decisions. Auto aligns on unsettled scope and architecture with the user up front, decides implementation details, review levels, review rounds, and proof gaps alone as 🤖 decisions, and brings each ready stack to the user's merge card. Full decides scope and architecture with the council on hard calls, accepts gaps, stamps, and merges alone, and reports once at the end. A thread takes its mode from the user's grant in it (`hedge mode set`), else from the nearest thread that started it with a grant, else from the most specific repository grant (`hedge mode set --repo`), else it runs in mode supervised. No setting gives a mode. A repository grant names a scope, `owner/name`, `owner/*` or `*`, and only the user's answer to "Which mode should repository `<scope>` run in?" grants it, for that exact scope; the newest grant of a scope counts. Only the user's answer to the question "Which mode should thread <id> run in?" grants a mode, and the grant is the decision ledger row that `hedge mode set` writes right after the answer. A thread without a grant of its own needs its lineage from T3. While the ledger cannot be read, `hedge mode show` goes by the last read of it on this machine, up to 24 hours old, and says how old it is; the proof and decision commands and the merge hook never do. While that lineage cannot be read, or the ledger cannot be read and no such read is left, the thread has no mode: `hedge mode show`, the proof and decision commands, and the merge hook stop and name the source. A thread that starts on its own, such as a side fix, takes the repository grant.
 _Avoid_: Autonomy level, trust level
 
 **Acceptance**:
@@ -160,8 +168,12 @@ _Avoid_: Summary table, scorecard
 The lines a pull request adds and deletes against the commit where it branched from its base, without tests, docs, lock files and generated files. Tests and docs are counted apart.
 _Avoid_: Diff size, LOC
 
+**Candidate**:
+A pushed head that the author marks with `hedge proof candidate` after fixing every finding of a review round and pushing once. With the setting `pull-requests.gateOnCandidate` on, `hedge proof gate` and its judge run only on a candidate, and the final CI wait, the approval bot, and the ready mark wait for one. Each mark is one file, `~/.local/state/hedge/candidates/<owner>/<repo>/<pr>/<commit>`, with the repository name in lower case.
+_Avoid_: Release candidate, final head
+
 **Stop rule**:
-A review round runs after another review only when the latest finished review, a round or a final read, found a bug in production code that the pull request introduced. Such a finding states its severity as blocker or major, and its location field names a production file or no file. It is not a TESTS item, none of its fields starts with `[base]`, and it is not answered rejected or known. Without one, `hedge proof review` refuses the round and prints the question that asks the user, and only the user's `--override` runs it. The first panel of a pull request still runs, since the gate needs it. Fixes since the last round get a final read.
+A review round runs after another review only when the latest finished review, a round or a final read, found a bug in production code that the pull request introduced. Such a finding states its severity as blocker or major, and its location field names a production file or no file. It is not a TESTS item, none of its fields starts with `[base]`, and it is not answered rejected or known. Without one, `hedge proof review` refuses the round and prints what the review level allows next. The first panel of a pull request still runs, since the gate needs it. Fixes since the last round get a final read.
 _Avoid_: Round limit, cutoff
 
 ## Secrets

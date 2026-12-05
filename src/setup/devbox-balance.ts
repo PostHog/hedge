@@ -21,7 +21,7 @@ export async function balanceThreads(context: BalanceContext) {
   if (context.plan.os !== "darwin" || !machineFile.profileDir) return;
   const { hub, devboxes = [] } = await loadProfile(machineFile.profileDir);
   const nodes = devboxes.filter((host) => host !== machineFile.name);
-  if (!nodes.length) return terminal.print("· New threads stay on this Mac until a node runs. Add one with hedge devbox add <ssh host>.");
+  if (!nodes.length) return terminal.print("· New threads stay on this Mac until a node runs. Add one with hedge machine add <ssh host>.");
   const userdata = join(context.home, ".t3", "userdata");
   const path = settingsPath(context.home);
   if (!existsSync(userdata)) return terminal.print(`· T3 Code has not run on this Mac yet. Once it has, ${manualSteps}`);

@@ -1,19 +1,19 @@
 import { join } from "node:path";
 import { loadPacks } from "../pack/manifest.ts";
 import { cachedSource, fetchSource } from "../pack/sources.ts";
-import type { AiPlan, AvailableSource, FetchedSource, KnownMachine, Plan, Preset, Profile, SetupProgress, SourceRef } from "../pack/types.ts";
+import type { AiPlan, AvailableSource, FetchedSource, KnownMachine, PackSetting, Plan, Preset, Profile, SetupProgress, SourceRef } from "../pack/types.ts";
 import { asDevbox, divergedFromOrigin, loadMachine, loadProfile, saveMachine, thisMachine } from "../profile/profile.ts";
 import { resolve } from "../reconciler/resolve.ts";
 import { defaultPlan, defaultSources, engineRepo, makesOwnDevbox } from "./defaults.ts";
 import { FlagError, hasPicks, parseSetupFlags, type SetupFlags } from "./flags.ts";
-import { answered, packList, packsStep, picksFrom, title, plansStep, settingSteps, settingsFrom, waitsForTeams, type Catalog, type Draft, type QuestionContext } from "./questions.ts";
+import { answered, packList, packsStep, picksFrom, title, plansStep, settingSteps, settingsFrom, skippable, waitsForTeams, type Catalog, type Draft, type QuestionContext } from "./questions.ts";
 import { realMachine, type Machine } from "./commands.ts";
 import { humanStep, optionalStep, packSignIn, type HumanContext, type SignIn } from "./human.ts";
-import { devboxQuestion, devboxSteps, hubSteps, notTakenByHub, overSsh, profileForBox, type DevboxContext } from "./devbox.ts";
+import { devboxQuestion, devboxSteps, hubSteps, overSsh, profileForBox, type DevboxContext } from "./devbox.ts";
 import { preflight } from "./preflight.ts";
 import { doneScreen, finalCheck, firstPrompt, repoName, runsByItself } from "./done.ts";
 import { readTimings, usableSeconds } from "../commands/triage-record.ts";
-import { existingProfile, fetchOrigin, profileStep, saveSettings, takeFetched } from "./profile.ts";
+import { existingProfile, fetchOrigin, profileSteps, saveSettings, takeFetched } from "./profile.ts";
 import { runSteps, type Step } from "./runner.ts";
 import { chatgptSignIn, claudeSignIn, githubSignIn, memberSources } from "./signins.ts";
 import { Stopped, type Terminal } from "./terminal.ts";
@@ -129,7 +129,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     const sources = [...existing.sources, ...(progress.draft.sources ?? []).filter((ref) => !existing.sources.some((kept) => kept.name === ref.name))];
     await context.answer({ ...saved, ...(hasPicks(flags) ? picksFrom(flags, catalog, saved) : {}), plan: flags.plan ?? progress.draft.plan ?? saved.plan, sources, settings: { ...existing.settings, ...progress.draft.settings } });
   };
-  const profile = profileStep({
+  const profile = () => profileSteps({
     terminal,
     machine: box,
     home: options.home,
@@ -139,6 +139,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     defaultPlan: planDefault,
     ...(machine.profileDir ? { current: machine.profileDir } : {}),
     packs: () => catalog.packs.map((pack) => pack.manifest),
+    answer: context.answer,
     async saved(dir) {
       machine.profileDir = dir;
       await remember();
@@ -185,7 +186,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       await remember();
     },
   });
-  const hubTook = new Map<string, boolean>();
+  const unsettled = new Set<string>();
   const devbox: Devbox = {
     question,
     pushed: (step) => ({
@@ -197,7 +198,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       },
     }),
     steps: (host, plan) => {
-      const hub = hubSteps(host, { terminal, machine: box, profileDir: machine.profileDir, took: hubTook });
+      const hub = hubSteps(host, { terminal, machine: box, profileDir: machine.profileDir, unsettled });
       return [hub.register, ...devboxSteps(host, { terminal, machine: box, nonInteractive: flags.nonInteractive, chat: flags.chat, waited: human.waited, plan: plan.ai, models: plan.models, profile: () => profileForBox(box, machine.profileDir) }), hub.link];
     },
   };
@@ -210,7 +211,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       devboxes: machine.devboxes ?? [],
       doctor: () => (machine.profileDir && options.doctor ? options.doctor(machine.profileDir) : Promise.resolve(1)),
     });
-  const steps = () => [...setupSteps(context, machine, options, human, addTeamSources, (codexOnly) => [profile, ...applySteps(appliedWhole ? [] : codexOnly)], devbox), later(check())];
+  const steps = () => [...setupSteps(context, machine, options, human, addTeamSources, (codexOnly) => [...profile(), ...applySteps(appliedWhole ? [] : codexOnly)], devbox), later(check())];
   const timings = openTimings(options.home, clock.now(), unfinished);
   try {
     const result = await runSteps(steps, {
@@ -224,11 +225,11 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       },
       done: progress.done,
       async save(done) {
-        progress.done = done.filter((id) => !notTakenByHub(id, hubTook));
+        progress.done = done.filter((id) => !unsettled.has(id));
         await remember();
       },
     });
-    if (result.unanswered.length) return printNeeds(terminal, steps(), result.unanswered), 2;
+    if (result.unanswered.length) return printNeeds(terminal, steps(), result.unanswered, catalog.packs.flatMap((pack) => pack.manifest.settings ?? [])), 2;
     const { profile, plan } = planFor(context, machine);
     const summary = {
       role: machine.role,
@@ -276,7 +277,7 @@ function setupSteps(context: QuestionContext, machine: KnownMachine, options: Se
   const codexOnly = plan.ai === "both" && waitsForSignIns ? plan.steps.filter((step) => step.plans && !step.plans.includes("claude")).map((step) => `${step.pack}/${step.id}`) : [];
   const devboxAsk = sshDevbox && machine.devboxes?.length ? planFor(context, asDevbox(machine)).plan.ask.filter((setting) => !plan.ask.some((asked) => asked.key === setting.key)) : [];
   return [
-    bootstrapStep(context.terminal, box.has),
+    bootstrapStep(context.terminal, box.has, options.platform),
     humanStep(githubSignIn(box, signedIn), human),
     packsStep(context),
     plansStep(context),
@@ -328,15 +329,22 @@ function teamRefs(draft: Draft) {
   return (draft.sources ?? []).filter((source) => !skills.has(source.name));
 }
 
-function bootstrapStep(terminal: Terminal, has: Machine["has"]): Step {
+const t3FromTheApp = "T3 Code's t3 command is not on PATH. Open the T3 Code app once, so it writes its t3 command to ~/.t3/bin, put ~/.t3/bin on your PATH, then run hedge setup again.";
+
+const installWithGetSh = (missing: string[]) => `${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} missing. Install ${missing.length === 1 ? "it" : "them"} with get.sh, then run hedge setup again.`;
+
+function bootstrapStep(terminal: Terminal, has: Machine["has"], platform: SetupOptions["platform"]): Step {
   return {
     id: "bootstrap",
     title: "Install the basics",
     minutes: 4,
     kind: "auto",
     async run() {
-      const missing = ["git", "gh", "bun", "t3"].filter((tool) => !has(tool));
-      if (missing.length) throw new Error(`${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} missing. Install them with get.sh, then run hedge setup again.`);
+      const missing = ["git", "gh", "bun"].filter((tool) => !has(tool));
+      const appMissing = platform === "darwin" && !has("t3");
+      if (platform !== "darwin" && !has("t3")) missing.push("t3");
+      const problems = [...(missing.length ? [installWithGetSh(missing)] : []), ...(appMissing ? [t3FromTheApp] : [])];
+      if (problems.length) throw new Error(problems.join(" "));
       terminal.print("  ✓ Git, gh, Bun and T3 Code are installed");
     },
   };
@@ -382,11 +390,18 @@ export async function loadCatalog(engineRoot: string, team: SourceRef[], home: s
   return catalog;
 }
 
-function printNeeds(terminal: Terminal, steps: Step[], open: string[]) {
+function printNeeds(terminal: Terminal, steps: Step[], open: string[], settings: PackSetting[]) {
   terminal.print("");
   terminal.print("hedge setup --non-interactive needs these answers and sign-ins. Add the answers to the command and run it again:");
   for (const step of steps.filter((item) => open.includes(item.id))) {
-    if (step.kind === "question") terminal.print(`  --set ${step.id.replace(/^setting:/, "")}=<value>   ${step.title}`);
+    if (step.kind === "question") terminal.print(`  ${setFlag(step, settings)}`);
     else terminal.print(`  ${step.title}: do it once in a terminal, then run hedge setup again`);
   }
+}
+
+function setFlag(step: Step, settings: PackSetting[]) {
+  const key = step.id.replace(/^setting:/, "");
+  const setting = settings.find((item) => item.key === key);
+  const value = setting?.type === "choice" && setting.choices?.length ? setting.choices.map((choice) => String(choice.value)).join("|") : "value";
+  return `--set ${key}=<${value}>   ${step.title}${setting && skippable(setting) ? ` Optional: --set ${key}= skips it.` : ""}`;
 }

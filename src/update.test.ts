@@ -82,7 +82,7 @@ async function releaseWithDependency(remote: string, version: string) {
   await spawnGit(remote, "tag", version);
 }
 
-async function run(engineDir: string, engine: ProfileFile["engine"], profileDir = temp.make("profile-"), platform: NodeJS.Platform = "linux", home = temp.make("home-")) {
+async function run(engineDir: string, engine: ProfileFile["engine"], profileDir = temp.make("profile-"), home = temp.make("home-")) {
   const lines: string[] = [];
   let applied = 0;
   let appliedProfile: string | undefined;
@@ -92,7 +92,7 @@ async function run(engineDir: string, engine: ProfileFile["engine"], profileDir 
     appliedProfile = existsSync(answers) ? readFileSync(answers, "utf8") : undefined;
     return 0;
   };
-  const code = await update({ home, engineDir, profileDir, engine, platform, print: (line) => lines.push(line), runApply });
+  const code = await update({ home, engineDir, profileDir, engine, print: (line) => lines.push(line), runApply });
   return { code, home, applied, appliedProfile, output: lines.join("\n"), version: await Bun.file(join(engineDir, "VERSION")).text() };
 }
 
@@ -107,12 +107,6 @@ async function updateOnMac(engineRoot: string, profile?: object | string) {
   const lines: string[] = [];
   const code = await main(["update"], { home, engineRoot, platform: "darwin", env: {}, print: (line) => lines.push(line) });
   return { code, output: lines.join("\n") };
-}
-
-function expectMacNoticeOnce(output: string) {
-  expect(output.split("\n").filter((line) => line === "Hedge on a Mac is a preview, and its main path is a cloud hub: https://posthog.github.io/hedge/#start.")).toHaveLength(1);
-  expect(output).not.toContain("cloud boxes");
-  expect(output).not.toContain("HEDGE_MAC_PREVIEW=1 sh");
 }
 
 async function cliUpdate(engineDir: string, engine: ProfileFile["engine"], home = temp.make("home-"), args: string[] = []) {
@@ -514,37 +508,6 @@ describe("hedge update", () => {
     expect(result.output).toContain("could not fetch the engine");
   });
 
-  test("on a Mac, an update whose engine fetch fails says once that Hedge on a Mac is a preview and points at the hub's setup page, with no reinstall command", async () => {
-    const engineDir = await engineCheckout(await engineRemote(["v0.1.0"]), "v0.1.0");
-    await spawnGit(engineDir, "remote", "set-url", "origin", join(temp.make(), "gone"));
-    const result = await updateOnMac(engineDir, { schema: 1, engine: { repo: "gone", ref: "v0.1.0", channel: "release" }, sources: [], packs: [], plan: "both", settings: {}, workflows: {} });
-    expect(result.code).toBe(1);
-    expect(result.output).toContain("could not fetch the engine");
-    expectMacNoticeOnce(result.output);
-  });
-
-  test("on a Mac, an update with no profile names hedge setup, not get.sh without the preview switch, and says once that Hedge on a Mac is a preview", async () => {
-    const result = await updateOnMac(await engineCheckout(await engineRemote(["v0.1.0"]), "v0.1.0"));
-    expect(result.code).toBe(1);
-    expect(result.output).toContain("hedge: no profile on this machine. Run hedge setup, or hedge apply --profile <dir>.\n");
-    expect(result.output).not.toContain("Run get.sh");
-    expectMacNoticeOnce(result.output);
-  });
-
-  test("on a Mac, an update whose profile cannot be read says once that Hedge on a Mac is a preview, with no reinstall command", async () => {
-    const result = await updateOnMac(await engineCheckout(await engineRemote(["v0.1.0"]), "v0.1.0"), "not json");
-    expect(result.code).toBe(1);
-    expect(result.output).toContain("hedge: ");
-    expectMacNoticeOnce(result.output);
-  });
-
-  test("on a Mac, an engine that is not on a release stays and the update names get.sh with the preview switch", async () => {
-    const remote = await engineRemote(["v0.1.0"]);
-    const result = await run(await engineCheckout(remote, "main"), { repo: remote, ref: "v0.1.0", channel: "release" }, undefined, "darwin");
-    expect(result.code).toBe(0);
-    expect(result.output).toContain("is not a release, so hedge update does not move it back. Set engine.channel to track to follow main, or run get.sh --ref v0.1.0 with HEDGE_MAC_PREVIEW=1.");
-  });
-
   test("refuses an engine checkout with local changes", async () => {
     const engineDir = await engineCheckout(await engineRemote(["v0.1.0", "v0.1.1"]), "v0.1.0");
     writeFileSync(join(engineDir, "VERSION"), "patched");
@@ -791,7 +754,7 @@ cat "$(dirname "$0")/VERSION" > "$HOME/applied"
     expect(result.output).toContain(`could not install the engine's packages in ${engineDir}, so the update was rolled back. The engine stays at ${before.slice(0, 7)}.\n`);
   });
 
-  test("an update that cannot repair the engine names get.sh on Linux, and get.sh with the preview switch on a Mac", async () => {
+  test("an update that cannot repair the engine names get.sh, on a Mac as on Linux", async () => {
     const remote = await engineRemote(["v0.1.0"]);
     writeFileSync(join(remote, "package.json"), JSON.stringify({ name: "engine", dependencies: { missing: "file:./missing" } }));
     await spawnGit(remote, "commit", "-q", "-am", "v0.1.1");
@@ -803,8 +766,7 @@ cat "$(dirname "$0")/VERSION" > "$HOME/applied"
     const onMac = await updateOnMac(engineDir, { schema: 1, engine: { repo: remote, ref: "v0.1.1", channel: "release" }, sources: [], packs: [], plan: "both", settings: {}, workflows: {} });
     expect(onMac.code).toBe(1);
     const stays = (await spawnGit(engineDir, "rev-parse", "HEAD")).slice(0, 7);
-    expect(onMac.output).toContain(`so the update was rolled back. The engine stays at ${stays}. Its packages did not install either, so run get.sh again with HEDGE_MAC_PREVIEW=1 to repair it.\n`);
-    expectMacNoticeOnce(onMac.output);
+    expect(onMac.output).toContain(`so the update was rolled back. The engine stays at ${stays}. Its packages did not install either, so run get.sh again to repair it.\n`);
     const onLinux = await run(engineDir, { repo: remote, ref: "v0.1.1", channel: "release" });
     expect(onLinux.code).toBe(1);
     expect(onLinux.output).toContain(`so the update was rolled back. The engine stays at ${stays}. Its packages did not install either, so run get.sh again to repair it.\n`);
@@ -840,6 +802,208 @@ cat "$(dirname "$0")/VERSION" > "$HOME/applied"
     const result = await run(engineDir, { repo: remote, ref: "main", channel: "track" });
     expect(result).toMatchObject({ code: 1, applied: 0, output: expect.stringContaining("could not check out main") });
     expect(result.version).toBe("v0.1.0");
+  });
+});
+
+describe("what changed in Hedge", () => {
+  const changelog = (...entries: string[]) => `# Changelog\n\n## Unreleased\n\n${entries.join("\n")}`;
+  const entry = (title: string, ...bullets: string[]) => `### ${title}\n\n${bullets.map((bullet) => `- ${bullet}\n`).join("")}\n`;
+  const reviewLevel = entry("A review level sets how far the review loop goes", "`hedge proof level` prints the review level.");
+  const mergeCard = entry("A merge card asks once", "The merge hook checks a merge card first.");
+  const pushWaits = entry("A push waits for its review round", "The guard holds the push.");
+
+  async function commitChangelog(remote: string, text: string) {
+    writeFileSync(join(remote, "CHANGELOG.md"), text);
+    await spawnGit(remote, "add", "CHANGELOG.md");
+    await spawnGit(remote, "commit", "-q", "-m", "changelog");
+  }
+
+  async function engineOn(text: string) {
+    const remote = await engineRemote(["v0.1.0"]);
+    await commitChangelog(remote, text);
+    return { remote, engineDir: await engineCheckout(remote, "main"), home: temp.make("home-") };
+  }
+
+  const updateTrack = (engineDir: string, remote: string, home: string) => run(engineDir, { repo: remote, ref: "main", channel: "track" }, undefined, home);
+
+  const startSession = async (engineDir: string, home: string, source = "startup", env: Record<string, string> = {}) => {
+    const { whatsNewHook } = await import("../packs/base/hooks/whats-new.ts");
+    const result = await whatsNewHook(engineDir, env)("claude", async () => JSON.stringify({ session_id: "s1", source }), home);
+    return result.stdout ? (JSON.parse(result.stdout) as { hookSpecificOutput: { hookEventName: string; additionalContext: string } }).hookSpecificOutput : undefined;
+  };
+
+  test("hedge update prints the headings of the changelog entries that the new engine adds", async () => {
+    const { remote, engineDir, home } = await engineOn(changelog(reviewLevel));
+    await commitChangelog(remote, changelog(mergeCard, reviewLevel));
+
+    const result = await updateTrack(engineDir, remote, home);
+
+    expect(result.code).toBe(0);
+    expect(result.output).toContain("What changed in Hedge:\n- A merge card asks once");
+    expect(result.output).not.toContain("A review level");
+  });
+
+  test("after hedge update, the next new session tells the agent what changed, once", async () => {
+    const { remote, engineDir, home } = await engineOn(changelog(reviewLevel));
+    expect(await startSession(engineDir, home)).toBeUndefined();
+    await commitChangelog(remote, changelog(mergeCard, reviewLevel));
+    await updateTrack(engineDir, remote, home);
+
+    const context = await startSession(engineDir, home);
+
+    expect(context?.hookEventName).toBe("SessionStart");
+    expect(context?.additionalContext).toContain("- A merge card asks once");
+    expect(context?.additionalContext).toContain(join(engineDir, "CHANGELOG.md"));
+    expect(context?.additionalContext).not.toContain("A review level");
+    expect(await startSession(engineDir, home)).toBeUndefined();
+  });
+
+  test("the first session on a machine starts the list and names nothing, and hedge update leaves the list alone", async () => {
+    const { remote, engineDir, home } = await engineOn(changelog());
+    await commitChangelog(remote, changelog(reviewLevel));
+    await updateTrack(engineDir, remote, home);
+
+    expect(existsSync(join(home, ".local/state/hedge/announced-changelog.md"))).toBe(false);
+    expect(await startSession(engineDir, home)).toBeUndefined();
+    await commitChangelog(remote, changelog(mergeCard, reviewLevel));
+    await updateTrack(engineDir, remote, home);
+    const context = (await startSession(engineDir, home))?.additionalContext;
+    expect(context).toContain("- A merge card asks once");
+    expect(context).not.toContain("A review level");
+  });
+
+  test("Hedge's own headless agent runs leave what changed for the next session a person starts", async () => {
+    const { remote, engineDir, home } = await engineOn(changelog(reviewLevel));
+    await startSession(engineDir, home);
+    await commitChangelog(remote, changelog(mergeCard, reviewLevel));
+    await updateTrack(engineDir, remote, home);
+
+    expect(await startSession(engineDir, home, "startup", { HEDGE_HEADLESS: "1" })).toBeUndefined();
+    expect((await startSession(engineDir, home))?.additionalContext).toContain("- A merge card asks once");
+  });
+
+  test("with a linked state folder, hedge update changes nothing and a session writes no changelog through the link", async () => {
+    const { remote, engineDir, home } = await engineOn(changelog(reviewLevel));
+    const elsewhere = temp.make("fleet-state-");
+    mkdirSync(join(home, ".local/state"), { recursive: true });
+    symlinkSync(elsewhere, join(home, ".local/state/hedge"));
+    await commitChangelog(remote, changelog(mergeCard, reviewLevel));
+
+    const result = await updateTrack(engineDir, remote, home);
+    const session = await startSession(engineDir, home);
+
+    expect(result.code).toBe(1);
+    expect(result.output).toContain("so hedge update changed nothing");
+    expect(readFileSync(join(engineDir, "CHANGELOG.md"), "utf8")).not.toContain("A merge card asks once");
+    expect(session).toBeUndefined();
+    expect(readdirSync(elsewhere)).toEqual([]);
+  });
+
+  test("a linked announced changelog is neither read nor written", async () => {
+    const { remote, engineDir, home } = await engineOn(changelog(reviewLevel));
+    const fleetCopy = join(temp.make("fleet-state-"), "announced-changelog.md");
+    writeFileSync(fleetCopy, changelog(mergeCard, reviewLevel));
+    mkdirSync(join(home, ".local/state/hedge"), { recursive: true });
+    symlinkSync(fleetCopy, join(home, ".local/state/hedge/announced-changelog.md"));
+    await commitChangelog(remote, changelog(pushWaits, reviewLevel));
+
+    expect((await updateTrack(engineDir, remote, home)).code).toBe(0);
+    expect(await startSession(engineDir, home)).toBeUndefined();
+    expect(readFileSync(fleetCopy, "utf8")).toBe(changelog(mergeCard, reviewLevel));
+  });
+
+  test("hedge update prints the entries of the commit it installed, even when another run moves the engine during the package install", async () => {
+    const { remote, engineDir, home } = await engineOn(changelog(reviewLevel));
+    await spawnGit(remote, "checkout", "-q", "-b", "other");
+    await commitChangelog(remote, changelog(pushWaits, reviewLevel));
+    await spawnGit(remote, "checkout", "-q", "main");
+    writeFileSync(join(remote, "package.json"), JSON.stringify({ name: "engine", scripts: { postinstall: "git fetch -q origin other && git checkout -q --detach FETCH_HEAD" } }));
+    await spawnGit(remote, "add", "package.json");
+    await commitChangelog(remote, changelog(mergeCard, reviewLevel));
+
+    const result = await updateTrack(engineDir, remote, home);
+
+    expect(result.output).toContain("What changed in Hedge:\n- A merge card asks once");
+    expect(result.output).not.toContain("A push waits");
+  });
+
+  test("on the release channel, hedge update prints the headings that the newer release adds", async () => {
+    const { remote, home } = await engineOn(changelog(reviewLevel));
+    await spawnGit(remote, "tag", "v0.1.1");
+    const engineDir = await engineCheckout(remote, "v0.1.1");
+    await commitChangelog(remote, changelog(mergeCard, reviewLevel));
+    await spawnGit(remote, "tag", "v0.1.2");
+
+    const result = await run(engineDir, { repo: remote, ref: "v0.1.1", channel: "release" }, undefined, home);
+
+    expect(result.output).toContain("Engine is at v0.1.2.\nWhat changed in Hedge:\n- A merge card asks once");
+    expect(result.output).not.toContain("A review level");
+  });
+
+  test("a folder where the announced changelog belongs keeps the session quiet and leaves no temporary file behind", async () => {
+    const { remote, engineDir, home } = await engineOn(changelog(reviewLevel));
+    const state = join(home, ".local/state/hedge");
+    mkdirSync(join(state, "announced-changelog.md"), { recursive: true });
+    await commitChangelog(remote, changelog(mergeCard, reviewLevel));
+
+    expect((await updateTrack(engineDir, remote, home)).code).toBe(0);
+    expect(await startSession(engineDir, home)).toBeUndefined();
+    expect(readdirSync(state).sort()).toEqual(["announced-changelog.md"]);
+  });
+
+  test("a resumed or compacted session, or a start without a known source, leaves what changed for the next new session, and a fork or a clear is a new one", async () => {
+    const { remote, engineDir, home } = await engineOn(changelog(reviewLevel));
+    await startSession(engineDir, home);
+    await commitChangelog(remote, changelog(mergeCard, reviewLevel));
+    await updateTrack(engineDir, remote, home);
+
+    expect(await startSession(engineDir, home, "resume")).toBeUndefined();
+    expect(await startSession(engineDir, home, "compact")).toBeUndefined();
+    expect(await startSession(engineDir, home, "")).toBeUndefined();
+    expect(await startSession(engineDir, home, 42 as unknown as string)).toBeUndefined();
+    expect(await startSession(engineDir, home, "a later kind of start")).toBeUndefined();
+    expect((await startSession(engineDir, home, "fork"))?.additionalContext).toContain("- A merge card asks once");
+    await commitChangelog(remote, changelog(pushWaits, mergeCard, reviewLevel));
+    await updateTrack(engineDir, remote, home);
+    expect((await startSession(engineDir, home, "clear"))?.additionalContext).toContain("- A push waits for its review round");
+  });
+
+  test("changes from two updates before the next session reach that session together", async () => {
+    const { remote, engineDir, home } = await engineOn(changelog());
+    expect(await startSession(engineDir, home)).toBeUndefined();
+    await commitChangelog(remote, changelog(reviewLevel));
+    await updateTrack(engineDir, remote, home);
+    await commitChangelog(remote, changelog(mergeCard, reviewLevel));
+
+    const second = await updateTrack(engineDir, remote, home);
+
+    expect(second.output).toContain("What changed in Hedge:\n- A merge card asks once");
+    expect(second.output).not.toContain("A review level");
+    expect((await startSession(engineDir, home))?.additionalContext).toContain("- A merge card asks once\n- A review level sets how far the review loop goes");
+  });
+
+  test("an entry that a release moves under its version, or that grows, is not new, and a repeated heading in a new release is", async () => {
+    const { remote, engineDir, home } = await engineOn(changelog(reviewLevel, pushWaits));
+    const grown = entry("A review level sets how far the review loop goes", "`hedge proof level` prints the review level.", "Low runs one read.");
+    await commitChangelog(remote, `# Changelog\n\n## Unreleased\n\n${pushWaits}\n## v0.2.0\n\n${grown}${pushWaits}`);
+
+    const result = await updateTrack(engineDir, remote, home);
+
+    expect(result.output).toContain("What changed in Hedge:\n- A push waits for its review round");
+    expect(result.output).not.toContain("A review level");
+  });
+
+  test("a fresh engine and an update without a new entry leave the session quiet", async () => {
+    const { remote, engineDir, home } = await engineOn(changelog(reviewLevel));
+    expect(await startSession(engineDir, home)).toBeUndefined();
+    writeFileSync(join(remote, "VERSION"), "newer");
+    await spawnGit(remote, "commit", "-q", "-am", "no changelog entry");
+
+    const result = await updateTrack(engineDir, remote, home);
+
+    expect(result).toMatchObject({ code: 0, version: "newer" });
+    expect(result.output).not.toContain("What changed in Hedge");
+    expect(await startSession(engineDir, home)).toBeUndefined();
   });
 });
 

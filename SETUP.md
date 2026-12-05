@@ -1,19 +1,28 @@
 # Set up Hedge with the person
 
 You are an agent in T3 Code. The person pasted the prompt from the Hedge
-README or the Hedge page. Set up Hedge with them. Pick the path first:
+README or the Hedge page. Set up Hedge with them. Pick the path first. Only
+the Coder path installs or uses the Coder CLI: on every other path, never
+download, install, or run `coder`.
 
-- **This Mac**, a preview: when the prompt has the line
+- **This Mac**: when the prompt has the line
   `Where Hedge runs: this Mac`, follow
-  [Hedge on this Mac](#hedge-on-this-mac-preview) at the end of this guide,
-  and skip steps 1 to 11.
-- **Cloud boxes**: every other prompt. Follow steps 1 to 11.
-
-On the cloud path, setup goes from nothing to a passing `hedge doctor` on a
-**hub** and one or more **nodes**: Linux boxes in the cloud, such as Coder
-workspaces. Agents run only there. The machine you run on, usually their
-Mac, keeps only the T3 Code app and the Coder CLI. Install nothing from Hedge
-here: run every `hedge` command, and the Hedge install, on the hub over SSH.
+  [Hedge on this Mac](#hedge-on-this-mac) at the end of this guide.
+  Ask no question about the path.
+- **Coder workspaces**: only when the prompt has the line
+  `Where Hedge runs: cloud` or `Where Hedge runs: coder`, when the person
+  asks for Coder, or when a team pack they pick needs Coder workspaces.
+  Follow steps 1 to 11.
+- **Every other prompt**, also a plain "Set up Hedge with me": run
+  `uname -s`, then ask one question with your question tool, "Where should
+  Hedge run?". When `uname -s` prints `Darwin`, offer **This Mac**
+  (recommended) and **A Linux machine over SSH**. When it prints `Linux`,
+  offer **This Linux machine** (recommended) and **Another Linux machine
+  over SSH**. For This Mac, follow
+  [Hedge on this Mac](#hedge-on-this-mac). For a Linux machine,
+  follow [Hedge on a Linux machine](#hedge-on-a-linux-machine). Follow
+  steps 1 to 11 only when the person asks in their answer to use Coder
+  workspaces; an answer that only names Coder, such as "no Coder", does not.
 
 ## How you work
 
@@ -39,27 +48,29 @@ here: run every `hedge` command, and the Hedge install, on the hub over SSH.
   plain line.
 - **Keep it short.** One or two sentences per explanation.
 - **Run every command yourself.** The person answers, approves, and does their
-  own sign-ins in their browser. A sign-in on the hub prints a link and often
-  a one-time code: give both to the person, and say what the sign-in is for.
+  own sign-ins in their browser. A sign-in on a Linux machine prints a link
+  and often a one-time code: give both to the person, and say what the sign-in is for.
 - **Show, then tell.** Where a step names a visual, show it as a page in the
   chat when you can (T3 Code shows HTML pages that agents publish). Otherwise
   describe it in three lines of text.
-- **One PATH.** Your shell may have started before the Coder CLI was
-  installed, and a command over SSH does not read the box's login files.
+- **One PATH.** Your shell may have started before an install put a command
+  on it, and a command over SSH does not read the box's login files.
   Begin every command that runs `hedge`, `gh`, `bun`, `claude`, `codex`, `t3`,
   or `coder`, here or over SSH, with
   `export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH";`.
 - **When a step fails.** Explain its last lines and fix what they name. When
-  it still fails, or the cause is not clear, offer `hedge triage` on the hub.
-  It exists after the install makes `~/.local/bin/hedge` there. Run
-  `hedge triage --print --note "<the failed step and its last line>"` over SSH
-  and show the person the report. It opens a **public** issue for the Hedge
+  it still fails, or the cause is not clear, offer `hedge triage` on the
+  machine where Hedge installs: the hub on the Coder path. It exists after
+  the install makes `~/.local/bin/hedge` there. Run
+  `hedge triage --print --note "<the failed step and its last line>"` there,
+  over SSH when it is another machine, and show the person the report. It opens a **public** issue for the Hedge
   maintainer, with private details taken out, so ask before you run the same
-  command with `--send`. When `gh` is not signed in, `--send` saves the
-  report to a file, says where, and exits 1. That exit is not a new failure.
+  command with `--send`. When `gh` is not signed in, or Hedge cannot prove
+  the report names no private pack source, `--send` saves the report to a
+  file, says where, and exits 1. That exit is not a new failure.
 - **Terminal only for a terminal screen.** A command that draws its own
   screen in a terminal and reads the person's keys there, such as
-  `claude auth login` on the hub, runs in a Terminal window: write it to a
+  `claude auth login` on a Linux machine, runs in a Terminal window: write it to a
   file in `~/.cache/hedge-setup` that ends in `.command`, with a `#!/bin/sh`
   line and the `PATH` line above, make it executable, and `open` it. Ask them
   to tell you when it ends. Each step that needs this says so. When you do
@@ -84,8 +95,9 @@ workflows to turn on and which settings it needs. On a rerun of setup (step
 
 A prompt from an earlier page can carry more lines. Use them too:
 
-- `Where Hedge runs`: ignore it, unless it says `this Mac` (see the top of
-  this guide).
+- `Where Hedge runs`: `this Mac`, `cloud`, and `coder` pick a path, as the
+  top of this guide says. Any other value, such as `Mac only`, picks no
+  path: ask "Where should Hedge run?" as the top says.
 - `Workflows on the first setup` and `Workflows once the hub runs`: add the
   list to the command of that step as `--workflows`, without the spaces. Such
   a line wins over a workflow flag from a setup note.
@@ -95,19 +107,24 @@ A prompt from an earlier page can carry more lines. Use them too:
 ## While something runs
 
 Steps 5, 7, and 9 start commands that take minutes. At the first wait, in
-step 5, offer the three-minute lesson "What Hedge is". In T3 Code, download
-it on the Mac and show it in the chat, so it plays there:
+step 5, show the three-minute lesson "What Hedge is", unless the person
+knows all three in step 2. Do not ask first. In T3 Code, download it where
+you run and show it in the chat, so it plays there:
 
 ```sh
 mkdir -p ~/.cache/hedge-setup && curl -fsSL -o ~/.cache/hedge-setup/what-hedge-is.mp4 https://posthog.github.io/hedge/assets/lessons/what-hedge-is.mp4
 ```
 
-Then show it with its full path, such as
+Then read the home folder with `echo "$HOME"`, and show the video in your
+reply with its full path, never with `~`, such as
 `![What Hedge is](/Users/<login>/.cache/hedge-setup/what-hedge-is.mp4)`,
 and under it the lesson page
 `https://posthog.github.io/hedge/learn/what-hedge-is/`, which plays it in a
-browser when the chat cannot. In a terminal, or when the download fails,
-give the page link only.
+browser when the chat cannot. Send both right after the download, with
+T3's `send_to_user` tool. Without that tool, put both in the final message
+of your turn. Never put them only in text before another tool call: T3 Code
+folds that text into one line, and the person never sees the video. In a
+terminal, or when the download fails, give the page link only.
 
 At each later wait, explain one of these, in two or three lines, and do not
 repeat one. Skip a topic that does not fit their picks:
@@ -119,11 +136,25 @@ repeat one. Skip a topic that does not fit their picks:
 - **Threads on nodes.** T3 Code starts each new thread on a node. The thread
   keeps working while the Mac sleeps or is closed.
 - **What runs each night.** The hub and each node run `hedge update` every
-  night, so they take the newest engine and their profile by themselves. The
-  last screen of setup lists the other jobs under "Runs by itself".
+  night, so they take the newest engine and their profile by themselves.
+  After the first, each new Claude or Codex session on the machine names
+  what changed in Hedge since the one before. The last screen of setup lists the other jobs under "Runs by
+  itself".
 
 Say whether the step runs once or again later. The install and each sign-in
-run once per box. `hedge update` runs again every night by itself.
+run again on every `hedge machine add` of a box, and a sign-in that still
+holds passes at once. `hedge update` runs again every night by itself.
+
+## Coder workspaces (only when asked or using a Coder-backed team pack)
+
+Follow steps 1 to 11 only on the Coder path at the top of this guide. Never
+start them for a plain setup prompt.
+
+On this path, setup goes from nothing to a passing `hedge doctor` on a
+**hub** and one or more **nodes**: Coder workspaces, Linux boxes in the
+cloud. Agents run only there. The machine you run on, usually their Mac,
+keeps only the T3 Code app and the Coder CLI. Install nothing from Hedge
+here: run every `hedge` command, and the Hedge install, on the hub over SSH.
 
 ## 1. Check this machine and Coder
 
@@ -151,9 +182,8 @@ CODER_SESSION_TOKEN="$(cat <file>)" coder login <coder address>
 
 Without a secret prompt, run `coder login <coder address>` in a Terminal
 window, where it asks for the token itself. Coder is done when `coder whoami`
-passes. When they have no Coder deployment, stop: this setup needs Coder
-today. Plain Linux boxes over SSH are not supported yet. "Set it up by hand"
-in the README installs Hedge on one Linux box.
+passes. When they have no Coder deployment, stop the Coder path, and ask
+"Where should Hedge run?" as the top of this guide says, without Coder.
 
 **An earlier setup.** Run `coder list`, and ask whether one of the running
 workspaces is the hub of an earlier Hedge or Fleet setup. Their boxes can
@@ -172,7 +202,7 @@ When a hub answers, show its packs with `hedge packs` there, and ask:
 - **Change only what they name** (recommended): run `hedge packs` on the hub
   with `--add`, `--remove`, and `--workflows` for each change, and follow the
   setup note of each pack they add. Then check the hub as in step 8, and end
-  there. Skip step 9: its command sets first-install defaults, such as
+  with the `/hedge` overview of step 11. Skip step 9: its command sets first-install defaults, such as
   `mcp-gateway=off`, that would change what they did not name. Everything
   else stays as it is.
 - **Run setup again**: setup reuses their profile repo and starts from its
@@ -187,16 +217,16 @@ When a hub answers, show its packs with `hedge packs` there, and ask:
   recommended option, or to remove it with `--remove`.
 
 An earlier Hedge or Fleet that runs on this Mac stays as it is until the hub
-works. Then offer to stop it. On a Mac, `get.sh` installs nothing: it only
-stops and turns off the launchd jobs of an earlier Fleet, and keeps their
-files. Download it to `~/.cache/hedge-setup/get.sh`, read it, and run
-`sh ~/.cache/hedge-setup/get.sh` here. `get.sh` leaves the `dev.hedge.*`
-jobs of an earlier Hedge alone: stop each one with
-`launchctl bootout gui/$(id -u)/<label>`, and move its
+works. Then offer to stop an earlier Hedge: stop each of its `dev.hedge.*`
+jobs with `launchctl bootout gui/$(id -u)/<label>`, and move its
 `~/Library/LaunchAgents/<label>.plist` out of that folder so that it does
 not start at the next login. Do not run `launchctl disable` on it: a later
 Hedge on this Mac loads its jobs under the same labels. Tell them they can
-delete `~/.local/share/hedge` or `~/.local/share/fleet` by hand afterwards.
+delete `~/.local/share/hedge` by hand afterwards.
+
+Hedge does not move an earlier Fleet on a Mac yet, so leave it as it is.
+Do not run `get.sh` on this Mac: on a Mac without an earlier Fleet, it
+installs Hedge.
 
 ## 2. Ask everything in one call
 
@@ -237,10 +267,12 @@ It installs agent rules, skills, and workflows on your hub and your nodes. A
 request for every fix. A **pack** is a set of workflows that you turn on as
 a whole. Your answers go to your **profile**, a private GitHub repo named
 `<login>-hedge`, so every box you add gets the same setup. Setup proposes the
-name, and you can type another. A team pack can keep its members' profiles in
-the team's GitHub org instead, as `<login>-hedge`, so teammates can
-read each other's setup. A profile from before keeps its name, such as
-`hedge-profile` or `hedge-profile-<login>`.
+name, and you can type another. When a team pack keeps its members' profiles
+in the team's GitHub org, setup asks where the profile goes before it makes
+one: in the org, as `<login>-hedge`, where teammates and their agents can read
+it, or in the person's own account. The org is recommended, but an org member
+often cannot delete or move a repo there. A profile from before keeps its
+name and its place, such as `hedge-profile` or `hedge-profile-<login>`.
 
 ## 4. The hub and the nodes
 
@@ -355,7 +387,7 @@ says what to do with a template parameter that holds one.
    Its `https://github.com/` address fails with `Write access to repository
    not granted`, because the box has no GitHub sign-in yet.
 
-   A node's dotfiles install fails until `hedge devbox add` in step 9 has
+   A node's dotfiles install fails until `hedge machine add` in step 9 has
    signed it in to GitHub and turned on lingering. Until then, each
    `ssh coder.<node>` prints `A startup script exited with an error` and the
    start log. That is expected: say so once, and go on.
@@ -371,11 +403,17 @@ says what to do with a template parameter that holds one.
    a preset picker, they pick **None**, so that no preset locks a field.
    They give the workspace the name from item 1, and fill in the values
    you give them. They leave a secret that has a default as it is, and
-   type a secret without a default themselves. Tell them first that Coder
-   keeps each value of the form with the workspace's build, so anyone who
-   can see the workspace can read the secret they type. Coder does this
-   for every workspace made from that template, so they decide whether to
-   type it. When they tell you the workspace name, go on with item 5.
+   type a secret without a default themselves. When a secret is
+   `git_name` or `git_email`, tell them that the word "author" in a Git
+   author name or email makes the script mark it a secret. When the form
+   describes it as only their Git commit name or email, they keep its
+   default, or type their own when it has none. When its description
+   names a token, a key, or a password, it is a real secret. You never
+   ask for it. Tell them first that Coder keeps each value of the form
+   with the workspace's build, so anyone who can see the workspace can
+   read the secret they type. Coder does this for every workspace made
+   from that template, so they decide whether to type it. When they tell
+   you the workspace name, go on with item 5.
 
    When the template has no secret parameter, run `coder create`. Pass each
    parameter with its own `--parameter`, also those where the default is
@@ -453,7 +491,7 @@ command only once step 7 has named the hub.
 | Pack | What it does | Offer it | Setup note |
 | --- | --- | --- | --- |
 | `pull-requests` | Every change passes proof, a second-model review and a QA swarm before it merges, and a nightly loop you turn on improves one area. | Always | `packs/pull-requests/SETUP.md` |
-| `orchestration` | Type /build and say what you want: small work goes straight to a pull request, big work becomes a map that the thread you wrote in shapes with you and then builds on its own, and side work gets its own thread. | Always | `packs/orchestration/SETUP.md` |
+| `orchestration` | Type /build and say what you want: small work goes straight to a pull request, big work becomes a map whose open scope and architecture follow your mode before building on its own, and side work gets its own thread. | Always | `packs/orchestration/SETUP.md` |
 | `communication` | Agents write in your voice, give short updates, and share plans and previews as links. | Always | `packs/communication/SETUP.md` |
 | `integrations` | Claude Code and Codex get the official GitHub, Context7, and Convex plugins, and Claude can hand work to Codex. | Always | `packs/integrations/SETUP.md` |
 | `memory` | One private repo holds what your agents learn and what you save, and every box reads it. | Always | `packs/memory/SETUP.md` |
@@ -557,10 +595,23 @@ Every command in this step runs on the hub over SSH. Wait until
    - **`✓ Ready to use.`** The hub is set up. The steps it names go on in the
      background; say what each one does.
 
+   Each time setup exits, with any code, stop each background watcher you
+   started on its output before you go on, such as a `Monitor` or a
+   `tail -f`: stop it with `TaskStop`, or kill it, and check that it ended.
+   A rerun starts a new watcher. No background task stays on the thread
+   after setup ends, and none is left when you hand over.
+
    When it ends with code `2`, it lists what it still needs:
 
    - **A line `--set <pack.key>=<value>   <question>`.** Ask the question with
      your question tool, then add `--set <pack.key>=<answer>` to the command.
+     When the line shows `<a|b>`, the answer is one of those words. When it
+     ends with `Optional: --set <pack.key>= skips it.`, offer a skip as an
+     option, and add `--set <pack.key>=` when the person takes it.
+   - **The line `--set base.profileOwner=<org|own>`.** It asks where the
+     profile repo goes. Offer `org` first, as recommended: teammates and their
+     agents can read the profile there, but the person may not be allowed to
+     delete or move it. `own` keeps it in their own GitHub account.
    - **A line `Needs you: <sign-in>`, then `In a terminal, run: <command>`.**
      Say what it is for. When the pack's setup note says how to give the
      command its secrets, such as `hedge slack-trigger setup` in the Slack
@@ -720,7 +771,7 @@ is nothing to go back from. To go back on a machine that `get.sh` moved:
 
 ## 9. Add the hub packs and the nodes
 
-Run each item on the hub over SSH. `hedge devbox add` takes minutes; use each
+Run each item on the hub over SSH. `hedge machine add` takes minutes; use each
 wait (see "While something runs").
 
 When cloud boxes were new to them, explain the hub first: it is the one box that
@@ -745,7 +796,8 @@ When it names another template than step 5 used, replace the nodes: see
 Item 2 runs only on a first setup, because its command sets first-install
 defaults. On a rerun of setup (step 1), skip item 2, and run items 1, 3, and
 4 for each node that step 5 created. A change to an earlier setup that
-creates no node ends at step 8 (see step 1).
+creates no node goes from step 8 to the `/hedge` overview of step 11 (see
+step 1).
 
 1. **The hub.** Item 4 of step 7 named it. Check that this prints
    `The hub: coder.<hub>`:
@@ -776,14 +828,16 @@ creates no node ends at step 8 (see step 1).
    ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge packs --add hub --workflows mcp-gateway=off'
    ```
 
-3. **Each node.** Run `hedge devbox add` on the hub, for each node, one after
-   the other. It installs Hedge on the node, signs it in to Coder, GitHub,
+3. **Each node.** Run `hedge machine add` on the hub, for each node, one after
+   the other. `hedge devbox add`, `hedge devbox remove`, and
+   `hedge devbox address` are the same commands, and the only names on an
+   engine from before `hedge machine`. It installs Hedge on the node, signs it in to Coder, GitHub,
    Claude, and ChatGPT, applies their profile, turns on T3 Connect there, and
    links T3 Code on the hub and the node. Its Claude sign-in draws its own
    terminal screen, so run it in a Terminal window:
 
    ```sh
-   ssh -t coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge devbox add coder.<node>'
+   ssh -t coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge machine add coder.<node>'
    ```
 
    Before it opens, explain its sign-ins from the table in step 7, and the T3
@@ -794,8 +848,9 @@ creates no node ends at step 8 (see step 1).
    node applies, so the hub's tunnels, disk watch, and credentials include
    it. It prints two lines that start with `✓ The hub` when both worked.
    When it says the hub did not answer, run `hedge update` on the hub. When
-   it says the hub has not linked the node yet, run
-   `hedge peers link coder.<node>` on the hub.
+   it says the hub has not linked the node yet, run the command it prints.
+   It names the node by the host the add was given, such as `coder.<node>`
+   or a plain machine's SSH host.
 
    When the node applied the profile and `hedge doctor` there finds
    nothing but steps for the person, such as the Git allowlist, earlyoom
@@ -805,7 +860,7 @@ creates no node ends at step 8 (see step 1).
    `hedge apply` on the node, so the jobs, steps and settings that wait on
    those steps get installed. When the apply fails, or `hedge doctor`
    finds anything else, it stops at the profile step. Fix what it says,
-   then run `hedge devbox add` again.
+   then run `hedge machine add` again.
 
    It signs the node in to Coder only at the hub's own Coder address, the
    one the hub's Coder CLI uses. It sends a new token over SSH to the
@@ -813,7 +868,7 @@ creates no node ends at step 8 (see step 1).
    node does not reach that address over HTTPS, it makes no token and
    sends none, and it stops with the sign-in the person does on the node:
    install the Coder CLI there, and run `coder login` with an HTTPS address
-   the node reaches. Then run `hedge devbox add` again.
+   the node reaches. Then run `hedge machine add` again.
    When the node is already signed in to Coder another way, at another
    address as another user, through `CODER_URL` or `CODER_SESSION_TOKEN`,
    or with a `url` or `session` path that is not a plain file, it leaves
@@ -836,37 +891,89 @@ To add a node later, when the load grows, create it as in step 5 with the
 next node name and a 500 GB disk, then run item 3 above for it, and its
 `hedge doctor`.
 
+**A plain Linux machine.** A Linux machine outside Coder, such as a server
+or a machine at home, can be a node too. Give it an SSH host in the hub's
+`~/.ssh/config` that logs in as the person's own user.
+
+Hedge on the machine reaches the hub over SSH under the hub's host in the
+profile: `coder.<hub>` for a Coder hub, or the name `hedge hub here` saved,
+such as `my-hub`. `hedge hub status` prints it. It uses that host for the
+hub's served ports, such as the MCP gateway, for credentials the hub
+serves, and for commands that run on the hub. The add does not set that
+host up on a plain machine. Give the machine an SSH host with that name in
+its own `~/.ssh/config` that reaches the hub in batch mode: for a Coder hub,
+with `coder login` and `coder config-ssh` there, and for any other hub, with
+a `Host` entry for the hub's address, as Linux 1 shows. Check it on the
+machine with `ssh -o BatchMode=yes <hub host> true` before the add. The add
+checks that route only when the profile pulls a credential from the hub:
+when the machine cannot reach the hub then, applying the profile there
+reports that it could not pull a credential from the hub, and says to run
+`ssh <hub host> true` on the machine to see why. Otherwise nothing checks
+the route before the machine uses the hub.
+
+Then run item 3 with that host:
+
+```sh
+ssh -t coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge machine add <ssh host>'
+```
+
+It checks the machine over SSH before it installs anything, and again right
+before it registers the machine. When the first check fails, it stops,
+changes nothing, and says what to fix. When the later check fails, it
+registers nothing. It checks:
+
+- The SSH host logs in as the person's own user, not as root.
+- The machine runs Linux on x86_64 or arm64.
+- It has `curl`, `git`, `tar`, `sha256sum`, and `python3`.
+- It runs systemd, and systemd's user manager for that user answers over
+  SSH. When lingering is off, it says to run
+  `sudo loginctl enable-linger <user>` on the machine.
+- Its `~/.local/share/hedge/profile` holds no other Hedge profile. The
+  check does not look for a profile in another folder.
+
+It does not sign the machine in to Coder, because its host does not start
+with `coder.`. The other steps are the same as for a Coder node. When a
+step stops, run the same command again: it starts again from the start.
+`hedge machine remove <ssh host>` takes the machine out again.
+
 **Clean up what you replace.** When a new hub or node replaces an old
 workspace, clean up only after item 4 passes on the new one, and ask before
-you remove anything. A workspace from step 5 that `hedge devbox add` never
+you remove anything. A workspace from step 5 that `hedge machine add` never
 touched is not a devbox yet. It needs only the `coder delete`, after the
 person says yes, and it can go at once.
 
 1. Take the old box out of their profile, on the hub:
 
    ```sh
-   ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge devbox remove coder.<old name>'
+   ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge machine remove coder.<old name>'
    ```
 
    It takes the old host out of their profile and unlinks it in T3 Code on
    the hub. The hub stops its tunnel, disk watch, and link to that host at
-   its next `hedge update`. An old hub can go only after `hedge hub here`
-   named the new one. When it stops with an error, fix what it names and run
-   it again.
-2. Delete the old workspace with `coder delete <old name>`, and remove it in
-   T3 Code's Settings → Environments on the Mac.
+   its next `hedge update`. It refuses the hub: moving an existing hub is
+   not supported yet. When it stops with an error, fix what it names and
+   run it again.
+2. Once step 1 removed it, delete the old workspace with
+   `coder delete <old name>`, and remove it in T3 Code's Settings →
+   Environments on the Mac. Keep the hub's workspace.
 
 ## 10. Start threads on the nodes
 
 T3 Code on the Mac and the phone reaches the hub and the nodes through T3
 Connect. Ask the person to open T3 Code's **Settings → Environments** and
 check that the hub and each node are listed. When one is missing, pair it
-through its T3 Connect address, as `hedge devbox add` links the boxes. Print
+through its T3 Connect address, as `hedge machine add` links the boxes. Print
 the address on that box:
 
 ```sh
-ssh coder.<name> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge devbox address'
+ssh <ssh host> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge machine address'
 ```
+
+`<ssh host>` is the box's SSH host on the Mac: `coder.<name>` for a Coder
+workspace. For a plain Linux machine, give the Mac the same SSH host as the
+hub has for it in step 9. Pairing a machine that the Mac reaches only through
+a jump host is not supported yet. On an engine from before `hedge machine`,
+run `hedge devbox address` instead.
 
 It asks the T3 Code server that runs on that box, so it finds the address
 also when `t3 connect status` does not print it. When it says that T3
@@ -877,7 +984,7 @@ not report its address yet, and pair it later. Make a pairing token
 only once you have the address:
 
 ```sh
-ssh coder.<name> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; t3 pair --ttl 10m --label t3-app'
+ssh <ssh host> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; t3 pair --ttl 10m --label t3-app'
 ```
 
 Give the person the address and the token after `Token:`. Never give the
@@ -903,32 +1010,52 @@ Skip it when T3 Code already lists a project at that folder:
 ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; dir=$(sed -n "s/^ *\"profileDir\": \"\(.*\)\",\{0,1\}$/\1/p" ~/.config/hedge/machine.json) && [ -n "$dir" ] && t3 project add --title hedge-profile "$dir"'
 ```
 
-Then give them these habits, one line each:
+Then end setup with the `/hedge` overview, the start screen of Hedge.
+Check the skill link on the machine where setup ran, on the hub over SSH
+for a hub: `~/.claude/skills/hedge/SKILL.md` or
+`~/.agents/skills/hedge/SKILL.md` is a readable file there. When neither
+is, such as with an older engine on a change to an earlier setup, skip the
+overview. Then say that `/hedge` is not on this machine yet. Give the lines
+below with two more: open a thread in the project of the profile folder to
+customize Hedge, and the lesson library at
+`https://posthog.github.io/hedge/learn/`. Otherwise read the `hedge` skill
+through that link, and show its overview once, with each of its commands
+run on that machine. The project of the profile folder is
+`hedge-profile`, or the title T3 Code already lists for that folder. The
+overview tells the person that `/hedge` shows it again any time, and that
+`/hedge <what you want>` goes straight to any Hedge task. Say that
+`/hedge` works in a thread on each machine that has this skill link. It
+holds the live setup, how to customize Hedge in the project of the profile
+folder, `/learn-hedge`, and the three video lessons. After it, give these lines:
 
-- When something does not fit how you work, open a thread in the
-  `hedge-profile` project and say what to change. Every box takes the
-  change.
-- Hedge keeps itself up to date: each box runs `hedge update` every night.
+- **The first prompt.** Give it exactly as setup printed it under "Start a
+  new thread in T3 Code in a project of yours, and paste this:", when setup
+  printed one. A project is a folder with a Git repo that they added in T3
+  Code.
 - **Side fix.** When an agent finds an unrelated problem, it hands the fix to
   a new thread with its own pull request, and stays on its task.
 - **Build.** Type `/build` and say what you want. The agent sizes the work:
   a small change goes to a pull request, and big work becomes a map of
   tickets with one worker thread per ticket.
-- **Learn.** The video lessons at `https://posthog.github.io/hedge/learn/`
-  show each part of Hedge in a few minutes.
 
-Leave out a habit whose pack they did not pick: **Side fix** and **Build**
-need the Orchestration pack.
+Give **Side fix** only with the Orchestration pack, and **Build** only when
+the first prompt that setup printed starts with `/build`.
 
-## Hedge on this Mac (preview)
+End with a short **TL;DR** of what setup did, then the next-action line
+that Base `AGENTS.md` picks. When `hedge doctor` names nothing to fix and
+nothing is left for the person, that is `➡️ You can **settle** this
+thread`. Otherwise, list what is left and end with
+`❓ **Read the above** and reply`. Before it, check that no background task
+of setup still runs on the thread, as item 3 of step 7 says.
 
-Follow this part only when the prompt has the line
-`Where Hedge runs: this Mac`. Hedge installs on the Mac you run on, and its
+## Hedge on this Mac
+
+Follow this part when the top of this guide routes you here: the prompt has
+the line `Where Hedge runs: this Mac`, or the person picked This Mac. Hedge
+installs on the Mac you run on, and its
 agents run here. This path sets up no hub, no node, no Coder, and no T3
-Connect. The
-Mac install is a preview: it has not run on a real Mac yet. Tell the person
-so in one line before you start, and say that `hedge triage` reports what
-breaks.
+Connect. Tell the person in one line before you start that `hedge triage`
+reports what breaks.
 
 "How you work" at the top holds here too. Run every command here, not over
 SSH, and begin each one with the `PATH` line of "One PATH".
@@ -937,15 +1064,16 @@ SSH, and begin each one with the `PATH` line of "One PATH".
 
 Run `uname -s` and `id -u`. Go on when `uname -s` prints `Darwin` and the
 user ID is not `0`. On another system, tell the person that this path is for
-a Mac, and follow steps 1 to 11.
+a Mac. Then ask "Where should Hedge run?" with the Linux options at the top
+of this guide, and follow [Hedge on a Linux machine](#hedge-on-a-linux-machine).
 
 When `~/.config/hedge/machine.json` names a `profileDir`, Hedge is set up
-here already. Then leave out the Packs and AI plan questions in Mac 2, and
-in Mac 4 leave out `--preset` and `--plan`: setup starts from the packs and
+here already. Then skip Mac 4, and in Mac 5 leave out `--preset` and
+`--plan`: setup starts from the packs and
 the plan in this Mac's profile, and `--add` and `--remove` name only what
 changes.
 
-The preview does not cover an earlier Fleet on this Mac yet. Look for an
+This path does not cover an earlier Fleet on this Mac yet. Look for an
 earlier Fleet with
 `{ ls -d ~/.config/fleet ~/.local/state/fleet ~/.local/share/fleet ~/.local/share/fleet-cli-proxy ~/.local/share/fleet-hub-https ~/.local/share/fleet-mcphub ~/.ssh/fleet_ed25519 ~/.ssh/fleet_ed25519.pub ~/.ssh/fleet-allowed-signers ~/.ssh/fleet-coder-git.pub ~/.ssh/fleet-peers.conf ~/.local/bin/fleet; ls ~/Library/LaunchAgents; launchctl list; } 2>/dev/null | grep -E '/fleet|(dev|com)[.]fleet[.]'`.
 When Hedge is not set up here and `gh auth status` passes, look for their
@@ -956,35 +1084,27 @@ questions and flags as on a Mac where Hedge is set up: after the GitHub
 sign-in, setup looks for their profile again and starts from its packs and
 plan. When the lookup finds none, or `gh auth status` does not pass, ask
 one **Profile** question on its own, before Mac 2: "Do you have a Hedge
-profile already, from cloud boxes or another Mac?", with No (recommended)
+profile already, from a Linux machine or another Mac?", with No (recommended)
 and Yes.
 
 When the Fleet check prints anything, or they answer Yes, tell the
-person that the Mac preview does not cover it yet, offer the cloud path,
-steps 1 to 11, and stop here.
+person that Hedge on a Mac does not cover it yet, and stop here. Offer
+[Hedge on a Linux machine](#hedge-on-a-linux-machine) instead, or steps 1 to
+11 when their earlier setup ran on Coder workspaces.
 
-### Mac 2. Ask everything in one call
+### Mac 2. Ask what they want to learn
 
-Ask these questions in one call of your question tool. Leave out each
-question that the picks from the page already answer.
-
-1. **Learn about.** A multi-select question: "What parts of Hedge do you
-   want to learn about?" with the options T3 Code, Hedge, Your profile, and
-   Packs. Recommend all four to a person new to Hedge. Each pick adds its
-   explainer under "Mac: while something runs".
-2. **Packs**, with the options of step 6. Recommend the Everyday preset.
-3. **AI plan**, with the options of step 6. Setup's own default is Claude
-   when Codex is not installed here.
-
-For each pack they pick whose row in step 6 names a setup note, read that
-note, and ask its questions in a second call right after this one. Run its
-`hedge` commands here, without SSH. When the packs are "One by one", ask the
-multi-select of step 6 right after.
+Ask one question with your question tool: a multi-select question, "What
+parts of Hedge do you want to learn about?" with the options T3 Code,
+Hedge, Your profile, and Packs. Recommend all four to a person new to
+Hedge. Each pick adds its explainer under "Mac: while something runs". Ask
+nothing else now: the install in Mac 3 needs no answer, and the packs come
+in Mac 4, after the person learned what they are.
 
 ### Mac 3. Install Hedge on this Mac
 
-Download the install script and read it. Keep it in view, because a pipe
-into `sh` hides what runs:
+Start this step right after the answer. Download the install script and
+read it. Keep it in view, because a pipe into `sh` hides what runs:
 
 ```sh
 export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; mkdir -p ~/.cache/hedge-setup && curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh -o ~/.cache/hedge-setup/get.sh && cat ~/.cache/hedge-setup/get.sh
@@ -995,12 +1115,10 @@ CLI `gh`, the engine in `~/.local/share/hedge/engine`, `hedge` in
 `~/.local/bin`, and one `PATH` line in their login file. When the script
 does more than this, tell them what, and ask before you start it.
 
-`HEDGE_MAC_PREVIEW=1` lets the script past the stop that keeps it off a Mac
-until the preview ends. Set it on the command, never in a login file. Start
-it in the background:
+Start it in the background:
 
 ```sh
-export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; HEDGE_MAC_PREVIEW=1 sh ~/.cache/hedge-setup/get.sh --install-only
+export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; sh ~/.cache/hedge-setup/get.sh --install-only
 ```
 
 On a Mac without Apple's Command Line Tools, macOS asks to install them the
@@ -1009,9 +1127,39 @@ again once it is done. It is done when `~/.local/bin/hedge help` prints the
 list of commands. Do not pass on its line "Open a new terminal": you run
 each command with the `PATH` line, so the person needs no terminal. When it
 stops with an error, explain its last lines, fix what they name, and run it
-again. Use the wait (see "Mac: while something runs").
+again. While it runs, teach (see "Mac: while something runs").
 
-### Mac 4. Set up Hedge
+### Mac 4. Pick the packs
+
+Ask this once the install is done and the person has read the **Packs**
+explainer, when they picked it. Skip the packs question when the picks from
+the page name the packs.
+
+Ask a multi-select question with your question tool, "Which packs do you
+want on this Mac?", with one option per pack below, each with its summary
+from step 6. Say that Base is always on. Recommend the Everyday four:
+Quality gates, Orchestration, Communication, and Memory.
+
+- Quality gates (`pull-requests`)
+- Orchestration (`orchestration`), which needs Quality gates
+- Communication (`communication`)
+- Memory (`memory`)
+- Guards (`guards`)
+- Integrations (`integrations`)
+
+Say in one line that Hub, Slack, Paging (incident.io), and MCP gateway need
+an always-on Linux hub, so they come later, when the person adds a Linux
+machine. When they pick Orchestration without Quality gates, say that
+Orchestration needs it, and add it.
+
+In the same call, ask the **AI plan** question of step 6 only when
+`command -v codex` finds Codex here. Otherwise the plan is `claude`.
+
+For each pack they pick whose row in step 6 names a setup note, read that
+note, and ask its questions in a second call right after this one. Run its
+`hedge` commands here, without SSH.
+
+### Mac 5. Set up Hedge
 
 Build the command from the answers, so setup asks nothing twice:
 
@@ -1019,7 +1167,10 @@ Build the command from the answers, so setup asks nothing twice:
 export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge setup --chat --devbox skip --preset <id> --plan <claude|codex|both>
 ```
 
-For one by one, change the preset and the packs as item 3 of step 7 says.
+When they picked exactly the Everyday four, `<id>` is `everyday`.
+Otherwise use `--preset starter`, add `--remove pull-requests` when they
+did not pick Quality gates, and add `--add <pack>` once per other pack they
+picked.
 Start it in the background and read its output as it comes. It waits for
 each sign-in that ends in the browser:
 
@@ -1035,48 +1186,53 @@ each sign-in that ends in the browser:
 
 When it ends with code `2`, handle the lines it lists as item 3 of step 7
 says, with each command here instead of over SSH, then run the same setup
-command again. Every step skips what is done. Use each wait (see "Mac:
-while something runs").
+command again. Every step skips what is done. Use each wait for the
+explainers that are left (see "Mac: while something runs").
 
 Setup's last step, `Check everything`, runs `hedge doctor`. When it stops
 there, explain each line as step 8 says, with each command here.
 
-### Mac 5. Hand over
+Each time setup exits, stop each background watcher of its output, such
+as a `Monitor` or a `tail -f`, as item 3 of step 7 says. None is left when
+Mac 6 starts.
+
+### Mac 6. Hand over
 
 Add their profile as a T3 Code project, with the command of step 11 run
 here, without SSH. When `t3` is not found, ask the person to add the folder
 that the command reads from `~/.config/hedge/machine.json` as a project in
 T3 Code, named `hedge-profile`.
 
-Then give them the first prompt. Setup ends with it under "Start a new thread in T3 Code in a
-project of yours, and paste this:". Give it to the person as it is. A
-project is a folder with a Git repo that they added in T3 Code. With the
-Orchestration pack the prompt starts with `/build`, and the agent in the new
-thread sizes the work and opens a draft pull request.
+Then end setup as step 11 says, with the `/hedge` overview and its
+commands run here, and add one line:
 
-Then give them the habits of step 11, one line each, with one change: this
-Mac runs `hedge update` itself, at the times the last screen of setup lists
-under "Runs by itself". Leave out a habit whose pack they did not pick.
+- **More machines.** To add a Linux machine that stays on, type
+  `/add-hedge-machine` in any thread. It walks you through it.
 
 ### Mac: while something runs
 
-Mac 3 and Mac 4 can take minutes, or a few seconds. Use each wait for the
-explainers that match the person's picks in the Learn about question, one
-or two at each wait, in this order: **Hedge**, **Packs**, **Your profile**,
-**T3 Code**. Give each one as it is written, under its title, and give none
-twice. When the waits end before the explainers do, give the rest before
-Mac 5. With no pick, say only what the step does and whether it runs once.
+Mac 3 and Mac 5 can take minutes, or a few seconds. When the person picked
+any topic in Mac 2, start with the three-minute lesson "What Hedge is" as
+soon as the install runs. Do not ask whether to show it: download it, and
+right after the download send it with `send_to_user`, at its full path,
+with the page link under it, as "While something runs" says. Never leave
+them only in text before another tool call. When the download fails, give
+the page link only.
 
-After **Hedge**, offer the three-minute lesson "What Hedge is" with your
-question tool: "Show me the lesson now" or "Not now" (recommended). It shows
-Hedge on cloud boxes, where agents keep working while the Mac sleeps. Say so
-in one line when you show it, as "While something runs" says.
+Then give the explainers that match their picks, one or two at each wait,
+in this order: **Hedge**, **Packs**, **Your profile**, **T3 Code**. Give
+each one as it is written, under its title, and give none twice. When the
+install ends before the explainers do, give the rest before Mac 5, and
+**Packs** before Mac 4. With no pick, show no lesson, and say only what the
+step does and whether it runs once.
 
 When they picked Packs, the pack explainers come next in the same queue,
-after the explainers above: for each pack the person picked, in the order of
-the step 6 table, the section "What this pack does for you" at the end of
-its setup note, as it is written, under the pack's name. Give the ones left
-when the waits end before Mac 5, like the rest.
+after **T3 Code**: for each pack the person picks, in the order of the step 6
+table, the section "What this pack does for you" at the end of its setup
+note, as it is written, under the pack's name. Start them at the first wait
+after the pick, in Mac 5 or Linux 6, and give the ones left when setup ends
+before the hand over. For a hub pack picked in Linux 7, give its section
+while its `hedge packs` command runs.
 
 #### Hedge: the setup around your agents
 
@@ -1088,8 +1244,21 @@ picked. Your agents run here, on this Mac. So they stop while it sleeps.
 
 A workflow is one way of working that agents follow. Such as a draft pull
 request for every fix. A pack is a set of workflows. You turn it on as a
-whole. Base is always on. The packs you picked add the rest. You can change
-them any time with `hedge packs`.
+whole. Base is always on. Next, you pick the others:
+
+- **Quality gates.** Every change passes proof and a second-model review
+  before it merges.
+- **Orchestration.** Type /build and say what you want. Small work goes
+  straight to a pull request. Big work becomes a map of tickets.
+- **Communication.** Agents write in your voice, give short updates, and
+  share plans as links.
+- **Memory.** One private repo holds what your agents learn.
+- **Guards.** Hooks stop risky shell commands, such as a push past review.
+- **Integrations.** Claude Code and Codex get the GitHub, Context7, and
+  Convex plugins.
+
+Hub, Slack, Paging and the MCP gateway need an always-on Linux hub. You add
+them later. You can change your packs any time with `hedge packs`.
 
 #### Your profile: one private repo for your answers
 
@@ -1104,3 +1273,255 @@ A thread is one agent conversation with its own task. A worktree is a
 separate checkout of the same repo. So several threads change code at once.
 And none gets in the way of another. A thread that finishes, or waits for
 you, shows up in the inbox. You answer it there.
+
+## Hedge on a Linux machine
+
+Follow this part when the person picked a Linux machine at the top of this
+guide. Hedge installs on one Linux machine that stays on, such as an AWS EC2
+instance, a Hetzner server, or a box at home. Its agents run there, and keep
+working while the Mac sleeps. This path uses no Coder: never download,
+install, or run `coder` on it.
+
+"How you work" at the top holds here too. The commands below run on
+**another Linux machine over SSH**, as `ssh <ssh host> '…'`. On **this
+Linux machine**, skip Linux 1, and run only the part between the single
+quotes, here. Begin each command with the `PATH` line of "One PATH".
+
+### Linux 1. Reach the machine
+
+Ask for the machine's SSH host, as `~/.ssh/config` names it here, such as
+`my-vm`. Take only a host of lowercase letters, digits, dots, and dashes
+that starts with a letter or a digit and not with `box-` or `coder.`. Ask
+again for any other answer, and never put it in a command.
+
+When they have no SSH host yet, ask for the `<user>@<address>` they log in
+with, the path of their SSH key, such as `~/.ssh/id_ed25519`, and a name
+for the host. Take each answer only when it is one line without control
+characters: the user of letters, digits, dots, dashes, and underscores, the
+address of letters, digits, dots, dashes, and colons, and a key path
+without a double quote. Ask again for any other answer, and for a name
+that leads somewhere already: `ssh -G <ssh host>` must print
+`hostname <ssh host>`, the name itself, which it does only for a name that
+no `Host` entry, also one that `~/.ssh/config` includes, routes. Write a new file
+that holds this entry first, with the key path in double quotes, and then
+every line of `~/.ssh/config`, when it exists. SSH takes the first value it reads, so the
+entry must come before a `Host *` block that sets the same options. Its
+last line, `Host *`, keeps the lines at the top of the old file for every
+host, as they were:
+
+```
+Host <ssh host>
+  HostName <address>
+  User <user>
+  IdentityFile "<key path>"
+Host *
+```
+
+Check that SSH reads that whole file as the person said: the `hostname`
+and `user` lines of `ssh -G -F <new file> <ssh host>` name the address and
+the user, and for each other host that a `Host` line of the old file names
+without `*` or `?`, `ssh -G -F <new file> <host>` prints the same as
+`ssh -G -F ~/.ssh/config <host>`. Both read only the file they name, so
+the system's own SSH settings do not count. Show the entry, ask before you
+change `~/.ssh/config`, then copy `~/.ssh/config`, when it exists, to
+`~/.ssh/config.before-hedge`, and move the new file over it with mode
+`600`, in `~/.ssh` with mode `700`.
+
+When they have an SSH host already, show where it leads with
+`ssh -G <ssh host>`: its `hostname` and `user` lines. Ask them to confirm
+that this is the machine for Hedge.
+
+The step is done when this passes:
+
+```sh
+ssh -o BatchMode=yes <ssh host> true
+```
+
+When it fails on the host key, ask the person to run `ssh <ssh host>` once
+in their own terminal and check the key, then run it again.
+
+### Linux 2. Check the machine
+
+Hedge needs Linux on x86_64 or arm64, a login as the person's own user, not
+root, `curl`, `git`, `tar`, `sha256sum`, `python3`, and systemd's user
+manager with lingering on, so agents keep running after the person logs
+out:
+
+```sh
+ssh -o BatchMode=yes <ssh host> 'export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; uname -sm; id -u; for tool in curl git tar sha256sum python3; do command -v "$tool" >/dev/null || echo "missing: $tool"; done; systemctl --user show-environment >/dev/null 2>&1 && echo "user manager: ok"; loginctl show-user "$(id -un)" --property=Linger'
+```
+
+Go on when the first line names `Linux` with `x86_64` or `aarch64`, the user
+ID is not `0`, no line starts with `missing:`, and the output has
+`user manager: ok` and `Linger=yes`. Otherwise tell the person what to fix:
+a missing tool with the machine's package manager, and lingering with
+`sudo loginctl enable-linger <user>` on the machine. Both need their admin
+password, so they run them in their own terminal. Then run the check again.
+When it prints `Linger=yes` but no `user manager: ok`, lingering is not the
+cause: systemd's user manager for them does not answer there, so T3 Code
+cannot run as a service. Tell the person to install their system's systemd
+user-session support on the machine, then run the check again.
+
+When `~/.config/hedge/machine.json` on the machine names a `profileDir`,
+Hedge is set up there already. Then skip Linux 5, and in Linux 6 leave out
+`--preset` and `--plan`:
+setup starts from its profile, and `--add` and `--remove` name only what
+changes.
+
+### Linux 3. Ask what they have and want to learn
+
+Ask these questions in one call of your question tool. Ask nothing about
+packs yet: the install in Linux 4 needs no answer, and the packs come in
+Linux 5, after the person learned what they are.
+
+1. **Profile.** "Do you have a Hedge profile already, from a Mac or another
+   machine?", with No (recommended) and Yes. For Yes, skip Linux 5, and
+   leave out the flags as Linux 2 says: after the GitHub sign-in, setup
+   finds their profile and starts from its packs and plan.
+2. **Learn about.** The multi-select question of Mac 2, with the same
+   options.
+
+### Linux 4. Install Hedge
+
+Start this step right after the answers. Download the install script on the
+machine and read it. Keep it in view, because a pipe into `sh` hides what
+runs:
+
+```sh
+ssh <ssh host> 'mkdir -p ~/.cache/hedge-setup && curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh -o ~/.cache/hedge-setup/get.sh && cat ~/.cache/hedge-setup/get.sh'
+```
+
+Tell the person in two lines what it adds when missing: the GitHub CLI, Bun,
+and the `t3` command, the engine in `~/.local/share/hedge/engine`, `hedge`
+in `~/.local/bin`, and one `PATH` line in its login file. When the script
+does more than this, tell them what, and ask before you start it. Then
+start it in the background:
+
+```sh
+ssh <ssh host> 'sh ~/.cache/hedge-setup/get.sh --install-only'
+```
+
+It is done when `~/.local/bin/hedge help` on the machine prints the list of
+commands. When it stops with an error, explain its last lines, fix what
+they name, and run it again.
+
+While it runs, teach as "Mac: while something runs" says: the lesson
+without a question, then the explainers they picked. Say "this machine"
+for "this Mac", and say that agents there keep working while the Mac
+sleeps.
+
+### Linux 5. Pick the packs
+
+Ask this once the install is done and the person has read the **Packs**
+explainer, when they picked it. Skip the packs question when the picks from
+the page name the packs.
+
+Ask a multi-select question with your question tool, "Which packs do you
+want on this machine?", with the options of Mac 4, each with its summary
+from step 6. Say that Base is always on. Recommend the Everyday four:
+Quality gates, Orchestration, Communication, and Memory. Say in one line
+that Hub, Slack, Paging (incident.io), and MCP gateway need a hub, so
+Linux 7 offers them. When they pick Orchestration without Quality gates,
+say that Orchestration needs it, and add it.
+
+In the same call, ask the **AI plan** question of step 6. Recommend the
+agent they set up in T3 Code.
+
+For each pack they pick whose row in step 6 names a setup note, read that
+note, and ask its questions in a second call right after this one. Run its
+`hedge` commands on the machine.
+
+### Linux 6. Set up Hedge
+
+Build the command from the answers, so setup asks nothing twice:
+
+```sh
+ssh <ssh host> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge setup --chat --devbox skip --preset <id> --plan <claude|codex|both>'
+```
+
+Pick `<id>` and the packs as Mac 5 says.
+Start it in the background, read its output as it comes, and handle each
+sign-in, each code `2`, and each line of `Check everything` as item 3 of
+step 7 and step 8 say, with `<ssh host>` in place of `coder.<hub>`. When
+setup stops with `Another Hedge setup keeps`, follow "Another Hedge keeps
+the files". Use each wait for the explainers that are left. Each time
+setup exits, stop each background watcher of its output, such as a
+`Monitor` or a `tail -f`, as item 3 of step 7 says.
+
+Then turn on T3 Connect, so T3 Code on the Mac and the phone reaches the
+machine. Start it in the background, and give the person the link it prints
+to sign in:
+
+```sh
+ssh <ssh host> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; t3 up --connect --yes --headless'
+```
+
+Then pair the machine in T3 Code as step 10 says, with `<ssh host>`. Skip
+its load balancing part: with one machine, the person picks it for a new
+thread.
+
+### Linux 7. The hub, when they want one
+
+Run `hedge hub status` on the machine first. When it names a hub that is
+not this machine, skip this step: the hub packs are set up on the hub. When
+it names this machine as the hub already, ask nothing about the hub and
+skip `hedge hub here`: go on with the check and the hub packs below, with
+that name as `<hub name>`, and turn on only the packs that `hedge packs`
+does not mark `✓` yet.
+
+The hub is the one machine that adds the others and keeps the secrets of
+the packs that need it. When no hub is named, ask with your question tool
+whether to make this machine the hub now. Recommend Yes when the picks from the page name packs
+for once the hub runs, and "Not now" otherwise: the add-hedge-machine skill
+places the hub when they add a second machine. Say that the hub cannot move
+later.
+
+For Yes, ask for the hub's name: the SSH name their other machines reach it
+by, with the same rule as the host in Linux 1. Name the hub:
+
+```sh
+ssh <ssh host> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge hub here <hub name>'
+```
+
+Each machine that uses the hub reaches it under that name, and so does the
+hub itself, when `hedge machine add` updates it. Check it on the hub:
+
+```sh
+ssh <ssh host> 'ssh -o BatchMode=yes <hub name> true'
+```
+
+When it fails, say that the hub needs that SSH host in its own
+`~/.ssh/config`, with a key that logs in to itself, before it adds a
+machine. Offer to set it up as Linux 1 does, on the machine.
+
+Then ask with a multi-select question which hub packs to turn on: Hub
+(recommended), Slack, and Paging (incident.io), each with its summary from
+step 6. When the picks from the page have `Packs once the hub runs`, ask
+nothing: take Hub, Slack, and Paging from it, and say that the MCP gateway
+and Security, when it names them, wait, for the reason below. Read the
+setup note of each pack they pick, and ask its questions in one call. Turn
+them on in one command, with the `--set` values and the `--workflows`
+choices the notes asked for:
+
+```sh
+ssh <ssh host> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge packs --add <pack> --set <pack.key>=<value> --workflows <workflow>=on'
+```
+
+Repeat `--add` for each pack and `--set` for each value, and put every
+workflow choice in one `--workflows`, joined by commas. Leave out
+`--workflows` when the notes asked none. Then run the steps
+that each note puts after the setup command, with `<ssh host>` in place of
+`coder.<hub>`. The MCP gateway and Security wait: on a hub outside Coder,
+the gateway's sign-in prints a Coder port forward, which does not work
+there.
+
+### Linux 8. Hand over
+
+Add their profile as a T3 Code project, with the command of step 11, and
+`<ssh host>` in place of `coder.<hub>`. Then end setup as step 11 says,
+with the `/hedge` overview and its commands run on the machine, and add one
+line:
+
+- **More machines.** To add another Linux machine later, type
+  `/add-hedge-machine` in any thread. The add-hedge-machine skill walks
+  you through it.

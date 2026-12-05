@@ -1,39 +1,41 @@
 ---
 name: mode-auto
-description: Trigger this if the user says 'mode auto' or 'auto mode', or when `hedge mode show` prints `Mode: Auto` for this thread. The agent works on its own until each pull request is ready to merge, then brings the user one merge card with an explainer.
+description: Trigger this if the user says 'mode auto' or 'auto mode', or when `hedge mode show` prints `Mode: Auto` for this thread. The agent aligns on unsettled scope and architecture with the user up front, decides implementation, review, and proof details on its own, and brings one merge card per ready stack.
 ---
 
 # Mode auto
 
-The default mode. You run the work on your own until each pull request is ready to merge. Then you stop and bring the user one merge card. You decide every routine question yourself and record it. The user sees your decisions once, on the merge card and in the explainer.
+You align with the user on unsettled scope and architecture up front, own implementation, review, and proof decisions during the build, and bring **one merge card** per ready stack. Come back mid-build only for the stops below.
+
+| Decision class | Who decides in Auto |
+| --- | --- |
+| Upfront scope, architecture, user-visible behavior, contracts | **User** signs the brief (`build` **Brief** and **Shape** when installed, else a short upfront brief card) |
+| Implementation plan, naming, file layout, test seams, routine intake | **Agent** (logged on the issue or PR) |
+| In-flight forks | **User** only for a critical point, a safety stop, or a user reservation; keep independent work moving |
+| Process: review level, review rounds, `--agent` reads, proof gaps | **Agent** 🤖 (never solicit a review-round `--override` card; confirm one only when the user asks for another round) |
+| Delivery and merge | **Agent** takes PRs to Ready; **User** merges on one stack merge card |
 
 ## Start
 
-1. When the user said "mode auto" or "auto mode" and `hedge mode show` prints another mode, ask the question `hedge mode set` names on your question tool, "Which mode should thread <this thread> run in?", with the options "mode supervised", "mode auto", and "mode full". Describe "mode full" as "Merges every pull request on its own, also in repositories that want your approval for each one, unless your own instructions say otherwise", so that the answer is an informed approval. Record the mode they chose: `hedge mode set <mode> --thread <this thread> --message <answer id> --words '<date> "<their whole answer>"'`, with the answer's id and its whole text, such as `mode full (Recommended)`, from `hedge thread read <this thread> --words`. Their typed words alone switch nothing. When `hedge mode set` cannot reach the decision ledger, the thread runs supervised: once the hub answers, ask the card again before any other step and record that new answer, never the old one. Then go by the mode that `hedge mode set` prints on its first line, never by the choice alone: a newer answer may hold. When it is not `Mode: Auto`, follow that mode's skill from here and stop this one. Never switch the mode yourself.
-2. Put the label `mode:auto` on the work's tracking issue, and take off any other `mode:` label.
-3. Run `hedge mode show` when you are unsure which mode a thread runs in.
+1. When the user just said "mode auto" or "auto mode", ask and record their choice as `hedge mode --help` says, unless `hedge mode show` already prints `Mode: Auto` from a grant of this thread (`from: granted …` or `from: inherited from thread …`). Then follow the skill of the mode that `hedge mode set` prints. When either command refuses, do what its message says, and ask any card it names as `hedge mode --help` says, with one exception: when `hedge mode set` says `Not recorded`, never run it again on the same answer, but ask the card again once the hub answers and record that new answer. When a command names no next step, stop and report that the mode is unconfirmed.
+2. Put the label that `hedge mode show` prints on the work's tracking issue, in place of any other `mode:` label.
 
 ## Build
 
-Build the work as `full-stop` says: slice it, build it test-first, prove it, and review it. `full-stop` turns on **Ready on green** in this mode: mark each pull request ready once it passes the ready gate. These parts of `full-stop` change:
+1. **Shape the brief first.** Before the first production edit, align on scope and architecture. When the `build` skill is installed, run **Brief** in `build` (`SKILL.md` and `SHAPE.md`). Otherwise, outside trivial fixes (typos, reverts, version bumps, review fixes, or single-cause bugs named in the request), draft a short brief (destination, in/out of scope, architectural seams) and bring any unsettled scope, architecture, contract, or user-visible behavior choice to the user on one card (at most 4 questions, recommendation first). Whenever a Brief or Shape card is asked, start building only once the user picks a build option (not Park). Grilling and prototype rounds always keep the user in the loop the same way.
+2. **Own implementation and routine intake.** Decide slices, names, file layout, test seams, and routine `INTAKE.md` items yourself and write them on the issue or plan. Never bring mechanical code-path rows to the user.
+3. **Build to Ready.** Build the work as `draft-pr` says (`full-stop` on an agent-skills pin from before the rename), with **Ready on green** on: mark each pull request ready once it passes the ready gate, and, when the repo has an approval bot, ask it for its verdict, which goes on the merge card. Never merge on the stamp alone. The user's word for one pull request changes its stop: "draft PR" holds it at Draft with Ready on green off, "ready PR" keeps this mode's Ready stop and brings that pull request's merge card on its own, apart from its stack, and "ship it" merges it once approved.
+4. **Review level and rounds.** Where step 3 of the PR workflow sets another level, set it yourself with `hedge proof level set <level> --reason '<why>'`. When `hedge proof` refuses a read, follow `hedge proof review --help` and what the refusal prints, and run an `--agent` read past the budget only when it is worth it. Once no `--agent` read is left, revert unread production commits, cut scope, list non-blocking majors under `## Known issues`, or hold the PR and name the open blocker in your report. Never solicit a review-round `--override` card from the user, and never close and recreate a PR to reset a spent budget.
+5. **Proof.** Run every proof that can run. Decide which proof gaps you accept, and record each with `hedge decision record --mark 🤖`.
 
-- **No plan question.** Decide the plan yourself and write it on the tracking issue, with each decision and its reason. Ask only for what the next section keeps for the user, and for a **Shape** round of the `build` skill, which is no plan question.
-- **Review and proof.** Decide how many review rounds and final reads run, which proof gaps you accept, and when the review stops, as `hedge proof` prints. Record each decision with `hedge decision record --mark 🤖` or `hedge proof review --agent`.
-- **Stamp.** When the repo has an approval bot, slice the work to the stamp before you write code, and ask the bot for a stamp once the pull request is ready, as `full-stop` **Ready on green** says. Its verdict goes on the merge card. Never merge on the stamp alone.
+## Mid-flight stops
 
-## What you bring to the user at once
+Come back during the build only for these and anything the user's agent instructions keep for the user:
 
-Ask with the question tool, in one card, only for:
+- a **critical point**: an unsettled commitment surfaces during the build, or new evidence would change a settled commitment of the brief (scope, architecture, a public contract, durable state ownership, a one-way door, or user-visible behavior);
+- a **safety or external stop**: a secret or sign-in only the user holds, a guard or policy refusal, an unrequested destructive action, an open security finding, or a proof the user named that cannot run.
 
-- a **big gap**: a proof that cannot run on a critical pull request, or a proof the user named;
-- a **blocker**: no part of the work can move without the user, such as a secret only they hold;
-- a **critical issue**: an open security finding, a guard or policy refusal, a destructive action the user did not ask for, a new public contract, or a one-way door.
-
-Keep working on every other part while the card waits.
-
-## Shaping, grilling, and prototypes
-
-A **Shape** round of the `build` skill, a grilling session, and a prototype session always have the user in the loop: ask each round on the question tool, and wait for the answer. The mode never answers for them.
+Pause only the affected slice and keep independent work moving while the card waits.
 
 ## Merge card
 
@@ -43,9 +45,9 @@ When every pull request of a stack is ready, bring them together: one merge card
 - your recommendation on a team review: **Team review** when it makes a decision the team should know, **Heads-up** when it changes a core path, or **No team review**;
 - each gap you accepted, and each known issue.
 
-Before the card, build an explainer of the whole work across its stacks with `explain-diff`, unasked. It names every decision you made, every gap you accepted, and every known issue, so the user reviews the work through it. Link it in the card's question text.
+Before the card, build an explainer of the whole work across its stacks with `explain-diff`, unasked. It names every decision you made, every gap you accepted, and every known issue, so the user reviews the work through it. Link it in the reply above the card, never in a question: each pull request's question is exactly the one the merge gate's refusal names, `Merge [<owner/repo>#<n>](<pull request URL>) at <full head SHA>?`, and the record refuses any other text.
 
-A pull request with a gap you accepted gets its own question on the card, as the merge gate's refusal names it. The user's "Merge" is the merge word for that pull request at that head. Record it with `hedge decision record --mark 👤 --class merge`, merge in the same turn, and roll out with `rollout`. A push after the answer needs a new card.
+A pull request with a gap you accepted gets its own question on the card, as the merge gate's refusal names it. The user's "Merge" is the merge word for that pull request at that head. Record the answer, "Merge" or "Keep it open", with `hedge decision record --mark 👤 --class merge`; on "Merge" only, merge in the same turn and roll out with `rollout`. A push after the answer needs a new card. When you learn that the user merged a pull request outside the card, watch its deploy with `rollout` from its Deploy step, and change no flag.
 
 ## Last line
 

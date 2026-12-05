@@ -18,19 +18,41 @@ export type Decision = {
   where: { thread: string; message?: string; machine: string; link?: string };
 };
 export type Reversal = { type: "reverse"; id: string; words: string; thread?: string; message?: string; comment?: string; machine: string; at: string };
-export type ModeGrant = { type: "mode"; mode: "supervised" | "auto" | "full"; for: string; words: string; thread: string; message: string; machine: string; at: string };
-export type GateResult = { type: "gate"; repository: string; pr: number; commit: string; passed: boolean; machine: string; at: string; onEnd?: true; agentGaps?: string[]; seenGaps?: string[] };
+type GrantRow = { type: "mode"; mode: "supervised" | "auto" | "full"; words: string; thread: string; message: string; machine: string; at: string };
+export type ModeGrant = GrantRow & { for: string };
+export type RepoGrant = GrantRow & { repo: string };
+export const isScope = (scope: string) => /^(?:\*|[A-Za-z0-9][\w-]*\/(?:\*|(?!\.+$)[\w.-]+))$/.test(scope);
+export type GateResult = { type: "gate"; repository: string; pr: number; commit: string; passed: boolean; machine: string; at: string; landed?: boolean; onEnd?: true; agentGaps?: string[]; seenGaps?: string[] };
 export type LedgerEvent =
   | { type: "decide"; decision: Decision }
   | { type: "void"; id: string; reason: string; at: string }
   | Reversal
   | ModeGrant
+  | RepoGrant
   | GateResult;
 
 export const gateOverride = "gate-override";
 export const overrideChoice = "Override the gate";
 export const mergeCardChoice = "Merge";
+export const keepOpenChoice = "Keep it open";
+export const normalized = (text: string) => text.toLowerCase().replace(/[`*_"“”‘’']/g, "").replace(/\s+/g, " ").trim();
+export const keptOpen = (answer: string) => [keepOpenChoice, `${keepOpenChoice} (Recommended)`].map(normalized).includes(normalized(answer.replace(/^\d{4}-\d{2}-\d{2}\s+/, "")));
+const heldAt = (at: string) => Number.isNaN(Date.parse(at)) ? Infinity : Date.parse(at);
+
+export function keptOpenSince(decision: DecisionState): number | undefined {
+  if (decision.class !== "merge") return undefined;
+  const first = decision.reversed ?? decision;
+  return first.mark === "👤" && keptOpen(first.answer) ? heldAt(decision.at) : undefined;
+}
 export const mergeCardCondition = (head: string) => `${head}: merge card`;
+export const mergeCardQuestion = ({ repository, pr }: PrRef, head: string, held: string[] = []) =>
+  `Merge [${repository}#${pr}](https://github.com/${repository}/pull/${pr}) at ${head}?${held.length ? ` An agent accepted ${held.join(", ")}.` : ""}`;
+const heldList = /^ an agent accepted d-[a-z0-9]+(?: for [a-z-]+(?:\/[a-z-]+)*)?(?:, d-[a-z0-9]+(?: for [a-z-]+(?:\/[a-z-]+)*)?)*\.$/;
+export function isMergeCard(question: string, ref: PrRef, head: string): boolean {
+  const asked = question.replace(/\s+/g, " ").trim().toLowerCase();
+  const card = mergeCardQuestion(ref, head).toLowerCase();
+  return asked === card || (asked.startsWith(card) && heldList.test(asked.slice(card.length)));
+}
 export const namesHead = (text: string, head: string) => new RegExp(`(?<![0-9a-f])${head}(?![0-9a-f])`, "i").test(text);
 export const namesId = (text: string, id: string) => new RegExp(`(?<![\\w-])${id.replace(/[^\w-]/g, "\\$&")}(?![\\w-])`).test(text);
 
@@ -48,15 +70,15 @@ const isRef = (value: string) => refPattern.test(value);
 const isFilled = (value: unknown): value is string => isText(value) && value.trim() !== "";
 const isTime = (value: unknown): value is string => isText(value) && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(value) && Number.isFinite(Date.parse(value));
 
-type RawEvent = { type?: unknown; mode?: unknown; for?: unknown; repository?: unknown; pr?: unknown; commit?: unknown; passed?: unknown; machine?: unknown; id?: unknown; class?: unknown; reason?: unknown; words?: unknown; at?: unknown; thread?: unknown; message?: unknown; comment?: unknown; decision?: Partial<Record<keyof Decision, unknown>> } | null;
+type RawEvent = { type?: unknown; mode?: unknown; for?: unknown; repo?: unknown; repository?: unknown; pr?: unknown; commit?: unknown; passed?: unknown; machine?: unknown; id?: unknown; class?: unknown; reason?: unknown; words?: unknown; at?: unknown; thread?: unknown; message?: unknown; comment?: unknown; decision?: Partial<Record<keyof Decision, unknown>> } | null;
 const inThread = (event: NonNullable<RawEvent>) => isFilled(event.words) && isTime(event.at) && isFilled(event.thread) && isFilled(event.message);
 const heardEvent = (event: NonNullable<RawEvent>) => inThread(event) || (isFilled(event.words) && isTime(event.at) && isFilled(event.comment));
 
-function validEvent(value: unknown): value is LedgerEvent {
+export function validEvent(value: unknown): value is LedgerEvent {
   const event = value as RawEvent;
   if (event?.type === "void") return isText(event.id) && isText(event.reason);
   if (event?.type === "reverse") return isFilled(event.id) && heardEvent(event);
-  if (event?.type === "mode") return ["supervised", "auto", "full"].includes(event.mode as string) && isFilled(event.for) && isFilled(event.machine) && inThread(event);
+  if (event?.type === "mode") return ["supervised", "auto", "full"].includes(event.mode as string) && (("for" in event) !== ("repo" in event)) && ("for" in event ? isFilled(event.for) : isText(event.repo) && isScope(event.repo)) && isFilled(event.machine) && inThread(event);
   if (event?.type === "gate") {
     return isText(event.repository) && /^[\w.-]+\/[\w.-]+$/.test(event.repository) && Number.isInteger(event.pr) && (event.pr as number) > 0
       && isText(event.commit) && /^[0-9a-f]{40}$/.test(event.commit) && typeof event.passed === "boolean" && isFilled(event.machine) && isTime(event.at);
@@ -112,12 +134,13 @@ function sshLedger(hub: string, ssh: Ssh): Ledger {
   };
 }
 
-export function hubLedger(home: string, env: Env, ssh: Ssh = runSsh): Ledger {
+
+export function hubLedger(home: string, env: Env, ssh: Ssh = runSsh): Ledger & { source: string } {
   const hub = remoteHub(home, env);
-  return hub ? sshLedger(hub, ssh) : localLedger(home);
+  return hub ? { ...sshLedger(hub, ssh), source: `hub:${hub}` } : { ...localLedger(home), source: "local" };
 }
 
-export const thisMachine = (env: Env) => env.CODER_WORKSPACE_NAME || hostname();
+export const thisMachine = (env: Env) => env.CODER_WORKSPACE_NAME?.trim() || hostname();
 
 export type DecisionState = Decision & { voided?: { reason: string; at: string }; reversed?: { at: string; mark: Mark; answer: string; rejected?: string } };
 

@@ -1,4 +1,5 @@
-import { answeredFindings, type Answer, type reviewRecords } from "./proof.ts";
+import type { reviewRecords } from "./proof.ts";
+import { answeredFindings, type Answer } from "./proof-findings.ts";
 
 export type ReviewRecord = Awaited<ReturnType<typeof reviewRecords>>[number];
 export type ReviewDisplay = Omit<ReviewRecord, "findings"> & {

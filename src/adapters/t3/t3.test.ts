@@ -320,30 +320,45 @@ describe("T3 settings while T3 Code is stopped", () => {
     expect(read(home, ".config/hedge/t3-settings.json")[settingsFile].map((field: { path: string[] }) => field.path)).toEqual([["defaultThreadEnvMode"], ["sidebarAutoSettleAfterDays"]]);
   });
 
-  test("sets the nightly update channel in desktop-settings.json on the Mac only", async () => {
+  test("leaves the T3 Code app's update track to the app on a new Mac", async () => {
     const mac = temp.make("home-");
     write(mac, desktopFile, { mainWindowBounds: { x: 0, y: 0, width: 800, height: 600 }, updateChannel: "latest", updateChannelConfiguredByUser: false });
-    await seed(plan("darwin", base), mac);
-    expect(read(mac, desktopFile)).toEqual({ mainWindowBounds: { x: 0, y: 0, width: 800, height: 600 }, updateChannel: "nightly", updateChannelConfiguredByUser: true });
+    const result = await seed(plan("darwin", base), mac);
+    expect(read(mac, desktopFile)).toEqual({ mainWindowBounds: { x: 0, y: 0, width: 800, height: 600 }, updateChannel: "latest", updateChannelConfiguredByUser: false });
+    expect(result.actions.map((action) => action.target)).toEqual([settingsFile]);
+    const fresh = temp.make("home-");
+    await seed(plan("darwin", base), fresh);
+    expect(existsSync(join(fresh, desktopFile))).toBe(false);
     const linux = temp.make("home-");
     await seed(plan("linux", base), linux);
     expect(existsSync(join(linux, desktopFile))).toBe(false);
   });
 
-  test("keeps an update channel the user picked in T3 Code", async () => {
+  test("hedge apply on a Mac refuses to adopt the app's desktop settings, since Hedge no longer writes them", async () => {
     const home = temp.make("home-");
-    write(home, desktopFile, { updateChannel: "latest", updateChannelConfiguredByUser: true });
-    const result = await seed(plan("darwin", []), home);
-    expect(read(home, desktopFile)).toEqual({ updateChannel: "latest", updateChannelConfiguredByUser: true });
-    expect(result.findings).toEqual([{ id: `kept:${desktopFile}`, pack: "engine", say: `Kept your updateChannel in ${desktopFile}. Run hedge apply --adopt ${desktopFile} to take Hedge's value.` }]);
+    const stopped = fakeServer({ up: false });
+    const adapter = t3Adapter({ run: runner(stopped).run, server: stopped.server, user: "octo", uid: 1000, env: {} });
+    await expect(apply(plan("darwin", base), { home, adapters: [adapter], adopt: [desktopFile] })).rejects.toThrow(`nothing to adopt at ${desktopFile}: no part of your profile writes it`);
+    expect(existsSync(join(home, desktopFile))).toBe(false);
+    expect((await apply(plan("darwin", base), { home, adapters: [adapter], adopt: [settingsFile] })).ok).toBe(true);
   });
 
-  test("keeps a channel the user picked when T3 leaves the build's default channel out", async () => {
+  test("a Mac that Hedge set to the nightly track keeps that track after an apply, and Hedge still removes a settings.json key the profile drops", async () => {
     const home = temp.make("home-");
-    write(home, desktopFile, { updateChannelConfiguredByUser: true });
-    const result = await seed(plan("darwin", []), home);
-    expect(read(home, desktopFile)).toEqual({ updateChannelConfiguredByUser: true });
-    expect(result.actions).toEqual([]);
+    await seed(plan("darwin", base), home);
+    const record = ".config/hedge/t3-settings.json";
+    const track = { updateChannel: "nightly", updateChannelConfiguredByUser: true };
+    const desktop = { mainWindowBounds: { x: 0, y: 0, width: 800, height: 600 }, ...track };
+    write(home, desktopFile, desktop);
+    write(home, record, { ...read(home, record), [desktopFile]: [{ path: ["updateChannel"], value: "nightly", pack: "engine" }, { path: ["updateChannelConfiguredByUser"], value: true, pack: "engine" }] });
+    const dropped = await seed(plan("darwin", base.slice(0, 2)), home);
+    expect(dropped.actions).toEqual([{ target: settingsFile, operation: "replace", reason: "remove storageCleanup" }]);
+    expect(read(home, settingsFile)).toEqual({ defaultThreadEnvMode: "worktree", sidebarAutoSettleAfterDays: 3 });
+    expect(read(home, desktopFile)).toEqual(desktop);
+    const next = await seed(plan("darwin", base.slice(0, 1)), home);
+    expect(next.actions).toEqual([{ target: settingsFile, operation: "replace", reason: "remove sidebarAutoSettleAfterDays" }]);
+    expect(read(home, settingsFile)).toEqual({ defaultThreadEnvMode: "worktree" });
+    expect(read(home, desktopFile)).toEqual(desktop);
   });
 
   test("keeps T3's sparse copy of an owned setting while T3 is stopped, since a reset and a stripped default look the same", async () => {
@@ -478,6 +493,80 @@ describe("T3 adapter with a running server", () => {
     expect(server.state.tasks.get("hedge:quality-loop")).toMatchObject({ projectId: "project-0", enabled: true });
     await apply(plan("linux", [], [loop]), { home, adapters: [adapter, jobs] });
     expect(server.tags().filter((tag) => tag === "scheduledTasks.upsert")).toHaveLength(1);
+  });
+
+  test("keeps the loop task from before entries on while T3 refuses its replacement in the same project, and turns it off once the replacement is in", async () => {
+    const home = temp.make("home-");
+    mkdirSync(join(home, "app"));
+    const { server, commands, adapter } = setup({ projects: [join(home, "app")] });
+    const once = jobsAdapter({ run: commands.run, engineRoot: engine, t3: adapter.tasks });
+    await apply(plan("linux", [], [{ ...loop, task: { ...loop.task!, project: join(home, "app") } }]), { home, adapters: [adapter, once] });
+    let refused = true;
+    const refusing = async () => {
+      const client = await adapter.tasks();
+      return client && { ...client, upsert: async (task: HedgeTask) => (refused ? Promise.reject(new Error("T3 refused it")) : client.upsert(task)) };
+    };
+    const entries = plan("linux", [], [{ ...loop, id: "quality-loop:app", task: { ...loop.task!, project: "~/app" } }]);
+    const jobs = jobsAdapter({ run: commands.run, engineRoot: engine, t3: refusing });
+    const enabled = () => [...server.state.tasks.values()].filter((task) => task.enabled).map((task) => task.id);
+    const first = await apply(entries, { home, adapters: [adapter, jobs] });
+    expect(enabled()).toEqual(["hedge:quality-loop"]);
+    expect(first.ok).toBe(false);
+    expect(first.findings.map((finding) => finding.id)).toContain("task:quality-loop:app");
+    refused = false;
+    const retry = await apply(entries, { home, adapters: [adapter, jobs] });
+    expect(enabled()).toEqual(["hedge:quality-loop:app"]);
+    expect(retry.ok).toBe(true);
+  });
+
+  test("keeps the loop task from before entries on while T3 refuses its replacement in the project the profile moved it to, and leaves one task on after the retry", async () => {
+    const home = temp.make("home-");
+    mkdirSync(join(home, "app"));
+    mkdirSync(join(home, "web"));
+    const { server, commands, adapter } = setup({ projects: [join(home, "app"), join(home, "web")] });
+    await apply(plan("linux", [], [{ ...loop, task: { ...loop.task!, project: join(home, "app") } }]), { home, adapters: [adapter, jobsAdapter({ run: commands.run, engineRoot: engine, t3: adapter.tasks })] });
+    let refused = true;
+    const refusing = async () => {
+      const client = await adapter.tasks();
+      return client && { ...client, upsert: async (task: HedgeTask) => (refused ? Promise.reject(new Error("T3 refused it")) : client.upsert(task)) };
+    };
+    const moved = plan("linux", [], [{ ...loop, id: "quality-loop:web", task: { ...loop.task!, project: "~/web" } }]);
+    const jobs = jobsAdapter({ run: commands.run, engineRoot: engine, t3: refusing });
+    const enabled = () => [...server.state.tasks.values()].filter((task) => task.enabled).map((task) => task.id);
+    const first = await apply(moved, { home, adapters: [adapter, jobs] });
+    expect(first.ok).toBe(false);
+    expect(enabled()).toEqual(["hedge:quality-loop"]);
+    refused = false;
+    const retry = await apply(moved, { home, adapters: [adapter, jobs] });
+    expect(retry.ok).toBe(true);
+    expect(enabled()).toEqual(["hedge:quality-loop:web"]);
+  });
+
+  test("keeps the loop task from before entries on, and says why, while its entry is left out", async () => {
+    const home = temp.make("home-");
+    mkdirSync(join(home, "app"));
+    const { server, commands, adapter } = setup({ projects: [join(home, "app")] });
+    const jobs = jobsAdapter({ run: commands.run, engineRoot: engine, t3: adapter.tasks });
+    await apply(plan("linux", [], [{ ...loop, task: { ...loop.task!, project: join(home, "app") } }]), { home, adapters: [adapter, jobs] });
+    const leftOut = { ...plan("linux", []), dropped: [{ pack: "pull-requests", item: "job quality-loop:1", reason: "orchestration.loops entry 1 names no project folder", shown: true as const }] };
+    const report = await apply(leftOut, { home, adapters: [adapter, jobs] });
+    expect([...server.state.tasks.values()].filter((task) => task.enabled).map((task) => task.id)).toEqual(["hedge:quality-loop"]);
+    expect(report.findings).toContainEqual({ id: "task:quality-loop", pack: "engine", say: "Hedge keeps the quality-loop task on, because no entry task replaces it: fix the entry that hedge apply leaves out." });
+  });
+
+  test("shows apply red while T3 refuses to turn off the loop task from before entries next to its replacement", async () => {
+    const home = temp.make("home-");
+    mkdirSync(join(home, "app"));
+    const { server, commands, adapter } = setup({ projects: [join(home, "app")] });
+    await apply(plan("linux", [], [{ ...loop, task: { ...loop.task!, project: join(home, "app") } }]), { home, adapters: [adapter, jobsAdapter({ run: commands.run, engineRoot: engine, t3: adapter.tasks })] });
+    const refusing = async () => {
+      const client = await adapter.tasks();
+      return client && { ...client, setEnabled: async () => Promise.reject(new Error("T3 refused it")) };
+    };
+    const report = await apply(plan("linux", [], [{ ...loop, id: "quality-loop:app", task: { ...loop.task!, project: "~/app" } }]), { home, adapters: [adapter, jobsAdapter({ run: commands.run, engineRoot: engine, t3: refusing })] });
+    expect([...server.state.tasks.values()].filter((task) => task.enabled).map((task) => task.id).sort()).toEqual(["hedge:quality-loop", "hedge:quality-loop:app"]);
+    expect(report.ok).toBe(false);
+    expect(report.findings).toContainEqual(expect.objectContaining({ id: "task:quality-loop", say: "Could not turn off the quality-loop task in T3 Code: T3 refused it" }));
   });
 
   test("gives no task client when no server answers", async () => {
@@ -1490,7 +1579,6 @@ describe("T3 adapter guards", () => {
     expect(report.ok).toBe(false);
     expect(report.findings).toEqual([
       { id: "t3:settings", pack: "engine", say: "T3 Code needs these settings: defaultThreadEnvMode, sidebarAutoSettleAfterDays, storageCleanup.", repair: "apply" },
-      { id: `t3:${desktopFile}`, pack: "engine", say: `${desktopFile} needs an update: set updateChannel, updateChannelConfiguredByUser.`, repair: "apply" },
       { id: `t3:project:${project}`, pack: "engine", say: `T3 Code needs the project ${project}.`, repair: "apply" },
     ]);
     expect(linux.findings.map((finding) => finding.id)).toEqual(["t3:cli", "t3:service", "t3:settings", `t3:project:${project}`]);

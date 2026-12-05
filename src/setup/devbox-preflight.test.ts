@@ -10,7 +10,7 @@ import { boxHome, boxMachineFile, engineRoot, fakeMachine, hedgeSetup, lingerFil
 isolateGit();
 const temp = tempDirs();
 
-const unknownLinger = "hedge: systemd's user manager for nora on node-2 does not answer over SSH, and Hedge could not read whether lingering is on there. Run on node-2: sudo loginctl enable-linger nora. That turns lingering on, whatever it is now. When the manager still does not answer, install your system's systemd user-session support on node-2. Then run hedge devbox add node-2 again.";
+const unknownLinger = "hedge: systemd's user manager for nora on node-2 does not answer over SSH, and Hedge could not read whether lingering is on there. Run on node-2: sudo loginctl enable-linger nora. That turns lingering on, whatever it is now. When the manager still does not answer, install your system's systemd user-session support on node-2. Then run hedge machine add node-2 again.";
 const installer = readFileSync(join(engineRoot, "get.sh"), "utf8");
 const installerNeeds = /for\s+tool\s+in\s+([^;]+?)\s*;\s*do\s+has\s+"?\$tool"?\s*\|\|\s*fail/.exec(installer.slice(installer.indexOf('[ "$os" = Linux ]')))?.[1]?.split(/[\s\\]+/).filter(Boolean) ?? [];
 afterEach(() => temp.cleanup());
@@ -91,26 +91,26 @@ describe("hedge devbox add checks the machine before it registers it", () => {
     const result = await add(home, { missing: [tool] });
 
     expect(result.code).toBe(1);
-    expect(result.output.split("\n").at(-1)).toBe(`hedge: node-2 has no ${tool}, which Hedge needs to install. Install it on node-2. Then run hedge devbox add node-2 again.`);
+    expect(result.output.split("\n").at(-1)).toBe(`hedge: node-2 has no ${tool}, which Hedge needs to install. Install it on node-2. Then run hedge machine add node-2 again.`);
     await expectNothingRegistered(home);
   });
 
   test.each<[string, Target, string]>([
-    ["a machine whose processor Hedge cannot install on", { arch: "armv7l" }, "hedge: node-2 runs on armv7l, and Hedge installs only on x86_64 and arm64 machines. Then run hedge devbox add node-2 again."],
+    ["a machine whose processor Hedge cannot install on", { arch: "armv7l" }, "hedge: node-2 runs on armv7l, and Hedge installs only on x86_64 and arm64 machines. Then run hedge machine add node-2 again."],
     ["a Mac", { system: "Darwin" }, "hedge: node-2 runs macOS. Adding a Mac is not built yet."],
     ["a system that is neither Linux nor macOS", { system: "FreeBSD" }, "hedge: node-2 runs FreeBSD. Hedge adds only Linux machines."],
     ["a system whose name is not a plain word", { system: "Linux\u001b[2J" }, "hedge: node-2 runs a system Hedge does not know. Hedge adds only Linux machines."],
-    ["a login as root", { uid: 0 }, "hedge: Hedge logs in to node-2 as root, and Hedge runs as a person's own user. Give node-2 an SSH name that logs in as your user. Then run hedge devbox add node-2 again."],
-    ["a machine without the tools the install needs", { missing: ["sha256sum", "python3"] }, "hedge: node-2 has no sha256sum or python3, which Hedge needs to install. Install them on node-2. Then run hedge devbox add node-2 again."],
-    ["a machine without systemd", { systemd: "none" }, "hedge: node-2 does not run systemd, which T3 Code needs to run as a service there. Then run hedge devbox add node-2 again."],
-    ["a machine whose systemd did not boot", { systemd: "offline" }, "hedge: node-2 does not run systemd, which T3 Code needs to run as a service there. Then run hedge devbox add node-2 again."],
-    ["a machine whose user manager does not answer although lingering is on", { manager: false }, "hedge: systemd's user manager for nora on node-2 does not answer (systemctl --user), so T3 Code cannot run as a service there. Install your system's systemd user-session support on node-2. Then run hedge devbox add node-2 again."],
-    ["a machine whose user manager does not answer over SSH with lingering off", { manager: false, linger: "no" }, "hedge: systemd's user manager for nora on node-2 does not answer over SSH, and lingering is off there. Run on node-2: sudo loginctl enable-linger nora. When the manager still does not answer, install your system's systemd user-session support on node-2. Then run hedge devbox add node-2 again."],
+    ["a login as root", { uid: 0 }, "hedge: Hedge logs in to node-2 as root, and Hedge runs as a person's own user. Give node-2 an SSH name that logs in as your user. Then run hedge machine add node-2 again."],
+    ["a machine without the tools the install needs", { missing: ["sha256sum", "python3"] }, "hedge: node-2 has no sha256sum or python3, which Hedge needs to install. Install them on node-2. Then run hedge machine add node-2 again."],
+    ["a machine without systemd", { systemd: "none" }, "hedge: node-2 does not run systemd, which T3 Code needs to run as a service there. Then run hedge machine add node-2 again."],
+    ["a machine whose systemd did not boot", { systemd: "offline" }, "hedge: node-2 does not run systemd, which T3 Code needs to run as a service there. Then run hedge machine add node-2 again."],
+    ["a machine whose user manager does not answer although lingering is on", { manager: false }, "hedge: systemd's user manager for nora on node-2 does not answer (systemctl --user), so T3 Code cannot run as a service there. Install your system's systemd user-session support on node-2. Then run hedge machine add node-2 again."],
+    ["a machine whose user manager does not answer over SSH with lingering off", { manager: false, linger: "no" }, "hedge: systemd's user manager for nora on node-2 does not answer over SSH, and lingering is off there. Run on node-2: sudo loginctl enable-linger nora. When the manager still does not answer, install your system's systemd user-session support on node-2. Then run hedge machine add node-2 again."],
     ["a machine whose user manager does not answer and whose lingering Hedge cannot read", { manager: false, linger: "unreadable" }, unknownLinger],
     ["a machine whose lingering check fails although it prints no", { manager: false, linger: { prints: "no", code: 1 } }, unknownLinger],
     ["a machine whose lingering check prints more than one answer", { manager: false, linger: { prints: "yes\nno", code: 0 } }, unknownLinger],
-    ["a machine whose login prints a lingering line before the check", { manager: false, banner: "linger=no" }, "hedge: systemd's user manager for nora on node-2 does not answer (systemctl --user), so T3 Code cannot run as a service there. Install your system's systemd user-session support on node-2. Then run hedge devbox add node-2 again."],
-    ["a machine whose login name holds a shell character", { manager: false, linger: "no", user: "DOMAIN\\nora" }, "hedge: systemd's user manager for DOMAIN\\nora on node-2 does not answer over SSH, and lingering is off there. Run on node-2: sudo loginctl enable-linger 'DOMAIN\\nora'. When the manager still does not answer, install your system's systemd user-session support on node-2. Then run hedge devbox add node-2 again."],
+    ["a machine whose login prints a lingering line before the check", { manager: false, banner: "linger=no" }, "hedge: systemd's user manager for nora on node-2 does not answer (systemctl --user), so T3 Code cannot run as a service there. Install your system's systemd user-session support on node-2. Then run hedge machine add node-2 again."],
+    ["a machine whose login name holds a shell character", { manager: false, linger: "no", user: "DOMAIN\\nora" }, "hedge: systemd's user manager for DOMAIN\\nora on node-2 does not answer over SSH, and lingering is off there. Run on node-2: sudo loginctl enable-linger 'DOMAIN\\nora'. When the manager still does not answer, install your system's systemd user-session support on node-2. Then run hedge machine add node-2 again."],
   ])("%s is refused, and nothing is registered", async (_, target, line) => {
     const home = await setUp();
 
@@ -128,7 +128,7 @@ describe("hedge devbox add checks the machine before it registers it", () => {
     const result = await add(home);
 
     expect(result.code).toBe(1);
-    expect(result.output).toEndWith("hedge: node-2 already applies another profile, someone/their-hedge, and Hedge does not replace it. Move ~/.local/share/hedge/profile on node-2 aside to add it to this Hedge. Then run hedge devbox add node-2 again.");
+    expect(result.output).toEndWith("hedge: node-2 already applies another profile, someone/their-hedge, and Hedge does not replace it. Move ~/.local/share/hedge/profile on node-2 aside to add it to this Hedge. Then run hedge machine add node-2 again.");
     await expectNothingRegistered(home);
   });
 

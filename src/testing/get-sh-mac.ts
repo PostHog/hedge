@@ -7,7 +7,7 @@ import type { Sandbox } from "./get-sh.ts";
 type SandboxMaker = (os: "Darwin", options?: { without?: string[] }) => Sandbox;
 type Chip = "apple" | "intel" | "rosetta";
 type DeveloperTools = "installed" | "missing" | "without git";
-type PreviewOptions = { chip?: Chip; tools?: DeveloperTools; gh?: boolean; bun?: boolean };
+type MacOptions = { chip?: Chip; tools?: DeveloperTools; gh?: boolean; bun?: boolean };
 
 export const releases = {
   arm64: { gh: "gh_2.106.0_macOS_arm64", ghSum: "22b2b723dfbc69b6022b1b08604ff51c0db5aa8b6774b4ced1a47b8413a995d6", bun: "bun-darwin-aarch64", bunSum: "c240d7f0ccb90c263a849fcdb09b7ee62630d921348ed6aafda86b9d577bc510" },
@@ -33,7 +33,7 @@ case "$2" in sysctl.proc_translated) ${translated} ;; *) echo "sysctl: unknown o
   --install) ${tools === "missing" ? `echo "xcode-select: note: install requested for command line developer tools"` : `echo 'xcode-select: error: command line tools are already installed, use "Software Update" in System Settings to install updates' >&2; exit 1`} ;;
   *) echo "xcode-select: error: invalid argument '$1'" >&2; exit 1 ;;
 esac`);
-  for (const forbidden of ["brew", "sudo", "installer", "open"]) box.stub(forbidden, `echo "${forbidden}: the Mac preview must not run me" >&2; exit 1`);
+  for (const forbidden of ["brew", "sudo", "installer", "open"]) box.stub(forbidden, `echo "${forbidden}: get.sh on a Mac must not run me" >&2; exit 1`);
   const standins = join(box.root, "standins");
   writeFileSync(standins, "");
   box.stub("shasum", `[ "$1" = -a ] && [ "$2" = 256 ] && [ $# -eq 3 ] || { echo "fake shasum: only -a 256 <file>" >&2; exit 2; }
@@ -71,11 +71,13 @@ export function serveRelease(box: Sandbox, standins: string | undefined, url: st
   box.serve(url, zip);
 }
 
-export function previewBox(sandbox: SandboxMaker, options: PreviewOptions = {}) {
+export function macBox(sandbox: SandboxMaker, options: MacOptions = {}) {
   const { chip = "apple", tools = "installed", gh = true, bun = true } = options;
   const box = sandbox("Darwin", bun ? {} : { without: ["bun"] });
   const { standins } = macTools(box, chip, tools);
   if (gh) box.stub("gh", "exit 0");
+  box.stub("launchctl", `[ "$1" = list ] || { echo "launchctl: this Mac has no launchd fake for $1" >&2; exit 1; }
+printf 'PID\\tStatus\\tLabel\\n'`);
   for (const release of Object.values(releases)) {
     serveRelease(box, standins, ghUrl(release.gh), `${release.gh}/bin/gh`, `#!/bin/sh\necho "gh version 2.106.0 (stand-in for ${release.gh})"\n`, release.ghSum);
     serveRelease(box, standins, bunUrl(release.bun), `${release.bun}/bun`, standInBun, release.bunSum);
@@ -88,6 +90,7 @@ export function launchd(box: Sandbox, options: { failDisable?: string[]; keepRun
   const disabled = join(box.root, "disabled");
   const agents = join(box.home, "Library/LaunchAgents");
   writeFileSync(disabled, "");
+  writeFileSync(loaded, "");
   box.stub("launchctl", `domain="gui/$(id -u)"
 label=\${2##*/}
 case "$1" in

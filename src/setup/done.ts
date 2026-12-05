@@ -142,7 +142,7 @@ export function doneScreen(summary: DoneSummary): string[] {
     "",
     row(machineNames[summary.role], `${summary.packs.length ? summary.packs.join(", ") : "Base only"}. hedge doctor passes.`),
     ...summary.devboxes.map((host) => row("Devbox", `${host}: the same profile, signed in, linked with T3 Code here, and it makes signed commits.`)),
-    ...(summary.devboxes.length ? [] : [row("Devbox", "none. Add one with hedge devbox add <ssh host>.")]),
+    ...(summary.devboxes.length ? [] : [row("Devbox", "none. Add one with hedge machine add <ssh host>.")]),
     row("Profile", `${summary.profileRepo}, private. Change it with hedge packs and hedge set.`),
     row("Runs by itself", summary.runsByItself.length ? summary.runsByItself[0]! : "nothing yet"),
     ...summary.runsByItself.slice(1).map((text) => row("", text)),

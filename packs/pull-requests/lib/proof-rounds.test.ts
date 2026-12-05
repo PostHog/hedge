@@ -1,29 +1,34 @@
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startT3Stub } from "../../base/lib/t3/testing.ts";
-import { cleanFixtures, settings, lookup, checkout, fakeModel, reviewHead, reviewHeadFixed, finishRound, recordingModel, stalledOnQuota, blanks, ledgerDecisions, type Checkout } from "./proof-testing.ts";
+import { cleanFixtures, settings, lookup, checkout, graded, fakeModel, reviewHead, reviewHeadFixed, finishRound, recordingModel, stalledOnQuota, blanks, ledgerDecisions, type Checkout, reviewJson } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
-async function twoRounds(pr: Checkout) {
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...JSON.parse(pr.env.HEDGE_SETTINGS!), "pull-requests.reviewCeiling": 2 });
+async function finishClean(pr: Checkout, round: string) {
+  writeFileSync(join(pr.repository, "findings.md"), "No findings.\n");
+  await pr.hedge("review-finish", "--round", round, "--reviewer", "gpt-6.1-sol", "findings.md");
+}
+
+async function cleanSecondRound(pr: Checkout) {
+  pr.pullRequestState({ body: graded("critical (b)", "high") });
   const head = await pr.commit("feature.txt", "new\n");
-  for (const round of ["1", "2"]) {
-    await pr.hedge("review-start", ...(round === "1" ? ["--scope", "full"] : ["--scope", "fixes", "--base", head]));
-    await finishRound(pr, round);
-  }
+  await pr.hedge("review-start", "--scope", "full");
+  await finishRound(pr, "1");
+  await pr.hedge("review-start", "--scope", "fixes", "--base", head);
+  await finishClean(pr, "2");
   return ["review-start", "--scope", "fixes", "--base", head];
 }
 
 test("a refused newer answer with the same words shows its reason next to the used one, and a fresh plain card starts the round", async () => {
   const pr = await checkout();
-  const third = await twoRounds(pr);
+  const third = await cleanSecondRound(pr);
   const override = () => pr.hedge(...third, "--override", `2026-10-25 "Run one more round"`, "--thread", "thread-1");
   pr.choose("Run one more round");
   expect((await override()).code).toBe(0);
-  await finishRound(pr, "3");
+  await finishClean(pr, "3");
 
   pr.choose("Run one more round", "Run one more review round? [example/product#42](https://github.com/example/product/pull/42): one more read.");
   await expect(override()).rejects.toThrow(`Ask the user again. A newer answer with these words was refused: "Run one more round" answers another question ("Run one more review round? [example/product#42](https://github.com/example/product/pull/42): one more read."). Ask the question that hedge proof printed, which starts "Run one more review round? example/product#42:", with the PR as plain owner/repo#n, not a Markdown link`);
@@ -35,11 +40,11 @@ test("a refused newer answer with the same words shows its reason next to the us
 
 test("an override counts only when the user chose Run one more round in the question tool hedge named; a refusal or a typed message never does", async () => {
   const pr = await checkout();
-  const third = await twoRounds(pr);
-  const question = "Run one more review round? example/product#42: The review budget of 2 reviews is spent.";
+  const third = await cleanSecondRound(pr);
+  const question = "Run one more review round? example/product#42: Round 2 found no bug in production code that the PR introduced, so the review loop stops.";
   const stop = await pr.hedge(...third).catch((error: Error) => error.message);
   expect(stop).toContain(`Question: "${question}" Options: "Run one more round", "Stop here".`);
-  expect(stop).toContain(`--override '<date> "Run one more round"'. When they choose "Stop here":`);
+  expect(stop).toContain(`run this command again with --override '<date> "Run one more round"'`);
   const override = (words: string) => pr.hedge(...third, "--override", `2026-10-25 "${words}"`, "--thread", "thread-1");
 
   pr.choose("Stop here", question);
@@ -154,7 +159,7 @@ test("hedge proof review stops a reviewer stuck on spent quota, exits 4, and kee
   fakeModel(pr, "REVIEWER", "1. [low] feature.txt:1 is fine.\n");
   const retried = await pr.hedge("review", "--single");
   expect(retried.code).toBe(0);
-  expect(JSON.parse(retried.output.split("\n")[0]!)).toMatchObject({ round: 1 });
+  expect(reviewJson(retried.output)).toMatchObject({ round: 1 });
 });
 
 test("a reviewer that drops its stream with a lone reconnect and exits 1 is no quota: hedge retries it once, and a second failure keeps its own cause", async () => {
@@ -279,8 +284,43 @@ test("on the both plan, review is cross-family: the review row reads Claude's co
   pr.env.CLAUDE_CODE_SESSION_ID = undefined;
   await pr.hedge("require", "--repo", "example/product", "--pr", "43", "--none", "--reason", "docs only", "--author", "gpt");
   const claude = recordingModel(pr, "claude", "No findings.");
+  const bin = pr.env.PATH!.split(":")[0]!;
+  const argvDir = join(pr.home, "claude-argv");
+  mkdirSync(argvDir);
+  renameSync(join(bin, "claude"), join(bin, "claude-recorded"));
+  writeFileSync(join(bin, "claude"), `#!/bin/sh\nprintf '%s\\0' "$@" > "$(mktemp "${argvDir}/call-XXXXXX")"\nexec "${bin}/claude-recorded" "$@"\n`, { mode: 0o755 });
   expect((await pr.hedge("review", "--single", "--repo", "example/product", "--pr", "43")).code).toBe(0);
-  expect(claude.calls()).toEqual([expect.stringMatching(/^-p --model review-codex-model --effort high --setting-sources  --strict-mcp-config .* --no-session-persistence --output-format json --tools Read,Grep,Glob --permission-mode dontAsk --add-dir \S+\/\.agents\/skills --add-dir \S+\/43\/reviews\/1$/)]);
+  expect(claude.calls()).toEqual([expect.stringMatching(/(?:^| )-p --model review-codex-model --effort high --setting-sources  --strict-mcp-config .* --no-session-persistence --output-format json --tools Read,Grep,Glob --permission-mode dontAsk --add-dir \S+\/\.agents\/skills --add-dir \S+\/43\/reviews\/1$/)]);
+  const [argv, ...others] = readdirSync(argvDir).map((file) => readFileSync(join(argvDir, file), "utf8").split("\0").slice(0, -1));
+  expect(others).toEqual([]);
+  const option = (name: string) => argv![argv!.indexOf(name) + 1];
+  expect([option("--model"), option("--effort"), option("--setting-sources"), option("--output-format"), option("--tools"), option("--permission-mode")]).toEqual(["review-codex-model", "high", "", "json", "Read,Grep,Glob", "dontAsk"]);
+});
+
+test("a Codex reviewer's session start leaves what changed in Hedge for the next session a person starts", async () => {
+  const pr = await checkout();
+  await pr.commit("feature.txt", "greet the new member\n");
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  mkdirSync(join(pr.home, ".local/state/hedge"), { recursive: true });
+  writeFileSync(join(pr.home, ".local/state/hedge/announced-changelog.md"), "# Changelog\n");
+  const hooks = join(pr.home, ".config/hedge/hooks");
+  mkdirSync(join(hooks, "SessionStart"), { recursive: true });
+  mkdirSync(join(pr.home, ".bun/bin"), { recursive: true });
+  symlinkSync(process.execPath, join(pr.home, ".bun/bin/bun"));
+  for (const file of ["run.sh", "run.ts"]) symlinkSync(join(import.meta.dir, "../../base/hooks", file), join(hooks, file));
+  symlinkSync(join(import.meta.dir, "../../base/hooks/whats-new.ts"), join(hooks, "SessionStart/whats-new.ts"));
+  const dispatcher = join(hooks, "run.sh");
+  const answer = `for arg in "$@"; do [ "$previous" = "-o" ] && echo 'No findings.' > "$arg"; previous="$arg"; done`;
+  writeFileSync(join(pr.env.PATH!.split(":")[0]!, "codex"), `#!/bin/sh\ncat >/dev/null\necho '{"session_id":"lane","source":"startup"}' | HOME="${pr.home}" sh "${dispatcher}" codex SessionStart > "${pr.home}/lane-session-start"\n${answer}\n`, { mode: 0o755 });
+
+  expect((await pr.hedge("review", "--single")).code).toBe(0);
+
+  expect(readFileSync(join(pr.home, "lane-session-start"), "utf8")).toBe("");
+  expect(readFileSync(join(pr.home, ".local/state/hedge/announced-changelog.md"), "utf8")).toBe("# Changelog\n");
+  const { HEDGE_HEADLESS: _, ...unmarked } = process.env;
+  const person = Bun.spawn(["sh", dispatcher, "codex", "SessionStart"], { env: { ...unmarked, HOME: pr.home }, stdin: new Blob(['{"session_id":"person","source":"startup"}']), stdout: "pipe" });
+  const newest = /^### (.+)$/m.exec(readFileSync(join(import.meta.dir, "../../../CHANGELOG.md"), "utf8"))?.[1];
+  expect(await new Response(person.stdout).text()).toContain(`- ${newest}`);
 });
 
 test("on a single plan, the reviewer is a fresh session of that provider, whatever family wrote the PR", async () => {
@@ -291,7 +331,7 @@ test("on a single plan, the reviewer is a fresh session of that provider, whatev
   const claude = recordingModel(pr, "claude", "No findings.");
 
   expect((await pr.hedge("review", "--single")).code).toBe(0);
-  expect(claude.calls()).toEqual([expect.stringMatching(/^-p --model solo-review-model --effort high .*--no-session-persistence/)]);
+  expect(claude.calls()).toEqual([expect.stringMatching(/(?:^| )-p --model solo-review-model --effort high .*--no-session-persistence/)]);
   expect(claude.prompt()).toContain("in a fresh session, apart from the session that wrote it");
   expect(claude.prompt()).not.toContain("model family that did not write it");
 
@@ -390,23 +430,23 @@ test("--thread reads the user's words from the T3 thread through the local T3 se
 
 test("an answer typed by the user never counts, whatever its message id looks like", async () => {
   const pr = await checkout();
-  const third = await twoRounds(pr);
-  pr.say("Run one more round", "Run one more review round? example/product#42: The review budget of 2 reviews is spent.", "message:123");
+  const third = await cleanSecondRound(pr);
+  pr.say("Run one more round", "Run one more review round? example/product#42: Round 2 found no bug in production code that the PR introduced, so the review loop stops.", "message:123");
   await expect(pr.hedge(...third, "--override", `2026-10-25 "Run one more round"`, "--thread", "thread-1")).rejects.toThrow("is a message the user typed");
 });
 
 test("an approval counts only for the PR its question names", async () => {
   const pr = await checkout();
-  const third = await twoRounds(pr);
-  pr.choose("Run one more round", "Run one more review round? example/product#43: The review budget of 2 reviews is spent.");
+  const third = await cleanSecondRound(pr);
+  pr.choose("Run one more round", "Run one more review round? example/product#43: Round 2 found no bug in production code that the PR introduced, so the review loop stops.");
   await expect(pr.hedge(...third, "--override", `2026-10-25 "Run one more round"`, "--thread", "thread-1")).rejects.toThrow("answers another question");
-  pr.choose("Run one more round", "Run one more review round? example/product#420: The review budget of 2 reviews is spent.");
+  pr.choose("Run one more round", "Run one more review round? example/product#420: Round 2 found no bug in production code that the PR introduced, so the review loop stops.");
   await expect(pr.hedge(...third, "--override", `2026-10-25 "Run one more round"`, "--thread", "thread-1")).rejects.toThrow("answers another question");
 });
 
 test("one answer cannot start two rounds of one PR at once, nor one round after another under another spelling of its thread", async () => {
   const pr = await checkout();
-  const third = await twoRounds(pr);
+  const third = await cleanSecondRound(pr);
   const reviewed = await pr.git("rev-parse", "HEAD");
   await pr.commit("feature.txt", "fixed\n");
   pr.choose("Run one more round");
@@ -417,7 +457,7 @@ test("one answer cannot start two rounds of one PR at once, nor one round after 
   expect([existsSync(join(pr.pullRequest, "reviews/3")), existsSync(join(pr.pullRequest, "reviews/final-1"))].filter(Boolean)).toHaveLength(1);
 
   const pr2 = await checkout();
-  const later = await twoRounds(pr2);
+  const later = await cleanSecondRound(pr2);
   pr2.choose("Run one more round");
   expect((await pr2.hedge(...later, ...override("thread-1"))).code).toBe(0);
   await finishRound(pr2, "3");
@@ -470,17 +510,17 @@ test("a finding that quotes the anchor heading hides no later finding from the r
 
 test("a later identical choice for another PR does not hide the user's unused answer for this PR", async () => {
   const pr = await checkout();
-  const third = await twoRounds(pr);
-  pr.choose("Run one more round", "Run one more review round? example/product#42: The review budget of 2 reviews is spent.");
-  pr.choose("Run one more round", "Run one more review round? example/product#43: The review budget of 2 reviews is spent.");
+  const third = await cleanSecondRound(pr);
+  pr.choose("Run one more round", "Run one more review round? example/product#42: Round 2 found no bug in production code that the PR introduced, so the review loop stops.");
+  pr.choose("Run one more round", "Run one more review round? example/product#43: Round 2 found no bug in production code that the PR introduced, so the review loop stops.");
   expect((await pr.hedge(...third, "--override", `2026-10-25 "Run one more round"`, "--thread", "thread-1")).code).toBe(0);
   expect(ledgerDecisions(pr)).toMatchObject([{ class: "review", mark: "👤", where: { message: "request-1:0" } }]);
 });
 
 test("a claim that another start is still writing counts as used", async () => {
   const pr = await checkout();
-  const third = await twoRounds(pr);
-  pr.choose("Run one more round", "Run one more review round? example/product#42: The review budget of 2 reviews is spent.");
+  const third = await cleanSecondRound(pr);
+  pr.choose("Run one more round", "Run one more review round? example/product#42: Round 2 found no bug in production code that the PR introduced, so the review loop stops.");
   const claims = join(pr.home, ".local/state/hedge/proof/claims");
   mkdirSync(claims, { recursive: true });
   writeFileSync(join(claims, `${createHash("sha256").update("mcp:thread-1/request-1:0").digest("hex")}.json`), "");

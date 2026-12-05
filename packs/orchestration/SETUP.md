@@ -12,14 +12,25 @@ Three workflows run by themselves on a schedule and start off:
 `quality-loop`, `signal-loop`, and `pr-digest`. Each runs on one machine only, on
 the first node the profile lists, or on the hub when there is no node.
 While that node is stopped, they do not run; take it out
-with `hedge devbox remove <host>` and they move to the next node. Each needs
+with `hedge machine remove <host>` and they move to the next node. Each needs
 answers:
 
 | Setting | What to ask | Used by |
 | --- | --- | --- |
-| `orchestration.loopProject` | The folder of a repo they already opened in T3 Code on that machine, where the loops and the digest start threads. | All three |
-| `orchestration.qualityArea` | The paths in that repo the loops may change, such as `src/api`. | The two loops |
+| `orchestration.loops` | One entry for each repo the loops improve, as a JSON list. Each entry names the `project`, the folder of a repo they already opened in T3 Code on that machine, and the `qualityArea`, the paths in that repo the loops may change, such as `src/api`. An entry can also name its `criticalPaths`, its `signalSource`, and its `ledger` directory. Each entry needs a ledger of its own: one entry may leave `ledger` out and use `orchestration.loopLedger`. | The two loops |
+| `orchestration.digestProject` | The folder of a repo they already opened in T3 Code on that machine, where the digest starts its thread. | The PR digest |
 | `orchestration.ledgerRepo` | A private repo for the loops' ledger. It records production numbers, so it stays private. | The two loops |
+
+Each entry gets its own nightly tasks, `hedge:quality-loop:<folder>` and
+`hedge:signal-loop:<folder>`, named after the last folder of its project, so
+two entries need two folder names. `hedge apply` leaves out an entry that
+lacks a field, repeats a folder name or shares a ledger, and says why. Hedge
+turns off the tasks of an entry that leaves the list, and turns off the single
+task from before entries once the task of the entry in its project is in T3
+Code. A profile that still sets `orchestration.loopProject`,
+`orchestration.qualityArea`, `orchestration.criticalPaths` and
+`orchestration.signalSource` reads them as one entry, and the PR digest runs
+in that `loopProject`.
 
 On a first setup, recommend them off: they run at night without a person,
 and they need a node and a repo the person works in. A preset can turn them
@@ -27,11 +38,11 @@ on, such as `everything`. With such a preset, `hedge setup --chat` on the hub
 ends with code `2` and one `--set` line for each answer it needs, and
 applies nothing until it has them. So add
 `--workflows quality-loop=off,signal-loop=off,pr-digest=off` to the setup
-command, or, when they want the loops now, ask the three answers before step
+command, or, when they want the loops now, ask the answers before step
 7 and add them as `--set` lines. Once a node runs, turn one on with its answers:
 
 ```sh
-hedge packs --workflows quality-loop=on --set orchestration.loopProject=<folder> --set orchestration.qualityArea=<paths> --set orchestration.ledgerRepo=<owner/name>
+hedge packs --workflows quality-loop=on --set orchestration.loops='[{"project":"<folder>","qualityArea":"<paths>"}]' --set orchestration.ledgerRepo=<owner/name>
 ```
 
 ## Question guard
@@ -105,7 +116,7 @@ The stop passes when any of these holds:
   side chat or a workflow agent step, or was delegated from another machine;
 - the hook runs in a model session that another one started, such as a review
   a lane runs with `codex exec`. The model sessions that Hedge starts (the
-  judge, reviewers, the eval judge, and `hedge context add`) get
+  judge, reviewers, and `hedge context add`) get
   no `T3CODE_THREAD_ID`, so the check never runs in them;
 - any read fails, or the check takes longer than 10 seconds. A check that
   answers after the deadline lets the stop pass, and the hook process exits
@@ -118,7 +129,8 @@ for PreToolUse in Claude and Codex so a quality-loop or signal-loop coordinator
 cannot launch a subthread while paused. The setting
 `orchestration.loopLedger` names the loops' ledger directory, which holds
 `limits.md`, `lanes.md` and `signals.md`. With a context library, it defaults
-to its `quality-loop` directory. Two commands also read it, and `--ledger <dir>`
+to its `quality-loop` directory. A coordinator that a loop entry's nightly task
+starts reads the `ledger` of its entry instead, when the entry has one. Two commands also read it, and `--ledger <dir>`
 names another one:
 
 - `hedge loop check-pause [--ledger <dir>]` exits 0 while the loops run, 1

@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { mergeGate } from "../../guards/hooks/merge-gate.ts";
 import { join } from "node:path";
 import { fold, localLedger, type LedgerEvent } from "./decision-ledger.ts";
-import { threadModeEnv } from "./mode-cli.ts";
-import { checkout, cleanFixtures, graded, heldText, layer, ledgerDecisions, missingAt, reviewHead, settings, type Checkout } from "./proof-testing.ts";
+import { checkout, cleanFixtures, graded, heldText, inMode, inRepoMode, layer, ledgerDecisions, missingAt, reviewHead, settings, verdict, type Checkout } from "./proof-testing.ts";
+import type { Mode } from "./mode.ts";
 
 afterEach(cleanFixtures);
 
@@ -106,7 +106,7 @@ test("a gate run that throws after a pass at the same head is shared, so another
   const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
   const mergeThere = async () => {
     writeFileSync(join(other, ".local/state/hedge/decisions.jsonl"), readFileSync(ledgerFile(pr.home), "utf8"));
-    return mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr merge 42 --repo example/product" }, cwd: "/" }, { home: other, env: { HEDGE_SETTINGS: undefined }, github });
+    return mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home: other, env: { HEDGE_SETTINGS: undefined }, github });
   };
   try {
     expect((await pr.hedge("gate")).code).toBe(0);
@@ -118,27 +118,129 @@ test("a gate run that throws after a pass at the same head is shared, so another
   } finally { rmSync(other, { recursive: true, force: true }); }
 });
 
-test("a gate pass from while autonomy was end lets a merge through only while it is still end, here and on another machine", async () => {
+test("a gate pass from while the mode was auto lets a merge through only while it is still auto, here and on another machine", async () => {
   const pr = await checkout();
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...JSON.parse(pr.env.HEDGE_SETTINGS ?? "{}"), "pull-requests.autonomy": "end" });
+  inMode(pr, "auto");
   await pr.commit("feature.txt", "new\n");
   await reviewHead(pr);
   await pr.hedge("require", "--none", "--reason", "docs only");
   const head = await pr.git("rev-parse", "HEAD");
   const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
-  const mergeOn = (home: string, autonomy: string) => mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr merge 42 --repo example/product" }, cwd: "/" }, { home, env: { HEDGE_SETTINGS: JSON.stringify({ "pull-requests.autonomy": autonomy }) }, github });
+  const mergeOn = (home: string, mode: Mode) => { inRepoMode(home, mode); return mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home, env: { HEDGE_SETTINGS: "{}" }, github }); };
   const other = join(tmpdir(), `merge-gate-end-${process.pid}-${Date.now()}`);
   mkdirSync(join(other, ".local/state/hedge"), { recursive: true });
   try {
     expect((await pr.hedge("gate")).code).toBe(0);
     expect(events(pr.home).filter((event) => event.type === "gate").at(-1)).toEqual(expect.objectContaining({ passed: true, onEnd: true }));
     writeFileSync(join(other, ".local/state/hedge/decisions.jsonl"), readFileSync(ledgerFile(pr.home), "utf8"));
-    writeFileSync(ledgerFile(pr.home), "");
     for (const home of [pr.home, other]) {
-      expect(await mergeOn(home, "end")).toBeUndefined();
-      expect((await mergeOn(home, "ask"))?.hookSpecificOutput.permissionDecisionReason).toContain("nor a pass from while the mode let the agent decide alone, auto or full, once it is supervised again");
+      expect(await mergeOn(home, "auto")).toBeUndefined();
+      expect((await mergeOn(home, "supervised"))?.hookSpecificOutput.permissionDecisionReason).toContain("nor a pass from while the mode let the agent decide alone, auto or full, once it is supervised again");
     }
   } finally { rmSync(other, { recursive: true, force: true }); }
+});
+
+test("a gate run that finds no mode records no failure, so the merge hook still lets the pass at the same head through", async () => {
+  const pr = await checkout();
+  await pr.commit("feature.txt", "new\n");
+  await reviewHead(pr);
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  const head = await pr.git("rev-parse", "HEAD");
+  const other = join(tmpdir(), `merge-gate-nomode-${process.pid}-${Date.now()}`);
+  mkdirSync(join(other, ".local/state/hedge"), { recursive: true });
+  writeFileSync(join(other, ".local/state/hedge/settings.json"), "{}");
+  const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
+  const lane = pr.t3.threads;
+  try {
+    expect((await pr.hedge("gate")).code).toBe(0);
+    pr.t3.threads = async () => { throw new Error("T3 is restarting"); };
+    const stopped = await pr.hedge("gate").then(({ output }) => output, (error: Error) => error.message);
+    expect(stopped).toContain("No mode: the T3 lineage of thread thread-1 could not be read (T3 is restarting)");
+    pr.t3.threads = lane;
+    expect(events(pr.home).filter((event) => event.type === "gate").map((event) => event.passed)).toEqual([true]);
+    writeFileSync(join(other, ".local/state/hedge/decisions.jsonl"), readFileSync(ledgerFile(pr.home), "utf8"));
+    for (const home of [pr.home, other]) expect(await mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home, env: { HEDGE_SETTINGS: undefined }, github })).toBeUndefined();
+  } finally {
+    pr.t3.threads = lane;
+    rmSync(other, { recursive: true, force: true });
+  }
+});
+
+test("a gate run that finds no mode asks no judge, so no failing verdict is thrown away", async () => {
+  const pr = await checkout();
+  pr.pullRequestState({ body: graded("non-critical") });
+  await pr.commit("feature.txt", "new\n");
+  await reviewHead(pr);
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  expect((await pr.hedge("gate")).code).toBe(0);
+  const asked = join(pr.home, "judge-asked");
+  pr.env.HEDGE_PROOF_JUDGE = `cat >/dev/null; touch ${asked}; echo '${verdict({ proof: { verdict: "fail", reason: "No evidence shows the greeting", citations: [] } })}'`;
+  await pr.hedge("require", "--none", "--reason", "docs only, said again");
+  const lane = pr.t3.threads;
+  pr.t3.threads = async () => { throw new Error("T3 is restarting"); };
+  try {
+    const stopped = await pr.hedge("gate").then(({ output }) => output, (error: Error) => error.message);
+    expect(stopped).toContain("No mode: the T3 lineage of thread thread-1 could not be read (T3 is restarting)");
+    expect(existsSync(asked)).toBe(false);
+  } finally { pr.t3.threads = lane; }
+  const failed = await pr.hedge("gate");
+  expect(existsSync(asked)).toBe(true);
+  expect(failed.code).toBe(1);
+  expect(events(pr.home).filter((event) => event.type === "gate").map((event) => event.passed)).toEqual([true, false]);
+});
+
+test("a --wait run without a mode shares its pending failure and keeps it after the wait, so the merge hook refuses the merge", async () => {
+  const pr = await checkout();
+  await pr.commit("feature.txt", "new\n");
+  await reviewHead(pr);
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  const head = await pr.git("rev-parse", "HEAD");
+  const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
+  const lane = pr.t3.threads;
+  try {
+    expect((await pr.hedge("gate")).code).toBe(0);
+    pr.clock.now = new Date(pr.clock.now.getTime() + 60_000);
+    pr.ci([{ name: "test", bucket: "pending" }]);
+    pr.t3.threads = async () => { throw new Error("T3 is restarting"); };
+    pr.panel.onPause = async (ms = 0) => {
+      pr.clock.now = new Date(pr.clock.now.getTime() + ms);
+      pr.ci([{ name: "test", bucket: "pass" }]);
+    };
+    const stopped = await pr.hedge("gate", "--wait", "10").then(({ output }) => output, (error: Error) => error.message);
+    expect(stopped).toContain("No mode: the T3 lineage of thread thread-1 could not be read (T3 is restarting)");
+  } finally { pr.t3.threads = lane; }
+  expect(events(pr.home).filter((event) => event.type === "gate" && event.commit === head).at(-1)).toEqual(expect.objectContaining({ passed: false }));
+  const merge = await mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: undefined }, github });
+  expect(merge?.hookSpecificOutput.permissionDecisionReason).toContain("has not passed at the head of example/product#42");
+});
+
+test("a gate run leaves the last pass standing while it reads T3", async () => {
+  const pr = await checkout();
+  await pr.commit("feature.txt", "new\n");
+  await reviewHead(pr);
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  const head = await pr.git("rev-parse", "HEAD");
+  expect((await pr.hedge("gate")).code).toBe(0);
+  const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
+  const lane = pr.t3.threads;
+  const whileT3Reads: unknown[] = [];
+  pr.t3.threads = async () => {
+    if (!whileT3Reads.length) whileT3Reads.push(await mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: undefined }, github }) ?? "allowed");
+    return lane();
+  };
+  try { expect((await pr.hedge("gate")).code).toBe(0); } finally { pr.t3.threads = lane; }
+  expect(whileT3Reads).toEqual(["allowed"]);
+});
+
+test("a gap recorded while the thread has no mode stores nothing", async () => {
+  const pr = await checkout();
+  const lane = pr.t3.threads;
+  pr.t3.threads = async () => { throw new Error("T3 is restarting"); };
+  try {
+    const stopped = await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No read access").then(({ output }) => output, (error: Error) => error.message);
+    expect(stopped).toContain("No mode: the T3 lineage of thread thread-1 could not be read");
+  } finally { pr.t3.threads = lane; }
+  expect(existsSync(join(pr.home, ".local/state/hedge/proof/example/product/42/gaps/prod-shape.json"))).toBe(false);
 });
 
 test("a gate result in the ledger carries the time its run started, the order the gate runs on this machine keep", async () => {
@@ -165,7 +267,7 @@ test("a pass another machine shares after --wait starts but before it reads CI a
   const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
   const mergeThere = async () => {
     writeFileSync(join(other, ".local/state/hedge/decisions.jsonl"), readFileSync(ledgerFile(pr.home), "utf8"));
-    return mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr merge 42 --repo example/product" }, cwd: "/" }, { home: other, env: { HEDGE_SETTINGS: undefined }, github });
+    return mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home: other, env: { HEDGE_SETTINGS: undefined }, github });
   };
   const start = pr.clock.now.getTime();
   const shared = join(other, "pass-shared");
@@ -196,7 +298,7 @@ test("while --wait waits for CI at a head that passed before, another machine's 
   const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
   const mergeThere = async () => {
     writeFileSync(join(other, ".local/state/hedge/decisions.jsonl"), readFileSync(ledgerFile(pr.home), "utf8"));
-    return mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr merge 42 --repo example/product" }, cwd: "/" }, { home: other, env: { HEDGE_SETTINGS: undefined }, github });
+    return mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home: other, env: { HEDGE_SETTINGS: undefined }, github });
   };
   try {
     expect((await pr.hedge("gate")).code).toBe(0);
@@ -218,13 +320,11 @@ describe("a gate pass, an agent-accepted gap and an agent decision recorded unde
   const modes = ["supervised", "auto", "full"] as const;
   type Mode = (typeof modes)[number];
   const product = { repository: "example/product", pr: 42 };
-  const underMode = (mode: Mode) => JSON.stringify({ ...settings, "pull-requests.mode": mode });
   const reason = "No production read access";
 
   async function startedUnder(mode: Mode, body = graded("non-critical")) {
     const pr = await checkout();
-    pr.env.HEDGE_SETTINGS = underMode(mode);
-    pr.env.HEDGE_SETTINGS = (await threadModeEnv(pr.home, { ...pr.env }, async () => [{ id: "thread-1", title: "thread-1", projectId: "product", status: "idle" }])).HEDGE_SETTINGS;
+    inMode(pr, mode);
     pr.pullRequestState({ body });
     await pr.commit("feature.txt", "new\n");
     await reviewHead(pr);
@@ -236,68 +336,61 @@ describe("a gate pass, an agent-accepted gap and an agent decision recorded unde
     return /\[(d-[0-9a-f]+)\]/.exec(decided.output)![1]!;
   };
 
-  async function checkedUnder(pr: Checkout, head: string, where: "local" | "shared", mode: Mode) {
-    const home = where === "local" ? pr.home : join(pr.home, "other-machine");
+  async function checkedUnder(pr: Checkout, head: string, mode: Mode) {
+    const home = join(pr.home, "other-machine");
     mkdirSync(join(home, ".local/state/hedge"), { recursive: true });
-    writeFileSync(join(home, ".local/state/hedge/settings.json"), underMode(mode));
-    const ledger = readFileSync(ledgerFile(pr.home), "utf8");
-    writeFileSync(ledgerFile(home), where === "local" ? "" : ledger);
+    writeFileSync(join(home, ".local/state/hedge/settings.json"), JSON.stringify(settings));
+    writeFileSync(ledgerFile(home), readFileSync(ledgerFile(pr.home), "utf8"));
+    inRepoMode(home, mode);
     const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
-    try {
-      const denied = await mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr merge 42 --repo example/product" }, cwd: "/" }, { home, env: { HEDGE_SETTINGS: underMode(mode) }, github, deadline: new Promise(() => {}) });
-      return denied?.hookSpecificOutput.permissionDecisionReason ?? "merges";
-    } finally { if (where === "local") writeFileSync(ledgerFile(pr.home), ledger); }
+    const denied = await mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home, env: { HEDGE_SETTINGS: JSON.stringify(settings) }, github, deadline: new Promise(() => {}) });
+    return denied?.hookSpecificOutput.permissionDecisionReason ?? "merges";
   }
 
   async function everyCheck(pr: Checkout, head: string) {
     const answers: Record<string, string> = {};
-    for (const where of ["local", "shared"] as const) for (const mode of modes) answers[`${where} ${mode}`] = await checkedUnder(pr, head, where, mode);
+    for (const mode of modes) answers[mode] = await checkedUnder(pr, head, mode);
     return answers;
   }
 
-  test.each<[Mode, boolean]>([["supervised", false], ["auto", true], ["full", true]])("a gate pass recorded in mode %s, onEnd %p: the hook in mode supervised counts it only when it was recorded there, from the local and the shared record", async (writer, onEnd) => {
+  test.each<[Mode, boolean]>([["supervised", false], ["auto", true], ["full", true]])("a gate pass recorded in mode %s, onEnd %p: the hook in mode supervised counts it only when it was recorded there, as another machine reads the ledger", async (writer, onEnd) => {
     const { pr, head } = await startedUnder(writer);
     await pr.hedge("require", "--none", "--reason", "docs only");
     expect((await pr.hedge("gate")).code).toBe(0);
     const missing = missingAt(product, head);
     expect(await everyCheck(pr, head)).toEqual({
-      "local supervised": onEnd ? missing : "merges", "local auto": "merges", "local full": "merges",
-      "shared supervised": onEnd ? missing : "merges", "shared auto": "merges", "shared full": "merges",
+      supervised: onEnd ? missing : "merges", auto: "merges", full: "merges",
     });
   });
 
-  test.each<Mode>(["auto", "full"])("a gap the agent accepted in mode %s holds the merge in mode auto, merges in mode full, and counts no pass in mode supervised; the local record alone names no kind", async (writer) => {
+  test.each<Mode>(["auto", "full"])("a gap the agent accepted in mode %s holds the merge in mode auto, merges in mode full, and counts no pass in mode supervised, as another machine reads the ledger", async (writer) => {
     const { pr, head } = await startedUnder(writer);
     await pr.hedge("require", "--kinds", "prod-shape");
     await pr.hedge("gap", "--kind", "prod-shape", "--reason", reason);
     const id = await agentGapIn(pr, "prod-shape");
     expect((await pr.hedge("gate")).code).toBe(0);
     const held = heldText(`${layer(product, head)} (🤖 ${id} for prod-shape)`);
-    const heldUnnamed = heldText(`${layer(product, head)} (🤖 ${id})`);
     const missing = missingAt(product, head);
     expect(await everyCheck(pr, head)).toEqual({
-      "local supervised": missing, "local auto": heldUnnamed, "local full": "merges",
-      "shared supervised": missing, "shared auto": held, "shared full": "merges",
+      supervised: missing, auto: held, full: "merges",
     });
   });
 
-  test("a gap the agent accepted in mode auto on a non-critical PR passes the gate a thread in mode supervised reads, and the hook holds it in modes supervised and auto", async () => {
+  test("a gap the agent accepted in mode auto on a non-critical PR passes the gate a thread in mode supervised reads, and the hook holds it in modes supervised and auto, as another machine reads the ledger", async () => {
     const { pr, head } = await startedUnder("auto");
     await pr.hedge("require", "--kinds", "prod-shape");
     await pr.hedge("gap", "--kind", "prod-shape", "--reason", reason);
     const id = await agentGapIn(pr, "prod-shape");
-    pr.env.HEDGE_SETTINGS = underMode("supervised");
+    inMode(pr, "supervised");
     const gate = await pr.hedge("gate");
     expect(gate.code).toBe(0);
     const held = heldText(`${layer(product, head)} (🤖 ${id} for prod-shape)`);
-    const heldUnnamed = heldText(`${layer(product, head)} (🤖 ${id})`);
     expect(await everyCheck(pr, head)).toEqual({
-      "local supervised": heldUnnamed, "local auto": heldUnnamed, "local full": "merges",
-      "shared supervised": held, "shared auto": held, "shared full": "merges",
+      supervised: held, auto: held, full: "merges",
     });
   });
 
-  test("an agent decision recorded after a pass in mode auto is a gap the pass never saw: held in mode auto where the ledger holds it, merged in mode full, and the local record alone does not know it", async () => {
+  test("an agent decision recorded after a pass in mode auto is a gap the pass never saw: held in mode auto where the ledger holds it, merged in mode full, as another machine reads the ledger", async () => {
     const { pr, head } = await startedUnder("auto");
     await pr.hedge("require", "--none", "--reason", "docs only");
     expect((await pr.hedge("gate")).code).toBe(0);
@@ -305,8 +398,7 @@ describe("a gate pass, an agent-accepted gap and an agent decision recorded unde
     const held = heldText(`${layer(product, head)} (🤖 ${id} for live-run)`);
     const missing = missingAt(product, head);
     expect(await everyCheck(pr, head)).toEqual({
-      "local supervised": missing, "local auto": "merges", "local full": "merges",
-      "shared supervised": missing, "shared auto": held, "shared full": "merges",
+      supervised: missing, auto: held, full: "merges",
     });
   });
 });

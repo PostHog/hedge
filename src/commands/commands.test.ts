@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../cli.ts";
 import type { AvailableSource, ProfileFile } from "../pack/types.ts";
@@ -324,6 +324,47 @@ export default {
   });
 });
 
+describe("a profile that turns on a pack with a command named machine", () => {
+  async function withClashingPack() {
+    const machine = await machineWithProfile();
+    const source = join(machine.home, ".local/share/hedge/sources/team");
+    await cachedCheckout(source, { name: "team", repo: "team/packs", ref: "main" });
+    mkdirSync(join(source, "packs/team/commands"), { recursive: true });
+    writeFileSync(join(source, "packs/team/pack.json"), JSON.stringify({ schema: 1, name: "team", summary: "Team rules." }));
+    const ran = join(machine.home, "pack-command-ran");
+    writeFileSync(join(source, "packs/team/commands/machine.ts"), `require("node:fs").writeFileSync(${JSON.stringify(ran)}, "machine");\n`);
+    writeFileSync(join(source, "packs/team/commands/team-tool.ts"), `require("node:fs").writeFileSync(${JSON.stringify(ran)}, "tool");\n`);
+    const dir = join(machine.home, "profile");
+    const file = JSON.parse(readFileSync(join(dir, "hedge.json"), "utf8")) as ProfileFile;
+    writeFileSync(join(dir, "hedge.json"), JSON.stringify({ ...file, sources: [...file.sources, { name: "team", repo: "team/packs", ref: "main" }], packs: [...file.packs, "team"] }, null, 2) + "\n");
+    await spawnGit(dir, "commit", "-qam", "Add team");
+    await spawnGit(dir, "push", "-q");
+    return { ...machine, ran };
+  }
+  const note = "Note: Hedge leaves out the command machine: the team pack ships it, but hedge machine is a command of the engine.";
+
+  test("runs the engine's hedge machine and the pack's other command, and notes the skipped command in hedge doctor and hedge apply", async () => {
+    const { home, ran } = await withClashingPack();
+    expect(await hedge(home, ["machine"])).toMatchObject({ code: 0, output: "No devbox yet.\nAdd one with hedge machine add <ssh host>." });
+    expect(existsSync(ran)).toBe(false);
+    const doctor = await hedge(home, ["doctor"]);
+    const apply = await hedge(home, ["apply", "--dry-run"]);
+    expect(doctor.output.split("\n")).toContain(note);
+    expect(doctor.output).toEndWith("Run hedge apply to fix what Hedge can fix.");
+    expect(apply.code).toBe(0);
+    expect(apply.output.split("\n")).toContain(note);
+    expect(apply.output).toMatch(/\nPreview: \d+ changes to apply\. Nothing was written\.$/);
+    expect((await hedge(home, ["team-tool"])).code).toBe(0);
+    expect(readFileSync(ran, "utf8")).toBe("tool");
+  });
+
+  test("lets hedge packs --remove take the pack out", async () => {
+    const { home, pushed } = await withClashingPack();
+    expect(await hedge(home, ["packs", "--remove", "team"])).toMatchObject({ code: 0 });
+    expect((await pushed()).packs).toEqual(["pull-requests"]);
+  });
+});
+
 describe("hedge packs with a profile that still names an old pack", () => {
   test("adds or removes exactly the name given and saves an old name as written, so removing recovery leaves Hub fully on", async () => {
     const { home, elsewhere, pushed } = await machineWithProfile();
@@ -404,6 +445,9 @@ describe("hedge settings and hedge set", () => {
     for (const [arg, message] of [
       ["pull-requests.reviewCeiling=many", "hedge set: pull-requests.reviewCeiling takes a number"],
       ["nope.key=1", "hedge set: nope.key: no pack has this setting."],
+      ["pull-requests.mode=full", "hedge set: pull-requests.mode: no pack has this setting."],
+      ["pull-requests.repoModes=me/tools=full", "hedge set: pull-requests.repoModes: no pack has this setting."],
+      ["pull-requests.autonomy=end", "hedge set: pull-requests.autonomy: no pack has this setting."],
       ["reviewCeiling", "hedge set: reviewCeiling: write it as pack.key=value"],
     ]) {
       const refused = await hedge(home, ["set", arg!]);
@@ -411,5 +455,40 @@ describe("hedge settings and hedge set", () => {
       expect(refused.output).toStartWith(message!);
     }
     expect((await pushed()).settings).toEqual({ "pull-requests.reviewCeiling": 4, "memory.repo": "me/notes" });
+  });
+
+  test("refuses a mistyped slack.sharedSource and keeps the saved value", async () => {
+    const { home, pushed } = await machineWithProfile({ "slack.sharedSource": "shadow" });
+
+    const refused = await hedge(home, ["set", "slack.sharedSource=shadwo"]);
+
+    expect(refused.code).toBe(2);
+    expect(refused.output).toStartWith("hedge set: slack.sharedSource takes one of off, shadow, on");
+    expect((await pushed()).settings).toEqual({ "slack.sharedSource": "shadow" });
+  });
+
+  test("saves a list of loop entries as JSON, and refuses an entry that misses a field or has one no entry takes", async () => {
+    const { home, pushed } = await machineWithProfile();
+    const loops = [{ project: " ~/code/web ", qualityArea: "src", ledger: "" }, { project: "~/code/api", qualityArea: "lib", signalSource: "Sentry" }];
+    const result = await hedge(home, ["set", `orchestration.loops=${JSON.stringify(loops)}`]);
+    expect(result.code).toBe(0);
+    expect((await pushed()).settings).toEqual({ "orchestration.loops": [{ project: "~/code/web", qualityArea: "src" }, { project: "~/code/api", qualityArea: "lib", signalSource: "Sentry" }] });
+    for (const [value, message] of [
+      ["~/code/web", 'hedge set: orchestration.loops takes a JSON list of entries with text fields, such as [{"project":"<project>","qualityArea":"<qualityArea>"}]'],
+      ['[{"project":"~/code/web"}]', "hedge set: orchestration.loops entry 1 needs qualityArea: Which paths of the repo may the loops change"],
+      ['[{"project":"~/code/web","qualityArea":"src","area":"lib"}]', "hedge set: orchestration.loops entry 1 has the field area, which is not one of project, qualityArea, criticalPaths, signalSource, ledger"],
+      ['[{"project":"~/code/web","qualityArea":3}]', "hedge set: orchestration.loops takes a JSON list of entries with text fields"],
+    ]) {
+      const refused = await hedge(home, ["set", `orchestration.loops=${value}`]);
+      expect(refused.code).toBe(2);
+      expect(refused.output).toStartWith(message!);
+    }
+    expect((await pushed()).settings["orchestration.loops"]).toHaveLength(2);
+  });
+
+  test("saves a digest project that hedge set names, also when it is the one the single loop values already give", async () => {
+    const { home, pushed } = await machineWithProfile({ "orchestration.loopProject": "~/code/app", "orchestration.qualityArea": "src" });
+    expect((await hedge(home, ["set", "orchestration.digestProject=~/code/app"])).code).toBe(0);
+    expect((await pushed()).settings).toEqual({ "orchestration.loopProject": "~/code/app", "orchestration.qualityArea": "src", "orchestration.digestProject": "~/code/app" });
   });
 });

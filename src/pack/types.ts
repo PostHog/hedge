@@ -2,7 +2,8 @@ export type Os = "darwin" | "linux";
 export type MachineRole = "mac" | "devbox" | "linux" | "hub";
 export type AiPlan = "claude" | "codex" | "both";
 export type Audience = "public" | "posthog";
-export type SettingValue = string | number | boolean;
+export type SettingEntry = Record<string, string>;
+export type SettingValue = string | number | boolean | SettingEntry[];
 
 export const needValues = ["gh", "devbox", "always-on devbox", "hub", "coder", "posthog-org"] as const;
 export type Need = (typeof needValues)[number];
@@ -12,7 +13,8 @@ export type Preset = { id: string; name: string; blurb: string; packs: string[];
 export type PackSetting = {
   key: string;
   question: string;
-  type: "string" | "number" | "boolean" | "choice";
+  type: "string" | "number" | "boolean" | "choice" | "entries";
+  fields?: EntryField[];
   default?: SettingValue;
   /** The answer setup preselects for a person by the machine's time zone, before default: the longest prefix of the zone wins, such as "Europe/" for Europe/Berlin. */
   defaultByTimeZone?: Record<string, SettingValue>;
@@ -23,6 +25,8 @@ export type PackSetting = {
   /** The value when the profile sets context.repo and not this setting: {repo} is context.repo and {path} is context.path. It stays off while the profile sets unlessSet. */
   fromContext?: { value: string; unlessSet?: string };
 };
+
+export type EntryField = { key: string; question: string; optional?: true; unique?: true; fallback?: string };
 
 export type Workflow = {
   id: string;
@@ -55,7 +59,7 @@ export type T3Task = {
   project?: string;
 };
 
-/** Limits an item to some machines, plans, or one workflow. An item without a field fits every value. The role solo fits the only machine: it is not a devbox, the Hub pack is off, and the profile lists no devboxes. oncePerHedge keeps the item on one machine: the first node the profile lists, else the hub. */
+/** Limits an item to some machines, plans, or one workflow. An item without a field fits every value. The role solo fits the only machine: it is not a devbox, the Hub pack is off, and the profile lists no devboxes. oncePerHedge keeps the item on one machine: the first Linux node the profile lists, else the hub, else the first member. A member is Linux unless the profile's systems records it as darwin. */
 /** unless: workflows of any pack that the item gives way to: it stays out of the plan while one of them is on. */
 export type Scope = { on?: Os[]; roles?: Array<MachineRole | "solo">; oncePerHedge?: boolean; oncePerFleet?: boolean; notOnHub?: boolean; whenServed?: string; plans?: AiPlan[]; workflow?: string; unless?: string[] };
 
@@ -269,7 +273,7 @@ export type Plan = {
   settings: Record<string, SettingValue>;
   unanswered: PackSetting[];
   ask: PackSetting[];
-  dropped: Array<{ pack: string; item: string; reason: string; check?: string }>;
+  dropped: Array<{ pack: string; item: string; reason: string; check?: string; shown?: true }>;
   repeatedHeadings?: Array<{ pack: string; guide: string; section: string; heading: string; owner: string }>;
 };
 

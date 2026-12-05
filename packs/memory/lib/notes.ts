@@ -1,6 +1,5 @@
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { type Hook, printing, quiet } from "../../base/lib/hook.ts";
 
 export type Provider = "claude" | "codex";
 export type HookInput = { session_id?: string; agent_id?: string; cwd?: string; source?: string; tool_name?: string; tool_input?: unknown };
@@ -59,16 +58,4 @@ export function forgetOldShown(home: string, now = Date.now()) {
 
 export function clip(text: string, limit: number) {
   return text.length <= limit ? text : `${text.slice(0, limit)}\n[… open the file for the rest]`;
-}
-
-export function contextHook(event: string, answer: (input: HookInput, provider: Provider, home: string) => Promise<string | undefined>): Hook {
-  return async (provider, readInput, home) => {
-    if (provider !== "claude" && provider !== "codex") return quiet;
-    try {
-      const context = await answer(JSON.parse(await readInput()) as HookInput, provider, home);
-      return printing(context ? { hookSpecificOutput: { hookEventName: event, additionalContext: context } } : undefined);
-    } catch {
-      return quiet;
-    }
-  };
 }

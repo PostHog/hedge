@@ -132,6 +132,7 @@ fresh_home() {
   chmod 700 "$home/.ssh"
   cat >"$home/.proof/bin/t3" <<'EOF'
 #!/bin/sh
+echo "on PATH: t3 $*" >>"$HOME/.proof/t3-calls"
 case "${1:-}" in
   --version) echo "t3 0.0.0 (hedge-proof stand-in)" ;;
   *) echo "hedge-proof stand-in t3: $* is not part of the proof" >&2; exit 1 ;;
@@ -247,6 +248,30 @@ check_launch_agents() {
   fi
 }
 
+app_launcher() {
+  mkdir -p "$1/.t3/bin"
+  cat >"$1/.t3/bin/t3" <<'EOF'
+#!/bin/sh
+echo "app launcher: ~/.t3/bin/t3 $*" >>"$HOME/.proof/t3-calls"
+case "${1:-}" in
+  --version) echo "t3 0.0.0 (hedge-proof stand-in for the T3 Code app's launcher)" ;;
+  *) echo "hedge-proof stand-in launcher: $* is not part of the proof" >&2; exit 1 ;;
+esac
+EOF
+  chmod 755 "$1/.t3/bin/t3"
+}
+
+without_t3() {
+  rm -f "$home/.proof/bin/t3"
+  ln -s "$installed/.proof/real/gh" "$home/.proof/bin/gh"
+  app_path="$home/.proof/bin:$installed/.bun/bin:$base_path"
+  on_path=$(in_home "$home" env PATH="$app_path" /bin/sh -c 'command -v t3' || true)
+  [ -z "$on_path" ] || fail "$1" "the check's PATH has a t3 at $on_path"
+  note "\$ hedge setup $setup_flags, with no t3 on PATH"
+}
+
+setup_here() { logged "$work/$1" in_home "$home" env PATH="$app_path" /bin/sh -c "'$installed/.local/bin/hedge' setup $setup_flags"; }
+
 check_installed_tools() {
   home=$1
   for dir in .local/bin .bun/bin; do
@@ -268,8 +293,84 @@ check_installed_tools() {
 }
 
 check_t3_app() {
-  fresh_home t3-app
-  note "reserved for the T3 Code app check"
+  installed="$work/home-main"
+  fresh_home t3-app-none
+  without_t3 "no t3 app"
+  code=$(setup_here t3-app-none)
+  note "exit $code"
+  if [ "$code" != 0 ] && grep -q "T3 Code's t3 command is not on PATH. Open the T3 Code app once" "$work/t3-app-none" && [ ! -e "$home/.local/bin/t3" ] && [ ! -L "$home/.local/bin/t3" ] && [ ! -e "$home/.t3" ] && [ ! -L "$home/.t3" ]; then
+    pass "no t3 app" "setup stopped at its first step and said to open the T3 Code app once and put its t3 on PATH (exit $code), and installed no t3"
+  else
+    fail "no t3 app" "expected setup to stop with the line to open the T3 Code app once and install no t3, got exit $code"
+  fi
+}
+
+check_update_track() {
+  home="$work/home-main"
+  path="$home/.local/bin:$home/.bun/bin:$home/.proof/bin:$base_path"
+  app_launcher "$home"
+  : >"$home/.proof/t3-calls"
+  note "a stand-in t3 on PATH and one for the app's launcher at ~/.t3/bin/t3, both writing each call to ~/.proof/t3-calls"
+  note "\$ hedge agent-update, the command of the nightly agent-update job"
+  code=$(logged "$work/agent-update" in_home "$home" env PATH="$path" "$home/.local/bin/hedge" agent-update)
+  note "exit $code"
+  if grep -q 'T3 Code: on a Mac the T3 Code app updates itself, so Hedge skips it.' "$work/agent-update" && [ ! -s "$home/.proof/t3-calls" ]; then
+    pass "nightly job" "hedge agent-update said the T3 Code app updates itself and ran neither t3"
+  else
+    sed 's/^/   called /' "$home/.proof/t3-calls"
+    fail "nightly job" "expected hedge agent-update to say the T3 Code app updates itself and to run no t3"
+  fi
+  desktop="$home/.t3/userdata/desktop-settings.json"
+  record="$home/.config/hedge/t3-settings.json"
+  settings="$home/.t3/userdata/settings.json"
+  if [ ! -e "$desktop" ]; then
+    pass "no app track write" "setup and its reruns wrote no ~/.t3/userdata/desktop-settings.json"
+  else
+    note "desktop-settings.json after setup: $(cat "$desktop")"
+    fail "no app track write" "setup wrote ~/.t3/userdata/desktop-settings.json"
+  fi
+  mkdir -p "$home/.t3/userdata" "$home/.config/hedge"
+  printf '%s\n' '{"updateChannel":"nightly","updateChannelConfiguredByUser":false}' >"$desktop"
+  [ -e "$record" ] || printf '{}\n' >"$record"
+  in_home "$home" env PATH="$path" bun -e 'const file = process.argv[1]; const record = JSON.parse(await Bun.file(file).text()); record[".t3/userdata/desktop-settings.json"] = [{ path: ["updateChannel"], value: "nightly", pack: "engine" }, { path: ["updateChannelConfiguredByUser"], value: true, pack: "engine" }]; await Bun.write(file, JSON.stringify(record, null, 2) + "\n");' "$record"
+  note "a Mac from before this change: the nightly track Hedge set, a user choice it no longer matches, and Hedge's record still owning both"
+  before=$(shasum -a 256 <"$desktop")
+  note "\$ hedge apply"
+  code=$(logged "$work/apply-track" in_home "$home" env PATH="$path" "$home/.local/bin/hedge" apply)
+  note "exit $code"
+  if [ -f "$record" ]; then note "Hedge's record now: $(tr -d ' \n' <"$record")"; else note "Hedge's record is gone"; fi
+  if [ "$code" = 0 ] && [ "$(shasum -a 256 <"$desktop")" = "$before" ] && ! grep -q 'desktop-settings' "$work/apply-track"; then
+    pass "app update track" "hedge apply exited 0 and left the app's track as it was"
+  else
+    note "desktop-settings.json now: $(cat "$desktop")"
+    fail "app update track" "expected hedge apply to exit 0 and leave desktop-settings.json as it was, got exit $code"
+  fi
+  note "\$ hedge apply --adopt .t3/userdata/desktop-settings.json"
+  code=$(logged "$work/adopt-track" in_home "$home" env PATH="$path" "$home/.local/bin/hedge" apply --adopt .t3/userdata/desktop-settings.json)
+  note "exit $code"
+  if [ "$code" = 1 ] && grep -q 'nothing to adopt at .t3/userdata/desktop-settings.json: no part of your profile writes it' "$work/adopt-track" && [ "$(shasum -a 256 <"$desktop")" = "$before" ]; then
+    pass "adopt app track" "hedge apply refused to adopt desktop-settings.json (exit $code) and left it as it was"
+  else
+    fail "adopt app track" "expected hedge apply --adopt to refuse desktop-settings.json with exit 1 and leave it as it was, got exit $code"
+  fi
+  key_state() {
+    set +e
+    in_home "$home" env PATH="$path" bun -e 'let settings; try { settings = JSON.parse(await Bun.file(process.argv[1]).text()); } catch { process.exit(2); } if (settings === null || typeof settings !== "object" || Array.isArray(settings)) process.exit(2); process.exit("defaultThreadEnvMode" in settings ? 0 : 1);' "$settings" >/dev/null 2>&1
+    state=$?
+    set -e
+    case $state in 0) echo present ;; 1) echo absent ;; *) echo unreadable ;; esac
+  }
+  had=$(key_state)
+  note "\$ hedge packs --workflows t3-tuned=off, which drops defaultThreadEnvMode from the profile"
+  code=$(logged "$work/drop-tuned" in_home "$home" env PATH="$path" "$home/.local/bin/hedge" packs --workflows t3-tuned=off)
+  note "exit $code"
+  note "settings.json now: $(tr -d ' \n' <"$settings" 2>/dev/null || echo missing)"
+  now=$(key_state)
+  if [ "$had" = present ] && [ "$code" = 0 ] && [ "$now" = absent ] && [ "$(shasum -a 256 <"$desktop")" = "$before" ]; then
+    pass "settings kept after the migration" "after the apply over the old record, Hedge still owned settings.json: turning t3-tuned off removed defaultThreadEnvMode, and the app's track stayed"
+  else
+    fail "settings kept after the migration" "expected defaultThreadEnvMode in settings.json before, and hedge packs --workflows t3-tuned=off to exit 0 and remove it while the app's track stayed, got the key $had before, exit $code, and the key $now after"
+  fi
 }
 
 claude_stand_in() {
@@ -294,7 +395,7 @@ check_first_run() {
   mv "$accounts/hedge-proof" "$accounts/hedge-proof.main"
   mkdir "$accounts/hedge-proof"
   note "the sandbox account has no profile repo yet, and no codex is on the PATH"
-  first_run="curl -fsSL file://$work/get.sh | HEDGE_MAC_PREVIEW=1 sh -s -- -- --non-interactive --preset everyday"
+  first_run="curl -fsSL file://$work/get.sh | sh -s -- -- --non-interactive --preset everyday"
   note "\$ $first_run"
   code=$(logged "$work/first-run" in_home "$home" sh -c "$first_run")
   note "exit $code"
@@ -345,7 +446,7 @@ engine_git="$work/engine.git"
 git -c safe.directory='*' clone -q --bare --no-local "$source_engine" "$engine_git"
 git --git-dir="$engine_git" update-ref refs/heads/main "$expected"
 git --git-dir="$engine_git" show "main:get.sh" >"$work/get.sh"
-oneliner="curl -fsSL file://$work/get.sh | HEDGE_MAC_PREVIEW=1 sh -s -- -- $setup_flags"
+oneliner="curl -fsSL file://$work/get.sh | sh -s -- -- $setup_flags"
 
 say "A newcomer runs the one-liner, signed out of GitHub"
 fresh_home main
@@ -385,40 +486,49 @@ check_marker "$home" "before the rerun"
 
 say "The one-liner again"
 snapshot "$home" >"$work/before"
+hedge_switches >"$work/switches-before" || die "launchctl print-disabled $domain failed before the rerun."
 note "managed files, without the engine, the profile's Git objects, and the Codex release:"
 grep -v -E '^(launchd |[0-9a-f]{64} )' "$work/before" | grep -v -E '[.]/[.]local/share/hedge/(engine|codex/releases|profile/[.]git/objects)/' | sed 's/^/     /'
 code=$(logged "$work/run3" in_home "$home" sh -c "$oneliner")
 note "exit $code"
 snapshot "$home" >"$work/after"
+hedge_switches >"$work/switches-after" || die "launchctl print-disabled $domain failed after the rerun."
 if [ "$code" != 2 ] || ! only_signins "$work/run3"; then
   fail "rerun" "expected exit 2 with only sign-ins open, got exit $code: $(open_needs "$work/run3" | tr '\n' '|')"
-elif cmp -s "$work/before" "$work/after" && ! grep -q -E '^(create|replace|remove) ' "$work/run3"; then
-  pass "rerun" "exit 2 with only sign-ins open, and the managed files and LaunchAgents stayed as they were"
+elif cmp -s "$work/before" "$work/after" && cmp -s "$work/switches-before" "$work/switches-after" && ! grep -q -E '^(create|replace|remove) ' "$work/run3"; then
+  pass "rerun" "exit 2 with only sign-ins open, and the managed files, loaded LaunchAgents and launchd switches stayed as they were"
 else
   grep -E '^(create|replace|remove) ' "$work/run3" | sed 's/^/   change: /' || true
   diff "$work/before" "$work/after" | sed 's/^/   diff: /' || true
-  fail "rerun" "the rerun changed the managed files or the LaunchAgents"
+  diff "$work/switches-before" "$work/switches-after" | sed 's/^/   switch: /' || true
+  fail "rerun" "the rerun changed the managed files, the LaunchAgents or the launchd switches"
 fi
 check_launch_agents "$home"
 check_marker "$home" "after the rerun"
 
-say "The one-liner without the switch, over Hedge's loaded jobs"
+say "The one-liner on a Mac that ran Fleet, over Hedge's loaded jobs"
+mkdir "$home/.config/fleet"
 plain="curl -fsSL file://$work/get.sh | sh"
+note "made ~/.config/fleet, a folder of an earlier Fleet"
 note "\$ $plain"
-snapshot "$home" >"$work/before-plain"
-hedge_switches >"$work/switches-before-plain" || die "launchctl print-disabled $domain failed before the run without the switch."
+snapshot "$home" >"$work/before-fleet"
+hedge_switches >"$work/switches-before-fleet" || die "launchctl print-disabled $domain failed before the run on a Mac that ran Fleet."
 code=$(logged "$work/run4" in_home "$home" sh -c "$plain")
 note "exit $code"
-snapshot "$home" >"$work/after-plain"
-hedge_switches >"$work/switches-after-plain" || die "launchctl print-disabled $domain failed after the run without the switch."
-if [ "$code" = 1 ] && grep -q 'Hedge runs on cloud boxes, not on a Mac' "$work/run4" && cmp -s "$work/before-plain" "$work/after-plain" && cmp -s "$work/switches-before-plain" "$work/switches-after-plain"; then
-  pass "stop without the switch" "exit 1 with the cloud-boxes stop, and Hedge's files, loaded LaunchAgents and launchd switches stayed as they were"
+snapshot "$home" >"$work/after-fleet"
+hedge_switches >"$work/switches-after-fleet" || die "launchctl print-disabled $domain failed after the run on a Mac that ran Fleet."
+rmdir "$home/.config/fleet"
+if [ "$code" = 1 ] && grep -q 'Hedge does not move an earlier Fleet on a Mac yet' "$work/run4" && cmp -s "$work/before-fleet" "$work/after-fleet" && cmp -s "$work/switches-before-fleet" "$work/switches-after-fleet"; then
+  pass "Fleet stop" "exit 1 with the Fleet stop, and Hedge's files, loaded LaunchAgents and launchd switches stayed as they were"
 else
-  diff "$work/before-plain" "$work/after-plain" | sed 's/^/   diff: /' || true
-  diff "$work/switches-before-plain" "$work/switches-after-plain" | sed 's/^/   switch: /' || true
-  fail "stop without the switch" "expected exit 1 with the cloud-boxes stop and nothing changed, got exit $code"
+  diff "$work/before-fleet" "$work/after-fleet" | sed 's/^/   diff: /' || true
+  diff "$work/switches-before-fleet" "$work/switches-after-fleet" | sed 's/^/   switch: /' || true
+  fail "Fleet stop" "expected exit 1 with the Fleet stop and nothing changed, got exit $code"
 fi
 check_launch_agents "$home"
+
+say "The T3 Code app keeps its own update track"
+check_update_track
 
 say "Reserved checks"
 check_t3_app

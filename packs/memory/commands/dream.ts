@@ -4,6 +4,7 @@ import { modelFor } from "../../base/lib/models.ts";
 import { optionalStringSetting, stringSetting } from "../../base/lib/settings.ts";
 import { launchScratchThread, withT3Session } from "../../base/lib/t3/index.ts";
 import { capture, Coder } from "../../hub/lib/coder.ts";
+import { withoutMacNodes } from "../../hub/lib/hub-transport.ts";
 import { devboxesOf, quote, shellLimitMs } from "../../hub/lib/machine.ts";
 import { modelAnalyst, modelAsk } from "../lib/dream/analyze.ts";
 import { checkerPrompt, checkerSchema, type Verdict } from "../lib/dream/audit.ts";
@@ -29,7 +30,7 @@ await runCommand(() => dreamCommand(Bun.argv.slice(2), {
   now: Date.now,
   print: (text) => void process.stdout.write(text.endsWith("\n") || !text ? text : `${text}\n`),
   say: (line) => console.error(line),
-  peers: () => dreamPeers(stringSetting("hub.alias", env), devboxesOf(env, home), hostname()),
+  peers: () => dreamPeers(stringSetting("hub.alias", env), withoutMacNodes(devboxesOf(env, home), env), hostname()),
   onPeer: (alias, command) => capture(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", alias, `bash -lc ${quote(command)}`], { timeoutMs: shellLimitMs }),
   boxes,
   git: (args) => capture(["git", ...args], { timeoutMs: shellLimitMs }),

@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { artFiles, packGroups, videoFiles } from "../page/cast.ts";
@@ -43,7 +43,6 @@ export async function pageData({ audience, team = [] }: PageOptions): Promise<Pa
   const base = engine.filter((pack) => pack.manifest.name === "base").map((pack) => pack.manifest);
   const teamManifests = team.map((pack) => pack.manifest).filter(shown);
   const manifests = [...base, ...choosablePacks({ presets, packs: engine } as Catalog), ...teamManifests].filter(shown).filter((manifest) => manifest.onSite !== false);
-  const inEveryHedge = new Set(["base", ...presets.map((preset) => preset.hubPacks ?? []).reduce((left, right) => left.filter((name) => right.includes(name)))]);
   const names = new Set(manifests.map((manifest) => manifest.name));
   const aliases = catalogAliases({ packs: [...engine, ...team] });
   const loaded = new Map([...engine, ...team].map((pack) => [pack.manifest.name, pack.manifest]));
@@ -52,11 +51,13 @@ export async function pageData({ audience, team = [] }: PageOptions): Promise<Pa
     return found;
   };
   const holds = (need: Need) => !needPacks[need] || names.has(needPacks[need]!);
+  const runsOnHub = (pack: LoadedPack) => existsSync(join(pack.dir, "SETUP.md")) && readFileSync(join(pack.dir, "SETUP.md"), "utf8").includes("<hub>");
+  const hubRooted = new Set([...needsHubPacks, ...[...engine, ...team].filter(runsOnHub).map((pack) => pack.manifest.name)]);
   const noteOn = (loaded: LoadedPack[], folder: string) => loaded.filter((pack) => existsSync(join(pack.dir, "SETUP.md"))).map((pack) => [pack.manifest.name, `${folder}/packs/${pack.manifest.name}/SETUP.md`]);
   const setupNotes: Record<string, string> = Object.fromEntries([...noteOn(engine, "~/.local/share/hedge/engine"), ...noteOn(team, "~/.local/share/hedge/sources/<source>")]);
   const grouped = packGroups.flatMap((group) => group.packs);
-  const rank = (name: string) => (inEveryHedge.has(name) ? -1 : grouped.includes(name) ? grouped.indexOf(name) : grouped.length);
-  const packs = manifests.toSorted((left, right) => rank(left.name) - rank(right.name)).map((manifest) => pagePack(manifest, holds, [...needed(manifest.requires ?? [])].filter((name) => name !== manifest.name), inEveryHedge.has(manifest.name), setupNotes[manifest.name]));
+  const rank = (name: string) => (name === "base" ? -1 : grouped.includes(name) ? grouped.indexOf(name) : grouped.length);
+  const packs = manifests.toSorted((left, right) => rank(left.name) - rank(right.name)).map((manifest) => pagePack(manifest, holds, [...needed(manifest.requires ?? [])].filter((name) => name !== manifest.name), manifest.name === "base", setupNotes[manifest.name]));
   const used = new Set(packs.flatMap((pack) => pack.workflows.flatMap((workflow) => workflow.needs)));
   const start = presets.find((preset) => preset.id === defaultPreset)!;
   const shownNames = (list: string[]) => list.filter((name) => names.has(name));
@@ -66,7 +67,7 @@ export async function pageData({ audience, team = [] }: PageOptions): Promise<Pa
     teamPacks: shownNames(teamManifests.map((manifest) => manifest.name)),
     startPacks: shownNames(start.packs),
     hubStartPacks: shownNames(start.hubPacks ?? []),
-    needsHubPacks: shownNames(needsHubPacks),
+    needsHubPacks: [...loaded.keys(), ...aliases.keys()].filter((name) => (names.has(name) || packs.some((pack) => pack.requires.includes(name))) && [...needed([name])].some((need) => hubRooted.has(packNamed(aliases, need)))),
     needLabels: Object.fromEntries(Object.entries(needLabels).filter(([need]) => used.has(need as Need))),
   };
 }

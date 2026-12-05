@@ -25,7 +25,7 @@ Every machine keeps working when the hub is down.
    proxy holds `hub.proxyAccounts` of their subscriptions (2 by default),
    `hedge doctor` on the hub shows a `To do:` line with the login command.
    Relay that line; it does not fail setup.
-4. Each node joins when `hedge devbox add` adds it. The hub takes the new
+4. Each node joins when `hedge machine add` adds it. The hub takes the new
    node at its next `hedge update`, or at once when it answers.
 
 ## Provider recovery
@@ -112,7 +112,7 @@ provider recovery never knows that a provider has capacity, and continues nothin
 
 ## What this pack does for you
 
-The hub is the one devbox that looks after your others. A thread on one
-devbox can start work on another. The hub cleans a devbox's disk before it
-fills, and keeps your pack secrets. Every machine keeps working when the hub
-is down.
+The hub is the one Linux machine that stays on and looks after your
+devboxes. A thread on one devbox can start work on another. The hub cleans
+a devbox's disk before it fills, and keeps your pack secrets. Every machine
+keeps working when the hub is down.

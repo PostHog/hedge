@@ -494,9 +494,11 @@ console.log(JSON.stringify({ type: "result", is_error: false, structured_output:
       if (lane === undefined) delete process.env.T3CODE_THREAD_ID; else process.env.T3CODE_THREAD_ID = lane;
     }
     const seen = JSON.parse(readFileSync(seenFile, "utf8")) as { argv: string[]; cwd: string; files: string[]; stdin: string; memory: string; lane: string };
-    expect(seen.argv).toEqual(["-p", "--model", "claude-sonnet", "--effort", "high", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
-      "--disable-slash-commands", "--no-session-persistence", "--tools", "", "--permission-mode", "dontAsk", "--output-format", "json", "--json-schema", seen.argv.at(-1)!]);
-    expect(JSON.parse(seen.argv.at(-1)!).required).toEqual(["path", "text"]);
+    const option = (name: string) => seen.argv[seen.argv.indexOf(name) + 1];
+    expect(seen.argv.filter((_, index) => seen.argv[index] !== "--session-id" && seen.argv[index - 1] !== "--session-id" && seen.argv[index - 1] !== "--json-schema")).toEqual(["-p", "--model", "claude-sonnet", "--effort", "high", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
+      "--disable-slash-commands", "--no-session-persistence", "--tools", "", "--permission-mode", "dontAsk", "--output-format", "json", "--json-schema"]);
+    expect(option("--session-id")).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(JSON.parse(option("--json-schema")!).required).toEqual(["path", "text"]);
     expect(seen.files).toEqual([]);
     expect(seen.cwd.startsWith(`${realpathSync(machine.home)}/.local/state/hedge/context-library/capture-agent/`)).toBe(true);
     expect(existsSync(seen.cwd)).toBe(false);

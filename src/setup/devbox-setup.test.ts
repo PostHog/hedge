@@ -19,7 +19,7 @@ async function nameHub(profile: string) {
 
 describe("hedge setup with a devbox", () => {
   test("asks the settings only a devbox needs once a devbox is added, saves them to the profile before the box applies it, and a run without a person lists them", async () => {
-    const question = "? Which T3 project do the loops and the PR digest run in?";
+    const question = "? Which T3 project does the PR digest run in?";
     const args = ["--preset", "everyday", "--plan", "claude", "--workflows", "pr-digest=on"];
     const alone = temp.make("home-");
     expect((await hedgeSetup(alone, [...args, "--devbox", "skip"], ["", ""], fakeMachine(alone))).output).not.toContain(question);
@@ -30,12 +30,12 @@ describe("hedge setup with a devbox", () => {
     const output = result.output;
     expect(output.indexOf(question)).toBeGreaterThan(output.indexOf("  ✓ node-1"));
     expect(output.indexOf(question)).toBeLessThan(output.indexOf("▶ Install Hedge on node-1"));
-    expect((await pushedAnswers(home)).settings["orchestration.loopProject"]).toBe("~/code/app");
+    expect((await pushedAnswers(home)).settings["orchestration.digestProject"]).toBe("~/code/app");
 
     const later = temp.make("home-");
     const waiting = await hedgeSetup(later, ["--non-interactive", ...args, "--devbox", "node-9"], [], fakeMachine(later));
     expect(waiting.code).toBe(2);
-    expect(waiting.output).toContain("  --set orchestration.loopProject=<value>   Which T3 project do the loops and the PR digest run in?");
+    expect(waiting.output).toContain("  --set orchestration.digestProject=<value>   Which T3 project does the PR digest run in?");
   });
 
   test("goes on to link T3 Code when hedge doctor on the devbox finds only to-dos that wait for the person's sign-ins", async () => {
@@ -58,7 +58,7 @@ describe("hedge setup with a devbox", () => {
 
     rmSync(rejecting);
     expect((await hedgeSetup(home, ["--non-interactive", ...args], [], fakeMachine(home))).code).toBe(0);
-    expect((await pushedAnswers(home)).settings["orchestration.loopProject"]).toBe("~/code/app");
+    expect((await pushedAnswers(home)).settings["orchestration.digestProject"]).toBe("~/code/app");
   });
 
   const devboxArgs = ["--preset", "everyday", "--plan", "claude", "--workflows", "pr-digest=on", "--devbox", "node-1"];
@@ -73,23 +73,23 @@ describe("hedge setup with a devbox", () => {
     const retried = await hedgeSetup(home, devboxArgs, ["~/code/app"], fakeMachine(home));
 
     expect(retried.code).toBe(0);
-    expect((await pushedAnswers(home)).settings).toEqual({ "context.repo": "nora/nora-hedge", "orchestration.loopProject": "~/code/app" });
+    expect((await pushedAnswers(home)).settings).toEqual({ "context.repo": "nora/nora-hedge", "orchestration.digestProject": "~/code/app" });
     expect(await spawnGit(home, "--git-dir", githubRepo(home, "nora/nora-hedge"), "show", "main:about-me.md")).toBe("# Changed on another machine");
   });
 
   test("stops when another machine changes the same devbox setting before the push, and after setup's commit is dropped the same command run again saves this run's answer", async () => {
     const home = temp.make("home-");
     expect((await hedgeSetup(home, devboxArgs, ["", ""], fakeMachine(home))).code).toBe(130);
-    await changeOnFirstCommit(home, 'profile.settings = { ...profile.settings, "orchestration.loopProject": value };');
+    await changeOnFirstCommit(home, 'profile.settings = { ...profile.settings, "orchestration.digestProject": value };');
 
     const stopped = await hedgeSetup(home, devboxArgs, ["~/code/app"], fakeMachine(home));
 
     expect(stopped.code).toBe(1);
     expect(stopped.output).toContain(`hedge: another machine pushed to your profile before setup could.`);
-    expect((await pushedAnswers(home)).settings).toEqual({ "context.repo": "nora/nora-hedge", "orchestration.loopProject": "after" });
+    expect((await pushedAnswers(home)).settings).toEqual({ "context.repo": "nora/nora-hedge", "orchestration.digestProject": "after" });
     await spawnGit(profilePath(home), "reset", "-q", "--keep", "@{upstream}");
     expect((await hedgeSetup(home, devboxArgs, ["~/code/app"], fakeMachine(home))).code).toBe(0);
-    expect((await pushedAnswers(home)).settings).toEqual({ "context.repo": "nora/nora-hedge", "orchestration.loopProject": "~/code/app" });
+    expect((await pushedAnswers(home)).settings).toEqual({ "context.repo": "nora/nora-hedge", "orchestration.digestProject": "~/code/app" });
   });
 
   test("a checkout with an unrelated staged file that diverged from origin gets advice that lets the same command run again save the devbox setting", async () => {
@@ -114,7 +114,7 @@ describe("hedge setup with a devbox", () => {
     await spawnGit(dir, "pull", "-q", "--rebase");
     const rerun = await hedgeSetup(home, devboxArgs, ["~/code/app"], fakeMachine(home));
     expect(rerun.code).toBe(0);
-    expect((await pushedAnswers(home)).settings).toEqual({ "context.repo": "nora/nora-hedge", "orchestration.loopProject": "~/code/app" });
+    expect((await pushedAnswers(home)).settings).toEqual({ "context.repo": "nora/nora-hedge", "orchestration.digestProject": "~/code/app" });
     const onOrigin = (path: string) => spawnGit(home, "--git-dir", githubRepo(home, "nora/nora-hedge"), "show", `main:${path}`);
     expect([await onOrigin("about-me.md"), await onOrigin("README.md")]).toEqual(["# Changed on another machine", "# Changed here"]);
   });

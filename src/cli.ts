@@ -32,7 +32,7 @@ import { bunScript } from "./runner/bun.ts";
 import { trackCommand } from "./usage/usage.ts";
 import { asHedge } from "./reconciler/engine-command.ts";
 import { adoptLegacyEnv, customFleetEngine, fleetNotice, inAnyLegacyPath, isOldJob, profileFile, renamedPath, underLegacyPath, withLegacyNames } from "./legacy.ts";
-import { getShOn, hedgeOnMac, noProfile } from "./mac-preview.ts";
+import { loopbackBypass } from "./adapters/provider-config/proxy-route.ts";
 import { importFleet, isCopyOf } from "./import-fleet.ts";
 import { fleetAdapter, type FleetAdapter } from "./adapters/fleet/adapter.ts";
 
@@ -58,9 +58,11 @@ const usage = `Hedge: one setup for T3 Code, agents, and your workflows
   hedge settings     List the settings of your packs
   hedge set [--set] <pack.key=value>...
                      Change settings
+  hedge machine [add|remove <ssh host>]
+                     List the machines you added, add a Linux machine over SSH, or remove one
   hedge devbox [add|remove <ssh host>]
-                     List your devboxes, make an SSH host one, or remove one you replaced
-  hedge devbox address
+                     The same as hedge machine
+  hedge machine address
                      Print this machine's T3 Connect address
   hedge hub here [<ssh name>]
                      Make this machine the hub of your profile
@@ -76,7 +78,7 @@ const usage = `Hedge: one setup for T3 Code, agents, and your workflows
   hedge <command>    Run a command that one of your packs ships`;
 
 const changes = { packs: packsCommand, settings: settingsCommand, set: setCommand };
-export const builtins: Record<string, string[]> = { apply: [], doctor: [], update: [], packs: [], settings: [], set: [], hub: ["here", "status"], devbox: ["add", "remove", "address"], run: [], credential: [], setup: [], triage: [] };
+export const builtins: Record<string, string[]> = { apply: [], doctor: [], update: [], packs: [], settings: [], set: [], hub: ["here", "status"], devbox: ["add", "remove", "address"], machine: ["add", "remove", "address"], run: [], credential: [], setup: [], triage: [] };
 
 
 export async function main(argv: string[], options: CliOptions): Promise<number> {
@@ -93,7 +95,7 @@ export async function main(argv: string[], options: CliOptions): Promise<number>
     if (command === "update") return await runUpdate(rest, options);
     if (command === "refresh") return await runRefresh(rest, options);
     if (Object.hasOwn(changes, command) || command === "hub") return await change(command as keyof typeof changes | "hub", rest, options);
-    if (command === "devbox") return await devbox(rest, options);
+    if (command === "devbox" || command === "machine") return await devbox(command, rest, options);
     if (command === "run") return await runItem(rest, options);
     if (command === "credential") return await credential(rest, options);
     if (command === "setup") return await runSetup(rest, options);
@@ -113,6 +115,8 @@ function inert(argv: string[], options: CliOptions) {
   (options.fail ?? options.print)(fleetNotice(options.platform));
   return isOldJob(argv) ? 0 : 1;
 }
+
+const noProfile = (other: string) => `no profile on this machine. Run get.sh, or ${other}.`;
 
 async function bringOverFleet(options: CliOptions) {
   for (const line of await importFleet(options.home)) options.print(`Hedge: ${line}.`);
@@ -175,7 +179,7 @@ async function triage(args: string[], options: CliOptions) {
     return lines;
   };
   try {
-    return await triageCommand(args, { home: options.home, engineRoot: options.engineRoot, platform: options.platform, terminal: options.terminal ?? { ...ttyTerminal(), print: options.print }, capture: options.capture ?? spawnRunner, hostname: (options.hostname ?? hostname)(), doctor });
+    return await triageCommand(args, { home: options.home, engineRoot: options.engineRoot, platform: options.platform, terminal: options.terminal ?? { ...ttyTerminal(), print: options.print }, capture: options.capture ?? spawnRunner, hostname: (options.hostname ?? hostname)(), env: options.env ?? {}, ...(options.clock ? { now: new Date(options.clock.now()) } : {}), doctor });
   } catch (error) {
     if (!(error instanceof FlagError)) throw error;
     options.print(`hedge triage: ${error.message}`);
@@ -217,16 +221,16 @@ async function reconcile(command: "apply" | "doctor", args: string[], options: C
   return report.ok ? 0 : 1;
 }
 
-async function devbox(args: string[], options: CliOptions) {
+async function devbox(command: string, args: string[], options: CliOptions) {
   const terminal = options.terminal ?? { ...ttyTerminal(), print: options.print };
   const machine = { ...realMachine, ...options.setup?.machine };
   if (asksAddress(args)) return await printAddress({ terminal, machine });
   const { plan } = await loadPlan(options, undefined, { fetch: false });
   try {
-    return await devboxCommand(args, { home: options.home, terminal, machine, machineFile: plan.machine, plan });
+    return await devboxCommand(args, { home: options.home, terminal, machine, machineFile: plan.machine, plan, typed: command });
   } catch (error) {
     if (!(error instanceof FlagError)) throw error;
-    options.print(`hedge devbox: ${error.message}`);
+    options.print(`hedge ${command}: ${error.message}`);
     return 2;
   }
 }
@@ -267,19 +271,8 @@ const asksHelp = (args: string[]) => args.length === 1 && (args[0] === "--help" 
 
 async function runUpdate(args: string[], options: CliOptions) {
   if (args.length) return options.print("Usage: hedge update"), asksHelp(args) ? 0 : 2;
-  if (options.platform !== "darwin") return updateEngine(options);
-  const code = await updateEngine(options).catch((error: unknown) => {
-    if (!(error instanceof Error)) throw error;
-    (options.fail ?? options.print)(`hedge: ${error.message}`);
-    return 1;
-  });
-  if (code !== 0) options.print(hedgeOnMac);
-  return code;
-}
-
-async function updateEngine(options: CliOptions) {
   const machine = await loadMachine(options.home);
-  if (!machine?.profileDir) throw new Error(noProfile(options.platform, "hedge apply --profile <dir>"));
+  if (!machine?.profileDir) throw new Error(noProfile("hedge apply --profile <dir>"));
   const profileDir = hedgeProfile(options, machine.profileDir);
   const profile = await loadProfile(profileDir);
   return update({
@@ -287,7 +280,6 @@ async function updateEngine(options: CliOptions) {
     engineDir: options.engineRoot,
     profileDir,
     engine: profile.engine,
-    platform: options.platform,
     print: options.print,
     runApply: () => Bun.spawn(["sh", join(options.engineRoot, "hedge"), "apply", "--profile", profileDir], { stdio: ["inherit", "inherit", "inherit"], env: { ...Bun.env, HOME: options.home } }).exited,
   });
@@ -296,7 +288,7 @@ async function updateEngine(options: CliOptions) {
 async function runRefresh(args: string[], options: CliOptions) {
   if (args.length) return options.print("Usage: hedge refresh"), 2;
   const machine = await loadMachine(options.home);
-  if (!machine?.profileDir) throw new Error(noProfile(options.platform, "hedge apply --profile <dir>"));
+  if (!machine?.profileDir) throw new Error(noProfile("hedge apply --profile <dir>"));
   const profileDir = hedgeProfile(options, machine.profileDir);
   const profile = await loadProfile(profileDir);
   const applyFiles = async (moved: FetchedSource[]) => {
@@ -517,8 +509,8 @@ async function inPack(plan: Plan, loaded: LoadedPack, options: CliOptions, work:
   finally { assign(saved); }
 }
 
-export function packEnvironment(plan: Plan, options: Pick<CliOptions, "home" | "engineRoot">): Record<string, string | undefined> {
-  return withLegacyNames({ HOME: options.home, HEDGE_ENGINE_DIR: options.engineRoot, HEDGE_PROFILE_DIR: plan.machine.profileDir, HEDGE_SETTINGS: JSON.stringify(plan.settings), HEDGE_MODELS: JSON.stringify(plan.models), HEDGE_PLAN: plan.ai, HEDGE_HANDLERS: JSON.stringify(handlerPaths(plan)), HEDGE_HANDLER_SUBCOMMANDS: JSON.stringify(handlerSubcommands(plan)) });
+export function packEnvironment(plan: Plan, options: Pick<CliOptions, "home" | "engineRoot" | "env">): Record<string, string | undefined> {
+  return withLegacyNames({ ...loopbackBypass(options.env ?? Bun.env), HOME: options.home, HEDGE_ENGINE_DIR: options.engineRoot, HEDGE_PROFILE_DIR: plan.machine.profileDir, HEDGE_SETTINGS: JSON.stringify(plan.settings), HEDGE_MODELS: JSON.stringify(plan.models), HEDGE_PLAN: plan.ai, HEDGE_HANDLERS: JSON.stringify(handlerPaths(plan)), HEDGE_HANDLER_SUBCOMMANDS: JSON.stringify(handlerSubcommands(plan)) });
 }
 
 function handlerPaths(plan: Plan) {
@@ -537,13 +529,17 @@ function hedgeProfile(options: CliOptions, dir: string): string {
   return selected;
 }
 
+const noFleetMoveOnMac = "Hedge does not move an earlier Fleet on a Mac yet";
+
 function refuseLinkedProfile(dir: string, platform: NodeJS.Platform) {
-  if (inAnyLegacyPath(profileFile(dir))) throw new Error(`${profileFile(dir)} is in a Fleet path from before the rename, so Hedge does not use it. Make it a file of its own in ${dir}, or run ${getShOn(platform)} to copy the profile.`);
+  const fix = platform === "darwin" ? `${noFleetMoveOnMac}, so make it a file of its own in ${dir}.` : `Make it a file of its own in ${dir}, or run get.sh to copy the profile.`;
+  if (inAnyLegacyPath(profileFile(dir))) throw new Error(`${profileFile(dir)} is in a Fleet path from before the rename, so Hedge does not use it. ${fix}`);
 }
 
 function hedgeCopy({ home, platform }: CliOptions, dir: string): string {
   const copy = renamedPath(home, dir);
-  if (!copy || underLegacyPath(home, copy) || !existsSync(profileFile(copy)) || inAnyLegacyPath(profileFile(copy)) || !isCopyOf(dir, copy)) throw new Error(`${dir} is in a Fleet path from before the rename, so Hedge does not use it. Run ${getShOn(platform)} to copy it, or pass --profile with a profile outside the Fleet paths.`);
+  const fix = platform === "darwin" ? `${noFleetMoveOnMac}, so pass --profile with a profile outside the Fleet paths.` : "Run get.sh to copy it, or pass --profile with a profile outside the Fleet paths.";
+  if (!copy || underLegacyPath(home, copy) || !existsSync(profileFile(copy)) || inAnyLegacyPath(profileFile(copy)) || !isCopyOf(dir, copy)) throw new Error(`${dir} is in a Fleet path from before the rename, so Hedge does not use it. ${fix}`);
   return copy;
 }
 
@@ -552,7 +548,7 @@ async function loadPlan(options: CliOptions, profileFlag: string | undefined, mo
   const saved = await loadMachine(options.home);
   const inherited = mode.inherit && !profileFlag ? options.env?.HEDGE_PROFILE_DIR : undefined;
   const given = profileFlag ? resolvePath(profileFlag) : inherited ? resolvePath(inherited) : saved?.profileDir;
-  if (!given) throw new Error(noProfile(options.platform, "pass --profile <dir>"));
+  if (!given) throw new Error(noProfile("pass --profile <dir>"));
   const profileDir = hedgeProfile(options, given);
   const machine: KnownMachine = { ...thisMachine(saved, options.platform, options.env ?? {}, (options.hostname ?? hostname)()), profileDir };
   if (mode.pull) await pullProfile(profileDir), refuseLinkedProfile(profileDir, options.platform);

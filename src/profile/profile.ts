@@ -3,6 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { KnownMachine, MachineFile, MachineRole, Os, PackManifest, Profile, ProfileFile, SourceRef } from "../pack/types.ts";
+import { isEntryList } from "../pack/entries.ts";
 import { configEntryProblem, isModelRow } from "../pack/manifest.ts";
 import { sourceName } from "../pack/sources.ts";
 import { withoutCredentials } from "../credentials.ts";
@@ -18,9 +19,14 @@ export async function loadProfile(dir: string): Promise<Profile> {
   const path = profileFile(dir);
   const file = await readJson(path);
   if (!file) throw new ProfileError(`${path}: missing`);
-  const profile = checkProfile(withPicksOn({ ...file, workflows: file.workflows ?? {}, settings: file.settings ?? {}, sources: file.sources ?? [] }), path);
+  const profile = profileFrom(file, dir);
   const aboutMe = Bun.file(join(dir, "about-me.md"));
-  return { ...profile, sources: followCurrentDefaults(profile.sources), dir, ...((await aboutMe.exists()) ? { aboutMe: await aboutMe.text() } : {}) };
+  return (await aboutMe.exists()) ? { ...profile, aboutMe: await aboutMe.text() } : profile;
+}
+
+export function profileFrom(file: Record<string, unknown>, dir: string): Profile {
+  const profile = checkProfile(withPicksOn({ ...file, workflows: file.workflows ?? {}, settings: file.settings ?? {}, sources: file.sources ?? [] }), profileFile(dir));
+  return { ...profile, sources: followCurrentDefaults(profile.sources), dir };
 }
 
 /** Takes what other machines pushed before a change here, so the change lands on top of theirs. A profile without a remote has nothing to take. */
@@ -67,8 +73,14 @@ export async function saveAnswers(dir: string, answers: Partial<ProfileFile>, op
     const committed = await run(dir, "git", "commit", "-q", "-m", "Save Hedge answers", "--", name);
     if (!committed.ok) throw new ProfileError(`${dir}: could not commit answers: ${committed.stderr}`);
   }
-  if (options.push) await push(dir);
+  if (options.push) await pushProfile(dir);
   return changed.code === 1;
+}
+
+export function hubHolder(profile: Pick<ProfileFile, "hub" | "packs" | "settings">) {
+  if (profile.hub) return profile.hub;
+  const alias = profile.packs?.includes("hub") ? profile.settings?.["hub.alias"] : undefined;
+  return typeof alias === "string" ? alias : undefined;
 }
 
 const bringUpToDate = (dir: string, committed: boolean) => `Commit or discard the changes in ${dir} that are not committed. Bring it up to date with git -C ${dir} pull --rebase${committed ? ", or drop setup's commit" : ""}, then run the same hedge setup command again.`;
@@ -76,6 +88,8 @@ const bringUpToDate = (dir: string, committed: boolean) => `Commit or discard th
 export const divergedFromOrigin = (dir: string) => `${bothChanged(dir, "origin")} ${bringUpToDate(dir, false)}`;
 
 export const pushedFirst = (dir: string, committed: boolean) => `another machine pushed to your profile before setup could. ${bringUpToDate(dir, committed)}`;
+
+export const pullAnswers = (dir: string, answers: Partial<ProfileFile>) => pullUnder(dir, profileFile(dir), answers);
 
 async function pullUnder(dir: string, path: string, answers: Partial<ProfileFile>) {
   const before = await readJson(path);
@@ -91,7 +105,7 @@ export function bothChanged(dir: string, other: string) {
 
 export type GitRunner = (args: string[]) => Promise<{ ok: boolean; output: string }>;
 
-const defaultGit = (dir: string): GitRunner => async (args) => {
+export const defaultGit = (dir: string): GitRunner => async (args) => {
   const result = await run(dir, "git", ...args);
   return { ok: result.ok, output: result.ok ? result.stdout : result.stderr || result.stdout };
 };
@@ -107,7 +121,7 @@ export async function rebaseNonProfileChanges(dir: string, remoteRef?: string, g
   return false;
 }
 
-async function push(dir: string) {
+export async function pushProfile(dir: string) {
   const pushed = await run(dir, "git", "push", "-q");
   if (pushed.ok) return;
   if (!pushedBehind(pushed.stderr)) throw pushFailed(dir, pushed.stderr);
@@ -215,6 +229,12 @@ export function kindOf(os: Os, coder: true | undefined, member: boolean): Exclud
 
 export const isMember = (profile: Pick<Profile, "devboxes">, machine: MachineFile) => machine.name !== undefined && Boolean(profile.devboxes?.includes(machine.name));
 
+export const isMacMember = (profile: Pick<ProfileFile, "hub" | "devboxes" | "systems">, name: string) => name !== profile.hub && Boolean(profile.devboxes?.includes(name)) && profile.systems?.[name] === "darwin";
+
+export const linuxMembers = (profile: Pick<ProfileFile, "hub" | "devboxes" | "systems">) => (profile.devboxes ?? []).filter((name) => !isMacMember(profile, name));
+
+export const macNodeHub = (profile: Pick<ProfileFile, "hub" | "devboxes" | "systems">, name: string | undefined) => (name !== undefined && isMacMember(profile, name) ? profile.hub : undefined);
+
 export const isTheHub = (profile: Pick<Profile, "hub">, machine: { role?: unknown; name?: unknown }) => (profile.hub === undefined ? machine.role === "hub" : machine.name === profile.hub);
 
 export function placedMachine(machine: KnownMachine, profile: Pick<Profile, "hub" | "devboxes">): KnownMachine {
@@ -264,7 +284,7 @@ function checkProfile(file: Record<string, unknown>, path: string): ProfileFile 
     if (!sourceName.test(source.name)) fail(`source name ${JSON.stringify(source.name)} must be lowercase words joined by dashes`);
     if (source.repo.startsWith("-") || source.ref.startsWith("-")) fail(`source ${source.name}: repo and ref must not start with -`);
   }
-  if (!isRecord(file.settings) || !Object.values(file.settings).every((value) => ["string", "number", "boolean"].includes(typeof value))) fail("settings must map keys to text, numbers, or true and false");
+  if (!isRecord(file.settings) || !Object.values(file.settings).every((value) => ["string", "number", "boolean"].includes(typeof value) || isEntryList(value))) fail("settings must map keys to text, numbers, true and false, or lists of entries with text fields");
   if (!isRecord(file.workflows) || !Object.values(file.workflows).every((value) => typeof value === "boolean")) fail("workflows must map ids to true or false");
   if (file.migrations !== undefined && !(Array.isArray(file.migrations) && file.migrations.every((item) => typeof item === "string"))) fail("migrations must list names");
   if (file.hub !== undefined && !(typeof file.hub === "string" && validHost(file.hub))) fail("hub must be the SSH name of a machine");
@@ -281,7 +301,7 @@ function checkProfile(file: Record<string, unknown>, path: string): ProfileFile 
   return file as ProfileFile;
 }
 
-function checkMachine(file: Record<string, unknown>, path: string): MachineFile {
+export function checkMachine(file: Record<string, unknown>, path: string): MachineFile {
   const fail = (message: string): never => {
     throw new ProfileError(`${path}: ${message}`);
   };

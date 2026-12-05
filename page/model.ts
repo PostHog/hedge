@@ -29,6 +29,8 @@ export const promptLabels = {
 
 export const noPack = "none";
 
+export const macLine = "Where Hedge runs: this Mac";
+
 export const listed = (words: string[]) => (words.length < 3 ? words.join(" and ") : `${words.slice(0, -1).join(", ")}, and ${words.at(-1)}`);
 
 export function promptData(data: PromptData): PromptData {
@@ -82,6 +84,7 @@ export function startPrompt(data: PromptData, start: Start) {
   const { first, later } = setupSplit(data, start);
   return [
     `Set up Hedge with me. Read https://raw.githubusercontent.com/${data.engineRepo}/main/SETUP.md and follow it step by step.`,
+    macLine,
     "",
     promptLabels.intro,
     `- ${promptLabels.firstPacks}: ${first.join(", ") || noPack}`,
@@ -95,10 +98,21 @@ export const startStatus = (data: PromptData, start: Start) => {
   return `The prompt now sets up ${titles.length ? listed(titles) : "no pack"} first.`;
 };
 
+export const installLine = (engineRepo: string) => `curl -fsSL https://raw.githubusercontent.com/${engineRepo}/main/get.sh | sh`;
+
 export const installCommand = (selected: string[]) => `hedge packs ${selected.map((name) => `--add ${name}`).join(" ")}`;
 
-function findHub(guide: string, notes: boolean) {
-  return `Find my hub. List my cloud boxes as step 1 of ${guide} does, and run \`hedge hub status\` over SSH on each one that runs, until one names the hub. Do not ask a \`hedge\` on this Mac: an earlier setup can leave one here. The name after "The hub:" is the SSH name of the hub. ${notes ? "In each SSH command of a note, put that whole name in place of the host that holds `<hub>`. " : ""}When every box prints "The hub: not named", or no box runs Hedge, I have no hub yet. Tell me, and offer to set one up first with steps 5, 7, and 9 of ${guide}. To make a box that already runs Hedge the hub, skip step 5 for it.`;
+function findWhere(data: PromptData, named: string[], guide: string, notes: boolean) {
+  const hubOnly = named.filter((name) => data.needsHubPacks.includes(name));
+  const titles = listed(hubOnly.map((name) => data.packs.find((pack) => pack.name === name)?.title ?? name));
+  return [
+    "Find where my Hedge runs. Run `hedge hub status` here.",
+    `When it names a hub, the name after "The hub:" is the SSH name of the hub. Run each command of this prompt on the hub over SSH, or here when this machine is the hub.${notes ? " In each SSH command of a note, put that whole name in place of the host that holds `<hub>`." : ""}`,
+    `When it prints "The hub: not named." or "no profile on this machine", or \`hedge\` is not found, ask me where my Hedge runs: on this machine, on another machine that I reach over SSH, such as my hub or a Linux VM, or nowhere yet. When it runs here and this machine printed "The hub: not named.", run each command of this prompt here, without SSH. For another machine, ask me for its SSH name, and run \`hedge hub status\` there over SSH. When that names a hub, use the hub as above. When it prints "The hub: not named.", run each command of this prompt on that machine over SSH. When it prints anything else, or the SSH call fails, show me what it printed, and stop. When my Hedge runs nowhere yet, or here without a profile, offer to set it up first with ${guide}.`,
+    ...(hubOnly.length
+      ? [`${titles} ${hubOnly.length === 1 ? "needs" : "need"} an always-on Linux hub. When no hub is named, tell me. When my Hedge runs on a Linux machine that stays on, offer to make it the hub: run \`hedge hub here <SSH name>\` on it, with the SSH name that my other machines use for it. Otherwise offer to set up a hub first with ${guide}. Before a command that adds ${titles}, run \`hedge hub status\` there, and go on with ${hubOnly.length === 1 ? "it" : "them"} only when it names the hub. When \`hedge hub here\` fails, stop and show me what it printed, also when \`hedge hub status\` names the hub after its local commit. When I turn both down, or no hub is named, leave ${titles} out of every command of this prompt, and stop when no pack is left.`]
+      : []),
+  ].join(" ");
 }
 
 function noteStep(notes: PromptPack[]) {
@@ -117,18 +131,18 @@ export function installPrompt(data: PromptData, picks: string[]) {
   const guide = `https://raw.githubusercontent.com/${data.engineRepo}/main/SETUP.md`;
   const notes = packs.filter((pack) => pack.setupNote);
   const steps = [
-    findHub(guide, notes.length > 0),
-    "Run `hedge update` on the hub, so it has the newest engine and packs. Then run `hedge packs` there, and leave out each pack that is already on.",
+    findWhere(data, named, guide, notes.length > 0),
+    "Run `hedge update` there, so it has the newest engine, packs, and profile. Then run `hedge hub status` there again. When it now names a hub that step 1 did not use, go on with that hub as step 1 says. Then run `hedge packs` there, and leave out each pack that is already on.",
     ...(notes.length ? [noteStep(notes)] : []),
-    `Turn the packs on with one command on the hub${notes.length ? ", and add the flags that the notes name" : ""}:\n   ${installCommand(named)}`,
+    `Turn the packs on with one command there${notes.length ? ", and add the flags that the notes name" : ""}:\n   ${installCommand(named)}`,
     ...(notes.length ? ["Do the steps that each note puts after the command."] : []),
-    "Run `hedge doctor` on the hub, and explain each line. Do each `To do:` line with me, and say what a sign-in is for before it opens.",
-    "My nodes take the change at their next `hedge update`. To give it to one now, run `hedge update` there.",
+    "Run `hedge doctor` there, and explain each line. Do each `To do:` line with me, and say what a sign-in is for before it opens.",
+    "With a hub, my other machines take the change at their next `hedge update`. To give it to one now, run `hedge update` there.",
   ];
   return [
     `Add ${named.length === 1 ? "this Hedge pack" : "these Hedge packs"} to my setup with me: ${listed(named.map((name) => packs.find((pack) => pack.name === name)?.title ?? name))}.`,
     "",
-    `Hedge runs on my hub and my nodes in the cloud, not on my Mac. Run each command of this prompt on the hub, over SSH with the \`PATH\` line of ${guide} when you run elsewhere. Install nothing from Hedge here. Ask me each choice with your question tool, and run every command yourself.`,
+    `Hedge runs on this machine, or on my hub. Begin each command with the \`PATH\` line of ${guide}, also over SSH. Ask me each choice with your question tool, and run every command yourself.`,
     "",
     ...steps.map((step, index) => `${index + 1}. ${step}`),
   ].join("\n");

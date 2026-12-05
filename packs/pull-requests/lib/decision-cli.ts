@@ -3,16 +3,18 @@ import { renderReport } from "./decision-report.ts";
 import { laneSecretLines } from "../../hub/lib/secret-lane-source.ts";
 import { readPullRequest, runIn } from "./pr-ci.ts";
 import { gapKind, refuseInstructionQuote, usedAnswer } from "./proof.ts";
-import { decidesAll } from "./proof-autonomy.ts";
+import { commandModes, t3Threads, type Modes, type ReadThreads } from "./mode.ts";
 import {
-  answerUse, sameThread, askClasses, gateOverride, mergeCardChoice, mergeCardCondition, namesHead, overrideChoice, covers, decisionLine, fold, hubLedger, HubUnreachable, isUsers, live, messageKey, namesKind, namesPr, prRef, refText, thisMachine, tierOf,
+  answerUse, sameThread, askClasses, gateOverride, keepOpenChoice, isMergeCard, keptOpen, keptOpenSince, mergeCardChoice, mergeCardCondition, mergeCardQuestion, overrideChoice, covers, decisionLine, fold, hubLedger, HubUnreachable, isUsers, live, messageKey, namesKind, namesPr, prRef, refText, thisMachine, tierOf,
   type AnswerUse, type AskClass, type Decision, type DecisionState, type Env, type Ledger, type LedgerEvent, type PrRef, type Reversal, type Ssh, type UsersMark,
 } from "./decision-ledger.ts";
 
 export type DecisionContext = {
   home: string; cwd: string; env: Env; print: (text: string) => void; now?: () => Date;
-  threadWords?: ThreadWords; ssh?: Ssh; pendingCard?: (thread: string) => Promise<boolean>;
+  threadWords?: ThreadWords; ssh?: Ssh; pendingCard?: (thread: string) => Promise<boolean>; threads?: ReadThreads; modes?: Modes;
 };
+
+export const modesOf = (context: DecisionContext): Modes => context.modes ?? commandModes(context.env, () => ledgerOf(context).read(), context.threads ?? t3Threads(context.home));
 
 const usage = `Usage:
   hedge decision record --mark 👤|👍 --class <class> --pr <owner/repo#n>... [--kind <kind>...] [--thread <id>] [--message <id> | --words '<date> "<the user's words>"'] [--condition <text>] [--keep-owed]
@@ -39,16 +41,18 @@ what must stay true at HEAD; the judge checks it. Classes: ${askClasses.join(", 
 With --class merge --kind ${gateOverride} and --condition '<full head sha>: <incident and why>', the user's 👤 answer
 lets the merge gate pass that one PR at that head without a hedge proof gate pass; a push leaves it behind. Only 👤
 records it. With --class merge and --condition '<full head sha>: merge card', the user's 👤 choice of "${mergeCardChoice}"
-on a merge card whose question names the PR and that head lifts the hold on each gap an agent accepted whose
-decision the question names as the hook's refusal does, its id with every proof kind it accepts, such as
-d-1a2b3c4d for live-run/prod-shape; any other choice is refused. It lifts the hold only in the T3 thread that asked it, so
-record it there, and merge or enqueue from there in the same turn.
+on a merge card, which asks exactly "Merge [<owner/repo>#<n>](https://github.com/<owner/repo>/pull/<n>) at <full head sha>?",
+lifts the hold on each gap an agent accepted that the card adds as " An agent accepted <decisions>.", each named as the
+hook's refusal does, its id with every proof kind it accepts, such as d-1a2b3c4d for live-run/prod-shape. It lifts the hold only in the T3 thread that asked it, so record it there, and merge
+or enqueue from there in the same turn. Their choice of "${keepOpenChoice}" records a hold: the merge hook refuses every
+direct agent merge of that PR, and agents do not enqueue it, until a newer "${mergeCardChoice}" card at its head in the thread that merges. Any other choice is refused.
 Each option other than --pr and --kind is taken once.
 record with 🤖 records the agent's own decision with the option it rejected. In mode supervised (hedge mode show) it
 refuses every one: ask the user. In mode auto or full it records every class on a graded PR, a critical one included,
 and refuses a PR whose merge-risk callout has no Tier line at HEAD. The gate never counts a 🤖 acceptance on an
 ungraded PR, nor one over CI that ran for a ci gap, nor one under the user's keep-owed, and prints each 🤖 acceptance
-that lapsed on a kind that stays open.
+that lapsed on a kind that stays open. When the hub cannot be reached to read the ledger back after the write, record
+prints "Maybe recorded" with the decision's id: look for that id with list before you record it again.
 list prints the decisions as decision lines with their ids. Run it before you ask.
 void ends a decision whose condition HEAD no longer meets, such as when the judge fails it; then decide or ask again.
 It refuses the user's keep-owed: only their acceptance lifts it.
@@ -113,6 +117,11 @@ function notRecorded(error: unknown): never {
   throw new Error(`Not recorded: ${error.message}. Run the same command again once the hub is back`);
 }
 
+function maybeRecorded(id: string, error: unknown): never {
+  if (!(error instanceof HubUnreachable)) throw error;
+  throw new Error(`Maybe recorded: hedge sent decision ${id} but cannot reach the hub to confirm it (${error.message}). Once the hub is back, look for ${id} with hedge decision list before you run the command again`);
+}
+
 async function reachHub<T>(step: () => Promise<T>) {
   try { return await step(); }
   catch (error) { return notRecorded(error); }
@@ -120,8 +129,10 @@ async function reachHub<T>(step: () => Promise<T>) {
 
 const newId = () => `d-${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`;
 const at = (context: DecisionContext) => (context.now?.() ?? new Date()).toISOString();
-export class AnswerTaken extends Error {}
-const alreadyRecorded = (id: string) => new AnswerTaken(`That answer is already recorded as decision ${id}. One answer records one decision; it covers the PRs its question named. Ask the user again`);
+export class AnswerTaken extends Error {
+  constructor(message: string, readonly recorded?: string) { super(message); }
+}
+const alreadyRecorded = (id: string) => new AnswerTaken(`That answer is already recorded as decision ${id}. One answer records one decision; it covers the PRs its question named. Ask the user again`, id);
 const alreadyReversed = (id: string) => new AnswerTaken(`That answer already reversed decision ${id}. One answer reverses one decision; ask the user about this one`);
 const alreadyUsed = (use: AnswerUse) => "decision" in use ? alreadyRecorded(use.decision) : alreadyReversed(use.reversal);
 
@@ -156,14 +167,23 @@ const mergeCardHead = ({ class: decisionClass, kinds, condition }: Scope) => {
   return head && condition === mergeCardCondition(head) && /^[0-9a-f]{40}$/.test(head) ? head : undefined;
 };
 
+const cardChoices = [mergeCardChoice, keepOpenChoice].flatMap((choice) => [choice, `${choice} (Recommended)`]);
+
 function fitsMergeCard(scope: Scope): ((heard: HeardAnswer) => void) | undefined {
   const head = mergeCardHead(scope);
   if (!head) return undefined;
   return (heard) => {
-    if (!namesHead(heard.answered, head)) throw new Error(`The question the user answered does not name the head ${head}. A merge card covers only the head its question named; ask them again with the full head sha. The question: ${heard.answered}`);
-    if (![mergeCardChoice, `${mergeCardChoice} (Recommended)`].map(normalized).includes(normalized(heard.words))) throw new Error(`The user chose "${heard.words}", not "${mergeCardChoice}". The merge stays held`);
+    const [ref] = scope.prs;
+    if (scope.prs.length !== 1 || !ref) throw new Error("A merge card names exactly one PR: record each PR's card on its own with its own --pr");
+    if (!isMergeCard(heard.answered, ref, head)) throw new Error(`The question the user answered is not the merge card. A merge card asks exactly "${mergeCardQuestion(ref, head)}", and only to lift an agent's proof gaps it adds " An agent accepted <each held decision as the merge hook names it, such as d-1a2b3c4d for live-run/prod-shape>, joined by commas."; ask them again with that question. The question: ${heard.answered}`);
+    if (!cardChoices.map(normalized).includes(normalized(heard.words))) throw new Error(`The user chose "${heard.words}", not "${mergeCardChoice}" or "${keepOpenChoice}". The merge stays held`);
   };
 }
+
+const heldAny = (decisions: DecisionState[], card: Decision) => decisions.some((other) => keptOpenSince(other) !== undefined
+  && other.scope.prs.some((ref) => card.scope.prs.some((name) => ref.toLowerCase() === name.toLowerCase())));
+const mergeOverHold = (head: string, [{ repository, pr }]: PrRef[]) => `This is the user's merge word for ${repository}#${pr} at ${head.slice(0, 12)}, but a "${keepOpenChoice}" is on record for it too. `
+  + `The merge hook lets a direct merge from the thread that asked through only when a "${mergeCardChoice}" card at the head is newer than every "${keepOpenChoice}"; when it refuses, ask a new merge card, and never enqueue it with Trunk, which does not check holds.`;
 
 const enqueueFrom = (head: string, [{ repository, pr }]: PrRef[], asked: string, here: string | undefined) => {
   const where = here && sameThread(asked, here) ? "this thread" : `thread ${asked}`;
@@ -171,6 +191,8 @@ const enqueueFrom = (head: string, [{ repository, pr }]: PrRef[], asked: string,
     + `once the merge gate lets that head through, which outside the repositories that skip the gate takes a \`hedge proof gate --repo ${repository} --pr ${pr} --commit ${head}\` pass. `
     + "It never passes to another thread, so never hand it on or ask the user to repeat it elsewhere. A new head voids it.";
 };
+
+const holdFor = ([{ repository, pr }]: PrRef[]) => `This is the user's "${keepOpenChoice}" for ${repository}#${pr}: the merge hook refuses every direct agent merge of it unless they chose "${mergeCardChoice}" on a merge card at its head after this answer, in the thread that merges. The Trunk enqueue does not check it, and a machine on an older Hedge engine does not know it, so merge or enqueue it from neither.`;
 
 function checkMergeCard(scope: Scope, mark: string) {
   if (!mergeCardHead(scope)) {
@@ -275,11 +297,11 @@ const acceptQuestion = (kinds: string[]) => `Accept the ${kinds.join(" and ")} $
 
 export async function appendDecision(ledger: Ledger, decision: Decision) {
   const unacknowledged = await ledger.append({ type: "decide", decision }).then(() => undefined, unreachableOnly);
-  const events = await reachHub(() => ledger.read());
+  const events = await ledger.read().catch((error) => maybeRecorded(decision.id, error));
   const decisions = fold(events);
   const winner = decision.where.message && decisions.find((recorded) => messageKey(recorded.where) === messageKey(decision.where));
   if (winner && winner.id !== decision.id) throw alreadyRecorded(winner.id);
-  if (decisions.some((recorded) => recorded.id === decision.id)) return decision.id;
+  if (decisions.some((recorded) => recorded.id === decision.id)) return decisions;
   if (unacknowledged) notRecorded(unacknowledged);
   throw new Error(`Not recorded: decision ${decision.id} is not in the decision ledger when Hedge reads it back. Run the same command again`);
 }
@@ -297,8 +319,7 @@ export const ledgerHolds = async (ledger: Ledger, id: string) => fold(await ledg
 export const inLedger = (ledger: Ledger, id: string) => reachHub(() => ledgerHolds(ledger, id));
 
 export async function appendOnce(ledger: Ledger, decision: Decision) {
-  if (await inLedger(ledger, decision.id)) return decision.id;
-  return appendDecision(ledger, decision);
+  if (!await inLedger(ledger, decision.id)) await appendDecision(ledger, decision);
 }
 
 const unreachableOnly = (error: unknown) => { if (error instanceof HubUnreachable) return error; throw error; };
@@ -307,18 +328,22 @@ const prsOf = (parsed: Parsed) => (parsed.lists.get("--pr") ?? []).map(prRef);
 
 export type AgentDecision = Scope & { question: string; answer: string; rejected: string; reason: string; thread?: string; link?: string };
 
-export async function decideAlone(input: AgentDecision, context: DecisionContext, ledger: Ledger): Promise<Decision> {
+export async function decideAlone(input: AgentDecision, context: DecisionContext & { modes: Modes }, ledger: Ledger): Promise<Decision> {
   checkScope(input);
   for (const [name, value] of Object.entries({ "--question": input.question, "--answer": input.answer, "--rejected": input.rejected, "--reason": input.reason })) {
     if (!value.trim()) throw new Error(`An agent decision needs ${name}`);
   }
-  const supervised = input.prs.filter((ref) => !decidesAll(context.env, ref.repository));
+  const supervised: PrRef[] = [];
+  for (const ref of input.prs) if ((await context.modes(ref.repository)).mode === "supervised") supervised.push(ref);
   if (supervised.length) throw new Error(`${supervised.map(refText).join(", ")}: the thread runs in mode supervised (hedge mode show), where an agent decides nothing alone. Ask the user with your question tool`);
-  const thread = input.thread ?? context.env.T3CODE_THREAD_ID;
-  if (!thread) throw new Error("An agent decision needs --thread with this lane's T3 thread id");
+  const thread = context.env.T3CODE_THREAD_ID;
+  if (!thread) throw new Error("An agent decision needs this lane's T3 thread: T3CODE_THREAD_ID is unset, so Hedge cannot tell whose mode lets the agent decide. Run it in the lane's T3 thread");
+  if (input.thread !== undefined && !sameThread(input.thread, thread)) throw new Error(`--thread ${input.thread} is not this thread, ${thread}: an agent decides only in the thread it runs in, by that thread's mode. Drop --thread`);
   if (input.link !== undefined && input.class !== "scope") throw new Error("--link belongs to a scope decision: the T3 thread its side fix started in");
   for (const ref of input.prs) {
-    if (tierOf(await pullBody(ref, context).catch(() => "")) === "ungraded") throw new Error(`${refText(ref)} is ungraded: its merge-risk callout has no Tier line at HEAD. An agent never decides alone on an ungraded PR; grade it with merge-risk, or ask the user`);
+    const body = await pullBody(ref, context).catch((error: Error) => error);
+    if (body instanceof Error) throw new Error(`${refText(ref)}: hedge cannot read the PR body from GitHub (${body.message}), so it cannot tell its Tier line. Run this command again once gh reads the PR`);
+    if (tierOf(body) === "ungraded") throw new Error(`${refText(ref)} is ungraded: its merge-risk callout has no Tier line at HEAD. An agent never decides alone on an ungraded PR; grade it with merge-risk, or ask the user`);
   }
   return {
     id: newId(), at: at(context), class: input.class, mark: "🤖", question: input.question, answer: input.answer,
@@ -337,15 +362,15 @@ async function record(parsed: Parsed, context: DecisionContext, ledger: Ledger) 
   let decision: Decision;
   if (mark === "🤖") {
     if (parsed.options.has("--words") || parsed.options.has("--message") || keepOwed) throw new Error("--words, --message and --keep-owed are the user's: an agent decision takes --question, --answer, --rejected and --reason");
-    decision = await decideAlone({ ...scope, question: required(parsed, "--question"), answer: required(parsed, "--answer"), rejected: required(parsed, "--rejected"), reason: required(parsed, "--reason"), thread: parsed.options.get("--thread"), link: parsed.options.get("--link") }, context, ledger);
+    decision = await decideAlone({ ...scope, question: required(parsed, "--question"), answer: required(parsed, "--answer"), rejected: required(parsed, "--rejected"), reason: required(parsed, "--reason"), thread: parsed.options.get("--thread"), link: parsed.options.get("--link") }, { ...context, modes: modesOf(context) }, ledger);
   } else if (mark === "👤" || mark === "👍") {
     for (const option of ["--question", "--answer", "--rejected", "--reason", "--link"]) if (parsed.options.has(option)) throw new Error(`${option} belongs to the agent's own decision. The user's decision takes its question and answer from T3`);
     decision = await hearUser({ ...scope, mark, keepOwed, thread: parsed.options.get("--thread"), words: parsed.options.get("--words"), message: parsed.options.get("--message"), fits: fitsOverride(scope) ?? fitsMergeCard(scope) }, context, ledger);
   } else throw new Error("--mark takes 👤 (the user's own answer), 👍 (they accepted the recommended default) or 🤖 (the agent's own decision)");
-  await appendDecision(ledger, decision);
+  const decisions = await appendDecision(ledger, decision);
   context.print(decisionLine(decision));
   const head = mergeCardHead(scope);
-  if (head) context.print(enqueueFrom(head, scope.prs, decision.where.thread, context.env.T3CODE_THREAD_ID));
+  if (head) context.print(keptOpen(decision.answer) ? holdFor(scope.prs) : heldAny(decisions, decision) ? mergeOverHold(head, scope.prs) : enqueueFrom(head, scope.prs, decision.where.thread, context.env.T3CODE_THREAD_ID));
   return 0;
 }
 
@@ -365,6 +390,7 @@ async function voidDecision(parsed: Parsed, context: DecisionContext, ledger: Le
 
 const refuseKeptOwed = (decision: DecisionState) => {
   if (isUsers(decision) && decision.effect === "keep-owed") throw new Error(`Decision ${decision.id} keeps the gap owed, and only the user lifts it: ask them with your question tool, and record their acceptance with --mark 👤`);
+  if (keptOpenSince(decision) !== undefined) throw new Error(`Decision ${decision.id} is the user's "${keepOpenChoice}", and only their newer "${mergeCardChoice}" on a merge card at the head lifts it: ask them on a merge card, and record their answer with --mark 👤`);
 };
 
 const quoteWithDate = () => new Error(`Quote the user's words with the date they wrote them, such as '2026-10-24 "Reverse that."'`);
@@ -408,6 +434,7 @@ async function reverse(parsed: Parsed, context: DecisionContext, ledger: Ledger)
   if (decision.reversed) return repairVoid(decision, decision.reversed.at, events, context, ledger);
   if (decision.voided) throw new Error(`Decision ${id} is voided: ${decision.voided.reason}. It counts no more, so there is nothing to reverse`);
   refuseKeptOwed(decision);
+  if (mergeCardHead({ class: decision.class, prs: [], kinds: decision.scope.kinds, condition: decision.scope.condition })) throw new Error(`Decision ${id} is a merge card, and a merge card is never reversed: ask the user on a new merge card at the head, with the options "${mergeCardChoice}" and "${keepOpenChoice}", and record their answer with --mark 👤`);
   const word = await heardInThread(thread, words, parsed.options.get("--message"), context);
   const heard = { thread: word.thread, message: word.id, at: answeredAt(word) };
   if (Date.parse(heard.at) < Date.parse(decision.at)) throw new Error(`The user wrote that on ${heard.at.slice(0, 10)}, before decision ${id} was recorded on ${decision.at.slice(0, 10)}. Only their words after it reverse it`);

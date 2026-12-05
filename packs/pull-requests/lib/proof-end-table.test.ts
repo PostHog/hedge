@@ -46,7 +46,7 @@ async function grownPr() {
   const pr = await checkout();
   inMode(pr, "auto");
   const first = await pr.commit("feature.ts", lines(10, "greet"));
-  pr.pullRequestState({ body: `## Testing\n\nThe greeting.\n\n${graded("non-critical")}` });
+  pr.pullRequestState({ body: `## Testing\n\nThe greeting.\n\n${graded("non-critical", "medium")}` });
   await reviewFixed(pr);
   writeFileSync(join(pr.repository, "feature.test.ts"), lines(4, "check"));
   writeFileSync(join(pr.repository, "README.md"), lines(2, "explain"));
@@ -492,7 +492,7 @@ test("a gate saved by an engine without the end table shows no row until the gat
   await pr.hedge("gate");
   const saved = join(pr.pullRequest, "gate-outcome", `${await pr.git("rev-parse", "HEAD")}.json`);
   const outcome = JSON.parse(readFileSync(saved, "utf8"));
-  const { endTable: _endTable, ...oldKey } = outcome.key;
+  const { format: _format, ...oldKey } = outcome.key;
   const { growth: _growth, ...oldSummary } = outcome.gate.summary;
   writeFileSync(saved, JSON.stringify({ ...outcome, key: oldKey, gate: { ...outcome.gate, summary: oldSummary } }));
 

@@ -51,6 +51,7 @@ export function t3Tasks(server: T3Server, home: string, options: { plan: Plan; r
   const planned = (role: string) => modelSelection(options.plan.models, role);
   const modelOf = async (rpc: T3Rpc, role: string) => planned(role) ?? (await fallback(rpc));
   const local = (path: string) => realPath(expandHome(home, path));
+  const atRoot = (project: string | undefined, root: string | undefined) => project !== undefined && root !== undefined && local(project) === realPath(root);
   const strategy = async (root: string) => {
     const base = await baseRef(options.run, root);
     if (!base) throw new Error(`${root} has no main or master branch to start worktrees from. Push one, then run hedge apply.`);
@@ -67,7 +68,8 @@ export function t3Tasks(server: T3Server, home: string, options: { plan: Plan; r
             const job = jobs.get(task.id);
             const root = roots.get(task.projectId);
             const expected = job === undefined ? undefined : (planned(job.modelRole) ?? usual);
-            const project = job?.project !== undefined && root !== undefined && local(job.project) === realPath(root) ? job.project : (root ?? task.projectId);
+            const successor = [...jobs].find(([id, planned]) => id.startsWith(`${task.id}:`) && atRoot(planned.project, root))?.[1];
+            const project = atRoot(job?.project, root) ? job!.project! : atRoot(successor?.project, root) ? successor!.project! : (root ?? task.projectId);
             const wantedStrategy = job === undefined || root === undefined ? undefined : await strategy(root).catch(() => undefined);
             return {
               id: task.id,

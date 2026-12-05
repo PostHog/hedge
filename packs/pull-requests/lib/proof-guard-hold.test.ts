@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { renderSection } from "./proof-receipt.ts";
 import { renderPage } from "./proof-receipt-page.ts";
 import type { ProofSummary } from "./proof.ts";
-import { acceptGap, cleanFixtures, checkout, fakeModel, reviewHead, verdict, type Checkout } from "./proof-testing.ts";
+import { acceptGap, cleanFixtures, checkout, fakeModel, reviewHead, verdict, type Checkout, graded } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -37,7 +37,7 @@ async function reviewed(description: string) {
   const pr = await checkout();
   await pr.commit("feature.txt", "greet new members\n");
   await pr.hedge("require", "--none", "--reason", "Docs only");
-  pr.pullRequestState({ body: `Greets new members. Merge risk: medium.\n\n${description}\n` });
+  pr.pullRequestState({ body: `Greets new members.\n\n${description}\n\n${graded("non-critical", "medium")}` });
   return { pr, reviewer: fakeModel(pr, "REVIEWER", "No findings.\n") };
 }
 
@@ -49,6 +49,13 @@ test("the judge gets no prompt that the secret guard matches, and the gate names
   expect(gate.output).toContain("judge: unavailable (the secret guard matches this prompt: GitHub token)");
   expect(judge.prompts()).toEqual([]);
   expect(leaked(pr, gate.output, token)).toBe(false);
+});
+
+test("the judge gets a prompt whose review names a Metabase cookie beside the commit SHA of its round", async () => {
+  const { pr, judge } = await judged(`the log names metabase${"."}SESSION no more.`);
+
+  expect((await pr.hedge("gate")).code).toBe(0);
+  expect(judge.prompts()).toHaveLength(1);
 });
 
 test("the judge still gets a prompt the secret guard does not match", async () => {

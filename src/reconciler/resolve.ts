@@ -1,9 +1,10 @@
-import { existsSync, readdirSync, readFileSync, lstatSync, realpathSync, statSync } from "node:fs";
+import { type Stats, existsSync, readdirSync, readFileSync, lstatSync, realpathSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, normalize, relative, resolve as resolvePath, sep } from "node:path";
 import type {
   AiPlan,
   AvailableSource,
   DesiredFile,
+  EntryField,
   FetchedSource,
   KnownMachine,
   LoadedPack,
@@ -12,6 +13,7 @@ import type {
   ModelRow,
   Need,
   Os,
+  PackJob,
   PackManifest,
   PackSetting,
   Plan,
@@ -20,14 +22,17 @@ import type {
   Owned,
   ResolvedPack,
   Scope,
+  SettingEntry,
   SettingValue,
   T3ProjectScript,
 } from "../pack/types.ts";
 import { signerSetting } from "../adapters/identity/signers.ts";
 import { hubOnlySetting, wholeRoutes } from "../adapters/provider-config/proxy-route.ts";
+import { oldLoopValues, withLoopEntries } from "../profile/loop-entries.ts";
+import { entriesProblem, entryField } from "../pack/entries.ts";
 import { engineSettings } from "../pack/manifest.ts";
 import { oldNameOnly, packAliases, packNamed, packsNamed, type PackAliases } from "../pack/aliases.ts";
-import { isMember, kindOf, placedMachine } from "../profile/profile.ts";
+import { isMember, kindOf, linuxMembers, placedMachine } from "../profile/profile.ts";
 import { forwardId, hubForward } from "../hub/ssh.ts";
 import { asHedgeLine } from "./engine-command.ts";
 
@@ -35,7 +40,7 @@ export class ResolveError extends Error {}
 
 const hubAlias = "hub.alias";
 
-export const engineCommands = ["setup", "apply", "doctor", "update", "packs", "settings", "set", "devbox", "hub", "run", "credential"];
+export const engineCommands = ["setup", "apply", "doctor", "update", "packs", "settings", "set", "devbox", "machine", "hub", "run", "credential", "triage", "refresh", "import-fleet", "retire-fleet", "help", "--help"];
 
 /** Why a machine leaves out an item of the hub while a profile with devboxes names no hub. */
 export const hublessReason = "your profile names no hub. Run hedge hub here on the machine that should be the hub.";
@@ -81,7 +86,7 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
   const active = activateWorkflows(profile, machine, order, names, byOldName, plan);
   const solo = !profile.hub && machine.role !== "devbox" && !names.has("hub") && !profile.devboxes?.length && !machine.devboxes?.length;
   const hubless = !profile.hub && Boolean(profile.devboxes?.length);
-  const onceRunner = profile.devboxes?.find((name) => name !== profile.hub) ?? profile.hub;
+  const onceRunner = linuxMembers(profile).find((name) => name !== profile.hub) ?? profile.hub ?? profile.devboxes?.[0];
   const kinds = new Set<MachineRole | "solo">([machine.role, ...(machine.role === "hub" && isMember(profile, machine) ? [kindOf(os, machine.coder, true)] : [])]);
   if (machine.role === "hub" || solo) plan.onHub = true;
   const declared = declaredWorkflows(sources);
@@ -163,18 +168,16 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
   const settings = machineDefaults(activeSettings(order, active), machine);
   plan.settings = settingValues(settings, answersOf(profile, settings));
   plan.unanswered = settings.filter((setting) => plan.settings[setting.key] === undefined && !setting.optional && setting.ask !== "never");
-  plan.ask = askedOnce(settings.filter((setting) => setting.ask === "setup" || (setting.ask !== "never" && setting.default === undefined)), settings, profile.settings).map(({ pack: _, ...setting }) => setting);
+  plan.ask = askedOnce(settings.filter((setting) => setting.ask === "setup" || (setting.ask !== "never" && setting.default === undefined)), settings, answersOf(profile, settings)).map(({ pack: _, ...setting }) => setting);
   for (const job of plan.models.length ? plan.jobs : []) {
     if (job.task && !plan.models.some((row) => row.role === job.task!.modelRole)) throw new ResolveError(`job ${job.id} asks for model role ${job.task.modelRole}, which the model table lacks`);
   }
   plan.t3ProjectScripts = plan.t3ProjectScripts?.map((script) => withProjectSetting(script, plan.settings));
-  plan.jobs = plan.jobs.map((job) => {
-    const project = job.task && plan.settings[job.task.projectSetting];
-    return job.task && project !== undefined ? { ...job, task: { ...job.task, project: String(project) } } : job;
-  });
+  plan.jobs = plan.jobs.flatMap((job) => withProject(job, plan, settings));
   const whole = order.map((candidate) => (byOldName.has(candidate.manifest.name) ? { ...candidate, manifest: { ...candidate.manifest, instructions: undefined, guides: undefined, skills: undefined } } : candidate));
-  plan.files = checkTargets([...instructionFiles(whole, profile, plan.models, active), ...packFiles, ...guideFiles(whole, settings, plan), ...skillFiles(whole, profile, sources, plan)]);
-  plan.commands = packCommands(order);
+  const otherFiles = [...instructionFiles(whole, profile, plan.models, active), ...packFiles, ...guideFiles(whole, settings, plan, oldLoopValues(profile.settings, settings.map((setting) => setting.key)))];
+  plan.files = checkTargets([...otherFiles, ...skillFiles(whole, profile, sources, plan, new Set(otherFiles.map((item) => item.target)))]);
+  plan.commands = packCommands(order, plan.dropped);
   return plan;
 }
 
@@ -198,7 +201,7 @@ function hubSystem(profile: Pick<Profile, "hub" | "systems">, machine: KnownMach
   return profile.hub !== undefined && profile.systems && Object.hasOwn(profile.systems, profile.hub) ? profile.systems[profile.hub]! : "linux";
 }
 
-/** A node that the profile names, other than the hub, reaches the hub's services through its own forward. The Mac and boxes keep today's forwards. */
+/** A Linux node that the profile names, other than the hub, reaches the hub's services through its own forward. A Mac keeps its hub tunnel, and boxes keep today's forwards. */
 function forwardsToHub(profile: Profile, machine: KnownMachine) {
   return machine.os === "linux" && profile.hub !== undefined && machine.name !== undefined && machine.name !== profile.hub && !boxName.test(machine.name) && Boolean(profile.devboxes?.includes(machine.name));
 }
@@ -255,7 +258,8 @@ function refuseProxySetting(pack: string, entry: { provider: Provider; key: stri
 }
 
 function answersOf(profile: Profile, settings: PackSetting[]) {
-  return profile.hub && settings.some((setting) => setting.key === hubAlias) ? { ...profile.settings, [hubAlias]: profile.hub } : profile.settings;
+  const answers = withLoopEntries(profile.settings, settings.map((setting) => setting.key)) as Record<string, SettingValue>;
+  return profile.hub && settings.some((setting) => setting.key === hubAlias) ? { ...answers, [hubAlias]: profile.hub } : answers;
 }
 
 function choosePacks(profile: Profile, sources: FetchedSource[]) {
@@ -355,7 +359,7 @@ function unsetGates(profile: Profile, machine: MachineFile, order: Candidate[], 
 const activeIds = (states: Plan["workflows"]) => new Set(states.filter((state) => state.active).map((state) => state.id));
 
 function workflowStates(profile: Profile, machine: MachineFile, order: Candidate[], names: Set<string>, byOldName: ByOldName, held = new Map<string, string>()): Plan["workflows"] {
-  const devbox = (profile.devboxes?.length ?? 0) > 0 || machine.role === "devbox" || machine.role === "hub";
+  const devbox = linuxMembers(profile).length > 0 || machine.role === "devbox" || machine.role === "hub";
   const holds: Record<Need, boolean> = {
     gh: true,
     devbox,
@@ -433,6 +437,39 @@ function withProjectSetting(script: Owned<T3ProjectScript>, settings: Record<str
   return script.projects.includes(value) ? script : { ...script, projects: [...script.projects, value] };
 }
 
+function withProject(job: Owned<PackJob>, plan: Plan, settings: PackSetting[]): Array<Owned<PackJob>> {
+  const task = job.task;
+  const value = task && plan.settings[task.projectSetting];
+  const declared = task && settings.find((setting) => setting.key === task.projectSetting);
+  if (!task || value === undefined) return [job];
+  if (!Array.isArray(value) && declared?.type === "entries") return plan.dropped.push({ pack: job.pack, item: `job ${job.id}`, reason: entriesProblem({ key: task.projectSetting, fields: declared.fields }, value)!, shown: true }), [];
+  if (!Array.isArray(value)) return [{ ...job, task: { ...task, project: String(value) } }];
+  if (!value.length) return plan.dropped.push({ pack: job.pack, item: `job ${job.id}`, reason: `${task.projectSetting} lists no entry` }), [];
+  const slugs = new Set<string>();
+  const unique = (declared?.fields ?? []).filter((field) => field.unique).map((field) => ({ field, seen: new Set<string>() }));
+  const uniqueValue = (entry: SettingEntry, field: EntryField) => pathText(entryField(entry, field.key)?.trim() || (field.fallback ? String(plan.settings[field.fallback] ?? "") : ""));
+  return value.flatMap((entry, index) => {
+    const slug = folderSlug(entryField(entry, "project") ?? "");
+    const clash = unique.find(({ field, seen }) => seen.has(uniqueValue(entry, field)))?.field;
+    const reason = entriesProblem({ key: task.projectSetting, fields: declared?.fields }, [entry])?.replace("entry 1", `entry ${index + 1}`)
+      ?? (!slug ? `${task.projectSetting} entry ${index + 1} names no project folder` : undefined)
+      ?? (slugs.has(slug) ? `${task.projectSetting} entry ${index + 1} runs in a folder named ${slug}, as an earlier entry does; keep one entry per folder name` : undefined)
+      ?? (clash ? `two entries of ${task.projectSetting} ${uniqueValue(entry, clash) ? `share the ${clash.key} ${uniqueValue(entry, clash)}` : `have no ${clash.key}`}; give each entry its own ${clash.key}` : undefined);
+    if (reason) return plan.dropped.push({ pack: job.pack, item: `job ${job.id}:${slug || index + 1}`, reason, shown: true }), [];
+    slugs.add(slug);
+    for (const { field, seen } of unique) seen.add(uniqueValue(entry, field));
+    return [{ ...job, id: `${job.id}:${slug}`, task: { ...task, project: entryField(entry, "project")!, prompt: `${task.prompt}\n\nYour ${task.projectSetting} entry: ${JSON.stringify(entry)}` } }];
+  });
+}
+
+const pathText = (path: string) => {
+  const [head = "", ...rest] = path.trim().split("/");
+  const parts = rest.filter((part) => part && part !== ".");
+  return (head === "." && parts.length ? parts : [head, ...parts]).join("/");
+};
+
+const folderSlug = (project: string) => basename(pathText(project)).replace(/[^\p{L}\p{N}._-]+/gu, "-").replace(/^[-.]+|-+$/g, "");
+
 function machineDefaults(settings: Array<PackSetting & { pack: string }>, machine: MachineFile) {
   const last = new Map(settings.map((setting) => [setting.key, setting]));
   return settings
@@ -500,7 +537,7 @@ function instructionFiles(order: Candidate[], profile: Profile, models: ModelRow
   return [".agents/AGENTS.md", ".codex/AGENTS.md", ".claude/rules/hedge.md", ".gemini/AGENTS.md"].map((target) => ({ target, content }));
 }
 
-function guideFiles(order: Candidate[], settings: Array<PackSetting & { pack: string }>, plan: Plan): DesiredFile[] {
+function guideFiles(order: Candidate[], settings: Array<PackSetting & { pack: string }>, plan: Plan, oldLoops: ReadonlyArray<readonly [string, string]>): DesiredFile[] {
   const owners = new Map<string, { pack: string; text: string }>();
   const sections = new Map<string, GuideSection[]>();
   for (const { manifest, dir } of order) {
@@ -525,7 +562,7 @@ function guideFiles(order: Candidate[], settings: Array<PackSetting & { pack: st
     target: `.agents/guides/${guide}.md`,
     content: [owner.text, ...(sections.get(guide) ?? []).map(rendered)].join("\n\n") + "\n",
   }));
-  files.push({ target: ".agents/guides/skill-settings.md", content: skillSettings(settings, plan.settings) });
+  files.push({ target: ".agents/guides/skill-settings.md", content: skillSettings(settings, plan.settings, oldLoops) });
   return files;
 }
 
@@ -552,19 +589,24 @@ function noteRepeatedHeadings(plan: Plan, guide: string, owner: { pack: string; 
   }
 }
 
-function skillSettings(settings: Array<PackSetting & { pack: string }>, values: Record<string, SettingValue>) {
+function skillSettings(settings: Array<PackSetting & { pack: string }>, values: Record<string, SettingValue>, oldLoops: ReadonlyArray<readonly [string, string]>) {
   const lines = ["# Skill settings", "", "Values that skills read. Hedge writes this file from your profile."];
   let pack = "";
   for (const setting of settings) {
     if (setting.pack !== pack) lines.push("", `## ${(pack = setting.pack)}`, "");
     const value = values[setting.key];
+    if (Array.isArray(value)) {
+      lines.push(`- \`${setting.key}\`: ${value.length === 1 ? "1 entry" : `${value.length} entries`}. ${setting.question}`, ...value.map((entry) => `  - \`${JSON.stringify(entry)}\``));
+      continue;
+    }
     lines.push(`- \`${setting.key}\`: ${value === undefined ? "not set" : `\`${String(value)}\``}. ${setting.question}`);
   }
+  if (oldLoops.length) lines.push("", "## Loop values from before orchestration.loops", "", "A loop task that Hedge has not replaced with an entry task yet reads these.", "", ...oldLoops.map(([key, value]) => `- \`${key}\`: \`${value}\`.`));
   return lines.join("\n") + "\n";
 }
 
-function skillFiles(order: Candidate[], profile: Profile, sources: FetchedSource[], plan: Plan): DesiredFile[] {
-  const links = new Map<string, { pack: string; dir: string; path: string }>();
+function skillFiles(order: Candidate[], profile: Profile, sources: FetchedSource[], plan: Plan, packTargets: Set<string>): DesiredFile[] {
+  const links = new Map<string, SkillLink>();
   const add = (pack: string, packDir: string, path: string) => {
     const dir = skillDir(pack, packDir, path, sources);
     if (!dir) return plan.dropped.push({ pack, item: `skill ${path}`, reason: "its source is unreachable" });
@@ -576,11 +618,118 @@ function skillFiles(order: Candidate[], profile: Profile, sources: FetchedSource
   };
   for (const { manifest, dir } of order) for (const path of manifest.skills ?? []) add(manifest.name, dir, path);
   for (const path of profile.overrides?.skills ?? []) add("profile", profile.dir, path);
-  return [...links].flatMap(([name, { dir }]) => [
-    { target: `.agents/skills/${name}`, source: dir },
-    { target: `.claude/skills/${name}`, source: dir },
-    { target: `.gemini/config/skills/${name}`, source: dir },
-  ]);
+  linkRequiredSkills(links, sources, plan, packTargets);
+  return [...links].flatMap(([name, { dir }]) => skillLinkRoots.map((root) => ({ target: `${root}${name}`, source: dir })));
+}
+
+const skillName = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+const skillLinkRoots = [".agents/skills/", ".claude/skills/", ".gemini/config/skills/"];
+
+type SkillLink = { pack: string; dir: string; path: string };
+
+function linkRequiredSkills(links: Map<string, SkillLink>, sources: FetchedSource[], plan: Plan, packTargets: Set<string>) {
+  const shipped = new Set([...packTargets].map((target) => target.toLowerCase()).flatMap((target) => skillLinkRoots.filter((root) => target.startsWith(root)).map((root) => target.slice(root.length).split("/")[0]!)));
+  const searched = new Set([...links.keys()].map((name) => name.toLowerCase()));
+  let search: SkillSearch | undefined;
+  for (const [caller, { pack, dir }] of links) {
+    const required = requiredNames(join(dir, "SKILL.md"));
+    if ("problem" in required) {
+      plan.dropped.push({ pack, item: `metadata.requires of skill ${caller}`, reason: required.problem, shown: true });
+      continue;
+    }
+    for (const name of required.names) {
+      if (!skillName.test(name)) {
+        plan.dropped.push({ pack, item: `skill ${name}`, reason: `${caller} needs it, and a skill name has only lowercase letters, digits and hyphens`, shown: true });
+        continue;
+      }
+      if (searched.has(name)) continue;
+      searched.add(name);
+      search ??= searchSkills(sources);
+      if (search.unreachable.length) continue;
+      if (shipped.has(name)) {
+        plan.dropped.push({ pack, item: `skill ${name}`, reason: `${caller} needs it, and a pack ships files in its skill folder, so Hedge links no copy of it`, shown: true });
+        continue;
+      }
+      const found = search.offered.get(name) ?? [];
+      if (found.length === 1) links.set(basename(found[0]!), { pack, dir: found[0]!, path: basename(found[0]!) });
+      else plan.dropped.push({ pack, item: `skill ${name}`, reason: found.length ? `${caller} needs it, and the skill sources have more than one copy: ${found.join(", ")}` : `${caller} needs it, and no skill source has it`, shown: true });
+    }
+  }
+  if (!search?.unreachable.length) return;
+  for (const source of search.unreachable) {
+    plan.dropped.push({ pack: source, item: "required skills", reason: "its source is unreachable" });
+    plan.dropped.push({ pack: source, item: `skills of the ${source} source`, reason: "Hedge cannot reach or search them, so it adds no required skill until it can", shown: true });
+  }
+}
+
+function requiredNames(skillFile: string): { names: string[] } | { problem: string } {
+  let stat: Stats | undefined;
+  try {
+    stat = lstatSync(skillFile, { throwIfNoEntry: false });
+  } catch {
+    return { problem: "its SKILL.md cannot be read" };
+  }
+  if (stat?.isSymbolicLink()) return { problem: "its SKILL.md is a link, and Hedge reads requires only from a plain file" };
+  if (!stat) return { problem: "it has no SKILL.md" };
+  if (!stat.isFile()) return { problem: "its SKILL.md is not a file" };
+  let text: string;
+  try {
+    text = readFileSync(skillFile, "utf8");
+  } catch {
+    return { problem: "its SKILL.md cannot be read" };
+  }
+  const front = frontMatter(text);
+  if (front === null) return { problem: "its front matter has no closing --- line" };
+  if (front === undefined) return { names: [] };
+  let header: { metadata?: { requires?: unknown } } | undefined;
+  try {
+    header = Bun.YAML.parse(front) as typeof header;
+  } catch {
+    return /\brequires\b|\\/.test(front) ? { problem: "its front matter is not valid YAML" } : { names: [] };
+  }
+  const requires = header?.metadata?.requires;
+  if (requires === undefined) return { names: [] };
+  return typeof requires === "string" ? { names: requires.split(/\s+/).filter(Boolean) } : { problem: "it is not a space-separated string of skill names" };
+}
+
+function frontMatter(text: string) {
+  const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/);
+  if (lines[0]?.trimEnd() !== "---") return undefined;
+  const end = lines.findIndex((line, index) => index > 0 && line.trimEnd() === "---");
+  return end < 0 ? null : lines.slice(1, end).join("\n");
+}
+
+const unreleasedSkillFolders = new Set(["deprecated", "in-progress"]);
+
+type SkillSearch = { offered: Map<string, string[]>; unreachable: string[] };
+
+function searchSkills(sources: FetchedSource[]): SkillSearch {
+  const offered = new Map<string, string[]>();
+  const unreachable: string[] = [];
+  const walk = (dir: string, group: boolean) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isDirectory() || unreleasedSkillFolders.has(entry.name.toLowerCase())) continue;
+      const path = join(dir, entry.name);
+      const definition = lstatSync(join(path, "SKILL.md"), { throwIfNoEntry: false });
+      if (definition?.isFile()) offered.set(entry.name.toLowerCase(), [...new Set([...(offered.get(entry.name.toLowerCase()) ?? []), path])]);
+      else if (!definition && !group) walk(path, true);
+    }
+  };
+  for (const source of sources) {
+    if ("error" in source) {
+      unreachable.push(source.ref.name);
+      continue;
+    }
+    try {
+      statSync(source.dir);
+      const root = join(source.dir, "skills");
+      if (lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) walk(root, false);
+    } catch {
+      unreachable.push(source.ref.name);
+    }
+  }
+  return { offered, unreachable };
 }
 
 function skillDir(pack: string, packDir: string, path: string, sources: FetchedSource[]) {
@@ -592,10 +741,14 @@ function skillDir(pack: string, packDir: string, path: string, sources: FetchedS
   return "error" in source ? undefined : within(join(source.dir, "skills"), path.slice(colon + 1), pack);
 }
 
-function packCommands(order: Candidate[]) {
+function packCommands(order: Candidate[], dropped: Plan["dropped"]) {
   const commands: Plan["commands"] = Object.create(null);
   const add = (name: string, pack: string, path: string, { on, workflow }: { on?: "hub"; workflow?: string } = {}, subcommands?: string[]) => {
-    if (engineCommands.includes(name)) throw new ResolveError(`${pack}: command ${name} is reserved by the engine`);
+    if (engineCommands.includes(name)) {
+      const item = `command ${name}`;
+      if (!dropped.some((entry) => entry.pack === pack && entry.item === item)) dropped.push({ pack, item, reason: `the ${pack} pack ships it, but hedge ${name} is a command of the engine`, shown: true });
+      return;
+    }
     const other = commands[name];
     if (other) throw new ResolveError(`command ${name} is shipped by both ${other.pack} and ${pack}`);
     commands[name] = { pack, path, ...(on ? { on } : {}), ...(workflow ? { workflow } : {}), ...(subcommands?.length ? { subcommands } : {}) };

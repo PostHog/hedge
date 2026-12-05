@@ -17,7 +17,15 @@ esac
 asset=gitleaks_${version}_$platform.tar.gz
 archive=$(mktemp)
 trap 'rm -f "$archive"' EXIT
-curl -fsSL -o "$archive" "https://github.com/gitleaks/gitleaks/releases/download/v$version/$asset"
+fetch() {
+  pause=2
+  until curl "$@"; do
+    [ "$pause" -le 8 ] || return 1
+    sleep "$pause"
+    pause=$((pause * 2))
+  done
+}
+fetch -fsSL -o "$archive" "https://github.com/gitleaks/gitleaks/releases/download/v$version/$asset" || { echo "install-gitleaks: could not download $asset." >&2; exit 1; }
 
 if command -v sha256sum >/dev/null 2>&1; then
   actual=$(sha256sum "$archive")

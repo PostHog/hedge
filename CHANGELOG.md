@@ -2,6 +2,585 @@
 
 ## Unreleased
 
+### A pack command with an engine command's name no longer stops Hedge
+
+- When a pack ships a command with the name of an engine command, such as
+  `doctor` or `machine`, Hedge leaves out only that command. This is true for
+  a file in `commands/` and for a command in `pack.ts`.
+- `triage`, `refresh`, `import-fleet`, `retire-fleet`, `help` and `--help`
+  are engine commands too. Before, a pack command with one of these names
+  loaded but never ran.
+- `hedge doctor` and `hedge apply` show a note that names the command and the
+  pack. `hedge <name>` runs the engine's command.
+- The other commands and items of the pack stay on. Your profile resolves
+  again, so `hedge packs --remove <pack>` takes the pack out.
+
+### A Mac beside a hub dials the hub over plain SSH
+
+- The profile's `systems` records the system of each member, not only of
+  the hub. A member without a record is Linux, so profiles from before
+  work as they did.
+- A Mac that the profile lists beside its hub, and records as `darwin`,
+  reaches the MCP gateway and the hub HTTPS relay through a launchd agent
+  that runs plain `ssh -L` to the hub. It needs no Coder CLI.
+- A Mac that already has a Coder tunnel keeps it. To move it, run
+  `hedge hub-tunnel remove`, then `hedge hub-tunnel install`.
+- The hub's SSH tunnels, peer links, disk watch, Coder grants, cost and
+  dream reads, and once-per-Hedge items leave out each Mac member.
+
+### Mode full confirms its last fixes with up to 2 more reads
+
+- At the agent ceiling, a thread in mode full may run up to 2 confirmation
+  reads in all: `hedge proof review --scope final --agent` of a new HEAD that
+  descends from the latest reviewed commit, each of the fixes since that read.
+  They run only while `hedge proof gate` fails on nothing but "HEAD not
+  reviewed", with pending CI allowed.
+- A dropped confirmation read still counts, so a new HEAD does not refill
+  them. The three-failing-reads cut still applies, and no full or fixes
+  panel runs past the ceiling.
+- A retry of a confirmation read with no findings checks mode full and the
+  gate again before its reviewer starts. When HEAD no longer qualifies,
+  Hedge refuses the retry, and the read still counts.
+- The push guard names only a retry, with its scope, base, and phase, for
+  an unfinished confirmation read, and lets a push through once its
+  reviewer failed or a retry was refused, so the next HEAD can drop it.
+- Only `hedge proof review` runs one: `review-start` and `review-finish`
+  refuse it, and the gate counts no author's findings for one. With
+  candidate gating on, HEAD needs its candidate mark.
+- After them, revert or cut the unread commit, and list a finding a
+  finished read left open under Known issues. Modes auto and supervised,
+  the review levels, the merge gate, and the decision ledger do not change.
+
+### Agents check plans and pull requests for overengineering
+
+- The new setting `pull-requests.antiOverengineering`, on by default, runs
+  the Anti-Overengineering lens at more points. The `build` skill runs the
+  plan pass on an issue or a map before the shape round. The plan pass is
+  the spec pass of `qa-swarm`, which now takes a spec, an issue, or a map.
+- `qa-swarm` runs a prune pass after the fixes of the last planned panel
+  round. It cuts the guards, fallbacks, and edge-case checks that review
+  fixes added without need, and a final read reviews the cuts.
+- Triage rejects a finding whose trigger no caller produces under intended
+  use. Guard, redaction, secret, untrusted-input, and send code are the
+  exception, and loss of data never counts as such a case.
+- With the setting `off`, `hedge proof review` leaves the
+  `anti-overengineering` lens out of a level-high panel, and the skills skip
+  the plan pass, the prune pass, the Edge cases rule, and the lens in the
+  design pass. `hedge pr size` still exits 1 above 1.5 times the estimate,
+  but no longer tells the agent to run the delete pass: the Size contract
+  decides that.
+
+### get.sh installs Hedge on every Mac
+
+- The macOS stop and its preview switch are gone. On a Mac,
+  `curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | sh`
+  installs Hedge and runs `hedge setup`, as on Linux. `-- --dry-run` and
+  every other flag for `hedge` after `--` work as on Linux.
+- On a Mac that ran Fleet, `get.sh` keeps its stop: it stops and turns off
+  Fleet's launchd jobs, installs nothing, and says that Hedge does not move
+  an earlier Fleet on a Mac yet. It still leaves Hedge's own `dev.hedge.*`
+  jobs alone. `fleet` on a Mac says the same. When it cannot list the
+  launchd jobs or read `~/Library/LaunchAgents`, it cannot rule out Fleet,
+  so it stops and installs nothing.
+- On a Mac, `get.sh` never copies Fleet's setup, never stops Fleet's other
+  pieces, never relinks Fleet's `~/.local/bin/fleet`, and never applies a
+  Fleet copy that an earlier run left pending.
+- On a Mac, `hedge update`, `hedge apply`, and `hedge refresh` name plain
+  `get.sh` in their messages and no longer call Hedge on a Mac a preview. For
+  a profile in a Fleet path, they say that Hedge does not move an earlier
+  Fleet on a Mac yet, and name no `get.sh`.
+- The setup guide's Mac path is no longer marked as a preview. Its Coder path
+  no longer stops an earlier Fleet on the Mac: it leaves Fleet as it is.
+
+### The hub reports cost per thread
+
+- `hedge cost report [--day <UTC day>] [--json]` on the hub joins the day's
+  request rows with the session rows of the hub and its devboxes, and saves
+  `cost/daily/<day>.json`: tokens and pp per thread with its repository,
+  skills, parent and pull requests; the requests it could not join; join
+  coverage; drain gaps; and each subscription's rise, split by tokens weighted
+  at list prices (a heuristic). `--last <days>` does the same for each of the
+  days before today. A rebuild that gives a saved thread fewer tokens, or that
+  lacks a saved thread's parent and pull requests because a T3 did not answer,
+  keeps the saved report. A saved day is rebuilt only up to 2 days after it
+  ends.
+
+### Skills point at `hedge` help instead of copying its rules
+
+- `qa-swarm`, `pr-description`, the mode skills and the PR guide no longer
+  copy the review levels, read budgets, lane casting or gate checks. They
+  point at `hedge proof review --help`, `hedge proof level` and
+  `hedge proof gate --help`, which own those rules.
+- The steps for machines without the `hedge` CLI are gone.
+- A Live run or a UI walk drives the product with the repository's verify
+  skill when it has one. Each proof's Done line still holds.
+- The default `agent-skills` pin moves to `f6e69de`, where the design pass
+  falls back to the strongest model with a gap when the Review lane is out,
+  and the plan pass, the prune pass, and the edge-case triage rule arrive.
+
+### Each machine maps its agent sessions to threads
+
+- With Own-account balancing on, the hub and each devbox write one row for
+  each Claude Code or Codex session start and prompt, and each skill
+  Claude's Skill tool loads: the session
+  id, its T3 thread, its repository as `owner/name`, and its branch. No path
+  or prompt text is kept.
+- `claude -p` helpers that Hedge starts get their own session id and row,
+  and helpers keep the thread that started them.
+- Dream's Codex analyst and checker write their own row with the session id
+  Codex prints. On a machine with Hedge's unedited Codex proxy route they now
+  use the proxy too, unless `CODEX_HOME` is set; before, they skipped your Codex
+  config and reached the OpenAI API with no sign-in.
+- `hedge cost sessions --since <time>` prints the rows with each thread's
+  parent and linked pull requests from T3.
+
+### The hub records what each request costs
+
+- With Own-account balancing on, the hub runs `hedge cost collect` every 5
+  minutes. It keeps one row per usage record of a Claude or Codex request
+  that went through the proxy: session, model, subscription, tokens, and
+  the subscription's weekly used percent. A later release ties these rows to threads, repos,
+  skills and pull requests.
+- The proxy now keeps its usage records for one hour instead of one minute.
+
+### Review budgets raise to 3, 4, and 5 reads with post-stage delta reads, the cut brake, and Known-issues judge rules
+
+- Each review level's base read budget rises by one read: 3 at `low`, 4 at
+  `medium`, and 5 at `high`.
+- Past the base budget, `--agent` in mode auto or full may run up to 2 narrow
+  `--scope final` reads (hard agent ceiling of 5, 6, and 7) for post-stage
+  fixes, while never running another `--scope full` or `--scope fixes` panel.
+- Human `--override` works past the base budget and agent ceiling in mode
+  supervised and mode auto, and budget refusals warn against closing and
+  recreating a PR to reset a spent budget.
+- Restores the non-convergence scope-cut brake: after three final reads in a
+  row that each find a blocker or major the PR introduced, non-override reads
+  wait for a recorded scope cut.
+- `hedge proof gate`'s judge no longer fails `review` or `quality` on a
+  non-blocking major that an earlier review raised, the author answered `known`
+  after the base budget was spent, and the PR lists under `## Known issues` at
+  its `file:line`. Open blockers, unlisted defects, data loss, and security
+  holes still fail.
+- Updates `mode-supervised`, `mode-auto`, `mode-full`, and the default
+  `agent-skills` pin (`1dc9c8e`) to match.
+
+### Ready PR: one phrase for each stop
+
+- Say "ready PR" to take one pull request to its Ready stop in any mode:
+  the agent marks it ready, clears its checks, bots and gate, and asks you
+  once to merge it. Mode full stops there too. "stamp it, ready PR" also
+  asks the approval bot and still stops at Ready.
+- "draft PR" now holds a pull request at Draft in mode auto and mode full
+  too, where the agent used to mark it ready once it passed the gate.
+- "draft PR, stamp it" goes to Ready only in a repository with an approval
+  bot; without one, the pull request stays a draft.
+
+### `hedge proof` drops `dev-observed` and the judge's shape question
+
+- The proof kind `dev-observed` and `hedge proof require --after-dev` are
+  gone. A PR whose owed proofs still name `dev-observed` records them again
+  with `hedge proof require --kinds <kind>`.
+- The judge no longer asks the shape question about the PR description. The
+  `pr-description` skill keeps the body's shape. A gate pass saved by the
+  last engine counts as no gate until the gate runs again.
+
+### `hedge proof` drops `miss` and `eval`
+
+- `hedge proof miss` and `hedge proof eval` are gone, and `hedge lessons` no
+  longer reads `misses.jsonl`. An old `misses.jsonl` file stays where it is.
+
+### The review bot says which commit it reviewed
+
+- `hedge pr review` reads the PR's head commit before it asks the review
+  bot, and asks nothing when GitHub names none. The review-bot handler
+  writes a result to the file `HEDGE_REVIEW_RESULT` names: the commit it
+  reviewed, a failed request, or no answer. Hedge reads it as a typed round,
+  so a later change can count a review of the head and nothing else.
+- When the bot reviewed another commit than the head, such as after a
+  push, `hedge pr review` says so and exits 1. A handler that writes no
+  result keeps its exit code, and Hedge says no review of the head is known.
+
+### Ship it, draft PR and stamp it: one delivery path
+
+- "ship it" is the one merge word, and "draft PR" the stop word. "full
+  send", "ship it to production" and "full stop" no longer start a skill:
+  the pinned agent-skills rename `full-send` to `ship-it` and `full-stop` to
+  `draft-pr`, and `hedge update` removes the old skill links.
+- "stamp it" only asks the approval bot for its stamp. Your mode, or "ship
+  it" said with it, decides the merge: "stamp it, ship it" stamps and
+  merges, and "stamp it" alone in mode supervised or auto leaves the pull
+  request open.
+- `ship-it` holds the one path, with three stops: Draft, Ready and Merge.
+  Your word for a pull request picks its stop in any mode, else the
+  thread's mode does, else Draft.
+- The agent watches the deploy and rollout of every merge it learns of, in
+  every mode, also when you merge a pull request yourself.
+- Mode auto and mode full drop their copies of the stamp steps. In mode
+  full, the questions a stamp would ask you are the agent's: it stamps
+  another team's code and puts the message for that team in its final
+  report, leaves a pull request with a danger-area hunk open, and merges on
+  a person's approval in a repository without an approval bot.
+- The quality-loop and signal-loop prompts keep each lane at the Draft stop
+  with Ready on green off, whatever its mode.
+
+### A thread knows its mode while the hub is down
+
+- When the decision ledger cannot be read, such as while the hub is down,
+  `hedge mode show` now prints the mode from the last read of the ledger on
+  this machine, up to 24 hours old, when that read was of the same ledger:
+  after a switch to another hub, it gives no mode. A last line that starts
+  with `ledger:` says that the ledger could not be read and how old the
+  read is.
+- Each read of the ledger by `hedge mode show` or `hedge mode set`, the
+  read back after a write included, keeps its mode rows in a file of its own
+  in `~/.local/state/hedge/logs/mode-ledger/`, named by the time the read
+  started. The ledger only grows, so the read that saw the most rows counts,
+  whichever command wrote it last; its age counts from the newest read of
+  that size. Each write removes the reads of its ledger that saw less, and
+  keeps the reads of another ledger. A broken read
+  gives no mode until a person removes it. The ledger guard refuses an agent's write to these reads,
+  as it does for the ledger.
+- The proof and decision commands and the merge hook do not use that read.
+  They still stop, and the merge hook still refuses every merge, until the
+  ledger can be read, because only the ledger shows a proof gap that an
+  agent accepted.
+
+### Each review level has a hard cap on reads
+
+- A pull request gets 2 reads at review level low, 3 at medium, and 4 at
+  high. Medium no longer reads `pull-requests.reviewCeiling`; that setting
+  now limits only the judge.
+- No read runs past the cap: `hedge proof review` refuses it with
+  `--agent` and with the user's `--override`, in every mode, and also when
+  the user set the level. The refusal names the way out: revert the
+  production fixes no read checked, then list each open blocker or major
+  under `## Known issues`.
+- Every spelling of the repository, such as `--repo Owner/Name` and
+  `--repo owner/name`, reads and writes the same review records of a PR,
+  so reads under each spelling count in one budget. Reads that an older
+  engine kept under another spelling count in that budget too.
+- Past the cap, only these reads run: at review level low the PR's first
+  panel, a final read of a merge of the base that resolved a conflict, and
+  a final read of a HEAD whose commits since the last read are only clean
+  base merges and quiet commits.
+
+### Hedge tells you what changed after an update
+
+- When `hedge update` moves the engine, it prints the heading of each
+  changelog entry that the new engine adds, under "What changed in Hedge".
+  An entry that a release only moves under its version, or that grows, is
+  not new.
+- The nightly update runs while nobody reads its output, so the next new
+  Claude or Codex session on the machine gets these headings too, and its
+  agent names them in a reply to you. Each new session keeps the changelog
+  it told you about in `~/.local/state/hedge/announced-changelog.md`, and
+  the next one names every heading added since, so updates between sessions
+  add up. The first new session on a machine starts that list and names
+  nothing. A resumed or compacted session, and a reviewer or judge that
+  `hedge proof` starts, leaves them for the next new one.
+
+### A merge card asks once
+
+- The merge hook now checks a merge card before the user sees it. When a
+  question offers the choices "Merge" and "Keep it open", and the merge hook
+  would not count the answer, Hedge refuses the question and gives the agent
+  the exact question and choices to ask. The user answers one
+  card per merge instead of a second card after a refused record.
+- The check uses the merge hook's own test and held decisions at the PR's
+  head on GitHub, so a card it lets through lifts the hold when the user
+  chooses "Merge". Before a gate pass at the head, it says to run
+  `hedge proof gate` first. On a stack, the card goes out only once each
+  lower layer that holds a gap has its own card asked and recorded, and a
+  lower layer the user kept open is named instead of asked again. A card names exactly one PR. A card for a closed PR is refused,
+  and an incident override card is not checked.
+- The merge hook and `hedge decision record` still check the exact card, as
+  before. When the hub or GitHub does not answer in time, or GitHub shows no
+  such PR to this machine, the card goes out unchecked, the merge hook still
+  holds the merge, and a line in `~/.local/state/hedge/logs/merge-card.log`
+  says so.
+- A card can still need a second ask when the head moves or a new gap is
+  held between the question and the record.
+
+### A review level sets how far the review loop goes
+
+- `hedge proof level` prints the review level of a pull request: low,
+  medium or high, and where it comes from. Hedge derives it from the
+  merge-risk callout: high when the grade is high or the Tier is critical,
+  low when the grade is low or none and the Tier is non-critical, and medium
+  otherwise. A callout without a grade or a Tier line leaves the pull
+  request ungraded, and no review runs until it is graded.
+- `hedge proof level set <level> --reason '<why>'` records the level as a 🤖
+  review decision in mode auto or full. The set level wins over the derived
+  one, and it voids the gate pass of the head.
+- `hedge proof review` and `hedge proof gate` print the level line first, and
+  `hedge proof gate --json` carries `reviewLevel`. The merge card and the
+  receipt carry `Review level <level> · reads <n> · <m> min`.
+- Every read counts against the level's cap, clean reads included, in every
+  phase. A read of a merge of the base that resolves a conflict gets its own
+  read and counts for nothing. Low: the combined panel and one final read,
+  then no read runs, `--agent` and `--override` alike. Medium: the
+  `pull-requests.reviewCeiling` reads, then at most 3 `--agent` reads. High:
+  the panel adds the security lens, no cap ends the reads, and the loop ends
+  at the first read that finds no blocker or major the pull request
+  introduced. The scope-cut brake after 3 failing final reads now runs before
+  every budget check.
+- The review tiers by authored lines and the `pull-requests.triage` setting
+  are gone.
+- The pinned agent-skills follow the review level: `qa-swarm`, `full-stop`,
+  `babysit-pr` and `build` size the review by `hedge proof level` instead of
+  the Read, Pair and Panel tiers. A profile still pinned to the previous
+  default of agent-skills follows the new pin.
+
+### A push waits for its review round
+
+- With the shell guards on, Hedge refuses a `git push` of a branch while its
+  pull request's `hedge proof` review round has no findings yet, or leaves a
+  finding unanswered that is not minor or nit, such as a blocker, a major, a
+  TESTS item or a finding without a severity. The refusal names the round and how to
+  finish it. Fix and answer the whole round in local commits, then push once.
+  The guard holds only the pull request's head branch on GitHub, in the
+  repository it lives in, and only for rounds started after this update. A
+  push to a remote URL it cannot place, such as a remote helper, and a
+  round's findings or answers file it cannot read, hold that branch too.
+  When the pull request's head fork was deleted, its round holds a push of
+  that branch name to any GitHub repository.
+
+### An unread PR body names why
+
+- When GitHub does not return the PR body, such as at a rate limit, the
+  refusal of `hedge proof review --agent` and of
+  `hedge decision record --mark 🤖`, and the gate's lapsed 🤖 acceptance,
+  name gh's error. Before, the last two read it as an ungraded PR.
+
+### A lost decision write says maybe
+
+- When the hub cannot be reached to read a decision back after a write,
+  `hedge decision record` says "Maybe recorded" with the decision's id, not
+  "Not recorded", and asks you to look for that id before you record it
+  again.
+
+### Three failing reads ask for a cut
+
+- After three final reads in a row that each find a blocker or major the PR
+  introduced, `hedge proof review --agent` refuses the next read past the
+  ceiling until a scope decision cuts the mechanism that keeps drawing them.
+  Its question ends with the last of those reads and a digest of its
+  commit and findings, as the refusal prints, so no cut can be written
+  before them.
+
+### A revoked Codex sign-in is the sign-in step, not a Fix
+
+- When ChatGPT has revoked Codex's sign-in, `codex login status` still says
+  signed in, and the remote plugin catalog answers 401 `token_revoked`.
+  `hedge doctor` and
+  `hedge apply` now show the Codex plugins that wait on it as the "Sign Codex
+  in to ChatGPT" To do, as for a Codex that is signed out, so `hedge doctor`
+  no longer exits 1 for it.
+
+### `hedge lessons` reads every ❌ line
+
+- `hedge lessons` also collects a bare `❌ text` line and a `- ❌ text`
+  bullet without a bold attempt, whole, as what was tried.
+  `- ❌ **attempt** outcome` reads as before.
+
+### Settings give no mode
+
+- `pull-requests.mode`, `pull-requests.repoModes` and `pull-requests.autonomy`
+  are gone. A thread runs in the mode of its own grant, else the grant of the
+  nearest thread that started it, else the most specific repository grant,
+  else in mode supervised. `hedge set` refuses the three keys, and a value
+  that a profile still holds counts for nothing.
+- `hedge mode show`, the proof and decision commands, and the merge hook read
+  the same grants, so `hedge set`, `hedge settings-snapshot` or a settings
+  file that `HEDGE_SETTINGS` names can no longer set a mode through a mode
+  key. Such a file still chooses which decision ledger they read, through
+  `hub.alias`, and so which grants count.
+- Own tooling needs a Full grant for the repository or its owner, such as
+  `owner/name` or `owner/*`; a Full grant for `*` gives none. The merge hook
+  lets an agent merge on its own there only in mode auto or full, for a PR
+  that this machine's GitHub login opened and that is no dream PR.
+- Record the repository grants you want with
+  `hedge mode set <mode> --repo <scope>` before this engine reaches your
+  machines. Without one, a thread without a grant runs in mode supervised.
+
+### `hedge triage` opens a public issue only when it can prove the report is safe
+
+- `hedge triage` offers the public issue, with option 1 or `--send`, only
+  when it proves that the report names no private pack source. The profile,
+  the setup draft and the apply ledger must use only Hedge's default sources
+  and the engine's packs. The whole setup transcript, the setup timings and
+  the failure record must name no `--team` value and no repository outside
+  the defaults. A `teams.json` file in the Hedge config folder must hold no
+  team, and the profile's engine ref must name no repository outside the
+  defaults.
+  `HEDGE_PROFILE_DIR` must be unset or name the same profile.
+- In every other case, and when one of these files does not read or parse,
+  it says that it cannot prove the report holds no private names and saves
+  the report to a file. `--send` then exits 1. A newcomer whose first setup
+  failed before its transcript named the profile repo still gets the public
+  issue. Once the transcript names that repo, triage always saves the report
+  to a file.
+- Each report file is written for its owner only. A report that triage
+  names itself never takes the place of an earlier one; `--save <file>`
+  replaces the file it names.
+
+### The proof gate needs the Decisions table
+
+- `hedge proof gate` fails a PR whose body has neither a Decisions table
+  (`| Question | Answer | Who | Where |`) nor the line
+  `No load-bearing decisions.`, as the body renders in GitHub Markdown. A
+  table or line in code, an HTML comment, or a blockquote does not count.
+  The failure names `hedge decision list --pr <owner/repo#n>` and the
+  `pr-description` skill, which writes the table. On a Bun older than
+  1.3.8 the gate holds and says to run `bun upgrade`.
+
+### `hedge hub here` names only a first hub
+
+- `hedge hub here` names only a first hub. While the profile names a hub,
+  or the Hub pack's `hub.alias` names one and the profile names none, it
+  refuses and changes nothing else: moving an existing hub is not supported
+  yet. It runs again only on the machine whose own name the profile names
+  and whose machine file holds the hub role; when the role is missing, it
+  says to run `hedge apply` if this is that machine.
+- It refuses a profile branch without an upstream and names how to set
+  one, and it refuses while a profile file is untracked or not committed.
+  It pulls the profile first, checks the hub on what it pulled, and
+  refuses while the checkout holds commits its remote lacks, naming only
+  how to check and drop them. The hub is saved through the same pull,
+  commit and push as every profile change, and the machine takes the hub
+  role only after that push. When that push fails, it says the remote does
+  not name the hub yet, shows how to see the commit the remote lacks, and
+  says to run `hedge hub here` again.
+- `hedge machine remove` of the hub says that moving an existing hub is not
+  supported yet, instead of pointing at `hedge hub here`.
+
+### A grant for a repository
+
+- `hedge mode set <mode> --repo <scope>` records the user's answer to
+  "Which mode should repository `<scope>` run in?" as a repository grant.
+  The scope is `owner/name`, `owner/*` or `*`, and the command reads it
+  from the question, so an answer never reaches a wider scope.
+- The question also says that Full merges pull requests in every repository
+  of the scope on its own, also where a repository wants the user's
+  approval for each one. A Full grant for a repository is that approval,
+  so `hedge mode set full --repo` refuses an answer to a question without
+  that sentence.
+- A thread without a grant of its own or from a thread that started it
+  takes the most specific repository grant, the newest one of that scope,
+  before the settings. `hedge mode show` names the repository it read.
+- An engine without this change skips a repository grant row. Update
+  every machine before the first repository card.
+
+### A thread's grant sticks
+
+- A grant is the decision ledger row that `hedge mode set` writes right after
+  the user's card answer. Nothing reads the card answer from T3 again, so a
+  Full grant holds after T3 drops the answer's event.
+- While the decision ledger, or the T3 lineage of a thread without a grant of
+  its own, cannot be read, the thread has no mode. `hedge mode show`, the
+  proof and decision commands, and the merge hook stop and name the source,
+  in place of a lower mode.
+- The proof and decision commands read the mode at the first call that needs
+  one, and keep it for the run. `--help` and the commands that need no mode
+  run without it.
+- An agent decision runs only in the thread it decides for: without
+  `T3CODE_THREAD_ID`, or with a `--thread` that names another thread,
+  `hedge decision record --mark 🤖` and `hedge proof review --agent` refuse.
+- The shell guards refuse an agent's shell command that names a file called
+  `decisions.jsonl` as a write target or argument, and an agent's `hedge set`
+  of a `guards.` setting. The rule stops mistakes, not a hostile agent: a file
+  tool or a program that writes the file is not checked.
+- Without a thread's lineage, `hedge mode set` records an answer in that
+  thread only when it is newer than every grant in the ledger.
+
+### Batch the fixes, then gate a candidate
+
+- The setting `pull-requests.gateOnCandidate`, off by default, turns on the
+  batch-then-gate trial. After a review round, the author fixes every finding,
+  pushes once, and marks that head with `hedge proof candidate`.
+- With the setting on, `hedge proof gate` and its judge run only on a
+  candidate. Every other head is refused with a line that names the command,
+  the first gate of a pull request too. `hedge proof gate --landed` is
+  outside the trial and never refused.
+- Each mark is one file,
+  `~/.local/state/hedge/candidates/<owner>/<repo>/<pr>/<commit>`, that holds
+  the time of the mark. It is written to a temporary name and renamed into
+  place, so there is no shared ledger to race on. The gate admits a head when
+  its file exists. The path uses the repository name in lower case, so every
+  spelling of one pull request shares a mark, and it sits outside the proof
+  directory, so the gate's proof fingerprint never reads it.
+- To check the trial, count the heads that a gate checked after the first
+  review and recorded a result for, from the decision ledger that every gate
+  already shares, `~/.local/state/hedge/decisions.jsonl` on the hub, or on the
+  machine without one: the rows with `type` `gate`, read by `repository`,
+  `pr`, `commit`, `passed`, `at`, and `landed`, joined with the review rounds;
+  `at` is the time the gate checked the head, and a gate that waits with
+  `--wait` checks it when it sees CI pending and again when the wait ends.
+  Every gate row now says `landed`: `true` for a `--landed` gate. Count only
+  the rows with `landed` `false`, and each `commit` once, since a gate that
+  waits with `--wait` can share two rows for one head. Compare `repository` in
+  lower case on both sides of the join. Start from every PR reviewed in the
+  sample, so a PR with no counted head counts as zero. A refused gate writes
+  no row there, so refusals are not counted. Older builds write no `landed`,
+  so start both samples only once every machine that gates runs a build that
+  writes it.
+- The PR workflow guide waits for the final CI, asks the approval bot, and
+  marks a pull request ready only on a candidate while the setting is on.
+
+### Add any Linux machine
+
+- `hedge machine add <ssh host>` adds a Linux machine as a node: a Coder
+  workspace, or a plain Linux machine that the hub reaches over SSH.
+  `hedge machine remove <ssh host>` takes one out, and `hedge machine` lists
+  them. `hedge devbox add`, `hedge devbox remove`, and `hedge devbox` are the
+  same commands and keep working.
+- Hedge's advice to run an add or a removal again names `hedge machine`.
+
+### An add redoes every step on the machine
+
+- `hedge devbox add` now redoes every step on the machine on each run, and
+  registers the machine only after its checks pass.
+
+### Setup asks where a team profile goes
+
+- When a team pack keeps profiles in its GitHub org and no profile exists
+  yet, setup asks where the profile goes: in the org, recommended, or in
+  your own account. `hedge setup --chat` and `--non-interactive` list it as
+  `--set base.profileOwner=<org|own>` and create nothing until it is
+  answered. A name you type for a profile in your account now wins.
+- The note on how to move a personal profile to the org prints until you set
+  `base.profileOwner=own`, and it says so.
+- Setup creates no profile repo while this machine's profile clone points at
+  another repo. It names both repos and asks you to move the clone away or
+  point its origin at the new repo.
+- Setup writes nothing when the profile repo it finds is not where
+  `base.profileOwner` puts it, and names both. When the org refuses a repo you
+  chose to keep there, setup stops instead of making one in your account.
+- Setup acknowledges an owner answer without a claim about who can read the
+  repo, and an optional setting such as a Slack member ID by its name only.
+- `hedge setup --chat` lists an optional setting that setup asks, such as a
+  Slack member ID, as a question. `--set <pack.key>=` skips it.
+
+### Setup explains a secret Git name and email
+
+- Step 5 of `SETUP.md` tells the person why the template parameter script
+  marks a `git_name` or `git_email` secret: the word "author" in a Git
+  author name or email. When the Coder web form describes it as only their
+  Git commit name or email, they keep its default or type their own. The
+  agent never asks for it.
+
+### The shell guards refuse encoded code
+
+- The `shell-guards` workflow refuses a command that decodes base64, hex, or
+  a similar encoding and runs the result with Python or a shell. Examples are
+  `python -c "exec(base64.b64decode('…'))"`, `manage.py shell -c` with the
+  same code, and `base64 -d | sh`. Security scanners report such a run as an
+  attack. The refusal tells the agent to write the script to a named file and
+  run it by path, or to write a committed test.
+- Decoding that runs nothing still works, such as `base64 -d > image.png`.
+- The shell guards read the command after `flox activate --`, as they read
+  the command after `hedge heavy --`.
+
 ### Antigravity in T3 Code on a Linux machine
 
 - The new workflow `antigravity` of the Integrations pack turns on T3 Code's
@@ -74,10 +653,8 @@
 
 ### get.sh installs Hedge on a Mac, as a preview
 
-- On a Mac, `get.sh` goes past its stop only with `HEDGE_MAC_PREVIEW=1`, set
-  on the shell side of the pipe:
-  `curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | HEDGE_MAC_PREVIEW=1 sh`.
-  It then installs Bun and the engine, puts `hedge` on the login shell's
+- On a Mac, `get.sh` goes past its stop only with a preview switch, an
+  environment variable set on the shell side of the pipe. It then installs Bun and the engine, puts `hedge` on the login shell's
   `PATH`, and runs `hedge setup`. It needs the T3 Code app's `t3` on the
   Mac already.
 - Behind the switch, `get.sh` checks Apple's Command Line Tools through
@@ -102,6 +679,16 @@
   `macos-26` runner for each pull request: a newcomer's one-liner from that
   commit, signed out and then signed in with a sandbox account, a rerun,
   a fresh login shell, and a real launchd job.
+
+### On a Mac, the T3 Code app updates itself
+
+- On a Mac, Hedge no longer sets the T3 Code app's update channel. The app
+  keeps the channel it has: a Mac that Hedge set to nightly stays on
+  nightly until you change it in the app.
+- The nightly update job skips `t3 update` on a Mac. On Linux it still
+  updates T3 Code every night.
+- `hedge apply --adopt .t3/userdata/desktop-settings.json` now says there
+  is nothing to adopt.
 
 ### A machine knows its system
 

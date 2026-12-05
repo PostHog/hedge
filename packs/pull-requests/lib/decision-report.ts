@@ -93,7 +93,7 @@ function proofRow(pr: Row, decisions: DecisionState[]) {
     ...summary.kinds.flatMap((kind) =>
       kind.state === "missing" ? [`${kind.kind}: missing`]
       : kind.state === "pending" ? [`${kind.kind}: pending until the PR lands`]
-      : kind.state === "waiting" ? [`${kind.kind}: waiting on the dev result of ${kind.dev}`] : []),
+      : []),
     ...summary.judge.gap || summary.judge.state === "pass" ? [] : [summary.judge.state === "skipped" ? "judge: not run at HEAD" : `judge: ${summary.judge.state}`],
   ];
   const voided = [

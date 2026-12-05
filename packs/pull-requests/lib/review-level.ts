@@ -1,0 +1,99 @@
+import { optionalStringSetting } from "../../base/lib/settings.ts";
+import { covers, live, refText, riskCalloutOf, tierOf, type DecisionState, type PrRef } from "./decision-ledger.ts";
+
+export const levels = ["low", "medium", "high"] as const;
+export type Level = (typeof levels)[number];
+export type Pin = { level: Level; source: string; user?: true };
+export type ReviewLevel = (Pin & { pinned?: boolean }) | { ungraded: string };
+export type ReadLimits = { level: Level };
+
+export const readCaps: Record<Level, number> = { low: 3, medium: 4, high: 5 };
+export const extraFinalReads = 2;
+export const confirmationReads = 2;
+export const levelLenses: Record<Level, string[]> = {
+  low: ["correctness:other", "risk:other"],
+  medium: ["correctness:other", "risk:other", "fresh-eyes:same"],
+  high: ["fresh-eyes", "correctness", "risk", "design", "anti-overengineering", "security"],
+};
+
+export const antiOverengineeringSetting = "pull-requests.antiOverengineering";
+
+export const lensesOf = (level: Level, env: Record<string, string | undefined>) =>
+  optionalStringSetting(antiOverengineeringSetting, env) === "off" ? levelLenses[level].filter((name) => name !== "anti-overengineering") : levelLenses[level];
+
+export const capOf = ({ level }: ReadLimits) => readCaps[level];
+export const finalCeilingOf = (limits: ReadLimits) => capOf(limits) + extraFinalReads;
+
+export function levelName(value: string | undefined): Level {
+  if (!(levels as readonly (string | undefined)[]).includes(value)) throw new Error(`Name the level: ${levels.join(", ")}, not ${value ?? "nothing"}`);
+  return value as Level;
+}
+
+const calloutMarkup = /`{3,}|~{3,}|<!--/;
+const tierLabel = /^[\s>*-]*Tier\**:/i;
+const declaration = /^ {0,3}(?:> ?)?(?:\p{Extended_Pictographic}\uFE0F? ?)?\*\*Merge risk: (?<grade>low|medium|high|none)(?<note>[^*]*)\*\*(?<rest>.*)$/iu;
+const gradeWord = /(?<![\w-])(?:low|medium|high|none)(?![\w-])/i;
+const plainNote = (note: string) => note === "" || /^(?:[.,](?: |$)| \()/u.test(note);
+const plainRest = (rest: string, note: string) => rest === "" || /^(?:[.,;]?(?: · |: | \()|[.,;](?: |$))/u.test(rest) || (note.endsWith(".") && rest.startsWith(" "));
+
+export function gradeOf(callout: string) {
+  const first = callout.split("\n").find((line) => line.trim() !== "");
+  const declared = first === undefined ? undefined : declaration.exec(first.trimEnd())?.groups;
+  return declared && plainNote(declared.note!) && plainRest(declared.rest!, declared.note!) && !gradeWord.test(declared.note! + declared.rest!) ? declared.grade!.toLowerCase() : undefined;
+}
+
+export function derivedLevel(body: string | undefined): ReviewLevel {
+  if (body === undefined) return { ungraded: "the PR body cannot be read" };
+  const callout = riskCalloutOf(body);
+  if (callout === undefined) return { ungraded: "the PR body has no merge-risk callout" };
+  if (calloutMarkup.test(callout)) return { ungraded: "the merge-risk callout holds a code fence or an HTML comment; take them out" };
+  if (callout.split("\n").filter((line) => tierLabel.test(line)).length > 1) return { ungraded: "the merge-risk callout has more than one Tier line; keep only the real one" };
+  const grade = gradeOf(callout);
+  const tier = tierOf(body);
+  const missing = [...grade ? [] : ["grade"], ...tier === "ungraded" ? ["Tier line"] : []];
+  if (missing.length) return { ungraded: `the merge-risk callout has no ${missing.join(" and no ")}` };
+  const level = grade === "high" || tier === "critical" ? "high" : ["low", "none"].includes(grade!) && tier === "non-critical" ? "low" : "medium";
+  return { level, source: `derived: merge-risk grade ${grade}, Tier ${tier}` };
+}
+
+export const levelQuestion = (ref: PrRef) => `Which review level does ${refText(ref)} get?`;
+
+const asksLevel = (decision: DecisionState, ref: PrRef) => decision.question.toLowerCase() === levelQuestion(ref).toLowerCase();
+
+export const answeredLevel = (answer: string) => /^(?:(low|medium|high)|\d{4}-\d{2}-\d{2} "(low|medium|high)")$/.exec(answer.trim())?.slice(1).find(Boolean) as Level | undefined;
+
+const plain = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase();
+
+export function levelCardChoice(question: string, choice: string, ref: PrRef) {
+  if (plain(question) !== levelQuestion(ref).toLowerCase()) throw new Error(`The user answered "${question}", not the level card. Ask exactly "${levelQuestion(ref)}", with the PR as plain owner/repo#n, not a Markdown link, and the options low, medium and high`);
+  const level = /^(low|medium|high)(?: \(recommended\))?$/i.exec(choice.trim())?.[1]?.toLowerCase() as Level | undefined;
+  if (!level) throw new Error(`The user chose "${choice}", which names no level. Ask the level card with the options low, medium and high`);
+  return level;
+}
+
+export const levelDecisionOf = (decisions: DecisionState[], ref: PrRef) => decisions.filter((decision) => live(decision) && decision.class === "review" && asksLevel(decision, ref) && covers(decision, ref) && answeredLevel(decision.answer)).at(-1);
+
+const setLevelOf = (decisions: DecisionState[], ref: PrRef): ReviewLevel | undefined => {
+  const set = levelDecisionOf(decisions, ref);
+  return set && { level: answeredLevel(set.answer)!, source: `set by ${set.mark} on ${set.at.slice(0, 10)}: ${set.reason ?? set.question}`, ...set.mark === "🤖" ? {} : { user: true as const } };
+};
+
+export function reviewLevel(body: string | undefined, decisions: DecisionState[], ref: PrRef): ReviewLevel {
+  const derived = derivedLevel(body);
+  return "ungraded" in derived ? derived : setLevelOf(decisions, ref) ?? derived;
+}
+
+const setByUser = (pin: Pin) => pin.user === true || /^set by (?:👤|👍) /u.test(pin.source);
+
+export function effectiveLevel(body: string | undefined, decisions: DecisionState[] | undefined, ref: PrRef, pin: Pin | undefined): ReviewLevel | undefined {
+  const derived = derivedLevel(body);
+  if ("ungraded" in derived) return derived;
+  if (pin) return { level: pin.level, source: pin.source, ...setByUser(pin) ? { user: true as const } : {}, pinned: true };
+  return decisions && reviewLevel(body, decisions, ref);
+}
+
+export const isPin = (value: unknown): value is Pin => typeof value === "object" && value !== null && (levels as readonly unknown[]).includes((value as Pin).level) && typeof (value as Pin).source === "string";
+
+export const levelLine = (reading: ReviewLevel) => "ungraded" in reading ? `Review level: ungraded: ${reading.ungraded}` : `Review level: ${reading.level} (${reading.source}${reading.pinned ? ", pinned at the PR's first read" : ""})`;
+
+export const levelValue = (reading: ReviewLevel) => "ungraded" in reading ? "ungraded" : reading.level;

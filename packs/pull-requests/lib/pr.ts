@@ -16,7 +16,8 @@ export const help = `hedge pr: review threads, blockers, review bots, and handov
   hedge pr blockers --repo <owner/repo> --pr <number> [--record]
                      List what blocks a PR; with --record, exit 3 when a fix left the same blockers
   hedge pr review --repo <owner/repo> --pr <number> [--deep] [--minutes <n>]
-                     Ask the review bot to review the PR's head and print its findings; exit 1 on findings, 2 without a bot.
+                     Ask the review bot to review the PR's head commit and print its findings; exit 1 on findings, 2 without a bot.
+                     It asks nothing and exits 1 when GitHub names no head commit, and exits 1 when the bot reviewed another commit.
                      It asks for a Deep review when you pass --deep or the merge-risk Tier of the PR body is critical
   hedge pr stamp --repo <owner/repo> --pr <number> [--minutes <n>]
                      Ask the review bot to approve the PR and print its verdict; exit 0 only when it approved, 2 without a bot
@@ -26,7 +27,7 @@ export const help = `hedge pr: review threads, blockers, review bots, and handov
                      2 without a bot, 3 when the bot's forecast fails
   hedge pr size --base <ref> [--lines <n>] [--concepts <n>]
                      Count the branch's authored non-test lines, new files, and new flags, env vars and config keys;
-                     exit 1 when it is over 1.5 times the Cost estimate, so the delete pass runs before the PR opens
+                     exit 1 when it is over 1.5 times the Cost estimate, where the qa-swarm Size contract decides on a delete pass
   hedge pr handover --pr <PR URL> --to <thread id>
                      Record that another open thread took over the PR, so this thread may settle; that thread must link the PR first
   hedge pr settle-check --action <settle|snooze|archive> --thread <thread id>

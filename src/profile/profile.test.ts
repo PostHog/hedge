@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { ProfileFile } from "../pack/types.ts";
 import { defaultSources } from "../setup/defaults.ts";
 import { isolateGit, spawnGit, template, tempDirs } from "../testing/git.ts";
-import { loadMachine, loadProfile, picksTurnOn, ProfileError, saveAnswers, saveMachine, thisMachine } from "./profile.ts";
+import { isMacMember, linuxMembers, loadMachine, loadProfile, macNodeHub, picksTurnOn, ProfileError, saveAnswers, saveMachine, thisMachine } from "./profile.ts";
 
 isolateGit();
 const temp = tempDirs();
@@ -47,6 +47,20 @@ describe("profile", () => {
     for (const systems of [["darwin"], { "my-mac": "windows" }, { "two words": "linux" }, { "my-mac": 1 }]) await expect(loadProfile(await profileRepo({ ...profile, systems }))).rejects.toThrow("systems must map SSH names to darwin or linux");
   });
 
+  test("records each member's system, and reads a member from before the record as Linux", async () => {
+    const recorded = await loadProfile(await profileRepo({ ...profile, hub: "hub-1", devboxes: ["laptop", "node-1", "hub-1"], systems: { laptop: "darwin", "hub-1": "linux" } }));
+    expect(recorded.systems).toEqual({ laptop: "darwin", "hub-1": "linux" });
+    expect(linuxMembers(recorded)).toEqual(["node-1", "hub-1"]);
+    expect(macNodeHub(recorded, "laptop")).toBe("hub-1");
+    expect([macNodeHub(recorded, "node-1"), macNodeHub(recorded, "hub-1"), macNodeHub(recorded, undefined)]).toEqual([undefined, undefined, undefined]);
+    const legacy = await loadProfile(await profileRepo({ ...profile, hub: "hub-1", devboxes: ["laptop", "constructor"] }));
+    expect(legacy.systems).toBeUndefined();
+    expect(linuxMembers(legacy)).toEqual(["laptop", "constructor"]);
+    expect(macNodeHub(legacy, "laptop")).toBeUndefined();
+    expect(isMacMember({ hub: "my-mac", devboxes: ["my-mac"], systems: { "my-mac": "darwin" } }, "my-mac")).toBe(false);
+    expect(macNodeHub({ devboxes: ["laptop"], systems: { laptop: "darwin" } }, "laptop")).toBeUndefined();
+  });
+
   test("rejects a schema it does not know", async () => {
     const dir = await profileRepo({ ...profile, schema: 3 });
     expect(loadProfile(dir)).rejects.toThrow(new ProfileError(`${join(dir, "hedge.json")}: unknown schema 3`));
@@ -83,10 +97,18 @@ describe("a source pinned by an older engine default", () => {
     }
   });
 
-  test("moves a profile on the previous default pin to the impact skill that starts a request when no goals are set", async () => {
-    const previous = { name: "agent-skills", repo: "Silthus/agent-skills", ref: "ba84cce4fa229a3780d38737ad03cf85c6f5969c" };
+  test("moves a profile on an earlier default pin to the current default pin", async () => {
+    for (const ref of ["9713b08d301b842be2d212e4f5eca304bcb5ef65", "0ac25c4d831d4c4fa7ea1787fd9d255a8f7bde1a", "23523e177e06d451584a28a2aeec097b26d1bc34", "48da841bccb84998bdba544b962792ffbf1848b5", "40a75848c12ecabed44f3e918241c17c5be476dc", "1412a75a2162931c08aff66e9c6b807c1d62fe7f", "0e872bd2f2955242639b9ae0a2502673df4902bc", "6fb60439c8edffd24948d146727e0189f7dcff15", "1dc9c8e74c382cee7ecabb2187ddde93a794d4c7", "55a57966df0edd78b4d96c44a0d9486c13a69947", "a1cd105a1d2fd78dd3d6c40138697e5477537c06", "012fa877079248614f9dfdfdeee8fe7557577fda"]) {
+      const previous = { name: "agent-skills", repo: "Silthus/agent-skills", ref };
+      const dir = await profileRepo({ ...profile, sources: [previous] });
+      expect((await loadProfile(dir)).sources).toEqual([{ ...previous, ref: "f6e69dea6f4415e38bec8f3352f0a472f50c4b23" }]);
+    }
+  });
+
+  test("moves a retired default pin whose repository is spelled in another case", async () => {
+    const previous = { name: "agent-skills", repo: "silthus/agent-skills", ref: "1412a75a2162931c08aff66e9c6b807c1d62fe7f" };
     const dir = await profileRepo({ ...profile, sources: [previous] });
-    expect((await loadProfile(dir)).sources).toEqual([{ ...previous, ref: "9713b08d301b842be2d212e4f5eca304bcb5ef65" }]);
+    expect((await loadProfile(dir)).sources).toEqual([{ ...previous, ref: current.ref }]);
   });
 
   test("keeps a pin the person chose, and a source of the same name from another repo", async () => {

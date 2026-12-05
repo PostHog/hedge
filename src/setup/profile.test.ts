@@ -49,7 +49,7 @@ describe("hedge setup profile", () => {
 
   test("with a team pack that names a profile org, creates the profile there and says where", async () => {
     const home = temp.make("home-");
-    const result = await teamSetup(home, starter, ["", ""]);
+    const result = await teamSetup(home, starter, ["", "", ""]);
     expect(result.code).toBe(0);
     expect(result.output).toContain("  Hedge creates the private repo acme/nora-hedge in the acme GitHub org, private to the org, and pushes your answers there.");
     expect(result.output).toContain("  ✓ Created the private repo acme/nora-hedge in the acme org");
@@ -110,14 +110,13 @@ describe("hedge setup profile", () => {
     expect(rerun.output).toContain("      hedge set context.repo=acme/nora-hedge");
   });
 
-  test("with a team pack whose org refuses the repo, creates the profile in the user's account and says why", async () => {
+  test("with a team pack whose org refuses the repo the person chose, says why and creates nothing in the account", async () => {
     const home = temp.make("home-");
-    const result = await teamSetup(home, starter, ["", ""], { createFails: "acme" });
-    expect(result.code).toBe(0);
-    expect(result.output).toContain("  · The acme org did not let you create acme/nora-hedge (you cannot create repos in acme), so Hedge uses your own account.");
-    expect(result.output).toContain("  ✓ Created the private repo nora/nora-hedge");
+    const result = await teamSetup(home, starter, ["", "", ""], { createFails: "acme" });
+    expect(result.code).toBe(1);
+    expect(result.output).toContain("hedge: The acme org did not let you create acme/nora-hedge (you cannot create repos in acme). base.profileOwner=org keeps your profile out of your own account, so Hedge wrote nothing: ask an acme owner to create acme/nora-hedge, or set base.profileOwner=own, then run hedge setup again.");
     expect(existsSync(githubRepo(home, "acme/nora-hedge"))).toBe(false);
-    expect((await pushedAnswers(home)).packs).toContain("posthog");
+    expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
   });
 
   test("with a team pack, refuses an org profile repo that someone made public, and pushes nothing", async () => {
@@ -134,7 +133,7 @@ describe("hedge setup profile", () => {
 
   test("keeps the org profile this machine already uses after the team pack is removed", async () => {
     const home = temp.make("home-");
-    expect((await teamSetup(home, starter, ["", ""])).code).toBe(0);
+    expect((await teamSetup(home, starter, ["", "", ""])).code).toBe(0);
     const rerun = await teamSetup(home, ["--remove", "posthog"], [""]);
     expect(rerun.code).toBe(0);
     expect(rerun.output).toContain("  ✓ Reusing your repo acme/nora-hedge");
@@ -302,7 +301,7 @@ describe("hedge setup profile", () => {
 
   test("uses the org repo when its creation reports a failure but the repo was made", async () => {
     const home = temp.make("home-");
-    const result = await teamSetup(home, starter, ["", ""], { createFailsAfterMaking: "acme" });
+    const result = await teamSetup(home, starter, ["", "", ""], { createFailsAfterMaking: "acme" });
     expect(result.code).toBe(0);
     expect(result.output).toContain("  ✓ Created the private repo acme/nora-hedge in the acme org");
     expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
@@ -311,7 +310,7 @@ describe("hedge setup profile", () => {
 
   test("stops when it cannot tell whether a failed org create made the repo, and creates no personal profile", async () => {
     const home = temp.make("home-");
-    const result = await teamSetup(home, starter, ["", ""], { createFailsAfterMaking: "acme", lookupFails: "acme" });
+    const result = await teamSetup(home, starter, ["", "", ""], { createFailsAfterMaking: "acme", lookupFails: "acme" });
     expect(result.code).toBe(1);
     expect(result.output).toContain("hedge: could not look up acme/nora-hedge: HTTP 502: Bad Gateway");
     expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
@@ -362,35 +361,35 @@ describe("hedge setup profile", () => {
     }
   });
 
-  test("with Memory on and a team pack, shares the org profile repo via context.repo, or falls back to the personal profile repo", async () => {
+  test("with Memory on and a team pack, shares the org profile repo via context.repo, and makes nothing in the account when the org refuses it", async () => {
     const orgHome = temp.make("home-");
-    const inOrg = await teamSetup(orgHome, ["--preset", "starter", "--add", "memory", "--plan", "claude"], ["", ""]);
+    const inOrg = await teamSetup(orgHome, ["--preset", "starter", "--add", "memory", "--plan", "claude"], ["", "", ""]);
     expect(inOrg.code).toBe(0);
     expect(inOrg.output).toContain("  Hedge creates the private repo acme/nora-hedge in the acme GitHub org, private to the org, and pushes your answers, memory, and context there.");
     expect(existsSync(githubRepo(orgHome, "nora/hedge-memory"))).toBe(false);
-    expect((await pushedAnswers(orgHome, "acme/nora-hedge")).settings).toEqual({ "context.repo": "acme/nora-hedge" });
+    expect((await pushedAnswers(orgHome, "acme/nora-hedge")).settings).toEqual({ "base.profileOwner": "org", "context.repo": "acme/nora-hedge" });
 
     const fallbackHome = temp.make("home-");
-    const fallback = await teamSetup(fallbackHome, ["--preset", "starter", "--add", "memory", "--plan", "claude"], ["", ""], { createFails: "acme" });
-    expect(fallback.code).toBe(0);
+    const fallback = await teamSetup(fallbackHome, ["--preset", "starter", "--add", "memory", "--plan", "claude"], ["", "", ""], { createFails: "acme" });
+    expect(fallback.code).toBe(1);
     expect(existsSync(githubRepo(fallbackHome, "nora/hedge-memory"))).toBe(false);
-    expect((await pushedAnswers(fallbackHome, "nora/nora-hedge")).settings).toEqual({ "context.repo": "nora/nora-hedge" });
+    expect(existsSync(githubRepo(fallbackHome, "nora/nora-hedge"))).toBe(false);
   });
 
   test("adding Memory to an existing org profile confirms before storing memory and context where teammates can read them", async () => {
     const home = temp.make("home-");
-    expect((await teamSetup(home, starter, ["", ""])).code).toBe(0);
+    expect((await teamSetup(home, starter, ["", "", ""])).code).toBe(0);
 
     const declined = await teamSetup(home, ["--add", "memory"], ["", "n"]);
     expect(declined.code).toBe(130);
     expect(declined.output).toContain("  Hedge stores your memory and context in acme/nora-hedge, where teammates in acme can read them.");
     expect(declined.output).toContain("  Nothing was changed.");
-    expect((await pushedAnswers(home, "acme/nora-hedge")).settings).toEqual({});
+    expect((await pushedAnswers(home, "acme/nora-hedge")).settings).toEqual({ "base.profileOwner": "org" });
 
     const accepted = await teamSetup(home, ["--add", "memory"], ["", ""]);
     expect(accepted.code).toBe(0);
     expect(accepted.output).toContain("  Hedge stores your memory and context in acme/nora-hedge, where teammates in acme can read them.");
-    expect((await pushedAnswers(home, "acme/nora-hedge")).settings).toEqual({ "context.repo": "acme/nora-hedge" });
+    expect((await pushedAnswers(home, "acme/nora-hedge")).settings).toEqual({ "base.profileOwner": "org", "context.repo": "acme/nora-hedge" });
 
     const rerun = await teamSetup(home, ["--plan", "claude"], []);
     expect(rerun.code).toBe(0);
@@ -580,7 +579,7 @@ describe("hedge setup finds the profile before it makes one", () => {
       await spawnGit(profilePath(home), "remote", "set-url", "origin", `https://github.com/${inUse}.git`);
     }
     const args = ["--non-interactive", ...starter];
-    const result = team ? await teamSetup(home, args, []) : await hedgeSetup(home, args);
+    const result = team ? await teamSetup(home, [...args, "--set", `base.profileOwner=${uses.startsWith("acme/") ? "org" : "own"}`], []) : await hedgeSetup(home, args);
     expect(result.code).toBe(0);
     const made = !repos.includes(uses);
     expect(result.output).toContain(made ? `✓ Created the private repo ${uses}` : `✓ Reusing your repo ${uses}`);
@@ -689,18 +688,17 @@ describe("hedge setup finds the profile before it makes one", () => {
 
   test("with a team pack, asks only yes or no for the org repo, and takes no typed name", async () => {
     const home = temp.make("home-");
-    const result = await teamSetup(home, starter, ["", "tools", ""]);
+    const result = await teamSetup(home, starter, ["", "", "tools", ""]);
     expect(result.prompts.filter((prompt) => prompt.startsWith("  Go ahead?"))).toEqual(["  Go ahead? (Y/n) ", "  Go ahead? (Y/n) "]);
     expect(result.code).toBe(0);
     expect(allRepos(home)).toEqual(["acme/nora-hedge"]);
     expect(repoTopics(home, "acme/nora-hedge")).toEqual([]);
   });
 
-  test("with a team pack whose org refuses the repo, makes the new name in the account and marks it", async () => {
+  test("with a team pack whose org refuses the repo, a run with --non-interactive makes nothing in the account", async () => {
     const home = temp.make("home-");
-    const result = await teamSetup(home, ["--non-interactive", ...starter], [], { createFails: "acme" });
-    expect(result.code).toBe(0);
-    expect(result.output).toContain("  ✓ Created the private repo nora/nora-hedge");
-    expect(repoTopics(home, "nora/nora-hedge")).toEqual(["hedge-for-nora"]);
+    const result = await teamSetup(home, ["--non-interactive", ...starter, "--set", "base.profileOwner=org"], [], { createFails: "acme" });
+    expect(result.code).toBe(1);
+    expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
   });
 });

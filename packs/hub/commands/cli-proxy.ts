@@ -4,15 +4,16 @@ import { failedExit, runCommand } from "../../base/lib/command.ts";
 import { cliProxy, type Agent, type AiPlan, type Panel, type ProxyMode, type Release } from "../lib/cli-proxy.ts";
 import { panelDays, peerMachine, proxyOn } from "../lib/machine.ts";
 import { run } from "../lib/run.ts";
+import { withoutMacNodes } from "../lib/hub-transport.ts";
 import { tunnelTargets } from "../lib/tunnels.ts";
 import { numberSetting, stringSetting } from "../../base/lib/settings.ts";
 
 const modes = ["plan", "install", "doctor", "accounts", "usage", "catalog", "connect", "disconnect", "check", "remove", "left"];
 const plans = ["claude", "codex", "both"];
-const version = "8.0.46";
+const version = "8.1.11";
 const archives: Record<string, [string, string]> = {
-  x64: ["linux_amd64", "471f5235c501c19d3dec85c06e7612f0fe5ce3f823ef75331c2097aad8ed3c62"],
-  arm64: ["linux_aarch64", "07b792e0d2eedb46fcb6c9d1eda913b4c53413076a03199346a85a573fd00de7"],
+  x64: ["linux_amd64", "413014c2c65798a49ba4d2727c981da440fb856a8416ca92cd0a0b96aaa65af2"],
+  arm64: ["linux_aarch64", "18ae208ace5df35ddf8ecfca82ef5dbf4aadedb02042ce4c836b5d7161934547"],
 };
 
 const pageVersion = "1.27.3-fleet.3";
@@ -43,7 +44,7 @@ await runCommand(() => {
   const days = panelDays(Bun.env);
   return cliProxy(mode as ProxyMode, {
     home: homedir(), env: Bun.env, uid: process.getuid?.() ?? 0, user: userInfo().username, ...(plans.includes(Bun.env.HEDGE_PLAN ?? "") ? { plan: Bun.env.HEDGE_PLAN as AiPlan } : {}), ...(proxyOn(Bun.env) ? { accounts: numberSetting("hub.proxyAccounts") } : {}), ...(days === undefined ? {} : { panel: panel(days) }),
-    devboxes: mode === "doctor" ? tunnelTargets(stringSetting("hub.alias"), peerMachine().devboxes, hostname()) : [],
+    devboxes: mode === "doctor" ? tunnelTargets(stringSetting("hub.alias"), withoutMacNodes(peerMachine().devboxes), hostname()) : [],
     release: release(), run, fetch, now: Date.now, sleep: (ms) => Bun.sleep(ms), readStdin: () => Bun.stdin.text(), randomKey: () => randomBytes(32).toString("hex"), print: (line) => console.log(line),
   }, agent as Agent);
 }, "hedge cli-proxy", failedExit(Bun.argv[2]));

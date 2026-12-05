@@ -5,7 +5,8 @@ import type { Display } from "./proof-display.ts";
 import { storedVerdicts, verdictLines, type JudgeRecord } from "./proof-judge.ts";
 import { at, kindSource, type ReceiptReview } from "./proof-receipt.ts";
 import type { PublishRequest } from "./proof-receipt-publisher.ts";
-import { carriedAcross, entries, judgeDirectory, pullRequestDirectory, readJson, reviewedFindings, summaryGaps, type GapProof, type KindProof, type ProofIdentity, type ProofKind, type ProofSummary } from "./proof.ts";
+import { carriedAcross, entries, judgeDirectory, pullRequestDirectory, readJson, summaryGaps, type GapProof, type KindProof, type ProofIdentity, type ProofKind, type ProofSummary } from "./proof.ts";
+import { reviewedFindings } from "./proof-findings.ts";
 
 export const receiptBudget = 900_000;
 
@@ -229,7 +230,7 @@ function noteText(note: Note, cut: boolean) {
 }
 
 const kindHeadings: Record<ProofKind, string> = {
-  "live-run": "Live run", "ui-walk": "UI walk", "prod-shape": "Production shape", "cross-version": "Cross-version", "shadow-diff": "Shadow diff", "post-deploy-watch": "Post-deploy watch", "dev-observed": "Dev result",
+  "live-run": "Live run", "ui-walk": "UI walk", "prod-shape": "Production shape", "cross-version": "Cross-version", "shadow-diff": "Shadow diff", "post-deploy-watch": "Post-deploy watch",
 };
 
 function kindPart(page: Page, proof: KindProof, cut: boolean) {

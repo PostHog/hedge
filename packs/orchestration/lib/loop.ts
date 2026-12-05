@@ -5,6 +5,7 @@ import { cannotTell } from "../../base/lib/command.ts";
 import { expandHome } from "./lessons.ts";
 
 export const loopLedgerSetting = "orchestration.loopLedger";
+export const loopsSetting = "orchestration.loops";
 
 export type LoopIo = { home: string; ledger: () => string | undefined; print: (line: string) => void };
 export type PauseState = { state: "runs" } | { state: "paused" | "unreadable"; why: string };

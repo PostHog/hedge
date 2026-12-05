@@ -6,6 +6,11 @@
   "cost": "You set up nothing. Every Hedge machine gets it.",
   "risk": "Hedge owns its hooks in Claude Code and Codex. Hedge keeps a hook that you wrote yourself on the same event until you adopt Hedge's.",
   "instructions": "AGENTS.md",
+  "skills": [
+    "skills/add-hedge-machine",
+    "skills/hedge",
+    "skills/learn-hedge"
+  ],
   "guides": [
     {
       "guide": "coding-standards",
@@ -205,6 +210,23 @@
       "question": "Below how many free gigabytes should hedge disk --start refuse a new thread or scheduled run?",
       "type": "number",
       "default": 25,
+      "ask": "never"
+    },
+    {
+      "key": "base.profileOwner",
+      "question": "Where should your profile repo live?",
+      "type": "choice",
+      "choices": [
+        {
+          "value": "org",
+          "label": "In your team's GitHub org: teammates and their agents can read it, but you may not be allowed to delete or move it"
+        },
+        {
+          "value": "own",
+          "label": "In your own GitHub account"
+        }
+      ],
+      "optional": true,
       "ask": "never"
     },
     {
@@ -658,6 +680,10 @@
     {
       "path": "hooks/secret-guard.ts",
       "target": ".config/hedge/hooks/UserPromptSubmit/secret-guard.ts"
+    },
+    {
+      "path": "hooks/whats-new.ts",
+      "target": ".config/hedge/hooks/SessionStart/whats-new.ts"
     },
     {
       "path": "hooks/secret-guard.ts",

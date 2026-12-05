@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fold, type LedgerEvent } from "./decision-ledger.ts";
-import { acceptGap, checkout, clean, cleanFixtures, exitedPid, fakeModel, graded, hubAt, inMode, ledgerDecisions, reviewHead, reviewHeadFixed, settings, type Checkout } from "./proof-testing.ts";
+import { acceptGap, checkout, clean, cleanFixtures, exitedPid, fakeModel, graded, noDecisions, hubAt, inMode, inRepoMode, ledgerDecisions, reviewHead, reviewHeadFixed, settings, ungradedBody, type Checkout, reviewJson } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -194,14 +194,21 @@ test("an unreachable hub fails the gate closed with exit 3, and a record says it
 
   const gate = await pr.hedge("gate");
   expect(gate.code).toBe(3);
+  expect(gate.output.split("\n")[0]).toBe("Review level: medium (derived: merge-risk grade medium, Tier non-critical, pinned at the PR's first read)");
   expect(lineOf(gate.output, "prod-shape:")).toContain("not accepted: hub unreachable (hub hedge-hub unreachable over SSH (ssh: connect to host hedge-hub port 22: Connection refused)): No sandbox");
   await expect(acceptGap(pr, "prod-shape")).rejects.toThrow("Not recorded: hub hedge-hub unreachable over SSH");
+  const fresh = await checkout();
+  await fresh.commit("feature.txt", "new\n");
+  await fresh.hedge("require", "--none", "--reason", "docs only");
+  hubAt(fresh, false);
+  expect((await fresh.hedge("gate")).output.split("\n")[0]).toBe("Review level: unknown: the decision ledger cannot be read, so hedge cannot tell whether a level is set");
 });
 
 test("in mode auto the gate counts an agent's acceptance on a graded PR, a critical one included, and lapses it on an ungraded PR", async () => {
   const pr = await checkout();
   inMode(pr, "auto");
   await owing(pr, "prod-shape");
+  pr.pullRequestState({ body: ungradedBody });
   await expect(agent(pr, "prod-shape")).rejects.toThrow("example/product#42 is ungraded: its merge-risk callout has no Tier line at HEAD. An agent never decides alone on an ungraded PR");
   pr.pullRequestState({ body: graded("critical") });
   const id = idIn((await agent(pr, "prod-shape")).output);
@@ -209,11 +216,35 @@ test("in mode auto the gate counts an agent's acceptance on a graded PR, a criti
   expect(accepted.code).toBe(0);
   expect(lineOf(accepted.output, "prod-shape:")).toContain(`accepted by 🤖 decision ${id} (Accept it)`);
 
-  pr.pullRequestState({ body: "## Merge risk\n\nNo tier yet.\n" });
+  pr.pullRequestState({ body: `## Merge risk\n\nNo tier yet.\n${noDecisions}` });
   const ungraded = await pr.hedge("gate");
   expect(ungraded.code).toBe(3);
   expect(lineOf(ungraded.output, "prod-shape:")).toContain(`not accepted (🤖 decision ${id} lapsed: ungraded)`);
   expect(lineOf(ungraded.output, "lapsed:")).toContain(`🤖 decision ${id} no longer counts`);
+});
+
+const rateLimited = "gh: API rate limit exceeded for user ID 1. (HTTP 403)";
+const failedRead = `gh api repos/example/product/pulls/42 failed (${rateLimited})`;
+
+test("an agent's decision on a PR whose body GitHub does not return names the failed read, never ungraded", async () => {
+  const pr = await checkout();
+  inMode(pr, "auto");
+  await owing(pr, "prod-shape");
+  pr.pullRequestState({ unreadable: rateLimited });
+
+  await expect(agent(pr, "prod-shape")).rejects.toThrow(`example/product#42: hedge cannot read the PR body from GitHub (${failedRead}), so it cannot tell its Tier line. Run this command again once gh reads the PR`);
+});
+
+test("the gate lapses an agent's acceptance on a PR whose body GitHub does not return with the failed read, never ungraded", async () => {
+  const pr = await checkout();
+  inMode(pr, "auto");
+  await owing(pr, "prod-shape");
+  pr.pullRequestState({ body: graded("non-critical") });
+  const id = idIn((await agent(pr, "prod-shape")).output);
+  pr.pullRequestState({ unreadable: rateLimited });
+
+  const gate = await pr.hedge("gate");
+  expect(lineOf(gate.output, "prod-shape:")).toContain(`not accepted (🤖 decision ${id} lapsed: the PR body is unread: ${failedRead})`);
 });
 
 test("an agent's ci acceptance counts only while CI has not run on HEAD", async () => {
@@ -291,10 +322,10 @@ test("record without --message takes the latest answer that names each PR and ea
 
 for (const where of ["this machine", "the hub"]) test(`a record after a torn last line on ${where} still lands on its own line, and the torn line costs only itself`, async () => {
   const pr = await checkout();
-  inMode(pr, "auto");
   pr.pullRequestState({ body: graded("non-critical") });
   await owing(pr, "prod-shape");
   const home = where === "the hub" ? hubAt(pr).remote : pr.home;
+  inMode(pr, "auto");
   const agents = idIn((await agent(pr, "prod-shape")).output);
   appendFileSync(join(home, ".local/state/hedge/decisions.jsonl"), `{"type":"decide","decision":{"id":"d-70`);
 
@@ -311,6 +342,7 @@ test("a record fails unless its decision is in the ledger when it re-reads it", 
   pr.pullRequestState({ body: graded("non-critical") });
   await owing(pr, "prod-shape");
   hubAt(pr, "drops appends");
+  inMode(pr, "auto");
   await expect(agent(pr, "prod-shape")).rejects.toThrow("is not in the decision ledger when Hedge reads it back");
   pr.chooseGap("prod-shape", "No sandbox");
   await expect(acceptGap(pr, "prod-shape")).rejects.toThrow("is not in the decision ledger when Hedge reads it back");
@@ -326,6 +358,32 @@ test("a review override the hub wrote, but whose acknowledgement SSH lost, keeps
   const round = JSON.parse(readFileSync(join(pr.pullRequest, "reviews/1/round.json"), "utf8"));
   const hub = readFileSync(join(remote, ".local/state/hedge/decisions.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line).decision.id);
   expect(hub).toEqual([round.decision.id]);
+});
+
+test("an agent decision the hub wrote while it went down says it may be recorded and asks to look for its id before a retry", async () => {
+  const pr = await checkout();
+  pr.pullRequestState({ body: graded("non-critical") });
+  const hub = hubAt(pr, "stalls after it lands an append");
+  inMode(pr, "auto");
+  const first = pr.decide("record", "--mark", "🤖", "--class", "scope", "--pr", "example/product#42", "--question", "Cut the parser?", "--answer", "Cut it", "--rejected", "Fix it again", "--reason", "Each read finds a new case").then(() => "", (error: Error) => error.message);
+  await hub.appendStalled;
+  hub.state.hub = "down";
+  hub.releaseAppends();
+  const [id] = hubLines(hub.remote).map((line) => JSON.parse(line).decision.id);
+  const maybe = await first;
+  expect(maybe).toStartWith(`Maybe recorded: hedge sent decision ${id} but cannot reach the hub to confirm it (hub hedge-hub unreachable over SSH`);
+  expect(maybe).toEndWith(`Once the hub is back, look for ${id} with hedge decision list before you run the command again`);
+});
+
+test("an agent decision the hub acknowledged before it went down says it may be recorded, not that it is not", async () => {
+  const pr = await checkout();
+  pr.pullRequestState({ body: graded("non-critical") });
+  const hub = hubAt(pr);
+  hub.state.afterAppend = () => { hub.state.hub = "down"; };
+  inMode(pr, "auto");
+  const refused = await pr.decide("record", "--mark", "🤖", "--class", "scope", "--pr", "example/product#42", "--question", "Cut the parser?", "--answer", "Cut it", "--rejected", "Fix it again", "--reason", "Each read finds a new case").then(() => "", (error: Error) => error.message);
+  const [id] = hubLines(hub.remote).map((line) => JSON.parse(line).decision.id);
+  expect(refused).toStartWith(`Maybe recorded: hedge sent decision ${id} but cannot reach the hub to confirm it`);
 });
 
 const overrideStart = ["review-start", "--scope", "full", "--override", `2026-10-25 "Run one more round"`];
@@ -360,7 +418,7 @@ test("a review-start whose process is gone and whose append fails after review-f
 
   hub.state.hub = "down";
   hub.releaseAppends();
-  await expect(starting).rejects.toThrow("Not recorded");
+  await expect(starting).rejects.toThrow("Maybe recorded");
   hub.state.hub = "up";
   expect(readFileSync(join(pr.pullRequest, "reviews/1/findings.md"), "utf8")).toBe("No findings.\n");
   const listed = (await pr.decide("list", "--pr", "example/product#42")).output.split("\n").filter((line) => line.startsWith("- "));
@@ -444,7 +502,7 @@ test("review-finish refuses a round whose decision is not recorded while the hub
 });
 
 const listedDecisions = async (pr: Checkout) => (await pr.decide("list", "--pr", "example/product#42")).output.split("\n").filter((line) => line.startsWith("- "));
-const hubLines = (remote: string) => readFileSync(join(remote, ".local/state/hedge/decisions.jsonl"), "utf8").trim().split("\n");
+const hubLines = (remote: string) => readFileSync(join(remote, ".local/state/hedge/decisions.jsonl"), "utf8").trim().split("\n").filter((line) => JSON.parse(line).type !== "mode");
 
 test("a second command on a round that a running command works on stops and names that process, and runs once that command ends", async () => {
   const pr = await checkout();
@@ -529,7 +587,7 @@ test("review-finish and --wait on a round that is not reserved say so", async ()
   await expect(pr.hedge("review", "--wait", "--round", "3")).rejects.toThrow("Review round 3 is not reserved. Reserve it with review-start first");
 });
 
-test("while the hub is down, a round at an older commit whose decision is not recorded keeps its reservation, and a review that records no decision still runs", async () => {
+test("while the hub is down, a round at an older commit whose decision is not recorded keeps its reservation, and a review at the pinned level that records no decision still runs", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "new\n");
   await pr.hedge("require", "--none", "--reason", "docs only");
@@ -545,7 +603,7 @@ test("while the hub is down, a round at an older commit whose decision is not re
 
   const review = await pr.hedge("review", "--scope", "fixes", "--base", reviewed);
   expect(review.code).toBe(0);
-  expect(JSON.parse(review.output.split("\n")[0]!)).toMatchObject({ round: 2, id: "2" });
+  expect(reviewJson(review.output)).toMatchObject({ round: 2, id: "2" });
   expect(JSON.parse(readFileSync(join(pr.pullRequest, "reviews/2/round.json"), "utf8"))).toMatchObject({ commit: head });
   expect(readFileSync(join(pr.pullRequest, "reviews/final-1/round.json"), "utf8")).toBe(stranded);
 });
@@ -648,7 +706,7 @@ test("gate --json prints the proof summary: each owed kind's state with its acce
   const json = await pr.hedge("gate", "--json");
   expect(json.code).toBe(1);
   const summary = JSON.parse(json.output);
-  expect(summary).toMatchObject({ repository: "example/product", pr: 42, commit: head, tier: "critical", code: 1, lapsed: [lapsed], voided: [voided] });
+  expect(summary).toMatchObject({ repository: "example/product", pr: 42, commit: head, tier: "critical", reviewLevel: "medium", code: 1, lapsed: [lapsed], voided: [voided] });
   expect(summary.kinds.map(({ line: _, ...kind }: { line: string }) => kind)).toEqual([
     { kind: "live-run", state: "ran", commit: head, directory: expect.stringContaining("live-run") },
     { kind: "ui-walk", state: "missing" },
@@ -664,7 +722,7 @@ test("gate --json prints the proof summary: each owed kind's state with its acce
   const gate = await pr.hedge("gate");
   expect(gate.code).toBe(1);
   const lines = [summary.owed.line, ...summary.kinds.map((kind: { line: string }) => kind.line), summary.review.line, summary.head.line, summary.ci.line, summary.lapsedLine].filter(Boolean);
-  expect(gate.output.split("\n")).toEqual([...lines, `gate: fail (exit 1): ${lineOf(gate.output, "ui-walk:")}`]);
+  expect(gate.output.split("\n")).toEqual(["Review level: medium (derived: merge-risk grade medium, Tier non-critical, pinned at the PR's first read)", ...lines, `gate: fail (exit 1): ${lineOf(gate.output, "ui-walk:")}`]);
   expect(lineOf(gate.output, "cross-version:")).toBe(`cross-version: gap from ${head.slice(0, 7)}, not accepted (🤖 decision ${lapsed} lapsed: the user keeps it owed, decision ${kept}): No older client to run`);
 });
 
@@ -753,7 +811,13 @@ test("the end-of-run report prints its six sections in order: still yours, narro
   await pr.decide("reverse", reversed, "--words", `2026-10-25 "Use the shared parser"`, "--thread", "thread-1");
   await expect(pr.decide("record", "--mark", "🤖", "--class", "design", "--pr", "example/product#42", "--question", "q", "--answer", "a", "--rejected", "r", "--reason", "why", "--link", "t3-thread://elsewhere")).rejects.toThrow("--link belongs to a scope decision");
   const side = idIn((await pr.decide("record", "--mark", "🤖", "--class", "scope", "--pr", "example/product#42", "--question", "Fix the flaky clock test on the side?", "--answer", "Yes, in its own thread", "--rejected", "Leave it", "--reason", "It fails one run in ten", "--link", "t3-thread://side-fix")).output);
-  await pr.decide("record", "--mark", "🤖", "--class", "design", "--pr", "example/other#5", "--question", "Another lane's choice?", "--answer", "Theirs", "--rejected", "Ours", "--reason", "Not this lane", "--thread", "other-thread");
+  pr.env.T3CODE_THREAD_ID = "other-thread";
+  inMode(pr, "auto");
+  const lane = pr.t3.threads;
+  pr.t3.threads = async () => [{ id: "other-thread", title: "other-thread", projectId: "product", status: "idle" }];
+  await pr.decide("record", "--mark", "🤖", "--class", "design", "--pr", "example/other#5", "--question", "Another lane's choice?", "--answer", "Theirs", "--rejected", "Ours", "--reason", "Not this lane");
+  pr.env.T3CODE_THREAD_ID = "thread-1";
+  pr.t3.threads = lane;
   pr.chooseGap("judge", "The judge times out", "Yes", 41);
   const recommended = idIn((await pr.decide("record", "--mark", "👍", "--class", "proof-gap", "--kind", "judge", "--pr", "example/product#41")).output);
   pr.chooseGap("prod-shape", "A side PR without a sandbox", "Accept the gap", 45);
@@ -847,6 +911,7 @@ test("a reversal fails unless it is in the ledger when Hedge reads it back", asy
   inMode(pr, "auto");
   pr.pullRequestState({ body: graded("non-critical") });
   const { state } = hubAt(pr);
+  inMode(pr, "auto");
   const design = (question: string) => pr.decide("record", "--mark", "🤖", "--class", "design", "--pr", "example/product#42", "--question", question, "--answer", "Keep one module", "--rejected", "Split it", "--reason", "Small change");
   const ids = [idIn((await design("Where does the parser go?")).output), idIn((await design("Where does the printer go?")).output), idIn((await design("Where does the report go?")).output)];
   pr.say("Wrong call");
@@ -894,6 +959,7 @@ test("a review round an agent decided in mode auto while the hub dropped it is n
   const reviewed = await reviewHeadFixed(pr, "feature.txt:1", "new");
   await pr.commit("feature.txt", "newer\n");
   const hub = hubAt(pr, "drops appends");
+  inMode(pr, "auto");
   const agentRead = ["review-start", "--scope", "final", "--base", reviewed, "--agent", "one last read"];
   await expect(pr.hedge(...agentRead)).rejects.toThrow("Not recorded");
   const round = join(pr.pullRequest, "reviews/final-1");
@@ -909,6 +975,28 @@ test("a review round an agent decided in mode auto while the hub dropped it is n
   expect((await listedDecisions(pr)).filter((line) => line.includes("Run another review round"))).toHaveLength(1);
 });
 
+test("an agent's round whose decision the hub already holds is taken as recorded while T3 cannot give the thread's lineage", async () => {
+  const pr = await checkout();
+  inRepoMode(pr.home, "auto");
+  await pr.commit("feature.txt", "new\n");
+  pr.pullRequestState({ body: graded("non-critical") });
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  const reviewed = await reviewHeadFixed(pr, "feature.txt:1", "new");
+  await pr.commit("feature.txt", "newer\n");
+  const hub = hubAt(pr, "stalls after it lands an append");
+  inRepoMode(hub.remote, "auto");
+  void pr.hedgeAs(await exitedPid(), "review-start", "--scope", "final", "--base", reviewed, "--agent", "one last read");
+  await hub.appendStalled;
+  hub.state.hub = "up";
+  const lane = pr.t3.threads;
+  pr.t3.threads = async () => { throw new Error("T3 is restarting"); };
+  try {
+    writeFileSync(join(pr.repository, "findings.md"), "No findings.\n");
+    expect((await pr.hedge("review-finish", "--round", "final-1", "--reviewer", "gpt-6.1-sol", "findings.md")).code).toBe(0);
+  } finally { pr.t3.threads = lane; }
+  expect(hubLines(hub.remote)).toHaveLength(1);
+});
+
 test("in mode supervised, an agent's round whose decision the hub already holds is taken as recorded, and the round stays while the hub is down", async () => {
   const pr = await checkout();
   inMode(pr, "auto");
@@ -918,6 +1006,7 @@ test("in mode supervised, an agent's round whose decision the hub already holds 
   const reviewed = await reviewHeadFixed(pr, "feature.txt:1", "new");
   await pr.commit("feature.txt", "newer\n");
   const hub = hubAt(pr, "stalls after it lands an append");
+  inMode(pr, "auto");
   const agentRead = ["review-start", "--scope", "final", "--base", reviewed, "--agent", "one last read"];
   void pr.hedgeAs(await exitedPid(), ...agentRead);
   await hub.appendStalled;

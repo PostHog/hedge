@@ -20,6 +20,14 @@ The public Hedge engine: the `hedge` CLI, `get.sh`, and the public packs.
   each file.
 - Tests that touch a home directory use a temporary `HOME`. Never run
   `hedge apply` or `get.sh` against a real home directory from an agent.
+- A proof that needs a real home runs the real program in a throwaway
+  container, such as `oven/bun` with the real T3 Code server, as #439 did. A
+  temporary `HOME` makes the T3 adapter skip its writes. Accept no gap before
+  you try the container, and name that run in the gap.
+- Before you write a reader of another program's answer, run the call once and
+  keep the raw answer, with private values replaced, as the test fixture. Ask a
+  program for its state through its API, not its files. A check whose first
+  test cannot fail checks nothing.
 - This repo will be public. Never commit private hostnames, Slack IDs, private
   repo names, email addresses, internal numbers, customer data, or secrets.
   The `privacy` CI job enforces this with gitleaks and a deny-list that lives

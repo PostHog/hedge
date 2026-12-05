@@ -1,7 +1,10 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { mapsSessions, recordSession, sessionPlace } from "../../../base/lib/cost-log.ts";
 import { cliRow, leanClaude, type ModelRow } from "../../../base/lib/models.ts";
+import { codexProvider, codexProviderTable } from "../../../../src/adapters/provider-config/proxy-route.ts";
+import { wholeRoute } from "../../../hub/lib/cli-proxy.ts";
 import type { Env } from "../../../hub/lib/coder.ts";
 import { memoryCheckout, stateDir, type Digest } from "./digest.ts";
 import { redactCredentials } from "./redact.ts";
@@ -88,31 +91,74 @@ export function render(item: Digest): string {
   return head + [...first, `[… ${shown.length - first.length - last.length} entries left out …]`, ...last].join("\n\n");
 }
 
+type CodexEvent = { type?: unknown; thread_id?: unknown; message?: unknown; error?: { message?: unknown } };
+
+const sessionId = /^[\w-]{1,128}$/;
+
+function codexEvents(stdout: string): CodexEvent[] {
+  return stdout.split("\n").flatMap((line) => {
+    try {
+      const event = JSON.parse(line) as unknown;
+      return event !== null && typeof event === "object" ? [event as CodexEvent] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
+function codexSession(events: CodexEvent[]) {
+  const started = events.find((event) => event.type === "thread.started")?.thread_id;
+  return typeof started === "string" && sessionId.test(started) ? started : undefined;
+}
+
+function codexError(events: CodexEvent[]) {
+  const messages = events.map((event) => (event.type === "turn.failed" ? event.error?.message : event.type === "error" ? event.message : undefined));
+  return messages.filter((message): message is string => typeof message === "string").at(-1) ?? "";
+}
+
+function recordCodexSession(home: string, env: Env, at: number, events: CodexEvent[]) {
+  const session = codexSession(events);
+  try {
+    if (session && mapsSessions(home)) recordSession(home, env, { at, provider: "codex", session, ...sessionPlace(undefined, env) });
+  } catch {}
+}
+
+const configFlags = (key: string, value: unknown): string[] => value !== null && typeof value === "object" && !Array.isArray(value)
+  ? Object.entries(value).flatMap(([field, inner]) => configFlags(`${key}.${field}`, inner))
+  : ["-c", `${key}=${JSON.stringify(value)}`];
+
+async function codexProxyRoute(home: string, env: Env) {
+  return !env.CODEX_HOME && await wholeRoute.codex(home) ? [...configFlags("model_provider", codexProvider), ...configFlags(`model_providers.${codexProvider}`, codexProviderTable)] : [];
+}
+
 const codexToolsOff = ["shell_tool", "unified_exec", "apps", "plugins", "remote_plugin", "multi_agent", "browser_use", "browser_use_external", "browser_use_full_cdp_access",
   "in_app_browser", "computer_use", "image_generation", "view_image", "code_mode_host", "hooks", "shell_snapshot", "skill_mcp_dependency_install", "tool_suggest",
   "sleep_tool", "goals", "workspace_dependencies"];
 
-export function analystCommand(row: ModelRow, scratch: string, prompt = analystPrompt, schema: object = analystSchema): string[] {
+export function analystCommand(row: ModelRow, scratch: string, prompt = analystPrompt, schema: object = analystSchema, route: string[] = []): string[] {
   if (row.provider === "claude") {
     return ["claude", "-p", "--model", row.model, "--effort", row.effort, "--setting-sources", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
       "--disable-slash-commands", "--no-session-persistence", "--tools", "", "--system-prompt", prompt, "--output-format", "json", "--json-schema", JSON.stringify(schema)];
   }
   return ["codex", "exec", "--ignore-user-config", "-m", row.model, "-c", `model_reasoning_effort="${row.effort}"`, "-c", 'web_search="disabled"',
-    "-c", 'approvals_reviewer="user"', ...codexToolsOff.flatMap((feature) => ["--disable", feature]), "-s", "read-only", "--ephemeral", "--skip-git-repo-check",
+    "-c", 'approvals_reviewer="user"', ...route, ...codexToolsOff.flatMap((feature) => ["--disable", feature]), "-s", "read-only", "--ephemeral", "--skip-git-repo-check", "--json",
     "-C", scratch, "--output-schema", join(scratch, "schema.json"), "-o", join(scratch, "answer.json"), "-"];
 }
 
 export type FailureReason = "timed out" | `exit ${number}` | "bad answer" | "not started";
 
 export class AnalystFailure extends Error {
-  constructor(readonly reason: FailureReason, readonly detail = "") {
+  constructor(readonly reason: FailureReason, readonly detail = "", readonly known = "") {
     super(reason);
   }
 }
 
-export const reasonOf = (error: unknown): FailureReason => error instanceof AnalystFailure ? error.reason : "not started";
+export function reasonOf(error: unknown): FailureReason | `${FailureReason} (${string})` {
+  if (!(error instanceof AnalystFailure)) return "not started";
+  return error.known ? `${error.reason} (${error.known})` : error.reason;
+}
 export function failureOf(error: unknown) {
-  if (error instanceof AnalystFailure) return error.detail ? `${error.reason}: ${error.detail}` : error.reason;
+  if (error instanceof AnalystFailure) return error.detail ? `${reasonOf(error)}: ${error.detail}` : reasonOf(error);
   return error instanceof Error ? error.message : "not started";
 }
 
@@ -121,21 +167,54 @@ export type Spawn = (argv: string[], options: { cwd: string; env: Env; stdin: st
 
 const errorTail = 400;
 
-function errorOf(stdout: string) {
+type Envelope = { type?: unknown; is_error?: unknown; subtype?: unknown; result?: unknown; api_error_status?: unknown; api_error_type?: unknown };
+
+function envelopeIn(stdout: string): Envelope | undefined {
   try {
-    const parsed = JSON.parse(stdout) as { is_error?: unknown; result?: unknown };
-    return parsed.is_error === true ? { result: typeof parsed.result === "string" ? parsed.result.trim() : "" } : undefined;
+    const value = JSON.parse(stdout) as unknown;
+    return value !== null && typeof value === "object" ? value as Envelope : undefined;
   } catch {
     return undefined;
   }
 }
 
-const detailOf = (answer: Answer, envelope: boolean) => redactCredentials((envelope && errorOf(answer.stdout)?.result) || answer.stderr || "").trim().slice(-errorTail).trim();
+const failedSubtype = (envelope: Envelope) => typeof envelope.subtype === "string" && envelope.subtype.startsWith("error") ? envelope.subtype : "";
+const knownSubtypes = ["error_max_turns", "error_max_structured_output_retries", "error_max_budget_usd"];
+const knownSubtypeOf = (subtype = "") => knownSubtypes.includes(subtype) ? subtype : "";
+const apiErrorTypes = ["invalid_request_error", "authentication_error", "billing_error", "permission_error", "not_found_error", "request_too_large", "rate_limit_error", "api_error", "timeout_error", "overloaded_error"];
+
+function errorOf(stdout: string) {
+  const envelope = envelopeIn(stdout);
+  if (!envelope) return undefined;
+  const fields: Envelope = envelope.type === "result" ? envelope : {};
+  const subtype = failedSubtype(fields);
+  if (envelope.is_error !== true && !subtype) return undefined;
+  const result = envelope.is_error === true && typeof envelope.result === "string" ? envelope.result.trim() : "";
+  const status = Number.isInteger(fields.api_error_status) && (fields.api_error_status as number) >= 100 && (fields.api_error_status as number) <= 599 ? fields.api_error_status as number : 0;
+  const type = apiErrorTypes.find((known) => known === fields.api_error_type) ?? "";
+  return { result, subtype, status, type };
+}
+
+function errorText(answer: Answer, envelope: boolean) {
+  const reported = envelope ? errorOf(answer.stdout)?.result : codexError(codexEvents(answer.stdout));
+  return reported || answer.stderr || "";
+}
+
+function knownClaudeError(answer: Answer) {
+  const reported = errorOf(answer.stdout);
+  if (!reported) return "";
+  const api = [reported.status ? `API error ${reported.status}` : "", reported.type].filter(Boolean).join(", ");
+  return knownSubtypeOf(reported.subtype) || api;
+}
+
+function failure(reason: FailureReason, answer: Answer, envelope: boolean) {
+  const detail = redactCredentials(errorText(answer, envelope)).trim().slice(-errorTail).trim();
+  return new AnalystFailure(reason, detail, envelope ? knownClaudeError(answer) : "");
+}
 
 function checked(answer: Answer, envelope: boolean) {
-  const detail = detailOf(answer, envelope);
-  if (answer.timedOut) throw new AnalystFailure("timed out", detail);
-  if (answer.code !== 0) throw new AnalystFailure(`exit ${answer.code}`, detail);
+  if (answer.timedOut) throw failure("timed out", answer, envelope);
+  if (answer.code !== 0) throw failure(`exit ${answer.code}`, answer, envelope);
 }
 
 function answerIn<T>(read: () => T | undefined): T {
@@ -154,10 +233,10 @@ export function modelAsk<T>(row: ModelRow, home: string, env: Env, spawn: Spawn,
   if (refused) throw new Error(refused);
   return async (input, cwd) => {
     if (row.provider === "claude") {
-      const lean = leanClaude(analystCommand(row, cwd, prompt, schema), home, env);
+      const lean = leanClaude(analystCommand(row, cwd, prompt, schema), home, env, cwd);
       const answer = await spawn(lean.argv, { cwd, env: lean.env, stdin: input, timeoutMs: analystTimeoutMs });
       checked(answer, true);
-      if (errorOf(answer.stdout)) throw new AnalystFailure("bad answer", detailOf(answer, true));
+      if (errorOf(answer.stdout)) throw failure("bad answer", answer, true);
       return answerIn(() => {
         const parsed = JSON.parse(answer.stdout) as { is_error?: boolean; structured_output?: T };
         return parsed.is_error ? undefined : parsed.structured_output;
@@ -166,7 +245,10 @@ export function modelAsk<T>(row: ModelRow, home: string, env: Env, spawn: Spawn,
     const scratch = mkdtempSync(join(tmpdir(), "hedge-dream-analyst-"));
     try {
       writeFileSync(join(scratch, "schema.json"), JSON.stringify(schema));
-      const answer = await spawn(analystCommand(row, scratch, prompt, schema), { cwd: scratch, env, stdin: `${prompt}\n\n${input}`, timeoutMs: analystTimeoutMs });
+      const route = await codexProxyRoute(home, env);
+      const started = Date.now();
+      const answer = await spawn(analystCommand(row, scratch, prompt, schema, route), { cwd: scratch, env, stdin: `${prompt}\n\n${input}`, timeoutMs: analystTimeoutMs });
+      recordCodexSession(home, env, started, codexEvents(answer.stdout));
       checked(answer, false);
       return answerIn(() => JSON.parse(readFileSync(join(scratch, "answer.json"), "utf8")) as T);
     } finally {
@@ -215,6 +297,7 @@ export async function analyze(run: string, io: AnalyzeIo): Promise<string> {
       }
     }
   }));
+  failed.sort();
   mkdirSync(state, { recursive: true, mode: 0o700 });
   const seen = readSeen(state);
   for (const item of analyzed) {

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { link, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { anchorCheck } from "./finding-anchors.ts";
@@ -8,13 +8,14 @@ import { askModel, familyOf, isQuotaExhausted, otherFamily, quotaExitCode, revie
 import type { ModelRow } from "../../base/lib/models.ts";
 import { baseRule, capped, diffCap, reviewedDiff } from "./proof-review.ts";
 import { quote } from "../../hub/lib/machine.ts";
-import type { ReviewTier } from "./proof-checkout.ts";
+import type { ReviewLevel } from "./review-level.ts";
 
-export type PanelGuide = { brief: string; lenses: Map<string, { title: string; text: string }>; freshEyes: Set<string>; security: Set<string>; contextFree: Set<string> };
+type Lane = "review" | "fresh-eyes" | "security";
+type LensSpec = { title: string; lane: Lane; context: boolean };
 export type Lens = { name: string; title: string; family?: Family; row: ModelRow; security: boolean; text: string; knowledge: string; context: boolean };
 export type BriefInput = { title: string; body: string; base: string; from: string; commit: string; diff: string; diffFile: string; note: string; settled: string; owed: string; rubric: string };
 export type Cast = { family?: Family; model: string; row: ModelRow; security?: true };
-export type Plan = { lenses: ({ name: string; title: string } & Cast)[]; changedFiles: string[]; from?: string; cwd: string; readable: string[]; tier?: ReviewTier; arguments?: string[] };
+export type Plan = { lenses: ({ name: string; title: string } & Cast)[]; changedFiles: string[]; from?: string; cwd: string; readable: string[]; level?: ReviewLevel; arguments?: string[] };
 type LensStatus = { state: "queued" | "running" | "done" | "failed"; attempts: number; startedAt?: string; finishedAt?: string; cause?: string; usage?: Usage };
 export type StartTime = (pid: number) => Promise<string | undefined>;
 export type LockOwner = { pid: number; now: () => Date; startTime: StartTime };
@@ -24,70 +25,40 @@ export type Restart = (name: string) => Promise<void>;
 const attemptsPerLens = 2;
 const sweep = "sweep";
 
-const guidePaths = (home: string) => [join(home, ".agents/skills/qa-swarm/PANEL.md")];
+const lensSpecs: Record<string, LensSpec> = {
+  "fresh-eyes": { title: "Fresh eyes", lane: "fresh-eyes", context: true },
+  correctness: { title: "Correctness", lane: "review", context: true },
+  risk: { title: "Risk", lane: "review", context: true },
+  security: { title: "Security", lane: "security", context: true },
+  design: { title: "Design", lane: "review", context: false },
+  "anti-overengineering": { title: "Anti-Overengineering", lane: "review", context: false },
+  systems: { title: "Systems", lane: "review", context: true },
+  ui: { title: "UI", lane: "fresh-eyes", context: true },
+  sweep: { title: "Sweep", lane: "review", context: true },
+};
 
-export async function panelGuideText(home: string) {
-  for (const path of guidePaths(home)) {
-    const text = await readFile(path, "utf8").catch(() => undefined);
-    if (text !== undefined) return { text, path };
-  }
-  return undefined;
-}
+const panelDirectory = join(import.meta.dir, "panel");
+const panelText = (name: string) => readFileSync(join(panelDirectory, `${name}.md`), "utf8").trim();
 
-export async function readPanelGuide(home: string): Promise<PanelGuide> {
-  const guide = await panelGuideText(home);
-  if (!guide) throw new Error(`Cannot find the qa-swarm PANEL.md at ${guidePaths(home).join(" or ")}`);
-  return parseGuide(guide.text, guide.path);
-}
+const brief = panelText("brief");
+export const panelLenses = new Map(Object.entries(lensSpecs).map(([name, spec]) => [name, { ...spec, text: panelText(name) }]));
 
-const slug = (title: string) => title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-const lensNames = (list: string) => list.split(/,\s*(?:and\s+)?|\s+and\s+/).map(slug);
 const oneLine = (text: string) => text.replace(/\s+/g, " ");
 
-function section(text: string, heading: string) {
-  const start = text.indexOf(`\n${heading}\n`);
-  if (start < 0) return undefined;
-  const rest = text.slice(start + heading.length + 2);
-  const end = rest.search(/^## /m);
-  return end < 0 ? rest : rest.slice(0, end);
-}
-
-export function parseGuide(text: string, path: string): PanelGuide {
-  const brief = /```md\n([\s\S]*?)\n```/.exec(section(text, "## Brief") ?? "")?.[1];
-  const lenses = section(text, "## Lenses");
-  const freshEyes = /\*\*Fresh-eyes lane\*\*:.*?It runs (.+?)(?:, with |\. )/.exec(oneLine(text))?.[1];
-  const security = /\*\*Security lane\*\*:.*?It runs (.+?)(?:, |\. )/.exec(oneLine(text))?.[1];
-  if (!brief || !lenses || !freshEyes) throw new Error(`${path} lacks the Brief, the Lenses, or the Fresh-eyes lane that hedge reads`);
-  const contextFree = /Context \(every lens except (.+?)\):/.exec(oneLine(brief))?.[1];
-  return {
-    brief,
-    lenses: new Map(lenses.split(/^### /m).slice(1).map((part) => {
-      const [title = "", ...body] = part.split("\n");
-      return [slug(title), { title: title.trim(), text: body.join("\n").trim() }];
-    })),
-    freshEyes: new Set(lensNames(freshEyes)),
-    security: new Set(security ? lensNames(security) : []),
-    contextFree: new Set(contextFree ? lensNames(contextFree) : []),
-  };
-}
-
-export function resolveLens(guide: PanelGuide, argument: string, author: Family, knowledge: Map<string, string[]>, env: Record<string, string | undefined>): Lens {
+export function resolveLens(argument: string, author: Family, knowledge: Map<string, string[]>, env: Record<string, string | undefined>): Lens {
   const match = /^([a-z0-9-]+)(?::(same|other))?$/.exec(argument);
   if (!match) throw new Error(`--lens takes <name>[:same|:other], not ${argument}`);
   const [, name = "", side] = match;
   if (name === "team") throw new Error("Team runs one lens per review perspective: pass --lens <perspective> --knowledge <perspective>=<file with its body>");
-  const known = guide.lenses.get(name);
+  const known = panelLenses.get(name);
   const extra = knowledge.get(name) ?? [];
-  if (!known && !extra.length) {
-    const offered = [...guide.lenses.keys()].filter((lens) => lens !== "team").join(", ");
-    throw new Error(`Unknown lens ${name}. PANEL.md has ${offered}; a Team perspective needs --knowledge ${name}=<file>`);
-  }
-  const same = side ? side === "same" : guide.freshEyes.has(name);
-  const security = side || !guide.security.has(name) ? undefined : securityRow(env);
+  if (!known && !extra.length) throw new Error(`Unknown lens ${name}. The lenses are ${[...panelLenses.keys()].join(", ")}; a Team perspective needs --knowledge ${name}=<file>`);
+  const same = side ? side === "same" : known?.lane === "fresh-eyes";
+  const security = side || known?.lane !== "security" ? undefined : securityRow(env);
   const row = security ?? (same ? sameFamilyRow(author, env) : reviewerRow(author, env));
   return {
     name, title: known?.title ?? name, family: familyOf(row), row, security: security !== undefined,
-    text: known?.text ?? extra.join("\n\n"), knowledge: known ? extra.join("\n\n") : "", context: !guide.contextFree.has(name),
+    text: known?.text ?? extra.join("\n\n"), knowledge: known ? extra.join("\n\n") : "", context: known?.context ?? true,
   };
 }
 
@@ -100,7 +71,7 @@ export function combinedLens(lenses: Lens[], author: Family): Lens {
   };
 }
 
-export function lensBrief(guide: PanelGuide, lens: Lens, input: BriefInput) {
+export function lensBrief(lens: Lens, input: BriefInput) {
   const fromDescription = "see the PR description";
   const fills: Record<string, string> = {
     goal: input.title, "the PRs below this one, or none": fromDescription, base: input.base, sha: input.commit,
@@ -112,10 +83,10 @@ export function lensBrief(guide: PanelGuide, lens: Lens, input: BriefInput) {
   };
   const required = ["goal", "lens name and hunting grounds", ...(lens.context ? ["current body, without its merge-risk callout"] : [])];
   const diffLine = /^<output of git diff[^\n]*$/m;
-  if (!diffLine.test(guide.brief)) throw briefDrift("<output of git diff ...>");
+  if (!diffLine.test(brief)) throw briefDrift("<output of git diff ...>");
   const marker = "\u0000diff\u0000";
   const seen = new Set<string>();
-  const template = lens.context ? guide.brief : guide.brief.replace(/^Context \([^\n]*(?:\n[^\n]+)*\n\n?/m, "");
+  const template = lens.context ? brief : brief.replace(/^Context \([^\n]*(?:\n[^\n]+)*\n\n?/m, "");
   const filled = template.replace(diffLine, marker).replace(/<([^<>]+)>/g, (whole, inner: string) => {
     const key = oneLine(inner);
     if (!(key in fills)) return whole;
@@ -137,7 +108,7 @@ ${input.rubric}
 `;
 }
 
-const briefDrift = (placeholder: string) => new Error(`The Brief of PANEL.md has no ${placeholder}, which hedge fills. Update lensBrief in packs/pull-requests/lib/proof-panel.ts to the new brief`);
+const briefDrift = (placeholder: string) => new Error(`${join(panelDirectory, "brief.md")} has no ${placeholder}, which lensBrief in packs/pull-requests/lib/proof-panel.ts fills`);
 
 const lensFile = (directory: string, name: string, suffix: string) => join(directory, "lenses", `${name}${suffix}`);
 const planPath = (directory: string) => join(directory, "panel.json");

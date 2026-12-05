@@ -1,13 +1,14 @@
 import { expect } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gitEnv, template } from "../../../src/testing/git.ts";
 import { spawnAsync } from "../../../src/testing/spawn.ts";
 import { proofCommand, type ProofContext } from "./proof-cli.ts";
 import type { ThreadWord, ThreadWords } from "./proof-answers.ts";
+import type { Mode, ReadThreads } from "./mode.ts";
 import { decisionCommand } from "./decision-cli.ts";
-import type { Ssh, SshResult } from "./decision-ledger.ts";
+import { ledgerPath, type ModeGrant, type RepoGrant, type Ssh, type SshResult } from "./decision-ledger.ts";
 
 const fixtures: string[] = [];
 export const cleanFixtures = () => fixtures.splice(0).forEach((path) => rmSync(path, { recursive: true, force: true }));
@@ -71,10 +72,10 @@ else
 fi
 base=main; [ -f "${github}/base" ] && read -r base < "${github}/base"
 if [ -f "${github}/base-sha" ]; then read -r basesha < "${github}/base-sha"; else basesha=\\"$(git -C "${repository}" rev-parse refs/remotes/origin/main 2>/dev/null)\\"; fi
-body='"Adds the greeting. Merge risk: medium."'; [ -f "${github}/body" ] && body=$(cat "${github}/body")
+body='${JSON.stringify(`Adds the greeting.\n\n${graded("non-critical", "medium")}`)}'; [ -f "${github}/body" ] && body=$(cat "${github}/body")
 case "$*" in
   "api graphql "*)
-    case "$*" in *"reviewThreads(first: 50, after: "*"-f owner=example -f repo=product -F number="[0-9]*) ;; *) echo "gh: the fake serves the review threads of example/product only" >&2; exit 1;; esac
+    case "$*" in *"reviewThreads(first: 50, after: "*"-f owner="[Ee]xample" -f repo="[Pp]roduct" -F number="[0-9]*) ;; *) echo "gh: the fake serves the review threads of example/product only" >&2; exit 1;; esac
     all="$*"; n=\${all##*-F number=}; n=\${n%%[!0-9]*}
     [ -f "${github}/threads-error" ] && { cat "${github}/threads-error" >&2; exit 1; }
     cat "${github}/threads-$n" 2>/dev/null || printf '{"data":{"viewer":{"login":"%s"},"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}}\\n' "$(cat "${github}/user" 2>/dev/null || echo the-user)"; exit 0;;
@@ -90,9 +91,11 @@ case "$*" in
     all="$*"; n=\${all##*/pulls/}; n=\${n%%[!0-9]*}
     [ -f "${github}/pull-error-$n" ] && { cat "${github}/pull-error-$n" >&2; exit 1; }
     [ -f "${github}/body-$n" ] && body=$(cat "${github}/body-$n")
-    state=open; merged=null; [ -f "${github}/merged-$n" ] && { state=closed; merged='"2026-10-25T09:00:00Z"'; [ -s "${github}/merged-$n" ] && merged=$(cat "${github}/merged-$n"); }; [ -f "${github}/closed-$n" ] && state=closed
+    state=open; merged=null; [ -f "${github}/merged-$n" ] && { state=closed; merged='"2026-10-25T09:00:00Z"'; }; [ -f "${github}/closed-$n" ] && state=closed
     created=null; [ -f "${github}/created" ] && created=$(cat "${github}/created")
-    printf '{"number":%s,"title":"Greet new members","body":%s,"draft":%s,"state":"%s","created_at":%s,"merged_at":%s,"head":{"sha":"%s"},"base":{"ref":"%s","sha":%s,"repo":{"default_branch":"main"}}}\\n' "$n" "$body" "$draft" "$state" "$created" "$merged" "$head" "$base" "$basesha"; exit 0;;
+    headref=feature; [ -f "${github}/head-ref" ] && headref=$(cat "${github}/head-ref"); headrepo='{"full_name":"example/product"}'; [ -f "${github}/head-repo" ] && headrepo=$(cat "${github}/head-repo")
+    labels='[]'; [ -f "${github}/labels-$n" ] && labels=$(cat "${github}/labels-$n")
+    printf '{"number":%s,"title":"Greet new members","body":%s,"draft":%s,"state":"%s","created_at":%s,"merged_at":%s,"labels":%s,"head":{"sha":"%s","ref":"%s","repo":%s},"base":{"ref":"%s","sha":%s,"repo":{"default_branch":"main"}}}\\n' "$n" "$body" "$draft" "$state" "$created" "$merged" "$labels" "$head" "$headref" "$headrepo" "$base" "$basesha"; exit 0;;
   "api --paginate "*"/issues/"[0-9]*"/events "*)
     filter=; previous=
     for arg in "$@"; do [ "$previous" = "--jq" ] && filter=$arg; previous=$arg; done
@@ -148,10 +151,13 @@ printf '{"number":42,"url":"https://github.com/example/product/pull/42","baseRef
     if (ruleset) writeFileSync(join(github, `ruleset-${ruleset.id}`), JSON.stringify({ id: ruleset.id, updated_at: ruleset.updatedAt }));
     if (classic) writeFileSync(join(github, `branch-${branch}`), JSON.stringify({ protected: true, protection: { required_status_checks: { enforcement_level: "everyone", contexts: classic.map((check) => typeof check === "string" ? check : check.context), checks: classic.map((check) => typeof check === "string" ? { context: check, app_id: null } : { context: check.context, app_id: check.app }) } } }));
   };
-  const pullRequestState = ({ draft, base, baseSha, body, number, merged, mergedAt, closed, unreadable }: { draft?: boolean; base?: string; baseSha?: string | number; body?: string; number?: number; merged?: boolean; mergedAt?: string; closed?: boolean; unreadable?: string }) => {
+  const pullRequestState = ({ draft, base, baseSha, body, number, merged, closed, unreadable, headRef, headRepository, labels }: { draft?: boolean; base?: string; baseSha?: string | number; body?: string; number?: number; merged?: boolean; closed?: boolean; unreadable?: string; headRef?: string; headRepository?: string | null; labels?: string[] }) => {
+    if (headRef !== undefined) writeFileSync(join(github, "head-ref"), headRef);
+    if (headRepository !== undefined) writeFileSync(join(github, "head-repo"), JSON.stringify(headRepository === null ? null : { full_name: headRepository }));
+    if (labels !== undefined) writeFileSync(join(github, `labels-${number ?? 42}`), JSON.stringify(labels.map((name, index) => ({ id: 1000 + index, name, color: "ededed", default: false }))));
     if (unreadable !== undefined) writeFileSync(join(github, `pull-error-${number ?? 42}`), unreadable);
     if (body !== undefined) writeFileSync(join(github, number === undefined ? "body" : `body-${number}`), JSON.stringify(body));
-    if (merged) writeFileSync(join(github, `merged-${number ?? 42}`), mergedAt === undefined ? "" : JSON.stringify(mergedAt));
+    if (merged) writeFileSync(join(github, `merged-${number ?? 42}`), "");
     if (closed) writeFileSync(join(github, `closed-${number ?? 42}`), "");
     if (draft !== undefined) { if (draft) writeFileSync(join(github, "draft"), ""); else rmSync(join(github, "draft"), { force: true }); }
     if (base !== undefined) writeFileSync(join(github, "base"), base);
@@ -184,8 +190,7 @@ printf '{"number":42,"url":"https://github.com/example/product/pull/42","baseRef
   ci([{ name: "test", bucket: "pass" }]);
   mkdirSync(join(home, ".agents/guides"), { recursive: true });
   writeFileSync(join(home, ".agents/guides/coding-standards.md"), rubric);
-  mkdirSync(join(home, ".agents/skills/qa-swarm"), { recursive: true });
-  writeFileSync(join(home, ".agents/skills/qa-swarm/PANEL.md"), panelGuide);
+  mkdirSync(join(home, ".agents/skills"), { recursive: true });
   const clock = { now: new Date("2026-10-25T12:00:00Z") };
   const env: Record<string, string | undefined> = {
     ...gitEnv, GIT_ALLOW_PROTOCOL: "file", PATH: `${bin}:${process.env.PATH}`,
@@ -219,6 +224,7 @@ printf '{"number":42,"url":"https://github.com/example/product/pull/42","baseRef
     return words;
   };
   const reader: { words?: ThreadWords } = { words: threadWords };
+  const t3: { threads: ReadThreads } = { threads: async () => [{ id: "thread-1", title: "thread-1", projectId: "product", status: "idle" }] };
   const hub: { ssh?: Ssh } = {};
   const pendingCards = new Set<string>();
   const panel: { lostWorkers: boolean; onPause?: (ms?: number) => Promise<void>; beforeWorker?: () => Promise<void> } = { lostWorkers: false };
@@ -226,7 +232,7 @@ printf '{"number":42,"url":"https://github.com/example/product/pull/42","baseRef
   const hedgeAt = async (cwd: string, pid: number, args: string[]) => {
     const lines: string[] = [];
     const context: ProofContext = {
-      home, cwd, env, pid, print: (line) => lines.push(line), now: () => clock.now, threadWords: reader.words, ssh: hub.ssh,
+      home, cwd, env, pid, print: (line) => lines.push(line), now: () => clock.now, threadWords: reader.words, ssh: hub.ssh, threads: () => t3.threads(),
       startTime: async (holder) => startTimes.get(holder) ?? "Sun Oct 25 11:00:00 2026",
       detach: async (worker) => {
         if (panel.lostWorkers) return exitedPid();
@@ -247,13 +253,13 @@ printf '{"number":42,"url":"https://github.com/example/product/pull/42","baseRef
   const hedgeAs = (pid: number, ...args: string[]) => hedgeAt(repository, pid, args);
   const decideIn = async (cwd: string, ...args: string[]) => {
     const lines: string[] = [];
-    const code = await decisionCommand(args, { home, cwd, env, print: (line) => lines.push(line), now: () => clock.now, threadWords: reader.words, ssh: hub.ssh, pendingCard: async (thread) => pendingCards.has(thread) });
+    const code = await decisionCommand(args, { home, cwd, env, print: (line) => lines.push(line), now: () => clock.now, threadWords: reader.words, ssh: hub.ssh, pendingCard: async (thread) => pendingCards.has(thread), threads: () => t3.threads() });
     return { code, output: lines.join("\n") };
   };
   const decide = (...args: string[]) => decideIn(repository, ...args);
   const pullRequest = join(home, ".local/state/hedge/proof/example/product/42");
   await seedRepository(repository);
-  return { home, repository, pullRequest, env, git, commit, advanceBase, hedge, hedgeIn, hedgeAs, ci, statuses, githubApp, required, pullRequestState, timeline, githubHead, githubCalls, githubBody, githubFault, githubComment, githubComments, reviewThreads, whileGithubReadsPull, clock, say, choose, chooseGap, reader, panel, hub, pendingCards, decide, decideIn, startTimes };
+  return { home, repository, pullRequest, env, git, commit, advanceBase, hedge, hedgeIn, hedgeAs, ci, statuses, githubApp, required, pullRequestState, timeline, githubHead, githubCalls, githubBody, githubFault, githubComment, githubComments, reviewThreads, whileGithubReadsPull, clock, say, choose, chooseGap, reader, t3, panel, hub, pendingCards, decide, decideIn, startTimes };
 }
 
 export type Checkout = Awaited<ReturnType<typeof checkout>>;
@@ -330,83 +336,15 @@ export async function stuckRoundLock(directory: string, takeovers: number) {
   for (let takeover = 0; takeover < takeovers; takeover++) await (await holding("takeover", takeoverScript, [directory])).crash();
 }
 
-export const panelGuide = `# QA swarm panel
-
-- **Review lane**: the other family. It runs Correctness, Risk, Design, and
-  Systems.
-- **Fresh-eyes lane**: the author's family. It runs Fresh eyes and UI, with UI
-  cast by the policy.
-- **Security lane**: the policy's Deep security review model. It runs Security,
-  and only on a diff in a security area.
-
-## Brief
-
-\`\`\`md
-You review a pull request. Goal: <goal>
-Base: origin/<base>. Head: <sha>.
-
-<output of git diff origin/<base>...<sha>>
-
-Settled: <ledger entries that are fixed, rejected, or decided>.
-
-Context (every lens except Design and Anti-Overengineering):
-PR description: <current body, without its merge-risk callout>
-Owed proofs: <the owed kinds>
-
-Lens: <lens name and hunting grounds>
-
-<the repo knowledge for this lens, or nothing>
-
-FINDINGS:
-- <file>:<line> | <severity>
-COVERED: <every changed file>
-\`\`\`
-
-## Lenses
-
-### Fresh eyes
-
-Read it as a senior engineer who sees it for the first time.
-
-### Correctness
-
-Trace one concrete input through each new branch.
-
-### Risk
-
-Weigh the blast radius of each changed path.
-
-### Design
-
-Find the code judo move.
-
-### Anti-Overengineering
-
-Name the code the change does not need.
-
-### Team
-
-One lens per perspective of the owners.
-
-### Security
-
-Hunt for exploit chains.
-
-### Sweep
-
-Find what the other lenses missed.
-`;
-
 export const clean = "FINDINGS:\n(none)\nCOVERED: feature.txt\n";
 
 export type Question = { verdict: "pass" | "fail"; reason: string; citations: string[] };
 export type Quality = { reason: string; citations: string[]; findings: { rating: "high" | "medium" | "low"; problem: string; citation: string }[] };
 
-export function verdict(changes: { proof?: Question; owed?: Question; review?: Question; risk?: Question; shape?: Question; quality?: Quality } = {}) {
+export function verdict(changes: { proof?: Question; owed?: Question; review?: Question; risk?: Question; quality?: Quality } = {}) {
   const pass = (reason: string): Question => ({ verdict: "pass", reason, citations: [] });
   return JSON.stringify({
     proof: pass("The evidence shows HEAD working"), owed: pass("The owed kinds fit the diff"), review: pass("Every finding is answered"),
-    shape: pass("The body keeps the shape of pr-description"),
     quality: { reason: "The code follows the rubric", citations: [], findings: [] }, ...changes,
   });
 }
@@ -464,7 +402,7 @@ const refused = { code: 255, stdout: "", stderr: "ssh: connect to host hedge-hub
 export function hubAt(pr: Checkout, hub: Hub | boolean = "up") {
   const remote = join(pr.home, "hub-home");
   const hosts: string[] = [];
-  const state: { hub: Hub; afterAppend?: () => void } = { hub: hub === true ? "up" : hub === false ? "down" : hub };
+  const state: { hub: Hub; afterAppend?: () => void; afterRead?: () => void } = { hub: hub === true ? "up" : hub === false ? "down" : hub };
   let stalled = () => {};
   const appendStalled = new Promise<void>((resolve) => { stalled = resolve; });
   const stalls: ((result: SshResult) => void)[] = [];
@@ -479,6 +417,7 @@ export function hubAt(pr: Checkout, hub: Hub | boolean = "up") {
     const child = Bun.spawn(["bash", "-c", command], { env: { HOME: remote, PATH: process.env.PATH }, stdin: stdin === undefined ? "ignore" : new Blob([stdin]), stdout: "pipe", stderr: "pipe" });
     const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
     if (stdin !== undefined) state.afterAppend?.();
+    if (stdin === undefined) state.afterRead?.();
     if (state.hub === "stalls after it lands an append" && stdin !== undefined) return stall();
     if (state.hub === "loses the acknowledgement of appends" && stdin !== undefined) return refused;
     return { code, stdout, stderr };
@@ -486,19 +425,35 @@ export function hubAt(pr: Checkout, hub: Hub | boolean = "up") {
   return { remote, hosts, state, appendStalled, releaseAppends };
 }
 
-export const inMode = (pr: Checkout, mode: "supervised" | "auto" | "full") => { pr.env.HEDGE_SETTINGS = JSON.stringify({ ...JSON.parse(pr.env.HEDGE_SETTINGS!), "pull-requests.mode": mode }); };
+let grantsMade = 0;
+const appendGrant = (home: string, mode: Mode, target: { for: string } | { repo: string }, thread: string) => {
+  grantsMade += 1;
+  const grant = { type: "mode", mode, ...target, words: `2026-01-01 "mode ${mode}"`, thread, message: `m-in-mode-${grantsMade}`, machine: "box", at: new Date(Date.UTC(2026, 0, 1) + grantsMade * 1000).toISOString() } as ModeGrant | RepoGrant;
+  mkdirSync(join(ledgerPath(home), ".."), { recursive: true });
+  appendFileSync(ledgerPath(home), `${JSON.stringify(grant)}\n`);
+};
+
+export const inMode = (pr: Checkout, mode: Mode) => {
+  const thread = pr.env.T3CODE_THREAD_ID ?? "thread-1";
+  appendGrant(JSON.parse(pr.env.HEDGE_SETTINGS!)["hub.alias"] ? join(pr.home, "hub-home") : pr.home, mode, { for: thread }, thread);
+};
+
+export const inRepoMode = (home: string, mode: Mode) => appendGrant(home, mode, { repo: "example/product" }, "conductor");
 
 export const acceptGap = (pr: Checkout, kind: string, ...more: string[]) => pr.decide("record", "--mark", "👤", "--class", "proof-gap", "--kind", kind, "--pr", "example/product#42", ...more);
 
-export const graded = (tier: string, grade = "low") => `## Merge risk\n\n<!-- merge-risk -->\n**Merge risk: ${grade}**\n\n**Rollback cost:** low ✅\n\n**Tier:** ${tier}\n<!-- /merge-risk -->\n`;
+export const noDecisions = "\nNo load-bearing decisions.\n";
+export const reviewJson = (output: string) => JSON.parse(output.split("\n").find((line) => line.startsWith("{"))!);
+export const ungradedBody = `Adds the greeting. Merge risk: medium.\n${noDecisions}`;
+export const graded = (tier: string, grade = "low") => `## Merge risk\n\n<!-- merge-risk -->\n**Merge risk: ${grade}**\n\n**Rollback cost:** low ✅\n\n**Tier:** ${tier}\n<!-- /merge-risk -->\n${noDecisions}`;
 
 export type Target = { repository: string; pr: number };
 const person = "the person who runs this machine";
 const short = (sha: string) => sha.slice(0, 12);
 export const layer = ({ repository, pr }: Target, head: string) => `${repository}#${pr} at ${short(head)}`;
-export const heldText = (held: string) => `Hedge blocked this merge: an agent accepted proof gaps of ${held} itself, so it merges only on ${person}'s word for that head, whatever else lets it merge: own tooling or a standing merge grant. Only a thread that runs in mode full, which ${person} granted with \`hedge mode set full\`, merges it on its own decision. Show it on a merge card: ask ${person} with the question tool, naming the PR, its full head sha, and each held decision as this message names it, such as \`d-1a2b3c4d for live-run/prod-shape\`, with the options "Merge" and "Keep it open". When they choose "Merge", record the answer with \`hedge decision record --mark 👤 --class merge --pr <owner/repo#n> --condition '<full 40-character head sha>: merge card'\`, then merge again. The answer lifts only the decisions its question named that way, only in the T3 thread that asked it, and a push leaves it behind; a gate pass at the new head that saw no such gap lifts the hold.`;
-export const missingText = (missing: string, hub = "") => `Hedge blocked this merge: \`hedge proof gate\` has not passed at the head of ${missing}. A missing proof store, a pass at an older head, or a pass that a later failed run at the same head replaced does not count, nor a pass from while the mode let the agent decide alone, auto or full, once it is supervised again.${hub} Run the gate on each head until it exits 0, then enqueue again. For an incident fix that cannot wait for the gate, ask ${person} with the question tool, naming the PR and its full head sha, with the options "Override the gate" and "Keep the gate closed", and record the answer with \`hedge decision record --mark 👤 --class merge --kind gate-override --pr <owner/repo#n> --condition '<full head sha>: <incident and why>'\`.`;
-export const missingAt = (target: Target, head: string, hub = "") => missingText(`${layer(target, head)}: run \`hedge proof gate --repo ${target.repository} --pr ${target.pr} --commit ${head}\``, hub);
+export const heldText = (held: string) => `Hedge blocked this merge: an agent accepted proof gaps of ${held} itself, so it merges only on ${person}'s word for that head, whatever else lets it merge: own tooling or a standing merge grant. Only a thread that runs in mode full, which ${person} granted with \`hedge mode set full\`, merges it on its own decision. Show it on a merge card: ask ${person} with the question tool, with exactly the question \`Merge [<owner/repo>#<n>](https://github.com/<owner/repo>/pull/<n>) at <full head sha>? An agent accepted <each held decision as this message names it, such as d-1a2b3c4d for live-run/prod-shape, joined by commas>.\`, with the options "Merge" and "Keep it open". Record their answer, either one, in this thread with \`hedge decision record --mark 👤 --class merge --pr <owner/repo#n> --condition '<full 40-character head sha>: merge card'\`, and merge again only after "Merge". The answer lifts only the decisions its question named that way, only in the T3 thread that asked it, and a push leaves it behind; a gate pass at the new head that saw no such gap lifts the hold.`;
+export const missingText = (missing: string) => `Hedge blocked this merge: \`hedge proof gate\` has not passed at the head of ${missing}. A missing proof store, a pass at an older head, or a pass that a later failed run at the same head replaced does not count, nor a pass from while the mode let the agent decide alone, auto or full, once it is supervised again. Run the gate on each head until it exits 0, then enqueue again. For an incident fix that cannot wait for the gate, ask ${person} with the question tool, naming the PR and its full head sha, with the options "Override the gate" and "Keep the gate closed", and record the answer with \`hedge decision record --mark 👤 --class merge --kind gate-override --pr <owner/repo#n> --condition '<full head sha>: <incident and why>'\`.`;
+export const missingAt = (target: Target, head: string) => missingText(`${layer(target, head)}: run \`hedge proof gate --repo ${target.repository} --pr ${target.pr} --commit ${head}\``);
 
 export async function finishRound(pr: Checkout, round: string) {
   writeFileSync(join(pr.repository, "findings.md"), `- major | Findings of ${round}.\n`);

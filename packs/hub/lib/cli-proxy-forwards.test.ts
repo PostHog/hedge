@@ -128,12 +128,12 @@ test("a handover runs hedge apply on the box after connect: once the pool emptie
   writeHome(box.home, { ".config/hedge/cli-proxy.key": `${clientKey}\n` });
   expect((await applyNow()).code).toBe(0);
   const settings = join(box.home, ".claude/settings.json");
-  expect(JSON.parse(readFileSync(settings, "utf8"))).toEqual({ env: { ANTHROPIC_BASE_URL: proxyUrl }, apiKeyHelper: keyHelper });
+  expect(JSON.parse(readFileSync(settings, "utf8"))).toEqual({ env: { ANTHROPIC_BASE_URL: proxyUrl, ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku-5-5" }, apiKeyHelper: keyHelper });
   writeHome(box.home, { ".config/hedge/cli-proxy.key": `${staleKey}\n` });
   proxy.models = [];
   const refused = await handOverTo(box, applyNow, staleKey);
   expect(refused.sent).not.toContain(remoteHedge("apply"));
-  expect(JSON.parse(readFileSync(settings, "utf8"))).toEqual({ env: { ANTHROPIC_BASE_URL: proxyUrl }, apiKeyHelper: keyHelper });
+  expect(JSON.parse(readFileSync(settings, "utf8"))).toEqual({ env: { ANTHROPIC_BASE_URL: proxyUrl, ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku-5-5" }, apiKeyHelper: keyHelper });
   const { lines, sent } = await handOverTo(box, applyNow);
   expect(sent.filter((command) => command.includes("cli-proxy connect") || command === remoteHedge("apply"))).toEqual([`umask 077 && ${remoteHedge("cli-proxy connect")}`, remoteHedge("apply")]);
   expect(JSON.parse(readFileSync(settings, "utf8"))).toEqual({});

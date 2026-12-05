@@ -100,7 +100,7 @@ async function reconcile(plan: Plan, options: ApplyOptions): Promise<{ report: R
   const unknown = context.adopt.filter((target) => !adoptable.has(target));
   if (unknown.length) throw new Error(`nothing to adopt at ${unknown.join(", ")}: no part of your profile writes it`);
   const report: Report = { ok: true, actions: [], findings: [], humanLeft: [] };
-  report.findings.push(...packFindings(plan), ...hubFindings(plan), ...waitingFindings(plan), ...repeatFindings(plan));
+  report.findings.push(...packFindings(plan), ...hubFindings(plan), ...waitingFindings(plan), ...repeatFindings(plan), ...shownDrops(plan));
   if (plan.unanswered.length) {
     report.ok = false;
     report.findings.push(...plan.unanswered.map((setting) => ({ id: `unanswered:${setting.key}`, pack: setting.key.split(".")[0] ?? "", say: `${setting.question} Answer it with hedge set ${setting.key}=<value>.`, repair: "human" as const })));
@@ -498,6 +498,10 @@ function packFindings(plan: Plan): Finding[] {
   return plan.packs
     .filter((pack) => !pack.available || pack.reason)
     .map((pack) => ({ id: `pack:${pack.name}`, pack: pack.name, say: pack.available ? `The ${pack.name} pack uses its last fetched files: ${pack.reason}` : `The ${pack.name} pack is not applied: ${pack.reason}` }));
+}
+
+function shownDrops(plan: Plan): Finding[] {
+  return plan.dropped.filter((item) => item.shown).map((item) => ({ id: `dropped:${item.item}`, pack: item.pack, say: `Hedge leaves out the ${item.item}: ${item.reason}.` }));
 }
 
 function repeatFindings(plan: Plan): Finding[] {
