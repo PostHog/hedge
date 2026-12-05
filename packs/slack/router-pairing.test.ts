@@ -179,6 +179,42 @@ describe("hedge slack-trigger setup with slack.router set", () => {
     expect(existsSync(sharedSecretPath(home))).toBe(false);
   });
 
+  test("pairs on a machine without slack.userId or a Git name, which only the own app needs", async () => {
+    const router = routerUnderTest();
+    let token = "";
+    const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }));
+    const home = temp.make("home-");
+    const printed: string[] = [];
+    const code = await slackTrigger(["setup"], setupDeps(home, router, slack.base, {
+      slackUserId: () => { throw new Error("slack.userId has no value. Set it with hedge set slack.userId=<value>."); },
+      run: async () => ({ code: 1, stdout: "", stderr: "" }),
+      print: (line) => printed.push(line),
+      readSecret: async () => {
+        const signedIn = await signIn(router, printed);
+        token = signedIn.token;
+        return signedIn.code;
+      },
+    }));
+
+    expect(code).toBe(0);
+    expect(JSON.parse(readFileSync(sharedSecretPath(home), "utf8")).userToken).toBe(token);
+  });
+
+  test("saves nothing and says why when Slack refuses the sealed token", async () => {
+    const router = routerUnderTest();
+    const slack = slackFor(() => ({ ok: false, error: "token_revoked" }));
+    const home = temp.make("home-");
+    const printed: string[] = [];
+    const code = await slackTrigger(["setup"], setupDeps(home, router, slack.base, {
+      print: (line) => printed.push(line),
+      readSecret: async () => (await signIn(router, printed)).code,
+    }));
+
+    expect(code).toBe(1);
+    expect(printed.at(-1)).toBe("Slack refused the token from the sign-in: auth.test: token_revoked. Nothing was saved. Run hedge slack-trigger setup again.");
+    expect(existsSync(sharedSecretPath(home))).toBe(false);
+  });
+
   test("saves nothing when the router ends the registration after five wrong codes", async () => {
     const router = routerUnderTest();
     const slack = slackFor(() => ({ ok: false, error: "invalid_auth" }));
