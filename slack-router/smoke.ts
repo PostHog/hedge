@@ -55,8 +55,8 @@ try {
   checks.push([`a signed url_verification gets its challenge back: ${verified.status}`, verified.status === 200 && (await verified.json()).challenge === challenge]);
   const unsigned = await slack.post(verification, {});
   checks.push([`an unsigned request gets 401: ${unsigned.status}`, unsigned.status === 401]);
-  const shipped = (await docker("exec", container, "find", "/app", "-type", "f")).split("\n").map((path) => path.replace(/^\/app\//, "")).sort();
-  checks.push([`the image holds the router's runtime modules and nothing else: ${shipped.join(" ")}`, JSON.stringify(shipped) === JSON.stringify(runtimeModules)]);
+  const shipped = (await docker("exec", container, "find", "/app", "-mindepth", "1", "-printf", "%y %P\\n")).split("\n").sort();
+  checks.push([`the image holds the router's runtime modules as plain files and nothing else: ${shipped.join(", ")}`, JSON.stringify(shipped) === JSON.stringify(runtimeModules.map((name) => `f ${name}`))]);
   const uid = (await docker("exec", container, "cat", "/proc/1/status")).match(/^Uid:\s+(\d+)/m)?.[1];
   checks.push([`the router's process runs as uid 1000: ${uid}`, uid === "1000"]);
   await docker("stop", "--time", "10", container);
