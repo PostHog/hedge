@@ -186,7 +186,7 @@ describe("the Base pack", () => {
     const step = skill.slice(skill.indexOf("**Explain the hub and ask"), skill.indexOf("**Check.**"));
     let usage = "";
     await main(["help"], { home: "/nonexistent", engineRoot: engine.dir, platform: "linux", print: (line) => (usage += `${line}\n`) });
-    const shown = [...step.matchAll(/`(hedge (?:explain|hub) [^`]+)`/g)].map((match) => match[1]!.replace(/<[^>]+>/g, "").trim());
+    const shown = [...step.matchAll(/`(hedge (?:explain|hub) [^`]+)`/g)].map((match) => match[1]!);
     expect({
       onlyWithoutHub: step.includes("only when the add prints a line that starts with `· No hub is named yet`") && step.includes("When the add does not print that line, skip this step: show no explainer and ask no hub question.") && skill.includes("**The hub.** Never ask it during an add"),
       cardThenText: ["`hedge explain hub --card`", "`html_preview`", "`html_render`", "run `hedge explain hub` and send its text"].map((part) => step.indexOf(part)).every((at, index, all) => at >= 0 && (index === 0 || at > all[index - 1]!)),
