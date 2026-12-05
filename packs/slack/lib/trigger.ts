@@ -216,22 +216,19 @@ async function markGone(trigger: Trigger, deps: TriggerDeps): Promise<string | u
   }
 }
 
-function markSent(key: string, deps: TriggerDeps, sent: boolean, launching?: Trigger): Pending | undefined {
+function markSent(key: string, deps: TriggerDeps, sent: boolean, launching?: Trigger): boolean {
   return updateState(deps.statePath, (state) => {
     const entry = state.pending[key];
-    if (!entry) return undefined;
-    if (launching && entry.trigger.seen !== launching.seen) return undefined;
-    if (sent) {
-      if (entry.unanswered) delete entry.reachedT3;
-      delete entry.unanswered;
-      entry.dispatched = true;
-    } else {
+    if (!entry) return false;
+    if (launching && entry.trigger.seen !== launching.seen) return false;
+    if (sent) entry.dispatched = true;
+    else {
       delete entry.dispatched;
       if (entry.next) [entry.trigger, entry.since] = [entry.next, entry.nextSince ?? deps.now()];
       delete entry.next;
       delete entry.nextSince;
     }
-    return { ...entry };
+    return true;
   });
 }
 
@@ -267,9 +264,8 @@ async function start(trigger: Trigger, key: string, { commandId, claim, reachedT
   const incident = isIncident(message, deps.owner);
   const gone = await markGone(trigger, deps);
   if (gone) return { gone };
-  const sending = markSent(key, deps, true, trigger.mark ? trigger : undefined);
-  if (!sending && trigger.mark) return { gone: "the owner marked a newer revision of the message" };
-  const launched = await deps.launch({ title: name, prompt: prompt(deps.owner, trigger, message.text ?? "", permalink, context), commandId, claim, replay: sending?.reachedT3, ...(incident ? { modelRole: incidentRole } : {}) });
+  if (!markSent(key, deps, true, trigger.mark ? trigger : undefined) && trigger.mark) return { gone: "the owner marked a newer revision of the message" };
+  const launched = await deps.launch({ title: name, prompt: prompt(deps.owner, trigger, message.text ?? "", permalink, context), commandId, claim, replay: reachedT3, ...(incident ? { modelRole: incidentRole } : {}) });
   if ("failed" in launched && !launched.reachedT3 && !launched.unanswered && !reachedT3 && !dispatched) markSent(key, deps, false);
   return "failed" in launched ? { failed: launched.failed, thread, claim: launched.claim, reachedT3: launched.reachedT3, unanswered: launched.unanswered, answered: true } : { started: launched, name, thread, incident };
 }
@@ -527,9 +523,17 @@ function updateState<T>(path: string, change: (state: State) => T): T {
   return result;
 }
 
+function fromOlderHub(entry: Pending) {
+  if (!entry.unanswered) return;
+  delete entry.reachedT3;
+  delete entry.unanswered;
+  entry.dispatched = true;
+}
+
 function readState(path: string): State {
   try {
     const state = JSON.parse(readFileSync(path, "utf8")) as Partial<State>;
+    for (const entry of Object.values(state.pending ?? {})) fromOlderHub(entry);
     return { handled: state.handled ?? {}, pending: state.pending ?? {}, followed: state.followed ?? {}, ...(typeof state.next === "number" ? { next: state.next } : {}) };
   } catch {
     return { handled: {}, pending: {}, followed: {} };
