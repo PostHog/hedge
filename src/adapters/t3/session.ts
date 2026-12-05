@@ -1,6 +1,6 @@
 import { readFileSync, readlinkSync } from "node:fs";
 import { join } from "node:path";
-import { appLauncherState, launcherRefusal, pinnedT3Environment, realPath, t3Home } from "./launcher.ts";
+import { appLauncherState, launcherRefusal, pinnedT3Environment, t3Home } from "./launcher.ts";
 import type { T3Rpc, T3Server } from "./port.ts";
 
 type Runtime = { pid: number; origin: string };
@@ -132,8 +132,6 @@ export async function connect(origin: string, token: string) {
   return { request, close: () => (failAll("T3 Code connection closed"), socket.close()) };
 }
 
-const homeOn = (platform: NodeJS.Platform, home: string) => (platform === "darwin" ? realPath(home) : home);
-
 function trustedHome(platform: NodeJS.Platform, given: string) {
   if (platform !== "darwin") return given;
   const launcher = appLauncherState(given);
@@ -142,10 +140,7 @@ function trustedHome(platform: NodeJS.Platform, given: string) {
 }
 
 export const t3ServerOn = (platform: NodeJS.Platform): T3Server => ({
-  answering: async (given) => {
-    const home = homeOn(platform, given);
-    return home !== undefined && runtimeOf(home) !== undefined;
-  },
+  answering: async (home) => runtimeOf(home) !== undefined,
   async session(given, work) {
     const home = trustedHome(platform, given);
     const runtime = runtimeOf(home);
