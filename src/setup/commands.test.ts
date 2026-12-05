@@ -115,7 +115,7 @@ test("on a Mac, the tunnel address comes from this home's T3 server, past a home
     t3HomeWith(leaked, `http://127.0.0.1:${server.port}`, "another-home");
     connectStandIn(join(home, ".t3/bin/t3"), join(other, ".t3"));
     for (const sessionHome of [home, ""]) {
-      const machine = localMachine({ os: "darwin", home, env: leaky(sessionHome, leaked) });
+      const machine = { ...localMachine({ os: "darwin", home, env: leaky(sessionHome, leaked) }), sleep: async () => {} };
       expect(await addressHere(machine, "hedge machine add")).toEqual({ on: true, address: "https://this-mac.example.test" });
     }
     expect(readFileSync(join(home, ".t3/revoked"), "utf8")).toBe("hedge-1\nhedge-1\n");

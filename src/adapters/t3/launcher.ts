@@ -27,6 +27,11 @@ export function t3Command(home: string, platform: NodeJS.Platform, args: string[
   return "path" in launcher ? ["/bin/sh", "-c", pinnedToHome, "t3", launcher.home, launcher.path, ...args] : ["/bin/sh", "-c", refused, "t3", `${launcherRefusal(launcher)}.`];
 }
 
+export function appLauncherRefusal(home: string, only?: LauncherProblem["problem"]): string | undefined {
+  const launcher = appLauncherState(home);
+  return "problem" in launcher && (only === undefined || launcher.problem === only) ? `${launcherRefusal(launcher)}.` : undefined;
+}
+
 export function withoutT3Overrides(env: Record<string, string | undefined>): Record<string, string | undefined> {
   return Object.fromEntries(Object.entries(env).filter(([name]) => !t3Overrides.includes(name)));
 }

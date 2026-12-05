@@ -9,7 +9,7 @@ import { withLock } from "../provider-config/store.ts";
 import { skipOtherHome, spawnRunner, type CommandRunner } from "../run.ts";
 import type { T3Rpc, T3Server } from "./port.ts";
 import { onUserBus, reconcileClaudeToken, reconcileService, reconcileTimeZone, timeZoneSetting, type Environment, type Wait } from "./service.ts";
-import { t3Command } from "./launcher.ts";
+import { appLauncherRefusal, t3Command } from "./launcher.ts";
 import { reconcileScripts, settingProblems, waitingScripts } from "./scripts.ts";
 import { localT3Server } from "./session.ts";
 import { reconcileSettings, settingsFields, settingsTarget } from "./settings.ts";
@@ -38,6 +38,8 @@ export function t3Adapter(options: T3Options = {}): T3Adapter {
       const result: AdapterResult = { actions: [], findings: [] };
       const skipped = await skipOtherHome("t3", "T3 Code", home, options);
       if (skipped) return skipped;
+      const linked = plan.os === "darwin" ? appLauncherRefusal(home, "linked") : undefined;
+      if (linked) return { actions: [], findings: [finding("home", linked, "human")] };
       const reconcile = async () => {
         const settings = { adopt, dryRun, outage: sourceOutage(plan) };
         const seeded = !(await server.answering(home));
@@ -117,11 +119,11 @@ async function reconcileProjects(rpc: T3Rpc, plan: Plan, home: string, run: Comm
       result.findings.push(finding(`project:${path}`, `T3 Code needs the project ${path}.`, "apply"));
       continue;
     }
-    const added = await run(t3Command(home, plan.os, ["project", "add", fromHere(expandHome(home, path))]));
+    const added = await run(t3Command(home, plan.os, ["project", "add", plan.os === "darwin" ? fromHere(expandHome(home, path)) : expandHome(home, path)]));
     if (added.code === 0) {
       result.actions.push({ target: `t3 project ${path}`, operation: "create" });
       result.findings.push(addedNote(path, owners));
-    } else if (added.code === 127) result.findings.push(finding(`project:${path}`, cannotRun(path, plan.os === "darwin" ? added.stderr?.trim() : undefined), "human"));
+    } else if (added.code === 127) result.findings.push(finding(`project:${path}`, cannotRun(path, plan.os === "darwin" ? appLauncherRefusal(home) : undefined), "human"));
     else result.findings.push(finding(`project:${path}`, `T3 Code did not add the project ${path} (exit ${added.code}). Check that the folder exists, then run hedge apply.`, "apply"));
   }
 }

@@ -30,7 +30,9 @@ earlier Fleet on a Mac yet: on a Mac that ran Fleet, `get.sh` stops and turns
 off Fleet's launchd jobs and installs nothing.
 
 Open the T3 Code app once, so it writes its `t3` command to `~/.t3/bin`.
-Setup needs that command, and finds it there. Then, on your Mac, run this as
+Setup needs that command, and finds it there. It is not on your `PATH`: where
+this guide or Hedge says to run `t3 up --connect` on the Mac, run
+`~/.t3/bin/t3 up --connect`. Then, on your Mac, run this as
 yourself, not with `sudo`:
 
 ```sh

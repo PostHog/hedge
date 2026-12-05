@@ -1654,16 +1654,43 @@ describe("T3 on a Mac", () => {
   ];
 
   for (const [name, loosen, refusal] of unsafeLaunchers) {
-    test(`runs no launcher that ${name}, and says it cannot add the project`, async () => {
+    test(`runs no launcher that ${name}, and names the link`, async () => {
       const home = homeWithCode();
       const other = temp.make("other-");
       appLauncherFor(join(home, ".t3"), appCli(temp.make("app-")));
       loosen(home, other);
       const report = await apply(plan("darwin", [], [job("~/code")]), { home, adapters: [adapterWith(realRunner({ PATH: "/usr/bin:/bin" }))] });
       expect([calledIn(join(home, ".t3/userdata")), calledIn(join(other, ".t3/userdata"))]).toEqual([[], []]);
-      expect(report.findings).toContainEqual(cannotAdd(refusal(home)));
+      expect(report.findings).toContainEqual({ id: "t3:home", pack: "engine", say: refusal(home), repair: "human" });
     });
   }
+
+  test("with a linked ~/.t3 and T3 Code running, opens no session, writes no setting, and names the link", async () => {
+    const home = homeWithCode();
+    const other = temp.make("other-");
+    appLauncherFor(other, appCli(temp.make("app-")));
+    symlinkSync(other, join(home, ".t3"));
+    const server = fakeServer({ projects: [join(home, "code")] });
+    const adapter = t3Adapter({ run: realRunner({ PATH: "/usr/bin:/bin" }), server: server.server, user: "octo", uid: 1000, env: {} });
+    const report = await apply(plan("darwin", base, [job("~/code")]), { home, adapters: [adapter] });
+    expect(server.calls).toEqual([]);
+    expect(readdirSync(other).sort()).toEqual(["bin"]);
+    expect(report.findings).toEqual([{ id: "t3:home", pack: "engine", say: "Hedge runs only the t3 command that the T3 Code app writes to ~/.t3/bin, and ~/.t3 is a link, so Hedge runs no t3. Hedge does not support a linked T3 home: keep it as it is and report it as a Hedge issue.", repair: "human" }]);
+  });
+
+  test("on Linux, hands T3 a relative project folder as the profile writes it, with its leading space", async () => {
+    const home = homeWithCode();
+    const host = temp.make("host-");
+    writeFileSync(join(host, "t3"), ['#!/bin/sh', `printf '%s\\n' "$3" >> '${join(host, "added")}'`, ""].join("\n"), { mode: 0o755 });
+    const before = process.cwd();
+    process.chdir(home);
+    try {
+      await apply(plan("linux", [], [job(" code")]), { home, adapters: [adapterWith(realRunner({ PATH: `${host}:/usr/bin:/bin` }))] });
+    } finally {
+      process.chdir(before);
+    }
+    expect(readFileSync(join(host, "added"), "utf8").split("\n")).toContain(" code");
+  });
 
   test("on Linux, hands T3 an absolute project folder as the profile writes it, with its leading space, for T3 to trim", async () => {
     const home = homeWithCode();

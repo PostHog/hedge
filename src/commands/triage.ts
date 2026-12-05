@@ -3,7 +3,7 @@ import { open } from "node:fs/promises";
 import { arch, release } from "node:os";
 import { join, resolve } from "node:path";
 import type { CommandRunner } from "../adapters/run.ts";
-import { t3Command } from "../adapters/t3/launcher.ts";
+import { appLauncherRefusal, t3Command } from "../adapters/t3/launcher.ts";
 import type { MachineFile, Profile } from "../pack/types.ts";
 import { defaultSources, engineRepo } from "../setup/defaults.ts";
 import { FlagError } from "../setup/flags.ts";
@@ -151,9 +151,8 @@ async function engineVersion(context: TriageContext) {
 }
 
 async function t3Version(context: TriageContext) {
-  const answer = await context.capture(t3Command(context.home, context.platform, ["--version"]), { signal: AbortSignal.timeout(10_000) }).catch(() => undefined);
-  if (answer?.code === 0) return answer.stdout.trim().split("\n")[0]?.trim() || undefined;
-  return context.platform === "darwin" && answer?.code === 127 ? answer.stderr?.trim() || undefined : undefined;
+  const refusal = context.platform === "darwin" ? appLauncherRefusal(context.home) : undefined;
+  return refusal ?? (await firstLine(context, t3Command(context.home, context.platform, ["--version"])));
 }
 
 async function firstLine(context: TriageContext, command: string[]) {

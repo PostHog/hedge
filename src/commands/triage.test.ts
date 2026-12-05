@@ -216,6 +216,12 @@ describe("hedge triage", () => {
     const missing = await triage(withoutApp, [], ["", "3"]);
     expect(missing.output).toContain("- T3 Code: T3 Code's t3 command is not in ~/.t3/bin. Open the T3 Code app once, so it writes its t3 command there.");
     expect(missing.output).not.toContain("9.9.9");
+    const failing = temp.make("home-");
+    failedMachine(failing);
+    writeScript(join(failing, ".t3/bin/t3"), 'echo "fatal: cannot reach git@github.com:acme/private-plans.git" >&2; exit 127');
+    const quiet = await triage(failing, [], ["", "3"]);
+    expect(quiet.output).toContain("- T3 Code: not found");
+    expect(quiet.output).not.toContain("private-plans");
   });
 
   test("shows what went wrong, the failed step, versions, doctor and the transcript, with every secret and name removed, and saves it on ↵", async () => {
