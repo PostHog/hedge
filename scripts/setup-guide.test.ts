@@ -1042,21 +1042,20 @@ describe("the Mac path of the agent setup guide", () => {
     expect(explainers.filter((item) => item.sections !== 1 || !item.last || item.code || item.words < 20 || item.words > 90 || item.design)).toEqual([]);
   });
 
-  test("an explainer promises only what its pack does: a private preview link, a refusal for a risky command only, and the nightly loop only where its job runs", () => {
+  test("an explainer promises only what its pack does: a private preview link, a refusal for a risky command only, and the nightly loop only with what its workflow needs", () => {
     const heading = `\n## ${words(macStep("Mac: while something runs")).match(/the section "([^"]+)" at the end of its setup note/)![1]}\n`;
     const explainer = (name: string) => words(readFileSync(join(root, "packs", name, "SETUP.md"), "utf8").split(heading)[1]!);
     const sentences = (text: string, word: RegExp) => text.split(/(?<=\.) /).filter((line) => word.test(line));
     const each = (lines: string[], claim: RegExp) => lines.length > 0 && lines.every((line) => claim.test(line));
-    const loop = JSON.parse(readFileSync(join(root, "packs/pull-requests/pack.json"), "utf8")).jobs.find((job: { id: string }) => job.id === "quality-loop");
+    const loop = JSON.parse(readFileSync(join(root, "packs/pull-requests/pack.json"), "utf8")).workflows.find((workflow: { id: string }) => workflow.id === "quality-loop");
     const presets = JSON.parse(readFileSync(join(root, "presets.json"), "utf8")) as Array<{ name: string; workflows?: Record<string, boolean> }>;
     const loopText = sentences(explainer("pull-requests"), /loop|Mac|Everything/).join(" ");
     expect({
       preview: each(sentences(explainer("communication"), /preview/), /private/),
       injection: each(sentences(explainer("guards"), /injection/), /risky command/),
-      loopRoles: loop.roles.every((role: string) => loopText.includes(role)),
-      notOnMacAlone: loop.roles.includes("mac") || /a Mac alone does not run it/.test(loopText),
-      notOnLinuxAlone: loop.roles.includes("linux") || /a Linux machine without a hub does not/.test(loopText),
+      loopNeeds: loop.needs.length > 0 && loop.needs.every((need: string) => loopText.includes(`needs an ${need}`)),
+      notOnMacAlone: /a Mac alone does not run it/.test(loopText),
       loopPresets: presets.filter((preset) => preset.workflows?.["quality-loop"]).every((preset) => loopText.includes(preset.name)),
-    }).toEqual({ preview: true, injection: true, loopRoles: true, notOnMacAlone: true, notOnLinuxAlone: true, loopPresets: true });
+    }).toEqual({ preview: true, injection: true, loopNeeds: true, notOnMacAlone: true, loopPresets: true });
   });
 });

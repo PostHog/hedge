@@ -1230,10 +1230,8 @@ When they picked Packs, the pack explainers come next in the same queue,
 after the explainers above that they picked: for each pack the person
 picks, in the order of the step 6 table, the section "What this pack does
 for you" at the end of its setup note, as it is written, under the pack's
-name. When Hedge is set up already and the pick is skipped, use the packs
-that `hedge packs` marks `✓`. Start them at the first wait after the pick,
-in Mac 5 or Linux 6, and give the ones left when setup ends before the hand
-over. For a hub pack picked in Linux 7, give its section while its
+name. Start them at the first wait after the pick, in Mac 5 or Linux 6,
+and give the ones left when setup ends before the hand over. For a hub pack picked in Linux 7, give its section while its
 `hedge packs` command runs. Send each one with `send_to_user`, or in the
 final message of your turn, as "While something runs" says for the video.
 
