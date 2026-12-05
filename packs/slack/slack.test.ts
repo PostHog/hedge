@@ -847,7 +847,7 @@ describe("a launch that fails", () => {
       const launch = deps.launch;
       deps.launch = (request) => (prompts.push(request.prompt), launch(request));
       deps.slack = async (method, args) => {
-        if (method === "conversations.replies" && args.limit === "1" && args.oldest) return { messages: exact ? [reply] : [] };
+        if (method === "conversations.replies" && args.oldest) return { messages: [parent, ...(exact ? [reply] : [])].slice(0, Number(args.limit)) };
         if (method === "conversations.replies" && args.limit === "1") return { messages: [{ ...reply }] };
         if (method === "conversations.replies") return { messages: [parent] };
         if (method === "chat.getPermalink") return { permalink: "https://example.slack.com/p1" };
