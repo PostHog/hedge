@@ -153,7 +153,8 @@ describe("the T3 Code app's launcher on a Mac", () => {
   });
 
   test("as root, names a folder above the home that another account owns, rather than taking it for sudo", async () => {
-    const folder = realpathSync(temp.make("above-"));
+    const folder = realpathSync(mkdtempSync("/tmp/hedge-launcher-"));
+    owned.push(folder);
     const home = homeWithLauncher(join(folder, "home"));
     const rootOwns = Object.fromEntries([home, join(home, ".t3"), join(home, ".t3/bin"), join(home, ".t3/bin/t3")].map((path) => [path, { uid: 0 }]));
     expect(await runT3(home, seenAs(0, { ...rootOwns, [folder]: { uid: me + 1 } }))).toEqual(above("another account owns"));
