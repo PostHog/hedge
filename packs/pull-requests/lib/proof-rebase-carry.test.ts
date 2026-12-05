@@ -128,15 +128,16 @@ test("a full round whose base moved into HEAD before its diff was made left a fi
   const other = await commitFile(pr, "other.ts", "never read\n");
   await commitFile(pr, "feature.ts", lines(30, { 15: "greet" }));
   await pr.hedge("require", "--none", "--reason", "fixture");
-  fakeModel(pr, "REVIEWER", "FINDINGS:\n(none)\nCOVERED: feature.ts\n");
+  const reviewer = fakeModel(pr, "REVIEWER", "FINDINGS:\n(none)\nCOVERED: feature.ts\n");
   const github = join(dirname(pr.home), "github");
   const round = join(pr.pullRequest, "reviews", "1");
   pr.whileGithubReadsPull(`if [ -f "${round}/round.json" ]; then git -C "${pr.repository}" update-ref refs/remotes/origin/stack ${other}; else cp "$0" "${github}/while-reading"; fi`);
   await pr.hedge("review");
   expect((await pr.hedge("review", "--wait")).code).toBe(0);
   const reviewed = await pr.git("rev-parse", "HEAD");
-  expect(JSON.parse(readFileSync(join(round, "round.json"), "utf8")).from).toBe(stack);
-  expect(readFileSync(join(round, "diff.patch"), "utf8")).not.toContain("other.ts");
+  const [prompt] = reviewer.prompts();
+  expect(prompt).toContain("+greet");
+  expect(prompt).not.toContain("other.ts");
   await squashAndRebase(pr, stack, { "hub.ts": "unrelated\n" });
   expect(await pr.git("diff", "--name-only", "refs/remotes/origin/main", "HEAD")).toContain("other.ts");
   expect((await pr.hedge("gate")).output).toContain(notReviewed(reviewed));
@@ -269,7 +270,7 @@ test("a base that moves while the judge runs fails the gate on a rebase carry", 
   expect((JSON.parse(gate.output) as { review: unknown }).review).toMatchObject({ state: "missing", line: moved });
 });
 
-test("a rebase needs a read when the base changed the bytes of a file the PR renames, changes the mode of a file the PR touches, or the PR moves a submodule", async () => {
+test("a rebase needs a read when the base changed the bytes of a file the PR renames", async () => {
   const renamed = await stackedReview(lines(30, { 15: "greet" }));
   await renamed.pr.git("mv", "feature.ts", "renamed.ts");
   await renamed.pr.git("commit", "-q", "--amend", "--no-edit");
@@ -279,7 +280,9 @@ test("a rebase needs a read when the base changed the bytes of a file the PR ren
   await squashAndRebase(renamed.pr, renamed.stack, { "feature.ts": lines(30, { 2: "moved by main" }) });
   expect(await renamed.pr.git("show", "HEAD:renamed.ts")).toContain("moved by main");
   expect((await renamed.pr.hedge("gate")).output).toContain(notReviewed(read));
+});
 
+test("a rebase needs a read when the base changed the mode of a file the PR touches", async () => {
   const executable = await stackedReview(lines(30, { 15: "greet" }));
   await squashAndRebase(executable.pr, executable.stack, {}, "stacked change\n", async () => {
     chmodSync(join(executable.pr.repository, "feature.ts"), 0o755);
@@ -287,7 +290,9 @@ test("a rebase needs a read when the base changed the bytes of a file the PR ren
     await executable.pr.git("commit", "-q", "-m", "Make feature.ts executable");
   });
   expect((await executable.pr.hedge("gate")).output).toContain(notReviewed(executable.reviewed));
+});
 
+test("a rebase needs a read when the PR moves a submodule", async () => {
   const linked = await stackedReview(lines(30, { 15: "greet" }));
   await linked.pr.git("update-index", "--add", "--cacheinfo", `160000,${linked.stack},vendored`);
   await linked.pr.git("commit", "-q", "--amend", "--no-edit");
