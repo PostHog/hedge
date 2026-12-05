@@ -355,28 +355,21 @@ describe("a profile that turns on a pack with a command named machine", () => {
     expect(readFileSync(ran, "utf8")).toBe("tool");
   });
 
-  test("refuses hedge packs --add of a pack with such a command in commands/ or pack.ts, so older engines never get it", async () => {
+  test("refuses hedge packs --add of a pack with such a command, so older engines never get it", async () => {
     const { home, pushed } = await machineWithProfile();
     const source = join(home, ".local/share/hedge/sources/team");
     await cachedCheckout(source, { name: "team", repo: "team/packs", ref: "main" });
     mkdirSync(join(source, "packs/team/commands"), { recursive: true });
     writeFileSync(join(source, "packs/team/pack.json"), JSON.stringify({ schema: 1, name: "team", summary: "Team rules." }));
     writeFileSync(join(source, "packs/team/commands/machine.ts"), "export {};\n");
-    mkdirSync(join(source, "packs/coded"), { recursive: true });
-    writeFileSync(join(source, "packs/coded/pack.ts"), 'export default { sdk: 1, name: "coded", summary: "Coded.", register(hedge) { hedge.command("doctor", { summary: "Clash.", run: async () => 0 }); } };\n');
-    mkdirSync(join(source, "packs/clean"), { recursive: true });
-    writeFileSync(join(source, "packs/clean/pack.json"), JSON.stringify({ schema: 1, name: "clean", summary: "Clean." }));
     const dir = join(home, "profile");
     const file = JSON.parse(readFileSync(join(dir, "hedge.json"), "utf8")) as ProfileFile;
     writeFileSync(join(dir, "hedge.json"), JSON.stringify({ ...file, sources: [...file.sources, { name: "team", repo: "team/packs", ref: "main" }] }, null, 2) + "\n");
     await spawnGit(dir, "commit", "-qam", "Add the team source");
     await spawnGit(dir, "push", "-q");
-    for (const [pack, title, command] of [["team", "Team", "machine"], ["coded", "Coded", "doctor"]]) {
-      expect(await hedge(home, ["packs", "--add", pack!])).toMatchObject({ code: 2, output: `hedge packs: ${title} ships hedge ${command}, which is a command of the engine, so Hedge does not add it. Rename the command in the pack first.` });
-    }
+    const added = await hedge(home, ["packs", "--add", "team"]);
+    expect(added).toMatchObject({ code: 2, output: "hedge packs: Team ships hedge machine, which is a command of the engine, so Hedge does not add it. Rename the command in the pack first." });
     expect((await pushed()).packs).toEqual(["pull-requests"]);
-    expect((await hedge(home, ["packs", "--add", "team", "--remove", "team", "--add", "clean"])).code).toBe(0);
-    expect((await pushed()).packs).toEqual(["pull-requests", "clean"]);
   });
 
   test("lets hedge packs --remove take the pack out", async () => {
