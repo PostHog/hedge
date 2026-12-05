@@ -1,4 +1,5 @@
 import { Database } from "bun:sqlite";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,6 +10,7 @@ export type ToolHandler = (name: string, args: Record<string, unknown>) => unkno
 
 export type T3Fixture = {
   shell: ShellSnapshot;
+  sessionsPerHome?: boolean;
   archived?: ShellSnapshot;
   turnItems?: Record<string, TurnItem[]>;
   resolutions?: Resolution[];
@@ -23,7 +25,6 @@ export type T3Stub = {
   home: string;
   origin: string;
   cliCalls(): Promise<string[]>;
-  cliEnvironments(): Promise<string[]>;
   rpcTags: string[];
   rpcCalls: { tag: string; payload: unknown }[];
   threads: LaunchedThread[];
@@ -48,13 +49,17 @@ export const mcpOperateToken = "mcp-operate-token";
 
 const runningLine = "t3-stub-running";
 
-const fakeCli = `[ $# -eq 0 ] && { echo ${runningLine}; read -r _; exit 0; }
+const sessionInThisHome = `*"auth session revoke"*) : > "$(dirname "$0")/revoked" ;;
+  *"auth session issue"*) rm -f "$(dirname "$0")/revoked"; pwd >> "$(dirname "$0")/issued-in"
+    if [ "\${T3CODE_HOME:-$(dirname "$0")/.t3}" = "$(dirname "$0")/.t3" ] && [ -z "\${VITE_DEV_SERVER_URL:-}" ]; then token=${shellToken}; else token=another-home-token; fi
+    printf 'issued {"sessionId":"shell-session","token":"%s"}\\n' "$token" ;;`;
+
+const fakeCli = (sessionsPerHome: boolean) => `[ $# -eq 0 ] && { echo ${runningLine}; read -r _; exit 0; }
 echo "$*" >> "$(dirname "$0")/cli.log"
-echo "$(echo "$*" | grep -o 'auth session [a-z]*') T3CODE_HOME=\${T3CODE_HOME:-unset} dev=\${VITE_DEV_SERVER_URL:-none} cwd=$(pwd)" >> "$(dirname "$0")/cli-env.log"
 case "$*" in
   *"auth session issue"*mcp-client*orchestration:operate*) echo '{"sessionId":"mcp-session","token":"${mcpOperateToken}"}' ;;
   *"auth session issue"*mcp-client*) echo '{"sessionId":"mcp-session","token":"${mcpToken}"}' ;;
-  *"auth session issue"*) echo 'issued {"sessionId":"shell-session","token":"${shellToken}"}' ;;
+  ${sessionsPerHome ? sessionInThisHome : `*"auth session issue"*) echo 'issued {"sessionId":"shell-session","token":"${shellToken}"}' ;;`}
 esac
 `;
 
@@ -95,7 +100,8 @@ export async function startT3Stub(fixture: T3Fixture): Promise<T3Stub> {
         const operates = bearer === `Bearer ${mcpOperateToken}`;
         return operates || bearer === `Bearer ${mcpToken}` ? mcp(request, fixture, toolCalls, operates) : new Response(null, { status: 401 });
       }
-      if (bearer !== `Bearer ${shellToken}` || request.headers.get("x-t3-orchestration-protocol") !== "2") return new Response(null, { status: 401 });
+      const revoked = fixture.sessionsPerHome && existsSync(join(home, "revoked"));
+      if (bearer !== `Bearer ${shellToken}` || revoked || request.headers.get("x-t3-orchestration-protocol") !== "2") return new Response(null, { status: 401 });
       if (url.pathname === "/ws") return server.upgrade(request) ? undefined : new Response(null, { status: 400 });
       if (url.pathname === "/api/orchestration/shell") return Response.json(fixture.shell);
       if (url.pathname === "/.well-known/t3/environment" && fixture.environmentId) return Response.json({ environmentId: fixture.environmentId });
@@ -127,7 +133,7 @@ export async function startT3Stub(fixture: T3Fixture): Promise<T3Stub> {
     },
   });
   const cli = join(home, "t3-server.js");
-  await writeFile(cli, fakeCli);
+  await writeFile(cli, fakeCli(fixture.sessionsPerHome ?? false));
   const serverProcess = Bun.spawn(["sh", cli], { stdin: "pipe", stdout: "pipe", stderr: "ignore" });
   await untilRunning(serverProcess.stdout);
   const origin = `http://127.0.0.1:${server.port}`;
@@ -140,7 +146,6 @@ export async function startT3Stub(fixture: T3Fixture): Promise<T3Stub> {
     threads,
     toolCalls,
     cliCalls: async () => (await readFile(join(home, "cli.log"), "utf8").catch(() => "")).split("\n").filter(Boolean),
-    cliEnvironments: async () => (await readFile(join(home, "cli-env.log"), "utf8").catch(() => "")).split("\n").filter(Boolean),
     async stop() {
       serverProcess.kill();
       await server.stop(true);
