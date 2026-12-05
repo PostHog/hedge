@@ -17,8 +17,9 @@ export function createRoutes(now: () => number) {
   const routes = new Map<string, Route>();
 
   const takesEvents = (route: Route) => route.socket !== undefined || now() - route.disconnectedAt < graceMs;
+  const isFresh = (outstanding: Outstanding) => now() - outstanding.receivedAt < graceMs;
   const dropExpired = (route: Route) => {
-    route.buffer = route.buffer.filter((outstanding) => now() - outstanding.receivedAt < graceMs);
+    route.buffer = route.buffer.filter(isFresh);
   };
 
   return {
@@ -37,7 +38,10 @@ export function createRoutes(now: () => number) {
       }
       greet();
       dropExpired(route);
-      for (const { frame } of route.buffer) if (sendFrame(socket, frame) === "dropped") break;
+      for (const outstanding of route.buffer) {
+        if (!isFresh(outstanding)) continue;
+        if (sendFrame(socket, outstanding.frame) === "dropped") break;
+      }
       return "attached";
     },
     disconnect(person: Person, socket: FrameSocket) {

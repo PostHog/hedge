@@ -205,7 +205,7 @@ describe("the buffer per person", () => {
     const one = router();
     const { hub, credential } = await connectPairedHub(one, person);
     await hub.close();
-    const large = Array.from({ length: 200 }, () => reactionAdded(person.team, person.user, { event: { type: "app_mention", user: person.user, text: "x".repeat(40_000), ts: "1700000000.000300", channel: "C0000000001" } }));
+    const large = Array.from({ length: 200 }, () => reactionAdded(person.team, person.user, { event: { type: "app_mention", user: person.user, text: "é".repeat(20_000), ts: "1700000000.000300", channel: "C0000000001" } }));
     for (const envelope of large) await one.slack.send(envelope);
     const again = await TestHub.connect(one.router.url, hub.keys);
     expect(await again.reconnect(credential)).toEqual({ type: "ready" });
