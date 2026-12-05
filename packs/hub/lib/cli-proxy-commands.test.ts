@@ -60,9 +60,6 @@ test("through hedge, the key helper answers at once while another Hedge run hold
   const cache = join(home, ".local/share/hedge/sources");
   mkdirSync(join(cache, "team/.git"), { recursive: true });
   const held = tryLock(join(cache, "team.lock"))!;
-  const spool = join(home, ".local/state/hedge/usage.jsonl");
-  mkdirSync(join(home, ".local/state/hedge"), { recursive: true });
-  writeFileSync(join(home, ".local/state/hedge/settings.json"), JSON.stringify({ "base.usageHost": "https://usage.example.com", "base.usageProjectKey": "phc_test" }));
   try {
     const missing = await runHedge(["cli-proxy", "key"], { HOME: home });
     expect(missing).toMatchObject({ code: 1, stdout: "", stderr: `hedge cli-proxy: This machine has no proxy key at ${join(home, ".config/hedge/cli-proxy.key")}. On the hub, hedge cli-proxy doctor prints the connect command.\n` });
@@ -72,12 +69,21 @@ test("through hedge, the key helper answers at once while another Hedge run hold
     expect([unserved.code, unserved.stdout]).toEqual([1, ""]);
     expect(unserved.stderr).toStartWith("hedge cli-proxy: The proxy at http://127.0.0.1:8317 ");
     expect(unserved.stderr).not.toContain(key);
-    expect(existsSync(spool)).toBe(false);
   } finally {
     held.release();
   }
+});
+
+test("through hedge, the key helper records no usage event, while every other cli-proxy command records one", async () => {
+  const home = await balancingDevbox();
+  mkdirSync(join(home, ".local/state/hedge"), { recursive: true });
+  writeFileSync(join(home, ".local/state/hedge/settings.json"), JSON.stringify({ "base.usageHost": "https://usage.example.com", "base.usageProjectKey": "phc_test" }));
+  const spool = join(home, ".local/state/hedge/usage.jsonl");
+  const commands = () => (existsSync(spool) ? readFileSync(spool, "utf8").split("\n").filter(Boolean).map((line) => (JSON.parse(line) as { event: string; properties: { command?: unknown } })).map((line) => `${line.event}: ${line.properties.command}`) : []);
+  await runHedge(["cli-proxy", "key", "codex"], { HOME: home });
+  expect(commands()).toEqual([]);
   await runHedge(["cli-proxy", "plan"], { HOME: home });
-  expect(readFileSync(spool, "utf8")).toContain('"command":"cli-proxy"');
+  expect(commands()).toEqual(["hedge command: cli-proxy"]);
 });
 
 test("through hedge, the hub's proxy keeps its panel off until the Proxy panel workflow is on, and that workflow needs Own-account balancing", async () => {
@@ -168,3 +174,32 @@ test("through hedge, cli-proxy usage on the hub prints each subscription and onl
 function listing(dir: string) {
   return readdirSync(dir, { recursive: true, encoding: "utf8" }).sort().map((name) => [name, statSync(join(dir, name)).isFile() ? readFileSync(join(dir, name), "utf8") : ""]);
 }
+
+async function macMember() {
+  const home = await balancingDevbox();
+  const profilePath = join(home, "profile/hedge.json");
+  writeFileSync(profilePath, JSON.stringify({ ...JSON.parse(readFileSync(profilePath, "utf8")), hub: "hub-1", devboxes: ["hub-1", "laptop"], systems: { laptop: "darwin" } }));
+  const machinePath = join(home, ".config/hedge/machine.json");
+  writeFileSync(machinePath, JSON.stringify({ ...JSON.parse(readFileSync(machinePath, "utf8")), role: "mac", os: "darwin", name: "laptop" }));
+  const key = "c7".repeat(32);
+  writeFileSync(join(home, ".config/hedge/cli-proxy.key"), `${key}\n`, { mode: 0o600 });
+  mkdirSync(join(home, ".claude"), { recursive: true });
+  writeFileSync(join(home, ".claude/settings.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:8317" }, apiKeyHelper: 'sh "$HOME/.local/bin/hedge" cli-proxy key claude' }));
+  const preload = join(home, "as-a-mac.ts");
+  writeFileSync(preload, `Object.defineProperty(process, "platform", { value: "darwin" });
+const real = globalThis.fetch;
+globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => (new URL(String(input)).origin === "http://127.0.0.1:8317" ? Response.json({ data: [{ id: "claude-sonnet-5-5" }] }) : real(input, init))) as typeof fetch;
+`);
+  const env = { HOME: home, BUN_OPTIONS: `--preload ${preload}`, BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0", HEDGE_SETTINGS: JSON.stringify({ "hub.proxyAccounts": 2 }) };
+  return { home, key, env };
+}
+
+test("through hedge on a Mac member, the key helper reads the proxy settings its agent started with, not the loopback exception Hedge adds for its own commands", async () => {
+  const { key, env } = await macMember();
+  const unset = { NO_PROXY: "", no_proxy: "" };
+  const run = (extra: Record<string, string>) => runHedge(["cli-proxy", "key", "claude"], { ...env, ...extra });
+  const proxied = await run({ ...unset, HTTP_PROXY: "http://proxy.example.com:3128" });
+  expect([proxied.code, proxied.stdout]).toEqual([1, ""]);
+  expect(proxied.stderr).toBe("hedge cli-proxy: Claude Code on this Mac uses only the hub's model proxy and stops: HTTP_PROXY in the agent's environment sends the hub's key through another proxy. Add 127.0.0.1 to NO_PROXY and no_proxy.\n");
+  expect(await run({ HTTP_PROXY: "http://proxy.example.com:3128", NO_PROXY: "127.0.0.1", no_proxy: "127.0.0.1" })).toMatchObject({ code: 0, stdout: `${key}\n` });
+});

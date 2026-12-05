@@ -6,12 +6,14 @@ export const keyHelper = 'cat "$HOME/.config/hedge/cli-proxy.key"';
 export const codexProvider = "hedge-proxy";
 export const haikuModel = "claude-haiku-5-5";
 export const keyHelperCommand = ["cli-proxy", "key"];
-export const macKeyHelper = `sh "$HOME/.local/bin/hedge" ${keyHelperCommand.join(" ")}`;
+const macHelper = (agent: string) => `sh "$HOME/.local/bin/hedge" ${[...keyHelperCommand, agent].join(" ")}`;
+export const macKeyHelpers = { claude: macHelper("claude"), codex: macHelper("codex") };
 const providerTable = (helper: string) => ({ name: "Hedge CLI proxy", base_url: `${proxyUrl}/v1`, wire_api: "responses", auth: { command: "/bin/sh", args: ["-c", helper] } });
 export const codexProviderTable = providerTable(keyHelper);
-export const macCodexProviderTable = providerTable(macKeyHelper);
+export const macCodexProviderTable = providerTable(macKeyHelpers.codex);
 
 const loopbackHosts = ["127.0.0.1", "localhost"];
+export const callerExceptions = "HEDGE_CALLER_NO_PROXY";
 
 const entriesOf = (value: string) => value.split(",").map((entry) => entry.trim()).filter(Boolean);
 const withLoopback = (value: string) => (value === "*" ? value : [value, ...loopbackHosts.filter((host) => !entriesOf(value).includes(host))].filter(Boolean).join(","));
@@ -42,7 +44,7 @@ const leaves = (leaving: string[][], path: string[]) => leaving.some((item) => s
 export const proxyRoute: Partial<Record<Provider, Route>> = {
   claude: {
     agent: "Claude Code",
-    fields: [{ path: baseUrl, value: proxyUrl }, { path: ["apiKeyHelper"], value: keyHelper }, { path: ["apiKeyHelper"], value: macKeyHelper }, { path: ["env", "ANTHROPIC_DEFAULT_HAIKU_MODEL"], value: haikuModel, rides: true }],
+    fields: [{ path: baseUrl, value: proxyUrl }, { path: ["apiKeyHelper"], value: keyHelper }, { path: ["apiKeyHelper"], value: macKeyHelpers.claude }, { path: ["env", "ANTHROPIC_DEFAULT_HAIKU_MODEL"], value: haikuModel, rides: true }],
     beside: (document, leaving) => (leaves(leaving, baseUrl) ? claudeCredentials.filter((path) => get(document, path) !== undefined) : []),
   },
   codex: {
@@ -73,7 +75,7 @@ const hubOnly: Partial<Record<Provider, Array<{ path: string[]; value?: unknown;
   claude: [
     { path: baseUrl, value: proxyUrl, name: `env.ANTHROPIC_BASE_URL = ${proxyUrl}` },
     { path: ["apiKeyHelper"], value: keyHelper, name: `apiKeyHelper = ${keyHelper}` },
-    { path: ["apiKeyHelper"], value: macKeyHelper, name: `apiKeyHelper = ${macKeyHelper}` },
+    { path: ["apiKeyHelper"], value: macKeyHelpers.claude, name: `apiKeyHelper = ${macKeyHelpers.claude}` },
   ],
   codex: [
     { path: ["model_provider"], value: codexProvider, name: `model_provider = "${codexProvider}"` },

@@ -231,7 +231,8 @@ the person's own subscriptions, never for someone else's.
 - **Macs.** A Mac member, which the profile lists beside the hub with
   `darwin` in `systems`, uses the hub's proxy always. On the `claude` and `both` plans its Claude Code, and on the
   `codex` and `both` plans its Codex, get the same route, with
-  `hedge cli-proxy key` as the key command. `hedge apply` writes that route
+  `hedge cli-proxy key claude` or `hedge cli-proxy key codex` as the key
+  command. `hedge apply` writes that route
   whether or not the proxy answers, and never falls back to the Mac's own
   sign-in. The Mac's hub tunnel forwards port 8317; it needs Hub links on,
   and the check `hub-tunnel-proxy` says so while it is off. While the proxy does not
@@ -241,9 +242,11 @@ the person's own subscriptions, never for someone else's.
   `cli-proxy-mac` and `cli-proxy-mac-codex`. The Claude check also names a
   provider switch, such as `CLAUDE_CODE_USE_BEDROCK`, that sends Claude Code
   to another provider, or a credential such as `ANTHROPIC_API_KEY` that Claude
-  Code uses ahead of the key command. Each check fails while
-  `CLAUDE_CONFIG_DIR` or `CODEX_HOME` is set, and while `HTTP_PROXY` or
-  `ALL_PROXY` sends 127.0.0.1 through another proxy. The hub never dials a Mac, so
+  Code uses ahead of the key command. The Claude check fails while
+  `CLAUDE_CONFIG_DIR` is set, and the Codex check while `CODEX_HOME` is set.
+  Each check fails while `HTTP_PROXY` or `ALL_PROXY` sends 127.0.0.1 through
+  another proxy, unless `NO_PROXY` and `no_proxy`, where set, name
+  `127.0.0.1`. The hub never dials a Mac, so
   the Mac fetches its key itself: run
   `ssh -x -o ForwardAgent=no -o ClearAllForwardings=yes <hub> 'cat "$HOME/.config/hedge/cli-proxy.key"' | hedge cli-proxy connect`
   on the Mac. `hedge cli-proxy doctor` on the hub prints that line for each

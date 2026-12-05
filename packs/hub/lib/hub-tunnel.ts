@@ -114,12 +114,9 @@ export async function hubTunnel(mode: MacTunnelMode, mac: MacTunnel): Promise<nu
   if (mode === "install") await install(mac, wanted, domain, loaded);
   else await requireInstalled(mac.home, [wanted], marker, "hub tunnel", "hedge hub-tunnel install");
   if (!(await loaded())) throw new Error("The launch agent is not loaded. Run hedge hub-tunnel install.");
-  const services = [...(mac.gateway ? [{ port: gatewayPort, name: "the MCP gateway", up: gatewayAnswers }] : []), ...(mac.proxy ? [{ port: proxyPort, name: "the model proxy", up: proxyAnswers }] : [])];
-  for (const service of services) {
-    for (let attempt = 1; !(await service.up(mac)); attempt++) {
-      if (attempt === healthTries) throw new Error(`127.0.0.1:${service.port} does not reach ${service.name} on ${transport.via === "ssh" ? transport.hub : mac.alias}. Check ~/Library/Logs/hedge-hub-tunnel.log, and ${transport.via === "ssh" ? `check that ssh -o BatchMode=yes ${transport.hub} true connects` : "run coder login if the session expired"}.`);
-      await mac.sleep(1000);
-    }
+  for (let attempt = 1; mac.gateway && !(await gatewayAnswers(mac)); attempt++) {
+    if (attempt === healthTries) throw new Error(`127.0.0.1:${gatewayPort} does not reach the MCP gateway on ${transport.via === "ssh" ? transport.hub : mac.alias}. Check ~/Library/Logs/hedge-hub-tunnel.log, and ${transport.via === "ssh" ? `check that ssh -o BatchMode=yes ${transport.hub} true connects` : "run coder login if the session expired"}.`);
+    await mac.sleep(1000);
   }
   mac.print(`Hub tunnel: forwards ${forwards} from login.`);
   return 0;
@@ -189,6 +186,4 @@ async function install(mac: MacTunnel, wanted: Managed, domain: string, loaded: 
   }
 }
 
-const probe = (mac: MacTunnel, url: string) => mac.fetch(url, { signal: AbortSignal.timeout(5000) }).catch(() => undefined);
-const gatewayAnswers = async (mac: MacTunnel) => (await probe(mac, `http://127.0.0.1:${gatewayPort}/health`))?.ok === true;
-const proxyAnswers = async (mac: MacTunnel) => (await probe(mac, `http://127.0.0.1:${proxyPort}/v1/models`)) !== undefined;
+const gatewayAnswers = async (mac: MacTunnel) => (await mac.fetch(`http://127.0.0.1:${gatewayPort}/health`, { signal: AbortSignal.timeout(5000) }).catch(() => undefined))?.ok === true;

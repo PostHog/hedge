@@ -343,7 +343,7 @@
     {
       "provider": "claude",
       "key": "apiKeyHelper",
-      "value": "sh \"$HOME/.local/bin/hedge\" cli-proxy key",
+      "value": "sh \"$HOME/.local/bin/hedge\" cli-proxy key claude",
       "roles": [
         "mac"
       ],
@@ -393,7 +393,7 @@
           "command": "/bin/sh",
           "args": [
             "-c",
-            "sh \"$HOME/.local/bin/hedge\" cli-proxy key"
+            "sh \"$HOME/.local/bin/hedge\" cli-proxy key codex"
           ]
         }
       },

@@ -46,8 +46,9 @@ function macMembers() {
 
 await runCommand(() => {
   const [mode = "plan", ...rest] = Bun.argv.slice(2);
-  const agent = mode === "check" && rest.length === 1 && rest[0] === "codex" ? "codex" : rest.length ? undefined : "claude";
-  if (!agent || !modes.includes(mode)) return console.error("Usage: hedge cli-proxy [plan|install|doctor|accounts|usage|catalog|check [codex]|key|disconnect|remove|left], or hedge cli-proxy connect < key file"), 2;
+  const named = rest.length === 1 && (rest[0] === "codex" || (mode === "key" && rest[0] === "claude")) ? rest[0] : undefined;
+  const agent = !rest.length ? "claude" : mode === "check" || mode === "key" ? named : undefined;
+  if (!agent || !modes.includes(mode)) return console.error("Usage: hedge cli-proxy [plan|install|doctor|accounts|usage|catalog|check [codex]|key [claude|codex]|disconnect|remove|left], or hedge cli-proxy connect < key file"), 2;
   const days = panelDays(Bun.env);
   const macHub = process.platform === "darwin" && proxyOn(Bun.env) ? macNode(homedir(), Bun.env) : undefined;
   const macs = mode === "doctor" ? macMembers() : undefined;

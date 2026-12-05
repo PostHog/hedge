@@ -374,7 +374,8 @@ and Hedge does not wrap it in a unit.
     own copy of the route, scoped `roles: ["mac"]` and `besideHub`, with no
     `after`. So `hedge apply` writes it whether or not the proxy answers,
     and Claude Code and Codex there never fall back to the Mac's own
-    sign-in. Its key helper is `hedge cli-proxy key`, not `cat`: it prints
+    sign-in. Its key helper is `hedge cli-proxy key claude` or
+    `hedge cli-proxy key codex`, not `cat`: it prints
     the key only once the proxy answers with it, and otherwise exits 1 with
     one line on standard error that says what is missing and how to fix
     it, without the key. Each agent then stops with that line. The Mac's own
@@ -393,11 +394,18 @@ and Hedge does not wrap it in a unit.
     resolves its plan from the engine's packs alone, so it never waits on
     a pack source's lock while another run fetches. The Claude check also
     fails while a provider switch that Claude Code reads as on, such as
-    `CLAUDE_CODE_USE_BEDROCK`, sends Claude Code to another provider. Each
-    check fails while `CLAUDE_CONFIG_DIR` or `CODEX_HOME` is set, while a
-    Claude credential or socket comes ahead of the key command, and while an
-    HTTP proxy covers 127.0.0.1. The key command checks the settings that
-    call it and the agent's environment before it hands over the key.
+    `CLAUDE_CODE_USE_BEDROCK`, sends Claude Code to another provider, and
+    while a Claude credential or socket comes ahead of the key command. The
+    Claude check fails while `CLAUDE_CONFIG_DIR` is set, and the Codex check
+    while `CODEX_HOME` is set. Each check fails while an HTTP proxy covers
+    127.0.0.1. The key command checks the agent that calls it: that agent's
+    settings, the base URL that Claude Code hands it, and the agent's
+    environment. It also refuses while any Claude setting or Codex provider
+    calls it with another base URL. The proxy checks read the caller's own
+    `NO_PROXY` and `no_proxy`, which `packEnvironment` passes as
+    `HEDGE_CALLER_NO_PROXY`, since it widens both for Hedge's own commands.
+    The key file stays readable to the person, so the key command guards
+    against a copied route, not against a program that reads the file.
   - *An outage does not hold a route that left:* while a pack source cannot
     be fetched, apply keeps the settings that left the plan, since the
     missing pack may own them. Only the Hub pack may bring the proxy route,

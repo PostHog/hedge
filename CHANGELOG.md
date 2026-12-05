@@ -16,7 +16,8 @@
   proxy needs it. The tunnel belongs to Hub links: while Hub links is off,
   the Mac has none, its agents stop, and the check `hub-tunnel-proxy` says
   to turn Hub links on.
-- On the Mac, the key command is `hedge cli-proxy key`. While the proxy does
+- On the Mac, the key command is `hedge cli-proxy key claude` for Claude
+  Code and `hedge cli-proxy key codex` for Codex. While the proxy does
   not answer, refuses the key, or the Mac has no key, it exits 1 with one
   line that says so and how to fix it, without the key, and the agent stops
   with that line. `hedge doctor` names the same through the checks
@@ -41,13 +42,22 @@
   Code uses it ahead of the key command. Both checks fail while
   `HTTP_PROXY`, `ALL_PROXY`, or their lowercase forms send 127.0.0.1 through
   another proxy: each of `NO_PROXY` and `no_proxy` that is set must name
-  `127.0.0.1` or `*`. The checks name each setting, never its value.
-- The key command refuses, without the key, while the agent's settings point
-  the key command at a route other than the proxy, or while the agent's
-  environment sets `ANTHROPIC_UNIX_SOCKET` or sends 127.0.0.1 through another
-  proxy.
-- `hedge hub-tunnel doctor` fails while nothing answers on port 8317 through
-  a tunnel that forwards the model proxy.
+  `127.0.0.1`. A `*` does not count, since Codex does not read it. The
+  checks name each setting, never its value.
+- The key command checks the agent that calls it. It refuses, without the
+  key, while that agent's settings cannot be read, while the agent's
+  settings folder is moved, while Claude Code's base URL, as Claude Code
+  hands it to the key command, is not the proxy, while
+  `ANTHROPIC_UNIX_SOCKET` is set for Claude Code, and while the agent's
+  environment sends 127.0.0.1 through another proxy. In either agent it also
+  refuses while a Claude setting or a Codex provider calls the key command
+  in any form with a base URL other than the proxy. The checks name the
+  same refusal.
+- The proxy checks and the key command read the proxy settings that the
+  agent started with, not the loopback exception that Hedge adds for its
+  own commands.
+- `hedge hub-tunnel doctor` checks the tunnel, not the hub's model proxy.
+  `hedge cli-proxy check` reports whether the proxy answers.
 - A Mac fetches its key from the hub over SSH itself:
   `ssh -x -o ForwardAgent=no -o ClearAllForwardings=yes <hub> 'cat "$HOME/.config/hedge/cli-proxy.key"' | hedge cli-proxy connect`.
   The hub's `hedge cli-proxy doctor` prints it for each Mac member.

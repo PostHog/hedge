@@ -12,7 +12,7 @@ import { refuseLinks, writePrivateFile, type Fetch } from "../../mcp-gateway/lib
 import type { Run } from "../../mcp-gateway/lib/hub.ts";
 import { isKeptForBoxes } from "../../../src/hub/names.ts";
 import { waitsForPerson } from "../../../src/pack/types.ts";
-import { codexProvider, codexProviderTable, keyHelper, macCodexProviderTable, macKeyHelper } from "../../../src/adapters/provider-config/proxy-route.ts";
+import { callerExceptions, codexProvider, codexProviderTable, keyHelper, macCodexProviderTable, macKeyHelpers } from "../../../src/adapters/provider-config/proxy-route.ts";
 import { refreshCodexCatalog } from "./codex-catalog.ts";
 import { must, proxyPort } from "./run.ts";
 
@@ -28,7 +28,7 @@ export type ProxyMachine = {
 
 export const keyPath = (home: string) => join(home, ".config/hedge/cli-proxy.key");
 const fleetKeyHelper = 'cat "$HOME/.config/fleet/cli-proxy.key"';
-const ownHelper = (helper: unknown) => helper === keyHelper || helper === macKeyHelper || helper === fleetKeyHelper;
+const ownHelper = (helper: unknown) => helper === keyHelper || helper === macKeyHelpers.claude || helper === fleetKeyHelper;
 export const panelUrl = `${proxyUrl}/management.html`;
 const marker = "# Managed by Hedge CLI proxy.";
 const what = "CLI proxy";
@@ -547,7 +547,7 @@ const keyWaitMs = 3000;
 type Routed = "routed" | "missing" | "elsewhere" | "unreadable";
 const routeState = (held: boolean, empty: boolean): Routed => (held ? "routed" : empty ? "missing" : "elsewhere");
 const macRouted: Record<Agent, (home: string) => Promise<Routed>> = {
-  claude: async (home) => readClaude(home).then(({ settings }) => routeState(settings.env?.ANTHROPIC_BASE_URL === proxyUrl && settings.apiKeyHelper === macKeyHelper, settings.env?.ANTHROPIC_BASE_URL === undefined && settings.apiKeyHelper === undefined), (): Routed => "unreadable"),
+  claude: async (home) => readClaude(home).then(({ settings }) => routeState(settings.env?.ANTHROPIC_BASE_URL === proxyUrl && settings.apiKeyHelper === macKeyHelpers.claude, settings.env?.ANTHROPIC_BASE_URL === undefined && settings.apiKeyHelper === undefined), (): Routed => "unreadable"),
   codex: async (home) => readCodex(home).then(({ config, selected, providers }) => routeState(config.model_provider === codexProvider && Bun.deepEquals(providers?.[codexProvider], macCodexProviderTable), selected === undefined && providers?.[codexProvider] === undefined), (): Routed => "unreadable"),
 };
 const settingsFile = { claude: "~/.claude/settings.json", codex: "~/.codex/config.toml" };
@@ -557,11 +557,11 @@ const notRouted: Record<Exclude<Routed, "routed">, (agent: Agent) => string> = {
   elsewhere: (agent) => `its settings in ${settingsFile[agent]} name another route, which Hedge keeps because you set it. Remove that override from your profile, or run hedge apply --adopt ${settingsFile[agent].slice(2)} to let Hedge set the route.`,
 };
 const launcherPath = ".local/bin/hedge";
-const launcherGivesKey = async (machine: ProxyMachine, key: string) => {
+const launcherGivesKey = async (machine: ProxyMachine, agent: Agent, key: string) => {
   const launcher = join(machine.home, launcherPath);
   const own = (await readIfThere(launcher).catch(() => undefined))?.startsWith("#!/bin/sh\n# Hedge\n") === true;
   if (!own) return false;
-  const ran = await machine.run(["sh", launcher, "cli-proxy", "key"]);
+  const ran = await machine.run(["sh", launcher, "cli-proxy", "key", agent]);
   return ran.code === 0 && ran.stdout.trim() === key;
 };
 const brokenLauncher = `the key command runs ~/${launcherPath}, which does not hand over this Mac's key. Move any other program there away, then run get.sh again.`;
@@ -582,9 +582,18 @@ function setIn(settingsEnv: Record<string, unknown>, env: Env, names: string[], 
 
 const loopbackProxies = ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"];
 const bypassLists = ["NO_PROXY", "no_proxy"];
+const exceptionsOf = (env: Env): Env => {
+  try {
+    const caller = JSON.parse(env[callerExceptions] ?? "") as unknown;
+    return isObject(caller) ? Object.fromEntries(bypassLists.map((name) => [name, typeof caller[name] === "string" ? caller[name] : undefined])) : env;
+  } catch {
+    return env;
+  }
+};
 const bypassesLoopback = (env: Env) => {
-  const lists = bypassLists.filter((name) => env[name] !== undefined).map((name) => env[name]!.split(",").map((entry) => entry.trim()));
-  return lists.length > 0 && lists.every((list) => list.includes("*") || list.includes("127.0.0.1"));
+  const exceptions = exceptionsOf(env);
+  const lists = bypassLists.filter((name) => exceptions[name] !== undefined).map((name) => exceptions[name]!.split(",").map((entry) => entry.trim()));
+  return lists.length > 0 && lists.every((list) => list.includes("127.0.0.1"));
 };
 const proxiedLoopback = (env: Env, where: string) => (bypassesLoopback(env) ? [] : loopbackProxies.filter((name) => given(env[name])).map((name) => `${name} in ${where}`));
 
@@ -595,10 +604,11 @@ const pastTheProxy = (switches: string[]) => `Claude Code on this Mac does not u
 const ownCredential = (names: string[]) => `Claude Code on this Mac does not use the hub's model proxy and its key alone: ${listed(names)} ${names.length > 1 ? "come" : "comes"} first. Remove ${names.length > 1 ? "them" : "it"}, then run hedge cli-proxy check.`;
 const throughProxy = (name: string, names: string[]) => `${name} on this Mac would send the hub's key through another proxy: ${listed(names)} ${names.length > 1 ? "cover" : "covers"} 127.0.0.1. Add 127.0.0.1 to NO_PROXY and no_proxy, then run hedge cli-proxy check.`;
 
+const claudeEnv = (settingsEnv: Record<string, unknown>, env: Env): Env => ({ ...env, ...Object.fromEntries(Object.entries(settingsEnv).map(([name, value]) => [name, String(value)])) });
+
 async function claudeOverrides(home: string, env: Env) {
   const settingsEnv = (await readClaude(home)).settings.env ?? {};
-  const effective = { ...env, ...Object.fromEntries(Object.entries(settingsEnv).map(([name, value]) => [name, String(value)])) };
-  return { switches: setIn(settingsEnv, env, providerSwitches, switchedOn), credentials: setIn(settingsEnv, env, claudeCredentials, given), proxies: proxiedLoopback(effective, `${settingsFile.claude} or ${fromHedge}`) };
+  return { switches: setIn(settingsEnv, env, providerSwitches, switchedOn), credentials: setIn(settingsEnv, env, claudeCredentials, given), proxies: proxiedLoopback(claudeEnv(settingsEnv, env), `${settingsFile.claude} or ${fromHedge}`) };
 }
 
 async function overridden(machine: ProxyMachine, agent: Agent): Promise<string | undefined> {
@@ -610,19 +620,20 @@ async function overridden(machine: ProxyMachine, agent: Agent): Promise<string |
   return switches.length ? pastTheProxy(switches) : credentials.length ? ownCredential(credentials) : proxies.length ? throughProxy("Claude Code", proxies) : undefined;
 }
 
-const helperTable = (table: unknown) => JSON.stringify(table ?? null).includes(JSON.stringify(macKeyHelper).slice(1, -1));
-async function keyGoesElsewhere(home: string, env: Env): Promise<string | undefined> {
+const callsKeyCommand = (command: unknown) => /\bcli-proxy\s+key\b/.test(String(command ?? ""));
+const authCommand = (table: unknown) => (isObject(table) && isObject(table.auth) ? [table.auth.command, ...(Array.isArray(table.auth.args) ? table.auth.args : [])].map(String).join(" ") : "");
+const pastProxy = (file: string) => `its settings in ${file} send the hub's key past the hub's model proxy. Remove that override from your profile, or run hedge apply --adopt ${file.slice(2)} to let Hedge set the route.`;
+
+async function keyRefusal(home: string, env: Env, agent: Agent): Promise<string | undefined> {
+  if (env[configDirs[agent]] !== undefined) return `${configDirs[agent]} in the agent's environment moves its settings away from ${settingsFile[agent]}, where Hedge sets the route. Unset it.`;
   const claude = await readClaude(home).catch(() => undefined);
   const codex = await readCodex(home).catch(() => undefined);
-  if (!claude || !codex) return `Hedge cannot read ${!claude ? settingsFile.claude : settingsFile.codex}. Fix it, then run hedge apply.`;
-  const base = claude.settings.env?.ANTHROPIC_BASE_URL ?? env.ANTHROPIC_BASE_URL;
-  const claudeElsewhere = claude.settings.apiKeyHelper === macKeyHelper && base !== proxyUrl;
-  const codexElsewhere = Object.values(codex.providers ?? {}).some((table) => helperTable(table) && (table as Record<string, unknown>).base_url !== `${proxyUrl}/v1`);
-  const file = claudeElsewhere ? settingsFile.claude : codexElsewhere ? settingsFile.codex : undefined;
-  if (file) return `its settings in ${file} send the hub's key past the hub's model proxy. Remove that override from your profile, or run hedge apply --adopt ${file.slice(2)} to let Hedge set the route.`;
-  const socket = given(env.ANTHROPIC_UNIX_SOCKET) ? ["ANTHROPIC_UNIX_SOCKET in the agent's environment"] : [];
+  if (!(agent === "claude" ? claude : codex)) return `Hedge cannot read ${settingsFile[agent]}. Fix it, then run hedge apply.`;
+  const claudeBase = (agent === "claude" ? env.ANTHROPIC_BASE_URL : undefined) ?? claude?.settings.env?.ANTHROPIC_BASE_URL;
+  if ((agent === "claude" || callsKeyCommand(claude?.settings.apiKeyHelper)) && claudeBase !== proxyUrl) return pastProxy(settingsFile.claude);
+  if (Object.values(codex?.providers ?? {}).some((table) => callsKeyCommand(authCommand(table)) && isObject(table) && table.base_url !== `${proxyUrl}/v1`)) return pastProxy(settingsFile.codex);
+  if (agent === "claude" && given(env.ANTHROPIC_UNIX_SOCKET)) return "ANTHROPIC_UNIX_SOCKET in the agent's environment sends the hub's key past the hub's model proxy. Unset it.";
   const proxies = proxiedLoopback(env, "the agent's environment");
-  if (socket.length) return `${listed(socket)} sends the hub's key past the hub's model proxy. Unset it.`;
   if (proxies.length) return `${listed(proxies)} ${proxies.length > 1 ? "send" : "sends"} the hub's key through another proxy. Add 127.0.0.1 to NO_PROXY and no_proxy.`;
   return undefined;
 }
@@ -633,23 +644,26 @@ async function macCheck(machine: ProxyMachine, agent: Agent, hub: string): Promi
   if (routed !== "routed") return machine.print(macOnly(name, notRouted[routed](agent))), 1;
   const override = await overridden(machine, agent);
   if (override) return machine.print(override), 1;
+  const env = machine.env ?? {};
+  const refusal = await keyRefusal(machine.home, agent === "claude" ? claudeEnv((await readClaude(machine.home)).settings.env ?? {}, env) : env, agent);
+  if (refusal) return machine.print(macOnly(name, refusal)), 1;
   const key = await savedKey(machine.home);
   const models = key ? await listModels(machine.fetch, key) : macNoKey(hub);
   const found = agent === "claude" ? unserved(models, "claude") : await codexUnserved(machine.home, models);
-  const reason = found ? macReason(hub, found) : key && !(await launcherGivesKey(machine, key)) ? brokenLauncher : undefined;
+  const reason = found ? macReason(hub, found) : key && !(await launcherGivesKey(machine, agent, key)) ? brokenLauncher : undefined;
   if (!reason) return machine.print(`${name} on this Mac reaches the hub's model proxy at ${proxyUrl}.`), 0;
   machine.print(macOnly(name, reason));
   return !key || reason === missingModel[agent] ? waitsForPerson : 1;
 }
 
-async function key(machine: ProxyMachine): Promise<number> {
+async function key(machine: ProxyMachine, agent: Agent): Promise<number> {
   const hub = machine.macHub;
-  const elsewhere = hub ? await keyGoesElsewhere(machine.home, machine.env ?? {}) : undefined;
-  if (elsewhere) throw new Error(macOnly("Claude Code or Codex", elsewhere));
+  const refusal = hub ? await keyRefusal(machine.home, machine.env ?? {}, agent) : undefined;
+  if (refusal) throw new Error(macOnly(agentNames[agent], refusal));
   const saved = await savedKey(machine.home);
-  if (!saved) throw new Error(hub ? macOnly("Claude Code or Codex", macNoKey(hub)) : `This machine has no proxy key at ${keyPath(machine.home)}. On the hub, hedge cli-proxy doctor prints the connect command.`);
+  if (!saved) throw new Error(hub ? macOnly(agentNames[agent], macNoKey(hub)) : `This machine has no proxy key at ${keyPath(machine.home)}. On the hub, hedge cli-proxy doctor prints the connect command.`);
   const models = await listModels(machine.fetch, saved, keyWaitMs);
-  if (typeof models === "string") throw new Error(hub ? macOnly("Claude Code or Codex", macReason(hub, models)) : `${models} Run hedge cli-proxy check here to see why.`);
+  if (typeof models === "string") throw new Error(hub ? macOnly(agentNames[agent], macReason(hub, models)) : `${models} Run hedge cli-proxy check here to see why.`);
   machine.print(saved);
   return 0;
 }
@@ -751,7 +765,7 @@ export async function cliProxy(mode: ProxyMode, machine: ProxyMachine, agent: Ag
   if (mode === "connect") await connect(machine);
   if (mode === "disconnect") await disconnect(machine);
   if (mode === "check") return check(machine, agent);
-  if (mode === "key") return key(machine);
+  if (mode === "key") return key(machine, agent);
   if (mode === "left") return (await ownedFiles(machine.home, [paths.unit], marker, what)).length ? 0 : 1;
   if (mode === "remove") await removeUnits(machine.home, [paths.unit], marker, what, machine.run);
   return 0;

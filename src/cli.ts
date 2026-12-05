@@ -32,7 +32,7 @@ import { bunScript } from "./runner/bun.ts";
 import { trackCommand } from "./usage/usage.ts";
 import { asHedge } from "./reconciler/engine-command.ts";
 import { adoptLegacyEnv, customFleetEngine, fleetNotice, inAnyLegacyPath, isOldJob, profileFile, renamedPath, underLegacyPath, withLegacyNames } from "./legacy.ts";
-import { keyHelperCommand, loopbackBypass } from "./adapters/provider-config/proxy-route.ts";
+import { callerExceptions, keyHelperCommand, loopbackBypass } from "./adapters/provider-config/proxy-route.ts";
 import { importFleet, isCopyOf } from "./import-fleet.ts";
 import { fleetAdapter, type FleetAdapter } from "./adapters/fleet/adapter.ts";
 
@@ -308,7 +308,7 @@ async function runPackCommand(name: string, args: string[], options: CliOptions)
   const typed = ["hedge", name, ...args];
   const undone = options.env?.[undoVariable] ? await runUndo(name, args, options) : undefined;
   if (undone !== undefined) return undone;
-  const keyHelper = Bun.deepEquals([name, ...args], keyHelperCommand);
+  const keyHelper = Bun.deepEquals([name, args[0]], keyHelperCommand) && args.length <= 2;
   const { plan, sources } = await loadPlan(options, undefined, { fetch: false, inherit: true, engineOnly: keyHelper });
   const command = plan.commands[name];
   if (!command) {
@@ -511,7 +511,8 @@ async function inPack(plan: Plan, loaded: LoadedPack, options: CliOptions, work:
 }
 
 export function packEnvironment(plan: Plan, options: Pick<CliOptions, "home" | "engineRoot" | "env">): Record<string, string | undefined> {
-  return withLegacyNames({ ...loopbackBypass(options.env ?? Bun.env), HOME: options.home, HEDGE_ENGINE_DIR: options.engineRoot, HEDGE_PROFILE_DIR: plan.machine.profileDir, HEDGE_SETTINGS: JSON.stringify(plan.settings), HEDGE_MODELS: JSON.stringify(plan.models), HEDGE_PLAN: plan.ai, HEDGE_HANDLERS: JSON.stringify(handlerPaths(plan)), HEDGE_HANDLER_SUBCOMMANDS: JSON.stringify(handlerSubcommands(plan)) });
+  const env = options.env ?? Bun.env;
+  return withLegacyNames({ ...loopbackBypass(env), [callerExceptions]: JSON.stringify({ NO_PROXY: env.NO_PROXY, no_proxy: env.no_proxy }), HOME: options.home, HEDGE_ENGINE_DIR: options.engineRoot, HEDGE_PROFILE_DIR: plan.machine.profileDir, HEDGE_SETTINGS: JSON.stringify(plan.settings), HEDGE_MODELS: JSON.stringify(plan.models), HEDGE_PLAN: plan.ai, HEDGE_HANDLERS: JSON.stringify(handlerPaths(plan)), HEDGE_HANDLER_SUBCOMMANDS: JSON.stringify(handlerSubcommands(plan)) });
 }
 
 function handlerPaths(plan: Plan) {
