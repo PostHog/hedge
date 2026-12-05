@@ -411,6 +411,26 @@ test("a read that starts while the gate runs withholds the mark", async () => {
   await refusedAfterGate(pr, head, "override: a read started or finished while the gate ran");
 });
 
+test("the pending row of a --wait run records a fixed CI reason, not the names of the checks", async () => {
+  const { pr } = await panelRead(clean);
+  pr.ci([{ name: "runner-label-7f3a", bucket: "pending" }]);
+  const pending: object[] = [];
+  pr.panel.onPause = async (ms = 0) => {
+    pending.push(gateRows(pr).at(-1));
+    pr.clock.now = new Date(pr.clock.now.getTime() + ms);
+    pr.ci([{ name: "runner-label-7f3a", bucket: "pass" }]);
+  };
+  await pr.hedge("gate", "--wait", "10");
+  expect(pending[0]).toMatchObject({ passed: false, reasons: ["ci: checks still run, and --wait waits for them"] });
+});
+
+test("hedge decision record refuses a 🤖 gate override over a gate that passed, and says to merge on the pass", async () => {
+  const { pr, head } = await pastReads(1);
+  appendRow(pr, gateRow(head, "2026-10-25T12:30:00.000Z", { passed: true, landed: false }));
+  expect(await refusedOverride(pr, head)).toContain("A gate override lifts only a failed gate: merge on that pass");
+  expect(overrides(pr)).toEqual([]);
+});
+
 test("a gate that fails on HEAD not reviewed and on a missing proof at the read ceiling refuses the 🤖 override and names both", async () => {
   const { pr, head } = await pastReads(5);
   await pr.hedge("require", "--kinds", "live-run");

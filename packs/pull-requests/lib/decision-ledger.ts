@@ -37,7 +37,7 @@ export function agentOverrideBlock(events: LedgerEvent[], { repository, pr, comm
   const lastAt = Date.parse(last.at);
   const newest = rows.filter((row) => row === last || !(Date.parse(row.at) < lastAt));
   if (newest.every((row) => row.passed === false && row.overridable === true)) return undefined;
-  if (newest.every((row) => row.passed)) return `the newest \`hedge proof gate\` run at the head ${commit} passed, but the merge gate does not count that pass, such as a pass from mode auto or full in a thread that is supervised now: run the gate again`;
+  if (newest.every((row) => row.passed)) return `the newest \`hedge proof gate\` run at the head ${commit} passed. A gate override lifts only a failed gate: merge on that pass. When the merge gate does not count it, such as a pass from mode auto or full in a thread that is supervised now, run the gate again`;
   return `the newest \`hedge proof gate\` run at the head ${commit} failed on ${[...new Set(newest.flatMap(namedReasons))].join("; ")}. A 🤖 gate override lifts only a gate that failed on nothing but "review: HEAD not reviewed", after a full panel, once the PR's read ceiling is spent: fix what else holds the gate and run it again`;
 }
 export type LedgerEvent =

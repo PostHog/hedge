@@ -5,7 +5,7 @@ import { askGap, levelLockDirectory, pinnedLevel, pullRequestDirectory, savedFin
 import { answerNumbers, earlierAnswers, type FinishedRead } from "./proof-findings.ts";
 import { ledgerRoot, type PullHead } from "./proof-store.ts";
 import { AnswerTaken, appendHeard, appendOnce, decideAlone, hearUser, ledgerHolds, ledgerOf, modesOf } from "./decision-cli.ts";
-import { HubUnreachable, covers, fold, gateReasons, keptOwed, live, refText, usersAcceptance, thisMachine, type Decision, type GateRow, type Ssh } from "./decision-ledger.ts";
+import { HubUnreachable, covers, fold, keptOwed, live, refText, usersAcceptance, thisMachine, type Decision, type GateRow, type Ssh } from "./decision-ledger.ts";
 import { autonomyOf, gradeOf, type Grade } from "./proof-autonomy.ts";
 import { NoMode, type Mode, type Modes, type ReadThreads } from "./mode.ts";
 import { ciOf, readComment, readPullRequest, restJson, runIn } from "./pr-ci.ts";
@@ -571,7 +571,7 @@ code and the reason. The gate's lines and hedge decision report come from the sa
       try {
         const gateHead = () => finalGate(head, context, { landed });
         gate = await gateHead();
-        if (gate.code === ciRunningCode && wait) unshared = await shareGateResult(head, false, clock(), context, landed, { reasons: gateReasons([gate.reason]) });
+        if (gate.code === ciRunningCode && wait) unshared = await shareGateResult(head, false, clock(), context, landed, { reasons: ["ci: checks still run, and --wait waits for them"] });
         if (gate.code === ciRunningCode && wait && !unshared?.failed) {
           waited = await untilCiFinishes(head, context, wait);
           gatedAt = clock();
