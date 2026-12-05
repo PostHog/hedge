@@ -147,8 +147,8 @@ describe("hedge routing", () => {
     ["no exceptions, so only NO_PROXY, which every client falls back to", {}, ["127.0.0.1,localhost", null]],
     ["only NO_PROXY", { NO_PROXY: "a.invalid" }, ["a.invalid,127.0.0.1,localhost", null]],
     ["only no_proxy", { no_proxy: "a.invalid" }, [null, "a.invalid,127.0.0.1,localhost"]],
-    ["an empty NO_PROXY, which hides no_proxy from Codex", { NO_PROXY: "", no_proxy: "a.invalid" }, ["127.0.0.1,localhost", "a.invalid,127.0.0.1,localhost"]],
-    ["an empty no_proxy, which curl and Bun skip for NO_PROXY", { NO_PROXY: "a.invalid", no_proxy: "" }, ["a.invalid,127.0.0.1,localhost", null]],
+    ["an empty NO_PROXY, which Codex reads as set and the others skip, so Hedge removes it", { NO_PROXY: "", no_proxy: "a.invalid" }, [null, "a.invalid,127.0.0.1,localhost"]],
+    ["an empty no_proxy, which Hedge removes", { NO_PROXY: "a.invalid", no_proxy: "" }, ["a.invalid,127.0.0.1,localhost", null]],
     ["an empty no_proxy and no NO_PROXY", { no_proxy: "" }, ["127.0.0.1,localhost", null]],
     ["a bare wildcard beside an empty no_proxy", { NO_PROXY: "*", no_proxy: "" }, ["*", null]],
     ["two spellings that disagree, with spaces, blanks and repeats", { NO_PROXY: "a.invalid,localhost", no_proxy: " b.invalid , ,b.invalid" }, ["a.invalid,localhost,127.0.0.1", " b.invalid , ,b.invalid,127.0.0.1,localhost"]],
@@ -156,7 +156,7 @@ describe("hedge routing", () => {
     ["a padded wildcard and a blank value, which curl reads as one host and as no host", { NO_PROXY: " * ", no_proxy: " , " }, [" * ,127.0.0.1,localhost", " , ,127.0.0.1,localhost"]],
     ["a value of only spaces, which curl reads as no host", { NO_PROXY: "a.invalid", no_proxy: "  " }, ["a.invalid,127.0.0.1,localhost", "  ,127.0.0.1,localhost"]],
     ["a wildcard among other entries, which curl reads as a host", { NO_PROXY: "*,a.invalid", no_proxy: "*," }, ["*,a.invalid,127.0.0.1,localhost", "*,,127.0.0.1,localhost"]],
-  ])("adds loopback to each proxy exception spelling of a pack command that holds a value, and to NO_PROXY when none does: %s", async (_, exceptions, expected) => {
+  ])("adds loopback to each proxy exception spelling of a pack command that holds a value, or to NO_PROXY alone, and removes an empty one: %s", async (_, exceptions, expected) => {
     const { home, engine } = await machineWith(["tools"]);
     const report = join(home, "exceptions.json");
     writeFileSync(join(engine, "packs/tools/commands/hello.ts"), `await Bun.write(${JSON.stringify(report)}, JSON.stringify([Bun.env.NO_PROXY, Bun.env.no_proxy]));\n`);

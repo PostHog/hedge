@@ -13,9 +13,9 @@ const entriesOf = (value: string) => value.split(",").map((entry) => entry.trim(
 const withLoopback = (value: string) => (value === "*" ? value : [value, ...loopbackHosts.filter((host) => !entriesOf(value).includes(host))].filter(Boolean).join(","));
 const textOf = (value: unknown) => String(value ?? "");
 
-export function loopbackBypass(env: Record<string, unknown>): Record<string, string> {
+export function loopbackBypass(env: Record<string, unknown>) {
   const [upper, lower] = [textOf(env.NO_PROXY), textOf(env.no_proxy)];
-  return { ...(env.NO_PROXY !== undefined || !lower ? { NO_PROXY: withLoopback(upper) } : {}), ...(lower ? { no_proxy: withLoopback(lower) } : {}) };
+  return { NO_PROXY: upper || !lower ? withLoopback(upper) : undefined, no_proxy: lower ? withLoopback(lower) : undefined };
 }
 
 type RouteField = { path: string[]; value: unknown; rides?: true };
