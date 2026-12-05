@@ -21,12 +21,12 @@ function textOf(path: string): string | null | undefined {
   try { return readFileSync(path, "utf8"); } catch (error) { return (error as NodeJS.ErrnoException).code === "ENOENT" ? null : undefined; }
 }
 
-function reservationOf(path: string): { commit: string; pullHead: PullHead; panel: boolean; confirmation: boolean } | undefined {
+function reservationOf(path: string): { commit: string; pullHead: PullHead; panel: boolean; confirmation: boolean; failed: boolean } | undefined {
   try {
-    const { commit, pullHead, panel, confirmation } = JSON.parse(textOf(path) ?? "") as { commit?: unknown; pullHead?: { repository?: unknown; branch?: unknown }; panel?: unknown; confirmation?: unknown };
+    const { commit, pullHead, panel, confirmation, lastFailure } = JSON.parse(textOf(path) ?? "") as { commit?: unknown; pullHead?: { repository?: unknown; branch?: unknown }; panel?: unknown; confirmation?: unknown; lastFailure?: unknown };
     const { repository, branch } = pullHead ?? {};
     if (typeof commit !== "string" || !/^[0-9a-f]{40}$/.test(commit) || (typeof repository !== "string" && repository !== null) || typeof branch !== "string") return undefined;
-    return { commit, pullHead: { repository, branch }, panel: panel === true, confirmation: confirmation === true };
+    return { commit, pullHead: { repository, branch }, panel: panel === true, confirmation: confirmation === true, failed: typeof lastFailure === "string" && lastFailure !== "" };
   } catch { return undefined; }
 }
 
@@ -34,7 +34,7 @@ function openRound(directory: string, at: Pick<OpenRound, "repository" | "pr" | 
   const reserved = reservationOf(join(directory, "round.json"));
   if (!reserved || !holds(reserved.pullHead)) return undefined;
   const findings = textOf(join(directory, "findings.md"));
-  if (findings === null) return { ...at, ...reserved, state: "unfinished" };
+  if (findings === null) return reserved.confirmation && reserved.failed ? undefined : { ...at, ...reserved, state: "unfinished" };
   if (findings === undefined) return { ...at, ...reserved, state: "unreadable", path: join(directory, "findings.md") };
   const responses = textOf(join(directory, "responses.md"));
   if (responses === undefined) return { ...at, ...reserved, state: "unreadable", path: join(directory, "responses.md") };
