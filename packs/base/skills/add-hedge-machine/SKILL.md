@@ -123,6 +123,9 @@ yet, and offer the nearest step that works:
    what follows it, and ask nothing. When they have fixed it, run
    `hedge hub place <ssh host>` only if they ask for the new machine as
    the hub.
+   When it prints `· This Linux machine does the hub's work` instead,
+   this machine should stay the hub: tell the person so, and when they
+   want it, follow **Place the hub here** below.
    - **Show the explainer.** Run `hedge explain hub --card` and save its
      output to `~/.cache/hedge-setup/hub-explainer.html`. Show the file with
      T3's `html_preview` tool, then with `html_render`. When those tools are
@@ -158,7 +161,8 @@ the hub, and pairing.
 
 ## Place the hub here
 
-Only when the person asks for the hub on this machine and adds no machine.
+Only when the person asks for the hub on this machine and adds no machine,
+or when an add printed `· This Linux machine does the hub's work`.
 Check that `uname -s` prints `Linux`. On any other system, stop: tell the
 person that a Mac hub is not supported yet. Say that the hub cannot move
 later. Ask the SSH name that the other machines reach this machine by, such

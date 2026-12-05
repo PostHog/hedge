@@ -90,7 +90,7 @@ export async function devboxCommand(args: string[], context: DevboxCommandContex
 async function offerHub(context: DevboxCommandContext, host: string, color: boolean) {
   const state = await hubState(context.plan.machine, context.machine);
   if ("unknown" in state) context.terminal.print(`${hubUnknown}: ${state.unknown}`);
-  return "none" in state && (await askFirstHub(context.terminal, host, color)) ? { branch: state.none.branch, repo: state.none.repo } : undefined;
+  return "none" in state && (await askFirstHub(context.terminal, context.plan.machine, state.none.devboxes, host, color)) ? { branch: state.none.branch, repo: state.none.repo } : undefined;
 }
 
 function stopped(terminal: Terminal, host: string) {

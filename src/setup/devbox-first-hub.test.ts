@@ -22,9 +22,17 @@ const olderUsage = "hedge hub: usage: hedge hub here [<ssh name>], or hedge hub 
 const older = "▶ Make node-2 your hub\n✗ node-2 runs an older Hedge, which can replace a hub that another machine placed, so Hedge placed no hub there. Run hedge update on node-2, after you point your profile at a newer engine if it pins an older one, then run hedge hub place node-2 here.";
 const placedNow = "· node-2 is your hub now. Run hedge update on this machine, so it leaves the hub's jobs to node-2.";
 
-async function hedgeWithoutHub() {
+async function unlistedLinuxWithoutHub() {
   const home = temp.make("home-");
   expect((await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""])).code).toBe(0);
+  return home;
+}
+
+async function hedgeWithoutHub() {
+  const home = await unlistedLinuxWithoutHub();
+  await saveMachine(home, { ...(await loadMachine(home))!, name: "home-1" });
+  await publishProfile(home, (answers) => ({ ...answers, devboxes: ["home-1"] }));
+  await spawnGit(await profileDir(home), "pull", "-q");
   return home;
 }
 
@@ -382,6 +390,31 @@ describe("hedge machine add in a Hedge without a hub", () => {
   });
 });
 
+describe("hedge machine add from a Linux machine that the profile does not list", () => {
+  const keepsHubWork = "· This Linux machine does the hub's work while no hub is named, and your profile does not list it among your machines, so a hub elsewhere would leave it without that work. To keep it, make this machine the hub: run hedge hub here <its SSH name> here.";
+
+  test("asks nothing, says to make this machine the hub, and adds the machine", async () => {
+    const home = await unlistedLinuxWithoutHub();
+    const result = await add(home, "node-2", []);
+    expect(result.code).toBe(0);
+    expect(result.prompts).toEqual([]);
+    expect(result.output).toStartWith(`${keepsHubWork}\n`);
+    expect(result.output).toEndWith(added);
+    expect(result.placed).toEqual([]);
+    const closed = await add(await unlistedLinuxWithoutHub(), "node-2", [], { interactive: false });
+    expect(closed.output).toEndWith(`${added}\n${keepsHubWork}`);
+    expect(closed.output).not.toContain("No hub is named yet");
+  });
+
+  test("hedge hub place refuses, so the machine keeps the hub's work, and origin names no hub", async () => {
+    const home = await unlistedLinuxWithoutHub();
+    const box = realNode(home);
+    expect((await hedge(home, ["machine", "add", "node-2"], box)).code).toBe(0);
+    expect(await hedge(home, ["hub", "place", "node-2"], box)).toMatchObject({ code: 1, output: "\n▶ Make node-2 your hub\n✗ This Linux machine does the hub's work while no hub is named, and your profile does not list it among your machines, so a hub on node-2 would leave it without that work. Make this machine the hub with hedge hub here <its SSH name> instead." });
+    expect((await pushedAnswers(home)).hub).toBeUndefined();
+  });
+});
+
 describe("hedge hub place", () => {
   test("places the hub on a machine you added, with the real hedge hub here there", async () => {
     const home = await hedgeWithoutHub();
@@ -448,7 +481,7 @@ describe("hedge hub place", () => {
     const home = await hedgeWithoutHub();
     const box = realNode(home);
     expect((await hedge(home, ["machine", "add", "node-2"], box, ["n"])).code).toBe(0);
-    await publishProfile(home, (answers) => ({ ...answers, devboxes: [] }));
+    await publishProfile(home, (answers) => ({ ...answers, devboxes: ["home-1"] }));
     expect(await hedge(home, ["hub", "place", "node-2"], box)).toMatchObject({ code: 1, output: "\n▶ Make node-2 your hub\n✗ Your profile on origin does not list node-2 among your machines, so Hedge placed no hub there. Add it with hedge machine add node-2, then run hedge hub place node-2 here." });
     expect((await pushedAnswers(home)).hub).toBeUndefined();
   });

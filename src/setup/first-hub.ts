@@ -19,6 +19,10 @@ export const hubUnknown = "· Hedge cannot tell whether a hub is named";
 
 const hubLater = (host: string) => `· No hub yet. To make ${host} the hub later, run hedge hub place ${host} here. To make another machine the hub, run hedge hub here <its SSH name> on it, with the name your other machines reach it by, then hedge update on each machine that is not the hub.`;
 
+const keepsHubWork = "· This Linux machine does the hub's work while no hub is named, and your profile does not list it among your machines, so a hub elsewhere would leave it without that work. To keep it, make this machine the hub: run hedge hub here <its SSH name> here.";
+
+const loseHubWork = (here: KnownMachine, devboxes: string[]) => here.os === "linux" && !(here.name !== undefined && devboxes.includes(here.name));
+
 const olderHubHere = "usage: hedge hub here [<ssh name>], or hedge hub status";
 
 const profileFetchLimitMs = 60_000;
@@ -85,11 +89,12 @@ function publishedProfile(text: string, dir: string, name: string) {
 
 export async function sayWhenNoHub(terminal: Terminal, here: KnownMachine, runner: Machine, host: string) {
   const state = await hubState(here, runner);
-  if ("none" in state) terminal.print(noHubYet(state.none.branch, host));
+  if ("none" in state) terminal.print(loseHubWork(here, state.none.devboxes) ? keepsHubWork : noHubYet(state.none.branch, host));
   if ("unknown" in state) terminal.print(`${hubUnknown}: ${state.unknown}`);
 }
 
-export async function askFirstHub(terminal: Terminal, host: string, color: boolean) {
+export async function askFirstHub(terminal: Terminal, here: KnownMachine, devboxes: string[], host: string, color: boolean) {
+  if (loseHubWork(here, devboxes)) return terminal.print(keepsHubWork), false;
   const [{ hubExplainer }, { explainerText }] = await Promise.all([import("../explain/hub.ts"), import("../explain/text.ts")]);
   terminal.print(explainerText(hubExplainer(), color));
   terminal.print("");
@@ -109,6 +114,7 @@ export async function placeFirstHub(context: FirstHubContext) {
   const found = "hub" in state ? await placedTarget(here) : state;
   if ("unknown" in found) return terminal.print(`${hubUnknown}: ${found.unknown}`), terminal.print(`✗ Hedge placed no hub on ${host}. Fix that, then run ${placeAgain(host)}.`), 1;
   const { branch, repo } = "placed" in found ? found.placed : found.none;
+  if ("none" in found && loseHubWork(here, found.none.devboxes)) return terminal.print(`✗ This Linux machine does the hub's work while no hub is named, and your profile does not list it among your machines, so a hub on ${host} would leave it without that work. Make this machine the hub with hedge hub here <its SSH name> instead.`), 1;
   if ("none" in found && !found.none.devboxes.includes(host)) return terminal.print(`✗ Your profile on origin does not list ${host} among your machines, so Hedge placed no hub there. Add it with hedge machine add ${host}, then run ${placeAgain(host)}.`), 1;
   if (asked !== undefined && asked.branch !== branch) return terminal.print(`✗ Your profile now tracks the ${branch} branch, not ${asked.branch}, the branch you answered for, so Hedge placed no hub on ${host}. To place it on ${branch}, run ${placeAgain(host)}.`), 1;
   if (asked !== undefined && asked.repo.toLowerCase() !== repo.toLowerCase()) return terminal.print(`✗ Your profile is now ${repo}, not ${asked.repo}, the profile you answered for, so Hedge placed no hub on ${host}. To place it in ${repo}, run ${placeAgain(host)}.`), 1;
