@@ -50,12 +50,14 @@ export function appMention(team: string, user: string) {
 }
 
 export type SlackApp = { clientId: string; clientSecret: string; redirectUri: string };
-type Grant = { team: string; user: string; tokenParts: [string, string] };
+type Grant = { team: string; user: string; scopes: string[]; tokenParts: [string, string] };
+
+export const grantedScopes = ["reactions:read", "chat:write"];
 
 export function startFakeSlackApi(app: SlackApp) {
   const grants = new Map<string, Grant>();
   let nextAnswer: { status: number; body?: Record<string, unknown> } | undefined;
-  let hold: { arrived: () => void; released: Promise<void> } | undefined;
+  let hold: { arrived: () => void; aborted: () => void; released: Promise<void> } | undefined;
   const exchanged: { code: string; redirectUri: string }[] = [];
   const isApp = (authorization: string | null) => authorization === `Basic ${btoa(`${app.clientId}:${app.clientSecret}`)}`;
   const server = Bun.serve({
@@ -67,6 +69,7 @@ export function startFakeSlackApi(app: SlackApp) {
       const held = hold;
       hold = undefined;
       if (held) {
+        request.signal.addEventListener("abort", held.aborted);
         held.arrived();
         await held.released;
       }
@@ -82,7 +85,7 @@ export function startFakeSlackApi(app: SlackApp) {
       return Response.json({
         ok: true,
         app_id: "A0000000001",
-        authed_user: { id: grant.user, scope: "reactions:read", access_token: `xoxp-${grant.tokenParts[0]}-${grant.tokenParts[1]}`, token_type: "user" },
+        authed_user: { id: grant.user, scope: grant.scopes.join(","), access_token: `xoxp-${grant.tokenParts[0]}-${grant.tokenParts[1]}`, token_type: "user" },
         team: { id: grant.team, name: "Test team" },
         enterprise: null,
         is_enterprise_install: false,
@@ -92,10 +95,10 @@ export function startFakeSlackApi(app: SlackApp) {
   return {
     apiBase: new URL("/api/", server.url),
     exchanged,
-    approve(team: string, user: string) {
+    approve(team: string, user: string, scopes = grantedScopes) {
       const code = crypto.randomUUID();
       const tokenParts: [string, string] = [crypto.randomUUID(), crypto.randomUUID()];
-      grants.set(code, { team, user, tokenParts });
+      grants.set(code, { team, user, scopes, tokenParts });
       return { code, tokenParts };
     },
     answerNext(status: number, body?: Record<string, unknown>) {
@@ -103,10 +106,12 @@ export function startFakeSlackApi(app: SlackApp) {
     },
     holdNext() {
       let arrived = () => {};
+      let aborted = () => {};
       let release = () => {};
       const exchangeArrived = new Promise<void>((resolve) => (arrived = resolve));
-      hold = { arrived, released: new Promise<void>((resolve) => (release = resolve)) };
-      return { exchangeArrived, release };
+      const exchangeAborted = new Promise<void>((resolve) => (aborted = resolve));
+      hold = { arrived, aborted, released: new Promise<void>((resolve) => (release = resolve)) };
+      return { exchangeArrived, exchangeAborted, release };
     },
     stop: () => server.stop(true),
   };
