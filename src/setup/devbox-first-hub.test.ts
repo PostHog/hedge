@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { main } from "../cli.ts";
 import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
 import { hubHolder, loadMachine, loadProfile, saveMachine } from "../profile/profile.ts";
-import { hubHereLater, hubUnknown, noHubYet } from "./first-hub.ts";
+import { hubHereLater, hubUnknown, noHubYet, profileFetchLimitMs } from "./first-hub.ts";
 import { boxHome, engineRoot, fakeMachine, githubRepo, hedgeSetup, pushedAnswers, scripted } from "./testing.ts";
 
 isolateGit();
@@ -135,6 +135,20 @@ describe("hedge machine add in a Hedge without a hub", () => {
     };
     expect(await main(["machine", "add", "node-2"], { home: broken, engineRoot, platform: "linux", print: plain.terminal.print, terminal: plain.terminal, interactive: false, apply: async () => 0, setup: { machine: brokenBox.machine } })).toBe(0);
     expect(plain.output()).toEndWith(`${hubUnknown}: ${(await loadMachine(broken))!.profileDir}: the hedge.json on its remote is not a JSON object, so Hedge cannot tell which hub it names.`);
+
+    const stalled = await hedgeWithoutHub();
+    const stalledDir = (await loadMachine(stalled))!.profileDir!;
+    const waiting = scripted([]);
+    const { box: stalledBox } = machineThatPlaces(stalled, async () => 0);
+    const beforeStall = stalledBox.machine.exec;
+    const fetches: Array<number | undefined> = [];
+    stalledBox.machine.exec = async (command, options) => {
+      if (waiting.output().includes("▶ Link T3 Code here") && command.join(" ") === `git -C ${stalledDir} fetch -q`) return fetches.push(options?.timeoutMs), { code: 137, output: "", stdout: "" };
+      return beforeStall(command, options);
+    };
+    expect(await main(["machine", "add", "node-2"], { home: stalled, engineRoot, platform: "linux", print: waiting.terminal.print, terminal: waiting.terminal, interactive: false, apply: async () => 0, setup: { machine: stalledBox.machine } })).toBe(0);
+    expect(fetches).toEqual([profileFetchLimitMs]);
+    expect(waiting.output()).toEndWith(`${hubUnknown}: ${stalledDir}: could not fetch its remote within a minute, so Hedge cannot tell which hub it names. Run git -C ${stalledDir} fetch to see why, then try again.`);
   });
 
   test("picking this Linux machine places no hub, and says to run hedge hub here on it under the name the other machines reach it by", async () => {

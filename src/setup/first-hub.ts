@@ -16,20 +16,22 @@ export const hubUnknown = "· Hedge cannot tell whether a hub is named";
 
 export const hubHereLater = "· To make this machine the hub, run hedge hub here <its SSH name> on it once the add is done, with the name your other machines reach it by. Hedge places no hub now.";
 
-export async function namedHub(machine: KnownMachine) {
+export const profileFetchLimitMs = 60_000;
+
+export async function namedHub(machine: KnownMachine, runner: Machine) {
   const savedRole = machine.role === "hub" ? (machine.name ?? "this machine") : undefined;
   if (machine.profileDir === undefined) return savedRole;
-  const published = hubHolder(await publishedProfile(machine.profileDir));
+  const published = hubHolder(await publishedProfile(machine.profileDir, runner));
   return published || (hubHolder(await loadProfile(machine.profileDir)) ? undefined : savedRole);
 }
 
-async function publishedProfile(dir: string) {
+async function publishedProfile(dir: string, runner: Machine) {
   const git = defaultGit(dir);
   if (!(await git(["rev-parse", "--abbrev-ref", "@{upstream}"])).ok) {
     if ((await git(["remote"])).output.trim()) throw new ProfileError(`${dir} has a remote but no upstream branch, so Hedge cannot tell which hub its remote names. Set one with git -C ${quote(dir)} branch --set-upstream-to <remote>/<branch>, then try again.`);
     return loadProfile(dir);
   }
-  if (!(await git(["fetch", "-q"])).ok) throw new ProfileError(`${dir}: could not fetch its remote, so Hedge cannot tell which hub it names. Run git -C ${quote(dir)} fetch to see why, then try again.`);
+  if ((await runner.exec(["git", "-C", dir, "fetch", "-q"], { timeoutMs: profileFetchLimitMs })).code !== 0) throw new ProfileError(`${dir}: could not fetch its remote within a minute, so Hedge cannot tell which hub it names. Run git -C ${quote(dir)} fetch to see why, then try again.`);
   for (const name of [profileFileName, legacyProfileFileName]) {
     const file = await git(["show", `@{upstream}:${name}`]);
     if (file.ok) return profileFrom(parsed(file.output, `${dir}: the ${name} on its remote is not a JSON object, so Hedge cannot tell which hub it names.`), dir);
@@ -48,9 +50,9 @@ function parsed(text: string, failure: string): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-export async function sayWhenNoHub(terminal: Terminal, here: KnownMachine) {
+export async function sayWhenNoHub(terminal: Terminal, here: KnownMachine, runner: Machine) {
   try {
-    if (!(await namedHub(here))) terminal.print(noHubYet);
+    if (!(await namedHub(here, runner))) terminal.print(noHubYet);
   } catch (error) {
     if (!(error instanceof ProfileError)) throw error;
     terminal.print(`${hubUnknown}: ${error.message}`);
@@ -75,13 +77,13 @@ export async function askFirstHub(terminal: Terminal, host: string, here: KnownM
 export async function placeFirstHub(context: FirstHubContext) {
   const { terminal, host } = context;
   terminal.print("");
-  const already = await namedHub(context.here);
+  const already = await namedHub(context.here, context.machine);
   if (already) return terminal.print(`· ${already} is your hub already, so Hedge places no other hub.`), 0;
   terminal.print(`▶ Make ${host} your hub`);
   const placed = await overSsh(context.machine, host).exec(["sh", "-c", `${userBus} hedge hub here ${quote(host)}`], { timeoutMs: hubUpdateLimitMs });
   if (placed.output.trim()) terminal.print(placed.output.trimEnd());
   if (placed.code === 0) return await leaveHubJobs(context);
-  const published = await namedHub(context.here);
+  const published = await namedHub(context.here, context.machine);
   if (published === host) terminal.print(`· Your profile names ${host} the hub now. Fix what it says above, then run hedge apply on ${host}, and hedge update on this machine.`);
   else if (published) terminal.print(`· ${published} is your hub now, so Hedge places no other hub.`);
   else terminal.print(`✗ ${host} is not your hub yet${placed.output.trim() ? "" : `: hedge hub here exited with ${placed.code}`}. Fix what it says above, then run hedge hub here ${host} on ${host}, and hedge update on this machine.`);

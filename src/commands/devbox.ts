@@ -33,7 +33,7 @@ export async function devboxCommand(args: string[], context: DevboxCommandContex
   await preflight(box, host, checks);
   let firstHub: string | undefined;
   try {
-    if (context.asksHub && context.plan.machine.name !== host && !(await namedHub(context.plan.machine))) firstHub = await askFirstHub(terminal, host, context.plan.machine, context.asksHub.color);
+    if (context.asksHub && context.plan.machine.name !== host && !(await namedHub(context.plan.machine, context.machine))) firstHub = await askFirstHub(terminal, host, context.plan.machine, context.asksHub.color);
   } catch (error) {
     if (!(error instanceof Stopped)) throw error;
     return stopped(terminal, host);
@@ -76,7 +76,7 @@ export async function devboxCommand(args: string[], context: DevboxCommandContex
     terminal.print(`${host} is your devbox now. It runs your profile, and T3 Code here and there can reach each other.`);
     await balanceThreads(context);
     if (firstHub && context.asksHub) return await placeFirstHub({ terminal, machine: context.machine, host, here: context.plan.machine, applyHere: context.asksHub.applyHere });
-    if (!context.asksHub && context.plan.machine.name !== host) await sayWhenNoHub(terminal, context.plan.machine);
+    if (!context.asksHub && context.plan.machine.name !== host) await sayWhenNoHub(terminal, context.plan.machine, context.machine);
     return 0;
   } catch (error) {
     if (!(error instanceof Stopped)) throw error;
