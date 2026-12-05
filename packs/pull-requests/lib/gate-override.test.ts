@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { mergeCardGate, mergeGate } from "../../guards/hooks/merge-gate.ts";
 import { mergeCardQuestion } from "./decision-ledger.ts";
 import type { ShellThread, TurnItem } from "../../base/lib/t3/index.ts";
-import { finalAnswerOf } from "./gate-override.ts";
+import { finalAnswerOf, t3OverrideTrail, trailProblem } from "./gate-override.ts";
+import { startT3Stub } from "../../base/lib/t3/testing.ts";
 import { checkout, cleanFixtures, inMode, inRepoMode, ledgerDecisions, type Checkout } from "./proof-testing.ts";
 import type { Mode } from "./mode.ts";
 
@@ -40,6 +41,19 @@ test("the final answer of a T3 check thread is its last answer, not commentary, 
   expect(finalAnswerOf(itemsNaming(head).filter(({ item }) => item.phase !== "final_answer"))).toBeUndefined();
   expect(finalAnswerOf(itemsNaming(head).map(({ item }) => ({ item: { ...item, streaming: true } })))).toBeUndefined();
   expect(finalAnswerOf(sample().claudeItems.map(({ item }) => ({ item: { ...item, text: item.text!.replaceAll("HEAD_SHA", head) } })))).toEqual({ text: approval, driver: "claudeAgent" });
+});
+
+test("the trail check reads the check thread through T3's HTTP API as the merge hook does", async () => {
+  const head = "a".repeat(40);
+  const check = checkThread({ id: "mcp:check-1", lineage: { parentThreadId: "mcp:thread-1", relationshipToParent: "subagent", rootThreadId: "mcp:thread-1" } });
+  const stub = await startT3Stub({ shell: { projects: [], threads: [{ ...lane, id: "mcp:thread-1" }, check] }, archived: { projects: [], threads: [] }, turnItems: { "mcp:check-1": itemsNaming(head) } });
+  try {
+    const trail = { ...t3OverrideTrail(stub.home, () => ({ state: "green" as const, detail: "test passed" })), author: async () => "claude" as const };
+    const identity = { repository: "example/product", pr: 42, commit: head };
+    expect(await trailProblem(identity, "mcp:thread-1", "mcp:check-1", trail)).toBeUndefined();
+    expect(await trailProblem({ ...identity, commit: "b".repeat(40) }, "mcp:thread-1", "mcp:check-1", trail)).toContain('has no line "Approve example/product#42 at');
+    expect(await trailProblem(identity, "mcp:thread-1", "mcp:check-1", { ...trail, author: async () => "gpt" as const })).toContain("the gpt family that wrote the PR");
+  } finally { await stub.stop(); }
 });
 
 test("in mode full an agent records a 🤖 gate override at the head, with the check thread that read it", async () => {
