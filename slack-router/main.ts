@@ -44,8 +44,8 @@ if (!read.settings) {
   process.exit(1);
 }
 const router = startRouter({ ...read.settings, now: Date.now, every: realEvery, log: (line) => console.log(line) });
-console.log(`slack-router listening on ${router.url.host}`);
 process.on("SIGTERM", () => {
   router.stop();
   process.exit(0);
 });
+console.log(`slack-router listening on ${router.url.host}`);
