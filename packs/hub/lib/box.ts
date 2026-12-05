@@ -6,6 +6,7 @@ import { isCoderName } from "../../../src/hub/names.ts";
 import { LockBusy, lockBox, tryLockBox, userWaitMs, withBoxLock, type HeldLock, type LockOptions } from "./box-lock.ts";
 import { assertBox, boxMarkerPath, boxNameFor, claudeTokenPath, handOver, hubForward, link, linkFile, recordedEnvironment, restoreForward, startUnit, stopUnit, t3Port, unitOf, unlink, type BoxCoder } from "./links.ts";
 import type { Box } from "./coder.ts";
+import { withoutMacNodes } from "./hub-transport.ts";
 import { quote, remoteHedge, type Machine } from "./machine.ts";
 import { writePrivateFile } from "../../mcp-gateway/lib/client.ts";
 import { readT3Threads, threadsOwningPrs } from "../../pull-requests/lib/pr-owners.ts";
@@ -131,7 +132,7 @@ const poolPath = (here: Machine) => registry.poolFile(here.home);
 const change = <T>(here: Machine, step: (pool: registry.Pool) => T) => registry.withPool(poolPath(here), step, here);
 const liveBox = async (coder: Pick<BoxCoder, "boxes">, box: string, timeoutMs?: number) => (await coder.boxes(timeoutMs)).find((candidate) => candidate.name === box);
 const statusById = async (coder: Pick<BoxCoder, "boxes">, id: string, timeoutMs?: number) => (await coder.boxes(timeoutMs)).find((candidate) => candidate.id === id)?.status ?? "gone";
-const peersFor = (here: Machine, devbox?: string) => [...new Set([...here.peers, ...(devbox ? [devbox] : [])])].filter((peer) => peer !== here.self && !(here.isHub && peer === here.settings.alias));
+const peersFor = (here: Machine, devbox?: string) => [...new Set([...here.peers, ...(devbox ? withoutMacNodes([devbox]) : [])])].filter((peer) => peer !== here.self && !(here.isHub && peer === here.settings.alias));
 
 export function lockWait(here: Machine, box: string, waitMs: number): LockOptions {
   const minutes = Math.ceil(waitMs / 60_000);

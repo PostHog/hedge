@@ -15,18 +15,19 @@ const normal = 50;
 const manualOnly = 0;
 const manualSteps = "In T3 Code, open Settings → Environments → Load balancing, turn it on, and set this Mac to Manual only. Set the hub to Manual only too, unless your profile lists it as a devbox.";
 
-/** T3 Code on the Mac starts new threads on the members of the profile: the hub when it is no member, and the Mac itself until someone sets it, go to Manual only. A weight already set stays, so a node someone drains keeps draining. Hedge changes nothing unless it knows the ids of the Mac and the hub, so neither takes threads by T3's default. */
+/** T3 Code on the Mac starts new threads on the members of the profile: the hub when it is no member, and the Mac itself until someone sets it, go to Manual only. A weight already set stays, so a node someone drains keeps draining. Another Mac member always goes to Manual only, since it sleeps. Hedge changes nothing unless it knows the ids of the Mac and the hub, so neither takes threads by T3's default. */
 export async function balanceThreads(context: BalanceContext) {
   const { terminal, machineFile } = context;
   if (context.plan.os !== "darwin" || !machineFile.profileDir) return;
   const profile = await loadProfile(machineFile.profileDir);
   const { hub, devboxes = [] } = profile;
   const nodes = linuxMembers(profile).filter((host) => host !== machineFile.name);
+  const macs = devboxes.filter((host) => host !== machineFile.name && !linuxMembers(profile).includes(host));
   if (!nodes.length) return terminal.print("· New threads stay on this Mac until a node runs. Add one with hedge machine add <ssh host>.");
   const userdata = join(context.home, ".t3", "userdata");
   const path = settingsPath(context.home);
   if (!existsSync(userdata)) return terminal.print(`· T3 Code has not run on this Mac yet. Once it has, ${manualSteps}`);
-  const ids = await environmentIds(context, [...new Set([...nodes, ...(hub ? [hub] : [])])].filter((host) => host !== machineFile.name));
+  const ids = await environmentIds(context, [...new Set([...nodes, ...macs, ...(hub ? [hub] : [])])].filter((host) => host !== machineFile.name));
   const here = validEnvironmentId(await readFile(join(userdata, "environment-id"), "utf8").catch(() => ""));
   if (!here) return terminal.print(`· Hedge cannot read T3 Code's id on this Mac, so it left load balancing alone. ${manualSteps}`);
   const hubId = hub === undefined || hub === machineFile.name ? undefined : ids.get(hub);
@@ -38,6 +39,10 @@ export async function balanceThreads(context: BalanceContext) {
   for (const host of nodes) {
     const id = ids.get(host);
     if (id) weights[id] ??= normal;
+  }
+  for (const host of macs) {
+    const id = ids.get(host);
+    if (id) weights[id] = manualOnly;
   }
   if (hubId && !devboxes.includes(hub!)) weights[hubId] ??= manualOnly;
   await writeDocument(path, document.with({ loadBalancingEnabled: true, loadBalancingWeights: weights }));

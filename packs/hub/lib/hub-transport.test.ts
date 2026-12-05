@@ -81,7 +81,7 @@ test.each([
 });
 
 test("the hub's Linux-only work leaves out each Mac member, and keeps a Mac hub and every member without a darwin record", () => {
-  const { env } = machineWith({ schema: 1, role: "hub", name: "hub-1" }, { ...macBesideHub, devboxes: ["laptop", "node-1", "hub-1", "old-mac", "constructor"], systems: { ...macBesideHub.systems, "old-mac": "windows" } });
+  const { env } = machineWith({ schema: 1, role: "hub", name: "hub-1" }, { ...macBesideHub, devboxes: ["laptop", "node-1", "hub-1", "old-mac", "constructor"], systems: macBesideHub.systems });
   expect(withoutMacNodes(["laptop", "node-1", "hub-1", "old-mac", "constructor", "box-lane"], env)).toEqual(["node-1", "hub-1", "old-mac", "constructor", "box-lane"]);
   expect(withoutMacPeers({ peers: ["laptop", "node-1"], devboxes: ["laptop", "node-1"], self: "hub-1" }, env)).toEqual({ peers: ["node-1"], devboxes: ["node-1"], self: "hub-1" });
   const macHub = machineWith({ schema: 1, role: "devbox", name: "node-1" }, { hub: "my-mac", devboxes: ["my-mac", "node-1"], systems: { "my-mac": "darwin" } });

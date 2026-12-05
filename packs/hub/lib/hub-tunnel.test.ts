@@ -2,20 +2,21 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tempDirs } from "../../../src/testing/git.ts";
-import { agentPlist, coderProgram, hubTunnel, macSsh, sshProgram, tunnelLabel, type MacTunnel } from "./hub-tunnel.ts";
+import { agentPlist, coderProgram, hubTunnel, tunnelLabel, type MacTunnel } from "./hub-tunnel.ts";
 import { fakeRun, modeOf } from "./run-testing.ts";
 
 const temp = tempDirs();
 afterEach(() => temp.cleanup());
 
-function mac(fields: Partial<MacTunnel> & { loaded?: boolean; healthy?: number; legacy?: "loaded" | "unclear" } = {}) {
-  const { loaded = false, healthy = 1, legacy, ...overrides } = fields;
+function mac(fields: Partial<MacTunnel> & { loaded?: boolean; healthy?: number; legacy?: "loaded" | "unclear"; sshConfig?: { code: number; stdout: string } } = {}) {
+  const { loaded = false, healthy = 1, legacy, sshConfig = { code: 0, stdout: "user me\nhostname hub-1.example.com\nforwardagent no\nclearallforwardings no\n" }, ...overrides } = fields;
   const home = fields.home ?? temp.make("hedge-mac-");
   const launchd = { running: loaded ? readIfThere(agent(home)) ?? "an agent loaded before" : undefined, starts: 0, legacy: legacy ?? "absent", changes: [] as string[] };
   const target = `gui/501/${tunnelLabel}`;
   const legacyTarget = "gui/501/com.fleet.hub-tunnel";
   const fake = fakeRun((command) => {
     const [tool, verb, domain, path] = command;
+    if (tool === "/usr/bin/ssh" && verb === "-G" && command.length === 3) return sshConfig;
     if (tool !== "launchctl") return { code: 127 };
     if (verb !== "print") launchd.changes.push(`${verb} ${domain}`);
     if (domain === legacyTarget && verb === "bootout") return (launchd.legacy = "absent"), { code: 0 };
@@ -298,7 +299,7 @@ test("once the old tunnel is stopped, install starts the new one and keeps the o
   expect(readFileSync(legacy.path, "utf8")).toBe(legacy.content);
 });
 
-const sshArgs = (ports: number[], hub: string) => [macSsh, "-NT", "-o", "BatchMode=yes", "-o", "ConnectTimeout=30", "-o", "ForwardAgent=no", "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=3", ...ports.flatMap((port) => ["-L", `127.0.0.1:${port}:127.0.0.1:${port}`]), hub];
+const sshArgs = (ports: number[], hub: string) => ["/usr/bin/ssh", "-S", "none", "-o", "ForwardX11=no", "-NT", "-o", "BatchMode=yes", "-o", "ConnectTimeout=30", "-o", "ForwardAgent=no", "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=3", ...ports.flatMap((port) => ["-L", `127.0.0.1:${port}:127.0.0.1:${port}`]), hub];
 const programOf = (plist: string | undefined) => [...(plist ?? "").matchAll(/<string>([^<]*)<\/string>/g)].map((match) => match[1]).slice(1, -2);
 
 test("a Mac node of a hub forwards the gateway and the relay over plain SSH, and needs no Coder CLI", async () => {
@@ -323,7 +324,7 @@ test("a Mac node of a hub that has a Coder tunnel from before keeps it until the
   expect(await hubTunnel("doctor", node.deps)).toBe(0);
   expect(readFileSync(agent(home), "utf8")).toBe(coderAgent);
   expect(node.launchd.changes).toEqual([]);
-  expect(node.printed.at(-1)).toBe("Hub tunnel: this Mac keeps its Coder tunnel until you move it. To move it to the plain SSH forward, run hedge hub-tunnel remove, then hedge hub-tunnel install.");
+  expect(node.printed[0]).toBe("Hub tunnel: this Mac keeps its Coder tunnel until you move it. To move it to the plain SSH forward, run hedge hub-tunnel remove, then hedge hub-tunnel install.");
   expect(await hubTunnel("remove", node.deps)).toBe(0);
   expect(await hubTunnel("install", node.deps)).toBe(0);
   expect(programOf(readFileSync(agent(home), "utf8"))).toEqual(sshArgs([3317, 60002], "hub-1"));
@@ -332,7 +333,7 @@ test("a Mac node of a hub that has a Coder tunnel from before keeps it until the
 
 test("a Mac node waits for the gateway over SSH and names the SSH check when it does not answer", async () => {
   const { deps } = mac({ node: "hub-1", healthy: 99 });
-  await expect(hubTunnel("install", deps)).rejects.toThrow("127.0.0.1:3317 does not reach the MCP gateway on hub-1. Check ~/Library/Logs/hedge-hub-tunnel.log, and check that ssh hub-1 connects without a prompt.");
+  await expect(hubTunnel("install", deps)).rejects.toThrow("127.0.0.1:3317 does not reach the MCP gateway on hub-1. Check ~/Library/Logs/hedge-hub-tunnel.log, and check that ssh -o BatchMode=yes hub-1 true connects.");
 });
 
 test.each(["-oProxyCommand=touch /tmp/x", "hub;rm -rf ~", "me@-oProxyCommand=x", "me@hub@other", ".hub", "hub name", "hub\n-L", "me@", "@hub"])("a hub name that could pass for an ssh option or more than one host, %p, is refused before Hedge writes or loads an agent", async (hub) => {
@@ -343,10 +344,52 @@ test.each(["-oProxyCommand=touch /tmp/x", "hub;rm -rf ~", "me@-oProxyCommand=x",
   expect(launchd.changes).toEqual([]);
 });
 
-test("a forwarded port outside 1024 to 65535 is refused for either tunnel", () => {
-  for (const port of [0, 22, 80, 65536, 3317.5, Number.NaN]) {
-    expect(() => sshProgram("hub-1", [port])).toThrow("A hub port this Mac forwards must be a port from 1024 to 65535");
-    expect(() => coderProgram("/opt/bin/coder", "my-hub", [port])).toThrow("A hub port this Mac forwards must be a port from 1024 to 65535");
+test("a relay port outside 1024 to 65535 is refused before Hedge writes or loads an agent, on either tunnel", async () => {
+  for (const node of [undefined, "hub-1"]) for (const relayPort of [0, 22, 65536, 3317.5]) {
+    const { deps, home, launchd } = mac({ relayPort, ...(node ? { node } : {}) });
+    await expect(hubTunnel("install", deps)).rejects.toThrow("hub.relayPort must be a port from 1024 to 65535");
+    expect([existsSync(agent(home)), launchd.changes]).toEqual([false, []]);
   }
-  expect(sshProgram("me@hub-1.example.com", [3317])).toEqual(sshArgs([3317], "me@hub-1.example.com"));
+});
+
+test("an SSH alias the profile accepts, such as _lab-hub or me@hub-1.example.com, is the destination ssh gets", async () => {
+  for (const hub of ["_lab-hub", "me@hub-1.example.com"]) {
+    const { deps, home } = mac({ node: hub, coder: undefined });
+    expect(await hubTunnel("install", deps)).toBe(0);
+    expect(programOf(readFileSync(agent(home), "utf8"))).toEqual(sshArgs([3317, 60002], hub));
+  }
+});
+
+test("hedge hub-tunnel plan prints the Coder plan before the Coder CLI is installed, as before", async () => {
+  const { deps, printed } = mac({ coder: undefined });
+  expect(await hubTunnel("plan", deps)).toBe(0);
+  expect(printed.at(-1)).toContain("It forwards 127.0.0.1:3317 and 127.0.0.1:60002 to my-hub.");
+});
+
+test("a Mac node whose Coder tunnel lost its Coder CLI is told how to move to the plain SSH forward", async () => {
+  const { deps, home } = mac();
+  await hubTunnel("install", deps);
+  const gone = mac({ home, loaded: true, node: "hub-1", coder: undefined });
+  await expect(hubTunnel("doctor", gone.deps)).rejects.toThrow("The Coder tunnel on this Mac needs the Coder CLI, which is gone. Run hedge hub-tunnel remove, then hedge hub-tunnel install, to move it to the plain SSH forward.");
+  expect(gone.printed).toEqual(["Hub tunnel: this Mac keeps its Coder tunnel until you move it. To move it to the plain SSH forward, run hedge hub-tunnel remove, then hedge hub-tunnel install."]);
+});
+
+test.each([
+  ["a RemoteForward", "remoteforward 9999 [127.0.0.1]:9999"],
+  ["a LocalForward", "localforward 8888 [127.0.0.1]:8888"],
+  ["a DynamicForward", "dynamicforward 7777"],
+])("an SSH config that adds %s for the hub is refused before Hedge writes or loads the SSH forward", async (_, line) => {
+  const { deps, home, launchd } = mac({ node: "hub-1", coder: undefined, sshConfig: { code: 0, stdout: `user me\nhostname 127.0.0.1\ncontrolmaster auto\nclearallforwardings no\n${line}\nforwardagent no\n` } });
+  await expect(hubTunnel("install", deps)).rejects.toThrow("Your SSH config adds port forwards for hub-1, and the hub tunnel would keep them open from login. Remove LocalForward, RemoteForward, and DynamicForward from the Host entry that matches hub-1, then run hedge hub-tunnel install.");
+  expect([existsSync(agent(home)), launchd.changes]).toEqual([false, []]);
+});
+
+test("a hub forward that gains an SSH config forward after install fails the doctor, and an SSH config ssh cannot read stops the install", async () => {
+  const { deps, home } = mac({ node: "hub-1", coder: undefined });
+  expect(await hubTunnel("install", deps)).toBe(0);
+  const later = mac({ home, loaded: true, node: "hub-1", coder: undefined, sshConfig: { code: 0, stdout: "hostname 127.0.0.1\nremoteforward 9999 [127.0.0.1]:9999\n" } });
+  await expect(hubTunnel("doctor", later.deps)).rejects.toThrow("Your SSH config adds port forwards for hub-1");
+  const broken = mac({ node: "hub-1", coder: undefined, sshConfig: { code: 255, stdout: "" } });
+  await expect(hubTunnel("install", broken.deps)).rejects.toThrow("ssh -G hub-1 failed, so Hedge cannot check the SSH settings this Mac uses for its hub.");
+  expect(existsSync(agent(broken.home))).toBe(false);
 });

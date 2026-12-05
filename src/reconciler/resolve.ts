@@ -86,7 +86,7 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
   const active = activateWorkflows(profile, machine, order, names, byOldName, plan);
   const solo = !profile.hub && machine.role !== "devbox" && !names.has("hub") && !profile.devboxes?.length && !machine.devboxes?.length;
   const hubless = !profile.hub && Boolean(profile.devboxes?.length);
-  const onceRunner = linuxMembers(profile).find((name) => name !== profile.hub) ?? profile.hub;
+  const onceRunner = linuxMembers(profile).find((name) => name !== profile.hub) ?? profile.hub ?? profile.devboxes?.[0];
   const kinds = new Set<MachineRole | "solo">([machine.role, ...(machine.role === "hub" && isMember(profile, machine) ? [kindOf(os, machine.coder, true)] : [])]);
   if (machine.role === "hub" || solo) plan.onHub = true;
   const declared = declaredWorkflows(sources);
