@@ -79,24 +79,26 @@ On a Mac, Hedge talks to one T3 home: `~/.t3`, the folder whose
 `userdata/server-runtime.json` it reads. It runs the T3 Code app's own
 `t3`, `~/.t3/bin/t3`, which the app writes when it opens, and never a `t3`
 on `PATH`. It runs it from `/`, with `T3CODE_HOME` set to `~/.t3` and
-without `VITE_DEV_SERVER_URL`, so a launcher linked from another T3 home, a
+without `VITE_DEV_SERVER_URL`, so a launcher written for another T3 home, a
 T3 home the session sets, or the `.t3` of a Git worktree still reaches the
 T3 Code in `~/.t3`. Setup, the T3 adapter, `hedge triage`, and the devbox
 flows all run `t3` this way. The session with T3 Code's server issues and
-revokes its token with the same T3 home. Other commands on the Mac run without the session's `T3CODE_HOME`
-and `VITE_DEV_SERVER_URL`, so a read of `~/.t3/userdata` finds this home.
+revokes its token with the same T3 home. Other commands on the Mac run
+without the session's `T3CODE_HOME` and `VITE_DEV_SERVER_URL`, and with
+`HOME` set, so a read of `~/.t3/userdata` finds this home.
 
-Hedge runs `~/.t3/bin/t3` only when no other account can change it. The
-file, each link on the way to it, and each folder that holds them, up to
-`/`, must belong to the person or to root. No other account may write the
-file, and no other account may write a folder unless the folder is sticky,
-such as `/tmp`. No ACL may let another account write any of them. Hedge
-follows each link as the file system does. Without a `~/.t3/bin/t3`, setup's
-first step stops and says to open the T3 Code app once. When another account
-can change a part of the path, it names that part. Either way, Hedge runs no
-`t3`. Linux runs the `t3` on `PATH`, as before.
+Hedge runs `~/.t3/bin/t3` only as the app writes it: a file, not a link, in
+the folders `~/.t3` and `~/.t3/bin`, which are not links either. No other
+account may change it. The file and each folder from `~/.t3/bin` up to `/`
+must belong to the person or to root. No other account may write the file,
+or a folder that is not sticky, such as `/tmp`. On a Mac, no ACL may let
+another account write any of them. Without a `~/.t3/bin/t3`, setup's first
+step stops and says to open the T3 Code app once. For a link, it names the
+link; when another account can change a part of the path, it names that
+part. Either way, Hedge runs no `t3`. Linux runs the `t3` on `PATH`, as
+before.
 
-**Code.** `t3Command` and `appLauncherState` in
+**Code.** `t3Command`, `appLauncherState`, and `trustedAppLauncher` in
 `src/adapters/t3/launcher.ts`, `localMachine` in `src/setup/commands.ts`,
 and `t3ServerOn` in `src/adapters/t3/session.ts`.
 

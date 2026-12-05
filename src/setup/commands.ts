@@ -27,7 +27,7 @@ export type ThisMachine = { os: NodeJS.Platform; home: string; env: Environment 
 
 export function localMachine({ os, home, env }: ThisMachine): Machine {
   const local = (command: string[]) => (command[0] === "t3" ? t3Command(home, os, command.slice(1)) : command);
-  const execEnv = (command: string[]) => (os === "darwin" ? withoutT3Overrides(envFor(command, env)) : envFor(command, env));
+  const execEnv = (command: string[]) => (os === "darwin" ? { ...withoutT3Overrides(envFor(command, env)), HOME: env.HOME || home } : envFor(command, env));
   const machine: Machine = {
     async exec(given, options = {}) {
       const command = local(given);

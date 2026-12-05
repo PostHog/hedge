@@ -7,7 +7,7 @@ import { resolve } from "../reconciler/resolve.ts";
 import { defaultPlan, defaultSources, engineRepo, makesOwnDevbox } from "./defaults.ts";
 import { FlagError, hasPicks, parseSetupFlags, type SetupFlags } from "./flags.ts";
 import { answered, packList, packsStep, picksFrom, title, plansStep, settingSteps, settingsFrom, skippable, waitsForTeams, type Catalog, type Draft, type QuestionContext } from "./questions.ts";
-import { appLauncherState, launcherRefusal } from "../adapters/t3/launcher.ts";
+import { launcherRefusal, trustedAppLauncher } from "../adapters/t3/launcher.ts";
 import { realMachine, type Machine } from "./commands.ts";
 import { humanStep, optionalStep, packSignIn, type HumanContext, type SignIn } from "./human.ts";
 import { devboxQuestion, devboxSteps, hubSteps, overSsh, profileForBox, type DevboxContext } from "./devbox.ts";
@@ -341,7 +341,7 @@ function bootstrapStep(terminal: Terminal, has: Machine["has"], platform: SetupO
     kind: "auto",
     async run() {
       const missing = ["git", "gh", "bun"].filter((tool) => !has(tool));
-      const launcher = platform === "darwin" ? appLauncherState(home) : undefined;
+      const launcher = platform === "darwin" ? await trustedAppLauncher(home) : undefined;
       const appProblem = launcher && "problem" in launcher ? `${launcherRefusal(launcher)}, then run hedge setup again.` : undefined;
       if (platform !== "darwin" && !has("t3")) missing.push("t3");
       const problems = [...(missing.length ? [installWithGetSh(missing)] : []), ...(appProblem ? [appProblem] : [])];

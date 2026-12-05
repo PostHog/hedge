@@ -1560,9 +1560,9 @@ describe("T3 on Linux", () => {
   });
 });
 
-function appLauncherFor(t3HomeDir: string, app: string) {
+function appLauncherFor(t3HomeDir: string, app: string, writtenFor = t3HomeDir) {
   mkdirSync(join(t3HomeDir, "bin"), { recursive: true, mode: 0o755 });
-  writeFileSync(join(t3HomeDir, "bin/t3"), ["#!/bin/sh", `home='${t3HomeDir}'`, 'export T3CODE_HOME="${T3CODE_HOME:-$home}"', `app='${app}'`, 'exec "$app" "$@"', ""].join("\n"), { mode: 0o755 });
+  writeFileSync(join(t3HomeDir, "bin/t3"), ["#!/bin/sh", `home='${writtenFor}'`, 'export T3CODE_HOME="${T3CODE_HOME:-$home}"', `app='${app}'`, 'exec "$app" "$@"', ""].join("\n"), { mode: 0o755 });
 }
 
 function appCli(dir: string) {
@@ -1605,13 +1605,11 @@ describe("T3 on a Mac", () => {
     expect(report.findings).not.toContainEqual(cannotAdd);
   });
 
-  test("keeps a launcher linked from another T3 home, and a T3 home and dev server the session leaks, on this home's T3 Code", async () => {
+  test("keeps a launcher written for another T3 home, and a T3 home and dev server the session leaks, on this home's T3 Code", async () => {
     const home = homeWithCode();
     const other = temp.make("other-");
     const leaked = temp.make("leaked-");
-    appLauncherFor(join(other, ".t3"), appCli(temp.make("app-")));
-    mkdirSync(join(home, ".t3/bin"), { recursive: true, mode: 0o755 });
-    symlinkSync(join(other, ".t3/bin/t3"), join(home, ".t3/bin/t3"));
+    appLauncherFor(join(home, ".t3"), appCli(temp.make("app-")), join(other, ".t3"));
     const run = realRunner({ PATH: "/usr/bin:/bin", T3CODE_HOME: join(leaked, ".t3"), VITE_DEV_SERVER_URL: "http://127.0.0.1:5733" });
     const report = await apply(plan("darwin", [], [job("~/code")]), { home, adapters: [adapterWith(run)] });
     expect(calledIn(join(home, ".t3/userdata"))).toEqual([`project add ${home}/code`]);
@@ -1643,16 +1641,14 @@ describe("T3 on a Mac", () => {
   });
 
   const unsafeLaunchers: [string, (home: string, other: string) => void][] = [
-    ["sits in a folder any account can write", (_home, other) => chmodSync(join(other, ".t3/bin"), 0o777)],
-    ["another account's group can change", (_home, other) => chmodSync(join(other, ".t3/bin/t3"), 0o775)],
+    ["sits in a folder any account can write", (home) => chmodSync(join(home, ".t3/bin"), 0o777)],
+    ["another account's group can change", (home) => chmodSync(join(home, ".t3/bin/t3"), 0o775)],
     [
-      "is reached through a link in a folder any account can write",
+      "is a link to another home's launcher",
       (home, other) => {
-        const shared = temp.make("shared-");
-        chmodSync(shared, 0o777);
-        symlinkSync(join(other, ".t3/bin/t3"), join(shared, "t3"));
+        appLauncherFor(join(other, ".t3"), appCli(temp.make("app-")));
         rmSync(join(home, ".t3/bin/t3"));
-        symlinkSync(join(shared, "t3"), join(home, ".t3/bin/t3"));
+        symlinkSync(join(other, ".t3/bin/t3"), join(home, ".t3/bin/t3"));
       },
     ],
   ];
@@ -1661,9 +1657,7 @@ describe("T3 on a Mac", () => {
     test(`runs no launcher that ${name}, and says it cannot add the project`, async () => {
       const home = homeWithCode();
       const other = temp.make("other-");
-      appLauncherFor(join(other, ".t3"), appCli(temp.make("app-")));
-      mkdirSync(join(home, ".t3/bin"), { recursive: true, mode: 0o755 });
-      symlinkSync(join(other, ".t3/bin/t3"), join(home, ".t3/bin/t3"));
+      appLauncherFor(join(home, ".t3"), appCli(temp.make("app-")));
       loosen(home, other);
       const report = await apply(plan("darwin", [], [job("~/code")]), { home, adapters: [adapterWith(realRunner({ PATH: "/usr/bin:/bin" }))] });
       expect([calledIn(join(home, ".t3/userdata")), calledIn(join(other, ".t3/userdata"))]).toEqual([[], []]);

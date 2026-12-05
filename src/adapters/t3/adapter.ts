@@ -1,6 +1,6 @@
 import { existsSync, statSync } from "node:fs";
 import { userInfo } from "node:os";
-import { resolve } from "node:path";
+import { isAbsolute } from "node:path";
 import type { Finding, Plan } from "../../pack/types.ts";
 import type { Adapter, AdapterResult } from "../../reconciler/apply.ts";
 import type { T3Tasks } from "../jobs/adapter.ts";
@@ -117,7 +117,7 @@ async function reconcileProjects(rpc: T3Rpc, plan: Plan, home: string, run: Comm
       result.findings.push(finding(`project:${path}`, `T3 Code needs the project ${path}.`, "apply"));
       continue;
     }
-    const added = await run(t3Command(home, plan.os, ["project", "add", resolve(expandHome(home, path))]));
+    const added = await run(t3Command(home, plan.os, ["project", "add", fromHere(expandHome(home, path))]));
     if (added.code === 0) {
       result.actions.push({ target: `t3 project ${path}`, operation: "create" });
       result.findings.push(addedNote(path, owners));
@@ -125,6 +125,8 @@ async function reconcileProjects(rpc: T3Rpc, plan: Plan, home: string, run: Comm
     else result.findings.push(finding(`project:${path}`, `T3 Code did not add the project ${path} (exit ${added.code}). Check that the folder exists, then run hedge apply.`, "apply"));
   }
 }
+
+const fromHere = (path: string) => (isAbsolute(path) ? path : `${process.cwd()}/${path}`);
 
 async function checkLinks(rpc: T3Rpc, result: AdapterResult) {
   let links: Link[];
