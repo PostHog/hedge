@@ -33,7 +33,13 @@ async function readPage(html: string) {
     .on("body", { text: (chunk) => void (page.text += chunk.text) })
     .transform(new Response(html))
     .text();
-  const decode = (text: string) => text.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#x27;|&#39;/g, "'").replace(/&amp;/g, "&");
+  const named: Record<string, string> = { lt: "<", gt: ">", quot: '"', apos: "'", amp: "&" };
+  const decode = (text: string) =>
+    text.replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi, (entity, name: string) => {
+      if (name.startsWith("#x") || name.startsWith("#X")) return String.fromCodePoint(Number.parseInt(name.slice(2), 16));
+      if (name.startsWith("#")) return String.fromCodePoint(Number.parseInt(name.slice(1), 10));
+      return named[name.toLowerCase()] ?? entity;
+    });
   return { code: page.code, label: decode(page.label), text: decode(page.text), scripts: page.scripts };
 }
 
@@ -349,6 +355,17 @@ describe("a pool of finished sign-ins", () => {
     const first = pool[0];
     first?.hub.typeCode(first.code);
     expect((await first?.hub.next())?.type).toBe("paired");
+  });
+
+  test("registrations past their ten minutes make room before the sweep removes them", async () => {
+    const one = router();
+    for (let index = 0; index < 100; index += 1) {
+      const registered = await registeredHub(one);
+      await signIn(one, registered.state);
+    }
+    one.clock.time += 10 * 60_000;
+    const late = await TestHub.connect(one.router.url);
+    expect((await late.register("late")).type).toBe("registered");
   });
 });
 

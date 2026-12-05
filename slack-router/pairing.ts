@@ -51,7 +51,11 @@ export function createPairing({ slackApp, allow, credentialKey, now }: PairingOp
     sendFrame(registration.socket, { type: "code-refused", triesLeft: 0 });
     registration.socket.close(1000, "registration ended");
   };
+  const endExpired = () => {
+    for (const [state, registration] of registrations) if (registration.expiresAt <= now()) end(state);
+  };
   const makeRoom = () => {
+    endExpired();
     if (registrations.size < pendingLimit) return true;
     const waiting = [...registrations].find(([, registration]) => !registration.signedIn);
     if (waiting) end(waiting[0]);
@@ -132,8 +136,6 @@ export function createPairing({ slackApp, allow, credentialKey, now }: PairingOp
     forget(state: string) {
       registrations.delete(state);
     },
-    sweep() {
-      for (const [state, registration] of registrations) if (registration.expiresAt <= now()) end(state);
-    },
+    sweep: endExpired,
   };
 }

@@ -147,6 +147,7 @@ describe("starting the router", () => {
 
   test("a Slack app without user scopes stops the start", () => {
     expect(() => startRouter(options({ slackApp: { ...slackApp, userScopes: [] } }))).toThrow("user scopes");
+    expect(() => startRouter(options({ slackApp: { ...slackApp, userScopes: ["reactions:read", ""] } }))).toThrow("user scopes");
   });
 
   test("an allowlist without a workspace or people stops the start", () => {
