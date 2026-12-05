@@ -1,11 +1,11 @@
 ---
 name: mode-supervised
-description: Trigger this if the user says 'mode supervised' or 'supervised mode', or when `hedge mode show` prints `Mode: Supervised` for this thread. The agent takes no decision on its own and asks the user before each one.
+description: Trigger this if the user says 'mode supervised' or 'supervised mode', or when `hedge mode show` prints `Mode: Supervised` for this thread. The user decides scope, architecture, implementation plan, intake, design choices, review level, proof gaps, and delivery stops.
 ---
 
 # Mode supervised
 
-The strictest mode. You take no decision on your own. You ask the user before each one, in the way their agent instructions say, and you do what they answer.
+The strictest mode. Beyond scope and architecture, the user also decides the implementation plan, kickoff intake, design choices, review level, proof gaps, holds, and delivery stops. Ask before each decision in the way their agent instructions say, and follow what they answer.
 
 ## Start
 
@@ -16,7 +16,7 @@ The strictest mode. You take no decision on your own. You ask the user before ea
 
 Build the work as `draft-pr` says (`full-stop` on an agent-skills pin from before the rename), with these changes:
 
-- Ask at the plan, before the first change.
+- **Brief, plan, and intake before edits.** Run **Brief** in `build` and, outside its trivial bypass, ask the user to sign the brief, implementation plan, and `INTAKE.md` inputs before the first production change (bundled into one card whenever independent).
 - Ask the **level card** once per pull request, after the draft exists and before the first review read, since the first read pins the level. Ask it even when the derived level fits: the level sets the review budget, as `hedge proof review --help` says. Its question is exactly `Which review level does <owner/repo>#<n> get?`, with the pull request in plain text. Hedge checks that exact text and refuses a Markdown link there, so this card is the exception to a rule that links each pull request in a card question. The options are `low`, `medium`, and `high`. Mark `(Recommended)` the level that step 3 of the PR workflow calls for, such as the level the ticket's `## Intake` names, else the level `hedge proof level` prints. Record the answer with `hedge proof level set <level> --message <id>`. A lane asks no card: once the draft exists, it ends its turn with a report to its conductor that names `<owner/repo>#<n>` and its Intake level, and runs no read until the conductor sends the answer's message id. The lane records it with `--thread <the conductor's thread>` added. A thread that cannot show a question card stops before the first read and names the pull request in its report, since only a card answer sets the level.
 - Ask no card for a read the level covers. When `hedge proof` refuses a read, do what it prints, and ask a question it prints only under the condition it names.
 - Ask before each proof gap, each design choice, and each hold or park, and record each answer with `hedge decision record --mark 👤` or `--mark 👍`. `hedge decision record --mark 🤖`, `hedge proof level set --reason`, and `hedge proof review --agent` refuse in this mode.

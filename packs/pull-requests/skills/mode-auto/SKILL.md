@@ -1,11 +1,19 @@
 ---
 name: mode-auto
-description: Trigger this if the user says 'mode auto' or 'auto mode', or when `hedge mode show` prints `Mode: Auto` for this thread. The agent works on its own until each pull request is ready to merge, then brings the user one merge card with an explainer.
+description: Trigger this if the user says 'mode auto' or 'auto mode', or when `hedge mode show` prints `Mode: Auto` for this thread. The agent aligns on unsettled scope and architecture with the user up front, owns implementation, review, and proof decisions on its own, and brings one merge card per ready stack.
 ---
 
 # Mode auto
 
-You run the work on your own until each pull request is ready to merge. Then you stop and bring the user one merge card. You decide every routine question yourself and record it. The user sees your decisions once, on the merge card and in the explainer.
+You have **two checkpoints** with the user: upfront **Brief/Shape** (whenever scope, architecture, user-visible behavior, or contracts are unsettled) and **one merge card** per ready stack. Between them, you decide every implementation, intake, review, and proof detail yourself and record it.
+
+| Decision class | Who decides in Auto |
+| --- | --- |
+| Upfront scope, architecture, user-visible behavior, contracts | **User** signs the brief (`build` **Brief** and **Shape**) |
+| Implementation plan, naming, file layout, test seams, routine intake | **Agent** (logged on the issue or PR) |
+| In-flight forks | **User** only when new evidence changes a settled commitment of the brief; keep independent work moving |
+| Process: review level, review rounds, `--agent` reads, routine proof gaps | **Agent** 🤖 (never ask a review-round or `--override` card) |
+| Delivery and merge | **Agent** takes PRs to Ready; **User** merges on one stack merge card |
 
 ## Start
 
@@ -14,25 +22,20 @@ You run the work on your own until each pull request is ready to merge. Then you
 
 ## Build
 
-Build the work as `draft-pr` says (`full-stop` on an agent-skills pin from before the rename), with **Ready on green** on: mark each pull request ready once it passes the ready gate, and, when the repo has an approval bot, ask it for its verdict, which goes on the merge card. Never merge on the stamp alone. The user's word for one pull request changes its stop: "draft PR" holds it at Draft with Ready on green off, "ready PR" keeps this mode's Ready stop and brings that pull request's merge card on its own, apart from its stack, and "ship it" merges it once approved. These parts change:
+1. **Shape the brief first.** Before the first production edit, run **Brief** in `build` (`SKILL.md` and `SHAPE.md`). Outside the closed trivial bypass, bring any unsettled scope, architecture, contract, or user-visible behavior commitment to the user in one batched card (at most 4 questions, recommendation first, cost of alternatives stated). Answering that card authorizes the build. Grilling and prototype rounds always keep the user in the loop the same way.
+2. **Own implementation and routine intake.** Decide slices, names, file layout, test seams, and routine `INTAKE.md` items yourself and write them on the issue or plan. Never bring mechanical code-path rows to the user.
+3. **Build to Ready.** Build the work as `draft-pr` says (`full-stop` on an agent-skills pin from before the rename), with **Ready on green** on: mark each pull request ready once it passes the ready gate, and, when the repo has an approval bot, ask it for its verdict, which goes on the merge card. Never merge on the stamp alone. The user's word for one pull request changes its stop: "draft PR" holds it at Draft with Ready on green off, "ready PR" keeps this mode's Ready stop and brings that pull request's merge card on its own, apart from its stack, and "ship it" merges it once approved.
+4. **Review level and rounds.** Where step 3 of the PR workflow sets another level, set it yourself with `hedge proof level set <level> --reason '<why>'`. When `hedge proof` refuses a read, follow `hedge proof review --help` and what the refusal prints, and run an `--agent` read past the budget only when it is worth it. Once no `--agent` read is left, fix by reverting unread commits, cutting scope, or listing non-blocking majors under `## Known issues` — never solicit a review-round `--override` card from the user, and never close and recreate a PR to reset a spent budget.
+5. **Proof.** Run every proof that can run. Decide which proof gaps you accept, and record each with `hedge decision record --mark 🤖`.
 
-- **No plan question.** Decide the plan yourself and write it on the tracking issue, with each decision and its reason. Ask only for what the next section keeps for the user, and for a **Shape** round of the `build` skill, which is no plan question.
-- **Review level.** Where step 3 of the PR workflow sets another level, set it yourself with `hedge proof level set <level> --reason '<why>'`. When `hedge proof` refuses a read, follow `hedge proof review --help` and what the refusal prints, and run an `--agent` read past the budget only when it is worth it. Once no `--agent` read is left, list non-blocking majors under `## Known issues`, or ask the user's `--override` card only when an open blocker cannot ship under Known issues; never close and recreate a PR to reset a spent budget.
-- **Proof.** Decide which proof gaps you accept, and record each with `hedge decision record --mark 🤖`.
+## Mid-flight stops
 
-## What you bring to the user at once
+Come back during the build only for:
 
-Ask with the question tool, in one card, only for:
+- a **critical point**: new evidence forces changing a settled commitment of the signed brief (scope, architecture, contract, durable state ownership, or user-visible behavior);
+- a **safety or external stop**: a secret or sign-in only the user holds, a guard or policy refusal, an unrequested destructive action, an open security finding exposing data or tokens, or a proof the user explicitly required becoming impossible.
 
-- a **big gap**: a proof that cannot run on a critical pull request, or a proof the user named;
-- a **blocker**: no part of the work can move without the user, such as a secret only they hold;
-- a **critical issue**: an open security finding, a guard or policy refusal, a destructive action the user did not ask for, a new public contract, or a one-way door.
-
-Keep working on every other part while the card waits.
-
-## Shaping, grilling, and prototypes
-
-A **Shape** round of the `build` skill, a grilling session, and a prototype session always have the user in the loop: ask each round on the question tool, and wait for the answer. The mode never answers for them.
+Pause only the affected slice and keep independent work moving while the card waits.
 
 ## Merge card
 
