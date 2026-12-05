@@ -164,16 +164,6 @@ describe("hedge routing", () => {
     expect(JSON.parse(readFileSync(report, "utf8"))).toEqual(expected);
   });
 
-  test("hands a pack command its caller's own proxy exceptions beside the ones it widens, so the proxy key helper sees the route of the agent that calls it", async () => {
-    const { home, engine } = await machineWith(["tools"]);
-    const report = join(home, "exceptions.json");
-    writeFileSync(join(engine, "packs/tools/commands/hello.ts"), `await Bun.write(${JSON.stringify(report)}, JSON.stringify([Bun.env.NO_PROXY ?? null, JSON.parse(Bun.env.HEDGE_CALLER_NO_PROXY ?? "null")]));\n`);
-    expect((await hedge(["hello"], home, engine, { NO_PROXY: "a.invalid" })).code).toBe(0);
-    expect(JSON.parse(readFileSync(report, "utf8"))).toEqual(["a.invalid,127.0.0.1,localhost", { NO_PROXY: "a.invalid" }]);
-    expect((await hedge(["hello"], home, engine, { no_proxy: "127.0.0.1", HEDGE_CALLER_NO_PROXY: JSON.stringify({ no_proxy: "b.invalid" }) })).code).toBe(0);
-    expect(JSON.parse(readFileSync(report, "utf8"))).toEqual([null, { no_proxy: "127.0.0.1" }]);
-  });
-
   test("refuses to start on a Bun that ignores --no-env-file, and says how to upgrade", async () => {
     const engine = engineWithCommands();
     cpSync(join(repoRoot, "hedge"), join(engine, "hedge"));

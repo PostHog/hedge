@@ -245,7 +245,7 @@ the person's own subscriptions, never for someone else's.
   Code uses ahead of the key command. The Claude check fails while
   `CLAUDE_CONFIG_DIR` is set, and the Codex check while `CODEX_HOME` is set.
   Each check fails while `HTTP_PROXY` or `ALL_PROXY` sends 127.0.0.1 through
-  another proxy, unless `NO_PROXY` and `no_proxy`, where set, name
+  another proxy, and the Claude check also while `HTTPS_PROXY` does, unless `NO_PROXY` and `no_proxy`, where set, name
   `127.0.0.1`. The hub never dials a Mac, so
   the Mac fetches its key itself: run
   `ssh -x -o ForwardAgent=no -o ClearAllForwardings=yes <hub> 'cat "$HOME/.config/hedge/cli-proxy.key"' | hedge cli-proxy connect`

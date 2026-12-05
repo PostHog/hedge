@@ -41,8 +41,9 @@
   `ANTHROPIC_AUTH_TOKEN`, or `ANTHROPIC_UNIX_SOCKET` is set, since Claude
   Code uses it ahead of the key command. Both checks fail while
   `HTTP_PROXY`, `ALL_PROXY`, or their lowercase forms send 127.0.0.1 through
-  another proxy: each of `NO_PROXY` and `no_proxy` that is set must name
-  `127.0.0.1`. A `*` does not count, since Codex does not read it. The
+  another proxy, and the Claude checks also while `HTTPS_PROXY` or
+  `https_proxy` does, since Claude Code sends its `http` requests through it:
+  each of `NO_PROXY` and `no_proxy` that is set must name `127.0.0.1`. A `*` does not count, since Codex does not read it. The
   checks name each setting, never its value.
 - The key command checks the agent that calls it. It refuses, without the
   key, while that agent's settings cannot be read, while the agent's
@@ -53,9 +54,9 @@
   environment sends 127.0.0.1 through another proxy. In either agent it also
   refuses while a Claude setting or a Codex provider calls the key command
   with a base URL other than the proxy, also when quoted, escaped, or split
-  across lines. The checks name the same refusal. The Claude check runs the
-  key command with the environment from Claude's settings, as Claude Code
-  does.
+  across lines. The checks name the same refusal. The checks run the key
+  command once with the proxy's base URL and `NO_PROXY` set to `127.0.0.1`, to
+  see that the launcher hands over the key.
 - The proxy checks and the key command read the proxy settings that the
   agent started with, not the loopback exception that Hedge adds for its
   own commands.
