@@ -152,7 +152,7 @@ export function sameTreeIn(run: Run): SameTree {
   };
 }
 
-const entry = /^:(\d{6}) (\d{6}) [0-9a-f]+ [0-9a-f]+ [A-Z]\d*\t/;
+const entry = /^:(\d{6}) (\d{6}) [0-9a-f]+ [0-9a-f]+ [A-Z]\d*\t[^"]/;
 const plainEntry = (line: string) => {
   const modes = entry.exec(line);
   return modes !== null && modes[1] !== "160000" && modes[2] !== "160000";

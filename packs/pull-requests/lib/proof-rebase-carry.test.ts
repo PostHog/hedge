@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { checkout, cleanFixtures, fakeModel, graded, inMode, type Checkout } from "./proof-testing.ts";
 
@@ -151,20 +151,14 @@ test("a rebase compares the whole repository, even from a subdirectory with diff
   expect((await pr.hedgeIn(join(pr.repository, "sub"), "gate")).output).toContain(notReviewed(reviewed));
 });
 
-test("a rebase that adds the reviewed bytes at another path that is not UTF-8 needs a read", async () => {
+test("a rebase of a PR that touches a path Git must quote needs a read", async () => {
   const { pr, stack, reviewed } = await stackedReview(lines(30, { 15: "greet" }));
-  const path = (last: number) => Buffer.concat([Buffer.from(pr.repository + "/x"), Buffer.from([last]), Buffer.from(".ts")]);
-  writeFileSync(path(0xff), "same bytes\n");
+  writeFileSync(Buffer.concat([Buffer.from(pr.repository + "/x"), Buffer.from([0xff]), Buffer.from(".ts")]), "same bytes\n");
   await pr.git("add", "-A");
   await pr.git("commit", "-q", "-m", "Add a file");
   expect((await pr.hedge("review", "--scope", "final", "--base", reviewed)).code).toBe(0);
   const read = await pr.git("rev-parse", "HEAD");
   await squashAndRebase(pr, stack, { "hub.ts": "unrelated\n" });
-  expect((await pr.hedge("gate")).output).toContain(rebaseCarry(read));
-  unlinkSync(path(0xff));
-  writeFileSync(path(0xfe), "same bytes\n");
-  await pr.git("add", "-A");
-  await pr.git("commit", "-q", "--amend", "--no-edit");
   expect((await pr.hedge("gate")).output).toContain(notReviewed(read));
 });
 
