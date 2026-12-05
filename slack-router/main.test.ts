@@ -67,7 +67,7 @@ describe("the image", () => {
     const copies = instructions.filter(([instruction = ""]) => ["COPY", "ADD"].includes(instruction.toUpperCase()));
     expect(copies.map((words) => words.at(-1))).toEqual(["./slack-router/"]);
     expect(copies.flatMap((words) => words.slice(1, -1)).sort()).toEqual([...(await importedBy("main.ts"))].map((file) => `slack-router/${file}`).sort());
-    expect(instructions.find(([instruction]) => instruction === "CMD")?.slice(1).join(" ")).toBe('["bun", "slack-router/main.ts"]');
+    expect(instructions.filter(([instruction = ""]) => instruction.toUpperCase() === "CMD").map((words) => words.slice(1).join(" "))).toEqual(['["bun", "slack-router/main.ts"]']);
   });
 });
 
