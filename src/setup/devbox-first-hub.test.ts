@@ -78,6 +78,8 @@ describe("hedge machine add in a Hedge without a hub", () => {
     expect((await pushedAnswers(home)).hub).toBe("node-2");
     expect(result.output).toEndWith("▶ Make node-2 your hub\n· node-2 is your hub now. Run hedge update on this machine, so it leaves the hub's jobs to node-2.");
     expect(result.applied).toEqual([]);
+    expect(await localHub(home)).toBe("no hub");
+    expect((await loadMachine(home))!.role).not.toBe("hub");
   });
 
   test("the next add from the same terminal takes the hub that the added machine published, and asks nothing", async () => {
