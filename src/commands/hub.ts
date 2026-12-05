@@ -71,8 +71,8 @@ function failedPushGuidance(dir: string, name: string, upstream: string, failure
   const pullHint = ` Run git -C ${dir} pull --rebase, then try again.`;
   const reason = failure.endsWith(` ${bothChanged(dir, "its remote")}${pullHint}`) ? failure.slice(0, -pullHint.length) : failure.replace(/ Fix that, then try again\.$/, "");
   const mayHold = `The push failed, but the remote may hold the commit anyway, because git can report a failure after the remote takes a push. ${dir} holds a commit that names ${name} the hub. See it with ${git} log ${quote(`${upstream}..HEAD`)}.`;
-  const drop = `drop the commit with ${git} reset --keep @{upstream}, which also takes its changes out of the files, and run hedge hub here again, which pulls the remote and checks the hub again`;
-  return `${reason} ${mayHold} Then take one of two ways out: ${drop}; or fix what stopped the push, push the commit with ${git} push, and run hedge apply, which saves the hub role. When the remote has changes that ${dir} lacks, take the first way: its rerun checks the hub again, and a pull would not.`;
+  const rerun = "run hedge hub here again: it pulls the remote, then either names the commits the remote lacks and how to drop them before one more run, or says to run hedge apply when the remote names the hub already";
+  return `${reason} ${mayHold} Then take one of two ways out: ${rerun}; or fix what stopped the push, push the commit with ${git} push, and run hedge apply, which saves the hub role. When the remote has changes that ${dir} lacks, take the first way: its rerun checks the hub again, and a pull would not.`;
 }
 
 async function saveMachineFields(context: HubContext, fields: { name: string; role?: "hub" }) {
