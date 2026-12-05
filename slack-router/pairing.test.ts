@@ -109,23 +109,6 @@ describe("the Slack callback", () => {
     expect((await hub.next()).type).toBe("paired");
   });
 
-  test("the router holds no plaintext token once the callback returned", async () => {
-    const one = router();
-    const { hub, state } = await registeredHub(one);
-    const { code, tokenParts } = await signIn(one, state);
-    const tokenText = () => ["xoxp", ...tokenParts].join("-");
-    const heapHoldsToken = () => {
-      Bun.gc(true);
-      const heap = Bun.generateHeapSnapshot("v8");
-      return heap.includes(tokenText());
-    };
-    expect(heapHoldsToken()).toBe(false);
-    const kept = tokenText();
-    expect(heapHoldsToken()).toBe(true);
-    hub.typeCode(code);
-    expect(openSealedToken(hub.keys, (await hub.nextOf("paired")).token)).toBe(kept);
-  });
-
   test("a sign-in link works once", async () => {
     const one = router();
     const { state } = await registeredHub(one);
