@@ -12,18 +12,29 @@ export type FirstHub = { name: string; here: boolean };
 
 export type FirstHubContext = { terminal: Terminal; machine: Machine; host: string; here: KnownMachine; placeHere(name: string): Promise<number>; applyHere(): Promise<number> };
 
-export const whoAmI = "id -un; cat /etc/machine-id 2>/dev/null || hostname";
+export const whoAmI = "id -un; hostname; cat /etc/machine-id 2>/dev/null";
 
 export const noHubYet = "· No hub is named yet. hedge explain hub says what the hub is, and hedge hub here places it.";
 
+export const hubUnknown = "· Hedge cannot tell whether a hub is named";
+
 export async function namedHub(machine: KnownMachine) {
-  if (machine.profileDir === undefined) return machine.role === "hub" ? (machine.name ?? "this machine") : undefined;
-  return hubHolder(await publishedProfile(machine.profileDir));
+  const savedRole = machine.role === "hub" ? (machine.name ?? "this machine") : undefined;
+  if (machine.profileDir === undefined) return savedRole;
+  const published = hubHolder(await publishedProfile(machine.profileDir));
+  return published ?? (hubHolder(await loadProfile(machine.profileDir)) === undefined ? savedRole : undefined);
+}
+
+export async function enrolledMachines(machine: KnownMachine) {
+  return machine.profileDir === undefined ? [] : ((await publishedProfile(machine.profileDir)).devboxes ?? []);
 }
 
 async function publishedProfile(dir: string) {
   const git = defaultGit(dir);
-  if (!(await git(["rev-parse", "--abbrev-ref", "@{upstream}"])).ok) return loadProfile(dir);
+  if (!(await git(["rev-parse", "--abbrev-ref", "@{upstream}"])).ok) {
+    if ((await git(["remote"])).output.trim()) throw new ProfileError(`${dir} has a remote but no upstream branch, so Hedge cannot tell which hub its remote names. Set one with git -C ${quote(dir)} branch --set-upstream-to <remote>/<branch>, then try again.`);
+    return loadProfile(dir);
+  }
   if (!(await git(["fetch", "-q"])).ok) throw new ProfileError(`${dir}: could not fetch its remote, so Hedge cannot tell which hub it names. Run git -C ${quote(dir)} fetch to see why, then try again.`);
   for (const name of [profileFileName, legacyProfileFileName]) {
     const file = await git(["show", `@{upstream}:${name}`]);
@@ -34,12 +45,12 @@ async function publishedProfile(dir: string) {
 
 const lastLine = (output: string) => output.trim().split("\n").at(-1) ?? "";
 
-export async function refuseUnpublishedHub(machine: KnownMachine, host: string) {
+export async function refuseUnpublishedHub(machine: KnownMachine) {
   const dir = machine.profileDir;
   if (dir === undefined) return;
   const local = hubHolder(await loadProfile(dir));
   if (!local || local === (await namedHub(machine))) return;
-  throw new ProfileError(`${dir} names ${local} the hub in a commit that its remote lacks, so hedge machine add stops before it pushes that commit. See it with git -C ${quote(dir)} log @{upstream}..HEAD; to drop it, run git -C ${quote(dir)} reset --keep @{upstream}. Then place the hub with hedge hub here, or run hedge machine add ${host} again. Nothing changed.`);
+  throw new ProfileError(`${dir} names ${local} the hub in a commit that its remote lacks, so hedge machine add stops before it pushes that commit. See it with git -C ${quote(dir)} log @{upstream}..HEAD, then run hedge hub here ${local} on that machine; it says how to go on. Nothing changed.`);
 }
 
 export async function sayWhenNoHub(terminal: Terminal, here: KnownMachine) {
@@ -47,11 +58,12 @@ export async function sayWhenNoHub(terminal: Terminal, here: KnownMachine) {
     if (!(await namedHub(here))) terminal.print(noHubYet);
   } catch (error) {
     if (!(error instanceof ProfileError)) throw error;
-    terminal.print(`· ${error.message}`);
+    terminal.print(`${hubUnknown}: ${error.message}`);
   }
 }
 
 export async function askFirstHub(terminal: Terminal, host: string, here: KnownMachine, color: boolean): Promise<FirstHub | undefined> {
+  const taken = [host, ...(await enrolledMachines(here))];
   const mac = here.os === "darwin";
   const [{ hubExplainer }, { explainerText }] = await Promise.all([import("../explain/hub.ts"), import("../explain/text.ts")]);
   terminal.print(explainerText(hubExplainer(), color));
@@ -60,19 +72,19 @@ export async function askFirstHub(terminal: Terminal, host: string, here: KnownM
   const hereLine = mac ? "This Mac. It sleeps when you close the lid, and the hub's jobs wait with it." : `This machine${here.name ? `, ${here.name}` : ""}.`;
   const pick = await chooseFrom(terminal, [`${host}, the machine you add now. It stays on, so the hub's jobs never wait.`, hereLine], 0, host);
   if (pick === 0) return { name: host, here: false };
-  if (!mac) return { name: await sshName(terminal, host, here.name), here: true };
+  if (!mac) return { name: await sshName(terminal, host, here.name, taken), here: true };
   terminal.print("✗ A Mac cannot be the hub yet: Hedge runs the hub only on Linux.");
   if (await yesNo(terminal, `Make ${host} the hub instead?`, true)) return { name: host, here: false };
   terminal.print("· No hub yet. Run hedge hub here on the machine that should be the hub.");
   return undefined;
 }
 
-function sshName(terminal: Terminal, host: string, saved: string | undefined) {
-  const fallback = saved === host ? undefined : saved;
-  const prompt = `The SSH name your other machines reach this machine by, not ${host}${fallback ? `. Press ↵ for ${fallback}` : ""}: `;
+function sshName(terminal: Terminal, host: string, saved: string | undefined, taken: string[]) {
+  const fallback = saved && !taken.includes(saved) ? saved : undefined;
+  const prompt = `The SSH name your other machines reach this machine by, not ${taken.join(" or ")}${fallback ? `. Press ↵ for ${fallback}` : ""}: `;
   return askUntil(terminal, prompt, (text) => {
     const name = text || fallback;
-    return name && validHost(name) && name !== host ? name : undefined;
+    return name && validHost(name) && !taken.includes(name) ? name : undefined;
   });
 }
 
@@ -83,14 +95,21 @@ export async function placeFirstHub(hub: FirstHub, context: FirstHubContext) {
   if (already) return terminal.print(`· ${already} is your hub already, so Hedge places no other hub.`), 0;
   if (hub.here && !(await reachesHere(hub.name, context))) return 1;
   terminal.print(`▶ Make ${hub.name} your hub`);
-  const code = hub.here ? await context.placeHere(hub.name) : await overSsh(context.machine, hub.name).run(["sh", "-c", `${userBus} hedge hub here ${quote(hub.name)}`]);
+  const code = hub.here ? await context.placeHere(hub.name) : await placeThere(hub.name, context);
   if (code === 0) return hub.here ? await updateNode(context) : await leaveHubJobs(hub.name, context);
   const published = await namedHub(context.here);
   const where = hub.here ? "this machine" : hub.name;
-  if (published === hub.name) terminal.print(`· Your profile names ${hub.name} the hub now. Fix what it says above, then run hedge apply on ${where}.`);
+  const other = hub.here ? host : "this machine";
+  if (published === hub.name) terminal.print(`· Your profile names ${hub.name} the hub now. Fix what it says above, then run hedge apply on ${where}, and hedge update on ${other}.`);
   else if (published) terminal.print(`· ${published} is your hub now, so Hedge places no other hub.`);
   else terminal.print(`✗ ${hub.name} is not your hub yet. Fix what it says above, then run hedge hub here ${hub.name} on ${where}.`);
   return 1;
+}
+
+async function placeThere(name: string, { terminal, machine }: FirstHubContext) {
+  const placed = await overSsh(machine, name).exec(["sh", "-c", `${userBus} hedge hub here ${quote(name)}`], { timeoutMs: hubUpdateLimitMs });
+  if (placed.output.trim()) terminal.print(placed.output.trimEnd());
+  return placed.code;
 }
 
 async function reachesHere(name: string, context: FirstHubContext) {

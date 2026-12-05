@@ -32,7 +32,7 @@ export async function devboxCommand(args: string[], context: DevboxCommandContex
   const checks = { rerun: `hedge machine add ${host}`, profileUrl: (await profileForBox(context.machine, machineFile.profileDir)).url };
   await preflight(box, host, checks);
   let firstHub: FirstHub | undefined;
-  if (context.plan.machine.name !== host) await refuseUnpublishedHub(context.plan.machine, host);
+  if (context.plan.machine.name !== host) await refuseUnpublishedHub(context.plan.machine);
   try {
     if (context.asksHub && context.plan.machine.name !== host && !(await namedHub(context.plan.machine))) firstHub = await askFirstHub(terminal, host, context.plan.machine, context.asksHub.color);
   } catch (error) {
