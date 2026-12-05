@@ -28,7 +28,7 @@ function isCredentialFor(credential: string, team: string, user: string, signing
   if (!payload || !signature || rest.length > 0 || !base64Url.test(payload) || !base64Url.test(signature)) return false;
   try {
     const claims: unknown = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
-    return isRecord(claims) && claims.team === team && claims.user === user && claims.fingerprint === fingerprintOf(signingKey);
+    return isRecord(claims) && claims.team === team && claims.user === user && claims.fingerprint === fingerprintOf(signingKey) && typeof claims.expiresAt === "number" && claims.expiresAt > Date.now();
   } catch {
     return false;
   }
@@ -51,7 +51,10 @@ function readFrame(text: string): RouterToHub | PairingEnded {
 }
 
 const outOfOrder = "The router answered out of order.";
-const silence = () => new Promise<void>((resolve) => setTimeout(resolve, 30_000).unref());
+const answerMs = 30_000;
+const signInMs = 10 * 60_000;
+const silence = () => new Promise<void>((resolve) => setTimeout(resolve, answerMs).unref());
+const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
 const connectionClosed = "The connection to the router closed before the pairing finished.";
 const endedBeforeTheWords = "The router ended the pairing before you typed the words.";
 const endsThePairing = (frame: RouterToHub | PairingEnded) => !(frame instanceof PairingEnded) && frame.type === "code-refused" && frame.triesLeft <= 0;
@@ -90,19 +93,27 @@ async function openSocket(router: URL) {
     wake?.();
   };
   await new Promise<void>((resolve, refuse) => {
-    socket.onopen = () => resolve();
-    socket.onerror = () => refuse(new PairingEnded(`Hedge could not connect to the router at ${router.origin}. Check slack.router, or wait a few minutes if the router is busy.`));
+    const unreachable = () => refuse(new PairingEnded(`Hedge could not connect to the router at ${router.origin}. Check slack.router, or wait a few minutes if the router is busy.`));
+    const deadline = setTimeout(() => (unreachable(), socket.close()), answerMs);
+    socket.onopen = () => (clearTimeout(deadline), resolve());
+    socket.onerror = () => (clearTimeout(deadline), unreachable());
   });
+  const queuedFrame = () => frames.length > 0 && endPairing(new PairingEnded(endsThePairing(frames[0]!) ? endedBeforeTheWords : outOfOrder));
   return {
-    quietly: async <T>(work: () => Promise<T>): Promise<T> => {
-      if (frames.length) endPairing(new PairingEnded(endsThePairing(frames[0]!) ? endedBeforeTheWords : outOfOrder));
+    quietly: async <T>(work: () => Promise<T>, until: Date): Promise<T> => {
+      queuedFrame();
       if (failure) throw failure;
       quiet = true;
+      let expiry: Timer | undefined;
+      const expired = new Promise<never>((_, reject) => (expiry = setTimeout(() => reject(new PairingEnded("The sign-in's time ran out.")), Math.max(signInMs, until.getTime() - Date.now()))));
       try {
-        const result = await Promise.race([work(), ended]);
+        const result = await Promise.race([work(), ended, expired]);
+        await nextTurn();
+        queuedFrame();
         if (failure) throw failure;
         return result;
       } finally {
+        clearTimeout(expiry);
         quiet = false;
       }
     },
@@ -142,7 +153,7 @@ export async function pairWithRouter({ router, label, say, readCode }: PairDeps)
     say(`1. Open this link and sign in to Slack as yourself before ${expires.toISOString()}: ${link.href}`);
     say(`2. The page shows ${label} and six words. Type the words here.`);
     for (;;) {
-      const code = typedCode(await socket.quietly(() => readCode("   The six words: ")));
+      const code = typedCode(await socket.quietly(() => readCode("   The six words: "), expires));
       if (!couldBeCode(code)) {
         say("   Type the six words from the page, with a space between each.");
         continue;
