@@ -1,9 +1,10 @@
 import { createSlackEvents } from "./events.ts";
 import { createHubConnections, type HubSocketData } from "./hub-connection.ts";
+import { createPairing, type Allowlist, type SlackAppConfig } from "./pairing.ts";
 import { createRoutes } from "./routes.ts";
 
 export type Every = (intervalMs: number, run: () => void) => () => void;
-export type RouterOptions = { signingSecret: string; credentialKey: string; now: () => number; every: Every };
+export type RouterOptions = { signingSecret: string; credentialKey: string; slackApp: SlackAppConfig; allow: Allowlist; now: () => number; every: Every };
 
 export const sweepIntervalMs = 60_000;
 export const minimumCredentialKeyLength = 32;
@@ -18,7 +19,8 @@ export function startRouter(options: RouterOptions & { hostname?: string; port?:
   if (options.credentialKey.length < minimumCredentialKeyLength) throw new Error(`the router needs a credential key of at least ${minimumCredentialKeyLength} characters`);
   const routes = createRoutes(options.now);
   const events = createSlackEvents({ signingSecret: options.signingSecret, now: options.now, routes });
-  const hubs = createHubConnections({ credentialKey: options.credentialKey, now: options.now, routes });
+  const pairing = createPairing({ slackApp: options.slackApp, allow: options.allow, credentialKey: options.credentialKey, now: options.now, nextGeneration: routes.nextGeneration });
+  const hubs = createHubConnections({ credentialKey: options.credentialKey, allow: options.allow, now: options.now, routes, pairing });
   const server = Bun.serve<HubSocketData>({
     hostname: options.hostname ?? "127.0.0.1",
     port: options.port ?? 0,
@@ -26,6 +28,7 @@ export function startRouter(options: RouterOptions & { hostname?: string; port?:
     fetch(request, server) {
       const { pathname } = new URL(request.url);
       if (pathname === "/slack/events" && request.method === "POST") return events.fetch(request);
+      if (pathname === "/slack/oauth/callback" && request.method === "GET") return pairing.callback(request);
       if (pathname === "/hub" && !hubs.hasRoomForAnother()) return new Response(null, { status: 503 });
       if (pathname === "/hub" && server.upgrade(request, { data: hubs.socketData() })) return undefined;
       return new Response(null, { status: 404 });
@@ -35,6 +38,7 @@ export function startRouter(options: RouterOptions & { hostname?: string; port?:
   const stopSweeping = options.every(sweepIntervalMs, () => {
     routes.sweep();
     hubs.sweep();
+    pairing.sweep();
     events.sweep();
   });
   return {
