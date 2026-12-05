@@ -38,7 +38,7 @@ async function readPage(html: string) {
     text.replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi, (entity, name: string) => {
       if (name.startsWith("#x") || name.startsWith("#X")) return String.fromCodePoint(Number.parseInt(name.slice(2), 16));
       if (name.startsWith("#")) return String.fromCodePoint(Number.parseInt(name.slice(1), 10));
-      return named[name.toLowerCase()] ?? entity;
+      return named[name] ?? entity;
     });
   return { code: page.code, label: decode(page.label), text: decode(page.text), scripts: page.scripts };
 }
@@ -140,6 +140,18 @@ describe("the Slack callback", () => {
     const { state } = await registeredHub(one);
     expect((await signIn(one, state)).page.status).toBe(200);
     expect((await signIn(one, state)).page.status).toBe(400);
+  });
+
+  test("a second callback while the first one's exchange runs is refused, and the first still finishes", async () => {
+    const one = router();
+    const { state } = await registeredHub(one);
+    const held = one.slackApi.holdNext();
+    const approval = one.slackApi.approve(person.team, person.user);
+    const first = callback(one, { code: approval.code, state });
+    await held.exchangeArrived;
+    expect((await callback(one, { code: approval.code, state })).status).toBe(400);
+    held.release();
+    expect((await first).status).toBe(200);
   });
 
   test("an unknown state gets an error page and no exchange with Slack", async () => {

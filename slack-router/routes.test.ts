@@ -18,4 +18,26 @@ describe("replay", () => {
     routes.attach(person, 1, slowSocket, () => {});
     expect(sent).toEqual(["Ev000000001"]);
   });
+
+  test("no replayed frame leaves at or past its ten minutes, however long its frame takes to serialize", () => {
+    let time = Date.parse("2026-12-05T10:00:00Z");
+    const receivedAt = time;
+    let slowToSerialize = false;
+    const routes = createRoutes(() => time);
+    routes.attach(person, 1, { send: () => 1, close: () => {} }, () => {});
+    const event = {
+      type: "app_mention",
+      user: person.user,
+      get text() {
+        if (slowToSerialize) time += 1;
+        return "hello";
+      },
+    };
+    routes.deliver(person.user, { type: "event", id: "Ev000000001", team: person.team, event });
+    time += graceMs - 1;
+    slowToSerialize = true;
+    const sentAt: number[] = [];
+    routes.attach(person, 1, { send: () => sentAt.push(time), close: () => {} }, () => {});
+    expect(sentAt.every((at) => at - receivedAt < graceMs)).toBe(true);
+  });
 });
