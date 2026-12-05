@@ -340,7 +340,7 @@ async function startFinalRead(home: string, identity: ProofIdentity, base: strin
     return { ...await readsSpent(home, identity, dropping), reviews: counted, dropping, failing, confirmations: await confirmationsOf(home, identity) };
   };
   const permitRead = async ({ spent, names, finished: saved, reviews: finished, confirmations }: Awaited<ReturnType<typeof snapshot>>): Promise<Permitted> => {
-    const { counted, found: carried } = gateCarry(identity, finished, cleanBaseMerge, quietCommit, sameTree, samePatch);
+    const { counted, found: carried } = gateCarry(identity, finished, cleanBaseMerge, quietCommit, sameTree, samePatch, forkBase);
     const latest = finished.at(-1);
     if (!latest) throw new Error("A final read needs a finished earlier review");
     const latestOnHistory = onHistory && finished.findLast((review) => onHistory(review.commit));
@@ -1162,20 +1162,20 @@ const quietSince = (identity: ProofIdentity, counted: FinishedReview[], cleanBas
 const coversQuietBase = (base: string, match: ReturnType<typeof reviewedThrough>, merge: CleanBaseMerge, onHistory: OnHistory | undefined) =>
   match !== undefined && (base === match.from || (coversReview(base, match.from, merge) && (!onHistory || onHistory(base))));
 
-function rebasedOnto(identity: ProofIdentity, finished: FinishedReview[], latest: FinishedReview | undefined, samePatch: SamePatch | undefined) {
-  const recorded = latest && (latest.forkBase ? latest : finished.findLast((review) => review.finishedAt <= latest.finishedAt && review.forkBase));
-  if (!latest || !recorded?.forkBase || !samePatch || latest.commit === identity.commit) return { found: undefined };
-  const match = samePatch(identity.commit, latest.commit, { base: recorded.forkBase, recordedAt: recorded.commit });
+function rebasedOnto(identity: ProofIdentity, counted: FinishedReview[], samePatch: SamePatch | undefined, baseSha: string | undefined) {
+  const latest = counted.at(-1);
+  if (!latest || !samePatch || !baseSha || latest.commit === identity.commit) return { found: undefined };
+  const match = samePatch(identity.commit, counted.map(({ commit, forkBase, scope, from }) => ({ commit, forkBase, scope, from })), baseSha);
   return match === "same" ? { found: { from: latest.commit, merges: [] as string[], quiet: [] as string[], kinds: ["rebase" as DeltaKind] } } : { found: undefined, oldGit: match === "old git" };
 }
 
-function gateCarry(identity: ProofIdentity, finished: FinishedReview[], cleanBaseMerge: CleanBaseMerge, quietCommit: QuietCommit, sameTree?: SameTree, samePatch?: SamePatch) {
+function gateCarry(identity: ProofIdentity, finished: FinishedReview[], cleanBaseMerge: CleanBaseMerge, quietCommit: QuietCommit, sameTree?: SameTree, samePatch?: SamePatch, baseSha?: string) {
   const firstPanel = finished.find((review) => review.panel);
   const counted = firstPanel ? finished.filter((review) => review.finishedAt >= firstPanel.finishedAt) : finished;
   const latest = counted.at(-1)?.commit;
   const latestTree: SameTree | undefined = sameTree && latest ? (start, _, limit) => sameTree(start, new Set([latest]), limit) : undefined;
   const found = reviewedThrough(identity.commit, new Set(counted.map((review) => review.commit)), cleanBaseMerge, quietCommit, carryLimits, latestTree);
-  return { counted, ...found ? { found } : rebasedOnto(identity, finished, counted.at(-1), samePatch) };
+  return { counted, ...found ? { found } : rebasedOnto(identity, counted, samePatch, baseSha) };
 }
 
 async function carryForward(home: string, identity: ProofIdentity, found: ReturnType<typeof reviewedThrough>) {
@@ -1190,10 +1190,10 @@ const panelHint = "Run hedge proof review, which runs the lenses of the PR's rev
 
 const isFullPanel = (review: Pick<FinishedReview, "panel" | "scope">) => review.panel && review.scope !== "final";
 
-async function reviewStatus(weigh: Weigh, cleanBaseMerge: CleanBaseMerge, quietCommit: QuietCommit, sameTree?: SameTree, samePatch?: SamePatch): Promise<Status & { panelGap?: GapProof }> {
+async function reviewStatus(weigh: Weigh, cleanBaseMerge: CleanBaseMerge, quietCommit: QuietCommit, sameTree?: SameTree, samePatch?: SamePatch, baseSha?: string): Promise<Status & { panelGap?: GapProof; rebased?: boolean }> {
   const { home, identity, decisions } = weigh;
   const all = await finishedReviews(home, identity);
-  const carry = gateCarry(identity, all, cleanBaseMerge, quietCommit, sameTree, samePatch);
+  const carry = gateCarry(identity, all, cleanBaseMerge, quietCommit, sameTree, samePatch, baseSha);
   if (all.some(isFullPanel)) return headReview(home, identity, carry);
   const gap = await readJson<Gap | undefined>(gapPath(home, identity, "panel"), undefined);
   const weighed = await gapAcceptance(weigh, gap, "panel");
@@ -1206,7 +1206,7 @@ async function reviewStatus(weigh: Weigh, cleanBaseMerge: CleanBaseMerge, quietC
   return { ...head, line: `${head.line}; ${line}`, covered: head.covered && `${head.covered}, ${line}`, panelGap, ...countedGap(weighed) };
 }
 
-async function headReview(home: string, identity: ProofIdentity, { counted: finished, found, oldGit }: ReturnType<typeof gateCarry>): Promise<Status> {
+async function headReview(home: string, identity: ProofIdentity, { counted: finished, found, oldGit }: ReturnType<typeof gateCarry>): Promise<Status & { rebased?: boolean }> {
   const head = finished.filter((review) => review.commit === identity.commit).at(-1);
   if (head) {
     const covered = `${reviewLabel(head.name)}${head.reviewer ? ` by ${head.reviewer}` : ""}`;
@@ -1216,7 +1216,7 @@ async function headReview(home: string, identity: ProofIdentity, { counted: fini
   if (carried?.reason) {
     const review = finished.filter((done) => done.commit === carried.from).at(-1)!;
     const reviewer = `${reviewLabel(review.name)}${review.reviewer ? ` by ${review.reviewer}` : ""}`;
-    if (found?.kinds.includes("rebase")) return { problem: undefined, line: `review: review carried from ${short(carried.from)}: ${carried.reason} (${reviewer})`, covered: `review carried from ${short(carried.from)}: ${carried.reason}` };
+    if (found?.kinds.includes("rebase")) return { problem: undefined, line: `review: review carried from ${short(carried.from)}: ${carried.reason} (${reviewer})`, covered: `review carried from ${short(carried.from)}: ${carried.reason}`, rebased: true };
     const merges = carried.merges.length ? ` and ${carried.merges.length} clean merge(s) of the base` : "";
     const covered = `final read carried from ${short(carried.from)}: ${carried.reason}`;
     return { problem: undefined, line: `review: ${covered} (${reviewer}; ${carried.quiet!.length} quiet commit(s)${merges})`, covered };
@@ -1260,7 +1260,7 @@ async function ciStatus(weigh: Weigh, ci: CiResult): Promise<CiStatus> {
 export const ciRunningCode = 75;
 const gateCodes = { missing: 1, gap: 3, pending: ciRunningCode } as const;
 
-export type PushedHead = { commit: string; body?: string } | { error: string };
+export type PushedHead = { commit: string; body?: string; baseSha?: string } | { error: string };
 
 function headStatus(identity: ProofIdentity, before: PushedHead, after: PushedHead): Status {
   if ("error" in before) return { problem: "missing", line: `head: cannot read the PR head on GitHub (${before.error})` };
@@ -1366,12 +1366,14 @@ export async function proofGate(home: string, identity: ProofIdentity, { ci, pus
   const weigh: Weigh = { home, identity, now, decisions, tier, ...("error" in before ? { unread: before.error } : {}) };
   const owed = await readOwed(home, identity);
   const kinds = await Promise.all((owed?.kinds ?? []).map((kind) => kindStatus(weigh, kind, landed, cleanBaseMerge, quietCommit, sameTree)));
-  const review = await reviewStatus(weigh, cleanBaseMerge, quietCommit, sameTree, samePatch);
+  const reviewed = await reviewStatus(weigh, cleanBaseMerge, quietCommit, sameTree, samePatch, "error" in before ? undefined : before.baseSha);
   const responses = await responseStatuses(home, identity, landed || !("body" in before) ? undefined : before.body ?? "");
   const dropped = (await droppedFinalReads(home, identity)).map(({ line, cause }) => `review: ${line}${cause ? "; hedge proof show prints its cause" : ""}`);
   const ciResult = ci();
   const after = pushedHead();
   const head = headStatus(identity, before, after);
+  const baseMoved = reviewed.rebased && ("error" in after || "error" in before || after.baseSha !== before.baseSha);
+  const review = baseMoved ? { ...reviewed, problem: "missing" as const, line: "review: the PR's base moved while the gate ran, so the rebase carry does not hold; run the gate again", covered: undefined } : reviewed;
   const checks = await ciStatus(weigh, ciResult);
   const knownHold = landed ? undefined : heldStatus(before);
   const decisionsHold = decisionsStatus(identity, before) ?? decisionsStatus(identity, after);
