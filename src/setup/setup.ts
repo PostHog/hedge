@@ -7,7 +7,7 @@ import { resolve } from "../reconciler/resolve.ts";
 import { defaultPlan, defaultSources, engineRepo, makesOwnDevbox } from "./defaults.ts";
 import { FlagError, hasPicks, parseSetupFlags, type SetupFlags } from "./flags.ts";
 import { answered, packList, packsStep, picksFrom, title, plansStep, settingSteps, settingsFrom, skippable, waitsForTeams, type Catalog, type Draft, type QuestionContext } from "./questions.ts";
-import { appLauncherState, launcherRefusal } from "../adapters/t3/launcher.ts";
+import { appLauncherState, type LauncherProblem, launcherRefusal } from "../adapters/t3/launcher.ts";
 import { realMachine, type Machine } from "./commands.ts";
 import { humanStep, optionalStep, packSignIn, type HumanContext, type SignIn } from "./human.ts";
 import { devboxQuestion, devboxSteps, hubSteps, overSsh, profileForBox, type DevboxContext } from "./devbox.ts";
@@ -331,6 +331,8 @@ function teamRefs(draft: Draft) {
 }
 
 
+const setupRefusal = (launcher: LauncherProblem) => (launcher.problem === "missing" ? `${launcherRefusal(launcher)}, then run hedge setup again.` : `${launcherRefusal(launcher)}.`);
+
 const installWithGetSh = (missing: string[]) => `${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} missing. Install ${missing.length === 1 ? "it" : "them"} with get.sh, then run hedge setup again.`;
 
 function bootstrapStep(terminal: Terminal, has: Machine["has"], platform: SetupOptions["platform"], home: string): Step {
@@ -342,7 +344,7 @@ function bootstrapStep(terminal: Terminal, has: Machine["has"], platform: SetupO
     async run() {
       const missing = ["git", "gh", "bun"].filter((tool) => !has(tool));
       const launcher = platform === "darwin" ? appLauncherState(home) : undefined;
-      const appProblem = launcher && "problem" in launcher ? `${launcherRefusal(launcher)}, then run hedge setup again.` : undefined;
+      const appProblem = launcher && "problem" in launcher ? setupRefusal(launcher) : undefined;
       if (platform !== "darwin" && !has("t3")) missing.push("t3");
       const problems = [...(missing.length ? [installWithGetSh(missing)] : []), ...(appProblem ? [appProblem] : [])];
       if (problems.length) throw new Error(problems.join(" "));

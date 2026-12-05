@@ -93,7 +93,8 @@ launcher by the real path of the home, with `T3CODE_HOME` set to that home's
 `~/.t3`. Hedge does not check who owns these files or who may write them: an
 account that can change them can change every file in the home. Without a
 `~/.t3/bin/t3`, setup's first step stops and says to open the T3 Code app
-once. For a link, it names the link. `hedge apply` and `hedge triage` show
+once. For a link, it names the link and says to report it, since Hedge
+does not support a linked T3 home. `hedge apply` and `hedge triage` show
 the same line. Either way, Hedge runs no `t3`. Linux runs the `t3` on `PATH`,
 as before.
 

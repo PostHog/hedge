@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { isolateGit, tempDirs } from "../testing/git.ts";
@@ -71,6 +71,19 @@ describe("hedge setup questions", () => {
     const result = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home), undefined, 0, "darwin");
     expect(result.code).toBe(1);
     expect(result.output).toContain("T3 Code's t3 command is not in ~/.t3/bin.");
+  });
+
+  test("on a Mac, a linked T3 home stops setup, names the link, and gives no step that would leave its projects behind", async () => {
+    const home = temp.make("home-");
+    const other = temp.make("other-");
+    mkdirSync(join(other, "bin"), { recursive: true, mode: 0o755 });
+    writeFileSync(join(other, "bin/t3"), "#!/bin/sh\n", { mode: 0o755 });
+    symlinkSync(other, join(home, ".t3"));
+    const result = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home), undefined, 0, "darwin");
+    expect(result.code).toBe(1);
+    expect(result.output).not.toContain("Sign in to GitHub");
+    expect(result.output).toContain("Hedge runs only the t3 command that the T3 Code app writes to ~/.t3/bin, and ~/.t3 is a link, so Hedge runs no t3. Hedge does not support a linked T3 home: keep it as it is and report it as a Hedge issue.");
+    expect(result.output).not.toContain("then run hedge setup again");
   });
 
   test("on Linux, a missing t3 still points to get.sh", async () => {

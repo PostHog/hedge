@@ -1589,7 +1589,7 @@ describe("T3 on a Mac", () => {
     const server = fakeServer();
     return t3Adapter({ run, server: server.server, user: "octo", uid: 1000, env: {} });
   };
-  const cannotAdd = (refusal: string) => ({ id: "t3:project:~/code", pack: "engine", say: `Hedge cannot add the T3 project ~/code. ${refusal} Then run hedge apply.`, repair: "human" as const });
+  const cannotAdd = (refusal: string) => ({ id: "t3:project:~/code", pack: "engine", say: `Hedge cannot add the T3 project ~/code. ${refusal}`, repair: "human" as const });
   const refusals = (report: { findings: { id: string; repair?: string }[] }) => report.findings.filter((found) => found.id === "t3:project:~/code" && found.repair === "human");
   const homeWithCode = () => {
     const home = temp.make("home-");
@@ -1649,7 +1649,7 @@ describe("T3 on a Mac", () => {
         rmSync(join(home, ".t3/bin/t3"));
         symlinkSync(join(other, ".t3/bin/t3"), join(home, ".t3/bin/t3"));
       },
-      () => "Hedge runs only the t3 command that the T3 Code app writes to ~/.t3/bin, and ~/.t3/bin/t3 is a link. Remove the link and open the T3 Code app once, so it writes its t3 command there.",
+      () => "Hedge runs only the t3 command that the T3 Code app writes to ~/.t3/bin, and ~/.t3/bin/t3 is a link, so Hedge runs no t3. Hedge does not support a linked T3 home: keep it as it is and report it as a Hedge issue.",
     ],
   ];
 

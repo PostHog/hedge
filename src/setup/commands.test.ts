@@ -135,7 +135,7 @@ test("on a Mac, runs no launcher that is a link or sits in a linked folder, and 
     expect({ linked, code: ran.code, output: ran.output, calls: callsIn(join(other, ".t3")) }).toEqual({
       linked,
       code: 127,
-      output: `Hedge runs only the t3 command that the T3 Code app writes to ~/.t3/bin, and ~/${linked} is a link. Remove the link and open the T3 Code app once, so it writes its t3 command there.\n`,
+      output: `Hedge runs only the t3 command that the T3 Code app writes to ~/.t3/bin, and ~/${linked} is a link, so Hedge runs no t3. Hedge does not support a linked T3 home: keep it as it is and report it as a Hedge issue.\n`,
       calls: [],
     });
   }

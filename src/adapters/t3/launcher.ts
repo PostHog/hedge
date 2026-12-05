@@ -18,7 +18,7 @@ const refused = 'echo "$1" >&2; exit 127';
 export function launcherRefusal(launcher: LauncherProblem): string {
   return launcher.problem === "missing"
     ? "T3 Code's t3 command is not in ~/.t3/bin. Open the T3 Code app once, so it writes its t3 command there"
-    : `Hedge runs only the t3 command that the T3 Code app writes to ~/.t3/bin, and ${launcher.link} is a link. Remove the link and open the T3 Code app once, so it writes its t3 command there`;
+    : `Hedge runs only the t3 command that the T3 Code app writes to ~/.t3/bin, and ${launcher.link} is a link, so Hedge runs no t3. Hedge does not support a linked T3 home: keep it as it is and report it as a Hedge issue`;
 }
 
 export function t3Command(home: string, platform: NodeJS.Platform, args: string[]): string[] {

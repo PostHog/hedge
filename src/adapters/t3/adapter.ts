@@ -127,7 +127,7 @@ async function reconcileProjects(rpc: T3Rpc, plan: Plan, home: string, run: Comm
 }
 
 const cannotRun = (path: string, refusal: string | undefined) =>
-  refusal ? `Hedge cannot add the T3 project ${path}. ${refusal} Then run hedge apply.` : `Hedge cannot run t3 to add the project ${path}. Add the folder as a project in T3 Code, then run hedge apply.`;
+  refusal ? `Hedge cannot add the T3 project ${path}. ${refusal}` : `Hedge cannot run t3 to add the project ${path}. Add the folder as a project in T3 Code, then run hedge apply.`;
 
 const fromHere = (path: string) => (isAbsolute(path.trimStart()) ? path : `${process.cwd()}/${path.trimStart()}`);
 
