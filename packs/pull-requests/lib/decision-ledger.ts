@@ -1,4 +1,4 @@
-import { closeSync, constants, fstatSync, fsyncSync, mkdirSync, openSync, readSync, writeSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, fsyncSync, mkdirSync, openSync, readSync, writeSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
@@ -105,7 +105,8 @@ function parseEvents(text: string): LedgerEvent[] {
   });
 }
 
-export type Sleep = (ms: number) => Promise<void>;
+export type LedgerClock = { now(): number; sleep(ms: number): Promise<void> };
+const realClock: LedgerClock = { now: () => performance.now(), sleep: Bun.sleep };
 const lockRelativePath = ".local/state/hedge/decisions.lock";
 export const ledgerLockPath = (home: string) => join(home, lockRelativePath);
 const ledgerLockWaitMs = 5_000;
@@ -116,32 +117,39 @@ export type LedgerHeld = { readonly path: string; readonly [holding]: () => bool
 
 export class LedgerBusy extends Error {}
 
-export async function withLedgerLock<T>(home: string, work: (held: LedgerHeld) => Promise<T> | T, sleep: Sleep = Bun.sleep): Promise<T> {
+function syncDir(dir: string) {
+  const file = openSync(dir, constants.O_RDONLY | constants.O_DIRECTORY);
+  try { fsyncSync(file); } finally { closeSync(file); }
+}
+
+function madeDurable(dir: string) {
+  const missing: string[] = [];
+  for (let at = dir; !existsSync(at); at = dirname(at)) missing.push(at);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  for (const created of missing) syncDir(dirname(created));
+}
+
+export async function withLedgerLock<T>(home: string, work: (held: LedgerHeld) => Promise<T> | T, clock: LedgerClock = realClock): Promise<T> {
   await checkParents(home, lockRelativePath);
-  mkdirSync(dirname(ledgerLockPath(home)), { recursive: true, mode: 0o700 });
+  madeDurable(dirname(ledgerLockPath(home)));
   await checkParents(home, lockRelativePath);
-  const lock = await waitLock(ledgerLockPath(home), sleep, ledgerLockWaitMs, ledgerLockPollMs);
+  const lock = await waitLock(ledgerLockPath(home), clock.sleep, ledgerLockWaitMs, ledgerLockPollMs, clock.now);
   if (!lock) throw new LedgerBusy(`another Hedge process held ${ledgerLockPath(home)} for ${ledgerLockWaitMs / 1000} seconds, so nothing was written. Run the same command again`);
   let held = true;
   try {
-    return await work({ path: ledgerPath(home), [holding]: () => held });
+    return await work({ path: ledgerPath(home), [holding]: () => held && lock.atPath() });
   } finally {
     held = false;
     lock.release();
   }
 }
 
-function synced(path: string, flags: number, write: (file: number) => void) {
-  let file: number;
-  try { file = openSync(path, flags | constants.O_NOFOLLOW, 0o600); }
+function openLedger(path: string) {
+  try { return openSync(path, constants.O_RDWR | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW, 0o600); }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ELOOP") throw new Error(`Will not write the decision ledger through a symlink: ${path}`);
     throw error;
   }
-  try {
-    write(file);
-    fsyncSync(file);
-  } finally { closeSync(file); }
 }
 
 function endsMidLine(file: number) {
@@ -161,52 +169,73 @@ function writeAll(file: number, text: string) {
 }
 
 export function appendUnder(held: LedgerHeld, events: LedgerEvent[]) {
-  if (!held[holding]()) throw new Error("appendUnder needs the decisions.lock that withLedgerLock still holds");
-  const invalid = events.findIndex((event) => !validEvent(event));
-  if (invalid >= 0) throw new Error(`event ${invalid + 1} is not a decision ledger event, so nothing was written`);
+  if (!held[holding]()) throw new Error("appendUnder needs the decisions.lock that withLedgerLock still holds at its path, so nothing was written");
   if (!events.length) return;
-  synced(held.path, constants.O_RDWR | constants.O_APPEND | constants.O_CREAT, (file) => {
+  const file = openLedger(held.path);
+  try {
     if (!fstatSync(file).isFile()) throw new Error(`${held.path} is not a regular file`);
     writeAll(file, (endsMidLine(file) ? "\n" : "") + lines(events));
-  });
-  synced(dirname(held.path), constants.O_RDONLY, () => undefined);
+    fsyncSync(file);
+  } finally { closeSync(file); }
+  syncDir(dirname(held.path));
 }
 
-export function localLedger(home: string, sleep: Sleep = Bun.sleep): Ledger {
+export function localLedger(home: string, clock: LedgerClock = realClock): Ledger {
   const path = ledgerPath(home);
   return {
     read: async () => {
       try { return parseEvents(await readFile(path, "utf8")); }
       catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return []; throw error; }
     },
-    append: (...events) => withLedgerLock(home, (held) => appendUnder(held, events), sleep),
+    append: (...events) => withLedgerLock(home, (held) => appendUnder(held, events), clock),
   };
 }
 
-export class SentEventsRefused extends Error {}
+const keysWithin = (value: object, allowed: readonly string[]) => Object.keys(value).every((key) => allowed.includes(key));
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const optional = (value: unknown, check: (value: unknown) => boolean) => value === undefined || check(value);
+
+function writableDecision(value: unknown): boolean {
+  if (!isRecord(value) || "voided" in value || "reversed" in value) return false;
+  const { scope, where } = value;
+  return isFilled(value.id) && isTime(value.at) && isText(value.question) && isText(value.answer)
+    && optional(value.rejected, isText) && optional(value.reason, isText)
+    && isRecord(scope) && keysWithin(scope, ["prs", "kinds", "condition"]) && optional(scope.kinds, isTexts) && optional(scope.condition, isText)
+    && isRecord(where) && isFilled(where.machine) && optional(where.message, isText) && optional(where.link, isText);
+}
+
+function writableGate(event: Record<string, unknown>): boolean {
+  return optional(event.landed, (value) => typeof value === "boolean") && optional(event.onEnd, (value) => value === true)
+    && optional(event.agentGaps, isTexts) && optional(event.seenGaps, isTexts);
+}
+
+export function writableEvent(value: unknown): value is LedgerEvent {
+  if (!validEvent(value) || !isRecord(value)) return false;
+  if (value.type === "decide") return writableDecision(value.decision);
+  if (value.type === "void") return isFilled(value.id) && isTime(value.at);
+  if (value.type === "reverse") return isFilled(value.machine) && optional(value.thread, isText) && optional(value.message, isText) && optional(value.comment, isText);
+  if (value.type === "gate") return writableGate(value);
+  return true;
+}
 
 export function sentEvents(text: string, count: number): LedgerEvent[] {
-  if (!Number.isSafeInteger(count) || count < 1) throw new SentEventsRefused("--events takes the number of events sent, 1 or more");
-  if (!text.endsWith("\n")) throw new SentEventsRefused("the events end mid-line, so the connection likely dropped. Nothing was written");
+  if (!Number.isSafeInteger(count) || count < 1) throw new Error("--events takes the number of events sent, 1 or more");
+  if (!text.endsWith("\n")) throw new Error("the events end mid-line, so the connection likely dropped. Nothing was written");
   const sent = text.slice(0, -1).split("\n");
-  if (sent.length !== count) throw new SentEventsRefused(`${sent.length} lines came, not the ${count} sent. Nothing was written`);
+  if (sent.length !== count) throw new Error(`${sent.length} lines came, not the ${count} sent. Nothing was written`);
   return sent.map((line, index) => {
     let event: unknown;
-    try { event = JSON.parse(line); } catch { throw new SentEventsRefused(`line ${index + 1} is not JSON. Nothing was written`); }
-    if (!validEvent(event)) throw new SentEventsRefused(`line ${index + 1} is not a decision ledger event. Nothing was written`);
+    try { event = JSON.parse(line); } catch { throw new Error(`line ${index + 1} is not JSON. Nothing was written`); }
+    if (!writableEvent(event)) throw new Error(`line ${index + 1} is not a whole decision ledger event. Nothing was written`);
     return event;
   });
 }
 
 const remoteFile = `"$HOME/${relativePath}"`;
 
-export class HubOutdated extends Error {}
-
-export const appendedLine = (count: number) => `appended ${count}`;
 export const ledgerBusyExit = 75;
-export const ledgerBusyLine = "decisions.lock busy";
-const said = (text: string, line: string) => text.split("\n").includes(line);
 const unknownAppend = ({ code, stdout, stderr }: SshResult) => (code === 1 && /\bUnknown command append\b/.test(stderr)) || (code === 2 && /^hedge: unknown command decision$/m.test(stdout));
+const answered = ({ code, stdout, stderr }: SshResult) => code === 1 || code === 2 ? (stderr.trim().split("\n").at(-1) || stdout.trim().split("\n")[0] || undefined) : undefined;
 
 function sshLedger(hub: string, ssh: Ssh): Ledger {
   const unreachable = ({ stderr }: SshResult) => new HubUnreachable(`hub ${hub} unreachable over SSH${stderr.trim() ? ` (${stderr.trim().split("\n").at(-1)})` : ""}`);
@@ -218,12 +247,12 @@ function sshLedger(hub: string, ssh: Ssh): Ledger {
     },
     append: async (...events) => {
       if (!events.length) return;
-      const invalid = events.findIndex((event) => !validEvent(event));
-      if (invalid >= 0) throw new Error(`event ${invalid + 1} is not a decision ledger event, so nothing was sent`);
       const result = await ssh(hub, hedgeOnHub(hub, ["decision", "append", "--events", String(events.length)]), lines(events));
-      if (result.code === 0 && said(result.stdout, appendedLine(events.length))) return;
-      if (result.code === ledgerBusyExit && said(result.stdout, ledgerBusyLine)) throw new LedgerBusy(`the hub ${hub} held decisions.lock for ${ledgerLockWaitMs / 1000} seconds, so nothing was written. Run the same command again`);
-      if (unknownAppend(result)) throw new HubOutdated(`the hub ${hub} runs a Hedge too old to take decision ledger appends, so nothing was written. Run hedge update on ${hub}, then run the same command again`);
+      if (result.code === 0) return;
+      if (result.code === ledgerBusyExit) throw new LedgerBusy(`the hub ${hub} held decisions.lock for ${ledgerLockWaitMs / 1000} seconds, so nothing was written. Run the same command again`);
+      if (unknownAppend(result)) throw new Error(`the hub ${hub} runs a Hedge too old to take decision ledger appends, so nothing was written. Run hedge update on ${hub}, then run the same command again`);
+      const answer = answered(result);
+      if (answer) throw new Error(`the hub ${hub} refused the append: ${answer.replace(/^hedge: /, "").replace(/\.$/, "")}. Fix that on ${hub}, then run the same command again`);
       throw unreachable(result);
     },
   };

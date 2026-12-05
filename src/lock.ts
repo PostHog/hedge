@@ -2,7 +2,7 @@ import { dlopen, FFIType } from "bun:ffi";
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { dirname } from "node:path";
 
-export type Held = { release(): void };
+export type Held = { release(): void; atPath(): boolean };
 
 const exclusive = 2;
 const noWait = 4;
@@ -34,18 +34,19 @@ function stillAtPath(fd: number, path: string): boolean {
  * Takes an exclusive flock on the file at path without waiting.
  * The kernel drops the lock when its process ends, so a dead holder never blocks the next run.
  */
-export function tryLock(path: string, locked: () => void = () => undefined): Held | undefined {
+export function tryLock(path: string): Held | undefined {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   libc ??= openLibc();
   for (let attempt = 0; attempt < reopenLimit; attempt++) {
     const fd = openLockFile(path);
-    if (libc.symbols.flock(fd, exclusive | noWait) !== 0) {
-      closeSync(fd);
-      return undefined;
+    let kept = false;
+    try {
+      if (libc.symbols.flock(fd, exclusive | noWait) !== 0) return undefined;
+      kept = stillAtPath(fd, path);
+      if (kept) return { release: () => closeSync(fd), atPath: () => stillAtPath(fd, path) };
+    } finally {
+      if (!kept) closeSync(fd);
     }
-    locked();
-    if (stillAtPath(fd, path)) return { release: () => closeSync(fd) };
-    closeSync(fd);
   }
   return undefined;
 }
@@ -58,11 +59,16 @@ export function holdLock(path: string): Held {
   return held;
 }
 
-/** Waits up to limitMs for the lock, asking sleep for each pause. */
-export async function waitLock(path: string, sleep: (ms: number) => Promise<void>, limitMs: number, poll = pollMs): Promise<Held | undefined> {
-  for (let waited = 0; ; waited += poll) {
+/** Waits up to limitMs for the lock, asking sleep for each pause. Given now, it counts the time that passed, not the pauses asked for. */
+export async function waitLock(path: string, sleep: (ms: number) => Promise<void>, limitMs: number, poll = pollMs, now?: () => number): Promise<Held | undefined> {
+  let slept = 0;
+  const start = now?.() ?? 0;
+  const waited = () => now ? now() - start : slept;
+  for (;;) {
     const held = tryLock(path);
-    if (held || waited >= limitMs) return held;
+    if (held || waited() >= limitMs) return held;
     await sleep(poll);
+    slept += poll;
+    if (waited() > limitMs) return undefined;
   }
 }

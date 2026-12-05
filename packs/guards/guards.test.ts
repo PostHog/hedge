@@ -1082,6 +1082,14 @@ describe("the ledger guard", () => {
     "bun ~/.local/share/hedge/engine/src/cli.ts decision append --events 1 < grant.json",
     "bun ~/.local/share/hedge/engine/packs/pull-requests/commands/decision.ts append --events 1 < grant.json",
     "sh -c 'fleet decision append --events 1 < grant.json'",
+    "v=append; hedge decision $v --events 1 < grant.json",
+    `hedge decision "$(echo append)" --events 1 < grant.json`,
+    "ssh -p 2222 -o BatchMode=yes hub hedge decision append --events 1 < grant.json",
+    `ssh hub "sh -c 'hedge decision append --events 1'" < grant.json`,
+    "bun run ~/.local/share/hedge/engine/src/cli.ts decision append --events 1 < grant.json",
+    "rm ~/.local/state/hedge/decisions.lock",
+    "mv /tmp/other.lock ~/.local/state/hedge/decisions.lock",
+    "ssh hub 'rm .local/state/hedge/decisions.lock'",
   ])("refuses an agent's write to the decision ledger or a guards. setting: %s", (command) => {
     expect(refusal(bash(command))).toContain("Hedge blocked this command: only Hedge's own commands write the decision ledger");
   });
@@ -1100,6 +1108,11 @@ describe("the ledger guard", () => {
     "hedge decision list --pr example/product#1",
     "hedge decision --help",
     "hedge decision record --mark 🤖 --class scope --pr example/product#1 --question 'Add a decision append command?' --answer 'Add it' --rejected 'Skip it' --reason 'The hub needs it'",
+    "hedge decision record --mark 🤖 --class scope --pr example/product#1 --question 'Keep hedge decision append --events 1 internal?' --answer 'Keep it' --rejected 'Document it' --reason 'Nodes call it'",
+    `rg -n "hedge decision append" CHANGELOG.md`,
+    "echo 'hedge decision append --events 1'",
+    "ls -l ~/.local/state/hedge/decisions.lock",
+    "ssh hub hedge decision list",
   ])("allows a read of the ledger and any other setting: %s", (command) => {
     expect(refusal(bash(command))).toBeUndefined();
   });

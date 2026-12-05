@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDirs } from "./testing/git.ts";
-import { tryLock, waitLock } from "./lock.ts";
+import { tryLock, waitLock, type Held } from "./lock.ts";
 
 const temp = tempDirs();
 afterEach(() => temp.cleanup());
@@ -15,48 +15,54 @@ test("a lock file that is a symlink is refused, and its target is never created"
   expect(existsSync(target)).toBe(false);
 });
 
-test("a lock file replaced after the flock is opened again, so the lock is on the file at the path", () => {
+test("a lock file replaced while held leaves its holder off the path, and the next caller locks the file now there", () => {
   const dir = temp.make("hedge-lock-");
   const path = join(dir, "held.lock");
-  let replaced = 0;
-  const held = tryLock(path, () => {
-    if (replaced++ > 0) return;
-    writeFileSync(join(dir, "replacement"), "");
-    renameSync(join(dir, "replacement"), path);
-  })!;
-  expect(held).toBeDefined();
-  expect(replaced).toBe(2);
+  const first = tryLock(path)!;
+  expect(first.atPath()).toBe(true);
   expect(tryLock(path)).toBeUndefined();
-  held.release();
-  const next = tryLock(path)!;
-  expect(next).toBeDefined();
-  next.release();
-});
 
-test("a lock file that keeps moving under each flock is not held", () => {
-  const dir = temp.make("hedge-lock-");
-  const path = join(dir, "held.lock");
-  let moves = 0;
-  const held = tryLock(path, () => {
-    moves++;
-    writeFileSync(join(dir, "replacement"), "");
-    renameSync(join(dir, "replacement"), path);
-  });
-  expect(held).toBeUndefined();
-  expect(moves).toBe(5);
+  writeFileSync(join(dir, "replacement"), "");
+  renameSync(join(dir, "replacement"), path);
+  expect(first.atPath()).toBe(false);
+  const second = tryLock(path)!;
+  expect(second.atPath()).toBe(true);
+  expect(tryLock(path)).toBeUndefined();
+  first.release();
+  second.release();
   tryLock(path)!.release();
 });
 
-test("waitLock takes the lock once its holder releases it, and gives up after its limit", async () => {
+function fakeClock(onSleep: (now: number) => void = () => {}) {
+  let now = 0;
+  return { now: () => now, sleep: async (ms: number) => { now += ms; onSleep(now); }, at: () => now };
+}
+
+test("waitLock takes the lock once its holder lets go before the limit", async () => {
   const path = join(temp.make("hedge-lock-"), "held.lock");
   const holder = tryLock(path)!;
-  const pauses: number[] = [];
-  const taken = await waitLock(path, async (ms) => { pauses.push(ms); if (pauses.length === 3) holder.release(); }, 1_000, 25);
+  const clock = fakeClock((now) => { if (now >= 60) holder.release(); });
+  const taken = await waitLock(path, clock.sleep, 1_000, 25, clock.now);
   expect(taken).toBeDefined();
-  expect(pauses).toEqual([25, 25, 25]);
-
-  const waits: number[] = [];
-  expect(await waitLock(path, async (ms) => { waits.push(ms); }, 100, 25)).toBeUndefined();
-  expect(waits).toEqual([25, 25, 25, 25]);
+  expect(clock.at()).toBeLessThan(1_000);
   taken!.release();
+});
+
+test("waitLock gives up at its limit while the lock stays held, and leaves the lock to its holder", async () => {
+  const path = join(temp.make("hedge-lock-"), "held.lock");
+  const holder = tryLock(path)!;
+  const clock = fakeClock();
+  expect(await waitLock(path, clock.sleep, 100, 25, clock.now)).toBeUndefined();
+  expect(clock.at()).toBeGreaterThanOrEqual(100);
+  expect(tryLock(path)).toBeUndefined();
+  holder.release();
+});
+
+test("waitLock that wakes past its limit gives up even when the holder let go meanwhile", async () => {
+  const path = join(temp.make("hedge-lock-"), "held.lock");
+  let holder: Held | undefined = tryLock(path)!;
+  let now = 0;
+  const late = async () => { now += 7_000; holder?.release(); holder = undefined; };
+  expect(await waitLock(path, late, 5_000, 25, () => now)).toBeUndefined();
+  tryLock(path)!.release();
 });

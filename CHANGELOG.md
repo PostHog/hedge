@@ -9,13 +9,22 @@
   appends from other machines over SSH take the same lock, so two appends
   never mix their lines. The ledger path and its rows do not change.
 - Other machines append through `hedge decision append` on the hub. The hub
-  checks each event it gets on stdin before it takes the lock. When the SSH
-  connection drops in the middle of the events, the hub writes nothing.
-- The hub syncs the ledger and its folder to disk before it answers.
+  checks each event it gets on stdin before it takes the lock, and refuses an
+  event with a missing or wrongly typed field. When the SSH connection drops
+  in the middle of the events, the hub writes nothing.
+- The hub syncs the ledger and its folder to disk, and each folder it made
+  for them, before it exits 0.
 - An append waits up to 5 seconds for the lock, then stops and writes
   nothing.
+- When the hub answers an append with an error, such as a failed sync, the
+  other machine shows that error. It no longer says that the hub is
+  unreachable.
 - A Hedge lock file that is a symlink is refused, and a lock file that was
-  replaced while Hedge locked it is opened again.
+  replaced while Hedge locked it is opened again. An append whose
+  `decisions.lock` was replaced while it held it writes nothing.
+- The guards pack refuses an agent's own `hedge decision append` and an
+  agent's change to `decisions.lock`. A search for the command, or a
+  decision that quotes it, still runs.
 - Update the hub first. A machine with this Hedge cannot append to a hub that
   runs an older Hedge: it says so and asks you to run `hedge update` on the
   hub. It never falls back to a raw write.

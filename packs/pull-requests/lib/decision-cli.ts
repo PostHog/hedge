@@ -6,14 +6,14 @@ import { readPullRequest, runIn } from "./pr-ci.ts";
 import { gapKind, refuseInstructionQuote, usedAnswer } from "./proof.ts";
 import { commandModes, t3Threads, type Modes, type ReadThreads } from "./mode.ts";
 import {
-  answerUse, appendedLine, appendUnder, LedgerBusy, ledgerBusyExit, ledgerBusyLine, type Sleep, sentEvents, withLedgerLock, sameThread, askClasses, gateOverride, keepOpenChoice, isMergeCard, keptOpen, keptOpenSince, mergeCardChoice, mergeCardCondition, mergeCardQuestion, overrideChoice, covers, decisionLine, fold, hubLedger, HubUnreachable, isUsers, live, messageKey, namesKind, namesPr, prRef, refText, thisMachine, tierOf,
+  answerUse, appendUnder, LedgerBusy, ledgerBusyExit, type LedgerClock, sentEvents, withLedgerLock, sameThread, askClasses, gateOverride, keepOpenChoice, isMergeCard, keptOpen, keptOpenSince, mergeCardChoice, mergeCardCondition, mergeCardQuestion, overrideChoice, covers, decisionLine, fold, hubLedger, HubUnreachable, isUsers, live, messageKey, namesKind, namesPr, prRef, refText, thisMachine, tierOf,
   type AnswerUse, type AskClass, type Decision, type DecisionState, type Env, type Ledger, type LedgerEvent, type PrRef, type Reversal, type Ssh, type UsersMark,
 } from "./decision-ledger.ts";
 
 export type DecisionContext = {
   home: string; cwd: string; env: Env; print: (text: string) => void; now?: () => Date;
   threadWords?: ThreadWords; ssh?: Ssh; pendingCard?: (thread: string) => Promise<boolean>; threads?: ReadThreads; modes?: Modes;
-  stdin?: () => Promise<string>; sleep?: Sleep;
+  stdin?: () => Promise<string>; clock?: LedgerClock;
 };
 
 export const modesOf = (context: DecisionContext): Modes => context.modes ?? commandModes(context.env, () => ledgerOf(context).read(), context.threads ?? t3Threads(context.home));
@@ -88,7 +88,7 @@ Send it as the lane's final message, and post it once on the lane's ticket or bo
 append runs on the machine that holds the ledger. Other machines run it there over SSH, and you do not run it yourself.
 It reads --events lines of ledger events as JSON on stdin and checks each one before it writes any. When one line
 is cut off or is not an event, it writes nothing. It writes them under the ledger's lock, decisions.lock, and syncs
-them to disk before it answers.`;
+them to disk before it exits 0. It exits 75 and writes nothing when another process holds the lock for 5 seconds.`;
 
 type Parsed = { options: Map<string, string>; lists: Map<string, string[]>; flags: Set<string>; positional: string[] };
 
@@ -483,13 +483,12 @@ async function appendSent(parsed: Parsed, context: DecisionContext) {
   if (remoteHub(context.home, context.env)) throw new Error("hedge decision append runs only on the machine that holds the decision ledger. Other commands reach it themselves");
   const count = Number(required(parsed, "--events"));
   const events = sentEvents(await (context.stdin ?? (() => Bun.stdin.text()))(), count);
-  try { await withLedgerLock(context.home, (held) => appendUnder(held, events), context.sleep); }
+  try { await withLedgerLock(context.home, (held) => appendUnder(held, events), context.clock); }
   catch (error) {
     if (!(error instanceof LedgerBusy)) throw error;
-    context.print(ledgerBusyLine);
+    context.print(error.message);
     return ledgerBusyExit;
   }
-  context.print(appendedLine(events.length));
   return 0;
 }
 

@@ -1,14 +1,14 @@
 import { expect } from "bun:test";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { gitEnv, template } from "../../../src/testing/git.ts";
 import { spawnAsync } from "../../../src/testing/spawn.ts";
 import { proofCommand, type ProofContext } from "./proof-cli.ts";
 import type { ThreadWord, ThreadWords } from "./proof-answers.ts";
 import type { Mode, ReadThreads } from "./mode.ts";
 import { decisionCommand } from "./decision-cli.ts";
-import { appendedLine, ledgerPath, type ModeGrant, type RepoGrant, type Ssh, type SshResult } from "./decision-ledger.ts";
+import { ledgerPath, type LedgerClock, type ModeGrant, type RepoGrant, type Ssh, type SshResult } from "./decision-ledger.ts";
 
 const fixtures: string[] = [];
 export const cleanFixtures = () => fixtures.splice(0).forEach((path) => rmSync(path, { recursive: true, force: true }));
@@ -396,25 +396,26 @@ export const ledgerDecisions = (pr: Checkout) => {
   return existsSync(path) ? readFileSync(path, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line).decision).filter(Boolean) : [];
 };
 
-type Hub = "up" | "down" | "runs an old Hedge" | "drops appends" | "loses the acknowledgement of appends" | "stalls on appends" | "stalls after it lands an append";
+type Hub = "up" | "down" | "runs an old Hedge" | "drops appends" | "fails to sync appends" | "loses the acknowledgement of appends" | "stalls on appends" | "stalls after it lands an append";
 const refused = { code: 255, stdout: "", stderr: "ssh: connect to host hedge-hub port 22: Connection refused\n" };
 export const oldHubAppend = { code: 1, stdout: "", stderr: "hedge: Unknown command append. Run hedge decision --help\n" };
+export const ancientHubAppend = { code: 2, stdout: "hedge: unknown command decision\n\nUsage: hedge <command>\n", stderr: "" };
 const sentCount = (command: string) => /\sdecision append --events (\d+)$/.exec(command)?.[1];
 const decisionEntry = join(import.meta.dir, "../commands/decision.ts");
 
-export function onFakeHub(command: string): string {
-  const count = sentCount(command);
-  return count === undefined ? command : `HEDGE_SETTINGS='{}' exec bun ${JSON.stringify(decisionEntry)} append --events ${count}`;
+export function withFakeEngine(hubHome: string) {
+  const launcher = join(hubHome, ".local/share/hedge/engine/hedge");
+  mkdirSync(dirname(launcher), { recursive: true });
+  writeFileSync(launcher, `[ "$1 $2" = "decision append" ] || { echo "hedge: this hub stand-in runs only decision append" >&2; exit 2; }\nshift 2\nHEDGE_SETTINGS='{}' exec bun ${JSON.stringify(decisionEntry)} append "$@"\n`);
+  return hubHome;
 }
 
-export const ancientHubAppend = { code: 2, stdout: "hedge: unknown command decision\n\nUsage: hedge <command>\n", stderr: "" };
-
-export async function servedAppend(home: string, command: string, stdin: string, sleep?: (ms: number) => Promise<void>): Promise<SshResult> {
+export async function servedAppend(home: string, command: string, stdin: string, clock?: LedgerClock): Promise<SshResult> {
   const count = sentCount(command);
   if (count === undefined) return { code: 127, stdout: "", stderr: `not a hedge decision append: ${command}\n` };
   const printed: string[] = [];
   try {
-    const code = await decisionCommand(["append", "--events", count], { home, cwd: home, env: { HOME: home, HEDGE_SETTINGS: "{}" }, print: (line) => printed.push(`${line}\n`), stdin: async () => stdin, ...sleep ? { sleep } : {} });
+    const code = await decisionCommand(["append", "--events", count], { home, cwd: home, env: { HOME: home, HEDGE_SETTINGS: "{}" }, print: (line) => printed.push(`${line}\n`), stdin: async () => stdin, ...clock ? { clock } : {} });
     return { code, stdout: printed.join(""), stderr: "" };
   } catch (error) {
     return { code: 1, stdout: printed.join(""), stderr: `hedge: ${(error as Error).message}\n` };
@@ -441,13 +442,14 @@ export function hubAt(pr: Checkout, hub: Hub | boolean = "up") {
     hosts.push(host);
     if (state.hub === "down") return refused;
     if (state.hub === "runs an old Hedge" && stdin !== undefined) return oldHubAppend;
-    if (state.hub === "drops appends" && stdin !== undefined) return { code: 0, stdout: `${appendedLine(Number(sentCount(command)))}\n`, stderr: "" };
+    if (state.hub === "drops appends" && stdin !== undefined) return { code: 0, stdout: "", stderr: "" };
     if (state.hub === "stalls on appends" && stdin !== undefined) return stall();
     const { stdout, stderr, code } = stdin !== undefined && sentCount(command) !== undefined ? await servedAppend(remote, command, stdin) : await shell(command, remote, stdin);
     if (stdin !== undefined) state.afterAppend?.();
     if (stdin === undefined) state.afterRead?.();
     if (state.hub === "stalls after it lands an append" && stdin !== undefined) return stall();
     if (state.hub === "loses the acknowledgement of appends" && stdin !== undefined) return refused;
+    if (state.hub === "fails to sync appends" && stdin !== undefined && code === 0) return { code: 1, stdout: "", stderr: "hedge: EIO: i/o error, fsync\n" };
     return { code, stdout, stderr };
   };
   return { remote, hosts, state, appendStalled, releaseAppends };
