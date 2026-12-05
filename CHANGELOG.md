@@ -13,8 +13,7 @@
 - A Mac that already has a Coder tunnel keeps it. To move it, run
   `hedge hub-tunnel remove`, then `hedge hub-tunnel install`.
 - The hub's SSH tunnels, peer links, disk watch, Coder grants, cost and
-  dream reads, T3 thread balancing, and once-per-Hedge items leave out each
-  Mac member.
+  dream reads, and once-per-Hedge items leave out each Mac member.
 
 ### Mode full confirms its last fixes with up to 2 more reads
 

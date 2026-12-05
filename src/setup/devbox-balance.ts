@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { readFile, realpath, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { MachineFile, Os } from "../pack/types.ts";
-import { linuxMembers, loadProfile, saveMachine } from "../profile/profile.ts";
+import { loadProfile, saveMachine } from "../profile/profile.ts";
 import type { Machine } from "./commands.ts";
 import { boxEnvironmentId, validEnvironmentId } from "./devbox.ts";
 import type { Terminal } from "./terminal.ts";
@@ -15,43 +15,31 @@ const normal = 50;
 const manualOnly = 0;
 const manualSteps = "In T3 Code, open Settings → Environments → Load balancing, turn it on, and set this Mac to Manual only. Set the hub to Manual only too, unless your profile lists it as a devbox.";
 
-/** T3 Code on the Mac starts new threads on the members of the profile: the hub when it is no member, and the Mac itself until someone sets it, go to Manual only. A weight already set stays, so a node someone drains keeps draining. Another Mac member always goes to Manual only, since it sleeps, even when Hedge leaves the rest alone. Hedge changes nothing unless it knows the ids of the Mac and the hub, so neither takes threads by T3's default. */
+/** T3 Code on the Mac starts new threads on the members of the profile: the hub when it is no member, and the Mac itself until someone sets it, go to Manual only. A weight already set stays, so a node someone drains keeps draining. Hedge changes nothing unless it knows the ids of the Mac and the hub, so neither takes threads by T3's default. */
 export async function balanceThreads(context: BalanceContext) {
   const { terminal, machineFile } = context;
   if (context.plan.os !== "darwin" || !machineFile.profileDir) return;
-  const profile = await loadProfile(machineFile.profileDir);
-  const { hub, devboxes = [] } = profile;
-  const nodes = linuxMembers(profile).filter((host) => host !== machineFile.name);
-  const macs = devboxes.filter((host) => host !== machineFile.name && !linuxMembers(profile).includes(host));
-  const stay = "· New threads stay on this Mac until a node runs. Add one with hedge machine add <ssh host>.";
-  if (!nodes.length && !macs.length) return terminal.print(stay);
+  const { hub, devboxes = [] } = await loadProfile(machineFile.profileDir);
+  const nodes = devboxes.filter((host) => host !== machineFile.name);
+  if (!nodes.length) return terminal.print("· New threads stay on this Mac until a node runs. Add one with hedge machine add <ssh host>.");
   const userdata = join(context.home, ".t3", "userdata");
   const path = settingsPath(context.home);
   if (!existsSync(userdata)) return terminal.print(`· T3 Code has not run on this Mac yet. Once it has, ${manualSteps}`);
-  const ids = await environmentIds(context, [...new Set([...nodes, ...macs, ...(hub ? [hub] : [])])].filter((host) => host !== machineFile.name));
+  const ids = await environmentIds(context, [...new Set([...devboxes, ...(hub ? [hub] : [])])].filter((host) => host !== machineFile.name));
   const here = validEnvironmentId(await readFile(join(userdata, "environment-id"), "utf8").catch(() => ""));
+  if (!here) return terminal.print(`· Hedge cannot read T3 Code's id on this Mac, so it left load balancing alone. ${manualSteps}`);
   const hubId = hub === undefined || hub === machineFile.name ? undefined : ids.get(hub);
-  const hubUnknown = hub !== undefined && hub !== machineFile.name && !hubId;
-  const balancing = nodes.length > 0 && here !== undefined && !hubUnknown;
+  if (hub !== undefined && hub !== machineFile.name && !hubId) return terminal.print(`· Hedge cannot reach T3 Code on the hub, ${hub}, so it left load balancing alone. ${manualSteps}`);
   const document = await readDocument(path);
   if (!document) return terminal.print(`· Hedge cannot read ${path}, so it left it alone. ${manualSteps}`);
   const weights: Weights = { ...document.weights };
-  for (const host of macs) {
+  weights[here] ??= manualOnly;
+  for (const host of nodes) {
     const id = ids.get(host);
-    if (id) weights[id] = manualOnly;
+    if (id) weights[id] ??= normal;
   }
-  if (balancing && here) {
-    weights[here] ??= manualOnly;
-    for (const host of nodes) {
-      const id = ids.get(host);
-      if (id) weights[id] ??= normal;
-    }
-    if (hubId && !devboxes.includes(hub!)) weights[hubId] ??= manualOnly;
-  }
-  if (balancing || macs.length) await writeDocument(path, document.with({ ...(balancing ? { loadBalancingEnabled: true } : {}), loadBalancingWeights: weights }));
-  if (!nodes.length) return terminal.print(stay);
-  if (!here) return terminal.print(`· Hedge cannot read T3 Code's id on this Mac, so it left load balancing alone. ${manualSteps}`);
-  if (hubUnknown) return terminal.print(`· Hedge cannot reach T3 Code on the hub, ${hub}, so it left load balancing alone. ${manualSteps}`);
+  if (hubId && !devboxes.includes(hub!)) weights[hubId] ??= manualOnly;
+  await writeDocument(path, document.with({ loadBalancingEnabled: true, loadBalancingWeights: weights }));
   const share = (id: string | undefined) => (id === undefined ? normal : (weights[id] ?? normal)) > 0;
   const taking = [...nodes.filter((host) => share(ids.get(host))), ...(share(here) ? ["this Mac"] : [])];
   terminal.print(taking.length ? `✓ T3 Code on this Mac starts new threads on ${taking.join(" and ")}. Quit and reopen T3 Code so it reads this.` : `· Every node is set to Manual only in T3 Code on this Mac, so new threads start where you choose. ${manualSteps}`);
