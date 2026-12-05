@@ -364,8 +364,8 @@ export async function decideAlone(input: AgentDecision, context: DecisionContext
 
 async function refuseOutsideFull(prs: PrRef[], context: DecisionContext & { modes: Modes }) {
   for (const ref of prs) {
-    const { mode } = await context.modes(ref.repository);
-    if (mode !== "full") throw new Error(`${refText(ref)}: the thread runs in mode ${mode} (hedge mode show), and an agent overrides the merge gate only in a thread that runs in mode full. Ask the user with your question tool, naming the PR and its full head sha, with the options "${overrideChoice}" and "Keep the gate closed", and record their answer with \`${usersOverride(refText(ref))}\``);
+    const { mode, repo } = await context.modes(ref.repository);
+    if (mode !== "full" || repo !== undefined) throw new Error(`${refText(ref)}: the thread runs in mode ${mode}${repo === undefined ? "" : " from a repository grant"} (hedge mode show), and an agent overrides the merge gate only in a thread that the user granted mode full, its own grant or one it inherits. Ask the user with your question tool, naming the PR and its full head sha, with the options "${overrideChoice}" and "Keep the gate closed", and record their answer with \`${usersOverride(refText(ref))}\``);
   }
 }
 
@@ -375,10 +375,9 @@ async function checkTrail(input: AgentDecision, thread: string, context: Decisio
   const run = runIn(context.cwd, context.env);
   const onGithub = readPullRequest(head, run).head;
   if (onGithub !== head.commit) throw new Error(`${refText(head)} is at ${onGithub} on GitHub, not ${head.commit}: a gate override covers the PR's current head only`);
-  const ci = ciOf(context.home, head, run, context.now?.() ?? new Date(), context.env);
-  if (ci.state !== "green") throw new Error(`${refText(head)}: CI is not green at the head ${head.commit} (${ci.state}: ${ci.detail}). An agent overrides the merge gate only over green CI`);
-  const problem = await trailProblem(head, thread, input.link, t3OverrideTrail(context.home, context.threads, context.finalAnswer));
-  if (problem) throw new Error(`${refText(head)}: the gate override has no independent check at the head: ${problem}`);
+  const ci = (identity: typeof head) => ciOf(context.home, identity, run, context.now?.() ?? new Date(), context.env);
+  const problem = await trailProblem(head, thread, input.link, t3OverrideTrail(context.home, ci, context.threads, context.finalAnswer));
+  if (problem) throw new Error(`${refText(head)}: the gate override has no trail the merge gate accepts: ${problem}`);
 }
 
 async function record(parsed: Parsed, context: DecisionContext, ledger: Ledger) {

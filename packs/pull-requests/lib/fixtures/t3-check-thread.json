@@ -110,7 +110,7 @@
     "type": "assistant_message",
     "phase": "final_answer",
     "messageId": "message:provider:codex:native-item:msg_0123456789abcdef",
-    "text": "No blocker or major at HEAD_SHA. Checked HEAD_SHA.",
+    "text": "No blocker or major at HEAD_SHA.\n\nApprove HEAD_SHA",
     "streaming": false
    }
   }

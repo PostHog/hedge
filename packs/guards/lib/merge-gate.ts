@@ -6,6 +6,7 @@ import { isTextList, latestGateResult, type GateResult } from "../../pull-reques
 import { grantFor, grantOf, noGrant, NoMode, t3Threads, threadMode, type Mode, type ReadThreads, type ResolvedMode } from "../../pull-requests/lib/mode.ts";
 import { normalized } from "../../pull-requests/lib/proof-answers.ts";
 import { t3FinalAnswer, t3OverrideTrail, trailProblem, type FinalAnswer } from "../../pull-requests/lib/gate-override.ts";
+import { ciOf, type Run } from "../../pull-requests/lib/pr-ci.ts";
 import { answeredCap } from "../../base/lib/t3/index.ts";
 import { endpointOf, fieldName, ghGroups, inOrder, parseGh, values, type Gh } from "./gh.ts";
 import { aliasesIn, githubSlug, operandsOf, stackArgs } from "./git.ts";
@@ -520,6 +521,9 @@ async function agentOverrideIn(decisions: DecisionState[], layer: Layer, mode: M
   if (!ours.length) return `${named} counts only in thread ${recorded.map((decision) => decision.where.thread).join(", ")}, which recorded it, not in this thread`;
   const grants = await io.grants?.(layer.repository, events) ?? { repository: noGrant };
   if (mode !== "full" || grants.granted !== "full") return `${named} counts only while thread ${io.thread} runs in mode full, and it runs in mode ${mode === "full" ? grants.granted ?? grants.repository.mode : mode}`;
+  const held = decisions.flatMap((decision) => { const since = heldSince(decision, layer); return since === undefined ? [] : [{ id: decision.id, since }]; }).sort((a, b) => a.since - b.since).at(-1);
+  const hold = held && !decisions.some((decision) => mergeCardAt(decision, layer) && askedIn(decision, io.thread) && Date.parse(decision.at) > held.since) ? held : undefined;
+  if (hold) return `${named} does not count: the person chose "${keepOpenChoice}" (${hold.id}), and only their newer "${mergeCardChoice}" lifts that`;
   const pull = await io.pull(layer.repository, layer.pr);
   if (pull && isDream(pull) && grants.own !== "full") return `${named} does not count on a dream PR unless the person granted thread ${io.thread} mode full itself, not by inheritance`;
   if (!io.overrideTrail) return `the merge gate cannot read the check thread of ${named}`;
@@ -758,6 +762,11 @@ export async function beforeDeadline(check: () => Promise<string | undefined>, d
   catch (error) { return `Hedge blocked this merge: the merge gate failed (${(error as Error).message}).`; }
 }
 
+const boundedRun = (env: Env): Run => (command) => {
+  const child = Bun.spawnSync(command, { env: { ...process.env, ...env, GH_PAGER: "cat" } as Record<string, string>, stdout: "pipe", stderr: "pipe", timeout: 8_000 });
+  return { code: child.exitCode ?? 1, stdout: child.stdout.toString(), stderr: child.stderr.toString() };
+};
+
 export function realGateIO(home: string, env: Env, threads: ReadThreads = t3Threads(home), finalAnswer: FinalAnswer = t3FinalAnswer(home)): GateIO {
   const thread = env.T3CODE_THREAD_ID || undefined;
   let own: Promise<ResolvedMode | undefined> | undefined;
@@ -798,7 +807,7 @@ export function realGateIO(home: string, env: Env, threads: ReadThreads = t3Thre
       repository: threadMode(undefined, { events }).of(repository),
     }),
     login: async () => (await (login ??= api("user")) as { login?: string } | undefined)?.login,
-    overrideTrail: (decision, { repository, pr, head }) => trailProblem({ repository, pr, commit: head }, decision.where.thread, decision.where.link, t3OverrideTrail(home, threads, finalAnswer)),
+    overrideTrail: (decision, { repository, pr, head }) => trailProblem({ repository, pr, commit: head }, decision.where.thread, decision.where.link, t3OverrideTrail(home, (identity) => ciOf(home, identity, boundedRun(env), new Date(), env), threads, finalAnswer)),
     thread,
   };
 }
