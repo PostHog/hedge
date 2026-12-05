@@ -490,9 +490,9 @@ command only once step 7 has named the hub.
 
 | Pack | What it does | Offer it | Setup note |
 | --- | --- | --- | --- |
-| `pull-requests` | Every change passes proof, a second-model review and a QA swarm before it merges, and a nightly loop you turn on improves one area. | Always | None |
+| `pull-requests` | Every change passes proof, a second-model review and a QA swarm before it merges, and a nightly loop you turn on improves one area. | Always | `packs/pull-requests/SETUP.md` |
 | `orchestration` | Type /build and say what you want: small work goes straight to a pull request, big work becomes a map whose open scope and architecture follow your mode before building on its own, and side work gets its own thread. | Always | `packs/orchestration/SETUP.md` |
-| `communication` | Agents write in your voice, give short updates, and share plans and previews as links. | Always | None |
+| `communication` | Agents write in your voice, give short updates, and share plans and previews as links. | Always | `packs/communication/SETUP.md` |
 | `integrations` | Claude Code and Codex get the official GitHub, Context7, and Convex plugins, and Claude can hand work to Codex. | Always | `packs/integrations/SETUP.md` |
 | `memory` | One private repo holds what your agents learn and what you save, and every box reads it. | Always | `packs/memory/SETUP.md` |
 | `guards` | Hooks stop an agent's shell commands from running network code, using GitHub outside your owners, or pushing past review. | Always | `packs/guards/SETUP.md` |
@@ -1225,6 +1225,15 @@ each one as it is written, under its title, and give none twice. When the
 install ends before the explainers do, give the rest before Mac 5, and
 **Packs** before Mac 4. With no pick, show no lesson, and say only what the
 step does and whether it runs once.
+
+When they picked Packs, the pack explainers come next in the same queue,
+after the explainers above that they picked: for each pack the person
+picks, in the order of the step 6 table, the section "What this pack does
+for you" at the end of its setup note, as it is written, under the pack's
+name. Start them at the first wait after the pick, in Mac 5 or Linux 6,
+and give the ones left when setup ends before the hand over. For a hub pack picked in Linux 7, give its section while its
+`hedge packs` command runs. Send each one with `send_to_user`, or in the
+final message of your turn, as "While something runs" says for the video.
 
 #### Hedge: the setup around your agents
 

@@ -29,3 +29,12 @@ Codex is not signed in and the plugin is not installed yet. Say why when
 you relay it. With `github=off`, and
 Convex off as it starts, Codex has no plugin to install, and the line does
 not show.
+
+## What this pack does for you
+
+With `github` on, agents work with GitHub directly. They read your issues
+and pull requests, and change them as far as the GitHub sign-in allows. With
+Context7 on, they look up current library docs before they write code, so
+they use today's API. With both AI plans and `codex-bridge` on, Claude can
+hand a task or a review to Codex. Each plugin signs in once on each machine,
+and `hedge doctor` says how.

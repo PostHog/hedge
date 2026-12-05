@@ -1028,4 +1028,34 @@ describe("the Mac path of the agent setup guide", () => {
     expect(titles.toSorted()).toEqual(["Hedge", "Packs", "T3 Code", "Your profile"]);
     for (const number of [3, 5]) expect(words(macStep(macPath().match(new RegExp(`### (Mac ${number}\\. [^\\n]+)`))![1]!))).toContain('"Mac: while something runs"');
   });
+
+  test("ends the setup note of every pack setup can turn on with the short explainer that the Mac path's waits name", async () => {
+    const heading = `\n## ${words(macStep("Mac: while something runs")).match(/the section "([^"]+)" at the end of its setup note/)![1]}\n`;
+    const explainers = packRows().map(({ name }) => {
+      const path = join(root, "packs", name, "SETUP.md");
+      const note = existsSync(path) ? readFileSync(path, "utf8") : "";
+      const text = note.includes(heading) ? note.slice(note.indexOf(heading) + heading.length) : "";
+      return { name, sections: note.split(heading).length - 1, last: !text.includes("\n#"), code: text.includes("```"), words: text.split(/\s+/).filter(Boolean).length, design: /\b(modes?|autonomy|standing orders?|brake|arbiter|council|bloat judge)\b/i.test(text) };
+    });
+    const turnedOn = (await loadPacks(root)).map(({ manifest }) => manifest.name).filter((name) => name !== "base");
+    expect(explainers.map(({ name }) => name).toSorted()).toEqual(turnedOn.toSorted());
+    expect(explainers.filter((item) => item.sections !== 1 || !item.last || item.code || item.words < 20 || item.words > 90 || item.design)).toEqual([]);
+  });
+
+  test("an explainer promises only what its pack does: a private preview link, a refusal for a risky command only, and the nightly loop only with what its workflow needs", () => {
+    const heading = `\n## ${words(macStep("Mac: while something runs")).match(/the section "([^"]+)" at the end of its setup note/)![1]}\n`;
+    const explainer = (name: string) => words(readFileSync(join(root, "packs", name, "SETUP.md"), "utf8").split(heading)[1]!);
+    const sentences = (text: string, word: RegExp) => text.split(/(?<=\.) /).filter((line) => word.test(line));
+    const each = (lines: string[], claim: RegExp) => lines.length > 0 && lines.every((line) => claim.test(line));
+    const loop = JSON.parse(readFileSync(join(root, "packs/pull-requests/pack.json"), "utf8")).workflows.find((workflow: { id: string }) => workflow.id === "quality-loop");
+    const presets = JSON.parse(readFileSync(join(root, "presets.json"), "utf8")) as Array<{ name: string; workflows?: Record<string, boolean> }>;
+    const loopText = sentences(explainer("pull-requests"), /loop|Mac|Everything/).join(" ");
+    expect({
+      preview: each(sentences(explainer("communication"), /preview/), /private/),
+      injection: each(sentences(explainer("guards"), /injection/), /risky command/),
+      loopNeeds: loop.needs.length > 0 && loop.needs.every((need: string) => loopText.includes(`needs an ${need}`)),
+      notOnMacAlone: /a Mac alone does not run it/.test(loopText),
+      loopPresets: presets.filter((preset) => preset.workflows?.["quality-loop"]).every((preset) => loopText.includes(preset.name)),
+    }).toEqual({ preview: true, injection: true, loopNeeds: true, notOnMacAlone: true, loopPresets: true });
+  });
 });

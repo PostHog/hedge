@@ -62,3 +62,9 @@ the same name. Hedge writes MCP servers at user scope only, so
 sits inside the one `hedge-hub` entry, so the local entry does not replace
 it: both stay. Say in the repo's `CLAUDE.md` which server Claude uses
 there.
+
+## What this pack does for you
+
+MCP servers give agents tools, such as your issue tracker or your docs. The
+hub signs in to each one once. Agents on every machine reach them through
+the hub. So you sign in once, not on each machine.
