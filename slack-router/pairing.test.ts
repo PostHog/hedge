@@ -408,19 +408,19 @@ describe("the exchange with Slack", () => {
     const one = router();
     const keys = await createHubKeys();
     const hub = await TestHub.connect(one.router.url, { ...keys, encryptionKey: toBase64Url(new Uint8Array([...fromBase64Url(keys.encryptionKey), 0])) });
-    const frameOrClose = () => hub.next().catch(async () => ({ type: "closed", close: await hub.closed }) as const);
+    const frameOrClose = () => hub.next().then((frame) => ({ frame }), async () => ({ closed: await hub.closed }));
     hub.send({ type: "hello", register: { signingKey: hub.keys.signingKey, encryptionKey: hub.keys.encryptionKey, label: "laptop" } });
-    const challenge = await frameOrClose();
-    if (challenge.type === "challenge") hub.send({ type: "proof", signature: await signNonce(hub.keys, challenge.nonce) });
-    const registered = challenge.type === "challenge" ? await frameOrClose() : challenge;
+    const first = await frameOrClose();
+    if ("frame" in first && first.frame.type === "challenge") hub.send({ type: "proof", signature: await signNonce(hub.keys, first.frame.nonce) });
+    const registered = "frame" in first && first.frame.type === "challenge" ? await frameOrClose() : first;
     const signInOutcome = async (signInUrl: string) => {
       const { page, code } = await signIn(one, new URL(signInUrl).searchParams.get("state") ?? "");
       const frame = await hub.next();
       one.clock.advance(60 * 60_000);
       return { refusedAt: "sign-in", status: page.status, code, frame, signIns: JSON.parse(one.logs[0] ?? "{}").signIns };
     };
-    const outcome = registered.type === "registered" ? await signInOutcome(registered.signInUrl) : { refusedAt: "registration", ...registered };
-    const refusals: unknown[] = [{ refusedAt: "registration", type: "closed", close: { code: 1008, reason: "protocol" } }, { refusedAt: "sign-in", status: 400, code: "", frame: { type: "code-refused", triesLeft: 0 }, signIns: { unsealable: 1 } }];
+    const outcome = "frame" in registered && registered.frame.type === "registered" ? await signInOutcome(registered.frame.signInUrl) : { refusedAt: "registration", ...registered };
+    const refusals: unknown[] = [{ refusedAt: "registration", closed: { code: 1008, reason: "protocol" } }, { refusedAt: "sign-in", status: 400, code: "", frame: { type: "code-refused", triesLeft: 0 }, signIns: { unsealable: 1 } }];
     expect(refusals).toContainEqual(outcome);
   });
 
