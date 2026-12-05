@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, readdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkout, cleanFixtures, fakeModel, graded, inMode, settings, type Checkout } from "./proof-testing.ts";
 import { spawnAsync } from "../../../src/testing/spawn.ts";
@@ -320,6 +320,9 @@ test("in mode full at the ceiling, when the gate fails only because HEAD is not 
   const { pr, reviewer, base } = await atFullCeiling();
   const gate = await pr.hedge("gate").then((run) => run, (error: Error) => ({ code: 1, output: error.message }));
   expect(gate.output).toContain("review: HEAD not reviewed");
+  pr.githubHead(base);
+  expect(await refusal(pr.hedge("review", "--scope", "final", "--base", base, "--agent", "confirm unpushed"))).toContain(confirmationsLeft(2));
+  pr.githubHead(undefined);
 
   const first = await confirm(pr, base, "confirmed 1");
   expect(reviewer.prompts().at(-1)).toContain("This is a post-budget narrow final read: the diff holds only the fixes since the latest reviewed commit.");
@@ -341,7 +344,8 @@ test("in mode full a confirmation read whose reviewer failed is dropped on the n
   reviewer.answer(clean);
   await pr.commit("feature.ts", "greet on a new head\n");
   const second = await confirm(pr, base, "confirmed 2");
-  expect(readdirSync(join(pr.pullRequest, "reviews", "dropped")).map((entry) => /^final-\d+/.exec(entry)![0])).toEqual(["final-5"]);
+  expect((await pr.hedge("show")).output).toContain("final read 5 on ");
+  expect((await pr.hedge("gate").then((run) => run.output, (error: Error) => error.message))).toMatch(/review: final read 5 on [0-9a-f]{7} dropped at /);
 
   const refused = await refusal(pr.hedge("review", "--scope", "final", "--base", second, "--agent", "confirm 3"));
   expect(refused).toContain(confirmationsSpent);
@@ -416,4 +420,17 @@ test("in mode full with candidate gating on, a HEAD without its candidate mark g
   expect(await refusal(pr.hedge("review", "--scope", "final", "--base", base, "--agent", "confirm"))).toContain(confirmationsLeft(2));
   expect((await pr.hedge("candidate")).code).toBe(0);
   expect((await pr.hedge("review", "--scope", "final", "--base", base, "--agent", "confirm")).code).toBe(0);
+});
+
+test("in mode full an unfinished confirmation read is checked again before it retries, and keeps its charge when HEAD no longer qualifies", async () => {
+  const { pr, reviewer, base } = await atFullCeiling();
+  const answering = pr.env.HEDGE_PROOF_REVIEWER;
+  pr.env.HEDGE_PROOF_REVIEWER = "cat >/dev/null; echo 'the reviewer stopped' >&2; exit 1";
+  expect(await refusal(pr.hedge("review", "--scope", "final", "--base", base, "--agent", "confirm 1"))).toContain("gave no findings");
+  pr.env.HEDGE_PROOF_REVIEWER = answering;
+  reviewer.answer(clean);
+  pr.ci([{ name: "test", bucket: "fail" }]);
+  expect(await refusal(pr.hedge("review", "--scope", "final", "--base", base, "--agent", "confirm 1"))).toContain("is a confirmation read, and HEAD no longer qualifies for one");
+  pr.ci([{ name: "test", bucket: "pass" }]);
+  expect((await pr.hedge("review", "--scope", "final", "--base", base, "--agent", "confirm 1")).code).toBe(0);
 });

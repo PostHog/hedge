@@ -10,7 +10,7 @@
   They run only while `hedge proof gate` fails on nothing but "HEAD not
   reviewed", with pending CI allowed.
 - A dropped confirmation read still counts, so a new HEAD does not refill
-  them. The three-failing-reads cut still applies, and no full or fixes
+  them. A retry of an unfinished one checks again first. The three-failing-reads cut still applies, and no full or fixes
   panel runs past the ceiling.
 - Only `hedge proof review` runs one: `review-start` and `review-finish`
   refuse it. With candidate gating on, HEAD needs its candidate mark.
