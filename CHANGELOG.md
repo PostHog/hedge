@@ -9,15 +9,20 @@
   with `--question`, `--answer`, `--rejected` and `--reason`. Before, only the
   user's 👤 answer lifted a failed `hedge proof gate`, so a mode full thread
   parked the pull request.
-- `record` takes the override only at the pull request's head on GitHub, over
-  green CI, and with a check thread that this thread started, that runs the
-  model family that did not write the pull request, and whose final answer
-  names the full head. Modes auto and supervised refuse it and name the 👤
-  route.
+- `record` takes the override only in a thread the user granted mode full,
+  its own grant or one it inherits, at the pull request's head on GitHub,
+  over green CI, and with a check thread that this thread started itself,
+  whose final answer comes from the model family that did not write the pull
+  request and ends with `Approve <owner/repo>#<n> at <full head sha>`. Modes
+  auto and supervised, and a repository grant alone, refuse it and name the
+  👤 route.
 - The merge hook counts the 🤖 override only at its head, only in the thread
-  that recorded it, and only while that thread runs in mode full. It reads
-  the check thread again. On a dream pull request it counts only in a thread
-  the user granted mode full itself. A push leaves it behind.
+  that recorded it, only while that thread's grant is mode full, and only
+  after `hedge proof gate` ran and failed at that head. It reads the check
+  thread and CI again. A proof the user keeps owed, or their "Keep it open",
+  still holds the pull request. On a dream pull request the override counts
+  only in a thread the user granted mode full itself. A push leaves it
+  behind. A merge card at that head counts the override as the gate pass.
 - Decision lines in `hedge decision list`, `hedge decision report`, and the
   proof receipt name the override, its head, and its check thread. The
   mode-full skill says when to override the gate instead of parking.

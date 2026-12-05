@@ -41,11 +41,14 @@ hedge proof gap before you ask, since a judge gap counts only answers given afte
 what must stay true at HEAD; the judge checks it. Classes: ${askClasses.join(", ")}.
 With --class merge --kind ${gateOverride} and --condition '<full head sha>: <incident and why>', the user's 👤 answer
 lets the merge gate pass that one PR at that head without a hedge proof gate pass; a push leaves it behind. In a
-thread that runs in mode full, the agent records it itself with --mark 🤖, --condition '<full head sha>: <why>' and
---link with the T3 thread of an independent check: a thread this thread started, on the model family that did not
-write the PR, whose final answer names the full head. Record it only at the PR's head on GitHub and over green CI.
-The merge gate counts a 🤖 override only at its head, only in the thread that recorded it, and only while that
-thread runs in mode full; it reads the check thread again. Modes auto and supervised refuse it: ask the user. With --class merge and --condition '<full head sha>: merge card', the user's 👤 choice of "${mergeCardChoice}"
+thread the user granted mode full, its own grant or one it inherits, the agent records it itself with --mark 🤖,
+--condition '<full head sha>: <why>' and --link with the T3 thread of an independent check: a thread this thread
+started itself, whose final answer comes from the model family that did not write the PR and has the line
+"Approve <owner/repo>#<n> at <full head sha>". Record it only at the PR's head on GitHub and over green CI. The
+merge gate counts a 🤖 override only at its head, only in the thread that recorded it, only while that thread's
+grant is mode full, and only after hedge proof gate ran and failed there; it reads the check thread and CI again,
+and a proof the user keeps owed or their "Keep it open" still holds the PR. Modes auto and supervised, and a
+repository grant alone, refuse it: ask the user. With --class merge and --condition '<full head sha>: merge card', the user's 👤 choice of "${mergeCardChoice}"
 on a merge card, which asks exactly "Merge [<owner/repo>#<n>](https://github.com/<owner/repo>/pull/<n>) at <full head sha>?",
 lifts the hold on each gap an agent accepted that the card adds as " An agent accepted <decisions>.", each named as the
 hook's refusal does, its id with every proof kind it accepts, such as d-1a2b3c4d for live-run/prod-shape. It lifts the hold only in the T3 thread that asked it, so record it there, and merge
