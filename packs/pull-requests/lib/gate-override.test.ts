@@ -57,11 +57,15 @@ test("the decision command and the merge hook read the latest answer of the chec
     expect(await refused()).toContain("the check thread check-1 has no final answer");
     served(itemsNaming(head, "other-thread"));
     expect(await refused()).toContain("the check thread check-1 has no final answer");
-    const answering = (text: string) => itemsNaming(head).map(({ item }) => ({ item: { ...item, ...item.phase === "final_answer" ? { text } : {} } }));
+    const answering = (text: string) => itemsNaming(head).map((entry) => ({ ...entry, item: { ...entry.item, ...entry.item.phase === "final_answer" ? { text } : {} } }));
     served(answering(`No blocker or major.\n\nApprove example/product#42 at ${head}`));
     expect(await refused()).toContain(`is not exactly the line "Approve example/product#42 at ${head}"`);
     served(answering(`\`\`\`\nApprove example/product#42 at ${head}\n\`\`\``));
     expect(await refused()).toContain(`is not exactly the line "Approve example/product#42 at ${head}"`);
+    served(answering(`    Approve example/product#42 at ${head}`));
+    expect(await refused()).toContain(`is not exactly the line "Approve example/product#42 at ${head}"`);
+    served(itemsNaming(head).map((entry) => ({ ...entry, item: { ...entry.item, ...entry.item.phase === "final_answer" ? { phase: "partial_answer" } : {} } })));
+    expect(await refused()).toContain("the check thread check-1 has no final answer");
     served([...itemsNaming(head), ...inThread(sample().items, head, "check-1", 2)]);
     expect(await refused()).toContain("the final answer of the check thread check-1 is not from its latest completed run in T3");
     served(inThread(sample().claudeItems, head));
@@ -168,6 +172,7 @@ test("the merge gate lets a 🤖 gate override through only at its head, from th
   expect(await merge("thread-1", "gh pr comment 42 --repo example/product --body '/trunk merge'")).toContain(`the PR's head moved to ${"d".repeat(40)} while its CI was read`);
   pr.githubHead(undefined);
   expect(await merge()).toBeUndefined();
+  expect(await merge("thread-1", `gh pr merge 42 --repo Example/Product --merge --match-head-commit ${head}`)).toBeUndefined();
 
   inMode(pr, "auto");
   expect(await merge("thread-1", "gh pr comment 42 --repo example/product --body '/trunk merge'")).toContain("counts only while the user's grant for thread thread-1, its own or one it inherits, is mode full, and it runs in mode auto");
@@ -243,6 +248,8 @@ test("a 🤖 gate override counts only after the gate itself ran and failed at i
     .then((denial) => denial?.hookSpecificOutput.permissionDecisionReason);
   expect(await enqueue()).toContain("counts only after `hedge proof gate` ran and failed at the head");
   appendFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), `${JSON.stringify({ type: "gate", repository: "example/product", pr: 42, commit: head, passed: false, machine: "box", at: "2026-10-25T12:00:00.000Z" })}\n`);
+  expect(await enqueue()).toContain("counts only after `hedge proof gate` ran and failed at the head");
+  appendFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), `${JSON.stringify({ type: "gate", repository: "example/product", pr: 42, commit: head, passed: false, machine: "box", at: "2026-10-25T12:00:00.000Z", landed: true })}\n`);
   expect(await enqueue()).toContain("counts only after `hedge proof gate` ran and failed at the head");
   expect((await pr.hedge("gate")).code).toBe(1);
   expect(await enqueue()).toBeUndefined();

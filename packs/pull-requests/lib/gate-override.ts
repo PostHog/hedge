@@ -16,7 +16,7 @@ export function finalAnswerOf(items: TurnItem[], thread: string): CheckAnswer | 
   const own = items.filter(({ item }) => item.threadId === thread);
   const latestRun = own.at(-1)?.item.runId;
   if (!latestRun) return undefined;
-  const found = own.findLast(({ item }) => item.runId === latestRun && item.type === "assistant_message" && item.phase !== "commentary"
+  const found = own.findLast(({ item }) => item.runId === latestRun && item.type === "assistant_message" && (item.phase === undefined || item.phase === "final_answer")
     && item.streaming !== true && item.status === "completed" && Boolean(item.text))?.item;
   return found && { text: found.text!, run: latestRun, ...found.nativeItemRef?.driver ? { driver: found.nativeItemRef.driver } : {} };
 }
@@ -56,7 +56,7 @@ export async function trailProblem(head: ProofIdentity, recorder: string, link: 
   const family = answer.driver === undefined ? undefined : familyOfDriver.get(answer.driver);
   if (!family) return `the final answer of the check thread ${link} comes from ${answer.driver ?? "a provider T3 does not name"}, which is neither Claude nor Codex`;
   if (family === author) return `the final answer of the check thread ${link} comes from the ${author} family that wrote the PR; the check must come from the other family`;
-  if (answer.text.trim() !== approvalOf(head)) return `the final answer of the check thread ${link} is not exactly the line "${approvalOf(head)}": brief the checker to answer with only that line when it finds no blocker or major at the head, and with its findings otherwise`;
+  if (answer.text.replace(/^\n+/, "").trimEnd().toLowerCase() !== approvalOf(head).toLowerCase()) return `the final answer of the check thread ${link} is not exactly the line "${approvalOf(head)}": brief the checker to answer with only that line when it finds no blocker or major at the head, and with its findings otherwise`;
   const ci = trail.ci(head);
   if (ci.state !== "green") return `CI is not green at the head ${head.commit} (${ci.state}: ${ci.detail})`;
   return undefined;

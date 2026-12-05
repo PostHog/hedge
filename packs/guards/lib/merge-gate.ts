@@ -493,7 +493,7 @@ function sharedResults(events: LedgerEvent[], layer: Layer): GateResult[] {
 }
 
 const gateRanAndFailed = (events: LedgerEvent[], layer: Layer) => events.some((event) => event.type === "gate" && sameRepo(event.repository, layer.repository)
-  && event.pr === layer.pr && event.commit === layer.head && event.passed === false && typeof event.landed === "boolean");
+  && event.pr === layer.pr && event.commit === layer.head && event.passed === false && event.landed === false);
 
 function latestPassed(results: GateResult[], decidesAllNow: boolean) {
   const latest = latestGateResult(results);
@@ -526,7 +526,7 @@ async function agentOverrideIn(decisions: DecisionState[], layer: Layer, mode: M
   if (mode !== "full" || grants.granted !== "full") return `${named} counts only while the user's grant for thread ${io.thread}, its own or one it inherits, is mode full, and it runs in mode ${mode === "full" ? grants.granted ?? `${grants.repository.mode} (${grants.repository.from})` : mode}`;
   if (!gateRanAndFailed(events, layer)) return `${named} counts only after \`hedge proof gate\` ran and failed at the head ${layer.head}: run it, and override only what it fails on`;
   const owed = decisions.find((decision) => live(decision) && isUsers(decision) && decision.class === "proof-gap" && decision.effect === "keep-owed" && namesLayer(decision, layer));
-  if (owed) return `${named} does not count: the person keeps ${owed.scope.kinds?.join(", ") ?? "a proof"} owed (${owed.id}), and only they lift that, by accepting the gap, which the gate itself counts`;
+  if (owed) return `${named} does not count: the person keeps ${owed.scope.kinds?.join(", ") ?? "a proof"} owed (${owed.id}): a PR the person holds stays with them, and only their acceptance of the gap or their 👤 gate override lifts the gate`;
   const held = decisions.flatMap((decision) => { const since = heldSince(decision, layer); return since === undefined ? [] : [{ id: decision.id, since }]; }).sort((a, b) => a.since - b.since).at(-1);
   const hold = held && !decisions.some((decision) => mergeCardAt(decision, layer) && askedIn(decision, io.thread) && Date.parse(decision.at) > held.since) ? held : undefined;
   if (hold && !forCard) return `${named} does not count: the person chose "${keepOpenChoice}" (${hold.id}), and only their newer "${mergeCardChoice}" lifts that`;
