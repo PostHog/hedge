@@ -68,6 +68,6 @@ export async function prSize(args: string[], cwd: string) {
   const estimate = [lines === undefined ? "" : counted(lines, "line"), concepts === undefined ? "" : counted(concepts, "concept")].filter(Boolean).join(" and ");
   const over = (lines !== undefined && authoredLines > 1.5 * lines) || (concepts !== undefined && newConcepts.length > 1.5 * concepts);
   return over
-    ? { output: `${summary}\nover 1.5 times the estimate of ${estimate}: run the delete pass`, exitCode: 1 }
+    ? { output: `${summary}\nover 1.5 times the estimate of ${estimate}`, exitCode: 1 }
     : { output: `${summary}\nwithin the estimate of ${estimate}`, exitCode: 0 };
 }

@@ -17,7 +17,8 @@
 - With the setting `off`, `hedge proof review` leaves the
   `anti-overengineering` lens out of a level-high panel, and the skills skip
   the plan pass, the prune pass, the Edge cases rule, and the lens in the
-  design pass.
+  design pass. `hedge pr size` still exits 1 over the estimate, but no longer
+  tells the agent to run the delete pass: the Size contract decides that.
 
 ### get.sh installs Hedge on every Mac
 
