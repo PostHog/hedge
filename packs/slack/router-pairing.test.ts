@@ -5,6 +5,7 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import { Window } from "happy-dom";
 import { startTestRouter, TestHub, type HubKeys, type TestRouter } from "../../slack-router/test-hub.ts";
+import { fingerprintOf } from "../../slack-router/credential.ts";
 import { sealToken } from "../../slack-router/seal.ts";
 import { fromBase64Url, toBase64Url, type HubToRouter } from "../../slack-router/wire.ts";
 import { secretStore } from "../../src/runner/context.ts";
@@ -69,7 +70,7 @@ function scriptedRouter(replies: Reply[], sockets: Array<{ send(frame: string): 
   return `http://127.0.0.1:${server.port}/`;
 }
 
-const credentialFor = (who: { team: string; user: string }) => `${toBase64Url(Buffer.from(JSON.stringify({ team: who.team, user: who.user, fingerprint: "f", generation: 1, issuedAt: 0, expiresAt: 1 })))}.${toBase64Url(new Uint8Array(32))}`;
+const credentialFor = (who: { team: string; user: string }, signingKey = "") => `${toBase64Url(Buffer.from(JSON.stringify({ team: who.team, user: who.user, fingerprint: signingKey && fingerprintOf(signingKey), generation: 1, issuedAt: 0, expiresAt: 1 })))}.${toBase64Url(new Uint8Array(32))}`;
 
 const neverAsked = async (): Promise<string> => {
   throw new Error("pair asked for the six words");
@@ -210,7 +211,7 @@ describe("hedge slack-trigger pair", () => {
       const code = await slackTrigger(["pair"], pairDeps(home, address, slack.base, { print: (line) => printed.push(line), readSecret: neverAsked }));
 
       expect([address, code]).toEqual([address, 1]);
-      expect(printed).toEqual(["slack.router must be an https:// address with no user name, password, query or fragment. Set it to your router's address, such as hedge set slack.router=https://router.example.com. Nothing was saved. Run hedge slack-trigger pair again."]);
+      expect(printed).toEqual(["slack.router must be an https:// address with no user name, password, query or fragment. Set it to your router's address with the command below. Nothing was saved. Run hedge slack-trigger pair again.", "   hedge set slack.router=https://router.example.com"]);
       expect(existsSync(sharedSecretPath(home))).toBe(false);
     }
   });
@@ -400,7 +401,7 @@ describe("hedge slack-trigger pair", () => {
     deps.env = { HEDGE_SETTINGS: JSON.stringify({ "slack.userId": "U0SETTING" }) };
 
     expect(await slackTrigger(["pair"], deps)).toBe(1);
-    expect(printed).toEqual(["slack.router has no value. Set it to your router's address, such as hedge set slack.router=https://router.example.com, then run hedge slack-trigger pair."]);
+    expect(printed).toEqual(["slack.router has no value. Set it to your router's address with the command below, then run hedge slack-trigger pair.", "   hedge set slack.router=https://router.example.com"]);
     expect(existsSync(sharedSecretPath(home))).toBe(false);
   });
 
@@ -491,18 +492,35 @@ describe("hedge slack-trigger pair", () => {
     const slack = slackFor((bearer) => (bearer === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }));
     const payload = (claims: unknown) => toBase64Url(Buffer.from(JSON.stringify(claims)));
     const signature = toBase64Url(new Uint8Array(32));
-    for (const credential of ["a-credential", `${payload(person)}.${signature}.more`, `${payload(person)}.`, `not json.${signature}`, `${payload([person.team, person.user])}.${signature}`, credentialFor({ team: person.team, user: "U0000000002" }), credentialFor({ team: "T0000000002", user: person.user })]) {
+    const otherHub = toBase64Url(new Uint8Array(91).fill(7));
+    for (const credentialOf of [
+      () => "a-credential",
+      () => `${payload(person)}.${signature}.more`,
+      () => `${payload(person)}.`,
+      () => `not json.${signature}`,
+      () => `${payload([person.team, person.user])}.${signature}`,
+      (hub: string) => credentialFor({ team: person.team, user: "U0000000002" }, hub),
+      (hub: string) => credentialFor({ team: "T0000000002", user: person.user }, hub),
+      () => credentialFor(person, otherHub),
+      () => credentialFor(person),
+    ]) {
       const home = temp.make("home-");
       const printed: string[] = [];
       let encryptionKey = "";
+      let credential = "";
       const router = scriptedRouter([
-        async (hello) => ((encryptionKey = "register" in hello ? hello.register.encryptionKey : ""), challenge()),
+        async (hello) => {
+          const register = "register" in hello ? hello.register : { encryptionKey: "", signingKey: "" };
+          encryptionKey = register.encryptionKey;
+          credential = credentialOf(register.signingKey);
+          return challenge();
+        },
         registered(slackLink),
         async () => JSON.stringify({ type: "paired", ...person, credential, token: await sealToken(encryptionKey, token) }),
       ]);
       const code = await slackTrigger(["pair"], pairDeps(home, router, slack.base, { print: (line) => printed.push(line), readSecret: async () => "acid acorn actor adapt agent alarm" }));
 
-      expect([credential, code, printed.at(-1)]).toEqual([credential, 1, "The router sent a credential that is not for the person it named. Nothing was saved. Run hedge slack-trigger pair again."]);
+      expect([credential, code, printed.at(-1)]).toEqual([credential, 1, "The router sent a credential that is not for this hub and the person it named. Nothing was saved. Run hedge slack-trigger pair again."]);
       expect(existsSync(sharedSecretPath(home))).toBe(false);
     }
   });
@@ -510,11 +528,13 @@ describe("hedge slack-trigger pair", () => {
   test("refuses a message from the router it cannot read, a pairing without its credential, and a token it cannot open, and saves nothing", async () => {
     const slack = slackFor(() => ({ ok: true, team_id: person.team, user_id: person.user }));
     const incomplete = JSON.stringify({ type: "paired", team: person.team, user: person.user, token: { epk: "AAAA", iv: "AAAA", ciphertext: "AAAA" } });
-    const unopenable = JSON.stringify({ type: "paired", team: person.team, user: person.user, credential: credentialFor(person), token: { epk: "AAAA", iv: "AAAA", ciphertext: "AAAA" } });
+    let hub = "";
+    const unopenable = async () => JSON.stringify({ type: "paired", team: person.team, user: person.user, credential: credentialFor(person, hub), token: { epk: "AAAA", iv: "AAAA", ciphertext: "AAAA" } });
+    const hello = async (frame: HubToRouter) => ((hub = "register" in frame ? frame.register.signingKey : ""), challenge());
     for (const [replies, said] of [
       [["not json"], "The router sent a message Hedge cannot read."],
       [[challenge(), registered(slackLink), incomplete], "The router sent an incomplete pairing."],
-      [[challenge(), registered(slackLink), unopenable], "The router sent a token Hedge cannot open."],
+      [[hello, registered(slackLink), unopenable], "The router sent a token Hedge cannot open."],
     ] as const) {
       const home = temp.make("home-");
       const printed: string[] = [];

@@ -189,12 +189,14 @@ export async function listen(deps: SlackCommandDeps & { sharedSource: unknown })
   }
 }
 
+const setRouter = "   hedge set slack.router=https://router.example.com";
+
 async function pairSharedApp(deps: SlackCommandDeps): Promise<number> {
   const say = deps.print;
   const setting = optionalStringSetting("slack.router", deps.env);
-  if (!setting) return say("slack.router has no value. Set it to your router's address, such as hedge set slack.router=https://router.example.com, then run hedge slack-trigger pair."), 1;
+  if (!setting) return say("slack.router has no value. Set it to your router's address with the command below, then run hedge slack-trigger pair."), say(setRouter), 1;
   const router = routerAddress(setting);
-  if (!router) return say(`slack.router must be an https:// address with no user name, password, query or fragment. Set it to your router's address, such as hedge set slack.router=https://router.example.com. ${notSaved}`), 1;
+  if (!router) return say(`slack.router must be an https:// address with no user name, password, query or fragment. Set it to your router's address with the command below. ${notSaved}`), say(setRouter), 1;
   const reader = deps.readSecret ? { read: deps.readSecret, close: () => {} } : (deps.terminal ?? secretReader)();
   say(`Hedge pairs this hub with the shared Slack app at ${router.origin}, so the app passes your Slack marks to it.`);
   try {
