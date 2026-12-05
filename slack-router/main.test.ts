@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { fakeSlack } from "./fake-slack.ts";
 import { TestHub } from "./test-hub.ts";
 
@@ -63,8 +63,8 @@ async function importedBy(file: string, seen = new Set<string>()) {
 describe("the image", () => {
   test("copies the start command and every module it imports, and no test file", async () => {
     const dockerfile = await Bun.file(join(import.meta.dir, "Dockerfile")).text();
-    const copied = (/^COPY (.+) \.\/slack-router\/$/m.exec(dockerfile)?.[1] ?? "").split(" ").map((path) => basename(path));
-    expect(copied.sort()).toEqual([...(await importedBy("main.ts"))].sort());
+    const copied = (/^COPY (.+) \.\/slack-router\/$/m.exec(dockerfile)?.[1] ?? "").split(" ");
+    expect(copied.sort()).toEqual([...(await importedBy("main.ts"))].map((file) => `slack-router/${file}`).sort());
   });
 });
 
@@ -106,7 +106,11 @@ describe("the start command", () => {
     const child = start(settings);
     const output = child.stdout.pipeThrough(new TextDecoderStream()).getReader();
     let text = "";
-    while (!text.includes("\n")) text += (await output.read()).value ?? "";
+    while (!text.includes("\n")) {
+      const read = await output.read();
+      if (read.done) throw new Error(`the router exited before it listened: ${await new Response(child.stderr).text()}`);
+      text += read.value;
+    }
     child.kill("SIGTERM");
     for (let read = await output.read(); !read.done; read = await output.read()) text += read.value;
     expect(await child.exited).toBe(0);

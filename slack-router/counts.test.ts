@@ -140,20 +140,26 @@ describe("the hourly counts log", () => {
     one.clock.time += 31_000;
     await one.slack.send(rateLimitNotice);
     one.router.stop();
+    one.router.stop();
     expect(logged(one)).toEqual([
       { hour: "2026-12-05T10:00:00.000Z", ...zero, received: { reaction_added: 1 }, dropped: 1 },
       { hour: "2026-12-05T11:00:00.000Z", ...zero, slackRateLimited: 1, partial: true },
     ]);
   });
 
-  test("a log sink that throws at the hour's end loses no event", async () => {
-    const one = router({ start: Date.parse("2026-12-05T10:59:30Z"), log: () => { throw new Error("stdout closed"); } });
-    const { hub } = await connectPairedHub(one, { team, user });
-    await one.slack.send(reactionAdded(team, user));
-    hub.ack((await hub.nextOf("event")).id);
-    one.clock.advance(60_000);
-    const later = reactionAdded(team, user);
-    expect((await one.slack.send(later)).status).toBe(200);
-    expect(await hub.nextOf("event")).toMatchObject({ id: later.event_id });
-  });
+  for (const [name, log] of [
+    ["throws", () => { throw new Error("stdout closed"); }],
+    ["is async and rejects", async () => { throw new Error("sink closed"); }],
+  ] as const) {
+    test(`a log sink that ${name} at the hour's end loses no event`, async () => {
+      const one = router({ start: Date.parse("2026-12-05T10:59:30Z"), log });
+      const { hub } = await connectPairedHub(one, { team, user });
+      await one.slack.send(reactionAdded(team, user));
+      hub.ack((await hub.nextOf("event")).id);
+      one.clock.advance(60_000);
+      const later = reactionAdded(team, user);
+      expect((await one.slack.send(later)).status).toBe(200);
+      expect(await hub.nextOf("event")).toMatchObject({ id: later.event_id });
+    });
+  }
 });
