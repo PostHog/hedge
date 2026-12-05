@@ -90,8 +90,8 @@ function connectStandIn(path: string, home: string) {
     `export T3CODE_HOME="\${T3CODE_HOME:-${home}}"`,
     'case "$1 $2 $3" in',
     "  'connect status --json') echo '{\"desired\":true,\"authenticated\":true,\"linked\":true}' ;;",
-    '  \'auth session issue\') echo "{\\"sessionId\\":\\"hedge-1\\",\\"token\\":\\"$(cat "$T3CODE_HOME/token")\\"}" ;;',
-    '  \'auth session revoke\') echo "$4" >> "$T3CODE_HOME/revoked" ;;',
+    '  \'auth session issue\') rm -f "$T3CODE_HOME/revoked"; echo "{\\"sessionId\\":\\"hedge-1\\",\\"token\\":\\"$(cat "$T3CODE_HOME/token")\\"}" ;;',
+    '  \'auth session revoke\') [ "$4" != hedge-1 ] || : > "$T3CODE_HOME/revoked" ;;',
     "  *) exit 2 ;;",
     "esac",
     "",
@@ -106,9 +106,11 @@ function t3HomeWith(t3HomeDir: string, origin: string, token: string) {
 }
 
 test("on a Mac, the tunnel address comes from this home's T3 server, past a home with a space, a launcher written for another home, a leaked T3 home and dev server, and an empty HOME", async () => {
-  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (request) => (request.headers.get("authorization") === "Bearer this-home" ? Response.json({ tunnelHostname: "this-mac.example.test" }) : new Response("no", { status: 401 })) });
+  const home = temp.make("home with space-");
+  const usable = (request: Request) => request.headers.get("authorization") === "Bearer this-home" && !existsSync(join(home, ".t3/revoked"));
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (request) => (usable(request) ? Response.json({ tunnelHostname: "this-mac.example.test" }) : new Response("no", { status: 401 })) });
+  const tokenNow = async () => (await fetch(`http://127.0.0.1:${server.port}/`, { headers: { authorization: "Bearer this-home" } })).status;
   try {
-    const home = temp.make("home with space-");
     const other = temp.make("other-");
     const leaked = join(temp.make("leaked-"), ".t3");
     t3HomeWith(join(home, ".t3"), `http://127.0.0.1:${server.port}`, "this-home");
@@ -116,9 +118,8 @@ test("on a Mac, the tunnel address comes from this home's T3 server, past a home
     connectStandIn(join(home, ".t3/bin/t3"), join(other, ".t3"));
     for (const sessionHome of [home, ""]) {
       const machine = { ...localMachine({ os: "darwin", home, env: leaky(sessionHome, leaked) }), sleep: async () => {} };
-      expect(await addressHere(machine, "hedge machine add")).toEqual({ on: true, address: "https://this-mac.example.test" });
+      expect({ address: await addressHere(machine, "hedge machine add"), after: await tokenNow() }).toEqual({ address: { on: true, address: "https://this-mac.example.test" }, after: 401 });
     }
-    expect(readFileSync(join(home, ".t3/revoked"), "utf8")).toBe("hedge-1\nhedge-1\n");
   } finally {
     await server.stop(true);
   }
