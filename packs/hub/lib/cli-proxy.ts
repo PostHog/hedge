@@ -565,10 +565,25 @@ const launcherGivesKey = async (machine: ProxyMachine, key: string) => {
 };
 const brokenLauncher = `the key command runs ~/${launcherPath}, which does not hand over this Mac's key. Move any other program there away, then run get.sh again.`;
 
+const providerSwitches = ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD", "CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_GATEWAY"];
+const switchedOn = (value: unknown) => ["1", "true", "yes", "on"].includes(String(value).toLowerCase().trim());
+
+async function switchesOn(home: string, env: Record<string, string | undefined>): Promise<string[]> {
+  const settingsEnv = (await readClaude(home)).settings.env ?? {};
+  return providerSwitches.flatMap((name) => {
+    if (Object.hasOwn(settingsEnv, name)) return switchedOn(settingsEnv[name]) ? [`${name} in ${settingsFile.claude}`] : [];
+    return switchedOn(env[name]) ? [`${name} in the environment Hedge runs in`] : [];
+  });
+}
+
+const pastTheProxy = (switches: string[]) => `Claude Code on this Mac does not use the hub's model proxy: ${switches.join(" and ")} ${switches.length > 1 ? "send it to another provider. Remove those switches" : "sends it to another provider. Remove that switch"}, then run hedge cli-proxy check.`;
+
 async function macCheck(machine: ProxyMachine, agent: Agent, hub: string): Promise<number> {
   const name = agentNames[agent];
   const routed = await macRouted[agent](machine.home);
   if (routed !== "routed") return machine.print(macOnly(name, notRouted[routed](agent))), 1;
+  const switches = agent === "claude" ? await switchesOn(machine.home, machine.env ?? {}) : [];
+  if (switches.length) return machine.print(pastTheProxy(switches)), 1;
   const key = await savedKey(machine.home);
   const models = key ? await listModels(machine.fetch, key) : macNoKey(hub);
   const found = agent === "claude" ? unserved(models, "claude") : await codexUnserved(machine.home, models);

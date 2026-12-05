@@ -757,6 +757,37 @@ describe("the Own-account balancing workflow", () => {
       expect(await said(routedHome(true), ["claude-sonnet-5-5"])).toEqual({ code: 0, line: `Claude Code on this Mac reaches the hub's model proxy at ${proxyUrl}.` });
     });
 
+    const providerSwitches = ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD", "CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_GATEWAY"];
+    const claudeCheck = async (settingsEnv: Record<string, unknown>, env: Record<string, string> = {}) => {
+      const { machine, printed } = macProxy(routedHome(true, { ...routedClaude, env: { ...routedClaude.env, ...settingsEnv } }), ["claude-sonnet-5-5"]);
+      return { code: await cliProxy("check", { ...machine, env }, "claude"), line: printed.join("\n") };
+    };
+    const reaches = { code: 0, line: `Claude Code on this Mac reaches the hub's model proxy at ${proxyUrl}.` };
+
+    test("its Claude check fails and names each provider switch that Claude Code reads as on, in its settings or in the environment, since that switch sends Claude Code past the proxy", async () => {
+      for (const name of providerSwitches) {
+        expect(await claudeCheck({ [name]: "1" })).toEqual({ code: 1, line: `Claude Code on this Mac does not use the hub's model proxy: ${name} in ~/.claude/settings.json sends it to another provider. Remove that switch, then run hedge cli-proxy check.` });
+        expect(await claudeCheck({}, { [name]: "true" })).toEqual({ code: 1, line: `Claude Code on this Mac does not use the hub's model proxy: ${name} in the environment Hedge runs in sends it to another provider. Remove that switch, then run hedge cli-proxy check.` });
+      }
+      for (const on of ["1", "true", "TRUE", " yes ", "On", true, 1, ["1"]]) expect((await claudeCheck({ CLAUDE_CODE_USE_VERTEX: on })).code).toBe(1);
+      expect((await claudeCheck({ CLAUDE_CODE_USE_BEDROCK: "1" }, { CLAUDE_CODE_USE_FOUNDRY: "1" })).line).toContain("CLAUDE_CODE_USE_BEDROCK in ~/.claude/settings.json and CLAUDE_CODE_USE_FOUNDRY in the environment Hedge runs in send it to another provider. Remove those switches,");
+    });
+
+    test("its Claude check passes while each provider switch is off as Claude Code reads it, and a switch its settings turn off outweighs the same switch on in the environment", async () => {
+      for (const off of ["0", "false", "", "no", "off", "2", "enabled", false, 0, null, {}]) {
+        expect(await claudeCheck(Object.fromEntries(providerSwitches.map((name) => [name, off])))).toEqual(reaches);
+      }
+      expect(await claudeCheck({}, { CLAUDE_CODE_USE_BEDROCK: "0", CLAUDE_CODE_USE_VERTEX: "" })).toEqual(reaches);
+      expect(await claudeCheck({ CLAUDE_CODE_USE_BEDROCK: "0" }, { CLAUDE_CODE_USE_BEDROCK: "1" })).toEqual(reaches);
+      expect(await claudeCheck({ CLAUDE_CODE_SKIP_BEDROCK_AUTH: "1", CLAUDE_CODE_USE_POWERSHELL_TOOL: "1" })).toEqual(reaches);
+    });
+
+    test("its Codex check does not read Claude's provider switches", async () => {
+      const home = routedHome(true, { ...routedClaude, env: { ...routedClaude.env, CLAUDE_CODE_USE_BEDROCK: "1" } });
+      const { machine } = macProxy(home, ["gpt-6.1-sol"]);
+      expect(await cliProxy("check", { ...machine, env: { CLAUDE_CODE_USE_VERTEX: "1" } }, "codex")).toBe(0);
+    });
+
     test("its key helper prints only the key once the hub's proxy accepts it, and otherwise stops with a line that says why and never holds the key", async () => {
       const helper = async (home: string, proxy: "down" | "refuses" | string[]) => {
         const { machine, printed } = macProxy(home, proxy);
