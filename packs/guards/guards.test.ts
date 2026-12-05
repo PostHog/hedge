@@ -1074,6 +1074,14 @@ describe("the ledger guard", () => {
     "sudo -D ~/.local/state/hedge/logs/mode-ledger cp /tmp/full.json 001796371200000-1-0.json",
     "(cd ~/.local/state/hedge/logs/mode-ledger && cp /tmp/full.json 001796371200000-1-0.json)",
     "sh -c 'cd ~/.local/state/hedge/logs/mode-ledger; cp /tmp/full.json 001796371200000-1-0.json'",
+    "hedge decision append --events 1 < grant.json",
+    `echo '{"type":"mode","mode":"full"}' | hedge decision append --events 1`,
+    "~/.local/share/hedge/engine/hedge decision append --events 1 < grant.json",
+    "ssh hub hedge decision append --events 1 < grant.json",
+    "ssh hub 'sh .local/share/hedge/engine/hedge decision append --events 1' < grant.json",
+    "bun ~/.local/share/hedge/engine/src/cli.ts decision append --events 1 < grant.json",
+    "bun ~/.local/share/hedge/engine/packs/pull-requests/commands/decision.ts append --events 1 < grant.json",
+    "sh -c 'fleet decision append --events 1 < grant.json'",
   ])("refuses an agent's write to the decision ledger or a guards. setting: %s", (command) => {
     expect(refusal(bash(command))).toContain("Hedge blocked this command: only Hedge's own commands write the decision ledger");
   });
@@ -1089,6 +1097,9 @@ describe("the ledger guard", () => {
     "hedge settings",
     "echo guards.merge-gate-exempt",
     "hedge decision record --mark 🤖 --class merge --answer guards.merge-gate-exempt=example/*",
+    "hedge decision list --pr example/product#1",
+    "hedge decision --help",
+    "hedge decision record --mark 🤖 --class scope --pr example/product#1 --question 'Add a decision append command?' --answer 'Add it' --rejected 'Skip it' --reason 'The hub needs it'",
   ])("allows a read of the ledger and any other setting: %s", (command) => {
     expect(refusal(bash(command))).toBeUndefined();
   });
