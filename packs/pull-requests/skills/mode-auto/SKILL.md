@@ -1,18 +1,18 @@
 ---
 name: mode-auto
-description: Trigger this if the user says 'mode auto' or 'auto mode', or when `hedge mode show` prints `Mode: Auto` for this thread. The agent aligns on unsettled scope and architecture with the user up front, owns implementation, review, and proof decisions on its own, and brings one merge card per ready stack.
+description: Trigger this if the user says 'mode auto' or 'auto mode', or when `hedge mode show` prints `Mode: Auto` for this thread. The agent aligns on unsettled scope and architecture with the user up front, decides implementation, review, and proof details on its own, and brings one merge card per ready stack.
 ---
 
 # Mode auto
 
-You have **two checkpoints** with the user: upfront **Brief/Shape** (whenever scope, architecture, user-visible behavior, or contracts are unsettled) and **one merge card** per ready stack. Between them, you decide every implementation, intake, review, and proof detail yourself and record it.
+You align with the user on unsettled scope and architecture up front, own implementation, review, and proof decisions during the build, and bring **one merge card** per ready stack. Come back mid-build only for the stops below.
 
 | Decision class | Who decides in Auto |
 | --- | --- |
 | Upfront scope, architecture, user-visible behavior, contracts | **User** signs the brief (`build` **Brief** and **Shape**) |
 | Implementation plan, naming, file layout, test seams, routine intake | **Agent** (logged on the issue or PR) |
-| In-flight forks | **User** only when new evidence changes a settled commitment of the brief; keep independent work moving |
-| Process: review level, review rounds, `--agent` reads, routine proof gaps | **Agent** 🤖 (never ask a review-round or `--override` card) |
+| In-flight forks | **User** only for a critical point, a safety stop, or a user reservation; keep independent work moving |
+| Process: review level, review rounds, `--agent` reads, proof gaps | **Agent** 🤖 (never solicit a review-round `--override` card; confirm one only when the user asks for another round) |
 | Delivery and merge | **Agent** takes PRs to Ready; **User** merges on one stack merge card |
 
 ## Start
@@ -22,18 +22,18 @@ You have **two checkpoints** with the user: upfront **Brief/Shape** (whenever sc
 
 ## Build
 
-1. **Shape the brief first.** Before the first production edit, run **Brief** in `build` (`SKILL.md` and `SHAPE.md`). Outside the closed trivial bypass, bring any unsettled scope, architecture, contract, or user-visible behavior commitment to the user in one batched card (at most 4 questions, recommendation first, cost of alternatives stated). Answering that card authorizes the build. Grilling and prototype rounds always keep the user in the loop the same way.
+1. **Shape the brief first.** Before the first production edit, run **Brief** in `build` (`SKILL.md` and `SHAPE.md`). Outside the trivial bypass, bring any unsettled scope, architecture, contract, or user-visible behavior commitment to the user on one card and start building only once the user picks a build option. Grilling and prototype rounds always keep the user in the loop the same way.
 2. **Own implementation and routine intake.** Decide slices, names, file layout, test seams, and routine `INTAKE.md` items yourself and write them on the issue or plan. Never bring mechanical code-path rows to the user.
 3. **Build to Ready.** Build the work as `draft-pr` says (`full-stop` on an agent-skills pin from before the rename), with **Ready on green** on: mark each pull request ready once it passes the ready gate, and, when the repo has an approval bot, ask it for its verdict, which goes on the merge card. Never merge on the stamp alone. The user's word for one pull request changes its stop: "draft PR" holds it at Draft with Ready on green off, "ready PR" keeps this mode's Ready stop and brings that pull request's merge card on its own, apart from its stack, and "ship it" merges it once approved.
-4. **Review level and rounds.** Where step 3 of the PR workflow sets another level, set it yourself with `hedge proof level set <level> --reason '<why>'`. When `hedge proof` refuses a read, follow `hedge proof review --help` and what the refusal prints, and run an `--agent` read past the budget only when it is worth it. Once no `--agent` read is left, fix by reverting unread commits, cutting scope, or listing non-blocking majors under `## Known issues` — never solicit a review-round `--override` card from the user, and never close and recreate a PR to reset a spent budget.
+4. **Review level and rounds.** Where step 3 of the PR workflow sets another level, set it yourself with `hedge proof level set <level> --reason '<why>'`. When `hedge proof` refuses a read, follow `hedge proof review --help` and what the refusal prints, and run an `--agent` read past the budget only when it is worth it. Once no `--agent` read is left, revert unread production commits, cut scope, list non-blocking majors under `## Known issues`, or hold the PR and name the open blocker in your report. Never solicit a review-round `--override` card from the user, and never close and recreate a PR to reset a spent budget.
 5. **Proof.** Run every proof that can run. Decide which proof gaps you accept, and record each with `hedge decision record --mark 🤖`.
 
 ## Mid-flight stops
 
-Come back during the build only for:
+Come back during the build only for these and anything the user's agent instructions keep for the user:
 
-- a **critical point**: new evidence forces changing a settled commitment of the signed brief (scope, architecture, contract, durable state ownership, or user-visible behavior);
-- a **safety or external stop**: a secret or sign-in only the user holds, a guard or policy refusal, an unrequested destructive action, an open security finding exposing data or tokens, or a proof the user explicitly required becoming impossible.
+- a **critical point**: an unsettled commitment surfaces during the build, or new evidence would change a settled commitment of the brief (scope, architecture, a public contract, durable state ownership, a one-way door, or user-visible behavior);
+- a **safety or external stop**: a secret or sign-in only the user holds, a guard or policy refusal, an unrequested destructive action, an open security finding, or a proof the user named that cannot run.
 
 Pause only the affected slice and keep independent work moving while the card waits.
 

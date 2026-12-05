@@ -11,8 +11,8 @@ const usage = `hedge mode: the autonomy mode of a thread.
   hedge mode set <${modes.join("|")}> --thread <id> --words '<date> "<the option the user chose>"' [--message <id>] [--for <thread> | --repo <scope>]
 
 A thread runs in one of three modes. supervised: the user decides scope, plan, details, review level, and proof gaps.
-auto: the user decides unsettled scope and architecture up front, the agent decides implementation details, review rounds,
-and routine proof gaps alone, and brings each ready stack to the user's merge card. full: the agent decides everything
+auto: the user decides unsettled scope and architecture up front, the agent decides implementation details, review
+rounds, and proof gaps alone, and brings each ready stack to the user's merge card. full: the agent decides everything
 (with the council on hard calls), merges, and reports once at the end.
 
 show prints the thread's mode, where it comes from, and the repository it answered for: the thread's own grant, a
