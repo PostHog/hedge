@@ -4,6 +4,7 @@ import { failedExit, runCommand } from "../../base/lib/command.ts";
 import { cliProxy, type Agent, type AiPlan, type Panel, type ProxyMode, type Release } from "../lib/cli-proxy.ts";
 import { panelDays, peerMachine, proxyOn } from "../lib/machine.ts";
 import { run } from "../lib/run.ts";
+import { withoutMacNodes } from "../lib/hub-transport.ts";
 import { tunnelTargets } from "../lib/tunnels.ts";
 import { numberSetting, stringSetting } from "../../base/lib/settings.ts";
 
@@ -43,7 +44,7 @@ await runCommand(() => {
   const days = panelDays(Bun.env);
   return cliProxy(mode as ProxyMode, {
     home: homedir(), env: Bun.env, uid: process.getuid?.() ?? 0, user: userInfo().username, ...(plans.includes(Bun.env.HEDGE_PLAN ?? "") ? { plan: Bun.env.HEDGE_PLAN as AiPlan } : {}), ...(proxyOn(Bun.env) ? { accounts: numberSetting("hub.proxyAccounts") } : {}), ...(days === undefined ? {} : { panel: panel(days) }),
-    devboxes: mode === "doctor" ? tunnelTargets(stringSetting("hub.alias"), peerMachine().devboxes, hostname()) : [],
+    devboxes: mode === "doctor" ? tunnelTargets(stringSetting("hub.alias"), withoutMacNodes(peerMachine().devboxes), hostname()) : [],
     release: release(), run, fetch, now: Date.now, sleep: (ms) => Bun.sleep(ms), readStdin: () => Bun.stdin.text(), randomKey: () => randomBytes(32).toString("hex"), print: (line) => console.log(line),
   }, agent as Agent);
 }, "hedge cli-proxy", failedExit(Bun.argv[2]));

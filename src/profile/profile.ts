@@ -229,6 +229,12 @@ export function kindOf(os: Os, coder: true | undefined, member: boolean): Exclud
 
 export const isMember = (profile: Pick<Profile, "devboxes">, machine: MachineFile) => machine.name !== undefined && Boolean(profile.devboxes?.includes(machine.name));
 
+export const isMacMember = (profile: Pick<ProfileFile, "hub" | "devboxes" | "systems">, name: string) => name !== profile.hub && Boolean(profile.devboxes?.includes(name)) && profile.systems?.[name] === "darwin";
+
+export const linuxMembers = (profile: Pick<ProfileFile, "hub" | "devboxes" | "systems">) => (profile.devboxes ?? []).filter((name) => !isMacMember(profile, name));
+
+export const macNodeHub = (profile: Pick<ProfileFile, "hub" | "devboxes" | "systems">, name: string | undefined) => (name !== undefined && isMacMember(profile, name) ? profile.hub : undefined);
+
 export const isTheHub = (profile: Pick<Profile, "hub">, machine: { role?: unknown; name?: unknown }) => (profile.hub === undefined ? machine.role === "hub" : machine.name === profile.hub);
 
 export function placedMachine(machine: KnownMachine, profile: Pick<Profile, "hub" | "devboxes">): KnownMachine {

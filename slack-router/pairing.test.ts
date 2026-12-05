@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { join } from "node:path";
 import { Window } from "happy-dom";
+import { startFakeSlackApi } from "./fake-slack.ts";
 import { connectPairedHub, openSealedToken, startTestRouter, TestHub, type TestRouter } from "./test-hub.ts";
 import { toBase64Url } from "./wire.ts";
 
@@ -129,6 +131,15 @@ describe("the Slack callback", () => {
     expect((await first).status).toBe(200);
   });
 
+  test("a used link opened again after ten minutes, before the sweep, ends its registration at once", async () => {
+    const one = router();
+    const { hub, state } = await registeredHub(one);
+    expect((await signIn(one, state)).page.status).toBe(200);
+    one.clock.time += 10 * 60_000;
+    expect((await callback(one, { code: "any", state })).status).toBe(400);
+    expect(await hub.next()).toEqual({ type: "code-refused", triesLeft: 0 });
+  });
+
   test("an unknown state gets an error page and no exchange with Slack", async () => {
     const one = router();
     const approval = one.slackApi.approve(person.team, person.user);
@@ -137,10 +148,14 @@ describe("the Slack callback", () => {
     expect(one.slackApi.exchanged).toEqual([]);
   });
 
-  test("a callback after ten minutes, before the sweep, gets an error page and no exchange with Slack", async () => {
+  test("a callback after ten minutes, before the sweep, gets an error page, no exchange with Slack, and ends the registration", async () => {
     const one = router();
-    const { state } = await registeredHub(one);
+    const { hub, state } = await registeredHub(one);
     one.clock.time += 10 * 60_000;
+    expect((await signIn(one, state)).page.status).toBe(400);
+    expect(one.slackApi.exchanged).toEqual([]);
+    expect(await hub.next()).toEqual({ type: "code-refused", triesLeft: 0 });
+    one.clock.time -= 60_000;
     expect((await signIn(one, state)).page.status).toBe(400);
     expect(one.slackApi.exchanged).toEqual([]);
   });
@@ -193,6 +208,15 @@ describe("the Slack callback", () => {
     expect((await hub.closed).code).toBe(1000);
   });
 
+  test("a person outside the allowlist hears so, whatever scopes Slack granted", async () => {
+    const one = router();
+    const { state } = await registeredHub(one);
+    const approval = one.slackApi.approve(person.team, "U0000000077", ["reactions:read", "chat:write", "files:read"]);
+    const page = await callback(one, { code: approval.code, state });
+    expect(page.status).toBe(403);
+    expect((await readPage(await page.text())).text).toContain("This Slack account may not use this app yet.");
+  });
+
   test("a workspace outside the allowlist is refused", async () => {
     const one = router();
     const { hub, state } = await registeredHub(one);
@@ -241,6 +265,177 @@ describe("the Slack callback", () => {
     const { shown } = await signIn(one, state);
     expect(shown.label).toBe("<script>alert(1)</script>");
     expect(shown.scripts).toBe(0);
+  });
+});
+
+describe("a router in its own process", () => {
+  test("pairs a hub with a sealed token that only the hub opens, and writes the token to neither stdout nor stderr", async () => {
+    const app = { clientId: "1234.5678", clientSecret: ["test", "client", "secret"].join("-"), redirectUri: "https://router.example/slack/oauth/callback" };
+    const slackApi = startFakeSlackApi(app);
+    const child = Bun.spawn([process.execPath, join(import.meta.dir, "test-router-process.ts"), JSON.stringify({ ...app, apiBase: slackApi.apiBase.href })], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+    const lines = child.stdout.pipeThrough(new TextDecoderStream()).getReader();
+    let buffered = "";
+    const nextLine = async (): Promise<string> => {
+      while (!buffered.includes("\n")) {
+        const { value, done } = await lines.read();
+        if (done) throw new Error("the router process ended");
+        buffered += value;
+      }
+      const [line = "", ...rest] = buffered.split("\n");
+      buffered = rest.join("\n");
+      return line;
+    };
+    try {
+      const url = new URL(await nextLine());
+      const hub = await TestHub.connect(url);
+      const label = `label-${crypto.randomUUID()}`;
+      const registered = await hub.register(label);
+      if (registered.type !== "registered") throw new Error(`expected registered, got ${JSON.stringify(registered)}`);
+      const state = new URL(registered.signInUrl).searchParams.get("state") ?? "";
+      const approval = slackApi.approve(person.team, person.user);
+      const shown = await readPage(await (await fetch(new URL(`/slack/oauth/callback?${new URLSearchParams({ code: approval.code, state })}`, url))).text());
+      const token = () => ["xoxp", ...approval.tokenParts].join("-");
+      hub.typeCode(shown.code);
+      expect(await openSealedToken(hub.keys, (await hub.nextOf("paired")).token)).toBe(token());
+      child.stdin.write("stop\n");
+      await child.stdin.flush();
+      let rest = buffered;
+      for (let read = await lines.read(); !read.done; read = await lines.read()) rest += read.value;
+      expect(await child.exited).toBe(0);
+      expect(rest + (await new Response(child.stderr).text())).not.toContain(approval.tokenParts[0]);
+    } finally {
+      child.kill();
+      slackApi.stop();
+    }
+  });
+});
+
+describe("the exchange with Slack", () => {
+  test("an exchange that takes eight seconds is cancelled, gets an error page, and ends the registration", async () => {
+    const one = router();
+    const { hub, state } = await registeredHub(one);
+    const held = one.slackApi.holdNext();
+    const approval = one.slackApi.approve(person.team, person.user);
+    const pending = callback(one, { code: approval.code, state });
+    await held.exchangeArrived;
+    one.clock.advance(7_999);
+    one.clock.advance(1);
+    await held.exchangeAborted;
+    const page = await pending;
+    expect(page.status).toBe(504);
+    expect((await readPage(await page.text())).code).toBe("");
+    expect(await hub.next()).toEqual({ type: "code-refused", triesLeft: 0 });
+    held.release();
+  });
+
+  test("an exchange that Slack answers after 7,999 milliseconds still signs the person in", async () => {
+    const one = router();
+    const { hub, state } = await registeredHub(one);
+    const held = one.slackApi.holdNext();
+    const approval = one.slackApi.approve(person.team, person.user);
+    const pending = callback(one, { code: approval.code, state });
+    await held.exchangeArrived;
+    one.clock.advance(7_999);
+    held.release();
+    const page = await pending;
+    expect(page.status).toBe(200);
+    hub.typeCode((await readPage(await page.text())).code);
+    expect((await hub.next()).type).toBe("paired");
+  });
+
+  test("an answer whose body stalls past eight seconds gets the same error page as a slow answer", async () => {
+    const one = router();
+    const { hub, state } = await registeredHub(one);
+    const stalled = one.slackApi.stallBodyNext();
+    const approval = one.slackApi.approve(person.team, person.user);
+    const pending = callback(one, { code: approval.code, state });
+    await stalled.headersSent;
+    one.clock.advance(8_000);
+    await stalled.exchangeAborted;
+    const page = await pending;
+    expect(page.status).toBe(504);
+    expect(await hub.next()).toEqual({ type: "code-refused", triesLeft: 0 });
+  });
+
+  test("an exchange that answers in time keeps its sign-in after the eight seconds pass", async () => {
+    const one = router();
+    const { hub, state } = await registeredHub(one);
+    const { code } = await signIn(one, state);
+    one.clock.advance(8_000);
+    hub.typeCode(code);
+    expect((await hub.next()).type).toBe("paired");
+  });
+
+  test("a hub that closes during the exchange cancels it", async () => {
+    const one = router();
+    const { hub, state } = await registeredHub(one);
+    const held = one.slackApi.holdNext();
+    const approval = one.slackApi.approve(person.team, person.user);
+    const pending = callback(one, { code: approval.code, state });
+    await held.exchangeArrived;
+    await hub.close();
+    await held.exchangeAborted;
+    expect((await pending).status).toBe(400);
+    held.release();
+  });
+
+  test("eviction spares a registration whose exchange runs, and it still pairs", async () => {
+    const one = router();
+    const exchanging = await registeredHub(one);
+    const held = one.slackApi.holdNext();
+    const approval = one.slackApi.approve(person.team, person.user);
+    const pending = callback(one, { code: approval.code, state: exchanging.state });
+    await held.exchangeArrived;
+    const oldestWaiting = await registeredHub(one);
+    for (let index = 0; index < 98; index += 1) await registeredHub(one);
+    await registeredHub(one);
+    expect(await oldestWaiting.hub.next()).toEqual({ type: "code-refused", triesLeft: 0 });
+    held.release();
+    const shown = await readPage(await (await pending).text());
+    exchanging.hub.typeCode(shown.code);
+    expect((await exchanging.hub.next()).type).toBe("paired");
+  });
+
+  for (const [name, scopes] of [
+    ["an extra scope", ["reactions:read", "chat:write", "files:read"]],
+    ["a scope swapped for another", ["reactions:read", "files:read"]],
+    ["a missing scope", ["reactions:read"]],
+  ] as const) {
+    test(`a grant with ${name} is refused, shows no words, and ends the registration`, async () => {
+      const one = router();
+      const { hub, state } = await registeredHub(one);
+      const approval = one.slackApi.approve(person.team, person.user, [...scopes]);
+      const page = await callback(one, { code: approval.code, state });
+      expect(page.status).toBe(403);
+      const shown = await readPage(await page.text());
+      expect([shown.code, shown.text.includes("other permissions than it asks for")]).toEqual(["", true]);
+      expect(await hub.next()).toEqual({ type: "code-refused", triesLeft: 0 });
+    });
+  }
+
+  test("a grant whose scope is missing is refused, even by a router that asks for an empty scope", async () => {
+    const one = startTestRouter({ userScopes: [""] });
+    started.push(one);
+    const { hub, state } = await registeredHub(one);
+    one.slackApi.answerNext(200, { ok: true, team: { id: person.team }, authed_user: { id: person.user, access_token: "xoxp-no-scope", token_type: "user" } });
+    const page = await callback(one, { code: "any", state });
+    expect(page.status).toBe(403);
+    expect(await hub.next()).toEqual({ type: "code-refused", triesLeft: 0 });
+  });
+
+  test("a registration that the sweep ends during its exchange cancels the exchange", async () => {
+    const one = router();
+    const { hub, state } = await registeredHub(one);
+    one.clock.advance(10 * 60_000 - 1_000);
+    const held = one.slackApi.holdNext();
+    const approval = one.slackApi.approve(person.team, person.user);
+    const pending = callback(one, { code: approval.code, state });
+    await held.exchangeArrived;
+    one.clock.advance(1_000);
+    await held.exchangeAborted;
+    expect(await hub.next()).toEqual({ type: "code-refused", triesLeft: 0 });
+    expect((await pending).status).toBe(400);
+    held.release();
   });
 });
 

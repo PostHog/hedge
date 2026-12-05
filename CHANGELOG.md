@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### A Mac beside a hub dials the hub over plain SSH
+
+- The profile's `systems` records the system of each member, not only of
+  the hub. A member without a record is Linux, so profiles from before
+  work as they did.
+- A Mac that the profile lists beside its hub, and records as `darwin`,
+  reaches the MCP gateway and the hub HTTPS relay through a launchd agent
+  that runs plain `ssh -L` to the hub. It needs no Coder CLI.
+- A Mac that already has a Coder tunnel keeps it. To move it, run
+  `hedge hub-tunnel remove`, then `hedge hub-tunnel install`.
+- The hub's SSH tunnels, peer links, disk watch, Coder grants, cost and
+  dream reads, and once-per-Hedge items leave out each Mac member.
+
 ### Mode full confirms its last fixes with up to 2 more reads
 
 - At the agent ceiling, a thread in mode full may run up to 2 confirmation

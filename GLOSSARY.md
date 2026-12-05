@@ -97,7 +97,7 @@ A devbox that stays on, where T3 threads do the work. The hub links the nodes an
 _Avoid_: Worker box
 
 **Member**:
-A machine whose name the profile lists in `devboxes`. The hub can be a member too: it then gets the items of the hub and of a member of its system, except the items a pack marks `"notOnHub": true`.
+A machine whose name the profile lists in `devboxes`. The hub can be a member too: it then gets the items of the hub and of a member of its system, except the items a pack marks `"notOnHub": true`. The profile's `systems` records each member's system, `darwin` or `linux`. A member without a record is Linux. A Mac member gets no work that needs a Linux devbox: no SSH tunnel from the hub, peer link, disk sample, Coder grant, or once-per-Hedge item.
 _Avoid_: Listed box
 
 **Hub**:
