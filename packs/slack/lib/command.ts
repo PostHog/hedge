@@ -10,7 +10,7 @@ import { Interrupted, secretReader, type ReadSecret, type SecretReader } from ".
 import { mentionPager, pagerSettingsProblem, type Page, type Pager, type PagerSettings } from "./pager.ts";
 import { followMinutes, handleTrigger, retryPending, syncFollowed, takeTurn, triggerOf, unownedFollows, type Capture, type Owner, type Share, type Shared, type TriggerDeps } from "./trigger.ts";
 import { sharedSourceMode } from "./source-mode.ts";
-import { pairWithRouter, PairingEnded, routerAddress, slackPerson, slackTeam } from "./router-client.ts";
+import { pairWithRouter, PairingEnded, routerAddress } from "./router-client.ts";
 import { bunScript } from "../../../src/runner/bun.ts";
 
 const notSaved = "Nothing was saved. Run hedge slack-trigger pair again.";
@@ -189,6 +189,8 @@ export async function listen(deps: SlackCommandDeps & { sharedSource: unknown })
   }
 }
 
+const slackRefusals = ["invalid_auth", "not_authed", "account_inactive", "token_revoked", "token_expired", "no_permission", "missing_scope", "team_disabled", "user_removed_from_team", "org_login_required", "ekm_access_denied", "ratelimited"];
+
 async function pairSharedApp(deps: SlackCommandDeps): Promise<number> {
   const say = deps.print;
   const setting = optionalStringSetting("slack.router", deps.env);
@@ -200,9 +202,10 @@ async function pairSharedApp(deps: SlackCommandDeps): Promise<number> {
   try {
     const paired = await pairWithRouter({ router, label: hostname(), say, readCode: reader.read });
     const shown = await slackApi(paired.userToken, deps.slackBase ?? slackApiBase, deps.sleep)("auth.test", {}).catch((error: Error) => error);
-    if (shown instanceof Error) return say(/^auth\.test: [a-z_]+$/.test(shown.message) ? `Slack refused the token from the sign-in: ${shown.message}. ${notSaved}` : `Hedge could not check the token from the sign-in with Slack. ${notSaved}`), 1;
-    if (!slackTeam(shown.team_id) || !slackPerson(shown.user_id)) return say(`Slack named no Slack team and person for the token from the sign-in. ${notSaved}`), 1;
-    if (shown.team_id !== paired.team || shown.user_id !== paired.user) return say(`Slack says the token belongs to ${shown.user_id} in ${shown.team_id}, not to ${paired.user} in ${paired.team}. ${notSaved}`), 1;
+    const refusal = shown instanceof Error ? slackRefusals.find((error) => shown.message === `auth.test: ${error}`) : undefined;
+    if (refusal) return say(`Slack refused the token from the sign-in: auth.test: ${refusal}. ${notSaved}`), 1;
+    if (shown instanceof Error || shown.ok !== true) return say(`Hedge could not check the token from the sign-in with Slack. ${notSaved}`), 1;
+    if (shown.team_id !== paired.team || shown.user_id !== paired.user) return say(`Slack says the token belongs to another Slack person or workspace than ${paired.user} in ${paired.team}. ${notSaved}`), 1;
     await deps.secrets.write(sharedSecret, `${JSON.stringify({ router: router.origin, ...paired }, null, 2)}\n`);
     say(`Paired with ${paired.user} in ${paired.team}. Saved the shared app's token where only you can read it.`);
     return 0;

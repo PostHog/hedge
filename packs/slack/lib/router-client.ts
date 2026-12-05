@@ -16,8 +16,8 @@ export function routerAddress(router: string): URL | undefined {
 
 const unreadable = "The router sent a message Hedge cannot read.";
 const base64Url = /^[A-Za-z0-9_-]+$/;
-export const slackTeam = (value: unknown) => typeof value === "string" && /^T[A-Z0-9]+$/.test(value);
-export const slackPerson = (value: unknown) => typeof value === "string" && /^[UW][A-Z0-9]+$/.test(value);
+const slackTeam = (value: unknown) => typeof value === "string" && /^T[A-Z0-9]+$/.test(value);
+const slackPerson = (value: unknown) => typeof value === "string" && /^[UW][A-Z0-9]+$/.test(value);
 const isText = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const isSealed = (value: unknown): value is SealedToken => isRecord(value) && [value.epk, value.iv, value.ciphertext].every((part) => isText(part) && base64Url.test(part));

@@ -239,7 +239,7 @@ describe("hedge slack-trigger pair", () => {
     }));
 
     expect(code).toBe(1);
-    expect(printed.join("\n")).toContain(`Slack says the token belongs to U0000000002 in ${person.team}, not to ${person.user} in ${person.team}. Nothing was saved.`);
+    expect(printed.at(-1)).toBe(`Slack says the token belongs to another Slack person or workspace than ${person.user} in ${person.team}. Nothing was saved. Run hedge slack-trigger pair again.`);
     expect(existsSync(sharedSecretPath(home))).toBe(false);
   });
 
@@ -270,8 +270,11 @@ describe("hedge slack-trigger pair", () => {
   test.each([
     ["echoes the token in its error", (sent: string) => ({ ok: false, error: `invalid_auth for ${sent}` }), "Hedge could not check the token from the sign-in with Slack."],
     ["echoes the token with other separators", (sent: string) => ({ ok: false, error: sent.replaceAll("-", " ") }), "Hedge could not check the token from the sign-in with Slack."],
-    ["names the token as the person", (sent: string) => ({ ok: true, team_id: person.team, user_id: sent }), "Slack named no Slack team and person for the token from the sign-in."],
-    ["names the token as the team", (sent: string) => ({ ok: true, team_id: sent, user_id: person.user }), "Slack named no Slack team and person for the token from the sign-in."],
+    ["gives the token's letters as its error code", (sent: string) => ({ ok: false, error: sent.replace(/[^a-z]/g, "_") }), "Hedge could not check the token from the sign-in with Slack."],
+    ["names the token as the person", (sent: string) => ({ ok: true, team_id: person.team, user_id: sent }), `Slack says the token belongs to another Slack person or workspace than ${person.user} in ${person.team}.`],
+    ["names the token as the team", (sent: string) => ({ ok: true, team_id: sent, user_id: person.user }), `Slack says the token belongs to another Slack person or workspace than ${person.user} in ${person.team}.`],
+    ["names a part of the token shaped like a Slack ID as the person", (sent: string) => ({ ok: true, team_id: person.team, user_id: `U${sent.split("-")[1]!.toUpperCase()}` }), `Slack says the token belongs to another Slack person or workspace than ${person.user} in ${person.team}.`],
+    ["answers ok as text", () => ({ ok: "false", team_id: person.team, user_id: person.user }), "Hedge could not check the token from the sign-in with Slack."],
   ])("never prints the token or a part of it when Slack %s, and saves nothing", async (_case, answer, said) => {
     const router = routerUnderTest();
     const slack = slackFor(answer);
@@ -286,9 +289,9 @@ describe("hedge slack-trigger pair", () => {
         return signedIn.code;
       },
     }));
-    const parts = token.split("-").filter((part) => part.length >= 6);
+    const parts = token.split("-").filter((part) => part.length >= 6).map((part) => part.toLowerCase());
 
-    expect([code, printed.at(-1), printed.filter((line) => parts.some((part) => line.includes(part)))]).toEqual([1, `${said} Nothing was saved. Run hedge slack-trigger pair again.`, []]);
+    expect([code, printed.at(-1), printed.filter((line) => parts.some((part) => line.toLowerCase().includes(part)))]).toEqual([1, `${said} Nothing was saved. Run hedge slack-trigger pair again.`, []]);
     expect(parts.length).toBeGreaterThan(0);
     expect(existsSync(sharedSecretPath(home))).toBe(false);
   });

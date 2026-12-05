@@ -254,8 +254,11 @@ pairing is with the same router, for the same Slack workspace and person, the
 router stops the old one once the new one connects. A pairing with another
 router, or as another person, leaves the old one connected to its router.
 Removing your authorization of the shared app in Slack revokes the old token,
-but the old hub's credential still lets it connect and receive your marks until
-the router's operator replaces the router's credential key, as below.
+but it leaves the old hub's credential for the router valid, and the router
+renews it while the old hub stays connected. The router refuses it once you are
+no longer allowed to use the app, or once the old hub stays away until it
+expires. To end it at once, ask the router's operator to replace the router's
+credential key, as below; that ends every hub's credential.
 
 If you lose the hub, or its disk, remove your authorization of the shared app
 in Slack: on your workspace's **Manage apps** page, open the shared Hedge app
