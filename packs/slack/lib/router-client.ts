@@ -22,6 +22,18 @@ const isText = (value: unknown): value is string => typeof value === "string" &&
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const isSealed = (value: unknown): value is SealedToken => isRecord(value) && [value.epk, value.iv, value.ciphertext].every((part) => isText(part) && base64Url.test(part));
 
+function isCredentialFor(credential: unknown, team: unknown, user: unknown) {
+  if (typeof credential !== "string") return false;
+  const [payload, signature, ...rest] = credential.split(".");
+  if (!payload || !signature || rest.length > 0 || !base64Url.test(payload) || !base64Url.test(signature)) return false;
+  try {
+    const claims: unknown = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+    return isRecord(claims) && claims.team === team && claims.user === user;
+  } catch {
+    return false;
+  }
+}
+
 function readFrame(text: string): RouterToHub | PairingEnded {
   let frame: unknown;
   try {
@@ -35,6 +47,7 @@ function readFrame(text: string): RouterToHub | PairingEnded {
   if (frame.type === "registered" && !(isText(frame.signInUrl) && isText(frame.expiresAt))) return new PairingEnded(unreadable);
   if (frame.type === "paired" && !(isText(frame.team) && isText(frame.user) && isText(frame.credential) && isSealed(frame.token))) return new PairingEnded("The router sent an incomplete pairing.");
   if (frame.type === "paired" && !(slackTeam(frame.team) && slackPerson(frame.user))) return new PairingEnded("The router named a Slack team or person that is not a Slack ID.");
+  if (frame.type === "paired" && !isCredentialFor(frame.credential, frame.team, frame.user)) return new PairingEnded("The router sent a credential that is not for the person it named.");
   return frame as RouterToHub;
 }
 

@@ -192,16 +192,16 @@ export async function listen(deps: SlackCommandDeps & { sharedSource: unknown })
 async function pairSharedApp(deps: SlackCommandDeps): Promise<number> {
   const say = deps.print;
   const setting = optionalStringSetting("slack.router", deps.env);
-  if (!setting) return say("slack.router has no value. Set it with hedge set slack.router=https://<router>, then run hedge slack-trigger pair."), 1;
+  if (!setting) return say("slack.router has no value. Set it to your router's address, such as hedge set slack.router=https://router.example.com, then run hedge slack-trigger pair."), 1;
   const router = routerAddress(setting);
-  if (!router) return say(`slack.router must be an https:// address with no user name, password, query or fragment. Set it with hedge set slack.router=https://<router>. ${notSaved}`), 1;
+  if (!router) return say(`slack.router must be an https:// address with no user name, password, query or fragment. Set it to your router's address, such as hedge set slack.router=https://router.example.com. ${notSaved}`), 1;
   const reader = deps.readSecret ? { read: deps.readSecret, close: () => {} } : (deps.terminal ?? secretReader)();
   say(`Hedge pairs this hub with the shared Slack app at ${router.origin}, so the app passes your Slack marks to it.`);
   try {
     const paired = await pairWithRouter({ router, label: hostname(), say, readCode: reader.read });
     const shown = await slackApi(paired.userToken, deps.slackBase ?? slackApiBase, deps.sleep)("auth.test", {}).catch((error: Error) => error);
     if (shown instanceof Error || shown.ok !== true) return say(`Slack did not confirm the token from the sign-in. ${notSaved}`), 1;
-    if (shown.team_id !== paired.team || shown.user_id !== paired.user) return say(`Slack says the token belongs to another Slack person or workspace than ${paired.user} in ${paired.team}. ${notSaved}`), 1;
+    if (shown.team_id !== paired.team || shown.user_id !== paired.user) return say(`Slack did not confirm that the token belongs to ${paired.user} in ${paired.team}. ${notSaved}`), 1;
     await deps.secrets.write(sharedSecret, `${JSON.stringify({ router: router.origin, ...paired }, null, 2)}\n`);
     say(`Paired with ${paired.user} in ${paired.team}. Saved the shared app's token where only you can read it.`);
     return 0;

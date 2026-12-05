@@ -69,6 +69,8 @@ function scriptedRouter(replies: Reply[], sockets: Array<{ send(frame: string): 
   return `http://127.0.0.1:${server.port}/`;
 }
 
+const credentialFor = (who: { team: string; user: string }) => `${toBase64Url(Buffer.from(JSON.stringify({ team: who.team, user: who.user, fingerprint: "f", generation: 1, issuedAt: 0, expiresAt: 1 })))}.${toBase64Url(new Uint8Array(32))}`;
+
 const neverAsked = async (): Promise<string> => {
   throw new Error("pair asked for the six words");
 };
@@ -208,7 +210,7 @@ describe("hedge slack-trigger pair", () => {
       const code = await slackTrigger(["pair"], pairDeps(home, address, slack.base, { print: (line) => printed.push(line), readSecret: neverAsked }));
 
       expect([address, code]).toEqual([address, 1]);
-      expect(printed).toEqual(["slack.router must be an https:// address with no user name, password, query or fragment. Set it with hedge set slack.router=https://<router>. Nothing was saved. Run hedge slack-trigger pair again."]);
+      expect(printed).toEqual(["slack.router must be an https:// address with no user name, password, query or fragment. Set it to your router's address, such as hedge set slack.router=https://router.example.com. Nothing was saved. Run hedge slack-trigger pair again."]);
       expect(existsSync(sharedSecretPath(home))).toBe(false);
     }
   });
@@ -239,7 +241,7 @@ describe("hedge slack-trigger pair", () => {
     }));
 
     expect(code).toBe(1);
-    expect(printed.at(-1)).toBe(`Slack says the token belongs to another Slack person or workspace than ${person.user} in ${person.team}. Nothing was saved. Run hedge slack-trigger pair again.`);
+    expect(printed.at(-1)).toBe(`Slack did not confirm that the token belongs to ${person.user} in ${person.team}. Nothing was saved. Run hedge slack-trigger pair again.`);
     expect(existsSync(sharedSecretPath(home))).toBe(false);
   });
 
@@ -271,10 +273,11 @@ describe("hedge slack-trigger pair", () => {
     ["echoes the token in its error", (sent: string) => ({ ok: false, error: `invalid_auth for ${sent}` }), "Slack did not confirm the token from the sign-in."],
     ["echoes the token with other separators", (sent: string) => ({ ok: false, error: sent.replaceAll("-", " ") }), "Slack did not confirm the token from the sign-in."],
     ["gives the token's letters as its error code", (sent: string) => ({ ok: false, error: sent.replace(/[^a-z]/g, "_") }), "Slack did not confirm the token from the sign-in."],
-    ["names the token as the person", (sent: string) => ({ ok: true, team_id: person.team, user_id: sent }), `Slack says the token belongs to another Slack person or workspace than ${person.user} in ${person.team}.`],
-    ["names the token as the team", (sent: string) => ({ ok: true, team_id: sent, user_id: person.user }), `Slack says the token belongs to another Slack person or workspace than ${person.user} in ${person.team}.`],
-    ["names a part of the token shaped like a Slack ID as the person", (sent: string) => ({ ok: true, team_id: person.team, user_id: `U${sent.split("-")[1]!.toUpperCase()}` }), `Slack says the token belongs to another Slack person or workspace than ${person.user} in ${person.team}.`],
+    ["names the token as the person", (sent: string) => ({ ok: true, team_id: person.team, user_id: sent }), `Slack did not confirm that the token belongs to ${person.user} in ${person.team}.`],
+    ["names the token as the team", (sent: string) => ({ ok: true, team_id: sent, user_id: person.user }), `Slack did not confirm that the token belongs to ${person.user} in ${person.team}.`],
+    ["names a part of the token shaped like a Slack ID as the person", (sent: string) => ({ ok: true, team_id: person.team, user_id: `U${sent.split("-")[1]!.toUpperCase()}` }), `Slack did not confirm that the token belongs to ${person.user} in ${person.team}.`],
     ["gives its error code in a list", () => ({ ok: false, error: ["token_revoked"] }), "Slack did not confirm the token from the sign-in."],
+    ["names no person", () => ({ ok: true, team_id: person.team }), `Slack did not confirm that the token belongs to ${person.user} in ${person.team}.`],
     ["answers ok as text", () => ({ ok: "false", team_id: person.team, user_id: person.user }), "Slack did not confirm the token from the sign-in."],
   ])("never prints the token or a part of it when Slack %s, and saves nothing", async (_case, answer, said) => {
     const router = routerUnderTest();
@@ -397,7 +400,7 @@ describe("hedge slack-trigger pair", () => {
     deps.env = { HEDGE_SETTINGS: JSON.stringify({ "slack.userId": "U0SETTING" }) };
 
     expect(await slackTrigger(["pair"], deps)).toBe(1);
-    expect(printed).toEqual(["slack.router has no value. Set it with hedge set slack.router=https://<router>, then run hedge slack-trigger pair."]);
+    expect(printed).toEqual(["slack.router has no value. Set it to your router's address, such as hedge set slack.router=https://router.example.com, then run hedge slack-trigger pair."]);
     expect(existsSync(sharedSecretPath(home))).toBe(false);
   });
 
@@ -474,7 +477,7 @@ describe("hedge slack-trigger pair", () => {
       const router = scriptedRouter([
         async (hello) => ((encryptionKey = "register" in hello ? hello.register.encryptionKey : ""), challenge()),
         registered(slackLink),
-        async () => JSON.stringify({ type: "paired", ...named, credential: "a-credential", token: await sealToken(encryptionKey, token) }),
+        async () => JSON.stringify({ type: "paired", ...named, credential: credentialFor(named), token: await sealToken(encryptionKey, token) }),
       ]);
       const code = await slackTrigger(["pair"], pairDeps(home, router, slack.base, { print: (line) => printed.push(line), readSecret: async () => "acid acorn actor adapt agent alarm" }));
 
@@ -483,10 +486,31 @@ describe("hedge slack-trigger pair", () => {
     }
   });
 
+  test("refuses a credential the router cannot have issued for the person it named, and saves nothing", async () => {
+    const token = ["xoxp-", "router-sealed"].join("");
+    const slack = slackFor((bearer) => (bearer === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }));
+    const payload = (claims: unknown) => toBase64Url(Buffer.from(JSON.stringify(claims)));
+    const signature = toBase64Url(new Uint8Array(32));
+    for (const credential of ["a-credential", `${payload(person)}.${signature}.more`, `${payload(person)}.`, `not json.${signature}`, `${payload([person.team, person.user])}.${signature}`, credentialFor({ team: person.team, user: "U0000000002" }), credentialFor({ team: "T0000000002", user: person.user })]) {
+      const home = temp.make("home-");
+      const printed: string[] = [];
+      let encryptionKey = "";
+      const router = scriptedRouter([
+        async (hello) => ((encryptionKey = "register" in hello ? hello.register.encryptionKey : ""), challenge()),
+        registered(slackLink),
+        async () => JSON.stringify({ type: "paired", ...person, credential, token: await sealToken(encryptionKey, token) }),
+      ]);
+      const code = await slackTrigger(["pair"], pairDeps(home, router, slack.base, { print: (line) => printed.push(line), readSecret: async () => "acid acorn actor adapt agent alarm" }));
+
+      expect([credential, code, printed.at(-1)]).toEqual([credential, 1, "The router sent a credential that is not for the person it named. Nothing was saved. Run hedge slack-trigger pair again."]);
+      expect(existsSync(sharedSecretPath(home))).toBe(false);
+    }
+  });
+
   test("refuses a message from the router it cannot read, a pairing without its credential, and a token it cannot open, and saves nothing", async () => {
     const slack = slackFor(() => ({ ok: true, team_id: person.team, user_id: person.user }));
     const incomplete = JSON.stringify({ type: "paired", team: person.team, user: person.user, token: { epk: "AAAA", iv: "AAAA", ciphertext: "AAAA" } });
-    const unopenable = JSON.stringify({ type: "paired", team: person.team, user: person.user, credential: "a-credential", token: { epk: "AAAA", iv: "AAAA", ciphertext: "AAAA" } });
+    const unopenable = JSON.stringify({ type: "paired", team: person.team, user: person.user, credential: credentialFor(person), token: { epk: "AAAA", iv: "AAAA", ciphertext: "AAAA" } });
     for (const [replies, said] of [
       [["not json"], "The router sent a message Hedge cannot read."],
       [[challenge(), registered(slackLink), incomplete], "The router sent an incomplete pairing."],
