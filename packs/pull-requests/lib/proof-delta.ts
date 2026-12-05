@@ -152,7 +152,11 @@ export function sameTreeIn(run: Run): SameTree {
   };
 }
 
-const submodule = /(^|\0):(160000 \d{6}|\d{6} 160000) /;
+const entry = /^:(\d{6}) (\d{6}) [0-9a-f]+ [0-9a-f]+ [A-Z]\d*\t/;
+const plainEntry = (line: string) => {
+  const modes = entry.exec(line);
+  return modes !== null && modes[1] !== "160000" && modes[2] !== "160000";
+};
 
 export function samePatchIn(run: Run): SamePatch {
   const git = (...args: string[]) => run(["env", "GIT_NO_LAZY_FETCH=1", "git", ...args]);
@@ -178,8 +182,8 @@ export function samePatchIn(run: Run): SamePatch {
     return undefined;
   };
   const changes = (from: string, to: string) => {
-    const raw = git("diff", "--raw", "-z", "--no-renames", "--no-abbrev", "--ignore-submodules=none", from, to);
-    return raw.code === 0 && !submodule.test(raw.stdout) ? raw.stdout : undefined;
+    const raw = git("-c", "core.quotePath=true", "diff", "--raw", "--no-renames", "--no-abbrev", "--no-relative", "--ignore-submodules=none", from, to);
+    return raw.code === 0 && raw.stdout.split("\n").filter(Boolean).every(plainEntry) ? raw.stdout : undefined;
   };
   return (start, reads, baseSha) => {
     const latest = reads.at(-1);

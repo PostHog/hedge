@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { chmodSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { checkout, cleanFixtures, fakeModel, graded, inMode, type Checkout } from "./proof-testing.ts";
 
@@ -140,6 +140,43 @@ test("a full round whose base moved into HEAD before its diff was made left a fi
   await squashAndRebase(pr, stack, { "hub.ts": "unrelated\n" });
   expect(await pr.git("diff", "--name-only", "refs/remotes/origin/main", "HEAD")).toContain("other.ts");
   expect((await pr.hedge("gate")).output).toContain(notReviewed(reviewed));
+});
+
+test("a rebase compares the whole repository, even from a subdirectory with diff.relative set", async () => {
+  const { pr, stack, reviewed } = await stackedReview(lines(30, { 15: "greet" }));
+  mkdirSync(join(pr.repository, "sub"));
+  await squashAndRebase(pr, stack, { "sub/keep.txt": "kept\n" });
+  await amendPullRequest(pr, "feature.ts", lines(30, { 5: "never read", 15: "greet" }));
+  await pr.git("config", "diff.relative", "true");
+  expect((await pr.hedgeIn(join(pr.repository, "sub"), "gate")).output).toContain(notReviewed(reviewed));
+});
+
+test("a rebase that adds the reviewed bytes at another path that is not UTF-8 needs a read", async () => {
+  const { pr, stack, reviewed } = await stackedReview(lines(30, { 15: "greet" }));
+  const path = (last: number) => Buffer.concat([Buffer.from(pr.repository + "/x"), Buffer.from([last]), Buffer.from(".ts")]);
+  writeFileSync(path(0xff), "same bytes\n");
+  await pr.git("add", "-A");
+  await pr.git("commit", "-q", "-m", "Add a file");
+  expect((await pr.hedge("review", "--scope", "final", "--base", reviewed)).code).toBe(0);
+  const read = await pr.git("rev-parse", "HEAD");
+  await squashAndRebase(pr, stack, { "hub.ts": "unrelated\n" });
+  expect((await pr.hedge("gate")).output).toContain(rebaseCarry(read));
+  unlinkSync(path(0xff));
+  writeFileSync(path(0xfe), "same bytes\n");
+  await pr.git("add", "-A");
+  await pr.git("commit", "-q", "--amend", "--no-edit");
+  expect((await pr.hedge("gate")).output).toContain(notReviewed(read));
+});
+
+test("a rebase carries a regular file whose name looks like a submodule entry", async () => {
+  const { pr, stack, reviewed } = await stackedReview(lines(30, { 15: "greet" }));
+  writeFileSync(join(pr.repository, ":160000 100644 x"), "plain file\n");
+  await pr.git("add", "-A");
+  await pr.git("commit", "-q", "-m", "Add a file");
+  expect((await pr.hedge("review", "--scope", "final", "--base", reviewed)).code).toBe(0);
+  const read = await pr.git("rev-parse", "HEAD");
+  await squashAndRebase(pr, stack, { "hub.ts": "unrelated\n" });
+  expect((await pr.hedge("gate")).output).toContain(rebaseCarry(read));
 });
 
 test("a final read extends the reviewed diff only from a commit that an earlier read covered in full", async () => {
