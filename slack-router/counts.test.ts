@@ -53,6 +53,14 @@ describe("the hourly counts log", () => {
     expect(logged(one)).toEqual([{ hour: "2026-12-05T10:00:00.000Z", ...zero, received: { reaction_added: 1 }, retried: 2, duplicates: 1, dropped: 1 }]);
   });
 
+  test("a retry header without an attempt number is not counted as a retry", async () => {
+    const one = router();
+    await one.slack.send(reactionAdded(team, user), { "x-slack-retry-num": "" });
+    await one.slack.send(reactionAdded(team, user), { "x-slack-retry-num": "soon" });
+    one.clock.advance(hour);
+    expect(logged(one)[0]).toMatchObject({ retried: 0, received: { reaction_added: 2 } });
+  });
+
   test("an acked event does not count as expired", async () => {
     const one = router();
     const { hub } = await connectPairedHub(one, { team, user });

@@ -114,9 +114,9 @@ describe("the start command", () => {
     child.kill("SIGTERM");
     for (let read = await output.read(); !read.done; read = await output.read()) text += read.value;
     expect(await child.exited).toBe(0);
-    const [listeningLine, countsLine] = text.trim().split("\n");
-    expect(listeningLine).toMatch(/^slack-router listening on /);
-    expect(JSON.parse(countsLine ?? "{}")).toMatchObject({ received: {}, partial: true });
+    const lines = text.trim().split("\n");
+    expect(lines[0]).toMatch(/^slack-router listening on /);
+    expect(JSON.parse(lines.at(-1) ?? "{}")).toMatchObject({ received: {}, partial: true });
   });
 
   test("trims each setting and list entry before the sign-in link uses it", async () => {

@@ -410,6 +410,16 @@ describe("the exchange with Slack", () => {
     });
   }
 
+  test("a grant whose scope is missing is refused, even by a router that asks for an empty scope", async () => {
+    const one = startTestRouter({ userScopes: [""] });
+    started.push(one);
+    const { hub, state } = await registeredHub(one);
+    one.slackApi.answerNext(200, { ok: true, team: { id: person.team }, authed_user: { id: person.user, access_token: "xoxp-no-scope", token_type: "user" } });
+    const page = await callback(one, { code: "any", state });
+    expect(page.status).toBe(403);
+    expect(await hub.next()).toEqual({ type: "code-refused", triesLeft: 0 });
+  });
+
   test("a registration that the sweep ends during its exchange cancels the exchange", async () => {
     const one = router();
     const { hub, state } = await registeredHub(one);
