@@ -673,7 +673,7 @@ async function storeFindings(directory: string, identity: ProofIdentity, round: 
   const reservation = await readJson<Reservation | undefined>(join(directory, "round.json"), undefined);
   if (!reservation) throw new Error(`Review round ${round} is not reserved. Reserve it with review-start first`);
   if (reservation.commit !== identity.commit) throw new Error(`Round ${round} reviews ${reservation.commit}. Pass --commit ${short(reservation.commit)}, or reserve a round for this commit`);
-  if (capturedBy === "author" && reservation.confirmation) throw new Error(`A confirmation read takes only the findings Hedge captures. Run hedge proof review again to retry ${reviewLabel(String(round))}`);
+  if (capturedBy === "author" && reservation.confirmation) throw new Error(confirmationCaptured(String(round)));
   const destination = join(directory, "findings.md");
   if (!(await sameContent(destination, bytes))) {
     const temporary = join(directory, ".findings-" + crypto.randomUUID());
@@ -1077,14 +1077,16 @@ async function kindStatus(weigh: Weigh, kind: ProofKind, landed: boolean, cleanB
 type FinishedReview = { name: string; commit: string; reviewer?: string; finishedAt: bigint; panel: boolean; scope?: string; from?: string; forkBase?: string };
 type StoredReview = FinishedReview & { directory: string; conflictRead?: boolean; quietRead?: boolean };
 
+export const confirmationCaptured = (round: string) => `A confirmation read takes only the findings Hedge captures. Run hedge proof review again to retry ${reviewLabel(round)}`;
+
 async function finishedReviewsIn(reviews: string) {
   const finished: StoredReview[] = [];
   for (const name of await reviewNames(reviews)) {
     const directory = join(reviews, name);
-    const reservation = await readJson<(ProofIdentity & { reviewer?: string; capturedBy?: CapturedBy; scope?: string; from?: string; forkBase?: string; conflictRead?: boolean; quietRead?: boolean }) | undefined>(join(directory, "round.json"), undefined);
+    const reservation = await readJson<(ProofIdentity & { reviewer?: string; capturedBy?: CapturedBy; scope?: string; from?: string; forkBase?: string; conflictRead?: boolean; quietRead?: boolean; confirmation?: boolean }) | undefined>(join(directory, "round.json"), undefined);
     const findings = await stat(join(directory, "findings.md"), { bigint: true }).catch(() => undefined);
     const panel = await panelOutcome(directory);
-    const counted = panel === "none" || (panel === "finished" && reservation?.capturedBy === "hedge");
+    const counted = (panel === "none" && (!reservation?.confirmation || reservation.capturedBy === "hedge")) || (panel === "finished" && reservation?.capturedBy === "hedge");
     if (reservation && findings && counted) finished.push({ name, directory, commit: reservation.commit, reviewer: reservation.reviewer, finishedAt: findings.mtimeNs, panel: panel === "finished", scope: reservation.scope, from: reservation.from, forkBase: reservation.forkBase, conflictRead: reservation.conflictRead, quietRead: reservation.quietRead });
   }
   return finished.sort((a, b) => (a.finishedAt < b.finishedAt ? -1 : a.finishedAt > b.finishedAt ? 1 : 0));

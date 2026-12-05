@@ -1,7 +1,7 @@
 import { closeSync, existsSync, openSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
-import { askGap, levelLockDirectory, pinnedLevel, pullRequestDirectory, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireChoice, requireNone, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewRecords, roundId, roundQuestion, runOption, saveProof, startReview, stopOption, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity, type ScopeCut } from "./proof.ts";
+import { askGap, confirmationCaptured, levelLockDirectory, pinnedLevel, pullRequestDirectory, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireChoice, requireNone, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewRecords, roundId, roundQuestion, runOption, saveProof, startReview, stopOption, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity, type ScopeCut } from "./proof.ts";
 import { answerNumbers, earlierAnswers, type FinishedRead } from "./proof-findings.ts";
 import { ledgerRoot, type PullHead } from "./proof-store.ts";
 import { AnswerTaken, appendHeard, appendOnce, decideAlone, hearUser, ledgerHolds, ledgerOf, modesOf } from "./decision-cli.ts";
@@ -58,8 +58,8 @@ the judge, or a proof failure; --agent never runs another --scope full or --scop
 At the agent ceiling, mode full alone runs up to 2 confirmation reads in all: --scope final --agent reads of a new HEAD
 that descends from the latest reviewed commit, each of the delta since that read, and only while hedge proof gate fails
 on nothing but "HEAD not reviewed" (pending CI aside), on a pushed HEAD, marked candidate when the gate needs one. Only
-hedge proof review runs one: review-start and review-finish refuse it. A retry checks again, and a dropped or refused
-confirmation read still counts. After
+hedge proof review runs one: review-start and review-finish refuse it, and the gate counts no author's findings for
+one. A dropped confirmation read still counts. After
 them, revert or cut the unread commit, and list a finding a finished read left open under Known issues. This amends the agent ceiling for this one case, since the user
 asked mode full to work on its own; the review levels and their budgets stay as they are.
 Below the base budget, --agent also runs a read hedge would not start alone: a round with --scope full after round 1, or a
@@ -666,7 +666,7 @@ needs the hub; a round whose decision is recorded finishes without it.`,
       const reviewer = required(options, "--reviewer", "review-finish");
       const head = identity();
       const directory = await reviewDirectory(context.home, head, round);
-      await requireReservation(directory);
+      if ((await requireReservation(directory)).confirmation) throw new Error(confirmationCaptured(basename(directory)));
       await roundStep(directory, context, async () => {
         await recordRound(directory, context);
         context.print(await finishReview(context.home, head, round, resolve(context.cwd, findings[0]!), reviewer));
@@ -684,7 +684,6 @@ async function runReview(options: Map<string, string>, head: ProofIdentity, cont
   requireCheckoutOfPull(options, head, run);
   const pending = await unfinishedReview(home, head, "hedge");
   if (pending) requireSameRequest(pending, options, run);
-  if (pending?.reservation.confirmation && !await (await decisionOf(new Map(), head, context)).confirmable()) throw new Error(`${refText(head)}: ${basename(pending.directory)} is a confirmation read, and HEAD no longer qualifies for one: it needs mode full and a hedge proof gate that fails only because HEAD is not reviewed. Its charge stays. Run hedge proof gate to see what holds HEAD`);
   const reserved: SingleRound = pending
     ? { round: pending.reservation.round, id: basename(pending.directory), directory: pending.directory, scope: pending.reservation.scope, base: pending.reservation.base, from: pending.reservation.from ?? rangeStart(pending.reservation.scope, pending.reservation.base, head, run), phase: (pending.reservation as { phase?: string }).phase, pastBudget: pending.reservation.pastBudget, quietRead: pending.reservation.quietRead }
     : await reserveHedgeReview(options, head, context, level);
