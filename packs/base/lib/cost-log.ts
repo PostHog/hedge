@@ -59,14 +59,14 @@ export function recordSession(home: string, env: Env, row: SessionRow) {
   append(path, [row]);
 }
 
-function rowsIn(path: string): SessionRow[] {
+export function jsonRows<T>(path: string): T[] {
   let text: string;
   try { text = readFileSync(path, "utf8"); } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
     throw error;
   }
   return text.split("\n").flatMap((line) => {
-    try { return line ? [JSON.parse(line) as SessionRow] : []; } catch { return []; }
+    try { return line ? [JSON.parse(line) as T] : []; } catch { return []; }
   });
 }
 
@@ -75,5 +75,5 @@ export function readSessions(home: string, env: Env, asked: number, now: number)
   const dir = sessionsDir(home, env);
   if (!existsSync(dir)) return [];
   const days = readdirSync(dir).filter((file) => dayFile.test(file) && file.slice(0, 10) >= utcDay(since)).sort();
-  return days.flatMap((file) => rowsIn(join(dir, file))).filter((row) => row.at >= since);
+  return days.flatMap((file) => jsonRows<SessionRow>(join(dir, file))).filter((row) => row.at >= since);
 }

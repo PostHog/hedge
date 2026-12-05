@@ -130,6 +130,40 @@ describe("hedge routing", () => {
     expect(checkout.preloaded()).toBe(false);
   });
 
+  test("sends a pack command's loopback requests past the user's HTTP proxy", async () => {
+    const { home, engine } = await machineWith(["tools"]);
+    const [proxy, target] = [countingListener(), countingListener()];
+    try {
+      writeFileSync(join(engine, "packs/tools/commands/hello.ts"), `process.env.HTTP_PROXY = ${JSON.stringify(proxy.url)};\nawait fetch(${JSON.stringify(`${target.url}/v1/models`)});\n`);
+      expect((await hedge(["hello"], home, engine)).code).toBe(0);
+      expect([proxy.connections(), target.connections()]).toEqual([0, 1]);
+    } finally {
+      proxy.stop();
+      target.stop();
+    }
+  });
+
+  test.each([
+    ["no exceptions, so only NO_PROXY, which every client falls back to", {}, ["127.0.0.1,localhost", null]],
+    ["only NO_PROXY", { NO_PROXY: "a.invalid" }, ["a.invalid,127.0.0.1,localhost", null]],
+    ["only no_proxy", { no_proxy: "a.invalid" }, [null, "a.invalid,127.0.0.1,localhost"]],
+    ["an empty NO_PROXY, which Codex reads as set and the others skip, so Hedge removes it", { NO_PROXY: "", no_proxy: "a.invalid" }, [null, "a.invalid,127.0.0.1,localhost"]],
+    ["an empty no_proxy, which Hedge removes", { NO_PROXY: "a.invalid", no_proxy: "" }, ["a.invalid,127.0.0.1,localhost", null]],
+    ["an empty no_proxy and no NO_PROXY", { no_proxy: "" }, ["127.0.0.1,localhost", null]],
+    ["a bare wildcard beside an empty no_proxy", { NO_PROXY: "*", no_proxy: "" }, ["*", null]],
+    ["two spellings that disagree, with spaces, blanks and repeats", { NO_PROXY: "a.invalid,localhost", no_proxy: " b.invalid , ,b.invalid" }, ["a.invalid,localhost,127.0.0.1", " b.invalid , ,b.invalid,127.0.0.1,localhost"]],
+    ["a bare wildcard, which curl reads as skip every proxy", { NO_PROXY: "*", no_proxy: "b.invalid" }, ["*", "b.invalid,127.0.0.1,localhost"]],
+    ["a padded wildcard and a blank value, which curl reads as one host and as no host", { NO_PROXY: " * ", no_proxy: " , " }, [" * ,127.0.0.1,localhost", " , ,127.0.0.1,localhost"]],
+    ["a value of only spaces, which curl reads as no host", { NO_PROXY: "a.invalid", no_proxy: "  " }, ["a.invalid,127.0.0.1,localhost", "  ,127.0.0.1,localhost"]],
+    ["a wildcard among other entries, which curl reads as a host", { NO_PROXY: "*,a.invalid", no_proxy: "*," }, ["*,a.invalid,127.0.0.1,localhost", "*,,127.0.0.1,localhost"]],
+  ])("adds loopback to each proxy exception spelling of a pack command that holds a value, or to NO_PROXY alone, and removes an empty one: %s", async (_, exceptions, expected) => {
+    const { home, engine } = await machineWith(["tools"]);
+    const report = join(home, "exceptions.json");
+    writeFileSync(join(engine, "packs/tools/commands/hello.ts"), `await Bun.write(${JSON.stringify(report)}, JSON.stringify([Bun.env.NO_PROXY, Bun.env.no_proxy]));\n`);
+    expect((await hedge(["hello"], home, engine, exceptions)).code).toBe(0);
+    expect(JSON.parse(readFileSync(report, "utf8"))).toEqual(expected);
+  });
+
   test("refuses to start on a Bun that ignores --no-env-file, and says how to upgrade", async () => {
     const engine = engineWithCommands();
     cpSync(join(repoRoot, "hedge"), join(engine, "hedge"));
@@ -241,3 +275,9 @@ describe("hedge routing", () => {
     expect((await hedge(["nope"], home, engine)).output).toStartWith("hedge: unknown command nope");
   });
 });
+
+function countingListener() {
+  let opened = 0;
+  const listener = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { open: () => { opened += 1; }, data: (socket) => { socket.end("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"); } } });
+  return { url: `http://127.0.0.1:${listener.port}`, connections: () => opened, stop: () => listener.stop(true) };
+}

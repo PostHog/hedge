@@ -170,16 +170,45 @@ the person's own subscriptions, never for someone else's.
   delete `~/.local/state/hedge/cost` to drop the rows it kept.
 - **The session map.** On the hub and each devbox, Hedge's hooks write one
   row to `~/.local/state/hedge/cost/sessions/<UTC day>.jsonl` when a Claude
-  Code or Codex session starts or resumes, at each prompt, and when the
+  Code or Codex session starts or resumes, at each prompt, and when
   Claude's Skill tool loads a skill; Codex skill loads are not mapped yet. A row holds the time, provider, session id, the
   T3 thread, the repository as `owner/name` from its GitHub origin, and the
   branch. It keeps no path and no prompt text. A `claude -p` helper that
   Hedge starts gets its own session id and writes its own row, and helpers
-  keep the thread that started them. `hedge cost sessions --since <time>`
+  keep the thread that started them. Dream's `codex exec` helpers run with
+  hooks off, so they write their own row with the session id Codex prints,
+  and take the proxy route when the machine's Codex config holds Hedge's
+  unedited route and `CODEX_HOME` is unset. `hedge cost sessions --since <time>`
   prints the rows as JSON, with each thread's parent thread and linked pull
   requests from T3 on that machine. It reads the last 14 days at most; the
   first row of a new day deletes older files. Turning
   Own-account balancing off removes the hooks.
+- **The cost report.** `hedge cost report [--day <UTC day>] [--json]` on the
+  hub reads the session rows of the last 14 days from the hub and from each
+  devbox over SSH, joins them with the day's request rows, and writes
+  `~/.local/state/hedge/cost/daily/<UTC day>.json`. A request without its own
+  session rows takes its parent session's. Per thread it shows tokens, pp
+  (percentage points of the weekly limit), repository, parent thread, linked
+  pull requests, and the split by skill: the last skill the session loaded
+  since its last prompt. It also shows the requests it could not join, join
+  coverage, gaps of 10 minutes or more between drains, drains that started and
+  never ended, and machines it could not reach. Per subscription, the rise is
+  the sum of the upward steps of the highest weekly used percent seen, in
+  request order, from the previous day's highest in the same week, or from 0
+  for a week that starts that day; without either, from the day's first value,
+  and the report says so. The report splits the rise between requests by
+  tokens weighted at list prices (`packs/hub/lib/cost/prices.json`, a
+  heuristic). A step across a drain gap stays unallocated. A request without
+  quota headers shares the rise only when the requests just before and after
+  it name the same week; otherwise it gets no pp. Use of a subscription
+  outside the proxy raises its weekly use too, and the report cannot tell it
+  apart. Run it again to rebuild a saved day up to 2 days after it ends; after
+  that, or once its request rows are gone, it prints the saved day. A day
+  without a saved report is built while its request rows exist. `--last
+  <days>` does the same for each of the days before today. One report runs at
+  a time; a second one ends at once with exit 1. A rebuild that gives a saved
+  thread fewer tokens, or that lacks a saved thread's parent and pull requests
+  because a T3 did not answer, keeps the saved report and says so.
 - **Claude Code.** On the `claude` and `both` plans, on the hub and on each
   devbox, Hedge sets `env.ANTHROPIC_BASE_URL` to the proxy and `apiKeyHelper`
   to a command that reads the client key file. The key is never in the

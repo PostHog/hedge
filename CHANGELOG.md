@@ -24,6 +24,31 @@
 - The setup guide's Mac path is no longer marked as a preview. Its Coder path
   no longer stops an earlier Fleet on the Mac: it leaves Fleet as it is.
 
+### The hub reports cost per thread
+
+- `hedge cost report [--day <UTC day>] [--json]` on the hub joins the day's
+  request rows with the session rows of the hub and its devboxes, and saves
+  `cost/daily/<day>.json`: tokens and pp per thread with its repository,
+  skills, parent and pull requests; the requests it could not join; join
+  coverage; drain gaps; and each subscription's rise, split by tokens weighted
+  at list prices (a heuristic). `--last <days>` does the same for each of the
+  days before today. A rebuild that gives a saved thread fewer tokens, or that
+  lacks a saved thread's parent and pull requests because a T3 did not answer,
+  keeps the saved report. A saved day is rebuilt only up to 2 days after it
+  ends.
+
+### Skills point at `hedge` help instead of copying its rules
+
+- `qa-swarm`, `pr-description`, the mode skills and the PR guide no longer
+  copy the review levels, read budgets, lane casting or gate checks. They
+  point at `hedge proof review --help`, `hedge proof level` and
+  `hedge proof gate --help`, which own those rules.
+- The steps for machines without the `hedge` CLI are gone.
+- A Live run or a UI walk drives the product with the repository's verify
+  skill when it has one. Each proof's Done line still holds.
+- The default `agent-skills` pin moves to `a1cd105`, where the design pass
+  falls back to the strongest model with a gap when the Review lane is out.
+
 ### Each machine maps its agent sessions to threads
 
 - With Own-account balancing on, the hub and each devbox write one row for
@@ -33,6 +58,10 @@
   or prompt text is kept.
 - `claude -p` helpers that Hedge starts get their own session id and row,
   and helpers keep the thread that started them.
+- Dream's Codex analyst and checker write their own row with the session id
+  Codex prints. On a machine with Hedge's unedited Codex proxy route they now
+  use the proxy too, unless `CODEX_HOME` is set; before, they skipped your Codex
+  config and reached the OpenAI API with no sign-in.
 - `hedge cost sessions --since <time>` prints the rows with each thread's
   parent and linked pull requests from T3.
 

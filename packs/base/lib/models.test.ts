@@ -65,7 +65,26 @@ test("a lean Claude call carries the apiKeyHelper of the user's settings, and on
     expect(leanClaude(["claude", "-p"], home, { CLAUDE_CONFIG_DIR: configDir }, root).argv).toEqual(["claude", "--settings", '{"apiKeyHelper":"fake-config-helper"}', "--session-id", sessionId, "-p"]);
     writeFileSync(join(configDir, "settings.json"), JSON.stringify({ apiKeyHelper: 7 }));
     expect(leanClaude(["claude", "-p"], home, { CLAUDE_CONFIG_DIR: configDir }, root).argv).toEqual(["claude", "--session-id", sessionId, "-p"]);
-    expect(leanClaude(["claude", "-p"], join(root, "no-settings"), {}, root)).toEqual({ argv: ["claude", "--session-id", sessionId, "-p"], env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } });
+    expect(leanClaude(["claude", "-p"], join(root, "no-settings"), {}, root)).toEqual({ argv: ["claude", "--session-id", sessionId, "-p"], env: { NO_PROXY: "127.0.0.1,localhost", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+const loopback = "127.0.0.1,localhost";
+test.each([
+  ["settings that name the spelling the pack filled", { NO_PROXY: "corp.invalid" }, { NO_PROXY: loopback }, ["corp.invalid,127.0.0.1,localhost", undefined]],
+  ["settings that name one spelling, beside the shell's other spelling", { NO_PROXY: "192.0.2.1" }, { no_proxy: `127.0.0.2,${loopback}` }, ["192.0.2.1,127.0.0.1,localhost", "127.0.0.2,127.0.0.1,localhost"]],
+  ["settings with a bare wildcard", { NO_PROXY: "*" }, { NO_PROXY: loopback }, ["*", undefined]],
+  ["settings whose values are not text", { NO_PROXY: false, no_proxy: 3 }, {}, ["false,127.0.0.1,localhost", "3,127.0.0.1,localhost"]],
+  ["settings whose env is not an object", true, { no_proxy: `a.invalid,${loopback}` }, [undefined, `a.invalid,${loopback}`]],
+])("a lean Claude call adds loopback to each proxy exception spelling that holds a value, after the user's settings: %s", (_, settingsEnv, inherited, expected) => {
+  const root = mkdtempSync(join(tmpdir(), "lean-claude-proxy-"));
+  try {
+    mkdirSync(join(root, ".claude"));
+    writeFileSync(join(root, ".claude", "settings.json"), JSON.stringify({ env: settingsEnv }));
+    const { env } = leanClaude(["claude", "-p"], root, inherited, root);
+    expect([env.NO_PROXY, env.no_proxy]).toEqual(expected);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
