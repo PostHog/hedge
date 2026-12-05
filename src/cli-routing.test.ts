@@ -130,26 +130,32 @@ describe("hedge routing", () => {
     expect(checkout.preloaded()).toBe(false);
   });
 
-  test.each([
-    ["no exceptions", {}, []],
-    ["only NO_PROXY", { NO_PROXY: "example.invalid" }, ["example.invalid"]],
-    ["only no_proxy", { no_proxy: "example.invalid" }, ["example.invalid"]],
-    ["an empty NO_PROXY, which hides no_proxy from Codex", { NO_PROXY: "", no_proxy: "example.invalid" }, ["example.invalid"]],
-    ["both spellings, with spaces, blanks and repeats", { NO_PROXY: "a.invalid,localhost", no_proxy: " b.invalid , ,a.invalid" }, ["a.invalid", "b.invalid"]],
-  ])("sends a pack command's loopback requests past the user's HTTP proxy, and keeps the exceptions already set: %s", async (_, exceptions, kept) => {
+  test("sends a pack command's loopback requests past the user's HTTP proxy", async () => {
     const { home, engine } = await machineWith(["tools"]);
     const [proxy, target] = [countingListener(), countingListener()];
     try {
-      const report = join(home, "exceptions.json");
-      writeFileSync(join(engine, "packs/tools/commands/hello.ts"), `process.env.HTTP_PROXY = ${JSON.stringify(proxy.url)};\nawait fetch(${JSON.stringify(`${target.url}/v1/models`)});\nawait Bun.write(${JSON.stringify(report)}, JSON.stringify([Bun.env.NO_PROXY, Bun.env.no_proxy]));\n`);
-      expect((await hedge(["hello"], home, engine, exceptions)).code).toBe(0);
+      writeFileSync(join(engine, "packs/tools/commands/hello.ts"), `process.env.HTTP_PROXY = ${JSON.stringify(proxy.url)};\nawait fetch(${JSON.stringify(`${target.url}/v1/models`)});\n`);
+      expect((await hedge(["hello"], home, engine)).code).toBe(0);
       expect([proxy.connections(), target.connections()]).toEqual([0, 1]);
-      const spellings = (JSON.parse(readFileSync(report, "utf8")) as string[]).map((value) => new Set(value.split(",")));
-      expect(spellings).toEqual([new Set([...kept, "127.0.0.1", "localhost"]), new Set([...kept, "127.0.0.1", "localhost"])]);
     } finally {
       proxy.stop();
       target.stop();
     }
+  });
+
+  test.each([
+    ["no exceptions", {}, ["127.0.0.1,localhost", "127.0.0.1,localhost"]],
+    ["only NO_PROXY", { NO_PROXY: "a.invalid" }, ["a.invalid,127.0.0.1,localhost", "a.invalid,127.0.0.1,localhost"]],
+    ["only no_proxy", { no_proxy: "a.invalid" }, ["a.invalid,127.0.0.1,localhost", "a.invalid,127.0.0.1,localhost"]],
+    ["an empty NO_PROXY, which hides no_proxy from Codex", { NO_PROXY: "", no_proxy: "a.invalid" }, ["a.invalid,127.0.0.1,localhost", "a.invalid,127.0.0.1,localhost"]],
+    ["two spellings that disagree, with spaces, blanks and repeats", { NO_PROXY: "a.invalid,localhost", no_proxy: " b.invalid , ,b.invalid" }, ["a.invalid,localhost,127.0.0.1", "b.invalid,127.0.0.1,localhost"]],
+    ["a wildcard, which already skips every proxy", { NO_PROXY: "*", no_proxy: "b.invalid" }, ["*", "b.invalid,127.0.0.1,localhost"]],
+  ])("adds loopback to each proxy exception spelling of a pack command, and keeps what each already held: %s", async (_, exceptions, expected) => {
+    const { home, engine } = await machineWith(["tools"]);
+    const report = join(home, "exceptions.json");
+    writeFileSync(join(engine, "packs/tools/commands/hello.ts"), `await Bun.write(${JSON.stringify(report)}, JSON.stringify([Bun.env.NO_PROXY, Bun.env.no_proxy]));\n`);
+    expect((await hedge(["hello"], home, engine, exceptions)).code).toBe(0);
+    expect(JSON.parse(readFileSync(report, "utf8"))).toEqual(expected);
   });
 
   test("refuses to start on a Bun that ignores --no-env-file, and says how to upgrade", async () => {

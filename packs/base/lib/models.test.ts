@@ -65,7 +65,19 @@ test("a lean Claude call carries the apiKeyHelper of the user's settings, and on
     expect(leanClaude(["claude", "-p"], home, { CLAUDE_CONFIG_DIR: configDir }, root).argv).toEqual(["claude", "--settings", '{"apiKeyHelper":"fake-config-helper"}', "--session-id", sessionId, "-p"]);
     writeFileSync(join(configDir, "settings.json"), JSON.stringify({ apiKeyHelper: 7 }));
     expect(leanClaude(["claude", "-p"], home, { CLAUDE_CONFIG_DIR: configDir }, root).argv).toEqual(["claude", "--session-id", sessionId, "-p"]);
-    expect(leanClaude(["claude", "-p"], join(root, "no-settings"), {}, root)).toEqual({ argv: ["claude", "--session-id", sessionId, "-p"], env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } });
+    expect(leanClaude(["claude", "-p"], join(root, "no-settings"), {}, root)).toEqual({ argv: ["claude", "--session-id", sessionId, "-p"], env: { NO_PROXY: "127.0.0.1,localhost", no_proxy: "127.0.0.1,localhost", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a lean Claude call keeps loopback in the proxy exceptions when the user's settings set their own", () => {
+  const root = mkdtempSync(join(tmpdir(), "lean-claude-proxy-"));
+  try {
+    mkdirSync(join(root, ".claude"));
+    writeFileSync(join(root, ".claude", "settings.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:8317", HTTP_PROXY: "http://proxy.invalid:3128", NO_PROXY: "corp.invalid" } }));
+    const { env } = leanClaude(["claude", "-p"], root, { NO_PROXY: "127.0.0.1,localhost", no_proxy: "127.0.0.1,localhost" }, root);
+    expect([env.NO_PROXY, env.no_proxy]).toEqual(["corp.invalid,127.0.0.1,localhost", "127.0.0.1,localhost"]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
