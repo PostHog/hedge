@@ -1,0 +1,72 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { startTestRouter } from "./test-hub.ts";
+
+const started: ReturnType<typeof startTestRouter>[] = [];
+const router = (settings?: Parameters<typeof startTestRouter>[0]) => {
+  const one = startTestRouter(settings);
+  started.push(one);
+  return one;
+};
+afterEach(() => {
+  for (const one of started.splice(0)) one.stop();
+});
+
+const minute = 60_000;
+const hub = (one: ReturnType<typeof router>, headers: Record<string, string> = {}) => fetch(new URL("/hub", one.router.url), { headers });
+const callback = (one: ReturnType<typeof router>, headers: Record<string, string> = {}) => fetch(new URL("/slack/oauth/callback?code=any&state=unknown", one.router.url), { headers });
+const statuses = async (count: number, send: () => Promise<Response>) => {
+  const seen: number[] = [];
+  for (let index = 0; index < count; index += 1) seen.push((await send()).status);
+  return seen;
+};
+
+describe("the limit per source", () => {
+  test("a source that opens /hub more than 60 times a minute gets 429 until the next minute", async () => {
+    const one = router({ clientAddressHeader: "x-forwarded-for" });
+    const from = { "x-forwarded-for": "203.0.113.7" };
+    expect(new Set(await statuses(60, () => hub(one, from)))).toEqual(new Set([404]));
+    const limited = await hub(one, from);
+    expect([limited.status, limited.headers.get("retry-after")]).toEqual([429, "60"]);
+    expect((await hub(one, { "x-forwarded-for": "203.0.113.8" })).status).toBe(404);
+    one.clock.advance(minute);
+    expect((await hub(one, from)).status).toBe(404);
+  });
+
+  test("a source that opens the sign-in callback more than 20 times a minute gets 429", async () => {
+    const one = router({ clientAddressHeader: "x-forwarded-for" });
+    const from = { "x-forwarded-for": "203.0.113.7" };
+    expect(new Set(await statuses(20, () => callback(one, from)))).toEqual(new Set([400]));
+    expect((await callback(one, from)).status).toBe(429);
+    expect((await hub(one, from)).status).toBe(404);
+  });
+
+  test("the last entry of the header is the source, so a caller cannot pick its own by adding entries", async () => {
+    const one = router({ clientAddressHeader: "x-forwarded-for" });
+    await statuses(60, () => hub(one, { "x-forwarded-for": `198.51.100.${Math.floor(Math.random() * 250)}, 203.0.113.7` }));
+    expect((await hub(one, { "x-forwarded-for": "198.51.100.1, 203.0.113.7" })).status).toBe(429);
+  });
+
+  test("without a header setting the source is the connection's address, whatever the request claims", async () => {
+    const one = router();
+    let next = 0;
+    await statuses(60, () => hub(one, { "x-forwarded-for": `198.51.100.${(next += 1)}` }));
+    expect((await hub(one, { "x-forwarded-for": "198.51.100.200" })).status).toBe(429);
+  });
+
+  test("Slack's events have no limit per source", async () => {
+    const one = router({ clientAddressHeader: "x-forwarded-for" });
+    const from = { "x-forwarded-for": "203.0.113.7" };
+    await statuses(60, () => hub(one, from));
+    const posted = await fetch(new URL("/slack/events", one.router.url), { method: "POST", headers: from, body: "{}" });
+    expect(posted.status).toBe(401);
+  });
+
+  test("the hourly counts name the refused requests, never their source", async () => {
+    const one = router({ clientAddressHeader: "x-forwarded-for" });
+    const from = { "x-forwarded-for": "203.0.113.7" };
+    await statuses(62, () => hub(one, from));
+    one.clock.advance(60 * minute);
+    expect(JSON.parse(one.logs[0] ?? "{}")).toMatchObject({ sourceLimited: 2 });
+    expect(one.logs.join("\n")).not.toContain("203.0.113");
+  });
+});

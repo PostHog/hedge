@@ -15,7 +15,7 @@ afterEach(() => {
 const hour = 60 * 60_000;
 const team = "T0000000001";
 const user = "U0000000001";
-const zero = { received: {}, retried: 0, duplicates: 0, routed: 0, replayed: 0, dropped: 0, expired: 0, slackRateLimited: 0 };
+const zero = { received: {}, retried: 0, duplicates: 0, routed: 0, replayed: 0, dropped: 0, expired: 0, slackRateLimited: 0, sourceLimited: 0 };
 const logged = (one: ReturnType<typeof router>) => one.logs.map((line) => JSON.parse(line));
 const rateLimitNotice = { type: "app_rate_limited", token: "unused", team_id: team, minute_rate_limited: 1764932400, api_app_id: "A0000000001" };
 

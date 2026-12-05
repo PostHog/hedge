@@ -119,6 +119,13 @@ describe("the start command", () => {
     expect(JSON.parse(lines.at(-1) ?? "{}")).toMatchObject({ received: {}, partial: true });
   });
 
+  test("takes the source of each request from the header the host's proxy sets, when HEDGE_ROUTER_CLIENT_ADDRESS_HEADER names one", async () => {
+    const url = await listening({ ...settings, HEDGE_ROUTER_CLIENT_ADDRESS_HEADER: " X-Forwarded-For " });
+    const open = (address: string) => fetch(new URL("/hub", url), { headers: { "x-forwarded-for": address } });
+    for (let index = 0; index < 60; index += 1) await open("203.0.113.7");
+    expect([(await open("203.0.113.7")).status, (await open("203.0.113.8")).status]).toEqual([429, 404]);
+  });
+
   test("trims each setting and list entry before the sign-in link uses it", async () => {
     const url = await listening({ ...settings, SLACK_CLIENT_ID: " 1234.5678 ", SLACK_USER_SCOPES: " reactions:read , chat:write ", HEDGE_ROUTER_ALLOWED_TEAM: " T0000000001\n" });
     const hub = await TestHub.connect(url);
