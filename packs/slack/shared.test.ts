@@ -313,12 +313,12 @@ describe("a capture through the shared source", () => {
     await source.retry();
     release();
     await slow;
+    await source.retry();
 
     expect(captured).toHaveLength(1);
-    expect(JSON.parse(readFileSync(statePath, "utf8")).pending).toEqual({});
   });
 
-  test("left pending by a restart saves nothing while the owner's mark is away", async () => {
+  test("left pending by a restart saves nothing while the owner's mark is away, and saves once when it is back", async () => {
     const crashed = await rig(replies());
     const stalled = crashed.slack.stall("conversations.replies");
     const admitted = await crashed.source.admit(reaction(ownerId, "brain", "1700000000.000100"));
@@ -330,11 +330,16 @@ describe("a capture through the shared source", () => {
     await admitted.work;
     const unmarked = replies();
     unmarked[0]!.reactions = [];
-    const { source, captured, pending, writes } = await rig(unmarked, { statePath });
+    const { source, captured, writes } = await rig(unmarked, { statePath });
 
     await source.retry();
+    const away = [captured.length, writes()];
+    unmarked[0]!.reactions = [{ name: "brain", users: [ownerId] }];
+    await source.retry();
+    await source.retry();
 
-    expect([captured, writes(), pending()]).toEqual([[], [], ["C1:1700000000.000100:capture"]]);
+    expect(away).toEqual([0, []]);
+    expect(captured).toHaveLength(1);
   });
 
   test("that failed is not done, so the owner can react again", async () => {
