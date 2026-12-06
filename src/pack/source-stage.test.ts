@@ -335,6 +335,7 @@ describe("verified commit directories", () => {
       ["a changed byte", (dir) => writeFileSync(join(dir, "README.md"), "# Tooks\n"), "README.md differs"],
       ["a flipped executable bit", (dir) => chmodSync(join(dir, "skills/jot/run.sh"), 0o644), "executable bit"],
       ["an added file", (dir) => writeFileSync(join(dir, "skills/jot/extra.md"), "x"), "skills/jot/extra.md"],
+      ["an unexpected folder", (dir) => mkdirSync(join(dir, "skills/jot/extra-dir/nested"), { recursive: true }), "skills/jot/extra-dir"],
       ["a missing file", (dir) => rmSync(join(dir, "README.md")), "README.md is missing"],
       ["a file replaced by a link", (dir) => {
         rmSync(join(dir, "README.md"));

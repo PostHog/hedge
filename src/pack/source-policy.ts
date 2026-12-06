@@ -406,6 +406,7 @@ async function inspectImage(file: SourceFile): Promise<ImageFile | string> {
   }
   if (!(size.width > 0 && size.height > 0)) return `${file.path} has no width or height`;
   if (size.width * size.height > sourceLimits.imagePixels) return `${file.path} is over the 4 megapixels image limit`;
+  if (typeof Bun.Image !== "function") return `${file.path} needs Bun 1.4 or newer to verify raster images; run: bun upgrade`;
   try {
     const decoded = new Bun.Image(file.bytes);
     const meta = await decoded.metadata();

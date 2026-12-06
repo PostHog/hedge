@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { constants, rmSync } from "node:fs";
-import { chmod, lstat, mkdir, mkdtemp, open, readdir, rename, rm } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, open, opendir, readdir, rename, rm } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { checkParents } from "../files/install.ts";
 import { waitLock } from "../lock.ts";
@@ -485,14 +485,35 @@ function readManifest(raw: unknown, repoKey: string, commitSha: string): StageMa
   return manifest as StageManifest;
 }
 
-async function listTree(root: string, relativePath = "", found = new Map<string, { mode: number; size: number }>()) {
-  for (const name of await readdir(relativePath ? join(root, relativePath) : root)) {
-    const path = relativePath ? `${relativePath}/${name}` : name;
-    const info = await lstat(join(root, path));
-    if (info.isSymbolicLink()) throw new Error(`${path} is a symbolic link`);
-    if (info.isDirectory()) await listTree(root, path, found);
-    else if (info.isFile()) found.set(path, { mode: info.mode, size: info.size });
-    else throw new Error(`${path} is not a regular file`);
+function expectedParents(files: ReadonlyArray<ManifestFile>) {
+  const dirs = new Set<string>();
+  for (const file of files) {
+    for (let slash = file.path.indexOf("/"); slash >= 0; slash = file.path.indexOf("/", slash + 1)) {
+      dirs.add(file.path.slice(0, slash));
+    }
+  }
+  return dirs;
+}
+
+async function listTree(root: string, expectedFiles: ReadonlySet<string>, expectedDirs: ReadonlySet<string>, relativePath = "", found = new Map<string, { mode: number; size: number }>()) {
+  const handle = await opendir(relativePath ? join(root, relativePath) : root);
+  try {
+    for await (const entry of handle) {
+      const path = relativePath ? `${relativePath}/${entry.name}` : entry.name;
+      const info = await lstat(join(root, path));
+      if (info.isSymbolicLink()) throw new Error(`${path} is a symbolic link`);
+      if (info.isDirectory()) {
+        if (!expectedDirs.has(path)) throw new Error(`it holds folders the commit does not: ${path}`);
+        await listTree(root, expectedFiles, expectedDirs, path, found);
+      } else if (info.isFile()) {
+        if (!expectedFiles.has(path)) throw new Error(`it holds files the commit does not: ${path}`);
+        found.set(path, { mode: info.mode, size: info.size });
+      } else {
+        throw new Error(`${path} is not a regular file`);
+      }
+    }
+  } finally {
+    await handle.close().catch(() => undefined);
   }
   return found;
 }
@@ -505,10 +526,8 @@ export async function verifyMaterializedSource(home: string, cacheRoot: string, 
     if (!info) throw new Error(`${dir} is missing`);
     if (!info.isDirectory()) throw new Error(`${dir} is not a real directory`);
     const manifest = readManifest(JSON.parse(text(await readNoFollow(verifiedManifestPath(cacheRoot, repoKey, commitSha)))), repoKey, commitSha.toLowerCase());
-    const found = await listTree(dir);
     const expected = new Set(manifest.files.map((file) => file.path));
-    const extra = [...found.keys()].filter((path) => !expected.has(path)).sort();
-    if (extra.length) throw new Error(`it holds files the commit does not: ${extra.join(", ")}`);
+    const found = await listTree(dir, expected, expectedParents(manifest.files));
     for (const file of manifest.files) {
       const actual = found.get(file.path);
       if (!actual) throw new Error(`${file.path} is missing`);
