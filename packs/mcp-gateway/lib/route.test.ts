@@ -79,6 +79,7 @@ test.each([
   ["no result", `{"jsonrpc":"2.0","id":ID}`, "The MCP gateway answered slack slack_search in a form Hedge cannot read."],
   ["content that is not a list", `{"jsonrpc":"2.0","id":ID,"result":{"content":"invalid_auth"}}`, "The MCP gateway answered slack slack_search in a form Hedge cannot read."],
   ["a content part without text", `{"jsonrpc":"2.0","id":ID,"result":{"content":[false,{"type":"text","text":"{\\"results\\":\\"\\"}"}]}}`, "The MCP gateway answered slack slack_search in a form Hedge cannot read."],
+  ["a content part that is not of type text", `{"jsonrpc":"2.0","id":ID,"result":{"content":[{"type":"resource","text":"{\\"results\\":\\"\\"}"}]}}`, "The MCP gateway answered slack slack_search in a form Hedge cannot read."],
 ])("a tool answer with %s fails with a fixed message and no sign-in code", async (_, answer, message) => {
   const route = await gatewayAnswering(answer);
   const failed = await route.call("slack_search", {}).then(() => undefined, (error: Error & { signIn?: string }) => error);

@@ -741,6 +741,15 @@ describe("resolve", () => {
     expect(needs({ middle: false })).toBeUndefined();
   });
 
+  test("names the pack that has a required workflow while the profile leaves that pack out", () => {
+    const flow = (id: string, requires: string[]) => ({ id, name: id, sentence: `${id}.`, default: true, requires });
+    const top = withPack({ schema: 1, name: "top", summary: "Top.", workflows: [flow("pager", ["bridge"])] });
+    const bridge = withPack({ schema: 1, name: "bridge-pack", summary: "Bridge.", workflows: [flow("bridge", [])] });
+    const state = (packs: string[]) => plan({ packs, workflows: { pager: true } }, mac, [engine, top, bridge]).workflows.find((each) => each.id === "pager");
+    expect(state(["top"])).toMatchObject({ active: false, needs: ["bridge"], adds: ["bridge-pack"] });
+    expect(state(["top", "bridge-pack"])?.adds).toBeUndefined();
+  });
+
   test("a workflow that yields stays off while a workflow it yields to is on, and comes back when that one is off or needs a workflow that is off", () => {
     const flow = (id: string, fields: { requires?: string[]; yields?: string[] }) => ({ id, name: id, sentence: `${id}.`, default: true, ...fields });
     const pair = withPack({ schema: 1, name: "pair", summary: "Pair.", workflows: [flow("direct", { yields: ["routed"] }), flow("after-direct", { requires: ["direct"] }), flow("routed", { requires: ["base-route"] }), flow("base-route", {})] });

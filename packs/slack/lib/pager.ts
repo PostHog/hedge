@@ -86,14 +86,14 @@ const slackCode = (error: unknown) => /^slack (\w+): (?:execution_failed: )?([a-
 const gone = new Set(["channel_not_found", "not_in_channel", "thread_not_found", "message_not_found", "is_archived"]);
 const signInOf = (error: unknown) => (error as { signIn?: string } | undefined)?.signIn ?? signInCode(messageOf(error));
 const fromSlack = (error: unknown) => error instanceof SearchFailure || (error as Error)?.name === "TimeoutError" || /^(Cannot reach the MCP gateway|The MCP gateway|slack \w+:) /.test(messageOf(error));
-const countsAsOutage = (error: unknown) => !(error instanceof StateNotSaved) && (!!signInOf(error) || !gone.has(slackCode(error)?.[2] ?? ""));
+const countsAsOutage = (error: unknown) => !(error instanceof StateNotSaved) && !(error instanceof AccountUnchecked) && (!!signInOf(error) || !gone.has(slackCode(error)?.[2] ?? ""));
 const worstOf = (errors: unknown[]) => errors.find(signInOf) ?? errors.find(countsAsOutage) ?? errors[0];
 
 function reasonOf(error: unknown): string {
   const code = slackCode(error);
   if (code) return `Slack answered ${code[1]} with ${code[2]}`;
   if (/^slack \w+:/.test(messageOf(error))) return `Slack answered ${/^slack (\w+):/.exec(messageOf(error))![1]} with an error the pager does not know`;
-  if (fromSlack(error) || error instanceof StateNotSaved) return messageOf(error);
+  if (fromSlack(error) || error instanceof StateNotSaved || error instanceof AccountUnchecked) return messageOf(error);
   return `the pager failed with ${(error as Error)?.name ?? "an error"}`;
 }
 
@@ -111,6 +111,7 @@ function sessionOf(open: SlackMcp) {
 type Note = (entry: Record<string, unknown>, line: string) => void;
 
 class OtherAccount extends Error {}
+class AccountUnchecked extends Error {}
 
 function healthOf(note: Note, forget: () => void) {
   let failures = 0;
@@ -331,6 +332,7 @@ export function mentionPager(deps: PagerDeps): Pager {
   async function sameAccount(session: Session, slack: SlackReads): Promise<void> {
     const account = await session.account();
     if (confirmed && confirmed.account === account) return;
+    confirmed = undefined;
     const caller = await slack.caller();
     health.ok();
     if (caller !== deps.ownerId) {
@@ -353,11 +355,15 @@ export function mentionPager(deps: PagerDeps): Pager {
   }
 
   async function refused(refusal: unknown): Promise<boolean> {
-    await search.hold(refusal).catch((error: unknown) => deps.log(`mention pager: ${reasonOf(error)}`));
     if (refusal instanceof OtherAccount) return false;
     if (countsAsOutage(refusal)) health.failed(refusal);
     note({ kind: "account-check-failed", error: reasonOf(refusal) }, `mention pager: the pager could not check which Slack account the bridge is signed in as, so it reads nothing now: ${reasonOf(refusal)}`);
     return false;
+  }
+
+  function whileConfirmed(session: Session): Session {
+    const call = (tool: string, args: Record<string, unknown>) => confirmed ? session.call(tool, args) : Promise.reject(new AccountUnchecked("The Slack bridge lost its sign-in during this check, so the pager reads nothing more until it checks the Slack account again."));
+    return { ...session, call };
   }
 
   async function searched(session: Session): Promise<void> {
@@ -375,10 +381,11 @@ export function mentionPager(deps: PagerDeps): Pager {
         for (const [key, mention] of Object.entries(state.mentions)) if (deps.now() - Number(mention.ts) * 1000 > keepFor) delete state.mentions[key];
       });
       const session = sessionOf(deps.slackMcp);
-      const slack = slackReads(session);
+      const reads = whileConfirmed(session);
+      const slack = slackReads(reads);
       try {
-        if (!(await checkedAccount(session, slack))) return;
-        await searched(session);
+        if (!(await checkedAccount(session, slackReads(session)))) return;
+        await searched(reads);
         const open = Object.entries(readState().mentions).filter(([, mention]) => !mention.finished || awaitsResolve(mention));
         const channels = [...new Set(open.map(([, mention]) => mention.channel))].filter((channel) => !busy.has(channel));
         await Promise.all(channels.map(async (channel) => {

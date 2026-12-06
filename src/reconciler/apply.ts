@@ -498,15 +498,18 @@ function neededFindings(plan: Plan): Finding[] {
   return plan.workflows.flatMap((workflow) => (workflow.needs ? [{
     id: `needs:${workflow.id}`,
     pack: workflow.pack,
-    say: neededSay(plan, workflow.id, workflow.needs),
+    say: neededSay(plan, workflow.id, workflow.needs, workflow.adds ?? []),
     todo: true as const,
   }] : []));
 }
 
-function neededSay(plan: Plan, id: string, needs: string[]): string {
+function neededSay(plan: Plan, id: string, needs: string[], adds: string[]): string {
   const off = needs.filter((need) => plan.workflows.find((workflow) => workflow.id === need)?.reason === "turned off");
+  const absent = needs.filter((need) => !plan.workflows.some((workflow) => workflow.id === need));
   const turnOn = off.length ? ` Turn it on with hedge packs --workflows ${off.map((need) => `${need}=on`).join(",")}.` : "";
-  return `Workflow ${id} is on in your profile but stays off until workflow ${needs.join(", ")} runs.${turnOn} Then run hedge apply and do what its To do lines name, such as a sign-in.`;
+  const add = adds.length ? adds.map((pack) => `--add ${pack}`).join(" ") : "--add <pack>";
+  const addPack = absent.length ? ` No pack in your profile has workflow ${absent.join(", ")}: add its pack and turn it on with hedge packs ${add} --workflows ${absent.map((need) => `${need}=on`).join(",")}.` : "";
+  return `Workflow ${id} is on in your profile but stays off until workflow ${needs.join(", ")} runs.${turnOn}${addPack} Then run hedge apply and do what its To do lines name, such as a sign-in.`;
 }
 
 function packFindings(plan: Plan): Finding[] {

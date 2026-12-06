@@ -84,6 +84,7 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
   };
   const names = new Set(order.map((pack) => pack.manifest.name).filter((name) => !byOldName.has(name)));
   const active = activateWorkflows(profile, machine, order, names, byOldName, plan);
+  packsToAdd(plan, sources.flatMap((source) => ("error" in source ? [] : source.packs.map((pack) => pack.manifest))));
   const solo = !profile.hub && machine.role !== "devbox" && !names.has("hub") && !profile.devboxes?.length && !machine.devboxes?.length;
   const hubless = !profile.hub && Boolean(profile.devboxes?.length);
   const onceRunner = linuxMembers(profile).find((name) => name !== profile.hub) ?? profile.hub ?? profile.devboxes?.[0];
@@ -327,6 +328,14 @@ function carriedPacks(profile: Profile, listed: string[]) {
 }
 
 type ByOldName = Map<string, Set<string>>;
+
+function packsToAdd(plan: Plan, manifests: PackManifest[]) {
+  for (const state of plan.workflows) {
+    const absent = (state.needs ?? []).filter((need) => !plan.workflows.some((workflow) => workflow.id === need));
+    const adds = [...new Set(absent.flatMap((need) => manifests.filter((manifest) => manifest.workflows?.some((workflow) => workflow.id === need)).map((manifest) => manifest.name)))];
+    if (adds.length) state.adds = adds;
+  }
+}
 
 function activateWorkflows(profile: Profile, machine: MachineFile, order: Candidate[], names: Set<string>, byOldName: ByOldName, plan: Plan) {
   const states = settledWorkflows(profile, machine, order, names, byOldName);

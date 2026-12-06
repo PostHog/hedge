@@ -36,7 +36,7 @@ export async function openRoute({ gateway, fetch, signal }: RouteReach, route: s
       } | null;
       if (typeof body?.error?.message === "string") throw failure(`${route} ${tool}: ${body.error.message}`, body.error.message);
       const parts = body?.result?.content;
-      if (!Array.isArray(parts) || !parts.every((part) => typeof (part as { text?: unknown } | null)?.text === "string")) throw new Error(`The MCP gateway answered ${route} ${tool} in a form Hedge cannot read.`);
+      if (!Array.isArray(parts) || !parts.every((part) => (part as { type?: unknown } | null)?.type === "text" && typeof (part as { text?: unknown }).text === "string")) throw new Error(`The MCP gateway answered ${route} ${tool} in a form Hedge cannot read.`);
       const text = (parts as { text: string }[]).map((part) => part.text).join("");
       if (body!.result!.isError) throw failure(`${route} ${tool}: ${text.slice(0, 300)}`, [text, body!.result!.structuredContent]);
       return { text, structured: body!.result!.structuredContent };

@@ -35,26 +35,15 @@ export function mentionSearch(deps: PollDeps) {
     }
   };
 
-  const startOf = (now: number) => {
-    const saved = nextFrom();
-    return { saved, after: Math.max(saved ?? Math.floor(now / 1000) - coldStart, Math.floor((now - deps.keptFor) / 1000)) };
-  };
-
-  async function hold(reason: unknown): Promise<void> {
-    const now = deps.now();
-    if (running || reason instanceof NoGatewayKey || !deps.polling(now)) return;
-    const { saved, after } = startOf(now);
-    if (saved === undefined) await keep(after);
-  }
-
-  async function poll(slack: SlackCall & { ready(): Promise<unknown> }): Promise<boolean> {
+  return async function poll(slack: SlackCall & { ready(): Promise<unknown> }): Promise<boolean> {
     const now = deps.now();
     if (running || now - startedAt < pollEvery || !deps.polling(now)) return false;
     running = true;
     startedAt = now;
     try {
       const nowSeconds = Math.floor(now / 1000);
-      const { saved, after } = startOf(now);
+      const saved = nextFrom();
+      const after = Math.max(saved ?? nowSeconds - coldStart, Math.floor((now - deps.keptFor) / 1000));
       await slack.ready().catch(async (error: unknown) => {
         if (saved === undefined && !(error instanceof NoGatewayKey)) await keep(after);
         throw error;
@@ -67,7 +56,5 @@ export function mentionSearch(deps: PollDeps) {
     } finally {
       running = false;
     }
-  }
-
-  return Object.assign(poll, { hold });
+  };
 }

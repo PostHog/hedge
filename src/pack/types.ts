@@ -255,7 +255,7 @@ export type Plan = {
   ai: AiPlan;
   packs: ResolvedPack[];
   aliases?: Record<string, string>;
-  workflows: Array<{ id: string; pack: string; active: boolean; reason?: string; unset?: string; needs?: string[] }>;
+  workflows: Array<{ id: string; pack: string; active: boolean; reason?: string; unset?: string; needs?: string[]; adds?: string[] }>;
   files: DesiredFile[];
   config: Array<Owned<ConfigEntry>>;
   owners: Record<string, string>;

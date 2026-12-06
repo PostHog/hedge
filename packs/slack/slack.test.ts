@@ -1391,11 +1391,12 @@ describe("the mention pager in the Slack trigger", () => {
     expect([printed.some((line) => line.endsWith("mention pager on")), gateway.openSessions()]).toEqual([true, 0]);
   });
 
-  test("a stalled minute ends with the trigger, closes its gateway session, and keeps the search's place", async () => {
+  test("a stalled minute ends with the trigger and closes its gateway session, and the next minute searches from its own lookback", async () => {
     const { gateway, home } = await minuteWithGateway({ stalled: true });
     expect([pagerKinds(home), gateway.openSessions()]).toEqual([["account-check-failed"], 0]);
-    const restarted = await minuteWithGateway({ home, at: checkedAt + 10 * 60_000 });
-    expect(restarted.gateway.searches().filter((args) => args.channel_types).map((args) => Number(args.after) - Math.floor(checkedAt / 1000))).toEqual([-900, -900]);
+    const restartedAt = checkedAt + 10 * 60_000;
+    const restarted = await minuteWithGateway({ home, at: restartedAt });
+    expect(restarted.gateway.searches().filter((args) => args.channel_types).map((args) => Number(args.after) - Math.floor(restartedAt / 1000))).toEqual([-900, -900]);
   }, 2000);
 
   test("without an MCP gateway key, the pager says so and keeps no place, so a key that arrives later searches from its own minute", async () => {

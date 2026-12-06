@@ -115,7 +115,8 @@ off by default. It needs the workflows `slack-thread`, `page-owner` of the
 Paging (incident.io) pack, and `slack-bridge` of the MCP gateway pack, which
 needs `mcp-gateway`. While one of them is off, the pager is off too. When
 you turned the pager on and one of them is off, `hedge apply` and
-`hedge doctor` show a `To do:` line that names the workflow to turn on. Turn them on, sign the Slack bridge in, and give your time zone:
+`hedge doctor` show a `To do:` line that names the workflow to turn on, and
+the pack to add when your profile does not have it. Turn them on, sign the Slack bridge in, and give your time zone:
 
 ```sh
 hedge set slack.pagerTimeZone=Europe/Berlin
@@ -132,14 +133,17 @@ Before it reads anything else, the pager checks that the Slack bridge is
 signed in as you: it reads the profile of the signed-in Slack account and
 compares its member ID with yours. It checks once per process, and again
 after the gateway key changes, after a lost sign-in, and after a check that
-failed. While the bridge is signed in as another account, the pager reads
-nothing and pages nothing, keeps the search's place, and logs
+failed or found another account. When a read loses the sign-in, the pager
+reads nothing more that minute. While the bridge is signed in as another
+account, the pager reads nothing and pages nothing, and logs
 `other-account` once with the fix: on the hub, sign the Slack bridge in again
 as you with `hedge mcp-gateway slack-bridge sign-in`. When the bridge is
 signed in as you again, it logs `owner-account`. When the check itself fails,
 it logs `account-check-failed`, and the failure counts like any failed read.
-A bridge that signs in as another account again without losing its sign-in
-first is seen only after the Slack trigger restarts.
+A search place the pager saved earlier stays; without one, the first search
+after the check passes looks back 15 minutes. A bridge that signs in as
+another account again without losing its sign-in first is seen only after
+the Slack trigger restarts.
 
 1. Every 2 minutes on weekdays within your paging hours, and in the 15
    minutes before them, the pager searches Slack for messages that mention

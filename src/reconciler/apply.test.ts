@@ -314,6 +314,13 @@ describe("a workflow turned on while a workflow it requires is off", () => {
     const report = await apply(plan({ workflows }), { home });
     expect(report.findings.find((finding) => finding.id === "needs:mention-pager")?.say).toBe("Workflow mention-pager is on in your profile but stays off until workflow slack-bridge runs. Then run hedge apply and do what its To do lines name, such as a sign-in.");
   });
+
+  test("names the command that adds the pack and turns the workflow on while no pack in the profile has it", async () => {
+    const home = temp.make("home-");
+    const workflows = [{ id: "mention-pager", pack: "slack", active: false, reason: "needs workflow slack-bridge", needs: ["slack-bridge"], adds: ["mcp-gateway"] }];
+    const report = await apply(plan({ workflows }), { home });
+    expect(report.findings.find((finding) => finding.id === "needs:mention-pager")?.say).toBe("Workflow mention-pager is on in your profile but stays off until workflow slack-bridge runs. No pack in your profile has workflow slack-bridge: add its pack and turn it on with hedge packs --add mcp-gateway --workflows slack-bridge=on. Then run hedge apply and do what its To do lines name, such as a sign-in.");
+  });
 });
 
 describe("a config entry that waits for a pack check", () => {
