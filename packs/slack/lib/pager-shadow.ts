@@ -1,10 +1,10 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { searchMentions, type Found, type SlackMcp } from "./pager-search.ts";
+import { SearchFailure, searchMentions, type Found, type SlackMcp } from "./pager-search.ts";
 
 export type SocketMention = { channel: string; ts: string; private?: true };
 export type ShadowDeps = {
-  ownerId: string; stateDir: string; slackMcp: SlackMcp; now: () => number; log: (line: string) => void;
+  ownerId: string; ignoredUsers: string[]; stateDir: string; slackMcp: SlackMcp; now: () => number; log: (line: string) => void;
   polling: (now: number) => boolean; ignored: (found: Found) => boolean; record: (entry: Record<string, unknown>) => void;
 };
 
@@ -55,12 +55,13 @@ export function mentionShadow(deps: ShadowDeps) {
     const after = nextFrom() ?? nowSeconds - coldStart;
     try {
       keep(after);
-      const searched = await searchMentions(deps.slackMcp, deps.ownerId, after);
+      const searched = await searchMentions(deps.slackMcp, deps.ownerId, after, deps.ignoredUsers);
       keep(nowSeconds - overlap);
       compare(after, nowSeconds - overlap, [...searched.values()], socket());
     } catch (error) {
-      deps.record({ kind: "shadow-failed", after, error: (error as Error).message });
-      deps.log(`mention pager: search shadow failed: ${(error as Error).message}`);
+      const reason = error instanceof SearchFailure ? error.message : "The mention search through the MCP gateway failed.";
+      deps.record({ kind: "shadow-failed", after, error: reason });
+      deps.log(`mention pager: search shadow failed: ${reason}`);
     } finally {
       running = false;
     }

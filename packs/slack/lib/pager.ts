@@ -86,7 +86,7 @@ export function mentionPager(deps: PagerDeps): Pager {
   const busy = new Set<string>();
   const sending = new Set<string>();
   const searchInShadow = deps.slackMcp && mentionShadow({
-    ownerId: deps.ownerId, stateDir: deps.stateDir, slackMcp: deps.slackMcp, now: deps.now, log: deps.log, record: (entry) => record(entry),
+    ownerId: deps.ownerId, ignoredUsers: deps.settings.ignoredUsers, stateDir: deps.stateDir, slackMcp: deps.slackMcp, now: deps.now, log: deps.log, record: (entry) => record(entry),
     polling: (now) => inPagingHours(now, deps.settings) || inPagingHours(now + searchLeadIn, deps.settings),
     ignored: (found) => ignored(found.channel, found.label),
   });

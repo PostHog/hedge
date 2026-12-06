@@ -122,20 +122,30 @@ export function startSlackStub(thread: Message[], ownerId: string, appTokens?: S
   };
 }
 
-const searchArgs = new Set(["channel_types", "content_types", "context_channel_id", "cursor", "limit", "after", "before", "include_bots", "sort", "sort_dir", "response_format", "include_context", "max_context_length", "only_my_channels", "keywords", "filters", "natural_language_query"]);
+const searchArgs: Record<string, string | string[]> = {
+  channel_types: "string", content_types: "string", context_channel_id: "string", cursor: "string", limit: "integer", after: "string", before: "string", include_bots: "boolean",
+  sort: ["score", "timestamp"], sort_dir: ["asc", "desc"], response_format: ["detailed", "concise"], include_context: "boolean", max_context_length: "integer", only_my_channels: "boolean",
+  keywords: "array", filters: "string", natural_language_query: "string",
+};
+const typeOf = (value: unknown) => (Array.isArray(value) ? "array" : Number.isInteger(value) ? "integer" : typeof value);
+const fitsSearch = ([name, value]: [string, unknown]) => {
+  const wanted = searchArgs[name];
+  return Array.isArray(wanted) ? wanted.includes(value as string) : wanted === typeOf(value);
+};
 export const searchTypes = { publicTypes: "public_channel", privateTypes: "private_channel,im,mpim", nextPage: "Q1VSUkVOVF9QQUdFOjI=" };
 export const recordedAnswer = (name: string) => (JSON.parse(readFileSync(join(import.meta.dir, "fixtures/mcp", `${name}.json`), "utf8")) as { body: string }).body;
 
 export type SlackGateway = ReturnType<typeof startSlackGateway>;
 
 export function startSlackGateway() {
-  const { publicTypes, privateTypes, nextPage } = searchTypes;
+  const { publicTypes, privateTypes } = searchTypes;
   const key = "gateway-key";
   const searches: Array<Record<string, any>> = [];
   const answers: Record<string, string[]> = { [publicTypes]: [recordedAnswer("search-public-page-1"), recordedAnswer("search-public-page-2")], [privateTypes]: [recordedAnswer("search-private")] };
   const failing = new Set<string>();
   const sessions = new Set<string>();
   let held: Promise<void> | undefined;
+  const reached: Array<() => void> = [];
   const sse = (id: number | undefined, result: unknown) => new Response(`event: message\ndata: ${JSON.stringify({ result, jsonrpc: "2.0", id })}\n\n`, { headers: { "content-type": "text/event-stream" } });
   const server = Bun.serve({
     port: 0,
@@ -154,11 +164,13 @@ export function startSlackGateway() {
       if (body.method !== "tools/call") return new Response(null, { status: 202 });
       const { name, arguments: args } = body.params!;
       searches.push(args);
+      reached.splice(0).forEach((resolve) => resolve());
       await held;
-      const refused = name !== "slack-slack_search_public_and_private" ? `Tool not found: ${name}` : Object.keys(args).find((arg) => !searchArgs.has(arg));
+      const misfit = Object.entries(args).find((arg) => !fitsSearch(arg));
+      const refused = name !== "slack-slack_search_public_and_private" ? `Tool not found: ${name}` : misfit && `Invalid arguments: ${misfit[0]}`;
       const pages = answers[args.channel_types];
-      const page = args.cursor === undefined ? 0 : args.cursor === nextPage ? 1 : -1;
-      const text = refused ?? (failing.has(args.channel_types) ? "Slack is unavailable." : !pages?.[page] ? `no recorded answer for ${args.channel_types} page ${page}` : undefined);
+      const page = args.cursor === undefined ? 0 : (pages ?? []).findIndex((body) => body.includes(`cursor \`${args.cursor}\``)) + 1 || -1;
+      const text = refused ?? (failing.has(args.channel_types) ? "channel_not_found: #team-secret-plans" : !pages?.[page] ? `no recorded answer for ${args.channel_types} page ${page}` : undefined);
       if (text) return sse(body.id, { content: [{ type: "text", text }], isError: true });
       return new Response(pages[page]!.replace(/"id":\d+}/, `"id":${body.id}}`), { headers: { "content-type": "text/event-stream" } });
     },
@@ -168,6 +180,7 @@ export function startSlackGateway() {
     url, key, answers, failing, searches,
     open: () => openRoute({ gateway: { url, credential: key }, fetch: (input, init) => fetch(input, init) }, "slack", "hedge-mention-pager"),
     polls: () => searches.filter((args) => args.channel_types === publicTypes && args.cursor === undefined),
+    reached: () => new Promise<void>((resolve) => reached.push(resolve)),
     hold() {
       const { promise, resolve } = Promise.withResolvers<void>();
       held = promise;

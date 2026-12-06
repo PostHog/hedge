@@ -2,16 +2,16 @@ import { gatewayGroup, type Fetch } from "./client.ts";
 
 const protocolVersion = "2025-06-18";
 
-export type RouteReach = { gateway: { url: string; credential: string }; fetch: Fetch };
+export type RouteReach = { gateway: { url: string; credential: string }; fetch: Fetch; signal?: AbortSignal };
 export type RouteAnswer = { text: string; structured?: unknown };
 export type Route = { call(tool: string, args: Record<string, unknown>): Promise<RouteAnswer>; close(): Promise<void> };
 
-export async function openRoute({ gateway, fetch }: RouteReach, route: string, client: string): Promise<Route> {
+export async function openRoute({ gateway, fetch, signal }: RouteReach, route: string, client: string): Promise<Route> {
   const endpoint = `${gateway.url}/mcphub/mcp/${gatewayGroup}`;
   const base = { authorization: `Bearer ${gateway.credential}`, accept: "application/json, text/event-stream" };
   let session: Record<string, string> = {};
   const send = async (method: string, body?: Record<string, unknown>) => {
-    const init = { method, headers: { ...base, ...session, ...(body && { "content-type": "application/json" }) }, ...(body && { body: JSON.stringify({ jsonrpc: "2.0", ...body }) }), signal: AbortSignal.timeout(120_000) };
+    const init = { method, headers: { ...base, ...session, ...(body && { "content-type": "application/json" }) }, ...(body && { body: JSON.stringify({ jsonrpc: "2.0", ...body }) }), signal: AbortSignal.any([AbortSignal.timeout(120_000), ...(signal ? [signal] : [])]) };
     const response = await fetch(endpoint, init)
       .catch((error: Error) => { throw new Error(`Cannot reach the MCP gateway at ${gateway.url}: ${error.message}. On the hub, run: hedge mcp-gateway doctor`); });
     if (response.status === 401 || response.status === 403) throw new Error("The MCP gateway refused the hub's key. Run hedge apply on the hub.");

@@ -7,10 +7,11 @@ type Page = { hits: Hit[]; cursor?: string };
 
 const searchTool = "slack_search_public_and_private";
 const kinds = [{ types: "public_channel", private: false }, { types: "private_channel,im,mpim", private: true }] as const;
-const maxPages = 10;
+
+export class SearchFailure extends Error {}
 
 function unreadable(): never {
-  throw new Error("Slack answered the mention search in a form the pager cannot read.");
+  throw new SearchFailure("Slack answered the mention search in a form the pager cannot read.");
 }
 
 function hitOf(block: string, fromPrivateSearch: boolean): Hit {
@@ -32,14 +33,17 @@ function pageOf(text: string, fromPrivateSearch: boolean): Page {
   }
   if (typeof answer.results !== "string" || typeof answer.pagination_info !== "string") unreadable();
   const blocks = answer.results.split(/^### Result \d+ of \d+$/m).slice(1);
+  if (!blocks.length && !/^No results found\.$/m.test(answer.results)) unreadable();
   const cursor = /cursor `([^`]+)`/.exec(answer.pagination_info)?.[1];
+  if (!cursor && !answer.pagination_info.startsWith("End of results")) unreadable();
   return { hits: blocks.map((block) => hitOf(block, fromPrivateSearch)), ...(cursor ? { cursor } : {}) };
 }
 
 async function search(slack: Pick<Route, "call">, ownerId: string, after: number, kind: (typeof kinds)[number]): Promise<Hit[]> {
   const hits: Hit[] = [];
+  const read = new Set<string>();
   let cursor: string | undefined;
-  for (let page = 0; page < maxPages; page++) {
+  for (;;) {
     const { text } = await slack.call(searchTool, {
       filters: `mentions:<@${ownerId}>`, channel_types: kind.types, after: String(after), sort: "timestamp", limit: 20,
       include_context: false, include_bots: false, ...(cursor ? { cursor } : {}),
@@ -47,19 +51,19 @@ async function search(slack: Pick<Route, "call">, ownerId: string, after: number
     const found = pageOf(text, kind.private);
     hits.push(...found.hits);
     if (!found.cursor) return hits;
-    if (found.cursor === cursor) throw new Error("Slack repeated a page of the mention search.");
+    if (read.has(found.cursor)) throw new SearchFailure("Slack repeated a page of the mention search.");
+    read.add(found.cursor);
     cursor = found.cursor;
   }
-  throw new Error(`The mention search found more than ${maxPages} pages.`);
 }
 
-export async function searchMentions(open: SlackMcp, ownerId: string, after: number): Promise<Map<string, Found>> {
+export async function searchMentions(open: SlackMcp, ownerId: string, after: number, ignoredUsers: string[]): Promise<Map<string, Found>> {
   const slack = await open();
   try {
     const found = new Map<string, Found>();
     for (const kind of kinds) {
       for (const { bot, ...hit } of await search(slack, ownerId, after, kind)) {
-        if (bot || hit.author === ownerId) continue;
+        if (bot || hit.author === ownerId || ignoredUsers.includes(hit.author)) continue;
         found.set(`${hit.channel}:${hit.ts}`, hit);
       }
     }

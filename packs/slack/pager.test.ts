@@ -869,12 +869,12 @@ test("compares the mentions both searches find with the mentions Socket Mode saw
   expect(gateway.searches[0]).toMatchObject({ filters: `mentions:<@${ownerId}>`, after: "1795513500", include_bots: false });
 });
 
-test("leaves the mentions in ignored channels out of the search's side too", async () => {
+test("leaves the mentions in ignored channels and from ignored people out of the search's side too", async () => {
   const gateway = fakeSlackGateway();
-  const run = await pagerAt(tuesday, { gateway, channels: searchChannels, changed: { ignoredChannels: ["team-billing", "D0DASHDM"] } });
+  const run = await pagerAt(tuesday, { gateway, channels: searchChannels, changed: { ignoredChannels: ["team-billing"], ignoredUsers: ["U0DASH"] } });
   await socketSaw(run, "C0CHECKOUT", "1795513920.001100");
   await run.pager.check();
-  expect(shadows(run)).toMatchObject([{ socket: 1, search: 3, missedBySearch: 0, extraInSearch: 2 }]);
+  expect(shadows(run)).toMatchObject([{ socket: 1, search: 2, missedBySearch: 0, extraInSearch: 1 }]);
 });
 
 test("a result the public search returns from a DM or from a conversation it cannot name counts as private", async () => {
@@ -927,12 +927,39 @@ test("searches 5 minutes back from the last search that worked, and keeps that p
   await run.pager.check();
   expect(gateway.polls().map((args) => Number(args.after) - tuesdaySeconds)).toEqual([-900, -300, -300, 240 - 300]);
   expect(run.kinds().filter((kind) => kind.startsWith("shadow"))).toEqual(["shadow", "shadow-failed", "shadow", "shadow"]);
-  expect(run.log().find((entry) => entry.kind === "shadow-failed")).toMatchObject({ after: tuesdaySeconds - 300, error: "slack slack_search_public_and_private: Slack is unavailable." });
+  expect(run.log().find((entry) => entry.kind === "shadow-failed")).toMatchObject({ after: tuesdaySeconds - 300, error: "The mention search through the MCP gateway failed." });
+  expect([JSON.stringify(run.log()), ...run.logs].filter((line) => line.includes("secret-plans"))).toEqual([]);
 });
 
-test("a search that repeats its page fails and keeps its place", async () => {
+const unreadable = "Slack answered the mention search in a form the pager cannot read.";
+
+test.each([
+  ["results under headings it does not know", () => recorded("search-public-page-1").replaceAll("### Result", "## Hit")],
+  ["no next page and no end of the results", () => recorded("search-public-page-2").replace("End of results - No more pages available.", "More results may exist.")],
+])("an answer with %s fails and keeps its place", async (_, answer) => {
   const gateway = fakeSlackGateway();
-  gateway.answers[publicTypes] = [recorded("search-public-page-1"), recorded("search-public-page-1")];
+  gateway.answers[publicTypes] = [answer()];
+  const run = await pagerAt(tuesday, { gateway });
+  await run.pager.check();
+  run.clock.now += 2 * minute;
+  await run.pager.check();
+  expect(gateway.polls().map((args) => Number(args.after) - tuesdaySeconds)).toEqual([-900, -900]);
+  expect(run.log().filter((entry) => entry.kind === "shadow-failed").map((entry) => entry.error)).toEqual([unreadable, unreadable]);
+});
+
+test("follows the search's pages to the end, past 10 pages", async () => {
+  const gateway = fakeSlackGateway();
+  const pageWith = (next: number) => recorded("search-public-page-1").replaceAll(nextPage, btoa(`CURRENT_PAGE:${next}`));
+  gateway.answers[publicTypes] = [...Array.from({ length: 11 }, (_, page) => pageWith(page + 2)), recorded("search-public-page-2")];
+  const run = await pagerAt(tuesday, { gateway });
+  await run.pager.check();
+  expect([gateway.searches.filter((args) => args.channel_types === publicTypes).length, run.kinds().filter((kind) => kind.startsWith("shadow"))]).toEqual([12, ["shadow"]]);
+});
+
+test("a search that comes back to a page it read fails and keeps its place", async () => {
+  const gateway = fakeSlackGateway();
+  const third = btoa("CURRENT_PAGE:3");
+  gateway.answers[publicTypes] = [recorded("search-public-page-1"), recorded("search-public-page-1").replaceAll(nextPage, third), recorded("search-public-page-1")];
   const run = await pagerAt(tuesday, { gateway });
   await run.pager.check();
   run.clock.now += 2 * minute;

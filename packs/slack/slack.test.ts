@@ -1337,8 +1337,9 @@ describe("the mention pager in the Slack trigger", () => {
     expect(deps.printed.join("\n")).not.toContain("xoxp-pasted-by-mistake");
   });
 
-  async function minuteWithGateway(key: boolean) {
+  async function minuteWithGateway(key: boolean, stalled = false) {
     const gateway = startSlackGateway();
+    const release = stalled ? gateway.hold() : () => {};
     stops.push(gateway.stop);
     const slack = slackStub([]);
     const home = await homeWithTokens();
@@ -1349,12 +1350,17 @@ describe("the mention pager in the Slack trigger", () => {
     const stop = new AbortController();
     let minute = () => {};
     const toGateway = (input: string | URL | Request, init?: RequestInit) => fetch(String(input).replace("http://127.0.0.1:3317", gateway.url), init);
-    const deps = commandDeps(home, { pager, slackBase: slack.base, stop: stop.signal, run: processes().run, fetch: toGateway, now: () => Date.UTC(2026, 10, 24, 10, 0), every: (work) => ((minute = work), () => {}) });
+    const { promise: compared, resolve } = Promise.withResolvers<void>();
+    const printed: string[] = [];
+    const print = (line: string) => void (printed.push(line), line.includes("mention pager: search shadow from") && resolve());
+    const deps = { ...commandDeps(home, { pager, slackBase: slack.base, stop: stop.signal, run: processes().run, fetch: toGateway, now: () => Date.UTC(2026, 10, 24, 10, 0), every: (work) => ((minute = work), () => {}), print }), printed };
     const running = listen(deps);
     await slack.connected();
     minute();
+    await (stalled ? gateway.reached() : key ? compared : undefined);
     stop.abort();
     await running;
+    release();
     return { gateway, home, printed: deps.printed };
   }
 
@@ -1363,6 +1369,11 @@ describe("the mention pager in the Slack trigger", () => {
     expect(gateway.searches.map((args) => [args.channel_types, args.filters])).toEqual([["public_channel", `mentions:<@${ownerId}>`], ["public_channel", `mentions:<@${ownerId}>`], ["private_channel,im,mpim", `mentions:<@${ownerId}>`]]);
     expect(readFileSync(pagerLog(home), "utf8").trim().split("\n").map((line) => JSON.parse(line).kind)).toEqual(["shadow"]);
   });
+
+  test("a stalled mention search ends with the trigger, and keeps its place", async () => {
+    const { home } = await minuteWithGateway(true, true);
+    expect(readFileSync(pagerLog(home), "utf8").trim().split("\n").map((line) => JSON.parse(line))).toEqual([expect.objectContaining({ kind: "shadow-failed", error: "The mention search through the MCP gateway failed." })]);
+  }, 2000);
 
   test("without an MCP gateway key, the pager runs on Socket Mode alone and says the search is off", async () => {
     const { gateway, printed } = await minuteWithGateway(false);
