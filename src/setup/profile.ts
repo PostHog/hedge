@@ -314,7 +314,6 @@ async function adoptProfile(context: ProfileContext, repo: string, dir: string):
 }
 
 async function reserve(dir: string) {
-  if (existsSync(dir)) return false;
   await mkdir(join(dir, ".."), { recursive: true });
   return mkdir(dir).then(
     () => true,
