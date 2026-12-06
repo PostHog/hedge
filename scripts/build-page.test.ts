@@ -160,7 +160,7 @@ describe("the site build", () => {
     expect(visibleText(page("packs/hub/index.html"))).toContain("A Mac cannot be the hub yet, and you cannot move the hub to another machine yet.");
   });
 
-  test("below the first screen the landing page has only the first lesson, with one line, and the three problem cards, with one line each", () => {
+  test("below the first screen the landing page has only the first lesson, with one line, the three problem cards, with one line each, and the closing call to action", () => {
     const landing = rendered("index.html").document;
     expect([...landing.querySelectorAll("main h2")].map(readText)).toEqual(["The tour", "Good agents need a good setup.", "Start your Hedge with one prompt."]);
     const sentences = (text: string) => text.split(/(?<=\.) /);
@@ -171,10 +171,12 @@ describe("the site build", () => {
   });
 
   test("the landing page ends with one line and a Get started button to the start route", () => {
-    const document = rendered("index.html").document;
+    const window = rendered("index.html");
+    const document = window.document;
     const heading = [...document.querySelectorAll("main h2")].find((title) => readText(title) === "Start your Hedge with one prompt.")!;
     const last = heading.closest("section")!;
     expect(textBetween(document.querySelector("main")!, last)).toBe("");
+    expect([...last.querySelectorAll("a")].map((link) => isShown(window, link))).toEqual([true]);
     expect(textBetween(last, heading)).toBe("Download T3 Code, paste one prompt, and your agent sets up the rest. Get started");
     expect(linksOf("index.html", last)).toEqual([["Get started", "start/index.html"]]);
   });
