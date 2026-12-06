@@ -733,6 +733,14 @@ describe("resolve", () => {
     expect(states({ pong: false }).slice(3)).toEqual([["ping", false, "needs workflow pong"], ["pong", false, "turned off"]]);
   });
 
+  test("names what a workflow needs only when the profile turned it on itself", () => {
+    const flow = (id: string, requires: string[]) => ({ id, name: id, sentence: `${id}.`, default: true, requires });
+    const chain = withPack({ schema: 1, name: "chain", summary: "Chain.", workflows: [flow("top", ["middle"]), flow("middle", [])] });
+    const needs = (workflows: Record<string, boolean>) => plan({ packs: ["chain"], workflows }, mac, [engine, chain]).workflows.find((state) => state.id === "top")?.needs;
+    expect(needs({ top: true, middle: false })).toEqual(["middle"]);
+    expect(needs({ middle: false })).toBeUndefined();
+  });
+
   test("a workflow that yields stays off while a workflow it yields to is on, and comes back when that one is off or needs a workflow that is off", () => {
     const flow = (id: string, fields: { requires?: string[]; yields?: string[] }) => ({ id, name: id, sentence: `${id}.`, default: true, ...fields });
     const pair = withPack({ schema: 1, name: "pair", summary: "Pair.", workflows: [flow("direct", { yields: ["routed"] }), flow("after-direct", { requires: ["direct"] }), flow("routed", { requires: ["base-route"] }), flow("base-route", {})] });

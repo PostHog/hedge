@@ -384,7 +384,7 @@ function workflowStates(profile: Profile, machine: MachineFile, order: Candidate
       const on = activeIds(states);
       const next = states.map((state, index) => {
         const missing = state.active ? (workflows[index]!.workflow.requires ?? []).filter((id) => !on.has(id)) : [];
-        return missing.length ? { id: state.id, pack: state.pack, active: false, reason: `needs workflow ${missing.join(", ")}` } : state;
+        return missing.length ? { id: state.id, pack: state.pack, active: false, reason: `needs workflow ${missing.join(", ")}`, ...(profile.workflows[state.id] === true ? { needs: missing } : {}) } : state;
       });
       if (next.every((state, index) => state === states[index])) return states;
       states = next;

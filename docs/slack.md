@@ -113,8 +113,9 @@ The workflow `mention-pager` pages you through incident.io when a person
 @-mentions you in Slack about something urgent and you do not answer. It is
 off by default. It needs the workflows `slack-thread`, `page-owner` of the
 Paging (incident.io) pack, and `slack-bridge` of the MCP gateway pack, which
-needs `mcp-gateway`. While one of them is off, the pager is off too. Turn them
-on, sign the Slack bridge in, and give your time zone:
+needs `mcp-gateway`. While one of them is off, the pager is off too. When
+you turned the pager on and one of them is off, `hedge apply` and
+`hedge doctor` show a `To do:` line that names the workflow to turn on. Turn them on, sign the Slack bridge in, and give your time zone:
 
 ```sh
 hedge set slack.pagerTimeZone=Europe/Berlin
@@ -126,6 +127,19 @@ It runs inside the Slack trigger. It reads Slack as you through the hub's MCP
 gateway and its Slack bridge, and it never writes to Slack. It runs `claude`,
 so Claude Code must be installed and signed in on the machine that runs the
 Slack trigger.
+
+Before it reads anything else, the pager checks that the Slack bridge is
+signed in as you: it reads the profile of the signed-in Slack account and
+compares its member ID with yours. It checks once per process, and again
+after the gateway key changes, after a lost sign-in, and after a check that
+failed. While the bridge is signed in as another account, the pager reads
+nothing and pages nothing, keeps the search's place, and logs
+`other-account` once with the fix: on the hub, sign the Slack bridge in again
+as you with `hedge mcp-gateway slack-bridge sign-in`. When the bridge is
+signed in as you again, it logs `owner-account`. When the check itself fails,
+it logs `account-check-failed`, and the failure counts like any failed read.
+A bridge that signs in as another account again without losing its sign-in
+first is seen only after the Slack trigger restarts.
 
 1. Every 2 minutes on weekdays within your paging hours, and in the 15
    minutes before them, the pager searches Slack for messages that mention
@@ -143,7 +157,7 @@ Slack trigger.
    while the private search fails. It decides whether a mention is private
    or ignored once, when it starts to track it. A mention tracked before
    the pager used the search, under its channel ID, learns the channel's
-   name at its next checkpoint.
+   name at its next checkpoint, with or without a leading `#`.
 2. At 5, 15, and 30 minutes after the mention, the pager first looks for a
    post by you since the mention: with a search for your posts in the
    channel, among the channel's newest messages, and in its thread, in that
@@ -188,11 +202,14 @@ it. The pager also says when it cannot see:
 - When 10 reads in a row fail for another reason, it logs `outage` once, with
   `hedge mcp-gateway doctor`. A conversation that Slack no longer shows, such
   as a channel you left, fails only its own mention and does not count. An
-  error outside Slack, such as an answer the pager cannot parse, counts, and
-  the log names it by its kind without its text.
+  answer from the gateway that is not JSON, or that has no list of text
+  parts, counts, and the log names it with a fixed message without its text.
+  So such an answer never reads as a lost sign-in. Another error outside
+  Slack counts too, and the log names it by its kind. A state file that the
+  pager cannot save, such as on a full disk, is logged but does not count.
 - When a read works again after either, it logs `recovered`.
-- On a machine without the hub's MCP gateway key, each search fails with
-  `search-failed` and says to run `hedge apply`.
+- On a machine without the hub's MCP gateway key, each account check fails
+  with `account-check-failed` and says to run `hedge apply`.
 
 Haiku sees more in two cases:
 

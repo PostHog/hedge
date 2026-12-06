@@ -58,3 +58,36 @@ test("a session close whose answer breaks off still ends quietly", async () => {
   expect(await route.close().then(() => "closed", () => "threw")).toBe("closed");
   expect(methods).toEqual(["POST", "POST", "DELETE"]);
 });
+
+function gatewayAnswering(answer: string, contentType = "application/json") {
+  const server = Bun.serve({
+    port: 0,
+    async fetch(request) {
+      if (request.method === "DELETE") return new Response(null, { status: 200 });
+      const body = (await request.json()) as { id?: number; method: string };
+      if (body.method === "initialize") return Response.json({ jsonrpc: "2.0", id: body.id, result: {} }, { headers: { "mcp-session-id": "session-1" } });
+      if (body.method !== "tools/call") return new Response(null, { status: 202 });
+      return new Response(answer.replace("ID", String(body.id)), { headers: { "content-type": contentType } });
+    },
+  });
+  stops.push(() => void server.stop(true));
+  return openRoute({ gateway: { url: `http://127.0.0.1:${server.port}`, credential: "key" }, fetch }, "slack", "hedge-test");
+}
+
+test.each([
+  ["text that is not JSON and names a sign-in code", "invalid_auth", "The MCP gateway answered with invalid gateway JSON."],
+  ["no result", `{"jsonrpc":"2.0","id":ID}`, "The MCP gateway answered slack slack_search in a form Hedge cannot read."],
+  ["content that is not a list", `{"jsonrpc":"2.0","id":ID,"result":{"content":"invalid_auth"}}`, "The MCP gateway answered slack slack_search in a form Hedge cannot read."],
+  ["a content part without text", `{"jsonrpc":"2.0","id":ID,"result":{"content":[false,{"type":"text","text":"{\\"results\\":\\"\\"}"}]}}`, "The MCP gateway answered slack slack_search in a form Hedge cannot read."],
+])("a tool answer with %s fails with a fixed message and no sign-in code", async (_, answer, message) => {
+  const route = await gatewayAnswering(answer);
+  const failed = await route.call("slack_search", {}).then(() => undefined, (error: Error & { signIn?: string }) => error);
+  expect([failed?.message, failed?.signIn]).toEqual([message, undefined]);
+  await route.close();
+});
+
+test("a tool answer whose content parts all hold text is joined", async () => {
+  const route = await gatewayAnswering(`event: message\ndata: {"jsonrpc":"2.0","id":ID,"result":{"content":[{"type":"text","text":"a"},{"type":"text","text":"b"}]}}\n\n`, "text/event-stream");
+  expect(await route.call("slack_search", {})).toEqual({ text: "ab", structured: undefined });
+  await route.close();
+});

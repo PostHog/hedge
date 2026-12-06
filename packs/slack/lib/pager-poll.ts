@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { writePrivateFile } from "../../../src/files/private.ts";
-import { NoGatewayKey, searchMentions, type Found } from "./pager-search.ts";
+import { NoGatewayKey, StateNotSaved, searchMentions, type Found } from "./pager-search.ts";
 import type { SlackCall } from "./slack-read.ts";
 
 export type PollDeps = {
@@ -27,19 +27,34 @@ export function mentionSearch(deps: PollDeps) {
   };
 
   const keep = async (from: number) => {
-    mkdirSync(deps.stateDir, { recursive: true, mode: 0o700 });
-    await writePrivateFile(checkpointPath, `${JSON.stringify({ nextFrom: from })}\n`);
+    try {
+      mkdirSync(deps.stateDir, { recursive: true, mode: 0o700 });
+      await writePrivateFile(checkpointPath, `${JSON.stringify({ nextFrom: from })}\n`);
+    } catch (error) {
+      throw new StateNotSaved(`The pager could not save where its next search starts: ${(error as { code?: string })?.code ?? (error as Error)?.name ?? "an error"}`);
+    }
   };
 
-  return async function poll(slack: SlackCall & { ready(): Promise<unknown> }): Promise<boolean> {
+  const startOf = (now: number) => {
+    const saved = nextFrom();
+    return { saved, after: Math.max(saved ?? Math.floor(now / 1000) - coldStart, Math.floor((now - deps.keptFor) / 1000)) };
+  };
+
+  async function hold(reason: unknown): Promise<void> {
+    const now = deps.now();
+    if (running || reason instanceof NoGatewayKey || !deps.polling(now)) return;
+    const { saved, after } = startOf(now);
+    if (saved === undefined) await keep(after);
+  }
+
+  async function poll(slack: SlackCall & { ready(): Promise<unknown> }): Promise<boolean> {
     const now = deps.now();
     if (running || now - startedAt < pollEvery || !deps.polling(now)) return false;
     running = true;
     startedAt = now;
     try {
       const nowSeconds = Math.floor(now / 1000);
-      const saved = nextFrom();
-      const after = Math.max(saved ?? nowSeconds - coldStart, Math.floor((now - deps.keptFor) / 1000));
+      const { saved, after } = startOf(now);
       await slack.ready().catch(async (error: unknown) => {
         if (saved === undefined && !(error instanceof NoGatewayKey)) await keep(after);
         throw error;
@@ -52,5 +67,7 @@ export function mentionSearch(deps: PollDeps) {
     } finally {
       running = false;
     }
-  };
+  }
+
+  return Object.assign(poll, { hold });
 }

@@ -129,7 +129,7 @@ export const recordedText = (name: string) => {
 };
 
 export type SlackPerson = { name: string; email?: string; title?: string; bot?: true };
-export type SlackChannel = { name?: string; kind: "public" | "private" | "im" | "mpim"; members?: string[] };
+export type SlackChannel = { name?: string; kind: "public" | "private" | "im" | "mpim"; members?: string[]; bare?: true };
 export type SlackPost = { channel: string; user: string; ts: string; text: string; threadTs?: string; unindexed?: true };
 
 const toolArgs: Record<string, Record<string, string | string[]>> = {
@@ -163,6 +163,7 @@ export function slackWorkspace() {
   const people: Record<string, SlackPerson> = {};
   const channels: Record<string, SlackChannel> = {};
   const posts: SlackPost[] = [];
+  let caller: string | undefined;
   const person = (id: string) => people[id] ?? { name: id };
   const emailOf = (id: string) => person(id).email ?? `${person(id).name.replace(/ Example$/, "").replace(/^-/, "").toLowerCase().replace(/ /g, "-")}@example`;
   const named = (text: string) => text.replace(/<@([UW][A-Z0-9]+)>/g, (_, id: string) => `<@${id}|${person(id).name}>`);
@@ -172,7 +173,7 @@ export function slackWorkspace() {
     const channel = channels[id] ?? { kind: "public", name: id.toLowerCase() };
     const direct = channel.kind === "im" || channel.kind === "mpim";
     const label = direct ? "DM" : `#${channel.name}`;
-    if (form === "read") return `Channel: ${label} (${id})`;
+    if (form === "read") return `Channel: ${channel.bare ? channel.name : label} (${id})`;
     return [`Channel: ${label} (ID: ${id})`, ...(direct && channel.members ? [`Participants: ${channel.members.map((member) => `${person(member).name} (ID: ${member})`).join(", ")}`] : [])].join("\n");
   };
   const permalinkOf = (post: SlackPost) => `https://example.slack.com/archives/${post.channel}/p${post.ts.replace(".", "")}${isReply(post) || repliesTo(post).length ? `?thread_ts=${post.threadTs ?? post.ts}&cid=${post.channel}` : ""}`;
@@ -228,11 +229,12 @@ export function slackWorkspace() {
   }
 
   function profile(args: Record<string, any>) {
-    const found = people[args.user_id];
+    const id = args.user_id ?? caller;
+    const found = people[id];
     if (!found) return failure("execution_failed: user_not_found");
-    const email = emailOf(args.user_id);
+    const email = emailOf(id);
     const result = [
-      `User ID: ${args.user_id}`, `Username: ${email.split("@")[0]}`, `Display Name: ${found.name.split(" ")[0]}`, `Real Name: ${found.name}`, "Pronouns: ", `Title: ${found.title ?? ""}`, `Email: ${email}`,
+      `User ID: ${id}`, `Username: ${email.split("@")[0]}`, `Display Name: ${found.name.split(" ")[0]}`, `Real Name: ${found.name}`, "Pronouns: ", `Title: ${found.title ?? ""}`, `Email: ${email}`,
       "Organization Name: Example Co", "Phone: ", "Status:  ", "Timezone: Europe/Berlin", "Admin: No", "Owner: No", `Bot: ${found.bot ? "Yes" : "No"}`, "Restricted: No", "",
     ].join("\n");
     return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
@@ -244,6 +246,7 @@ export function slackWorkspace() {
   return {
     people, channels, posts,
     person: (id: string, said: SlackPerson) => void (people[id] = said),
+    signIn: (id: string) => void (caller = id),
     channel: (id: string, said: SlackChannel) => void (channels[id] = said),
     post: (said: SlackPost) => (posts.push(said), said),
     answer(tool: string, args: Record<string, unknown>) {

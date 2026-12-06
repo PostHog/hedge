@@ -65,8 +65,13 @@ test("reads a direct message channel and an empty channel", async () => {
 });
 
 test("reads a profile's name and title, and fails on a person Slack does not know", async () => {
-  expect(await slackReads(recorded(["profile"])).profile("U0SAM")).toEqual({ name: "Sam Example", title: "Payments Engineer" });
+  expect(await slackReads(recorded(["profile"])).profile("U0SAM")).toEqual({ id: "U0SAM", name: "Sam Example", title: "Payments Engineer" });
   expect(await slackReads(recorded(["profile-missing"])).profile("U0SAM").catch((error: Error) => error.message)).toBe("slack slack_read_user_profile: execution_failed: user_not_found");
+});
+
+test("reads the ID of the account the Slack bridge is signed in as from a profile read without a user", async () => {
+  expect(await slackReads(recorded(["profile-self"])).caller()).toBe("U0OWNER");
+  expect(await slackReads(recorded(["profile-self"], { "profile-self": (said) => said.replace(/^User ID: .*$/m, "User ID: ") })).caller().catch((error: Error) => error.message)).toBe("Slack answered a profile read in a form the pager cannot read.");
 });
 
 test.each<[string, string, Change]>([

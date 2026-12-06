@@ -36,6 +36,7 @@ function fakeSlack(clock: { now: number }, channels: Record<string, SlackChannel
   for (const [id, channel] of Object.entries(channels)) workspace.channel(id, channel);
   for (const [id, name] of Object.entries({ [ownerId]: "Nora Example", [sam]: "Sam Example", [bot]: "Noisy Bot", [dash]: "-dash Example" })) workspace.person(id, { name });
   workspace.person(buildBot, { name: "Build Bot", bot: true });
+  workspace.signIn(ownerId);
   const gateway = startSlackGateway(workspace);
   stops.push(gateway.stop);
   let tick = 0;
@@ -847,9 +848,9 @@ test("a lost Slack sign-in is said once, with the command that fixes it, and so 
   const run = await pagerAt(tuesday);
   run.slack.gateway.fail("*", "execution_failed: invalid_auth", 3);
   await run.every(2, 4);
-  expect(run.kinds()).toEqual(["sign-in-lost", "search-failed", "search-failed", "search-failed", "recovered"]);
+  expect(run.kinds()).toEqual(["sign-in-lost", "account-check-failed", "account-check-failed", "account-check-failed", "recovered"]);
   expect(run.log()[0]).toMatchObject({ code: "invalid_auth" });
-  expect(run.log()[1]).toMatchObject({ error: "Slack answered slack_search_public_and_private with invalid_auth" });
+  expect(run.log()[1]).toMatchObject({ error: "Slack answered slack_read_user_profile with invalid_auth" });
   expect(run.logs.filter((line) => line.includes("sign-in"))).toEqual(["mention pager: the Slack bridge lost its sign-in (invalid_auth), so the pager cannot read Slack and pages nothing. On the hub, run: hedge mcp-gateway slack-bridge sign-in"]);
 });
 
@@ -857,7 +858,7 @@ test("after 10 Slack reads fail in a row, it says once that the pager is blind, 
   const run = await pagerAt(tuesday);
   run.slack.gateway.failHttp(500, 12);
   await run.every(2, 13);
-  expect(run.kinds().filter((kind) => kind !== "search-failed")).toEqual(["outage", "recovered"]);
+  expect(run.kinds().filter((kind) => kind !== "account-check-failed")).toEqual(["outage", "recovered"]);
   expect(run.kinds().indexOf("outage")).toBe(9);
   expect(run.log()[9]).toMatchObject({ failures: 10, error: "The MCP gateway answered tools/call with HTTP 500." });
   expect(run.logs).toContainEqual("mention pager: 10 reads of Slack through the MCP gateway failed in a row, so the pager cannot see mentions or answers and pages nothing: The MCP gateway answered tools/call with HTTP 500.. On the hub, run: hedge mcp-gateway doctor");
@@ -928,6 +929,8 @@ test("after a gap longer than the pager keeps its mentions, the search starts wh
 
 test("a slow search never runs twice at once, and its mention pages once", async () => {
   const run = await pagerAt(tuesday);
+  await run.pager.check();
+  const before = run.slack.gateway.polls().length;
   const message = await run.mention("C1");
   run.haiku.answers("page", "page", "page");
   run.clock.now = Math.ceil(Number(message.ts) * 1000) + 5 * minute;
@@ -938,7 +941,7 @@ test("a slow search never runs twice at once, and its mention pages once", async
   await run.pager.check();
   release();
   await checking;
-  expect([run.slack.gateway.polls().length, run.pages().map((event) => event.status)]).toEqual([1, ["firing"]]);
+  expect([run.slack.gateway.polls().length - before, run.pages().map((event) => event.status)]).toEqual([1, ["firing"]]);
 });
 
 test("each minute opens one gateway session and closes it, also when a read fails", async () => {
@@ -953,7 +956,7 @@ test("a bridge answer that asks for a new sign-in counts as a lost sign-in", asy
   const run = await pagerAt(tuesday);
   run.slack.gateway.fail("*", `execution_failed: request failed${reAuthLine({ name: "slack", title: "Slack" })}`, 1);
   await run.every(2, 2);
-  expect(run.kinds()).toEqual(["sign-in-lost", "search-failed", "recovered"]);
+  expect(run.kinds()).toEqual(["sign-in-lost", "account-check-failed", "recovered"]);
   expect(run.log()[0]).toMatchObject({ code: "re-auth" });
 });
 
@@ -1018,16 +1021,18 @@ test("a mention the public search finds waits until the private search works too
 });
 
 test.each([
-  ["text that is not JSON", "{secretword", undefined, "SyntaxError"],
-  ["a JSON answer in a shape the gateway does not use", "null", undefined, "TypeError"],
-  ["an event-stream frame in a shape the gateway does not use", "null", true, "TypeError"],
-] as const)("%s is logged by its kind without its text, and counts toward the outage", async (_, raw, stream, kind) => {
+  ["text that is not JSON", "{secretword invalid_auth", undefined, "The MCP gateway answered with invalid gateway JSON."],
+  ["a JSON answer in a shape the gateway does not use", "null", undefined, "The MCP gateway answered slack slack_read_user_profile in a form Hedge cannot read."],
+  ["an answer whose content holds a part without text", JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [false, { type: "text", text: "secretword" }] } }), undefined, "The MCP gateway answered slack slack_read_user_profile in a form Hedge cannot read."],
+  ["an event-stream frame in a shape the gateway does not use", "null", true, "The MCP gateway ended its answer early."],
+] as const)("%s is logged without its text, counts toward the outage, and is no lost sign-in", async (_, raw, stream, error) => {
   const run = await pagerAt(tuesday);
   run.slack.gateway.garble(raw, 12, stream);
   await run.every(2, 12);
   expect(run.logs.some((line) => line.includes("secretword"))).toBe(false);
-  expect(run.log()[0]).toMatchObject({ kind: "search-failed", error: `the pager failed with ${kind}` });
+  expect(run.log()[0]).toMatchObject({ kind: "account-check-failed", error });
   expect(run.kinds()).toContain("outage");
+  expect(run.kinds()).not.toContain("sign-in-lost");
 });
 
 test("an answer one read finds withdraws the page, and a lost sign-in on the other reads is still said", async () => {
@@ -1045,10 +1050,12 @@ test("an answer one read finds withdraws the page, and a lost sign-in on the oth
 });
 
 test.each([
-  ["an ignored name stops it before Haiku", "C9", [], 0],
-  ["its name reaches the page", "C1", [{ title: "Sam Example needs you in #team-checkout" }], undefined],
-] as const)("a mention tracked before this change under its channel ID learns the channel's name at its checkpoint: %s", async (_, channel, pages, prompts) => {
-  const run = await pagerAt(tuesday);
+  ["an ignored name stops it before Haiku", "C9", [], 0, false],
+  ["its name reaches the page", "C1", [{ title: "Sam Example needs you in #team-checkout" }], undefined, false],
+  ["an ignored name read without its # stops it before Haiku", "C9", [], 0, true],
+  ["a name read without its # reaches the page", "C1", [{ title: "Sam Example needs you in #team-checkout" }], undefined, true],
+] as const)("a mention tracked before this change under its channel ID learns the channel's name at its checkpoint: %s", async (_, channel, pages, prompts, bare) => {
+  const run = await pagerAt(tuesday, { channels: bare ? { ...defaultChannels, C1: { kind: "public", name: "team-checkout", bare: true }, C9: { kind: "public", name: "github", bare: true } } : defaultChannels });
   const message = await run.mention(channel);
   mkdirSync(run.stateDir, { recursive: true });
   writeFileSync(join(run.stateDir, "mention-pager.json"), JSON.stringify({ mentions: { [`${channel}:${message.ts}`]: { channel, ts: message.ts, user: sam, channelName: channel, done: [] } }, lastPage: {} }));
@@ -1057,6 +1064,62 @@ test.each([
   expect(run.pages()).toMatchObject(pages);
   expect(run.pages()).toHaveLength(pages.length);
   if (prompts !== undefined) expect(run.haiku.calls()).toBe(prompts);
+});
+
+test("while the Slack bridge is signed in as another account, the pager reads nothing and pages nothing, says so once, and keeps the search's place until the owner signs in again", async () => {
+  const run = await pagerAt(tuesday);
+  run.slack.gateway.workspace.signIn(sam);
+  const message = await run.mention("C1");
+  run.haiku.answers("page", "page", "page");
+  await run.every(1, 8);
+  expect([run.slack.gateway.searches(), run.pages(), run.haiku.calls()]).toEqual([[], [], 0]);
+  expect(run.kinds()).toEqual(["other-account"]);
+  expect(run.logs).toContain("mention pager: the Slack bridge is signed in as another Slack account than the pager's owner, so the pager reads nothing and pages nothing. On the hub, sign the Slack bridge in again as the owner: hedge mcp-gateway slack-bridge sign-in");
+  expect(JSON.parse(readFileSync(join(run.stateDir, "mention-pager-search.json"), "utf8"))).toEqual({ nextFrom: tuesdaySeconds - 900 });
+  run.slack.gateway.workspace.signIn(ownerId);
+  run.clock.now = Math.ceil(Number(message.ts) * 1000) + 10 * minute;
+  await run.pager.check();
+  expect(run.kinds().slice(0, 3)).toEqual(["other-account", "owner-account", "mention"]);
+  expect(run.slack.gateway.polls().map((call) => Number(call.args.after))).toEqual([tuesdaySeconds - 900]);
+});
+
+test("checks the account once per gateway key, again after a lost sign-in, and again after a failed check", async () => {
+  const run = await pagerAt(tuesday);
+  const checks = () => run.slack.gateway.calls.filter((call) => call.tool === "slack_read_user_profile" && call.args.user_id === undefined).length;
+  run.slack.gateway.failHttp(500, 1);
+  await run.every(2, 3);
+  expect([checks(), run.kinds()]).toEqual([2, ["account-check-failed"]]);
+  run.slack.gateway.fail("slack_search_public_and_private", "execution_failed: invalid_auth", 1);
+  await run.every(2, 2);
+  expect([checks(), run.kinds().slice(1)]).toEqual([3, ["sign-in-lost", "search-failed", "recovered"]]);
+});
+
+test("a new gateway key checks the account again", async () => {
+  const home = temp.make("home-");
+  const workspace = slackWorkspace();
+  workspace.person(ownerId, { name: "Nora Example" });
+  workspace.signIn(ownerId);
+  const gateway = startSlackGateway(workspace);
+  stops.push(gateway.stop);
+  let account = "first";
+  const pager = mentionPager({
+    ownerId, settings, stateDir: join(home, "state"), home, now: () => tuesday, log: () => {}, page: async () => ({ code: 0, output: "" }),
+    slackMcp: async () => ({ ...(await gateway.open()), account }),
+  });
+  const checks = () => gateway.calls.filter((call) => call.tool === "slack_read_user_profile").length;
+  await pager.check();
+  await pager.check();
+  account = "second";
+  await pager.check();
+  expect(checks()).toBe(2);
+});
+
+test("a state file the pager cannot save is said, and never counts toward the outage", async () => {
+  const run = await pagerAt(tuesday);
+  mkdirSync(join(run.stateDir, "mention-pager-search.json"), { recursive: true });
+  await run.every(2, 12);
+  expect(run.kinds().filter((kind) => kind !== "search-failed")).toEqual([]);
+  expect(run.log()[0]).toMatchObject({ kind: "search-failed", error: "The pager could not save where its next search starts: EISDIR" });
 });
 
 test("an owner reply in the thread that the search has not indexed while it runs still stops the page", async () => {

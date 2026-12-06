@@ -32,12 +32,14 @@ export async function openRoute({ gateway, fetch, signal }: RouteReach, route: s
   return {
     async call(tool, args) {
       const body = (await jsonOf(await send("POST", { id: next++, method: "tools/call", params: { name: `${route}-${tool}`, arguments: args } }))) as {
-        result?: { content?: { text?: string }[]; isError?: boolean; structuredContent?: unknown }; error?: { message: string };
-      };
-      if (body.error) throw failure(`${route} ${tool}: ${body.error.message}`, body.error.message);
-      const text = body.result?.content?.map((part) => part.text ?? "").join("") ?? "";
-      if (body.result?.isError) throw failure(`${route} ${tool}: ${text.slice(0, 300)}`, [text, body.result.structuredContent]);
-      return { text, structured: body.result?.structuredContent };
+        result?: { content?: unknown; isError?: boolean; structuredContent?: unknown }; error?: { message?: unknown };
+      } | null;
+      if (typeof body?.error?.message === "string") throw failure(`${route} ${tool}: ${body.error.message}`, body.error.message);
+      const parts = body?.result?.content;
+      if (!Array.isArray(parts) || !parts.every((part) => typeof (part as { text?: unknown } | null)?.text === "string")) throw new Error(`The MCP gateway answered ${route} ${tool} in a form Hedge cannot read.`);
+      const text = (parts as { text: string }[]).map((part) => part.text).join("");
+      if (body!.result!.isError) throw failure(`${route} ${tool}: ${text.slice(0, 300)}`, [text, body!.result!.structuredContent]);
+      return { text, structured: body!.result!.structuredContent };
     },
     close,
   };
@@ -48,11 +50,19 @@ function failure(message: string, said: unknown): Error {
   return Object.assign(new Error(message), signIn ? { signIn } : {});
 }
 
+function parsed(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error("The MCP gateway answered with invalid gateway JSON.");
+  }
+}
+
 async function jsonOf(response: Response): Promise<unknown> {
   const text = await response.text();
-  if (!response.headers.get("content-type")?.includes("text/event-stream")) return JSON.parse(text);
-  const events = text.split("\n").filter((line) => line.startsWith("data:")).map((line) => JSON.parse(line.slice("data:".length)) as { id?: unknown });
-  const answer = events.find((event) => event.id !== undefined);
+  if (!response.headers.get("content-type")?.includes("text/event-stream")) return parsed(text);
+  const events = text.split("\n").filter((line) => line.startsWith("data:")).map((line) => parsed(line.slice("data:".length)) as { id?: unknown } | null);
+  const answer = events.find((event) => event?.id !== undefined);
   if (!answer) throw new Error("The MCP gateway ended its answer early.");
   return answer;
 }

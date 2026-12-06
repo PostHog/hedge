@@ -1,6 +1,6 @@
 import type { Route } from "../../mcp-gateway/lib/route.ts";
 
-export type SlackMcp = () => Promise<Pick<Route, "call" | "close">>;
+export type SlackMcp = () => Promise<Pick<Route, "call" | "close"> & { account?: string }>;
 export type Found = { channel: string; ts: string; threadTs?: string; private: boolean; author: string; label: string; permalink: string };
 type Hit = Found & { bot: boolean };
 type Page = { hits: Hit[]; cursor?: string };
@@ -14,6 +14,15 @@ const fields: Array<[RegExp, "optional"?]> = [
 
 export class SearchFailure extends Error {}
 export class NoGatewayKey extends SearchFailure {}
+export class StateNotSaved extends Error {}
+
+export function saving<T>(write: () => T): T {
+  try {
+    return write();
+  } catch (error) {
+    throw new StateNotSaved(`The pager could not save its state: ${(error as { code?: string })?.code ?? (error as Error)?.name ?? "an error"}`);
+  }
+}
 
 function unreadable(): never {
   throw new SearchFailure("Slack answered the mention search in a form the pager cannot read.");

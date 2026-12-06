@@ -3,7 +3,7 @@ import { SearchFailure, searchPages } from "./pager-search.ts";
 
 export type SlackCall = Pick<Route, "call">;
 export type Said = { user?: string; author: string; ts: string; text: string };
-export type Profile = { name: string; title: string };
+export type Profile = { id: string; name: string; title: string };
 export type SlackReads = ReturnType<typeof slackReads>;
 
 const author = /^(.*?)(?: <[^<>]*>)? \(([A-Z0-9]+)\)$/;
@@ -97,8 +97,9 @@ function profileOf(text: string): Profile {
   if (typeof answer.result !== "string") unreadable("a profile read");
   const field = (name: string) => new RegExp(`^${name}: ?(.*)$`, "m").exec(answer.result as string)?.[1]?.trim();
   const name = field("Real Name") || field("Display Name");
-  if (!name || field("User ID") === undefined) unreadable("a profile read");
-  return { name, title: field("Title") ?? "" };
+  const id = field("User ID");
+  if (!name || !id) unreadable("a profile read");
+  return { id, name, title: field("Title") ?? "" };
 }
 
 export function slackReads(slack: SlackCall) {
@@ -106,6 +107,7 @@ export function slackReads(slack: SlackCall) {
     thread: async (channelId: string, parentTs: string) => (await pages(slack, "slack_read_thread", { channel_id: channelId, message_ts: parentTs, limit: 1000 }, thread)).messages,
     channel: (channelId: string, oldest: string, latest: string, { limit = 100, most = Infinity } = {}) => pages(slack, "slack_read_channel", { channel_id: channelId, oldest, latest, limit }, channel, most),
     profile: async (user: string) => profileOf((await slack.call("slack_read_user_profile", { user_id: user })).text),
+    caller: async () => profileOf((await slack.call("slack_read_user_profile", {})).text).id,
     postedBy: async (user: string, channelId: string, after: number) => (await searchPages(slack, { filters: `from:<@${user}> in:<#${channelId}>`, after: String(after), sort: "timestamp", sort_dir: "asc", limit: 20, include_context: false }, true)).map((hit) => hit.ts),
   };
 }

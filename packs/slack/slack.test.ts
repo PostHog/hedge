@@ -1285,6 +1285,8 @@ describe("the mention pager in the Slack trigger", () => {
     const workspace = slackWorkspace();
     workspace.channel("C1", { kind: "public", name: "team-checkout" });
     workspace.person("U0SAM", { name: "Sam Example" });
+    workspace.person(ownerId, { name: "Nora Example" });
+    workspace.signIn(ownerId);
     workspace.post({ channel: "C1", user: "U0SAM", ts: "1795513920.001100", text: `<@${ownerId}> checkout is down` });
     const gateway = startSlackGateway(workspace);
     stops.push(gateway.stop);
@@ -1368,7 +1370,7 @@ describe("the mention pager in the Slack trigger", () => {
     let minute = () => {};
     const { promise: searchFailed, resolve } = Promise.withResolvers<void>();
     const printed: string[] = [];
-    const print = (line: string) => void (printed.push(line), line.includes("mention pager: the mention search failed") && resolve());
+    const print = (line: string) => void (printed.push(line), line.includes("mention pager: the pager could not check which Slack account") && resolve());
     const deps = { ...commandDeps(home, { pager: settings, slackBase: slack.base, stop: stop.signal, run: processes().run, fetch: toGateway(gateway), now: () => at, every: (work) => ((minute = work), () => {}), print }), printed };
     const running = listen(deps);
     await slack.connected();
@@ -1391,7 +1393,7 @@ describe("the mention pager in the Slack trigger", () => {
 
   test("a stalled minute ends with the trigger, closes its gateway session, and keeps the search's place", async () => {
     const { gateway, home } = await minuteWithGateway({ stalled: true });
-    expect([pagerKinds(home), gateway.openSessions()]).toEqual([["search-failed"], 0]);
+    expect([pagerKinds(home), gateway.openSessions()]).toEqual([["account-check-failed"], 0]);
     const restarted = await minuteWithGateway({ home, at: checkedAt + 10 * 60_000 });
     expect(restarted.gateway.searches().filter((args) => args.channel_types).map((args) => Number(args.after) - Math.floor(checkedAt / 1000))).toEqual([-900, -900]);
   }, 2000);
@@ -1399,7 +1401,7 @@ describe("the mention pager in the Slack trigger", () => {
   test("without an MCP gateway key, the pager says so and keeps no place, so a key that arrives later searches from its own minute", async () => {
     const { gateway, home, printed } = await minuteWithGateway({ key: false });
     expect([gateway.calls, existsSync(join(home, ".local/state/hedge/slack/mention-pager-search.json"))]).toEqual([[], false]);
-    expect(printed).toContainEqual(expect.stringMatching(/ mention pager: the mention search failed: This machine has no MCP gateway key\. Run hedge apply on this machine to pull its key from the hub\.$/));
+    expect(printed).toContainEqual(expect.stringMatching(/ mention pager: the pager could not check which Slack account the bridge is signed in as, so it reads nothing now: This machine has no MCP gateway key\. Run hedge apply on this machine to pull its key from the hub\.$/));
     const later = checkedAt + 30 * 60_000;
     const keyed = await minuteWithGateway({ home, at: later });
     expect(keyed.gateway.searches().filter((args) => args.channel_types).map((args) => Number(args.after) - Math.floor(later / 1000))).toEqual([-900, -900]);
