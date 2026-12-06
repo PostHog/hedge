@@ -235,8 +235,8 @@ async function pairSharedApp(deps: SlackCommandDeps): Promise<number> {
     const shown = await authTest(paired.userToken, deps.slackBase ?? slackApiBase, deps.sleep).catch((error: Error) => error);
     if (shown instanceof Error || shown.answer.ok !== true) return say(`Slack did not confirm the token from the sign-in. ${notSaved}`), 1;
     if (shown.answer.team_id !== paired.team || shown.answer.user_id !== paired.user) return say(`Slack did not confirm that the token belongs to ${paired.user} in ${paired.team}. ${notSaved}`), 1;
-    const writes = scopesBeyondReading(shown.scopes ?? []);
-    if (writes.length || !isReadOnlyUserGrant(shown.scopes)) return say(`${writes.length ? `Slack lets the shared app also use ${writes.join(", ")} as you` : "Slack did not say that the shared app may read your reactions and nothing more"}. Hedge pairs only with a shared app that just reads, because one that can post or react as you could fake your marks. Remove the app from your Slack apps and have the router updated first. ${notSaved}`), 1;
+    const writes = isReadOnlyUserGrant(shown.scopes) ? undefined : scopesBeyondReading(shown.scopes ?? []);
+    if (writes) return say(`${writes.length ? `Slack lets the shared app also use ${writes.join(", ")} as you` : "Slack did not say that the shared app may read your reactions and nothing more"}. Hedge pairs only with a shared app that just reads, because one that can post or react as you could fake your marks. Remove the app from your Slack apps and have the router updated first. ${notSaved}`), 1;
     await deps.secrets.write(sharedSecret, `${JSON.stringify({ router: router.origin, ...paired, scopes: shown.scopes }, null, 2)}\n`);
     say(`Paired with ${paired.user} in ${paired.team}. Saved the shared app's token where only you can read it.`);
     return 0;
