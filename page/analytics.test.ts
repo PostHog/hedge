@@ -25,8 +25,8 @@ afterEach(async () => {
 
 const pages = () => Object.entries(site).flatMap(([path, content]) => (path.endsWith(".html") ? [[path, content as string] as const] : []));
 
-function visit(path: string, doNotTrack?: string) {
-  const window = new Window({ url: `https://hedge.test/hedge/${path.replace(/index\.html$/, "")}`, settings: { enableJavaScriptEvaluation: true, suppressInsecureJavaScriptEnvironmentWarning: true, disableJavaScriptFileLoading: true, disableCSSFileLoading: true } });
+function visit(path: string, doNotTrack?: string, origin = "https://posthog.github.io") {
+  const window = new Window({ url: `${origin}/hedge/${path.replace(/index\.html$/, "")}`, settings: { enableJavaScriptEvaluation: true, suppressInsecureJavaScriptEnvironmentWarning: true, disableJavaScriptFileLoading: true, disableCSSFileLoading: true } });
   open.push(window);
   if (doNotTrack) Object.defineProperty(window.navigator, "doNotTrack", { value: doNotTrack, configurable: true });
   window.document.addEventListener("click", (event) => {
@@ -58,6 +58,21 @@ describe("site analytics", () => {
     expect(libraryScripts(visit("index.html", "0"))).toEqual([library]);
   });
 
+  test("a copy of the site on any other host, such as a local build, a team build, or a preview, starts no PostHog and loads no library", () => {
+    for (const origin of ["http://127.0.0.1:8080", "http://localhost:3000", "https://hedge.test", "https://team.example.com", "https://posthog.github.io.example.com"]) {
+      const window = visit("index.html", undefined, origin);
+      (window.document.querySelector('header a[data-event="get_started_clicked"]') as unknown as HTMLAnchorElement).click();
+      expect([origin, snippetOf(window), libraryScripts(window)]).toEqual([origin, undefined, []]);
+    }
+  });
+
+  test("a middle click on Get started, which opens it in a new tab, sends get_started_clicked too, and other buttons send nothing", () => {
+    const window = visit("index.html");
+    const link = window.document.querySelector('header a[data-event="get_started_clicked"]')!;
+    for (const button of [1, 2]) link.dispatchEvent(new window.MouseEvent("auxclick", { bubbles: true, button }));
+    expect(captures(window)).toEqual([["capture", "get_started_clicked", { place: "header" }, { send_instantly: true }]]);
+  });
+
   test("every Get started link sends get_started_clicked with the place it sits in, and no other link sends an event", () => {
     const places = new Set<string>();
     for (const [path] of pages()) {
@@ -87,7 +102,12 @@ describe("site analytics", () => {
     };
     expect(await copy("start/index.html", "start-text")).toEqual([["capture", "prompt_copied", { prompt: "start" }, { send_instantly: true }]]);
     expect(await copy("start/index.html", "by-hand-text")).toEqual([["capture", "prompt_copied", { prompt: "by-hand" }, { send_instantly: true }]]);
-    expect(await copy("packs/index.html", "install-text")).toEqual([["capture", "prompt_copied", { prompt: "install" }, { send_instantly: true }]]);
+    const packs = visit("packs/index.html");
+    (packs.document.querySelector('input[name="pack"]') as unknown as HTMLInputElement).click();
+    (packs.document.querySelector('[data-copy="install-text"]') as unknown as HTMLButtonElement).click();
+    for (let turn = 0; turn < 5; turn++) await Promise.resolve();
+    expect([await packs.navigator.clipboard.readText(), captures(packs)]).toEqual([packs.document.getElementById("install-text")!.textContent, [["capture", "prompt_copied", { prompt: "install" }, { send_instantly: true }]]]);
+    expect(packs.document.getElementById("install-text")!.textContent).toContain("hedge packs --add");
     expect(await copy("start/index.html", "start-text", true)).toEqual([]);
   });
 
@@ -99,11 +119,11 @@ describe("site analytics", () => {
     expect(readFileSync(join(engineRoot, "README.md"), "utf8")).toContain("(docs/usage-data.md)");
   });
 
-  test("the usage data page names every event and field the site sends, and the host it sends them to", () => {
+  test("the usage data page names every event and field the site sends, the campaign fields of a tagged link, the one host that sends, the host it sends to, and what the Packs page keeps in session storage", () => {
     const doc = readFileSync(join(engineRoot, "docs/usage-data.md"), "utf8");
     const html = pages().map(([, content]) => content).join("\n");
     const events = new Set(["$pageview", "prompt_copied", ...[...html.matchAll(/data-event="([^"]+)"/g)].map((match) => match[1]!)]);
     const fields = ["place", "prompt", ...[...html.matchAll(/data-place="([^"]+)"/g)].map((match) => match[1]!), "start", "install", "by-hand"];
-    expect([...[...events, ...fields].map((word) => `\`${word}\``), "`us.i.posthog.com`", "Do Not Track"].filter((word) => !doc.includes(word))).toEqual([]);
+    expect([...[...events, ...fields].map((word) => `\`${word}\``), "`us.i.posthog.com`", "`posthog.github.io`", "Do Not Track", "`utm_source`", "`gclid`", "`hedge-packs`"].filter((word) => !doc.includes(word))).toEqual([]);
   });
 });

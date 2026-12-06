@@ -34,10 +34,12 @@ declare global {
   }
 }
 
-const declined = () => navigator.doNotTrack === "1" || navigator.doNotTrack === "yes";
+const publicHost = "posthog.github.io";
+
+const sends = () => location.hostname === publicHost && navigator.doNotTrack !== "1" && navigator.doNotTrack !== "yes";
 
 export function startAnalytics() {
-  if (declined()) return;
+  if (!sends()) return;
   window.posthog = Object.assign([], { _i: [[hedgeProject, config]] as Snippet["_i"], people: [] });
   const script = document.createElement("script");
   script.async = true;
@@ -54,8 +56,10 @@ export function track(event: string, properties: Record<string, string>) {
 }
 
 export function trackClicks() {
-  document.addEventListener("click", (event) => {
+  const send = (event: MouseEvent) => {
     const control = (event.target as Element).closest<HTMLElement>("[data-event]");
     if (control) track(control.dataset.event!, { place: control.dataset.place! });
-  });
+  };
+  document.addEventListener("click", send);
+  document.addEventListener("auxclick", (event) => event.button === 1 && send(event));
 }

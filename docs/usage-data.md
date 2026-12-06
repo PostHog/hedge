@@ -10,9 +10,14 @@ same pull request.
 
 The [Hedge site](https://posthog.github.io/hedge/) loads posthog-js,
 PostHog's JavaScript library, from `us-assets.i.posthog.com`, and sends its
-events to `us.i.posthog.com`.
+events to `us.i.posthog.com`. Only the site at `posthog.github.io` sends: a
+copy that you build and open yourself, or a team build on another host,
+sends nothing.
 
-- It sets no cookie and writes nothing to local or session storage.
+- posthog-js sets no cookie and writes nothing to local or session storage.
+  The Packs page keeps the packs you select in session storage under
+  `hedge-packs`, so a reload keeps them. That value never leaves your
+  browser.
 - It makes no person profile and records no session.
 - It captures no clicks, form fields, or text on its own. It sends only the
   events below.
@@ -34,8 +39,11 @@ sends nothing.
 
 posthog-js adds these fields to each event:
 
-- The page address, its host, path, and title, and the address and domain
-  of the page you came from.
+- The page address with its query and fragment, its host, path, and title,
+  and the address and domain of the page you came from.
+- The campaign tags of the address, when it has them, each as its own
+  field: `utm_source`, `utm_medium`, `utm_campaign`, `utm_content`,
+  `utm_term`, and ad click IDs such as `gclid`.
 - Your browser's user agent: your browser and its version, your operating
   system, and your device type.
 - The size of your screen and of the browser window.
