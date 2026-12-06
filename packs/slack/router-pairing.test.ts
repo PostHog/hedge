@@ -14,6 +14,7 @@ import { pairDeps, savedKeys, signIn as signInAs } from "./router-testing.ts";
 import { secretReader } from "./lib/secret.ts";
 import { logoMark as siteMark } from "../../page/logo.ts";
 import { secretStore } from "../../src/runner/context.ts";
+import { codeFiles } from "./lib/code-file.ts";
 
 const temp = tempDirs();
 const stops: Array<() => void> = [];
@@ -1246,6 +1247,26 @@ describe("hedge slack-trigger pair --agent", () => {
 
     expect(await run.done).toBe(0);
     expect(readFileSync(join(folder, "notes"), "utf8")).toBe("mine");
+  });
+
+  test("waits between hand-overs it refuses, so a folder it cannot search does not spin", async () => {
+    const stateDir = join(temp.make("home-"), "state");
+    mkdirSync(stateDir, { recursive: true });
+    const refusals: string[] = [];
+    let waits = 0;
+    const files = codeFiles(stateDir, async () => {
+      waits += 1;
+      if (waits < 3) return;
+      chmodSync(dirname(refusals.at(-1)!), 0o700);
+      writeFileSync(refusals.at(-1)!, "acid acid acid acid acid acid");
+    }, (codeFile) => {
+      if (refusals.push(codeFile) > 5) throw new Error("asked again without waiting");
+    });
+    chmodSync(dirname(files.next()), 0o600);
+
+    expect(await files.read()).toBe("acid acid acid acid acid acid");
+    expect(refusals.length).toBe(waits);
+    files.close();
   });
 
   test("takes no other word after pair", async () => {
