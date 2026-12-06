@@ -384,7 +384,7 @@ export function mentionPager(deps: PagerDeps): Pager {
     return { ...session, call, intact };
   }
 
-  async function searched(session: Session): Promise<void> {
+  async function searched(session: ReturnType<typeof guarded>): Promise<void> {
     const ran = await search(session).catch((error: unknown) => {
       if (countsAsOutage(error)) health.failed(error);
       note({ kind: "search-failed", error: reasonOf(error) }, `mention pager: the mention search failed: ${reasonOf(error)}`);

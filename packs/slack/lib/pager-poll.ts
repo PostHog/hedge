@@ -16,7 +16,7 @@ const coldStart = 900;
 export function mentionSearch(deps: PollDeps) {
   const checkpointPath = join(deps.stateDir, "mention-pager-search.json");
   let startedAt = -Infinity;
-  let running = false;
+  let running: { intact: () => boolean; before: number } | undefined;
 
   const nextFrom = (): number | undefined => {
     try {
@@ -35,13 +35,15 @@ export function mentionSearch(deps: PollDeps) {
     }
   };
 
-  const due = (now = deps.now()) => !running && now - startedAt >= pollEvery && deps.polling(now);
+  const stopped = () => running !== undefined && !running.intact();
+  const lastStart = () => (stopped() ? running!.before : startedAt);
+  const due = (now = deps.now()) => (running === undefined || stopped()) && now - lastStart() >= pollEvery && deps.polling(now);
 
-  const poll = async (slack: SlackCall & { ready(): Promise<unknown> }): Promise<boolean> => {
+  const poll = async (slack: SlackCall & { ready(): Promise<unknown>; intact(): boolean }): Promise<boolean> => {
     const now = deps.now();
     if (!due(now)) return false;
-    const before = startedAt;
-    running = true;
+    const mine = { intact: slack.intact, before: lastStart() };
+    running = mine;
     startedAt = now;
     try {
       const nowSeconds = Math.floor(now / 1000);
@@ -57,10 +59,10 @@ export function mentionSearch(deps: PollDeps) {
       await keep(nowSeconds - overlap);
       return true;
     } catch (error) {
-      if (error instanceof AccountUnchecked) startedAt = before;
+      if (error instanceof AccountUnchecked && startedAt === now) startedAt = mine.before;
       throw error;
     } finally {
-      running = false;
+      if (running === mine) running = undefined;
     }
   };
   return Object.assign(poll, { due });

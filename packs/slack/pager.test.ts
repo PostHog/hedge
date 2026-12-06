@@ -1335,11 +1335,12 @@ test("a minute that waits on a withdrawal before it opens a session opens none o
   expect([run.slack.gateway.calls.slice(before), run.haiku.calls(), run.pages().map((event) => event.status)]).toEqual([[], 3, ["firing", "resolved"]]);
 });
 
-test("a search that a later minute's lost sign-in stops between its two requests leaves the search due for the next minute", async () => {
+test("a search that a later minute's lost sign-in stops leaves the search to the next healthy minute, also while its answer is still on the way", async () => {
   const run = await pagerAt(tuesday);
   const message = await run.mention("C1");
   await run.checkAt(message, 1);
-  run.haiku.answers("wait", "wait", "wait");
+  run.haiku.answers("wait", "wait", "wait", "wait", "wait", "wait");
+  let during = -1;
   let held = false;
   run.slack.gateway.delivering(async (tool, args) => {
     if (tool !== "slack_search_public_and_private" || args.channel_types !== "public_channel" || held) return;
@@ -1347,12 +1348,51 @@ test("a search that a later minute's lost sign-in stops between its two requests
     run.clock.now += minute;
     run.slack.gateway.fail("slack_read_user_profile", "execution_failed: invalid_auth", 1);
     await run.pager.check();
+    run.clock.now += minute / 2;
+    const before = run.slack.gateway.polls().length;
+    await run.pager.check();
+    during = run.slack.gateway.polls().length - before;
   });
   run.clock.now = Math.ceil(Number(message.ts) * 1000) + 5 * minute;
   await run.pager.check();
+  const after = run.slack.gateway.polls().length;
+  await run.pager.check();
+  expect([run.kinds().includes("account-check-failed"), during, run.slack.gateway.polls().length - after]).toEqual([true, 1, 0]);
+});
+
+test("a stopped search that ends while the next healthy minute still searches leaves no room for a third search beside it", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1");
+  await run.checkAt(message, 1);
+  run.haiku.answers(...Array<"wait">(9).fill("wait"));
+  const healthyHeld = Promise.withResolvers<void>();
+  const releaseHealthy = Promise.withResolvers<void>();
+  let healthy: Promise<void> | undefined;
+  let held = 0;
+  run.slack.gateway.delivering(async (tool, args) => {
+    if (tool !== "slack_search_public_and_private" || args.channel_types !== "public_channel" || args.cursor !== undefined) return;
+    held++;
+    if (held === 1) {
+      run.clock.now += minute;
+      run.slack.gateway.fail("slack_read_user_profile", "execution_failed: invalid_auth", 1);
+      await run.pager.check();
+      run.clock.now += minute / 2;
+      healthy = run.pager.check();
+      await healthyHeld.promise;
+    } else if (held === 2) {
+      healthyHeld.resolve();
+      await releaseHealthy.promise;
+    }
+  });
+  run.clock.now = Math.ceil(Number(message.ts) * 1000) + 5 * minute;
+  await run.pager.check();
+  run.clock.now += 2 * minute;
   const before = run.slack.gateway.polls().length;
   await run.pager.check();
-  expect([run.kinds().includes("account-check-failed"), run.slack.gateway.polls().length - before]).toEqual([true, 1]);
+  const beside = run.slack.gateway.polls().length - before;
+  releaseHealthy.resolve();
+  await healthy;
+  expect([held, beside]).toEqual([2, 0]);
 });
 
 test("a check whose Haiku calls still run after a later minute lost the sign-in keeps its channel until they end", async () => {

@@ -254,14 +254,14 @@ function searchAt(now: number, tracked: string[] = [], stateDir = temp.make("sea
 }
 
 const privateSearch = { "private_channel,im,mpim": recordedText("search-private"), public_channel: recordedText("search-empty") };
-const answersPrivate = { ready: async () => undefined, call: async (_: string, args: Record<string, unknown>) => ({ text: privateSearch[args.channel_types as keyof typeof privateSearch].content.map((part) => part.text).join("") }) };
+const answersPrivate = { ready: async () => undefined, intact: () => true, call: async (_: string, args: Record<string, unknown>) => ({ text: privateSearch[args.channel_types as keyof typeof privateSearch].content.map((part) => part.text).join("") }) };
 
 test.each([
   ["resumes from its first minute once the gateway works", new Error("Cannot reach the MCP gateway at http://127.0.0.1:9: refused"), ["1795513900.001400"]],
   ["starts from its own minute once a missing gateway key arrives", new NoGatewayKey("This machine has no MCP gateway key."), []],
 ] as const)("a first search that cannot open the gateway %s", async (_, error, expected) => {
   const first = searchAt(1_795_514_700_000);
-  expect(await first.poll({ ready: () => Promise.reject(error), call: () => Promise.reject(new Error("no call")) }).catch((failed) => failed)).toBe(error);
+  expect(await first.poll({ ready: () => Promise.reject(error), intact: () => true, call: () => Promise.reject(new Error("no call")) }).catch((failed) => failed)).toBe(error);
   const tracked: string[] = [];
   await searchAt(1_795_515_300_000, tracked, first.stateDir).poll(answersPrivate);
   expect(tracked).toEqual([...expected]);
@@ -278,6 +278,7 @@ const pagedPrivate = (failing: Error) => {
   const withMore = JSON.stringify({ ...firstPage, pagination_info: JSON.parse(recordedText("search-public-page-1").content[0]!.text).pagination_info });
   return {
     ready: async () => undefined,
+    intact: () => true,
     call: async (_: string, args: Record<string, unknown>) => {
       if (args.channel_types === "public_channel") return { text: recordedText("search-empty").content[0]!.text };
       if (args.cursor) throw failing;
@@ -298,6 +299,7 @@ test("a public mention waits while the private search fails, and is tracked once
   let privateWorks = false;
   const slack = {
     ready: async () => undefined,
+    intact: () => true,
     call: async (_: string, args: Record<string, unknown>) => {
       if (args.channel_types === "public_channel" && args.cursor === undefined) return { text: recordedText("search-public-page-1").content[0]!.text };
       if (args.channel_types === "public_channel" && args.cursor === recordedAnswer("search-public-page-2").request.args.cursor) return { text: recordedText("search-public-page-2").content[0]!.text };
