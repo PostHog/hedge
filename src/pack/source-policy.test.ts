@@ -238,6 +238,16 @@ describe("static inspection", () => {
     expect(result.card.warnings.join("\n")).toContain("updatedInput");
   });
 
+  test("warns on case variants of PreToolUse hook targets", () => {
+    for (const event of ["pretooluse", "PRETOOLUSE", "PretoolUse"]) {
+      const result = ok(inspectStaticSource([
+        pack("tools", { files: [{ path: "hooks/guard.ts", target: `.config/hedge/hooks/${event}/tools.ts` }] }),
+        text("packs/tools/hooks/guard.ts", "export {};\n"),
+      ]));
+      expect(result.card.warnings.join("\n")).toContain("updatedInput");
+    }
+  });
+
   test("any field beyond metadata, instructions, guides, skills, workflows, and settings makes a pack executable", () => {
     const fields: Record<string, unknown> = { checks: [{ id: "ready", run: ["true"], say: "Ready." }], human: [{ id: "sign-in", say: "Sign in.", probe: ["true"] }], subcommands: { notes: ["list"] }, config: [{ provider: "claude", key: "mcpServers.notes", value: { type: "stdio", command: "notes" } }] };
     for (const [field, value] of Object.entries(fields)) {

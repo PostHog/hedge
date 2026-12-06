@@ -557,7 +557,7 @@ function capabilityCard(files: SourceFile[], texts: TextFile[], packs: PackManif
     requiredSkills: [...new Set(skillTexts.flatMap((file) => requiredSkillNames(file.text)))].sort(),
     ...externalUrls(texts),
     bidiOrZeroWidthFindings: texts.flatMap(characterFindings),
-    warnings: filesTargets.some((item) => item.target.startsWith(".config/hedge/hooks/PreToolUse/")) ? [preToolUseWarning] : [],
+    warnings: filesTargets.some((item) => item.target.toLowerCase().startsWith(".config/hedge/hooks/pretooluse/")) ? [preToolUseWarning] : [],
   };
 }
 
