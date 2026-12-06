@@ -25,7 +25,7 @@ export async function packsCommand(args: string[], context: ChangeContext): Prom
 
 async function changePacks(context: ChangeContext, flags: SetupFlags, staged?: StagedSources): Promise<number> {
   const base = withStaged(context.sources, staged?.filled ?? []);
-  const sources = withStaged(withStaged(base, staged?.moved ?? []), staged?.fetched ?? []);
+  const sources = withStaged(base, staged?.fetched ?? []);
   if (staged) refuseClashes(sources);
   const catalog = { packs: sources.flatMap((source) => ("error" in source ? [] : source.packs)) };
   const known = manifests(catalog);
