@@ -37,7 +37,7 @@ and the pairing still runs, as while Hedge checks the token with Slack, wait
 again. When the pairing stopped without a line, read `<dir>/err`, tell the
 person what it says, and remove the folder.
 
-To stop the pairing, run `kill -TERM -- "-$(cat '<dir>/pid')"`, then wait
+To stop the pairing, run `kill -TERM "-$(cat '<dir>/pid')"`, then wait
 for its `failed` line. A stopped pairing saves nothing.
 
 ## 2. `sign-in`: ask for the six words
