@@ -8,7 +8,7 @@ import { profilePath } from "../src/setup/profile.ts";
 import { engineRoot, fakeMachine, githubRepo, hedgeSetup, pushedAnswers, scripted } from "../src/setup/testing.ts";
 import { cachedCheckout, isolateGit, spawnGit, tempDirs } from "../src/testing/git.ts";
 import { buildSite, type SiteFiles } from "../scripts/build-page.ts";
-import { withLessons } from "../src/testing/lessons.ts";
+import { builtLesson, lessonMedia, withLessons } from "../src/testing/lessons.ts";
 
 isolateGit();
 const temp = tempDirs();
@@ -663,20 +663,38 @@ describe("the progressive disclosure and polish controls", () => {
     expect([lightReload.document.documentElement.dataset.theme, toggle(lightReload).getAttribute("aria-label")]).toEqual(["light", "Switch to dark theme"]);
   });
 
-  test("the shipping-loop opens on step 1, switches on button or card click, navigates with arrows, and closes on Escape", () => {
+  test("the shipping-loop opens on step 1 by default", () => {
+    const window = visit("index.html");
+    const first = window.document.querySelector('button.beat-name[data-beat="0"]') as unknown as HTMLButtonElement;
+    const panel = window.document.getElementById("beat-panel") as unknown as HTMLElement;
+    const info = (index: number) => !(window.document.querySelector(`[data-beat-panel="${index}"]`) as unknown as HTMLElement).hidden;
+    expect([panel.hidden, first.getAttribute("aria-expanded"), info(0), info(2)]).toEqual([false, "true", true, false]);
+  });
+
+  test("clicking a shipping-loop card opens that step's panel", () => {
     const window = visit("index.html");
     const item = window.document.querySelector('[data-beat-item="2"]') as unknown as HTMLElement;
     const first = window.document.querySelector('button.beat-name[data-beat="0"]') as unknown as HTMLButtonElement;
     const button = window.document.querySelector('button.beat-name[data-beat="2"]') as unknown as HTMLButtonElement;
-    const panel = window.document.getElementById("beat-panel") as unknown as HTMLElement;
     const info = (index: number) => !(window.document.querySelector(`[data-beat-panel="${index}"]`) as unknown as HTMLElement).hidden;
-    expect([panel.hidden, first.getAttribute("aria-expanded"), info(0), info(2)]).toEqual([false, "true", true, false]);
     item.click();
-    expect([panel.hidden, first.getAttribute("aria-expanded"), button.getAttribute("aria-expanded"), info(2), info(0)]).toEqual([false, "false", "true", true, false]);
+    expect([first.getAttribute("aria-expanded"), button.getAttribute("aria-expanded"), info(2), info(0)]).toEqual(["false", "true", true, false]);
+  });
+
+  test("arrow keys move focus across shipping-loop step buttons", () => {
+    const window = visit("index.html");
+    const button = window.document.querySelector('button.beat-name[data-beat="2"]') as unknown as HTMLButtonElement;
+    button.focus();
     button.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }) as unknown as Event);
     expect(window.document.activeElement?.getAttribute("data-beat")).toBe("3");
+  });
+
+  test("pressing Escape closes the open shipping-loop panel", () => {
+    const window = visit("index.html");
+    const first = window.document.querySelector('button.beat-name[data-beat="0"]') as unknown as HTMLButtonElement;
+    const panel = window.document.getElementById("beat-panel") as unknown as HTMLElement;
     window.document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    expect([panel.hidden, button.getAttribute("aria-expanded")]).toEqual([true, "false"]);
+    expect([panel.hidden, first.getAttribute("aria-expanded")]).toEqual([true, "false"]);
   });
 
   test("pack filters announce the matching card count", () => {
@@ -802,14 +820,13 @@ describe("the progressive disclosure and polish controls", () => {
   test("lesson chapter selection updates aria-current without emitting aria-current=false", () => {
     const window = visit("learn/tour/index.html");
     const buttons = [...window.document.querySelectorAll(".chapters button[data-seek]")] as unknown as HTMLButtonElement[];
+    expect(buttons.length).toBeGreaterThan(1);
     expect(buttons.map((button) => button.getAttribute("aria-current"))).toEqual(["true", ...buttons.slice(1).map(() => null)]);
-    if (buttons.length > 1) {
-      buttons[1]!.click();
-      expect(buttons.map((button) => button.getAttribute("aria-current"))).toEqual([null, "true", ...buttons.slice(2).map(() => null)]);
-    }
+    buttons[1]!.click();
+    expect(buttons.map((button) => button.getAttribute("aria-current"))).toEqual([null, "true", ...buttons.slice(2).map(() => null)]);
   });
 
-  test("Linux mode hides the Mac path, updates the step 2 rail label, and refreshes step 1 when switching back to Mac", () => {
+  test("Linux mode hides the Mac path, updates the step 2 rail label, and restores Mac when clicking Show the Mac prompt", () => {
     const linuxStart = visit("start/index.html", { url: "https://hedge.test/hedge-engine/start/#linux" });
     const title = linuxStart.document.querySelector("#prompt .step-title") as unknown as HTMLElement;
     const railLabel = linuxStart.document.querySelector('#step-rail [data-rail="prompt"] .rail-label') as unknown as HTMLElement;
@@ -830,7 +847,9 @@ describe("the progressive disclosure and polish controls", () => {
       false,
       true,
     ]);
+  });
 
+  test("choosing I already have it in step 1 after opening Linux closes Linux mode and marks step 1 done", () => {
     const viaStep1 = visit("start/index.html", { url: "https://hedge.test/hedge-engine/start/#linux" });
     (viaStep1.document.querySelector('#step-rail [data-rail="download"]') as unknown as HTMLAnchorElement).click();
     viaStep1.dispatchEvent(new viaStep1.HashChangeEvent("hashchange"));
@@ -842,6 +861,57 @@ describe("the progressive disclosure and polish controls", () => {
       (viaStep1.document.getElementById("mac-path") as unknown as HTMLElement).hidden,
       railEntry(viaStep1, "download"),
     ]).toEqual([false, false, ["✓", " (done)", null]]);
+  });
+
+  test("pack detail pages separate optional workflows into a collapsed disclosure and fold long workflow summaries under More details", () => {
+    const detail = visit("packs/pull-requests/index.html");
+    const optBox = detail.document.querySelector("details.wf-opt-box") as unknown as HTMLDetailsElement;
+    const moreDetails = [...detail.document.querySelectorAll("details.sub-more summary")].map((el) => el.textContent);
+    expect(optBox.open).toBe(false);
+    expect(optBox.querySelectorAll("li").length).toBeGreaterThan(0);
+    expect(moreDetails.length).toBeGreaterThan(0);
+    expect(moreDetails.every((label) => label === "More details")).toBe(true);
+  });
+
+  test("pack detail pages render an adjacent-pack pager and link required dependency tags to their pack pages", () => {
+    const orchestration = visit("packs/orchestration/index.html");
+    const pagerLinks = [...orchestration.document.querySelectorAll("nav.pack-pager a")].map((a) => a.getAttribute("href"));
+    const depHref = orchestration.document.querySelector("a.tag-link")?.getAttribute("href");
+    expect(pagerLinks).toHaveLength(3);
+    expect(pagerLinks[1]).toBe("../");
+    expect(depHref).toBe("../pull-requests/");
+  });
+
+  test("rendered install prompts insert <wbr> inside long URLs without changing copied plain text", async () => {
+    const detail = visit("packs/pull-requests/index.html");
+    const pre = detail.document.getElementById("install-text") as unknown as HTMLElement;
+    expect(pre.querySelectorAll("wbr").length).toBeGreaterThan(0);
+    const clip = await copied(detail);
+    expect(clip).not.toContain("<wbr>");
+    expect(clip).toContain("https://raw.githubusercontent.com/");
+  });
+
+  test("long lesson chapter narration splits into multi-paragraph blocks of three sentences", async () => {
+    const source = [
+      "---",
+      "title: Long tour",
+      "shelf: start",
+      "for: Anyone who starts.",
+      "after: You know the tour.",
+      "---",
+      "",
+      "## One long stop",
+      "",
+      "One first line. Two second line. Three third line. Four fourth line. Five fifth line. Six sixth line.",
+      "",
+    ].join("\n");
+    const files = await buildSite({ lessons: [builtLesson("tour", source)], lessonMedia, audience: "public" });
+    const page = visit("learn/tour/index.html", { files });
+    const paras = [...page.document.querySelectorAll(".lesson-chapter p")].map((p) => p.textContent);
+    expect(paras).toEqual([
+      "One first line. Two second line. Three third line.",
+      "Four fourth line. Five fifth line. Six sixth line.",
+    ]);
   });
 
   test("clicking Back to this step from Linux keeps step 1 skipped and preserves Linux mode", () => {
