@@ -1,4 +1,4 @@
-import type { FetchedSource, LoadedPack, Plan, ProfileFile } from "../pack/types.ts";
+import type { FetchedSource, LoadedPack, Plan, ProfileFile, SourceRef } from "../pack/types.ts";
 import type { HumanStepsResult } from "../reconciler/apply.ts";
 import { type DecidedOn, saveAnswers } from "../profile/profile.ts";
 import type { Machine } from "../setup/commands.ts";
@@ -11,6 +11,8 @@ export type ChangeContext = {
   /** The plan this machine would get from the profile with these answers. */
   preview(answers: Partial<ProfileFile>): Plan;
   sources: FetchedSource[];
+  /** The sources as the profile file lists them, from the same read as profile. */
+  savedSources: SourceRef[] | undefined;
   packs: LoadedPack[];
   machine: Machine;
   print(line: string): void;

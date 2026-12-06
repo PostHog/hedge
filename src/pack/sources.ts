@@ -218,7 +218,12 @@ function repoKey(value: string): string {
   return github ? `github:${github.toLowerCase()}` : trimmed.replace(/\.git$/, "");
 }
 
-export const sameRepo = (one: string, other: string) => repoKey(one) === repoKey(other);
+const repoIdentity = (repo: string) => {
+  const key = repoKey(repo);
+  return key.startsWith("github:") ? key : repo.trim().replace(/\/+$/, "");
+};
+
+export const sameRepo = (one: string, other: string) => repoIdentity(one) === repoIdentity(other);
 
 export async function unpinnedSources(sources: SourceRef[], profileDir: string): Promise<Finding[]> {
   const unpinned = sources.filter((ref) => !isCommitPin(ref.ref));

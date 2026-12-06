@@ -7,7 +7,7 @@ import { FlagError, parseSetupFlags, type SetupFlags } from "../setup/flags.ts";
 import { memoryRepo, namedMemory, newMemoryRepo, shareableProfileOrigin } from "../setup/profile.ts";
 import { catalogAliases, changedPacks, settingsFrom, title, unmetNeeds } from "../setup/questions.ts";
 import { activePacks, type ChangeContext, manifests, saveAndApply } from "./change.ts";
-import { refuseClashes, savedSources, stageSources, type StagedSources, takeSourceFlags, withStaged, withStaging, withWanted } from "./sources.ts";
+import { refuseClashes, stageSources, type StagedSources, takeSourceFlags, withStaged, withStaging, withWanted } from "./sources.ts";
 
 const usage = "hedge packs [--source <name>=<repo>[@ref]]... [--add <pack>]... [--remove <pack>]... [--workflows <id=on|off,...>] [--set <pack.key=value>]...";
 const sourceNote = "--source adds a pack source, such as your team's, and turns on each of its packs that you do not --remove. For a source your profile has, it moves the source to that repo or ref and keeps your packs.";
@@ -45,7 +45,7 @@ async function changePacks(context: ChangeContext, flags: SetupFlags, staged?: S
   const [unmet] = unmetNeeds(packs, catalog);
   if (unmet) throw new FlagError(`${title(unmet.pack, catalog.packs)} needs ${unmet.needs.map((name) => title(name, catalog.packs)).join(", ")}. Add ${unmet.needs.join(", ")}, or remove ${unmet.pack}.`);
   const workflows = keptWorkflows(context.profile.workflows, flags.workflows, known);
-  const saved = staged ? { sources: await savedSources(context.profileDir) } : undefined;
+  const saved = staged ? { sources: context.savedSources } : undefined;
   const answers: Partial<ProfileFile> = { packs, workflows, ...(staged && saved ? { sources: withWanted(saved.sources ?? [], staged.wanted) } : {}) };
   const addsMemory = flags.add.includes("memory") && packs.includes("memory");
   const given = { ...settings };
@@ -94,7 +94,7 @@ function checkStaged(context: ChangeContext, staged: StagedSources, base: Fetche
   const after = here!.now;
   if ("error" in after) throw new FlagError(`${withoutUserinfo(after.error)}. Hedge changed nothing`);
   for (const { machine, was, now } of others) {
-    if ("error" in now && !("error" in was)) throw new FlagError(`${machine.name ? `on ${machine.name}` : `on a ${machine.role} machine`}, ${withoutUserinfo(now.error)}. Hedge changed nothing`);
+    if ("error" in now && (!("error" in was) || was.error !== now.error)) throw new FlagError(`${machine.name ? `on ${machine.name}` : `on a ${machine.role} machine`}, ${withoutUserinfo(now.error)}. Hedge changed nothing`);
   }
   for (const source of staged.fetched) context.print(`✓ ${source.ref.name} at ${source.ref.ref} has ${source.packs.map((pack) => pack.manifest.name).join(", ")}`);
   const was = "error" in here!.was ? undefined : here!.was;
@@ -121,13 +121,18 @@ function checkStaged(context: ChangeContext, staged: StagedSources, base: Fetche
 }
 
 function machinesOf(profile: ProfileFile): KnownMachine[] {
-  const named = (name: string, role: "hub" | "devbox"): KnownMachine => (profile.systems?.[name] === "darwin" ? { schema: 1, role: role === "hub" ? role : "mac", os: "darwin", name } : { schema: 1, role, os: "linux", name });
+  const named = (name: string, role: "hub" | "devbox"): KnownMachine[] => {
+    const linux: KnownMachine = { schema: 1, role, os: "linux", name };
+    const mac: KnownMachine = { schema: 1, role: role === "hub" ? role : "mac", os: "darwin", name };
+    const system = profile.systems?.[name];
+    return system === "darwin" ? [mac] : system === "linux" || role === "devbox" ? [linux] : [linux, mac];
+  };
   return [
     { schema: 1, role: "mac", os: "darwin" },
     { schema: 1, role: "linux", os: "linux" },
     { schema: 1, role: "devbox", os: "linux" },
-    profile.hub ? named(profile.hub, "hub") : { schema: 1, role: "hub", os: "linux" },
-    ...(profile.devboxes ?? []).filter((name) => name !== profile.hub).map((name) => named(name, "devbox")),
+    ...(profile.hub ? named(profile.hub, "hub") : [{ schema: 1, role: "hub", os: "linux" } as const]),
+    ...(profile.devboxes ?? []).filter((name) => name !== profile.hub).flatMap((name) => named(name, "devbox")),
   ];
 }
 

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../cli.ts";
 import { fetchSource, sameRepo, sourceCache } from "../pack/sources.ts";
@@ -352,6 +352,11 @@ describe("hedge packs --source", () => {
     expect(refused.output).toBe("hedge packs: pack shared is in both tools and dup. Hedge changed nothing");
     expect(await pushed()).toEqual(before);
     expect(await checkout("tools")).toBe(live);
+
+    renameSync(tools, `${tools}-gone`);
+    const unreachable = await hedge(home, "--source", `acme=${await teamRemote([["v1", { "acme-review": {} }]])}`);
+    expect(unreachable.output).toStartWith("hedge packs: tools, which follows a branch, did not fetch its newest commit, so Hedge cannot check the change against it: could not fetch main from ");
+    expect(await pushed()).toEqual(before);
   });
 
   test("runs no code of a ref the change retires when this machine never fetched it", async () => {
@@ -374,6 +379,9 @@ describe("hedge packs --source", () => {
     expect((await pushed()).sources.at(-1)).toEqual({ name: "acme", repo: remote, ref: pin });
     expect(["example/team", "https://github.com/example/team", "https://github.com/Example/team.git", "git@github.com:example/team.git", "ssh://git@github.com/example/team"].every((spelling) => sameRepo("example/team", spelling))).toBe(true);
     expect(sameRepo("example/team", "example/other")).toBe(false);
+    const bare = remote.replace(/\.git$/, "");
+    expect((await hedge(home, "--source", `acme=${bare}`)).code).toBe(0);
+    expect((await pushed()).sources.at(-1)).toEqual({ name: "acme", repo: bare, ref: "main" });
   });
 
   test("names a saved source that fails to load without printing the query of its URL", async () => {
@@ -426,6 +434,25 @@ describe("hedge packs --source", () => {
     expect(await pushed()).toEqual(before);
   });
 
+  test("checks a hub with no recorded system as a Mac too", async () => {
+    const flag = { provider: "claude", key: "acme.flag", value: true, roles: ["hub"], on: ["darwin"] };
+    const tools = await teamRemote([["v1", { "tools-hub": { config: [flag] } }]]);
+    const acme = await teamRemote([["v1", { "acme-hub": { config: [flag] } }]]);
+    const { home } = await machineWithProfile({ sources: [{ name: "tools", repo: tools, ref: "v1" }], packs: ["pull-requests", "tools-hub"], hub: "home-hub" });
+    expect((await hedge(home, "--source", `acme=${acme}`)).output).toBe("hedge packs: on home-hub, claude:acme.flag is owned by both tools-hub and acme-hub. Hedge changed nothing");
+  });
+
+  test("refuses a change that breaks another kind of machine in a new way, though it was broken before", async () => {
+    const flag = (key: string) => ({ provider: "claude", key, value: true, on: ["darwin"] });
+    const tools = await teamRemote([["v1", { "tools-mac": { config: [flag("acme.one"), flag("acme.two")] } }]]);
+    const acme = await teamRemote([["v1", { "acme-mac": { config: [flag("acme.one")] } }], ["v2", { "acme-mac": { config: [flag("acme.two")] } }]]);
+    const { home, pushed } = await machineWithProfile({ sources: [{ name: "tools", repo: tools, ref: "v1" }, { name: "acme", repo: acme, ref: "v1" }], packs: ["pull-requests", "tools-mac", "acme-mac"] });
+    const before = await pushed();
+    const refused = await hedge(home, "--source", `acme=${acme}@v2`);
+    expect(refused.output).toBe("hedge packs: on a mac machine, claude:acme.two is owned by both tools-mac and acme-mac. Hedge changed nothing");
+    expect(await pushed()).toEqual(before);
+  });
+
   test("names a setting that only a devbox needs, when the change comes from another machine", async () => {
     const box = { key: "acme-box.host", question: "Which host?", type: "string" };
     const acme = await teamRemote([["v1", { "acme-box": { settings: [box], workflows: [{ id: "acme-box-flow", name: "Box flow", sentence: "Runs on a devbox.", default: true, needs: ["devbox"], settings: ["acme-box.host"] }] } }]]);
@@ -475,7 +502,7 @@ describe("hedge packs --source", () => {
     const { home, pushed } = await machineWithProfile();
     const before = await pushed();
     const result = await hedge(home, "--source", `acme=${remote}`);
-    expect(result.output).toBe(`hedge packs: acme: the default branch of ${remote} is not a plain branch name. Name the ref after @. Hedge changed nothing`);
+    expect(result.output).toBe(`hedge packs: acme: the default branch of ${remote} is not a plain branch name. Name a tag or commit SHA after @. Hedge changed nothing`);
     expect(await pushed()).toEqual(before);
     expect((await hedge(home, "--source", `acme=${remote}@main`)).code).toBe(0);
   });

@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { defaultBranch, fetchSource, followsBranch, sameRepo, sourceName } from "../pack/sources.ts";
 import type { AvailableSource, FetchedSource, SourceRef } from "../pack/types.ts";
-import { profileFile } from "../legacy.ts";
 import { FlagError } from "../setup/flags.ts";
 
 export type SourceFlag = { name: string; repo: string; ref?: string };
@@ -88,7 +87,8 @@ export async function stageSources(flags: SourceFlag[], current: FetchedSource[]
   const [fetched, filled, moved] = await Promise.all([fetchAll(refs, "wanted"), fetchAll(unfetched, "saved"), fetchAll(moving, "moved")]);
   const problems = [
     ...fetched.flatMap((source) => ("error" in source ? [`${source.ref.name}: ${source.error}`] : source.packs.length ? [] : [`${source.ref.name}: ${source.ref.repo} at ${source.ref.ref} holds no packs`])),
-    ...filled.flatMap((source) => ("error" in source ? [`${source.ref.name}, which your profile has and this machine has not fetched, so Hedge cannot check the change against it: ${unfetchedReason(source)}`] : [])),
+    ...filled.flatMap((source) => ("error" in source ? [`${source.ref.name}, which your profile has and this machine has not fetched, so Hedge cannot check the change against it: ${safeReason(source)}`] : [])),
+    ...moved.flatMap((source) => ("error" in source ? [`${source.ref.name}, which follows a branch, did not fetch its newest commit, so Hedge cannot check the change against it: ${safeReason(source)}`] : [])),
   ];
   if (problems.length) throw new FlagError(`${problems.map(withoutStop).join("; ")}. Hedge changed nothing`);
   const available = (list: FetchedSource[]) => list.filter((source): source is AvailableSource => !("error" in source));
@@ -101,7 +101,7 @@ export async function stageSources(flags: SourceFlag[], current: FetchedSource[]
   };
 }
 
-function unfetchedReason(source: { ref: SourceRef; error: string }) {
+function safeReason(source: { ref: SourceRef; error: string }) {
   return /[?#]/.test(source.ref.repo) ? "it did not load, and its repo URL holds a query or fragment, which Hedge does not print" : source.error;
 }
 
@@ -111,7 +111,7 @@ async function wantedRef(flag: SourceFlag, current: SourceRef[], dir: string): P
   if (saved) return { ref: saved };
   const found = await defaultBranch(flag.repo, dir);
   if ("error" in found) return { error: `${flag.name}: ${found.error}` };
-  if (!gitRef.test(found.branch)) return { error: `${flag.name}: the default branch of ${flag.repo} is not a plain branch name. Name the ref after @` };
+  if (!gitRef.test(found.branch)) return { error: `${flag.name}: the default branch of ${flag.repo} is not a plain branch name. Name a tag or commit SHA after @` };
   return { ref: { name: flag.name, repo: flag.repo, ref: found.branch } };
 }
 
@@ -129,11 +129,6 @@ export function refuseClashes(sources: FetchedSource[]) {
 
 export function withWanted(sources: SourceRef[], wanted: SourceRef[]): SourceRef[] {
   return [...sources.map((source) => wanted.find((ref) => ref.name === source.name) ?? source), ...wanted.filter((ref) => !sources.some((source) => source.name === ref.name))];
-}
-
-export async function savedSources(profileDir: string): Promise<SourceRef[] | undefined> {
-  const file = (await Bun.file(profileFile(profileDir)).json()) as { sources?: SourceRef[] };
-  return file.sources;
 }
 
 export function withStaged(sources: FetchedSource[], staged: AvailableSource[]): FetchedSource[] {

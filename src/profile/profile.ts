@@ -16,12 +16,17 @@ import { withoutRepoEnv } from "../repo-env.ts";
 export class ProfileError extends Error {}
 
 export async function loadProfile(dir: string): Promise<Profile> {
+  return (await readProfile(dir)).profile;
+}
+
+/** The profile and the file it came from, in one read. */
+export async function readProfile(dir: string): Promise<{ profile: Profile; file: Record<string, unknown> }> {
   const path = profileFile(dir);
   const file = await readJson(path);
   if (!file) throw new ProfileError(`${path}: missing`);
   const profile = profileFrom(file, dir);
   const aboutMe = Bun.file(join(dir, "about-me.md"));
-  return (await aboutMe.exists()) ? { ...profile, aboutMe: await aboutMe.text() } : profile;
+  return { profile: (await aboutMe.exists()) ? { ...profile, aboutMe: await aboutMe.text() } : profile, file };
 }
 
 export function profileFrom(file: Record<string, unknown>, dir: string): Profile {

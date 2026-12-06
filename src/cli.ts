@@ -5,7 +5,7 @@ import { loadPacks } from "./pack/manifest.ts";
 import { cachedSource, fetchSource, sourceCache, unpinnedSources, withoutUserinfo } from "./pack/sources.ts";
 import { cannotTell } from "./pack/types.ts";
 import type { AvailableSource, CatalogEntry, FetchedSource, Finding, KnownMachine, LoadedPack, Plan, Profile, Report, SourceRef } from "./pack/types.ts";
-import { loadMachine, loadProfile, pullProfile, saveMachine, thisMachine } from "./profile/profile.ts";
+import { loadMachine, loadProfile, pullProfile, readProfile, saveMachine, thisMachine } from "./profile/profile.ts";
 import { engineAdapters } from "./adapters/index.ts";
 import { apply, check, filesAdapter, humanStepsLeft, type Adapter, type Issuer, type Runner } from "./reconciler/apply.ts";
 import { refresh } from "./refresh.ts";
@@ -244,7 +244,7 @@ function applyProfile(dir: string, options: CliOptions, skip: string[] = []) {
 }
 
 async function change(command: keyof typeof changes | "hub", args: string[], options: CliOptions) {
-  const { plan, profile, sources } = await loadPlan(options, undefined, { fetch: false, pull: changesProfile(command, args) });
+  const { plan, profile, file, sources } = await loadPlan(options, undefined, { fetch: false, pull: changesProfile(command, args) });
   const profileDir = plan.machine.profileDir!;
   const context: ChangeContext = {
     profileDir,
@@ -252,6 +252,7 @@ async function change(command: keyof typeof changes | "hub", args: string[], opt
     plan,
     preview: (answers) => resolve({ ...profile, dir: profileDir, ...answers }, plan.machine, sources),
     sources,
+    savedSources: file.sources as SourceRef[] | undefined,
     packs: sources.flatMap((source) => ("error" in source ? [] : source.packs)),
     machine: { ...realMachine, ...options.setup?.machine },
     print: options.print,
@@ -546,7 +547,7 @@ function hedgeCopy({ home, platform }: CliOptions, dir: string): string {
 }
 
 /** withPack resolves the plan as if the profile also had that pack on, for the undo of one of its steps. */
-async function loadPlan(options: CliOptions, profileFlag: string | undefined, mode: { fetch: boolean; inherit?: boolean; pull?: boolean; withPack?: string; fetched?: FetchedSource[]; engineOnly?: boolean }): Promise<{ plan: Plan; profile: Profile; sources: FetchedSource[]; remember: () => Promise<void> }> {
+async function loadPlan(options: CliOptions, profileFlag: string | undefined, mode: { fetch: boolean; inherit?: boolean; pull?: boolean; withPack?: string; fetched?: FetchedSource[]; engineOnly?: boolean }): Promise<{ plan: Plan; profile: Profile; file: Record<string, unknown>; sources: FetchedSource[]; remember: () => Promise<void> }> {
   const saved = await loadMachine(options.home);
   const inherited = mode.inherit && !profileFlag ? options.env?.HEDGE_PROFILE_DIR : undefined;
   const given = profileFlag ? resolvePath(profileFlag) : inherited ? resolvePath(inherited) : saved?.profileDir;
@@ -554,7 +555,7 @@ async function loadPlan(options: CliOptions, profileFlag: string | undefined, mo
   const profileDir = hedgeProfile(options, given);
   const machine: KnownMachine = { ...thisMachine(saved, options.platform, options.env ?? {}, (options.hostname ?? hostname)()), profileDir };
   if (mode.pull) await pullProfile(profileDir), refuseLinkedProfile(profileDir, options.platform);
-  const loaded = await loadProfile(profileDir);
+  const { profile: loaded, file } = await readProfile(profileDir);
   const profile = mode.withPack && !loaded.packs.includes(mode.withPack) ? { ...loaded, packs: [...loaded.packs, mode.withPack] } : loaded;
   const cache = sourceCache(options.home);
   const known = (ref: SourceRef) => mode.fetched?.find((source) => source.ref.name === ref.name && !("error" in source));
@@ -566,7 +567,7 @@ async function loadPlan(options: CliOptions, profileFlag: string | undefined, mo
   const remember = async () => {
     if (changed) await saveMachine(options.home, plan.machine);
   };
-  return { plan, profile: loaded, sources, remember };
+  return { plan, profile: loaded, file, sources, remember };
 }
 
 function parseFlags(args: string[]) {
