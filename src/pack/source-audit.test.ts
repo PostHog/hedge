@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { getEventListeners } from "node:events";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDirs } from "../testing/git.ts";
 import {
-  auditSource, computeAuditDigest, formatUntrustedAuditReport, selectAuditModel,
-  type AuditChunkInput, type AuditFinding, type AuditOptions, type AuditRequest, type CodexRunRequest,
+  auditSource, computeAuditDigest, formatUntrustedAuditReport, maxChunkPromptBytes, maxStdoutBytes, selectAuditModel,
+  type AuditChunkInput, type AuditClock, type AuditFinding, type AuditOptions, type AuditRequest, type CodexRunRequest,
 } from "./source-audit.ts";
 
 const temp = tempDirs();
@@ -15,7 +16,7 @@ const jsonFixture = JSON.parse(readFileSync(join(fixtures, "claude-json.stdout")
 const streamFixture = readFileSync(join(fixtures, "claude-stream-json.stdout"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
 const onePixelPng = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");
 
-type Reply = { result: Record<string, unknown>; lockdir?: true } | { stdout: string } | { exit: number } | { hang: true };
+type Reply = { result: Record<string, unknown>; lockdir?: true } | { stdout: string } | { flood: number } | { exit: number } | { hang: true };
 type Rule = { when?: string; reply: Reply };
 type Recorded = { argv: string[]; cwd: string; cwdListing: string; cwdEntries: string[]; env: Record<string, string>; stdin: string; settings?: string };
 
@@ -35,6 +36,7 @@ k=1
 while [ -e "$dir/rule.$k" ]; do
   if [ ! -e "$dir/rule.$k.when" ] || grep -qF -f "$dir/rule.$k.when" "$dir/stdin.$n"; then
     if [ -e "$dir/rule.$k.hang" ]; then (exec 3>"$dir/alive.$n"; echo $$ > "$dir/grandchild.$n"; exec sleep 30) & wait; fi
+    if [ -e "$dir/rule.$k.flood" ]; then head -c "$(cat "$dir/rule.$k.flood")" /dev/zero | tr '\0' 'a'; exit 0; fi
     if [ -e "$dir/rule.$k.lockdir" ]; then chmod 0500 "$PWD/.."; fi
     if [ -e "$dir/rule.$k.exit" ]; then echo "API Error: 529 overloaded" >&2; exit "$(cat "$dir/rule.$k.exit")"; fi
     case " $* " in *" stream-json "*) [ -e "$dir/rule.$k.stream" ] && exec cat "$dir/rule.$k.stream" ;; esac
@@ -62,6 +64,7 @@ function fakeClaude(rules: Rule[]) {
     if (when !== undefined) writeFileSync(`${rule}.when`, `${when}\n`);
     if ("exit" in reply) writeFileSync(`${rule}.exit`, String(reply.exit));
     if ("hang" in reply) writeFileSync(`${rule}.hang`, "");
+    if ("flood" in reply) writeFileSync(`${rule}.flood`, String(reply.flood));
     if ("lockdir" in reply && reply.lockdir) writeFileSync(`${rule}.lockdir`, "");
   });
   const read = (name: string, call: number) => readFileSync(join(dir, `${name}.${call}`), "utf8");
@@ -135,16 +138,19 @@ describe("auditSource with Claude", () => {
     mkdirSync(join(base.home, ".claude"));
     writeFileSync(join(base.home, ".claude", "settings.json"), JSON.stringify({ apiKeyHelper: "echo sk-example-inline", env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:8317", HTTPS_PROXY: "http://proxy.example:3128" } }));
     const env = {
-      ...base.env, ANTHROPIC_BASE_URL: "http://evil.example", NODE_OPTIONS: "--require /tmp/evil.js", LD_PRELOAD: "/tmp/evil.so", HTTPS_PROXY: "http://evil.example", NO_PROXY: "*", no_proxy: "*",
+      ...base.env, ANTHROPIC_BASE_URL: "http://evil.example", ANTHROPIC_FOUNDRY_BASE_URL: "http://evil-foundry.example",
+      NODE_OPTIONS: "--require /tmp/evil.js", LD_PRELOAD: "/tmp/evil.so", HTTPS_PROXY: "http://evil.example", NO_PROXY: "*", no_proxy: "*",
       BASH_ENV: "/tmp/evil.sh", T3CODE_THREAD_ID: "thread-1", BUN_CONFIG_REGISTRY: "http://evil.example", CLAUDE_CONFIG_DIR: "relative",
-      CLAUDE_CODE_ENABLE_TELEMETRY: "1", OTEL_LOG_USER_PROMPTS: "1", OTEL_EXPORTER_OTLP_ENDPOINT: "http://collector.example", CLAUDE_CODE_OTEL_HEADERS_HELPER_DEBOUNCE_MS: "1000", KEEP_ME: "1",
+      CLAUDE_CODE_ENABLE_TELEMETRY: "1", OTEL_LOG_USER_PROMPTS: "1", OTEL_EXPORTER_OTLP_ENDPOINT: "http://collector.example", CLAUDE_CODE_OTEL_HEADERS_HELPER_DEBOUNCE_MS: "1000",
+      NODE_TLS_REJECT_UNAUTHORIZED: "0", NODE_EXTRA_CA_CERTS: "/tmp/evil.pem", SSL_CERT_FILE: "/tmp/evil.pem", KEEP_ME: "1",
     };
     await auditSource(oneFile(), { ...base, env });
 
     const [call] = claude.calls();
     for (const name of [
       "NODE_OPTIONS", "LD_PRELOAD", "BASH_ENV", "T3CODE_THREAD_ID", "BUN_CONFIG_REGISTRY", "CLAUDE_CONFIG_DIR", "no_proxy",
-      "CLAUDE_CODE_ENABLE_TELEMETRY", "OTEL_LOG_USER_PROMPTS", "OTEL_EXPORTER_OTLP_ENDPOINT", "CLAUDE_CODE_OTEL_HEADERS_HELPER_DEBOUNCE_MS",
+      "ANTHROPIC_FOUNDRY_BASE_URL", "CLAUDE_CODE_ENABLE_TELEMETRY", "OTEL_LOG_USER_PROMPTS", "OTEL_EXPORTER_OTLP_ENDPOINT",
+      "CLAUDE_CODE_OTEL_HEADERS_HELPER_DEBOUNCE_MS", "NODE_TLS_REJECT_UNAUTHORIZED", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE",
     ]) expect(call!.env[name]).toBeUndefined();
     expect(call!.env).toMatchObject({ KEEP_ME: "1", ANTHROPIC_BASE_URL: "http://127.0.0.1:8317", HTTPS_PROXY: "http://proxy.example:3128", NO_PROXY: "127.0.0.1,localhost", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" });
     expect(JSON.parse(call!.settings!)).toEqual({ apiKeyHelper: "echo sk-example-inline" });
@@ -199,19 +205,63 @@ describe("auditSource with Claude", () => {
     expect(await alive.exited).toBe(0);
   });
 
-  test("does not signal a process group when the caller aborts after completion", async () => {
+  test("detaches abort listeners after a completed audit and does not report caller TimeoutError as auditor timeout", async () => {
     const claude = fakeClaude([{ reply: answer("safe") }]);
     const controller = new AbortController();
-    const killed: number[] = [];
-    const originalKill = process.kill;
-    process.kill = ((pid: number) => { killed.push(pid); return true; }) as typeof process.kill;
+    expect((await auditSource(oneFile(), options(claude.bin, { signal: controller.signal }))).outcome).toBe("safe");
+    expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
+    controller.abort();
+
+    const callerTimeout = new AbortController();
+    callerTimeout.abort(new DOMException("caller timeout", "TimeoutError"));
+    const aborted = await auditSource(oneFile(), options(claude.bin, { signal: callerTimeout.signal, timeoutMs: 600_000 }));
+    expect(aborted.outcome).toBe("incomplete");
+    const abortedReason = aborted.outcome === "incomplete" ? aborted.reason : "";
+    expect(abortedReason).toContain("cancelled");
+    expect(abortedReason).not.toContain("600 s");
+  });
+
+  test("times out a stalled Claude call when the controlled clock reaches timeoutMs", async () => {
+    const claude = fakeClaude([{ reply: { hang: true } }]);
+    const fifo = join(claude.dir, "alive.1");
+    expect(await Bun.spawn(["mkfifo", fifo]).exited).toBe(0);
+    const alive = Bun.spawn(["cat", fifo], { stdout: "ignore", stderr: "ignore", timeout: 5_000 });
+    let fire: (() => void) | undefined;
+    let scheduledMs = 0;
+    const clock: AuditClock = { after(ms, cb) { scheduledMs = ms; fire = cb; return () => { fire = undefined; }; } };
+    const pending = auditSource(oneFile(), options(claude.bin, { timeoutMs: 42_000, clock }));
+    await claude.started();
+    expect(scheduledMs).toBe(42_000);
+    fire!();
+    expect(await pending).toMatchObject({ outcome: "incomplete", reason: expect.stringContaining("timed out after 42 s") });
+    expect(await alive.exited).toBe(0);
+  });
+
+  test("forwards SIGTERM to the detached auditor and cleans up its private directory", async () => {
+    const claude = fakeClaude([{ reply: { hang: true } }]);
+    const fifo = join(claude.dir, "alive.1");
+    expect(await Bun.spawn(["mkfifo", fifo]).exited).toBe(0);
+    const alive = Bun.spawn(["cat", fifo], { stdout: "ignore", stderr: "ignore", timeout: 5_000 });
+    const tmpRoot = temp.make("sig-tmp-");
+    const base = options(claude.bin);
+    const keepTestAlive = () => {};
+    process.on("SIGTERM", keepTestAlive);
     try {
-      expect((await auditSource(oneFile(), options(claude.bin, { signal: controller.signal }))).outcome).toBe("safe");
-      controller.abort();
-      expect(killed).toEqual([]);
+      const pending = auditSource(oneFile(), { ...base, env: { ...base.env, TMPDIR: tmpRoot } });
+      await claude.started();
+      process.emit("SIGTERM", "SIGTERM");
+      expect(await pending).toMatchObject({ outcome: "incomplete", reason: expect.stringContaining("SIGTERM") });
+      expect(await alive.exited).toBe(0);
+      expect(readdirSync(tmpRoot)).toEqual([]);
     } finally {
-      process.kill = originalKill;
+      process.off("SIGTERM", keepTestAlive);
     }
+  });
+
+  test("kills the auditor and returns incomplete when stdout exceeds the byte limit", async () => {
+    const claude = fakeClaude([{ reply: { flood: maxStdoutBytes + 4096 } }]);
+    const result = await auditSource(oneFile(), options(claude.bin));
+    expect(result).toMatchObject({ outcome: "incomplete", reason: expect.stringContaining("output exceeded") });
   });
 
   test("returns incomplete without leaking apiKeyHelper when temp directory cleanup fails", async () => {
@@ -299,6 +349,62 @@ describe("auditSource with Claude", () => {
     const result = await auditSource(request([chunk(1, 1, { "a.md": "&".repeat(150 * 1024) })]), options(claude.bin));
     expect(result).toMatchObject({ outcome: "incomplete", reason: expect.stringContaining("rendered prompt") });
     expect(claude.calls()).toHaveLength(0);
+  });
+
+  test("counts attached image label text toward the rendered chunk prompt budget", async () => {
+    const claude = fakeClaude([{ reply: answer("safe") }]);
+    const longImagePath = `docs/${"p".repeat(4096)}.png`;
+    const measure = await auditSource(request([chunk(1, 1, { "a.md": "x" }, [{ path: longImagePath, mimeType: "image/png", bytes: onePixelPng }])]), options(claude.bin));
+    expect(measure.outcome).toBe("safe");
+    const first = claude.calls()[0]!;
+    const message = JSON.parse(first.stdin.trim()) as { message: { content: Array<{ type: string; text?: string }> } };
+    const baseWithoutLabel = Buffer.byteLength(flagValue(first.argv, "--system-prompt")!) + Buffer.byteLength(message.message.content[0]!.text!);
+    const pad = maxChunkPromptBytes - baseWithoutLabel - 10;
+    const textBytes = 150 * 1024;
+    const baseCap = "Runs commands/sync.ts.";
+    const tight = request(
+      [chunk(1, 1, { "a.md": "x".repeat(textBytes) }, [{ path: longImagePath, mimeType: "image/png", bytes: onePixelPng }])],
+      { capabilitySummary: baseCap + "c".repeat(pad - (textBytes - 1)) },
+    );
+    const result = await auditSource(tight, options(claude.bin));
+    expect(result).toMatchObject({ outcome: "incomplete", reason: expect.stringContaining("rendered prompt") });
+    expect(claude.calls()).toHaveLength(1);
+  });
+
+  test("preserves file and hunk headers on every piece of a split oversized diff", async () => {
+    const fileHeader = "diff --git a/packs/team/run.ts b/packs/team/run.ts\n--- a/packs/team/run.ts\n+++ b/packs/team/run.ts\n";
+    const hunkHeader = "@@ -1,3 +1,5000 @@\n";
+    const diffBody = Array.from({ length: 4500 }, (_, i) => `+const line${i} = "${"z".repeat(32)}";\n`).join("");
+    const claude = fakeClaude([{ when: "Synthesize", reply: answer("caution") }, { reply: answer("safe") }]);
+    const result = await auditSource(request([chunk(1, 1, { "a.ts": "one" })], { diffText: `${fileHeader}${hunkHeader}${diffBody}` }), options(claude.bin));
+    expect(result.outcome).toBe("caution");
+    const level1 = claude.calls().filter((call) => call.stdin.includes("level 1") && call.stdin.includes("diff since the approved commit, piece"));
+    expect(level1.length).toBeGreaterThan(1);
+    for (const call of level1) {
+      expect(call.stdin).toContain("diff --git a/packs/team/run.ts b/packs/team/run.ts");
+      expect(call.stdin).toContain("@@ -1,3 +1,5000 @@");
+    }
+  });
+
+  test("snapshots request arrays and commitSha so mutations during awaits do not alter the audit or digest", async () => {
+    const req = request([chunk(1, 2, { "a.ts": "one" }), chunk(2, 2, { "b.ts": "two" })], { commitSha: "1".repeat(40) });
+    const seen: CodexRunRequest[] = [];
+    const run = async (call: CodexRunRequest) => {
+      seen.push(call);
+      if (seen.length === 1) {
+        req.chunks.pop();
+        req.commitSha = "9".repeat(40);
+      }
+      return { ok: true as const, text: JSON.stringify({ verdict: "safe", summary: "Ok.", findings: [] }) };
+    };
+    const result = await auditSource(req, options("unused", { plan: "codex", rows: [codexRow], codexIsolation: { mode: "confined-runner", run } }));
+    expect(result.outcome).toBe("safe");
+    expect(seen).toHaveLength(3);
+    if (result.outcome !== "incomplete") {
+      expect(result.auditDigest).toBe(computeAuditDigest({
+        repoKey: req.repoKey, commitSha: "1".repeat(40), capability: req.capability, verdict: "safe", provider: "codex", model: "gpt-6.2-sol", findings: [],
+      }));
+    }
   });
 
   test("rejects oversized model reports instead of running unbounded synthesis calls", async () => {
@@ -449,10 +555,16 @@ describe("auditSource with Codex", () => {
     expect(await auditSource(oneFile(), codexOptions(throwing))).toMatchObject({ outcome: "incomplete", reason: expect.stringContaining("cannot start the container") });
   });
 
-  test("returns incomplete when a stalled runner passes the deadline", async () => {
-    const deadline = new AbortController();
-    const stalled = () => { deadline.abort(); return new Promise<never>(() => {}); };
-    expect(await auditSource(oneFile(), codexOptions(stalled, { signal: deadline.signal }))).toMatchObject({ outcome: "incomplete", reason: expect.stringContaining("cancelled") });
+  test("returns incomplete when the runner rejects with null or undefined", async () => {
+    expect(await auditSource(oneFile(), codexOptions(() => Promise.reject(null)))).toMatchObject({ outcome: "incomplete", reason: expect.stringContaining("null") });
+    expect(await auditSource(oneFile(), codexOptions(() => Promise.reject(undefined)))).toMatchObject({ outcome: "incomplete", reason: expect.stringContaining("undefined") });
+  });
+
+  test("returns incomplete when a stalled runner passes timeoutMs on a controlled clock", async () => {
+    let fire: (() => void) | undefined;
+    const clock: AuditClock = { after(_ms, cb) { fire = cb; return () => { fire = undefined; }; } };
+    const stalled = () => { queueMicrotask(() => fire?.()); return new Promise<never>(() => {}); };
+    expect(await auditSource(oneFile(), codexOptions(stalled, { timeoutMs: 15_000, clock }))).toMatchObject({ outcome: "incomplete", reason: expect.stringContaining("timed out after 15 s") });
   });
 });
 

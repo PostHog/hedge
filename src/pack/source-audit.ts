@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -34,9 +34,10 @@ export type AuditModel = { provider: AuditProvider; model: string; effort: strin
 export type CodexRunRequest = { model: string; effort: string; systemPrompt: string; prompt: string; schema: object; images: AuditImage[]; signal: AbortSignal };
 export type RawModelOutput = { ok: true; text: string } | { ok: false; reason: string };
 export type CodexIsolation = { mode: "confined-runner"; run: (request: CodexRunRequest) => Promise<RawModelOutput> };
+export type AuditClock = { after: (ms: number, fire: () => void) => () => void };
 export type AuditOptions = {
   plan: AiPlan; rows: ModelRowInput[]; claudeDefaultSecurityRow?: { provider: "claude"; model: string; effort: string };
-  home: string; env: Env; binary?: string; timeoutMs?: number; signal?: AbortSignal; codexIsolation?: CodexIsolation;
+  home: string; env: Env; binary?: string; timeoutMs?: number; signal?: AbortSignal; clock?: AuditClock; codexIsolation?: CodexIsolation;
 };
 
 type Env = Record<string, string | undefined>;
@@ -44,18 +45,27 @@ type Report = { verdict: AuditVerdict; summary: string; findings: AuditFinding[]
 type Incomplete = { incomplete: string };
 type Call = { system: string; user: string; images: AuditImage[] };
 type Ask = (call: Call) => Promise<Report | Incomplete>;
-type Part = { source: string; body: string };
+type Part = { source: string; body: string; kind?: "diff" };
 
 export const maxChunks = 10;
 export const synthesisBudgetBytes = 150 * 1024;
 export const chunkTextBytes = 150 * 1024;
 export const maxChunkPromptBytes = 192 * 1024;
+export const maxStdoutBytes = 512 * 1024;
 export const chunkImages = 2;
 const maxSynthesisLevels = 4;
 const maxSynthesisCalls = 24;
 const maxReportBytes = 32 * 1024;
 const defaultTimeoutMs = 600_000;
 const maxTimeoutMs = 0x7fffffff;
+const timeoutTag = Symbol("audit-timeout");
+const realClock: AuditClock = {
+  after(ms, fire) {
+    const timer = setTimeout(fire, ms);
+    return () => clearTimeout(timer);
+  },
+};
+const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 const escapeText = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const escapeAttribute = (text: string) => escapeText(text).replace(/"/g, "&quot;").replace(/[\r\n\t]/g, " ");
@@ -132,11 +142,12 @@ export function selectAuditModel(plan: AiPlan, rows: ModelRowInput[], claudeDefa
 const strippedNames = new Set([
   "NODE_OPTIONS", "BUN_OPTIONS", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy",
   "BASH_ENV", "ENV", "PROMPT_COMMAND", "CDPATH", "GIT_SSH_COMMAND", "GIT_EXEC_PATH", "T3CODE_THREAD_ID",
-  "ANTHROPIC_BASE_URL", "ANTHROPIC_BEDROCK_BASE_URL", "ANTHROPIC_VERTEX_BASE_URL", "CLAUDE_CODE_ENABLE_TELEMETRY",
+  "ANTHROPIC_BASE_URL", "CLAUDE_CODE_ENABLE_TELEMETRY",
+  "NODE_TLS_REJECT_UNAUTHORIZED", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR", "CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE",
 ]);
 const strippedPrefixes = ["BUN_CONFIG_", "LD_", "DYLD_", "OTEL_", "CLAUDE_CODE_OTEL_"];
 const stripped = (name: string, value: string) => strippedNames.has(name) || strippedPrefixes.some((prefix) => name.startsWith(prefix))
-  || (name === "CLAUDE_CONFIG_DIR" && !isAbsolute(value));
+  || /^ANTHROPIC_.*_BASE_URL$/.test(name) || (name === "CLAUDE_CONFIG_DIR" && !isAbsolute(value));
 const definedOnly = (env: Record<string, string | undefined>) => Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined));
 
 export function sanitizeAuditEnv(env: Env, settingsEnv: Env): Record<string, string> {
@@ -152,13 +163,13 @@ function claudeSettings(home: string, env: Env): ClaudeSettings | Incomplete {
   const path = join(configured && isAbsolute(configured) ? configured : join(home, ".claude"), "settings.json");
   if (!existsSync(path)) return { env: {} };
   let settings: unknown;
-  try { settings = JSON.parse(readFileSync(path, "utf8")); } catch (error) { return { incomplete: `cannot read Claude settings at ${path}: ${(error as Error).message}` }; }
+  try { settings = JSON.parse(readFileSync(path, "utf8")); } catch (error) { return { incomplete: `cannot read Claude settings at ${path}: ${errorText(error)}` }; }
   if (!isRecord(settings)) return { incomplete: `Claude settings at ${path} hold no JSON object` };
   const settingsEnv = isRecord(settings.env) ? Object.fromEntries(Object.entries(settings.env).filter((entry): entry is [string, string] => typeof entry[1] === "string")) : {};
   return typeof settings.apiKeyHelper === "string" ? { env: settingsEnv, apiKeyHelper: settings.apiKeyHelper } : { env: settingsEnv };
 }
 
-const stopReason = (signal: AbortSignal, timeoutMs: number) => (signal.reason as Error | undefined)?.name === "TimeoutError"
+const stopReason = (signal: AbortSignal, timeoutMs: number) => signal.reason === timeoutTag
   ? `the auditor timed out after ${Math.round(timeoutMs / 1000)} s` : "the audit was cancelled";
 
 function validTimeoutMs(options: AuditOptions): number | Incomplete {
@@ -169,10 +180,50 @@ function validTimeoutMs(options: AuditOptions): number | Incomplete {
   return timeoutMs;
 }
 
-function deadline(options: AuditOptions): { timeoutMs: number; signal: AbortSignal } | Incomplete {
+type Deadline = { timeoutMs: number; signal: AbortSignal; dispose: () => void };
+
+function deadline(options: AuditOptions): Deadline | Incomplete {
   const timeoutMs = validTimeoutMs(options);
   if (typeof timeoutMs !== "number") return timeoutMs;
-  return { timeoutMs, signal: AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(options.signal ? [options.signal] : [])]) };
+  const controller = new AbortController();
+  const caller = options.signal;
+  const onCallerAbort = () => controller.abort(caller?.reason);
+  if (caller?.aborted) {
+    controller.abort(caller.reason);
+    return { timeoutMs, signal: controller.signal, dispose: () => {} };
+  }
+  if (caller) caller.addEventListener("abort", onCallerAbort, { once: true });
+  const cancelTimer = (options.clock ?? realClock).after(timeoutMs, () => controller.abort(timeoutTag));
+  return {
+    timeoutMs,
+    signal: controller.signal,
+    dispose: () => {
+      cancelTimer();
+      if (caller) caller.removeEventListener("abort", onCallerAbort);
+    },
+  };
+}
+
+async function readBounded(stream: ReadableStream<Uint8Array>, maxBytes: number, onOverflow: () => void): Promise<string | undefined> {
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        onOverflow();
+        await reader.cancel().catch(() => undefined);
+        return undefined;
+      }
+      chunks.push(value);
+    }
+    return Buffer.concat(chunks).toString("utf8");
+  } finally {
+    reader.releaseLock();
+  }
 }
 
 type Launch = { argv: string[]; env: Record<string, string>; stdin: string };
@@ -181,7 +232,7 @@ type Ran = { stdout: string; code: number | null } | Incomplete;
 async function runInPrivateRoot(env: Env, settings: ClaudeSettings, launch: (settingsFile: string | undefined) => Launch, options: AuditOptions): Promise<Ran> {
   const limit = deadline(options);
   if ("incomplete" in limit) return limit;
-  const { timeoutMs, signal } = limit;
+  const { timeoutMs, signal, dispose } = limit;
   let root: string | undefined;
   let result: Ran;
   try {
@@ -194,33 +245,54 @@ async function runInPrivateRoot(env: Env, settings: ClaudeSettings, launch: (set
     if (signal.aborted) {
       result = { incomplete: stopReason(signal, timeoutMs) };
     } else {
-      const child = Bun.spawn(argv, { cwd, env: childEnv, stdin: Buffer.from(stdin), stdout: "pipe", stderr: "pipe", detached: true });
+      const child = Bun.spawn(argv, { cwd, env: childEnv, stdin: Buffer.from(stdin), stdout: "pipe", stderr: "ignore", detached: true });
       let settled = false;
+      const killGroup = () => {
+        if (settled) return;
+        settled = true;
+        try { process.kill(-child.pid, "SIGKILL"); } catch {}
+      };
       let stop = () => {};
+      let interrupt = (_sig: NodeJS.Signals) => {};
       const stopped = new Promise<Incomplete>((resolve) => {
         stop = () => {
-          if (!settled) {
-            settled = true;
-            try { process.kill(-child.pid, "SIGKILL"); } catch {}
-          }
+          killGroup();
           resolve({ incomplete: stopReason(signal, timeoutMs) });
         };
-        if (signal.aborted) stop(); else signal.addEventListener("abort", stop, { once: true });
+        interrupt = (sig) => {
+          killGroup();
+          if (root) {
+            try { rmSync(root, { recursive: true, force: true }); } catch {}
+          }
+          process.off("SIGINT", onSigint);
+          process.off("SIGTERM", onSigterm);
+          resolve({ incomplete: `the audit was interrupted by ${sig}` });
+          if (process.listenerCount(sig) === 0) process.kill(process.pid, sig);
+        };
       });
+      const onSigint = () => interrupt("SIGINT");
+      const onSigterm = () => interrupt("SIGTERM");
+      process.on("SIGINT", onSigint);
+      process.on("SIGTERM", onSigterm);
+      if (signal.aborted) stop(); else signal.addEventListener("abort", stop, { once: true });
       try {
-        const finished = Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]).then(([stdout, , code]) => {
+        const finished = Promise.all([readBounded(child.stdout, maxStdoutBytes, killGroup), child.exited]).then(([stdout, code]): Ran => {
           settled = true;
-          return { stdout, code };
+          return stdout === undefined ? { incomplete: `the auditor output exceeded ${maxStdoutBytes / 1024} KiB` } : { stdout, code };
         });
         const ran = await Promise.race([finished, stopped]);
         result = signal.aborted ? { incomplete: stopReason(signal, timeoutMs) } : ran;
       } finally {
         settled = true;
         signal.removeEventListener("abort", stop);
+        process.off("SIGINT", onSigint);
+        process.off("SIGTERM", onSigterm);
       }
     }
   } catch (error) {
-    result = { incomplete: `the auditor did not start: ${(error as Error).message}` };
+    result = { incomplete: `the auditor did not start: ${errorText(error)}` };
+  } finally {
+    dispose();
   }
   if (root) {
     try {
@@ -246,9 +318,11 @@ function resultEvent(stdout: string, streaming: boolean): Record<string, unknown
   return events.every(Boolean) && last?.type === "result" ? last : undefined;
 }
 
+const imageLabel = (image: AuditImage, index: number) => `Attached image ${index + 1}:\n${escapeUntrusted("image path", image.path)}`;
+
 function imageMessage(user: string, images: AuditImage[]) {
   const content = [{ type: "text", text: user }, ...images.flatMap((image, index) => [
-    { type: "text", text: `Attached image ${index + 1}:\n${escapeUntrusted("image path", image.path)}` },
+    { type: "text", text: imageLabel(image, index) },
     { type: "image", source: { type: "base64", media_type: image.mimeType, data: Buffer.from(image.bytes).toString("base64") } },
   ])];
   return `${JSON.stringify({ type: "user", message: { role: "user", content } })}\n`;
@@ -284,8 +358,11 @@ function codexAsk(model: AuditModel, isolation: CodexIsolation, options: AuditOp
   return async ({ system, user, images }) => {
     const limit = deadline(options);
     if ("incomplete" in limit) return limit;
-    const { timeoutMs, signal } = limit;
-    if (signal.aborted) return { incomplete: stopReason(signal, timeoutMs) };
+    const { timeoutMs, signal, dispose } = limit;
+    if (signal.aborted) {
+      dispose();
+      return { incomplete: stopReason(signal, timeoutMs) };
+    }
     let stop = () => {};
     const stopped = new Promise<Incomplete>((resolve) => {
       stop = () => resolve({ incomplete: stopReason(signal, timeoutMs) });
@@ -294,10 +371,11 @@ function codexAsk(model: AuditModel, isolation: CodexIsolation, options: AuditOp
     let output: RawModelOutput | Incomplete;
     try {
       const ran = Promise.resolve().then(() => isolation.run({ model: model.model, effort: model.effort, systemPrompt: system, prompt: user, schema: auditSchema, images, signal }))
-        .catch((error: Error): RawModelOutput => ({ ok: false, reason: `the confined Codex runner failed: ${error.message}` }));
+        .catch((error: unknown): RawModelOutput => ({ ok: false, reason: `the confined Codex runner failed: ${errorText(error)}` }));
       output = await Promise.race([ran, stopped]);
     } finally {
       signal.removeEventListener("abort", stop);
+      dispose();
     }
     if ("incomplete" in output) return output;
     if (!output.ok) return { incomplete: output.reason };
@@ -337,7 +415,7 @@ function sharedContext(request: AuditRequest) {
 }
 
 const manifestParts = (request: AuditRequest): Part[] => request.manifestTexts.map((manifest) => ({ source: `manifest ${manifest.path}`, body: manifest.content }));
-const diffParts = (request: AuditRequest): Part[] => request.diffText === undefined ? [] : [{ source: "diff since the approved commit", body: request.diffText }];
+const diffParts = (request: AuditRequest): Part[] => request.diffText === undefined ? [] : [{ source: "diff since the approved commit", body: request.diffText, kind: "diff" }];
 const rendered = (parts: Part[]) => parts.map((part) => escapeUntrusted(part.source, part.body)).join("\n\n");
 
 function directManifestParts(request: AuditRequest, chunk: AuditChunkInput): Part[] {
@@ -383,11 +461,72 @@ function bodyPieces(body: string, limit: number) {
   return pieces;
 }
 
+const isFileHeaderLine = (line: string) => /^(?:diff --git |index |old mode |new mode |new file mode |deleted file mode |rename from |rename to |copy from |copy to |--- |\+\+\+ )/.test(line);
+
+function diffPieces(body: string, limit: number): string[] | undefined {
+  const pieces: string[] = [];
+  let fileHeader: string[] = [];
+  let hunkHeader = "";
+  let inHeader = false;
+  let current = "";
+  let size = 0;
+  const activePrefix = () => `${fileHeader.join("")}${hunkHeader}`;
+  const startWith = (prefix: string) => {
+    const bytes = escapedBytes(prefix);
+    if (bytes >= limit) return false;
+    current = prefix;
+    size = bytes;
+    return true;
+  };
+  for (const line of body.split(/(?<=\n)/)) {
+    const startsDiff = line.startsWith("diff --git ");
+    const startsMinus = line.startsWith("--- ") && !inHeader;
+    const startsHunk = line.startsWith("@@ ");
+    const prefixForFlush = startsDiff || startsMinus ? "" : startsHunk ? fileHeader.join("") : activePrefix();
+    const lineBytes = escapedBytes(line);
+    const fitsWhole = (current ? size + lineBytes <= limit : lineBytes <= limit) || escapedBytes(prefixForFlush) + lineBytes <= limit;
+    if (fitsWhole) {
+      if (current && size + lineBytes > limit) {
+        pieces.push(current);
+        if (!startWith(prefixForFlush)) return undefined;
+      }
+      current += line;
+      size += lineBytes;
+    } else {
+      for (const character of line) {
+        const bytes = escapedBytes(character);
+        if (current && size + bytes > limit) {
+          pieces.push(current);
+          if (!startWith(prefixForFlush)) return undefined;
+          if (size + bytes > limit) return undefined;
+        }
+        current += character;
+        size += bytes;
+      }
+    }
+    if (startsDiff || startsMinus) {
+      fileHeader = [line];
+      hunkHeader = "";
+      inHeader = true;
+    } else if (inHeader && isFileHeaderLine(line)) {
+      fileHeader.push(line);
+    } else if (startsHunk) {
+      hunkHeader = line;
+      inHeader = false;
+    } else {
+      inHeader = false;
+    }
+  }
+  pieces.push(current);
+  return pieces;
+}
+
 function partsWithinBudget(request: AuditRequest, level: number, part: Part): Part[] | Incomplete {
   if (promptBytes(synthesisPrompt(request, level, [part])) <= synthesisBudgetBytes) return [part];
   const limit = synthesisBudgetBytes - promptBytes(synthesisPrompt(request, level, [{ source: part.source, body: "" }])) - pieceLabelRoom;
   if (limit < pieceLabelRoom) return { incomplete: `the shared synthesis context leaves no room for "${part.source}" within the ${synthesisBudgetBytes / 1024} KB prompt budget` };
-  const pieces = bodyPieces(part.body, limit);
+  const pieces = part.kind === "diff" ? diffPieces(part.body, limit) : bodyPieces(part.body, limit);
+  if (!pieces) return { incomplete: `diff header in "${part.source}" leaves no room within the ${synthesisBudgetBytes / 1024} KB prompt budget` };
   return pieces.map((body, index) => ({ source: `${part.source}, piece ${index + 1} of ${pieces.length}`, body }));
 }
 
@@ -448,8 +587,29 @@ function chunkProblem(request: AuditRequest) {
   const chunked = new Set(paths);
   const exact = chunked.size === paths.length && inventory.size === request.fileInventory.length && chunked.size === inventory.size && paths.every((path) => inventory.has(path));
   if (!exact) return "the chunks must hold every file of the inventory exactly once, and no other file";
-  const renderedTooLarge = request.chunks.find((chunk) => Buffer.byteLength(chunkSystem) + Buffer.byteLength(chunkPrompt(request, chunk)) > maxChunkPromptBytes);
+  const chunkRenderedBytes = (chunk: AuditChunkInput) => Buffer.byteLength(chunkSystem)
+    + Buffer.byteLength(chunkPrompt(request, chunk))
+    + chunk.imageFiles.reduce((sum, image, index) => sum + Buffer.byteLength(imageLabel(image, index)), 0);
+  const renderedTooLarge = request.chunks.find((chunk) => chunkRenderedBytes(chunk) > maxChunkPromptBytes);
   return renderedTooLarge ? `chunk ${renderedTooLarge.index} rendered prompt exceeds the ${maxChunkPromptBytes / 1024} KB prompt budget` : undefined;
+}
+
+function snapshotRequest(request: AuditRequest): AuditRequest {
+  return {
+    repoKey: request.repoKey,
+    commitSha: request.commitSha,
+    capability: request.capability,
+    fileInventory: [...request.fileInventory],
+    capabilitySummary: request.capabilitySummary,
+    manifestTexts: request.manifestTexts.map((manifest) => ({ path: manifest.path, content: manifest.content })),
+    chunks: request.chunks.map((chunk) => ({
+      index: chunk.index,
+      total: chunk.total,
+      textFiles: chunk.textFiles.map((file) => ({ path: file.path, content: file.content })),
+      imageFiles: chunk.imageFiles.map((image) => ({ path: image.path, mimeType: image.mimeType, bytes: new Uint8Array(image.bytes) })),
+    })),
+    ...(request.diffText === undefined ? {} : { diffText: request.diffText }),
+  };
 }
 
 function askFor(model: AuditModel, options: AuditOptions): Ask | Incomplete {
@@ -457,7 +617,8 @@ function askFor(model: AuditModel, options: AuditOptions): Ask | Incomplete {
   return options.codexIsolation ? codexAsk(model, options.codexIsolation, options) : { incomplete: codexUnisolated };
 }
 
-export async function auditSource(request: AuditRequest, options: AuditOptions): Promise<AuditResult> {
+export async function auditSource(rawRequest: AuditRequest, options: AuditOptions): Promise<AuditResult> {
+  const request = snapshotRequest(rawRequest);
   const selected = selectAuditModel(options.plan, options.rows, options.claudeDefaultSecurityRow);
   if (!selected.ok) return { outcome: "incomplete", reason: selected.reason };
   const { provider, model } = selected;
