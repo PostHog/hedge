@@ -159,8 +159,9 @@ test("follows the search's pages to the end, past 10 pages, and fails on a page 
       return { text: page > 12 ? text : text.replaceAll("Q1VSUkVOVF9QQUdFOjI=", btoa(`CURRENT_PAGE:${page}`)) };
     },
   };
-  await searchMentions(long, ownerId, 1795513500, []);
-  expect(long.calls).toHaveLength(12);
+  const found = [...(await searchMentions(long, ownerId, 1795513500, [])).values()].map((hit) => hit.ts);
+  const lastPage = [...recordedText("search-public-page-2").content[0]!.text.matchAll(/Message_ts: ([\d.]+)/g)].map((match) => match[1]!);
+  expect([long.calls.length, found.some((ts) => lastPage.includes(ts))]).toEqual([12, true]);
   const looping = { call: (tool: string, args: Record<string, unknown>) => pages.call(tool, { ...args, cursor: undefined }) };
   expect(await searchMentions(looping, ownerId, 1795513500, []).catch((error) => error)).toEqual(new SearchFailure("Slack repeated a page of the mention search."));
 });

@@ -946,7 +946,7 @@ test("each minute opens one gateway session and closes it, also when a read fail
   const message = await run.mention("C1");
   run.slack.gateway.fail("slack_read_thread", "execution_failed: ratelimited");
   await run.checkAt(message, 5);
-  expect(run.slack.gateway.openSessions()).toBe(0);
+  expect([run.slack.reads("slack_read_thread") > 0, run.kinds().includes("error"), run.slack.gateway.openSessions()]).toEqual([true, true, 0]);
 });
 
 test("a mention the search later finds as private pages without its text", async () => {

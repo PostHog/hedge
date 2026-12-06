@@ -112,12 +112,14 @@ restart does not start over with the first node. The log is
 The workflow `mention-pager` pages you through incident.io when a person
 @-mentions you in Slack about something urgent and you do not answer. It is
 off by default. It needs the workflows `slack-thread`, `page-owner` of the
-Paging (incident.io) pack, and `slack-bridge` of the MCP gateway pack. Turn it
-on and give your time zone:
+Paging (incident.io) pack, and `slack-bridge` of the MCP gateway pack, which
+needs `mcp-gateway`. While one of them is off, the pager is off too. Turn them
+on, sign the Slack bridge in, and give your time zone:
 
 ```sh
 hedge set slack.pagerTimeZone=Europe/Berlin
-hedge packs --workflows mention-pager=on
+hedge packs --workflows mcp-gateway=on,slack-bridge=on,mention-pager=on
+hedge mcp-gateway slack-bridge sign-in
 ```
 
 It runs inside the Slack trigger. It reads Slack as you through the hub's MCP
@@ -136,11 +138,13 @@ Slack trigger.
    of `slack.pagerIgnoredChannels` (names or IDs, default `github`) does not
    count. A mention is private when the private search finds it, when it is
    in a direct or group message, or when its channel has no name or has an
-   ID that does not start with `C`.
+   ID that does not start with `C`. When a later search finds a mention it
+   already tracks, a private result makes it private, and an ignored channel
+   name stops it, unless it already paged.
 2. At 5, 15, and 30 minutes after the mention, the pager first looks for a
    post by you since the mention: in its thread, among the channel's newest
    messages, and with a search for your posts in the channel. When you
-   posted, it stops.
+   posted, it stops, even when another of those reads failed.
 3. Otherwise it gives Haiku (`claude-haiku-5-5`, high effort) the
    conversation around the mention three times, with the prompt in
    `packs/slack/lib/pager-gate.md`. When 2 of the 3 answers say page, it runs
@@ -177,7 +181,9 @@ it. The pager also says when it cannot see:
 - When the Slack bridge loses its sign-in, it logs `sign-in-lost` once, with
   the fix: on the hub, run `hedge mcp-gateway slack-bridge sign-in`.
 - When 10 reads in a row fail for another reason, it logs `outage` once, with
-  `hedge mcp-gateway doctor`.
+  `hedge mcp-gateway doctor`. A conversation that Slack no longer shows, such
+  as a channel you left, fails only its own mention and does not count, and
+  neither does an error outside Slack, which the log names as it is.
 - When a read works again after either, it logs `recovered`.
 - On a machine without the hub's MCP gateway key, each search fails with
   `search-failed` and says to run `hedge apply`.
