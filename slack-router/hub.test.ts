@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { credentialClaims, fingerprintOf, issueCredential } from "./credential.ts";
+import { createCounts } from "./counts.ts";
 import { reactionAdded } from "./fake-slack.ts";
+import { createHubConnections } from "./hub-connection.ts";
+import { createRoutes } from "./routes.ts";
 import { connectPairedHub, createHubKeys, signNonce, startTestRouter, TestHub, type TestRouter } from "./test-hub.ts";
 
 const started: TestRouter[] = [];
@@ -393,6 +396,23 @@ describe("a hub claims an event before it starts a thread from it", () => {
     one.clock.advance(11 * 60_000);
     hub.claim(stale.event_id);
     expect(await hub.next()).toEqual({ type: "claimed", id: stale.event_id, granted: true });
+  });
+
+  test("a claim that arrives on a socket after its route moved to another socket is answered granted: false", () => {
+    const now = () => Date.parse("2026-12-05T10:00:00Z");
+    const routes = createRoutes(now, createCounts(now, () => {}));
+    const connections = createHubConnections({ credentialKey: "unused", allow: { team: person.team, users: [person.user] }, now, routes, pairing: undefined as never });
+    const claims = credentialClaims({ ...person, fingerprint: "unused", generation: 1 }, now());
+    const sent: unknown[] = [];
+    const socketOf = () => ({ data: { stage: { name: "ready", claims }, openedAt: now() }, send: (text: string) => (sent.push(JSON.parse(text)), 1), close: () => {} });
+    const [replaced, current] = [socketOf(), socketOf()];
+    routes.attach(claims, 1, replaced, () => {});
+    routes.attach(claims, 1, current, () => {});
+    type Socket = Parameters<typeof connections.handlers.message>[0];
+    connections.handlers.message(replaced as unknown as Socket, JSON.stringify({ type: "claim", id: "Ev0000000001" }));
+    connections.handlers.message(current as unknown as Socket, JSON.stringify({ type: "claim", id: "Ev0000000001" }));
+
+    expect(sent).toEqual([{ type: "claimed", id: "Ev0000000001", granted: false }, { type: "claimed", id: "Ev0000000001", granted: true }]);
   });
 
   test("a claim before ready closes the connection", async () => {
