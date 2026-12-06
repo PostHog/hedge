@@ -7,7 +7,7 @@
 - The Base pack refuses an agent's shell command or file edit that writes
   the decision ledger, the saved mode reads, or the new approvals ledger of
   outside pack sources, also when the guards pack is off. Agents still read
-  them with `cat`, `rg`, or `jq`. A call the guard cannot read is refused.
+  them with `cat`, `grep`, or `jq`. A call the guard cannot read is refused.
 - The guards pack keeps only its own rule: an agent does not change a
   `guards.` setting.
 - Claude Code and Codex now start Hedge's `PreToolUse` hooks for file edits

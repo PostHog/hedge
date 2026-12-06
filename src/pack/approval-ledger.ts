@@ -102,17 +102,19 @@ function parseRow(line: string, number: number): LedgerRow {
   throw new CorruptLedgerError(`line ${number}`);
 }
 
+const parsedLines = (text: string) => text.split("\n").flatMap((line, index) => (line.trim() === "" ? [] : [{ row: parseRow(line, index + 1), line: index + 1 }]));
+
 export function parseApprovalLedger(text: string): LedgerRow[] {
-  return text.split("\n").flatMap((line, index) => (line.trim() === "" ? [] : [parseRow(line, index + 1)]));
+  return parsedLines(text).map(({ row }) => row);
 }
 
-export function foldApprovalLedger(rows: LedgerRow[]): FoldedApprovals {
+export function foldApprovalLedger(rows: LedgerRow[], where = (index: number) => `row ${index + 1}`): FoldedApprovals {
   const folded: FoldedApprovals = new Map();
   rows.forEach((row, index) => {
     const source = folded.get(row.repoKey) ?? { epoch: 0, approvals: new Map<string, ApprovalRow>() };
     folded.set(row.repoKey, source);
     const expected = row.type === "revoke" ? source.epoch + 1 : source.epoch;
-    if (row.epoch !== expected) throw new CorruptLedgerError(`row ${index + 1}`);
+    if (row.epoch !== expected) throw new CorruptLedgerError(where(index));
     if (row.type === "revoke") {
       source.epoch = row.epoch;
       source.approvals.clear();
@@ -122,7 +124,10 @@ export function foldApprovalLedger(rows: LedgerRow[]): FoldedApprovals {
 }
 
 const epochOf = (folded: FoldedApprovals, repoKey: string) => folded.get(repoKey)?.epoch ?? 0;
-const foldText = (text: string) => foldApprovalLedger(parseApprovalLedger(text));
+function foldText(text: string): FoldedApprovals {
+  const lines = parsedLines(text);
+  return foldApprovalLedger(lines.map(({ row }) => row), (index) => `line ${lines[index]!.line}`);
+}
 
 async function readLedgerFile(home: string): Promise<string> {
   await checkParents(home, approvalLedgerPath);
@@ -171,10 +176,12 @@ async function underLedgerLock<T>(home: string, options: LedgerOptions, work: (t
   }
 }
 
+const lockedRead = (home: string, options: LedgerOptions) => underLedgerLock(home, options, async (text) => text);
+
 async function mirrorLedger(home: string, text: string, options: LedgerOptions) {
   foldText(text);
   await underLedgerLock(home, options, async (current) => {
-    if (text !== "" && current !== text && current.startsWith(text)) return;
+    if (current !== text && current.startsWith(text)) return;
     await writePrivateFile(join(home, approvalLedgerPath), text);
   });
 }
@@ -218,14 +225,14 @@ async function appendHere(home: string, request: AppendRequest, options: LedgerO
   });
 }
 
-const transportFailures = new Set([127, 255]);
+const sshCouldNotConnect = 255;
 
 async function callHub({ host, run = spawnRunner, timeoutMs = 30_000 }: HubLedgerOptions, call: keyof typeof hubLedgerArgs, input = ""): Promise<string> {
   const signal = AbortSignal.timeout(timeoutMs);
   const reply = await run(onHub(host, [...hubLedgerArgs[call]]), { input, signal });
   const said = (reply.stderr ?? "").trim().split("\n").at(-1);
   const detail = `exit ${reply.code}${said ? `: ${said}` : ""}`;
-  if (signal.aborted || transportFailures.has(reply.code)) throw new HubUnreachableError(`The hub ${host} could not be reached for the approvals ledger ${call} (${detail}).`);
+  if (signal.aborted || reply.code === sshCouldNotConnect) throw new HubUnreachableError(`The hub ${host} could not be reached for the approvals ledger ${call} (${detail}).`);
   if (reply.code !== 0) throw new HubLedgerError(`The hub ${host} refused the approvals ledger ${call} (${detail}).`);
   return reply.stdout;
 }
@@ -260,7 +267,7 @@ async function append(home: string, request: AppendRequest, options: LedgerOptio
 }
 
 async function readAuthoritative(home: string, options: LedgerOptions): Promise<FoldedApprovals> {
-  if (!options.hub) return foldText(await readLedgerFile(home));
+  if (!options.hub) return foldText(await lockedRead(home, options));
   const text = await callHub(options.hub, "read");
   const folded = foldText(text);
   await mirrorLedger(home, text, options);
@@ -279,8 +286,8 @@ export async function listApprovals(home: string, options: LedgerOptions = {}): 
   return [...(await readAuthoritative(home, options)).values()].flatMap((source) => [...source.approvals.values()]);
 }
 
-export async function readLocalApprovalCache(home: string): Promise<FoldedApprovals> {
-  return foldText(await readLedgerFile(home));
+export async function readLocalApprovalCache(home: string, options: LedgerOptions = {}): Promise<FoldedApprovals> {
+  return foldText(await lockedRead(home, options));
 }
 
 export async function appendApproval(home: string, input: ApprovalInput, expectedEpoch: number, options: LedgerOptions = {}): Promise<ApprovalRow> {
@@ -304,9 +311,9 @@ async function answerAppend(home: string, request: AppendRequest, options: Ledge
   const local = { ...options, hub: undefined };
   try {
     const row = await appendHere(home, request, local);
-    return { outcome: "appended", row, ledger: await readLedgerFile(home) };
+    return { outcome: "appended", row, ledger: await lockedRead(home, local) };
   } catch (error) {
-    if (error instanceof StaleEpochError) return { outcome: "stale", current: error.current, ledger: await readLedgerFile(home) };
+    if (error instanceof StaleEpochError) return { outcome: "stale", current: error.current, ledger: await lockedRead(home, local) };
     throw error;
   }
 }
@@ -314,7 +321,7 @@ async function answerAppend(home: string, request: AppendRequest, options: Ledge
 export async function answerHubLedgerCall(home: string, call: keyof typeof hubLedgerArgs, stdin: string, options: LedgerOptions = {}): Promise<LedgerReply> {
   try {
     if (call === "read") {
-      const text = await readLedgerFile(home);
+      const text = await lockedRead(home, options);
       foldText(text);
       return { code: 0, stdout: text, stderr: "" };
     }

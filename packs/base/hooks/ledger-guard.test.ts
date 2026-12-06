@@ -57,6 +57,8 @@ describe("the Base ledger guard on shell calls", () => {
     `more ${approvals}`,
     `rg --pre ./rewrite approve ${approvals}`,
     "rm -rf ~/.local/state/hedge",
+    "rm -rf ~/.local/state/hedge/logs",
+    "mv ~/.local/state/hedge/logs /tmp/old-logs",
     "rm -rf ~/.local/state",
     "rm -rf ~",
     "mv ~/.local/state/hedge ~/old-state",
@@ -82,7 +84,7 @@ describe("the Base ledger guard on shell calls", () => {
 
   test.each([
     `cat ${approvals}`,
-    `rg revoke ${approvals}`,
+    `grep revoke ${approvals}`,
     `jq -c 'select(.type == "approve")' ${approvals}`,
     `tail -n 5 ${decisions} | jq .`,
     "ls ~/.local/state/hedge/logs/mode-ledger",
@@ -90,6 +92,7 @@ describe("the Base ledger guard on shell calls", () => {
     "hedge source list",
     "git status",
     "rm -rf build node_modules",
+    "rm -rf ~/.local/state/hedge/proof",
     "mv notes.txt ~/",
     "mkdir -p ~/.local/state/hedge/proof",
   ])("allows a read and any other command: %s", async (command) => {
@@ -104,7 +107,7 @@ describe("the Base ledger guard on shell calls", () => {
   });
 
   test.each(["apply_patch < change.patch", "cat change.patch | apply_patch", "applypatch"])("refuses a shell patch it cannot see: %s", async (command) => {
-    expect(await refusalOf(bash(command), "codex")).toContain("cannot see the patch");
+    expect(await refusalOf(bash(command), "codex")).toContain("cannot see which files");
   });
 
   test("allows a shell patch to any other file", async () => {
@@ -146,6 +149,26 @@ describe("the Base ledger guard on file edits", () => {
     patch(`*** Delete File: ${someoneState}/approved-sources.lock`),
   ])("refuses a Codex patch that touches a ledger", async (text) => {
     expect(await refusalOf(call("apply_patch", { command: text }), "codex")).toContain("Hedge blocked this edit");
+  });
+
+  test.each([
+    patch(`  *** Add File: ${someoneState}/approved-sources.jsonl`, "+{}"),
+    patch(`\t*** Delete File: ${someoneState}/decisions.jsonl`),
+  ])("refuses a Codex patch with indented headers that touch a ledger", async (text) => {
+    expect(await refusalOf(call("apply_patch", { command: text }), "codex")).toContain("Hedge blocked this edit");
+  });
+
+  test("refuses a Codex patch whose files it cannot see", async () => {
+    expect(await refusalOf(call("apply_patch", { command: patch("@@", "-a", "+b") }), "codex")).toContain("cannot see which files");
+  });
+
+  test("follows a link before a parent step, as the file system does", async () => {
+    const { home, state } = homeWithState();
+    symlinkSync(join(state, "logs/mode-ledger"), join(home, "notes"));
+    const climbed = `${home}/notes/../../decisions.jsonl`;
+    expect(await refusalOf(call("Write", { file_path: climbed, content: "{}" }), "claude", home)).toContain("Hedge blocked this edit");
+    expect(await refusalOf(bash("printf x >> notes/../../decisions.jsonl", home), "claude", home)).toContain(blocksCommand);
+    expect(await refusalOf(call("apply_patch", { command: patch("*** Update File: notes/../../decisions.jsonl", "@@", "-a", "+b") }, home), "codex", home)).toContain("Hedge blocked this edit");
   });
 
   test("refuses a Codex patch whose relative or linked target is a ledger", async () => {

@@ -1063,10 +1063,9 @@ describe("the guards. setting guard", () => {
     expect(refusal(bash(command))).toBeUndefined();
   });
 
-  test("leaves ledger writes to the installed Base hook, which refuses them beside the guards", async () => {
+  test("the installed Base hook refuses ledger writes beside the guards", async () => {
     const home = homeWith(withGuards(), { "guards.person": "Robin" });
     const write = bash("echo '{}' >> ~/.local/state/hedge/decisions.jsonl");
-    expect(guard(write, home, temp.make("root-"))).toBeUndefined();
     expect((await preToolUseInstalled(home, "claude", write)).refusal).toContain("only Hedge's own commands write the decision ledger");
     expect((await preToolUseInstalled(home, "codex", bash("cat ~/.local/state/hedge/decisions.jsonl"))).refusal).toBeUndefined();
   });
