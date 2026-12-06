@@ -1595,7 +1595,7 @@ describe("the switch from the own app to the shared source", () => {
 });
 
 describe("the reply waits for the title T3 writes", () => {
-  function waitRig(title: (id: string) => Promise<string>) {
+  function waitRig(title: (id: string, waitMs: number) => Promise<string>) {
     let now = 1_700_000_000_000;
     let rejectReplies = 0;
     const timers = new Set<{ fire: () => void; at: number }>();
@@ -1615,7 +1615,7 @@ describe("the reply waits for the title T3 writes", () => {
       send: async () => true,
       title: ({ id, waitMs }: { id: string; waitMs: number }) => {
         (asked[id] ??= Promise.withResolvers<number>()).resolve(waitMs);
-        return title(id);
+        return title(id, waitMs);
       },
     };
     const deps: TriggerDeps = {
@@ -1644,7 +1644,7 @@ describe("the reply waits for the title T3 writes", () => {
       now += ms;
       for (const timer of timers) if (timer.at <= now) (timers.delete(timer), timer.fire());
       for (let turn = 0; turn < 20; turn++) await Promise.resolve();
-    }, rejectReplies: (count: number) => void (rejectReplies = count) };
+    }, rejectReplies: (count: number) => void (rejectReplies = count), elapsed: () => now - 1_700_000_000_000 };
   }
 
   test("the :eyes: mark comes at once, the same mark starts nothing more, and the reply links the thread by the title T3 wrote", async () => {
@@ -1679,16 +1679,16 @@ describe("the reply waits for the title T3 writes", () => {
     expect(logs).toContain("C1:1.1: T3 gave no title of T1 within 60 s, so the reply names the first one");
   });
 
-  test("a title T3 writes at 55 s still goes in the reply", async () => {
-    const title = Promise.withResolvers<string>();
-    const { deps, events, titleAsked, later } = waitRig(() => title.promise);
-    const handling = handleTrigger({ kind: "message", channel: "C1", ts: "1.1" }, deps);
-    await titleAsked("T1");
-    await later(55_000);
-    expect(events).toEqual([":eyes: on 1.1"]);
-    title.resolve("Find why checkout fails");
-    await handling;
-    expect(events).toEqual([":eyes: on 1.1", "reply Started <https://app.t3.codes/threads/E1/T1|Find why checkout fails> on this machine."]);
+  test("a title T3 writes at 55 s goes in the reply, read by the real reader from T3's answers", async () => {
+    const fixture = (name: string) => Bun.file(join(repoRoot, "src/integrations/t3/fixtures", name)).json();
+    const [generating, generated] = [await fixture("title-generating.json"), await fixture("title-generated.json")];
+    let elapsed = () => 0;
+    const t3 = await startT3Stub({ shell: { projects: [], threads: [] }, rpc: (tag) => (tag === "orchestration.getThreadProjection" ? (elapsed() >= 55_000 ? generated : generating) : undefined) });
+    stops.push(() => t3.stop());
+    const rig = waitRig((id, waitMs) => t3Threads(models, { home: t3.home }, { now: () => 1_700_000_000_000 + rig.elapsed(), sleep: (ms) => rig.later(ms) }).title({ id, waitMs }));
+    elapsed = rig.elapsed;
+    await handleTrigger({ kind: "message", channel: "C1", ts: "1.1" }, rig.deps);
+    expect(rig.events).toEqual([":eyes: on 1.1", "reply Started <https://app.t3.codes/threads/E1/T1|Capital of France> on this machine."]);
   });
 
   test("a reply Slack refuses is logged once and never sent again, and the retries after it start nothing", async () => {
