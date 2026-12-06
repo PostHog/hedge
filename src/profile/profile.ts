@@ -16,12 +16,17 @@ import { withoutRepoEnv } from "../repo-env.ts";
 export class ProfileError extends Error {}
 
 export async function loadProfile(dir: string): Promise<Profile> {
+  return (await readProfile(dir)).profile;
+}
+
+/** The profile and the file it came from, in one read. */
+export async function readProfile(dir: string): Promise<{ profile: Profile; file: Record<string, unknown> }> {
   const path = profileFile(dir);
   const file = await readJson(path);
   if (!file) throw new ProfileError(`${path}: missing`);
   const profile = profileFrom(file, dir);
   const aboutMe = Bun.file(join(dir, "about-me.md"));
-  return (await aboutMe.exists()) ? { ...profile, aboutMe: await aboutMe.text() } : profile;
+  return { profile: (await aboutMe.exists()) ? { ...profile, aboutMe: await aboutMe.text() } : profile, file };
 }
 
 export function profileFrom(file: Record<string, unknown>, dir: string): Profile {
@@ -49,7 +54,7 @@ async function rebasing(dir: string) {
   return paths.stdout.split("\n").some((path) => existsSync(resolve(dir, path)));
 }
 
-export type DecidedOn = { profile: ProfileFile; keys?: Array<keyof ProfileFile>; settings?: string[] };
+export type DecidedOn = { profile: ProfileFile; keys?: Array<keyof ProfileFile>; settings?: string[]; saved?: Partial<Record<keyof ProfileFile, unknown>> };
 
 /**
  * Saves answers to hedge.json and commits only that file. Settings merge key by
@@ -101,11 +106,12 @@ async function pullUnder(dir: string, answers: Partial<ProfileFile>, decidedOn?:
   const differs = (was: unknown, now: unknown) => !Bun.deepEquals(was, now);
   const keys = new Set([...Object.keys(answers).filter((key) => key !== "settings"), ...(decidedOn?.keys ?? [])]);
   const settingsOf = (file: Record<string, unknown> | undefined) => (isRecord(file?.settings) ? file.settings : {});
-  const changed = [
+  const changed = new Set([
     ...[...keys].filter((key) => differs(before?.[key], after?.[key])),
+    ...Object.entries(decidedOn?.saved ?? {}).filter(([key, value]) => differs(value, pulled?.[key])).map(([key]) => key),
     ...(decidedOn?.settings ?? []).filter((key) => differs(settingsOf(before)[key], settingsOf(after)[key])),
-  ];
-  if (changed.length) throw new ProfileError(`${dir}: another machine changed ${changed.join(" and ")} in your profile while this command ran. Run the command again, so it starts from that change.`);
+  ]);
+  if (changed.size) throw new ProfileError(`${dir}: another machine changed ${[...changed].join(" and ")} in your profile while this command ran. Run the command again, so it starts from that change.`);
 }
 
 export function bothChanged(dir: string, other: string) {

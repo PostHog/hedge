@@ -265,6 +265,18 @@ Run these on the hub, or on a node:
 
 - `hedge packs` lists your packs. `hedge packs --add <pack>` and
   `--remove <pack>` turn one on or off.
+- `hedge packs --source <name>=<repo>[@ref]` adds a pack source, such as your
+  team's, and turns on each of its packs that you do not `--remove`. The repo
+  is `owner/repo`, an `https://` or `ssh://` URL, `user@host:path`, or a local
+  path. Without a ref, a new source follows the repo's default branch, and a
+  source your profile has with the same repo keeps its saved ref. To move a
+  source, give the new repo or ref: Hedge keeps your packs. Pass each setting
+  a new pack needs with `--set <pack.key=value>`. Hedge fetches each source
+  into a temporary folder and checks the change for each kind of machine
+  first. When a source does not fetch, holds no packs, clashes with another
+  pack, needs a pack that is off, or needs a setting with no value, Hedge
+  changes nothing. Add only a source you trust: Hedge runs the `pack.ts` code
+  of its packs when it fetches them, as `hedge apply` does.
 - `hedge settings` lists your settings. `hedge set <pack.key>=<value>` changes
   one.
 - `hedge doctor` checks a box against your profile without changing it.

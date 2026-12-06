@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+### One command adds a pack source to your profile
+
+- `hedge packs --source <name>=<repo>[@ref]` adds a pack source, such as your
+  team's, and turns on each of its packs that you do not `--remove`. For a
+  source the profile has, it moves the source to the new repo or ref and
+  keeps your packs. Without a ref, a source the profile has with the same
+  repo keeps its saved ref. Use it more than once to add more sources.
+- Hedge fetches each source into a temporary folder first, and leaves the
+  shared copy of each source as it is. It also fetches each source of the
+  profile that this machine has not fetched, and checks the change for each
+  kind of machine. It saves nothing when a source does not fetch or holds no
+  packs, when a pack clashes with another, when a pack needs a pack that is
+  off, when a new ref drops a pack that is on, or when the change leaves a
+  setting with no default and no value. It names each such setting and the
+  `--set` that gives it.
+- The repo must be `owner/repo`, an `https://` or `ssh://` URL,
+  `user@host:path`, or a local path, with no user name, token or query in
+  it. `engine` is not a source name. A default branch whose name is not a
+  plain branch name needs its ref after `@`.
+- Hedge runs the `pack.ts` code of a source's packs when it fetches them, as
+  `hedge apply` does, so add only a source you trust.
+- The save stops when another machine changed the sources, or a setting the
+  check read, while the command ran.
+- `--set` takes keys with underscores, such as `team.project_id`.
+- `hedge packs` and `hedge setup` refuse an empty item in `--workflows`, such
+  as `--workflows ""`, and `hedge packs` says it takes no `--chat`.
+
 ### A profile save stops when another machine changed what the command read
 
 - A command that saves the profile pulls first, and stops when the pull

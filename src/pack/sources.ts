@@ -192,6 +192,13 @@ async function git(dir: string, ...args: string[]) {
   return { ok: code === 0, stdout: stdout.trim(), stderr: message };
 }
 
+export async function defaultBranch(repo: string, dir: string): Promise<{ branch: string } | { error: string }> {
+  const listed = await git(dir, "ls-remote", "--symref", repoUrl(repo), "HEAD");
+  if (!listed.ok) return { error: withoutUserinfo(`could not reach ${repo}: ${listed.stderr}`) };
+  const branch = listed.stdout.match(/^ref: refs\/heads\/(\S+)\tHEAD$/m)?.[1];
+  return branch ? { branch } : { error: withoutUserinfo(`${repo} names no default branch`) };
+}
+
 export function sourceCache(home: string) {
   return join(home, ".local", "share", "hedge", "sources");
 }
@@ -206,10 +213,17 @@ export async function followsBranch(ref: SourceRef, cacheRoot: string) {
 function repoKey(value: string): string {
   const trimmed = value.trim().replace(/\/+$/, "");
   const github =
-    trimmed.match(/^(?:https?:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([^/\s]+\/[^/\s]+?)(?:\.git)?$/i)?.[1] ??
+    trimmed.match(/^(?:https?:\/\/github\.com(?::443)?\/|git@github\.com:|ssh:\/\/git@github\.com(?::22)?\/)([^/\s]+\/[^/\s]+?)(?:\.git)?$/i)?.[1] ??
     (/^[\w.-]+\/[\w.-]+$/.test(trimmed) ? trimmed.replace(/\.git$/i, "") : undefined);
   return github ? `github:${github.toLowerCase()}` : trimmed.replace(/\.git$/, "");
 }
+
+const repoIdentity = (repo: string) => {
+  const key = repoKey(repo);
+  return key.startsWith("github:") ? key : repo.trim().replace(/\/+$/, "");
+};
+
+export const sameRepo = (one: string, other: string) => repoIdentity(one) === repoIdentity(other);
 
 export async function unpinnedSources(sources: SourceRef[], profileDir: string): Promise<Finding[]> {
   const unpinned = sources.filter((ref) => !isCommitPin(ref.ref));
