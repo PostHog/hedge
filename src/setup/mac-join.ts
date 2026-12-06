@@ -3,7 +3,7 @@ import { fetchKeyCommand, keyHelper } from "../adapters/provider-config/proxy-ro
 import { noForwards, onHost } from "../hub/ssh.ts";
 import { profileFile } from "../legacy.ts";
 import type { AiPlan, KnownMachine, ProfileFile } from "../pack/types.ts";
-import { isMacMember, loadProfile, pullProfile, saveAnswers } from "../profile/profile.ts";
+import { isMacMember, loadProfile, ProfileMoved, pullProfile, saveAnswers } from "../profile/profile.ts";
 import type { Machine } from "./commands.ts";
 import { tellHub } from "./devbox.ts";
 import { privateOrigin, pushAnswers, saveTarget } from "./profile.ts";
@@ -17,7 +17,7 @@ export type Joiner = Pick<KnownMachine, "os" | "role" | "name">;
 export type JoinContext = {
   terminal: Terminal;
   machine: Machine;
-  hub: string;
+  bound: HubBinding;
   self(): Joiner;
   named(name: string): Promise<void>;
   profileDir(): string | undefined;
@@ -33,6 +33,8 @@ export const joinedId = (hub: string) => `${joinId}:${hub}`;
 
 const hubAnswerLimitMs = 2 * 60_000;
 const keyLimitMs = 2 * 60_000;
+const movedFrom = (hub: string) => `your profile's hub changed from ${hub} while setup ran. Run hedge setup again to join the hub it names now.`;
+const changedWhile = (hub: string) => `your profile changed while setup ran, so setup stopped here and sends nothing to your hub, ${hub}. Run hedge setup again.`;
 const ownName = "Give this Mac its own name with hedge setup --name <name>, such as your-name-mac, then run it again.";
 
 /** The hub this Mac joins: the profile's hub, unless this machine is not a Mac or is that hub, as hedge hub here saved. */
@@ -50,9 +52,40 @@ export function nameProblem(members: Members, name: string | undefined): string 
   return undefined;
 }
 
+export type HubBinding = { hub: string; holds(): Promise<void> };
+
+export function bindHub(machine: Machine, hub: string, self: () => Joiner, profileDir: () => string | undefined): HubBinding {
+  let pinned: Revision | undefined;
+  return {
+    hub,
+    async holds() {
+      const dir = profileDir();
+      if (!dir) throw new Error(movedFrom(hub));
+      const seen = await revision(machine, dir);
+      if (pinned) {
+        if (seen?.head !== pinned.head || seen.text !== pinned.text) throw new Error(changedWhile(hub));
+        return;
+      }
+      if (!seen || hubToJoin(JSON.parse(seen.text) as Members, self()) !== hub) throw new Error(movedFrom(hub));
+      pinned = seen;
+    },
+  };
+}
+
+type Revision = { head: string; text: string };
+
+async function revision(machine: Machine, dir: string): Promise<Revision | undefined> {
+  const head = () => machine.exec(["git", "-C", dir, "rev-parse", "--verify", "-q", "HEAD"]).then((shown) => (shown.code === 0 ? shown.stdout.trim() : undefined));
+  const before = await head();
+  const file = Bun.file(profileFile(dir));
+  const text = (await file.exists()) ? await file.text() : undefined;
+  return before && text !== undefined && before === (await head()) ? { head: before, text } : undefined;
+}
+
 export function joinStep(context: JoinContext): Step {
-  const { terminal, machine, hub } = context;
-  const moved = `your profile's hub changed from ${hub} while setup ran. Run hedge setup again to join the hub it names now.`;
+  const { terminal, machine, bound } = context;
+  const { hub } = bound;
+  const moved = movedFrom(hub);
   const checked = async (dir: string) => {
     await pullProfile(dir);
     const profile = await loadProfile(dir);
@@ -81,10 +114,13 @@ export function joinStep(context: JoinContext): Step {
           const problem = nameProblem(current, name);
           if (problem) throw new Error(problem);
           return { devboxes: [...(current.devboxes ?? []).filter((member) => member !== name), name], systems: { ...current.systems, [name]: "darwin" } };
+        }).catch((error: unknown) => {
+          throw error instanceof ProfileMoved ? new Error(changedWhile(hub)) : error;
         });
         await pushAnswers(machine, dir, target, committed);
       }
       await context.named(name);
+      await bound.holds();
       terminal.print(`  ✓ This Mac, ${name}, is a member beside your hub, ${hub}, in your profile`);
       if (context.servesModels()) terminal.print("  ✓ Claude Code and Codex here use the hub's model proxy, so setup gets the hub's key for them after hedge apply, and asks for no Claude or ChatGPT sign-in on this Mac");
     },
@@ -102,7 +138,7 @@ async function published(machine: Machine, dir: string): Promise<Members | undef
   }
 }
 
-export function tookStep(context: Pick<JoinContext, "terminal" | "machine" | "hub"> & { name: string; later: boolean }): Step {
+export function tookStep(context: Pick<JoinContext, "terminal" | "machine"> & { hub: string; name: string; later: boolean }): Step {
   const { terminal, machine, hub, name } = context;
   return {
     id: tookId,
@@ -127,21 +163,24 @@ async function reachHub(machine: Machine, hub: string) {
 const checksOf: Record<AiPlan, string[][]> = { claude: [[]], codex: [["codex"]], both: [[], ["codex"]] };
 
 /** Takes the hub's proxy key over SSH once the tunnel to the hub is up, so the key goes only to the hub's proxy, then checks each agent of the plan reaches it. */
-export function keyStep(context: Pick<JoinContext, "terminal" | "machine" | "hub"> & { engineRoot: string; plan: AiPlan; linked: boolean }): Step {
-  const { terminal, machine, hub } = context;
+export function keyStep(context: Pick<JoinContext, "terminal" | "machine" | "bound"> & { engineRoot: string; plan: AiPlan; linked: boolean }): Step {
+  const { terminal, machine, bound } = context;
+  const { hub } = bound;
   const hedge = (args: string[], input?: string) => machine.exec([join(context.engineRoot, "hedge"), ...args], { timeoutMs: keyLimitMs, ...(input === undefined ? {} : { input }) });
   const lastLine = (output: string) => output.trim().split("\n").at(-1) || "it gave no reason";
   return {
-    id: keyId,
+    id: context.linked ? keyId : `${keyId}:unlinked`,
     title: "Get the hub's model proxy key",
     minutes: 1,
     kind: "auto",
     async run() {
       if (!context.linked) throw new Error("Hub links is off, so this Mac keeps no tunnel to the hub, and Claude Code and Codex here, which use only the hub's model proxy, stop. Turn Hub links on with hedge packs --workflows linked-hub=on, then run hedge setup again.");
+      await bound.holds();
       const tunnel = await hedge(["hub-tunnel", "doctor"]);
       if (tunnel.code !== 0) throw new Error(`the tunnel to your hub, ${hub}, is not up, so this Mac does not send for the hub's model proxy key yet: ${lastLine(tunnel.output)}. Run hedge hub-tunnel doctor here to see why, then run hedge setup again.`);
       const fetched = await machine.exec(["ssh", ...noForwards, "-o", "BatchMode=yes", "-o", "ForwardAgent=no", hub, keyHelper], { timeoutMs: keyLimitMs });
       if (fetched.code !== 0) throw new Error(`this Mac could not read the model proxy key from your hub, ${hub}, over SSH. Run ${fetchKeyCommand(hub)} here, then run hedge setup again.`);
+      await bound.holds();
       const connected = await hedge(["cli-proxy", "connect"], fetched.stdout);
       if (connected.code !== 0) throw new Error(`hedge cli-proxy connect did not take the hub's key: ${lastLine(connected.output)}. Run ${fetchKeyCommand(hub)} here, then run hedge setup again.`);
       for (const agent of checksOf[context.plan]) {

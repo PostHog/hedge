@@ -18,7 +18,7 @@ import { runSteps, type Step } from "./runner.ts";
 import { chatgptSignIn, claudeSignIn, githubSignIn, memberSources } from "./signins.ts";
 import { Stopped, type Terminal } from "./terminal.ts";
 import { openTimings } from "./timings.ts";
-import { hubToJoin, joinedId, joinId, joinStep, keyId, keyStep, tookId, tookStep, type Joiner, type Members } from "./mac-join.ts";
+import { bindHub, hubToJoin, joinedId, joinId, joinStep, keyId, keyStep, tookId, tookStep, type HubBinding, type Joiner, type Members } from "./mac-join.ts";
 
 export type SetupOptions = {
   home: string;
@@ -62,6 +62,13 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   let proposedName: string | undefined;
   const joiner = (): Joiner => ({ os: machine.os, role: machine.role, name: proposedName ?? machine.name });
   const joining = () => hubToJoin(members, joiner());
+  let binding: HubBinding | undefined;
+  const bound = () => {
+    const hub = joining();
+    if (!hub) return undefined;
+    if (binding?.hub !== hub) binding = bindHub(box, hub, joiner, () => machine.profileDir);
+    return binding;
+  };
   const progress = { done: machine.setup?.done ?? [], draft: current ? profileDraft(current) : withInferred(machine.setup ?? { done: [] }) };
   const catalog = await loadCatalog(options.engineRoot, teamRefs(progress.draft), options.home);
   const remember = () => saveMachine(options.home, { ...machine, setup: machine.profileDir ? { done: progress.done } : { done: progress.done, ...withoutInferred(progress.draft) } });
@@ -174,8 +181,11 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       minutes: 3,
       kind: "auto",
       async run() {
+        const hub = bound();
+        await hub?.holds();
         terminal.print(`▶ ${title}: hedge apply installs your packs`);
         await applyProfile(codexOnly);
+        await hub?.holds();
       },
     };
     const codex: Step = {
@@ -234,16 +244,16 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     await remember();
   };
   const joinSteps = (): Step[] => {
-    const hub = joining();
-    return hub ? [joinStep({ terminal, machine: box, hub, self: joiner, named, profileDir: () => machine.profileDir, servesModels })] : [];
+    const hub = bound();
+    return hub ? [joinStep({ terminal, machine: box, bound: hub, self: joiner, named, profileDir: () => machine.profileDir, servesModels })] : [];
   };
   const keySteps = (): Step[] => {
-    const hub = joining();
+    const hub = bound();
     if (!hub || !machine.name) return [];
     const plan = planFor(context, machine).plan;
     const linked = plan.workflows.some((workflow) => workflow.id === "linked-hub" && workflow.active);
-    const key = hubServesModels(plan) ? [keyStep({ terminal, machine: box, hub, engineRoot: options.engineRoot, plan: plan.ai, linked })] : [];
-    return [tookStep({ terminal, machine: box, hub, name: machine.name, later: !key.length }), ...key];
+    const key = hubServesModels(plan) ? [keyStep({ terminal, machine: box, bound: hub, engineRoot: options.engineRoot, plan: plan.ai, linked })] : [];
+    return [tookStep({ terminal, machine: box, hub: hub.hub, name: machine.name, later: !key.length }), ...key];
   };
   const steps = () => [...setupSteps(context, machine, options, human, addTeamSources, (codexOnly) => [...profile(), ...joinSteps(), ...applySteps(appliedWhole ? [] : codexOnly), ...keySteps()], devbox, joining()), later(check())];
   const timings = openTimings(options.home, clock.now(), unfinished);
@@ -340,7 +350,7 @@ function chatgptStep(signIn: SignIn, human: HumanContext, plan: Plan): Step {
 
 function nameThisMac(name: string, machine: KnownMachine, members: Members | undefined, platform: NodeJS.Platform, progress: { done: string[] }): string | undefined {
   if (platform !== "darwin") throw new FlagError("--name names a Mac that joins your hub. Run hedge setup without it here.");
-  if (machine.role === "hub") throw new FlagError("this Mac is your hub, and Hedge does not rename the hub. Run hedge setup without --name.");
+  if (machine.role === "hub" && members?.hub === machine.name) throw new FlagError("this Mac is your hub, and Hedge does not rename the hub. Run hedge setup without --name.");
   if (name === machine.name) return undefined;
   if (members && !members.hub) throw new FlagError("your profile names no hub, so this Mac joins none and keeps its name. Run hedge setup without --name.");
   if (members && machine.name && isMacMember(members, machine.name)) throw new FlagError(`this Mac is in your profile as ${machine.name} already, and Hedge does not rename a member. Run hedge setup without --name.`);

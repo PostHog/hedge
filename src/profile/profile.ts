@@ -1,5 +1,5 @@
 import { constants, existsSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { KnownMachine, MachineFile, MachineRole, Os, PackManifest, Profile, ProfileFile, SourceRef } from "../pack/types.ts";
@@ -54,8 +54,7 @@ export type DecidedOn = { profile: ProfileFile; keys?: Array<keyof ProfileFile>;
 /**
  * Saves answers to hedge.json and commits only that file. Settings merge key by
  * key; every other field, workflows included, replaces the saved one, so a
- * caller removes a workflow override by saving the full override set. A
- * function of the file as it stands takes the place of answers read earlier.
+ * caller removes a workflow override by saving the full override set.
  */
 export async function saveAnswers(dir: string, answers: Partial<ProfileFile> | ((current: ProfileFile) => Partial<ProfileFile>), options: { push?: boolean; decidedOn?: DecidedOn } = {}) {
   refuseLegacyPath(dir);
@@ -63,11 +62,19 @@ export async function saveAnswers(dir: string, answers: Partial<ProfileFile> | (
   const path = profileFile(dir);
   const name = basename(path);
   refuseLegacyPath(path);
-  const current = withPicksOn((await readJson(path)) ?? { schema: 1, migrations: [picksTurnOn] });
+  const read = await revisionOf(dir, path);
+  const current = withPicksOn(((read.text === undefined ? undefined : JSON.parse(read.text)) as Record<string, unknown> | null | undefined) ?? { schema: 1, migrations: [picksTurnOn] });
   if (current.schema !== 1) throw new ProfileError(`${path}: unknown schema ${String(current.schema)}`);
   const given = typeof answers === "function" ? answers(current as ProfileFile) : answers;
   const settings = { ...(current.settings as Record<string, unknown> | undefined), ...given.settings };
-  await writeOwnFile(path, JSON.stringify(withNewPicksOn({ ...current, ...given, settings, schema: 1 }, current.packs), null, 2) + "\n");
+  const content = JSON.stringify(withNewPicksOn({ ...current, ...given, settings, schema: 1 }, current.packs), null, 2) + "\n";
+  const now = await revisionOf(dir, path);
+  if (now.head !== read.head || now.text !== read.text) throw new ProfileMoved(movedWhileSaving(dir));
+  await writeOwnFile(path, content);
+  if ((await revisionOf(dir, path)).head !== read.head) {
+    await (read.text === undefined ? rm(path, { force: true }) : writeOwnFile(path, read.text));
+    throw new ProfileMoved(movedWhileSaving(dir));
+  }
   const added = await run(dir, "git", "add", "--", name);
   if (!added.ok) throw new ProfileError(`${dir}: could not stage ${name}: ${added.stderr}`);
   const changed = await run(dir, "git", "diff", "--cached", "--quiet", "--", name);
@@ -78,6 +85,16 @@ export async function saveAnswers(dir: string, answers: Partial<ProfileFile> | (
   }
   if (options.push) await pushProfile(dir);
   return changed.code === 1;
+}
+
+export class ProfileMoved extends ProfileError {}
+
+const movedWhileSaving = (dir: string) => `${dir}: your profile changed while this command ran, so Hedge saved nothing. Run the command again, so it starts from that change.`;
+
+async function revisionOf(dir: string, path: string) {
+  const head = await run(dir, "git", "rev-parse", "--verify", "-q", "HEAD");
+  const file = Bun.file(path);
+  return { head: head.ok ? head.stdout : undefined, text: (await file.exists()) ? await file.text() : undefined };
 }
 
 /** Writes the profile file itself, never what a symbolic link in its place points at. */
