@@ -40,7 +40,7 @@ export function profileExplainer(profile = "<login>/<login>-hedge"): Explainer {
         { title: "Each machine you add", line: "Reads the same profile, so it gets the same setup.", art: scenes.vm.file, tone: "sky" },
       ],
     },
-    ticks: ["To change something, open a thread in your profile and say what.", "With the Memory pack, your agents keep their notes there too."],
+    ticks: ["To change something, open a thread in your profile and say what.", "With the Memory pack, your agents can keep their notes there too."],
     link: { label: "Lesson: What Hedge is", url: `${siteUrl}/learn/what-hedge-is/` },
   };
 }

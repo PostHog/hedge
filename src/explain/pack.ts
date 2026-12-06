@@ -6,7 +6,7 @@ import type { LoadedPack } from "../pack/types.ts";
 import type { Explainer } from "./explainer.ts";
 import { siteUrl } from "./packs.ts";
 
-export const storyHeading = "What this pack does for you";
+const storyHeading = "What this pack does for you";
 
 export function packStory(pack: LoadedPack) {
   const path = join(pack.dir, "SETUP.md");

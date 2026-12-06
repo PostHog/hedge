@@ -23,10 +23,9 @@ async function explain(args: string[], terminal: { tty?: boolean; env?: Record<s
 }
 
 async function streams(args: string[]) {
-  const out: string[] = [];
-  const err: string[] = [];
-  const code = await main(["explain", ...args], { home: temp.make("home-"), engineRoot: repoRoot, platform: "linux", env: {}, tty: false, print: (line) => out.push(line), fail: (line) => err.push(line) });
-  return { code, out: out.join("\n"), err: err.join("\n") };
+  const child = Bun.spawn([process.execPath, join(repoRoot, "src/cli.ts"), "explain", ...args], { env: { HOME: temp.make("home-"), PATH: process.env.PATH }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+  return { code, out, err };
 }
 
 async function card(args: string[]) {
@@ -80,7 +79,10 @@ describe("hedge explain packs", () => {
     expect(text.output).toContain("Base is always on");
     expect(text.output).not.toContain("The packs you can pick");
     const { document } = await card(["packs"]);
-    expect([...document.querySelectorAll("ul")].map((list) => list.children.length)).toEqual([2]);
+    const lines = everyday.map((name) => packCast[name]!.line);
+    const lists = [...document.querySelectorAll("ul, ol, [role=list]")];
+    expect(lists.map((list) => document.getElementById(list.getAttribute("aria-labelledby") ?? "")?.textContent ?? list.getAttribute("aria-label"))).not.toContain("The packs you can pick");
+    expect(lists.filter((list) => lines.some((line) => list.textContent!.replace(/\s+/g, " ").includes(line)))).toEqual([]);
     expect(document.body.textContent).not.toContain("The packs you can pick");
     expect(hedgehogs(document)).toHaveLength(1);
   });

@@ -1419,7 +1419,7 @@ file here:
 
 ```sh
 dir="$(mktemp -d)"
-ssh <ssh host> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge explain pack memory --card' > "$dir/explainer.html" && echo "$dir/explainer.html"
+ssh <ssh host> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge explain pack memory --card' > "${dir:?}/explainer.html" && echo "$dir/explainer.html"
 ```
 
 ### Linux 5. Pick the packs
