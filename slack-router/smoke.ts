@@ -58,6 +58,8 @@ try {
   checks.push([`the image holds the router's runtime modules as plain files and nothing else: ${shipped.join(", ")}`, JSON.stringify(shipped) === JSON.stringify(runtimeModules.map((name) => `f ${name}`))]);
   const uid = (await docker("exec", container, "cat", "/proc/1/status")).match(/^Uid:\s+(\d+)/m)?.[1];
   checks.push([`the router's process runs as uid 1000: ${uid}`, uid === "1000"]);
+  const imageUser = await docker("image", "inspect", "--format", "{{.Config.User}}", image);
+  checks.push([`the image names its user by number, so a host with runAsNonRoot can check it is not root: ${imageUser}`, imageUser === "1000"]);
   await docker("stop", "--time", "10", container);
   const exit = await docker("inspect", "--format", "{{.State.ExitCode}}", container);
   checks.push([`SIGTERM stops it with exit 0: ${exit}`, exit === "0"]);
