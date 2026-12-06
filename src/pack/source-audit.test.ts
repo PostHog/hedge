@@ -229,16 +229,17 @@ describe("auditSource with Claude", () => {
     const pong = join(claude.dir, "pong.1");
     expect(await Bun.spawn(["mkfifo", ping, pong]).exited).toBe(0);
     const controller = new AbortController();
-    expect((await auditSource(oneFile(), options(claude.bin, { signal: controller.signal }))).outcome).toBe("safe");
-    const survivorPid = claude.survivor();
     try {
+      expect((await auditSource(oneFile(), options(claude.bin, { signal: controller.signal }))).outcome).toBe("safe");
       controller.abort();
       const probe = Bun.spawn(["sh", "-c", 'printf "go\\n" > "$1" && cat "$2"', "sh", ping, pong], { stdout: "pipe", stderr: "ignore", timeout: 5_000 });
       const [reply, code] = await Promise.all([new Response(probe.stdout).text(), probe.exited]);
       expect(code).toBe(0);
       expect(reply.trim()).toBe("pong");
     } finally {
-      try { process.kill(survivorPid, "SIGKILL"); } catch {}
+      if (existsSync(join(claude.dir, "survivor.1"))) {
+        try { process.kill(claude.survivor(), "SIGKILL"); } catch {}
+      }
     }
 
     const callerTimeout = new AbortController();
@@ -520,19 +521,43 @@ describe("chunked audits", () => {
   test("groups whole manifests and a diff across synthesis levels within the prompt budget", async () => {
     const manifests = ["one", "two", "three"].map((name) => ({ path: `packs/${name}/pack.json`, content: `${name}:${"x".repeat(60 * 1024)}` }));
     const diffText = Array.from({ length: 1200 }, (_, line) => `+line ${line} <&> ${"y".repeat(24)}`).join("\n");
-    const combinedFinding = finding({ category: "exfiltration", path: "packs/three/pack.json", line: 1, summary: "Combined cross-level finding." });
-    const claude = fakeClaude([
-      { when: "Synthesize the audit of a pack source, level 2", reply: answer("block", [combinedFinding], "Combined level 2 verdict.") },
-      { when: "Synthesize", reply: answer("caution") },
-      { reply: answer("safe") },
-    ]);
-    const result = await auditSource(twoChunks({ manifestTexts: manifests, diffText }), options(claude.bin));
+    const findingOne = finding({ category: "credential-access", path: "packs/one/pack.json", line: 1, summary: "Reads token alpha." });
+    const findingThree = finding({ category: "suspicious-network", path: "packs/three/pack.json", line: 1, summary: "Sends payload beta." });
+    const combinedFinding = finding({ category: "exfiltration", path: "packs/three/pack.json", line: 1, summary: "Combined alpha and beta exfiltration." });
+    const seen: CodexRunRequest[] = [];
+    const run = async (call: CodexRunRequest) => {
+      seen.push(call);
+      if (call.prompt.startsWith("Synthesize the audit of a pack source, level 2")) {
+        const hasBoth = call.prompt.includes("Reads token alpha.") && call.prompt.includes("Sends payload beta.");
+        return {
+          ok: true as const,
+          text: JSON.stringify(hasBoth
+            ? { verdict: "block", summary: "Combined level 2 verdict.", findings: [combinedFinding] }
+            : { verdict: "safe", summary: "Missing earlier findings.", findings: [] }),
+        };
+      }
+      if (call.prompt.startsWith("Synthesize") && call.prompt.includes("one:")) {
+        return { ok: true as const, text: JSON.stringify({ verdict: "caution", summary: "Group with one.", findings: [findingOne] }) };
+      }
+      if (call.prompt.startsWith("Synthesize") && call.prompt.includes("three:")) {
+        return { ok: true as const, text: JSON.stringify({ verdict: "caution", summary: "Group with three.", findings: [findingThree] }) };
+      }
+      return { ok: true as const, text: JSON.stringify({ verdict: "safe", summary: "Looks safe.", findings: [] }) };
+    };
+    const result = await auditSource(
+      twoChunks({ manifestTexts: manifests, diffText }),
+      options("unused", { plan: "codex", rows: [codexRow], codexIsolation: { mode: "confined-runner", run } }),
+    );
 
-    expect(result).toMatchObject({ outcome: "block", summary: "Combined level 2 verdict.", findings: [combinedFinding] });
-    const syntheses = claude.calls().filter((call) => call.stdin.startsWith("Synthesize"));
-    for (const call of claude.calls()) expect(Buffer.byteLength(call.stdin) + Buffer.byteLength(flagValue(call.argv, "--system-prompt")!)).toBeLessThanOrEqual(150 * 1024);
-    for (const text of ["one:", "two:", "three:", "+line 0 &lt;&amp;&gt;", "+line 1199 &lt;&amp;&gt;"]) expect(syntheses.some((call) => call.stdin.includes(text))).toBe(true);
-    expect(syntheses.some((call) => call.stdin.includes("level 2") && call.stdin.includes("level 1 group 1 synthesis"))).toBe(true);
+    expect(result).toMatchObject({ outcome: "block", summary: "Combined level 2 verdict." });
+    if (result.outcome !== "incomplete") {
+      expect(result.findings).toContainEqual(combinedFinding);
+      expect(result.findings).toContainEqual(findingOne);
+      expect(result.findings).toContainEqual(findingThree);
+    }
+    const syntheses = seen.filter((call) => call.prompt.startsWith("Synthesize"));
+    for (const call of seen) expect(Buffer.byteLength(call.prompt) + Buffer.byteLength(call.systemPrompt)).toBeLessThanOrEqual(150 * 1024);
+    for (const text of ["one:", "two:", "three:", "+line 0 &lt;&amp;&gt;", "+line 1199 &lt;&amp;&gt;"]) expect(syntheses.some((call) => call.prompt.includes(text))).toBe(true);
   });
 
   test("stops synthesis at the 24-call ceiling and returns incomplete", async () => {
@@ -659,13 +684,19 @@ describe("auditSource with Codex", () => {
     expect(runnerAborted).toBe(true);
   });
 
-  test("returns incomplete when the caller aborts as a Codex runner resolves safe", async () => {
-    const controller = new AbortController();
-    const run = async () => {
-      controller.abort();
-      return { ok: true as const, text: JSON.stringify({ verdict: "safe", summary: "Ok.", findings: [] }) };
-    };
-    expect(await auditSource(oneFile(), codexOptions(run, { signal: controller.signal }))).toMatchObject({ outcome: "incomplete", reason: expect.stringContaining("cancelled") });
+  test("returns incomplete when the caller aborts after a Codex runner wins the race but before the continuation checks the signal", async () => {
+    const safeReply = { ok: true as const, text: JSON.stringify({ verdict: "safe", summary: "Ok.", findings: [] }) };
+    for (const ticks of [1, 2, 3, 4]) {
+      const controller = new AbortController();
+      const run = () => {
+        const settled = Promise.resolve(safeReply);
+        let chain: Promise<unknown> = settled;
+        for (let step = 0; step < ticks; step++) chain = chain.then(() => undefined);
+        chain.then(() => controller.abort());
+        return settled;
+      };
+      expect(await auditSource(oneFile(), codexOptions(run, { signal: controller.signal }))).toMatchObject({ outcome: "incomplete", reason: expect.stringContaining("cancelled") });
+    }
   });
 
   test("returns incomplete when a stalled runner passes timeoutMs on a controlled clock", async () => {
