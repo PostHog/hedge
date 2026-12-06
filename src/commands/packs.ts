@@ -7,7 +7,7 @@ import { FlagError, parseSetupFlags, type SetupFlags } from "../setup/flags.ts";
 import { memoryRepo, namedMemory, newMemoryRepo, shareableProfileOrigin } from "../setup/profile.ts";
 import { catalogAliases, changedPacks, settingsFrom, title, unmetNeeds } from "../setup/questions.ts";
 import { activePacks, type ChangeContext, manifests, saveAndApply } from "./change.ts";
-import { stageSources, type StagedSources, takeSourceFlags, withStaged, withStaging } from "./sources.ts";
+import { savedSources, stageSources, type StagedSources, takeSourceFlags, withStaged, withStaging, withWanted } from "./sources.ts";
 
 const usage = "hedge packs [--source <name>=<repo>[@ref]]... [--add <pack>]... [--remove <pack>]... [--workflows <id=on|off,...>] [--set <pack.key=value>]...";
 const sourceNote = "--source adds a pack source, such as your team's, and turns on each of its packs that you do not --remove. For a source your profile has, it moves the source to that repo or ref and keeps your packs.";
@@ -43,8 +43,8 @@ async function changePacks(context: ChangeContext, flags: SetupFlags, staged?: S
   const [unmet] = unmetNeeds(packs, catalog);
   if (unmet) throw new FlagError(`${title(unmet.pack, catalog.packs)} needs ${unmet.needs.map((name) => title(name, catalog.packs)).join(", ")}. Add ${unmet.needs.join(", ")}, or remove ${unmet.pack}.`);
   const workflows = keptWorkflows(context.profile.workflows, flags.workflows, known);
-  const answers: Partial<ProfileFile> = { packs, workflows, ...(staged ? { sources: staged.refs } : {}) };
-  const stagedKeys = staged ? checkStaged(context, staged, sources, { ...answers, settings: { ...context.profile.settings, ...settings } }) : [];
+  const answers: Partial<ProfileFile> = { packs, workflows, ...(staged ? { sources: withWanted(await savedSources(context.profileDir), staged.wanted) } : {}) };
+  const stagedKeys = staged ? checkStaged(context, staged, sources, { packs, workflows, sources: withWanted(context.profile.sources, staged.wanted), settings: { ...context.profile.settings, ...settings } }) : [];
   for (const manifest of known) {
     for (const workflow of manifest.workflows ?? []) {
       if (!workflow.risk) continue;

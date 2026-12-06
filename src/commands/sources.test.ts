@@ -94,6 +94,18 @@ describe("hedge packs --source", () => {
     expect(existsSync(join(sourceCache(home), "acme"))).toBe(false);
   });
 
+  test("keeps every other source as the profile file lists it, a retired default ref too", async () => {
+    const remote = await teamRemote([["v1", { "acme-review": {} }]]);
+    const { home, elsewhere, pushed } = await machineWithProfile();
+    const retired = "997eb88e03cb322941f387ab577207335d77c414";
+    await elsewhere((file) => ({ ...file, sources: file.sources.map((source) => (source.name === "agent-skills" ? { ...source, ref: retired } : source)) }));
+    const before = (await pushed()).sources;
+    expect(before[0]).toEqual({ name: "agent-skills", repo: "Silthus/agent-skills", ref: retired });
+    const result = await hedge(home, "--source", `acme=${remote}`);
+    expect(result.code).toBe(0);
+    expect((await pushed()).sources).toEqual([...before, { name: "acme", repo: remote, ref: "main" }]);
+  });
+
   test("keeps a pack of the new source off with --remove, and turns it on later with --add", async () => {
     const remote = await teamRemote([["v1", { "acme-review": {}, "acme-deploy": {} }]]);
     const { home, pushed } = await machineWithProfile();

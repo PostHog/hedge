@@ -3,12 +3,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defaultBranch, fetchSource, sourceName } from "../pack/sources.ts";
 import type { AvailableSource, FetchedSource, SourceRef } from "../pack/types.ts";
+import { profileFile } from "../legacy.ts";
 import { FlagError } from "../setup/flags.ts";
 
 export type SourceFlag = { name: string; repo: string; ref?: string };
 
 export type StagedSources = {
-  refs: SourceRef[];
+  wanted: SourceRef[];
   fetched: AvailableSource[];
   added: string[];
 };
@@ -87,7 +88,7 @@ export async function stageSources(flags: SourceFlag[], current: SourceRef[], di
   const problems = fetched.flatMap((source) => ("error" in source ? [`${source.ref.name}: ${source.error}`] : source.packs.length ? [] : [`${source.ref.name}: ${source.ref.repo} at ${source.ref.ref} holds no packs`]));
   if (problems.length) throw new FlagError(`${problems.map(withoutStop).join("; ")}. Hedge changed nothing`);
   return {
-    refs: [...current.map((saved) => refs.find((ref) => ref.name === saved.name) ?? saved), ...refs.filter((ref) => !current.some((saved) => saved.name === ref.name))],
+    wanted: refs,
     fetched: fetched.filter((source): source is AvailableSource => !("error" in source)),
     added: refs.filter((ref) => !current.some((saved) => saved.name === ref.name)).map((ref) => ref.name),
   };
@@ -99,6 +100,17 @@ async function wantedRef(flag: SourceFlag, current: SourceRef[], dir: string): P
   if (saved) return { ref: saved };
   const found = await defaultBranch(flag.repo, dir);
   return "error" in found ? { error: `${flag.name}: ${found.error}` } : { ref: { name: flag.name, repo: flag.repo, ref: found.branch } };
+}
+
+/** The profile's sources with each wanted one in place of the source of the same name, or added after them. */
+export function withWanted(sources: SourceRef[], wanted: SourceRef[]): SourceRef[] {
+  return [...sources.map((source) => wanted.find((ref) => ref.name === source.name) ?? source), ...wanted.filter((ref) => !sources.some((source) => source.name === ref.name))];
+}
+
+/** The sources as the profile file lists them, before Hedge moves a retired default ref to the current one. */
+export async function savedSources(profileDir: string): Promise<SourceRef[]> {
+  const file = (await Bun.file(profileFile(profileDir)).json()) as { sources?: SourceRef[] };
+  return file.sources ?? [];
 }
 
 /** The sources with each staged one in place of the source of the same name. */
