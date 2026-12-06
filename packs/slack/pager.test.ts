@@ -967,7 +967,7 @@ test("after a gap longer than Socket Mode keeps its mentions, the search starts 
   expect(gateway.polls().map((args) => Number(args.after) - tuesdaySeconds)).toEqual([-3 * 86_400]);
 });
 
-test("a comparison the log cannot keep does not move the search's place", async () => {
+test("a comparison the log cannot keep still moves the search's place, so its window leaves a gap and never counts twice", async () => {
   const gateway = fakeSlackGateway();
   const run = await pagerAt(tuesday, { gateway });
   const logPath = join(run.stateDir, "mention-pager.jsonl");
@@ -976,7 +976,26 @@ test("a comparison the log cannot keep does not move the search's place", async 
   rmSync(logPath, { recursive: true });
   run.clock.now += 2 * minute;
   await run.pager.check();
+  expect(gateway.polls().map((args) => Number(args.after) - tuesdaySeconds)).toEqual([-900, -300]);
+  expect(shadows(run)).toMatchObject([{ after: tuesdaySeconds - 300, until: tuesdaySeconds - 180 }]);
+});
+
+test("a place the search cannot save records no comparison, so the retry counts its window once", async () => {
+  const gateway = fakeSlackGateway();
+  const run = await pagerAt(tuesday, { gateway });
+  mkdirSync(run.stateDir, { recursive: true });
+  writeFileSync(join(run.stateDir, "mention-pager-search.json"), JSON.stringify({ nextFrom: tuesdaySeconds - 900 }));
+  writeFileSync(join(run.stateDir, "mention-pager.jsonl"), "");
+  const release = gateway.hold();
+  const checking = run.pager.check();
+  await gateway.reached();
+  chmodSync(run.stateDir, 0o500);
+  release();
+  await checking.finally(() => chmodSync(run.stateDir, 0o700));
+  run.clock.now += 2 * minute;
+  await run.pager.check();
   expect(gateway.polls().map((args) => Number(args.after) - tuesdaySeconds)).toEqual([-900, -900]);
+  expect(run.kinds().filter((kind) => kind.startsWith("shadow"))).toEqual(["shadow-failed", "shadow"]);
 });
 
 test("a result the public search returns from a DM or from a conversation it cannot name counts as private", async () => {

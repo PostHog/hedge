@@ -35,6 +35,7 @@ test("a route stopped while it reads the gateway's first answer still ends its s
 });
 
 test("a session close whose answer breaks off still ends quietly", async () => {
+  const methods: string[] = [];
   const server = createServer((socket) => {
     let request = "";
     socket.on("data", (chunk) => {
@@ -43,6 +44,7 @@ test("a session close whose answer breaks off still ends quietly", async () => {
       const [head = "", body = ""] = request.split("\r\n\r\n");
       if (body.length < Number(/content-length: (\d+)/i.exec(head)?.[1] ?? 0)) return;
       request = "";
+      methods.push(head.split(" ")[0]!);
       if (head.startsWith("DELETE")) return void socket.end("HTTP/1.1 200 OK\r\ncontent-length: 100\r\n\r\npartial", () => socket.destroy());
       const id = (JSON.parse(body) as { id?: number }).id;
       const answer = id === undefined ? "" : JSON.stringify({ jsonrpc: "2.0", id, result: {} });
@@ -54,4 +56,5 @@ test("a session close whose answer breaks off still ends quietly", async () => {
   const { port } = server.address() as AddressInfo;
   const route = await openRoute({ gateway: { url: `http://127.0.0.1:${port}`, credential: "key" }, fetch }, "slack", "hedge-test");
   expect(await route.close().then(() => "closed", () => "threw")).toBe("closed");
+  expect(methods).toEqual(["POST", "POST", "DELETE"]);
 });

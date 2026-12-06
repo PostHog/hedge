@@ -44,8 +44,10 @@ export function mentionShadow(deps: ShadowDeps) {
       extraInSearch: [...fromSearch.keys()].filter((key) => !fromSocket.has(key)).length,
       visibilityMismatch: [...fromSocket].filter(([key, hidden]) => fromSearch.has(key) && fromSearch.get(key) !== hidden).length,
     };
-    deps.record({ kind: "shadow", after: kept, until, ...counts });
-    deps.log(`mention pager: search shadow from ${kept} to ${until}: Socket Mode ${counts.socket}, search ${counts.search}, missed by search ${counts.missedBySearch}, extra in search ${counts.extraInSearch}, visibility mismatch ${counts.visibilityMismatch}`);
+    return () => {
+      deps.record({ kind: "shadow", after: kept, until, ...counts });
+      deps.log(`mention pager: search shadow from ${kept} to ${until}: Socket Mode ${counts.socket}, search ${counts.search}, missed by search ${counts.missedBySearch}, extra in search ${counts.extraInSearch}, visibility mismatch ${counts.visibilityMismatch}`);
+    };
   }
 
   return async function poll(socket: () => SocketMention[]): Promise<void> {
@@ -61,8 +63,9 @@ export function mentionShadow(deps: ShadowDeps) {
       const searched = await searchMentions(deps.slackMcp, deps.ownerId, after, deps.ignoredUsers).catch((error: unknown) => {
         throw error instanceof SearchFailure ? error : new SearchFailure("The mention search through the MCP gateway failed.");
       });
-      compare(after, nowSeconds - overlap, [...searched.values()], socket());
+      const report = compare(after, nowSeconds - overlap, [...searched.values()], socket());
       await keep(nowSeconds - overlap);
+      report();
     } catch (error) {
       const reason = (error as Error).message;
       deps.record({ kind: "shadow-failed", after, error: reason });
