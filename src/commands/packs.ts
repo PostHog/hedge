@@ -25,7 +25,7 @@ export async function packsCommand(args: string[], context: ChangeContext): Prom
 
 async function changePacks(context: ChangeContext, flags: SetupFlags, staged?: StagedSources): Promise<number> {
   const base = withStaged(context.sources, staged?.filled ?? []);
-  const sources = withStaged(base, staged?.fetched ?? []);
+  const sources = withStaged(withStaged(base, staged?.moved ?? []), staged?.fetched ?? []);
   if (staged) refuseClashes(sources);
   const catalog = { packs: sources.flatMap((source) => ("error" in source ? [] : source.packs)) };
   const known = manifests(catalog);
@@ -126,7 +126,7 @@ function machinesOf(profile: ProfileFile): KnownMachine[] {
     const mac: KnownMachine = { schema: 1, role: role === "hub" ? role : "mac", os: "darwin", name };
     const system = profile.systems?.[name];
     const member: KnownMachine = { schema: 1, role: "linux", os: "linux", name };
-    return system === "darwin" ? [mac] : role === "devbox" ? [linux, member] : system === "linux" ? [linux] : [linux, mac];
+    return system === "darwin" ? [mac] : system === "linux" ? (role === "devbox" ? [linux, member] : [linux]) : role === "devbox" ? [linux, member, mac] : [linux, mac];
   };
   return [
     { schema: 1, role: "mac", os: "darwin" },
