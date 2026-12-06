@@ -148,23 +148,20 @@ async function readStateFile(home: string, path: string): Promise<string> {
 
 const readLedgerFile = (home: string) => readStateFile(home, approvalLedgerPath);
 
-async function makeLockFile(home: string) {
-  const file = await open(join(home, approvalLockPath), constants.O_RDONLY | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
-  await file.close();
-}
-
 async function makeStateFolder(home: string) {
   await checkParents(home, approvalLedgerPath);
   await mkdir(join(home, ".local/state/hedge"), { recursive: true, mode: 0o700 });
   await checkParents(home, approvalLedgerPath);
 }
 
-async function appendLedgerFile(home: string, existing: string, row: LedgerRow) {
+async function appendLedgerFile(home: string, existing: string, row: LedgerRow): Promise<string> {
   const torn = existing !== "" && !existing.endsWith("\n");
+  const added = `${torn ? "\n" : ""}${JSON.stringify(row)}\n`;
   const file = await open(join(home, approvalLedgerPath), constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
   try {
-    await file.appendFile(`${torn ? "\n" : ""}${JSON.stringify(row)}\n`);
+    await file.appendFile(added);
     await file.sync();
+    return existing + added;
   } catch (error) {
     await file.truncate(Buffer.byteLength(existing));
     throw error;
@@ -175,8 +172,7 @@ async function appendLedgerFile(home: string, existing: string, row: LedgerRow) 
 
 async function underLedgerLock<T>(home: string, options: LedgerOptions, work: (text: string) => Promise<T>): Promise<T> {
   await makeStateFolder(home);
-  await makeLockFile(home);
-  const held = await waitLock(join(home, approvalLockPath), options.sleep ?? Bun.sleep, options.lockWaitMs ?? 10_000);
+  const held = await waitLock(join(home, approvalLockPath), options.sleep ?? Bun.sleep, options.lockWaitMs ?? 10_000, constants.O_NOFOLLOW);
   if (!held) throw new LedgerBusyError();
   try {
     return await work(await readLedgerFile(home));
@@ -233,9 +229,8 @@ async function commit(home: string, request: AppendRequest, options: LedgerOptio
     if (request.type === "approve" && current !== request.expectedEpoch) return { outcome: "stale", current, ledger: text };
     const at = now().toISOString();
     const row = request.type === "approve" ? approvalRow(request.input, current, at) : revokeRow(request.repoKey, request.reason, current + 1, at);
-    await appendLedgerFile(home, text, row);
     await rm(join(home, approvalHubPath), { force: true });
-    return { outcome: "appended", row, ledger: await readLedgerFile(home) };
+    return { outcome: "appended", row, ledger: await appendLedgerFile(home, text, row) };
   });
 }
 
@@ -263,6 +258,15 @@ async function callHub({ host, run = spawnRunner, timeoutMs = 30_000 }: HubLedge
   return reply.stdout;
 }
 
+function answersRequest(request: AppendRequest, row: unknown, ledger: string): boolean {
+  if (request.type === "revoke") {
+    return isRevokeRow(row) && row.repoKey === request.repoKey && row.reason === request.reason && epochOf(foldText(ledger), row.repoKey) === row.epoch;
+  }
+  if (!isApprovalRow(row)) return false;
+  const asked = approvalRow(request.input, request.expectedEpoch, row.approvedAt);
+  return Bun.deepEquals(row, asked) && Bun.deepEquals(foldText(ledger).get(row.repoKey)?.approvals.get(row.commitSha), row);
+}
+
 function readAnswer(host: string, request: AppendRequest, stdout: string): AppendAnswer {
   let answer: unknown;
   try {
@@ -270,9 +274,8 @@ function readAnswer(host: string, request: AppendRequest, stdout: string): Appen
   } catch {
     answer = undefined;
   }
-  const rowFits = (row: unknown) => (request.type === "approve" ? isApprovalRow(row) : isRevokeRow(row));
   if (isRecord(answer) && typeof answer.ledger === "string") {
-    if (answer.outcome === "appended" && rowFits(answer.row)) return answer as AppendAnswer;
+    if (answer.outcome === "appended" && answersRequest(request, answer.row, answer.ledger)) return answer as AppendAnswer;
     if (answer.outcome === "stale" && request.type === "approve" && isEpoch(answer.current)) return answer as AppendAnswer;
   }
   throw new HubLedgerError(`The hub ${host} answered the approvals ledger append with text Hedge cannot read. Update Hedge on the hub, then try again.`);
@@ -311,7 +314,11 @@ export async function listApprovals(home: string, options: LedgerOptions = {}): 
 }
 
 export async function readLocalApprovalCache(home: string, options: LedgerOptions = {}): Promise<FoldedApprovals> {
-  return foldText(await lockedRead(home, options));
+  return underLedgerLock(home, options, async (text) => {
+    const copiedFrom = (await readStateFile(home, approvalHubPath)).trim();
+    const fromThisAuthority = options.hub ? copiedFrom === options.hub.host : copiedFrom === "";
+    return fromThisAuthority ? foldText(text) : new Map();
+  });
 }
 
 export async function appendApproval(home: string, input: ApprovalInput, expectedEpoch: number, options: LedgerOptions = {}): Promise<ApprovalRow> {

@@ -118,10 +118,18 @@ function shellPatchRisk(command: Command, cwd: string, home: string): string | u
   return texts.map((text) => patchRisk(text, baseOf(command, cwd, home), home)).find(Boolean);
 }
 
+const changesFolder = new Set(["cd", "pushd"]);
+
 function shellRisk(program: string, cwd: string, home: string): string | undefined {
   const commands = commandsIn(program);
-  if (commands.some((command) => writesLedger(command) || writesLedgerAt(command, cwd, home))) return commandReason;
-  return commands.map((command) => shellPatchRisk(command, cwd, home)).find(Boolean);
+  const folders = [cwd];
+  const risks: string[] = [];
+  for (const command of commands) {
+    if (writesLedger(command) || folders.some((folder) => writesLedgerAt(command, folder, home))) return commandReason;
+    risks.push(...folders.map((folder) => shellPatchRisk(command, folder, home)).filter((risk) => risk !== undefined));
+    if (changesFolder.has(basename(command.name))) folders.push(located(operands(command.args)[0] ?? "~", folders.at(-1)!, home));
+  }
+  return risks[0];
 }
 
 const text = (value: unknown) => (typeof value === "string" && value !== "" ? value : undefined);

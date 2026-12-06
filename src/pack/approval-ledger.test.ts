@@ -156,6 +156,14 @@ describe("the local approvals ledger", () => {
     expect(readFileSync(join(elsewhere, "rows.jsonl"), "utf8")).toBe("");
   });
 
+  test("records nothing when it cannot drop a hub's name, so a retry never revokes twice", async () => {
+    const home = temp.make("home-");
+    writeLedger(home, [approveRow()]);
+    mkdirSync(join(home, ".local/state/hedge/approved-sources.hub/inside"), { recursive: true });
+    await expect(appendRevoke(home, repoKey, local())).rejects.toThrow();
+    expect(ledgerLines(home)).toEqual([approveRow()]);
+  });
+
   test("refuses a linked lock file and never creates the file it points at", async () => {
     const home = temp.make("home-");
     const elsewhere = temp.make("elsewhere-");
@@ -235,7 +243,8 @@ function makeHub(): Hub {
 
 function sshWouldRun(argv: string[], host: string) {
   if (argv[0] !== "ssh" || argv.at(-2) !== host || !argv.at(-1)) return false;
-  return Bun.spawnSync(["ssh", "-G", ...argv.slice(1, -1)], { stdout: "ignore", stderr: "ignore" }).exitCode === 0;
+  const parsed = Bun.spawnSync(["ssh", "-G", ...argv.slice(1, -1)], { stdout: "pipe", stderr: "ignore" });
+  return parsed.exitCode === 0 && parsed.stdout.toString().split("\n").includes(`hostname ${host}`);
 }
 
 function sshTo(hub: Hub, host = "hub.example"): LedgerRunner {
@@ -276,17 +285,17 @@ describe("the approvals ledger on a hub", () => {
     await appendRevoke(temp.make("other-"), repoKey, options);
     await expect(appendApproval(node, input(), inspected, options)).rejects.toBeInstanceOf(StaleEpochError);
     expect(ledgerLines(hub.home).map((each) => each.type)).toEqual(["revoke"]);
-    expect((await readLocalApprovalCache(node)).get(repoKey)?.epoch).toBe(1);
+    expect((await readLocalApprovalCache(node, options)).get(repoKey)?.epoch).toBe(1);
   });
 
   test("a hub read refreshes the node's mirror, so a revoke from another machine reaches its offline reads", async () => {
     const { hub, node, options } = setup();
     await appendApproval(node, input(), 0, options);
     await appendRevoke(temp.make("other-"), repoKey, options);
-    expect((await readLocalApprovalCache(node)).get(repoKey)?.approvals.has(sha)).toBe(true);
+    expect((await readLocalApprovalCache(node, options)).get(repoKey)?.approvals.has(sha)).toBe(true);
     expect(await listApprovals(node, options)).toEqual([]);
     hub.down = true;
-    expect((await readLocalApprovalCache(node)).get(repoKey)).toEqual({ epoch: 1, approvals: new Map() });
+    expect((await readLocalApprovalCache(node, options)).get(repoKey)).toEqual({ epoch: 1, approvals: new Map() });
   });
 
   test("an older hub answer that arrives late never rolls the node's mirror back", async () => {
@@ -307,7 +316,7 @@ describe("the approvals ledger on a hub", () => {
     await appendRevoke(node, repoKey, options);
     release();
     expect(await lateRead).toEqual(ledgerLines(hub.home)[0]);
-    expect((await readLocalApprovalCache(node)).get(repoKey)).toEqual({ epoch: 1, approvals: new Map() });
+    expect((await readLocalApprovalCache(node, options)).get(repoKey)).toEqual({ epoch: 1, approvals: new Map() });
   });
 
   test("an empty hub answer that arrives late never erases a revoke the node mirrored", async () => {
@@ -329,7 +338,7 @@ describe("the approvals ledger on a hub", () => {
     release();
     expect(await lateRead).toEqual([]);
     expect(ledgerLines(node).map((row) => row.type)).toEqual(["approve", "revoke"]);
-    expect((await readLocalApprovalCache(node)).get(repoKey)?.epoch).toBe(1);
+    expect((await readLocalApprovalCache(node, options)).get(repoKey)?.epoch).toBe(1);
   });
 
   test("the hub answers a read only under its ledger lock, so it never hands out a row still being written", async () => {
@@ -358,7 +367,7 @@ describe("the approvals ledger on a hub", () => {
     const { node, options } = setup();
     await appendApproval(node, input(), 0, local());
     expect(await listApprovals(node, options)).toEqual([]);
-    expect((await readLocalApprovalCache(node)).get(repoKey)).toBeUndefined();
+    expect((await readLocalApprovalCache(node, options)).get(repoKey)).toBeUndefined();
   });
 
   test("a node that wrote alone and rejoins its hub mirrors the hub's ledger again", async () => {
@@ -369,12 +378,39 @@ describe("the approvals ledger on a hub", () => {
     expect(ledgerLines(node)).toEqual(ledgerLines(hub.home));
   });
 
+  test("a node that kept approvals alone serves none offline once a hub is set, even while the hub is down", async () => {
+    const { hub, node, options } = setup();
+    await appendApproval(node, input(), 0, local());
+    hub.down = true;
+    expect((await readLocalApprovalCache(node, options)).get(repoKey)).toBeUndefined();
+    expect((await readLocalApprovalCache(node)).get(repoKey)?.approvals.has(sha)).toBe(true);
+  });
+
+  test.each([
+    ["an approval for another source", (row: Record<string, unknown>) => ({ ...row, repoKey: "github.com/example/other" })],
+    ["an approval for another commit", (row: Record<string, unknown>) => ({ ...row, commitSha: otherSha })],
+  ])("refuses a hub answer with %s", async (_, change) => {
+    const { node, options } = setup();
+    const row = change(approveRow({ approvedAt: "2026-12-06T12:00:00.000Z" }));
+    const answer = JSON.stringify({ outcome: "appended", row, ledger: `${JSON.stringify(row)}\n` });
+    const lying: LedgerRunner = async () => ({ code: 0, stdout: answer, stderr: "" });
+    await expect(appendApproval(node, input(), 0, { ...options, hub: { host: "hub.example", run: lying } })).rejects.toBeInstanceOf(HubLedgerError);
+    expect(existsSync(ledgerFile(node))).toBe(false);
+  });
+
+  test("refuses a hub answer whose ledger lacks the row it reports", async () => {
+    const { node, options } = setup();
+    const row = approveRow({ approvedAt: "2026-12-06T12:00:00.000Z" });
+    const lying: LedgerRunner = async () => ({ code: 0, stdout: JSON.stringify({ outcome: "appended", row, ledger: "" }), stderr: "" });
+    await expect(appendApproval(node, input(), 0, { ...options, hub: { host: "hub.example", run: lying } })).rejects.toBeInstanceOf(HubLedgerError);
+  });
+
   test("a node that cannot start ssh has an outage, so its mirror still serves", async () => {
     const { node, options } = setup();
     const row = await appendApproval(node, input(), 0, options);
     const noSsh: LedgerRunner = (argv, runOptions) => spawnRunner(["/nonexistent/ssh", ...argv.slice(1)], runOptions);
     await expect(lookupApproval(node, repoKey, sha, { ...options, hub: { host: "hub.example", run: noSsh } })).rejects.toBeInstanceOf(HubUnreachableError);
-    expect((await readLocalApprovalCache(node)).get(repoKey)?.approvals.get(sha)).toEqual(row);
+    expect((await readLocalApprovalCache(node, options)).get(repoKey)?.approvals.get(sha)).toEqual(row);
   });
 
   test("a hub outage fails reads and writes closed, and the node's mirror still serves an approved commit", async () => {
@@ -385,7 +421,7 @@ describe("the approvals ledger on a hub", () => {
     await expect(currentRevokeEpoch(node, repoKey, options)).rejects.toBeInstanceOf(HubUnreachableError);
     await expect(appendRevoke(node, repoKey, options)).rejects.toBeInstanceOf(HubUnreachableError);
     await expect(appendApproval(node, input({ commitSha: otherSha }), 0, options)).rejects.toBeInstanceOf(HubUnreachableError);
-    const cached = await readLocalApprovalCache(node);
+    const cached = await readLocalApprovalCache(node, options);
     expect(cached.get(repoKey)?.approvals.get(sha)).toEqual(row);
     expect(cached.get(repoKey)?.approvals.has(otherSha)).toBe(false);
     expect(ledgerLines(hub.home)).toEqual([row]);
