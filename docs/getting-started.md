@@ -312,7 +312,8 @@ the report removes them. Your note and the other records get none of them.
   default name for it, `<login>/<login>-hedge`. The report shows it as
   `<profile repo>`.
 - Hedge's own yes/no prompts, when the answer is empty, a yes or a no.
-- The Codex token endpoint, in the error of a Codex token refresh.
+- The Codex token endpoint, in the token refresh error that starts setup's
+  own line about the failed Codex test request.
 
 When Hedge saves a report that it cannot prove is safe, do not post it in a
 public issue. Send the file in a private message to the person who set up

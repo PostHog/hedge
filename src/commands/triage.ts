@@ -76,7 +76,7 @@ export async function triageReport(context: TriageContext, snapshot: Snapshot, n
     context.doctor().catch((error: Error) => [`hedge doctor could not run: ${error.message}`]),
     firstLine(context, ["git", "config", "--global", "user.name"]),
     machine?.profileDir ? firstLine(context, ["git", "-C", machine.profileDir, "remote", "get-url", "origin"]) : Promise.resolve(undefined),
-    machine?.profileDir ? firstLine(context, ["git", "--git-dir", join(machine.profileDir, ".git"), "remote", "get-url", "origin"]) : Promise.resolve(undefined),
+    machine?.profileDir ? firstLine(context, ["git", "-C", machine.profileDir, "--git-dir", ".git", "remote", "get-url", "origin"]) : Promise.resolve(undefined),
   ]);
   const ownRepo = defaultProfileRepo(ownOrigin);
   const known = knownNames(context.hostname, snapshot, gitName, origin, ownRepo);

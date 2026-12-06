@@ -24,7 +24,7 @@ const onGitHub = (host: string, slug: string, also: string) => githubHosts.has(h
 const hedgePrompts = ["  Turn it on? (Y/n) ", "  Turn it on? (y/N) ", "  Go ahead? (Y/n) ", "  Go ahead? (Y/n, or type another name for your profile repo) "];
 const answeredHedgePrompt = (line: string) => hedgePrompts.some((prompt) => line.startsWith(prompt) && /^(?:y|yes|n|no)?$/i.test(line.slice(prompt.length)));
 const withoutHedgePrompts = (log: string) => log.split("\n").map((line) => (answeredHedgePrompt(line) ? "" : line)).join("\n");
-const codexRefreshEndpoint = /(?<=(?:^|\s)Failed to refresh token: error sending request for url \()https:\/\/auth\.openai\.com\/oauth\/token(?=\)[.:]?(?:\s|$))/g;
+const codexRefreshEndpoint = /(?<=^  (?:Codex is signed in, but its test request failed|Codex's test request failed): Failed to refresh token: error sending request for url \()https:\/\/auth\.openai\.com\/oauth\/token(?=\)[.:,]?(?:\s|$))/gm;
 const wholeWord = (repo: string) => new RegExp(`(?<=^|\\s)${escape(repo)}(?=[.,;:!?'"\`)\\]}>]*(?:\\s|$))`, "gi");
 const githubOrigin = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+)\/([\w.-]+?)(?:\.git)?$/;
 

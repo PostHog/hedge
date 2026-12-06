@@ -3,6 +3,7 @@ import { chmodSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, readdirS
 import { join } from "node:path";
 import { main } from "../cli.ts";
 import type { CommandRunner } from "../adapters/run.ts";
+import { envFor } from "../repo-env.ts";
 import type { Clock } from "../runner/context.ts";
 import { git, gitEnv, isolateGit, tempDirs } from "../testing/git.ts";
 import { defaultSources } from "../setup/defaults.ts";
@@ -1338,12 +1339,15 @@ describe("hedge setup and triage", () => {
 
 describe("a newcomer on Hedge's defaults whose setup made a profile, answered its prompts and hit a Codex token timeout", () => {
   const codexTimeout = "ERROR: Failed to refresh token: error sending request for url (https://auth.openai.com/oauth/token): operation timed out\n";
-  const realOrigin: CommandRunner = async (command, options) => {
-    if (command[0] !== "git" || !command.includes("get-url")) return capture([])(command, options);
-    const child = Bun.spawn(command, { env: gitEnv, stdout: "pipe", stderr: "pipe" });
-    const [code, stdout] = await Promise.all([child.exited, new Response(child.stdout).text()]);
-    return { code, stdout };
-  };
+  const originFrom =
+    (env: Record<string, string | undefined>): CommandRunner =>
+    async (command, options) => {
+      if (command[0] !== "git" || !command.includes("get-url")) return capture([])(command, options);
+      const child = Bun.spawn(command, { env: envFor(command, env), stdout: "pipe", stderr: "pipe" });
+      const [code, stdout] = await Promise.all([child.exited, new Response(child.stdout).text()]);
+      return { code, stdout };
+    };
+  const realOrigin = originFrom(gitEnv);
 
   const setupTemps = tempDirs();
   afterAll(() => setupTemps.cleanup());
@@ -1391,6 +1395,25 @@ describe("a newcomer on Hedge's defaults whose setup made a profile, answered it
     writeFileSync(join(logs(home), "setup.log"), log.replace("(https://auth.openai.com/oauth/token): operation timed out.", "(https://auth.openai.com/oauth/token)."));
     const sent = await triageOn(home, ["--send"], [], {}, undefined, undefined, realOrigin);
     expect(sent.opened).toHaveLength(1);
+  });
+
+  test("a Codex refresh error that ends at the endpoint before a failed status check keeps the public route", async () => {
+    const { home, log } = await setUp();
+    const kept = log.split("\n").find((line) => line.startsWith("  Codex is signed in, but its test request failed: "))!;
+    const unsure = "  Codex's test request failed: Failed to refresh token: error sending request for url (https://auth.openai.com/oauth/token), and codex login status could not tell whether Codex is signed in: it printed nothing. Setup keeps the sign-in it may have and starts no new one.";
+    writeFileSync(join(logs(home), "setup.log"), log.replace(kept, unsure));
+    const sent = await triageOn(home, ["--send"], [], {}, undefined, undefined, realOrigin);
+    expect(sent.opened).toHaveLength(1);
+  });
+
+  test("the Codex endpoint keeps the public route only on setup's own sign-in line", async () => {
+    const { home, log } = await setUp();
+    const quoted = "Failed to refresh token: error sending request for url (https://auth.openai.com/oauth/token): operation timed out";
+    for (const line of [`  ✗ apply failed: ${quoted}`, `  ${quoted}`, `  note: Codex is signed in, but its test request failed: ${quoted}`]) {
+      writeFileSync(join(logs(home), "setup.log"), `${log}${line}\n`);
+      const result = await triageOn(home, ["--send"], [], {}, undefined, undefined, realOrigin);
+      expect({ line, opened: result.opened.length, refused: result.output.includes(refusal) }).toEqual({ line, opened: 0, refused: true });
+    }
   });
 
   test("records other than the transcript get none of its allowances", async () => {
@@ -1443,7 +1466,7 @@ describe("a newcomer on Hedge's defaults whose setup made a profile, answered it
     }
   });
 
-  test("refuses the public route when the profile checkout's origin is not on github.com, not Hedge's default profile repo, only an enclosing checkout's, or gone", async () => {
+  test("refuses the public route when the profile checkout's origin is not on github.com, not Hedge's default profile repo, only an enclosing checkout's, only a Git hook's repository's, or gone", async () => {
     const { home, profileDir } = await setUp();
     for (const origin of ["https://notgithub.com/nora/nora-hedge.git", "https://git.example.org/github.com/nora/nora-hedge.git", "https://github.com/nora/nora-hedge/"]) {
       git(profileDir, "remote", "set-url", "origin", origin);
@@ -1466,6 +1489,14 @@ describe("a newcomer on Hedge's defaults whose setup made a profile, answered it
     expect(enclosing.output).toContain(refusal);
     renameSync(join(home, ".git"), join(profileDir, ".git"));
     git(profileDir, "config", "--unset", "core.worktree");
+    const hook = join(home, "hook-repo");
+    git(home, "init", "-q", hook);
+    git(hook, "remote", "add", "origin", "https://github.com/nora/nora-hedge.git");
+    git(profileDir, "remote", "set-url", "origin", "https://github.com/nora/team-pack.git");
+    const hooked = await triageOn(home, ["--send"], [], {}, undefined, undefined, originFrom({ ...gitEnv, GIT_DIR: join(hook, ".git"), GIT_COMMON_DIR: join(hook, ".git") }));
+    expect(hooked.opened).toEqual([]);
+    expect(hooked.output).toContain(refusal);
+    git(profileDir, "remote", "set-url", "origin", "https://github.com/nora/nora-hedge.git");
     git(profileDir, "remote", "remove", "origin");
     const gone = await triageOn(home, ["--send"], [], {}, undefined, undefined, realOrigin);
     expect(gone.opened).toEqual([]);

@@ -423,7 +423,8 @@
   checkout's GitHub origin when it has Hedge's default name,
   `<login>/<login>-hedge`, as a whole word; the report shows it as
   `<profile repo>`. They may hold Hedge's own prompts with an empty, yes or
-  no answer, and the Codex token endpoint in the error of a token refresh.
+  no answer, and the Codex token endpoint in the token refresh error that
+  starts setup's own line about the failed Codex test request.
   The note and the other records get none of these, and the same names in
   any other place still save the report.
 - After a refusal, the saved message says to send the file in a private
