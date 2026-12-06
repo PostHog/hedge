@@ -108,6 +108,7 @@ function sessionOf(open: SlackMcp) {
 
 type Note = (entry: Record<string, unknown>, line: string) => void;
 
+class OtherAccount extends Error {}
 
 
 function healthOf(note: Note) {
@@ -145,8 +146,6 @@ export function mentionPager(deps: PagerDeps): Pager {
   };
   let otherAccount = false;
   let generation = 0;
-  let checksSent = 0;
-  let newestAnswer = 0;
   const health = healthOf(note);
   const search = mentionSearch({
     ownerId: deps.ownerId, ignoredUsers: deps.settings.ignoredUsers, keptFor: keepFor, stateDir: deps.stateDir, now: deps.now, track: (found) => track(found),
@@ -337,38 +336,33 @@ export function mentionPager(deps: PagerDeps): Pager {
     }
   }
 
-  function sameAccount(caller: string): boolean {
+  async function sameAccount(slack: SlackReads): Promise<void> {
+    const caller = await slack.caller();
     if (caller !== deps.ownerId) {
       generation++;
       if (!otherAccount) note({ kind: "other-account" }, "mention pager: the Slack bridge is signed in as another Slack account than the pager's owner, so the pager reads nothing and pages nothing. On the hub, sign the Slack bridge in again as the owner: hedge mcp-gateway slack-bridge sign-in");
       otherAccount = true;
-      return false;
+      throw new OtherAccount();
     }
     if (otherAccount) note({ kind: "owner-account" }, "mention pager: the Slack bridge is signed in as the owner again, so the pager reads Slack again");
     otherAccount = false;
-    return true;
   }
 
   async function checkedAccount(slack: SlackReads): Promise<boolean> {
-    const order = ++checksSent;
-    const outrun = () => {
-      const older = order < newestAnswer;
-      newestAnswer = Math.max(newestAnswer, order);
-      return older;
-    };
     try {
-      const caller = await slack.caller();
-      return outrun() ? caller === deps.ownerId : sameAccount(caller);
+      await sameAccount(slack);
+      return true;
     } catch (error) {
-      if (!outrun()) refused(error);
-      return false;
+      return refused(error);
     }
   }
 
-  function refused(refusal: unknown): void {
+  async function refused(refusal: unknown): Promise<boolean> {
+    if (refusal instanceof OtherAccount) return false;
     if (signInOf(refusal)) generation++;
     if (countsAsOutage(refusal)) health.failed(refusal);
     note({ kind: "account-check-failed", error: reasonOf(refusal) }, `mention pager: the pager could not check which Slack account the bridge is signed in as, so it reads nothing now: ${reasonOf(refusal)}`);
+    return false;
   }
 
   function guarded(session: Session, mine: number) {

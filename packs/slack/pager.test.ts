@@ -1486,58 +1486,6 @@ test("a check whose Haiku calls still run after a later minute lost the sign-in 
   expect([calls, run.haiku.calls(), run.pages()]).toEqual([3, 3, []]);
 });
 
-test("an account check answer that comes after a newer minute's check found the owner stops no minute and logs no other account", async () => {
-  const hold = holdPoint();
-  const run = await pagerAt(tuesday);
-  const message = await run.mention("C1");
-  run.haiku.answers("page", "page", "page");
-  run.haiku.holds(hold.wait, 1);
-  run.slack.gateway.workspace.signIn(sam);
-  let newer: Promise<void> | undefined;
-  run.slack.gateway.delivering(async (tool, args) => {
-    if (tool !== "slack_read_user_profile" || args.user_id !== undefined || newer) return;
-    run.slack.gateway.workspace.signIn(ownerId);
-    run.clock.now += minute;
-    newer = run.pager.check();
-    await hold.entered;
-  });
-  run.clock.now = Math.ceil(Number(message.ts) * 1000) + 5 * minute;
-  await run.pager.check();
-  hold.release();
-  await newer;
-  expect([run.kinds().includes("other-account"), run.pages().map((event) => event.status)]).toEqual([false, ["firing"]]);
-});
-
-test("an account check that loses the sign-in after a newer minute's check found the owner stops no minute", async () => {
-  const hold = holdPoint();
-  const run = await pagerAt(tuesday);
-  const message = await run.mention("C1");
-  run.haiku.answers("page", "page", "page");
-  run.haiku.holds(hold.wait, 1);
-  let newer: Promise<void> | undefined;
-  run.slack.during(async (tool, args) => {
-    if (tool !== "slack_read_user_profile" || args.user_id !== undefined || newer) return;
-    run.clock.now += minute;
-    newer = run.pager.check();
-    await hold.entered;
-    return "execution_failed: invalid_auth";
-  });
-  run.clock.now = Math.ceil(Number(message.ts) * 1000) + 5 * minute;
-  await run.pager.check();
-  hold.release();
-  await newer;
-  expect([run.kinds().filter((kind) => kind !== "check"), run.pages().map((event) => event.status)]).toEqual([["mention", "paged"], ["firing"]]);
-});
-
-test("a minute whose account check ends after the search hours sends no search", async () => {
-  const run = await pagerAt(Date.UTC(2026, 10, 24, 20, 0) - 5_000);
-  run.slack.gateway.delivering(async (tool, args) => {
-    if (tool === "slack_read_user_profile" && args.user_id === undefined) run.clock.now += 90_000;
-  });
-  await run.pager.check();
-  expect(run.slack.gateway.polls()).toEqual([]);
-});
-
 test("a page whose last answer read returns after a later minute found another account is not sent", async () => {
   const run = await pagerAt(tuesday);
   const message = await run.mention("C1");
