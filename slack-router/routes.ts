@@ -25,6 +25,7 @@ export function createRoutes(now: () => number, counts: Counts, highestStoredGen
     const fresh = route.buffer.filter(isFresh);
     counts.add("expired", route.buffer.length - fresh.length);
     route.buffer = fresh;
+    route.withheld = route.withheld.filter((outstanding) => fresh.includes(outstanding));
   };
 
   const routeOf = (person: Person) => {
@@ -85,7 +86,8 @@ export function createRoutes(now: () => number, counts: Counts, highestStoredGen
       route.fences.add(fence);
       return () => {
         if (!route.fences.delete(fence) || isFenced(route)) return;
-        for (const outstanding of route.withheld.splice(0)) if (route.buffer.includes(outstanding)) route.socket?.send(outstanding.text);
+        dropExpired(route);
+        for (const outstanding of route.withheld.splice(0)) route.socket?.send(outstanding.text);
       };
     },
     isFenced: (person: Person) => isFenced(routeOf(person)),
@@ -116,7 +118,8 @@ export function createRoutes(now: () => number, counts: Counts, highestStoredGen
       const outstanding = { id: frame.id, text, bytes: Buffer.byteLength(text), receivedAt: now() };
       route.buffer.push(outstanding);
       while (route.buffer.length > bufferLimit || bytesOf(route.buffer) > bufferBytesLimit) {
-        route.buffer.shift();
+        const evicted = route.buffer.shift();
+        route.withheld = route.withheld.filter((outstanding) => outstanding !== evicted);
         counts.add("dropped");
       }
       if (route.buffer.at(-1) !== outstanding) return false;

@@ -100,7 +100,11 @@ export async function openStore(url: string, { now, after, counts }: StoreOption
         INSERT INTO user_settings (team, user_id, issued_generation, updated_at)
         VALUES (${team}, ${user}, CAST(${candidate} AS BIGINT), CAST(${now()} AS BIGINT))
         ON CONFLICT (team, user_id) DO UPDATE
-          SET issued_generation = CASE WHEN user_settings.issued_generation >= EXCLUDED.issued_generation THEN user_settings.issued_generation + 1 ELSE EXCLUDED.issued_generation END,
+          SET issued_generation = CASE
+              WHEN user_settings.issued_generation >= user_settings.min_generation AND user_settings.issued_generation >= EXCLUDED.issued_generation THEN user_settings.issued_generation + 1
+              WHEN user_settings.min_generation >= EXCLUDED.issued_generation THEN user_settings.min_generation + 1
+              ELSE EXCLUDED.issued_generation
+            END,
             updated_at = EXCLUDED.updated_at
         RETURNING issued_generation`;
       return Number(row?.issued_generation);
@@ -124,9 +128,9 @@ export async function openStore(url: string, { now, after, counts }: StoreOption
       return mark !== undefined && Number(mark.generation) === generation ? "held" : "refused";
     },
     sweep() {
-      if (sweeping) return;
+      if (sweeping) return Promise.resolve();
       sweeping = true;
-      void sql`DELETE FROM marks WHERE expires_at <= CAST(${now()} AS BIGINT)`
+      return sql`DELETE FROM marks WHERE expires_at <= CAST(${now()} AS BIGINT)`
         .then(
           () => undefined,
           () => counts.add("storeFailed"),

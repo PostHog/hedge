@@ -1,6 +1,8 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { SQL, type Socket } from "bun";
 import { reactionAdded } from "./fake-slack.ts";
+import { createCounts } from "./counts.ts";
+import { openStore } from "./store.ts";
 import { connectPairedHub, createHubKeys, credentialFor as credentialOf, pairThroughSlack, startTestRouter, TestHub, type TestRouter } from "./test-hub.ts";
 
 const databaseUrl = process.env.TEST_DATABASE_URL ?? "";
@@ -155,11 +157,9 @@ describe("Postgres keeps generations and marks as numbers", () => {
     expect(await back.next()).toEqual({ type: "claimed", id: later.event_id, granted: true });
     back.claim(later.event_id);
     expect(await back.next()).toEqual({ type: "claimed", id: later.event_id, granted: true });
-    one.clock.advance(day + 60 * 60_000);
-    await until(async () => {
-      one.clock.advance(60 * 60_000);
-      return (await admin`SELECT id FROM marks`).length === 1;
-    });
+    const sweeper = await openStore(databaseUrl, { now: () => one.clock.now() + day + 2 * 60 * 60_000, after: () => () => undefined, counts: createCounts(one.clock.now, () => undefined) });
+    await sweeper.sweep();
+    await sweeper.close();
     expect(await admin`SELECT id FROM marks`).toEqual([{ id: event.event_id }]);
   });
 
@@ -348,6 +348,45 @@ describe("reconnects that race", () => {
     await admin.unsafe("CREATE FUNCTION refuse_generation_two() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no'; END $$");
     await admin.unsafe("CREATE TRIGGER refuse_generation_two BEFORE INSERT OR UPDATE ON user_settings FOR EACH ROW EXECUTE FUNCTION refuse_generation_two()");
     await expect(pairThroughSlack(one, person)).rejects.toThrow("1011");
+  });
+
+  test("a pairing issues a generation above one a hub stored after the router picked its candidate", async () => {
+    const one = await router();
+    const ahead = one.clock.now() + day;
+    await admin`INSERT INTO user_settings (team, user_id, min_generation, updated_at) VALUES (${person.team}, ${person.user}, ${ahead}, 0)`;
+    const paired = await pairThroughSlack(one, person);
+    const hub = await TestHub.connect(one.router.url, paired.keys);
+    expect(await hub.reconnect(paired.credential)).toEqual({ type: "ready", claims: true });
+  });
+
+  test("an older hub's claim whose answer comes while a newer reconnect waits is retryable, not granted", async () => {
+    const one = await router();
+    const older = await connectPairedHub(one, { ...person, generation: 1, writes: true });
+    const event = reactionAdded(person.team, person.user);
+    await one.slack.send(event);
+    await older.hub.nextOf("event");
+    await holdMarkInserts();
+    const inserts = await admin.reserve();
+    const settings = await admin.reserve();
+    try {
+      await inserts`BEGIN`;
+      await inserts`SELECT pg_advisory_xact_lock(42)`;
+      older.hub.claim(event.event_id);
+      await waitForLock();
+      await settings`BEGIN`;
+      await lockSettings(settings);
+      const newerKeys = await createHubKeys();
+      const newer = await TestHub.connect(one.router.url, newerKeys);
+      void newer.reconnect(credentialFor(one, newerKeys, 2)).catch(() => undefined);
+      await waitForLock(2);
+      await inserts`ROLLBACK`;
+      expect(await older.hub.nextOf("claimed")).toEqual({ type: "claimed", id: event.event_id, granted: false, retryable: true });
+    } finally {
+      await inserts`ROLLBACK`;
+      await settings`ROLLBACK`;
+      inserts.release();
+      settings.release();
+    }
   });
 
   test("a pairing that never connected keeps a lower generation than a replacement issued after a restart with the clock set back", async () => {
@@ -619,8 +658,7 @@ describe("a database that does not answer within 5 seconds", () => {
       expect(await writer.hub.next()).toEqual({ type: "claimed", id: event.event_id, granted: false, retryable: true });
     });
     await until(async () => (await admin`SELECT id FROM marks`).length === 1);
-    writer.hub.claim(event.event_id);
-    expect(await writer.hub.next()).toEqual({ type: "claimed", id: event.event_id, granted: true });
+    expect(await claimUntilAnswered(writer.hub, event.event_id)).toEqual({ type: "claimed", id: event.event_id, granted: true });
     const newer = await connectPairedHub(one, { ...person, generation: 2 });
     expect(await newer.hub.next()).toMatchObject({ type: "event", id: event.event_id });
     newer.hub.claim(event.event_id);
@@ -653,6 +691,15 @@ describe("a database that does not answer within 5 seconds", () => {
     });
   });
 });
+
+async function claimUntilAnswered(hub: TestHub, id: string) {
+  for (let tries = 0; tries < 1_000; tries += 1) {
+    hub.claim(id);
+    const reply = await hub.nextOf("claimed");
+    if (!reply.retryable) return reply;
+  }
+  throw new Error("the router kept the claim retryable");
+}
 
 async function until(holds: () => Promise<boolean>) {
   for (let tries = 0; tries < 20_000; tries += 1) if (await holds()) return;
