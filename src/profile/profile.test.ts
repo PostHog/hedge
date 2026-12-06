@@ -3,8 +3,8 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ProfileFile } from "../pack/types.ts";
 import { defaultSources } from "../setup/defaults.ts";
-import { git, isolateGit, spawnGit, template, tempDirs } from "../testing/git.ts";
-import { isMacMember, linuxMembers, loadMachine, loadProfile, macNodeHub, picksTurnOn, ProfileError, ProfileMoved, saveAnswers, saveMachine, thisMachine } from "./profile.ts";
+import { isolateGit, spawnGit, template, tempDirs } from "../testing/git.ts";
+import { isMacMember, linuxMembers, loadMachine, loadProfile, macNodeHub, picksTurnOn, ProfileError, saveAnswers, saveMachine, thisMachine } from "./profile.ts";
 
 isolateGit();
 const temp = tempDirs();
@@ -255,25 +255,6 @@ describe("saving answers", () => {
     expect((error as Error).message).toBe(`${dir}: another machine changed packs in your profile while this command ran. Run the command again, so it starts from that change.`);
     expect(JSON.parse(await spawnGit(remote, "show", "main:hedge.json")).packs).toEqual(["orchestration", "memory"]);
     expect(await spawnGit(dir, "status", "--porcelain")).toBe("");
-  });
-
-  test.each([
-    ["moves HEAD", (dir: string) => void git(dir, "pull", "-q", "--rebase")],
-    ["changes the file", (dir: string) => writeFileSync(join(dir, "hedge.json"), JSON.stringify({ ...profile, plan: "codex" }, null, 2) + "\n")],
-  ])("a change whose profile %s between its read and its write saves nothing, commits nothing and pushes nothing", async (_, move) => {
-    const { dir, remote, other } = await profileBehind();
-    const error = await saveAnswers(dir, (current) => {
-      writeFileSync(join(other, "hedge.json"), JSON.stringify({ ...profile, hub: "coder.hedge-hub" }, null, 2) + "\n");
-      git(other, "commit", "-q", "-am", "Elsewhere");
-      git(other, "push", "-q");
-      move(dir);
-      return { devboxes: [...(current.devboxes ?? []), "nora-mac"] };
-    }, { push: true }).catch((caught: Error) => caught);
-    expect(error).toBeInstanceOf(ProfileMoved);
-    expect((error as Error).message).toBe(`${dir}: your profile changed while this command ran, so Hedge saved nothing. Run the command again, so it starts from that change.`);
-    expect(await spawnGit(dir, "log", "--format=%s")).not.toContain("Save Hedge answers");
-    expect(await spawnGit(remote, "log", "--format=%s", "main")).toBe("Elsewhere\nStart");
-    expect(readFileSync(join(dir, "hedge.json"), "utf8")).not.toContain("nora-mac");
   });
 
   test("a change decided on a key it does not save refuses when another machine changed that key, also after a pull here took that change before the save", async () => {

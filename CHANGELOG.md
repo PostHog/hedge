@@ -24,14 +24,18 @@
   whose push failed is pushed on the next run. A changed answer has the
   hub take the Mac again and checks the proxy again.
 - Setup lists nothing and stops when the Mac cannot reach the hub, when
-  SSH reaches a machine that is not the hub, when the profile repository is
-  public or the clone pushes to another repo, and when another machine
-  changes the hub meanwhile. It stops before "Ready to use" when the hub
-  does not take the Mac, the forward to the hub is down, the key does not
-  come, or the proxy serves no model for an agent of the plan, and says what
-  to do. A Mac whose profile moves to another hub, or back, joins that hub
-  on its next run. Setup checks the name and the hub again in the profile
-  file it writes. Its SSH calls to the hub carry no forward from the SSH config.
+  SSH reaches a machine that is not the hub, or when the profile repository
+  is public or the clone pushes to another repo. On a Mac whose profile
+  names a hub already, setup checks that hub first, runs no step while this
+  Mac cannot reach it, and says what to run. With own-account balancing on,
+  setup stops before "Ready to use" when the hub does not take the Mac, the
+  forward to the hub is down, the key does not come, or the proxy serves no
+  model for an agent of the plan, and says what to do. With balancing off,
+  the hub takes the Mac after "Ready to use". A Mac whose profile moves to
+  another hub, or back, joins that hub on its next run. Setup does not
+  watch for another machine that changes the profile while it runs: run
+  `hedge setup` again after such a change. Its SSH calls to the hub carry no
+  forward from the SSH config.
 - Setup refuses to list the Mac under the hub's name or the name of a Linux
   machine in the profile, and when it cannot tell the Mac's name. The new
   flag `--name <name>` names the Mac; setup keeps that name only once the

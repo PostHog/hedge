@@ -839,14 +839,10 @@ export function newMac(home: string, name?: string) {
   writeFileSync(clientSettings(home), t3Weights);
 }
 
-export async function setupOnMac(home: string, args: string[] = [], replies: string[] = [], options: Parameters<typeof fakeMachine>[2] = {}, platform: NodeJS.Platform = "darwin", meanwhile: { onApply?: () => Promise<void>; onExec?: (command: string[]) => Promise<void> } = {}) {
+export async function setupOnMac(home: string, args: string[] = [], replies: string[] = [], options: Parameters<typeof fakeMachine>[2] = {}, platform: NodeJS.Platform = "darwin") {
   const fake = fakeMachine(home, {}, options);
   const passes = (command: string[]) => /hub-https trusted|mcp-gateway/.test(command.join(" "));
-  const exec = async (command: string[], run?: Parameters<typeof fake.machine.exec>[1]) => {
-    await meanwhile.onExec?.(command);
-    return passes(command) ? { code: 0, output: "", stdout: "" } : fake.machine.exec(command, run);
-  };
-  const box = { ...fake, machine: { ...fake.machine, exec } };
-  const result = await hedgeSetup(home, args, replies, box, undefined, 0, platform, () => meanwhile.onApply?.());
+  const box = { ...fake, machine: { ...fake.machine, exec: (command: string[], run?: Parameters<typeof fake.machine.exec>[1]) => (passes(command) ? Promise.resolve({ code: 0, output: "", stdout: "" }) : fake.machine.exec(command, run)) } };
+  const result = await hedgeSetup(home, args, replies, box, undefined, 0, platform);
   return { ...result, hubUpdates: remote(fake).filter((line) => line.endsWith(" update")).length, hubUpdated: fake.hubUpdates, proxyKey: fake.proxyKey, sshCalls: fake.calls.map((call) => call.command).filter((command) => command[0] === "ssh") };
 }
