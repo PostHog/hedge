@@ -70,13 +70,14 @@ function pageOf(text: string, fromPrivateSearch: boolean): Page {
   return { hits, ...(cursor ? { cursor } : {}) };
 }
 
-export async function searchPages(slack: Pick<Route, "call">, args: Record<string, unknown>, fromPrivateSearch: boolean): Promise<Hit[]> {
+export async function searchPages(slack: Pick<Route, "call">, args: Record<string, unknown>, fromPrivateSearch: boolean, onPage: (hits: Hit[]) => void = () => {}): Promise<Hit[]> {
   const hits: Hit[] = [];
   const read = new Set<string>();
   let cursor: string | undefined;
   for (;;) {
     const found = pageOf((await slack.call(searchTool, { ...args, ...(cursor ? { cursor } : {}) })).text, fromPrivateSearch);
     hits.push(...found.hits);
+    onPage(found.hits);
     if (!found.cursor) return hits;
     if (read.has(found.cursor)) throw new SearchFailure("Slack repeated a page of the mention search.");
     read.add(found.cursor);
@@ -84,14 +85,12 @@ export async function searchPages(slack: Pick<Route, "call">, args: Record<strin
   }
 }
 
-export async function searchMentions(slack: Pick<Route, "call">, ownerId: string, after: number, ignoredUsers: string[]): Promise<Map<string, Found>> {
+export async function searchMentions(slack: Pick<Route, "call">, ownerId: string, after: number, ignoredUsers: string[], onPage: (found: Found[]) => void = () => {}): Promise<Map<string, Found>> {
   const found = new Map<string, Found>();
+  const kept = (hits: Hit[]): Found[] => hits.filter((hit) => !hit.bot && hit.author !== ownerId && !ignoredUsers.includes(hit.author)).map(({ bot: _, ...hit }) => hit);
   for (const kind of kinds) {
     const args = { filters: `mentions:<@${ownerId}>`, channel_types: kind.types, after: String(after), sort: "timestamp", limit: 20, include_context: false, include_bots: false };
-    for (const { bot, ...hit } of await searchPages(slack, args, kind.private)) {
-      if (bot || hit.author === ownerId || ignoredUsers.includes(hit.author)) continue;
-      found.set(`${hit.channel}:${hit.ts}`, hit);
-    }
+    for (const hit of kept(await searchPages(slack, args, kind.private, (hits) => onPage(kept(hits))))) found.set(`${hit.channel}:${hit.ts}`, hit);
   }
   return found;
 }

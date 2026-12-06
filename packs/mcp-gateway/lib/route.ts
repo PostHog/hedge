@@ -48,10 +48,18 @@ function failure(message: string, said: unknown): Error {
   return Object.assign(new Error(message), signIn ? { signIn } : {});
 }
 
+const parsed = (text: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error("The MCP gateway sent an answer that is not JSON.");
+  }
+};
+
 async function jsonOf(response: Response): Promise<unknown> {
   const text = await response.text();
-  if (!response.headers.get("content-type")?.includes("text/event-stream")) return JSON.parse(text);
-  const events = text.split("\n").filter((line) => line.startsWith("data:")).map((line) => JSON.parse(line.slice("data:".length)) as { id?: unknown });
+  if (!response.headers.get("content-type")?.includes("text/event-stream")) return parsed(text);
+  const events = text.split("\n").filter((line) => line.startsWith("data:")).map((line) => parsed(line.slice("data:".length)) as { id?: unknown });
   const answer = events.find((event) => event.id !== undefined);
   if (!answer) throw new Error("The MCP gateway ended its answer early.");
   return answer;

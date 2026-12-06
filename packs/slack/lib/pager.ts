@@ -260,10 +260,10 @@ export function mentionPager(deps: PagerDeps): Pager {
     if (posted !== undefined) answered(mention, posted);
     if (mention.paged || posted !== undefined) return posted === undefined ? "next" : "finished";
     if (deps.now() > dueAt(mention, checkpoint) + lateBy) return record({ kind: "late", ...about(mention), checkpoint }), "next";
-    if (stored(mention)?.ignored) return "next";
     const { githubLogin: login, githubRepo: repo } = deps.settings;
     const factsFor = login && repo ? (visible: string) => prFacts({ login, repo, gh: deps.gh, stateDir: deps.stateDir, now: deps.now, log: deps.log }, visible) : undefined;
     const { prompt, excerpt } = await renderMention(slack, mention, checkpoint, names, factsFor);
+    if (stored(mention)?.ignored) return "next";
     const calls: Call[] = await judge(redactSecrets(prompt), (failure, attempt) => record({ kind: "failure", ...about(mention), checkpoint, attempt, ...failure }));
     const pages = calls.filter((call) => !isFailure(call) && call.page);
     record({ kind: "check", ...about(mention), checkpoint, votes: pages.length, calls });

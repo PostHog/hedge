@@ -1030,12 +1030,30 @@ test("a mention whose page failed and whose channel is now ignored is judged no 
   expect([run.haiku.calls(), run.pages().map((event) => event.status), run.kinds().filter((kind) => ["check", "paged", "answered", "resolved"].includes(kind))]).toEqual([3, ["resolved"], ["check", "paged", "answered", "resolved"]]);
 });
 
-test("a gateway answer the pager cannot parse is logged by its kind, without its text", async () => {
+test("gateway answers the pager cannot parse are logged without their text, and count toward the outage", async () => {
   const run = await pagerAt(tuesday);
-  run.slack.gateway.garble("{secretword", 1);
-  await run.every(2, 1);
+  run.slack.gateway.garble("{secretword", 12);
+  await run.every(2, 12);
   expect(run.logs.some((line) => line.includes("secretword"))).toBe(false);
-  expect(run.log()).toMatchObject([{ kind: "search-failed", error: "the pager failed with SyntaxError" }]);
+  expect(run.log()[0]).toMatchObject({ kind: "search-failed", error: "The MCP gateway sent an answer that is not JSON." });
+  expect(run.kinds()).toContain("outage");
+});
+
+test("a search that finds a mention's channel ignored while the checkpoint reads the conversation keeps it from Haiku", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1");
+  await run.checkAt(message, 1);
+  run.haiku.answers("page", "page", "page");
+  let threads = 0;
+  let overlapping: Promise<void> | undefined;
+  run.slack.during(async (tool) => {
+    if (overlapping || tool !== "slack_read_thread" || ++threads < 2) return;
+    run.slack.gateway.workspace.channel("C1", { kind: "public", name: "github" });
+    run.clock.now += 2 * minute;
+    await (overlapping = run.pager.check());
+  });
+  await run.checkAt(message, 5);
+  expect([run.haiku.calls(), run.pages()]).toEqual([0, []]);
 });
 
 test.each([

@@ -45,7 +45,8 @@ export function mentionSearch(deps: PollDeps) {
         throw error;
       });
       if (saved === undefined) await keep(after);
-      deps.track([...(await searchMentions(slack, deps.ownerId, after, deps.ignoredUsers)).values()].filter((hit) => Number(hit.ts) > after));
+      const newer = (found: Found[]) => found.filter((hit) => Number(hit.ts) > after);
+      await searchMentions(slack, deps.ownerId, after, deps.ignoredUsers, (found) => deps.track(newer(found)));
       await keep(nowSeconds - overlap);
       return true;
     } finally {

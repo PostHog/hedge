@@ -267,3 +267,20 @@ test("the search tracks no hit older than its place, even when Slack returns one
   await searchAt(1_795_514_400_000, (found) => tracked.push(...found.map((hit) => hit.ts))).poll(answersPrivate);
   expect(tracked).toEqual(["1795513900.001400", "1795513700.001600"]);
 });
+
+test("the search tracks each page as it arrives, so a later page that fails keeps what earlier pages found", async () => {
+  const tracked: string[] = [];
+  const firstPage = JSON.parse(recordedText("search-private").content[0]!.text);
+  const withMore = JSON.stringify({ ...firstPage, pagination_info: JSON.parse(recordedText("search-public-page-1").content[0]!.text).pagination_info });
+  const failing = new Error("slack slack_search_public_and_private: execution_failed: ratelimited");
+  const slack = {
+    ready: async () => undefined,
+    call: async (_: string, args: Record<string, unknown>) => {
+      if (args.channel_types === "public_channel") return { text: recordedText("search-empty").content[0]!.text };
+      if (args.cursor) throw failing;
+      return { text: withMore };
+    },
+  };
+  expect(await searchAt(1_795_514_400_000, (found) => tracked.push(...found.map((hit) => hit.ts))).poll(slack).catch((error) => error)).toBe(failing);
+  expect(tracked).toEqual(["1795513900.001400", "1795513700.001600"]);
+});
