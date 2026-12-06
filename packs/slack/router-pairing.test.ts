@@ -1248,7 +1248,7 @@ describe("hedge slack-trigger pair --agent", () => {
     expect(readFileSync(join(folder, "notes"), "utf8")).toBe("mine");
   });
 
-  test.skipIf(process.getuid?.() === 0)("asks again at most once a second while the owner has locked its folder", async () => {
+  test("asks again at most once a second while the owner keeps handing over a link", async () => {
     const router = routerUnderTest();
     let token = "";
     const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }));
@@ -1256,16 +1256,25 @@ describe("hedge slack-trigger pair --agent", () => {
     let words = "";
     const steps: Step[] = [];
     const askedAt: number[] = [];
+    const handOverLink = (codeFile: string) => symlinkSync(join(dirname(codeFile), "elsewhere"), codeFile);
+    const signInThenHandOverLink = async (step: Step) => {
+      const signedIn = await signIn(router, [step.signInUrl ?? ""]);
+      [token, words] = [signedIn.token, signedIn.code];
+      handOverLink(step.codeFile ?? "");
+    };
     const code = await slackTrigger(["pair", "--agent"], pairDeps(temp.make("home-"), router, slack.base, {
-      sleep: async (ms) => ((clock += ms), await nextTurn()),
+      sleep: async (ms) => {
+        clock += ms;
+        await nextTurn();
+      },
       print: (line) => {
         const step = JSON.parse(line) as Step;
         steps.push(step);
-        const folder = dirname(step.codeFile ?? "");
-        if (step.step === "sign-in") void signIn(router, [step.signInUrl ?? ""]).then((signedIn) => (([token, words] = [signedIn.token, signedIn.code]), chmodSync(folder, 0o600)));
-        if (step.step !== "retry" || askedAt.push(clock) < 3) return;
-        chmodSync(folder, 0o700);
-        handOver(step.codeFile ?? "", words);
+        if (step.step === "sign-in") void signInThenHandOverLink(step);
+        if (step.step !== "retry") return;
+        askedAt.push(clock);
+        if (askedAt.length < 3) handOverLink(step.codeFile ?? "");
+        else handOver(step.codeFile ?? "", words);
       },
     }));
 
