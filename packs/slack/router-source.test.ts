@@ -459,6 +459,28 @@ describe("the hub's connection to the router, on", () => {
     expect(listening.map((call) => call.method)).toEqual(expect.arrayContaining(["reactions.get", "reactions.add", "chat.postEphemeral"]));
   });
 
+  test("after a mark routed in on started a thread, the own app's Socket Mode copy of the same mark starts nothing once the hub is back in off", async () => {
+    const { router, slack, home } = await paired([{ user: person.user, ts: "100.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [person.user] }] }]);
+    const log = watchedLog();
+    const on = onDeps(home, router, slack.base, log);
+    const routed = listen(on.deps);
+    await log.until(ready);
+    await router.slack.send(reaction("100.1"));
+    await log.until(started);
+    on.stop.abort();
+    await routed;
+
+    const off = listenDeps(home, router, slack.base, log, { sharedSource: "off" } as Partial<SlackCommandDeps>);
+    const own = listen(off.deps);
+    await slack.connected(2);
+    const ownCopy = slack.send({ type: "reaction_added", user: person.user, reaction: "t3code", item: { type: "message", channel: "C1", ts: "100.1" }, event_ts: "1700000000.000300" });
+    await slack.until(() => slack.acked.includes(ownCopy));
+    off.stop.abort();
+    await own;
+
+    expect([on.launched.length, off.launched.length, log.lines.filter((line) => line.includes(": started ")).length]).toEqual([1, 0, 1]);
+  });
+
   test.each([
     ["saved before Hedge checked what the shared app may do", undefined],
     ["whose token can also post", ["reactions:read", "chat:write"]],
