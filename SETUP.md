@@ -501,6 +501,7 @@ command only once step 7 has named the hub.
 | `hub` | The hub links your boxes, cleans their disks, and keeps your pack secrets. Turn on recovery, and threads go on after a usage limit. | Step 9 | `packs/hub/SETUP.md` |
 | `mcp-gateway` | The hub signs in to your MCP servers once, and agents on every machine reach them through it. | Step 9 | `packs/mcp-gateway/SETUP.md` |
 | `security` | Agents on every machine read your Wiz findings, threats and inventory through the hub, and cannot change them. | Step 9 | `packs/security/SETUP.md` |
+| `coder` | Your devboxes are Coder workspaces, and the hub keeps each one signed in to Coder. | Always | `packs/coder/SETUP.md` |
 
 ## 7. Set up Hedge on the hub
 
