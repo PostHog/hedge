@@ -1,5 +1,10 @@
 import type { Route } from "../../mcp-gateway/lib/route.ts";
+import { signInCode } from "../../mcp-gateway/lib/sign-in-lost.ts";
 import { SearchFailure, searchPages } from "./pager-search.ts";
+
+export class AccountUnchecked extends Error {}
+export const signInOf = (error: unknown) => (error as { signIn?: string } | undefined)?.signIn ?? signInCode(error instanceof Error ? error.message : String(error));
+export const stopsReads = (error: unknown) => error instanceof AccountUnchecked || !!signInOf(error);
 
 export type SlackCall = Pick<Route, "call">;
 export type Said = { user?: string; author: string; ts: string; text: string };

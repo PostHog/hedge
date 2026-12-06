@@ -1,6 +1,6 @@
 import { prFactLines, type PrFacts } from "./pager-facts.ts";
 import { redactSecrets } from "../../base/hooks/secret-guard.ts";
-import type { Said, SlackReads } from "./slack-read.ts";
+import { stopsReads, type Said, type SlackReads } from "./slack-read.ts";
 
 export type FactsFor = (visible: string) => Promise<PrFacts>;
 export type Mentioned = { channel: string; ts: string; threadTs?: string; channelName: string };
@@ -11,6 +11,11 @@ type Conversation = { recipient: Recipient; channelName: string; ts: string; thr
 const byTs = (a: Said, b: Said) => Number(a.ts) - Number(b.ts);
 const shown = (messages: Said[]) => messages.filter((message) => !/^<@[UW][A-Z0-9]+(?:\|[^>]*)?> has (?:joined|left) the channel$/.test(message.text));
 
+const unlessReadsStop = (error: unknown): undefined => {
+  if (stopsReads(error)) throw error;
+  return undefined;
+};
+
 export class Names {
   private readonly known = new Map<string, string>();
   private recipient?: Recipient;
@@ -18,7 +23,7 @@ export class Names {
 
   async of(slack: Pick<SlackReads, "profile">, user: string): Promise<string> {
     if (!this.known.has(user)) {
-      const profile = await slack.profile(user).catch(() => undefined);
+      const profile = await slack.profile(user).catch(unlessReadsStop);
       if (!profile) return user;
       this.known.set(user, profile.name);
     }
@@ -27,7 +32,7 @@ export class Names {
 
   async owner(slack: Pick<SlackReads, "profile">): Promise<Recipient> {
     if (this.recipient) return this.recipient;
-    const profile = await slack.profile(this.ownerId).catch(() => undefined);
+    const profile = await slack.profile(this.ownerId).catch(unlessReadsStop);
     const recipient = { id: this.ownerId, name: profile?.name ?? this.ownerId, title: profile?.title ?? "" };
     if (profile) this.recipient = recipient;
     return recipient;

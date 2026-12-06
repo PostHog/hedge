@@ -1075,6 +1075,16 @@ test("a read that loses the sign-in stops the reads after it, also inside one ch
   expect([read.at(-1), read.filter((tool) => tool === "slack_read_channel" || tool === "slack_read_thread"), run.haiku.calls(), run.pages()]).toEqual(["slack_search_public_and_private", [], 0, []]);
 });
 
+test("a profile read for a name that loses the sign-in stops the check before Haiku and is said in the same minute", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1");
+  await run.checkAt(message, 1);
+  run.slack.during((tool, args) => (tool === "slack_read_user_profile" && args.user_id === ownerId ? "execution_failed: invalid_auth" : undefined));
+  run.haiku.answers("page", "page", "page");
+  await run.checkAt(message, 5);
+  expect([run.haiku.calls(), run.pages(), run.kinds().includes("sign-in-lost")]).toEqual([0, [], true]);
+});
+
 test("a check that started before a lost sign-in reads nothing more after a later minute checks the account again", async () => {
   const run = await pagerAt(tuesday);
   const message = await run.mention("C1");

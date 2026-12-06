@@ -1,13 +1,12 @@
 import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { signInCode } from "../../mcp-gateway/lib/sign-in-lost.ts";
 import { prFacts } from "./pager-facts.ts";
 import { haikuJudge, isFailure, type Call, type Judge } from "./pager-judge.ts";
 import { redactSecrets } from "../../base/hooks/secret-guard.ts";
 import { mentionSearch } from "./pager-poll.ts";
 import { Names, renderMention } from "./pager-render.ts";
 import { SearchFailure, StateNotSaved, saving, type Found, type SlackMcp } from "./pager-search.ts";
-import { slackReads, type Said, type SlackReads } from "./slack-read.ts";
+import { AccountUnchecked, signInOf, slackReads, type Said, type SlackReads } from "./slack-read.ts";
 
 export type PagerSettings = { timeZone: string; from: number; until: number; ignoredUsers: string[]; ignoredChannels: string[]; githubLogin: string; githubRepo: string };
 export type Page = (args: string[]) => Promise<{ code: number; output: string }>;
@@ -84,7 +83,6 @@ const permalinkOf = (mention: Tracked) => `https://slack.com/archives/${mention.
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const slackCode = (error: unknown) => /^slack (\w+): (?:execution_failed: )?([a-z_]+)/.exec(messageOf(error));
 const gone = new Set(["channel_not_found", "not_in_channel", "thread_not_found", "message_not_found", "is_archived"]);
-const signInOf = (error: unknown) => (error as { signIn?: string } | undefined)?.signIn ?? signInCode(messageOf(error));
 const fromSlack = (error: unknown) => error instanceof SearchFailure || (error as Error)?.name === "TimeoutError" || /^(Cannot reach the MCP gateway|The MCP gateway|slack \w+:) /.test(messageOf(error));
 const countsAsOutage = (error: unknown) => !(error instanceof StateNotSaved) && !(error instanceof AccountUnchecked) && (!!signInOf(error) || !gone.has(slackCode(error)?.[2] ?? ""));
 const worstOf = (errors: unknown[]) => errors.find(signInOf) ?? errors.find(countsAsOutage) ?? errors[0];
@@ -111,7 +109,6 @@ function sessionOf(open: SlackMcp) {
 type Note = (entry: Record<string, unknown>, line: string) => void;
 
 class OtherAccount extends Error {}
-class AccountUnchecked extends Error {}
 
 function healthOf(note: Note, forget: () => void) {
   let failures = 0;
