@@ -176,7 +176,7 @@ ${shelves
   <figure class="ship-stage" aria-label="How a change ships with Hedge">
     <ol class="loop">${scenes.loop.map(beat).join(`<li class="loop-arrow" aria-hidden="true">${uiIcons.arrow}</li>`)}</ol>
   </figure>
-  <nav class="runs" id="where" aria-label="Runs where you want"><span class="eyebrow">Runs where you want</span>${places.map(place).join("")}</nav>
+  <nav class="runs" id="grow" aria-label="Runs where you want"><span class="eyebrow">Runs where you want</span>${places.map(place).join("")}</nav>
 </div></section>
 ${videoBand(root)}
 <section class="band" aria-labelledby="problem-h"><div class="wrap">
@@ -225,7 +225,7 @@ ${videoBand(root)}
         <li><span><b>Packs.</b> Sets of workflows, such as a draft pull request for every fix. You turn a pack on as a whole.</span></li>
         <li><span><b>Then your first prompt.</b> Setup ends with a first prompt: your agent gives it to you in T3 Code, or the terminal of your Linux VM shows it. Start a new thread in a project of yours, and paste it.</span></li>
       </ul>
-      <p>When you want more, ask your agent to add a Linux VM or a hub. Adding a Mac over SSH is not live yet. <a href="../#where">Where Hedge runs</a></p>`)}
+      <p>When you want more, ask your agent to add a Linux VM or a hub. Adding a Mac over SSH is not live yet. <a href="../#grow">Where Hedge runs</a></p>`)}
   </ol>
 </div></section>`;
     return frame({ root, title: "Get started with PostHog Hedge", description: "Download T3 Code, pick your packs, and paste one prompt. Your agent sets up Hedge on your Mac and asks you each choice. Or start on any Linux VM with one line.", body, data: promptData(data) });
