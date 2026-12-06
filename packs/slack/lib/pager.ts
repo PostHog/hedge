@@ -376,15 +376,15 @@ export function mentionPager(deps: PagerDeps): Pager {
   }
 
   async function eachChannel(entries: Array<[string, Tracked]>, each: (key: string, mention: Tracked) => Promise<void>): Promise<void> {
-    for (const channel of new Set(entries.map(([, mention]) => mention.channel))) {
-      if (busy.has(channel)) continue;
+    const channels = [...new Set(entries.map(([, mention]) => mention.channel))].filter((channel) => !busy.has(channel));
+    await Promise.all(channels.map(async (channel) => {
       busy.add(channel);
       try {
         for (const [key, mention] of entries) if (mention.channel === channel) await each(key, mention);
       } finally {
         busy.delete(channel);
       }
-    }
+    }));
   }
 
   return {
