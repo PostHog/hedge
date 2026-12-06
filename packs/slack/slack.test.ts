@@ -7,6 +7,8 @@ import { devbox, engineSource, mac, resolveEngine, skillSources } from "../../sr
 import { t3CliRunner, t3Threads } from "../../src/integrations/t3/index.ts";
 import { startT3Stub, type T3Stub } from "../../src/integrations/t3/testing.ts";
 import type { ModelRow } from "../../src/pack/types.ts";
+import type { Command, Context, Hedge } from "../../src/sdk/index.ts";
+import slackPack from "./pack.ts";
 import { secretStore } from "../../src/runner/context.ts";
 import { launcher, listen, ownerOf, slackTrigger, type SlackCommandDeps } from "./lib/command.ts";
 import { launchHere, launchOnBox, launchOnNodes, spawnRunner, type Run } from "./lib/launch.ts";
@@ -1092,6 +1094,22 @@ describe("hedge slack-trigger manifest, check, and launch", () => {
     await expect(slackTrigger(["check"], deps)).rejects.toThrow(refusal);
     await expect(listen(deps)).rejects.toThrow(refusal);
     expect(slack.calls).toEqual([]);
+  });
+
+  test("the registered hedge slack-trigger check reads slack.captureEmoji and refuses the capture's progress reaction before it reads a token", async () => {
+    const commands = new Map<string, Command>();
+    const handle = <T,>(def: T) => def;
+    slackPack.register({ setting: handle, workflow: handle, check: handle, service: handle, command: (name: string, def: Command) => void commands.set(name, def) } as unknown as Hedge);
+    const values: Record<string, string> = { "slack.userId": ownerId, "slack.emoji": "t3code", "slack.captureEmoji": "hourglass_flowing_sand" };
+    const ctx = { get: (setting: { key: string; default?: unknown }) => values[setting.key] ?? setting.default, secrets: { read: () => { throw new Error("read a token"); } }, sleep: async () => {}, isOn: () => false } as unknown as Context;
+    const before = process.env.HEDGE_HANDLERS;
+    process.env.HEDGE_HANDLERS = JSON.stringify({ "slack-capture": "/opt/context/slack-capture.ts" });
+    try {
+      await expect(commands.get("slack-trigger")!.run(["check"], ctx)).rejects.toThrow("slack.captureEmoji is hourglass_flowing_sand, which Hedge shows on a message while it saves a capture, so it can't be a mark.");
+    } finally {
+      if (before === undefined) delete process.env.HEDGE_HANDLERS;
+      else process.env.HEDGE_HANDLERS = before;
+    }
   });
 
   test("refuses a member ID that is not one", async () => {
