@@ -2,10 +2,10 @@ import { afterEach, expect, test } from "bun:test";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, watch, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tempDirs } from "../../../src/testing/git.ts";
-import { withBoxLock } from "./box-lock.ts";
+import { withBoxLock } from "../../hub/lib/box-lock.ts";
 import { Coder, grant, reap, type Box } from "./coder.ts";
-import { captureWith, type Capture, type Timer } from "./process.ts";
-import { appeared } from "./testing.ts";
+import { captureWith, type Capture, type Timer } from "../../hub/lib/process.ts";
+import { appeared } from "../../hub/lib/testing.ts";
 
 const temp = tempDirs();
 afterEach(() => temp.cleanup());

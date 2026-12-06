@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { tempDirs } from "../../../src/testing/git.ts";
 import { boxCommand } from "./box-command.ts";
-import { Coder } from "./coder.ts";
+import { Coder } from "../../coder/lib/coder.ts";
 import { fakeMachine, start, writeHome } from "./testing.ts";
 
 const temp = tempDirs();

@@ -2,7 +2,7 @@ import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, re
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { boxPrefix } from "../../../src/hub/names.ts";
-import { capture, timedOut, timeoutResult, type Capture, type Env, type Result } from "./process.ts";
+import { capture, timedOut, timeoutResult, type Capture, type Env, type Result } from "../../hub/lib/process.ts";
 
 const idleStopMs = 2 * 3_600_000;
 const idleStatuses = new Set(["stopped", "failed", "canceled"]);

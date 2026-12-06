@@ -3,7 +3,7 @@ import { runCommand } from "../../base/lib/command.ts";
 import { modelFor } from "../../base/lib/models.ts";
 import { optionalStringSetting, stringSetting } from "../../base/lib/settings.ts";
 import { launchScratchThread, withT3Session } from "../../base/lib/t3/index.ts";
-import { Coder } from "../../hub/lib/coder.ts";
+import { Coder } from "../../coder/lib/coder.ts";
 import { capture } from "../../hub/lib/process.ts";
 import { withoutMacNodes } from "../../hub/lib/hub-transport.ts";
 import { devboxesOf, quote, shellLimitMs } from "../../hub/lib/machine.ts";

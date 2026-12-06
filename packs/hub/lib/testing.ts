@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, watch, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { Box } from "./coder.ts";
+import type { Box } from "../../coder/lib/coder.ts";
 import type { Result } from "./process.ts";
 import type { CommandCoder } from "./box-command.ts";
 import { readBoxSettings, type Machine } from "./machine.ts";
