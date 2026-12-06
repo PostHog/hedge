@@ -260,6 +260,15 @@ function answersStale(request: AppendRequest, current: unknown, ledger: string):
   return request.type === "approve" && isEpoch(current) && current !== request.expectedEpoch && epochOf(foldText(ledger), request.input.repoKey) === current;
 }
 
+function hubFold(host: string, ledger: string): FoldedApprovals {
+  try {
+    return foldText(ledger);
+  } catch (error) {
+    if (!(error instanceof CorruptLedgerError)) throw error;
+    throw new HubLedgerError(`The hub ${host} holds an approvals ledger Hedge cannot read: ${error.message}`, { cause: error });
+  }
+}
+
 function readAnswer(host: string, request: AppendRequest, stdout: string): AppendAnswer {
   let answer: unknown;
   try {
@@ -268,6 +277,7 @@ function readAnswer(host: string, request: AppendRequest, stdout: string): Appen
     answer = undefined;
   }
   if (isRecord(answer) && typeof answer.ledger === "string") {
+    hubFold(host, answer.ledger);
     if (answer.outcome === "appended" && answersRequest(request, answer.row, answer.ledger)) return answer as AppendAnswer;
     if (answer.outcome === "stale" && answersStale(request, answer.current, answer.ledger)) return answer as AppendAnswer;
   }
@@ -286,7 +296,7 @@ async function append(home: string, request: AppendRequest, options: LedgerOptio
 }
 
 async function readAuthoritative(home: string, options: LedgerOptions): Promise<FoldedApprovals> {
-  return foldText(options.hub ? await callHub(options.hub, "read") : await lockedRead(home, options));
+  return options.hub ? hubFold(options.hub.host, await callHub(options.hub, "read")) : foldText(await lockedRead(home, options));
 }
 
 export async function currentRevokeEpoch(home: string, repoKey: string, options: LedgerOptions = {}): Promise<number> {

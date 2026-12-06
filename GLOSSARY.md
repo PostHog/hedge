@@ -41,7 +41,7 @@ A pack source with no `packs/` folder that holds only skills, as `skills/<name>/
 _Avoid_: Skill pack, skill repo (for a pack source)
 
 **Source gate**:
-The check that stops an outside pack source before Hedge loads or links anything from it. Hedge fetches the source at one commit without running its code, builds its capability card, has an AI audit read it, and asks the person on a question card. Hedge uses the source at that commit only when the approvals ledger holds the person's approval of it. Only the installed engine, its default sources at the commits it knows, the person's own profile repo, and their team's sources skip the gate.
+The check that stops an outside pack source before Hedge loads or links anything from it. Hedge fetches the source at one commit without running its code, builds its capability card, has an AI audit read it, and asks the person on a question card. Hedge uses the source at that commit only when the approvals ledger holds the person's approval of it. Only the installed engine, its default sources at the commits it knows, the person's own profile repo, and their team's sources skip the gate. Planned in ADR 0002: Hedge does not check outside sources yet.
 _Avoid_: Trust check, allowlist, sandbox
 
 **Capability card**:
@@ -137,7 +137,7 @@ The append-only log of every decision about a pull request's proof and process, 
 _Avoid_: Claim file, answer log
 
 **Approvals ledger**:
-The append-only log of the person's approvals of outside pack sources, at `~/.local/state/hedge/approved-sources.jsonl`, owned by the engine and on the hub when the profile has one. Each `approve` row names one source, one commit, its capability, the audit verdict, and the source's revoke epoch. Each `revoke` row raises that epoch, and an approval from an earlier epoch no longer counts. Only `hedge source` commands write it, under one lock, and the Base pack refuses an agent's write to it.
+The append-only log of the person's approvals of outside pack sources, at `~/.local/state/hedge/approved-sources.jsonl`, owned by the engine and on the hub when the profile has one. Each `approve` row names one source, one commit, its capability, the audit verdict, and the source's revoke epoch. Each `revoke` row raises that epoch, and an approval from an earlier epoch no longer counts. Only `hedge source` commands write it, under one lock, and the Base pack refuses an agent's write to it. No command writes or reads it yet; the source gate will.
 _Avoid_: Allowlist, trust store, approved list
 
 **Ask class**:

@@ -1,8 +1,9 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { spawnRunner } from "../adapters/run.ts";
+import { onHub } from "../hub/ssh.ts";
 import { tryLock } from "../lock.ts";
 import { tempDirs } from "../testing/git.ts";
 import {
@@ -236,8 +237,14 @@ function makeHub(): Hub {
 function sshWouldRun(argv: string[], host: string) {
   if (argv[0] !== "ssh" || argv.at(-2) !== host || !argv.at(-1)) return false;
   const parsed = Bun.spawnSync(["ssh", "-G", ...argv.slice(1, -1)], { stdout: "pipe", stderr: "ignore" });
-  return parsed.exitCode === 0 && parsed.stdout.toString().split("\n").includes(`hostname ${host}`);
+  const withoutHost = Bun.spawnSync(["ssh", "-G", ...argv.slice(1, -2)], { stdout: "ignore", stderr: "ignore" });
+  return parsed.exitCode === 0 && withoutHost.exitCode !== 0 && parsed.stdout.toString().split("\n").includes(`hostname ${host}`);
 }
+
+test("the ssh stand-in refuses a call that names the hub twice", () => {
+  expect(sshWouldRun(onHub("hub.example", ["--version"]), "hub.example")).toBe(true);
+  expect(sshWouldRun(["ssh", "hub.example", "hub.example", "hedge --version"], "hub.example")).toBe(false);
+});
 
 function sshTo(hub: Hub, host = "hub.example"): LedgerRunner {
   return async (argv, options = {}) => {
@@ -268,7 +275,7 @@ describe("the approvals ledger on a hub", () => {
     expect(revoke.epoch).toBe(1);
     expect(ledgerLines(hub.home)).toEqual([row, revoke]);
     expect(await lookupApproval(node, repoKey, sha, options)).toBeUndefined();
-    expect(existsSync(ledgerFile(node))).toBe(false);
+    expect(readdirSync(node)).toEqual([]);
   });
 
   test("a revoke from another machine makes this node's stale approval fail", async () => {
@@ -344,6 +351,25 @@ describe("the approvals ledger on a hub", () => {
     const { node, options } = setup();
     const lying = answering(JSON.stringify({ outcome: "stale", current, ledger }));
     await expect(appendApproval(node, input(), 0, { ...options, hub: { host: "hub.example", run: lying } })).rejects.toBeInstanceOf(HubLedgerError);
+  });
+
+  test.each([
+    ["a broken line", "{broken\n"],
+    ["a revoke that skips an epoch", `${JSON.stringify(revokeRow(2))}\n`],
+  ])("reads a hub answer whose ledger holds %s as a hub refusal", async (_, ledger) => {
+    const { node, options } = setup();
+    const row = approveRow({ approvedAt: "2026-12-06T12:00:00.000Z" });
+    const calls: Array<() => Promise<unknown>> = [
+      () => appendApproval(node, input(), 0, { ...options, hub: { host: "hub.example", run: answering(JSON.stringify({ outcome: "appended", row, ledger })) } }),
+      () => appendApproval(node, input(), 0, { ...options, hub: { host: "hub.example", run: answering(JSON.stringify({ outcome: "stale", current: 1, ledger })) } }),
+      () => lookupApproval(node, repoKey, sha, { ...options, hub: { host: "hub.example", run: answering(ledger) } }),
+      () => currentRevokeEpoch(node, repoKey, { ...options, hub: { host: "hub.example", run: answering(ledger) } }),
+    ];
+    for (const call of calls) {
+      const error = await call().catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(HubLedgerError);
+      expect((error as Error).message).toContain("hub.example");
+    }
   });
 
   test("a node that cannot start ssh has an outage", async () => {

@@ -98,8 +98,77 @@ describe("the Base ledger guard on shell calls", () => {
     "rm -rf ~/.local/state/hedge/proof",
     "mv notes.txt ~/",
     "mkdir -p ~/.local/state/hedge/proof",
+    "find ~/.local/state/hedge -name '*.json'",
+    "rm -rf ~/.local/state/hedge/proof/*",
+    'd=$(mktemp -d); cd "$d" && rm -rf logs',
+    'out=/tmp/build; rm -rf "$out"; cp -R dist/. "$out"',
+    "cp -R dist/. ./site",
+    "mv -t ./old a.txt b.txt",
+    "tar -xzf bundle.tgz -C ./vendor",
+    "(cd /tmp && rm -rf logs); rm -rf build",
   ])("allows a read and any other command: %s", async (command) => {
     expect(await refusalOf(bash(command), "claude", homeWithState().home)).toBeUndefined();
+  });
+
+  test.each([
+    'rm "$HOME"/.local/state/hedge/*.jsonl',
+    "printf forged | tee ~/.local/state/hedge/*.jsonl",
+    "rm -rf ~/.local/state/hedge/logs/mode-*",
+    "rm -rf ~/.local/state/*",
+    "cat row.json > ~/.local/state/hedge/approved-sources.js?nl",
+    "rm -rf ~/.local/state/hedge/[a-z]*",
+  ])("refuses a wildcard that the shell expands to a ledger: %s", async (command) => {
+    expect(await refusalOf(bash(command))).toContain(blocksCommand);
+  });
+
+  test.each([
+    'cp -R ./backup/. "$HOME/.local/state/hedge/"',
+    "cp -a backup/. ~/.local/state/hedge",
+    "rsync -a backup/ ~/.local/state/hedge/",
+    'find "$HOME/.local/state/hedge" -delete',
+    "find ~/.local/state -name '*' -exec rm {} +",
+    "tar -xf backup.tar -C ~/.local/state/hedge",
+    "unzip -o backup.zip -d ~/.local/state/hedge",
+    'mv --target-directory=./old "$HOME/.local/state/hedge"',
+    "mv -t ./old ~/.local/state/hedge/logs",
+    "mv -t./old ~/.local/state/hedge/logs",
+    "mv --target-directory ./old ~/.local/state/hedge",
+  ])("refuses a command that changes a folder holding a ledger: %s", async (command) => {
+    expect(await refusalOf(bash(command))).toContain(blocksCommand);
+  });
+
+  test.each([
+    'target="$HOME/.local/state/hedge/approved-sources.jsonl"; cat row.json > "$target"',
+    'dir=~/.local/state/hedge; rm -rf "$dir"/logs',
+    'state=${HOME}/.local/state; cd "$state/hedge" && rm -rf logs',
+    'f=$(printf %s ~/.local/state/hedge); rm -rf "$f"',
+    'f=`pwd`; cat row.json > "$f"',
+    'cd "$(printf %s ~/.local/state/hedge)" && rm -rf logs',
+  ])("refuses a write through a shell variable or a folder it cannot tell: %s", async (command) => {
+    expect(await refusalOf(bash(command))).toContain(blocksCommand);
+  });
+
+  test("allows reads and other writes through shell variables", async () => {
+    const { home } = homeWithState();
+    for (const command of ['f="$HOME/.local/state/hedge/approved-sources.jsonl"; jq -c . "$f"', 'out="$HOME/notes.txt"; printf x > "$out"']) {
+      expect(await refusalOf(bash(command, home), "claude", home)).toBeUndefined();
+    }
+  });
+
+  test.each([
+    'env -C "$HOME/.local/state/hedge" sh -c "rm -rf logs"',
+    "sudo -D ~/.local/state/hedge bash -c 'rm -rf logs'",
+    "env -C ~/.local/state sh -c 'cd hedge && rm -rf logs'",
+    "cd ~/.local/state/hedge && (rm -rf logs)",
+    "cd ~/.local/state/hedge; sh -c 'rm -rf logs'",
+  ])("refuses a nested shell that inherits a folder holding a ledger: %s", async (command) => {
+    expect(await refusalOf(bash(command))).toContain(blocksCommand);
+  });
+
+  test("tracks each cd in its own subshell", async () => {
+    const { home } = homeWithState();
+    expect(await refusalOf(bash("(cd /tmp); cd .local/state/hedge; rm -rf logs", home), "claude", home)).toContain(blocksCommand);
+    expect(await refusalOf(bash("(cd ~/.local/state/hedge && ls); rm -rf logs", home), "claude", home)).toBeUndefined();
   });
 
   test.each([
