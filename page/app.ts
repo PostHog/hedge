@@ -1,4 +1,5 @@
 /// <reference lib="dom" />
+import { uiIcons } from "./icons.ts";
 import { installNames, installPrompt, startPrompt, startStatus, toggleSelected, toggleStart, type PromptData, type Start } from "./model.ts";
 import { promptHtml, t3Link } from "./prompt.ts";
 
@@ -57,26 +58,53 @@ function themeToggle() {
 
 function shippingLoop() {
   const buttons = [...document.querySelectorAll<HTMLButtonElement>("button[data-beat]")];
+  const items = [...document.querySelectorAll<HTMLElement>("[data-beat-item]")];
   const panel = document.getElementById("beat-panel");
   const hint = document.getElementById("beat-hint");
   if (!buttons.length || !panel) return;
   let active = -1;
-  const show = (index: number) => {
-    active = active === index ? -1 : index;
+  const set = (index: number) => {
+    active = index;
     panel.hidden = active < 0;
     if (hint) hint.hidden = active >= 0;
     buttons.forEach((button, idx) => {
       const open = idx === active;
-      button.setAttribute("aria-pressed", String(open));
+      button.setAttribute("aria-expanded", String(open));
       button.closest<HTMLElement>("[data-beat-item]")?.setAttribute("data-active", String(open));
     });
     for (const info of panel.querySelectorAll<HTMLElement>("[data-beat-panel]")) {
       info.hidden = Number(info.dataset.beatPanel) !== active;
     }
   };
+  const toggle = (index: number) => set(active === index ? -1 : index);
   for (const button of buttons) {
-    button.addEventListener("click", () => show(Number(button.dataset.beat)));
+    button.addEventListener("click", () => toggle(Number(button.dataset.beat)));
+    button.addEventListener("keydown", (event) => {
+      const idx = Number(button.dataset.beat);
+      if (event.key === "ArrowRight") {
+        event.preventDefault();
+        buttons[(idx + 1) % buttons.length]!.focus();
+      } else if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        buttons[(idx - 1 + buttons.length) % buttons.length]!.focus();
+      } else if (event.key === "Escape" && active >= 0) {
+        event.preventDefault();
+        set(-1);
+      }
+    });
   }
+  for (const item of items) {
+    item.addEventListener("click", (event) => {
+      if ((event.target as Element).closest("button, a")) return;
+      toggle(Number(item.dataset.beatItem));
+    });
+  }
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || active < 0) return;
+    const prev = buttons[active];
+    set(-1);
+    if (panel.contains(document.activeElement)) prev?.focus();
+  });
 }
 
 function promptToggles() {
@@ -89,6 +117,8 @@ function promptToggles() {
     card.dataset.collapsed = String(collapsed);
     button.setAttribute("aria-expanded", String(!collapsed));
     button.textContent = collapsed ? "Show full prompt" : "Collapse prompt";
+    const pre = document.getElementById(`${card.id}-text`);
+    if (pre) pre.setAttribute("tabindex", collapsed ? "-1" : "0");
   });
 }
 
@@ -97,8 +127,12 @@ function packFilters() {
   if (!bar) return;
   const buttons = [...bar.querySelectorAll<HTMLButtonElement>("button[data-filter]")];
   const groups = [...document.querySelectorAll<HTMLElement>(".pack-group")];
-  const apply = (filter: string) => {
+  const status = document.getElementById("pack-filter-status");
+  const allowed = new Set(buttons.map((button) => button.dataset.filter!));
+  const apply = (filter: string, announce = true) => {
+    if (!allowed.has(filter)) filter = "all";
     for (const button of buttons) button.setAttribute("aria-pressed", String(button.dataset.filter === filter));
+    let totalVisible = 0;
     for (const group of groups) {
       let visible = 0;
       for (const card of group.querySelectorAll<HTMLElement>(".pack-card")) {
@@ -111,9 +145,19 @@ function packFilters() {
         if (match) visible++;
       }
       group.hidden = visible === 0;
+      totalVisible += visible;
     }
+    if (announce && status) status.textContent = totalVisible === 1 ? "Showing 1 pack" : `Showing ${totalVisible} packs`;
+    try {
+      const url = new URL(location.href);
+      if (filter === "all") url.searchParams.delete("filter");
+      else url.searchParams.set("filter", filter);
+      history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+    } catch {}
   };
-  for (const button of buttons) button.addEventListener("click", () => apply(button.dataset.filter!));
+  for (const button of buttons) button.addEventListener("click", () => apply(button.dataset.filter!, true));
+  const initial = new URLSearchParams(location.search).get("filter");
+  if (initial && allowed.has(initial)) apply(initial, false);
 }
 
 function chooser(form: HTMLFormElement, data: PromptData) {
@@ -139,14 +183,21 @@ function picker(form: HTMLFormElement, data: PromptData) {
   const boxes = [...form.querySelectorAll<HTMLInputElement>('input[name="pack"]')];
   const chips = document.getElementById("install-chips");
   const clear = document.getElementById("install-clear");
+  const jump = document.getElementById("install-jump")!;
+  const trayPrompt = document.getElementById("install");
   const stored = () => storedSelection().reduce((picked, name) => (picked.includes(name) ? picked : toggleSelected(data, picked, name)), [] as string[]);
   let selected = stored();
+  let trayInView = false;
 
   const titleOf = (name: string) => data.packs.find((pack) => pack.name === name)?.title ?? name;
+  const syncJump = () => {
+    jump.hidden = selected.length === 0 || trayInView;
+  };
 
   const show = () => {
     for (const box of boxes) box.checked = selected.includes(box.value);
     storeSelection(selected);
+    form.dataset.hasSelection = String(selected.length > 0);
     document.getElementById("install-empty")!.hidden = selected.length > 0;
     document.getElementById("install-full")!.hidden = selected.length === 0;
     const names = installNames(data, selected);
@@ -157,24 +208,38 @@ function picker(form: HTMLFormElement, data: PromptData) {
       chips.replaceChildren(
         ...names.map((name) => {
           const item = document.createElement("li");
-          item.className = "tray-chip";
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "tray-chip";
+          button.dataset.removePack = name;
+          button.setAttribute("aria-label", `Remove ${titleOf(name)}`);
           const text = document.createElement("span");
           text.textContent = titleOf(name);
-          const remove = document.createElement("button");
-          remove.type = "button";
-          remove.dataset.removePack = name;
-          remove.setAttribute("aria-label", `Remove ${titleOf(name)}`);
-          remove.textContent = "×";
-          item.append(text, remove);
+          const icon = document.createElement("span");
+          icon.className = "chip-x";
+          icon.setAttribute("aria-hidden", "true");
+          icon.innerHTML = uiIcons.close;
+          button.append(text, icon);
+          item.append(button);
           return item;
         }),
       );
     }
-    const jump = document.getElementById("install-jump")!;
-    jump.hidden = selected.length === 0;
     jump.textContent = `${count}. See the prompt`;
+    syncJump();
     showPrompt("install", installPrompt(data, selected), count);
   };
+
+  if (trayPrompt && "IntersectionObserver" in window) {
+    const observer = new IntersectionObserver(
+      (entries) => {
+        trayInView = entries.some((entry) => entry.isIntersecting);
+        syncJump();
+      },
+      { threshold: 0.15 },
+    );
+    observer.observe(trayPrompt);
+  }
 
   form.addEventListener("change", (event) => {
     const input = event.target as HTMLInputElement;
@@ -185,12 +250,21 @@ function picker(form: HTMLFormElement, data: PromptData) {
   chips?.addEventListener("click", (event) => {
     const button = (event.target as Element).closest<HTMLButtonElement>("button[data-remove-pack]");
     if (!button) return;
-    selected = toggleSelected(data, selected, button.dataset.removePack!);
+    const currentChips = [...chips.querySelectorAll<HTMLButtonElement>("button[data-remove-pack]")];
+    const index = currentChips.indexOf(button);
+    const removed = button.dataset.removePack!;
+    selected = toggleSelected(data, selected, removed);
     show();
+    const nextChips = [...chips.querySelectorAll<HTMLButtonElement>("button[data-remove-pack]")];
+    const target = nextChips[Math.min(index, nextChips.length - 1)] ?? document.getElementById(`pick-${removed}`) ?? boxes[0];
+    target?.focus();
   });
   clear?.addEventListener("click", () => {
+    const firstSelected = selected[0];
     selected = [];
     show();
+    const target = (firstSelected ? document.getElementById(`pick-${firstSelected}`) : null) ?? boxes.find((box) => !box.closest<HTMLElement>(".pack-card")?.hidden) ?? boxes[0];
+    target?.focus();
   });
   window.addEventListener("pageshow", (event) => {
     if (!event.persisted) return;
@@ -216,23 +290,34 @@ function addressedTarget() {
 const addressedStep = () => addressedTarget()?.closest<HTMLElement>("li.step") ?? document.querySelector<HTMLElement>("li.step");
 
 function copyButtons() {
+  const timers = new WeakMap<HTMLButtonElement, ReturnType<typeof setTimeout>>();
   document.addEventListener("click", async (event) => {
     const button = (event.target as Element).closest<HTMLButtonElement>("[data-copy]");
     if (!button) return;
-    const label = button.textContent!;
+    const original = (button.dataset.label ??= button.textContent!);
     const visit = stepVisits;
+    const targetId = button.dataset.copy!;
+    const status = document.getElementById(targetId.replace(/-text$/, "-status"));
+    const previous = timers.get(button);
+    if (previous) clearTimeout(previous);
     try {
-      await navigator.clipboard.writeText(document.getElementById(button.dataset.copy!)!.textContent!);
+      await navigator.clipboard.writeText(document.getElementById(targetId)!.textContent!);
       button.textContent = "Copied";
       button.classList.add("copied");
+      if (status) status.textContent = "Copied to clipboard";
       if (button.dataset.next && visit === stepVisits && addressedStep() === button.closest("li.step")) moveToStep(button.dataset.next);
     } catch {
       button.textContent = "Select the text and copy it";
+      if (status) status.textContent = "Copy failed. Select the text and copy it.";
     }
-    setTimeout(() => {
-      button.textContent = label;
-      button.classList.remove("copied");
-    }, 1600);
+    timers.set(
+      button,
+      setTimeout(() => {
+        button.textContent = original;
+        button.classList.remove("copied");
+        timers.delete(button);
+      }, 1600),
+    );
   });
 }
 
@@ -251,29 +336,39 @@ function linksFromDisk() {
 function startSteps(list: HTMLElement) {
   const steps = [...list.querySelectorAll<HTMLElement>(":scope > li.step")];
   const rail = [...document.querySelectorAll<HTMLAnchorElement>("#step-rail a[data-rail]")];
+  let downloaded = false;
   const show = () => {
     const open = steps.indexOf(addressedStep()!);
     const target = addressedTarget();
+    const isLinux = target?.id === "linux";
     if (target instanceof HTMLDetailsElement) target.open = true;
+    const skippedMac = open > 0 && isLinux && !downloaded;
     steps.forEach((step, index) => {
       if (index === open && (step.hidden || step.classList.contains("done"))) stepVisits++;
       step.hidden = index > open;
       step.classList.toggle("done", index < open);
+      if (index === 0) step.dataset.skipped = String(skippedMac);
       if (index !== open) for (const video of step.querySelectorAll("video")) video.pause();
     });
     rail.forEach((item, index) => {
-      const state = index < open ? "done" : index === open ? "active" : "upcoming";
+      const state = index < open ? (index === 0 && skippedMac ? "skipped" : "done") : index === open ? "active" : "upcoming";
       item.dataset.state = state;
-      item.setAttribute("aria-current", state === "active" ? "step" : "false");
-      const badge = item.querySelector(".rail-num");
-      if (badge) badge.textContent = state === "done" ? "✓" : String(index + 1);
+      if (state === "active") item.setAttribute("aria-current", "step");
+      else item.removeAttribute("aria-current");
+      if (item.dataset.optional !== "true") {
+        const badge = item.querySelector(".rail-num");
+        if (badge) badge.textContent = state === "done" ? "✓" : state === "skipped" ? "—" : String(index + 1);
+      }
     });
     return steps[open]!;
   };
   list.addEventListener("click", (event) => {
     const control = (event.target as Element).closest<HTMLElement>('[data-next]:not([data-copy]), a[href^="#"]');
     const plain = event.button === 0 && !(event.ctrlKey || event.metaKey || event.shiftKey || event.altKey);
-    if (control && plain) moveToStep(control.dataset.next ?? control.getAttribute("href")!.slice(1));
+    if (control && plain) {
+      if (control.closest("#download") && control.getAttribute("href") !== "#linux") downloaded = true;
+      moveToStep(control.dataset.next ?? control.getAttribute("href")!.slice(1));
+    }
   });
   document.getElementById("step-rail")?.addEventListener("click", (event) => {
     const link = (event.target as Element).closest<HTMLAnchorElement>('a[href^="#"]');
@@ -321,14 +416,29 @@ function player(dialog: HTMLDialogElement) {
 
 function chapters(video: HTMLVideoElement) {
   const buttons = [...document.querySelectorAll<HTMLButtonElement>("button[data-seek]")];
+  const markCurrent = (active?: HTMLButtonElement) => {
+    for (const button of buttons) {
+      if (button === active) button.setAttribute("aria-current", "true");
+      else button.removeAttribute("aria-current");
+    }
+  };
   for (const button of buttons)
     button.addEventListener("click", () => {
-      video.currentTime = Number(button.dataset.seek);
-      video.play().catch(() => {});
+      const target = Number(button.dataset.seek);
+      markCurrent(button);
+      const jump = () => {
+        video.currentTime = target;
+        video.play().catch(() => {});
+      };
+      if (video.readyState >= 1) jump();
+      else {
+        video.addEventListener("loadedmetadata", jump, { once: true });
+        video.load();
+      }
     });
   video.addEventListener("timeupdate", () => {
     const current = buttons.filter((button) => Number(button.dataset.seek) <= video.currentTime + 0.05).at(-1);
-    for (const button of buttons) button.setAttribute("aria-current", String(button === current));
+    markCurrent(current);
   });
 }
 

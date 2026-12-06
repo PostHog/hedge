@@ -78,7 +78,7 @@ export const scenes = {
       art: hog("builder-hog-03"),
       title: "Ready PR",
       says: "ready for your merge",
-      detail: "You get a clean summary, the merge risk, and the proofs — ready for your merge word.",
+      detail: "You get a clear summary, the merge risk, and the proofs. You decide when to merge.",
       pack: "pull-requests",
       packLabel: "Quality gates pack",
     },

@@ -7,12 +7,17 @@ export const t3Link = (prompt: string) => `https://app.t3.codes/new?prompt=${enc
 const pickLine = /^(- [^:]+: |Add th(?:is|ese) Hedge packs? to my setup with me: )(.*)$/;
 const commandLine = /^( +)(hedge packs --add .*)$/;
 
+const urlToken = /https?:\/\/[^\s]+/g;
+
+const wrapUrls = (text: string) =>
+  esc(text).replace(urlToken, (url) => url.replace(/^(https?:\/\/)(.*)$/, (_, scheme: string, rest: string) => `${scheme}${rest.replaceAll("/", "/<wbr>")}`));
+
 export function promptHtml(text: string, before: string[] = []) {
   return text
     .split("\n")
     .map((line) => {
       const parts = line.match(pickLine) ?? line.match(commandLine);
-      const body = parts ? `${esc(parts[1])}<span class="tok">${esc(parts[2])}</span>` : esc(line);
+      const body = parts ? `${wrapUrls(parts[1]!) }<span class="tok">${wrapUrls(parts[2]!)}</span>` : wrapUrls(line);
       return before.length && !before.includes(line) ? `<span class="fresh">${body}</span>` : body;
     })
     .join("\n");
