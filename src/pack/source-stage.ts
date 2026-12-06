@@ -29,7 +29,7 @@ export function verifiedManifestPath(cacheRoot: string, repoKey: string, commitS
 
 const passedEnv = ["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "SSH_AUTH_SOCK", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR"];
 
-function quarantineEnv(base: Record<string, string | undefined>) {
+function quarantineEnv(base: Env) {
   const passed = Object.fromEntries(passedEnv.flatMap((name) => (base[name] === undefined ? [] : [[name, base[name]]])));
   return {
     ...withoutRepoEnv(passed),
@@ -47,28 +47,39 @@ function quarantineEnv(base: Record<string, string | undefined>) {
 const quarantineConfig = ["core.hooksPath=/dev/null", "core.fsmonitor=false", "protocol.file.allow=never", "filter.lfs.smudge=", "filter.lfs.process=", "gc.auto=0", "maintenance.auto=false"].flatMap((setting) => ["-c", setting]);
 
 type Git = (...args: string[]) => Promise<Uint8Array>;
+type Env = Record<string, string | undefined>;
 
-function quarantinedGit(bareDir: string, env: Record<string, string | undefined>, timeoutMs: number): Git {
-  return async (...args) => {
-    const child = Bun.spawn(["git", ...quarantineConfig, "-C", bareDir, ...args], { stdin: "ignore", stdout: "pipe", stderr: "pipe", env, timeout: timeoutMs });
-    const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).bytes(), new Response(child.stderr).text()]);
-    if (child.signalCode) throw new Error(`git ${args[0]} timed out after ${timeoutMs / 1000} seconds`);
-    if (code !== 0) throw new Error(`git ${args[0]} failed: ${stderr.trim().split("\n").at(-1) ?? ""}`);
-    return stdout;
-  };
+async function runGit(dir: string, env: Env, timeoutMs: number, args: string[]) {
+  const child = Bun.spawn(["git", ...quarantineConfig, "-C", dir, ...args], { stdin: "ignore", stdout: "pipe", stderr: "pipe", env, timeout: timeoutMs });
+  const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).bytes(), new Response(child.stderr).text()]);
+  if (child.signalCode) throw new Error(`git ${args[0]} timed out after ${timeoutMs / 1000} seconds`);
+  if (code !== 0) throw new Error(`git ${args[0]} failed: ${stderr.trim().split("\n").at(-1) ?? ""}`);
+  return { stdout, stderr };
+}
+
+function quarantinedGit(dir: string, env: Env, timeoutMs: number): Git {
+  return async (...args) => (await runGit(dir, env, timeoutMs, args)).stdout;
 }
 
 const refName = /^[A-Za-z0-9_][A-Za-z0-9._/-]*$/;
 const isRefName = (ref: string) => refName.test(ref) && !ref.includes("..") && !ref.includes("//") && !ref.endsWith("/") && !ref.endsWith(".lock");
 const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
+const receivedPacket = /packet:\s+(?:git|ls-remote)< (.*)$/;
+const filterCapability = /(?:^|[^A-Za-z0-9_/.-])filter(?:[\s=]|$)/;
 
-async function resolveRef(git: Git, url: string, ref: string) {
-  const listed = new Map(text(await git("ls-remote", "--", url, ref, `${ref}^{}`)).split("\n").filter(Boolean).map((line) => {
+async function advertisement(dir: string, env: Env, timeoutMs: number, url: string, ref: string) {
+  const { stdout, stderr } = await runGit(dir, { ...env, GIT_TRACE_PACKET: "1" }, timeoutMs, ["ls-remote", "--", url, ref, `${ref}^{}`]);
+  const refs = new Map(text(stdout).split("\n").filter(Boolean).map((line) => {
     const [sha, name] = line.split("\t");
     return [name!, sha!.toLowerCase()] as const;
   }));
+  const filters = stderr.split("\n").some((line) => filterCapability.test(line.match(receivedPacket)?.[1] ?? ""));
+  return { refs, filters };
+}
+
+function resolveRef(refs: Map<string, string>, ref: string) {
   const candidates = ref === "HEAD" || ref.startsWith("refs/") ? [`${ref}^{}`, ref] : [`refs/heads/${ref}`, `refs/tags/${ref}^{}`, `refs/tags/${ref}`];
-  const found = candidates.map((name) => listed.get(name)).find((sha) => sha !== undefined);
+  const found = candidates.map((name) => refs.get(name)).find((sha) => sha !== undefined);
   if (!found || !isFullCommitSha(found)) throw new Error(`the remote has no ref ${ref}`);
   return found;
 }
@@ -102,7 +113,7 @@ async function fetchedBlobsOrRefusal(git: Git, url: string, commitSha: string): 
   const layout = parseTree(await git("ls-tree", "-r", "-z", commitSha));
   const layoutProblems = [...layout.problems, ...validateTreeLayout(layout.entries)];
   if (layoutProblems.length) return { refused: layoutProblems };
-  await git(...fetchFlags, `--filter=blob:limit=${sourceLimits.imageBytes}`, "--", url, commitSha);
+  await git(...fetchFlags, `--filter=blob:limit=${sourceLimits.imageBytes + 1}`, "--", url, commitSha);
   const missing = new Set(text(await git("rev-list", "--objects", "--missing=print", commitSha)).split("\n").filter((line) => line.startsWith("?")).map((line) => line.slice(1).trim()));
   const oversized = layout.entries.filter((entry) => missing.has(entry.oid)).map((entry) => `${entry.path} is over the 512 KB fetch limit`);
   if (oversized.length) return { refused: oversized };
@@ -125,9 +136,10 @@ export async function quarantinedFetch(repo: string, ref: string | undefined, te
     const timeoutMs = options.timeoutMs ?? 120_000;
     await mkdir(join(quarantine, "resolve.git"), { mode: 0o700 });
     await mkdir(join(quarantine, "source.git"), { mode: 0o700 });
-    const resolver = quarantinedGit(join(quarantine, "resolve.git"), env, timeoutMs);
-    await resolver("init", "-q", "--bare");
-    const commitSha = isFullCommitSha(wanted) ? wanted.toLowerCase() : await resolveRef(resolver, remote.url, wanted);
+    await quarantinedGit(join(quarantine, "resolve.git"), env, timeoutMs)("init", "-q", "--bare");
+    const advertised = await advertisement(join(quarantine, "resolve.git"), env, timeoutMs, remote.url, isFullCommitSha(wanted) ? "HEAD" : wanted);
+    if (!advertised.filters) throw new Error(`${remote.url} does not offer partial fetches, so Hedge cannot bound what it downloads`);
+    const commitSha = isFullCommitSha(wanted) ? wanted.toLowerCase() : resolveRef(advertised.refs, wanted);
     const bareDir = join(quarantine, "source.git");
     const git = quarantinedGit(bareDir, env, timeoutMs);
     await git("init", "-q", "--bare", `--object-format=${commitSha.length === 64 ? "sha256" : "sha1"}`);

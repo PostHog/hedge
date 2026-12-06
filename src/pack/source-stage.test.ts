@@ -14,7 +14,7 @@ const repoKey = "github:example/tools";
 
 type Served = { url: string; env: Record<string, string | undefined>; work: string };
 
-function served(files: Record<string, string | Uint8Array>, { executable = [] as string[], links = {} as Record<string, string>, gitlinks = [] as string[], objectFormat = "sha1" } = {}): Served {
+function served(files: Record<string, string | Uint8Array>, { executable = [] as string[], links = {} as Record<string, string>, gitlinks = [] as string[], objectFormat = "sha1", filters = true } = {}): Served {
   const root = temp.make();
   const work = join(root, "work");
   mkdirSync(work);
@@ -31,7 +31,7 @@ function served(files: Record<string, string | Uint8Array>, { executable = [] as
   const user = "git";
   git(root, "clone", "-q", "--bare", work, join(root, "github.com", user, "example/tools.git"));
   const ssh = join(root, "ssh");
-  writeFileSync(ssh, `#!/bin/sh\ncase "$1" in *@github.com) ;; *) exit 255;; esac\ncd "${join(root, "github.com")}/\${1%@*}" || exit 128\nexec sh -c "git -c uploadpack.allowFilter=true \${2#git-}"\n`, { mode: 0o755 });
+  writeFileSync(ssh, `#!/bin/sh\ncase "$1" in *@github.com) ;; *) exit 255;; esac\ncd "${join(root, "github.com")}/\${1%@*}" || exit 128\nexec sh -c "git -c uploadpack.allowFilter=${filters} \${2#git-}"\n`, { mode: 0o755 });
   return { url: `${user}@github.com:example/tools.git`, env: { PATH: process.env.PATH, HOME: root, GIT_SSH_COMMAND: ssh, GIT_SSH_VARIANT: "simple" }, work };
 }
 
@@ -104,6 +104,22 @@ describe("quarantined fetch", () => {
     const source = served({ "skills/jot/SKILL.md": "x\n", "skills/jot/big.png": new Uint8Array(600 * 1024).fill(7) });
     const quarantine = temp.make();
     expect(await quarantinedFetch(source.url, undefined, quarantine, { env: source.env })).toEqual({ outcome: "refused", reasons: ["skills/jot/big.png is over the 512 KB fetch limit"] });
+    expect(readdirSync(quarantine)).toEqual([]);
+  });
+
+  test("a blob exactly at the image limit is transferred", async () => {
+    const source = served({ "skills/jot/SKILL.md": "x\n", "skills/jot/big.png": new Uint8Array(512 * 1024).fill(7) });
+    const entries = fetched(await quarantinedFetch(source.url, undefined, temp.make(), { env: source.env })).entries;
+    expect(entries.find((entry) => entry.path === "skills/jot/big.png")?.bytes.length).toBe(512 * 1024);
+  });
+
+  test("a remote that does not offer partial fetches fails before any object is transferred", async () => {
+    const source = served({ "skills/jot/SKILL.md": "x\n" }, { filters: false });
+    const head = git(source.work, "rev-parse", "HEAD");
+    const quarantine = temp.make();
+    for (const ref of [undefined, head]) {
+      expect(await quarantinedFetch(source.url, ref, quarantine, { env: source.env })).toMatchObject({ outcome: "failed", error: expect.stringContaining("partial fetches") });
+    }
     expect(readdirSync(quarantine)).toEqual([]);
   });
 

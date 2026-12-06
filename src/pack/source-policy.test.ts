@@ -59,8 +59,8 @@ function png(width: number, height: number, { animated = false, trailing = [] as
   ]);
 }
 
-function gif(width: number, height: number, frames: number) {
-  const frame = [0x21, 0xf9, 0x04, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x2c, ...le16(0), ...le16(0), ...le16(width), ...le16(height), 0x00, 0x02, 0x02, 0x44, 0x01, 0x00];
+function gif(width: number, height: number, frames: number, at = { left: 0, top: 0, width, height }) {
+  const frame = [0x21, 0xf9, 0x04, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x2c, ...le16(at.left), ...le16(at.top), ...le16(at.width), ...le16(at.height), 0x00, 0x02, 0x02, 0x44, 0x01, 0x00];
   return new Uint8Array([...ascii("GIF89a"), ...le16(width), ...le16(height), 0x80, 0x00, 0x00, 0, 0, 0, 255, 255, 255, ...Array.from({ length: frames }, () => frame).flat(), 0x3b]);
 }
 
@@ -169,6 +169,11 @@ describe("tree entries", () => {
       [[entry("skills/jot/skill.md")], "SKILL.md exactly"],
       [[entry("packs/tools/Pack.json")], "pack.json exactly"],
       [[entry("notes/café.md")], "characters"],
+      [[entry("Packs/tools/pack.json")], "spell Packs as packs"],
+      [[entry("SKILLS/jot/SKILL.md")], "spell SKILLS as skills"],
+      [[entry("packs/tools/Commands/run.ts")], "spell Commands as commands"],
+      [[entry(`docs/${"a".repeat(250)}.md`)], "255 characters"],
+      [[entry(`${"d/".repeat(16)}x.md`)], "16 folders"],
     ];
     for (const [entries, reason] of cases) expect(validateTreeEntries(entries).join("\n")).toContain(reason);
   });
@@ -176,7 +181,7 @@ describe("tree entries", () => {
   test("size caps refuse before any byte is read", () => {
     expect(validateTreeEntries([entry("big.md", "100644", 64 * 1024 + 1)]).join()).toContain("64 KB");
     expect(validateTreeEntries([entry("big.png", "100644", 512 * 1024 + 1)]).join()).toContain("512 KB");
-    expect(validateTreeEntries(Array.from({ length: 201 }, (_, index) => entry(`f${index}.md`))).join()).toContain("200 files");
+    expect(validateTreeEntries(Array.from({ length: 201 }, (_, index) => entry(`f${index}.md`)))).toEqual(["the source has 201 files, over the limit of 200 files"]);
     expect(validateTreeEntries(Array.from({ length: 11 }, (_, index) => entry(`i${index}.png`))).join()).toContain("10 images");
     expect(validateTreeEntries(Array.from({ length: 5 }, (_, index) => entry(`i${index}.png`, "100644", 500 * 1024))).join()).toContain("2 MB");
     expect(validateTreeEntries(Array.from({ length: 24 }, (_, index) => entry(`t${index}.md`, "100644", 64 * 1024))).join()).toContain("1500 KB");
@@ -268,6 +273,8 @@ describe("static inspection", () => {
       [[pack("tools", { codexRules: [{ path: "rules/x.rules" }] })], "rules/x.rules"],
       [[pack("tools", { workflows: [{ id: "w", name: "W", sentence: "Works.", default: true, instructions: "w.md" }] })], "w.md"],
       [[pack("tools", { skills: ["skills/none"] }), text("packs/tools/skills/none/notes.md", "x")], "skills/none"],
+      [[pack("tools", { instructions: "payload.png" }), binary("packs/tools/payload.png", png(1, 1))], "payload.png is not a text file"],
+      [[pack("tools", { guides: [{ guide: "tools", path: "guide.gif" }] }), binary("packs/tools/guide.gif", gif(1, 1, 1))], "guide.gif is not a text file"],
     ];
     for (const [files, reason] of cases) expect(refusedFor(inspectStaticSource(files))).toContain(reason);
   });
@@ -288,6 +295,9 @@ describe("static inspection", () => {
     const linked = ok(inspectStaticSource([pack("notes", { skills: ["agent-skills:review"], settings: [{ key: "notes.style", question: "Which style?", type: "string" }] })]));
     expect(linked.card.linkedSkills).toEqual(["agent-skills:review"]);
     expect(linked.card.capability).toBe("content-only");
+    const both = ok(inspectStaticSource([pack("notes", { skills: ["skills/jot"] }), skill("packs/notes/skills/jot/SKILL.md"), skill("skills/review/SKILL.md")], { existingSkills: new Set(["review"]) }));
+    expect(both.card.offeredSkills).toEqual(["jot", "review"]);
+    expect(both.card.skillCollisions).toEqual(["review"]);
   });
 
   test("a script in a skills-only repository makes it executable", () => {
@@ -365,6 +375,9 @@ describe("static inspection", () => {
         ["zero.png", png(0, 4)],
         ["png.gif", png(4, 4)],
         ["cut.gif", gif(4, 4, 1).slice(0, 20)],
+        ["frame.gif", gif(1, 1, 1, { left: 0, top: 0, width: 3000, height: 2000 })],
+        ["shifted.gif", gif(4, 4, 1, { left: 2, top: 0, width: 4, height: 4 })],
+        ["empty.gif", gif(4, 4, 1, { left: 0, top: 0, width: 0, height: 4 })],
         ["text.webp", encode("RIFF....WEBP")],
         ["nosof.jpg", new Uint8Array([0xff, 0xd8, 0xff, 0xd9])],
         ["nopixels.png", png(4, 4, { pixels: false })],

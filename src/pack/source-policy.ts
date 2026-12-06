@@ -93,6 +93,9 @@ const contentOnlyFields = new Set(["schema", "name", "title", "summary", "day", 
 const hookEvent = /^[A-Za-z][A-Za-z0-9]*$/;
 const pathSegment = /^[A-Za-z0-9._@+,=~()-]+(?: [A-Za-z0-9._@+,=~()-]+)*$/;
 
+const maxPathLength = 255;
+const maxPathDepth = 16;
+
 function pathProblem(path: string): string | undefined {
   const shown = JSON.stringify(path);
   if (path === "") return "an empty path";
@@ -102,6 +105,7 @@ function pathProblem(path: string): string | undefined {
   const segments = path.split("/");
   if (segments.some((segment) => segment === "" || segment === "." || segment === "..")) return `${shown} is not a normalized relative path`;
   if (segments.some((segment) => segment.toLowerCase() === ".git")) return `${shown} has a .git segment`;
+  if (path.length > maxPathLength || segments.length > maxPathDepth) return `${shown} is longer than ${maxPathLength} characters or deeper than ${maxPathDepth} folders`;
   if (!segments.every((segment) => pathSegment.test(segment))) return `${shown} has characters outside letters, digits, and . _ @ + , = ~ ( ) - and single spaces`;
   return undefined;
 }
@@ -133,23 +137,28 @@ function modeProblem(entry: Omit<TreeEntry, "size">) {
   return `${entry.path} has mode ${entry.mode}, ${kind}: only regular files (100644, 100755) are allowed`;
 }
 
+const reservedNames = new Map(["packs", "skills", "commands", "pack.json", "SKILL.md"].map((name) => [name.toLowerCase(), name]));
+
 function nameProblem(path: string) {
-  const name = basename(path);
-  const lower = name.toLowerCase();
-  if (path.toLowerCase().startsWith("packs/") && lower === "pack.ts") return `${path} is a pack.ts: third-party packs use pack.json only`;
-  if (lower === "pack.json" && name !== "pack.json") return `${path} must be named pack.json exactly`;
-  if (lower === "skill.md" && name !== "SKILL.md") return `${path} must be named SKILL.md exactly`;
+  if (path.toLowerCase().startsWith("packs/") && basename(path).toLowerCase() === "pack.ts") return `${path} is a pack.ts: third-party packs use pack.json only`;
+  for (const segment of path.split("/")) {
+    const reserved = reservedNames.get(segment.toLowerCase());
+    if (reserved !== undefined && segment !== reserved) return `${path} must spell ${segment} as ${reserved} exactly`;
+  }
   return undefined;
 }
 
 export function validateTreeLayout(entries: ReadonlyArray<Omit<TreeEntry, "size">>): string[] {
+  if (entries.length > sourceLimits.files) return [`the source has ${entries.length} files, over the limit of ${sourceLimits.files} files`];
   const problems: string[] = [];
-  if (entries.length > sourceLimits.files) problems.push(`the source has ${entries.length} files, over the limit of ${sourceLimits.files} files`);
   const files = new Map<string, string>();
   const folders = new Map<string, string>();
   for (const entry of entries) {
     const problem = pathProblem(entry.path) ?? modeProblem(entry) ?? nameProblem(entry.path);
-    if (problem) problems.push(problem);
+    if (problem) {
+      problems.push(problem);
+      continue;
+    }
     const folded = entry.path.toLowerCase();
     const other = files.get(folded);
     if (other !== undefined) problems.push(`${entry.path} collides with ${other}`);
@@ -247,6 +256,8 @@ function gifSize(bytes: Bytes): Dimensions {
     } else if (block === 0x2c) {
       images += 1;
       need(at + 11 <= bytes.length, "has a cut-off GIF image");
+      const [left, top, width, height] = [le16(bytes, at + 1), le16(bytes, at + 3), le16(bytes, at + 5), le16(bytes, at + 7)];
+      need(width > 0 && height > 0 && left + width <= size.width && top + height <= size.height, "has a frame outside its screen");
       at = gifSubBlocks(bytes, at + 10 + colorTable(bytes[at + 9]!) + 1);
     } else need(false, "has an unknown GIF block");
   }
@@ -402,7 +413,7 @@ function checkManifest(name: string, file: TextFile, paths: ReadonlySet<string>)
   }
   const referenced = [manifest.instructions, ...(manifest.guides ?? []).map((guide) => guide.path), ...(manifest.codexRules ?? []).map((rule) => rule.path), ...(manifest.workflows ?? []).map((workflow) => workflow.instructions)];
   for (const path of referenced) {
-    if (path !== undefined && (pathProblem(path) || !paths.has(`${root}${path}`))) problems.push(`${file.path}: ${path} is not a file of the pack`);
+    if (path !== undefined && (pathProblem(path) || isImagePath(path) || !paths.has(`${root}${path}`))) problems.push(`${file.path}: ${path} is not a text file of the pack`);
   }
   for (const path of manifest.skills ?? []) {
     if (!path.includes(":") && (pathProblem(path) || !paths.has(`${root}${path}/SKILL.md`))) problems.push(`${file.path}: the skill ${path} has no SKILL.md in the pack`);
@@ -521,11 +532,11 @@ function releasedSkills(paths: string[]) {
   });
 }
 
-function capabilityCard(files: SourceFile[], texts: TextFile[], packs: PackManifest[], layout: SourceLayout, options: InspectOptions): CapabilityCard {
+function capabilityCard(files: SourceFile[], texts: TextFile[], packs: PackManifest[], options: InspectOptions): CapabilityCard {
   const items = (pick: (manifest: PackManifest) => Array<{ id: string }> | undefined) => packs.flatMap((manifest) => (pick(manifest) ?? []).map((item) => ({ pack: manifest.name, id: item.id })));
   const filesTargets = packs.flatMap((manifest) => (manifest.files ?? []).map((item) => ({ pack: manifest.name, path: item.path, target: item.target })));
   const commandFiles = files.map((file) => file.path).filter((path) => /^packs\/[^/]+\/commands\/[^/]+\.ts$/.test(path) && !path.endsWith(".test.ts"));
-  const offered = layout === "pack" ? packs.flatMap(packSkills) : releasedSkills(files.map((file) => file.path));
+  const offered = [...packs.flatMap(packSkills), ...releasedSkills(files.map((file) => file.path))];
   const offeredSkills = [...new Set(offered)].sort();
   const skillTexts = texts.filter((file) => basename(file.path) === "SKILL.md");
   const contentOnly = files.every((file) => file.mode === "100644" && isContentFile(file.path)) && packs.every((manifest) => Object.keys(manifest).every((field) => contentOnlyFields.has(field)));
@@ -569,7 +580,7 @@ export function inspectStaticSource(input: ReadonlyArray<SourceFile>, options: I
   if ("problems" in layout) return { outcome: "refused", reasons: layout.problems };
   const chunks = chunk(files.map((file) => ({ path: file.path, size: file.bytes.length, image: isImagePath(file.path) })));
   if (chunks.length > sourceLimits.chunks) return { outcome: "refused", reasons: [`the source needs ${chunks.length} audit chunks, over the limit of 10 chunks`] };
-  const card = capabilityCard(files, textFiles, layout.packs, layout.layout, options);
+  const card = capabilityCard(files, textFiles, layout.packs, options);
   return { outcome: "ok", card, chunks, packs: layout.packs, textFiles, imageFiles, layout: layout.layout };
 }
 
