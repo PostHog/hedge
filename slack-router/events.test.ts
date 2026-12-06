@@ -108,6 +108,21 @@ describe("routing Slack's events to hubs", () => {
     expect((await hub.next()) as unknown).toMatchObject({ id: later.event_id });
   });
 
+  test("a wall-clock jump of two hours neither forgets an event the router saw nor ends its claim", async () => {
+    const one = await router();
+    const { hub } = await connectPairedHub(one, { team: "T0000000001", user: "U0000000001" });
+    const envelope = reactionAdded("T0000000001", "U0000000001");
+    await one.slack.send(envelope);
+    expect((await hub.next()) as unknown).toMatchObject({ id: envelope.event_id });
+    one.clock.time += 2 * 60 * 60_000;
+    expect((await one.slack.send(envelope)).status).toBe(200);
+    const later = reactionAdded("T0000000001", "U0000000001");
+    await one.slack.send(later);
+    expect((await hub.next()) as unknown).toMatchObject({ id: later.event_id });
+    hub.claim(envelope.event_id);
+    expect(await hub.nextOf("claimed")).toMatchObject({ id: envelope.event_id, granted: true });
+  });
+
   test("an event for a person with no hub is dropped, and a hub that pairs later never gets it", async () => {
     const one = await router();
     const early = reactionAdded("T0000000001", "U0000000001");
@@ -140,7 +155,7 @@ describe("starting the router", () => {
   type Overrides = Partial<{ signingSecret: string; credentialKey: string }>;
   const options = (overrides: Overrides) => {
     const clock = testClock(Date.parse("2026-12-05T10:00:00Z"));
-    return { signingSecret: ["test", "signing", "secret"].join("-"), credentialKey: ["test", "credential", "key", "of", "enough", "length"].join("-"), slackApp, allow, databaseUrl: ":memory:", now: clock.now, monotonic: clock.monotonic, every: clock.every, log: () => {}, ...overrides };
+    return { signingSecret: ["test", "signing", "secret"].join("-"), credentialKey: ["test", "credential", "key", "of", "enough", "length"].join("-"), slackApp, botToken: "", allow, databaseUrl: ":memory:", now: clock.now, monotonic: clock.monotonic, every: clock.every, log: () => {}, ...overrides };
   };
 
   test("an empty signing secret stops the start", async () => {

@@ -6,6 +6,7 @@ export const storeDeadlineMs = 5_000;
 export const markLifetimeMs = 25 * 60 * 60_000;
 
 export type MarkPlace = { channel: string; ts: string; threadTs: string | null };
+export type WriteMark = MarkPlace & { visibleReplies: boolean; expiresAt: number };
 export type After = (ms: number, run: () => void) => () => void;
 type StoreOptions = { now: () => number; after: After; counts: Counts };
 type Claim = "inserted" | "held" | "refused";
@@ -126,6 +127,19 @@ export async function openStore(url: string, { now, after, counts }: StoreOption
           AND marks.expires_at > CAST(${now()} AS BIGINT)
           AND user_settings.min_generation <= CAST(${generation} AS BIGINT)`;
       return mark !== undefined && Number(mark.generation) === generation ? "held" : "refused";
+    },
+    async writeMark({ team, user }: Person, generation: number, id: string): Promise<WriteMark | undefined> {
+      const [mark] = await sql<{ channel: string; ts: string; thread_ts: string | null; visible_replies: unknown; expires_at: unknown }[]>`
+        SELECT marks.channel, marks.ts, marks.thread_ts, user_settings.visible_replies, marks.expires_at FROM marks
+        JOIN user_settings ON user_settings.team = marks.team AND user_settings.user_id = marks.user_id
+        WHERE marks.id = ${id} AND marks.team = ${team} AND marks.user_id = ${user}
+          AND marks.generation = CAST(${generation} AS BIGINT)
+          AND marks.expires_at > CAST(${now()} AS BIGINT)
+          AND user_settings.min_generation <= CAST(${generation} AS BIGINT)`;
+      return mark && { channel: mark.channel, ts: mark.ts, threadTs: mark.thread_ts, visibleReplies: Number(mark.visible_replies) === 1, expiresAt: Number(mark.expires_at) };
+    },
+    async resolveThread({ team, user }: Person, id: string, threadTs: string) {
+      await sql`UPDATE marks SET thread_ts = ${threadTs} WHERE id = ${id} AND team = ${team} AND user_id = ${user} AND thread_ts IS NULL`;
     },
     sweep() {
       if (sweeping) return Promise.resolve();

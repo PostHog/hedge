@@ -1,5 +1,6 @@
 import { minimumCredentialKeyLength, realEvery, startRouter } from "./router.ts";
 import { isDatabaseUrl } from "./store.ts";
+import { isDnsHostname } from "./slack-text.ts";
 
 const names = {
   signingSecret: "SLACK_SIGNING_SECRET",
@@ -10,11 +11,17 @@ const names = {
   allowedTeam: "HEDGE_ROUTER_ALLOWED_TEAM",
   allowedUsers: "HEDGE_ROUTER_ALLOWED_USERS",
   databaseUrl: "DATABASE_URL",
+  botToken: "SLACK_BOT_TOKEN",
 } as const;
 
 type Env = Record<string, string | undefined>;
 
 const isHttpsUrl = (value: string) => URL.parse(value)?.protocol === "https:";
+const isLoopbackHost = (host: string) => host === "localhost" || host === "[::1]" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host);
+const isSlackApiUrl = (value: string) => {
+  const url = URL.parse(value);
+  return url?.protocol === "https:" || (url?.protocol === "http:" && isLoopbackHost(url.hostname));
+};
 const isHeaderName = (value: string) => /^[!#$%&'*+\-.^_`|~0-9a-z]+$/i.test(value);
 
 function readSettings(env: Env) {
@@ -28,6 +35,13 @@ function readSettings(env: Env) {
   if (!isDatabaseUrl(value("databaseUrl"))) return { problem: `${names.databaseUrl} must start with postgres://, postgresql:// or sqlite://, or be :memory:` };
   const port = Number(env.PORT?.trim() || 8080);
   if (!Number.isInteger(port) || port < 0 || port > 65_535) return { problem: "PORT must be a port number" };
+  if (!value("botToken").startsWith("xoxb-")) return { problem: `${names.botToken} must be a bot token that starts with xoxb-` };
+  const visibleReplies = env.HEDGE_ROUTER_ALLOW_VISIBLE_REPLIES?.trim() || "false";
+  if (visibleReplies !== "true" && visibleReplies !== "false") return { problem: "HEDGE_ROUTER_ALLOW_VISIBLE_REPLIES must be true or false" };
+  const linkHosts = (env.HEDGE_ROUTER_ALLOWED_LINK_HOSTS ?? "").split(",").map((host) => host.trim().toLowerCase()).filter((host) => host !== "");
+  if (!linkHosts.every(isDnsHostname)) return { problem: "HEDGE_ROUTER_ALLOWED_LINK_HOSTS must list DNS host names, separated by commas" };
+  const slackBotApi = env.HEDGE_ROUTER_SLACK_API_URL?.trim().replace(/\/?$/, "/") || undefined;
+  if (slackBotApi && !isSlackApiUrl(slackBotApi)) return { problem: "HEDGE_ROUTER_SLACK_API_URL must be an https URL, or http to a loopback address" };
   const clientAddressHeader = env.HEDGE_ROUTER_CLIENT_ADDRESS_HEADER?.trim() || undefined;
   if (clientAddressHeader && !isHeaderName(clientAddressHeader)) return { problem: "HEDGE_ROUTER_CLIENT_ADDRESS_HEADER must be a header name" };
   return {
@@ -35,6 +49,10 @@ function readSettings(env: Env) {
       signingSecret: value("signingSecret"),
       credentialKey: value("credentialKey"),
       slackApp: { clientId: value("clientId"), clientSecret: value("clientSecret"), redirectUri: value("redirectUri") },
+      slackBotApi,
+      botToken: value("botToken"),
+      allowVisibleReplies: visibleReplies === "true",
+      linkHosts,
       allow: { team: value("allowedTeam"), users: allowedUsers },
       databaseUrl: value("databaseUrl"),
       hostname: env.HOST?.trim() || "0.0.0.0",

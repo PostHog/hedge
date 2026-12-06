@@ -7,7 +7,7 @@ export const slackEvents = { bot: ["app_mention"], user: ["reaction_added"] };
 const routedTypes = new Set([...slackEvents.bot, ...slackEvents.user]);
 const dedupeMs = 60 * 60_000;
 
-type EventsOptions = { signingSecret: string; team: string; now: () => number; counts: Counts; routes: ReturnType<typeof createRoutes> };
+type EventsOptions = { signingSecret: string; team: string; now: () => number; monotonic: () => number; counts: Counts; routes: ReturnType<typeof createRoutes> };
 type Delivered = MarkPlace & { receivedAt: number };
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -29,10 +29,10 @@ function parseJson(body: string): unknown {
   }
 }
 
-export function createSlackEvents({ signingSecret, team: allowedTeam, now, counts, routes }: EventsOptions) {
+export function createSlackEvents({ signingSecret, team: allowedTeam, now, monotonic, counts, routes }: EventsOptions) {
   const seen = new Map<string, number>();
   const delivered = new Map<string, Delivered>();
-  const isOld = (receivedAt: number) => now() - receivedAt >= dedupeMs;
+  const isOld = (receivedAt: number) => monotonic() - receivedAt >= dedupeMs;
   const forgetOld = () => {
     for (const [id, receivedAt] of seen) {
       if (!isOld(receivedAt)) break;
@@ -46,7 +46,7 @@ export function createSlackEvents({ signingSecret, team: allowedTeam, now, count
   const isDuplicate = (id: string) => {
     forgetOld();
     if (seen.has(id)) return true;
-    seen.set(id, now());
+    seen.set(id, monotonic());
     return false;
   };
   const receive = (envelope: Record<string, unknown>, isRetry: boolean) => {
@@ -58,7 +58,7 @@ export function createSlackEvents({ signingSecret, team: allowedTeam, now, count
     if (!routedTypes.has(event.type) || !isText(event.user)) return;
     const place = placeOf(event);
     const kept = routes.deliver(event.user, { type: "event", id, team, event });
-    if (kept && place) delivered.set(eventKey({ team, user: event.user }, id), { ...place, receivedAt: now() });
+    if (kept && place) delivered.set(eventKey({ team, user: event.user }, id), { ...place, receivedAt: monotonic() });
   };
 
   return {
