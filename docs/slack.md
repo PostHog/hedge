@@ -86,8 +86,13 @@ sends each event within a second, and no address is public.
 
    The prompt quotes the Slack thread as data. Only your message is the task,
    and the thread asks you before anything other people see.
-3. It reacts with `:eyes:` as you and posts an ephemeral reply, which only you
-   see, with the thread's link on `app.t3.codes`.
+3. It reacts with `:eyes:` as you. T3 writes the thread's title from its
+   first message. When that title is set, or after 60 seconds, the trigger
+   posts an ephemeral reply, which only you see, with the thread's link on
+   `app.t3.codes` and its title. On a node or a box, it reads the title there
+   with `hedge slack-trigger title`. When it cannot read the title, the reply
+   names the first title. When the trigger restarts during the wait, that
+   reply is lost, and its log names the thread.
 4. A failed launch retries every minute for a day, with the same command ID,
    so T3 starts one thread even when an answer got lost. On a box, the retries
    go to the same box, and Hedge releases that box when it gives up. On nodes,
@@ -305,7 +310,8 @@ Before it shows the link, Hedge checks that the link asks Slack only for
 messages they are on. The router seals your Slack user token to a key that
 only this hub holds. Hedge opens it, checks with Slack that it belongs to the
 person and workspace the router named and that `reactions:read` is all it
-may do, and only then saves it. A
+may do, and only then saves it. Slack adds `identify` to every user token. It
+only names who you are, so Hedge accepts it. A
 token that can post or react as you could fake your marks, so Hedge saves
 none: then remove the app from your Slack apps, and ask the router's operator
 to update the router. It saves the token, the scopes Slack named, the hub's
@@ -421,6 +427,10 @@ After a switch to `off`, your own app starts nothing from a message whose
 claimed start is still waiting. That lasts a day, until the trigger gives the
 start up. When T3 may have started it, the trigger then keeps the message for
 31 more days. Switch to `shadow` to let the retries go on.
+
+Before you move a hub back to an engine older than the one that paired it,
+set `slack.sharedSource=shadow`. An older engine may refuse the saved
+pairing in `on`, and in `on` your own app starts no threads.
 
 Turn `on` on every hub that runs your own app. A hub in `shadow` or `off` still
 starts threads from your own app, so a mark can start on both hubs.

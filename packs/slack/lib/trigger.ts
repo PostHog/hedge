@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import type { Claim, Launch } from "./launch.ts";
+import { realTimer, titleWaitMs, type Claim, type Launch, type Timer } from "./launch.ts";
 import { ackEmoji, capturingEmoji, confirmed, seenOf, withoutSkinTone, type Confirmed, type Mark, type Marked, type Paired } from "./marker.ts";
 import type { SlackApi } from "./slack.ts";
 
@@ -37,6 +37,7 @@ export type TriggerDeps = {
   capture?: Capture;
   share?: Share;
   paired?: Paired;
+  timer?: Timer;
 };
 
 export function triggerOf(event: Record<string, any>, owner: Owner): Trigger | undefined {
@@ -112,6 +113,10 @@ export function admitTrigger(trigger: Marked & Confirmed, deps: TriggerDeps): bo
 }
 
 export async function handleTrigger(trigger: Trigger, deps: TriggerDeps): Promise<void> {
+  await (await launchTrigger(trigger, deps))?.replied;
+}
+
+async function launchTrigger(trigger: Trigger, deps: TriggerDeps): Promise<{ replied: Promise<void> } | undefined> {
   const key = keyOf(trigger);
   if (trigger.kind === "capture") {
     const capture = deps.capture;
@@ -132,9 +137,9 @@ export async function handleTrigger(trigger: Trigger, deps: TriggerDeps): Promis
     const pending = updateState(deps.statePath, (state) => (state.pending[key] ??= { trigger, since: deps.now(), commandId: randomUUID() }));
     const outcome: Outcome = await start(trigger, key, pending, deps).catch((error: Error): Outcome => ({ failed: error.message }));
     if ("gone" in outcome) {
-      if (trigger.mark) return deps.log(`${key}: ${outcome.gone}, so it waits for the next check of the mark`);
+      if (trigger.mark) return void deps.log(`${key}: ${outcome.gone}, so it waits for the next check of the mark`);
       await forget(key, deps);
-      return deps.log(`${key}: ${outcome.gone}`);
+      return void deps.log(`${key}: ${outcome.gone}`);
     }
     if ("failed" in outcome) {
       deps.log(`${key}: launch failed: ${outcome.failed}`);
@@ -156,13 +161,36 @@ export async function handleTrigger(trigger: Trigger, deps: TriggerDeps): Promis
       keepHandled(state, key, deps.now());
       delete state.pending[key];
     });
-    const { started, name, thread, incident } = outcome;
-    deps.log(`${key}: started ${started.threadId} on ${started.where}`);
+    deps.log(`${key}: started ${outcome.started.threadId} on ${outcome.started.where}`);
     await deps.slack("reactions.add", { channel: trigger.channel, timestamp: trigger.ts, name: ackEmoji }).catch((error) => deps.log(`${key}: :${ackEmoji}: failed: ${error}`));
-    const link = started.url ? `<${started.url}|${slackText(name)}>` : `${slackText(name)} (thread ${started.threadId})`;
-    await reply(trigger, key, thread, deps, `Started ${link} on ${slackText(started.where)}${incident ? " as an incident, on the incident row of your model table" : ""}.`);
+    return { replied: announce(trigger, key, outcome, deps) };
   } finally {
     inFlight.delete(key);
+  }
+}
+
+async function announce(trigger: Trigger, key: string, { started, name, thread, incident }: Extract<Outcome, { started: Started }>, deps: TriggerDeps): Promise<void> {
+  const title = await shownTitle(started, key, deps) || name;
+  const link = started.url ? `<${started.url}|${slackText(title)}>` : `${slackText(title)} (thread ${started.threadId})`;
+  await reply(trigger, key, thread, deps, `Started ${link} on ${slackText(started.where)}${incident ? " as an incident, on the incident row of your model table" : ""}.`);
+}
+
+async function shownTitle(started: Started, key: string, deps: TriggerDeps): Promise<string | undefined> {
+  if (!deps.launch.title) return undefined;
+  let limit: { cancel(): void } | undefined;
+  const late = new Promise<undefined>((resolve) => {
+    limit = (deps.timer ?? realTimer)(() => {
+      deps.log(`${key}: T3 gave no title of ${started.threadId} within ${titleWaitMs / 1000} s, so the reply names the first one`);
+      resolve(undefined);
+    }, titleWaitMs);
+  });
+  try {
+    return await Promise.race([Promise.resolve().then(() => deps.launch.title?.(started)), late]);
+  } catch (error) {
+    deps.log(`${key}: could not read the title of ${started.threadId}, so the reply names the first one: ${(error as Error).message}`);
+    return undefined;
+  } finally {
+    limit?.cancel();
   }
 }
 
@@ -181,6 +209,11 @@ function keepHandled(state: State, key: string, now: number) {
 }
 
 export async function retryPending(deps: TriggerDeps): Promise<void> {
+  const replies: Promise<void>[] = [];
+  const retry = async (trigger: Trigger) => {
+    const launched = await launchTrigger(trigger, deps);
+    if (launched) replies.push(launched.replied);
+  };
   for (const key of Object.keys(readState(deps.statePath).pending)) {
     const entry = readState(deps.statePath).pending[key];
     if (!entry || inFlight.has(key) || inFlight.has(`capture:${key}`)) continue;
@@ -192,17 +225,18 @@ export async function retryPending(deps: TriggerDeps): Promise<void> {
       continue;
     }
     if (!trigger.mark) {
-      if (!deps.paired) await handleTrigger(trigger, deps);
+      if (!deps.paired) await retry(trigger);
       continue;
     }
     if (!deps.paired) continue;
     if (sameOwner(trigger.mark, deps.paired)) {
-      await handleTrigger(trigger, deps);
+      await retry(trigger);
       continue;
     }
     await forget(key, deps);
     deps.log(`${key}: the hub paired with another Slack person since`);
   }
+  await Promise.all(replies);
 }
 
 const uncheckedMark = "could not check the owner's mark";

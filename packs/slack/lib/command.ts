@@ -4,8 +4,8 @@ import { freeBytes, startRoom } from "../../base/lib/disk.ts";
 import { optionalStringSetting } from "../../base/lib/settings.ts";
 import { isKeptForBoxes, isNodeName } from "../../../src/hub/names.ts";
 import type { Secrets, Threads } from "../../../src/sdk/index.ts";
-import { launchHere, launchOnBox, launchOnNodes, spawnRun, type Launch, type LaunchRequest, type Run } from "./launch.ts";
-import { isSharedUserScopeSet, sharedUserScopes } from "../../../slack-router/scopes.ts";
+import { launchHere, launchOnBox, launchOnNodes, spawnRun, titleWaitMs, type Launch, type LaunchRequest, type Run } from "./launch.ts";
+import { isReadOnlyUserGrant, scopesBeyondReading } from "../../../slack-router/scopes.ts";
 import { ackEmoji, capturingEmoji } from "./marker.ts";
 import { authTest, manifest, manifestLink, serve, slackApi, slackApiBase, slackApp, type Sleep } from "./slack.ts";
 import { Interrupted, secretReader, type ReadSecret, type SecretReader } from "./secret.ts";
@@ -47,7 +47,7 @@ export type SlackCommandDeps = {
   exit?: (code: number) => void;
 };
 
-export const usage = "Usage: hedge slack-trigger manifest | setup | pair [--agent] | check | launch";
+export const usage = "Usage: hedge slack-trigger manifest | setup | pair [--agent] | check | launch | title";
 
 export const appSecret = "app";
 const memberId = /^[UW][A-Z0-9]+$/;
@@ -116,9 +116,10 @@ export function launcher(deps: SlackCommandDeps, run: Run): Launch {
 export async function slackTrigger(args: string[], deps: SlackCommandDeps): Promise<number> {
   const [mode = "", ...rest] = args;
   const agent = mode === "pair" && rest.length === 1 && rest[0] === "--agent";
-  if ((rest.length && !agent) || !["manifest", "setup", "pair", "check", "launch"].includes(mode)) return deps.print(usage), 2;
+  if ((rest.length && !agent) || !["manifest", "setup", "pair", "check", "launch", "title"].includes(mode)) return deps.print(usage), 2;
   const run = deps.run ?? spawnRun;
   if (mode === "launch") return launchFromStdin(deps);
+  if (mode === "title") return titleFromStdin(deps);
   if (mode === "pair") return pairSharedApp(deps, agent);
   if (mode === "check") captureEmojiOf(deps, !!captureHandler(deps.env, run));
   const owner = await ownerOf(deps, run);
@@ -314,8 +315,8 @@ async function checkedWithSlack(paired: Pairing, deps: SlackCommandDeps): Promis
   const shown = await authTest(paired.userToken, deps.slackBase ?? slackApiBase, deps.sleep).catch((error: Error) => error);
   if (shown instanceof Error || shown.answer.ok !== true) return { cause: "Slack did not confirm the token from the sign-in.", next: pairAgain };
   if (shown.answer.team_id !== paired.team || shown.answer.user_id !== paired.user) return { cause: `Slack did not confirm that the token belongs to ${paired.user} in ${paired.team}.`, next: pairAgain };
-  const writes = shown.scopes?.filter((scope) => !sharedUserScopes.includes(scope)) ?? [];
-  if (writes.length || !isSharedUserScopeSet(shown.scopes)) return { cause: `${writes.length ? `Slack lets the shared app also use ${writes.join(", ")} as you` : "Slack did not say that the shared app may read your reactions and nothing more"}. Hedge pairs only with a shared app that just reads, because one that can post or react as you could fake your marks.`, next: "Remove the app from your Slack apps, and ask the router's operator to update the router. Then run hedge slack-trigger pair again." };
+  const writes = isReadOnlyUserGrant(shown.scopes) ? undefined : scopesBeyondReading(shown.scopes ?? []);
+  if (writes) return { cause: `${writes.length ? `Slack lets the shared app also use ${writes.join(", ")} as you` : "Slack did not say that the shared app may read your reactions and nothing more"}. Hedge pairs only with a shared app that just reads, because one that can post or react as you could fake your marks.`, next: "Remove the app from your Slack apps, and ask the router's operator to update the router. Then run hedge slack-trigger pair again." };
   return { scopes: shown.scopes ?? [] };
 }
 
@@ -397,5 +398,12 @@ async function launchFromStdin(deps: SlackCommandDeps): Promise<number> {
   const launched = await launchHere(deps.threads, roomHere(deps))({ title: request.title, prompt: request.prompt, commandId: request.commandId, replay: request.replay === true, ...(typeof request.modelRole === "string" ? { modelRole: request.modelRole } : {}) });
   if ("failed" in launched) return deps.print(JSON.stringify({ failed: launched.failed, ...(launched.reachedT3 ? { reachedT3: true } : {}), ...(launched.noRoom ? { noRoom: true } : {}) })), 1;
   deps.print(JSON.stringify({ threadId: launched.threadId, ...(launched.url ? { url: launched.url } : {}) }));
+  return 0;
+}
+
+async function titleFromStdin(deps: SlackCommandDeps): Promise<number> {
+  const { threadId } = JSON.parse(await deps.readStdin()) as { threadId?: unknown };
+  if (typeof threadId !== "string" || !threadId) throw new Error("hedge slack-trigger title reads {\"threadId\"} as JSON on standard input");
+  deps.print(JSON.stringify({ title: await deps.threads.title({ id: threadId, waitMs: titleWaitMs }) }));
   return 0;
 }
