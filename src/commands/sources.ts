@@ -123,9 +123,9 @@ export function withWanted(sources: SourceRef[], wanted: SourceRef[]): SourceRef
   return [...sources.map((source) => wanted.find((ref) => ref.name === source.name) ?? source), ...wanted.filter((ref) => !sources.some((source) => source.name === ref.name))];
 }
 
-export async function savedSources(profileDir: string): Promise<SourceRef[]> {
+export async function savedSources(profileDir: string): Promise<SourceRef[] | undefined> {
   const file = (await Bun.file(profileFile(profileDir)).json()) as { sources?: SourceRef[] };
-  return file.sources ?? [];
+  return file.sources;
 }
 
 export function withStaged(sources: FetchedSource[], staged: AvailableSource[]): FetchedSource[] {

@@ -333,6 +333,40 @@ describe("hedge packs --source", () => {
     expect((await hedge(home, "--source", `acme=${acme}`, "--remove", "acme-mac")).code).toBe(0);
   });
 
+  test("checks the profile's hub by its name, where a hub-only config clash shows", async () => {
+    const flag = { provider: "claude", key: "acme.flag", value: true, roles: ["hub"] };
+    const tools = await teamRemote([["v1", { "tools-hub": { config: [flag] } }]]);
+    const acme = await teamRemote([["v1", { "acme-hub": { config: [flag] } }]]);
+    const { home, pushed } = await machineWithProfile({ sources: [{ name: "tools", repo: tools, ref: "v1" }], packs: ["pull-requests", "tools-hub"], hub: "home-hub" });
+    const before = await pushed();
+    const refused = await hedge(home, "--source", `acme=${acme}`);
+    expect(refused.output).toBe("hedge packs: on home-hub, claude:acme.flag is owned by both tools-hub and acme-hub. Hedge changed nothing");
+    expect(await pushed()).toEqual(before);
+  });
+
+  test("names a setting that only a devbox needs, when the change comes from another machine", async () => {
+    const box = { key: "acme-box.host", question: "Which host?", type: "string" };
+    const acme = await teamRemote([["v1", { "acme-box": { settings: [box], workflows: [{ id: "acme-box-flow", name: "Box flow", sentence: "Runs on a devbox.", default: true, needs: ["devbox"], settings: ["acme-box.host"] }] } }]]);
+    const { home, pushed } = await machineWithProfile();
+    const before = await pushed();
+    const refused = await hedge(home, "--source", `acme=${acme}`);
+    expect(refused.output).toEndWith("hedge packs: this setting has no default and no value: acme-box.host (Which host?). Hedge changed nothing. Run the same command again with --set acme-box.host=<value>");
+    expect(await pushed()).toEqual(before);
+  });
+
+  test("adds a source to a profile file that lists no sources", async () => {
+    const acme = await teamRemote([["v1", { "acme-review": {} }]]);
+    const { home, dir, pushed } = await machineWithProfile({ packs: [] });
+    const { sources: _, ...file } = await pushed();
+    writeFileSync(join(dir, "hedge.json"), JSON.stringify(file, null, 2) + "\n");
+    await spawnGit(dir, "commit", "-q", "-am", "No sources");
+    await spawnGit(dir, "push", "-q");
+    const result = await hedge(home, "--source", `acme=${acme}`);
+    expect(result.output).toContain("✓ Saved your packs and pack sources in your profile and pushed it.");
+    expect(result.code).toBe(0);
+    expect((await pushed()).sources).toEqual([{ name: "acme", repo: acme, ref: "main" }]);
+  });
+
   test("names a setting a pack turned on with --add newly needs, from any source, and not one the profile already lacked", async () => {
     const tools = await teamRemote([["v1", { "tools-x": { settings: [{ key: "tools-x.team", question: "Which team?", type: "string" }] }, "tools-y": { settings: [{ key: "tools-y.team", question: "Which other team?", type: "string" }] } }]]);
     const acme = await teamRemote([["v1", { "acme-review": { requires: ["tools-x"] } }]]);

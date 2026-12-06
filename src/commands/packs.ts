@@ -12,13 +12,6 @@ import { refuseClashes, savedSources, stageSources, type StagedSources, takeSour
 const usage = "hedge packs [--source <name>=<repo>[@ref]]... [--add <pack>]... [--remove <pack>]... [--workflows <id=on|off,...>] [--set <pack.key=value>]...";
 const sourceNote = "--source adds a pack source, such as your team's, and turns on each of its packs that you do not --remove. For a source your profile has, it moves the source to that repo or ref and keeps your packs.";
 
-const otherMachines: KnownMachine[] = [
-  { schema: 1, role: "mac", os: "darwin" },
-  { schema: 1, role: "linux", os: "linux" },
-  { schema: 1, role: "devbox", os: "linux" },
-  { schema: 1, role: "hub", os: "linux" },
-];
-
 /** Lists the packs, or turns packs and workflows on and off. */
 export async function packsCommand(args: string[], context: ChangeContext): Promise<number> {
   const { sources, rest } = takeSourceFlags(args);
@@ -53,7 +46,7 @@ async function changePacks(context: ChangeContext, flags: SetupFlags, staged?: S
   if (unmet) throw new FlagError(`${title(unmet.pack, catalog.packs)} needs ${unmet.needs.map((name) => title(name, catalog.packs)).join(", ")}. Add ${unmet.needs.join(", ")}, or remove ${unmet.pack}.`);
   const workflows = keptWorkflows(context.profile.workflows, flags.workflows, known);
   const saved = staged ? { sources: await savedSources(context.profileDir) } : undefined;
-  const answers: Partial<ProfileFile> = { packs, workflows, ...(staged && saved ? { sources: withWanted(saved.sources, staged.wanted) } : {}) };
+  const answers: Partial<ProfileFile> = { packs, workflows, ...(staged && saved ? { sources: withWanted(saved.sources ?? [], staged.wanted) } : {}) };
   const checked = staged ? checkStaged(context, staged, base, sources, { ...answers, settings: { ...context.profile.settings, ...settings } }) : undefined;
   for (const manifest of known) {
     for (const workflow of manifest.workflows ?? []) {
@@ -93,19 +86,21 @@ async function changePacks(context: ChangeContext, flags: SetupFlags, staged?: S
 
 function checkStaged(context: ChangeContext, staged: StagedSources, base: FetchedSource[], sources: FetchedSource[], answers: Partial<ProfileFile>): Plan {
   const plan = (machine: KnownMachine, fields: Partial<ProfileFile>, from: FetchedSource[]) => attempt(() => resolve({ ...context.profile, dir: context.profileDir, ...fields }, machine, from));
-  const here = context.plan.machine;
-  const after = plan(here, answers, sources);
+  const [here, ...others] = [context.plan.machine, ...machinesOf(context.profile)].map((machine) => ({ machine, was: plan(machine, {}, base), now: plan(machine, answers, sources) }));
+  const after = here!.now;
   if ("error" in after) throw new FlagError(`${withoutUserinfo(after.error)}. Hedge changed nothing`);
-  for (const machine of otherMachines.filter((other) => other.role !== here.role)) {
-    const now = plan(machine, answers, sources);
-    if ("error" in now && !("error" in plan(machine, {}, base))) throw new FlagError(`on a ${machine.role} machine, ${withoutUserinfo(now.error)}. Hedge changed nothing`);
+  for (const { machine, was, now } of others) {
+    if ("error" in now && !("error" in was)) throw new FlagError(`${machine.name ? `on ${machine.name}` : `on a ${machine.role} machine`}, ${withoutUserinfo(now.error)}. Hedge changed nothing`);
   }
   for (const source of staged.fetched) context.print(`✓ ${source.ref.name} at ${source.ref.ref} has ${source.packs.map((pack) => pack.manifest.name).join(", ")}`);
-  const before = plan(here, {}, base);
-  const was = "error" in before ? undefined : before;
+  const was = "error" in here!.was ? undefined : here!.was;
   const lost = after.packs.filter((pack) => !pack.available && was?.packs.find((old) => old.name === pack.name)?.available !== false);
   if (lost.length) throw new FlagError(`${lost.map((pack) => `${pack.name} ${pack.reason ?? "is not available"}`).join("; ")}. Remove ${lost.length === 1 ? "it" : "them"} with --remove, or pick a ref that has ${lost.length === 1 ? "it" : "them"}. Hedge changed nothing`);
-  const missing = after.unanswered.filter((setting) => !filledBySetup.has(setting.key) && !was?.unanswered.some((old) => old.key === setting.key));
+  const newlyUnanswered = (old: Plan | undefined, now: Plan) => now.unanswered.filter((setting) => !filledBySetup.has(setting.key) && !old?.unanswered.some((one) => one.key === setting.key));
+  const missing = [
+    ...newlyUnanswered(was, after),
+    ...others.flatMap(({ was: old, now }) => ("error" in now || "error" in old ? [] : newlyUnanswered(old, now))),
+  ].filter((setting, index, all) => all.findIndex((other) => other.key === setting.key) === index);
   if (missing.length) {
     throw new FlagError(`${missing.length === 1 ? "this setting has" : "these settings have"} no default and no value: ${missing.map((setting) => `${setting.key} (${setting.question})`).join(", ")}. Hedge changed nothing. Run the same command again with ${missing.map((setting) => `--set ${setting.key}=<value>`).join(" ")}`);
   }
@@ -115,6 +110,17 @@ function checkStaged(context: ChangeContext, staged: StagedSources, base: Fetche
     if (stagedPacks.has(workflow.pack) && !workflow.active && workflow.reason?.startsWith("waits for setting") && !waited) context.print(`${workflow.id} stays off: it ${workflow.reason}.`);
   }
   return after;
+}
+
+function machinesOf(profile: ProfileFile): KnownMachine[] {
+  const named = (name: string, role: "hub" | "devbox"): KnownMachine => (profile.systems?.[name] === "darwin" ? { schema: 1, role: role === "hub" ? role : "mac", os: "darwin", name } : { schema: 1, role, os: "linux", name });
+  return [
+    { schema: 1, role: "mac", os: "darwin" },
+    { schema: 1, role: "linux", os: "linux" },
+    { schema: 1, role: "devbox", os: "linux" },
+    profile.hub ? named(profile.hub, "hub") : { schema: 1, role: "hub", os: "linux" },
+    ...(profile.devboxes ?? []).filter((name) => name !== profile.hub).map((name) => named(name, "devbox")),
+  ];
 }
 
 function stagedAliases(catalog: { packs: LoadedPack[] }) {
