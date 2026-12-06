@@ -80,11 +80,7 @@ function github(machine: Machine) {
   };
   const exists = async (repo: string) => (await visibility(repo)) !== undefined;
   const holdsProfile = async (repo: string) => {
-    for (const name of [profileFileName, legacyProfileFileName]) {
-      const file = await machine.exec(["gh", "api", `repos/${repo}/contents/${name}`, "--jq", ".type"]);
-      if (file.code === 0 && file.output.trim() === "file") return true;
-      if (file.code !== 0 && !file.output.includes("HTTP 404")) throw new Error(`could not look up ${repo}: ${lastLine(file.output)}`);
-    }
+    for (const name of [profileFileName, legacyProfileFileName]) if ((await machine.exec(["gh", "api", `repos/${repo}/contents/${name}`, "--jq", ".type"])).code === 0) return true;
     return false;
   };
   return { gh, exists, visibility, holdsProfile, login: () => gh("api", "user", "--jq", ".login") };
