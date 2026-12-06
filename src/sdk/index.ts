@@ -29,6 +29,7 @@ export type Pack = {
   risk?: string;
   requires?: string[];
   instructions?: string;
+  skills?: string[];
   register(hedge: Hedge): void;
 };
 
@@ -76,7 +77,8 @@ export type Context = {
   onHub: boolean;
 };
 
-export type ThreadStart = { key: string; title: string; prompt: string; modelRole: string };
+export type ThreadStart = { key: string; title: string; prompt: string; modelRole: string; generateTitle?: boolean };
 export type StartedThread = { id: string; url?: string };
 export type ThreadSend = { id: string; text: string };
-export type Threads = { start(def: ThreadStart): Promise<StartedThread>; send(def: ThreadSend): Promise<boolean> };
+export type ThreadTitle = { id: string; waitMs: number };
+export type Threads = { start(def: ThreadStart): Promise<StartedThread>; send(def: ThreadSend): Promise<boolean>; title(def: ThreadTitle): Promise<string> };

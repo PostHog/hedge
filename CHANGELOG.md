@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### An agent pairs your hub with the shared Slack app
+
+- `hedge slack-trigger pair --agent` pairs the hub without a terminal. It
+  writes one JSON line for each step, and reads the six words from a file it
+  names, so they never go into a command line, a log, or the chat. The Slack
+  pack's new `slack-pair` skill tells an agent how to run it with a T3
+  secret card.
+- When the pairing fails, Hedge says the cause and the one next step. When
+  the Slack sign-in fails, the router now names the cause to the hub as well,
+  such as a Slack account that may not use the shared app.
+- The router's sign-in page looks like Hedge, and says where to paste the
+  words: into the card your agent opened, or at the terminal prompt.
+- A `pack.ts` pack can ship skills, like a `pack.json` pack.
+
 ### A profile save stops when another machine changed what the command read
 
 - A command that saves the profile pulls first, and stops when the pull
@@ -186,7 +200,7 @@
 - The setup guide's Mac path is no longer marked as a preview. Its Coder path
   no longer stops an earlier Fleet on the Mac: it leaves Fleet as it is.
 
-### The hub reports cost per thread
+### The hub reports cost per thread and per pull request
 
 - `hedge cost report [--day <UTC day>] [--json]` on the hub joins the day's
   request rows with the session rows of the hub and its devboxes, and saves
@@ -198,6 +212,9 @@
   lacks a saved thread's parent and pull requests because a T3 did not answer,
   keeps the saved report. A saved day is rebuilt only up to 2 days after it
   ends.
+- `hedge cost prs [--since <UTC day>] [--json]` sums the daily thread rows per
+  pull request, with the newest thread-to-pull-request links.
+- With Own-account balancing on, the hub builds the day before each night.
 
 ### Skills point at `hedge` help instead of copying its rules
 

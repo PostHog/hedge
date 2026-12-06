@@ -86,8 +86,13 @@ sends each event within a second, and no address is public.
 
    The prompt quotes the Slack thread as data. Only your message is the task,
    and the thread asks you before anything other people see.
-3. It reacts with `:eyes:` as you and posts an ephemeral reply, which only you
-   see, with the thread's link on `app.t3.codes`.
+3. It reacts with `:eyes:` as you. T3 writes the thread's title from its
+   first message. When that title is set, or after 60 seconds, the trigger
+   posts an ephemeral reply, which only you see, with the thread's link on
+   `app.t3.codes` and its title. On a node or a box, it reads the title there
+   with `hedge slack-trigger title`. When it cannot read the title, the reply
+   names the first title. When the trigger restarts during the wait, that
+   reply is lost, and its log names the thread.
 4. A failed launch retries every minute for a day, with the same command ID,
    so T3 starts one thread even when an answer got lost. On a box, the retries
    go to the same box, and Hedge releases that box when it gives up. On nodes,
@@ -230,34 +235,83 @@ A shared Hedge Slack app passes your Slack marks to your hub through a
 router. Try it in shadow first, next to your own app, then let it start your
 threads with `on`. The trigger and the mention pager still need your own app.
 
-Set the router's address, then pair on the hub. `pair` runs only on the hub,
-where the trigger runs, and refuses on any other machine. Put your router's address in
-place of `https://router.example.com`:
+Set the router's address on the hub. Put your router's address in place of
+`https://router.example.com`:
 
 ```sh
 hedge set slack.router=https://router.example.com
-hedge slack-trigger pair
 ```
 
 `slack.router` takes the router's `https://` address with no user name,
 password, query or fragment. `hedge slack-trigger setup` still sets up your
 own app.
 
+Then ask an agent on the hub to pair it: the Slack pack's `slack-pair` skill
+tells the agent how. The agent runs `hedge slack-trigger pair --agent` and
+opens a T3 secret card with the Slack sign-in link as its button. You sign in
+to Slack, and the page shows the hub's host name and six words. Paste the
+words into the card. Hedge pairs the hub and the agent tells you the result.
+
+You can also pair in a terminal on the hub. `pair` runs only on the hub,
+where the trigger runs, and refuses on any other machine:
+
+```sh
+hedge slack-trigger pair
+```
+
 1. Open the link it shows, and sign in to Slack as yourself. The link lasts
    10 minutes.
-2. The page shows the hub's host name and six words. Type the words in the
+2. The page shows the hub's host name and six words. Paste the words in the
    terminal. The terminal does not show what you type, and Hedge sends only
    six words to the router. After five wrong tries, or when the sign-in fails
    or its time runs out, run `hedge slack-trigger pair` again. The prompt
    ends when the sign-in's time runs out, and never before the link's 10
    minutes.
 
+When the pairing fails, Hedge says why on one line, `Pairing failed:`, and
+the one next step on the next, `Next:`. When the Slack sign-in fails, such
+as for a Slack account that may not use the shared app, the router tells
+the hub why, and the sign-in page shows the same cause.
+
+Only one pairing runs on a hub at a time.
+
+### Pair from an agent
+
+`hedge slack-trigger pair --agent` writes one JSON object per line to
+standard output, and nothing else:
+
+- `{"step":"sign-in","signInUrl":…,"expiresAt":…,"hub":…,"codeFile":…}`: the
+  Slack sign-in link, when it expires, the host name the page shows, and the
+  file to put the six words in.
+- `{"step":"retry","reason":…,"codeFile":…}`: the words did not pair. A new
+  `codeFile` takes the next words. `triesLeft` says how many tries the router
+  has left, when it counted one. `signInUrl` comes back when the Slack
+  sign-in has not finished. `handOver` names the rule a refused file broke:
+  the words were not at fault.
+- `{"step":"paired","team":…,"user":…}`: the hub is paired. It exits 0.
+- `{"step":"failed","reason":…,"next":…}`: the cause and the one next step.
+  It exits 1, or 130 when it was stopped.
+
+Put the words in `codeFile` with one rename in its folder, such as with
+`test ! -e <codeFile> && cat <file> > <codeFile>.part && mv <codeFile>.part <codeFile>`, so Hedge
+never reads half a file. Hedge makes the folder for each pairing, readable
+only by you, under `~/.local/state/hedge/slack/`. It reads only a plain file of
+yours that you may read, with one link and at most 4 KiB, never a symbolic
+link, and deletes it. When the pairing ends, Hedge deletes the files in the
+folder, then the folder once it is empty. It never deletes a folder it did
+not make, and nothing once a folder took the place of its own. A pairing
+that was killed leaves its folder. Words left in it no longer pair: the
+router drops a pairing when its hub's connection closes. SIGTERM and SIGINT stop
+the pairing and save nothing, unless they come while Hedge saves the
+pairing: then the save finishes, and Hedge reports what it saved.
+
 Before it shows the link, Hedge checks that the link asks Slack only for
 `reactions:read`, which lets the shared app read your reactions and the
 messages they are on. The router seals your Slack user token to a key that
 only this hub holds. Hedge opens it, checks with Slack that it belongs to the
 person and workspace the router named and that `reactions:read` is all it
-may do, and only then saves it. A
+may do, and only then saves it. Slack adds `identify` to every user token. It
+only names who you are, so Hedge accepts it. A
 token that can post or react as you could fake your marks, so Hedge saves
 none: then remove the app from your Slack apps, and ask the router's operator
 to update the router. It saves the token, the scopes Slack named, the hub's
@@ -373,6 +427,10 @@ After a switch to `off`, your own app starts nothing from a message whose
 claimed start is still waiting. That lasts a day, until the trigger gives the
 start up. When T3 may have started it, the trigger then keeps the message for
 31 more days. Switch to `shadow` to let the retries go on.
+
+Before you move a hub back to an engine older than the one that paired it,
+set `slack.sharedSource=shadow`. An older engine may refuse the saved
+pairing in `on`, and in `on` your own app starts no threads.
 
 Turn `on` on every hub that runs your own app. A hub in `shadow` or `off` still
 starts threads from your own app, so a mark can start on both hubs.
