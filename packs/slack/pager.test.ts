@@ -1381,23 +1381,29 @@ test.each([
 });
 
 test("a stopped search whose last answer comes after the loss keeps nothing it found and leaves the search to the next healthy minute", async () => {
-  const run = await pagerAt(tuesday);
+  const run = await pagerAt(tuesday, { channels: { ...defaultChannels, D0SAMDM: { kind: "im", members: [ownerId, sam] } } });
   const message = await run.mention("C1");
   await run.checkAt(message, 1);
   run.haiku.answers(...Array<"wait">(9).fill("wait"));
+  let fresh = "";
   let searches = 0;
   run.slack.gateway.delivering(async (tool) => {
-    if (tool !== "slack_search_public_and_private" || ++searches !== 2) return;
+    if (tool !== "slack_search_public_and_private") return;
+    searches++;
+    if (searches === 1) fresh = run.slack.post("D0SAMDM", sam, `<@${ownerId}> the payroll export has the wrong totals`).ts;
+    if (searches !== 2) return;
     run.clock.now += minute;
     run.slack.gateway.fail("slack_read_user_profile", "execution_failed: invalid_auth", 1);
     await run.pager.check();
   });
+  const logged = () => run.log().some((entry) => entry.kind === "mention" && entry.ts === fresh);
   run.clock.now = Math.ceil(Number(message.ts) * 1000) + 5 * minute;
   await run.pager.check();
-  run.clock.now += minute / 2;
+  const keptByStopped = logged();
+  run.clock.now += 20_000;
   const before = run.slack.gateway.polls().length;
   await run.pager.check();
-  expect([run.kinds().includes("account-check-failed"), run.slack.gateway.polls().length - before]).toEqual([true, 1]);
+  expect([run.kinds().includes("account-check-failed"), keptByStopped, run.slack.gateway.polls().length - before, logged()]).toEqual([true, false, 1, true]);
 });
 
 test("a stopped search that ends after a replacement started at the same moment leaves the replacement's slot alone", async () => {
