@@ -49,7 +49,7 @@ const carried = (html: string) => JSON.parse(html.match(/<script id="hedge-data"
 const boxOf = (html: string) => html.match(/<section class="box">[\s\S]*?<\/section>/)![0];
 const stepOf = (html: string, id: string) => html.match(new RegExp(`<li class="step" id="${id}">[\\s\\S]*?</li>\\s*(?=<li class="step"|</ol>)`))![0];
 const siteOrigin = "https://site.test";
-const rendered = (path: string) => parsePage(page(path), `${siteOrigin}/${path}`);
+const rendered = (path: string, colorScheme: "light" | "dark" = "light") => parsePage(page(path), `${siteOrigin}/${path}`, colorScheme);
 const heroOf = (path: string) => rendered(path).document.getElementById("start")!;
 const labelled = (root: Element, label: string) => root.querySelector(`[aria-label="${label}"]`)!;
 const linksOf = (path: string, root: Element) =>
@@ -101,6 +101,13 @@ describe("the site build", () => {
     const heading = hero.querySelector("h1")!;
     expect(readText(heading)).toBe("Turn Claude Code and Codex into a team that ships.");
     expect(readText(heading.querySelector("mark")!)).toBe("a team that ships.");
+    const highlight = (colorScheme: "light" | "dark") => {
+      const window = rendered("index.html", colorScheme);
+      const style = window.getComputedStyle(window.document.querySelector("#start h1 mark")!);
+      const yellow = window.getComputedStyle(window.document.documentElement).getPropertyValue("--yellow").trim();
+      return [yellow.length > 0, style.backgroundImage.includes(yellow), style.color === yellow];
+    };
+    expect([highlight("light"), highlight("dark")]).toEqual([[true, true, false], [true, false, true]]);
     expect(textBetween(hero, heading, labelled(hero, "How a change ships with Hedge"))).toBe("Every change comes back proven, reviewed by a second model, and ready to merge. Get started Browse the packs");
     expect(linksOf("index.html", hero).filter(([label]) => ["Get started", "Browse the packs"].includes(label!))).toEqual([["Get started", "start/index.html"], ["Browse the packs", "packs/index.html"]]);
     expect(hero.ownerDocument.querySelectorAll("[id=start]")).toHaveLength(1);

@@ -2,8 +2,8 @@ import { Window, type Element, type Node } from "happy-dom";
 
 const opened: Window[] = [];
 
-export function parsePage(html: string, url: string) {
-  const window = new Window({ url, settings: { disableJavaScriptFileLoading: true, disableCSSFileLoading: true } });
+export function parsePage(html: string, url: string, colorScheme: "light" | "dark" = "light") {
+  const window = new Window({ url, settings: { disableJavaScriptFileLoading: true, disableCSSFileLoading: true, device: { prefersColorScheme: colorScheme } } });
   opened.push(window);
   window.document.write(html);
   return window;
