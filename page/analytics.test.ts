@@ -70,13 +70,16 @@ describe("site analytics", () => {
     }
   });
 
-  test("a copy on another host that already has a PostHog client sends neither clicks nor copies through it", async () => {
-    const calls: unknown[][] = [];
-    const window = visit("start/index.html", { at: "https://team.example.com/hedge/", preloaded: { capture: (...call) => calls.push(call) } });
-    press(window, window.document.querySelector('header a[data-event="get_started_clicked"]'));
-    (window.document.querySelector('[data-copy="start-text"]') as unknown as HTMLButtonElement).click();
-    for (let turn = 0; turn < 5; turn++) await Promise.resolve();
-    expect([await window.navigator.clipboard.readText(), calls]).toEqual([window.document.getElementById("start-text")!.textContent, []]);
+  test("a page that already has a PostHog client sends neither clicks nor copies through it on another host, under another path, or with Do Not Track", async () => {
+    for (const [at, doNotTrack] of [["https://team.example.com/hedge/"], ["https://posthog.github.io/hedge-preview/"], ["https://posthog.github.io/hedge/", "1"]] as [string, string?][]) {
+      const calls: unknown[][] = [];
+      const window = visit("start/index.html", { at, doNotTrack, preloaded: { capture: (...call) => calls.push(call) } });
+      press(window, window.document.querySelector('header a[data-event="get_started_clicked"]'));
+      const copy = window.document.querySelector('[data-copy="start-text"]') as unknown as HTMLButtonElement;
+      copy.click();
+      for (let turn = 0; turn < 50 && copy.textContent !== "Copied"; turn++) await Promise.resolve();
+      expect([at, doNotTrack, copy.textContent, calls]).toEqual([at, doNotTrack, "Copied", []]);
+    }
   });
 
   test("a middle click on Get started, which opens it in a new tab, sends get_started_clicked too, and other buttons send nothing", () => {
