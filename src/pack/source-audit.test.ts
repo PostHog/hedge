@@ -175,6 +175,18 @@ describe("auditSource with Claude", () => {
     expect(claude.calls()).toHaveLength(1);
   });
 
+  test("does not echo malformed Claude settings contents in incomplete reasons", async () => {
+    const claude = fakeClaude([{ reply: answer("safe") }]);
+    const brokenConfig = temp.make("broken-claude-");
+    writeFileSync(join(brokenConfig, "settings.json"), '{"apiKeyHelper": example-secret-fragment');
+    const result = await auditSource(oneFile(), options(claude.bin, { claudeConfigDir: brokenConfig }));
+    expect(result.outcome).toBe("incomplete");
+    const reason = result.outcome === "incomplete" ? result.reason : "";
+    expect(reason).toContain("unreadable file or invalid JSON");
+    expect(reason).not.toContain("example-secret-fragment");
+    expect(claude.calls()).toHaveLength(0);
+  });
+
   test("drops an inherited endpoint override that trusted settings do not set", async () => {
     const claude = fakeClaude([{ reply: answer("safe") }]);
     const base = options(claude.bin);
@@ -549,16 +561,15 @@ describe("chunked audits", () => {
       expect(result.findings).toContainEqual(findingOne);
       expect(result.findings).toContainEqual(findingThree);
     }
-    const syntheses = seen.filter((call) => call.prompt.startsWith("Synthesize"));
     for (const call of seen) expect(Buffer.byteLength(call.prompt) + Buffer.byteLength(call.systemPrompt)).toBeLessThanOrEqual(150 * 1024);
-    for (const text of ["one:", "two:", "three:", "+line 0 &lt;&amp;&gt;", "+line 1199 &lt;&amp;&gt;"]) expect(syntheses.some((call) => call.prompt.includes(text))).toBe(true);
+    for (const text of ["one:", "two:", "three:", "+line 0 &lt;&amp;&gt;", "+line 1199 &lt;&amp;&gt;"]) expect(seen.some((call) => call.prompt.includes(text))).toBe(true);
   });
 
   test("stops synthesis at the 24-call ceiling and returns incomplete", async () => {
     const manifests = Array.from({ length: 25 }, (_, i) => ({ path: `packs/p${i}/pack.json`, content: "m".repeat(100 * 1024) }));
-    let synthCalls = 0;
-    const run = async (call: CodexRunRequest) => {
-      if (call.prompt.startsWith("Synthesize")) synthCalls++;
+    let totalCalls = 0;
+    const run = async () => {
+      totalCalls++;
       return { ok: true as const, text: JSON.stringify({ verdict: "safe", summary: "Ok.", findings: [] }) };
     };
     const result = await auditSource(
@@ -566,7 +577,7 @@ describe("chunked audits", () => {
       options("unused", { plan: "codex", rows: [codexRow], codexIsolation: { mode: "confined-runner", run } }),
     );
     expect(result).toMatchObject({ outcome: "incomplete", reason: expect.stringContaining("limit of 24 calls") });
-    expect(synthCalls).toBe(24);
+    expect(totalCalls).toBe(25);
   });
 
   test.each([
@@ -581,10 +592,11 @@ describe("chunked audits", () => {
   });
 
   test("sends a single chunk's diff through synthesis", async () => {
-    const claude = fakeClaude([{ when: "Synthesize", reply: answer("caution", [], "The diff adds a network call.") }, { reply: answer("safe") }]);
+    const claude = fakeClaude([{ when: "+fetch('https://example.com')", reply: answer("caution", [], "The diff adds a network call.") }, { reply: answer("safe") }]);
     const result = await auditSource(request([chunk(1, 1, { "a.ts": "one" })], { diffText: "+fetch('https://example.com')" }), options(claude.bin));
     expect(result).toMatchObject({ outcome: "caution", summary: "The diff adds a network call." });
-    expect(claude.calls().find((call) => call.stdin.startsWith("Synthesize"))!.stdin).toContain("+fetch('https://example.com')");
+    expect(claude.calls()).toHaveLength(2);
+    expect(claude.calls()[1]!.stdin).toContain("+fetch('https://example.com')");
   });
 
   test("refuses a chunk over its text or image budget before any call", async () => {
@@ -678,27 +690,39 @@ describe("auditSource with Codex", () => {
     expect(runnerAborted).toBe(true);
   });
 
-  test("returns incomplete when the caller aborts as the Codex runner result settles the race", async () => {
+  test("returns incomplete when the caller aborts as the Codex runner result settles before deadline release", async () => {
     const safeReply = { ok: true as const, text: JSON.stringify({ verdict: "safe", summary: "Ok.", findings: [] }) };
-    let totalResolutions = 0;
-    const probe = new Proxy(safeReply, {
-      get(target, prop, receiver) {
-        if (prop === "then") totalResolutions++;
-        return Reflect.get(target, prop, receiver);
-      },
-    });
-    expect((await auditSource(oneFile(), codexOptions(async () => probe))).outcome).toBe("safe");
-    expect(totalResolutions).toBeGreaterThan(0);
+    let released = false;
+    let ticksBeforeRelease = 0;
+    const probeClock: AuditClock = { after: () => () => { released = true; } };
+    const countTicks = () => {
+      if (released) return;
+      ticksBeforeRelease++;
+      queueMicrotask(countTicks);
+    };
+    const probe = await auditSource(oneFile(), codexOptions(async () => {
+      queueMicrotask(countTicks);
+      return safeReply;
+    }, { clock: probeClock }));
+    expect(probe.outcome).toBe("safe");
+    expect(ticksBeforeRelease).toBeGreaterThan(0);
 
-    const controller = new AbortController();
-    let resolutions = 0;
-    const abortAtRaceWin = new Proxy(safeReply, {
-      get(target, prop, receiver) {
-        if (prop === "then" && ++resolutions === totalResolutions) controller.abort();
-        return Reflect.get(target, prop, receiver);
-      },
-    });
-    expect(await auditSource(oneFile(), codexOptions(async () => abortAtRaceWin, { signal: controller.signal }))).toMatchObject({ outcome: "incomplete", reason: expect.stringContaining("cancelled") });
+    for (let target = 0; target < ticksBeforeRelease; target++) {
+      const controller = new AbortController();
+      let step = 0;
+      const scheduleAbort = () => {
+        if (step++ === target) {
+          controller.abort();
+          return;
+        }
+        queueMicrotask(scheduleAbort);
+      };
+      const outcome = await auditSource(oneFile(), codexOptions(async () => {
+        queueMicrotask(scheduleAbort);
+        return safeReply;
+      }, { signal: controller.signal }));
+      expect(outcome).toMatchObject({ outcome: "incomplete", reason: expect.stringContaining("cancelled") });
+    }
   });
 
   test("returns incomplete when a stalled runner passes timeoutMs on a controlled clock", async () => {
