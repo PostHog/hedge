@@ -219,11 +219,12 @@ work in every channel you are in, without the app.
 
 ## Pair the hub with the shared Slack app
 
-A shared Hedge Slack app will pass your Slack marks to your hub through a
-router. Nothing uses the pairing yet: the shared app's source comes in a later
-change. Until then, the trigger and the mention pager still need your own app.
+A shared Hedge Slack app passes your Slack marks to your hub through a
+router. So far the hub only tries it in shadow, next to your own app: the
+trigger and the mention pager still need your own app.
 
-Set the router's address, then pair on the hub. Put your router's address in
+Set the router's address, then pair on the hub. `pair` runs only on the hub,
+where the trigger runs, and refuses on any other machine. Put your router's address in
 place of `https://router.example.com`:
 
 ```sh
@@ -240,7 +241,9 @@ own app.
 2. The page shows the hub's host name and six words. Type the words in the
    terminal. The terminal does not show what you type, and Hedge sends only
    six words to the router. After five wrong tries, or when the sign-in fails
-   or its time runs out, run `hedge slack-trigger pair` again.
+   or its time runs out, run `hedge slack-trigger pair` again. The prompt
+   ends when the sign-in's time runs out, and never before the link's 10
+   minutes.
 
 The router seals your Slack user token to a key that only this hub holds.
 Hedge opens it, checks with Slack that it belongs to the person and workspace
@@ -268,3 +271,54 @@ and remove your authorization. That revokes the token the hub held. The lost
 hub still holds its credential for the router, so ask the router's operator to
 replace the router's credential key and restart it. That ends every hub's
 credential, and each person pairs their hub again. Then pair a new hub.
+
+## Try the shared Slack app in shadow
+
+Set the shared app's Slack member ID, so a mention of it counts. In Slack,
+open the shared app's profile, then More, then Copy member ID:
+
+```sh
+hedge set slack.sharedBotId=U012ABCDEF
+```
+
+Then turn shadow on:
+
+```sh
+hedge set slack.sharedSource=shadow
+```
+
+In shadow, your own app still starts your threads. The trigger also
+connects to the router, and for each mark the shared app passes, it logs
+`would start` and what it would start, or `would start nothing` when Slack
+does not show your mark there. It writes nothing to Slack, starts no thread,
+saves no capture, and keeps its own record of handled marks in
+`~/.local/state/hedge/slack/slack-shadow.json`. Compare the log with the
+threads your own app started.
+
+The trigger proves this hub's key to the router each time it connects, and
+acks each mark once it logged the mark, or once Slack showed it is not
+yours. When a check fails before that, for example because Slack did not
+answer, the trigger does not ack it, connects again, and the router passes
+the mark again. The router keeps a mark it did not get an ack for 10 minutes,
+and at most 200 of them. The trigger connects again after 1 second, and
+waits twice as long after each connection that fails or drops, up to 5
+minutes. It goes back to 1 second only after a connection stayed up for 30
+seconds. It also connects again when the router is quiet for 2 minutes, when
+a mark's check takes 2 minutes, or when the marks that wait for their check
+are more than 1,000 or hold more than 16 MiB. It saves the credential the
+router renews in `~/.config/hedge/secrets/slack/shared.renewal`, next to the
+pairing, and uses it only while it belongs to that pairing.
+
+The trigger stops taking the shared app's marks, and logs why, when the hub
+is not paired, when the saved pairing cannot be read or is for another
+person than `slack.userId`, when `slack.sharedBotId` has no value, when the
+router no longer accepts the hub's pairing, or when another pairing of your
+Slack account took over. Your own app keeps running.
+
+Run `hedge slack-trigger pair` on the hub to pair it again; the trigger
+starts again with the new pairing within a minute.
+
+`hedge set slack.sharedSource=on`, where the shared app starts your threads,
+does not work yet: this Hedge version logs that it connects only in shadow,
+and in `on` neither app starts your threads. Set it back to `shadow` or
+`off`.

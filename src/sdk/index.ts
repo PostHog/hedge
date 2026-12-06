@@ -73,6 +73,7 @@ export type Context = {
   use(service: Service): Promise<{ url: string; credential: string }>;
   /** Whether a workflow of this pack is on in this machine's plan. */
   isOn(workflow: Workflow): boolean;
+  onHub: boolean;
 };
 
 export type ThreadStart = { key: string; title: string; prompt: string; modelRole: string };

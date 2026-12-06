@@ -47,12 +47,13 @@ export async function shadowSource({ botId, owner, slack, log, now, statePath, c
     if (delivered.size > rememberedDeliveries) delivered.delete(delivered.values().next().value!);
   };
   return {
-    async admit(event: Record<string, unknown>): Promise<ShadowAdmission> {
+    async admit(event: Record<string, unknown>, ended?: AbortSignal): Promise<ShadowAdmission> {
       const found = markOf(event, shadowOwner, paired, now());
       if (!found) return { outcome: "ignored" };
       const delivery = deliveryOf(found);
       if (delivered.has(delivery)) return { outcome: "duplicate" };
       const shown = await confirmed(found, shadowOwner, paired, slack);
+      ended?.throwIfAborted();
       if (delivered.has(delivery)) return { outcome: "duplicate" };
       if (!shown) {
         const { channel, ts, mark } = found;

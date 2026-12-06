@@ -19,7 +19,7 @@ async function commandDeps(ctx: Context, userId: Setting<string>, emoji: Setting
     ...pagerSettings(ctx, service?.pager),
     env: process.env, home: homedir(), slackUserId: () => ctx.get(userId), slackEmoji: () => ctx.get(emoji),
     ...(service ? { slackCaptureEmoji: () => ctx.get(service.captureEmoji) } : {}), secrets: ctx.secrets, stateDir: ctx.stateDir, threads: ctx.threads,
-    print: ctx.print, now: ctx.now, sleep: ctx.sleep, every: everyOn(ctx.sleep), readStdin: () => Bun.stdin.text(),
+    print: ctx.print, now: ctx.now, sleep: ctx.sleep, every: everyOn(ctx.sleep), readStdin: () => Bun.stdin.text(), onHub: ctx.onHub,
   };
 }
 
@@ -71,6 +71,13 @@ export default {
       optional: true,
       ask: "never",
       question: "Which https:// address does the shared Hedge Slack app's router have? hedge slack-trigger pair pairs this hub with it.",
+    });
+    hedge.setting({
+      key: "slack.sharedBotId",
+      type: "string",
+      optional: true,
+      ask: "never",
+      question: "What is the shared Hedge Slack app's Slack member ID, such as U012ABCDEF? A mention of the shared app starts a thread only when it names this ID.",
     });
     const threads = hedge.workflow({
       id: "slack-thread",
