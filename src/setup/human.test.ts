@@ -21,7 +21,7 @@ const teamPack = {
   steps: [{ id: "devbox-start", run: ["hogli", "devbox:start"], check: ["hogli", "devbox:status"], after: "coder" }],
 };
 
-function teamSource(coder: { interactive?: true } = {}, manifest: typeof teamPack = teamPack): (ref: SourceRef) => Promise<FetchedSource> {
+function teamSource(coder: { interactive?: true } = {}, manifest: typeof teamPack & { requires?: string[] } = teamPack): (ref: SourceRef) => Promise<FetchedSource> {
   const dir = temp.make("team-");
   mkdirSync(join(dir, "packs/posthog"), { recursive: true });
   writeFileSync(join(dir, "packs/posthog/pack.json"), JSON.stringify({ ...manifest, human: [{ ...teamPack.human[0], ...coder }] }));
@@ -200,6 +200,21 @@ describe("hedge setup sign-ins", () => {
     expect(box.sleeps).toEqual([2000]);
     expect(box.calls.map((call) => call.command.join(" "))).toContain("hogli devbox:start");
     expect(machineFile(home).setup.done).toContain("human:posthog:coder");
+  });
+
+  test("a member of the PostHog org gets the packs its team pack requires ticked too, on a first run and on a run that picked packs before", async () => {
+    const requiring = { ...teamPack, requires: ["coder"] };
+    const home = temp.make("home-");
+    const first = await hedgeSetup(home, ["--plan", "claude"], ["", "", ""], fakeMachine(home, { coder: 1 }, { org: true }), teamSource({}, requiring));
+    expect(first.code).toBe(0);
+    expect(first.output).toContain("  1) Everyday  Quality gates, Orchestration, Communication, Memory, Coder, Posthog (default)");
+    expect(savedAnswers(home).packs).toEqual(["pull-requests", "orchestration", "communication", "memory", "coder", "posthog"]);
+
+    const laterHome = temp.make("home-");
+    const args = ["--non-interactive", "--preset", "starter", "--plan", "claude"];
+    expect((await hedgeSetup(laterHome, args, [], fakeMachine(laterHome, { github: 1 }, { org: true }), teamSource({}, requiring))).code).toBe(2);
+    await hedgeSetup(laterHome, args, [], fakeMachine(laterHome, { coder: 1 }, { org: true }), teamSource({}, requiring));
+    expect(savedAnswers(laterHome).packs).toEqual(["pull-requests", "coder", "posthog"]);
   });
 
   test("a run without a person that picked packs before the GitHub sign-in still ticks the team pack the sign-in finds", async () => {

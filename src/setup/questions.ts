@@ -129,6 +129,18 @@ export function picksFrom(flags: SetupFlags, catalog: Catalog, saved: Draft = {}
   return { packs, workflows: keptWorkflows(saved.workflows ?? {}, { ...presetWorkflows(kept ? undefined : preset, saved), ...flags.workflows }, manifests) };
 }
 
+export function withRequired(names: string[], catalog: Pick<Catalog, "packs">): string[] {
+  const aliases = catalogAliases(catalog);
+  const found = new Set<string>();
+  const add = (name: string) => {
+    if (name === "base" || found.has(name)) return;
+    for (const required of catalog.packs.find((pack) => pack.manifest.name === packNamed(aliases, name))?.manifest.requires ?? []) add(required);
+    found.add(name);
+  };
+  names.forEach(add);
+  return [...found];
+}
+
 /** Picked packs whose required packs are not picked. */
 export function unmetNeeds(listed: string[], catalog: Pick<Catalog, "packs">) {
   const aliases = catalogAliases(catalog);
