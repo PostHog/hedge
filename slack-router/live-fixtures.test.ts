@@ -22,6 +22,9 @@ const owner = "U01USER0001";
 const ownDirect = "D01CHAN0001";
 const parentTs = messageOf("reactionsGetTopLevel").ts ?? "";
 const replyTs = messageOf("reactionsGetReply").ts ?? "";
+const withoutBlockIds = (blocks: unknown) => (blocks as Record<string, unknown>[]).map(({ block_id: _blockId, ...block }) => block);
+const recordedView = recorded("viewsPublish").body.view as { blocks: unknown };
+const threadedBlocks = (recorded("chatPostMessageThreaded").body.message as { blocks: unknown }).blocks;
 const reaction = (channel: string) => ({ channel, timestamp: parentTs, name: "eyes" });
 const ephemeralTo = (channel: string, user = owner) => ({ channel, user, text: "hi" });
 const requestOf: Record<string, Record<string, unknown>> = {
@@ -42,10 +45,10 @@ const requestOf: Record<string, Record<string, unknown>> = {
   chatPostEphemeralChannelNotFound: ephemeralTo("C01CHAN0009"),
   chatPostEphemeralUserNotInChannel: ephemeralTo("C01CHAN0001", "U01USER0009"),
   chatPostMessageDirect: { channel: owner, text: "hi" },
-  chatPostMessageThreaded: { channel: ownDirect, text: "hi", thread_ts: parentTs },
-  viewsPublish: { user_id: owner, view: { type: "home", blocks: [] } },
+  chatPostMessageThreaded: { channel: ownDirect, text: "hi", thread_ts: parentTs, blocks: withoutBlockIds(threadedBlocks) },
+  viewsPublish: { user_id: owner, view: { type: "home", blocks: withoutBlockIds(recordedView.blocks) } },
 };
-const formOf = (body: string) => Object.fromEntries([...new URLSearchParams(body)].map(([arg, value]) => [arg, arg === "view" ? JSON.parse(value) : value]));
+const formOf = (body: string) => Object.fromEntries([...new URLSearchParams(body)].map(([arg, value]) => [arg, arg === "view" || arg === "blocks" ? JSON.parse(value) : value]));
 
 const folder = mkdtempSync(join(existsSync("/dev/shm") ? "/dev/shm" : tmpdir(), "slack-router-live-"));
 let databases = 0;
@@ -128,7 +131,7 @@ const ephemeral = { action: "ephemeral", parts: [{ text: "hi" }] };
 const lastDirect = (one: TestRouter) => one.slackApi.callsOf("chat.postMessage").at(-1)?.args;
 
 describe("the router replays Slack's recorded answers", () => {
-  test("a top-level message gets an ephemeral reply outside a thread, and a reply's thread comes from reactions.get for a visible post", async () => {
+  test("a top-level message gets an ephemeral reply outside a thread", async () => {
     const { one, hub } = await setup();
     const top = await marked(one, hub, ownDirect, parentTs);
     answer(one, "reactionsGetTopLevel", "chatPostEphemeral");
@@ -138,10 +141,14 @@ describe("the router replays Slack's recorded answers", () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({ channel: ownDirect, user: owner });
     expect(sent[0]).not.toHaveProperty("thread_ts");
+  });
+
+  test("a reply's thread comes from reactions.get for a visible post", async () => {
+    const { one, hub } = await setup();
     const reply = await marked(one, hub, ownDirect, replyTs);
     answer(one, "reactionsGetReply", "chatPostMessageThreaded");
     expect(await write(hub, reply, { action: "post", text: "hi" })).toEqual({ ok: true });
-    expect(one.slackApi.callsOf("reactions.get").at(-1)?.args).toEqual({ channel: ownDirect, timestamp: replyTs });
+    expect(one.slackApi.callsOf("reactions.get").map((call) => call.args)).toEqual([{ channel: ownDirect, timestamp: replyTs }]);
     expect(lastDirect(one)).toMatchObject({ channel: ownDirect, thread_ts: parentTs });
   });
 
@@ -220,7 +227,12 @@ describe("the router replays Slack's recorded answers", () => {
     one.clock.advance(60 * 60_000);
     const counted = one.logs.map((line) => JSON.parse(line).writes ?? {});
     const total = (key: string) => counted.reduce((sum, writes) => sum + (writes[key] ?? 0), 0);
-    expect(one.slackApi.callsOf("views.publish")).toHaveLength(3);
+    const views = one.slackApi.callsOf("views.publish").map((call) => ({ user: call.args.user_id, view: JSON.parse(call.args.view ?? "{}") as { type?: string; blocks?: unknown[] } }));
+    expect(views.map(({ user, view }) => [user, view.type, (view.blocks?.length ?? 0) > 0])).toEqual([
+      [owner, "home", true],
+      [owner, "home", true],
+      [owner, "home", true],
+    ]);
     expect(total("home ok")).toBe(1);
     expect(total("home failed")).toBeGreaterThanOrEqual(1);
   });
