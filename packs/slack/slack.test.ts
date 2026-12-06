@@ -1735,7 +1735,7 @@ describe("the reply waits for the title T3 writes", () => {
   test("hedge slack-trigger title prints, as JSON, the title the machine's T3 wrote once T3 answers with it", async () => {
     const generated = Promise.withResolvers<unknown>();
     const asked = Promise.withResolvers<void>();
-    const t3 = await startT3Stub({ shell: { projects: [], threads: [] }, rpc: (tag) => (tag === "orchestration.getThreadProjection" ? (asked.resolve(), generated.promise) : undefined) });
+    const t3 = await startT3Stub({ shell: { projects: [], threads: [] }, rpc: (tag, payload) => (tag === "orchestration.getThreadProjection" && (payload as { threadId: string }).threadId === "thread-9" ? (asked.resolve(), generated.promise) : undefined) });
     stops.push(() => t3.stop());
     const deps = commandDeps(temp.make("home-"), { threads: t3Threads(models, { home: t3.home }), readStdin: async () => JSON.stringify({ threadId: "thread-9" }) });
     const printing = slackTrigger(["title"], deps);
