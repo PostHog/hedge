@@ -934,7 +934,7 @@ describe("a saved thread the hub follows through the router", () => {
     const markOf = (at: number) => `1600000000.${String(at).padStart(6, "0")}`;
     const keys = Array.from({ length: retired + open }, (_, at) => `C1:${markOf(at)}:capture`);
     const saved = Object.fromEntries(keys.map((key) => [key, { team: "T0TEAM", user: ownerId, at: Number("1700000090.1") * 1000 }]));
-    const holding = { channel: "C1", threadTs: "1500000000.000100", latestTs: "1500000000.000100", failures: 0, markedBy: ownerId, markedTeam: "T0TEAM", marks: keys.slice(retired), startedAt: 1_700_000_000_000, source: "https://example.slack.com/archives/C1/p1500000000000100", capturedHash: "earlier" };
+    const holding = { channel: "C1", threadTs: "1500000000.000100", latestTs: "1500000000.000100", failures: 0, markedBy: ownerId, markedTeam: "T0TEAM", marks: keys.slice(retired), startedAt: Number("1700000090.1") * 1000, source: "https://example.slack.com/archives/C1/p1500000000000100", capturedHash: "earlier" };
     writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: open ? { "C1:1500000000.000100": holding } : {}, saved }));
     const marked = (ts: string): Message[] => [{ user: "U0OTHER", ts, text: "checkout is broken", reactions: [{ name: "brain", users: [ownerId] }] }];
     const saving = await rig(marked("1700000000.000100"), { statePath });
