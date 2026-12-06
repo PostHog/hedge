@@ -477,7 +477,7 @@ describe("a capture through the shared source", () => {
   test("keeps following a thread the newly paired person saved while a sync of another thread waited", async () => {
     const statePath = join(temp.make("state-"), "slack-trigger.json");
     const savedBefore = { channel: "C1", threadTs: "1700000000.000100", latestTs: "1700000000.000200", failures: 0, markedBy: ownerId, marks: ["C1:1700000000.000100:capture"] };
-    const other = { channel: "C1", threadTs: "1699999000.000100", latestTs: "1699999000.000100", failures: 0, markedBy: "U0SOMEONE" };
+    const other = { channel: "C1", threadTs: "1699999000.000100", latestTs: "1699999000.000100", failures: 0, markedBy: "U0SOMEONE", startedAt: 1_700_000_000_000, source: "https://example.slack.com/archives/C1/p1699999000000100" };
     mkdirSync(join(statePath, ".."), { recursive: true });
     writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: { "C1:1699999000.000100": other, "C1:1700000000.000100": savedBefore } }));
     const thread = replies();
@@ -794,56 +794,23 @@ describe("a saved thread the hub follows through the router", () => {
     expect(logged.at(-1)).toBe("C1:1700000000.000100: stopped following the saved thread");
   });
 
-  test("a follow saved before the router reads the thread once to learn it, and saves no update for that first read", async () => {
+  test("a follow saved before the router stops, reads nothing, and logs that the owner can react again to follow it", async () => {
     const statePath = join(temp.make("state-"), "slack-trigger.json");
-    writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: { "C1:1700000000.000100": { channel: "C1", threadTs: "1700000000.000100", latestTs: "1700000000.000200", failures: 0, markedBy: ownerId } } }));
-    const thread = replies();
-    const { source, captured, written, later } = await rig(thread, { statePath });
-
-    await source.sync();
-    later(31 * 60_000);
-    await source.sync();
-    const learned = captured.length;
-    thread.push({ user: "U0OTHER", ts: "1700000050.000300", text: "fixed" });
-    await source.sync();
-    later(31 * 60_000);
-    await source.sync();
-
-    expect([learned, captured.length, written]).toEqual([0, 1, []]);
-  });
-
-  test("a follow saved before the router saves a reply that came after its last save, once the thread is quiet", async () => {
-    const statePath = join(temp.make("state-"), "slack-trigger.json");
-    writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: { "C1:1700000000.000100": { channel: "C1", threadTs: "1700000000.000100", latestTs: "1700000000.000200", failures: 0, markedBy: ownerId } } }));
+    writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: { "C1:1700000000.000100": { channel: "C1", threadTs: "1700000000.000100", latestTs: "1700000000.000200", failures: 0, markedBy: ownerId, wisprLookAt: 1_700_000_000_000 } } }));
     const thread = [...replies(), { user: "U0OTHER", ts: "1700000050.000300", text: "fixed" }];
-    const { source, captured, later } = await rig(thread, { statePath });
+    const { source, captured, reads, written, logged, later } = await rig(thread, { statePath });
 
-    await source.sync();
-    const first = captured.length;
-    later(31 * 60_000);
-    await source.sync();
-
-    expect([first, captured.length]).toEqual([0, 1]);
-  });
-
-  test("a follow saved before the router keeps following a thread opened over 31 days ago whose last save is recent", async () => {
-    const statePath = join(temp.make("state-"), "slack-trigger.json");
-    const thread: Message[] = [{ user: "U0OTHER", ts: "1690000000.000100", text: "checkout is broken" }, { user: ownerId, ts: "1700000000.000200", text: "on it" }];
-    writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: { "C1:1690000000.000100": { channel: "C1", threadTs: "1690000000.000100", latestTs: "1700000000.000200", failures: 0, markedBy: ownerId } } }));
-    const { source, captured, later } = await rig(thread, { statePath });
-
-    await source.sync();
-    thread.push({ user: "U0OTHER", ts: "1700000050.000300", text: "fixed" });
     await source.sync();
     later(31 * 60_000);
     await source.sync();
 
-    expect(captured).toHaveLength(1);
+    expect([captured, reads.count(), written]).toEqual([[], 0, []]);
+    expect(logged).toEqual(["C1:1700000000.000100: stopped following the saved thread: it was saved before the shared Slack app, so react with :brain: on it again to follow it"]);
   });
 
   test("makes no Wispr look on a thread 31 days after its mark", async () => {
     const statePath = join(temp.make("state-"), "slack-trigger.json");
-    const followed = { channel: "C1", threadTs: "1700000000.000100", latestTs: "1700000000.000200", failures: 0, markedBy: ownerId, markedTeam: "T0TEAM", startedAt: 1_700_000_100_000 - 32 * day, wisprLookAt: 1_700_000_000_000 };
+    const followed = { channel: "C1", threadTs: "1700000000.000100", latestTs: "1700000000.000200", failures: 0, markedBy: ownerId, markedTeam: "T0TEAM", source: "https://example.slack.com/archives/C1/p1700000000000100", startedAt: 1_700_000_100_000 - 32 * day, wisprLookAt: 1_700_000_000_000 };
     writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: { "C1:1700000000.000100": followed } }));
     const { source, captured, logged } = await rig(replies(), { statePath });
 
@@ -855,7 +822,7 @@ describe("a saved thread the hub follows through the router", () => {
 
   test("keeps a due Wispr look when the hub stops while the look reads the thread", async () => {
     const statePath = join(temp.make("state-"), "slack-trigger.json");
-    const followed = { channel: "C1", threadTs: "1700000000.000100", latestTs: "1700000000.000200", failures: 0, markedBy: ownerId, markedTeam: "T0TEAM", eventId: "Ev1", startedAt: 1_700_000_000_000, wisprLookAt: 1_700_000_000_000 };
+    const followed = { channel: "C1", threadTs: "1700000000.000100", latestTs: "1700000000.000200", failures: 0, markedBy: ownerId, markedTeam: "T0TEAM", eventId: "Ev1", source: "https://example.slack.com/archives/C1/p1700000000000100", startedAt: 1_700_000_000_000, wisprLookAt: 1_700_000_000_000 };
     writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: { "C1:1700000000.000100": followed } }));
     const { source, reads, stopHub } = await rig(replies(), { statePath });
     const release = reads.stall();
@@ -875,7 +842,7 @@ describe("a saved thread the hub follows through the router", () => {
 
   test("stops following without a save when its 31 days end while a Wispr look reads the thread", async () => {
     const statePath = join(temp.make("state-"), "slack-trigger.json");
-    const followed = { channel: "C1", threadTs: "1700000000.000100", latestTs: "1700000000.000200", failures: 0, markedBy: ownerId, markedTeam: "T0TEAM", startedAt: 1_700_000_100_000 - 31 * day + 60_000, wisprLookAt: 1_700_000_000_000 };
+    const followed = { channel: "C1", threadTs: "1700000000.000100", latestTs: "1700000000.000200", failures: 0, markedBy: ownerId, markedTeam: "T0TEAM", source: "https://example.slack.com/archives/C1/p1700000000000100", startedAt: 1_700_000_100_000 - 31 * day + 60_000, wisprLookAt: 1_700_000_000_000 };
     writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: { "C1:1700000000.000100": followed } }));
     const { source, captured, reads, later } = await rig(replies(), { statePath });
     const release = reads.stall();
@@ -904,22 +871,6 @@ describe("a saved thread the hub follows through the router", () => {
     expect(logged.filter((line) => line.endsWith("stopped following the saved thread"))).toEqual(["C1:1700000000.000100: stopped following the saved thread"]);
   });
 
-  test("a follow saved before the router keeps following while Slack gives no link to its thread, and saves once Slack gives one", async () => {
-    const statePath = join(temp.make("state-"), "slack-trigger.json");
-    writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: { "C1:1700000000.000100": { channel: "C1", threadTs: "1700000000.000100", latestTs: "1700000000.000200", failures: 0, markedBy: ownerId } } }));
-    const thread = [...replies(), { user: "U0OTHER", ts: "1700000050.000300", text: "fixed" }];
-    const { source, slack, captured, later } = await rig(thread, { statePath });
-    slack.failing.set("chat.getPermalink", "fatal_error");
-
-    await source.sync();
-    for (const _ of [1, 2, 3, 4]) later(31 * 60_000), await source.sync();
-    const withoutLink = captured.length;
-    slack.failing.delete("chat.getPermalink");
-    await source.sync();
-
-    expect([withoutLink, captured.length]).toEqual([0, 1]);
-  });
-
   test("a capture the own app made while the hub was rolled back follows its thread for 31 days from that capture", async () => {
     const thread = replies();
     const routed = await rig(thread);
@@ -939,20 +890,6 @@ describe("a saved thread the hub follows through the router", () => {
     await back.source.sync();
 
     expect(back.captured).toHaveLength(1);
-  });
-
-  test("a Wispr look waits while Slack gives no link to a follow saved before the router, and looks once Slack gives one", async () => {
-    const statePath = join(temp.make("state-"), "slack-trigger.json");
-    writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: { "C1:1700000000.000100": { channel: "C1", threadTs: "1700000000.000100", latestTs: "1700000000.000200", failures: 0, markedBy: ownerId, wisprLookAt: 1_700_000_000_000 } } }));
-    const { source, slack, captured } = await rig(replies(), { statePath });
-    slack.failing.set("chat.getPermalink", "fatal_error");
-
-    await source.sync();
-    const withoutLink = captured.length;
-    slack.failing.delete("chat.getPermalink");
-    await source.sync();
-
-    expect([withoutLink, captured.length]).toEqual([0, 1]);
   });
 
   test("a follow the own app updated while the hub was rolled back still stops when the hub pairs in another workspace", async () => {
@@ -975,24 +912,6 @@ describe("a saved thread the hub follows through the router", () => {
 
     expect([ownSaves, elsewhere.reads.count()]).toEqual([saved.captured, 0]);
     expect(elsewhere.logged.at(-1)).toEndWith("stopped following the saved thread: the hub paired with another Slack person since");
-  });
-
-  test("a follow saved before the router keeps a thread whose last save is over 31 days old but that got a reply yesterday, and stops one quiet for 31 days", async () => {
-    const statePath = join(temp.make("state-"), "slack-trigger.json");
-    const followed = (threadTs: string) => ({ channel: "C1", threadTs, latestTs: threadTs, failures: 0, markedBy: ownerId });
-    writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: { "C1:1697000000.000100": followed("1697000000.000100") } }));
-    const thread: Message[] = [{ user: "U0OTHER", ts: "1697000000.000100", text: "checkout is broken" }, { user: "U0OTHER", ts: "1700000000.000200", text: "it broke again" }];
-    const { source, captured, logged, later } = await rig(thread, { statePath });
-
-    await source.sync();
-    later(31 * 60_000);
-    await source.sync();
-    const revived = captured.length;
-    later(32 * day);
-    await source.sync();
-
-    expect(revived).toBe(1);
-    expect(logged.at(-1)).toBe("C1:1697000000.000100: stopped following the saved thread");
   });
 
   test("an update keeps the link that named the note when Slack gives no link to the thread", async () => {
