@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SQL } from "bun";
 import { reactionAdded } from "./fake-slack.ts";
-import { connectPairedHub, pairThroughSlack, startTestRouter, TestHub, type TestRouter } from "./test-hub.ts";
+import { connectPairedHub, createHubKeys, credentialFor, pairThroughSlack, startTestRouter, TestHub, type TestRouter } from "./test-hub.ts";
 
 const folder = mkdtempSync(join(tmpdir(), "slack-router-store-"));
 let databases = 0;
@@ -57,6 +57,19 @@ describe("a restart keeps which pairing is newest", () => {
     const { keys, credential } = await pairThroughSlack(second, person);
     const hub = await TestHub.connect(second.router.url, keys);
     expect(await hub.reconnect(credential)).toEqual({ type: "ready", claims: true });
+  });
+
+  test("a pairing issues a generation above one a hub stored after the router picked its candidate, so that stored generation is superseded", async () => {
+    const databaseUrl = databaseFile();
+    const one = await router({ databaseUrl });
+    const ahead = one.clock.now() + day;
+    await beside(databaseUrl)`INSERT INTO user_settings (team, user_id, min_generation, updated_at) VALUES (${person.team}, ${person.user}, ${ahead}, 0)`;
+    const { keys, credential } = await pairThroughSlack(one, person);
+    const hub = await TestHub.connect(one.router.url, keys);
+    expect(await hub.reconnect(credential)).toEqual({ type: "ready", claims: true });
+    const stalerKeys = await createHubKeys();
+    const staler = await TestHub.connect(one.router.url, stalerKeys);
+    expect(await staler.reconnect(credentialFor(one, { ...person, generation: ahead }, stalerKeys))).toEqual({ type: "superseded" });
   });
 });
 

@@ -20,17 +20,21 @@ describe("replay", () => {
     expect(sent).toEqual(["Ev000000001"]);
   });
 
-  test("an event that arrives while a fence holds the route waits in the buffer and goes out with the next attach", () => {
+  test("an event that arrives while a fence holds the route waits in the buffer, also through an attach during the fence, and goes out with the next attach after it", () => {
     const now = () => Date.parse("2026-12-05T10:00:00Z");
     const routes = createRoutes(now, createCounts(now, () => {}), 0);
+    const recording = (sent: string[]) => ({ send: (data: string) => (sent.push(JSON.parse(data).id), 1), close: () => {} });
     const fenced: string[] = [];
-    routes.attach(person, 1, { send: (data: string) => (fenced.push(JSON.parse(data).id), 1), close: () => {} }, () => {});
+    routes.attach(person, 1, recording(fenced), () => {});
     const lift = routes.fence(person, 2);
     routes.deliver(person.user, frame("Ev000000001"));
+    const duringFence: string[] = [];
+    routes.attach(person, 1, recording(duringFence), () => {});
     lift();
     const next: string[] = [];
-    routes.attach(person, 1, { send: (data: string) => (next.push(JSON.parse(data).id), 1), close: () => {} }, () => {});
+    routes.attach(person, 1, recording(next), () => {});
     expect(fenced).toEqual([]);
+    expect(duringFence).toEqual([]);
     expect(next).toEqual(["Ev000000001"]);
   });
 });
