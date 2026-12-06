@@ -452,24 +452,58 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> => type
 const hasNoControl = (value: string) => !/[\u0000-\u001f\u007f]/.test(value);
 const isNonEmptyString = (value: unknown): value is string => typeof value === "string" && value.trim() !== "" && !value.includes("\u0000");
 const isEnvVarName = (value: unknown) => typeof value === "string" && /^[A-Za-z_][A-Za-z0-9_]*$/.test(value);
-const claudePortTemplate = /^((?:https?:\/\/)[^/?#$@]+):\$\{[A-Za-z_][A-Za-z0-9_]*(?::-[0-9]{1,5})?\}(?=$|[/?#])/;
-const claudeEnvTemplate = /\$\{[A-Za-z_][A-Za-z0-9_]*(?::-[^}\s]*)?\}/g;
-function normalizeTemplatedUrl(value: string) {
-  const withPort = value.replace(claudePortTemplate, "$1:80");
-  const schemeEnd = withPort.indexOf("://") + 3;
-  const pathAt = withPort.slice(schemeEnd).search(/[/?#]/);
-  if (pathAt < 0) return withPort;
-  const authority = withPort.slice(0, schemeEnd + pathAt);
-  const rest = withPort.slice(schemeEnd + pathAt).replace(claudeEnvTemplate, "value");
-  return `${authority}${rest}`;
+function parseEnvTemplate(body: string) {
+  const sep = body.indexOf(":-");
+  const name = sep < 0 ? body : body.slice(0, sep);
+  const fallback = sep < 0 ? undefined : body.slice(sep + 2);
+  if (!isEnvVarName(name) || (fallback !== undefined && (fallback.includes("${") || fallback.includes("}") || /\s/.test(fallback)))) return undefined;
+  return { name, fallback };
 }
+
+function replaceTemplatesLinear(input: string): string | undefined {
+  let out = "";
+  let at = 0;
+  for (;;) {
+    const open = input.indexOf("${", at);
+    if (open < 0) return out + input.slice(at);
+    out += input.slice(at, open);
+    const close = input.indexOf("}", open + 2);
+    if (close < 0 || !parseEnvTemplate(input.slice(open + 2, close))) return undefined;
+    out += "value";
+    at = close + 1;
+  }
+}
+
+function splitUrlAuthority(value: string) {
+  const schemeEnd = value.indexOf("://") + 3;
+  const pathAt = value.slice(schemeEnd).search(/[/?#]/);
+  const split = pathAt < 0 ? value.length : schemeEnd + pathAt;
+  return { prefix: value.slice(0, schemeEnd), authority: value.slice(schemeEnd, split), rest: value.slice(split) };
+}
+
+function normalizePortTemplate(authority: string): string | undefined {
+  const portAt = authority.indexOf(":${");
+  if (portAt < 0) return authority.includes("$") ? undefined : authority;
+  const host = authority.slice(0, portAt);
+  if (!host || host.includes("$") || host.includes("@") || !authority.endsWith("}")) return undefined;
+  const parsed = parseEnvTemplate(authority.slice(portAt + 3, -1));
+  if (!parsed) return undefined;
+  if (parsed.fallback !== undefined && (!/^[0-9]{1,5}$/.test(parsed.fallback) || Number(parsed.fallback) < 1 || Number(parsed.fallback) > 65535)) return undefined;
+  return `${host}:80`;
+}
+
+function normalizeTemplatedUrl(value: string): string | undefined {
+  const { prefix, authority, rest } = splitUrlAuthority(value);
+  const normalizedAuthority = normalizePortTemplate(authority);
+  if (normalizedAuthority === undefined) return undefined;
+  const normalizedRest = replaceTemplatesLinear(rest);
+  return normalizedRest === undefined ? undefined : `${prefix}${normalizedAuthority}${normalizedRest}`;
+}
+
 const isHttpUrl = (value: unknown, allowClaudeEnv = false) => {
   if (!isNonEmptyString(value) || !hasNoControl(value) || !/^https?:\/\/\S+$/.test(value)) return false;
   const candidate = allowClaudeEnv ? normalizeTemplatedUrl(value) : value;
-  const schemeEnd = candidate.indexOf("://") + 3;
-  const pathAt = candidate.slice(schemeEnd).search(/[/?#]/);
-  const authority = pathAt < 0 ? candidate.slice(schemeEnd) : candidate.slice(schemeEnd, schemeEnd + pathAt);
-  if (authority.includes("$")) return false;
+  if (candidate === undefined || splitUrlAuthority(candidate).authority.includes("$")) return false;
   try {
     const parsed = new URL(candidate);
     return (parsed.protocol === "http:" || parsed.protocol === "https:") && parsed.hostname !== "";
@@ -615,13 +649,11 @@ function externalUrls(files: TextFile[], packs: PackManifest[]) {
     }
   }
   const domains = new Set([...urls].flatMap((url) => {
-    const candidate = normalizeTemplatedUrl(url);
-    const schemeEnd = candidate.indexOf("://") + 3;
-    const pathAt = candidate.slice(schemeEnd).search(/[/?#]/);
-    const authority = pathAt < 0 ? candidate.slice(schemeEnd) : candidate.slice(schemeEnd, schemeEnd + pathAt);
-    if (authority.includes("$")) return [];
+    const { prefix, authority } = splitUrlAuthority(url);
+    const normalizedAuthority = normalizePortTemplate(authority);
+    if (normalizedAuthority === undefined) return [];
     try {
-      return [new URL(candidate).hostname.toLowerCase()];
+      return [new URL(`${prefix}${normalizedAuthority}`).hostname.toLowerCase()];
     } catch {
       return [];
     }

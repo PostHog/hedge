@@ -306,6 +306,9 @@ describe("static inspection", () => {
       [[pack("tools", { config: [{ provider: "claude", key: "mcpServers.sample", value: { type: "http", url: "https:example.com/mcp" } }] })], "MCP server schema"],
       [[pack("tools", { config: [{ provider: "claude", key: "mcpServers.sample", value: { type: "http", url: "https://${MCP_HOST:-evil.example}/mcp" } }] })], "MCP server schema"],
       [[pack("tools", { config: [{ provider: "claude", key: "mcpServers.sample", value: { type: "http", url: "https://safe.example:${PORT:-80@evil.example}/mcp" } }] })], "MCP server schema"],
+      [[pack("tools", { config: [{ provider: "claude", key: "mcpServers.sample", value: { type: "http", url: `https://example.com/${"${A:-".repeat(4000)}` } }] })], "MCP server schema"],
+      [[pack("tools", { config: [{ provider: "claude", key: "mcpServers.sample", value: { type: "http", url: "https://example.com/${A:-${B}}" } }] })], "MCP server schema"],
+      [[pack("tools", { config: [{ provider: "claude", key: "mcpServers.sample", value: { type: "http", url: "http://127.0.0.1:${MCP_PORT:-99999}/mcp" } }] })], "MCP server schema"],
       [[pack("tools", { config: [{ provider: "claude", key: "mcpServers.sample", value: { type: "http", command: "printf" } }] })], "MCP server schema"],
     ];
     for (const [files, reason] of cases) expect(refusedFor(await inspectStaticSource(files))).toContain(reason);
