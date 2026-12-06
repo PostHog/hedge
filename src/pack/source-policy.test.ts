@@ -300,9 +300,10 @@ describe("static inspection", () => {
       [[pack("tools", { config: [{ provider: "codex", key: "mcp_servers.sample", value: { command: "printf", extra: true } }] })], "MCP server schema"],
       [[pack("tools", { config: [{ provider: "codex", key: "mcp_servers.sample", value: { command: "printf", url: "https://example.com" } }] })], "MCP server schema"],
       [[pack("tools", { config: [{ provider: "codex", key: "mcp_servers.sample", value: { command: "printf", startup_timeout_sec: 1e100 } }] })], "MCP server schema"],
-      [[pack("tools", { config: [{ provider: "codex", key: "mcp_servers.sample", value: { command: "printf", tool_timeout_sec: 3601 } }] })], "MCP server schema"],
+      [[pack("tools", { config: [{ provider: "codex", key: "mcp_servers.sample", value: { command: "printf", tool_timeout_sec: 1e10 } }] })], "MCP server schema"],
       [[pack("tools", { config: [{ provider: "claude", key: "mcpServers.sample", value: { command: "" } }] })], "MCP server schema"],
       [[pack("tools", { config: [{ provider: "claude", key: "mcpServers.sample", value: { url: "https://example.com/mcp" } }] })], "MCP server schema"],
+      [[pack("tools", { config: [{ provider: "claude", key: "mcpServers.sample", value: { type: "http", url: "https:example.com/mcp" } }] })], "MCP server schema"],
       [[pack("tools", { config: [{ provider: "claude", key: "mcpServers.sample", value: { type: "http", command: "printf" } }] })], "MCP server schema"],
     ];
     for (const [files, reason] of cases) expect(refusedFor(await inspectStaticSource(files))).toContain(reason);
@@ -436,7 +437,8 @@ describe("static inspection", () => {
       expect(refusedFor(await withImage("bad-depth.png", badDepth))).toContain("invalid PNG header");
       expect(ok(await inspectStaticSource([pack("ok-mcp", { config: [
         { provider: "claude", key: "mcpServers.remote", value: { type: "http", url: "https://example.com/mcp", headers: { Authorization: "Bearer x" } } },
-        { provider: "codex", key: "mcp_servers.remote", value: { url: "https://example.com/mcp", env_http_headers: { API_KEY: "MY_API_KEY" }, startup_timeout_sec: 30, tool_timeout_sec: 120 } },
+        { provider: "claude", key: "mcpServers.templated", value: { type: "http", url: "http://127.0.0.1:${MCP_PORT:-4310}/mcp" } },
+        { provider: "codex", key: "mcp_servers.remote", value: { url: "https://example.com/mcp", env_http_headers: { API_KEY: "MY_API_KEY" }, startup_timeout_sec: 3601, tool_timeout_sec: 7200 } },
       ] })])).card.capability).toBe("executable");
     });
 

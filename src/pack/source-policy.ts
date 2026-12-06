@@ -452,10 +452,12 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> => type
 const hasNoControl = (value: string) => !/[\u0000-\u001f\u007f]/.test(value);
 const isNonEmptyString = (value: unknown): value is string => typeof value === "string" && value.trim() !== "" && !value.includes("\u0000");
 const isEnvVarName = (value: unknown) => typeof value === "string" && /^[A-Za-z_][A-Za-z0-9_]*$/.test(value);
-const isHttpUrl = (value: unknown) => {
-  if (!isNonEmptyString(value) || !hasNoControl(value)) return false;
+const claudeEnvTemplate = /\$\{[A-Za-z_][A-Za-z0-9_]*(?::-[^}\s]*)?\}/g;
+const isHttpUrl = (value: unknown, allowClaudeEnv = false) => {
+  if (!isNonEmptyString(value) || !hasNoControl(value) || !/^https?:\/\/\S+$/.test(value)) return false;
+  const candidate = allowClaudeEnv ? value.replace(claudeEnvTemplate, "80") : value;
   try {
-    const parsed = new URL(value);
+    const parsed = new URL(candidate);
     return (parsed.protocol === "http:" || parsed.protocol === "https:") && parsed.hostname !== "";
   } catch {
     return false;
@@ -468,7 +470,7 @@ const isStringMap = (value: unknown, validKey: (key: string) => boolean = isNonE
   isPlainObject(value) && Object.entries(value).every(([key, item]) => validKey(key) && hasNoControl(key) && typeof item === "string" && !item.includes("\u0000"));
 const isHeaderMap = (value: unknown) => isPlainObject(value) && Object.entries(value).every(([key, item]) => isNonEmptyString(key) && hasNoControl(key) && typeof item === "string" && hasNoControl(item));
 const isEnvHeaderMap = (value: unknown) => isPlainObject(value) && Object.entries(value).every(([key, item]) => isNonEmptyString(key) && hasNoControl(key) && isEnvVarName(item));
-const isTimeoutSeconds = (value: unknown) => typeof value === "number" && Number.isFinite(value) && value > 0 && value <= 3600;
+const isTimeoutSeconds = (value: unknown) => typeof value === "number" && Number.isFinite(value) && value > 0 && value <= 1_000_000_000;
 const onlyKeys = (record: Record<string, unknown>, allowed: ReadonlySet<string>) => Object.keys(record).every((key) => allowed.has(key));
 const optional = (value: unknown, check: (item: unknown) => boolean) => value === undefined || check(value);
 
@@ -489,7 +491,7 @@ function isMcpServerConfig(provider: "claude" | "codex", value: unknown): boolea
         && isNonEmptyString(value.command) && optional(value.args, isStringArray) && optional(value.env, (item) => isStringMap(item, isEnvVarName)) && optional(value.cwd, isNonEmptyString);
     }
     return onlyKeys(value, claudeRemoteKeys) && (value.type === "http" || value.type === "sse")
-      && isHttpUrl(value.url) && optional(value.headers, isHeaderMap);
+      && isHttpUrl(value.url, true) && optional(value.headers, isHeaderMap);
   }
   const commonOk = optional(value.enabled, (item) => typeof item === "boolean")
     && optional(value.required, (item) => typeof item === "boolean")
