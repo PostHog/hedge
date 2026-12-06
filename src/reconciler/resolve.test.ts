@@ -725,6 +725,16 @@ describe("resolve", () => {
     expect(result.unanswered.map((setting) => setting.key)).toEqual(["owner.project"]);
   });
 
+  test("asks a setting that only a pack that is off lists in a workflow, unless that pack owns the setting's prefix", () => {
+    const deploy = withPack({ schema: 1, name: "deploy", summary: "Deploy.", settings: [{ key: "deploy.environment", question: "Which environment?", type: "string" }] });
+    const quick = withPack({ schema: 1, name: "quick-deploy", summary: "Quick deploy.", workflows: [{ id: "quick", name: "Quick", sentence: "Quick.", default: true, settings: ["deploy.environment"] }] });
+    expect(plan({ packs: ["deploy"] }, mac, [engine, deploy, quick]).unanswered.map((setting) => setting.key)).toEqual(["deploy.environment"]);
+    const owner = withPack({ schema: 1, name: "owner", summary: "Owner.", workflows: [{ id: "owned", name: "Owned", sentence: "Owned.", default: true, settings: ["owner.project"] }] });
+    const lender = withPack({ schema: 1, name: "lender", summary: "Lender.", settingPrefixes: ["owner"], settings: [{ key: "owner.project", question: "Which project?", type: "string" }] });
+    expect(plan({ packs: ["lender"] }, mac, [engine, owner, lender]).unanswered).toEqual([]);
+    expect(plan({ packs: ["lender", "owner"] }, mac, [engine, owner, lender]).unanswered.map((setting) => setting.key)).toEqual(["owner.project"]);
+  });
+
   test("a workflow stays off while a workflow it requires is off, also through a chain, and a cycle that is all on stays on", () => {
     const flow = (id: string, requires: string[]) => ({ id, name: id, sentence: `${id}.`, default: true, requires });
     const chain = withPack({ schema: 1, name: "chain", summary: "Chain.", workflows: [flow("top", ["middle"]), flow("middle", ["bottom"]), flow("bottom", []), flow("ping", ["pong"]), flow("pong", ["ping"])] });

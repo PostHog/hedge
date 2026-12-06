@@ -76,7 +76,7 @@ function localTargets(path: string, html: string) {
 describe("the site build", () => {
   test("writes one page for the landing, one for the start route, one for the packs, one for every pack, one for the lessons, and one for every lesson", () => {
     expect(pagesOf(files).map(([path]) => path)).toEqual(["index.html", "start/index.html", "packs/index.html", ...data.packs.map((pack) => `packs/${pack.name}/index.html`), "learn/index.html", "learn/tour/index.html"]);
-    expect(data.packs.map((pack) => pack.name)).toEqual(["base", "pull-requests", "orchestration", "communication", "guards", "memory", "slack", "incident-io", "mcp-gateway", "security", "hub"]);
+    expect(data.packs.map((pack) => pack.name)).toEqual(["base", "pull-requests", "orchestration", "communication", "guards", "memory", "slack", "incident-io", "mcp-gateway", "security", "hub", "coder"]);
   });
 
   test("every link and asset on every page leads to a file of the site, from any folder the site is served under", () => {
@@ -267,7 +267,7 @@ describe("the site build", () => {
   test("the start route lists no pack beyond the switches of step 2", () => {
     const html = page("start/index.html");
     const others = data.packs.filter((pack) => !data.startPacks.includes(pack.name));
-    expect(others.map((pack) => pack.title)).toEqual(["Base", "Guards", "Slack", "Paging (incident.io)", "MCP gateway", "Security", "Hub"]);
+    expect(others.map((pack) => pack.title)).toEqual(["Base", "Guards", "Slack", "Paging (incident.io)", "MCP gateway", "Security", "Hub", "Coder"]);
     const text = visibleText(html);
     expect(others.filter((pack) => new RegExp(`\\b${pack.title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(text)).map((pack) => pack.title)).toEqual([]);
   });
@@ -276,7 +276,7 @@ describe("the site build", () => {
     expect(page("learn/index.html")).toContain('<meta name="description" content="Video lessons that show how Hedge works: packs, your profile, building features, and shipping safely. Each lesson has its full text.">');
   });
 
-  test("the packs page shows Base in every Hedge without a switch, then the picks in three groups and Hub for many machines, leaves Integrations off the site, and lets a visitor add Hub from its page", async () => {
+  test("the packs page shows Base in every Hedge without a switch, then the picks in three groups and Hub and Coder for many machines, leaves Integrations off the site, and lets a visitor add Hub from its page", async () => {
     const groupsOf = (html: string) =>
       [...html.matchAll(/<section[^>]*aria-labelledby="(group-\d+)"[^>]*>([\s\S]*?)<\/section>/g)].map(([, id, body]) => [
         visibleText(body!.match(new RegExp(`<h2[^>]*id="${id}"[^>]*>([\\s\\S]*?)</h2>`))![1]!).trim(),
@@ -287,7 +287,7 @@ describe("the site build", () => {
       ["How your agents work", ["Quality gates (switch)", "Orchestration (switch)", "Communication (switch)", "Guards (switch)"]],
       ["What your agents know", ["Memory (switch)"]],
       ["What your agents reach", ["Slack (switch)", "Paging (incident.io) (switch)", "MCP gateway (switch)", "Security (switch)"]],
-      ["For many machines", ["Hub (switch)"]],
+      ["For many machines", ["Hub (switch)", "Coder (switch)"]],
     ]);
     const hub = page("packs/hub/index.html");
     expect([visibleText(hub).includes("You add nothing"), visibleText(hub).includes("Add to your Hedge")]).toEqual([false, true]);
@@ -335,6 +335,7 @@ describe("the site build", () => {
       "mcp-gateway": "hedge packs --add mcp-gateway",
       security: "hedge packs --add mcp-gateway --add security",
       hub: "hedge packs --add hub",
+      coder: "hedge packs --add coder",
     };
     expect(data.packs.filter((pack) => pack.name !== "base").map((pack) => pack.name)).toEqual(Object.keys(commands));
     for (const [name, command] of Object.entries(commands)) {
@@ -360,8 +361,7 @@ describe("the site build", () => {
   });
 
   test("the public build names no item of a private team pack, and credits PostHog for the hedgehogs and the logo", async () => {
-    for (const [path, html] of pagesOf(files)) expect([path, html.match(/hogli|coder|stamphog|reviewhog/gi)]).toEqual([path, null]);
-    expect(data.packs.flatMap((pack) => pack.workflows).map((workflow) => workflow.id)).not.toContain("previews");
+    for (const [path, html] of pagesOf(files)) expect([path, html.match(/hogli|stamphog|reviewhog/gi)]).toEqual([path, null]);
     expect(data.teamPacks).toEqual([]);
     for (const [path, html] of pagesOf(files)) {
       expect([path, html.includes('alt="PostHog"')]).toEqual([path, true]);
@@ -522,6 +522,14 @@ describe("the site build", () => {
     for (const [path, html] of pagesOf(site)) expect([path, localTargets(path, html).filter((target) => !(target in site))]).toEqual([path, []]);
   });
 
+  test("a team pack that requires the Coder pack puts Coder in the first setup beside it", async () => {
+    const teamData = await pageData({ audience: "posthog", team: [teamPack({ title: "PostHog", requires: ["coder"] })] });
+    expect(startPrompt(teamData, firstStart)).toContain("- Packs on the first setup: pull-requests, orchestration, communication, memory, coder, posthog\n");
+    expect(startPrompt(teamData, { off: teamData.startPacks })).toContain("- Packs on the first setup: coder, posthog\n");
+    const withHub = await pageData({ audience: "posthog", team: [teamPack({ title: "PostHog", requires: ["coder", "hub"] })] });
+    expect(startPrompt(withHub, { off: withHub.startPacks })).toContain("- Packs on the first setup: coder, posthog\n- Packs once the hub runs: hub");
+  });
+
   test("a team pack that requires recovery, the Hub pack's old name, is left out with recovery when no hub is named", async () => {
     const teamData = await pageData({ audience: "posthog", team: [teamPack({ title: "PostHog", requires: ["recovery"] })] });
     expect(installPrompt(teamData, ["posthog"])).toContain("leave recovery and PostHog out of every command of this prompt");
@@ -543,7 +551,7 @@ describe("the site build", () => {
   });
 
   test("a workflow that needs a team pack shows only when that pack is in the build, and so do the settings only it lists", async () => {
-    const boxes = { id: "team-boxes", name: "Team boxes", sentence: "Heavy work runs on a box.", needs: ["hub" as const, "coder" as const], default: true, settings: ["acme.template"] };
+    const boxes = { id: "team-boxes", name: "Team boxes", sentence: "Heavy work runs on a box.", needs: ["hub" as const, "posthog-org" as const], default: true, settings: ["acme.template"] };
     const acme = (name: string) => teamPack({ name, audience: undefined, workflows: [boxes], settings: [{ key: "acme.template", question: "Which template?", type: "string" }] });
     const ids = (shown: PageData) => shown.packs.flatMap((pack) => pack.workflows).map((workflow) => workflow.id);
     const keys = (shown: PageData) => shown.packs.flatMap((pack) => pack.settings).map((setting) => setting.key);
@@ -555,11 +563,14 @@ describe("the site build", () => {
     expect(keys(without)).not.toContain("acme.template");
   });
 
-  test("the public build shows the Hub pack without its box workflow and box settings", () => {
-    const hub = data.packs.find((pack) => pack.name === "hub")!;
-    expect(hub.workflows.map((workflow) => workflow.id)).toEqual(["disk-watch", "linked-hub", "own-account-balancing", "proxy-panel", "provider-recovery"]);
-    expect(hub.settings.map((setting) => setting.key).filter((key) => key.startsWith("hub.box"))).toEqual([]);
-    expect(Object.keys(data.needLabels)).not.toContain("coder");
+  test("the public build shows Boxes on the Hub pack's page as needing the Coder pack, and the Coder settings on the Coder pack's page", () => {
+    const hubPage = visibleText(page("packs/hub/index.html"));
+    const coderPage = visibleText(page("packs/coder/index.html"));
+    expect(hubPage).toContain("Boxes Off until you turn it on Needs Coder");
+    expect(hubPage).not.toContain("hub.coderUrl");
+    expect(coderPage).toContain("Devbox Coder tokens On with the pack Needs the Hub pack");
+    expect(coderPage).toContain("2 settings that your agent asks about hub.coderUrl What is the address of your Coder deployment");
+    expect(coderPage).toContain("hub.boxTemplate Which Coder template do new boxes start from?");
   });
 
   test("the README's overview picture says in its alt text what the picture's own description says", () => {

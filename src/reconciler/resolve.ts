@@ -56,6 +56,7 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
   const machine = placedMachine(known, profile);
   const os = machine.os;
   const { order, packs, aliases, byOldName } = choosePacks(profile, sources);
+  const ownerListed = ownerListedSettings(sources);
   checkUniqueIds(order);
   const engine = sources.find((source): source is AvailableSource => source.ref.name === "engine" && !("error" in source));
   const plan: Plan = {
@@ -83,7 +84,7 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
     dropped: [],
   };
   const names = new Set(order.map((pack) => pack.manifest.name).filter((name) => !byOldName.has(name)));
-  const active = activateWorkflows(profile, machine, order, names, byOldName, plan);
+  const active = activateWorkflows(profile, machine, order, names, byOldName, ownerListed, plan);
   const solo = !profile.hub && machine.role !== "devbox" && !names.has("hub") && !profile.devboxes?.length && !machine.devboxes?.length;
   const hubless = !profile.hub && Boolean(profile.devboxes?.length);
   const onceRunner = linuxMembers(profile).find((name) => name !== profile.hub) ?? profile.hub ?? profile.devboxes?.[0];
@@ -111,7 +112,7 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
     return !reason;
   };
 
-  plan.catalog = serviceCatalog(order, profile, activeIds(settledWorkflows(profile, { ...machine, role: "hub" }, order, names, byOldName)), byOldName, hubSystem(profile, machine));
+  plan.catalog = serviceCatalog(order, profile, activeIds(settledWorkflows(profile, { ...machine, role: "hub" }, order, names, byOldName, ownerListed)), byOldName, hubSystem(profile, machine));
   const packFiles: DesiredFile[] = [];
   const unfit: Plan["config"] = [];
   for (const { manifest, dir } of order) {
@@ -167,7 +168,7 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
   plan.config = routes.config;
   plan.dropped.push(...routes.dropped);
 
-  const settings = machineDefaults(activeSettings(order, active), machine);
+  const settings = machineDefaults(activeSettings(order, active, ownerListed), machine);
   plan.settings = settingValues(settings, answersOf(profile, settings));
   plan.unanswered = settings.filter((setting) => plan.settings[setting.key] === undefined && !setting.optional && setting.ask !== "never");
   plan.ask = askedOnce(settings.filter((setting) => setting.ask === "setup" || (setting.ask !== "never" && setting.default === undefined)), settings, answersOf(profile, settings)).map(({ pack: _, ...setting }) => setting);
@@ -232,6 +233,9 @@ function checkUniqueIds(order: Candidate[]) {
 
 const codexPlans: AiPlan[] = ["codex", "both"];
 
+const ownerListedSettings = (sources: FetchedSource[]) =>
+  new Set(sources.flatMap((source) => ("error" in source ? [] : source.packs.flatMap(({ manifest }) => (manifest.workflows ?? []).flatMap((workflow) => (workflow.settings ?? []).filter((key) => key.startsWith(`${manifest.name}.`)))))));
+
 /** The workflow ids every source declares, or undefined while a source is unreachable and may declare more. */
 function declaredWorkflows(sources: FetchedSource[]) {
   if (sources.some((source) => "error" in source)) return undefined;
@@ -278,6 +282,10 @@ function choosePacks(profile: Profile, sources: FetchedSource[]) {
   const aliases = namedAliases([...byName.values()].map((candidate) => candidate.manifest));
   const listed = packsNamed(aliases, profile.packs);
   const unreachable = sources.filter((source) => "error" in source).map((source) => source.ref.name);
+  const kept = keptPacks(profile);
+  const carried = kept.filter((move) => !listed.includes(move.pack));
+  const ahead = kept.filter((move) => move.ahead);
+  const chosen = [...profile.packs, ...carried.map((item) => item.pack)];
   const packs: ResolvedPack[] = [];
   const order: Candidate[] = [];
   const visiting = new Set<string>();
@@ -292,8 +300,9 @@ function choosePacks(profile: Profile, sources: FetchedSource[]) {
       return false;
     }
     visiting.add(name);
+    for (const item of ahead) if (item.by === name) visit(item.pack);
     const requires = candidate.manifest.requires ?? [];
-    const missing = requires.filter((name) => name !== "base" && !profile.packs.includes(name) && !profile.packs.includes(packNamed(aliases, name)));
+    const missing = requires.filter((name) => name !== "base" && !chosen.includes(name) && !chosen.includes(packNamed(aliases, name)));
     const blocked = requires.filter((name) => !missing.includes(name) && !visit(packNamed(aliases, name)));
     visiting.delete(name);
     const entry = { name, source: candidate.source.ref.name, ref: candidate.source.ref.ref };
@@ -305,7 +314,7 @@ function choosePacks(profile: Profile, sources: FetchedSource[]) {
     order.push(candidate);
     return true;
   };
-  for (const name of ["base", ...listed.filter((name) => name !== "base"), ...carriedPacks(profile, listed)]) visit(name);
+  for (const name of ["base", ...listed.filter((name) => name !== "base"), ...carried.map((item) => item.pack)]) visit(name);
   const base = packs.find((pack) => pack.name === "base");
   if (!base?.available) throw new ResolveError(`the base pack is not available: ${base?.reason ?? "missing"}`);
   return { order, packs, aliases, byOldName: oldNameOnly(aliases, profile.packs) };
@@ -321,25 +330,30 @@ function namedAliases(manifests: PackManifest[]): PackAliases {
 
 export const listedPack = (plan: Pick<Plan, "aliases">, name: string) => (plan.aliases && Object.hasOwn(plan.aliases, name) ? plan.aliases[name]! : name);
 
-/** The MCP gateway left the Hub pack for its own pack. A profile that lists the Hub pack keeps the gateway until it turns the old mcp-gateway workflow off. */
-function carriedPacks(profile: Profile, listed: string[]) {
-  return profile.packs.includes("hub") && !listed.includes("mcp-gateway") && profile.workflows["mcp-gateway"] !== false ? ["mcp-gateway"] : [];
+export function keptPacks(profile: Pick<Profile, "packs" | "workflows">) {
+  const moves = [
+    { pack: "mcp-gateway", by: "hub", kept: profile.workflows["mcp-gateway"] !== false, ahead: false },
+    { pack: "coder", by: "posthog", kept: true, ahead: true },
+  ];
+  return moves.filter((move) => move.kept && profile.packs.includes(move.by)).map(({ pack, by, ahead }) => ({ pack, by, ahead }));
 }
+
+export const carriedPacks = (profile: Pick<Profile, "packs" | "workflows">, listed: string[]) => keptPacks(profile).filter((move) => !listed.includes(move.pack));
 
 type ByOldName = Map<string, Set<string>>;
 
-function activateWorkflows(profile: Profile, machine: MachineFile, order: Candidate[], names: Set<string>, byOldName: ByOldName, plan: Plan) {
-  const states = settledWorkflows(profile, machine, order, names, byOldName);
+function activateWorkflows(profile: Profile, machine: MachineFile, order: Candidate[], names: Set<string>, byOldName: ByOldName, ownerListed: Set<string>, plan: Plan) {
+  const states = settledWorkflows(profile, machine, order, names, byOldName, ownerListed);
   plan.workflows.push(...states);
   return activeIds(states);
 }
 
-function settledWorkflows(profile: Profile, machine: MachineFile, order: Candidate[], names: Set<string>, byOldName: ByOldName) {
+function settledWorkflows(profile: Profile, machine: MachineFile, order: Candidate[], names: Set<string>, byOldName: ByOldName, ownerListed: Set<string>) {
   const held = new Map<string, string>();
   const released = new Set<string>();
   for (;;) {
     const states = workflowStates(profile, machine, order, names, byOldName, held);
-    const waiting = unsetGates(profile, machine, order, activeIds(states));
+    const waiting = unsetGates(profile, machine, order, activeIds(states), ownerListed);
     const freed = [...held.keys()].filter((id) => !waiting.has(id) && !released.has(id));
     const added = [...waiting].filter(([id, key]) => held.get(id) !== key);
     if (!freed.length && !added.length) return states;
@@ -348,10 +362,10 @@ function settledWorkflows(profile: Profile, machine: MachineFile, order: Candida
   }
 }
 
-function unsetGates(profile: Profile, machine: MachineFile, order: Candidate[], active: Set<string>) {
+function unsetGates(profile: Profile, machine: MachineFile, order: Candidate[], active: Set<string>, ownerListed: Set<string>) {
   const gated = order.flatMap(({ manifest }) => manifest.workflows ?? []).filter((workflow) => workflow.offUntilSet);
   return new Map(gated.flatMap((workflow) => {
-    const settings = machineDefaults(activeSettings(order, new Set([...active, workflow.id])), machine);
+    const settings = machineDefaults(activeSettings(order, new Set([...active, workflow.id]), ownerListed), machine);
     const values = settingValues(settings, answersOf(profile, settings));
     const unset = workflow.offUntilSet!.find((key) => values[key] === undefined || values[key] === "");
     return unset ? [[workflow.id, unset] as const] : [];
@@ -367,7 +381,7 @@ function workflowStates(profile: Profile, machine: MachineFile, order: Candidate
     devbox,
     "always-on devbox": devbox,
     hub: names.has("hub"),
-    coder: names.has("posthog"),
+    coder: names.has("coder"),
     "posthog-org": names.has("posthog"),
   };
   const workflows = order.flatMap(({ manifest }) => (manifest.workflows ?? []).map((workflow) => ({ workflow, pack: manifest.name })));
@@ -413,13 +427,13 @@ function workflowStates(profile: Profile, machine: MachineFile, order: Candidate
   return states;
 }
 
-function activeSettings(order: Candidate[], active: Set<string>): Array<PackSetting & { pack: string }> {
+function activeSettings(order: Candidate[], active: Set<string>, ownerListed: Set<string>): Array<PackSetting & { pack: string }> {
   const workflows = order.flatMap(({ manifest }) => manifest.workflows ?? []);
-  const listed = new Set(workflows.flatMap((workflow) => workflow.settings ?? []));
+  const listedHere = new Set([...ownerListed, ...workflows.flatMap((workflow) => workflow.settings ?? [])]);
   const wanted = new Set(workflows.filter((workflow) => active.has(workflow.id)).flatMap((workflow) => workflow.settings ?? []));
   const ownListing = (manifest: PackManifest, key: string) => (manifest.workflows ?? []).filter((workflow) => workflow.settings?.includes(key));
   const keeps = (manifest: PackManifest, key: string) => {
-    if (!engineSettings.includes(key)) return !listed.has(key) || wanted.has(key);
+    if (!engineSettings.includes(key)) return !listedHere.has(key) || wanted.has(key);
     const listing = ownListing(manifest, key);
     return !listing.length || listing.some((workflow) => active.has(workflow.id));
   };

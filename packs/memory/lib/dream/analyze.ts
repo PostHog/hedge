@@ -5,7 +5,7 @@ import { mapsSessions, recordSession, sessionPlace } from "../../../base/lib/cos
 import { cliRow, leanClaude, type ModelRow } from "../../../base/lib/models.ts";
 import { codexProvider } from "../../../../src/adapters/provider-config/proxy-route.ts";
 import { wholeRoute } from "../../../hub/lib/cli-proxy.ts";
-import type { Env } from "../../../hub/lib/coder.ts";
+import type { Env } from "../../../hub/lib/process.ts";
 import { memoryCheckout, stateDir, type Digest } from "./digest.ts";
 import { redactCredentials } from "./redact.ts";
 import { recordRuns } from "./scorecard.ts";

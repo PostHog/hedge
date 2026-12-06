@@ -3,7 +3,7 @@ import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import { numberSetting, optionalStringSetting, stringSetting } from "../../base/lib/settings.ts";
 import { withT3Session } from "../../base/lib/t3/index.ts";
-import { capture, type Capture, type Env, type Result } from "./coder.ts";
+import { capture, type Capture, type Env, type Result } from "./process.ts";
 import { isKeptForBoxes, isNodeName } from "../../../src/hub/names.ts";
 import type { Clock } from "./pool.ts";
 import { onHub, remoteLauncher } from "../../../src/hub/ssh.ts";
@@ -46,7 +46,7 @@ export function panelDays(env: Env): number | undefined {
 }
 
 export function readBoxSettings(env: Env): BoxSettings {
-  if (optionalStringSetting("hub.boxTemplate", env) === undefined) throw new Error(boxesTurnedOn(env) ? "Boxes is on, but not ready here. It needs a team pack that brings Coder, and its settings answered: hedge apply names each unanswered setting." : "Boxes is off. To use boxes, or to release boxes that still run, turn it on with hedge packs --workflows boxes=on, then run hedge apply.");
+  if (optionalStringSetting("hub.boxTemplate", env) === undefined) throw new Error(boxesTurnedOn(env) ? "Boxes is on, but not ready here. It needs the Coder pack, and its settings answered: hedge apply names each unanswered setting." : "Boxes is off. To use boxes, or to release boxes that still run, turn it on with hedge packs --workflows boxes=on, then run hedge apply.");
   const warmCommand = optionalStringSetting("hub.boxWarmCommand", env);
   const httpsHost = optionalStringSetting("hub.httpsHost", env);
   return {

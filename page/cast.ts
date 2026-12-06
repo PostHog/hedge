@@ -16,6 +16,7 @@ export const packCast: Record<string, Role> = {
   slack: { art: hog("phone-pair-hogs"), tone: "cream", line: "Your own Slack message or reaction starts a thread." },
   "incident-io": { art: hog("warning-hog"), tone: "red", line: "An agent that watches a risky change rings your phone." },
   hub: { art: hog("space-hog"), tone: "sky", line: "The hub links your machines and keeps your pack secrets. Turn on recovery, and it continues threads after a usage limit." },
+  coder: { art: hog("laptop-hog-02"), tone: "blue", line: "Your devboxes are Coder workspaces, and the hub keeps each one signed in to Coder." },
   "mcp-gateway": { art: hog("hog-welder"), tone: "mint", line: "Sign in once on the hub. Every machine reaches Slack, Gmail, and your MCP servers." },
   security: { art: hog("x-ray-hog"), tone: "blue", line: "Agents read your Wiz findings, and change nothing." },
 };
@@ -38,7 +39,7 @@ export const packGroups: Array<{ title: string; packs: string[] }> = [
   { title: "How your agents work", packs: ["pull-requests", "orchestration", "communication", "guards"] },
   { title: "What your agents know", packs: ["memory"] },
   { title: "What your agents reach", packs: ["slack", "incident-io", "mcp-gateway", "security"] },
-  { title: "For many machines", packs: ["hub"] },
+  { title: "For many machines", packs: ["hub", "coder"] },
 ];
 
 export const teamRole = (line: string): Role => ({ art: hog("heart-hog"), tone: "yellow", line });

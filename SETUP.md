@@ -501,6 +501,7 @@ command only once step 7 has named the hub.
 | `hub` | The hub links your boxes, cleans their disks, and keeps your pack secrets. Turn on recovery, and threads go on after a usage limit. | Step 9 | `packs/hub/SETUP.md` |
 | `mcp-gateway` | The hub signs in to your MCP servers once, and agents on every machine reach them through it. | Step 9 | `packs/mcp-gateway/SETUP.md` |
 | `security` | Agents on every machine read your Wiz findings, threats and inventory through the hub, and cannot change them. | Step 9 | `packs/security/SETUP.md` |
+| `coder` | Your devboxes are Coder workspaces, and the hub keeps each one signed in to Coder. | Always | `packs/coder/SETUP.md` |
 
 ## 7. Set up Hedge on the hub
 
@@ -821,8 +822,11 @@ step 1).
      read-only. `packs/security/SETUP.md`
 
    Start from this command, add `--add <pack>` for each other pack they
-   picked, and change or add the flags their notes name. With picks from the
-   page, leave out `--add hub` when the line does not name `hub`:
+   picked, and change or add the flags their notes name. When the Coder pack
+   is on, also add `--set hub.coderUrl=<coder address>`, with the address
+   that `coder whoami` on the hub names, so Hedge on the hub calls the Coder
+   its own sign-in from step 7 is for. With picks from the page, leave out
+   `--add hub` when the line does not name `hub`:
 
    ```sh
    ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge packs --add hub --workflows mcp-gateway=off'

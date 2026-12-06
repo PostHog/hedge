@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { Capture } from "./coder.ts";
+import type { Capture } from "./process.ts";
 import { shellLimitMs } from "./machine.ts";
 import { runWith } from "./run.ts";
 
