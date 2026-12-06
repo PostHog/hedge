@@ -30,6 +30,7 @@ export type CapabilityCard = {
   t3ProjectScripts: PackItem[];
   codexRules: Array<{ pack: string; path: string }>;
   offeredSkills: string[];
+  linkedSkills: string[];
   skillCollisions: string[];
   requiredSkills: string[];
   externalUrls: string[];
@@ -126,7 +127,7 @@ const extension = (path: string) => path.slice(path.lastIndexOf("/") + 1).match(
 const basename = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 const isImagePath = (path: string) => extension(path) in imageFormats;
 
-function modeProblem(entry: TreeEntry) {
+function modeProblem(entry: Omit<TreeEntry, "size">) {
   if (entry.mode === "100644" || entry.mode === "100755") return undefined;
   const kind = entry.mode === "120000" ? "a symbolic link" : entry.mode === "160000" ? "a submodule" : "not a regular file";
   return `${entry.path} has mode ${entry.mode}, ${kind}: only regular files (100644, 100755) are allowed`;
@@ -141,25 +142,35 @@ function nameProblem(path: string) {
   return undefined;
 }
 
-export function validateTreeEntries(entries: ReadonlyArray<TreeEntry>): string[] {
+export function validateTreeLayout(entries: ReadonlyArray<Omit<TreeEntry, "size">>): string[] {
   const problems: string[] = [];
   if (entries.length > sourceLimits.files) problems.push(`the source has ${entries.length} files, over the limit of ${sourceLimits.files} files`);
-  const seen = new Map<string, string>();
+  const files = new Map<string, string>();
+  const folders = new Map<string, string>();
   for (const entry of entries) {
     const problem = pathProblem(entry.path) ?? modeProblem(entry) ?? nameProblem(entry.path);
     if (problem) problems.push(problem);
     const folded = entry.path.toLowerCase();
-    const other = seen.get(folded);
+    const other = files.get(folded);
     if (other !== undefined) problems.push(`${entry.path} collides with ${other}`);
-    else seen.set(folded, entry.path);
-  }
-  for (const [folded, path] of seen) {
-    const segments = folded.split("/");
+    else files.set(folded, entry.path);
+    const segments = entry.path.split("/");
     for (let depth = 1; depth < segments.length; depth++) {
-      const folder = seen.get(segments.slice(0, depth).join("/"));
-      if (folder !== undefined) problems.push(`${path} collides with ${folder}, which is a file`);
+      const folder = segments.slice(0, depth).join("/");
+      const spelled = folders.get(folder.toLowerCase());
+      if (spelled === undefined) folders.set(folder.toLowerCase(), folder);
+      else if (spelled !== folder) problems.push(`${entry.path} collides with the folder ${spelled}`);
     }
   }
+  for (const [folded, folder] of folders) {
+    const file = files.get(folded);
+    if (file !== undefined) problems.push(`${file} collides with the folder ${folder}`);
+  }
+  return problems;
+}
+
+export function validateTreeEntries(entries: ReadonlyArray<TreeEntry>): string[] {
+  const problems = validateTreeLayout(entries);
   const images = entries.filter((entry) => isImagePath(entry.path));
   const texts = entries.filter((entry) => !isImagePath(entry.path));
   for (const image of images) if (!(image.size <= sourceLimits.imageBytes)) problems.push(`${image.path} is over the 512 KB image limit`);
@@ -191,6 +202,7 @@ function pngSize(bytes: Bytes): Dimensions {
   need(bytes.length >= 8 && [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a].every((value, index) => bytes[index] === value), "has no PNG signature");
   let at = 8;
   let size: Dimensions | undefined;
+  let imageData = false;
   for (;;) {
     need(at + 12 <= bytes.length, "has a cut-off PNG chunk");
     const length = be32(bytes, at);
@@ -201,10 +213,12 @@ function pngSize(bytes: Bytes): Dimensions {
       size = { width: be32(bytes, at + 8), height: be32(bytes, at + 12) };
     }
     need(!["acTL", "fcTL", "fdAT"].includes(type), "is an animated PNG");
+    if (type === "IDAT") imageData = true;
     at += 12 + length;
     if (type === "IEND") break;
   }
   need(at === bytes.length, "has data after its IEND chunk");
+  need(imageData, "has no IDAT image data");
   return size;
 }
 
@@ -246,6 +260,7 @@ function webpSize(bytes: Bytes): Dimensions {
   need(le32(bytes, 4) + 8 === bytes.length, "has a RIFF size that does not match the file");
   let at = 12;
   let size: Dimensions | undefined;
+  let bitstream = false;
   while (at < bytes.length) {
     need(at + 8 <= bytes.length, "has a cut-off WebP chunk");
     const type = tag(bytes, at);
@@ -257,18 +272,22 @@ function webpSize(bytes: Bytes): Dimensions {
       need(length >= 10, "has a short VP8X chunk");
       need((bytes[data]! & 0x02) === 0, "is an animated WebP");
       size = { width: 1 + le24(bytes, data + 4), height: 1 + le24(bytes, data + 7) };
-    } else if (!size && type === "VP8L") {
+    } else if (type === "VP8L") {
+      need(!bitstream, "holds more than one image bitstream");
       need(length >= 5 && bytes[data] === 0x2f, "has a broken VP8L chunk");
       const bits = le32(bytes, data + 1);
-      size = { width: 1 + (bits & 0x3fff), height: 1 + ((bits >>> 14) & 0x3fff) };
-    } else if (!size && type === "VP8 ") {
+      size ??= { width: 1 + (bits & 0x3fff), height: 1 + ((bits >>> 14) & 0x3fff) };
+      bitstream = true;
+    } else if (type === "VP8 ") {
+      need(!bitstream, "holds more than one image bitstream");
       need(length >= 10 && bytes[data + 3] === 0x9d && bytes[data + 4] === 0x01 && bytes[data + 5] === 0x2a, "has a broken VP8 chunk");
-      size = { width: le16(bytes, data + 6) & 0x3fff, height: le16(bytes, data + 8) & 0x3fff };
+      size ??= { width: le16(bytes, data + 6) & 0x3fff, height: le16(bytes, data + 8) & 0x3fff };
+      bitstream = true;
     }
     at = data + length + (length % 2);
   }
   need(at === bytes.length, "has a cut-off WebP chunk");
-  need(size !== undefined, "has no VP8, VP8L, or VP8X chunk");
+  need(size !== undefined && bitstream, "has no VP8 or VP8L image data");
   return size;
 }
 
@@ -279,6 +298,7 @@ function jpegSize(bytes: Bytes): Dimensions {
   need(bytes.length >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8, "has no JPEG start marker");
   let at = 2;
   let size: Dimensions | undefined;
+  let scanned = false;
   for (;;) {
     need(at < bytes.length && bytes[at] === 0xff, "has a broken JPEG marker");
     while (bytes[at] === 0xff) at += 1;
@@ -299,11 +319,13 @@ function jpegSize(bytes: Bytes): Dimensions {
     }
     at += length;
     if (marker === 0xda) {
+      need(size !== undefined, "has a scan before its frame header");
+      scanned = true;
       while (at + 1 < bytes.length && !(bytes[at] === 0xff && bytes[at + 1] !== 0x00 && !(bytes[at + 1]! >= 0xd0 && bytes[at + 1]! <= 0xd7))) at += 1;
     }
   }
   need(at === bytes.length, "has data after its JPEG end marker");
-  need(size !== undefined, "has no JPEG frame header");
+  need(size !== undefined && scanned, "has no JPEG frame header and scan");
   return size;
 }
 
@@ -326,7 +348,7 @@ function inspectImage(file: SourceFile): ImageFile | string {
 function decodeText(file: SourceFile): TextFile | string {
   if (file.bytes.includes(0)) return `${file.path} has a NUL byte`;
   try {
-    return { path: file.path, text: new TextDecoder("utf-8", { fatal: true }).decode(file.bytes), size: file.bytes.length };
+    return { path: file.path, text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(file.bytes), size: file.bytes.length };
   } catch {
     return `${file.path} is not UTF-8 text`;
   }
@@ -377,6 +399,16 @@ function checkManifest(name: string, file: TextFile, paths: ReadonlySet<string>)
     if (!isAllowedThirdPartyTarget(name, item.target)) problems.push(`${file.path}: the files target ${item.target} is outside .config/hedge/packs/${name}/, .local/share/hedge/packs/${name}/, .config/hedge/hooks/<Event>/, and .config/hedge/mcp-gateway/upstreams/`);
     const source = `${root}${item.path}`;
     if (pathProblem(item.path) || !(paths.has(source) || [...paths].some((path) => path.startsWith(`${source}/`)))) problems.push(`${file.path}: the files path ${item.path} is not a file of the pack`);
+  }
+  const referenced = [manifest.instructions, ...(manifest.guides ?? []).map((guide) => guide.path), ...(manifest.codexRules ?? []).map((rule) => rule.path), ...(manifest.workflows ?? []).map((workflow) => workflow.instructions)];
+  for (const path of referenced) {
+    if (path !== undefined && (pathProblem(path) || !paths.has(`${root}${path}`))) problems.push(`${file.path}: ${path} is not a file of the pack`);
+  }
+  for (const path of manifest.skills ?? []) {
+    if (!path.includes(":") && (pathProblem(path) || !paths.has(`${root}${path}/SKILL.md`))) problems.push(`${file.path}: the skill ${path} has no SKILL.md in the pack`);
+  }
+  for (const setting of manifest.settings ?? []) {
+    if (!setting.key.startsWith(`${name}.`)) problems.push(`${file.path}: the setting ${setting.key} must start with ${name}.`);
   }
   for (const entry of manifest.config ?? []) {
     if (!isAllowedThirdPartyConfigKey(entry.provider, entry.key)) problems.push(`${file.path}: the ${entry.provider} config key ${entry.key} is not allowed; a third-party pack sets only mcpServers.<name> or providerInstances.<id>`);
@@ -477,15 +509,23 @@ function packSkills(manifest: PackManifest) {
   return (manifest.skills ?? []).filter((path) => !path.includes(":")).map((path) => basename(path).toLowerCase());
 }
 
+function releasedSkills(paths: string[]) {
+  const known = new Set(paths);
+  return paths.flatMap((path) => {
+    const match = path.match(skillFile);
+    if (!match) return [];
+    const folders = path.split("/").slice(1, -1).map((folder) => folder.toLowerCase());
+    if (folders.some((folder) => unreleasedSkillFolders.has(folder))) return [];
+    if (folders.length === 2 && known.has(`skills/${path.split("/")[1]}/SKILL.md`)) return [];
+    return [match[1]!.toLowerCase()];
+  });
+}
+
 function capabilityCard(files: SourceFile[], texts: TextFile[], packs: PackManifest[], layout: SourceLayout, options: InspectOptions): CapabilityCard {
   const items = (pick: (manifest: PackManifest) => Array<{ id: string }> | undefined) => packs.flatMap((manifest) => (pick(manifest) ?? []).map((item) => ({ pack: manifest.name, id: item.id })));
   const filesTargets = packs.flatMap((manifest) => (manifest.files ?? []).map((item) => ({ pack: manifest.name, path: item.path, target: item.target })));
   const commandFiles = files.map((file) => file.path).filter((path) => /^packs\/[^/]+\/commands\/[^/]+\.ts$/.test(path) && !path.endsWith(".test.ts"));
-  const offered = layout === "pack" ? packs.flatMap(packSkills) : files.flatMap((file) => {
-    const match = file.path.match(skillFile);
-    const group = file.path.split("/").length === 4 ? file.path.split("/")[1]!.toLowerCase() : undefined;
-    return match && !(group && unreleasedSkillFolders.has(group)) ? [match[1]!.toLowerCase()] : [];
-  });
+  const offered = layout === "pack" ? packs.flatMap(packSkills) : releasedSkills(files.map((file) => file.path));
   const offeredSkills = [...new Set(offered)].sort();
   const skillTexts = texts.filter((file) => basename(file.path) === "SKILL.md");
   const contentOnly = files.every((file) => file.mode === "100644" && isContentFile(file.path)) && packs.every((manifest) => Object.keys(manifest).every((field) => contentOnlyFields.has(field)));
@@ -501,6 +541,7 @@ function capabilityCard(files: SourceFile[], texts: TextFile[], packs: PackManif
     t3ProjectScripts: items((manifest) => manifest.t3ProjectScripts),
     codexRules: packs.flatMap((manifest) => (manifest.codexRules ?? []).map((rule) => ({ pack: manifest.name, path: rule.path }))),
     offeredSkills,
+    linkedSkills: [...new Set(packs.flatMap((manifest) => (manifest.skills ?? []).filter((path) => path.includes(":"))))].sort(),
     skillCollisions: offeredSkills.filter((name) => options.existingSkills?.has(name)),
     requiredSkills: [...new Set(skillTexts.flatMap((file) => requiredSkillNames(file.text)))].sort(),
     ...externalUrls(texts),
@@ -552,7 +593,7 @@ async function walk(root: string, relative: string, found: Walked) {
 }
 
 export async function readNoFollow(path: string, size?: number) {
-  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const info = await handle.stat();
     if (!info.isFile()) throw new Error(`${path} is not a regular file`);

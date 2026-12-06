@@ -5,7 +5,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { checkParents } from "../files/install.ts";
 import { waitLock } from "../lock.ts";
 import { withoutRepoEnv } from "../repo-env.ts";
-import { isFullCommitSha, readNoFollow, repoHash, validateRemoteRepo, validateTreeEntries, type FileMode, type SourceFile, type TreeEntry } from "./source-policy.ts";
+import { isFullCommitSha, readNoFollow, repoHash, sourceLimits, validateRemoteRepo, validateTreeEntries, validateTreeLayout, type FileMode, type SourceFile, type TreeEntry } from "./source-policy.ts";
 
 export type FetchedFile = SourceFile & { sha256: string };
 export type QuarantinedSource = { outcome: "fetched"; bareDir: string; repoKey: string; url: string; commitSha: string; entries: FetchedFile[]; cleanup(): Promise<void> };
@@ -39,11 +39,12 @@ function quarantineEnv(base: Record<string, string | undefined>) {
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_ALLOW_PROTOCOL: "https:ssh",
+    GIT_NO_LAZY_FETCH: "1",
     GIT_SSH_COMMAND: base.GIT_SSH_COMMAND ?? "ssh -o BatchMode=yes",
   };
 }
 
-const quarantineConfig = ["core.hooksPath=/dev/null", "core.fsmonitor=false", "protocol.file.allow=never", "filter.lfs.smudge=", "filter.lfs.process="].flatMap((setting) => ["-c", setting]);
+const quarantineConfig = ["core.hooksPath=/dev/null", "core.fsmonitor=false", "protocol.file.allow=never", "filter.lfs.smudge=", "filter.lfs.process=", "gc.auto=0", "maintenance.auto=false"].flatMap((setting) => ["-c", setting]);
 
 type Git = (...args: string[]) => Promise<Uint8Array>;
 
@@ -77,7 +78,7 @@ type ListedEntry = TreeEntry & { oid: string };
 function parseTree(bytes: Uint8Array): { entries: ListedEntry[]; problems: string[] } {
   const entries: ListedEntry[] = [];
   const problems: string[] = [];
-  const pathText = new TextDecoder("utf-8", { fatal: true });
+  const pathText = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   let start = 0;
   for (let end = bytes.indexOf(0, start); end >= 0; start = end + 1, end = bytes.indexOf(0, start)) {
     const record = bytes.subarray(start, end);
@@ -93,29 +94,50 @@ function parseTree(bytes: Uint8Array): { entries: ListedEntry[]; problems: strin
   return { entries, problems };
 }
 
+const fetchFlags = ["fetch", "-q", "--depth", "1", "--no-tags"];
+
+async function fetchedBlobsOrRefusal(git: Git, url: string, commitSha: string): Promise<{ entries: ListedEntry[] } | { refused: string[] }> {
+  await git(...fetchFlags, "--filter=blob:none", "--", url, commitSha);
+  if (text(await git("rev-parse", "--verify", `${commitSha}^{commit}`)).trim() !== commitSha) throw new Error(`${commitSha} is not a commit`);
+  const layout = parseTree(await git("ls-tree", "-r", "-z", commitSha));
+  const layoutProblems = [...layout.problems, ...validateTreeLayout(layout.entries)];
+  if (layoutProblems.length) return { refused: layoutProblems };
+  await git(...fetchFlags, `--filter=blob:limit=${sourceLimits.imageBytes}`, "--", url, commitSha);
+  const missing = new Set(text(await git("rev-list", "--objects", "--missing=print", commitSha)).split("\n").filter((line) => line.startsWith("?")).map((line) => line.slice(1).trim()));
+  const oversized = layout.entries.filter((entry) => missing.has(entry.oid)).map((entry) => `${entry.path} is over the 512 KB fetch limit`);
+  if (oversized.length) return { refused: oversized };
+  const listed = parseTree(await git("ls-tree", "-r", "-l", "-z", commitSha));
+  const problems = [...listed.problems, ...validateTreeEntries(listed.entries)];
+  return problems.length ? { refused: problems } : { entries: listed.entries };
+}
+
 export async function quarantinedFetch(repo: string, ref: string | undefined, tempRoot: string, options: FetchOptions = {}): Promise<QuarantineResult> {
   const remote = validateRemoteRepo(repo);
   if (!remote.ok) return { outcome: "refused", reasons: [remote.reason] };
   const wanted = ref ?? "HEAD";
   if (!isFullCommitSha(wanted) && !isRefName(wanted)) return { outcome: "refused", reasons: [`${JSON.stringify(wanted)} is not a commit SHA or a ref name`] };
   await mkdir(tempRoot, { recursive: true, mode: 0o700 });
-  const bareDir = await mkdtemp(join(tempRoot, "hedge-quarantine-"));
-  const cleanup = () => rm(bareDir, { recursive: true, force: true });
+  const quarantine = await mkdtemp(join(tempRoot, "hedge-quarantine-"));
+  const cleanup = () => rm(quarantine, { recursive: true, force: true });
   try {
-    await chmod(bareDir, 0o700);
-    const git = quarantinedGit(bareDir, quarantineEnv(options.env ?? Bun.env), options.timeoutMs ?? 120_000);
-    await git("init", "-q", "--bare");
-    const commitSha = isFullCommitSha(wanted) ? wanted.toLowerCase() : await resolveRef(git, remote.url, wanted);
-    await git("fetch", "-q", "--depth", "1", "--no-tags", "--", remote.url, commitSha);
-    if (text(await git("rev-parse", "--verify", `${commitSha}^{commit}`)).trim() !== commitSha) throw new Error(`${commitSha} is not a commit`);
-    const { entries: listed, problems: unreadable } = parseTree(await git("ls-tree", "-r", "-l", "-z", commitSha));
-    const problems = [...unreadable, ...validateTreeEntries(listed)];
-    if (problems.length) {
+    await chmod(quarantine, 0o700);
+    const env = quarantineEnv(options.env ?? Bun.env);
+    const timeoutMs = options.timeoutMs ?? 120_000;
+    await mkdir(join(quarantine, "resolve.git"), { mode: 0o700 });
+    await mkdir(join(quarantine, "source.git"), { mode: 0o700 });
+    const resolver = quarantinedGit(join(quarantine, "resolve.git"), env, timeoutMs);
+    await resolver("init", "-q", "--bare");
+    const commitSha = isFullCommitSha(wanted) ? wanted.toLowerCase() : await resolveRef(resolver, remote.url, wanted);
+    const bareDir = join(quarantine, "source.git");
+    const git = quarantinedGit(bareDir, env, timeoutMs);
+    await git("init", "-q", "--bare", `--object-format=${commitSha.length === 64 ? "sha256" : "sha1"}`);
+    const listed = await fetchedBlobsOrRefusal(git, remote.url, commitSha);
+    if ("refused" in listed) {
       await cleanup();
-      return { outcome: "refused", reasons: problems };
+      return { outcome: "refused", reasons: listed.refused };
     }
     const entries: FetchedFile[] = [];
-    for (const entry of listed) {
+    for (const entry of listed.entries) {
       const bytes = await git("cat-file", "blob", entry.oid);
       if (bytes.length !== entry.size) throw new Error(`${entry.path} does not match its listed size`);
       entries.push({ path: entry.path, mode: entry.mode as FileMode, bytes, sha256: sha256(bytes) });
@@ -242,7 +264,7 @@ const visible = (line: string) => line.replace(hidden, (char) => `<U+${char.code
 function textOf(bytes: Uint8Array) {
   if (bytes.includes(0)) return undefined;
   try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
   } catch {
     return undefined;
   }

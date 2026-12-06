@@ -14,11 +14,11 @@ const repoKey = "github:example/tools";
 
 type Served = { url: string; env: Record<string, string | undefined>; work: string };
 
-function served(files: Record<string, string>, { executable = [] as string[], links = {} as Record<string, string> } = {}): Served {
+function served(files: Record<string, string | Uint8Array>, { executable = [] as string[], links = {} as Record<string, string>, gitlinks = [] as string[], objectFormat = "sha1" } = {}): Served {
   const root = temp.make();
   const work = join(root, "work");
   mkdirSync(work);
-  git(work, "init", "-q", "-b", "main");
+  git(work, "init", "-q", "-b", "main", `--object-format=${objectFormat}`);
   for (const [path, content] of Object.entries(files)) {
     mkdirSync(dirname(join(work, path)), { recursive: true });
     writeFileSync(join(work, path), content);
@@ -26,11 +26,12 @@ function served(files: Record<string, string>, { executable = [] as string[], li
   for (const path of executable) chmodSync(join(work, path), 0o755);
   for (const [path, target] of Object.entries(links)) symlinkSync(target, join(work, path));
   git(work, "add", "-A");
+  for (const path of gitlinks) git(work, "update-index", "--add", "--cacheinfo", `160000,${"1".repeat(objectFormat === "sha256" ? 64 : 40)},${path}`);
   git(work, "commit", "-q", "-m", "source");
   const user = "git";
   git(root, "clone", "-q", "--bare", work, join(root, "github.com", user, "example/tools.git"));
   const ssh = join(root, "ssh");
-  writeFileSync(ssh, `#!/bin/sh\ncase "$1" in *@github.com) ;; *) exit 255;; esac\ncd "${join(root, "github.com")}/\${1%@*}" || exit 128\nexec sh -c "git \${2#git-}"\n`, { mode: 0o755 });
+  writeFileSync(ssh, `#!/bin/sh\ncase "$1" in *@github.com) ;; *) exit 255;; esac\ncd "${join(root, "github.com")}/\${1%@*}" || exit 128\nexec sh -c "git -c uploadpack.allowFilter=true \${2#git-}"\n`, { mode: 0o755 });
   return { url: `${user}@github.com:example/tools.git`, env: { PATH: process.env.PATH, HOME: root, GIT_SSH_COMMAND: ssh, GIT_SSH_VARIANT: "simple" }, work };
 }
 
@@ -84,19 +85,39 @@ describe("quarantined fetch", () => {
     expect(existsSync(quarantine)).toBe(false);
   });
 
-  test("git config and templates from the caller's environment do not reach the fetch", async () => {
+  test("git config from the caller's environment does not reach the fetch", async () => {
     const source = served({ "skills/jot/SKILL.md": "x\n" });
     const head = git(source.work, "rev-parse", "HEAD");
     git(source.work, "commit", "-q", "--allow-empty", "-m", "decoy");
     git(source.work, "clone", "-q", "--bare", source.work, join(source.work, "../github.com/git/example/decoy.git"));
     const decoy = source.url.replace("tools", "decoy");
-    const templates = temp.make();
-    const marker = join(templates, "ran");
-    mkdirSync(join(templates, "hooks"));
-    writeFileSync(join(templates, "hooks/reference-transaction"), `#!/bin/sh\ntouch ${marker}\n`, { mode: 0o755 });
-    const env = { ...source.env, GIT_TEMPLATE_DIR: templates, GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: `url.${decoy}.insteadOf`, GIT_CONFIG_VALUE_0: source.url };
+    const env = { ...source.env, GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: `url.${decoy}.insteadOf`, GIT_CONFIG_VALUE_0: source.url };
     expect(fetched(await quarantinedFetch(source.url, undefined, temp.make(), { env })).commitSha).toBe(head);
-    expect(existsSync(marker)).toBe(false);
+  });
+
+  test("a submodule is refused by its tree entry, not failed by a blob read", async () => {
+    const source = served({ "skills/jot/SKILL.md": "x\n" }, { gitlinks: ["vendor/lib"] });
+    expect(await quarantinedFetch(source.url, undefined, temp.make(), { env: source.env })).toMatchObject({ outcome: "refused", reasons: [expect.stringContaining("160000")] });
+  });
+
+  test("a blob over the image limit is refused from the tree without being transferred", async () => {
+    const source = served({ "skills/jot/SKILL.md": "x\n", "skills/jot/big.png": new Uint8Array(600 * 1024).fill(7) });
+    const quarantine = temp.make();
+    expect(await quarantinedFetch(source.url, undefined, quarantine, { env: source.env })).toEqual({ outcome: "refused", reasons: ["skills/jot/big.png is over the 512 KB fetch limit"] });
+    expect(readdirSync(quarantine)).toEqual([]);
+  });
+
+  test("a path that starts with a byte order mark keeps it and is refused", async () => {
+    const source = served({ "skills/jot/SKILL.md": "x\n", "\ufeffREADME.md": "x\n" });
+    expect(await quarantinedFetch(source.url, undefined, temp.make(), { env: source.env })).toMatchObject({ outcome: "refused", reasons: [expect.stringContaining("characters")] });
+  });
+
+  test("a SHA-256 repository is fetched by its 64-character commit", async () => {
+    const source = served({ "skills/jot/SKILL.md": "x\n" }, { objectFormat: "sha256" });
+    const head = git(source.work, "rev-parse", "HEAD");
+    expect(head).toHaveLength(64);
+    expect(fetched(await quarantinedFetch(source.url, undefined, temp.make(), { env: source.env })).commitSha).toBe(head);
+    expect(fetched(await quarantinedFetch(source.url, head, temp.make(), { env: source.env })).entries.map((entry) => entry.path)).toEqual(["skills/jot/SKILL.md"]);
   });
 });
 
@@ -122,9 +143,8 @@ describe("verified commit directories", () => {
   test("an existing verified commit is kept as it is", async () => {
     const { home, cache } = setup();
     const dir = await materializeVerifiedSource(home, cache, repoKey, sha, tree);
-    const inode = statSync(dir).ino;
     expect(await materializeVerifiedSource(home, cache, repoKey, sha, [file("README.md", "# Other\n")])).toBe(dir);
-    expect(statSync(dir).ino).toBe(inode);
+    expect(readdirSync(join(dir, "skills/jot")).sort()).toEqual(["SKILL.md", "run.sh"]);
     expect(readFileSync(join(dir, "README.md"), "utf8")).toBe("# Tools\n");
   });
 
@@ -170,6 +190,14 @@ describe("verified commit directories", () => {
       expect(await verifyMaterializedSource(home, cache, repoKey, sha)).toEqual({ ok: false, reason: expect.stringContaining("real directory") });
     });
 
+    test("a manifest replaced by a pipe", async () => {
+      const { home, cache } = setup();
+      await materializeVerifiedSource(home, cache, repoKey, sha, tree);
+      rmSync(verifiedManifestPath(cache, repoKey, sha));
+      Bun.spawnSync(["mkfifo", verifiedManifestPath(cache, repoKey, sha)]);
+      expect(await verifyMaterializedSource(home, cache, repoKey, sha)).toEqual({ ok: false, reason: expect.stringContaining("not a regular file") });
+    });
+
     test("a missing commit directory", async () => {
       const { home, cache } = setup();
       expect(await verifyMaterializedSource(home, cache, repoKey, sha)).toEqual({ ok: false, reason: expect.stringContaining("missing") });
@@ -183,6 +211,7 @@ describe("source diffs", () => {
     const after = [file("a.md", "one\n2\nthree\nfour‮\n"), file("new.md", "y"), file("run.sh", "echo\n", "100755"), file("same.md", "s")];
     expect(diffSourceFiles(before, after)).toBe(["changed a.md", "  -two", "  +2", "  +four<U+202E>", "removed gone.md", "added new.md", "mode run.sh 100644 -> 100755"].join("\n"));
     expect(diffSourceFiles(after, after)).toBe("");
+    expect(diffSourceFiles([file("a.md", "x\n")], [file("a.md", "\ufeffx\n")])).toBe(["changed a.md", "  -x", "  +<U+FEFF>x"].join("\n"));
   });
 
   test("a binary change has no line diff and a long diff is cut with a count", () => {

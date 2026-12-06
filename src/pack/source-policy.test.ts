@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { deflateSync } from "node:zlib";
 import { tempDirs } from "../testing/git.ts";
 import {
   inspectStaticSource,
@@ -47,12 +48,12 @@ function pngChunk(type: string, data: number[]) {
   return [...be32(data.length), ...body, ...be32(Bun.hash.crc32(body))];
 }
 
-function png(width: number, height: number, { animated = false, trailing = [] as number[] } = {}) {
+function png(width: number, height: number, { animated = false, trailing = [] as number[], pixels = true } = {}) {
   return new Uint8Array([
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
     ...pngChunk("IHDR", [...be32(width), ...be32(height), 8, 6, 0, 0, 0]),
     ...(animated ? pngChunk("acTL", [...be32(2), ...be32(0)]) : []),
-    ...pngChunk("IDAT", [0x78, 0x9c, 0x63, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01]),
+    ...(pixels ? pngChunk("IDAT", [...deflateSync(new Uint8Array(height * (1 + width * 4)))]) : []),
     ...pngChunk("IEND", []),
     ...trailing,
   ]);
@@ -73,15 +74,14 @@ const vp8l = (width: number, height: number) => webpChunk("VP8L", [0x2f, ...le32
 const vp8 = (width: number, height: number) => webpChunk("VP8 ", [0x50, 0x02, 0x00, 0x9d, 0x01, 0x2a, ...le16(width), ...le16(height), 0, 0]);
 const vp8x = (width: number, height: number, flags: number) => webpChunk("VP8X", [flags, 0, 0, 0, ...le24(width - 1), ...le24(height - 1)]);
 
-function jpeg(width: number, height: number, { mpf = false, appended = false, secondSoi = false } = {}) {
+function jpeg(width: number, height: number, { mpf = false, appended = false, secondSoi = false, scan = true } = {}) {
   const segment = (marker: number, data: number[]) => [0xff, marker, ...[(data.length + 2) >> 8, (data.length + 2) & 255], ...data];
   const image = [
     0xff, 0xd8,
     ...segment(0xe0, [...ascii("JFIF"), 0, 1, 1, 0, 0, 1, 0, 1, 0, 0]),
     ...(mpf ? segment(0xe2, [...ascii("MPF"), 0, 0x4d, 0x4d, 0, 0x2a]) : []),
     ...segment(0xc0, [8, height >> 8, height & 255, width >> 8, width & 255, 1, 1, 0x11, 0]),
-    ...segment(0xda, [1, 1, 0, 0, 0x3f, 0]),
-    0x12, 0x34, 0xff, 0x00, 0x56,
+    ...(scan ? [...segment(0xda, [1, 1, 0, 0, 0x3f, 0]), 0x12, 0x34, 0xff, 0x00, 0x56] : []),
     ...(secondSoi ? [0xff, 0xd8] : []),
     0xff, 0xd9,
   ];
@@ -160,6 +160,8 @@ describe("tree entries", () => {
       [[entry("x/.GIT/hooks/post-checkout")], ".git"],
       [[entry("README.md"), entry("readme.md")], "collides"],
       [[entry("a"), entry("a/b")], "collides"],
+      [[entry("Docs/note.md"), entry("docs/tips.md")], "collides"],
+      [[entry("docs"), entry("Docs/tips.md")], "collides"],
       [[entry("link", "120000")], "120000"],
       [[entry("vendor/lib", "160000", Number.NaN)], "160000"],
       [[entry("packs/tools/pack.ts")], "pack.ts"],
@@ -193,6 +195,7 @@ describe("static inspection", () => {
     expect(result.layout).toBe("pack");
     expect(result.card.capability).toBe("content-only");
     expect(result.card.offeredSkills).toEqual(["jot"]);
+    expect(result.card.linkedSkills).toEqual([]);
     expect(result.packs.map((item) => item.name)).toEqual(["notes"]);
     expect(result.imageFiles).toMatchObject([{ path: "packs/notes/logo.png", format: "png", width: 16, height: 8 }]);
     expect(result.textFiles.map((file) => file.path)).toEqual(["README.md", "packs/notes/AGENTS.md", "packs/notes/pack.json", "packs/notes/skills/jot/SKILL.md"]);
@@ -259,6 +262,12 @@ describe("static inspection", () => {
       [[text("packs/tools/README.md", "x")], "pack.json"],
       [[text("packs/README.md", "x"), pack("tools")], "packs/README.md"],
       [[text("README.md", "x")], "skills"],
+      [[pack("tools", { settings: [{ key: "identity.signer", question: "Who signs?", type: "string" }] })], "identity.signer"],
+      [[pack("tools", { instructions: "AGENTS.md" })], "AGENTS.md"],
+      [[pack("tools", { guides: [{ guide: "tools", path: "guide.md" }] })], "guide.md"],
+      [[pack("tools", { codexRules: [{ path: "rules/x.rules" }] })], "rules/x.rules"],
+      [[pack("tools", { workflows: [{ id: "w", name: "W", sentence: "Works.", default: true, instructions: "w.md" }] })], "w.md"],
+      [[pack("tools", { skills: ["skills/none"] }), text("packs/tools/skills/none/notes.md", "x")], "skills/none"],
     ];
     for (const [files, reason] of cases) expect(refusedFor(inspectStaticSource(files))).toContain(reason);
   });
@@ -273,6 +282,14 @@ describe("static inspection", () => {
     expect(result.packs).toEqual([]);
   });
 
+  test("skills follow the resolver: unreleased folders and grouped folders under a skill are not offered, and links to other sources are listed", () => {
+    const skillsOnly = ok(inspectStaticSource([skill("skills/jot/SKILL.md"), skill("skills/jot/inner/SKILL.md"), skill("skills/deprecated/SKILL.md"), skill("skills/in-progress/draft/SKILL.md"), skill("skills/group/deprecated/SKILL.md")]));
+    expect(skillsOnly.card.offeredSkills).toEqual(["jot"]);
+    const linked = ok(inspectStaticSource([pack("notes", { skills: ["agent-skills:review"], settings: [{ key: "notes.style", question: "Which style?", type: "string" }] })]));
+    expect(linked.card.linkedSkills).toEqual(["agent-skills:review"]);
+    expect(linked.card.capability).toBe("content-only");
+  });
+
   test("a script in a skills-only repository makes it executable", () => {
     for (const file of [text("skills/jot/run.sh", "echo hi\n"), text("skills/jot/helper.py", "print(1)\n"), text("skills/jot/notes.md", "x", "100755")]) {
       expect(ok(inspectStaticSource([skill("skills/jot/SKILL.md"), file])).card.capability).toBe("executable");
@@ -282,6 +299,9 @@ describe("static inspection", () => {
   test("bidi and zero-width characters are reported by file, line, and code point", () => {
     const result = ok(inspectStaticSource([skill("skills/jot/SKILL.md"), text("skills/jot/notes.md", "fine\nhidden ‮ text\nzero​width\n")]));
     expect(result.card.bidiOrZeroWidthFindings).toEqual([{ path: "skills/jot/notes.md", line: 2, codepoint: "U+202E" }, { path: "skills/jot/notes.md", line: 3, codepoint: "U+200B" }]);
+    const marked = ok(inspectStaticSource([skill("skills/jot/SKILL.md"), text("skills/jot/bom.md", "\ufeffhello")]));
+    expect(marked.card.bidiOrZeroWidthFindings).toEqual([{ path: "skills/jot/bom.md", line: 1, codepoint: "U+FEFF" }]);
+    expect(marked.textFiles.find((file) => file.path === "skills/jot/bom.md")?.text).toBe("\ufeffhello");
   });
 
   test("checkout attributes are refused and harmless ones pass", () => {
@@ -305,17 +325,21 @@ describe("static inspection", () => {
   describe("images", () => {
     const withImage = (path: string, bytes: Uint8Array) => inspectStaticSource([skill("skills/jot/SKILL.md"), binary(path, bytes)]);
 
-    test("single-frame PNG, GIF, WebP, and JPEG images pass with their size", () => {
+    test("decodable single-frame PNG, GIF, WebP, and JPEG images pass with their size", async () => {
+      const source = png(30, 20);
+      const encoded = (format: "jpeg" | "webp", options = {}) => new Bun.Image(source)[format](options).bytes();
       const cases: Array<[string, Uint8Array, string, number, number]> = [
-        ["a.png", png(20, 10), "png", 20, 10],
-        ["a.gif", gif(7, 9, 1), "gif", 7, 9],
-        ["a.webp", riff([vp8l(30, 40)]), "webp", 30, 40],
-        ["b.webp", riff([vp8(33, 44)]), "webp", 33, 44],
-        ["c.webp", riff([vp8x(50, 60, 0x10), vp8l(50, 60)]), "webp", 50, 60],
-        ["a.jpg", jpeg(64, 48), "jpeg", 64, 48],
-        ["a.JPEG", jpeg(3, 2), "jpeg", 3, 2],
+        ["a.png", source, "png", 30, 20],
+        ["a.gif", gif(1, 1, 1), "gif", 1, 1],
+        ["lossy.webp", await encoded("webp"), "webp", 30, 20],
+        ["lossless.webp", await encoded("webp", { lossless: true }), "webp", 30, 20],
+        ["a.jpg", await encoded("jpeg"), "jpeg", 30, 20],
+        ["b.JPEG", await encoded("jpeg", { progressive: true }), "jpeg", 30, 20],
       ];
-      for (const [path, bytes, format, width, height] of cases) expect(ok(withImage(path, bytes)).imageFiles).toMatchObject([{ path, format, width, height }]);
+      for (const [path, bytes, format, width, height] of cases) {
+        expect(await new Bun.Image(bytes).metadata()).toMatchObject({ width, height });
+        expect(ok(withImage(path, bytes)).imageFiles).toMatchObject([{ path, format, width, height }]);
+      }
     });
 
     test("animated and multi-image files are refused", () => {
@@ -343,6 +367,9 @@ describe("static inspection", () => {
         ["cut.gif", gif(4, 4, 1).slice(0, 20)],
         ["text.webp", encode("RIFF....WEBP")],
         ["nosof.jpg", new Uint8Array([0xff, 0xd8, 0xff, 0xd9])],
+        ["nopixels.png", png(4, 4, { pixels: false })],
+        ["header.webp", riff([vp8x(4, 4, 0)])],
+        ["noscan.jpg", jpeg(4, 4, { scan: false })],
       ];
       for (const [path, bytes] of cases) expect(refusedFor(withImage(path, bytes))).toContain(path);
     });
