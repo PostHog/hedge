@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { defaultBranch, fetchSource, followsBranch, sameRepo, sourceName } from "../pack/sources.ts";
+import { join } from "node:path";
+import { defaultBranch, fetchSource, isCommitPin, sameRepo, sourceName } from "../pack/sources.ts";
 import type { AvailableSource, FetchedSource, SourceRef } from "../pack/types.ts";
 import { FlagError } from "../setup/flags.ts";
 
@@ -82,13 +82,14 @@ export async function stageSources(flags: SourceFlag[], current: FetchedSource[]
   const named = (name: string) => refs.some((ref) => ref.name === name);
   const kept = current.filter((source) => source.ref.name !== "engine" && !named(source.ref.name));
   const unfetched = kept.flatMap((source) => ("error" in source ? [source.ref] : []));
-  const moving = (await Promise.all(kept.map(async (source) => ("error" in source || !(await followsBranch(source.ref, dirname(source.dir))) ? [] : [source.ref])))).flat();
+  const moving = kept.flatMap((source) => ("error" in source || isCommitPin(source.ref.ref) ? [] : [source.ref]));
   const fetchAll = (list: SourceRef[], into: string) => Promise.all(list.map((ref) => fetchSource(ref, join(dir, into))));
   const [fetched, filled, moved] = await Promise.all([fetchAll(refs, "wanted"), fetchAll(unfetched, "saved"), fetchAll(moving, "moved")]);
   const problems = [
     ...fetched.flatMap((source) => ("error" in source ? [`${source.ref.name}: ${source.error}`] : source.packs.length ? [] : [`${source.ref.name}: ${source.ref.repo} at ${source.ref.ref} holds no packs`])),
     ...filled.flatMap((source) => ("error" in source ? [`${source.ref.name}, which your profile has and this machine has not fetched, so Hedge cannot check the change against it: ${safeReason(source)}`] : [])),
-    ...moved.flatMap((source) => ("error" in source ? [`${source.ref.name}, which follows a branch, did not fetch its newest commit, so Hedge cannot check the change against it: ${safeReason(source)}`] : [])),
+    ...moved.flatMap((source) => ("error" in source ? [`${source.ref.name}, which follows a branch or tag, did not fetch its newest commit, so Hedge cannot check the change against it: ${safeReason(source)}`] : [])),
+    ...[...filled, ...moved].flatMap((source) => ("error" in source || source.packs.length ? [] : [`${source.ref.name}: ${source.ref.repo} at ${source.ref.ref} now holds no packs`])),
   ];
   if (problems.length) throw new FlagError(`${problems.map(withoutStop).join("; ")}. Hedge changed nothing`);
   const available = (list: FetchedSource[]) => list.filter((source): source is AvailableSource => !("error" in source));
@@ -108,7 +109,7 @@ function safeReason(source: { ref: SourceRef; error: string }) {
 async function wantedRef(flag: SourceFlag, current: SourceRef[], dir: string): Promise<{ ref: SourceRef } | { error: string }> {
   if (flag.ref !== undefined) return { ref: { name: flag.name, repo: flag.repo, ref: flag.ref } };
   const saved = current.find((ref) => ref.name === flag.name && sameRepo(ref.repo, flag.repo));
-  if (saved) return { ref: saved };
+  if (saved) return { ref: { ...saved, repo: flag.repo } };
   const found = await defaultBranch(flag.repo, dir);
   if ("error" in found) return { error: `${flag.name}: ${found.error}` };
   if (!gitRef.test(found.branch)) return { error: `${flag.name}: the default branch of ${flag.repo} is not a plain branch name. Name a tag or commit SHA after @` };

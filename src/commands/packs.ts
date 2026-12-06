@@ -69,7 +69,7 @@ async function changePacks(context: ChangeContext, flags: SetupFlags, staged?: S
   return saveAndApply(context, { ...answers, settings }, staged ? "your packs and pack sources" : "your packs", { settings: readSettings, ...(saved ? { saved, keys: readByPreflight } : {}) });
 }
 
-const readByPreflight: Array<keyof ProfileFile> = ["plan", "hub", "devboxes", "systems", "overrides"];
+const readByPreflight: Array<keyof ProfileFile> = ["plan", "hub", "devboxes", "systems", "overrides", "settings"];
 
 async function chooseMemory(context: ChangeContext, settings: Record<string, SettingValue>): Promise<() => Promise<void>> {
   const { named, kind } = namedMemory({ ...context.profile.settings, ...settings });
@@ -107,7 +107,7 @@ function checkStaged(context: ChangeContext, staged: StagedSources, base: Fetche
   const newlyUnanswered = (old: Plan | undefined, now: Plan) => now.unanswered.filter((setting) => !old?.unanswered.some((one) => one.key === setting.key));
   const missing = [
     ...newlyUnanswered(was, after),
-    ...others.flatMap(({ was: old, now }) => ("error" in now || "error" in old ? [] : newlyUnanswered(old, now))),
+    ...others.flatMap(({ was: old, now }) => ("error" in now ? [] : newlyUnanswered("error" in old ? undefined : old, now))),
   ].filter((setting, index, all) => all.findIndex((other) => other.key === setting.key) === index);
   if (missing.length) {
     throw new FlagError(`${missing.length === 1 ? "this setting has" : "these settings have"} no default and no value: ${missing.map((setting) => `${setting.key} (${setting.question})`).join(", ")}. Hedge changed nothing. Run the same command again with ${missing.map((setting) => `--set ${setting.key}=<value>`).join(" ")}`);
@@ -125,7 +125,8 @@ function machinesOf(profile: ProfileFile): KnownMachine[] {
     const linux: KnownMachine = { schema: 1, role, os: "linux", name };
     const mac: KnownMachine = { schema: 1, role: role === "hub" ? role : "mac", os: "darwin", name };
     const system = profile.systems?.[name];
-    return system === "darwin" ? [mac] : system === "linux" || role === "devbox" ? [linux] : [linux, mac];
+    const member: KnownMachine = { schema: 1, role: "linux", os: "linux", name };
+    return system === "darwin" ? [mac] : role === "devbox" ? [linux, member] : system === "linux" ? [linux] : [linux, mac];
   };
   return [
     { schema: 1, role: "mac", os: "darwin" },

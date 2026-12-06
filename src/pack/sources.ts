@@ -213,7 +213,7 @@ export async function followsBranch(ref: SourceRef, cacheRoot: string) {
 function repoKey(value: string): string {
   const trimmed = value.trim().replace(/\/+$/, "");
   const github =
-    trimmed.match(/^(?:https?:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([^/\s]+\/[^/\s]+?)(?:\.git)?$/i)?.[1] ??
+    trimmed.match(/^(?:https?:\/\/github\.com(?::443)?\/|git@github\.com:|ssh:\/\/git@github\.com\/)([^/\s]+\/[^/\s]+?)(?:\.git)?$/i)?.[1] ??
     (/^[\w.-]+\/[\w.-]+$/.test(trimmed) ? trimmed.replace(/\.git$/i, "") : undefined);
   return github ? `github:${github.toLowerCase()}` : trimmed.replace(/\.git$/, "");
 }
