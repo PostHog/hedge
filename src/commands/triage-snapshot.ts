@@ -7,9 +7,10 @@ import { asLedger } from "../reconciler/ledger.ts";
 import { checkParents } from "../files/install.ts";
 import { defaultSources, engineRepo } from "../setup/defaults.ts";
 import { parseManifest } from "../pack/manifest.ts";
+import { profileRepoName } from "../setup/profile.ts";
 import { failurePath, timingsPath, transcriptPath, type SetupFailure, type SetupTimings, type TimedStep } from "./triage-record.ts";
 
-export type Snapshot = { machine?: MachineFile; profile?: Profile; failure?: SetupFailure; timings?: SetupTimings; sources: Source[]; transcript: string[]; teamFree: boolean; fingerprint: string };
+export type Snapshot = { machine?: MachineFile; profile?: Profile; failure?: SetupFailure; timings?: SetupTimings; sources: Source[]; transcript: string[]; records: string[]; teamFree: boolean; fingerprint: string };
 
 type Source = { name: string; repo: string };
 
@@ -18,6 +19,15 @@ type Draft = { sources: Source[]; packs: string[]; engine?: string };
 const publicRepos = new Set([engineRepo, ...defaultSources.map((source) => source.repo)].map((repo) => repo.toLowerCase()));
 const githubHosts = new Set(["github.com", "www.github.com", "ssh.github.com", "raw.githubusercontent.com"]);
 const onGitHub = (host: string, slug: string, also: string) => githubHosts.has(host.toLowerCase()) && (publicRepos.has(slug) || slug === also);
+
+export const typeScriptPacks = ["incident-io", "mcp-gateway", "slack"];
+const hedgePrompts = ["  Turn it on? (Y/n) ", "  Turn it on? (y/N) ", "  Go ahead? (Y/n) ", "  Go ahead? (Y/n, or type another name for your profile repo) "];
+const answeredHedgePrompt = (line: string) => hedgePrompts.some((prompt) => line.startsWith(prompt) && /^(?:y|yes|n|no)?$/i.test(line.slice(prompt.length)));
+const withoutHedgePrompts = (log: string) => log.split("\n").map((line) => (answeredHedgePrompt(line) ? "" : line)).join("\n");
+const codexTokenEndpoint = /(?<=(?:^|\s)error sending request for url \()https:\/\/auth\.openai\.com\/oauth\/token(?=\):(?:\s|$))/g;
+const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const wholeWord = (repo: string) => new RegExp(`(?<=^|\\s)${escaped(repo)}(?=[.,;:!?'"\`)\\]}>]*(?:\\s|$))`, "gi");
+const hedgeNamed = (repo: string) => /^[\w.-]+\/[\w.-]+$/.test(repo) && repo.toLowerCase() === `${repo.split("/")[0]!.toLowerCase()}/${profileRepoName(repo.split("/")[0]!)}`;
 
 const trim = (part: string) => part.replace(/(?<![.,;:!?'"`)\]}>])[.,;:!?'"`)\]}>]+$/, "").replace(/\.git$/i, "");
 
@@ -56,7 +66,7 @@ export async function readSnapshot(home: string, engineRoot: string, env: Record
   const ledgerText = await strictly(() => readText(join(home, ".local/state/hedge/steps.json"), linked));
   const ledger = await strictly(() => (ledgerText === undefined ? { steps: [], human: [] } : (asLedger(JSON.parse(ledgerText)) ?? fail("the apply ledger is not a Hedge step ledger"))));
   const packFiles = await strictly(() => enginePackFolders(engineRoot).map((pack) => [pack, readText(join(engineRoot, "packs", pack, "pack.json"), linked), kindAt(join(engineRoot, "packs", pack, "pack.ts"), linked)] as const));
-  const enginePacks = await strictly(() => (packFiles ?? []).flatMap(([pack, json, code]) => (json !== undefined && code !== undefined ? fail(`pack ${pack} has both pack.json and pack.ts`) : json !== undefined ? namesIn(pack, parseManifest(JSON.parse(json), join(engineRoot, "packs", pack, "pack.json"))) : [])));
+  const enginePacks = await strictly(() => (packFiles ?? []).flatMap(([pack, json, code]) => (json !== undefined && code !== undefined ? fail(`pack ${pack} has both pack.json and pack.ts`) : json !== undefined ? namesIn(pack, parseManifest(JSON.parse(json), join(engineRoot, "packs", pack, "pack.json"))) : code !== undefined && typeScriptPacks.includes(pack) ? [pack] : [])));
   const ledgerStrings = await strictly(() => [...(ledger?.steps ?? []), ...(ledger?.human ?? [])].flatMap((step) => [step.id, waitsOn(step)]).concat((ledger?.human ?? []).map((step) => step.undo)).join("\n"));
   const profileStrings = await strictly(() => (profile ? textsIn({ ...profile, dir: "", aboutMe: "" }).map((text) => text.replace(/^refs\/(?:heads|tags)\//, "")).join("\n") : ""));
   const secrets = await strictly(() => folders(join(home, ".config/hedge/secrets")));
@@ -72,15 +82,15 @@ export async function readSnapshot(home: string, engineRoot: string, env: Record
     packs.every((pack) => enginePacks?.includes(pack)) &&
     engines.every((repo) => repo === engineRepo) &&
     noTeams === true &&
-    [log.replace(/^  (?:Turn it on|Go ahead)\? \((?:Y\/n|y\/N)\) (?:[yY]|[yY][eE][sS]|[nN]|[nN][oO])?$/gm, ""), failure?.text ?? "", timings?.text ?? "", ledgerStrings ?? "", profileStrings ?? "", (machine?.setup?.done ?? []).join("\n")].every(namesOnlyPublicRepos) &&
     (!given || (machine?.profileDir !== undefined && resolve(given) === resolve(machine.profileDir)));
+  const records = [withoutHedgePrompts(log), failure?.text ?? "", timings?.text ?? "", ledgerStrings ?? "", profileStrings ?? "", (machine?.setup?.done ?? []).join("\n")];
   const fingerprint = JSON.stringify([machineText, profileText, profileSeen, failure, timings, log, ledgerText, enginePacks, packFiles, secrets, teams, given, unreadable]);
-  return { ...(machine ? { machine } : {}), ...(profile ? { profile } : {}), ...(failure ? { failure: failure.value } : {}), ...(timings ? { timings: timings.value } : {}), sources, transcript: log ? log.replace(/\n$/, "").split("\n") : [], teamFree, fingerprint };
+  return { ...(machine ? { machine } : {}), ...(profile ? { profile } : {}), ...(failure ? { failure: failure.value } : {}), ...(timings ? { timings: timings.value } : {}), sources, transcript: log ? log.replace(/\n$/, "").split("\n") : [], records, teamFree, fingerprint };
 }
 
-export function namesOnlyPublicRepos(text: string) {
+export function namesOnlyPublicRepos(text: string, profileRepo?: string) {
   if (/--team/i.test(text)) return false;
-  let rest = text;
+  let rest = (profileRepo && hedgeNamed(profileRepo) ? text.replace(wholeWord(profileRepo), "") : text).replace(codexTokenEndpoint, "");
   for (const [shape, allowed] of repoShapes) {
     for (const [whole, host, owner, repo] of rest.matchAll(shape)) if (!allowed(host!, `${owner}/${trim(repo!)}`.toLowerCase(), whole)) return false;
     rest = rest.replace(shape, shape === repoShapes[2]![0] ? " " : "x");

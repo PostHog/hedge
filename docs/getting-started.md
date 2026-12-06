@@ -302,9 +302,22 @@ must use only Hedge's default sources and packs, and the profile and the
 setup records must name no `--team` value and no repository outside them. A `teams.json` file
 in `~/.config/hedge` must hold no team. When Hedge cannot read
 one of these files or cannot prove this, it saves the report to a file, and
-`--send` saves it too. Once the setup transcript names your profile repo,
-or your profile lists a pack that ships as TypeScript, such as Slack, Hedge always saves
-the report to a file.
+`--send` saves it too.
+
+The setup records may still name these things, because Hedge wrote them or the
+report removes them:
+
+- Your profile repo, when your profile checkout's GitHub origin is Hedge's
+  default name for it, `<login>/<login>-hedge`. The report shows it as
+  `<profile repo>`.
+- Hedge's own yes/no prompts, when the answer is a yes or a no.
+- The Codex token endpoint, in the error of a Codex token refresh.
+- The engine's own TypeScript packs, such as Slack, in your profile.
+
+When Hedge saves a report that it cannot prove is safe, do not post it in a
+public issue. Send the file in a private message to the person who set up
+Hedge for your team, or to the Hedge maintainer if your team lets you share
+the names in it.
 
 An agent can run `hedge triage --print` to show you the report in the chat,
 and `hedge triage --send` once you say yes. `--save <file>` writes it to a
