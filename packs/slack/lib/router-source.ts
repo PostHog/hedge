@@ -3,7 +3,8 @@ import { fromBase64Url, toBase64Url, type HubToRouter } from "../../../slack-rou
 export type RouterPairing = { router: string; team: string; credential: string; signingKey: string; signingPrivateKey: string };
 export type RouterFollow = {
   pairing: RouterPairing;
-  admit: (event: Record<string, unknown>, ended: AbortSignal) => Promise<unknown>;
+  admit: (event: Record<string, unknown>, ended: AbortSignal, claim: () => Promise<boolean>) => Promise<unknown>;
+  claims: boolean;
   renew: (credential: string) => Promise<boolean>;
   log: (line: string) => void;
   now: () => number;
@@ -11,7 +12,7 @@ export type RouterFollow = {
   sleep: (ms: number) => Promise<void>;
   stop: AbortSignal;
 };
-export type RouterEnd = "stopped" | "re-pair" | "superseded";
+export type RouterEnd = "stopped" | "re-pair" | "superseded" | "no-claims";
 
 const quietLimitMs = 120_000;
 const queueLimit = 1_000;
@@ -19,7 +20,11 @@ const queueBytesLimit = 16 * 1024 * 1024;
 const healthyAfterMs = 30_000;
 const firstRetryMs = 1_000;
 const lastRetryMs = 5 * 60_000;
-const terminal = { "re-pair": "the router no longer accepts this hub's pairing", superseded: "another pairing of your Slack account took over" } as const;
+const terminal = {
+  "re-pair": "the router no longer accepts this hub's pairing, so this hub stops taking its marks. Run hedge slack-trigger pair on this hub to pair it again.",
+  superseded: "another pairing of your Slack account took over, so this hub stops taking its marks. Run hedge slack-trigger pair on this hub to pair it again.",
+  "no-claims": "the router is too old to hand each mark to one hub, so this hub starts nothing from it. Set slack.sharedSource=shadow until the router is updated.",
+} as const;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const isText = (value: unknown): value is string => typeof value === "string" && value.length > 0;
@@ -48,6 +53,17 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
   let waiting = 0;
   let waitingBytes = 0;
   let queue = Promise.resolve();
+  const claims = new Map<string, (granted: boolean) => void>();
+  ended.signal.addEventListener("abort", () => {
+    for (const answer of claims.values()) answer(false);
+    claims.clear();
+  });
+  const claim = (id: string) => () =>
+    new Promise<boolean>((resolve) => {
+      if (ended.signal.aborted || claims.has(id)) return resolve(false);
+      claims.set(id, resolve);
+      send({ type: "claim", id });
+    });
   const send = (frame: HubToRouter) => socket.readyState === WebSocket.OPEN && socket.send(JSON.stringify(frame));
   const end = () => {
     ended.abort();
@@ -79,7 +95,7 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
   };
   const onEvent = async (frame: Record<string, unknown>) => {
     if (!isText(frame.id) || !isText(frame.team) || !isRecord(frame.event)) return drop("the router sent an event Hedge cannot read");
-    if (frame.team === pairing.team) await deps.admit(frame.event, ended.signal);
+    if (frame.team === pairing.team) await deps.admit(frame.event, ended.signal, claim(frame.id));
     send({ type: "ack", id: frame.id });
   };
   const onRenewed = async (frame: Record<string, unknown>) => {
@@ -115,7 +131,12 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
         proved = true;
       }, bytes);
     }
+    if (frame.type === "ready" && proved && !session.ready && deps.claims && frame.claims !== true) return void ((session.end = "no-claims"), end());
     if (frame.type === "ready" && proved && !session.ready) return void ((session.ready = true), (readyAt = now()), log(`shared Slack app: connected to the shared Slack app at ${new URL(pairing.router).origin}`));
+    if (frame.type === "claimed" && session.ready && isText(frame.id) && claims.has(frame.id) && typeof frame.granted === "boolean") {
+      claims.get(frame.id)!(frame.granted);
+      return void claims.delete(frame.id);
+    }
     if (frame.type === "event" && session.ready) return inOrder(() => onEvent(frame), bytes);
     if (frame.type === "renewed" && session.ready) return inOrder(() => onRenewed(frame), bytes);
     drop("the router answered out of order");
@@ -157,7 +178,7 @@ export async function followRouter(deps: RouterFollow): Promise<RouterEnd> {
   while (!deps.stop.aborted) {
     const session = await connect(deps, signing, () => credential, (renewed) => void (credential = renewed));
     if (session.end) {
-      deps.log(`shared Slack app: ${terminal[session.end]}, so this hub stops taking its marks. Run hedge slack-trigger pair on this hub to pair it again.`);
+      deps.log(`shared Slack app: ${terminal[session.end]}`);
       return session.end;
     }
     if (deps.stop.aborted) break;

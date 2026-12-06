@@ -77,7 +77,7 @@ export default {
       type: "string",
       optional: true,
       ask: "never",
-      question: "What is the shared Hedge Slack app's Slack member ID, such as U012ABCDEF? A mention of the shared app starts a thread only when it names this ID.",
+      question: "What is the shared Hedge Slack app's Slack member ID, such as U012ABCDEF? A mention of the shared app counts only when it names this ID.",
     });
     const threads = hedge.workflow({
       id: "slack-thread",

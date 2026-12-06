@@ -125,7 +125,7 @@ describe("the Slack callback", () => {
     expect(await openSealedToken(hub.keys, paired.token)).toBe(`xoxp-${tokenParts[0]}-${tokenParts[1]}`);
     expect((await hub.closed).code).toBe(1000);
     const again = await TestHub.connect(one.router.url, hub.keys);
-    expect(await again.reconnect(paired.credential)).toEqual({ type: "ready" });
+    expect(await again.reconnect(paired.credential)).toEqual({ type: "ready", claims: true });
   });
 
   test("the code may be typed in capitals and with extra spaces", async () => {
@@ -721,12 +721,12 @@ describe("pairing again", () => {
   test("a pairing after a restart beats a credential from a host whose clock ran ahead", async () => {
     const one = router();
     const ahead = await connectPairedHub(one, { ...person, generation: one.clock.now() + 60_000 });
-    expect(ahead.first).toEqual({ type: "ready" });
+    expect(ahead.first).toEqual({ type: "ready", claims: true });
     const { hub, state } = await registeredHub(one);
     hub.typeCode((await signIn(one, state)).code);
     const { credential } = await hub.nextOf("paired");
     const fresh = await TestHub.connect(one.router.url, hub.keys);
-    expect(await fresh.reconnect(credential)).toEqual({ type: "ready" });
+    expect(await fresh.reconnect(credential)).toEqual({ type: "ready", claims: true });
     expect(await ahead.hub.next()).toEqual({ type: "superseded" });
   });
 
@@ -737,7 +737,7 @@ describe("pairing again", () => {
       hub.typeCode((await signIn(one, state)).code);
       const { credential } = await hub.nextOf("paired");
       const live = await TestHub.connect(one.router.url, hub.keys);
-      expect(await live.reconnect(credential)).toEqual({ type: "ready" });
+      expect(await live.reconnect(credential)).toEqual({ type: "ready", claims: true });
       return { live, credential, keys: hub.keys };
     };
     const first = await pair();
@@ -757,7 +757,7 @@ describe("pairing again", () => {
     const first = await paired();
     const second = await paired();
     const secondLive = await TestHub.connect(one.router.url, second.keys);
-    expect(await secondLive.reconnect(second.credential)).toEqual({ type: "ready" });
+    expect(await secondLive.reconnect(second.credential)).toEqual({ type: "ready", claims: true });
     const firstLive = await TestHub.connect(one.router.url, first.keys);
     expect(await firstLive.reconnect(first.credential)).toEqual({ type: "superseded" });
   });

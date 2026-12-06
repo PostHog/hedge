@@ -127,7 +127,7 @@ describe("hedge slack-trigger pair", () => {
     expect(existsSync(join(home, ".config/hedge/secrets/slack/app"))).toBe(false);
     expect(printed.join("\n")).not.toContain(token);
     const hub = await TestHub.connect(new URL(saved.router), await savedKeys(saved));
-    expect(await hub.reconnect(saved.credential)).toEqual({ type: "ready" });
+    expect(await hub.reconnect(saved.credential)).toEqual({ type: "ready", claims: true });
     await hub.close();
   });
 
