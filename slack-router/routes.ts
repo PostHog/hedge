@@ -58,8 +58,10 @@ export function createRoutes(now: () => number, counts: Counts, highestStoredGen
       return "attached";
     },
     raise(person: Person, generation: number) {
-      const route = routes.get(keyOf(person));
-      if (route) raise(route, generation);
+      const key = keyOf(person);
+      const route = routes.get(key) ?? { generation, disconnectedAt: now(), buffer: [] };
+      routes.set(key, route);
+      raise(route, generation);
     },
     nextGeneration() {
       highestGeneration = Math.max(now(), highestGeneration + 1);
@@ -71,9 +73,12 @@ export function createRoutes(now: () => number, counts: Counts, highestStoredGen
       route.socket = undefined;
       route.disconnectedAt = now();
     },
-    deliver(user: string, frame: EventFrame) {
+    deliver(user: string, frame: EventFrame): boolean {
       const route = routes.get(keyOf({ team: frame.team, user }));
-      if (!route || !takesEvents(route)) return counts.add("dropped");
+      if (!route || !takesEvents(route)) {
+        counts.add("dropped");
+        return false;
+      }
       dropExpired(route);
       const text = JSON.stringify(frame);
       const outstanding = { id: frame.id, text, bytes: Buffer.byteLength(text), receivedAt: now() };
@@ -82,16 +87,16 @@ export function createRoutes(now: () => number, counts: Counts, highestStoredGen
         route.buffer.shift();
         counts.add("dropped");
       }
-      if (route.buffer.at(-1) !== outstanding) return;
+      if (route.buffer.at(-1) !== outstanding) return false;
       counts.add("routed");
       route.socket?.send(outstanding.text);
+      return true;
     },
     isActive: (person: Person, socket: FrameSocket) => routes.get(keyOf(person))?.socket === socket,
     ack(person: Person, socket: FrameSocket, id: string) {
       const route = routes.get(keyOf(person));
-      if (route?.socket !== socket) return false;
+      if (route?.socket !== socket) return;
       route.buffer = route.buffer.filter((outstanding) => outstanding.id !== id);
-      return true;
     },
     sweep() {
       for (const route of routes.values()) dropExpired(route);

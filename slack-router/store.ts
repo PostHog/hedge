@@ -1,13 +1,14 @@
 import { SQL } from "bun";
 import type { Counts } from "./counts.ts";
+import type { Person } from "./routes.ts";
 
 export const storeDeadlineMs = 5_000;
 export const markLifetimeMs = 25 * 60 * 60_000;
 
-export type Person = { team: string; user: string };
 export type MarkPlace = { channel: string; ts: string; threadTs: string | null };
 type After = (ms: number, run: () => void) => () => void;
 type StoreOptions = { now: () => number; after: After; counts: Counts };
+type Claim = "inserted" | "held" | "refused";
 
 const schema = [
   `CREATE TABLE IF NOT EXISTS user_settings (
@@ -43,9 +44,9 @@ export async function openStore(url: string, { now, after, counts }: StoreOption
   } catch {
     throw unanswered();
   }
-  const withinDeadline = <T>(query: SQL.Query<T>) =>
+  const withinDeadline = <T>(query: SQL.Query<T>, deadline: number) =>
     new Promise<T>((resolve, reject) => {
-      const stop = after(storeDeadlineMs, () => {
+      const stop = after(Math.max(0, deadline - now()), () => {
         query.cancel();
         reject(new Error("the store did not answer in time"));
       });
@@ -54,9 +55,9 @@ export async function openStore(url: string, { now, after, counts }: StoreOption
         (error: unknown) => (stop(), reject(error)),
       );
     });
-  const run = async <T>(query: SQL.Query<T>) => {
+  const run = async <T>(query: SQL.Query<T>, deadline = now() + storeDeadlineMs) => {
     try {
-      return await withinDeadline(query);
+      return await withinDeadline(query, deadline);
     } catch (error) {
       counts.add("storeFailed");
       throw error;
@@ -76,34 +77,48 @@ export async function openStore(url: string, { now, after, counts }: StoreOption
 
   return {
     highestGeneration,
-    async resume({ team, user }: Person, generation: number) {
-      const rows = await run(sql`
+    async resume({ team, user }: Person, generation: number, stored: () => void) {
+      const upsert = sql`
         INSERT INTO user_settings (team, user_id, min_generation, updated_at)
         VALUES (${team}, ${user}, CAST(${generation} AS BIGINT), CAST(${now()} AS BIGINT))
         ON CONFLICT (team, user_id) DO UPDATE
           SET min_generation = EXCLUDED.min_generation, updated_at = EXCLUDED.updated_at
           WHERE user_settings.min_generation <= EXCLUDED.min_generation
-        RETURNING min_generation, visible_replies`);
-      return rows.length === 1;
+        RETURNING min_generation`;
+      upsert.then(
+        (rows) => rows.length === 1 && stored(),
+        () => undefined,
+      );
+      return (await run(upsert)).length === 1;
     },
-    async claim({ team, user }: Person, generation: number, id: string, place: MarkPlace | undefined) {
+    async claim({ team, user }: Person, generation: number, id: string, place: MarkPlace | undefined): Promise<Claim> {
       const claimedAt = now();
+      const deadline = claimedAt + storeDeadlineMs;
       if (place) {
-        const inserted = await run(sql`
+        const inserted = await run(
+          sql`
           INSERT INTO marks (id, team, user_id, channel, ts, thread_ts, generation, claimed_at, expires_at)
           SELECT ${id}, ${team}, ${user}, ${place.channel}, ${place.ts}, ${place.threadTs}, CAST(${generation} AS BIGINT), CAST(${claimedAt} AS BIGINT), CAST(${claimedAt + markLifetimeMs} AS BIGINT)
           WHERE EXISTS (SELECT 1 FROM user_settings WHERE team = ${team} AND user_id = ${user} AND min_generation <= CAST(${generation} AS BIGINT))
           ON CONFLICT (id) DO NOTHING
-          RETURNING id`);
-        if (inserted.length === 1) return true;
+          RETURNING id`,
+          deadline,
+        );
+        if (inserted.length === 1) return "inserted";
       }
-      const [mark] = await run<{ generation: unknown }[]>(sql`
+      const [mark] = await run<{ generation: unknown }[]>(
+        sql`
         SELECT marks.generation FROM marks
         JOIN user_settings ON user_settings.team = marks.team AND user_settings.user_id = marks.user_id
         WHERE marks.id = ${id} AND marks.team = ${team} AND marks.user_id = ${user}
           AND marks.expires_at > CAST(${claimedAt} AS BIGINT)
-          AND user_settings.min_generation <= CAST(${generation} AS BIGINT)`);
-      return mark !== undefined && Number(mark.generation) === generation;
+          AND user_settings.min_generation <= CAST(${generation} AS BIGINT)`,
+        deadline,
+      );
+      return mark !== undefined && Number(mark.generation) === generation ? "held" : "refused";
+    },
+    async release({ team, user }: Person, generation: number, id: string) {
+      await run(sql`DELETE FROM marks WHERE id = ${id} AND team = ${team} AND user_id = ${user} AND generation = CAST(${generation} AS BIGINT)`);
     },
     async sweep() {
       await run(sql`DELETE FROM marks WHERE expires_at <= CAST(${now()} AS BIGINT)`);

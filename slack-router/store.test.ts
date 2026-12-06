@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SQL } from "bun";
 import { reactionAdded } from "./fake-slack.ts";
-import { connectPairedHub, startTestRouter, TestHub, type TestRouter } from "./test-hub.ts";
+import { connectPairedHub, pairThroughSlack, startTestRouter, TestHub, type TestRouter } from "./test-hub.ts";
 
 const folder = mkdtempSync(join(tmpdir(), "slack-router-store-"));
 let databases = 0;
@@ -36,18 +36,6 @@ const hour = 60 * 60_000;
 const day = 24 * hour;
 const person = { team: "T0000000001", user: "U0000000001" };
 
-async function pairThroughSlack(one: TestRouter) {
-  const hub = await TestHub.connect(one.router.url);
-  const registered = await hub.register("laptop");
-  if (registered.type !== "registered") throw new Error(`expected registered, got ${JSON.stringify(registered)}`);
-  const state = new URL(registered.signInUrl).searchParams.get("state") ?? "";
-  const approval = one.slackApi.approve(person.team, person.user);
-  const page = await (await fetch(new URL(`/slack/oauth/callback?${new URLSearchParams({ code: approval.code, state })}`, one.router.url))).text();
-  hub.typeCode((page.match(/<p id="code">(.*?)<\/p>/)?.[1] ?? "").replace(/<[^>]+>/g, ""));
-  const paired = await hub.nextOf("paired");
-  return { keys: hub.keys, credential: paired.credential };
-}
-
 describe("a restart keeps which pairing is newest", () => {
   test("a credential older than the one that connected before the restart gets superseded after it", async () => {
     const databaseUrl = databaseFile();
@@ -66,7 +54,7 @@ describe("a restart keeps which pairing is newest", () => {
     const ahead = await connectPairedHub(first, { ...person, generation: first.clock.now() + 30 * day });
     await ahead.hub.close();
     const second = await restart(first, databaseUrl);
-    const { keys, credential } = await pairThroughSlack(second);
+    const { keys, credential } = await pairThroughSlack(second, person);
     const hub = await TestHub.connect(second.router.url, keys);
     expect(await hub.reconnect(credential)).toEqual({ type: "ready", claims: true });
   });
@@ -150,13 +138,16 @@ describe("a claim is a mark the router keeps for 25 hours", () => {
     const databaseUrl = databaseFile();
     const one = await router({ databaseUrl });
     const { hub } = await connectPairedHub(one, person);
-    const event = reactionAdded(person.team, person.user);
+    const words = "the quartz zebra plan for tuesday";
+    const event = reactionAdded(person.team, person.user, { event: { type: "app_mention", user: person.user, text: `<@U0000000BOT> ${words}`, ts: "1700000000.000300", channel: "C0000000001" } });
     await one.slack.send(event);
     await hub.nextOf("event");
     hub.claim(event.event_id);
     await hub.nextOf("claimed");
     const sql = beside(databaseUrl);
-    expect(await sql`SELECT id, team, user_id, channel, ts, thread_ts FROM marks`).toEqual([{ id: event.event_id, team: person.team, user_id: person.user, channel: "C0000000001", ts: "1700000000.000100", thread_ts: null }]);
+    const stored = JSON.stringify([...(await sql`SELECT * FROM marks`), ...(await sql`SELECT * FROM user_settings`)]);
+    expect(stored).toContain(event.event_id);
+    expect(stored).not.toContain("quartz");
     const afterTheSweep = async () => {
       hub.claim("Ev0000000999");
       await hub.nextOf("claimed");
@@ -275,7 +266,7 @@ describe("one person never reaches another's events or pairing", () => {
     expect(await again.reconnect(theirs.credential)).toEqual({ type: "ready", claims: true });
   });
 
-  test("an event from another workspace, or by a Slack Connect actor from one, is dropped before the dedupe and the counts, reaches no hub, and cannot be claimed", async () => {
+  test("an event from another workspace, by a Slack Connect actor from one, or by a bot, is dropped before the dedupe and the counts, also on a retry, reaches no hub, and cannot be claimed", async () => {
     const one = await router();
     const { hub } = await connectPairedHub(one, person);
     const sharedId = reactionAdded(person.team, person.user);
@@ -284,14 +275,28 @@ describe("one person never reaches another's events or pairing", () => {
       reactionAdded(person.team, person.user, { event: { ...sharedId.event, user_team: "T0000000009" } }),
       reactionAdded(person.team, person.user, { event: { ...sharedId.event, team: "T0000000009" } }),
     ];
-    for (const envelope of external) await one.slack.send(envelope);
+    const mention = reactionAdded(person.team, person.user, { event: { type: "app_mention", user: person.user, bot_id: "B0000000001", text: "<@U0000000BOT> from a bot", ts: "1700000000.000300", channel: "C0000000001" } });
+    for (const envelope of [...external, mention]) {
+      await one.slack.send(envelope);
+      await one.slack.retry(envelope);
+    }
+    await one.slack.retry({ ...sharedId, team_id: "T0000000009" });
     await one.slack.send(sharedId);
     expect(await hub.next()).toMatchObject({ type: "event", id: sharedId.event_id });
-    for (const envelope of external) {
+    for (const envelope of [...external, mention]) {
       hub.claim(envelope.event_id);
       expect(await hub.next()).toEqual({ type: "claimed", id: envelope.event_id, granted: false });
     }
     one.clock.advance(hour);
-    expect(one.logs.map((line) => JSON.parse(line)).map(({ received, duplicates }) => ({ received, duplicates }))).toEqual([{ received: { reaction_added: 1 }, duplicates: 0 }]);
+    expect(one.logs.map((line) => JSON.parse(line)).map(({ received, duplicates, retried }) => ({ received, duplicates, retried }))).toEqual([{ received: { reaction_added: 1 }, duplicates: 0, retried: 0 }]);
+  });
+
+  test("an event that arrived while no hub held the person's route cannot be claimed once a hub connects", async () => {
+    const one = await router();
+    const early = reactionAdded(person.team, person.user);
+    await one.slack.send(early);
+    const { hub } = await connectPairedHub(one, person);
+    hub.claim(early.event_id);
+    expect(await hub.next()).toEqual({ type: "claimed", id: early.event_id, granted: false });
   });
 });

@@ -2,10 +2,10 @@ import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:tes
 import { SQL } from "bun";
 import { credentialClaims, fingerprintOf, issueCredential } from "./credential.ts";
 import { reactionAdded } from "./fake-slack.ts";
-import { connectPairedHub, createHubKeys, startTestRouter, TestHub, type TestRouter } from "./test-hub.ts";
+import { connectPairedHub, createHubKeys, pairThroughSlack, startTestRouter, TestHub, type TestRouter } from "./test-hub.ts";
 
 const databaseUrl = process.env.TEST_DATABASE_URL ?? "";
-if (!/^postgres(ql)?:\/\//.test(databaseUrl)) throw new Error("TEST_DATABASE_URL must name a Postgres database that these tests may empty");
+if (!/^postgres(ql)?:\/\/[^/]+\/[\w-]*_test$/.test(databaseUrl)) throw new Error("TEST_DATABASE_URL must name a Postgres database whose name ends in _test, which these tests empty");
 
 const admin = new SQL(databaseUrl);
 const started: TestRouter[] = [];
@@ -20,6 +20,7 @@ const restart = (one: TestRouter) => {
 };
 beforeEach(async () => {
   await admin`DROP TABLE IF EXISTS marks, user_settings`;
+  await admin`DROP FUNCTION IF EXISTS hold_mark()`;
 });
 afterEach(() => {
   for (const one of started.splice(0)) one.stop();
@@ -29,6 +30,9 @@ afterAll(async () => {
 });
 
 const person = { team: "T0000000001", user: "U0000000001" };
+const day = 24 * 60 * 60_000;
+const credentialFor = (one: TestRouter, keys: { signingKey: string }, generation: number) => issueCredential(one.credentialKey, credentialClaims({ ...person, fingerprint: fingerprintOf(keys.signingKey), generation }, one.clock.now()));
+const storedGenerations = async () => (await admin`SELECT min_generation FROM user_settings`).map((row: { min_generation: unknown }) => Number(row.min_generation));
 
 async function lockedRow<T>(statement: (sql: SQL) => Promise<unknown>, run: () => Promise<T>) {
   const holder = await admin.reserve();
@@ -61,7 +65,7 @@ describe("Postgres keeps generations and marks as numbers", () => {
     expect(await again.next()).toEqual({ type: "claimed", id: event.event_id, granted: true });
     const older = await connectPairedHub(second, { ...person, generation: generation - 1 });
     expect(older.first).toEqual({ type: "superseded" });
-    expect(await admin`SELECT min_generation FROM user_settings`).toEqual([{ min_generation: String(generation) }]);
+    expect(await storedGenerations()).toEqual([generation]);
   });
 });
 
@@ -82,14 +86,14 @@ describe("reconnects that race", () => {
     const [newer, older] = await Promise.all([hubs.get(3), hubs.get(2)]);
     expect(newer?.first).toEqual({ type: "ready", claims: true });
     expect(older?.first.type === "superseded" ? older.first : await older?.hub.next()).toEqual({ type: "superseded" });
-    expect(await admin`SELECT min_generation FROM user_settings`).toEqual([{ min_generation: "3" }]);
+    expect(await storedGenerations()).toEqual([3]);
   });
 
   test("a newer generation that hangs up while the database stores it still supersedes the older hub, and gets its events once it is back", async () => {
     const one = await router();
     const older = await connectPairedHub(one, { ...person, generation: 1 });
     const newerKeys = await createHubKeys();
-    const newerCredential = issueCredential(one.credentialKey, credentialClaims({ ...person, fingerprint: fingerprintOf(newerKeys.signingKey), generation: 2 }, one.clock.now()));
+    const newerCredential = credentialFor(one, newerKeys, 2);
     await lockedRow(lockSettings, async () => {
       const newer = await TestHub.connect(one.router.url, newerKeys);
       void newer.reconnect(newerCredential).catch(() => undefined);
@@ -102,6 +106,69 @@ describe("reconnects that race", () => {
     const back = await TestHub.connect(one.router.url, newerKeys);
     expect(await back.reconnect(newerCredential)).toEqual({ type: "ready", claims: true });
     expect(await back.next()).toMatchObject({ type: "event", id: event.event_id });
+  });
+
+  test("a newer generation whose write commits after its 5 seconds ran out still supersedes the older hub, and gets its events once it is back", async () => {
+    const one = await router();
+    const older = await connectPairedHub(one, { ...person, generation: 1 });
+    const newerKeys = await createHubKeys();
+    const newerCredential = credentialFor(one, newerKeys, 2);
+    await lockedRow(lockSettings, async () => {
+      const newer = await TestHub.connect(one.router.url, newerKeys);
+      const answer = newer.reconnect(newerCredential);
+      await waitForLock();
+      one.clock.advance(5_000);
+      await expect(answer).rejects.toThrow("1011");
+    });
+    expect(await older.hub.next()).toEqual({ type: "superseded" });
+    const event = reactionAdded(person.team, person.user);
+    await one.slack.send(event);
+    const back = await TestHub.connect(one.router.url, newerKeys);
+    expect(await back.reconnect(newerCredential)).toEqual({ type: "ready", claims: true });
+    expect(await back.next()).toMatchObject({ type: "event", id: event.event_id });
+  });
+
+  test("a generation ahead of the clock that the database stores after its hub hung up sets the floor for the next pairing, though no hub of the person was connected", async () => {
+    const first = await router();
+    const keys = await createHubKeys();
+    await connectPairedHub(first, { ...person, keys, generation: 1 }).then(({ hub }) => hub.close());
+    const one = await restart(first);
+    const ahead = one.clock.now() + day;
+    await lockedRow(lockSettings, async () => {
+      const hub = await TestHub.connect(one.router.url, keys);
+      void hub.reconnect(credentialFor(one, keys, ahead)).catch(() => undefined);
+      await waitForLock();
+      await hub.close();
+    });
+    await until(async () => (await storedGenerations())[0] === ahead);
+    const paired = await pairThroughSlack(one, person);
+    const hub = await TestHub.connect(one.router.url, paired.keys);
+    expect(await hub.reconnect(paired.credential)).toEqual({ type: "ready", claims: true });
+  });
+
+  test("a claim the database grants after a newer pairing took over is released, so the newer hub can claim the replayed event", async () => {
+    const one = await router();
+    const older = await connectPairedHub(one, { ...person, generation: 1 });
+    const event = reactionAdded(person.team, person.user);
+    await one.slack.send(event);
+    await older.hub.nextOf("event");
+    await admin.unsafe("CREATE FUNCTION hold_mark() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(42); RETURN NEW; END $$");
+    await admin.unsafe("CREATE TRIGGER hold_mark AFTER INSERT ON marks FOR EACH ROW EXECUTE FUNCTION hold_mark()");
+    const newerKeys = await createHubKeys();
+    const newer = await lockedRow(
+      (sql) => sql`SELECT pg_advisory_xact_lock(42)`,
+      async () => {
+        older.hub.claim(event.event_id);
+        await waitForLock();
+        const hub = await TestHub.connect(one.router.url, newerKeys);
+        expect(await hub.reconnect(credentialFor(one, newerKeys, 2))).toEqual({ type: "ready", claims: true });
+        expect(await older.hub.next()).toEqual({ type: "superseded" });
+        expect(await hub.next()).toMatchObject({ type: "event", id: event.event_id });
+        hub.claim(event.event_id);
+        return hub;
+      },
+    );
+    expect(await newer.next()).toEqual({ type: "claimed", id: event.event_id, granted: true });
   });
 });
 
@@ -135,6 +202,43 @@ describe("a database that does not answer within 5 seconds", () => {
     });
   });
 
+  test("a reconnect whose database answer comes after its proof minute, between two sweeps, closes with 1008 and never gets ready", async () => {
+    const one = await router();
+    const { hub, credential } = await connectPairedHub(one, person);
+    await hub.close();
+    one.clock.advance(30_000);
+    const again = await TestHub.connect(one.router.url, hub.keys);
+    one.clock.advance(59_000);
+    const { reply } = await lockedRow(lockSettings, async () => {
+      const reply = again.reconnect(credential);
+      reply.catch(() => undefined);
+      await waitForLock();
+      one.clock.advance(2_000);
+      return { reply };
+    });
+    await expect(reply).rejects.toThrow("1008");
+  });
+
+  test("a hub that sends a second claim while its first waits on the database gets the second refused at once", async () => {
+    const one = await router();
+    const { hub } = await connectPairedHub(one, person);
+    const events = [reactionAdded(person.team, person.user), reactionAdded(person.team, person.user)];
+    for (const event of events) {
+      await one.slack.send(event);
+      await hub.nextOf("event");
+    }
+    await lockedRow(
+      (sql) => sql`LOCK TABLE marks IN ACCESS EXCLUSIVE MODE`,
+      async () => {
+        hub.claim(events[0]!.event_id);
+        await waitForLock();
+        hub.claim(events[1]!.event_id);
+        expect(await hub.next()).toEqual({ type: "claimed", id: events[1]!.event_id, granted: false });
+      },
+    );
+    expect(await hub.next()).toEqual({ type: "claimed", id: events[0]!.event_id, granted: true });
+  });
+
   test("a claim that waits on a locked table is refused as retryable to a hub that writes, and closes an older hub with 1011", async () => {
     const one = await router();
     const writer = await connectPairedHub(one, { ...person, writes: true });
@@ -161,10 +265,14 @@ describe("a database that does not answer within 5 seconds", () => {
   });
 });
 
+async function until(holds: () => Promise<boolean>) {
+  for (let tries = 0; tries < 20_000; tries += 1) if (await holds()) return;
+  throw new Error("the database never reached the state the test waits for");
+}
+
 async function waitForLock(waiters = 1) {
-  for (;;) {
-    const [waiting] = await admin`SELECT COUNT(*) AS count FROM pg_locks WHERE NOT granted`;
-    if (Number(waiting?.count) >= waiters) return;
-    await Bun.sleep(5);
-  }
+  await until(async () => {
+    const [waiting] = await admin`SELECT COUNT(*) AS count FROM pg_stat_activity WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0`;
+    return Number(waiting?.count) >= waiters;
+  });
 }

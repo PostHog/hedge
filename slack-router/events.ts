@@ -1,7 +1,7 @@
 import type { Counts } from "./counts.ts";
-import type { createRoutes } from "./routes.ts";
+import type { createRoutes, Person } from "./routes.ts";
 import { isSignedBySlack } from "./slack-signature.ts";
-import type { MarkPlace, Person } from "./store.ts";
+import type { MarkPlace } from "./store.ts";
 
 export const slackEvents = { bot: ["app_mention"], user: ["reaction_added"] };
 const routedTypes = new Set([...slackEvents.bot, ...slackEvents.user]);
@@ -50,15 +50,16 @@ export function createSlackEvents({ signingSecret, team: allowedTeam, now, count
     seen.set(id, now());
     return false;
   };
-  const receive = (envelope: Record<string, unknown>) => {
+  const receive = (envelope: Record<string, unknown>, isRetry: boolean) => {
     const { event_id: id, team_id: team, event } = envelope;
-    if (typeof id !== "string" || team !== allowedTeam || !isRecord(event) || typeof event.type !== "string" || !isFromWorkspace(allowedTeam, event)) return;
+    if (typeof id !== "string" || team !== allowedTeam || !isRecord(event) || typeof event.type !== "string" || !isFromWorkspace(allowedTeam, event) || event.bot_id !== undefined) return;
+    if (isRetry) counts.add("retried");
     if (isDuplicate(id)) return counts.add("duplicates");
     counts.received(event.type);
-    if (!routedTypes.has(event.type) || !isText(event.user) || event.bot_id !== undefined) return;
+    if (!routedTypes.has(event.type) || !isText(event.user)) return;
     const place = placeOf(event);
-    if (place) delivered.set(deliveryKey({ team, user: event.user }, id), { ...place, receivedAt: now() });
-    routes.deliver(event.user, { type: "event", id, team, event });
+    const kept = routes.deliver(event.user, { type: "event", id, team, event });
+    if (kept && place) delivered.set(deliveryKey({ team, user: event.user }, id), { ...place, receivedAt: now() });
   };
 
   return {
@@ -68,8 +69,7 @@ export function createSlackEvents({ signingSecret, team: allowedTeam, now, count
       const envelope = parseJson(body);
       if (!isRecord(envelope)) return new Response(null, { status: 400 });
       if (envelope.type === "url_verification" && typeof envelope.challenge === "string") return Response.json({ challenge: envelope.challenge });
-      if (envelope.type === "event_callback" && /^[1-9]\d*$/.test(request.headers.get("x-slack-retry-num") ?? "")) counts.add("retried");
-      if (envelope.type === "event_callback") receive(envelope);
+      if (envelope.type === "event_callback") receive(envelope, /^[1-9]\d*$/.test(request.headers.get("x-slack-retry-num") ?? ""));
       if (envelope.type === "app_rate_limited") counts.add("slackRateLimited");
       return new Response(null, { status: 200 });
     },

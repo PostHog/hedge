@@ -182,3 +182,17 @@ export async function connectPairedHub(router: TestRouter, person: { team: strin
   const first = await hub.reconnect(credential, { writes: person.writes });
   return { hub, credential, first };
 }
+
+export async function pairThroughSlack(router: TestRouter, person: { team: string; user: string }) {
+  const hub = await TestHub.connect(router.router.url);
+  const registered = await hub.register("laptop");
+  if (registered.type !== "registered") throw new Error(`expected registered, got ${JSON.stringify(registered)}`);
+  const state = new URL(registered.signInUrl).searchParams.get("state") ?? "";
+  const approval = router.slackApi.approve(person.team, person.user);
+  const page = await (await fetch(new URL(`/slack/oauth/callback?${new URLSearchParams({ code: approval.code, state })}`, router.router.url))).text();
+  const shown = page.match(/<p id="code">(.*?)<\/p>/)?.[1] ?? "";
+  hub.typeCode([...shown.matchAll(/<span>([a-z]+)<\/span>/g)].map((word) => word[1]).join(" "));
+  const paired = await hub.nextOf("paired");
+  await hub.close();
+  return { keys: hub.keys, credential: paired.credential };
+}
