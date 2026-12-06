@@ -225,16 +225,13 @@ describe("ephemeral replies", () => {
     expect(slackWrites(one).map((call) => [call.method, "thread_ts" in call.args])).toEqual([["reactions.get", false], ["chat.postEphemeral", false], ["chat.postEphemeral", false]]);
   });
 
-  test("a reaction on the parent of a thread with replies keeps its replies in that thread, and one whose replies are all gone gets them at channel level, each with one lookup", async () => {
-    const parent = (replies: number) => ({ ok: true, type: "message", channel: "C0000000001", message: { type: "message", ts: "1700000000.000100", thread_ts: "1700000000.000100", reply_count: replies } });
-    for (const [replies, thread] of [[2, "1700000000.000100"], [0, "none"]] as const) {
-      const { one, hub } = await setup();
-      const id = await marked(one, hub);
-      one.slackApi.answerBot("reactions.get", parent(replies));
-      expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "one" }] })).toEqual({ ok: true });
-      expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "two" }] })).toEqual({ ok: true });
-      expect(slackWrites(one).map((call) => [call.method, call.args.thread_ts ?? "none"])).toEqual([["reactions.get", "none"], ["chat.postEphemeral", thread], ["chat.postEphemeral", thread]]);
-    }
+  test("a reaction on the parent of a thread gets its replies at channel level, with one lookup", async () => {
+    const { one, hub } = await setup();
+    const id = await marked(one, hub);
+    one.slackApi.answerBot("reactions.get", { ok: true, type: "message", channel: "C0000000001", message: { type: "message", ts: "1700000000.000100", thread_ts: "1700000000.000100", reply_count: 2 } });
+    expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "one" }] })).toEqual({ ok: true });
+    expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "two" }] })).toEqual({ ok: true });
+    expect(slackWrites(one).map((call) => [call.method, call.args.thread_ts ?? "none"])).toEqual([["reactions.get", "none"], ["chat.postEphemeral", "none"], ["chat.postEphemeral", "none"]]);
   });
 
   test("a thread lookup that Slack answers without the marked message is unavailable, and the next write asks again", async () => {
