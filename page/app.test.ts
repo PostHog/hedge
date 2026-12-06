@@ -698,10 +698,11 @@ describe("the progressive disclosure and polish controls", () => {
     expect([panel.hidden, first.getAttribute("aria-expanded")]).toEqual([true, "false"]);
   });
 
-  test("tapping the multiple machines info button shows its note without leaving the page, and Escape or a click elsewhere hides it", () => {
+  test("tapping the multiple machines info button pins its note without leaving the page, a second tap, Escape, or a click elsewhere hides it, and the button always says whether it is open", () => {
     const window = visit("index.html");
     const button = window.document.querySelector('button[aria-label="More about multiple machines"]') as unknown as HTMLButtonElement;
     const note = window.document.getElementById(button.getAttribute("aria-controls")!)!;
+    expect(button.closest("a")).toBeNull();
     const state = () => [button.getAttribute("aria-expanded"), isShown(window, note), window.location.pathname];
     const home = window.location.pathname;
     expect(state()).toEqual(["false", false, home]);

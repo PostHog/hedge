@@ -145,7 +145,8 @@ describe("the site build", () => {
   test("a bar says where Hedge runs, and links your Mac, multiple machines, and the hub to where each is set up", () => {
     const bar = labelled(heroOf("index.html"), "Runs where you want");
     expect(linksOf("index.html", bar)).toEqual([["Your Mac", "start/index.html"], ["Multiple machines", "start/index.html#linux"], ["Always-on hub", "packs/hub/index.html"]]);
-    expect([...bar.querySelectorAll(".place")].map((place) => readText(place.querySelector("b")!.nextSibling!))).toEqual(["Start here with one prompt.", "Agents work while you sleep.", "Links machines, keeps secrets."]);
+    const places = [...bar.querySelectorAll(".place")].map(readText);
+    expect(["Start here with one prompt.", "Agents work while you sleep.", "Links machines, keeps secrets."].map((line, index) => places[index]!.includes(line))).toEqual([true, true, true]);
     expect(opensDetails("start/index.html#linux")).toBe(true);
   });
 

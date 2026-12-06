@@ -59,26 +59,43 @@ function themeToggle() {
   label();
 }
 
-function moreInfo() {
-  for (const more of document.querySelectorAll<HTMLElement>(".place-more")) {
-    const button = more.querySelector("button")!;
-    const setOpen = (open: boolean) => {
-      more.toggleAttribute("data-open", open);
+function placeNotes() {
+  for (const note of document.querySelectorAll<HTMLElement>(".place-more")) {
+    const button = note.querySelector("button")!;
+    const link = note.closest(".place")!.querySelector<HTMLElement>(".place-link")!;
+    let pinned = false;
+    let closing: ReturnType<typeof setTimeout> | undefined;
+    const show = (open: boolean) => {
+      clearTimeout(closing);
+      if (!open) pinned = false;
+      note.toggleAttribute("data-open", open);
       button.setAttribute("aria-expanded", String(open));
     };
+    const peek = (open: boolean) => {
+      if (!pinned) show(open);
+    };
     button.addEventListener("click", () => {
-      more.removeAttribute("data-dismissed");
-      setOpen(!more.hasAttribute("data-open"));
+      const pin = !pinned;
+      show(pin);
+      pinned = pin;
     });
-    button.addEventListener("focus", () => more.removeAttribute("data-dismissed"));
-    more.addEventListener("mouseleave", () => more.removeAttribute("data-dismissed"));
+    note.addEventListener("pointerenter", (event) => {
+      if (event.pointerType === "mouse") peek(true);
+    });
+    note.addEventListener("pointerleave", (event) => {
+      if (event.pointerType === "mouse" && !pinned) closing = setTimeout(() => show(false), 300);
+    });
+    for (const target of [link, button]) {
+      target.addEventListener("focus", () => {
+        if (target.matches(":focus-visible")) peek(true);
+      });
+      target.addEventListener("blur", () => peek(false));
+    }
     document.addEventListener("click", (event) => {
-      if (!more.contains(event.target as Node)) setOpen(false);
+      if (!note.contains(event.target as Node)) show(false);
     });
     document.addEventListener("keydown", (event) => {
-      if (event.key !== "Escape" || !(more.hasAttribute("data-open") || more.matches(":hover, :focus-within"))) return;
-      setOpen(false);
-      more.setAttribute("data-dismissed", "");
+      if (event.key === "Escape") show(false);
     });
   }
 }
@@ -691,7 +708,7 @@ const lessonVideo = document.getElementById("lesson-video") as HTMLVideoElement 
 if (lessonVideo) chapters(lessonVideo);
 clipPlayers();
 themeToggle();
-moreInfo();
+placeNotes();
 shippingLoop();
 promptToggles();
 packFilters();
