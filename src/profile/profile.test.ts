@@ -267,14 +267,16 @@ describe("saving answers", () => {
     expect((error as Error).message).toBe(`${dir}: another machine changed hub in your profile while this command ran. Run the command again, so it starts from that change.`);
     expect(JSON.parse(await spawnGit(remote, "show", "main:hedge.json"))).not.toHaveProperty("devboxes");
     expect(await spawnGit(dir, "status", "--porcelain")).toBe("");
+  });
 
-    const saved = await profileBehind();
-    const listed = await loadProfile(saved.dir);
-    await saved.elsewhere((file) => ({ ...file, devboxes: ["node-2"] }));
-    await spawnGit(saved.dir, "pull", "-q", "--rebase");
-    const replaced = await saveAnswers(saved.dir, { devboxes: ["node-1"] }, { push: true, decidedOn: { profile: listed } }).catch((caught: Error) => caught);
-    expect((replaced as Error).message).toBe(`${saved.dir}: another machine changed devboxes in your profile while this command ran. Run the command again, so it starts from that change.`);
-    expect(JSON.parse(await spawnGit(saved.remote, "show", "main:hedge.json")).devboxes).toEqual(["node-2"]);
+  test("a change decided on the profile refuses when another machine changed a key it saves, also after a pull here took that change before the save", async () => {
+    const { dir, remote, elsewhere } = await profileBehind();
+    const listed = await loadProfile(dir);
+    await elsewhere((file) => ({ ...file, devboxes: ["node-2"] }));
+    await spawnGit(dir, "pull", "-q", "--rebase");
+    const error = await saveAnswers(dir, { devboxes: ["node-1"] }, { push: true, decidedOn: { profile: listed } }).catch((caught: Error) => caught);
+    expect((error as Error).message).toBe(`${dir}: another machine changed devboxes in your profile while this command ran. Run the command again, so it starts from that change.`);
+    expect(JSON.parse(await spawnGit(remote, "show", "main:hedge.json")).devboxes).toEqual(["node-2"]);
   });
 
   test("a change decided on the profile saves when another machine only reordered a saved key, also after a pull here took that change", async () => {

@@ -16,7 +16,8 @@
   command line sets. `hedge devbox remove` decides on `hub`. When its save
   fails after T3 Code here unlinked the host, it says so.
 - `hedge devbox add` reads the hub from the profile after its save, so it
-  tells the hub that another machine named while it ran.
+  tells the hub that another machine named while it ran. It saves nothing
+  when the pulled profile does not load.
 - A save finds the profile file again after its pull. When another machine
   renamed `fleet.json` to `hedge.json`, the save writes `hedge.json`, keeps
   what the other machine changed, such as `systems`, and does not make

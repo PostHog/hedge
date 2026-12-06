@@ -569,7 +569,7 @@ export async function listInProfile(profileDir: string | undefined, host: string
   await pullProfile(profileDir);
   const profile = await loadProfile(profileDir);
   const devboxes = profile.devboxes?.includes(host) ? profile.devboxes : [...(profile.devboxes ?? []), host];
-  await saveAnswers(profileDir, { devboxes }, { push: true });
+  await saveAnswers(profileDir, { devboxes }, { push: true, decidedOn: { profile } });
   return (await loadProfile(profileDir)).hub;
 }
 

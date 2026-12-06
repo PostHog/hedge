@@ -46,22 +46,33 @@ describe("hedge devbox add with a hub", () => {
     expect(io.output()).toContain("▶ The hub, coder.hedge-hub, takes coder.hedge-node-3 with hedge update there. This can take some minutes.\n· The hub, coder.hedge-hub, could not update: hedge update: /home/nora/.local/share/hedge/engine has local changes. Fix that there and run hedge update there; it takes coder.hedge-node-3 then.");
   });
 
-  test("hedge devbox add tells the hub that another machine named while it listed the node", async () => {
+  async function addWhileElsewhere(change: (file: Record<string, unknown>) => Record<string, unknown>) {
     const { home, io, add } = await withHub("coder.old-hub");
-    const profile = profilePath(home);
     const elsewhere = temp.make("elsewhere-");
     await spawnGit(elsewhere, "clone", "-q", githubRepo(home, "nora/nora-hedge"), ".");
-    const answers = JSON.parse(readFileSync(join(elsewhere, "hedge.json"), "utf8"));
-    writeFileSync(join(elsewhere, "hedge.json"), JSON.stringify({ ...answers, hub: "coder.new-hub" }, null, 2) + "\n");
-    await spawnGit(elsewhere, "commit", "-q", "-am", "Move the hub");
-    const pulls = join(elsewhere, ".git/pulls-there");
-    writeFileSync(join(profile, ".git/hooks/reference-transaction"), `#!/bin/sh\n[ "$1" = committed ] && grep -q ' ORIG_HEAD$' || exit 0\necho pull >> '${pulls}'\n[ "$(wc -l < '${pulls}')" -eq 1 ] || exit 0\nunset GIT_DIR GIT_INDEX_FILE\ncd '${elsewhere}' && git push -q\n`, { mode: 0o755 });
+    writeFileSync(join(elsewhere, "hedge.json"), JSON.stringify(change(JSON.parse(readFileSync(join(elsewhere, "hedge.json"), "utf8"))), null, 2) + "\n");
+    await spawnGit(elsewhere, "commit", "-q", "-am", "Elsewhere");
+    const pushed = join(elsewhere, ".git/pushed-there");
+    writeFileSync(join(profilePath(home), ".git/hooks/reference-transaction"), `#!/bin/sh\n[ "$1" = committed ] && grep -q ' ORIG_HEAD$' || exit 0\n[ -e '${pushed}' ] && exit 0\ntouch '${pushed}'\nunset GIT_DIR GIT_INDEX_FILE\ncd '${elsewhere}' && git push -q\n`, { mode: 0o755 });
     const box = fakeMachine(home);
-    expect(await add("coder.hedge-node-1", box)).toBe(0);
-    expect(readFileSync(pulls, "utf8")).toBe("pull\npull\n");
+    return { home, io, box, code: await add("coder.hedge-node-1", box) };
+  }
+
+  test("hedge devbox add tells the hub that another machine named while it listed the node", async () => {
+    const { home, io, box, code } = await addWhileElsewhere((file) => ({ ...file, hub: "coder.new-hub" }));
+    expect(code).toBe(0);
     expect(box.hubUpdates).toEqual(["coder.new-hub"]);
     expect(io.output()).toContain("The hub, coder.new-hub, took coder.hedge-node-1");
     expect(await pushedAnswers(home)).toMatchObject({ hub: "coder.new-hub", devboxes: ["coder.hedge-node-1"] });
+  });
+
+  test("hedge devbox add publishes nothing when another machine pushed a profile that does not load while it listed the node", async () => {
+    const { home, io, box, code } = await addWhileElsewhere((file) => ({ ...file, plan: "none" }));
+    expect(code).toBe(1);
+    expect(io.output()).toContain("plan must be claude, codex, or both");
+    expect(box.hubUpdates).toEqual([]);
+    expect(await pushedAnswers(home)).toMatchObject({ plan: "none" });
+    expect(await pushedAnswers(home)).not.toHaveProperty("devboxes");
   });
 
   test("hedge devbox add pushes the node on the next run when the push of the profile failed", async () => {
