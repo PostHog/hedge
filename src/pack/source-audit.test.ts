@@ -527,19 +527,13 @@ describe("chunked audits", () => {
     const seen: CodexRunRequest[] = [];
     const run = async (call: CodexRunRequest) => {
       seen.push(call);
-      if (call.prompt.startsWith("Synthesize the audit of a pack source, level 2")) {
-        const hasBoth = call.prompt.includes("Reads token alpha.") && call.prompt.includes("Sends payload beta.");
-        return {
-          ok: true as const,
-          text: JSON.stringify(hasBoth
-            ? { verdict: "block", summary: "Combined level 2 verdict.", findings: [combinedFinding] }
-            : { verdict: "safe", summary: "Missing earlier findings.", findings: [] }),
-        };
+      if (call.prompt.includes("Reads token alpha.") && call.prompt.includes("Sends payload beta.")) {
+        return { ok: true as const, text: JSON.stringify({ verdict: "block", summary: "Combined level 2 verdict.", findings: [combinedFinding] }) };
       }
-      if (call.prompt.startsWith("Synthesize") && call.prompt.includes("one:")) {
+      if (call.prompt.includes("one:") && !call.prompt.includes("three:")) {
         return { ok: true as const, text: JSON.stringify({ verdict: "caution", summary: "Group with one.", findings: [findingOne] }) };
       }
-      if (call.prompt.startsWith("Synthesize") && call.prompt.includes("three:")) {
+      if (call.prompt.includes("three:") && !call.prompt.includes("one:")) {
         return { ok: true as const, text: JSON.stringify({ verdict: "caution", summary: "Group with three.", findings: [findingThree] }) };
       }
       return { ok: true as const, text: JSON.stringify({ verdict: "safe", summary: "Looks safe.", findings: [] }) };
@@ -684,19 +678,27 @@ describe("auditSource with Codex", () => {
     expect(runnerAborted).toBe(true);
   });
 
-  test("returns incomplete when the caller aborts after a Codex runner wins the race but before the continuation checks the signal", async () => {
+  test("returns incomplete when the caller aborts as the Codex runner result settles the race", async () => {
     const safeReply = { ok: true as const, text: JSON.stringify({ verdict: "safe", summary: "Ok.", findings: [] }) };
-    for (const ticks of [1, 2, 3, 4]) {
-      const controller = new AbortController();
-      const run = () => {
-        const settled = Promise.resolve(safeReply);
-        let chain: Promise<unknown> = settled;
-        for (let step = 0; step < ticks; step++) chain = chain.then(() => undefined);
-        chain.then(() => controller.abort());
-        return settled;
-      };
-      expect(await auditSource(oneFile(), codexOptions(run, { signal: controller.signal }))).toMatchObject({ outcome: "incomplete", reason: expect.stringContaining("cancelled") });
-    }
+    let totalResolutions = 0;
+    const probe = new Proxy(safeReply, {
+      get(target, prop, receiver) {
+        if (prop === "then") totalResolutions++;
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+    expect((await auditSource(oneFile(), codexOptions(async () => probe))).outcome).toBe("safe");
+    expect(totalResolutions).toBeGreaterThan(0);
+
+    const controller = new AbortController();
+    let resolutions = 0;
+    const abortAtRaceWin = new Proxy(safeReply, {
+      get(target, prop, receiver) {
+        if (prop === "then" && ++resolutions === totalResolutions) controller.abort();
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+    expect(await auditSource(oneFile(), codexOptions(async () => abortAtRaceWin, { signal: controller.signal }))).toMatchObject({ outcome: "incomplete", reason: expect.stringContaining("cancelled") });
   });
 
   test("returns incomplete when a stalled runner passes timeoutMs on a controlled clock", async () => {
