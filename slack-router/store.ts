@@ -158,7 +158,7 @@ export async function openStore(url: string, { now, after, counts }: StoreOption
       await sql`UPDATE marks SET thread_ts = ${threadTs} WHERE id = ${id} AND team = ${team} AND user_id = ${user} AND thread_ts IS NULL`;
     },
     async endMark({ team, user }: Person, id: string) {
-      await sql`UPDATE marks SET expires_at = CASE WHEN expires_at > CAST(${now()} AS BIGINT) THEN CAST(${now()} AS BIGINT) ELSE expires_at END WHERE id = ${id} AND team = ${team} AND user_id = ${user}`;
+      await sql`UPDATE marks SET expires_at = 0 WHERE id = ${id} AND team = ${team} AND user_id = ${user}`;
     },
     sweep() {
       if (sweeping) return Promise.resolve();

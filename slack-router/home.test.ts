@@ -242,11 +242,11 @@ describe("the intro for a mention that reaches no hub", () => {
     expect([later?.thread_ts, one.slackApi.callsOf("chat.postEphemeral").length]).toEqual([undefined, 2]);
   });
 
-  test("waits out Slack's Retry-After after a rate limit, tries again at once after another outright refusal, and keeps the day's mark when Slack may have shown the intro", async () => {
+  test("waits out Slack's Retry-After for every person's intro after a rate limit, tries again at once after another outright refusal, and keeps the day's mark when Slack may have shown the intro", async () => {
     const { one } = await setup();
-    const intros = () => one.slackApi.callsOf("chat.postEphemeral").length;
-    const mentionUntil = async (count: number) => {
-      for (let tries = 0; tries < 1_000 && intros() < count; tries += 1) await one.slack.send(mentionIn(team, person.user));
+    const intros = () => one.slackApi.callsOf("chat.postEphemeral");
+    const mentionUntil = async (who: { user: string }, count: number) => {
+      for (let tries = 0; tries < 1_000 && intros().length < count; tries += 1) await one.slack.send(mentionIn(team, who.user));
     };
     one.slackApi.answerBot("chat.postEphemeral", {}, 429, { "retry-after": "30" });
     one.slackApi.answerBot("chat.postEphemeral", { ok: false, error: "channel_not_found" });
@@ -255,14 +255,16 @@ describe("the intro for a mention that reaches no hub", () => {
     await openHome(one, stranger);
     one.clock.advance(29_000);
     await one.slack.send(mentionIn(team, person.user));
+    await one.slack.send(mentionIn(team, other.user));
     await openHome(one, stranger);
-    expect(intros()).toBe(1);
+    expect(intros()).toHaveLength(1);
     one.clock.advance(1_000);
-    await mentionUntil(2);
-    await mentionUntil(3);
-    await one.slack.send(mentionIn(team, person.user));
+    await mentionUntil(other, 2);
+    await mentionUntil(other, 3);
+    await one.slack.send(mentionIn(team, other.user));
+    await mentionUntil(person, 4);
     await openHome(one, stranger);
-    expect(intros()).toBe(3);
+    expect(intros().map((call) => call.args.user)).toEqual([person.user, other.user, other.user, person.user]);
   });
 
   test("tells a paired person whose hub is gone past its grace that the hub is not connected, and says nothing while a hub or its grace takes the mention", async () => {

@@ -58,6 +58,7 @@ function clickOf(payload: unknown, team: string): Click | undefined {
 
 export function createHome({ signingSecret, allow, allowVisibleReplies, store, slack, counts, routes, now, monotonic, after, permit }: HomeOptions) {
   const introduced = new Map<string, number>();
+  let introsPausedUntil = Number.NEGATIVE_INFINITY;
   const publishing = new Map<string, { again: boolean }>();
 
   const withBudget = async <T>(work: (signal: AbortSignal) => Promise<T>) => {
@@ -73,6 +74,7 @@ export function createHome({ signingSecret, allow, allowVisibleReplies, store, s
   const viewFor = async (person: Person) => {
     if (!isAllowed(allow, person)) return [section(homeText.notEnabled)];
     const settings = await store.answered(store.settingsOf(person));
+    if (settings.paired) permit(person, settings);
     if (!settings.paired && !settings.issued) return [section(homeText.unpaired)];
     const blocks = [section(routes.isConnected(person) ? homeText.connected : homeText.offline)];
     if (!allowVisibleReplies || !settings.paired) return blocks;
@@ -109,19 +111,13 @@ export function createHome({ signingSecret, allow, allowVisibleReplies, store, s
     publish(person);
   };
 
-  const reconcile = async (person: Person) => {
-    const settings = await store.answered(store.settingsOf(person)).catch(() => undefined);
-    if (settings?.paired) permit(person, settings);
-    publish(person);
-  };
-
   const introduce = async (person: Person, channel: string, threadTs: string | undefined) => {
     const settings = await store.answered(store.settingsOf(person)).catch(() => undefined);
     if (!settings) return introduced.delete(eventKey(person, ""));
     const text = settings.paired || settings.issued ? introText.offline : introText.unpaired;
     const sent = await withBudget((signal) => slack("chat.postEphemeral", { channel, user: person.user, text, ...(threadTs ? { thread_ts: threadTs } : {}), ...quiet }, signal));
-    if (!sent.ok && sent.error === "ratelimited") introduced.set(eventKey(person, ""), monotonic() - introGapMs + retryAfterMs(sent.retryAfter));
-    else if (!mayHaveSent(sent)) introduced.delete(eventKey(person, ""));
+    if (!sent.ok && sent.error === "ratelimited") introsPausedUntil = Math.max(introsPausedUntil, monotonic() + retryAfterMs(sent.retryAfter));
+    if (!mayHaveSent(sent)) introduced.delete(eventKey(person, ""));
     counts.wrote("intro", sent.ok ? "ok" : "failed");
   };
 
@@ -130,7 +126,7 @@ export function createHome({ signingSecret, allow, allowVisibleReplies, store, s
       publish(person);
     },
     mentioned(person: Person, channel: string, threadTs: string | undefined) {
-      if (!isAllowed(allow, person) || routes.takesEventsFor(person)) return;
+      if (!isAllowed(allow, person) || routes.takesEventsFor(person) || monotonic() < introsPausedUntil) return;
       const key = eventKey(person, "");
       const last = introduced.get(key);
       if (last !== undefined && monotonic() - last < introGapMs) return;
@@ -155,7 +151,7 @@ export function createHome({ signingSecret, allow, allowVisibleReplies, store, s
       }
       update.then(
         (choice) => applied(person, click, choice),
-        () => reconcile(person),
+        () => publish(person),
       );
       return answer(500);
     },

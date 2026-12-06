@@ -58,7 +58,7 @@ async function lockedRow<T>(statement: (sql: SQL) => Promise<unknown>, run: () =
 }
 const lockSettings = (sql: SQL) => sql`SELECT * FROM user_settings FOR UPDATE`;
 
-type Leg = { upstream?: Socket<Leg>; queued: Uint8Array[]; replies: Buffer; cut?: "drop" | "hold"; tag?: string; held: Buffer[] };
+type Leg = { upstream?: Socket<Leg>; queued: Uint8Array[]; replies: Buffer; cut?: "drop" | "hold"; tag?: string; held: Buffer[]; cutOrder?: number };
 type Cut = { tag: string; how: "drop" | "hold" };
 async function startConnectionDropper() {
   const target = new URL(databaseUrl);
@@ -67,6 +67,7 @@ async function startConnectionDropper() {
   const legs = new Set<Socket<Leg>>();
   const upstreams = new Set<Socket<Leg>>();
   let armed: Cut | undefined;
+  let cuts = 0;
   const relay = (client: Socket<Leg>, chunk: Uint8Array) => {
     const leg = client.data;
     let replies = Buffer.concat([leg.replies, chunk]);
@@ -77,6 +78,7 @@ async function startConnectionDropper() {
       if (type === "C" && armed && message.subarray(5).toString().startsWith(armed.tag)) {
         leg.cut = armed.how;
         leg.tag = armed.tag;
+        leg.cutOrder = cuts += 1;
         armed = undefined;
       }
       if (leg.cut === "drop" && type === "Z") return void client.terminate();
@@ -121,24 +123,37 @@ async function startConnectionDropper() {
   const url = new URL(databaseUrl);
   url.hostname = "127.0.0.1";
   url.port = String(server.port);
-  const holding = (tag?: string) => [...legs].filter((leg) => leg.data.cut === "hold" && (tag === undefined || leg.data.tag === tag) && leg.data.held.at(-1)?.[0] === "Z".charCodeAt(0));
+  const holding = (tag?: string) =>
+    [...legs].filter((leg) => leg.data.cut === "hold" && (tag === undefined || leg.data.tag === tag) && leg.data.held.at(-1)?.[0] === "Z".charCodeAt(0)).sort((one, other) => (one.data.cutOrder ?? 0) - (other.data.cutOrder ?? 0));
+  const release = (leg: Socket<Leg>) => {
+    leg.data.cut = undefined;
+    for (const message of leg.data.held.splice(0)) leg.write(message);
+  };
   return {
     url: url.toString(),
     dropAfterCommitOf: (tag: string) => void (armed = { tag, how: "drop" }),
     holdAnswerOf: (tag: string) => void (armed = { tag, how: "hold" }),
+    isArmed: async () => {
+      await admin`SELECT 1`;
+      return armed !== undefined;
+    },
+    dropAnswersOf(tag: string) {
+      for (const leg of holding(tag)) leg.terminate();
+    },
     async holdsAnAnswer() {
       await admin`SELECT 1`;
       return holding().length > 0;
     },
-    async holdsAnswerOf(tag: string) {
+    async holdsAnswerOf(tag: string, count = 1) {
       await admin`SELECT 1`;
-      return holding(tag).length > 0;
+      return holding(tag).length >= count;
     },
     releaseAnswers(tag?: string) {
-      for (const leg of holding(tag)) {
-        leg.data.cut = undefined;
-        for (const message of leg.data.held.splice(0)) leg.write(message);
-      }
+      for (const leg of holding(tag)) release(leg);
+    },
+    releaseFirstAnswerOf(tag: string) {
+      const [first] = holding(tag);
+      if (first) release(first);
     },
   };
 }
@@ -225,21 +240,23 @@ describe("Postgres keeps generations and marks as numbers", () => {
 
 describe("reconnects that race", () => {
   test.each([
-    ["the newer one", [3, 2]],
-    ["the older one", [2, 3]],
-  ])("two generations that wait on the same row, with %s first in line, end with the newer one connected and the older one superseded", async (_, order) => {
+    ["the newer one", [3, 2], "superseded"],
+    ["the older one", [2, 3], "the router closed the hub socket (1011 store)"],
+  ])("two generations that wait on the same row, with %s first in line, end with the newer one connected, and the older one superseded or told to try again before ready", async (_, order, olderEnding) => {
     const one = await router();
+    const keys = await createHubKeys();
     await connectPairedHub(one, { ...person, generation: 1 }).then(({ hub }) => hub.close());
-    const hubs = new Map<number, ReturnType<typeof connectPairedHub>>();
+    const hubs = new Map<number, Promise<unknown>>();
     await lockedRow(lockSettings, async () => {
       for (const generation of order) {
-        hubs.set(generation, connectPairedHub(one, { ...person, generation }));
+        hubs.set(generation, connectPairedHub(one, { ...person, generation, keys }).then(({ first }) => first, (error: Error) => error.message));
         await waitForLock(hubs.size);
       }
     });
     const [newer, older] = await Promise.all([hubs.get(3), hubs.get(2)]);
-    expect(newer?.first).toEqual({ type: "ready", claims: true, writes: true });
-    expect(older?.first.type === "superseded" ? older.first : await older?.hub.next()).toEqual({ type: "superseded" });
+    expect(newer).toEqual({ type: "ready", claims: true, writes: true });
+    expect(typeof older === "string" ? older : (older as { type: string }).type).toBe(olderEnding);
+    expect((await connectPairedHub(one, { ...person, generation: 2, keys })).first).toEqual({ type: "superseded" });
     expect(await storedGenerations()).toEqual([3]);
   });
 
@@ -818,6 +835,30 @@ describe("the App Home on Postgres", () => {
     expect(view.blocks.at(-1).text.text).toEndWith("Visible replies are on.");
   });
 
+  test("a click whose answer is lost, and whose read-back fails too, reaches the hub and the Home tab when the person clicks the same button again", async () => {
+    const dropper = await startConnectionDropper();
+    const one = await startTestRouter({ databaseUrl: dropper.url, allowVisibleReplies: true });
+    started.push(one);
+    const { hub } = await connectPairedHub(one, { ...person, writes: true });
+    dropper.holdAnswerOf("UPDATE 1");
+    const lost = click(one, "on", "1700000001.000001");
+    await until(() => dropper.holdsAnswerOf("UPDATE 1"));
+    one.clock.advance(2_500);
+    expect((await lost).status).toBe(500);
+    dropper.dropAfterCommitOf("SELECT 1");
+    dropper.dropAnswersOf("UPDATE 1");
+    await until(async () => !(await dropper.isArmed()));
+    expect(one.slackApi.callsOf("views.publish")).toHaveLength(0);
+    const published = one.slackApi.holdBot("views.publish");
+    expect((await click(one, "on", "1700000001.000001")).status).toBe(200);
+    await published.callArrived;
+    published.release();
+    await one.slack.send(reactionAdded(person.team, person.user));
+    expect(await hub.next()).toEqual({ type: "permissions", permissions: { visibleReplies: true } });
+    const view = JSON.parse(one.slackApi.callsOf("views.publish").at(-1)?.args.view ?? "{}");
+    expect(view.blocks.at(-1).text.text).toEndWith("Visible replies are on.");
+  });
+
   test("a click whose committed answer reaches the router after a newer click's never turns the hub back to the older choice", async () => {
     const dropper = await startConnectionDropper();
     const one = await startTestRouter({ databaseUrl: dropper.url, allowVisibleReplies: true });
@@ -860,14 +901,35 @@ describe("the App Home on Postgres", () => {
     const published = one.slackApi.holdBot("views.publish");
     expect((await click(one, "off", "1700000002.000001")).status).toBe(200);
     await published.callArrived;
+    dropper.dropAfterCommitOf("SELECT 1");
     dropper.releaseAnswers("UPDATE 1");
     published.release();
-    const next = one.slackApi.holdBot("views.publish");
-    await next.callArrived;
-    next.release();
+    await until(async () => !(await dropper.isArmed()));
     dropper.releaseAnswers("INSERT 0 1");
     expect(await ready).toEqual({ type: "ready", claims: true, writes: true });
     expect(await newer.nextOf("permissions")).toEqual({ type: "permissions", permissions: { visibleReplies: false } });
+  });
+
+  test("an older pairing's hub whose reconnect finishes while a newer pairing's reconnect waits on the database is told to try again, before any ready or permissions", async () => {
+    const dropper = await startConnectionDropper();
+    const one = await startTestRouter({ databaseUrl: dropper.url, allowVisibleReplies: true });
+    started.push(one);
+    const keys = await createHubKeys();
+    const first = await connectPairedHub(one, { ...person, generation: 1, keys, writes: true });
+    await first.hub.close();
+    dropper.holdAnswerOf("INSERT 0 1");
+    const again = await TestHub.connect(one.router.url, keys);
+    const olderAnswer = again.reconnect(first.credential, { writes: true }).catch((error: Error) => error.message);
+    await until(() => dropper.holdsAnswerOf("INSERT 0 1"));
+    dropper.holdAnswerOf("INSERT 0 1");
+    const newerKeys = await createHubKeys();
+    const newer = await TestHub.connect(one.router.url, newerKeys);
+    const ready = newer.reconnect(credentialFor(one, newerKeys, 2), { writes: true });
+    await until(() => dropper.holdsAnswerOf("INSERT 0 1", 2));
+    dropper.releaseFirstAnswerOf("INSERT 0 1");
+    expect(await olderAnswer).toBe("the router closed the hub socket (1011 store)");
+    dropper.releaseAnswers("INSERT 0 1");
+    expect(await ready).toEqual({ type: "ready", claims: true, writes: true });
   });
 
   test("a click while a newer pairing's reconnect waits on the database tells the hub it replaces nothing, and the newer hub hears the click once it attaches", async () => {

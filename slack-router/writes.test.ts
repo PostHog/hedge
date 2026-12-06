@@ -304,6 +304,20 @@ describe("ephemeral replies", () => {
     expect(slackWrites(one).map((call) => call.method)).toEqual(["chat.postEphemeral"]);
   });
 
+  test("a mark ended because the person left the channel stays ended after a restart whose clock stands an hour earlier", async () => {
+    const { one, hub, database, databaseUrl } = await setup({ allowVisibleReplies: true });
+    await allowPosts(database);
+    const id = await marked(one, hub, appMention(person.team, person.user));
+    one.slackApi.answerBot("chat.postEphemeral", { ok: false, error: "user_not_in_channel" });
+    expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "hi" }] })).toEqual({ ok: false, code: "unavailable" });
+    one.stop();
+    const again = await startTestRouter({ databaseUrl, start: one.clock.now() - 60 * 60_000 });
+    started.push(again);
+    const { hub: back } = await connectPairedHub(again, { ...person, writes: true });
+    for (const action of actions) expect(await write(back, id, action)).toEqual({ ok: false, code: "denied" });
+    expect(slackWrites(again)).toEqual([]);
+  });
+
   test("a person no longer in the channel ends the mark even when the database cannot store that, so no later write on it reaches Slack", async () => {
     const { one, hub, database } = await setup({ allowVisibleReplies: true });
     await allowPosts(database);
