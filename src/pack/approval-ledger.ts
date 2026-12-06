@@ -3,18 +3,12 @@ import { mkdir, open } from "node:fs/promises";
 import { join } from "node:path";
 import { spawnRunner, type CommandRunner } from "../adapters/run.ts";
 import { checkParents } from "../files/install.ts";
-import { writePrivateFile } from "../files/private.ts";
 import { onHub } from "../hub/ssh.ts";
-import { validHost } from "../profile/profile.ts";
 import { waitLock } from "../lock.ts";
 import { isCommitPin } from "./sources.ts";
 
 export const approvalLedgerPath = ".local/state/hedge/approved-sources.jsonl";
 export const approvalLockPath = ".local/state/hedge/approved-sources.lock";
-export function approvalMirrorPath(host: string) {
-  if (!validHost(host)) throw new Error(`${host} is not an SSH host name`);
-  return `.local/state/hedge/approved-sources.hub-${new Bun.CryptoHasher("sha256").update(host).digest("hex").slice(0, 32)}.jsonl`;
-}
 export const hubLedgerArgs = { read: ["source", "--ledger-read"], append: ["source", "--ledger-append"] } as const;
 
 export const capabilities = ["content-only", "executable"] as const;
@@ -64,13 +58,6 @@ export class HubLedgerError extends Error {}
 export class CorruptLedgerError extends Error {
   constructor(readonly where: string) {
     super(`${where} of ~/${approvalLedgerPath} is not a valid approvals ledger row. Hedge reads and writes no approval until the person repairs it.`);
-  }
-}
-
-export class LedgerMirrorError extends Error {
-  constructor(readonly row: LedgerRow, cause: unknown) {
-    super(`The hub recorded the ${row.type} for ${row.repoKey}, but this machine could not update its copy of the hub's ledger `
-      + `(${cause instanceof Error ? cause.message : String(cause)}). Do not record it again.`);
   }
 }
 
@@ -141,11 +128,11 @@ function foldText(text: string): FoldedApprovals {
   return foldApprovalLedger(lines.map(({ row }) => row), (index) => `line ${lines[index]!.line}`);
 }
 
-async function readStateFile(home: string, path: string): Promise<string> {
-  await checkParents(home, path);
+async function readLedgerFile(home: string): Promise<string> {
+  await checkParents(home, approvalLedgerPath);
   let file;
   try {
-    file = await open(join(home, path), constants.O_RDONLY | constants.O_NOFOLLOW);
+    file = await open(join(home, approvalLedgerPath), constants.O_RDONLY | constants.O_NOFOLLOW);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return "";
     throw error;
@@ -180,27 +167,18 @@ async function appendLedgerFile(home: string, existing: string, row: LedgerRow):
   }
 }
 
-async function underLedgerLock<T>(home: string, options: LedgerOptions, work: (text: string) => Promise<T>, path = approvalLedgerPath): Promise<T> {
+async function underLedgerLock<T>(home: string, options: LedgerOptions, work: (text: string) => Promise<T>): Promise<T> {
   await makeStateFolder(home);
   const held = await waitLock(join(home, approvalLockPath), options.sleep ?? Bun.sleep, options.lockWaitMs ?? 10_000, constants.O_NOFOLLOW);
   if (!held) throw new LedgerBusyError();
   try {
-    return await work(await readStateFile(home, path));
+    return await work(await readLedgerFile(home));
   } finally {
     held.release();
   }
 }
 
-const lockedRead = (home: string, options: LedgerOptions, path = approvalLedgerPath) => underLedgerLock(home, options, async (text) => text, path);
-
-async function mirrorLedger(home: string, host: string, text: string, options: LedgerOptions) {
-  foldText(text);
-  const path = approvalMirrorPath(host);
-  await underLedgerLock(home, options, async (current) => {
-    if (current !== text && current.startsWith(text)) return;
-    await writePrivateFile(join(home, path), text);
-  }, path);
-}
+const lockedRead = (home: string, options: LedgerOptions) => underLedgerLock(home, options, async (text) => text);
 
 type ApproveRequest = { type: "approve"; input: ApprovalInput; expectedEpoch: number };
 type RevokeRequest = { type: "revoke"; repoKey: string; reason?: string };
@@ -296,31 +274,19 @@ function readAnswer(host: string, request: AppendRequest, stdout: string): Appen
   throw new HubLedgerError(`The hub ${host} answered the approvals ledger append with text Hedge cannot read. Update Hedge on the hub, then try again.`);
 }
 
-async function appendOnHub(home: string, hub: HubLedgerOptions, request: AppendRequest, options: LedgerOptions): Promise<LedgerRow> {
+async function appendOnHub(hub: HubLedgerOptions, request: AppendRequest): Promise<LedgerRow> {
   const answer = readAnswer(hub.host, request, await callHub(hub, "append", JSON.stringify(request)));
-  if (answer.outcome === "stale") {
-    await mirrorLedger(home, hub.host, answer.ledger, options);
-    throw staleError(request, answer.current);
-  }
-  try {
-    await mirrorLedger(home, hub.host, answer.ledger, options);
-  } catch (error) {
-    throw new LedgerMirrorError(answer.row, error);
-  }
+  if (answer.outcome === "stale") throw staleError(request, answer.current);
   return answer.row;
 }
 
 async function append(home: string, request: AppendRequest, options: LedgerOptions): Promise<LedgerRow> {
   checkRequest(request);
-  return options.hub ? appendOnHub(home, options.hub, request, options) : appendHere(home, request, options);
+  return options.hub ? appendOnHub(options.hub, request) : appendHere(home, request, options);
 }
 
 async function readAuthoritative(home: string, options: LedgerOptions): Promise<FoldedApprovals> {
-  if (!options.hub) return foldText(await lockedRead(home, options));
-  const text = await callHub(options.hub, "read");
-  const folded = foldText(text);
-  await mirrorLedger(home, options.hub.host, text, options);
-  return folded;
+  return foldText(options.hub ? await callHub(options.hub, "read") : await lockedRead(home, options));
 }
 
 export async function currentRevokeEpoch(home: string, repoKey: string, options: LedgerOptions = {}): Promise<number> {
@@ -336,7 +302,7 @@ export async function listApprovals(home: string, options: LedgerOptions = {}): 
 }
 
 export async function readLocalApprovalCache(home: string, options: LedgerOptions = {}): Promise<FoldedApprovals> {
-  return foldText(await lockedRead(home, options, options.hub ? approvalMirrorPath(options.hub.host) : approvalLedgerPath));
+  return options.hub ? new Map() : foldText(await lockedRead(home, options));
 }
 
 export async function appendApproval(home: string, input: ApprovalInput, expectedEpoch: number, options: LedgerOptions = {}): Promise<ApprovalRow> {
