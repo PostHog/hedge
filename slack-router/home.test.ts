@@ -58,8 +58,13 @@ async function slackCall(one: TestRouter, method: string, trigger: () => Promise
 }
 
 const openHome = async (one: TestRouter, who: { team: string; user: string }) => {
-  await slackCall(one, "views.publish", () => one.slack.send(homeOpened(who.team, who.user)));
-  return viewsOf(one).at(-1);
+  const viewsFor = () => viewsOf(one).filter((view) => view.user === who.user);
+  const before = viewsFor().length;
+  const held = one.slackApi.holdBot("views.publish");
+  await one.slack.send(homeOpened(who.team, who.user));
+  for (let arrivals = 1; viewsFor().length <= before; arrivals += 1) await held.arrived(arrivals);
+  held.release();
+  return viewsFor().at(-1);
 };
 
 describe("the App Home tab", () => {
@@ -152,7 +157,7 @@ describe("the visible-replies button", () => {
   });
 
   test("checks Slack's signature on the raw body before it reads the payload, and refuses anything but this one home-tab button with an explicit state", async () => {
-    const { one } = await allowed();
+    const { one, hub } = await allowed();
     expect((await one.slack.interactUnsigned(homeClick(team, person.user, "on", "1700000001.000001"))).status).toBe(401);
     const malformed = [
       "{not json",
@@ -167,6 +172,8 @@ describe("the visible-replies button", () => {
     ];
     for (const payload of malformed) expect((await one.slack.interact(payload)).status).toBe(400);
     expect(textsOf((await openHome(one, person))?.view ?? { blocks: [] }).at(-1)).toEndWith("Visible replies are off.");
+    expect((await one.slack.interact(homeClick(team, person.user, "on", "1700000001.000001"))).status).toBe(200);
+    expect(await hub.nextOf("permissions")).toEqual({ type: "permissions", permissions: { visibleReplies: true } });
   });
 
   test("is not limited per source address, as Slack sends every click from its own few addresses", async () => {
