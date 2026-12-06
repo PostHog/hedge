@@ -3,7 +3,6 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirS
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { spawnRunner } from "../adapters/run.ts";
-import { onHub } from "../hub/ssh.ts";
 import { tryLock } from "../lock.ts";
 import { tempDirs } from "../testing/git.ts";
 import {
@@ -238,10 +237,6 @@ function sshWouldRun(argv: string[], host: string) {
   return parsed.exitCode === 0 && withoutHost.exitCode !== 0 && parsed.stdout.toString().split("\n").includes(`hostname ${host}`);
 }
 
-test("the ssh stand-in refuses a call that names the hub twice", () => {
-  expect(sshWouldRun(onHub("hub.example", ["--version"]), "hub.example")).toBe(true);
-  expect(sshWouldRun(["ssh", "hub.example", "hub.example", "hedge --version"], "hub.example")).toBe(false);
-});
 
 function sshTo(hub: Hub, host = "hub.example"): LedgerRunner {
   return async (argv, options = {}) => {
@@ -358,6 +353,16 @@ describe("the approvals ledger on a hub", () => {
       expect(error).toBeInstanceOf(HubLedgerError);
       expect((error as Error).message).toContain("hub.example");
     }
+  });
+
+  test("the ssh stand-in runs no hub command when the call names the hub twice", async () => {
+    const { hub, node, options } = setup();
+    const ssh = sshTo(hub);
+    const doubled: LedgerRunner = (argv, runOptions) => ssh([...argv.slice(0, -1), "hub.example", argv.at(-1)!], runOptions);
+    await expect(appendApproval(node, input(), 0, { ...options, hub: { host: "hub.example", run: doubled } })).rejects.toBeInstanceOf(HubUnreachableError);
+    expect(existsSync(ledgerFile(hub.home))).toBe(false);
+    await appendApproval(node, input(), 0, options);
+    expect(ledgerLines(hub.home)).toHaveLength(1);
   });
 
   test("a node that cannot start ssh has an outage", async () => {

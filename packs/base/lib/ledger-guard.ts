@@ -69,7 +69,7 @@ function holdsLedger(path: string, home: string): boolean {
 }
 
 type Folder = string | undefined;
-type Where = { base: Folder; env: ReadonlyMap<string, string>; home: string };
+type Where = { base: Folder; env: ReadonlyMap<string, string>; home: string; literals?: ReadonlySet<string> };
 type Check = "names" | "writes" | "holds";
 
 const variable = /\$(?:\{(\w+)\}|(\w+))/g;
@@ -109,46 +109,71 @@ const ancestorsOf = (path: string) => {
     if (folder === dirname(folder)) return found;
   }
 };
+const modeFolders = (home: string) => stateRoots(home).map((root) => join(root, modeReads));
 const ledgerFolders = (home: string) => [...new Set(ledgerPaths(home).flatMap(ancestorsOf))];
+const unknownBases = (home: string, check: Check) => (check === "names" ? ledgerFolders(home) : [...ledgerFolders(home), ...modeFolders(home)]);
 
 const globChars = /[*?[]/;
 const segmentsOf = (path: string) => path.split("/").filter(Boolean);
 
-function segmentPattern(segment: string): RegExp | undefined {
+const segmentSource = (segment: string) => segment.replace(/[.+^${}()|\\]/g, "\\$&").replace(/\*+/g, "[^/]*").replace(/\?/g, "[^/]").replace(/\[!/g, "[^");
+
+function segmentPattern(segment: string): RegExp {
   try {
-    return new RegExp(`^${segment.replace(/[.+^${}()|\\]/g, "\\$&").replace(/\*+/g, "[^/]*").replace(/\?/g, "[^/]").replace(/\[!/g, "[^")}$`);
+    return new RegExp(`^${segmentSource(segment)}$`);
   } catch {
-    return undefined;
+    return new RegExp(`^${segmentSource(segment).replaceAll("[", "\\[")}$`);
   }
+}
+
+const globMatchLimit = 10_000;
+
+function globMatches(pattern: string): string[] | undefined {
+  const cut = pattern.lastIndexOf("/", pattern.search(globChars));
+  const root = cut <= 0 ? "/" : pattern.slice(0, cut);
+  const found: string[] = [];
+  try {
+    for (const match of new Bun.Glob(pattern.slice(cut + 1).replace(/\*{2,}/g, "*")).scanSync({ cwd: root, dot: true, onlyFiles: false, followSymlinks: true })) {
+      found.push(`${root.replace(/\/+$/, "")}/${match}`);
+      if (found.length > globMatchLimit) return undefined;
+    }
+  } catch {
+    return [];
+  }
+  return found;
 }
 
 function patternRisk(pattern: string, home: string, check: Check): boolean {
   const parts = segmentsOf(pattern).map(segmentPattern);
-  if (parts.some((part) => part === undefined)) return true;
   const leads = (path: string) => segmentsOf(path).every((segment, index) => index >= parts.length || parts[index]!.test(segment));
   const fits = (path: string) => segmentsOf(path).length === parts.length && leads(path);
-  const modeFolders = stateRoots(home).map((root) => join(root, modeReads));
   if (ledgerPaths(home).some(fits)) return true;
-  if (modeFolders.some((folder) => segmentsOf(folder).length < parts.length && leads(folder))) return true;
+  if (modeFolders(home).some((folder) => segmentsOf(folder).length < parts.length && leads(folder))) return true;
   return check === "holds" && ledgerFolders(home).some(fits);
 }
 
-function pathRisk(path: string, home: string, check: Check): boolean {
-  if (globChars.test(path)) {
-    const literal = path.slice(0, path.search(globChars));
-    const linked = literal.includes("/") ? `${resolvedPath(literal.slice(0, literal.lastIndexOf("/")) || "/")}${path.slice(literal.lastIndexOf("/"))}` : path;
-    return [path, resolve(path), linked].some((form) => patternRisk(form, home, check));
-  }
-  return isLedgerPath(path, home) || (check === "holds" && holdsLedger(path, home));
+const literalRisk = (path: string, home: string, check: Check) => isLedgerPath(path, home) || (check === "holds" && holdsLedger(path, home));
+
+function pathRisk(path: string, home: string, check: Check, literal = false): boolean {
+  if (literal || !globChars.test(path)) return literalRisk(path, home, check);
+  const prefix = path.slice(0, path.search(globChars));
+  const linked = prefix.includes("/") ? `${resolvedPath(prefix.slice(0, prefix.lastIndexOf("/")) || "/")}${path.slice(prefix.lastIndexOf("/"))}` : path;
+  if ([path, resolve(path), linked].some((form) => patternRisk(form, home, check))) return true;
+  const matches = globMatches(resolve(path));
+  return matches === undefined ? check !== "names" : matches.some((match) => literalRisk(match, home, check));
 }
+
+const joined = (base: string, path: string) => (isAbsolute(path) ? path : `${base.replace(/\/+$/, "")}/${path}`);
+const basesFor = (where: Where, check: Check) => (where.base === undefined ? unknownBases(where.home, check) : [where.base]);
 
 function wordRisk(word: string, where: Where, check: Check): boolean {
   const path = expandedWord(word, where);
   if (path === undefined) return check !== "names";
-  if (isAbsolute(path)) return pathRisk(path, where.home, check);
-  const bases = where.base === undefined ? ledgerFolders(where.home) : [where.base];
-  return bases.some((base) => pathRisk(`${base.replace(/\/+$/, "")}/${path}`, where.home, check));
+  const literal = where.literals?.has(word) ?? false;
+  return basesFor(where, check).some((base) => pathRisk(joined(base, path), where.home, check, literal));
 }
+
+const activeGlob = (raw: string) => globChars.test(raw.replace(/'[^']*'|"(?:[^"\\]|\\.)*"|\\./g, ""));
 
 const optionValues = (args: string[]) => args.flatMap((arg) => (/^--[\w-]+=/.test(arg) ? [arg.slice(arg.indexOf("=") + 1)] : []));
 const operands = (args: string[]) => args.filter((arg) => !arg.startsWith("-"));
@@ -171,7 +196,19 @@ function sourcesAndDestination(args: string[]): { sources: string[]; destination
 
 const findActions = new Set(["-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"]);
 const recursiveCopy = (args: string[]) => args.some((arg) => arg === "--recursive" || arg === "--archive" || /^-[^-]*[rRa]/.test(arg));
-const extracts = (name: string, args: string[]) => name === "unzip" || ((name === "tar" || name === "bsdtar") && args.some((arg) => arg === "--extract" || arg === "--get" || /^-?[A-Za-wyz]*x/.test(arg)));
+const unzipLists = (args: string[]) => args.some((arg) => /^-[A-Za-z]*[lvtZpz]/.test(arg));
+const tarExtracts = (args: string[]) => /^[A-Za-z]*x[A-Za-z]*$/.test(args[0] ?? "") || args.some((arg) => arg === "--extract" || arg === "--get" || /^-[A-Za-z]*x[A-Za-z]*$/.test(arg));
+const extracts = (name: string, args: string[]) => (name === "unzip" && !unzipLists(args)) || ((name === "tar" || name === "bsdtar") && tarExtracts(args));
+const findGlobalOptions = /^-(?:[HLP]|O\d*)$/;
+
+function findRoots(args: string[]): string[] {
+  let start = 0;
+  while (start < args.length && (findGlobalOptions.test(args[start]!) || args[start] === "-D")) start += args[start] === "-D" ? 2 : 1;
+  const rest = args.slice(start);
+  const end = rest.findIndex((arg) => /^[-(!]/.test(arg));
+  const roots = end === -1 ? rest : rest.slice(0, end);
+  return roots.length > 0 ? roots : ["."];
+}
 
 function changedTrees(name: string, args: string[]): Array<[string, Check]> {
   if (removers.has(name) && name !== "mv") return operands(args).map((word) => [word, "holds"]);
@@ -185,8 +222,7 @@ function changedTrees(name: string, args: string[]): Array<[string, Check]> {
   }
   if (name === "find") {
     if (!args.some((arg) => findActions.has(arg))) return [];
-    const roots = args.slice(0, args.findIndex((arg) => /^[-(!]/.test(arg)) === -1 ? args.length : args.findIndex((arg) => /^[-(!]/.test(arg)));
-    return roots.map((word) => [word, "holds"]);
+    return findRoots(args).map((word) => [word, "holds"]);
   }
   if (extracts(name, args)) return [[(name === "unzip" ? valueOf(args, "d", "d") : valueOf(args, "C", "directory")) ?? ".", "holds"]];
   if (name === "tee" || name === "truncate") return operands(args).map((word) => [word, "writes"]);
@@ -196,7 +232,8 @@ function changedTrees(name: string, args: string[]): Array<[string, Check]> {
 const readsOnly = (name: string, args: string[]) => readers.has(name) || (name === "find" && !args.some((arg) => findActions.has(arg)));
 
 function commandRisk(command: Command, base: Folder, home: string): boolean {
-  const where = { base, env: command.env, home };
+  const literals = new Set(command.args.filter((arg, index) => !activeGlob(command.rawArgs[index] ?? arg)));
+  const where = { base, env: command.env, home, literals };
   const name = basename(command.name);
   if (command.writes.some((target) => wordRisk(target, where, "writes"))) return true;
   if (readsOnly(name, command.args) || changesFolder.has(name)) return false;
@@ -223,7 +260,7 @@ function patchRisk(patch: string, base: Folder, home: string): string | undefine
   const targets = patchTargets(patch);
   if (!targets) return unseenPatchReason;
   const where = { base, env: new Map<string, string>(), home };
-  return targets.some((target) => wordRisk(target, where, "writes")) ? editReason : undefined;
+  return targets.some((target) => basesFor(where, "writes").some((folder) => literalRisk(joined(folder, target), home, "writes"))) ? editReason : undefined;
 }
 
 function shellPatchRisk(command: Command, base: Folder, home: string): string | undefined {
@@ -236,24 +273,24 @@ function shellPatchRisk(command: Command, base: Folder, home: string): string | 
 const changesFolder = new Set(["cd", "pushd", "popd"]);
 
 function shellRisk(program: string, cwd: string, home: string): string | undefined {
-  const folders = new Map<Scope, Folder>();
-  const folderOf = (scope: Scope): Folder => {
+  const folders = new Map<Scope, Folder[]>();
+  const moved = (starts: Folder[], target: string, env: ReadonlyMap<string, string>) => [...new Set(starts.map((start) => changedFolder(start, target, { env, home })))];
+  const folderOf = (scope: Scope): Folder[] => {
     if (!folders.has(scope)) {
-      const start = scope.parent ? folderOf(scope.parent) : cwd;
-      folders.set(scope, scope.chdir === undefined ? start : changedFolder(start, scope.chdir, { env: new Map(), home }));
+      const starts = scope.parent ? folderOf(scope.parent) : [cwd];
+      folders.set(scope, scope.chdir === undefined ? starts : moved(starts, scope.chdir, new Map()));
     }
-    return folders.get(scope);
+    return folders.get(scope)!;
   };
   const risks: string[] = [];
   for (const command of commandsIn(program)) {
     const scoped = folderOf(command.scope);
-    const base = command.chdir === undefined ? scoped : changedFolder(scoped, command.chdir, { env: command.env, home });
-    if (writesLedger(command) || commandRisk(command, base, home)) return commandReason;
-    const risk = shellPatchRisk(command, base, home);
-    if (risk) risks.push(risk);
+    const bases = command.chdir === undefined ? scoped : moved(scoped, command.chdir, command.env);
+    if (writesLedger(command) || bases.some((base) => commandRisk(command, base, home))) return commandReason;
+    risks.push(...bases.map((base) => shellPatchRisk(command, base, home)).filter((risk) => risk !== undefined));
     const name = basename(command.name);
-    if (name === "popd") folders.set(command.scope, undefined);
-    else if (changesFolder.has(name)) folders.set(command.scope, changedFolder(scoped, command.args.find((arg) => !/^-[LPe@]+$/.test(arg)) ?? "~", { env: command.env, home }));
+    if (name === "popd") folders.set(command.scope, [undefined]);
+    else if (changesFolder.has(name)) folders.set(command.scope, [...new Set([...scoped, ...moved(scoped, command.args.find((arg) => !/^-[LPe@]+$/.test(arg)) ?? "~", command.env)])]);
   }
   return risks[0];
 }

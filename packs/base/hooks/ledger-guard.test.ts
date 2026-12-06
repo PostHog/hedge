@@ -106,6 +106,12 @@ describe("the Base ledger guard on shell calls", () => {
     "mv -t ./old a.txt b.txt",
     "tar -xzf bundle.tgz -C ./vendor",
     "(cd /tmp && rm -rf logs); rm -rf build",
+    "tar -tf export.tar",
+    "tar tvf export.tar",
+    "unzip -l archive.zip",
+    "rm -- 'draft[.md'",
+    "rm -f 'notes*.jsonl'",
+    "rm -f draft[.md",
   ])("allows a read and any other command: %s", async (command) => {
     expect(await refusalOf(bash(command), "claude", homeWithState().home)).toBeUndefined();
   });
@@ -165,6 +171,49 @@ describe("the Base ledger guard on shell calls", () => {
     expect(await refusalOf(bash(command))).toContain(blocksCommand);
   });
 
+  test("checks a command in the folder it leaves too, since its cd can fail", async () => {
+    const { home, state } = homeWithState();
+    expect(await refusalOf(bash("cd /nonexistent; rm -rf logs", state), "claude", home)).toContain(blocksCommand);
+    expect(await refusalOf(bash("pushd /nonexistent; rm -rf logs", state), "claude", home)).toContain(blocksCommand);
+    expect(await refusalOf(bash('f=$(mktemp); cd "$f"; rm -rf logs', state), "claude", home)).toContain(blocksCommand);
+    expect(await refusalOf(bash("cd build && rm -rf logs", home), "claude", home)).toBeUndefined();
+  });
+
+  test("checks a folder it cannot tell against the saved mode reads folder too", async () => {
+    expect(await refusalOf(bash('cd "$(cat folder.txt)" && printf x > 001796371200000-1-0.json'))).toContain(blocksCommand);
+  });
+
+  test.each([
+    "find -delete",
+    "find -H . -delete",
+    "find -L -name '*.jsonl' -delete",
+    "find -D tree . -delete",
+  ])("refuses a find action whose start is the current folder or follows a global option: %s", async (command) => {
+    const { home, state } = homeWithState();
+    expect(await refusalOf(bash(command, state), "claude", home)).toContain(blocksCommand);
+  });
+
+  test.each(["find -L ~/.local/state/hedge -delete", "find -D tree -O3 ~/.local/state -exec rm {} +"])("reads the start of a find after its global options: %s", async (command) => {
+    const { home } = homeWithState();
+    mkdirSync(join(home, "repo"));
+    expect(await refusalOf(bash(command, join(home, "repo")), "claude", home)).toContain(blocksCommand);
+  });
+
+  test("a popd leaves a folder the guard cannot tell", async () => {
+    const { home } = homeWithState();
+    mkdirSync(join(home, "repo"));
+    expect(await refusalOf(bash("popd; rm -rf logs", join(home, "repo")), "claude", home)).toContain(blocksCommand);
+  });
+
+  test("follows a link that a wildcard matches", async () => {
+    const { home, state } = homeWithState();
+    mkdirSync(join(home, "links"), { recursive: true });
+    symlinkSync(state, join(home, "links/state"));
+    expect(await refusalOf(bash("rm -f ~/links/*/decisions.jsonl", home), "claude", home)).toContain(blocksCommand);
+    expect(await refusalOf(bash("printf x > ~/links/st*/approved-sources.jsonl", home), "claude", home)).toContain(blocksCommand);
+    expect(await refusalOf(bash("rm -rf ~/links/*", home), "claude", home)).toContain(blocksCommand);
+  });
+
   test("tracks each cd in its own subshell", async () => {
     const { home } = homeWithState();
     expect(await refusalOf(bash("(cd /tmp); cd .local/state/hedge; rm -rf logs", home), "claude", home)).toContain(blocksCommand);
@@ -180,6 +229,12 @@ describe("the Base ledger guard on shell calls", () => {
 
   test.each(["apply_patch < change.patch", "cat change.patch | apply_patch", "applypatch"])("refuses a shell patch it cannot see: %s", async (command) => {
     expect(await refusalOf(bash(command), "codex")).toContain("cannot see which files");
+  });
+
+  test("reads a patch target literally, without shell expansion", async () => {
+    const { home } = homeWithState();
+    expect(await refusalOf(call("apply_patch", { command: patch("*** Add File: docs/$(example).md", "+x") }, home), "codex", home)).toBeUndefined();
+    expect(await refusalOf(call("apply_patch", { command: patch("*** Add File: docs/*.md", "+x") }, home), "codex", home)).toBeUndefined();
   });
 
   test("allows a shell patch to any other file", async () => {
