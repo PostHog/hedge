@@ -1358,8 +1358,9 @@ describe("the mention pager in the Slack trigger", () => {
     const deps = { ...commandDeps(home, { pager, slackBase: slack.base, stop: stop.signal, run: processes().run, fetch: toGateway, now: () => at, every: (work) => ((minute = work), () => {}), print }), printed };
     const running = listen(deps);
     await slack.connected();
+    const named = slack.method("users.info").length;
     slack.send({ type: "message", user: "U0SAM", channel: "C1", channel_type: "channel", ts: "1795513920.001100", text: `<@${ownerId}> checkout is down` });
-    await slack.until(() => slack.acked.length === 1);
+    await slack.until(() => slack.acked.length === 1 && (reused !== undefined || slack.method("users.info").length > named));
     minute();
     await (stalled ? gateway.reached() : key ? compared : undefined);
     stop.abort();
