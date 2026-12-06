@@ -127,7 +127,7 @@ test("hedge devbox remove keeps a host in the profile when another machine names
 
 test("hedge devbox remove says T3 Code here unlinked the host when another machine pushed a profile that does not parse", async () => {
   const { home, io, hedge } = await macWithMachines("coder.hedge-hub-2");
-  const box = await unlinkingWhileElsewhere(home, (text) => text.replace("{", "{,"));
+  const box = await unlinkingWhileElsewhere(home, () => "{ not json\n");
   expect(await hedge(["devbox", "remove", "coder.old-hub"], box)).toBe(1);
   expect(io.output()).toContain("T3 Code here unlinked coder.old-hub before the save stopped. Link it again in T3 Code here if it should stay linked.");
   expect(machineFile(home).devboxes).toContain("coder.old-hub");
