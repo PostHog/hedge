@@ -17,7 +17,7 @@ import { pairWithRouter, PairingEnded, routerAddress } from "./router-client.ts"
 import { bunScript } from "../../../src/runner/bun.ts";
 import { grantHint, readGatewayClient, type Fetch } from "../../mcp-gateway/lib/client.ts";
 import { openRoute } from "../../mcp-gateway/lib/route.ts";
-import { SearchFailure, type SlackMcp } from "./pager-search.ts";
+import { NoGatewayKey, type SlackMcp } from "./pager-search.ts";
 
 const notSaved = "Nothing was saved. Run hedge slack-trigger pair again.";
 
@@ -156,13 +156,12 @@ function hedgePage(env: Env, run: Run): Page {
   };
 }
 
-async function slackMcpFor(deps: SlackCommandDeps, log: (line: string) => void, stop: AbortSignal): Promise<SlackMcp | undefined> {
-  const noKey = `this machine has no MCP gateway key. ${grantHint}`;
+async function slackMcpFor(deps: SlackCommandDeps, log: (line: string) => void, stop: AbortSignal): Promise<SlackMcp> {
   const client = () => readGatewayClient(deps.home, {}).catch(() => undefined);
-  if (!(await client())) return log(`mention pager: the mention search beside Socket Mode is off: ${noKey}`), undefined;
+  if (!(await client())) log(`mention pager: the mention search beside Socket Mode waits for an MCP gateway key on this machine. ${grantHint}`);
   return async () => {
     const reach = await client();
-    if (!reach) throw new SearchFailure(`The mention search cannot run: ${noKey}`);
+    if (!reach) throw new NoGatewayKey("This machine has no MCP gateway key.");
     return openRoute({ gateway: { url: reach.baseUrl.replace(/\/mcphub$/, ""), credential: reach.token }, fetch: deps.fetch ?? fetch, signal: stop }, "slack", "hedge-mention-pager");
   };
 }
@@ -173,7 +172,7 @@ async function pagerFor(deps: SlackCommandDeps, trigger: TriggerDeps, run: Run, 
   if (problem) return trigger.log(`mention pager off: ${problem}`), undefined;
   trigger.log("mention pager on");
   const slackMcp = await slackMcpFor(deps, trigger.log, stop);
-  return mentionPager({ ownerId: trigger.owner.slackUserId, settings: deps.pager, stateDir: deps.stateDir, home: deps.home, slack: trigger.slack, now: trigger.now, log: trigger.log, page: hedgePage(deps.env, run), ...(slackMcp ? { slackMcp } : {}) });
+  return mentionPager({ ownerId: trigger.owner.slackUserId, settings: deps.pager, stateDir: deps.stateDir, home: deps.home, slack: trigger.slack, now: trigger.now, log: trigger.log, page: hedgePage(deps.env, run), slackMcp });
 }
 
 export async function listen(deps: SlackCommandDeps & { sharedSource: unknown }): Promise<void> {
