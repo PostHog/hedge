@@ -41,14 +41,10 @@ a devbox:
    answer: set it as step 2 of the Coder pack's SETUP.md says. When `hedge
    box session` does not say how long the hub's session lasts, report what
    it prints to the person, and point them to step 3 of the Coder pack's
-   SETUP.md. When the hub's session is fine, run
-   `curl -fsS --max-time 10 <coder address>/api/v2/buildinfo` on the
-   devbox. When it fails, the devbox's network or Coder is at fault, not
-   its token: report the error to the person, and give no token. When it
-   works, run `hedge box grants` on the hub. Like the nightly job, it
-   gives a fresh token only to each `coder.` devbox of the hub whose token
-   is missing, rejected by Coder, or expires within a week. `hedge doctor`
-   checks only the hub's session.
+   SETUP.md. `hedge doctor` checks only the hub's session, not a devbox's
+   token. When the hub's session is fine and the devbox still cannot
+   reach Coder, give it no token yourself: report to the person what
+   `hedge box session` printed and the devbox's error.
 5. **Check.** The devbox is done when `coder list` shows it running, and
    `hedge doctor` on it ends with `Everything matches your profile.`, or
    with only `To do:` lines that wait for the person. Report each failed

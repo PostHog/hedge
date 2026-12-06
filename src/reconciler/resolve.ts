@@ -309,7 +309,7 @@ function choosePacks(profile: Profile, sources: FetchedSource[], orphans: string
     visiting.delete(name);
     const entry = { name, source: candidate.source.ref.name, ref: candidate.source.ref.ref };
     if (missing.length || blocked.length) {
-      if (blocked.some((name) => outage.has(packNamed(aliases, name)))) outage.add(name);
+      if (!missing.length && blocked.every((name) => outage.has(packNamed(aliases, name)))) outage.add(name);
       const unmet = [...missing, ...blocked];
       const dropped = keptPacks(profile).filter((move) => move.by === name && orphans.includes(move.pack)).map((move) => move.pack);
       const named = unmet.filter((name) => !dropped.includes(packNamed(aliases, name)));

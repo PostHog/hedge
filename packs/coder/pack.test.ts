@@ -61,6 +61,8 @@ describe("the Coder pack", () => {
     const behind = resolveEngine([...sources, teamSource({ requires: ["coder", "team-helper"] }), helpers], { settings: answers, packs: ["hub", "posthog", "team-helper"] }, hub);
     expect(behind.packs.find((pack) => pack.name === "posthog")).toMatchObject({ available: false, reason: "requires team-helper" });
     expect([order(behind).includes("coder"), grants(behind)]).toEqual([true, true]);
+    const alsoBlocked = resolveEngine([...sources, teamSource({ requires: ["coder", "team-helper", "slack"] }), helpers], { settings: answers, packs: ["hub", "posthog", "team-helper"] }, hub);
+    expect([order(alsoBlocked).includes("coder"), grants(alsoBlocked)]).toEqual([false, false]);
     const [engine, ...rest] = sources;
     const withoutCoder = { ...engine!, packs: engine!.packs.filter((pack) => pack.manifest.name !== "coder") };
     const missing = resolveEngine([withoutCoder, ...rest, blocked], { settings: answers, packs: ["hub", "posthog"] }, hub);
