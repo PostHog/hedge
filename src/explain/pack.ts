@@ -30,7 +30,7 @@ export function packExplainer(pack: LoadedPack): Explainer {
     art: role.art.file,
     tone: role.tone,
     strip: story,
-    ticks: ["Change your packs at any time: ask an agent, or run `hedge packs`."],
+    ticks: ["After setup, change your packs at any time: ask an agent, or run `hedge packs`."],
     link: pack.manifest.onSite === false ? { label: "All packs", url: `${siteUrl}/packs/` } : { label: `${title} on the Hedge site`, url: `${siteUrl}/packs/${name}/` },
   };
 }

@@ -161,7 +161,7 @@ describe("hedge explain pack", () => {
     expect(document.querySelector("a")!.getAttribute("href")).toBe("https://posthog.github.io/hedge/packs/memory/");
     const { output } = await explain(["pack", "memory"]);
     expect(output.replace(/\s+/g, " ")).toContain(story);
-    expect(output).toContain("Change your packs at any time");
+    expect(output).toContain("After setup, change your packs at any time");
   });
 
   test("names one pack, and Base, an old name, or a pack the engine does not have is a usage error", async () => {

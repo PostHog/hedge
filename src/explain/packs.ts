@@ -21,7 +21,7 @@ export function packsExplainer(shown: PackManifest[]): Explainer {
           }),
         }
       : undefined,
-    ticks: ["Base is always on: safety rules, the model table, and nightly updates.", "Change your packs at any time: ask an agent, or run `hedge packs --add slack`."],
+    ticks: ["Base is always on: safety rules, the model table, and nightly updates.", "After setup, change your packs at any time: ask an agent, or run `hedge packs --add slack`."],
     link: { label: "All packs", url: `${siteUrl}/packs/` },
   };
 }
