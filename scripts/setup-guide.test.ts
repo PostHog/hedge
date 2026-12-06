@@ -1042,17 +1042,23 @@ describe("the Mac path of the agent setup guide", () => {
     const show = macStep("Mac: while something runs");
     const here = blockWith(show, `export PATH="${guidePath}"; `, "hedge explain");
     const overSsh = blockWith(linuxPath(), "ssh <ssh host>", "hedge explain");
-    for (const block of [here, overSsh]) {
-      const home = temp.make("home-");
+    const hedgeIn = (home: string) => {
       mkdirSync(join(home, ".local/bin"), { recursive: true });
-      mkdirSync(join(home, ".cache/hedge-setup"), { recursive: true });
       writeFileSync(join(home, ".local/bin/hedge"), `#!/bin/sh\nexec "${process.execPath}" "${join(root, "src/cli.ts")}" "$@"\n`);
       chmodSync(join(home, ".local/bin/hedge"), 0o755);
-      const bin = fakeTools({ ssh: 'shift; exec sh -c "$1"' });
+    };
+    const remote = temp.make("remote-");
+    hedgeIn(remote);
+    const bin = fakeTools({ ssh: `shift; HOME="${remote}" exec sh -c "$1"` });
+    for (const [block, hedgeHere] of [[here, true], [overSsh, false]] as const) {
+      const home = temp.make("home-");
+      if (hedgeHere) hedgeIn(home);
+      else mkdirSync(join(home, ".cache/hedge-setup"), { recursive: true });
       const { code, stdout } = await runShell(block.replace("<ssh host>", "box"), { HOME: home, PATH: `${bin}:/usr/bin:/bin` });
       const file = block.match(/> (~\/\.cache\/hedge-setup\/\S+\.html)/)![1]!.replace("~", home);
       expect({ code, stdout, card: readFileSync(file, "utf8").slice(0, 15) }).toEqual({ code: 0, stdout: `${home}\n`, card: "<!doctype html>" });
     }
+    expect(words(linuxPath())).toContain("On this Linux machine, run its command as it is written there.");
     expect(words(show)).toContain("Then call T3's `html_preview` tool with the full path of the file, never with `~`. Then call `html_render` with the same path, the headline of the card as `title`, and the `contentHeight` that `html_preview` returned as `height`.");
     expect(words(show)).toContain("When you have no such tools, or a call fails, run the same `hedge explain` command without `--card`");
   });

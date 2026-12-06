@@ -1225,14 +1225,14 @@ install runs: give each as it is written below, under its title. **Packs**
 and **Your profile** come from `hedge`, so they wait until the install is
 done: **Packs** right after it, before Mac 4, and **Your profile** at the
 first wait of Mac 5. When the install ends before you gave Hedge and T3
-Code, give them right after it, before Packs. With no pick, show no
-lesson, and say only what the step does and whether it runs once.
+Code, give them right after it, before Packs. Give each explainer that is
+left when setup ends before the hand over. With no pick, show no lesson,
+and say only what the step does and whether it runs once.
 
 When they picked Packs, the pack explainers come next in the same queue,
 one for each pack the person picks, in the order of the step 6 table. Start
-them at the first wait after the pick, in Mac 5 or Linux 6, and give the
-ones left when setup ends before the hand over. For a hub pack picked in
-Linux 7, give its explainer while its `hedge packs` command runs.
+them at the first wait after the pick, in Mac 5 or Linux 6. For a hub pack
+picked in Linux 7, give its explainer while its `hedge packs` command runs.
 
 Show each of these with its command, as "Show an explainer" says:
 
@@ -1414,8 +1414,9 @@ for "this Mac", and say that agents there keep working while the Mac
 sleeps.
 
 Show each explainer that comes from `hedge explain` as "Show an explainer"
-says, with `hedge explain` run on the machine, and the file written here,
-in the folder that the download of the lesson made:
+says. On this Linux machine, run its command as it is written there. On
+another Linux machine over SSH, run `hedge explain` there, and write the
+file here, in the folder that the download of the lesson made:
 
 ```sh
 ssh <ssh host> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge explain pack memory --card' > ~/.cache/hedge-setup/explain-pack-memory.html && echo "$HOME"

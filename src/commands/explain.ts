@@ -1,4 +1,4 @@
-import { packAliases, packNamed } from "../pack/aliases.ts";
+import { packAliases } from "../pack/aliases.ts";
 import { loadPacks } from "../pack/manifest.ts";
 import type { LoadedPack } from "../pack/types.ts";
 import { FlagError } from "../setup/flags.ts";
@@ -38,8 +38,7 @@ function parseFlags(args: string[]) {
 
 function picked(packs: LoadedPack[], names: string[]) {
   const choosable = packs.filter((pack) => pack.manifest.name !== "base");
-  const aliases = packAliases(packs.map((pack) => pack.manifest));
-  const found = names.map((name) => choosable.find((pack) => pack.manifest.name === packNamed(aliases, name)) ?? name);
+  const found = names.map((name) => choosable.find((pack) => pack.manifest.name === name) ?? name);
   const unknown = found.filter((pick) => typeof pick === "string");
   if (unknown.length) throw new FlagError(`no pack named ${unknown.join(", ")}. Packs: ${choosable.map((pack) => pack.manifest.name).join(", ")}`);
   return [...new Set(found.filter((pick) => typeof pick !== "string"))];

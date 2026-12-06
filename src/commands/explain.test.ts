@@ -47,8 +47,8 @@ describe("hedge explain packs", () => {
     const { html, document } = await card(["packs", "orchestration", "memory"]);
     expect(html).toStartWith("<!doctype html>");
     expect(hedgehogs(document)).toEqual(art(scenes.packs.file, packCast.orchestration!.art.file, packCast.memory!.art.file));
-    const list = document.querySelector('[aria-labelledby="hx-root"]')!;
-    expect(document.getElementById("hx-root")!.textContent).toBe("The packs you can pick");
+    const list = document.querySelector("ul[aria-labelledby]")!;
+    expect(document.getElementById(list.getAttribute("aria-labelledby")!)!.textContent).toBe("The packs you can pick");
     expect([...list.children].map((item) => item.querySelector("b")!.textContent)).toEqual(["Orchestration", "Memory"]);
   });
 
@@ -73,7 +73,8 @@ describe("hedge explain packs", () => {
     expect(text.output).toContain("Base is always on");
     expect(text.output).not.toContain("The packs you can pick");
     const { document } = await card(["packs"]);
-    expect(document.getElementById("hx-root")).toBeNull();
+    expect(document.querySelector("[aria-labelledby]")).toBeNull();
+    expect(document.body.textContent).not.toContain("The packs you can pick");
     expect(hedgehogs(document)).toHaveLength(1);
   });
 
@@ -99,7 +100,7 @@ describe("hedge explain profile", () => {
     expect(output.split("\n")).toContain("  ada/ada-hedge");
     expect(branches(output)).toEqual(["This machine", "Each machine you add"]);
     const { document } = await card(["profile", "--profile", "ada/ada-hedge"]);
-    expect(document.querySelector(".hx-strip code")!.textContent).toBe("ada/ada-hedge");
+    expect([...document.querySelectorAll("code")].map((code) => code.textContent)).toContain("ada/ada-hedge");
     expect(hedgehogs(document)).toEqual(art("list-hog.png", scenes.mac.file, scenes.vm.file));
   });
 
@@ -132,25 +133,21 @@ describe("hedge explain profile", () => {
 });
 
 describe("hedge explain pack", () => {
-  test("tells the pack's own story from its setup note, under its own hedgehog, with the command that turns it off", async () => {
+  test("tells the pack's own story from its setup note, under its own hedgehog, and links its page on the site", async () => {
     const note = readFileSync(join(repoRoot, "packs/memory/SETUP.md"), "utf8");
     const story = note.slice(note.lastIndexOf("\n## ")).split("\n").slice(2).join(" ").replace(/\s+/g, " ").trim();
     const { document } = await card(["pack", "memory"]);
     expect(document.querySelector("h2")!.textContent).toBe("What Memory does for you");
-    expect(document.querySelector(".hx-strip")!.textContent).toBe(story);
+    expect(document.body.textContent!.replace(/\s+/g, " ")).toContain(story);
     expect(hedgehogs(document)).toEqual(art(packCast.memory!.art.file));
     expect(document.querySelector("a")!.getAttribute("href")).toBe("https://posthog.github.io/hedge/packs/memory/");
     const { output } = await explain(["pack", "memory"]);
     expect(output.replace(/\s+/g, " ")).toContain(story);
-    expect(output.split("\n")).toContain("hedge packs --remove memory.");
+    expect(output).toContain("Change your packs at any time");
   });
 
-  test("an old name explains the pack that took it", async () => {
-    expect((await explain(["pack", "recovery"])).output).toContain("What Hub does for you");
-  });
-
-  test("names one pack, and Base or a pack the engine does not have is a usage error", async () => {
+  test("names one pack, and Base, an old name, or a pack the engine does not have is a usage error", async () => {
     for (const args of [["pack"], ["pack", "memory", "hub"]]) expect(await explain(args)).toMatchObject({ code: 2, output: expect.stringContaining("name one pack") });
-    for (const name of ["base", "made-up"]) expect(await explain(["pack", name])).toMatchObject({ code: 2, output: expect.stringContaining(`no pack named ${name}. Packs: `) });
+    for (const name of ["base", "made-up", "recovery"]) expect(await explain(["pack", name])).toMatchObject({ code: 2, output: expect.stringContaining(`no pack named ${name}. Packs: `) });
   });
 });
