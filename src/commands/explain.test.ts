@@ -22,6 +22,13 @@ async function explain(args: string[], terminal: { tty?: boolean; env?: Record<s
   return { code, output: lines.join("\n") };
 }
 
+async function streams(args: string[]) {
+  const out: string[] = [];
+  const err: string[] = [];
+  const code = await main(["explain", ...args], { home: temp.make("home-"), engineRoot: repoRoot, platform: "linux", env: {}, tty: false, print: (line) => out.push(line), fail: (line) => err.push(line) });
+  return { code, out: out.join("\n"), err: err.join("\n") };
+}
+
 async function card(args: string[]) {
   const { code, output } = await explain([...args, "--card"]);
   expect(code).toBe(0);
@@ -73,7 +80,7 @@ describe("hedge explain packs", () => {
     expect(text.output).toContain("Base is always on");
     expect(text.output).not.toContain("The packs you can pick");
     const { document } = await card(["packs"]);
-    expect(document.querySelector("[aria-labelledby]")).toBeNull();
+    expect([...document.querySelectorAll("ul")].map((list) => list.children.length)).toEqual([2]);
     expect(document.body.textContent).not.toContain("The packs you can pick");
     expect(hedgehogs(document)).toHaveLength(1);
   });
@@ -92,6 +99,15 @@ describe("hedge explain packs", () => {
     expect(unknown.output).not.toMatch(/\bbase\b/);
     expect(await explain(["packs", "orchestration", "--profile", "ada/ada-hedge"])).toMatchObject({ code: 2, output: expect.stringContaining("unknown option --profile") });
   });
+});
+
+test("a usage error goes to stderr, so a card written to a file holds no error", async () => {
+  for (const args of [["packs", "made-up", "--card"], ["pack", "--card"], ["profile", "--profile", "ada", "--card"]]) {
+    const { code, out, err } = await streams(args);
+    expect([args, code, out, err.startsWith("hedge explain: ")]).toEqual([args, 2, "", true]);
+  }
+  const { code, out, err } = await streams(["pack", "memory", "--card"]);
+  expect([code, out.startsWith("<!doctype html>"), err]).toEqual([0, true, ""]);
 });
 
 describe("hedge explain profile", () => {

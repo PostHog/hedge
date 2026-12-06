@@ -17,7 +17,6 @@ import { needsHubPacks } from "../src/setup/defaults.ts";
 import { neededTools } from "../src/setup/preflight.ts";
 import { macLine, promptLabels, startPrompt } from "../page/model.ts";
 import { pageData } from "./build-page.ts";
-import { storyHeading } from "../src/explain/pack.ts";
 
 isolateGit();
 const temp = tempDirs();
@@ -1038,10 +1037,10 @@ describe("the Mac path of the agent setup guide", () => {
     for (const number of [3, 5]) expect(words(macStep(macPath().match(new RegExp(`### (Mac ${number}\\. [^\\n]+)`))![1]!))).toContain('"Mac: while something runs"');
   });
 
-  test("writes each explainer card to a file of its own that html_preview takes, here and from a Linux machine over SSH into the lesson's folder, and prints the home folder for its full path", async () => {
+  test("writes each explainer card to a new file that html_preview takes, here and from a Linux machine over SSH, and prints its full path", async () => {
     const show = macStep("Mac: while something runs");
     const here = blockWith(show, `export PATH="${guidePath}"; `, "hedge explain");
-    const overSsh = blockWith(linuxPath(), "ssh <ssh host>", "hedge explain");
+    const overSsh = blockWith(linuxPath(), "dir=", "ssh <ssh host> '");
     const hedgeIn = (home: string) => {
       mkdirSync(join(home, ".local/bin"), { recursive: true });
       writeFileSync(join(home, ".local/bin/hedge"), `#!/bin/sh\nexec "${process.execPath}" "${join(root, "src/cli.ts")}" "$@"\n`);
@@ -1052,19 +1051,21 @@ describe("the Mac path of the agent setup guide", () => {
     const bin = fakeTools({ ssh: `shift; HOME="${remote}" exec sh -c "$1"` });
     for (const [block, hedgeHere] of [[here, true], [overSsh, false]] as const) {
       const home = temp.make("home-");
+      const tmp = temp.make("tmp-");
       if (hedgeHere) hedgeIn(home);
-      else mkdirSync(join(home, ".cache/hedge-setup"), { recursive: true });
-      const { code, stdout } = await runShell(block.replace("<ssh host>", "box"), { HOME: home, PATH: `${bin}:/usr/bin:/bin` });
-      const file = block.match(/> (~\/\.cache\/hedge-setup\/\S+\.html)/)![1]!.replace("~", home);
-      expect({ code, stdout, card: readFileSync(file, "utf8").slice(0, 15) }).toEqual({ code: 0, stdout: `${home}\n`, card: "<!doctype html>" });
+      const run = () => runShell(block.replace("<ssh host>", "box"), { HOME: home, TMPDIR: tmp, PATH: `${bin}:/usr/bin:/bin` });
+      const first = await run();
+      const second = await run();
+      const file = first.stdout.trim();
+      expect({ code: first.code, full: file.startsWith(`${tmp}/`), card: readFileSync(file, "utf8").slice(0, 15), apart: second.stdout.trim() !== file }).toEqual({ code: 0, full: true, card: "<!doctype html>", apart: true });
     }
     expect(words(linuxPath())).toContain("On this Linux machine, run its command as it is written there.");
-    expect(words(show)).toContain("Then call T3's `html_preview` tool with the full path of the file, never with `~`. Then call `html_render` with the same path, the headline of the card as `title`, and the `contentHeight` that `html_preview` returned as `height`.");
+    expect(words(show)).toContain("Then call T3's `html_preview` tool with that path. Then call `html_render` with the same path, the headline of the card as `title`, and the `contentHeight` that `html_preview` returned as `height`.");
     expect(words(show)).toContain("When you have no such tools, or a call fails, run the same `hedge explain` command without `--card`");
   });
 
   test("ends the setup note of every pack setup can turn on with the short explainer that the Mac path's waits name", async () => {
-    const heading = `\n## ${storyHeading}\n`;
+    const heading = "\n## What this pack does for you\n";
     const explainers = packRows().map(({ name }) => {
       const path = join(root, "packs", name, "SETUP.md");
       const note = existsSync(path) ? readFileSync(path, "utf8") : "";
@@ -1077,7 +1078,7 @@ describe("the Mac path of the agent setup guide", () => {
   });
 
   test("an explainer promises only what its pack does: a private preview link, a refusal for a risky command only, and the nightly loop only with what its workflow needs", () => {
-    const heading = `\n## ${storyHeading}\n`;
+    const heading = "\n## What this pack does for you\n";
     const explainer = (name: string) => words(readFileSync(join(root, "packs", name, "SETUP.md"), "utf8").split(heading)[1]!);
     const sentences = (text: string, word: RegExp) => text.split(/(?<=\.) /).filter((line) => word.test(line));
     const each = (lines: string[], claim: RegExp) => lines.length > 0 && lines.every((line) => claim.test(line));

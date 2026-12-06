@@ -10,7 +10,7 @@ export const storyHeading = "What this pack does for you";
 
 export function packStory(pack: LoadedPack) {
   const path = join(pack.dir, "SETUP.md");
-  const note = existsSync(path) ? readFileSync(path, "utf8") : "";
+  const note = existsSync(path) ? readFileSync(path, "utf8").replace(/\r\n/g, "\n") : "";
   const heading = `\n## ${storyHeading}\n`;
   const at = note.indexOf(heading);
   if (at < 0) return undefined;

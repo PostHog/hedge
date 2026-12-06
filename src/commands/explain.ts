@@ -7,12 +7,11 @@ import type { Explainer } from "../explain/explainer.ts";
 import { packExplainer } from "../explain/pack.ts";
 import { packsExplainer, profileExplainer } from "../explain/packs.ts";
 import { explainerText } from "../explain/text.ts";
-
-const explainTopics = ["packs", "profile", "pack"];
+import { explainTopics } from "../explain/topics.ts";
 
 const usage = "hedge explain packs [<pack>...] | profile [--profile <owner/repo>] | pack <pack>, each with [--card]";
 
-export type ExplainOptions = { engineRoot: string; color: boolean; print: (text: string) => void };
+export type ExplainOptions = { engineRoot: string; color: boolean; print: (text: string) => void; fail: (text: string) => void };
 
 type ExplainFlags = { topic: string; names: string[]; profile?: string; card: boolean };
 
@@ -60,7 +59,7 @@ export async function explainCommand(args: string[], options: ExplainOptions): P
     return 0;
   } catch (error) {
     if (!(error instanceof FlagError)) throw error;
-    options.print(`hedge explain: ${error.message}`);
+    options.fail(`hedge explain: ${error.message}`);
     return 2;
   }
 }

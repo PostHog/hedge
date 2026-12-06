@@ -1248,15 +1248,14 @@ Show each of these with its command, as "Show an explainer" says:
 
 Hedge makes each of these explainers in two forms from the same words: a
 card for the chat, and plain text for a terminal. In T3 Code, write the
-card to a file of its own, named after the explainer, and read the home
-folder:
+card to a new file, in a new folder, so no other thread writes over it. The
+command prints the full path of the file:
 
 ```sh
-export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; mkdir -p ~/.cache/hedge-setup && hedge explain pack memory --card > ~/.cache/hedge-setup/explain-pack-memory.html && echo "$HOME"
+export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; dir="$(mktemp -d)" && hedge explain pack memory --card > "$dir/explainer.html" && echo "$dir/explainer.html"
 ```
 
-Then call T3's `html_preview` tool with the full path of the file, never
-with `~`. Then call `html_render` with the same path, the headline of the
+Then call T3's `html_preview` tool with that path. Then call `html_render` with the same path, the headline of the
 card as `title`, and the `contentHeight` that `html_preview` returned as
 `height`. The card shows in the chat, so do not repeat its words. When you
 have no such tools, or a call fails, run the same `hedge explain` command
@@ -1416,10 +1415,11 @@ sleeps.
 Show each explainer that comes from `hedge explain` as "Show an explainer"
 says. On this Linux machine, run its command as it is written there. On
 another Linux machine over SSH, run `hedge explain` there, and write the
-file here, in the folder that the download of the lesson made:
+file here:
 
 ```sh
-ssh <ssh host> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge explain pack memory --card' > ~/.cache/hedge-setup/explain-pack-memory.html && echo "$HOME"
+dir="$(mktemp -d)"
+ssh <ssh host> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge explain pack memory --card' > "$dir/explainer.html" && echo "$dir/explainer.html"
 ```
 
 ### Linux 5. Pick the packs

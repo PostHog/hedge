@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Window } from "happy-dom";
 import { pageData } from "../../scripts/build-page.ts";
@@ -7,7 +7,6 @@ import { main } from "../cli.ts";
 import { loadPacks } from "../pack/manifest.ts";
 import { repoRoot } from "../testing/cli.ts";
 import { tempDirs } from "../testing/git.ts";
-import { storyHeading } from "./pack.ts";
 
 const temp = tempDirs();
 const windows: Window[] = [];
@@ -64,8 +63,9 @@ describe("the explainer of each pack", () => {
   test("every pack but Base has an explainer, made from the section at the end of its setup note", async () => {
     expect(packs.length).toBeGreaterThan(5);
     for (const name of packs) {
+      const [, story = ""] = readFileSync(join(repoRoot, "packs", name, "SETUP.md"), "utf8").split("\n## What this pack does for you\n");
       const output = (await explain(["pack", name])).output;
-      expect([name, output.split("\n")[2]!.endsWith("does for you"), flat(output).split(" ").length > 40]).toEqual([name, true, true]);
+      expect([name, output.split("\n")[2]!.endsWith("does for you"), flat(story).split(" ").length > 20, flat(output).includes(flat(story.replace(/`/g, "")))]).toEqual([name, true, true, true]);
     }
   });
 
@@ -74,12 +74,15 @@ describe("the explainer of each pack", () => {
     const dir = join(engine, "packs/plain");
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, "pack.json"), JSON.stringify({ schema: 1, name: "plain", summary: "A plain pack." }));
-    expect(await explain(["pack", "plain"], engine)).toEqual({ code: 1, output: `hedge: pack plain has no explainer: its setup note needs the section "${storyHeading}" at its end` });
-    writeFileSync(join(dir, "SETUP.md"), `# Plain\n\n## ${storyHeading}\n\n`);
+    expect(await explain(["pack", "plain"], engine)).toEqual({ code: 1, output: `hedge: pack plain has no explainer: its setup note needs the section "What this pack does for you" at its end` });
+    writeFileSync(join(dir, "SETUP.md"), `# Plain\n\n## What this pack does for you\n\n`);
     expect((await explain(["pack", "plain"], engine)).code).toBe(1);
-    writeFileSync(join(dir, "SETUP.md"), `# Plain\n\n## Ask\n\nNothing.\n\n## ${storyHeading}\n\nIt  does one\nthing well.\n`);
+    writeFileSync(join(dir, "SETUP.md"), `# Plain\n\n## Ask\n\nNothing.\n\n## What this pack does for you\n\nIt  does one\nthing well.\n`);
     const { code, output } = await explain(["pack", "plain"], engine);
     expect([code, output.split("\n\n")[2]]).toEqual([0, "It does one thing well."]);
+    writeFileSync(join(dir, "SETUP.md"), "# Plain\r\n\r\n## What this pack does for you\r\n\r\nIt does one\r\nthing well.\r\n");
+    const windows = await explain(["pack", "plain"], engine);
+    expect([windows.code, windows.output.split("\n\n")[2]]).toEqual([0, "It does one thing well."]);
   });
 
   test("its link opens the pack's page on the site, or all packs when the site has no page for it", async () => {
