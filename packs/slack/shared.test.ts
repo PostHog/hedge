@@ -927,43 +927,125 @@ describe("a saved thread the hub follows through the router", () => {
   });
 
   test.each([
-    ["998 saved marks of stopped follows", 998, 0],
-    ["a thousand saved marks of open follows", 0, 1000],
-  ])("keeps the mark of a new save with %s, and keeps the marks under the cap", async (_, retired, open) => {
+    ["another workspace", "T0ELSEWHERE", ownerId],
+    ["another person", "T0TEAM", "U0FORMER"],
+  ])("an open follow of %s holds back no mark of the paired owner", async (_, team, user) => {
     const statePath = join(temp.make("state-"), "slack-trigger.json");
-    const markOf = (at: number) => `1600000000.${String(at).padStart(6, "0")}`;
+    const marked = (): Message[] => [{ ...replies()[0]!, reactions: [{ name: "brain", users: [user, ownerId] }] }, ...replies().slice(1)];
+    const former = await rig(marked(), { statePath, auth: user, team });
+    await former.admit(reaction(user, "brain", "1700000000.000100"));
+    const { admit, captured } = await rig(marked(), { statePath });
+
+    expect([former.captured.length, await admit(reaction(ownerId, "brain", "1700000000.000100")), captured.length]).toEqual([1, "accepted", 1]);
+  });
+
+  test("a follow that names no owner holds back no mark of the paired owner", async () => {
+    const statePath = join(temp.make("state-"), "slack-trigger.json");
+    const unowned = { channel: "C1", threadTs: "1700000000.000100", latestTs: "1700000000.000200", failures: 0, marks: ["C1:1700000000.000100:capture"] };
+    writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: { "C1:1700000000.000100": unowned } }));
+    const { admit, captured } = await rig(replies(), { statePath });
+
+    expect([await admit(reaction(ownerId, "brain", "1700000000.000100")), captured.length]).toEqual(["accepted", 1]);
+  });
+
+  test.each([
+    ["has not started", {}, "accepted", 1],
+    ["may have started", { dispatched: true }, "duplicate", 0],
+  ] as const)("a former pairing's mark that %s decides whether the paired owner's mark of the same message saves", async (_, progress, outcome, saves) => {
+    const statePath = join(temp.make("state-"), "slack-trigger.json");
+    const formerMark = { team: "T0TEAM", user: "U0FORMER", at: "1700000080.100000", marker: "reaction", emoji: "brain" };
+    const queued = { trigger: { kind: "capture", channel: "C1", ts: "1700000000.000100", mark: formerMark, seen: "seen", revision: "0" }, since: 1_700_000_090_000, commandId: "c", ...progress };
+    writeFileSync(statePath, JSON.stringify({ handled: {}, followed: {}, pending: { "C1:1700000000.000100:capture": queued } }));
+    const { admit, captured } = await rig(replies(), { statePath });
+
+    expect([await admit(reaction(ownerId, "brain", "1700000000.000100")), captured.length]).toEqual([outcome, saves]);
+  });
+
+  test("a save by a later pairing keeps the earlier pairing's saved mark of the same message", async () => {
+    const statePath = join(temp.make("state-"), "slack-trigger.json");
+    const marked = (): Message[] => [{ ...replies()[0]!, reactions: [{ name: "brain", users: ["U0FORMER", ownerId] }] }, ...replies().slice(1)];
+    const former = await (await rig(marked(), { statePath, auth: "U0FORMER" })).admit(reaction("U0FORMER", "brain", "1700000000.000100"));
+    const ours = await (await rig(marked(), { statePath })).admit(reaction(ownerId, "brain", "1700000000.000100"));
+    const back = await (await rig(marked(), { statePath, auth: "U0FORMER" })).admit(reaction("U0FORMER", "brain", "1700000000.000100"));
+
+    expect([former, ours, back]).toEqual(["accepted", "accepted", "duplicate"]);
+  });
+
+  test("a follow that stops keeps the newer time of a mark saved before an older one", async () => {
+    const thread: Message[] = [replies()[0]!, ...["1700000000.000200", "1700000000.000300"].map((ts) => ({ user: "U0OTHER", ts, text: "still broken", reactions: [{ name: "brain", users: [ownerId] }] }))];
+    const { source, admit, later } = await rig(thread);
+    const newer = await admit({ ...reaction(ownerId, "brain", "1700000000.000200"), event_ts: "1700000080.000000" });
+    const older = await admit({ ...reaction(ownerId, "brain", "1700000000.000300"), event_ts: "1700000070.000000" });
+    later(32 * day);
+    await source.sync();
+
+    const again = await admit({ ...reaction(ownerId, "brain", "1700000000.000200"), event_ts: "1700000080.000000" });
+
+    expect([newer, older, again]).toEqual(["accepted", "accepted", "duplicate"]);
+  });
+
+  test.each(["its 31 days end", "the hub pairs with another person"])("a follow saved before saved marks existed keeps its marks when it stops because %s", async (why) => {
+    const statePath = join(temp.make("state-"), "slack-trigger.json");
+    const { source, admit, later } = await rig(replies(), { statePath });
+    await admit(reaction(ownerId, "brain", "1700000000.000100"));
+    const { saved: _, ...older } = JSON.parse(readFileSync(statePath, "utf8"));
+    writeFileSync(statePath, JSON.stringify(older));
+    if (why === "its 31 days end") {
+      later(32 * day);
+      await source.sync();
+    } else await (await rig(replies(), { statePath, auth: "U0LATER", owner: { ...owner, slackUserId: "U0LATER" } })).source.sync();
+
+    const again = await (await rig(replies(), { statePath })).admit(reaction(ownerId, "brain", "1700000000.000100"));
+
+    expect([JSON.parse(readFileSync(statePath, "utf8")).followed, again]).toEqual([{}, "duplicate"]);
+  });
+
+  const markOf = (at: number) => `1600000000.${String(at).padStart(6, "0")}`;
+  const seedAt = (at: number) => `${1_699_000_000 + at}.000000`;
+  const marked = (ts: string): Message[] => [{ user: "U0OTHER", ts, text: "checkout is broken", reactions: [{ name: "brain", users: [ownerId] }] }];
+  const replay = async (statePath: string, ts: string, at: string) => (await rig(marked(ts), { statePath })).admit({ ...reaction(ownerId, "brain", ts), event_ts: at });
+
+  async function savedHistory(total: number, follow: "open" | "stopped") {
+    const statePath = join(temp.make("state-"), "slack-trigger.json");
     const root = "1500000000.000100";
-    const marks = (users: string[]) => [{ name: "brain", users }];
-    const holdingThread: Message[] = [{ user: "U0OTHER", ts: root, text: "checkout is slow", reactions: marks([ownerId]) }, ...Array.from({ length: Math.max(0, open - 1) }, (_, at) => ({ user: "U0OTHER", ts: markOf(at), text: `slow again ${at}`, reactions: marks([ownerId]) }))];
-    if (open) await (await rig(holdingThread, { statePath })).admit(reaction(ownerId, "brain", root));
-    const state = existsSync(statePath) ? JSON.parse(readFileSync(statePath, "utf8")) : { handled: {}, pending: {}, followed: {}, saved: {} };
+    const real = ["1650000000.000001", "1650000000.000002", "1650000000.000003"];
+    const holder = await rig([{ user: "U0OTHER", ts: root, text: "checkout is slow" }, ...real.map((ts) => ({ user: "U0OTHER", ts, text: "slow again", reactions: [{ name: "brain", users: [ownerId] }] }))], { statePath });
+    for (const [at, ts] of real.entries()) await holder.admit({ ...reaction(ownerId, "brain", ts), event_ts: `1699500000.00000${at}` });
+    if (follow === "stopped") {
+      holder.later(32 * day);
+      await holder.source.sync();
+    }
+    const state = JSON.parse(readFileSync(statePath, "utf8"));
+    const [realKey, record] = Object.entries(state.saved as Record<string, { at: number }>)[0]!;
+    const seeds = Array.from({ length: total - real.length }, (_, at) => [realKey.replace(real[0]!, markOf(at)), { ...record, at: Number(seedAt(at)) * 1000 }] as const);
+    state.saved = { ...Object.fromEntries(seeds), ...state.saved };
     const holding = state.followed[`C1:${root}`];
-    if (holding) holding.marks = holdingThread.map(({ ts }) => `C1:${ts}:capture`);
-    const keys = [...Array.from({ length: retired }, (_, at) => `C1:${markOf(at)}:capture`), ...(holding?.marks ?? [])];
-    const saved = Object.fromEntries(keys.map((key) => [key, { team: "T0TEAM", user: ownerId, at: Number("1700000090.1") * 1000 }]));
-    writeFileSync(statePath, JSON.stringify({ ...state, saved }));
-    const marked = (ts: string): Message[] => [{ user: "U0OTHER", ts, text: "checkout is broken", reactions: [{ name: "brain", users: [ownerId] }] }];
+    if (holding) holding.marks = [...seeds.map(([key]) => key.slice(key.indexOf("C1:"))), ...holding.marks];
+    writeFileSync(statePath, JSON.stringify(state));
+    return { statePath, seeds: seeds.length, real, followed: Object.keys(state.followed).length };
+  }
+
+  test.each([
+    ["998 saved marks of stopped follows, and every earlier mark stays saved", 998, "stopped", "duplicate"],
+    ["a thousand saved marks of an open follow, and only the oldest of all 1,001 marks can save again", 1000, "open", "accepted"],
+  ] as const)("keeps the mark of a new save with %s", async (_, total, follow, oldest) => {
+    const { statePath, seeds, real, followed } = await savedHistory(total, follow);
     const saving = await rig(marked("1700000000.000100"), { statePath });
-    await saving.admit(reaction(ownerId, "brain", "1700000000.000100"));
+    const fresh = await saving.admit(reaction(ownerId, "brain", "1700000000.000100"));
     saving.later(32 * day);
     await saving.source.sync();
 
     const outcomes = [];
-    for (const ts of ["1700000000.000100", ...(retired ? [markOf(0), markOf(retired - 1)] : [])]) outcomes.push(await (await rig(marked(ts), { statePath })).admit(reaction(ownerId, "brain", ts)));
+    for (const [ts, at] of [["1700000000.000100", "1700000090.1"], [markOf(0), seedAt(0)], [markOf(seeds - 1), seedAt(seeds - 1)], [real[0]!, "1699500000.000000"]] as const) outcomes.push(await replay(statePath, ts, at));
 
-    expect([outcomes.every((outcome) => outcome === "duplicate"), !!holding?.capturedHash, holding?.latestTs]).toEqual([true, open > 0, open ? markOf(open - 2) : undefined]);
+    expect([followed, fresh, ...outcomes]).toEqual([follow === "open" ? 1 : 0, "accepted", "duplicate", oldest, "duplicate", "duplicate"]);
   });
 
   test("keeps the newest thousand saved marks, so the state file stays small, and the oldest mark can save again", async () => {
-    const statePath = join(temp.make("state-"), "slack-trigger.json");
-    const markOf = (at: number) => `1600000000.${String(at).padStart(6, "0")}`;
-    const saved = Object.fromEntries(Array.from({ length: 1000 }, (_, at) => [`C1:${markOf(at)}:capture`, { team: "T0TEAM", user: ownerId, at: Number("1700000090.1") * 1000 }]));
-    writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: {}, saved }));
-    const marked = (ts: string): Message[] => [{ user: "U0OTHER", ts, text: "checkout is broken", reactions: [{ name: "brain", users: [ownerId] }] }];
+    const { statePath } = await savedHistory(1000, "stopped");
     const newest = await (await rig(marked("1700000000.000100"), { statePath })).admit(reaction(ownerId, "brain", "1700000000.000100"));
 
-    const outcomes = [];
-    for (const ts of [markOf(1), markOf(0)]) outcomes.push(await (await rig(marked(ts), { statePath })).admit(reaction(ownerId, "brain", ts)));
+    const outcomes = [await replay(statePath, markOf(1), seedAt(1)), await replay(statePath, markOf(0), seedAt(0))];
 
     expect([newest, ...outcomes]).toEqual(["accepted", "duplicate", "accepted"]);
   });
@@ -1030,24 +1112,23 @@ describe("a saved thread the hub follows through the router", () => {
   });
 
   test("stops following without a save when its 31 days end while a Wispr look reads the thread, and its mark saves nothing again", async () => {
-    const statePath = join(temp.make("state-"), "slack-trigger.json");
-    const thread = replies().map((message, at) => ({ ...message, ts: `1690000000.000${at + 1}00` }));
-    const markedAt = ((1_700_000_100_000 - 31 * day + 60_000) / 1000).toFixed(6);
-    const followed = { channel: "C1", threadTs: "1690000000.000100", latestTs: "1690000000.000200", failures: 0, markedBy: ownerId, markedTeam: "T0TEAM", marks: ["C1:1690000000.000100:capture"], source: "https://example.slack.com/archives/C1/p1690000000000100", capturedHash: "a".repeat(64), startedAt: Number(markedAt) * 1000, wisprLookAt: 1_700_000_000_000 };
-    writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: { "C1:1690000000.000100": followed }, saved: { "C1:1690000000.000100:capture": { team: "T0TEAM", user: ownerId, at: Number(markedAt) * 1000 } } }));
-    const { source, admit, captured, reads, later } = await rig(thread, { statePath });
+    const looks: string[] = [];
+    const capture: Capture = async (input) => (looks.push(input.source), { path: "notes/checkout.md", title: "Checkout", url: "https://github.com/example/notes/blob/main/notes/checkout.md", updated: looks.length > 1, wispr: "pending" });
+    const { source, admit, reads, later } = await rig(replies(), { capture });
+    const first = await admit(reaction(ownerId, "brain", "1700000000.000100"));
+    later(31 * day - 60_000);
     const release = reads.stall();
 
     const syncing = source.sync();
-    await reads.until(1);
+    await reads.until(2);
     later(2 * 60_000);
     release();
     await syncing;
     await source.sync();
 
-    const again = await admit({ ...reaction(ownerId, "brain", "1690000000.000100"), event_ts: markedAt });
+    const again = await admit(reaction(ownerId, "brain", "1700000000.000100"));
 
-    expect([captured, reads.count(), again]).toEqual([[], 1, "duplicate"]);
+    expect([first, looks.length, reads.count(), again]).toEqual(["accepted", 1, 2, "duplicate"]);
   });
 
   test("stops following without a save when its 31 days end while a sync reads the thread, and its mark saves nothing again", async () => {

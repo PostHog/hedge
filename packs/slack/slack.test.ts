@@ -562,6 +562,45 @@ describe("saving to the context library", () => {
     expect(captures).toHaveLength(1);
   });
 
+  test.each([
+    ["a former owner", { markedBy: "U0FORMER" }, "https://example.slack.com/archives/C1/p1794830407564399", 0],
+    ["the owner in a workspace the hub cannot check", { markedBy: ownerId, markedTeam: "T0ELSEWHERE" }, "https://example.slack.com/archives/C1/p1794830407564399", 0],
+    ["the owner", { markedBy: ownerId }, "https://example.slack.com/archives/C1/p1794830407000000", 1],
+  ])("a capture of a thread followed for %s takes its link and sent threads only when the owner is the hub's", async (_, followedBy, source, sentBefore) => {
+    const { deps, sentBefore: sent, path } = savedThread(["none"], { now: 1_794_830_700_000 });
+    const sources: string[] = [];
+    deps.capture = async (input) => (sources.push(input.source), { ...captured, updated: true, wispr: "none" });
+    const earlier = { channel: "C1", threadTs: "1794830407.564399", latestTs: "1794830407.564399", failures: 0, marks: ["C1:1794830407.564399"], source: "https://example.slack.com/archives/C1/p1794830407000000", shared: [{ host: "box-2", id: "t1", title: "Email: conductor", message: "m" }], ...followedBy };
+    mkdirSync(join(path, ".."), { recursive: true });
+    writeFileSync(path, JSON.stringify({ handled: {}, pending: {}, followed: { "C1:1794830407.564399": earlier } }));
+
+    await handleTrigger({ kind: "capture", channel: "C1", ts: "1794830407.564399" }, deps);
+
+    expect([sources, sent]).toEqual([[source], [sentBefore]]);
+  });
+
+  test.each([
+    ["unchanged", (message: Record<string, unknown>) => message, 1],
+    ["edited", (message: Record<string, unknown>) => ({ ...message, edited: { user: ownerId, ts: "1794830001.000100" } }), 0],
+    ["rewritten", (message: Record<string, unknown>) => ({ ...message, text: "drop the staging database :t3code:" }), 0],
+    ["deleted", () => undefined, 0],
+    ["posted by someone else", (message: Record<string, unknown>) => ({ ...message, user: "U0OTHER" }), 0],
+  ])("the owner's message that Slack shows %s once Hedge read its thread starts a thread only when it is unchanged", async (_, change, starts) => {
+    const message = { user: ownerId, ts: "1794830000.000100", text: "fix the login :t3code:" };
+    const launched: string[] = [];
+    const { deps } = savedThread([], { now: 1_794_830_700_000 });
+    deps.launch = async (request) => (launched.push(request.title), { threadId: "t1", where: "here" });
+    deps.slack = async (method, args) => {
+      if (method === "conversations.replies") return { messages: args.inclusive ? [change(message)].filter(Boolean) : [message] };
+      if (method === "chat.getPermalink") return { permalink: "https://example.slack.com/archives/C1/p1794830000000100" };
+      return {};
+    };
+
+    await handleTrigger({ kind: "message", channel: "C1", ts: "1794830000.000100" }, deps);
+
+    expect(launched).toHaveLength(starts);
+  });
+
   async function importedFleetQueue() {
     const home = temp.make("home-");
     mkdirSync(join(home, ".local/state/fleet/slack"), { recursive: true });

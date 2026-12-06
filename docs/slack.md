@@ -15,7 +15,9 @@ reaction count, and a message with the trigger emoji does not: see
 The trigger emoji is `:t3code:` by default. Only your own Slack member ID, the
 setting `slack.userId`, counts. A message or reaction from anyone else starts
 nothing. A message, mention or reaction on a message that Slack shows edited
-starts nothing; a capture of it still runs.
+starts nothing, also when Slack shows the edit only after the trigger read
+the thread; a capture of it still runs. A capture of a thread that another
+person's follow saved starts a new note link and sends the note again.
 
 ## Choose the trigger emoji
 
@@ -428,9 +430,11 @@ and the replies only you see, and only on a mark the router handed over in the
 last 25 hours. It retries a failed start every minute for a day. It reads a
 saved thread through the MCP gateway every 10 minutes, saves it again once it
 was quiet for 30 minutes, and stops 31 days after your mark. The hub keeps
-the newest 1,000 marks it saved, each with the time Slack gives it, so the
-router can deliver a mark again without a second save. Once the follow
-stopped, a mark you put on later saves the thread again. Before and after each read of a capture
+the newest 1,000 marks it saved, each with the person who put it on and the
+time Slack gives it, so the router can deliver a mark again without a second
+save. When a follow stops, the hub keeps its marks the same way. A mark you
+put on later saves the thread again, and a mark of another person or an
+earlier pairing holds back none of yours. Before and after each read of a capture
 or a saved thread, the trigger asks Slack, in the same gateway session, who
 the gateway reads as. When the gateway opens no
 session, or Slack names someone other than you, it keeps nothing and logs
