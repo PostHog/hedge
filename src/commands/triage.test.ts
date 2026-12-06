@@ -1475,7 +1475,7 @@ describe("a newcomer on Hedge's defaults whose setup made a profile, answered it
     }
   });
 
-  test("refuses the public route when the profile checkout's origin is not the HTTPS GitHub URL setup clones, not Hedge's default profile repo, only an enclosing checkout's, only a Git hook's repository's, only a rewritten URL, one of two URLs from any config file, a URL with spaces, or gone with an origin in the global Git config", async () => {
+  test("refuses the public route when the profile checkout's origin is not the HTTPS GitHub URL setup clones, not Hedge's default profile repo, only an enclosing checkout's, only a Git hook's repository's, only a rewritten URL, one of two URLs from any config file, a URL with spaces, Git variables that hide a URL, or gone with an origin in the global Git config", async () => {
     const { home, profileDir } = await setUp();
     for (const origin of ["https://notgithub.com/nora/nora-hedge.git", "https://git.example.org/github.com/nora/nora-hedge.git", "https://github.com/nora/nora-hedge/", "https://github.com/nora/nora-hedge", "git@github.com:nora/nora-hedge.git", "ssh://git@github.com/nora/nora-hedge.git", "https://github.com/nora/nora-hedge.git.git"]) {
       git(profileDir, "remote", "set-url", "origin", origin);
@@ -1562,13 +1562,23 @@ describe("a newcomer on Hedge's defaults whose setup made a profile, answered it
     expect(hooked.opened).toEqual([]);
     expect(hooked.output).toContain(refusal);
     git(profileDir, "remote", "set-url", "origin", "https://github.com/nora/nora-hedge.git");
-    git(profileDir, "remote", "remove", "origin");
-    const globalConfig = join(home, "global-gitconfig");
-    writeFileSync(globalConfig, `${readFileSync(gitEnv.GIT_CONFIG_GLOBAL, "utf8")}\n[remote "origin"]\n\turl = https://github.com/nora/nora-hedge.git\n`);
-    process.env.GIT_CONFIG_GLOBAL = globalConfig;
-    const gone = await triageOn(home, ["--send"], [], {}, undefined, undefined, realOrigin).finally(() => {
-      process.env.GIT_CONFIG_GLOBAL = gitEnv.GIT_CONFIG_GLOBAL;
+    git(profileDir, "config", "include.path", extraUrl);
+    process.env.GIT_CONFIG = join(profileDir, ".git", "config");
+    const narrowed = await triageOn(home, ["--send"], [], {}, undefined, undefined, realOrigin).finally(() => {
+      delete process.env.GIT_CONFIG;
     });
+    git(profileDir, "config", "--unset", "include.path");
+    expect(narrowed.opened).toEqual([]);
+    expect(narrowed.output).toContain(refusal);
+    const homeConfig = join(home, ".gitconfig");
+    const keptHomeConfig = existsSync(homeConfig) ? readFileSync(homeConfig, "utf8") : "";
+    writeFileSync(homeConfig, `${keptHomeConfig}\n[remote "origin"]\n\turl = https://github.com/acme/team-pack.git\n`);
+    const hidden = await triageOn(home, ["--send"], [], {}, undefined, undefined, realOrigin);
+    expect(hidden.opened).toEqual([]);
+    expect(hidden.output).toContain(refusal);
+    writeFileSync(homeConfig, `${keptHomeConfig}\n[remote "origin"]\n\turl = https://github.com/nora/nora-hedge.git\n`);
+    git(profileDir, "remote", "remove", "origin");
+    const gone = await triageOn(home, ["--send"], [], {}, undefined, undefined, realOrigin);
     expect(gone.opened).toEqual([]);
     expect(gone.output).toContain(refusal);
   });

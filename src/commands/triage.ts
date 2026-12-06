@@ -155,7 +155,7 @@ async function engineVersion(context: TriageContext) {
 const ownContextRepo = (contextRepo: string | undefined, ownRepo: string | undefined) => contextRepo !== undefined && ownRepo !== undefined && contextRepo.toLowerCase() === ownRepo.toLowerCase();
 
 async function onlyOwnValue(context: TriageContext, command: string[]) {
-  const answer = await context.capture(command, { signal: AbortSignal.timeout(10_000) }).catch(() => undefined);
+  const answer = await context.capture(command, { signal: AbortSignal.timeout(10_000), home: context.home, clearEnv: Object.keys(Bun.env).filter((name) => name.startsWith("GIT_")) }).catch(() => undefined);
   const [file, value, ...rest] = answer?.code === 0 ? answer.stdout.split("\0") : [];
   return file === "file:.git/config" && rest.length === 1 && rest[0] === "" ? value : undefined;
 }
