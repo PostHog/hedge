@@ -91,7 +91,8 @@ short video.
 On any of your machines:
 
 - `hedge packs` lists your packs. `--add <pack>` or `--remove <pack>` turns
-  one on or off.
+  one on or off. `--source <name>=<repo>[@ref]` adds a pack source, such as
+  your team's, and turns on its packs.
 - `hedge doctor` checks the machine against your profile and changes nothing.
 - `hedge update` moves the engine and your profile forward, then applies.
   It prints what changed in Hedge, and from the second new Claude or Codex

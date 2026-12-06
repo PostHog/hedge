@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### One command adds a pack source to your profile
+
+- `hedge packs --source <name>=<repo>[@ref]` adds a pack source, such as your
+  team's, and turns on each of its packs that you do not `--remove`. For a
+  source the profile has, it moves the source to the new repo or ref and
+  keeps your packs. Use it more than once to add more sources.
+- Hedge fetches each source into a temporary folder first, and leaves the
+  shared copy of each source as it is. It saves nothing when a source does
+  not fetch or holds no packs, when a pack clashes with another, when a pack
+  needs a pack that is off, when a new ref drops a pack that is on, or when
+  a new pack needs a setting with no default and no value. It names each such
+  setting and the `--set` that gives it.
+- The repo must be `owner/repo`, an `https://` or `ssh://` URL,
+  `user@host:path`, or a local path, with no user name or token in it.
+  `engine` is not a source name.
+- The save stops when another machine changed the sources, or a setting of
+  the new packs, while the command ran.
+- `hedge packs` and `hedge setup` refuse an empty item in `--workflows`, such
+  as `--workflows ""`, and `hedge packs` says it takes no `--chat`.
+
 ### A profile save stops when another machine changed what the command read
 
 - A command that saves the profile pulls first, and stops when the pull
