@@ -32,7 +32,7 @@ import { bunScript } from "./runner/bun.ts";
 import { trackCommand } from "./usage/usage.ts";
 import { asHedge } from "./reconciler/engine-command.ts";
 import { adoptLegacyEnv, customFleetEngine, fleetNotice, inAnyLegacyPath, isOldJob, profileFile, renamedPath, underLegacyPath, withLegacyNames } from "./legacy.ts";
-import { loopbackBypass } from "./adapters/provider-config/proxy-route.ts";
+import { callerExceptions, keyHelperCommand, loopbackBypass } from "./adapters/provider-config/proxy-route.ts";
 import { importFleet, isCopyOf } from "./import-fleet.ts";
 import { fleetAdapter, type FleetAdapter } from "./adapters/fleet/adapter.ts";
 
@@ -308,7 +308,8 @@ async function runPackCommand(name: string, args: string[], options: CliOptions)
   const typed = ["hedge", name, ...args];
   const undone = options.env?.[undoVariable] ? await runUndo(name, args, options) : undefined;
   if (undone !== undefined) return undone;
-  const { plan, sources } = await loadPlan(options, undefined, { fetch: false, inherit: true });
+  const keyHelper = Bun.deepEquals([name, args[0]], keyHelperCommand) && args.length <= 2;
+  const { plan, sources } = await loadPlan(options, undefined, { fetch: false, inherit: true, engineOnly: keyHelper });
   const command = plan.commands[name];
   if (!command) {
     const owner = sources.flatMap((source) => ("error" in source ? [] : source.packs)).find((pack) => existsSync(join(pack.dir, "commands", `${name}.ts`)) || Object.hasOwn(pack.code?.commands ?? {}, name));
@@ -510,7 +511,8 @@ async function inPack(plan: Plan, loaded: LoadedPack, options: CliOptions, work:
 }
 
 export function packEnvironment(plan: Plan, options: Pick<CliOptions, "home" | "engineRoot" | "env">): Record<string, string | undefined> {
-  return withLegacyNames({ ...loopbackBypass(options.env ?? Bun.env), HOME: options.home, HEDGE_ENGINE_DIR: options.engineRoot, HEDGE_PROFILE_DIR: plan.machine.profileDir, HEDGE_SETTINGS: JSON.stringify(plan.settings), HEDGE_MODELS: JSON.stringify(plan.models), HEDGE_PLAN: plan.ai, HEDGE_HANDLERS: JSON.stringify(handlerPaths(plan)), HEDGE_HANDLER_SUBCOMMANDS: JSON.stringify(handlerSubcommands(plan)) });
+  const env = options.env ?? Bun.env;
+  return withLegacyNames({ ...loopbackBypass(env), [callerExceptions]: JSON.stringify({ NO_PROXY: env.NO_PROXY, no_proxy: env.no_proxy }), HOME: options.home, HEDGE_ENGINE_DIR: options.engineRoot, HEDGE_PROFILE_DIR: plan.machine.profileDir, HEDGE_SETTINGS: JSON.stringify(plan.settings), HEDGE_MODELS: JSON.stringify(plan.models), HEDGE_PLAN: plan.ai, HEDGE_HANDLERS: JSON.stringify(handlerPaths(plan)), HEDGE_HANDLER_SUBCOMMANDS: JSON.stringify(handlerSubcommands(plan)) });
 }
 
 function handlerPaths(plan: Plan) {
@@ -544,7 +546,7 @@ function hedgeCopy({ home, platform }: CliOptions, dir: string): string {
 }
 
 /** withPack resolves the plan as if the profile also had that pack on, for the undo of one of its steps. */
-async function loadPlan(options: CliOptions, profileFlag: string | undefined, mode: { fetch: boolean; inherit?: boolean; pull?: boolean; withPack?: string; fetched?: FetchedSource[] }): Promise<{ plan: Plan; sources: FetchedSource[]; remember: () => Promise<void> }> {
+async function loadPlan(options: CliOptions, profileFlag: string | undefined, mode: { fetch: boolean; inherit?: boolean; pull?: boolean; withPack?: string; fetched?: FetchedSource[]; engineOnly?: boolean }): Promise<{ plan: Plan; sources: FetchedSource[]; remember: () => Promise<void> }> {
   const saved = await loadMachine(options.home);
   const inherited = mode.inherit && !profileFlag ? options.env?.HEDGE_PROFILE_DIR : undefined;
   const given = profileFlag ? resolvePath(profileFlag) : inherited ? resolvePath(inherited) : saved?.profileDir;
@@ -557,7 +559,8 @@ async function loadPlan(options: CliOptions, profileFlag: string | undefined, mo
   const cache = sourceCache(options.home);
   const known = (ref: SourceRef) => mode.fetched?.find((source) => source.ref.name === ref.name && !("error" in source));
   const engine: AvailableSource = { ref: { name: "engine", repo: profile.engine.repo, ref: profile.engine.ref }, dir: options.engineRoot, packs: await loadPacks(options.engineRoot) };
-  const sources = [engine, ...(await Promise.all(profile.sources.map((ref) => known(ref) ?? (mode.fetch ? fetchSource(ref, cache, undefined, options.clock) : cachedSource(ref, cache, options.clock)))))];
+  const external = mode.engineOnly ? profile.sources.map((ref) => ({ ref, error: "left out: the proxy key helper reads only the engine's packs" })) : await Promise.all(profile.sources.map((ref) => known(ref) ?? (mode.fetch ? fetchSource(ref, cache, undefined, options.clock) : cachedSource(ref, cache, options.clock))));
+  const sources = [engine, ...external];
   const plan = resolve(profile, machine, sources);
   const changed = saved?.profileDir !== profileDir || saved.role !== plan.machine.role || saved.os !== plan.machine.os || saved.coder !== plan.machine.coder || saved.name !== plan.machine.name;
   const remember = async () => {

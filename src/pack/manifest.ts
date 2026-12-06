@@ -84,6 +84,7 @@ function scopeProblem(item: Record<string, unknown>) {
   if (item.oncePerHedge !== undefined && typeof item.oncePerHedge !== "boolean") return "oncePerHedge must be true or false";
   if (item.oncePerFleet !== undefined && typeof item.oncePerFleet !== "boolean") return "oncePerFleet must be true or false";
   if (item.notOnHub !== undefined && typeof item.notOnHub !== "boolean") return "notOnHub must be true or false";
+  if (item.besideHub !== undefined && typeof item.besideHub !== "boolean") return "besideHub must be true or false";
   if (item.whenServed !== undefined && !(typeof item.whenServed === "string" && /^[a-z0-9-]+\/[a-z0-9.-]+$/.test(item.whenServed))) return "whenServed must name a served service as pack/id";
   if (item.plans !== undefined && !isListOf(item.plans, plans)) return "plans must list claude, codex, or both";
   if (item.workflow !== undefined && typeof item.workflow !== "string") return "workflow must be an id";
@@ -140,8 +141,8 @@ function checkShapes(raw: Record<string, unknown>, fail: (message: string) => ne
     const check = orCheck && !human ? listed("checks").find((step) => step.id === item.after) : undefined;
     const waited = human ?? check;
     need(item.after === undefined || (typeof item.after === "string" && waited !== undefined), `${label}: after must name a human step${orCheck ? " or a check" : ""} of this pack`);
-    for (const scope of ["on", "roles", "notOnHub", "plans", "workflow"]) {
-      const wider = scope === "notOnHub" ? waited?.notOnHub === true && item.notOnHub !== true : waited?.[scope] !== undefined && (Array.isArray(waited[scope]) ? !(Array.isArray(item[scope]) && (item[scope] as unknown[]).every((value) => (waited[scope] as unknown[]).includes(value))) : item[scope] !== waited[scope]);
+    for (const scope of ["on", "roles", "notOnHub", "besideHub", "plans", "workflow"]) {
+      const wider = scope === "notOnHub" || scope === "besideHub" ? waited?.[scope] === true && item[scope] !== true && !(scope === "notOnHub" && item.besideHub === true) : waited?.[scope] !== undefined && (Array.isArray(waited[scope]) ? !(Array.isArray(item[scope]) && (item[scope] as unknown[]).every((value) => (waited[scope] as unknown[]).includes(value))) : item[scope] !== waited[scope]);
       need(!wider, `${label}: runs where its ${check ? "check" : "human step"} ${String(item.after)} does not; give it the same ${scope}`);
     }
   };
@@ -173,6 +174,7 @@ function checkShapes(raw: Record<string, unknown>, fail: (message: string) => ne
   each("served", (item, label) => {
     need(typeof item.id === "string" && Number.isInteger(item.port) && typeof item.health === "string", `${label}: needs an id, a port, and a health path`);
     need(item.notOnHub === undefined, `${label}: a served service runs on the hub, so it takes no notOnHub`);
+    need(item.besideHub === undefined, `${label}: a served service runs on the hub, so it takes no besideHub`);
     waitsWithin(item, label);
     filters(item, label);
   });

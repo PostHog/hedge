@@ -1596,6 +1596,20 @@ describe("a hub that the profile lists", () => {
     expect(steps(reachHub, {}, { schema: 1, role: "linux", os: "linux" })).toEqual(["reach-hub"]);
   });
 
+  test("plans a besideHub item only on a member the profile lists beside its hub, a Mac only once recorded as darwin, and says why elsewhere", () => {
+    const besideHub = { id: "beside-hub", run: ["true"], roles: ["hub" as const, "devbox" as const, "linux" as const, "mac" as const], besideHub: true };
+    const laptop: KnownMachine = { schema: 1, role: "mac", os: "darwin", name: "laptop" };
+    const reasons = (overrides: Partial<Profile>, machine: KnownMachine) => plan({ packs: ["nodes"], ...overrides }, machine, [engine, validPack({ schema: 1, name: "nodes", summary: "Nodes.", steps: [besideHub] })]).dropped.filter((item) => item.pack === "nodes").map((item) => item.reason);
+    expect(steps(besideHub, { hub: "hub-1", devboxes: ["hub-1", "node-1"] }, node)).toEqual(["beside-hub"]);
+    expect(reasons({ hub: "hub-1", devboxes: ["hub-1", "node-1"] }, hub)).toEqual(["it reaches the hub from another machine"]);
+    expect(reasons({ devboxes: ["node-1"] }, node)).toEqual(["your profile names no hub"]);
+    expect(reasons({}, { schema: 1, role: "linux", os: "linux" })).toEqual(["your profile names no hub"]);
+    expect(reasons({ hub: "hub-1", devboxes: ["hub-1"] }, node)).toEqual(["your profile does not list this machine beside the hub"]);
+    expect(steps(besideHub, { hub: "hub-1", devboxes: ["hub-1", "laptop"], systems: { laptop: "darwin" } }, laptop)).toEqual(["beside-hub"]);
+    expect(reasons({ hub: "hub-1", devboxes: ["hub-1", "laptop"] }, laptop)).toEqual(["your profile does not list this Mac beside the hub"]);
+    expect(reasons({ hub: "hub-1", devboxes: ["hub-1"] }, laptop)).toEqual(["your profile does not list this Mac beside the hub"]);
+  });
+
   test("fails, naming both owners, when it matches a member-only and a hub-only entry for one config key", () => {
     const memberSide = validPack({ schema: 1, name: "member-side", summary: "Member side.", config: [{ provider: "claude", key: "env.WHERE", value: "member", roles: ["devbox"] }] });
     const hubSide = validPack({ schema: 1, name: "hub-side", summary: "Hub side.", config: [{ provider: "claude", key: "env.WHERE", value: "hub", roles: ["hub"] }] });
