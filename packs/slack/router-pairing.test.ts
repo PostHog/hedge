@@ -976,7 +976,7 @@ describe("hedge slack-trigger pair --agent", () => {
     expect(readFileSync(elsewhere, "utf8")).toBe(words);
   });
 
-  test("takes a folder at the code file as a broken hand-over, removes it, and asks again", async () => {
+  test("takes a folder at the code file as a broken hand-over, keeps it and what it holds, and asks again", async () => {
     const router = routerUnderTest();
     let token = "";
     const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }));
@@ -994,7 +994,7 @@ describe("hedge slack-trigger pair --agent", () => {
     expect(await run.done).toBe(0);
     expect(run.steps.map((step) => step.step)).toEqual(["sign-in", "retry", "paired"]);
     expect(run.steps[1]).toMatchObject(unreadHandOver);
-    expect(existsSync(run.steps[0]!.codeFile!)).toBe(false);
+    expect(existsSync(join(run.steps[0]!.codeFile!, "inside"))).toBe(true);
   });
 
   test("gives the sign-in link back when the words came before the Slack sign-in, and counts no try", async () => {
@@ -1137,6 +1137,20 @@ describe("hedge slack-trigger pair --agent", () => {
     }
   });
 
+  test("removes the words a killed pairing left behind, but keeps a folder someone put in its attempt folder", async () => {
+    const home = temp.make("home-");
+    const stateDir = join(home, "state");
+    mkdirSync(stateDir, { recursive: true });
+    const killed = codeFiles(stateDir, nextTurn, () => {});
+    const left = killed.next();
+    writeFileSync(left, "acid acid acid acid acid acid");
+    mkdirSync(join(dirname(left), "kept"));
+    writeFileSync(join(dirname(left), "kept", "notes"), "mine");
+    await slackTrigger(["pair", "--agent"], pairDeps(home, "http://127.0.0.1:9/", "http://127.0.0.1:9/api", { print: () => {} }));
+
+    expect([existsSync(left), readFileSync(join(dirname(left), "kept", "notes"), "utf8")]).toEqual([false, "mine"]);
+  });
+
   test("refuses as a JSON line when it cannot make its folder", async () => {
     const home = temp.make("home-");
     writeFileSync(join(home, "state"), "a file where the folder goes");
@@ -1212,9 +1226,10 @@ describe("hedge slack-trigger pair --agent", () => {
   test("ends with a failed line naming the error, not a hand-over retry, when the code file cannot be opened for a reason other than its shape", async () => {
     const router = routerUnderTest();
     const home = temp.make("home-");
+    let folder = "";
     const run = agentRun(home, router, "http://127.0.0.1:9/api", (step) => {
       if (step.step !== "sign-in") return;
-      const folder = dirname(step.codeFile ?? "");
+      folder = dirname(step.codeFile ?? "");
       rmSync(folder, { recursive: true });
       writeFileSync(folder, "acid acid acid acid acid acid");
     });
@@ -1222,6 +1237,7 @@ describe("hedge slack-trigger pair --agent", () => {
     expect(await run.done).toBe(1);
     expect(run.steps.map((step) => step.step)).toEqual(["sign-in", "failed"]);
     expect(run.steps[1]!.reason).toStartWith("Hedge stopped on an unexpected error: ENOTDIR: not a directory, open ");
+    expect(readFileSync(folder, "utf8")).toBe("acid acid acid acid acid acid");
   });
 
   test("takes no other word after pair", async () => {

@@ -1,4 +1,4 @@
-import { closeSync, constants, fstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readSync, rmSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readSync, rmdirSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { Interrupted } from "./secret.ts";
 import type { Sleep } from "./slack.ts";
@@ -13,7 +13,29 @@ const shapeErrors = new Set(["ELOOP", "EACCES", "EPERM", "ENXIO", "EISDIR", "EML
 
 export function sweepAttempts(stateDir: string) {
   mkdirSync(stateDir, { recursive: true, mode: 0o700 });
-  for (const entry of readdirSync(stateDir)) if (entry.startsWith(attemptPrefix)) rmSync(join(stateDir, entry), { recursive: true, force: true });
+  for (const entry of readdirSync(stateDir)) if (entry.startsWith(attemptPrefix)) clearAttempt(join(stateDir, entry));
+}
+
+function clearAttempt(dir: string) {
+  if (!isFolder(dir)) return;
+  for (const entry of readdirSync(dir)) removeUnlessFolder(join(dir, entry));
+  try {
+    rmdirSync(dir);
+  } catch {}
+}
+
+function removeUnlessFolder(path: string) {
+  try {
+    if (!isFolder(path)) unlinkSync(path);
+  } catch {}
+}
+
+function isFolder(path: string) {
+  try {
+    return lstatSync(path).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 export function codeFiles(stateDir: string, sleep: Sleep, refused: (codeFile: string) => void): CodeFiles {
@@ -35,7 +57,7 @@ export function codeFiles(stateDir: string, sleep: Sleep, refused: (codeFile: st
     },
     close() {
       closed = true;
-      rmSync(dir, { recursive: true, force: true });
+      clearAttempt(dir);
     },
   };
 }
@@ -48,7 +70,7 @@ function readPlainFile(path: string): string | typeof refusedShape | undefined {
     const code = (error as NodeJS.ErrnoException).code ?? "";
     if (code === "ENOENT") return undefined;
     if (!shapeErrors.has(code)) throw error;
-    rmSync(path, { recursive: true, force: true });
+    removeUnlessFolder(path);
     return refusedShape;
   }
   try {
@@ -59,6 +81,6 @@ function readPlainFile(path: string): string | typeof refusedShape | undefined {
     return length > largestFile ? refusedShape : bytes.subarray(0, length).toString("utf8");
   } finally {
     closeSync(fd);
-    rmSync(path, { recursive: true, force: true });
+    removeUnlessFolder(path);
   }
 }

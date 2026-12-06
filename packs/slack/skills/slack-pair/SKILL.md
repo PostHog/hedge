@@ -40,7 +40,7 @@ person what it says, and remove the folder.
 To stop the pairing, run `kill -TERM "-$(cat '<dir>/pid')"`, then read
 lines until it ends, and report the last one as step 5 says. A stop before
 the save saves nothing and ends with `failed`. A stop during the save lets
-the save finish and ends with `paired`.
+the save finish and ends with its result.
 
 ## 2. `sign-in`: ask for the six words
 
