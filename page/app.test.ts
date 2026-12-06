@@ -8,7 +8,7 @@ import { profilePath } from "../src/setup/profile.ts";
 import { engineRoot, fakeMachine, githubRepo, hedgeSetup, pushedAnswers, scripted } from "../src/setup/testing.ts";
 import { cachedCheckout, isolateGit, spawnGit, tempDirs } from "../src/testing/git.ts";
 import { buildSite, type SiteFiles } from "../scripts/build-page.ts";
-import { withLessons } from "../src/testing/lessons.ts";
+import { builtLesson, lessonMedia, withLessons } from "../src/testing/lessons.ts";
 
 isolateGit();
 const temp = tempDirs();
@@ -81,9 +81,14 @@ function showEverything(window: Window) {
 }
 
 function carryStorage(from: Window, to: Window) {
-  for (let index = 0; index < from.sessionStorage.length; index++) {
-    const key = from.sessionStorage.key(index)!;
-    to.sessionStorage.setItem(key, from.sessionStorage.getItem(key)!);
+  for (const [source, target] of [
+    [from.sessionStorage, to.sessionStorage],
+    [from.localStorage, to.localStorage],
+  ] as const) {
+    for (let index = 0; index < source.length; index++) {
+      const key = source.key(index)!;
+      target.setItem(key, source.getItem(key)!);
+    }
   }
 }
 
@@ -192,7 +197,7 @@ describe("the start route in a browser", () => {
       press(window, "prompt", label);
       await settled(window);
       const button = [...window.document.querySelectorAll("#prompt button")].find((item) => item.textContent === "Select the text and copy it");
-      expect([label, window.location.hash, states(window), button !== undefined]).toEqual([label, "#prompt", [["download", "done"], ["prompt", "open"], ["how-it-works", "hidden"]], true]);
+      expect([label, window.location.hash, states(window), button !== undefined]).toEqual([label, label === "Copy" ? "#linux" : "#prompt", [["download", "done"], ["prompt", "open"], ["how-it-works", "hidden"]], true]);
     }
   });
 
@@ -633,5 +638,666 @@ describe("the pack videos in a browser", () => {
     window.dispatchEvent(new window.Event("load"));
     await window.happyDOM.waitUntilComplete();
     expect(video(window, "video.clip").paused).toBe(true);
+  });
+});
+
+describe("the progressive disclosure and polish controls", () => {
+  const railEntry = (window: Window, id: string) => {
+    const item = window.document.querySelector(`#step-rail [data-rail="${id}"]`) as unknown as HTMLElement;
+    return [
+      item.querySelector(".rail-num")?.textContent ?? "",
+      item.querySelector(".rail-sr")?.textContent ?? "",
+      item.getAttribute("aria-current"),
+    ];
+  };
+
+  test("the theme toggle switches between light and dark and persists across reloads", () => {
+    const first = visit("index.html");
+    const toggle = (win: Window) => win.document.getElementById("theme-toggle") as unknown as HTMLButtonElement;
+    toggle(first).click();
+    expect([first.document.documentElement.dataset.theme, toggle(first).getAttribute("aria-label")]).toEqual(["dark", "Switch to light theme"]);
+    const darkReload = visit("index.html", { from: first });
+    expect([darkReload.document.documentElement.dataset.theme, toggle(darkReload).getAttribute("aria-label")]).toEqual(["dark", "Switch to light theme"]);
+    toggle(darkReload).click();
+    const lightReload = visit("index.html", { from: darkReload });
+    expect([lightReload.document.documentElement.dataset.theme, toggle(lightReload).getAttribute("aria-label")]).toEqual(["light", "Switch to dark theme"]);
+  });
+
+  test("the shipping-loop opens on step 1 by default", () => {
+    const window = visit("index.html");
+    const first = window.document.querySelector('button.beat-name[data-beat="0"]') as unknown as HTMLButtonElement;
+    const panel = window.document.getElementById("beat-panel") as unknown as HTMLElement;
+    const info = (index: number) => !(window.document.querySelector(`[data-beat-panel="${index}"]`) as unknown as HTMLElement).hidden;
+    expect([panel.hidden, first.getAttribute("aria-expanded"), info(0), info(2)]).toEqual([false, "true", true, false]);
+  });
+
+  test("clicking a shipping-loop card opens that step's panel", () => {
+    const window = visit("index.html");
+    const item = window.document.querySelector('[data-beat-item="2"]') as unknown as HTMLElement;
+    const first = window.document.querySelector('button.beat-name[data-beat="0"]') as unknown as HTMLButtonElement;
+    const button = window.document.querySelector('button.beat-name[data-beat="2"]') as unknown as HTMLButtonElement;
+    const info = (index: number) => !(window.document.querySelector(`[data-beat-panel="${index}"]`) as unknown as HTMLElement).hidden;
+    item.click();
+    expect([first.getAttribute("aria-expanded"), button.getAttribute("aria-expanded"), info(2), info(0)]).toEqual(["false", "true", true, false]);
+  });
+
+  test("arrow keys move focus across shipping-loop step buttons", () => {
+    const window = visit("index.html");
+    const button = window.document.querySelector('button.beat-name[data-beat="2"]') as unknown as HTMLButtonElement;
+    button.focus();
+    button.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }) as unknown as Event);
+    expect(window.document.activeElement?.getAttribute("data-beat")).toBe("3");
+  });
+
+  test("pressing Escape closes the open shipping-loop panel", () => {
+    const window = visit("index.html");
+    const first = window.document.querySelector('button.beat-name[data-beat="0"]') as unknown as HTMLButtonElement;
+    const panel = window.document.getElementById("beat-panel") as unknown as HTMLElement;
+    window.document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect([panel.hidden, first.getAttribute("aria-expanded")]).toEqual([true, "false"]);
+  });
+
+  test("pack filters announce the matching card count", () => {
+    const window = visit("packs/index.html");
+    const visibleCards = () => [...window.document.querySelectorAll("li.pack-card")].filter((card) => !(card as unknown as HTMLElement).hidden).length;
+    const total = visibleCards();
+    (window.document.querySelector('button.filter-btn[data-filter="hub"]') as unknown as HTMLButtonElement).click();
+    const hubOnly = visibleCards();
+    expect(hubOnly).toBeGreaterThan(0);
+    expect(hubOnly).toBeLessThan(total);
+    expect(text(window, "pack-filter-status")).toBe(`Showing ${hubOnly} packs`);
+  });
+
+  test("pack filters sync the URL query parameter and clear it on All", () => {
+    const window = visit("packs/index.html");
+    (window.document.querySelector('button.filter-btn[data-filter="hub"]') as unknown as HTMLButtonElement).click();
+    expect(window.location.search).toBe("?filter=hub");
+    (window.document.querySelector('button.filter-btn[data-filter="all"]') as unknown as HTMLButtonElement).click();
+    expect(window.location.search).toBe("");
+  });
+
+  test("removing a pack chip moves focus to the next chip or to a visible filter when its card is filtered out", () => {
+    const window = visit("packs/index.html");
+    input(window, "#pick-pull-requests").click();
+    input(window, "#pick-memory").click();
+    const removeMemory = window.document.querySelector('#install-chips button[aria-label="Remove Memory"]') as unknown as HTMLButtonElement;
+    removeMemory.focus();
+    removeMemory.click();
+    expect(selected(window)).toEqual(["pull-requests"]);
+    expect((window.document.activeElement as unknown as HTMLElement).getAttribute("aria-label")).toBe("Remove Quality gates");
+
+    (window.document.querySelector('button.filter-btn[data-filter="hub"]') as unknown as HTMLButtonElement).click();
+    const removeHidden = window.document.querySelector('#install-chips button[aria-label="Remove Quality gates"]') as unknown as HTMLButtonElement;
+    removeHidden.focus();
+    removeHidden.click();
+    expect([selected(window), window.document.activeElement?.getAttribute("data-filter")]).toEqual([[], "hub"]);
+  });
+
+  test("clearing selected packs empties the tray and focuses the first selected checkbox", () => {
+    const window = visit("packs/index.html");
+    input(window, "#pick-pull-requests").click();
+    input(window, "#pick-memory").click();
+    (window.document.getElementById("install-clear") as unknown as HTMLButtonElement).click();
+    expect([selected(window), shown(window, "install-empty"), window.document.activeElement?.id]).toEqual([[], true, "pick-pull-requests"]);
+  });
+
+  test("required packs without a card appear as plain text instead of inert remove buttons", async () => {
+    const acme: LoadedPack = { dir: "/team/packs/acme", manifest: { schema: 1, name: "acme", summary: "A team pack.", requires: ["helper"] } };
+    const helper: LoadedPack = { dir: "/team/packs/helper", manifest: { schema: 1, name: "helper", summary: "A hidden helper.", onSite: false, requires: ["hub"] } };
+    const files = await buildSite({ ...withLessons(), audience: "posthog", team: [acme, helper] });
+    const picker = visit("packs/index.html", { files });
+    input(picker, "#pick-acme").click();
+    const removeLabels = [...picker.document.querySelectorAll("#install-chips button")].map((btn) => btn.getAttribute("aria-label"));
+    const staticChips = [...picker.document.querySelectorAll("#install-chips span.tray-chip-static")].map((span) => span.textContent);
+    expect(removeLabels).toEqual(["Remove Hub", "Remove Acme"]);
+    expect(staticChips).toEqual(["helper"]);
+  });
+
+  test("collapsible prompts show remaining line counts, expand, and update keyboard tabindex", () => {
+    const detail = visit("packs/pull-requests/index.html");
+    const pre = detail.document.getElementById("install-text") as unknown as HTMLElement;
+    const toggle = detail.document.querySelector('button[data-expand="install"]') as unknown as HTMLButtonElement;
+    expect([toggle.getAttribute("aria-expanded"), pre.getAttribute("tabindex")]).toEqual(["false", "-1"]);
+    expect(toggle.textContent).toMatch(/^Show full prompt \(\+\d+ lines\)$/);
+    toggle.click();
+    expect([toggle.getAttribute("aria-expanded"), toggle.textContent, pre.getAttribute("tabindex")]).toEqual(["true", "Collapse prompt", "0"]);
+  });
+
+  test("overlapping copy clicks while clipboard writes are pending keep Copied past the first deadline and reset after the second", async () => {
+    const detail = visit("packs/pull-requests/index.html");
+    let now = 0;
+    let nextId = 1;
+    const timers = new Map<number, { due: number; fn: () => void }>();
+    (detail as unknown as { setTimeout: (fn: () => void, ms?: number) => number }).setTimeout = (fn, ms = 0) => {
+      const id = nextId++;
+      timers.set(id, { due: now + ms, fn });
+      return id;
+    };
+    (detail as unknown as { clearTimeout: (id: number) => void }).clearTimeout = (id) => {
+      timers.delete(id);
+    };
+    const advance = (ms: number) => {
+      now += ms;
+      for (const [id, entry] of [...timers]) {
+        if (entry.due <= now) {
+          timers.delete(id);
+          entry.fn();
+        }
+      }
+    };
+    const resolves: Array<() => void> = [];
+    detail.navigator.clipboard.writeText = () => new Promise<void>((resolve) => resolves.push(resolve));
+    const copy = detail.document.querySelector('[data-copy="install-text"]') as unknown as HTMLButtonElement;
+    copy.click();
+    copy.click();
+    expect(resolves).toHaveLength(2);
+    resolves[0]!();
+    for (let turn = 0; turn < 5; turn++) await Promise.resolve();
+    advance(1000);
+    resolves[1]!();
+    for (let turn = 0; turn < 5; turn++) await Promise.resolve();
+    advance(700);
+    expect([copy.textContent, text(detail, "install-status")]).toEqual(["Copied", "Copied to clipboard"]);
+    advance(1000);
+    expect(copy.textContent).toBe("Copy prompt");
+  });
+
+  test("Linux skip stays skipped in the step rail when advancing to step 3", () => {
+    const linuxStart = visit("start/index.html", { url: "https://hedge.test/hedge-engine/start/#linux" });
+    expect([railEntry(linuxStart, "download"), railEntry(linuxStart, "prompt")]).toEqual([
+      ["—", " (skipped)", null],
+      ["2", "", "step"],
+    ]);
+    linuxStart.location.hash = "#how-it-works";
+    linuxStart.dispatchEvent(new linuxStart.HashChangeEvent("hashchange"));
+    expect([railEntry(linuxStart, "download"), railEntry(linuxStart, "prompt"), linuxStart.document.querySelector('#step-rail [data-rail="how-it-works"]')?.getAttribute("aria-current")]).toEqual([
+      ["—", " (skipped)", null],
+      ["2", " (not completed)", null],
+      "step",
+    ]);
+  });
+
+  test("lesson chapter selection updates aria-current without emitting aria-current=false", () => {
+    const window = visit("learn/tour/index.html");
+    const buttons = [...window.document.querySelectorAll(".chapters button[data-seek]")] as unknown as HTMLButtonElement[];
+    expect(buttons.length).toBeGreaterThan(1);
+    expect(buttons.map((button) => button.getAttribute("aria-current"))).toEqual(["true", ...buttons.slice(1).map(() => null)]);
+    buttons[1]!.click();
+    expect(buttons.map((button) => button.getAttribute("aria-current"))).toEqual([null, "true", ...buttons.slice(2).map(() => null)]);
+  });
+
+  test("Linux mode hides the Mac path, updates the step 2 rail label, and restores Mac when clicking Show the Mac prompt", () => {
+    const linuxStart = visit("start/index.html", { url: "https://hedge.test/hedge-engine/start/#linux" });
+    const title = linuxStart.document.querySelector("#prompt .step-title") as unknown as HTMLElement;
+    const railLabel = linuxStart.document.querySelector('#step-rail [data-rail="prompt"] .rail-label') as unknown as HTMLElement;
+    const macPath = linuxStart.document.getElementById("mac-path") as unknown as HTMLElement;
+    const linuxSwitch = linuxStart.document.getElementById("linux-switch") as unknown as HTMLElement;
+    expect([title.textContent, railLabel.textContent, railEntry(linuxStart, "download"), macPath.hidden, linuxSwitch.hidden]).toEqual([
+      "Install Hedge on your Linux VM",
+      "Install on Linux VM",
+      ["—", " (skipped)", null],
+      true,
+      false,
+    ]);
+    (linuxStart.document.getElementById("use-mac") as unknown as HTMLButtonElement).click();
+    expect([title.textContent, railLabel.textContent, railEntry(linuxStart, "download"), macPath.hidden, linuxSwitch.hidden]).toEqual([
+      "Pick your packs, and paste the prompt",
+      "Pick packs & prompt",
+      ["1", " (not completed)", null],
+      false,
+      true,
+    ]);
+  });
+
+  test("choosing I already have it in step 1 after opening Linux closes Linux mode and marks step 1 done", () => {
+    const viaStep1 = visit("start/index.html", { url: "https://hedge.test/hedge-engine/start/#linux" });
+    (viaStep1.document.querySelector('#step-rail [data-rail="download"]') as unknown as HTMLAnchorElement).click();
+    viaStep1.dispatchEvent(new viaStep1.HashChangeEvent("hashchange"));
+    const already = [...viaStep1.document.querySelectorAll("#download a")].find((link) => link.textContent?.trim() === "I already have it") as unknown as HTMLAnchorElement;
+    already.click();
+    viaStep1.dispatchEvent(new viaStep1.HashChangeEvent("hashchange"));
+    expect([
+      (viaStep1.document.getElementById("linux") as unknown as HTMLDetailsElement).open,
+      (viaStep1.document.getElementById("mac-path") as unknown as HTMLElement).hidden,
+      railEntry(viaStep1, "download"),
+    ]).toEqual([false, false, ["✓", " (done)", null]]);
+  });
+
+  test("pack detail pages keep included workflows visible and move optional workflows into a collapsed disclosure", () => {
+    const detail = visit("packs/pull-requests/index.html");
+    const optBox = detail.document.querySelector("details.wf-opt-box") as unknown as HTMLDetailsElement;
+    const includedTitles = [...detail.document.querySelectorAll("ul.wfs > li.wf h3")]
+      .filter((el) => !el.closest("details.wf-opt-box"))
+      .map((el) => el.textContent?.trim());
+    const optionalTitles = [...optBox.querySelectorAll("li.wf h3")].map((el) => el.textContent?.trim());
+    expect(optBox.open).toBe(false);
+    expect(includedTitles).toContain("Draft PR flow");
+    expect(includedTitles).not.toContain("Quality loop");
+    expect(optionalTitles).toContain("Quality loop");
+    expect(optionalTitles).not.toContain("Draft PR flow");
+  });
+
+  test("pack detail pages fold long workflow summaries under a collapsed More details disclosure and leave short ones inline", () => {
+    const detail = visit("packs/pull-requests/index.html");
+    const cards = [...detail.document.querySelectorAll("li.wf")];
+    const draftPr = cards.find((card) => card.querySelector("h3")?.textContent?.trim() === "Draft PR flow")!;
+    const qualityLoop = cards.find((card) => card.querySelector("h3")?.textContent?.trim() === "Quality loop")!;
+    const more = draftPr.querySelector("details.sub-more") as unknown as HTMLDetailsElement;
+    expect(more.open).toBe(false);
+    expect(more.querySelector("summary")?.textContent?.trim()).toBe("More details");
+    expect(more.querySelector("p")?.textContent?.length).toBeGreaterThan(20);
+    expect(qualityLoop.querySelector("details.sub-more")).toBeNull();
+  });
+
+  test("pack detail pages render an adjacent-pack pager with links back to all packs", () => {
+    const orchestration = visit("packs/orchestration/index.html");
+    const pagerLinks = [...orchestration.document.querySelectorAll("nav.pack-pager a")].map((a) => a.getAttribute("href"));
+    expect(pagerLinks).toHaveLength(3);
+    expect(pagerLinks[0]).toMatch(/^\.\.\/[a-z-]+\/$/);
+    expect(pagerLinks[1]).toBe("../");
+    expect(pagerLinks[2]).toMatch(/^\.\.\/[a-z-]+\/$/);
+  });
+
+  test("pack detail pages link required dependency tags to their pack pages", () => {
+    const orchestration = visit("packs/orchestration/index.html");
+    const depHref = orchestration.document.querySelector("a.tag-link")?.getAttribute("href");
+    expect(depHref).toBe("../pull-requests/");
+  });
+
+  test("rendered install prompts insert <wbr> inside long URLs without changing copied plain text", async () => {
+    const detail = visit("packs/pull-requests/index.html");
+    const pre = detail.document.getElementById("install-text") as unknown as HTMLElement;
+    expect(pre.querySelectorAll("wbr").length).toBeGreaterThan(0);
+    const clip = await copied(detail);
+    expect(clip).not.toContain("<wbr>");
+    expect(clip).toContain("https://raw.githubusercontent.com/");
+  });
+
+  test("long lesson chapter narration splits into multi-paragraph blocks of three sentences", async () => {
+    const source = [
+      "---",
+      "title: Long tour",
+      "shelf: start",
+      "for: Anyone who starts.",
+      "after: You know the tour.",
+      "---",
+      "",
+      "## One long stop",
+      "",
+      "One first line. Two second line. Three third line. Four fourth line. Five fifth line. Six sixth line.",
+      "",
+    ].join("\n");
+    const files = await buildSite({ lessons: [builtLesson("tour", source)], lessonMedia, audience: "public" });
+    const page = visit("learn/tour/index.html", { files });
+    const paras = [...page.document.querySelectorAll(".lesson-chapter p")].map((p) => p.textContent);
+    expect(paras).toEqual([
+      "One first line. Two second line. Three third line.",
+      "Four fourth line. Five fifth line. Six sixth line.",
+    ]);
+  });
+
+  test("clicking Back to this step from Linux keeps step 1 skipped and preserves Linux mode", () => {
+    const linuxStart = visit("start/index.html", { url: "https://hedge.test/hedge-engine/start/#linux" });
+    (linuxStart.document.querySelector("#download a.step-back") as unknown as HTMLAnchorElement).click();
+    linuxStart.dispatchEvent(new linuxStart.HashChangeEvent("hashchange"));
+    (linuxStart.document.querySelector('#step-rail [data-rail="prompt"]') as unknown as HTMLAnchorElement).click();
+    linuxStart.dispatchEvent(new linuxStart.HashChangeEvent("hashchange"));
+    expect([
+      railEntry(linuxStart, "download"),
+      (linuxStart.document.getElementById("linux") as unknown as HTMLDetailsElement).open,
+      (linuxStart.document.getElementById("mac-path") as unknown as HTMLElement).hidden,
+    ]).toEqual([["—", " (skipped)", null], true, true]);
+
+    (linuxStart.document.querySelector("#download a.step-back") as unknown as HTMLAnchorElement).click();
+    linuxStart.dispatchEvent(new linuxStart.HashChangeEvent("hashchange"));
+    (linuxStart.document.querySelector('#download a[href="#linux"]') as unknown as HTMLAnchorElement).click();
+    linuxStart.dispatchEvent(new linuxStart.HashChangeEvent("hashchange"));
+    expect(railEntry(linuxStart, "download")).toEqual(["—", " (skipped)", null]);
+  });
+
+  test("jumping ahead via the step rail marks skipped earlier steps as not completed rather than done", () => {
+    const direct = visit("start/index.html");
+    (direct.document.querySelector('#step-rail a[data-rail="how-it-works"]') as unknown as HTMLAnchorElement).click();
+    direct.dispatchEvent(new direct.HashChangeEvent("hashchange"));
+    expect([railEntry(direct, "download"), railEntry(direct, "prompt")]).toEqual([
+      ["1", " (not completed)", null],
+      ["2", " (not completed)", null],
+    ]);
+  });
+
+  test("step 2 marks done in the step rail only after clipboard copy succeeds", async () => {
+    const failed = visit("start/index.html", { url: "https://hedge.test/hedge-engine/start/#prompt" });
+    failed.navigator.clipboard.writeText = () => Promise.reject(new Error("denied"));
+    (failed.document.querySelector('[data-copy="start-text"]') as unknown as HTMLButtonElement).click();
+    for (let turn = 0; turn < 5; turn++) await Promise.resolve();
+    (failed.document.querySelector('#step-rail a[data-rail="how-it-works"]') as unknown as HTMLAnchorElement).click();
+    failed.dispatchEvent(new failed.HashChangeEvent("hashchange"));
+    expect(railEntry(failed, "prompt")).toEqual(["2", " (not completed)", null]);
+
+    const succeeded = visit("start/index.html", { url: "https://hedge.test/hedge-engine/start/#prompt" });
+    (succeeded.document.querySelector('[data-copy="start-text"]') as unknown as HTMLButtonElement).click();
+    for (let turn = 0; turn < 5; turn++) await Promise.resolve();
+    succeeded.dispatchEvent(new succeeded.HashChangeEvent("hashchange"));
+    expect(railEntry(succeeded, "prompt")).toEqual(["✓", " (done)", null]);
+  });
+
+  test("closing the pack video dialog restores focus to its opener button", () => {
+    const packs = visit("packs/index.html");
+    const opener = watchButton(packs, "Memory");
+    opener.click();
+    (packs.document.querySelector("dialog button.player-close") as unknown as HTMLButtonElement).click();
+    expect(packs.document.activeElement as unknown).toBe(opener);
+  });
+
+  test("the packs tray prompt toggle uses compact labels", () => {
+    const packs = visit("packs/index.html");
+    input(packs, "#pick-pull-requests").click();
+    const trayToggle = packs.document.querySelector('button[data-expand="install"]') as unknown as HTMLButtonElement;
+    expect(trayToggle.textContent).toMatch(/^Show all \(\+\d+\)$/);
+    trayToggle.click();
+    expect(trayToggle.textContent).toBe("Collapse");
+  });
+
+  test("opening the Linux VM panel in step 2 updates the URL hash so a refresh keeps Linux instructions", () => {
+    const macStart = visit("start/index.html", { url: "https://hedge.test/hedge-engine/start/#prompt" });
+    const details = macStart.document.getElementById("linux") as unknown as HTMLDetailsElement;
+    details.open = true;
+    details.dispatchEvent(new macStart.Event("toggle") as unknown as Event);
+    expect(macStart.location.hash).toBe("#linux");
+    const reloaded = visit("start/index.html", { url: macStart.location.href });
+    expect([
+      (reloaded.document.querySelector("#prompt .step-title") as unknown as HTMLElement).textContent,
+      (reloaded.document.getElementById("linux") as unknown as HTMLDetailsElement).open,
+    ]).toEqual(["Install Hedge on your Linux VM", true]);
+  });
+
+  test("idle poster click hides the play overlay button and restores native controls", () => {
+    const lesson = visit("learn/tour/index.html");
+    const vid = video(lesson, "#lesson-video");
+    const clipPlay = lesson.document.querySelector(".clip-play") as unknown as HTMLButtonElement;
+    expect([clipPlay.hidden, vid.controls]).toEqual([false, false]);
+    vid.click();
+    expect([clipPlay.hidden, vid.controls, vid.paused]).toEqual([true, true, false]);
+  });
+
+  test("rejected playback and clip completion restore the play pill and return keyboard focus to it", async () => {
+    const broken = visit("learn/tour/index.html");
+    const brokenVid = video(broken, "#lesson-video");
+    const brokenPlay = broken.document.querySelector(".clip-play") as unknown as HTMLButtonElement;
+    brokenVid.play = () => Promise.reject(new Error("unsupported"));
+    brokenPlay.focus();
+    brokenPlay.click();
+    for (let turn = 0; turn < 4; turn++) await Promise.resolve();
+    expect([brokenPlay.hidden, brokenVid.controls, broken.document.activeElement as unknown]).toEqual([false, false, brokenPlay]);
+
+    const finished = visit("learn/tour/index.html");
+    const finishedVid = video(finished, "#lesson-video");
+    const finishedPlay = finished.document.querySelector(".clip-play") as unknown as HTMLButtonElement;
+    finishedPlay.focus();
+    finishedPlay.click();
+    finishedVid.focus();
+    finishedVid.dispatchEvent(new finished.Event("ended") as unknown as Event);
+    expect([finishedPlay.hidden, finishedVid.controls, finished.document.activeElement as unknown]).toEqual([false, false, finishedPlay]);
+  });
+
+  test("returning to Linux step 2 from step 3 via Back to this step or the rail preserves #linux on reload", () => {
+    for (const selector of ["#prompt a.step-back", '#step-rail a[data-rail="prompt"]']) {
+      const linuxStart = visit("start/index.html", { url: "https://hedge.test/hedge-engine/start/#linux" });
+      (linuxStart.document.querySelector('#step-rail a[data-rail="prompt"]') as unknown as HTMLAnchorElement).click();
+      expect(linuxStart.location.hash).toBe("#linux");
+      (linuxStart.document.querySelector('#step-rail a[data-rail="how-it-works"]') as unknown as HTMLAnchorElement).click();
+      linuxStart.dispatchEvent(new linuxStart.HashChangeEvent("hashchange"));
+      expect(linuxStart.location.hash).toBe("#how-it-works");
+      (linuxStart.document.querySelector(selector) as unknown as HTMLAnchorElement).click();
+      linuxStart.dispatchEvent(new linuxStart.HashChangeEvent("hashchange"));
+      expect([
+        linuxStart.location.hash,
+        (linuxStart.document.activeElement as unknown as HTMLElement).textContent,
+      ]).toEqual(["#linux", "Install Hedge on your Linux VM"]);
+      const reloaded = visit("start/index.html", { url: linuxStart.location.href });
+      expect([
+        (reloaded.document.querySelector("#prompt .step-title") as unknown as HTMLElement).textContent,
+        (reloaded.document.getElementById("linux") as unknown as HTMLDetailsElement).open,
+      ]).toEqual(["Install Hedge on your Linux VM", true]);
+    }
+  });
+
+  test("delayed playback rejection does not steal focus after the viewer moves to a chapter", async () => {
+    const lesson = visit("learn/tour/index.html");
+    const vid = video(lesson, "#lesson-video");
+    const clipPlay = lesson.document.querySelector(".clip-play") as unknown as HTMLButtonElement;
+    const chapter = lesson.document.querySelector(".chapters button[data-seek]") as unknown as HTMLButtonElement;
+    let rejectPlay: (reason?: unknown) => void = () => {};
+    vid.play = () => new Promise<void>((_, reject) => (rejectPlay = reject));
+    clipPlay.focus();
+    clipPlay.click();
+    chapter.focus();
+    rejectPlay(new Error("delayed failure"));
+    for (let turn = 0; turn < 4; turn++) await Promise.resolve();
+    expect([clipPlay.hidden, vid.controls, lesson.document.activeElement as unknown]).toEqual([false, false, chapter]);
+  });
+
+  test("transcript jump links include their visible Text label in their accessible name", () => {
+    const lesson = visit("learn/tour/index.html");
+    const jumps = [...lesson.document.querySelectorAll(".chapters a.chapter-jump")];
+    expect(jumps.length).toBeGreaterThan(0);
+    for (const jump of jumps) {
+      expect(jump.textContent?.trim()).toBe("Text");
+      expect(jump.getAttribute("aria-label")).toMatch(/^Text for /);
+    }
+  });
+
+  test("transcript chapter jumps stay highlighted during playback until the viewer seeks", () => {
+    const lesson = visit("learn/tour/index.html");
+    const vid = video(lesson, "#lesson-video");
+    (lesson.document.querySelector(".clip-play") as unknown as HTMLButtonElement).click();
+    const buttons = [...lesson.document.querySelectorAll(".chapters button[data-seek]")] as unknown as HTMLButtonElement[];
+    const jumps = [...lesson.document.querySelectorAll(".chapters a.chapter-jump")] as unknown as HTMLAnchorElement[];
+    jumps[1]!.click();
+    vid.currentTime = 2;
+    vid.dispatchEvent(new lesson.Event("timeupdate") as unknown as Event);
+    expect(buttons.map((button) => button.getAttribute("aria-current"))).toEqual([null, "true"]);
+    buttons[0]!.click();
+    expect(buttons.map((button) => button.getAttribute("aria-current"))).toEqual(["true", null]);
+  });
+
+  test("clicking a chapter seeks and starts playback immediately when video metadata is already loaded", () => {
+    const lesson = visit("learn/tour/index.html");
+    const vid = video(lesson, "#lesson-video");
+    Object.defineProperty(vid, "readyState", { value: 1, configurable: true });
+    let playing = false;
+    vid.play = () => {
+      playing = true;
+      return Promise.resolve();
+    };
+    Object.defineProperty(vid, "paused", { get: () => !playing, configurable: true });
+    const buttons = [...lesson.document.querySelectorAll(".chapters button[data-seek]")] as unknown as HTMLButtonElement[];
+    buttons[1]!.click();
+    expect([vid.currentTime, vid.paused, vid.controls]).toEqual([65, false, true]);
+  });
+
+  test("clicking a chapter before metadata loads starts playback inside the click gesture and defers the seek", async () => {
+    const lesson = visit("learn/tour/index.html");
+    const vid = video(lesson, "#lesson-video");
+    Object.defineProperty(vid, "readyState", { value: 0, configurable: true });
+    let inGesture = false;
+    let playing = false;
+    let readyToDeliver = false;
+    vid.load = () => {
+      readyToDeliver = true;
+    };
+    vid.play = () => {
+      if (!inGesture) return Promise.reject(new Error("NotAllowedError"));
+      playing = true;
+      return Promise.resolve();
+    };
+    Object.defineProperty(vid, "paused", { get: () => !playing, configurable: true });
+    const buttons = [...lesson.document.querySelectorAll(".chapters button[data-seek]")] as unknown as HTMLButtonElement[];
+    inGesture = true;
+    buttons[1]!.click();
+    inGesture = false;
+    await Promise.resolve();
+    expect([readyToDeliver, vid.controls, vid.paused, vid.currentTime]).toEqual([true, true, false, 0]);
+    vid.dispatchEvent(new lesson.Event("loadedmetadata") as unknown as Event);
+    await Promise.resolve();
+    expect([vid.controls, vid.paused, vid.currentTime]).toEqual([true, false, 65]);
+  });
+
+  test("clicking a chapter retries loading after a media error and restores controls on failure", async () => {
+    const lesson = visit("learn/tour/index.html");
+    const vid = video(lesson, "#lesson-video");
+    const play = lesson.document.querySelector(".clip-play") as unknown as HTMLButtonElement;
+    Object.defineProperty(vid, "readyState", { value: 0, configurable: true });
+    let online = false;
+    const results: Array<"error" | "loadedmetadata"> = [];
+    let playing = false;
+    vid.load = () => {
+      results.push(online ? "loadedmetadata" : "error");
+    };
+    vid.play = () => {
+      playing = online;
+      return online ? Promise.resolve() : Promise.reject(new Error("NetworkError"));
+    };
+    Object.defineProperty(vid, "paused", { get: () => !playing, configurable: true });
+    const buttons = [...lesson.document.querySelectorAll(".chapters button[data-seek]")] as unknown as HTMLButtonElement[];
+    buttons[1]!.click();
+    expect(results).toEqual(["error"]);
+    vid.dispatchEvent(new lesson.Event(results.shift()!) as unknown as Event);
+    await Promise.resolve();
+    expect([vid.controls, play.hidden, vid.currentTime]).toEqual([false, false, 0]);
+    online = true;
+    buttons[1]!.click();
+    expect(results).toEqual(["loadedmetadata"]);
+    vid.dispatchEvent(new lesson.Event(results.shift()!) as unknown as Event);
+    await Promise.resolve();
+    expect([vid.controls, play.hidden, vid.paused, vid.currentTime]).toEqual([true, true, false, 65]);
+  });
+
+  test("clicking the poster play button reloads a video whose source failed to load", async () => {
+    const lesson = visit("learn/tour/index.html");
+    const vid = video(lesson, "#lesson-video");
+    const play = lesson.document.querySelector(".clip-play") as unknown as HTMLButtonElement;
+    let mediaError: { code: number } | null = { code: 4 };
+    let playing = false;
+    Object.defineProperty(vid, "error", { get: () => mediaError, configurable: true });
+    Object.defineProperty(vid, "paused", { get: () => !playing, configurable: true });
+    vid.load = () => {
+      mediaError = null;
+    };
+    vid.play = () => {
+      if (mediaError) return Promise.reject(new Error("NotSupportedError"));
+      playing = true;
+      return Promise.resolve();
+    };
+    vid.dispatchEvent(new lesson.Event("error") as unknown as Event);
+    expect([vid.controls, play.hidden]).toEqual([false, false]);
+    play.click();
+    await Promise.resolve();
+    expect([vid.error, vid.controls, play.hidden, vid.paused]).toEqual([null, true, true, false]);
+  });
+
+  test("clicking a chapter after a mid-playback error defers the seek until the reload emits loadedmetadata", async () => {
+    const lesson = visit("learn/tour/index.html");
+    const vid = video(lesson, "#lesson-video");
+    let readyState = 3;
+    let mediaError: { code: number } | null = { code: 2 };
+    let playing = false;
+    let reloaded = false;
+    Object.defineProperty(vid, "readyState", { get: () => readyState, configurable: true });
+    Object.defineProperty(vid, "error", { get: () => mediaError, configurable: true });
+    Object.defineProperty(vid, "paused", { get: () => !playing, configurable: true });
+    vid.currentTime = 40;
+    vid.load = () => {
+      reloaded = true;
+      mediaError = null;
+      readyState = 0;
+      vid.currentTime = 0;
+    };
+    vid.play = () => {
+      playing = true;
+      return Promise.resolve();
+    };
+    vid.dispatchEvent(new lesson.Event("error") as unknown as Event);
+    const buttons = [...lesson.document.querySelectorAll(".chapters button[data-seek]")] as unknown as HTMLButtonElement[];
+    buttons[1]!.click();
+    await Promise.resolve();
+    expect([reloaded, vid.error, vid.currentTime, vid.paused, vid.controls]).toEqual([true, null, 0, false, true]);
+    readyState = 1;
+    vid.dispatchEvent(new lesson.Event("loadedmetadata") as unknown as Event);
+    expect(vid.currentTime).toBe(65);
+  });
+
+  test("below-the-fold illustrations stay lazy-loaded while hero illustrations load eagerly", () => {
+    const home = visit("index.html");
+    const heroLoading = [...home.document.querySelectorAll(".loop img, .runs img")].map((img) => img.getAttribute("loading"));
+    const belowFoldHome = [...home.document.querySelectorAll(".problems img, .finale img")].map((img) => img.getAttribute("loading"));
+    expect(heroLoading.every((value) => value === null)).toBe(true);
+    expect(belowFoldHome).toEqual(["lazy", "lazy", "lazy", "lazy"]);
+    const learn = visit("learn/index.html");
+    expect(learn.document.querySelector(".finale img")?.getAttribute("loading")).toBe("lazy");
+    const lesson = visit("learn/tour/index.html");
+    expect(lesson.document.querySelector(".lesson-end-hog img")?.getAttribute("loading")).toBe("lazy");
+  });
+
+  test("install prompts stay expanded with no dead toggle when JavaScript is disabled", () => {
+    const noJs = new Window({
+      url: "https://hedge.test/hedge-engine/packs/pull-requests/",
+      settings: { enableJavaScriptEvaluation: false, disableJavaScriptFileLoading: true, disableCSSFileLoading: true },
+    });
+    open.push(noJs);
+    noJs.document.write(site["packs/pull-requests/index.html"] as string);
+    const style = noJs.document.createElement("style");
+    style.textContent = site["style.css"] as string;
+    noJs.document.head.appendChild(style);
+    const toggle = noJs.document.querySelector(".prompt-toggle") as unknown as Element;
+    const pre = noJs.document.querySelector(".prompt[data-collapsed='true'] pre") as unknown as Element;
+    expect(noJs.document.documentElement.classList.contains("js")).toBe(false);
+    expect(noJs.getComputedStyle(toggle as never).display).toBe("none");
+    expect(noJs.getComputedStyle(pre as never).overflow).not.toBe("hidden");
+    expect(noJs.getComputedStyle(pre as never).maxHeight).toBe("");
+    const withJs = visit("packs/pull-requests/index.html");
+    const jsStyle = withJs.document.createElement("style");
+    jsStyle.textContent = site["style.css"] as string;
+    withJs.document.head.appendChild(jsStyle);
+    const jsToggle = withJs.document.querySelector(".prompt-toggle") as unknown as Element;
+    const jsPre = withJs.document.querySelector(".prompt[data-collapsed='true'] pre") as unknown as Element;
+    expect(withJs.document.documentElement.classList.contains("js")).toBe(true);
+    expect(withJs.getComputedStyle(jsToggle as never).display).not.toBe("none");
+    expect(withJs.getComputedStyle(jsPre as never).overflow).toBe("hidden");
+  });
+
+  test("scrolling past the lesson video updates the active chapter when a heading intersects", () => {
+    let report: ((entries: Array<{ target: Element; isIntersecting: boolean }>) => void) | undefined;
+    const fresh = new Window({ url: "https://hedge.test/hedge-engine/learn/tour/", settings: { enableJavaScriptEvaluation: true, suppressInsecureJavaScriptEnvironmentWarning: true, disableJavaScriptFileLoading: true, disableCSSFileLoading: true } });
+    open.push(fresh);
+    Object.assign(fresh, {
+      IntersectionObserver: class {
+        constructor(callback: (entries: Array<{ target: Element; isIntersecting: boolean }>) => void) {
+          report = callback;
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+        takeRecords() {
+          return [];
+        }
+      },
+    });
+    fresh.document.write(site["learn/tour/index.html"] as string);
+    const vid = video(fresh, "#lesson-video");
+    vid.getBoundingClientRect = () => ({ bottom: 0, top: -200, left: 0, right: 0, width: 0, height: 200, x: 0, y: -200, toJSON: () => ({}) });
+    const buttons = [...fresh.document.querySelectorAll(".chapters button[data-seek]")] as unknown as HTMLButtonElement[];
+    const headings = [...fresh.document.querySelectorAll(".lesson-chapter h3[id]")] as unknown as Element[];
+    report!([{ target: headings[1]!, isIntersecting: true }]);
+    expect(buttons.map((button) => button.getAttribute("aria-current"))).toEqual([null, "true"]);
+  });
+
+  test("the packs jump button hides while the install prompt tray is in view", () => {
+    const packs = visit("packs/index.html", { inView: true });
+    input(packs, "#pick-pull-requests").click();
+    expect(shown(packs, "install-jump")).toBe(false);
+    const outOfView = visit("packs/index.html");
+    input(outOfView, "#pick-pull-requests").click();
+    expect(shown(outOfView, "install-jump")).toBe(true);
   });
 });
