@@ -433,7 +433,7 @@ router can deliver a mark again without a second save. Once the follow
 stopped, a mark you put on later saves the thread again. Before and after each read of a capture
 or a saved thread, the trigger asks Slack, in the same gateway session, who
 the gateway reads as. When the gateway opens no
-session, or Slack names someone other than you, it reads nothing and logs
+session, or Slack names someone other than you, it keeps nothing and logs
 why. A thread your
 own app saved last does not update in `on`: the hub names it when it starts,
 and it updates again with `slack.sharedSource=off`. It goes on with these after another pairing took

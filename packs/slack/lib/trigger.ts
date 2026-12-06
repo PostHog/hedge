@@ -129,7 +129,9 @@ function keepSaved(state: State, key: string, { team, user, at }: Mark) {
   const saved = (state.saved ??= {});
   delete saved[key];
   saved[key] = { team, user, at: Number(at) * 1000 };
-  for (const old of Object.keys(saved).slice(0, -savedKept)) delete saved[old];
+  const held = new Set(Object.values(state.followed).flatMap((entry) => entry.marks ?? []));
+  const retired = Object.keys(saved).filter((mark) => !held.has(mark));
+  for (const old of retired.slice(0, Object.keys(saved).length - savedKept)) delete saved[old];
 }
 
 export async function handleTrigger(trigger: Trigger, deps: TriggerDeps): Promise<void> {
@@ -452,7 +454,7 @@ function followedBy(deps: TriggerDeps, was: Followed | undefined, from: Trigger 
   return { ...(markedTeam ? { markedTeam } : {}), ...(eventId ? { eventId } : {}), ...(startedAt ? { startedAt } : {}), ...(source ? { source } : {}), ...(hash ? { capturedHash: hash } : {}) };
 }
 
-const heldFor = (entry: Followed | undefined, from: Trigger | undefined) => (entry && from?.mark && ((entry.markedTeam ?? from.mark.team) !== from.mark.team || entry.markedBy !== from.mark.user) ? undefined : entry);
+const heldFor = (entry: Followed | undefined, from: Trigger | undefined) => (entry && from?.mark && (entry.markedTeam !== from.mark.team || entry.markedBy !== from.mark.user) ? undefined : entry);
 
 async function captureThread(channel: string, threadTs: string, capture: Capture, deps: TriggerDeps, wisprLook: WisprLook, from?: Trigger, read?: ThreadRead): Promise<Captured> {
   const key = `${channel}:${threadTs}`;
