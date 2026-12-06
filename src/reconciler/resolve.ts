@@ -284,6 +284,7 @@ function choosePacks(profile: Profile, sources: FetchedSource[]) {
   const unreachable = sources.filter((source) => "error" in source).map((source) => source.ref.name);
   const kept = keptPacks(profile);
   const carried = kept.filter((move) => !listed.includes(move.pack));
+  const ahead = kept.filter((move) => move.aheadWhenListed || !listed.includes(move.pack));
   const chosen = [...profile.packs, ...carried.map((item) => item.pack)];
   const packs: ResolvedPack[] = [];
   const order: Candidate[] = [];
@@ -299,7 +300,7 @@ function choosePacks(profile: Profile, sources: FetchedSource[]) {
       return false;
     }
     visiting.add(name);
-    for (const item of kept) if (item.by === name) visit(item.pack);
+    for (const item of ahead) if (item.by === name) visit(item.pack);
     const requires = candidate.manifest.requires ?? [];
     const missing = requires.filter((name) => name !== "base" && !chosen.includes(name) && !chosen.includes(packNamed(aliases, name)));
     const blocked = requires.filter((name) => !missing.includes(name) && !visit(packNamed(aliases, name)));
@@ -331,10 +332,10 @@ export const listedPack = (plan: Pick<Plan, "aliases">, name: string) => (plan.a
 
 export function keptPacks(profile: Pick<Profile, "packs" | "workflows">) {
   const moves = [
-    { pack: "mcp-gateway", by: "hub", kept: profile.workflows["mcp-gateway"] !== false },
-    { pack: "coder", by: "posthog", kept: true },
+    { pack: "mcp-gateway", by: "hub", kept: profile.workflows["mcp-gateway"] !== false, aheadWhenListed: false },
+    { pack: "coder", by: "posthog", kept: true, aheadWhenListed: true },
   ];
-  return moves.filter((move) => move.kept && profile.packs.includes(move.by)).map(({ pack, by }) => ({ pack, by }));
+  return moves.filter((move) => move.kept && profile.packs.includes(move.by)).map(({ pack, by, aheadWhenListed }) => ({ pack, by, aheadWhenListed }));
 }
 
 export const carriedPacks = (profile: Pick<Profile, "packs" | "workflows">, listed: string[]) => keptPacks(profile).filter((move) => !listed.includes(move.pack));
