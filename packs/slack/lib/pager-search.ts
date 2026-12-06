@@ -9,7 +9,6 @@ const searchTool = "slack_search_public_and_private";
 const kinds = [{ types: "public_channel", private: false }, { types: "private_channel,im,mpim", private: true }] as const;
 
 export class SearchFailure extends Error {}
-export class NoGatewayKey extends SearchFailure {}
 
 function unreadable(): never {
   throw new SearchFailure("Slack answered the mention search in a form the pager cannot read.");

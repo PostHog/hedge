@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { writePrivateFile } from "../../../src/files/private.ts";
-import { NoGatewayKey, SearchFailure, searchMentions, type Found, type SlackMcp } from "./pager-search.ts";
+import { SearchFailure, searchMentions, type Found, type SlackMcp } from "./pager-search.ts";
 
 export type SocketMention = { channel: string; ts: string; private?: true };
 export type ShadowDeps = {
@@ -67,7 +67,6 @@ export function mentionShadow(deps: ShadowDeps) {
       await keep(nowSeconds - overlap);
       report();
     } catch (error) {
-      if (error instanceof NoGatewayKey) return;
       const reason = (error as Error).message;
       try {
         deps.record({ kind: "shadow-failed", after, error: reason });
