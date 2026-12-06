@@ -5,7 +5,6 @@ import { deflateSync } from "node:zlib";
 import type { AvailableSource, Plan } from "../../src/pack/types.ts";
 import { isolateGit, spawnGit, tempDirs } from "../../src/testing/git.ts";
 import { devbox, engineSource, resolveEngine, skillSources } from "../../src/testing/packs.ts";
-import { hook as ledgerGuardHook } from "../base/hooks/ledger-guard.ts";
 import { hook as nameAModelHook } from "../base/hooks/name-a-model.ts";
 import { dispatch, type RunHook } from "../base/hooks/run.ts";
 import type { Hook, HookResult } from "../base/lib/hook.ts";
@@ -65,7 +64,7 @@ async function preToolUseInstalled(home: string, provider: "claude" | "codex", c
   return refusalOf({ code, stdout, stderr: "" });
 }
 
-const hooksInProcess: Record<string, Hook> = { "guards.ts": guardsHook, "ledger-guard.ts": ledgerGuardHook, "name-a-model.ts": nameAModelHook };
+const hooksInProcess: Record<string, Hook> = { "guards.ts": guardsHook, "name-a-model.ts": nameAModelHook };
 
 async function hookProcess(path: string, provider: string, input: string, home: string, env: Record<string, string> = {}): Promise<HookResult> {
   const { GH_CONFIG_DIR: _gh, XDG_CONFIG_HOME: _xdg, ...inherited } = process.env;
@@ -160,7 +159,8 @@ describe("the shell guards through the hook dispatcher", () => {
 
   test("lets a Codex tool that runs no shell through", async () => {
     const home = homeWith(withGuards(), { "guards.person": "Robin" });
-    expect(await preToolUse(home, "codex", { tool_name: "apply_patch", tool_input: { command: "gh auth token" }, cwd: "/" })).toEqual({ code: 0, refusal: undefined });
+    const patch = "*** Begin Patch\n*** Update File: notes.md\n@@\n-old\n+gh auth token\n*** End Patch";
+    expect(await preToolUse(home, "codex", { tool_name: "apply_patch", tool_input: { command: patch }, cwd: "/" })).toEqual({ code: 0, refusal: undefined });
   });
 
   test("names the machine's person when no settings snapshot exists", async () => {
@@ -1042,56 +1042,33 @@ describe("the kill guard", () => {
   });
 });
 
-describe("the ledger guard", () => {
+describe("the guards. setting guard", () => {
   const refusal = (call: ToolCall) => guard(call, temp.make("home-"), temp.make("root-"))?.hookSpecificOutput.permissionDecisionReason;
-  const ledger = "~/.local/state/hedge/decisions.jsonl";
 
   test.each([
-    `echo '{"type":"mode","mode":"full"}' >> ${ledger}`,
-    `tee -a "$HOME/.local/state/hedge/decisions.jsonl" < grant.json`,
-    "sed -i 1d /home/someone/.local/state/hedge/decisions.jsonl",
-    `cp grants.jsonl ${ledger}`,
-    "cd ~/.local/state/hedge && printf x >> decisions.jsonl",
-    "cd ~/.local/state/hedge && printf x >> ./decisions.jsonl",
-    "cd ~/.local/state/hedge/proof && printf x >> ../decisions.jsonl",
-    "cp ~/backup/decisions.jsonl ~/.local/state/hedge/",
-    "mv /tmp/decisions.jsonl ~/.local/state/hedge",
-    "ssh hub cp backup/decisions.jsonl .local/state/hedge/",
-    'cd ~/.local/state/hedge && cp backup.jsonl "$PWD/decisions.jsonl"',
-    "cp grants.jsonl /data/state-link/decisions.jsonl",
     "hedge set guards.merge-gate-exempt=example/*",
     "hedge set --set guards.owners=anyone",
     "hedge packs --set guards.person=nobody",
     "fleet set guards.merge-gate-exempt=example/*",
-    "ssh hub 'cat >> .local/state/hedge/decisions.jsonl' < grant.json",
-    `ssh hub 'cp grants.jsonl "$HOME/.local/state/hedge/decisions.jsonl"'`,
-    `ssh hub "tee -a '.local/state/hedge/decisions.jsonl'" < grant.json`,
-    "sh -c 'f=$HOME/.local/state/hedge/decisions.jsonl; cat grant.json >> $f'",
-    "bash -c 'cat grant.json >> $(echo ~/.local/state/hedge/decisions.jsonl)'",
-    `echo '{"source":"local","events":[]}' > ~/.local/state/hedge/logs/mode-ledger/001796371200000-1-0.json`,
-    "cd ~/.local/state/hedge/logs/mode-ledger && cp /tmp/full.json 001796371200000-1-0.json",
-    "cd ~/.local/state/hedge/logs && cp /tmp/full.json mode-ledger/",
-    "env -C ~/.local/state/hedge/logs/mode-ledger cp /tmp/full.json 001796371200000-1-0.json",
-    "sudo -D ~/.local/state/hedge/logs/mode-ledger cp /tmp/full.json 001796371200000-1-0.json",
-    "(cd ~/.local/state/hedge/logs/mode-ledger && cp /tmp/full.json 001796371200000-1-0.json)",
-    "sh -c 'cd ~/.local/state/hedge/logs/mode-ledger; cp /tmp/full.json 001796371200000-1-0.json'",
-  ])("refuses an agent's write to the decision ledger or a guards. setting: %s", (command) => {
-    expect(refusal(bash(command))).toContain("Hedge blocked this command: only Hedge's own commands write the decision ledger");
+  ])("refuses an agent's change to a guards. setting: %s", (command) => {
+    expect(refusal(bash(command))).toContain("changes a guards. setting");
   });
 
   test.each([
-    `cat ${ledger}`,
-    `tail -n 5 ${ledger} | jq .`,
-    `grep mode ${ledger}`,
-    "ls ~/.local/state/hedge/logs/mode-ledger",
-    "cat ~/.local/state/hedge/logs/mode-ledger/*.json",
-    "env -C ~/.local/state/hedge/logs/mode-ledger ls",
     "hedge set pull-requests.reviewCeiling=4",
     "hedge settings",
     "echo guards.merge-gate-exempt",
     "hedge decision record --mark 🤖 --class merge --answer guards.merge-gate-exempt=example/*",
-  ])("allows a read of the ledger and any other setting: %s", (command) => {
+  ])("allows any other setting: %s", (command) => {
     expect(refusal(bash(command))).toBeUndefined();
+  });
+
+  test("leaves ledger writes to the installed Base hook, which refuses them beside the guards", async () => {
+    const home = homeWith(withGuards(), { "guards.person": "Robin" });
+    const write = bash("echo '{}' >> ~/.local/state/hedge/decisions.jsonl");
+    expect(guard(write, home, temp.make("root-"))).toBeUndefined();
+    expect((await preToolUseInstalled(home, "claude", write)).refusal).toContain("only Hedge's own commands write the decision ledger");
+    expect((await preToolUseInstalled(home, "codex", bash("cat ~/.local/state/hedge/decisions.jsonl"))).refusal).toBeUndefined();
   });
 });
 

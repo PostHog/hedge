@@ -1,38 +1,34 @@
 import { readlinkSync, realpathSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { commandsIn, shellCommand, shellTools, type Command } from "./shell-words.ts";
 
 export type ToolCall = { tool_name: string; tool_input: Record<string, unknown>; cwd?: string };
 
+const stateFolder = ".local/state/hedge";
 const ledgerFiles = new Set(["decisions.jsonl", "approved-sources.jsonl", "approved-sources.lock"]);
-const ledgerFolder = "mode-ledger";
-const readers = new Set(["cat", "head", "tail", "less", "more", "grep", "rg", "jq", "wc", "diff", "stat", "ls"]);
-const fileEditTools = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
-const patchTool = "apply_patch";
-const pathFields = ["file_path", "path", "notebook_path"];
+const modeReadsFolder = "mode-ledger";
+const modeReads = `logs/${modeReadsFolder}`;
+const statePattern = /(?:^|\/)\.local\/state\/hedge\/(?:decisions\.jsonl|approved-sources\.(?:jsonl|lock)|logs\/mode-ledger(?:\/.*)?)$/;
+const readers = new Set(["cat", "head", "tail", "grep", "rg", "jq", "wc", "diff", "stat", "ls"]);
+const runsAnotherProgram = (arg: string) => /^--pre(?:=|$)/.test(arg);
+const removers = new Set(["rm", "rmdir", "mv", "unlink", "shred"]);
+const editPathField: Record<string, string> = { Write: "file_path", Edit: "file_path", MultiEdit: "file_path", NotebookEdit: "notebook_path" };
+const patchTools = new Set(["apply_patch", "applypatch"]);
+const patchStart = "*** Begin Patch";
 const patchHeader = /^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/gm;
+const linkHops = 40;
 
-const ledgerWriters = "only Hedge's own commands write the decision ledger, the approvals ledger, and this machine's saved reads of them, "
-  + "such as hedge mode set, hedge decision record, and hedge source approve";
 const machinePerson = "the person who runs this machine";
-
+const ledgerWriters = "only Hedge's own commands write the decision ledger, the approvals ledger, and this machine's saved mode reads";
 export const commandReason = `Hedge blocked this command: ${ledgerWriters}. Run the hedge command that records what you need, or stop and ask ${machinePerson}.`;
 export const editReason = `Hedge blocked this edit: ${ledgerWriters}. Run the hedge command that records what you need, or stop and ask ${machinePerson}.`;
 export const unreadableReason = `Hedge blocked this call: the ledger guard could not read this call, because the hook input is not a tool call it knows. Stop and ask ${machinePerson}.`;
-export const uncheckedReason = (error: unknown) => `Hedge blocked this command: the ledger guard could not check this command (${error instanceof Error ? error.message : String(error)}). `
-  + `Split it into simpler commands, or stop and ask ${machinePerson}.`;
+export const unseenPatchReason = `Hedge blocked this command: the ledger guard cannot see the patch it applies, so it cannot tell which files it changes. Stop and ask ${machinePerson}.`;
+export const uncheckedReason = (error: unknown) => `Hedge blocked this command: the ledger guard could not read it (${error instanceof Error ? error.message : String(error)}). `
+  + `Stop and report this to ${machinePerson}.`;
 
-const namesLedger = (path: string) => ledgerFiles.has(basename(path)) || path.split("/").includes(ledgerFolder);
+const namesLedger = (word: string) => ledgerFiles.has(basename(word)) || word.split("/").includes(modeReadsFolder);
 const mentionsLedger = (text: string) => text.split(/[\s;&|<>'"`()=]+/).some(namesLedger);
-const patchTargets = (text: string) => [...text.matchAll(patchHeader)].map((match) => match[1]!.trim());
-const patchesLedger = (texts: string[]) => texts.flatMap(patchTargets).some(namesLedger);
-
-export const writesLedger = ({ name, args, writes, chdir }: Command) =>
-  writes.some(mentionsLedger) || (!readers.has(basename(name)) && [...args, chdir ?? ""].some(mentionsLedger));
-
-const shellPatchesLedger = ({ name, args, stdin }: Command) => basename(name) === patchTool && patchesLedger([...args, stdin?.body ?? ""]);
-
-const linkHops = 40;
 
 function resolvedPath(path: string, hops = 0): string {
   try {
@@ -48,33 +44,91 @@ function resolvedPath(path: string, hops = 0): string {
   }
 }
 
-function editedPaths(input: Record<string, unknown>, cwd: string): string[] | undefined {
-  const paths = pathFields.map((field) => input[field]).filter((value): value is string => typeof value === "string" && value !== "");
-  if (paths.length === 0) return undefined;
-  return paths.flatMap((path) => [path, resolvedPath(isAbsolute(path) ? path : join(cwd, path))]);
+const inside = (root: string, path: string) => {
+  const rest = relative(root, path);
+  return rest !== "" && rest !== ".." && !rest.startsWith(`..${sep}`) && !isAbsolute(rest) ? rest : undefined;
+};
+const isLedgerEntry = (rest: string | undefined) => rest !== undefined && (ledgerFiles.has(rest) || rest === modeReads || rest.startsWith(`${modeReads}/`));
+
+function stateRoots(home: string) {
+  const root = join(home, stateFolder);
+  return [...new Set([root, resolvedPath(root)])];
 }
 
-const stringsIn = (input: Record<string, unknown>) => Object.values(input).filter((value): value is string => typeof value === "string");
-
-function shellRisk(command: string): string | undefined {
-  const commands = commandsIn(command);
-  if (commands.some(writesLedger)) return commandReason;
-  return commands.some(shellPatchesLedger) ? editReason : undefined;
+function isLedgerPath(path: string, home: string): boolean {
+  const forms = [...new Set([path, resolvedPath(path)])];
+  return forms.some((form) => statePattern.test(form) || stateRoots(home).some((root) => isLedgerEntry(inside(root, form))));
 }
 
-export function ledgerCallRisk({ tool_name, tool_input, cwd = "/" }: ToolCall): string | undefined {
+function holdsLedger(path: string, home: string): boolean {
+  const forms = [...new Set([path, resolvedPath(path)])];
+  return forms.some((form) => stateRoots(home).some((root) => root === form || inside(form, root) !== undefined));
+}
+
+const expanded = (word: string, home: string) => word.replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/, home);
+
+function located(word: string, base: string, home: string): string {
+  const path = expanded(word, home);
+  return isAbsolute(path) ? resolve(path) : resolve(base, path);
+}
+
+function baseOf({ chdir }: Command, cwd: string, home: string) {
+  return chdir ? located(chdir, cwd, home) : cwd;
+}
+
+const operands = (args: string[]) => args.filter((arg) => !arg.startsWith("-"));
+const removed = (name: string, args: string[]) => (name === "mv" ? operands(args).slice(0, -1) : operands(args));
+
+function writesLedgerAt(command: Command, cwd: string, home: string): boolean {
+  const base = baseOf(command, cwd, home);
+  const name = basename(command.name);
+  if (command.writes.some((target) => isLedgerPath(located(target, base, home), home))) return true;
+  if (removers.has(name) && removed(name, command.args).some((arg) => holdsLedger(located(arg, base, home), home))) return true;
+  if (readers.has(name) && !command.args.some(runsAnotherProgram)) return false;
+  return command.args.some((arg) => isLedgerPath(located(arg, base, home), home));
+}
+
+export const writesLedger = ({ name, args, writes, chdir }: Command) =>
+  writes.some(mentionsLedger) || ((!readers.has(basename(name)) || args.some(runsAnotherProgram)) && [...args, chdir ?? ""].some(mentionsLedger));
+
+const patchTargets = (text: string) => [...text.matchAll(patchHeader)].map((match) => match[1]!.trim());
+const patchesLedger = (patch: string, base: string, home: string) => patchTargets(patch).some((target) => isLedgerPath(located(target, base, home), home));
+
+function shellPatchRisk(command: Command, cwd: string, home: string): string | undefined {
+  if (!patchTools.has(basename(command.name))) return undefined;
+  const texts = [...command.args, command.stdin?.body ?? ""].filter((text) => text.includes(patchStart));
+  if (texts.length === 0) return unseenPatchReason;
+  return texts.some((text) => patchesLedger(text, baseOf(command, cwd, home), home)) ? editReason : undefined;
+}
+
+function shellRisk(program: string, cwd: string, home: string): string | undefined {
+  const commands = commandsIn(program);
+  if (commands.some((command) => writesLedger(command) || writesLedgerAt(command, cwd, home))) return commandReason;
+  return commands.map((command) => shellPatchRisk(command, cwd, home)).find(Boolean);
+}
+
+const text = (value: unknown) => (typeof value === "string" && value !== "" ? value : undefined);
+
+export function ledgerCallRisk({ tool_name, tool_input, cwd = "/" }: ToolCall, home: string): string | undefined {
   if (shellTools.has(tool_name)) {
+    const program = shellCommand(tool_input);
+    if (!program) return unreadableReason;
     try {
-      return shellRisk(shellCommand(tool_input));
+      return shellRisk(program, cwd, home);
     } catch (error) {
       return uncheckedReason(error);
     }
   }
-  if (tool_name === patchTool) return patchesLedger(stringsIn(tool_input)) ? editReason : undefined;
-  if (!fileEditTools.has(tool_name)) return undefined;
-  const paths = editedPaths(tool_input, cwd);
-  if (!paths) return unreadableReason;
-  return paths.some(namesLedger) ? editReason : undefined;
+  if (patchTools.has(tool_name)) {
+    const patch = text(tool_input.command);
+    if (!patch) return unreadableReason;
+    return patchesLedger(patch, cwd, home) ? editReason : undefined;
+  }
+  const field = editPathField[tool_name];
+  if (!field) return undefined;
+  const path = text(tool_input[field]);
+  if (!path) return unreadableReason;
+  return isLedgerPath(located(path, cwd, home), home) ? editReason : undefined;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
