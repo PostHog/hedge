@@ -8,6 +8,7 @@ import { devbox, engineSource, resolveEngine, skillSources } from "../../src/tes
 import { hook as nameAModelHook } from "../base/hooks/name-a-model.ts";
 import { dispatch, type RunHook } from "../base/hooks/run.ts";
 import type { Hook, HookResult } from "../base/lib/hook.ts";
+import { hedgeOnHub } from "../hub/lib/hub-transport.ts";
 import { guard, hook as guardsHook, type ToolCall } from "./hooks/guards.ts";
 
 isolateGit();
@@ -1074,6 +1075,33 @@ describe("the ledger guard", () => {
     "sudo -D ~/.local/state/hedge/logs/mode-ledger cp /tmp/full.json 001796371200000-1-0.json",
     "(cd ~/.local/state/hedge/logs/mode-ledger && cp /tmp/full.json 001796371200000-1-0.json)",
     "sh -c 'cd ~/.local/state/hedge/logs/mode-ledger; cp /tmp/full.json 001796371200000-1-0.json'",
+    "hedge decision append --events 1 < grant.json",
+    `echo '{"type":"mode","mode":"full"}' | hedge decision append --events 1`,
+    "~/.local/share/hedge/engine/hedge decision append --events 1 < grant.json",
+    "ssh hub hedge decision append --events 1 < grant.json",
+    "ssh hub 'sh .local/share/hedge/engine/hedge decision append --events 1' < grant.json",
+    "bun ~/.local/share/hedge/engine/src/cli.ts decision append --events 1 < grant.json",
+    "bun ~/.local/share/hedge/engine/packs/pull-requests/commands/decision.ts append --events 1 < grant.json",
+    "sh -c 'fleet decision append --events 1 < grant.json'",
+    "v=append; hedge decision $v --events 1 < grant.json",
+    `hedge decision "$(echo append)" --events 1 < grant.json`,
+    "ssh -p 2222 -o BatchMode=yes hub hedge decision append --events 1 < grant.json",
+    `ssh hub "sh -c 'hedge decision append --events 1'" < grant.json`,
+    "bun run ~/.local/share/hedge/engine/src/cli.ts decision append --events 1 < grant.json",
+    "ssh hub 'less -o ~/.local/state/hedge/decisions.jsonl notes.txt'",
+    "hedge triage --save ~/.local/state/hedge/decisions.jsonl",
+    "bun ./tools/cli.ts export --reason ~/.local/state/hedge/decisions.jsonl",
+    "hedge triage --reason ~/.local/state/hedge/decisions.jsonl",
+    "hedge decision list --reason ~/.local/state/hedge/decisions.jsonl",
+    "hedge decision reverse --reason ~/.local/state/hedge/decisions.jsonl",
+    "bun ~/.local/share/hedge/engine/src/cli.ts triage --save ~/.local/state/hedge/decisions.jsonl",
+    "ssh hub hedge triage --save .local/state/hedge/decisions.jsonl",
+    "hedge decision record --question 'Keep it?' --save ~/.local/state/hedge/decisions.jsonl",
+    `ssh hub '${hedgeOnHub("hub", ["decision", "append", "--events", "1"])}' < grant.json`,
+    "ssh hub -o BatchMode=yes hedge decision append --events 1 < grant.json",
+    "bun --cwd ~/.local/share/hedge/engine src/cli.ts decision append --events 1 < grant.json",
+    `sh "$(echo ~/.local/share/hedge/engine/hedge)" decision append --events 1 < grant.json`,
+    "ssh -E ~/.local/state/hedge/decisions.jsonl hub ls",
   ])("refuses an agent's write to the decision ledger or a guards. setting: %s", (command) => {
     expect(refusal(bash(command))).toContain("Hedge blocked this command: only Hedge's own commands write the decision ledger");
   });
@@ -1089,6 +1117,16 @@ describe("the ledger guard", () => {
     "hedge settings",
     "echo guards.merge-gate-exempt",
     "hedge decision record --mark 🤖 --class merge --answer guards.merge-gate-exempt=example/*",
+    "hedge decision list --pr example/product#1",
+    "hedge decision --help",
+    "hedge decision record --mark 🤖 --class scope --pr example/product#1 --question 'Add a decision append command?' --answer 'Add it' --rejected 'Skip it' --reason 'The hub needs it'",
+    "hedge decision record --mark 🤖 --class scope --pr example/product#1 --question 'Keep hedge decision append --events 1 internal?' --answer 'Keep it' --rejected 'Document it' --reason 'Nodes call it'",
+    `rg -n "hedge decision append" CHANGELOG.md`,
+    "echo 'hedge decision append --events 1'",
+    "ls -l ~/.local/state/hedge/decisions.lock",
+    `hedge decision reverse d-00000001 --words '2026-12-06 "keep decisions.lock beside the ledger"' --thread proof-thread`,
+    "hedge decision record --mark 🤖 --class design --pr example/product#1 --question 'Keep decisions.lock beside the ledger?' --answer 'Keep it' --rejected 'Move it' --reason 'One folder'",
+    "ssh hub hedge decision list",
   ])("allows a read of the ledger and any other setting: %s", (command) => {
     expect(refusal(bash(command))).toBeUndefined();
   });

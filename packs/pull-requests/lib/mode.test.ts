@@ -9,6 +9,7 @@ import { ledgerPath, localLedger, type Env, type LedgerEvent, type ModeGrant, ty
 import { modeCommand, type ModeContext } from "./mode-cli.ts";
 import { chainOf, commandModes, grantedBy, grantOf, lineage, modeQuestion, t3Threads, threadMode } from "./mode.ts";
 import type { ThreadWord } from "./proof-answers.ts";
+import { withFakeEngine } from "./proof-testing.ts";
 
 const disclosure = "Full merges pull requests in every repository this scope covers on its own, also where a repository wants your approval for each one.";
 
@@ -136,7 +137,7 @@ describe("the mode of a proof or decision command", () => {
 });
 
 const racingHub = (landsFirst: LedgerEvent): Ssh => {
-  const hub = temp.make("mode-hub-");
+  const hub = withFakeEngine(temp.make("mode-hub-"));
   let landed = false;
   return async (_alias, command, input) => {
     if (input !== undefined && !landed) {
@@ -477,7 +478,7 @@ describe("hedge mode", () => {
   test("a repository answer the ledger holds prints its mode when the hub drops after the read-back", async () => {
     const printed: string[] = [];
     const run = context([card("mode full", `Which mode should repository \`own/tools\` run in? ${disclosure}`, "late")], threads, printed);
-    const remote = temp.make("hub-home-");
+    const remote = withFakeEngine(temp.make("hub-home-"));
     let appended = false;
     let reads = 0;
     const hub: ModeContext = {
@@ -599,7 +600,7 @@ describe("hedge mode", () => {
     const repoRow = (mode: string, at: string, message: string) => ({ type: "mode", mode, repo: "own/strict", words: `2026-11-27 "mode ${mode}"`, thread: "conductor", message, machine: "box", at });
     type Held = { run: () => SshResult; answer: (result: SshResult) => void };
     const fakeHub = () => {
-      const home = temp.make("mode-hub-");
+      const home = withFakeEngine(temp.make("mode-hub-"));
       const run = (command: string, input?: string): SshResult => {
         const ran = Bun.spawnSync(["sh", "-c", command], { env: { HOME: home, PATH: process.env.PATH }, stdin: input === undefined ? "ignore" : Buffer.from(input) });
         return { code: ran.exitCode, stdout: ran.stdout.toString(), stderr: ran.stderr.toString() };

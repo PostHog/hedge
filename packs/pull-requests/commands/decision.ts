@@ -5,6 +5,7 @@ try {
   const home = Bun.env.HOME ?? homedir();
   process.exitCode = await decisionCommand(Bun.argv.slice(2), { home, cwd: process.cwd(), env: Bun.env, print: (text) => console.log(text) });
 } catch (error) {
-  console.error(Bun.env.HEDGE_DEBUG ? (error as Error).stack : `hedge: ${(error as Error).message}`);
+  console.error(`hedge: ${(error as Error).message}`);
+  if (Bun.env.HEDGE_DEBUG) console.error((error as Error).stack);
   process.exitCode = 1;
 }
