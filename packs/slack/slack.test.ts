@@ -1683,7 +1683,7 @@ describe("the reply waits for the title T3 writes", () => {
     const fixture = (name: string) => Bun.file(join(repoRoot, "src/integrations/t3/fixtures", name)).json();
     const [generating, generated] = [await fixture("title-generating.json"), await fixture("title-generated.json")];
     let elapsed = () => 0;
-    const t3 = await startT3Stub({ shell: { projects: [], threads: [] }, rpc: (tag) => (tag === "orchestration.getThreadProjection" ? (elapsed() >= 55_000 ? generated : generating) : undefined) });
+    const t3 = await startT3Stub({ shell: { projects: [], threads: [] }, rpc: (tag, payload) => (tag === "orchestration.getThreadProjection" && (payload as { threadId: string }).threadId === "T1" ? (elapsed() >= 55_000 ? generated : generating) : undefined) });
     stops.push(() => t3.stop());
     const rig = waitRig((id, waitMs) => t3Threads(models, { home: t3.home }, { now: () => 1_700_000_000_000 + rig.elapsed(), sleep: (ms) => rig.later(ms) }).title({ id, waitMs }));
     elapsed = rig.elapsed;
