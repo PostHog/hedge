@@ -91,19 +91,25 @@ describe("site analytics", () => {
 
   test("every Get started link sends get_started_clicked with the place it sits in, and no other link sends an event", () => {
     const places = new Set<string>();
+    const isGetStarted = (link: Element) => /^(No Hedge yet\? )?Get started$/.test(link.textContent!.trim());
+    const pressed = (window: Window, index: number) => {
+      const link = window.document.querySelectorAll("a")[index]!;
+      const before = captures(window).length;
+      press(window, link);
+      return { text: link.textContent!.trim(), at: window.location.origin + window.location.pathname, sent: captures(window).slice(before) };
+    };
     for (const [path] of pages()) {
       const window = visit(path);
-      for (const link of window.document.querySelectorAll("a")) {
-        const before = captures(window).length;
-        press(window, link);
-        const sent = captures(window).slice(before);
-        const getStarted = /^(No Hedge yet\? )?Get started$/.test(link.textContent!.trim());
-        expect([path, link.textContent!.trim(), sent.length]).toEqual([path, link.textContent!.trim(), getStarted ? 1 : 0]);
-        if (!getStarted) continue;
+      const url = window.location.origin + window.location.pathname;
+      [...window.document.querySelectorAll("a")].forEach((link, index) => {
+        const getStarted = isGetStarted(link as unknown as Element);
+        const { text, at, sent } = pressed(getStarted ? visit(path) : window, index);
+        expect([path, text, at, sent.length]).toEqual([path, text, url, getStarted ? 1 : 0]);
+        if (!getStarted) return;
         const [, event, properties, options] = sent[0] as [string, string, { place: string }, unknown];
         expect([path, event, options]).toEqual([path, "get_started_clicked", { send_instantly: true }]);
         places.add(properties.place);
-      }
+      });
     }
     expect([...places].toSorted()).toEqual(["footer", "header", "hero", "packs"]);
   });
