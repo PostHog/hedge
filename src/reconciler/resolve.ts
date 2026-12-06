@@ -334,8 +334,9 @@ function packsToAdd(plan: Plan, manifests: PackManifest[]) {
   const taken = new Set(plan.workflows.map((workflow) => workflow.id));
   for (const state of plan.workflows) {
     const adds = (state.needs ?? []).filter((need) => !plan.workflows.some((workflow) => workflow.id === need)).flatMap((workflow) => {
-      const packs = manifests.filter((manifest) => manifest.workflows?.some((each) => each.id === workflow) && !manifest.workflows.some((each) => taken.has(each.id))).map((manifest) => manifest.name);
-      return packs.length && !packs.some((pack) => listed.has(pack)) ? [{ workflow, packs }] : [];
+      const providers = manifests.filter((manifest) => manifest.workflows?.some((each) => each.id === workflow));
+      const packs = providers.filter((manifest) => !manifest.workflows!.some((each) => taken.has(each.id))).map((manifest) => manifest.name);
+      return packs.length && !providers.some((manifest) => listed.has(manifest.name)) ? [{ workflow, packs }] : [];
     });
     if (adds.length) state.adds = adds;
   }

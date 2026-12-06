@@ -775,6 +775,14 @@ describe("resolve", () => {
     expect(plan({ packs: ["top"], workflows: { pager: true } }, mac, [engine, top, first, clashing]).workflows.find((each) => each.id === "pager")?.adds).toEqual([{ workflow: "bridge", packs: ["bridge-a"] }]);
   });
 
+  test("names no pack to add while a listed provider waits for a pack it requires, also when that provider clashes with another listed pack", () => {
+    const flow = (id: string, requires: string[]) => ({ id, name: id, sentence: `${id}.`, default: true, requires });
+    const top = withPack({ schema: 1, name: "top", summary: "Top.", workflows: [flow("pager", ["bridge"]), flow("status", [])] });
+    const first = withPack({ schema: 1, name: "bridge-a", summary: "A.", workflows: [flow("bridge", [])] });
+    const listed = withPack({ schema: 1, name: "bridge-b", summary: "B.", requires: ["absent"], workflows: [flow("bridge", []), flow("status", [])] });
+    expect(plan({ packs: ["top", "bridge-b"], workflows: { pager: true } }, mac, [engine, top, first, listed]).workflows.find((each) => each.id === "pager")?.adds).toBeUndefined();
+  });
+
   test("a workflow that yields stays off while a workflow it yields to is on, and comes back when that one is off or needs a workflow that is off", () => {
     const flow = (id: string, fields: { requires?: string[]; yields?: string[] }) => ({ id, name: id, sentence: `${id}.`, default: true, ...fields });
     const pair = withPack({ schema: 1, name: "pair", summary: "Pair.", workflows: [flow("direct", { yields: ["routed"] }), flow("after-direct", { requires: ["direct"] }), flow("routed", { requires: ["base-route"] }), flow("base-route", {})] });
