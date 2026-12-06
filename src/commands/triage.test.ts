@@ -1475,7 +1475,7 @@ describe("a newcomer on Hedge's defaults whose setup made a profile, answered it
     }
   });
 
-  test("refuses the public route when the profile checkout's origin is not on github.com, not Hedge's default profile repo, only an enclosing checkout's, only a Git hook's repository's, only a rewritten URL, or gone with an origin in the global Git config", async () => {
+  test("refuses the public route when the profile checkout's origin is not on github.com, not Hedge's default profile repo, only an enclosing checkout's, only a Git hook's repository's, only a rewritten URL, one of two fetch URLs, or gone with an origin in the global Git config", async () => {
     const { home, profileDir } = await setUp();
     for (const origin of ["https://notgithub.com/nora/nora-hedge.git", "https://git.example.org/github.com/nora/nora-hedge.git", "https://github.com/nora/nora-hedge/"]) {
       git(profileDir, "remote", "set-url", "origin", origin);
@@ -1489,6 +1489,14 @@ describe("a newcomer on Hedge's defaults whose setup made a profile, answered it
     expect(rewritten.opened).toEqual([]);
     expect(rewritten.output).toContain(refusal);
     git(profileDir, "config", "--remove-section", "url.https://github.com/");
+    git(profileDir, "remote", "set-url", "origin", "https://github.com/acme/team-pack.git");
+    git(profileDir, "config", "--add", "remote.origin.url", "https://github.com/nora/nora-hedge.git");
+    expect(git(profileDir, "config", "--get", "remote.origin.url")).toBe("https://github.com/nora/nora-hedge.git");
+    const twoUrls = await triageOn(home, ["--send"], [], {}, undefined, undefined, realOrigin);
+    expect(twoUrls.opened).toEqual([]);
+    expect(twoUrls.output).toContain(refusal);
+    git(profileDir, "config", "--unset-all", "remote.origin.url");
+    git(profileDir, "config", "remote.origin.url", "https://github.com/nora/nora-hedge.git");
     git(profileDir, "remote", "set-url", "origin", "https://github.com/nora/team-pack.git");
     writeFileSync(join(logs(home), "setup.log"), readFileSync(join(logs(home), "setup.log"), "utf8").replaceAll("nora/nora-hedge", "nora/team-pack"));
     const renamed = await triageOn(home, ["--send"], [], {}, undefined, undefined, realOrigin);
