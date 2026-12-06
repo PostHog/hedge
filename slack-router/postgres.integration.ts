@@ -65,7 +65,8 @@ type Leg = { upstream?: Socket<Leg>; queued: Uint8Array[]; replies: Buffer; cut?
 type Cut = { tag: string; how: "drop" | "hold" };
 async function startConnectionDropper() {
   const target = new URL(databaseUrl);
-  if (!["127.0.0.1", "localhost", "[::1]"].includes(target.hostname)) throw new Error("the connection-loss tests need TEST_DATABASE_URL on this machine, since their proxy speaks plain text");
+  const loopback = new Map([["127.0.0.1", "127.0.0.1"], ["[::1]", "::1"]]).get(target.hostname);
+  if (!loopback) throw new Error("the connection-loss tests need TEST_DATABASE_URL at 127.0.0.1 or [::1], since their proxy speaks plain text");
   const legs = new Set<Socket<Leg>>();
   const upstreams = new Set<Socket<Leg>>();
   let armed: Cut | undefined;
@@ -94,7 +95,7 @@ async function startConnectionDropper() {
         legs.add(client);
         client.data = { queued: [], replies: Buffer.alloc(0), held: [] };
         const upstream = await Bun.connect<Leg>({
-          hostname: target.hostname,
+          hostname: loopback,
           port: Number(target.port || 5432),
           socket: { data: (_, chunk) => relay(client, chunk), close: () => void client.end(), error: () => void client.end() },
         });
@@ -411,13 +412,14 @@ describe("reconnects that race", () => {
     expect(await storedGenerations()).toEqual([2]);
   });
 
-  test("a claim that runs out of its 5 seconds and then loses its connection while its insert still runs counts one store failure, keeps its cleanup for 5 more seconds, until the insert can no longer commit, and the newer hub's claim is retryable until then", async () => {
+  test("a claim that runs out of its 5 seconds and then loses its connection while its insert still runs counts one store failure, keeps its cleanup for 5 more seconds, until the insert can no longer commit, through a sweep, and the newer hub's claim is retryable until then", async () => {
     const dropper = await startConnectionDropper();
     const one = await router(undefined, dropper.url);
     const older = await connectPairedHub(one, { ...person, generation: 1 });
     const event = reactionAdded(person.team, person.user);
     await one.slack.send(event);
     await older.hub.nextOf("event");
+    one.clock.advance(54_000);
     await holdMarkInserts();
     const newer = await holdingMarkInserts(async () => {
       older.hub.claim(event.event_id);
@@ -430,6 +432,8 @@ describe("reconnects that race", () => {
       expect(await hub.next()).toMatchObject({ type: "event", id: event.event_id });
       hub.claim(event.event_id);
       expect(await hub.next()).toEqual({ type: "claimed", id: event.event_id, granted: false, retryable: true });
+      one.clock.advance(2_000);
+      await new Promise((resume) => setImmediate(resume));
       return hub;
     });
     await until(async () => (await admin`SELECT id FROM marks`).length === 1);
@@ -479,7 +483,7 @@ describe("reconnects that race", () => {
     expect(await hub.next()).toEqual({ type: "claimed", id, granted: false });
   });
 
-  test("a cleanup the router still owes expires with its mark after 25 hours", async () => {
+  test("a cleanup the router still owes stays owed past 25 hours until a delete of its mark succeeds", async () => {
     const dropper = await startConnectionDropper();
     const one = await router(undefined, dropper.url);
     const { hub } = await connectPairedHub(one, { ...person, writes: true });
@@ -492,7 +496,55 @@ describe("reconnects that race", () => {
     await refuseEveryDelete();
     one.clock.advance(25 * 60 * 60_000 + 60_000);
     hub.claim(event.event_id);
-    expect(await hub.nextOf("claimed")).toEqual({ type: "claimed", id: event.event_id, granted: false });
+    expect(await hub.nextOf("claimed")).toEqual({ type: "claimed", id: event.event_id, granted: false, retryable: true });
+    await admin`DROP TRIGGER refuse_every_delete ON marks`;
+    await one.slack.send(event);
+    await hub.nextOf("event");
+    hub.claim(event.event_id);
+    expect(await hub.nextOf("claimed")).toEqual({ type: "claimed", id: event.event_id, granted: true });
+  });
+
+  test("a cleanup the router owes runs again on the next sweep, so the mark goes without another claim of the event", async () => {
+    const dropper = await startConnectionDropper();
+    const one = await router(undefined, dropper.url);
+    const { hub } = await connectPairedHub(one, { ...person, writes: true });
+    const event = reactionAdded(person.team, person.user);
+    await one.slack.send(event);
+    await hub.nextOf("event");
+    dropper.dropAfterCommitOf("INSERT 0 1");
+    hub.claim(event.event_id);
+    expect(await hub.next()).toEqual({ type: "claimed", id: event.event_id, granted: false, retryable: true });
+    expect(await admin`SELECT id FROM marks`).toEqual([{ id: event.event_id }]);
+    one.clock.advance(60_000);
+    await until(async () => (await admin`SELECT id FROM marks`).length === 0);
+  });
+
+  test("a brief forward clock jump past an owed cleanup's 25 hours does not forget it while its mark is still stored, so Slack's next retry is granted", async () => {
+    const dropper = await startConnectionDropper();
+    const one = await router(undefined, dropper.url);
+    const older = await connectPairedHub(one, { ...person, generation: 1, writes: true });
+    const event = reactionAdded(person.team, person.user);
+    await one.slack.send(event);
+    await older.hub.nextOf("event");
+    dropper.dropAfterCommitOf("INSERT 0 1");
+    older.hub.claim(event.event_id);
+    expect(await older.hub.next()).toEqual({ type: "claimed", id: event.event_id, granted: false, retryable: true });
+    one.clock.advance(5_000);
+    const newerKeys = await createHubKeys();
+    const newer = await TestHub.connect(one.router.url, newerKeys);
+    expect(await newer.reconnect(credentialFor(one, newerKeys, 2), { writes: true })).toEqual({ type: "ready", claims: true });
+    expect(await newer.nextOf("event")).toMatchObject({ type: "event", id: event.event_id });
+    await refuseEveryDelete();
+    const jump = 25 * 60 * 60_000 + 60_000;
+    one.clock.time += jump;
+    one.clock.advance(60_000);
+    await new Promise((resume) => setImmediate(resume));
+    one.clock.time -= jump;
+    await admin`DROP TRIGGER refuse_every_delete ON marks`;
+    await one.slack.send(event);
+    await newer.nextOf("event");
+    newer.claim(event.event_id);
+    expect(await newer.nextOf("claimed")).toEqual({ type: "claimed", id: event.event_id, granted: true });
   });
 
   test("an older hub that failed newer writes closed connects again once 5 seconds pass after the last of them, when no newer write committed", async () => {
