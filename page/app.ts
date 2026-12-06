@@ -428,7 +428,8 @@ function startSteps(list: HTMLElement) {
   };
   linuxDetails?.addEventListener("toggle", () => {
     viaLinux = linuxDetails.open;
-    if (!linuxDetails.open && location.hash === "#linux") history.replaceState(null, "", "#prompt");
+    if (linuxDetails.open && location.hash === "#prompt") history.replaceState(null, "", "#linux");
+    else if (!linuxDetails.open && location.hash === "#linux") history.replaceState(null, "", "#prompt");
     syncMode();
     syncIndicators(steps.indexOf(addressedStep()!));
     if (linuxDetails.open && promptStep) promptStep.scrollIntoView({ block: "start", behavior: "auto" });
@@ -512,20 +513,29 @@ function player(dialog: HTMLDialogElement) {
   });
 }
 
-function setClipPlaying(video: HTMLVideoElement, playing: boolean) {
+function setClipPlaying(video: HTMLVideoElement, playing: boolean, moveFocus = false) {
   const box = video.closest<HTMLElement>(".clip-box");
   const play = box?.querySelector<HTMLButtonElement>(".clip-play");
-  video.controls = playing;
-  if (box) {
-    if (playing) box.dataset.playing = "true";
-    else delete box.dataset.playing;
+  if (playing) {
+    video.controls = true;
+    if (box) box.dataset.playing = "true";
+    if (moveFocus) video.focus({ preventScroll: true });
+    if (play) play.hidden = true;
+    return;
   }
-  if (play) play.hidden = playing;
+  const returnFocus = moveFocus || document.activeElement === video;
+  if (box) delete box.dataset.playing;
+  if (play) play.hidden = false;
+  if (returnFocus) play?.focus({ preventScroll: true });
+  video.controls = false;
 }
 
-function playClip(video: HTMLVideoElement) {
-  setClipPlaying(video, true);
-  video.play()?.catch(() => setClipPlaying(video, false));
+function playClip(video: HTMLVideoElement, focusVideo = false) {
+  const box = video.closest<HTMLElement>(".clip-box");
+  const play = box?.querySelector<HTMLButtonElement>(".clip-play");
+  const restoreFocus = focusVideo && (document.activeElement === play || document.activeElement === video);
+  setClipPlaying(video, true, focusVideo);
+  video.play()?.catch(() => setClipPlaying(video, false, restoreFocus));
 }
 
 function clipPlayers() {
@@ -534,10 +544,7 @@ function clipPlayers() {
     const play = box.querySelector<HTMLButtonElement>(".clip-play");
     if (!video || !play) continue;
     setClipPlaying(video, false);
-    const start = () => {
-      playClip(video);
-      video.focus({ preventScroll: true });
-    };
+    const start = () => playClip(video, true);
     play.addEventListener("click", start);
     video.addEventListener("click", () => {
       if (!play.hidden) start();

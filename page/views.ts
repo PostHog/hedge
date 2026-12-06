@@ -190,7 +190,7 @@ ${shelves
 <section class="band band-tight" aria-label="Lesson"><div class="wrap lesson-watch">
   ${clipBox(`<video id="lesson-video" class="clip" src="${lessonPath(root, `${lesson.id}.mp4`)}" poster="${lessonPath(root, `${lesson.id}.jpg`)}" width="1280" height="720" controls playsinline preload="metadata"><track kind="captions" srclang="en" label="English" src="${lessonPath(root, `${lesson.id}.vtt`)}"></video>`, lesson.title, "lesson", minutes(lesson.cut.seconds))}
   <aside class="lesson-rail" aria-label="Lesson navigation">
-    <nav class="chapters" aria-label="Chapters"><h2>Chapters</h2><ol>${chapters.map((chapter, idx) => `<li><button type="button"${idx === 0 ? ' aria-current="true"' : ""} data-seek="${chapter.at}"><span class="at">${clock(chapter.at)}</span>${esc(chapter.headline)}</button><a class="chapter-jump" href="#${chapter.anchor}" aria-label="Read ${esc(chapter.headline)}">Text</a></li>`).join("")}</ol></nav>
+    <nav class="chapters" aria-label="Chapters"><h2>Chapters</h2><ol>${chapters.map((chapter, idx) => `<li><button type="button"${idx === 0 ? ' aria-current="true"' : ""} data-seek="${chapter.at}"><span class="at">${clock(chapter.at)}</span>${esc(chapter.headline)}</button><a class="chapter-jump" href="#${chapter.anchor}" aria-label="Text for ${esc(chapter.headline)}">Text</a></li>`).join("")}</ol></nav>
     ${railAside}
   </aside>
   <article class="lesson-text" aria-labelledby="text-h">

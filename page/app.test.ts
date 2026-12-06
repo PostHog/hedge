@@ -197,7 +197,7 @@ describe("the start route in a browser", () => {
       press(window, "prompt", label);
       await settled(window);
       const button = [...window.document.querySelectorAll("#prompt button")].find((item) => item.textContent === "Select the text and copy it");
-      expect([label, window.location.hash, states(window), button !== undefined]).toEqual([label, "#prompt", [["download", "done"], ["prompt", "open"], ["how-it-works", "hidden"]], true]);
+      expect([label, window.location.hash, states(window), button !== undefined]).toEqual([label, label === "Copy" ? "#linux" : "#prompt", [["download", "done"], ["prompt", "open"], ["how-it-works", "hidden"]], true]);
     }
   });
 
@@ -745,24 +745,37 @@ describe("the progressive disclosure and polish controls", () => {
     expect([toggle.getAttribute("aria-expanded"), toggle.textContent, pre.getAttribute("tabindex")]).toEqual(["true", "Collapse prompt", "0"]);
   });
 
-  test("rapid copy clicks return the button text to Copy prompt once the reset timer fires", async () => {
+  test("staggered copy clicks keep Copied past the first deadline and return to Copy prompt after the second", async () => {
     const detail = visit("packs/pull-requests/index.html");
-    const scheduled = new Map<number, () => void>();
+    let now = 0;
     let nextId = 1;
-    (detail as unknown as { setTimeout: (fn: () => void) => number }).setTimeout = (fn) => {
+    const timers = new Map<number, { due: number; fn: () => void }>();
+    (detail as unknown as { setTimeout: (fn: () => void, ms?: number) => number }).setTimeout = (fn, ms = 0) => {
       const id = nextId++;
-      scheduled.set(id, fn);
+      timers.set(id, { due: now + ms, fn });
       return id;
     };
     (detail as unknown as { clearTimeout: (id: number) => void }).clearTimeout = (id) => {
-      scheduled.delete(id);
+      timers.delete(id);
+    };
+    const advance = (ms: number) => {
+      now += ms;
+      for (const [id, entry] of [...timers]) {
+        if (entry.due <= now) {
+          timers.delete(id);
+          entry.fn();
+        }
+      }
     };
     const copy = detail.document.querySelector('[data-copy="install-text"]') as unknown as HTMLButtonElement;
     copy.click();
+    for (let turn = 0; turn < 5; turn++) await Promise.resolve();
+    advance(1000);
     copy.click();
     for (let turn = 0; turn < 5; turn++) await Promise.resolve();
-    expect([copy.textContent, text(detail, "install-status"), scheduled.size]).toEqual(["Copied", "Copied to clipboard", 1]);
-    for (const runTimer of scheduled.values()) runTimer();
+    advance(700);
+    expect([copy.textContent, text(detail, "install-status")]).toEqual(["Copied", "Copied to clipboard"]);
+    advance(1000);
     expect(copy.textContent).toBe("Copy prompt");
   });
 
@@ -888,21 +901,56 @@ describe("the progressive disclosure and polish controls", () => {
     expect(trayToggle.textContent).toBe("Collapse");
   });
 
-  test("idle poster click hides the play overlay button and restores native controls, and rejected playback shows it again", async () => {
+  test("opening the Linux VM panel in step 2 updates the URL hash so a refresh keeps Linux instructions", () => {
+    const macStart = visit("start/index.html", { url: "https://hedge.test/hedge-engine/start/#prompt" });
+    const details = macStart.document.getElementById("linux") as unknown as HTMLDetailsElement;
+    details.open = true;
+    details.dispatchEvent(new macStart.Event("toggle") as unknown as Event);
+    expect(macStart.location.hash).toBe("#linux");
+    const reloaded = visit("start/index.html", { url: macStart.location.href });
+    expect([
+      (reloaded.document.querySelector("#prompt .step-title") as unknown as HTMLElement).textContent,
+      (reloaded.document.getElementById("linux") as unknown as HTMLDetailsElement).open,
+    ]).toEqual(["Install Hedge on your Linux VM", true]);
+  });
+
+  test("idle poster click hides the play overlay button and restores native controls", () => {
     const lesson = visit("learn/tour/index.html");
     const vid = video(lesson, "#lesson-video");
     const clipPlay = lesson.document.querySelector(".clip-play") as unknown as HTMLButtonElement;
     expect([clipPlay.hidden, vid.controls]).toEqual([false, false]);
     vid.click();
     expect([clipPlay.hidden, vid.controls, vid.paused]).toEqual([true, true, false]);
+  });
 
+  test("rejected playback and clip completion restore the play pill and return keyboard focus to it", async () => {
     const broken = visit("learn/tour/index.html");
     const brokenVid = video(broken, "#lesson-video");
     const brokenPlay = broken.document.querySelector(".clip-play") as unknown as HTMLButtonElement;
     brokenVid.play = () => Promise.reject(new Error("unsupported"));
+    brokenPlay.focus();
     brokenPlay.click();
     for (let turn = 0; turn < 4; turn++) await Promise.resolve();
-    expect([brokenPlay.hidden, brokenVid.controls]).toEqual([false, false]);
+    expect([brokenPlay.hidden, brokenVid.controls, broken.document.activeElement as unknown]).toEqual([false, false, brokenPlay]);
+
+    const finished = visit("learn/tour/index.html");
+    const finishedVid = video(finished, "#lesson-video");
+    const finishedPlay = finished.document.querySelector(".clip-play") as unknown as HTMLButtonElement;
+    finishedPlay.focus();
+    finishedPlay.click();
+    finishedVid.focus();
+    finishedVid.dispatchEvent(new finished.Event("ended") as unknown as Event);
+    expect([finishedPlay.hidden, finishedVid.controls, finished.document.activeElement as unknown]).toEqual([false, false, finishedPlay]);
+  });
+
+  test("transcript jump links include their visible Text label in their accessible name", () => {
+    const lesson = visit("learn/tour/index.html");
+    const jumps = [...lesson.document.querySelectorAll(".chapters a.chapter-jump")];
+    expect(jumps.length).toBeGreaterThan(0);
+    for (const jump of jumps) {
+      expect(jump.textContent?.trim()).toBe("Text");
+      expect(jump.getAttribute("aria-label")).toMatch(/^Text for /);
+    }
   });
 
   test("transcript chapter jumps stay highlighted during playback until the viewer seeks", () => {
