@@ -136,9 +136,10 @@ read, such as outside the paging hours with no page open, opens no gateway
 session and makes no call. A page whose answer the pager already saved is
 withdrawn before the check, since the withdrawal reads no Slack. When a read
 loses the sign-in, or a check finds another account, the pager reads nothing
-more in any minute that is still running, and asks Haiku nothing. While the
-bridge is signed in as another account, the pager reads nothing and pages
-nothing, and logs `other-account` once with the fix: on the hub, sign the
+more in any minute that is still running, asks Haiku nothing and pages
+nothing. Such a minute can push the next search or answer read back by one
+minute. While the bridge is signed in as another account, the pager reads
+nothing and pages nothing, and logs `other-account` once with the fix: on the hub, sign the
 Slack bridge in again as you with `hedge mcp-gateway slack-bridge sign-in`.
 When the bridge is signed in as you again, it logs `owner-account`. When the
 check itself fails, it logs `account-check-failed`, and the failure counts

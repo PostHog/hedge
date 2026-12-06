@@ -294,9 +294,8 @@ export function mentionPager(deps: PagerDeps): Pager {
       : sendPage(mention, checkpoint, "could-not-judge", couldNotJudge(shownOf(mention), checkpoint));
   }
 
-  async function watchAnswer(slack: Reads, mention: Tracked): Promise<boolean> {
+  async function watchAnswer(slack: SlackReads, mention: Tracked): Promise<boolean> {
     if (!answerDue(mention)) return false;
-    if (!slack.intact()) throw new AccountUnchecked(lostThisMinute);
     change(mention, { checkedAt: deps.now() });
     const posted = await ownerAnswer(slack, mention).catch(async (error: unknown) => {
       const latest = stored(mention);
@@ -416,7 +415,7 @@ export function mentionPager(deps: PagerDeps): Pager {
       if (generation !== mine || (!search.due() && !Object.values(readState().mentions).some(readsNow))) return;
       const session = sessionOf(deps.slackMcp);
       try {
-        if (!(await checkedAccount(slackReads(session))) || generation !== mine) return;
+        if (!(await checkedAccount(slackReads(session)))) return;
         const reads = guarded(session, mine);
         const slack = { ...slackReads(reads), intact: reads.intact };
         await searched(reads);
