@@ -1,6 +1,7 @@
 /// <reference lib="dom" />
 import { installNames, installPrompt, startPrompt, startStatus, toggleSelected, toggleStart, type PromptData, type Start } from "./model.ts";
 import { promptHtml, t3Link } from "./prompt.ts";
+import { startAnalytics, track, trackClicks } from "./analytics.ts";
 
 const selectionKey = "hedge-packs";
 let stepVisits = 0;
@@ -104,6 +105,7 @@ function copyButtons() {
     try {
       await navigator.clipboard.writeText(document.getElementById(button.dataset.copy!)!.textContent!);
       button.textContent = "Copied";
+      track("prompt_copied", { prompt: button.dataset.copy!.replace(/-text$/, "") });
       if (button.dataset.next && visit === stepVisits && addressedStep() === button.closest("li.step")) moveToStep(button.dataset.next);
     } catch {
       button.textContent = "Select the text and copy it";
@@ -195,6 +197,8 @@ function chapters(video: HTMLVideoElement) {
   });
 }
 
+startAnalytics();
+trackClicks();
 const chooserForm = document.getElementById("chooser") as HTMLFormElement | null;
 const pickerForm = document.getElementById("picker") as HTMLFormElement | null;
 if (chooserForm && data) chooser(chooserForm, data);

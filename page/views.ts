@@ -60,15 +60,15 @@ export function site(data: PageData, sizes: ArtSizes, assets: Assets, lessons: B
 <header class="top"><div class="wrap top-in">
   <a class="brand" href="${root}"><span class="mark" aria-hidden="true">${logoMark}</span><span>Hedge</span></a>
   <span class="byline"><span>a side project at</span>${posthogLogo(root)}</span>
-  <nav aria-label="Site">${lessons.length ? `<a href="${root}learn/"${current === "learn" ? ' aria-current="page"' : ""}>Learn</a>` : ""}<a href="${root}packs/"${current === "packs" ? ' aria-current="page"' : ""}>Packs</a><a href="${repoUrl}">GitHub</a><a class="btn btn-yellow small" href="${root}start/">Get started</a></nav>
+  <nav aria-label="Site">${lessons.length ? `<a href="${root}learn/"${current === "learn" ? ' aria-current="page"' : ""}>Learn</a>` : ""}<a href="${root}packs/"${current === "packs" ? ' aria-current="page"' : ""}>Packs</a><a href="${repoUrl}">GitHub</a><a class="btn btn-yellow small" href="${root}start/" data-event="get_started_clicked" data-place="header">Get started</a></nav>
 </div></header>
 <main id="main" tabindex="-1">
 ${body}
 </main>
 <footer class="foot"><div class="wrap foot-in">
   <div class="foot-brand"><a class="brand" href="${root}"><span class="mark" aria-hidden="true">${logoMark}</span><span>Hedge</span></a><p>${tagline}</p></div>
-  <nav aria-label="More"><a href="${root}start/">Get started</a>${lessons.length ? `<a href="${root}learn/">Learn</a>` : ""}<a href="${root}packs/">Packs</a><a href="${repoUrl}">GitHub</a><a href="${repoUrl}#set-it-up-by-hand">Set it up by hand</a></nav>
-  <p class="foot-note"><span>A side project at</span>${posthogLogo(root)}<span>The hedgehogs and the PostHog logo belong to PostHog.</span><a href="${repoUrl}/tree/main/page/art">Credits</a></p>
+  <nav aria-label="More"><a href="${root}start/" data-event="get_started_clicked" data-place="footer">Get started</a>${lessons.length ? `<a href="${root}learn/">Learn</a>` : ""}<a href="${root}packs/">Packs</a><a href="${repoUrl}">GitHub</a><a href="${repoUrl}#set-it-up-by-hand">Set it up by hand</a></nav>
+  <p class="foot-note"><span>A side project at</span>${posthogLogo(root)}<span>The hedgehogs and the PostHog logo belong to PostHog.</span><a href="${repoUrl}/tree/main/page/art">Credits</a><a href="${repoUrl}/blob/main/docs/usage-data.md">Usage data</a></p>
 </div></footer>
 ${pageJson ? `<script id="hedge-data" type="application/json">${JSON.stringify(pageJson).replaceAll("<", "\\u003c")}</script>\n` : ""}<script>${assets.script.replace(/<\/script/gi, "<\\/script")}</script>
 </body>
@@ -171,7 +171,7 @@ ${shelves
     <p class="eyebrow">The harness for Claude Code, Codex, and T3 Code</p>
     <h1>Turn Claude Code and Codex into <mark>a team that ships.</mark></h1>
     <p class="lead">Every change comes back proven, reviewed by a second model, and ready to merge.</p>
-    <p class="cta"><a class="btn btn-yellow big" href="start/">Get started</a><a class="btn btn-line big" href="packs/">Browse the packs</a></p>
+    <p class="cta"><a class="btn btn-yellow big" href="start/" data-event="get_started_clicked" data-place="hero">Get started</a><a class="btn btn-line big" href="packs/">Browse the packs</a></p>
   </div>
   <figure class="ship-stage" aria-label="How a change ships with Hedge">
     <ol class="loop">${scenes.loop.map(beat).join(`<li class="loop-arrow" aria-hidden="true">${uiIcons.arrow}</li>`)}</ol>
@@ -293,7 +293,7 @@ ${videoBand(root)}
   <div class="hero-text">
     <h1>Extend your <mark>Hedge</mark>.</h1>
     <p class="lead">Select packs and copy one prompt. Your agent adds them to the Hedge you already run.</p>
-    <p class="cta"><a class="link-arrow" href="${root}start/">No Hedge yet? Get started${uiIcons.arrow}</a></p>
+    <p class="cta"><a class="link-arrow" href="${root}start/" data-event="get_started_clicked" data-place="packs">No Hedge yet? Get started${uiIcons.arrow}</a></p>
   </div>
   ${stage(root, scenes.packs, "yellow", true)}
 </div></section>

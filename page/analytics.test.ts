@@ -1,0 +1,109 @@
+import { afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { Window } from "happy-dom";
+import { buildSite, type SiteFiles } from "../scripts/build-page.ts";
+import { withLessons } from "../src/testing/lessons.ts";
+
+const engineRoot = join(import.meta.dir, "..");
+const hedgeProject = "phc_vatpy5EiZbDrY3QfPsGc7mfsDZPPXevgxn9kDLd8Bc99";
+const captureHost = "https://us.i.posthog.com";
+const library = "https://us-assets.i.posthog.com/static/array.js";
+const usageDoc = "https://github.com/PostHog/hedge/blob/main/docs/usage-data.md";
+
+type Snippet = unknown[] & { _i: [string, Record<string, unknown>][] };
+
+let site: SiteFiles;
+beforeAll(async () => {
+  site = await buildSite({ ...withLessons(), audience: "public" });
+});
+
+const open: Window[] = [];
+afterEach(async () => {
+  for (const window of open.splice(0)) await window.happyDOM.close();
+});
+
+const pages = () => Object.entries(site).flatMap(([path, content]) => (path.endsWith(".html") ? [[path, content as string] as const] : []));
+
+function visit(path: string, doNotTrack?: string) {
+  const window = new Window({ url: `https://hedge.test/hedge/${path.replace(/index\.html$/, "")}`, settings: { enableJavaScriptEvaluation: true, suppressInsecureJavaScriptEnvironmentWarning: true, disableJavaScriptFileLoading: true, disableCSSFileLoading: true } });
+  open.push(window);
+  if (doNotTrack) Object.defineProperty(window.navigator, "doNotTrack", { value: doNotTrack, configurable: true });
+  window.document.addEventListener("click", (event) => {
+    if ((event.target as unknown as Element).closest("a")) event.preventDefault();
+  });
+  window.document.write(site[path] as string);
+  return window;
+}
+
+const snippetOf = (window: Window) => (window as unknown as { posthog?: Snippet }).posthog;
+const libraryScripts = (window: Window) => [...window.document.querySelectorAll("script[src]")].map((script) => script.getAttribute("src")).filter((src) => src === library);
+const captures = (window: Window) => [...(snippetOf(window) ?? [])].filter((call) => Array.isArray(call) && call[0] === "capture");
+
+describe("site analytics", () => {
+  test("every built route starts PostHog with the Hedge project key, the US capture host, and no cookies, storage, profiles, autocapture, or replay", () => {
+    for (const [path] of pages()) {
+      const window = visit(path);
+      const [key, config] = snippetOf(window)!._i[0]!;
+      expect([path, key, config.api_host, libraryScripts(window).length]).toEqual([path, hedgeProject, captureHost, 1]);
+      expect([path, config]).toMatchObject([path, { persistence: "memory", person_profiles: "never", autocapture: false, capture_pageview: true, capture_pageleave: false, disable_session_recording: true, disable_surveys: true, advanced_disable_flags: true, disable_external_dependency_loading: true, respect_dnt: true }]);
+    }
+  });
+
+  test("a browser that sends Do Not Track starts no PostHog and loads no library", () => {
+    for (const value of ["1", "yes"]) {
+      const window = visit("index.html", value);
+      expect([value, snippetOf(window), libraryScripts(window)]).toEqual([value, undefined, []]);
+    }
+    expect(libraryScripts(visit("index.html", "0"))).toEqual([library]);
+  });
+
+  test("every Get started link sends get_started_clicked with the place it sits in, and no other link sends an event", () => {
+    const places = new Set<string>();
+    for (const [path] of pages()) {
+      const window = visit(path);
+      for (const link of window.document.querySelectorAll("a")) {
+        const before = captures(window).length;
+        (link as unknown as HTMLAnchorElement).click();
+        const sent = captures(window).slice(before);
+        const getStarted = /^(No Hedge yet\? )?Get started$/.test(link.textContent!.trim());
+        expect([path, link.textContent!.trim(), sent.length]).toEqual([path, link.textContent!.trim(), getStarted ? 1 : 0]);
+        if (!getStarted) continue;
+        const [, event, properties, options] = sent[0] as [string, string, { place: string }, unknown];
+        expect([path, event, options]).toEqual([path, "get_started_clicked", { send_instantly: true }]);
+        places.add(properties.place);
+      }
+    }
+    expect([...places].toSorted()).toEqual(["footer", "header", "hero", "packs"]);
+  });
+
+  test("each copy of a setup prompt or the Linux line sends prompt_copied with which one, and a refused copy sends nothing", async () => {
+    const copy = async (path: string, id: string, refuse = false) => {
+      const window = visit(path);
+      if (refuse) window.navigator.clipboard.writeText = () => Promise.reject(new Error("refused"));
+      (window.document.querySelector(`[data-copy="${id}"]`) as unknown as HTMLButtonElement).click();
+      for (let turn = 0; turn < 5; turn++) await Promise.resolve();
+      return captures(window);
+    };
+    expect(await copy("start/index.html", "start-text")).toEqual([["capture", "prompt_copied", { prompt: "start" }, { send_instantly: true }]]);
+    expect(await copy("start/index.html", "by-hand-text")).toEqual([["capture", "prompt_copied", { prompt: "by-hand" }, { send_instantly: true }]]);
+    expect(await copy("packs/index.html", "install-text")).toEqual([["capture", "prompt_copied", { prompt: "install" }, { send_instantly: true }]]);
+    expect(await copy("start/index.html", "start-text", true)).toEqual([]);
+  });
+
+  test("the footer of every route links the usage data page, and the README links it too", () => {
+    for (const [path] of pages()) {
+      const links = [...visit(path).document.querySelectorAll("footer a")].filter((link) => link.getAttribute("href") === usageDoc).map((link) => link.textContent);
+      expect([path, links]).toEqual([path, ["Usage data"]]);
+    }
+    expect(readFileSync(join(engineRoot, "README.md"), "utf8")).toContain("(docs/usage-data.md)");
+  });
+
+  test("the usage data page names every event and field the site sends, and the host it sends them to", () => {
+    const doc = readFileSync(join(engineRoot, "docs/usage-data.md"), "utf8");
+    const html = pages().map(([, content]) => content).join("\n");
+    const events = new Set(["$pageview", "prompt_copied", ...[...html.matchAll(/data-event="([^"]+)"/g)].map((match) => match[1]!)]);
+    const fields = ["place", "prompt", ...[...html.matchAll(/data-place="([^"]+)"/g)].map((match) => match[1]!), "start", "install", "by-hand"];
+    expect([...[...events, ...fields].map((word) => `\`${word}\``), "`us.i.posthog.com`", "Do Not Track"].filter((word) => !doc.includes(word))).toEqual([]);
+  });
+});
