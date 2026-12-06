@@ -993,15 +993,16 @@ describe("hedge setup with a profile repo typed as owner/name", () => {
     expect((await pushedAnswers(home, "team-org/hedge-profile")).settings).toEqual({ "orchestration.digestProject": "~/code/app" });
   });
 
-  test("refuses a profile repo it can read but not push to, and asks again", async () => {
+  test("refuses a profile repo it can read but not push to, or that is archived, and asks again", async () => {
     const home = temp.make("home-");
     await seededRepo(home, "team-org/read-only");
+    await seededRepo(home, "team-org/archived");
     await seededRepo(home, "team-org/hedge-profile");
 
-    const result = await hedgeSetup(home, starter, ["", "team-org/read-only", "team-org/hedge-profile", ""], fakeMachine(home, {}, { readOnlyRepos: ["team-org/read-only"] }));
+    const result = await hedgeSetup(home, starter, ["", "team-org/read-only", "team-org/archived", "team-org/hedge-profile", ""], fakeMachine(home, {}, { readOnlyRepos: ["team-org/read-only"], archivedRepos: ["team-org/archived"] }));
 
     expect(result.code).toBe(130);
-    expect(result.output).toContain("  You can read team-org/read-only but not push to it, and Hedge saves your answers there. Ask for write access, or type another name, or press ↵ for nora/nora-hedge.");
+    for (const refused of ["team-org/read-only", "team-org/archived"]) expect(result.output).toContain(`  You cannot push to ${refused}, because it is archived or you may only read it, and Hedge saves your answers there. Type another name, or press ↵ for nora/nora-hedge.`);
     expect(git(profilePath(home), "config", "--get", "remote.origin.url")).toBe("https://github.com/team-org/hedge-profile.git");
   });
 
