@@ -127,8 +127,9 @@ function reviewSection(reviews: JudgeInput["reviews"]) {
 export async function judgePrompt(input: JudgeInput) {
   const evidence = await evidenceSection(input);
   const owed = input.owed.kinds.length ? input.owed.kinds.join(", ") : `none, for the reason below\n${untrusted("the reason no proof is owed", input.owed.none?.reason ?? "no reason recorded")}`;
+  const template = input.template !== undefined && input.template.length <= evidenceCap ? input.template : undefined;
   const independence = input.crossFamily ? "from the model family that did not write it" : "in a fresh session, apart from the session that wrote it";
-  const prompt = `${instructions(independence, askedQuestions(input), evidence.verified, Boolean(input.hasKnown), input.template !== undefined)}
+  const prompt = `${instructions(independence, askedQuestions(input), evidence.verified, Boolean(input.hasKnown), template !== undefined)}
 
 ## Ledger, as hedge read it
 
@@ -146,7 +147,7 @@ ${conditionsSection(input.conditions)}
 
 ## Critical paths of this repository, word for word
 
-${input.criticalPaths?.trim() ? untrusted("critical paths", input.criticalPaths.trim()) : "This repository keeps no critical-path list."}${input.testOnly ? `\n\n${testOnlyFact}` : ""}${input.template !== undefined ? templateSection(input.template) : ""}
+${input.criticalPaths?.trim() ? untrusted("critical paths", input.criticalPaths.trim()) : "This repository keeps no critical-path list."}${input.testOnly ? `\n\n${testOnlyFact}` : ""}${template !== undefined ? templateSection(template) : ""}
 
 ## Rubric: the user's coding standards, word for word
 
@@ -173,7 +174,7 @@ const templateSection = (template: string) => `
 
 ## PR template of this repository, as hedge read it where this PR branched
 
-${untrusted("PR template", capped(template, evidenceCap))}`;
+${untrusted("PR template", template)}`;
 
 const testOnlyFact = "Hedge checked in code that every file this diff changes is a test file that no production file names: the diff is test-only. A critical path that only these files match does not make the PR critical, so the Tier line need not say critical for it.";
 
