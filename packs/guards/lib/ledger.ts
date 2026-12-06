@@ -57,15 +57,7 @@ function appendsRaw(command: Command, depth = 0): boolean {
   return cli !== undefined && (cli.args[0] === "decision" || cli.loose(0)) && appendsAt(cli, 1);
 }
 
-function writesLedger(command: Command, depth = 0): boolean {
-  const { name, args, writes, chdir } = command;
-  if (writes.some(isLedger)) return true;
-  if (name === "ssh") {
-    const remote = remoteCommands(command, depth);
-    return remote === undefined ? args.some(isLedger) : sshParts(args).local.some(isLedger) || remote.some((each) => writesLedger(each, depth + 1));
-  }
-  return !readers.has(basename(name)) && (isLedger(chdir ?? "") || args.some(isLedger));
-}
+const writesLedger = ({ name, args, writes, chdir }: Command) => writes.some(isLedger) || (!readers.has(basename(name)) && [...args, chdir ?? ""].some(isLedger));
 
 const changesGuard = ({ name, args }: Command) => launchers.has(basename(name)) && args.some((arg, index) => setsGuard(arg) && (args[0] === "set" || args[index - 1] === "--set"));
 

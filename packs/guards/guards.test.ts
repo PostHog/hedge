@@ -1090,6 +1090,9 @@ describe("the ledger guard", () => {
     `ssh hub "sh -c 'hedge decision append --events 1'" < grant.json`,
     "bun run ~/.local/share/hedge/engine/src/cli.ts decision append --events 1 < grant.json",
     "rm ~/.local/state/hedge/decisions.lock",
+    "ssh hub ls -l .local/state/hedge/decisions.lock",
+    "ssh hub 'less -o ~/.local/state/hedge/decisions.jsonl notes.txt'",
+    "ssh hub less -o .local/state/hedge/decisions.lock notes.txt",
     "hedge triage --save ~/.local/state/hedge/decisions.jsonl",
     "bun ./tools/cli.ts export --reason ~/.local/state/hedge/decisions.jsonl",
     "hedge triage --reason ~/.local/state/hedge/decisions.jsonl",
@@ -1132,7 +1135,6 @@ describe("the ledger guard", () => {
     "echo 'hedge decision append --events 1'",
     "ls -l ~/.local/state/hedge/decisions.lock",
     "ssh hub hedge decision list",
-    "ssh hub ls -l .local/state/hedge/decisions.lock",
   ])("allows a read of the ledger and any other setting: %s", (command) => {
     expect(refusal(bash(command))).toBeUndefined();
   });
