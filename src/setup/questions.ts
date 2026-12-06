@@ -1,7 +1,7 @@
 import { packAliases, packNamed, packsNamed } from "../pack/aliases.ts";
 import type { AiPlan, AvailableSource, LoadedPack, PackManifest, PackSetting, Preset, ProfileFile, SettingValue } from "../pack/types.ts";
 import { keptWorkflows, workflowDefaults } from "../profile/profile.ts";
-import { carriedPacks } from "../reconciler/resolve.ts";
+import { carriedPacks, keptPacks } from "../reconciler/resolve.ts";
 import { settingText } from "../pack/entries.ts";
 import { FlagError, hasPicks, parseSettingValue, type SetupFlags } from "./flags.ts";
 import type { Step, StepOutcome } from "./runner.ts";
@@ -128,7 +128,17 @@ export function picksFrom(flags: SetupFlags, catalog: Catalog, saved: Draft = {}
   const workflows = keptWorkflows(saved.workflows ?? {}, { ...presetWorkflows(kept ? undefined : preset, saved), ...flags.workflows }, manifests);
   const [unmet] = unmetNeeds(packs, workflows, catalog);
   if (unmet) throw new FlagError(`${title(unmet.pack, catalog.packs)} needs ${unmet.needs.map((name) => title(name, catalog.packs)).join(", ")}. Add ${unmet.needs.join(", ")}, or remove ${unmet.pack}.`);
+  refuseKeptRemoval(packs, workflows, flags.remove, catalog);
   return { packs, workflows };
+}
+
+const keptOff: Record<string, string> = { "mcp-gateway": "add --workflows mcp-gateway=off", coder: "turn off Coder's token grants with --workflows devbox-tokens=off" };
+
+/** Stops a removal that the resolver would undo, because a pack that stays on keeps the removed one. */
+export function refuseKeptRemoval(listed: string[], workflows: Record<string, boolean>, removed: string[], catalog: Pick<Catalog, "packs">) {
+  const aliases = catalogAliases(catalog);
+  const [kept] = keptPacks({ packs: listed, workflows }).filter((move) => removed.some((name) => packNamed(aliases, name) === move.pack));
+  if (kept) throw new FlagError(`${title(kept.pack, catalog.packs)} stays on while ${title(kept.by, catalog.packs)} is on. Remove ${kept.by} too, or ${keptOff[kept.pack]}.`);
 }
 
 export function teamPicks(names: string[], catalog: Pick<Catalog, "packs">, removed: string[]): string[] {
@@ -191,22 +201,26 @@ async function askPacks(context: QuestionContext): Promise<StepOutcome> {
   const lines = [...presets.map((preset) => `${preset.name}  ${packList(presetPacks(preset, catalog, []), catalog)}`), "One by one"];
   const fallback = presets.findIndex((preset) => preset.id === defaultPreset);
   const index = await chooseFrom(terminal, lines, fallback, presets[fallback]!.name);
-  const chosen = index < presets.length ? { packs: presetPacks(presets[index]!, catalog, []), workflows: keptWorkflows(draft.workflows ?? {}, presetWorkflows(presets[index], draft), catalog.packs.map((pack) => pack.manifest)) } : { packs: await oneByOne(terminal, catalog, picked.packs), workflows: picked.workflows };
+  const chosen = index < presets.length ? { packs: presetPacks(presets[index]!, catalog, []), workflows: keptWorkflows(draft.workflows ?? {}, presetWorkflows(presets[index], draft), catalog.packs.map((pack) => pack.manifest)) } : { packs: await oneByOne(terminal, catalog, picked), workflows: picked.workflows };
   await context.answer(chosen);
   show(chosen);
 }
 
-async function oneByOne(terminal: Terminal, catalog: Catalog, current: string[]) {
+async function oneByOne(terminal: Terminal, catalog: Catalog, current: { packs: string[]; workflows: Record<string, boolean> }) {
   const aliases = catalogAliases(catalog);
   const packs: string[] = [];
   for (const manifest of choosablePacks(catalog)) {
-    const listed = current.filter((name) => packNamed(aliases, name) === manifest.name);
+    const listed = current.packs.filter((name) => packNamed(aliases, name) === manifest.name);
     terminal.print(`  ${packTitle(manifest)}: ${manifest.summary}`);
     if (await yesNo(terminal, "  Turn it on?", listed.length > 0)) packs.push(...(listed.length ? listed : [manifest.name]));
   }
-  for (const unmet of unmetNeeds(packs, {}, catalog)) {
+  for (const unmet of unmetNeeds(packs, current.workflows, catalog)) {
     terminal.print(`  ${title(unmet.pack, catalog.packs)} needs ${unmet.needs.map((name) => title(name, catalog.packs)).join(", ")}, so ${unmet.needs.length === 1 ? "it is" : "they are"} on too.`);
     packs.push(...unmet.needs.filter((name) => !packs.includes(name)));
+  }
+  for (const carried of carriedPacks({ packs, workflows: current.workflows }, packsNamed(aliases, packs))) {
+    terminal.print(`  ${title(carried.pack, catalog.packs)} comes with ${title(carried.by, catalog.packs)}, so it is on too.`);
+    packs.push(carried.pack);
   }
   return packs;
 }

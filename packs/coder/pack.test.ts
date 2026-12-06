@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { check } from "../../src/reconciler/apply.ts";
@@ -10,11 +10,13 @@ import { Coder } from "./lib/coder.ts";
 import { fakeMachine } from "../hub/lib/testing.ts";
 
 const temp = tempDirs();
+const suite = tempDirs();
 afterEach(() => temp.cleanup());
+afterAll(() => suite.cleanup());
 let sources: AvailableSource[];
 beforeAll(async () => {
   const engine = await engineSource();
-  sources = [engine, ...skillSources(temp.make("skills-"), engine)];
+  sources = [engine, ...skillSources(suite.make("skills-"), engine)];
 });
 
 const hub: KnownMachine = { schema: 1, role: "hub", os: "linux" };
@@ -80,14 +82,15 @@ describe("the Coder pack", () => {
     }
   });
 
-  test("takes the box template default of the posthog team pack, before and after it requires Coder, until the profile sets one", () => {
+  test("takes the box template default of the posthog team pack, before and after it requires Coder, with Coder listed after it too, until the profile sets one", () => {
     const template = { key: "hub.boxTemplate", question: "Which Coder template do new boxes start from?", type: "string" as const, default: "team-linux" };
     const { "hub.boxTemplate": _, ...unset } = answers;
     for (const team of [teamSource({ settingPrefixes: ["hub"], settings: [template] }), teamSource({ requires: ["coder"], settingPrefixes: ["hub"], settings: [template] })]) {
-      const resolved = (settings: Record<string, string>) => resolveEngine([...sources, team], { packs: ["hub", "posthog"], workflows: { boxes: true }, settings }, hub);
-      expect(resolved(unset).settings["hub.boxTemplate"]).toBe("team-linux");
-      expect(resolved(unset).unanswered).toEqual([]);
-      expect(resolved(answers).settings["hub.boxTemplate"]).toBe("linux");
+      for (const packs of [["hub", "posthog"], ["hub", "posthog", "coder"]]) {
+        const resolved = (settings: Record<string, string>) => resolveEngine([...sources, team], { packs, workflows: { boxes: true }, settings }, hub);
+        expect([packs, resolved(unset).settings["hub.boxTemplate"], resolved(unset).unanswered]).toEqual([packs, "team-linux", []]);
+        expect(resolved(answers).settings["hub.boxTemplate"]).toBe("linux");
+      }
     }
   });
 

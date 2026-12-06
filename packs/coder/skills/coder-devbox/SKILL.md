@@ -30,9 +30,10 @@ a devbox:
    When it points elsewhere, ask before you change it, as step 5 says.
 4. **Coder token.** Each night the hub gives each devbox a fresh Coder
    token, while the `devbox-tokens` workflow is on. When a devbox cannot
-   reach Coder, run `hedge box session` on the hub. When it names an
-   expired or missing session, sign the hub in again with
-   `coder login <coder address>`, then run `hedge box grants` on the hub.
+   reach Coder, run `hedge box session` on the hub. When it fails, do the
+   fix it prints, which depends on where the hub's session comes from, and
+   run `hedge box session` again until it passes. Then run
+   `hedge box grants` on the hub.
 5. **Check.** The devbox is done when `coder list` shows it running, and
    `hedge doctor` on it ends with `Everything matches your profile.`, or
    with only `To do:` lines that wait for the person. Report each failed

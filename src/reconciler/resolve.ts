@@ -282,7 +282,8 @@ function choosePacks(profile: Profile, sources: FetchedSource[]) {
   const aliases = namedAliases([...byName.values()].map((candidate) => candidate.manifest));
   const listed = packsNamed(aliases, profile.packs);
   const unreachable = sources.filter((source) => "error" in source).map((source) => source.ref.name);
-  const carried = carriedPacks(profile, listed);
+  const kept = keptPacks(profile);
+  const carried = kept.filter((move) => !listed.includes(move.pack));
   const chosen = [...profile.packs, ...carried.map((item) => item.pack)];
   const packs: ResolvedPack[] = [];
   const order: Candidate[] = [];
@@ -298,7 +299,7 @@ function choosePacks(profile: Profile, sources: FetchedSource[]) {
       return false;
     }
     visiting.add(name);
-    for (const item of carried) if (item.by === name) visit(item.pack);
+    for (const item of kept) if (item.by === name) visit(item.pack);
     const requires = candidate.manifest.requires ?? [];
     const missing = requires.filter((name) => name !== "base" && !chosen.includes(name) && !chosen.includes(packNamed(aliases, name)));
     const blocked = requires.filter((name) => !missing.includes(name) && !visit(packNamed(aliases, name)));
@@ -328,14 +329,17 @@ function namedAliases(manifests: PackManifest[]): PackAliases {
 
 export const listedPack = (plan: Pick<Plan, "aliases">, name: string) => (plan.aliases && Object.hasOwn(plan.aliases, name) ? plan.aliases[name]! : name);
 
-/** Packs that left another pack for their own, and resolve just before it. A profile that lists the Hub pack keeps the MCP gateway until it turns the old mcp-gateway workflow off, and one that lists the posthog team pack keeps Coder. */
-export function carriedPacks(profile: Pick<Profile, "packs" | "workflows">, listed: string[]) {
+/** Packs that left another pack for their own, and resolve just before it, listed or not. A profile that lists the Hub pack keeps the MCP gateway until it turns the old mcp-gateway workflow off, and one that lists the posthog team pack keeps Coder. */
+export function keptPacks(profile: Pick<Profile, "packs" | "workflows">) {
   const moves = [
     { pack: "mcp-gateway", by: "hub", kept: profile.workflows["mcp-gateway"] !== false },
     { pack: "coder", by: "posthog", kept: true },
   ];
-  return moves.filter((move) => move.kept && profile.packs.includes(move.by) && !listed.includes(move.pack)).map(({ pack, by }) => ({ pack, by }));
+  return moves.filter((move) => move.kept && profile.packs.includes(move.by)).map(({ pack, by }) => ({ pack, by }));
 }
+
+/** The kept packs that the profile does not list itself. */
+export const carriedPacks = (profile: Pick<Profile, "packs" | "workflows">, listed: string[]) => keptPacks(profile).filter((move) => !listed.includes(move.pack));
 
 type ByOldName = Map<string, Set<string>>;
 

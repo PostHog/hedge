@@ -213,7 +213,8 @@ describe("hedge setup sign-ins", () => {
     const laterHome = temp.make("home-");
     const args = ["--non-interactive", "--preset", "starter", "--plan", "claude"];
     expect((await hedgeSetup(laterHome, args, [], fakeMachine(laterHome, { github: 1 }, { org: true }), teamSource({}, requiring))).code).toBe(2);
-    await hedgeSetup(laterHome, args, [], fakeMachine(laterHome, { coder: 1 }, { org: true }), teamSource({}, requiring));
+    const later = await hedgeSetup(laterHome, args, [], fakeMachine(laterHome, { coder: 1 }, { org: true }), teamSource({}, requiring));
+    expect(later.output).toContain("  ✓ You are in the PostHog org, so the Coder, Posthog packs are ticked");
     expect(savedAnswers(laterHome).packs).toEqual(["pull-requests", "coder", "posthog"]);
 
     const optedOut = temp.make("home-");

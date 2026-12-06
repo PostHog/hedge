@@ -20,10 +20,12 @@ Coder pack; setup then ticks both.
 3. **Devbox Coder tokens.** This workflow starts on, and runs only on the
    hub. Each night the hub checks its own Coder session, and gives each
    Coder devbox a fresh Coder token when the devbox's token expires within
-   a week. The hub signs in to Coder once, in step 7. When `hedge doctor`
-   on the hub names the Coder session, sign the hub in again with
-   `coder login <coder address>` on the hub. To turn it off, add
-   `--workflows devbox-tokens=off`.
+   a week. The hub signs in to Coder once, in step 7. On a hub that runs
+   already, run `hedge box session` on it: when it says the hub has no
+   Coder session, run `coder login <coder address>` there, and run
+   `hedge box session` again until it passes. When `hedge doctor` on the
+   hub names the Coder session later, do the fix it prints. To turn it
+   off, add `--workflows devbox-tokens=off`.
 4. **Box template.** Boxes in the Hub pack starts off. When the person
    turns it on, setup asks for `hub.boxTemplate`: the Coder template that a
    new box starts from. Use the template that step 5 used. A team pack can

@@ -535,6 +535,31 @@ describe("a rerun that changes picks", () => {
     expect(edited.code).toBe(0);
     expect(await pushedAnswers(home)).toMatchObject({ packs: expect.arrayContaining(["pull-requests", "guards", "communication"]), workflows: { "oom-survival": true } });
   });
+
+  test("one by one turns on a pack that another picked pack needs, by the profile's workflow switches, and names it", async () => {
+    const home = temp.make("home-");
+    expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--add", "hub", "--add", "mcp-gateway", "--add", "security", "--workflows", "mcp-gateway=off", "--plan", "claude", "--devbox", "skip", "--set", "hub.alias=my-hub"])).code).toBe(0);
+    const declineGateway = ["e", "4", ...Array(10).fill(""), "n", ...Array(20).fill("")];
+    const edited = await hedgeSetup(home, ["--add", "communication"], declineGateway);
+    expect(edited.output).toContain("  MCP gateway: The hub signs in to your MCP servers once");
+    expect([edited.code, edited.output.includes("  Security needs MCP gateway, so it is on too.")]).toEqual([0, true]);
+    expect((await pushedAnswers(home)).packs).toEqual(["pull-requests", "communication", "hub", "security", "mcp-gateway"]);
+  });
+
+  test("one by one turns Coder on with the posthog team pack that keeps it, and names it", async () => {
+    const home = temp.make("home-");
+    const team = temp.make("team-");
+    mkdirSync(join(team, "packs/posthog"), { recursive: true });
+    writeFileSync(join(team, "packs/posthog/pack.json"), JSON.stringify({ schema: 1, name: "posthog", summary: "Team rules." }));
+    const fetched = async (ref: SourceRef): Promise<FetchedSource> => ({ ref, dir: team, packs: await loadPacks(team) });
+    const org = () => fakeMachine(home, {}, { org: true });
+    expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--plan", "claude", "--devbox", "skip"], [], org(), fetched)).code).toBe(0);
+    const declineCoder = ["e", "4", ...Array(8).fill(""), "n", ...Array(20).fill("")];
+    const edited = await hedgeSetup(home, ["--add", "communication"], declineCoder, org(), fetched);
+    expect(edited.output).toContain("  Coder: Your devboxes are Coder workspaces");
+    expect([edited.code, edited.output.includes("  Coder comes with Posthog, so it is on too.")]).toEqual([0, true]);
+    expect((await pushedAnswers(home)).packs).toEqual(["pull-requests", "communication", "posthog", "coder"]);
+  });
 });
 
 async function newMachineWithProfile() {

@@ -170,6 +170,24 @@ describe("hedge packs", () => {
     expect((await pushed()).packs).toEqual(["pull-requests", "posthog", "communication"]);
   });
 
+  test("refuses to remove the Coder pack while the posthog team pack that keeps it stays on, and says how to stop its token grants", async () => {
+    const { home, pushed } = await machineWithProfile();
+    const source = join(home, ".local/share/hedge/sources/team");
+    await cachedCheckout(source, { name: "team", repo: "team/packs", ref: "main" });
+    mkdirSync(join(source, "packs/posthog"), { recursive: true });
+    writeFileSync(join(source, "packs/posthog/pack.json"), JSON.stringify({ schema: 1, name: "posthog", summary: "Team tools." }));
+    const dir = join(home, "profile");
+    const file = JSON.parse(readFileSync(join(dir, "hedge.json"), "utf8")) as ProfileFile;
+    writeFileSync(join(dir, "hedge.json"), JSON.stringify({ ...file, sources: [...file.sources, { name: "team", repo: "team/packs", ref: "main" }], packs: [...file.packs, "posthog", "coder"] }, null, 2) + "\n");
+    await spawnGit(dir, "commit", "-q", "-am", "Team");
+    await spawnGit(dir, "push", "-q");
+    const result = await hedge(home, ["packs", "--remove", "coder"]);
+    expect([result.code, result.output.trim()]).toEqual([2, expect.stringContaining("Coder stays on while Posthog is on. Remove posthog too, or turn off Coder's token grants with --workflows devbox-tokens=off.")]);
+    expect((await pushed()).packs).toEqual(["pull-requests", "posthog", "coder"]);
+    const both = await hedge(home, ["packs", "--remove", "coder", "--remove", "posthog"]);
+    expect([both.code, (await pushed()).packs]).toEqual([0, ["pull-requests"]]);
+  });
+
   test("a change that does not apply here stays saved, and says how to finish", async () => {
     const { home, pushed } = await machineWithProfile();
     const result = await hedge(home, ["packs", "--add", "communication"], 1);
