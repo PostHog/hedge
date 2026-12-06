@@ -18,7 +18,7 @@ import { runSteps, type Step } from "./runner.ts";
 import { chatgptSignIn, claudeSignIn, githubSignIn, memberSources } from "./signins.ts";
 import { Stopped, type Terminal } from "./terminal.ts";
 import { openTimings } from "./timings.ts";
-import { hubToJoin, joinedId, joinId, joinStep, keyId, keyStep, reachHub, tookId, tookStep, type Joiner, type Members } from "./mac-join.ts";
+import { hubToJoin, joinedId, joinId, joinStep, keyId, keyStep, nameProblem, reachHub, tookId, tookStep, type Joiner, type Members } from "./mac-join.ts";
 
 export type SetupOptions = {
   home: string;
@@ -64,6 +64,13 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const joining = () => hubToJoin(members, joiner());
   const reached = new Map<string, Promise<void>>();
   const verified = (hub: string) => reached.get(hub) ?? reached.set(hub, reachHub(box, hub)).get(hub)!;
+  const joinable = async (profile: Members | undefined) => {
+    const hub = hubToJoin(profile, joiner());
+    if (!hub || !profile) return;
+    const problem = nameProblem(profile, joiner().name);
+    if (problem) throw new Error(problem);
+    await verified(hub);
+  };
   const progress = { done: machine.setup?.done ?? [], draft: current ? profileDraft(current) : withInferred(machine.setup ?? { done: [] }) };
   const catalog = await loadCatalog(options.engineRoot, teamRefs(progress.draft), options.home);
   const remember = () => saveMachine(options.home, { ...machine, setup: machine.profileDir ? { done: progress.done } : { done: progress.done, ...withoutInferred(progress.draft) } });
@@ -100,8 +107,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     terminal.print(`hedge setup: ${error.message}`);
     return 2;
   }
-  const listed = joining();
-  const unverified = listed && (await verified(listed).then(() => undefined, (error: Error) => error.message));
+  const unverified = await joinable(members).then(() => undefined, (error: Error) => error.message);
   if (unverified) {
     terminal.print(`hedge setup: ${unverified}`);
     return 1;
@@ -146,6 +152,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const startFromExisting = async () => {
     const existing = await existingProfile(box, options.home, catalog.packs.map((pack) => pack.manifest), progress.draft.packs ?? catalog.teamPacks);
     if (!existing) return;
+    if (options.platform === "darwin") await joinable(existing);
     if (options.platform === "darwin") context.fromProfile = true;
     const saved = profileDraft(existing);
     const sources = [...existing.sources, ...(progress.draft.sources ?? []).filter((ref) => !existing.sources.some((kept) => kept.name === ref.name))];

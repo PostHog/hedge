@@ -53,6 +53,8 @@ async function changeElsewhere(home: string, change: (answers: Record<string, un
   await spawnGit(elsewhere, "push", "-q");
 }
 
+const publishedHead = (home: string) => spawnGit(home, "--git-dir", githubRepo(home, "nora/nora-hedge"), "rev-parse", "main");
+
 const planned = (plan: Awaited<ReturnType<typeof macPlan>>) => ({
   tunnel: plan.steps.some((step) => step.pack === "hub" && step.id === "hub-tunnel"),
   proxyCheck: plan.checks.some((check) => check.id === "cli-proxy-mac"),
@@ -268,21 +270,48 @@ describe("hedge setup on a Mac with an existing profile", () => {
   test("a listed Mac refuses setup while it cannot verify its profile's hub, says what to run, and runs no step", async () => {
     const home = await existingProfile();
     expect((await onMac(home)).code).toBe(0);
-    const before = await pushedAnswers(home);
+    const before = { pushed: await publishedHead(home), local: await spawnGit(profilePath(home), "rev-parse", "HEAD"), done: machineFile(home).setup.done };
 
-    const down = await onMac(home, [], [], { hubDown: true });
+    const down = await onMac(home, ["--plan", "both"], [], { hubDown: true });
     expect(down.code).toBe(1);
     expect(down.output).toContain(`hedge setup: this Mac cannot reach your hub, ${hub}, over SSH, so setup stops here. Make ssh ${hub} work here, such as with a Host ${hub} entry in ~/.ssh/config, then run hedge setup again.`);
     expect(down.output).not.toContain("Hedge setup ·");
-    expect(down.applied).toEqual([]);
     expect(down.sshCalls.map((ssh) => ssh.at(-1)!.split(" ").at(-1))).toEqual(["status"]);
 
-    const elsewhere = await onMac(home, [], [], { hubStatus: "This machine: other-hub, the hub.\nThe hub: other-hub.\n" });
+    const elsewhere = await onMac(home, ["--plan", "both"], [], { hubStatus: "This machine: other-hub, the hub.\nThe hub: other-hub.\n" });
     expect(elsewhere.code).toBe(1);
     expect(elsewhere.output).toContain(`hedge setup: ssh ${hub} does not reach the hub of your profile`);
-    expect(elsewhere.applied).toEqual([]);
     expect(elsewhere.hubUpdates).toBe(0);
-    expect(await pushedAnswers(home)).toEqual(before);
+    expect({ pushed: await publishedHead(home), local: await spawnGit(profilePath(home), "rev-parse", "HEAD"), done: machineFile(home).setup.done }).toEqual(before);
+    expect((await pushedAnswers(home)).plan).toBe("claude");
+  });
+
+  test("a new Mac that finds a profile whose hub it cannot reach commits and pushes nothing, also with answers given as flags", async () => {
+    const home = await existingProfile();
+    const before = await publishedHead(home);
+
+    const down = await onMac(home, ["--plan", "both"], [], { hubDown: true });
+
+    expect(down.code).toBe(1);
+    expect(down.output).toContain(`this Mac cannot reach your hub, ${hub}, over SSH, so setup stops here.`);
+    expect(down.output).not.toContain("Saved your answers");
+    expect(await publishedHead(home)).toBe(before);
+    expect((await pushedAnswers(home)).plan).toBe("claude");
+    expect(await spawnGit(profilePath(home), "rev-parse", "HEAD")).toBe(before);
+    expect(await spawnGit(profilePath(home), "status", "--porcelain")).toBe("");
+  });
+
+  test("a Mac with the hub's name and a saved role of mac is told to run hedge apply, even while it cannot reach the hub over SSH", async () => {
+    const home = await existingProfile({ members: { hub: "nora-mac", devboxes: ["coder.hedge-node-1"] } });
+    const before = await publishedHead(home);
+    for (const run of [1, 2]) {
+      const refused = await onMac(home, ["--plan", "both"], [], { hubDown: true });
+      expect([run, refused.code]).toEqual([run, 1]);
+      expect(refused.output).toContain("nora-mac is the name of your hub, so this Mac cannot join under it. When this Mac is your hub, run hedge apply here, which saves its hub role, then run hedge setup again.");
+      expect(refused.output).not.toContain("over SSH");
+      expect(refused.sshCalls).toEqual([]);
+      expect(await publishedHead(home)).toBe(before);
+    }
   });
 
   test("when the hub's update fails, lists the Mac, says why, and asks the hub again on the next run", async () => {
