@@ -1,14 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { credentialClaims, fingerprintOf, issueCredential } from "./credential.ts";
-import { createCounts } from "./counts.ts";
 import { reactionAdded } from "./fake-slack.ts";
-import { createHubConnections } from "./hub-connection.ts";
-import { createRoutes } from "./routes.ts";
 import { connectPairedHub, createHubKeys, signNonce, startTestRouter, TestHub, type TestRouter } from "./test-hub.ts";
 
 const started: TestRouter[] = [];
-const router = () => {
-  const one = startTestRouter();
+const router = async () => {
+  const one = await startTestRouter();
   started.push(one);
   return one;
 };
@@ -21,12 +18,12 @@ const person = { team: "T0000000001", user: "U0000000001" };
 
 describe("a hub reconnects with its credential", () => {
   test("a valid credential and a proved challenge get ready", async () => {
-    const { first } = await connectPairedHub(router(), person);
+    const { first } = await connectPairedHub(await router(), person);
     expect(first).toEqual({ type: "ready", claims: true });
   });
 
   test("an expired credential gets re-pair and the socket closes", async () => {
-    const one = router();
+    const one = await router();
     const keys = await createHubKeys();
     const credential = issueCredential(one.credentialKey, credentialClaims({ ...person, fingerprint: fingerprintOf(keys.signingKey), generation: 1 }, one.clock.now()));
     one.clock.advance(90 * day);
@@ -37,7 +34,7 @@ describe("a hub reconnects with its credential", () => {
   });
 
   test("a credential the router did not sign gets re-pair", async () => {
-    const one = router();
+    const one = await router();
     const keys = await createHubKeys();
     const forged = issueCredential("another-key-of-enough-length", credentialClaims({ ...person, fingerprint: fingerprintOf(keys.signingKey), generation: 1 }, one.clock.now()));
     const hub = await TestHub.connect(one.router.url, keys);
@@ -46,7 +43,7 @@ describe("a hub reconnects with its credential", () => {
   });
 
   test("a credential presented with another signing key gets re-pair", async () => {
-    const one = router();
+    const one = await router();
     const { credential } = await connectPairedHub(one, person);
     const thief = await TestHub.connect(one.router.url);
     thief.send({ type: "hello", credential, signingKey: thief.keys.signingKey });
@@ -54,7 +51,7 @@ describe("a hub reconnects with its credential", () => {
   });
 
   test("a proof signed by another key closes the socket without ready", async () => {
-    const one = router();
+    const one = await router();
     const { hub: owner, credential } = await connectPairedHub(one, person);
     const thief = await TestHub.connect(one.router.url, { ...(await createHubKeys()), signingKey: owner.keys.signingKey });
     thief.send({ type: "hello", credential, signingKey: owner.keys.signingKey });
@@ -64,14 +61,14 @@ describe("a hub reconnects with its credential", () => {
   });
 
   test("a frame before the proof closes the socket", async () => {
-    const one = router();
+    const one = await router();
     const hub = await TestHub.connect(one.router.url);
     hub.send({ type: "ack", id: "Ev000000001" });
     expect((await hub.closed).code).toBe(1008);
   });
 
   test("a proof that arrives after the minute is refused, even before the sweep runs", async () => {
-    const one = router();
+    const one = await router();
     const { credential, hub: owner } = await connectPairedHub(one, person);
     await owner.close();
     one.clock.advance(30_000);
@@ -85,7 +82,7 @@ describe("a hub reconnects with its credential", () => {
   });
 
   test("a credential that expires between hello and proof gets re-pair", async () => {
-    const one = router();
+    const one = await router();
     const keys = await createHubKeys();
     const credential = issueCredential(one.credentialKey, credentialClaims({ ...person, fingerprint: fingerprintOf(keys.signingKey), generation: 1 }, one.clock.now()));
     one.clock.advance(90 * day - 10_000);
@@ -99,7 +96,7 @@ describe("a hub reconnects with its credential", () => {
   });
 
   test("past 100 unproven sockets the router refuses another", async () => {
-    const one = router();
+    const one = await router();
     const pending = await Promise.all(Array.from({ length: 100 }, () => TestHub.connect(one.router.url)));
     const upgrade = { connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": Buffer.from("sixteen byte key").toString("base64") };
     expect((await fetch(new URL("/hub", one.router.url), { headers: upgrade })).status).toBe(503);
@@ -109,7 +106,7 @@ describe("a hub reconnects with its credential", () => {
   });
 
   test("a handshake past its minute gets no challenge, even before the sweep runs", async () => {
-    const one = router();
+    const one = await router();
     one.clock.advance(1_000);
     const { credential, hub: owner } = await connectPairedHub(one, person);
     await owner.close();
@@ -121,7 +118,7 @@ describe("a hub reconnects with its credential", () => {
   });
 
   test("a handshake past its minute frees its slot for a new socket, even before the sweep runs", async () => {
-    const one = router();
+    const one = await router();
     one.clock.advance(1_000);
     const pending = await Promise.all(Array.from({ length: 100 }, () => TestHub.connect(one.router.url)));
     one.clock.advance(60_000);
@@ -130,7 +127,7 @@ describe("a hub reconnects with its credential", () => {
   });
 
   test("a socket that does not prove itself within a minute is closed", async () => {
-    const one = router();
+    const one = await router();
     const hub = await TestHub.connect(one.router.url);
     one.clock.advance(60_000);
     expect((await hub.closed).code).toBe(1008);
@@ -139,7 +136,7 @@ describe("a hub reconnects with its credential", () => {
 
 describe("newest pairing wins", () => {
   test("a newer generation supersedes the connected hub, which cannot resume", async () => {
-    const one = router();
+    const one = await router();
     const old = await connectPairedHub(one, { ...person, generation: 1 });
     const newer = await connectPairedHub(one, { ...person, generation: 2 });
     expect(newer.first).toEqual({ type: "ready", claims: true });
@@ -151,7 +148,7 @@ describe("newest pairing wins", () => {
   });
 
   test("a reconnect of the same generation replaces its old socket without superseding it", async () => {
-    const one = router();
+    const one = await router();
     const first = await connectPairedHub(one, person);
     const second = await TestHub.connect(one.router.url, first.hub.keys);
     expect(await second.reconnect(first.credential)).toEqual({ type: "ready", claims: true });
@@ -164,7 +161,7 @@ describe("newest pairing wins", () => {
 
 describe("credential renewal", () => {
   test("a reconnect inside the last 30 days gets ready, then a renewed credential of the same generation", async () => {
-    const one = router();
+    const one = await router();
     const { hub, credential } = await connectPairedHub(one, { ...person, generation: 1 });
     await hub.close();
     one.clock.advance(61 * day);
@@ -180,7 +177,7 @@ describe("credential renewal", () => {
   });
 
   test("a live hub gets its renewal once its credential enters the last 30 days", async () => {
-    const one = router();
+    const one = await router();
     const { hub } = await connectPairedHub(one, person);
     one.clock.advance(59 * day);
     one.clock.advance(day);
@@ -191,7 +188,7 @@ describe("credential renewal", () => {
   });
 
   test("a fresh credential gets no renewal on reconnect", async () => {
-    const one = router();
+    const one = await router();
     const { hub, credential } = await connectPairedHub(one, person);
     await hub.close();
     one.clock.advance(59 * day);
@@ -205,7 +202,7 @@ describe("credential renewal", () => {
 
 describe("the buffer per person", () => {
   test("a buffer of large events keeps the newest 2 MiB, and the hub gets them all without being closed", async () => {
-    const one = router();
+    const one = await router();
     const { hub, credential } = await connectPairedHub(one, person);
     await hub.close();
     const large = Array.from({ length: 200 }, () => reactionAdded(person.team, person.user, { event: { type: "app_mention", user: person.user, text: "é".repeat(20_000), ts: "1700000000.000300", channel: "C0000000001" } }));
@@ -224,7 +221,7 @@ describe("the buffer per person", () => {
   });
 
   test("an unacked event replays after reconnect, after ready and before newer events", async () => {
-    const one = router();
+    const one = await router();
     const { hub, credential } = await connectPairedHub(one, person);
     const first = reactionAdded(person.team, person.user);
     const second = reactionAdded(person.team, person.user);
@@ -243,7 +240,7 @@ describe("the buffer per person", () => {
   });
 
   test("events during the ten-minute grace wait for the reconnect, in arrival order", async () => {
-    const one = router();
+    const one = await router();
     const { hub, credential } = await connectPairedHub(one, person);
     await hub.close();
     one.clock.advance(9 * 60_000);
@@ -258,7 +255,7 @@ describe("the buffer per person", () => {
   });
 
   test("an event received late in the grace keeps its own ten minutes after the grace ends", async () => {
-    const one = router();
+    const one = await router();
     const { hub, credential } = await connectPairedHub(one, person);
     await hub.close();
     one.clock.advance(9 * 60_000);
@@ -271,7 +268,7 @@ describe("the buffer per person", () => {
   });
 
   test("an event after the grace is dropped and never reaches the hub", async () => {
-    const one = router();
+    const one = await router();
     const { hub, credential } = await connectPairedHub(one, person);
     await hub.close();
     one.clock.advance(10 * 60_000);
@@ -284,7 +281,7 @@ describe("the buffer per person", () => {
   });
 
   test("a buffered event older than ten minutes is dropped before replay", async () => {
-    const one = router();
+    const one = await router();
     const { hub, credential } = await connectPairedHub(one, person);
     const stale = reactionAdded(person.team, person.user);
     await one.slack.send(stale);
@@ -301,7 +298,7 @@ describe("the buffer per person", () => {
   });
 
   test("the buffer keeps the newest 200 events", async () => {
-    const one = router();
+    const one = await router();
     const { hub, credential } = await connectPairedHub(one, person);
     await hub.close();
     const sent = [];
@@ -318,7 +315,7 @@ describe("the buffer per person", () => {
   });
 
   test("a replacement generation gets the outstanding events of the one it supersedes", async () => {
-    const one = router();
+    const one = await router();
     const old = await connectPairedHub(one, { ...person, generation: 1 });
     const envelope = reactionAdded(person.team, person.user);
     await one.slack.send(envelope);
@@ -331,7 +328,7 @@ describe("the buffer per person", () => {
 
 describe("keeping a hub's socket alive through proxies that cut idle connections", () => {
   test("the router pings a ready hub every 30 seconds of its clock", async () => {
-    const one = router();
+    const one = await router();
     const { hub } = await connectPairedHub(one, person);
     const first = hub.nextPing();
     one.clock.advance(30_000);
@@ -343,7 +340,7 @@ describe("keeping a hub's socket alive through proxies that cut idle connections
   });
 
   test("the router pings a hub that waits for its person's sign-in", async () => {
-    const one = router();
+    const one = await router();
     const hub = await TestHub.connect(one.router.url);
     expect((await hub.register("laptop")).type).toBe("registered");
     const ping = hub.nextPing();
@@ -354,8 +351,8 @@ describe("keeping a hub's socket alive through proxies that cut idle connections
 });
 
 describe("a hub claims an event before it starts a thread from it", () => {
-  test("the current hub's claim is granted and takes the event out of the replay, so a newer pairing gets only the unclaimed one", async () => {
-    const one = router();
+  test("the current hub's claim is granted; a newer pairing gets the claimed event replayed until its ack, and is refused its claim", async () => {
+    const one = await router();
     const old = await connectPairedHub(one, person);
     const claimed = reactionAdded(person.team, person.user);
     const waiting = reactionAdded(person.team, person.user);
@@ -367,14 +364,17 @@ describe("a hub claims an event before it starts a thread from it", () => {
     expect(await old.hub.next()).toEqual({ type: "claimed", id: claimed.event_id, granted: true });
     const newer = await connectPairedHub(one, { ...person, generation: 2 });
     expect(newer.first).toEqual({ type: "ready", claims: true });
+    expect(await newer.hub.next()).toMatchObject({ type: "event", id: claimed.event_id });
     expect(await newer.hub.next()).toMatchObject({ type: "event", id: waiting.event_id });
+    newer.hub.claim(claimed.event_id);
+    expect(await newer.hub.next()).toEqual({ type: "claimed", id: claimed.event_id, granted: false });
     newer.hub.claim(waiting.event_id);
     expect(await newer.hub.next()).toEqual({ type: "claimed", id: waiting.event_id, granted: true });
     expect(await old.hub.next()).toEqual({ type: "superseded" });
   });
 
   test("a hub that connects again gets the unclaimed event again and is granted it on the new connection", async () => {
-    const one = router();
+    const one = await router();
     const first = await connectPairedHub(one, person);
     const event = reactionAdded(person.team, person.user);
     await one.slack.send(event);
@@ -388,7 +388,7 @@ describe("a hub claims an event before it starts a thread from it", () => {
   });
 
   test("an event that left the buffer is still granted to the hub that holds the route", async () => {
-    const one = router();
+    const one = await router();
     const { hub } = await connectPairedHub(one, person);
     const stale = reactionAdded(person.team, person.user);
     await one.slack.send(stale);
@@ -398,25 +398,8 @@ describe("a hub claims an event before it starts a thread from it", () => {
     expect(await hub.next()).toEqual({ type: "claimed", id: stale.event_id, granted: true });
   });
 
-  test("a claim that arrives on a socket after its route moved to another socket is answered granted: false", () => {
-    const now = () => Date.parse("2026-12-05T10:00:00Z");
-    const routes = createRoutes(now, createCounts(now, () => {}));
-    const connections = createHubConnections({ credentialKey: "unused", allow: { team: person.team, users: [person.user] }, now, routes, pairing: undefined as never });
-    const claims = credentialClaims({ ...person, fingerprint: "unused", generation: 1 }, now());
-    const sent: unknown[] = [];
-    const socketOf = () => ({ data: { stage: { name: "ready", claims }, openedAt: now() }, send: (text: string) => (sent.push(JSON.parse(text)), 1), close: () => {} });
-    const [replaced, current] = [socketOf(), socketOf()];
-    routes.attach(claims, 1, replaced, () => {});
-    routes.attach(claims, 1, current, () => {});
-    type Socket = Parameters<typeof connections.handlers.message>[0];
-    connections.handlers.message(replaced as unknown as Socket, JSON.stringify({ type: "claim", id: "Ev0000000001" }));
-    connections.handlers.message(current as unknown as Socket, JSON.stringify({ type: "claim", id: "Ev0000000001" }));
-
-    expect(sent).toEqual([{ type: "claimed", id: "Ev0000000001", granted: false }, { type: "claimed", id: "Ev0000000001", granted: true }]);
-  });
-
   test("a claim before ready closes the connection", async () => {
-    const one = router();
+    const one = await router();
     const hub = await TestHub.connect(one.router.url);
     hub.claim("Ev0000000001");
     expect((await hub.closed).code).toBe(1008);

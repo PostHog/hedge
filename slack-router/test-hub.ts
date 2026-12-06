@@ -1,3 +1,4 @@
+import { Window } from "happy-dom";
 import { credentialClaims, fingerprintOf, issueCredential } from "./credential.ts";
 import { fakeSlack, startFakeSlackApi } from "./fake-slack.ts";
 import { startRouter } from "./router.ts";
@@ -82,8 +83,8 @@ export class TestHub {
     this.send({ type: "proof", signature: await signNonce(this.keys, challenge.nonce) });
   }
 
-  async reconnect(credential: string) {
-    this.send({ type: "hello", credential, signingKey: this.keys.signingKey });
+  async reconnect(credential: string, { writes = false } = {}) {
+    this.send({ type: "hello", credential, signingKey: this.keys.signingKey, ...(writes ? { writes: true } : {}) });
     await this.prove();
     return this.next();
   }
@@ -152,9 +153,9 @@ export function testClock(start: number) {
   return clock;
 }
 
-type TestRouterSettings = { start?: number; signingSecret?: string; log?: (line: string) => unknown; clientAddressHeader?: string; limitPerMinute?: LimitPerMinute };
+type TestRouterSettings = { start?: number; signingSecret?: string; log?: (line: string) => unknown; clientAddressHeader?: string; limitPerMinute?: LimitPerMinute; databaseUrl?: string };
 
-export function startTestRouter({ start = Date.parse("2026-12-05T10:00:00Z"), signingSecret = ["test", "signing", "secret"].join("-"), log, clientAddressHeader, limitPerMinute = { hub: 10_000, callback: 10_000, sources: 10_000 } }: TestRouterSettings = {}) {
+export async function startTestRouter({ start = Date.parse("2026-12-05T10:00:00Z"), signingSecret = ["test", "signing", "secret"].join("-"), log, clientAddressHeader, limitPerMinute = { hub: 10_000, callback: 10_000, sources: 10_000 }, databaseUrl = ":memory:" }: TestRouterSettings = {}) {
   const clock = testClock(start);
   const logs: string[] = [];
   const credentialKey = ["test", "credential", "key", "of", "enough", "length"].join("-");
@@ -162,7 +163,10 @@ export function startTestRouter({ start = Date.parse("2026-12-05T10:00:00Z"), si
   const slackApi = startFakeSlackApi(app);
   const allow = { team: "T0000000001", users: ["U0000000001", "U0000000002"] };
   const slackApp = { ...app, apiBase: slackApi.apiBase.href };
-  const router = startRouter({ signingSecret, credentialKey, slackApp, allow, now: clock.now, monotonic: clock.monotonic, every: clock.every, log: log ?? ((line) => void logs.push(line)), clientAddressHeader, limitPerMinute });
+  const router = await startRouter({ signingSecret, credentialKey, slackApp, allow, databaseUrl, now: clock.now, monotonic: clock.monotonic, every: clock.every, log: log ?? ((line) => void logs.push(line)), clientAddressHeader, limitPerMinute }).catch((error: unknown) => {
+    slackApi.stop();
+    throw error;
+  });
   const stop = () => {
     router.stop();
     slackApi.stop();
@@ -170,12 +174,31 @@ export function startTestRouter({ start = Date.parse("2026-12-05T10:00:00Z"), si
   return { router, stop, clock, logs, credentialKey, slack: fakeSlack(router.url, signingSecret, clock), slackApi, allow };
 }
 
-export type TestRouter = ReturnType<typeof startTestRouter>;
+export type TestRouter = Awaited<ReturnType<typeof startTestRouter>>;
 
-export async function connectPairedHub(router: TestRouter, person: { team: string; user: string; generation?: number; keys?: HubKeys }) {
+export const credentialFor = (router: TestRouter, person: { team: string; user: string; generation?: number }, keys: { signingKey: string }) =>
+  issueCredential(router.credentialKey, credentialClaims({ team: person.team, user: person.user, fingerprint: fingerprintOf(keys.signingKey), generation: person.generation ?? 1 }, router.clock.now()));
+
+export async function connectPairedHub(router: TestRouter, person: { team: string; user: string; generation?: number; keys?: HubKeys; writes?: boolean }) {
   const keys = person.keys ?? (await createHubKeys());
-  const credential = issueCredential(router.credentialKey, credentialClaims({ team: person.team, user: person.user, fingerprint: fingerprintOf(keys.signingKey), generation: person.generation ?? 1 }, router.clock.now()));
+  const credential = credentialFor(router, person, keys);
   const hub = await TestHub.connect(router.router.url, keys);
-  const first = await hub.reconnect(credential);
+  const first = await hub.reconnect(credential, { writes: person.writes });
   return { hub, credential, first };
+}
+
+export async function pairThroughSlack(router: TestRouter, person: { team: string; user: string }) {
+  const hub = await TestHub.connect(router.router.url);
+  const registered = await hub.register("laptop");
+  if (registered.type !== "registered") throw new Error(`expected registered, got ${JSON.stringify(registered)}`);
+  const state = new URL(registered.signInUrl).searchParams.get("state") ?? "";
+  const approval = router.slackApi.approve(person.team, person.user);
+  const page = await (await fetch(new URL(`/slack/oauth/callback?${new URLSearchParams({ code: approval.code, state })}`, router.router.url))).text();
+  const window = new Window();
+  window.document.write(page);
+  const code = window.document.getElementById("code")?.textContent ?? "";
+  await window.happyDOM.close();
+  hub.typeCode(code);
+  const paired = await hub.nextOf("paired");
+  return { keys: hub.keys, credential: paired.credential };
 }

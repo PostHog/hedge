@@ -1,0 +1,144 @@
+import { SQL } from "bun";
+import type { Counts } from "./counts.ts";
+import type { Person } from "./routes.ts";
+
+export const storeDeadlineMs = 5_000;
+export const markLifetimeMs = 25 * 60 * 60_000;
+
+export type MarkPlace = { channel: string; ts: string; threadTs: string | null };
+export type After = (ms: number, run: () => void) => () => void;
+type StoreOptions = { now: () => number; after: After; counts: Counts };
+type Claim = "inserted" | "held" | "refused";
+
+const schema = [
+  `CREATE TABLE IF NOT EXISTS user_settings (
+    team TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    visible_replies INTEGER NOT NULL DEFAULT 0,
+    visible_replies_action_ts BIGINT NOT NULL DEFAULT 0,
+    min_generation BIGINT NOT NULL DEFAULT 0,
+    issued_generation BIGINT NOT NULL DEFAULT 0,
+    updated_at BIGINT NOT NULL,
+    PRIMARY KEY (team, user_id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS marks (
+    id TEXT PRIMARY KEY,
+    team TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    channel TEXT NOT NULL,
+    ts TEXT NOT NULL,
+    thread_ts TEXT,
+    generation BIGINT NOT NULL,
+    claimed_at BIGINT NOT NULL,
+    expires_at BIGINT NOT NULL
+  )`,
+];
+
+export const isDatabaseUrl = (url: string) => url === ":memory:" || /^(postgres|postgresql|sqlite):\/\/./.test(url);
+
+const unanswered = () => new Error("the database at DATABASE_URL did not answer");
+
+export async function openStore(url: string, { now, after, counts }: StoreOptions) {
+  let sql: SQL;
+  try {
+    sql = new SQL(url, { connection: { statement_timeout: String(storeDeadlineMs) } });
+  } catch {
+    throw unanswered();
+  }
+  const answered = <T>(work: PromiseLike<T>) =>
+    new Promise<T>((resolve, reject) => {
+      let settled = false;
+      const fail = (error: unknown) => {
+        if (settled) return;
+        settled = true;
+        counts.add("storeFailed");
+        reject(error);
+      };
+      const stop = after(storeDeadlineMs, () => fail(new Error("the store did not answer in time")));
+      work.then(
+        (value) => {
+          if (settled) return;
+          settled = true;
+          stop();
+          resolve(value);
+        },
+        (error: unknown) => {
+          stop();
+          fail(error);
+        },
+      );
+    });
+
+  const boot = async () => {
+    await answered(sql`SELECT 1`);
+    for (const statement of schema) await answered(sql.unsafe(statement));
+    const [settings] = await answered<{ highest: unknown }[]>(sql`SELECT MAX(min_generation) AS highest FROM user_settings`);
+    return Number(settings?.highest ?? 0);
+  };
+  const highestGeneration = await boot().catch(async () => {
+    await sql.close({ timeout: 0 }).catch(() => undefined);
+    throw unanswered();
+  });
+
+  let sweeping = false;
+
+  return {
+    highestGeneration,
+    answered,
+    async resume({ team, user }: Person, generation: number) {
+      const rows = await sql`
+        INSERT INTO user_settings (team, user_id, min_generation, updated_at)
+        VALUES (${team}, ${user}, CAST(${generation} AS BIGINT), CAST(${now()} AS BIGINT))
+        ON CONFLICT (team, user_id) DO UPDATE
+          SET min_generation = EXCLUDED.min_generation, updated_at = EXCLUDED.updated_at
+          WHERE user_settings.min_generation <= EXCLUDED.min_generation
+        RETURNING min_generation`;
+      return rows.length === 1;
+    },
+    async issueGeneration({ team, user }: Person, candidate: number) {
+      const [row] = await sql<{ issued_generation: unknown }[]>`
+        INSERT INTO user_settings (team, user_id, issued_generation, updated_at)
+        VALUES (${team}, ${user}, CAST(${candidate} AS BIGINT), CAST(${now()} AS BIGINT))
+        ON CONFLICT (team, user_id) DO UPDATE
+          SET issued_generation = CASE
+              WHEN user_settings.issued_generation >= user_settings.min_generation AND user_settings.issued_generation >= EXCLUDED.issued_generation THEN user_settings.issued_generation + 1
+              WHEN user_settings.min_generation >= EXCLUDED.issued_generation THEN user_settings.min_generation + 1
+              ELSE EXCLUDED.issued_generation
+            END,
+            updated_at = EXCLUDED.updated_at
+        RETURNING issued_generation`;
+      return Number(row?.issued_generation);
+    },
+    async claim({ team, user }: Person, generation: number, id: string, place: MarkPlace | undefined): Promise<Claim> {
+      if (place) {
+        const inserted = await sql<{ id: string }[]>`
+          INSERT INTO marks (id, team, user_id, channel, ts, thread_ts, generation, claimed_at, expires_at)
+          SELECT ${id}, ${team}, ${user}, ${place.channel}, ${place.ts}, ${place.threadTs}, CAST(${generation} AS BIGINT), CAST(${now()} AS BIGINT), CAST(${now() + markLifetimeMs} AS BIGINT)
+          WHERE EXISTS (SELECT 1 FROM user_settings WHERE team = ${team} AND user_id = ${user} AND min_generation <= CAST(${generation} AS BIGINT))
+          ON CONFLICT (id) DO NOTHING
+          RETURNING id`;
+        if (inserted.length === 1) return "inserted";
+      }
+      const [mark] = await sql<{ generation: unknown }[]>`
+        SELECT marks.generation FROM marks
+        JOIN user_settings ON user_settings.team = marks.team AND user_settings.user_id = marks.user_id
+        WHERE marks.id = ${id} AND marks.team = ${team} AND marks.user_id = ${user}
+          AND marks.expires_at > CAST(${now()} AS BIGINT)
+          AND user_settings.min_generation <= CAST(${generation} AS BIGINT)`;
+      return mark !== undefined && Number(mark.generation) === generation ? "held" : "refused";
+    },
+    sweep() {
+      if (sweeping) return Promise.resolve();
+      sweeping = true;
+      return sql`DELETE FROM marks WHERE expires_at <= CAST(${now()} AS BIGINT)`
+        .then(
+          () => undefined,
+          () => counts.add("storeFailed"),
+        )
+        .finally(() => (sweeping = false));
+    },
+    close: () => sql.close({ timeout: 0 }).catch(() => undefined),
+  };
+}
+
+export type Store = Awaited<ReturnType<typeof openStore>>;

@@ -14,6 +14,7 @@ const settings = {
   HEDGE_ROUTER_CREDENTIAL_KEY: credentialKey,
   HEDGE_ROUTER_ALLOWED_TEAM: "T0000000001",
   HEDGE_ROUTER_ALLOWED_USERS: "U0000000001,U0000000002",
+  DATABASE_URL: ":memory:",
 };
 
 const running: Bun.Subprocess[] = [];
@@ -55,6 +56,19 @@ describe("the start command", () => {
   test("names every missing setting and prints no value", async () => {
     const { SLACK_CLIENT_SECRET: _secret, HEDGE_ROUTER_ALLOWED_USERS: _users, ...partial } = settings;
     expect(await refusal(partial)).toBe("slack-router: missing: SLACK_CLIENT_SECRET, HEDGE_ROUTER_ALLOWED_USERS\n");
+  });
+
+  test("names a missing database", async () => {
+    const { DATABASE_URL: _database, ...partial } = settings;
+    expect(await refusal(partial)).toBe("slack-router: missing: DATABASE_URL\n");
+  });
+
+  test("refuses a database of another kind, and prints only the setting's name", async () => {
+    for (const url of [`mysql://router:${crypto.randomUUID()}@db.example/router`, "router.db", "file:router.db"]) expect(await refusal({ ...settings, DATABASE_URL: url })).toBe("slack-router: DATABASE_URL must start with postgres://, postgresql:// or sqlite://, or be :memory:\n");
+  });
+
+  test("refuses a database that does not open, and prints only the setting's name", async () => {
+    expect(await refusal({ ...settings, DATABASE_URL: "sqlite:///nowhere/router.db" })).toBe("slack-router: the database at DATABASE_URL did not answer\n");
   });
 
   test("counts a setting of only spaces as missing", async () => {

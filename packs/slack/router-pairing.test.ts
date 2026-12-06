@@ -32,8 +32,8 @@ const gitIn = (home: string) => async (argv: string[]) => {
 };
 const sharedSecretPath = (home: string) => join(home, ".config/hedge/secrets/slack/shared");
 
-function routerUnderTest() {
-  const router = startTestRouter({ start: Date.now() });
+async function routerUnderTest() {
+  const router = await startTestRouter({ start: Date.now() });
   stops.push(router.stop);
   return router;
 }
@@ -109,7 +109,7 @@ function pressesCtrlC() {
 
 describe("hedge slack-trigger pair", () => {
   test("pairs the hub through the router's Slack sign-in and six words, and saves a token, credential and key that reconnect", async () => {
-    const router = routerUnderTest();
+    const router = await routerUnderTest();
     let token = "";
     const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }));
     const home = temp.make("home-");
@@ -149,7 +149,7 @@ describe("hedge slack-trigger pair", () => {
   });
 
   test("asks for the words again after a wrong code, and pairs with the right one", async () => {
-    const router = routerUnderTest();
+    const router = await routerUnderTest();
     let token = "";
     const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }));
     const home = temp.make("home-");
@@ -173,7 +173,7 @@ describe("hedge slack-trigger pair", () => {
   });
 
   test("words typed before the sign-in cost no try, and the words after it pair", async () => {
-    const router = routerUnderTest();
+    const router = await routerUnderTest();
     let token = "";
     const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }));
     const home = temp.make("home-");
@@ -208,7 +208,7 @@ describe("hedge slack-trigger pair", () => {
   });
 
   test("names only the router's origin when it starts", async () => {
-    const router = routerUnderTest();
+    const router = await routerUnderTest();
     const slack = slackFor(() => ({ ok: false, error: "invalid_auth" }));
     const printed: string[] = [];
     const code = await slackTrigger(["pair"], pairDeps(temp.make("home-"), `${router.router.url.origin}/some/path`, slack.base, { print: (line) => printed.push(line), readSecret: pressesCtrlC() }));
@@ -218,7 +218,7 @@ describe("hedge slack-trigger pair", () => {
   });
 
   test("saves nothing when Slack says the sealed token belongs to another person", async () => {
-    const router = routerUnderTest();
+    const router = await routerUnderTest();
     let token = "";
     const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: "U0000000002" } : { ok: false, error: "invalid_auth" }));
     const home = temp.make("home-");
@@ -246,7 +246,7 @@ describe("hedge slack-trigger pair", () => {
     ["does not say what it may do", null, "Slack did not say that the shared app may read your reactions and nothing more."],
     ["names no scope", "", "Slack did not say that the shared app may read your reactions and nothing more."],
   ])("saves nothing when the shared app's token %s, because a router that can write as the owner could fake their marks", async (_, scopes, why) => {
-    const router = routerUnderTest();
+    const router = await routerUnderTest();
     let token = "";
     const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }), scopes);
     const home = temp.make("home-");
@@ -266,7 +266,7 @@ describe("hedge slack-trigger pair", () => {
   });
 
   test("pairs on a machine without slack.userId or a Git name, which only the own app needs", async () => {
-    const router = routerUnderTest();
+    const router = await routerUnderTest();
     let token = "";
     const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }));
     const home = temp.make("home-");
@@ -300,7 +300,7 @@ describe("hedge slack-trigger pair", () => {
     ["names no person", () => ({ ok: true, team_id: person.team }), `Slack did not confirm that the token belongs to ${person.user} in ${person.team}.`],
     ["answers ok as text", () => ({ ok: "false", team_id: person.team, user_id: person.user }), "Slack did not confirm the token from the sign-in."],
   ])("never prints the token or a part of it when Slack %s, and saves nothing", async (_case, answer, said) => {
-    const router = routerUnderTest();
+    const router = await routerUnderTest();
     const slack = slackFor(answer);
     const home = temp.make("home-");
     const printed: string[] = [];
@@ -332,7 +332,7 @@ describe("hedge slack-trigger pair", () => {
   });
 
   test("saves nothing and says why when Slack refuses the sealed token", async () => {
-    const router = routerUnderTest();
+    const router = await routerUnderTest();
     const slack = slackFor(() => ({ ok: false, error: "token_revoked" }));
     const home = temp.make("home-");
     const printed: string[] = [];
@@ -347,7 +347,7 @@ describe("hedge slack-trigger pair", () => {
   });
 
   test("saves nothing when the router ends the registration after five wrong codes", async () => {
-    const router = routerUnderTest();
+    const router = await routerUnderTest();
     const slack = slackFor(() => ({ ok: false, error: "invalid_auth" }));
     const home = temp.make("home-");
     const printed: string[] = [];
@@ -366,7 +366,7 @@ describe("hedge slack-trigger pair", () => {
   });
 
   test("saves nothing when the person presses Ctrl-C at the code", async () => {
-    const router = routerUnderTest();
+    const router = await routerUnderTest();
     const slack = slackFor(() => ({ ok: false, error: "invalid_auth" }));
     const home = temp.make("home-");
     const printed: string[] = [];
@@ -382,7 +382,7 @@ describe("hedge slack-trigger pair", () => {
   });
 
   test("setup still walks through the own app with slack.router set, so the Slack app check's repair sets up the own app", async () => {
-    const router = routerUnderTest();
+    const router = await routerUnderTest();
     const [appToken, userToken] = [["xapp", "1", "A0FAKE", "1", "test"].join("-"), ["xoxp", "1", "test"].join("-")];
     const server = Bun.serve({
       port: 0,
@@ -425,7 +425,7 @@ describe("hedge slack-trigger pair", () => {
   });
 
   test("never sends a token pasted at the six-word prompt to the router, and asks for the words again", async () => {
-    const router = routerUnderTest();
+    const router = await routerUnderTest();
     let token = "";
     const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }));
     const home = temp.make("home-");
@@ -450,7 +450,7 @@ describe("hedge slack-trigger pair", () => {
   });
 
   test("stops waiting for the six words when the router ends the pairing, gives the terminal back, names the router's cause, and saves nothing", async () => {
-    const router = routerUnderTest();
+    const router = await routerUnderTest();
     const slack = slackFor(() => ({ ok: false, error: "invalid_auth" }));
     const home = temp.make("home-");
     const printed: string[] = [];
@@ -511,7 +511,7 @@ describe("hedge slack-trigger pair", () => {
   });
 
   test("waits out Slack's rate limit on the token check and pairs, instead of asking for the sign-in again", async () => {
-    const router = routerUnderTest();
+    const router = await routerUnderTest();
     let token = "";
     const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }), sharedUserScopes.join(","), 1);
     const home = temp.make("home-");
@@ -654,7 +654,7 @@ describe("hedge slack-trigger pair", () => {
   });
 
   test("says the router is busy when every pairing slot holds a finished sign-in, and saves nothing", async () => {
-    const router = routerUnderTest();
+    const router = await routerUnderTest();
     const slack = slackFor(() => ({ ok: false, error: "invalid_auth" }));
     const hubs = await Promise.all(Array.from({ length: 100 }, async () => {
       const hub = await TestHub.connect(router.router.url);
@@ -840,7 +840,7 @@ describe("hedge slack-trigger pair", () => {
   });
 
   test("says Hedge could not connect, and to check the address or wait, when every handshake slot is taken and the router refuses the connection", async () => {
-    const router = routerUnderTest();
+    const router = await routerUnderTest();
     const waiting = await Promise.all(Array.from({ length: 100 }, () => new Promise<WebSocket>((resolve) => {
       const socket = new WebSocket(new URL("/hub", router.router.url.href.replace(/^http/, "ws")));
       socket.onopen = () => resolve(socket);
@@ -911,7 +911,7 @@ describe("hedge slack-trigger pair --agent", () => {
   };
 
   test("prints only JSON lines, takes the six words from the file it names, and pairs", async () => {
-    const router = routerUnderTest();
+    const router = await routerUnderTest();
     let token = "";
     const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }));
     const home = temp.make("home-");
@@ -934,7 +934,7 @@ describe("hedge slack-trigger pair --agent", () => {
   });
 
   test("asks for wrong words again at a new file, and pairs with the right ones", async () => {
-    const router = routerUnderTest();
+    const router = await routerUnderTest();
     let token = "";
     const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }));
     const home = temp.make("home-");
@@ -957,7 +957,7 @@ describe("hedge slack-trigger pair --agent", () => {
   const unreadHandOver = { reason: "Hedge could not read the words that were handed over. Paste them again.", handOver: "Hedge reads only a regular file of your own user that you may read, with one link and at most 4 KiB, moved into place with one rename." };
 
   test("never follows a link at the code file, says the hand-over broke a rule, asks again at a new file, and leaves the linked file alone", async () => {
-    const router = routerUnderTest();
+    const router = await routerUnderTest();
     let token = "";
     const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }));
     const home = temp.make("home-");
@@ -981,7 +981,7 @@ describe("hedge slack-trigger pair --agent", () => {
   });
 
   test("takes a folder at the code file as a broken hand-over, keeps it and what it holds, and asks again", async () => {
-    const router = routerUnderTest();
+    const router = await routerUnderTest();
     let token = "";
     const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }));
     const home = temp.make("home-");
@@ -1002,7 +1002,7 @@ describe("hedge slack-trigger pair --agent", () => {
   });
 
   test("gives the sign-in link back when the words came before the Slack sign-in, and counts no try", async () => {
-    const router = routerUnderTest();
+    const router = await routerUnderTest();
     let token = "";
     const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }));
     const home = temp.make("home-");
@@ -1036,7 +1036,7 @@ describe("hedge slack-trigger pair --agent", () => {
   });
 
   test("finishes saving a pairing when SIGTERM comes during the save, and reports what it saved", async () => {
-    const router = routerUnderTest();
+    const router = await routerUnderTest();
     let token = "";
     const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }));
     const home = temp.make("home-");
@@ -1061,7 +1061,7 @@ describe("hedge slack-trigger pair --agent", () => {
   });
 
   test("stops on SIGTERM while it waits for the words, says so as one JSON line, and exits 130, even when it cannot remove its folder", async () => {
-    const router = routerUnderTest();
+    const router = await routerUnderTest();
     const home = temp.make("home-");
     const exits: number[] = [];
     const steps: Step[] = [];
@@ -1083,7 +1083,7 @@ describe("hedge slack-trigger pair --agent", () => {
   });
 
   test("names the router's cause and the next step as a JSON line when the Slack account may not use the app", async () => {
-    const router = routerUnderTest();
+    const router = await routerUnderTest();
     const slack = slackFor(() => ({ ok: false, error: "invalid_auth" }));
     const home = temp.make("home-");
     const run = agentRun(home, router, slack.base, async (step) => {
@@ -1105,7 +1105,7 @@ describe("hedge slack-trigger pair --agent", () => {
   });
 
   test("refuses a second pairing as a JSON line while the first waits for the words, and lets the first finish", async () => {
-    const router = routerUnderTest();
+    const router = await routerUnderTest();
     let token = "";
     const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }));
     const home = temp.make("home-");
@@ -1149,7 +1149,7 @@ describe("hedge slack-trigger pair --agent", () => {
   });
 
   test("ends with a failed line, not a crash, on an error it did not expect", async () => {
-    const router = routerUnderTest();
+    const router = await routerUnderTest();
     const printed: string[] = [];
     const code = await slackTrigger(["pair"], pairDeps(temp.make("home-"), router, "http://127.0.0.1:9/api", { print: (line) => printed.push(line), readSecret: async () => { throw new Error("the keyboard went away"); } }));
 
@@ -1166,7 +1166,7 @@ describe("hedge slack-trigger pair --agent", () => {
   });
 
   test("serves the sign-in page and the refusal page with the same Hedge mark as the site", async () => {
-    const router = routerUnderTest();
+    const router = await routerUnderTest();
     let token = "";
     const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }));
     const pages: string[] = [];
@@ -1186,7 +1186,7 @@ describe("hedge slack-trigger pair --agent", () => {
   });
 
   test("reports the pairing it saved and frees the lock when it cannot remove its folder afterwards", async () => {
-    const router = routerUnderTest();
+    const router = await routerUnderTest();
     let token = "";
     const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }));
     const home = temp.make("home-");
@@ -1212,7 +1212,7 @@ describe("hedge slack-trigger pair --agent", () => {
   });
 
   test("ends with a failed line naming the error, not a hand-over retry, when the code file cannot be opened for a reason other than its shape", async () => {
-    const router = routerUnderTest();
+    const router = await routerUnderTest();
     const home = temp.make("home-");
     let folder = "";
     const run = agentRun(home, router, "http://127.0.0.1:9/api", (step) => {
@@ -1229,7 +1229,7 @@ describe("hedge slack-trigger pair --agent", () => {
   });
 
   test("leaves alone a folder that took the place of its attempt folder", async () => {
-    const router = routerUnderTest();
+    const router = await routerUnderTest();
     let token = "";
     const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }));
     let folder = "";
@@ -1249,7 +1249,7 @@ describe("hedge slack-trigger pair --agent", () => {
   });
 
   test("asks again at most once a second while the owner keeps handing over a link", async () => {
-    const router = routerUnderTest();
+    const router = await routerUnderTest();
     let token = "";
     const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }));
     let clock = 0;

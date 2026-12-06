@@ -2,7 +2,8 @@ import { createPublicKey, randomBytes, verify, type KeyObject } from "node:crypt
 import type { ServerWebSocket } from "bun";
 import { credentialClaims, fingerprintOf, isRenewalDue, issueCredential, readCredential, type CredentialClaims } from "./credential.ts";
 import { isAllowed, type Allowlist, type createPairing } from "./pairing.ts";
-import type { createRoutes } from "./routes.ts";
+import type { createRoutes, Person } from "./routes.ts";
+import { storeDeadlineMs, type After, type MarkPlace, type Store } from "./store.ts";
 import { fromBase64Url, parseHubFrame, sendFrame, toBase64Url, type HubRegistration } from "./wire.ts";
 
 const proofDeadlineMs = 60_000;
@@ -13,12 +14,22 @@ type Purpose = { claims: CredentialClaims } | { registration: HubRegistration };
 type Stage =
   | { name: "hello" }
   | { name: "challenged"; purpose: Purpose; signingKey: KeyObject; nonce: Uint8Array }
+  | { name: "resuming" }
   | { name: "ready"; claims: CredentialClaims }
   | { name: "registered"; state: string };
 
-export type HubSocketData = { stage: Stage; openedAt: number };
+export type HubSocketData = { stage: Stage; openedAt: number; closed: boolean; writes: boolean; claiming: boolean; querying: boolean };
 type HubSocket = ServerWebSocket<HubSocketData>;
-type HubOptions = { credentialKey: string; allow: Allowlist; now: () => number; routes: ReturnType<typeof createRoutes>; pairing: ReturnType<typeof createPairing> };
+type HubOptions = {
+  credentialKey: string;
+  allow: Allowlist;
+  now: () => number;
+  after: After;
+  routes: ReturnType<typeof createRoutes>;
+  pairing: ReturnType<typeof createPairing>;
+  store: Store;
+  placeDeliveredTo: (person: Person, id: string) => MarkPlace | undefined;
+};
 
 function p256PublicKey(spki: string) {
   try {
@@ -37,7 +48,7 @@ function signs(key: KeyObject, nonce: Uint8Array, signature: string) {
   }
 }
 
-export function createHubConnections({ credentialKey, allow, now, routes, pairing }: HubOptions) {
+export function createHubConnections({ credentialKey, allow, now, after, routes, pairing, store, placeDeliveredTo }: HubOptions) {
   const open = new Set<HubSocket>();
 
   const end = (socket: HubSocket, type: "re-pair" | "superseded") => {
@@ -48,7 +59,8 @@ export function createHubConnections({ credentialKey, allow, now, routes, pairin
     open.delete(socket);
     socket.close(1008, "protocol");
   };
-  const isProving = (socket: HubSocket) => socket.data.stage.name === "hello" || socket.data.stage.name === "challenged";
+  const failedStore = (socket: HubSocket) => socket.close(1011, "store");
+  const isProving = (socket: HubSocket) => ["hello", "challenged", "resuming"].includes(socket.data.stage.name);
   const isLate = (socket: HubSocket) => isProving(socket) && now() - socket.data.openedAt >= proofDeadlineMs;
   const refuseLateHandshakes = () => {
     for (const socket of open) if (isLate(socket)) refuse(socket);
@@ -68,7 +80,8 @@ export function createHubConnections({ credentialKey, allow, now, routes, pairin
     sendFrame(socket, { type: "challenge", nonce: toBase64Url(nonce) });
   };
 
-  const hello = (socket: HubSocket, credential: string, signingSpki: string) => {
+  const hello = (socket: HubSocket, credential: string, signingSpki: string, writes: boolean) => {
+    socket.data.writes = writes;
     const claims = readCredential(credentialKey, credential, now());
     const signingKey = p256PublicKey(signingSpki);
     if (!claims || !signingKey || fingerprintOf(signingSpki) !== claims.fingerprint) return end(socket, "re-pair");
@@ -81,25 +94,71 @@ export function createHubConnections({ credentialKey, allow, now, routes, pairin
     challenge(socket, signingKey, { registration });
   };
 
-  const resume = (socket: HubSocket, claims: CredentialClaims) => {
+  const resume = async (socket: HubSocket, claims: CredentialClaims) => {
     if (claims.expiresAt <= now() || !isAllowed(allow, claims)) return end(socket, "re-pair");
+    socket.data.stage = { name: "resuming" };
+    const lift = routes.fence(claims, claims.generation);
+    const doubt = () => {
+      after(storeDeadlineMs, routes.doubt(claims, claims.generation));
+      lift();
+    };
+    let settled = false;
+    const stored = store.resume(claims, claims.generation);
+    stored.then(
+      (raised) => {
+        settled = true;
+        if (raised) routes.raise(claims, claims.generation);
+        lift();
+      },
+      () => {
+        settled = true;
+        doubt();
+      },
+    );
+    const resumed = await store.answered(stored).catch(() => "failed" as const);
+    if (resumed === "failed" && !settled) doubt();
+    if (socket.data.closed) return;
+    if (isLate(socket)) return refuse(socket);
+    if (resumed === "failed") return failedStore(socket);
+    if (!resumed) return end(socket, "superseded");
     const greet = () => {
       socket.data.stage = { name: "ready", claims };
       sendFrame(socket, { type: "ready", claims: true });
       renewIfDue(socket);
     };
-    if (routes.attach(claims, claims.generation, socket, greet) === "superseded") end(socket, "superseded");
+    const attached = routes.attach(claims, claims.generation, socket, greet);
+    if (attached === "superseded") end(socket, "superseded");
+    if (attached === "doubted") failedStore(socket);
+  };
+
+  const claim = (socket: HubSocket, claims: CredentialClaims, id: string) => {
+    if (socket.data.claiming || !routes.isActive(claims, socket)) return sendFrame(socket, { type: "claimed", id, granted: false });
+    const reply = (result: "granted" | "refused" | "failed") => {
+      socket.data.claiming = false;
+      if (socket.data.closed) return;
+      if (result !== "failed") return sendFrame(socket, { type: "claimed", id, granted: result === "granted" });
+      if (socket.data.writes) return sendFrame(socket, { type: "claimed", id, granted: false, retryable: true });
+      failedStore(socket);
+    };
+    if (socket.data.querying || routes.isFenced(claims)) return reply("failed");
+    socket.data.claiming = true;
+    socket.data.querying = true;
+    const outcome = store.claim(claims, claims.generation, id, placeDeliveredTo(claims, id)).then((claimed) =>
+      routes.isFenced(claims) ? ("failed" as const) : claimed !== "refused" && routes.isActive(claims, socket) ? ("granted" as const) : ("refused" as const),
+    );
+    void outcome.catch(() => undefined).finally(() => (socket.data.querying = false));
+    store.answered(outcome).then(reply, () => reply("failed"));
   };
 
   const proof = (socket: HubSocket, stage: Extract<Stage, { name: "challenged" }>, signature: string) => {
     if (!signs(stage.signingKey, stage.nonce, signature)) return refuse(socket);
-    if ("claims" in stage.purpose) return resume(socket, stage.purpose.claims);
+    if ("claims" in stage.purpose) return void resume(socket, stage.purpose.claims);
     const state = pairing.register(socket, stage.purpose.registration);
     if (state) socket.data.stage = { name: "registered", state };
   };
 
   return {
-    socketData: (): HubSocketData => ({ stage: { name: "hello" }, openedAt: now() }),
+    socketData: (): HubSocketData => ({ stage: { name: "hello" }, openedAt: now(), closed: false, writes: false, claiming: false, querying: false }),
     hasRoomForAnother() {
       refuseLateHandshakes();
       return [...open].filter(isProving).length < pendingSocketLimit;
@@ -112,14 +171,15 @@ export function createHubConnections({ credentialKey, allow, now, routes, pairin
         if (isLate(socket)) return refuse(socket);
         const frame = parseHubFrame(String(message));
         const { stage } = socket.data;
-        if (frame?.type === "hello" && stage.name === "hello") return "credential" in frame ? hello(socket, frame.credential, frame.signingKey) : register(socket, frame.register);
+        if (frame?.type === "hello" && stage.name === "hello") return "credential" in frame ? hello(socket, frame.credential, frame.signingKey, frame.writes === true) : register(socket, frame.register);
         if (frame?.type === "proof" && stage.name === "challenged") return proof(socket, stage, frame.signature);
-        if (frame?.type === "code" && stage.name === "registered") return pairing.code(stage.state, frame.code);
+        if (frame?.type === "code" && stage.name === "registered") return void pairing.code(stage.state, frame.code);
         if (frame?.type === "ack" && stage.name === "ready") return void routes.ack(stage.claims, socket, frame.id);
-        if (frame?.type === "claim" && stage.name === "ready") return sendFrame(socket, { type: "claimed", id: frame.id, granted: routes.ack(stage.claims, socket, frame.id) });
+        if (frame?.type === "claim" && stage.name === "ready") return claim(socket, stage.claims, frame.id);
         refuse(socket);
       },
       close(socket: HubSocket) {
+        socket.data.closed = true;
         open.delete(socket);
         const { stage } = socket.data;
         if (stage.name === "ready") routes.disconnect(stage.claims, socket);
