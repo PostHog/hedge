@@ -119,8 +119,10 @@ export async function startT3Stub(fixture: T3Fixture): Promise<T3Stub> {
           threads.push({ id: (value as { threadId: string }).threadId, title: message.payload.title, prompt: message.payload.initialMessage?.text, modelSelection: message.payload.modelSelection });
         }
         if (fixture.loseAnswer?.(message.tag, message.payload)) return socket.close();
-        const exit = value ? { _tag: "Success", value } : { _tag: "Failure", cause: { _tag: "Fail", error: { _tag: "UnknownMethod" } } };
-        socket.send(JSON.stringify({ _tag: "Exit", requestId: message.id, exit }));
+        void Promise.resolve(value).then((answer) => {
+          const exit = answer ? { _tag: "Success", value: answer } : { _tag: "Failure", cause: { _tag: "Fail", error: { _tag: "UnknownMethod" } } };
+          socket.send(JSON.stringify({ _tag: "Exit", requestId: message.id, exit }));
+        });
       },
     },
   });

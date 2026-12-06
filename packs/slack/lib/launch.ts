@@ -15,7 +15,7 @@ export type Launch = ((request: LaunchRequest) => Promise<Started | Failed>) & {
 export const titleWaitMs = 60_000;
 const titleAnswerMs = titleWaitMs + 30_000;
 
-const realTimer: Timer = (fire, ms) => {
+export const realTimer: Timer = (fire, ms) => {
   const id = setTimeout(fire, ms);
   return { cancel: () => clearTimeout(id) };
 };

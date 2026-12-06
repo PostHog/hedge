@@ -167,11 +167,12 @@ describe("title", () => {
   async function titleRig(answers: unknown[]) {
     const stub = await t3({ rpc: (tag) => (tag === "orchestration.getThreadProjection" ? answers.shift() : undefined) });
     let now = 1_000_000;
-    const deadlines: number[] = [];
     const clock = { now: () => now, sleep: async (ms: number) => void (now += ms) };
-    const threads = t3Threads(models, { home: stub.home, deadline: (what, ms) => (what === "orchestration.getThreadProjection" && deadlines.push(ms), () => {}) }, clock);
+    const expiring = Promise.withResolvers<() => void>();
+    let projections = 0;
+    const threads = t3Threads(models, { home: stub.home, deadline: (what, ms, expire) => (what === "orchestration.getThreadProjection" && ++projections === 2 && expiring.resolve(() => ((now += ms), expire())), () => {}) }, clock);
     const reads = () => stub.rpcCalls.filter((call) => call.tag === "orchestration.getThreadProjection").map((call) => call.payload);
-    return { stub, threads, reads, deadlines, waited: () => now - 1_000_000 };
+    return { stub, threads, reads, expire: async () => (await expiring.promise)(), waited: () => now - 1_000_000 };
   }
 
   test("answers the title T3 wrote once it clears its marker, from T3's own answers, over one session", async () => {
@@ -183,12 +184,12 @@ describe("title", () => {
     expect((await stub.cliCalls()).filter((line) => line.includes("auth session issue"))).toHaveLength(1);
   });
 
-  test("at the wait's end, answers the title the thread has, and gives each read only the time left", async () => {
-    const generating = await fixture("title-generating.json");
-    const { threads, deadlines, waited } = await titleRig(Array.from({ length: 40 }, () => generating));
-    expect(await threads.title({ id, waitMs: 5_000 })).toBe("Slack: what is the capital of Fra");
-    expect(waited()).toBe(5_000);
-    expect(deadlines).toEqual([5_000, 3_000, 1_000, 1]);
+  test("when T3 stops answering, answers the title the thread had once the wait runs out", async () => {
+    const { threads, expire, waited } = await titleRig([await fixture("title-generating.json"), new Promise(() => {})]);
+    const title = threads.title({ id, waitMs: 60_000 });
+    await expire();
+    expect(await title).toBe("Slack: what is the capital of Fra");
+    expect(waited()).toBe(60_000);
   });
 
   test("a read that fails after the first answers the title the thread had, and a first read that fails fails", async () => {

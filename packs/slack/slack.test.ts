@@ -1595,8 +1595,10 @@ describe("the switch from the own app to the shared source", () => {
 });
 
 describe("the reply waits for the title T3 writes", () => {
-  function waitRig(title: (id: string) => Promise<string>) {
+  function waitRig(title: (id: string) => Promise<string>, slackOwner = owner) {
     let now = 1_700_000_000_000;
+    let rejectReplies = 0;
+    const timers: Array<() => void> = [];
     let started = 0;
     let failing = false;
     const events: string[] = [];
@@ -1617,11 +1619,13 @@ describe("the reply waits for the title T3 writes", () => {
       },
     };
     const deps: TriggerDeps = {
-      owner, now: () => now, log: (line) => void logs.push(line),
+      owner: slackOwner, now: () => now, log: (line) => void logs.push(line),
       statePath: join(temp.make("state-"), "slack-trigger.json"),
+      timer: (fire) => (timers.push(fire), { cancel: () => timers.splice(timers.indexOf(fire), 1) }),
       slack: async (method, args) => {
         if (method === "reactions.add") events.push(`:${args.name}: on ${args.timestamp}`);
         if (method === "chat.postEphemeral") {
+          if (rejectReplies > 0 && rejectReplies--) throw new Error("slack: internal_error");
           events.push(`reply ${args.text}`);
           const thread = args.text!.match(/\/(T\d+)\|/)?.[1];
           if (thread) (replied[thread] ??= Promise.withResolvers<void>()).resolve();
@@ -1632,14 +1636,14 @@ describe("the reply waits for the title T3 writes", () => {
       },
       launch: launchHere(threads, () => ({ critical: false, message: "" })),
     };
-    return { deps, events, logs, titleAsked, replyFor, started: () => started, fail: (on: boolean) => void (failing = on), later: (ms: number) => void (now += ms) };
+    return { deps, events, logs, titleAsked, replyFor, started: () => started, fail: (on: boolean) => void (failing = on), later: (ms: number) => void (now += ms), rejectReplies: (count: number) => void (rejectReplies = count), fireTimers: () => timers.splice(0).forEach((fire) => fire()) };
   }
 
   test("the :eyes: mark comes at once, the same mark starts nothing more, and the reply links the thread by the title T3 wrote", async () => {
     const title = Promise.withResolvers<string>();
     const { deps, events, titleAsked, started } = waitRig(() => title.promise);
     const handling = handleTrigger({ kind: "message", channel: "C1", ts: "1.1" }, deps);
-    expect(await titleAsked("T1")).toBe(60_000);
+    await titleAsked("T1");
     expect(events).toEqual([":eyes: on 1.1"]);
     await handleTrigger({ kind: "message", channel: "C1", ts: "1.1" }, deps);
     expect(started()).toBe(1);
@@ -1653,6 +1657,39 @@ describe("the reply waits for the title T3 writes", () => {
     await handleTrigger({ kind: "message", channel: "C1", ts: "1.1" }, deps);
     expect(events).toEqual([":eyes: on 1.1", "reply Started <https://app.t3.codes/threads/E1/T1|Slack: why 1.1?> on this machine."]);
     expect(logs).toContain("C1:1.1: could not read the title of T1, so the reply names the first one: T3 did not answer");
+  });
+
+  test("when T3 gives no title within the wait, the reply goes with the first title, and the log says why", async () => {
+    const { deps, events, logs, titleAsked, fireTimers } = waitRig(() => new Promise<string>(() => {}));
+    const handling = handleTrigger({ kind: "message", channel: "C1", ts: "1.1" }, deps);
+    await titleAsked("T1");
+    expect(events).toEqual([":eyes: on 1.1"]);
+    fireTimers();
+    await handling;
+    expect(events).toEqual([":eyes: on 1.1", "reply Started <https://app.t3.codes/threads/E1/T1|Slack: why 1.1?> on this machine."]);
+    expect(logs).toContain("C1:1.1: T3 gave no title of T1 within 65 s, so the reply names the first one");
+  });
+
+  test("a reply Slack refuses goes again at the next retry, once", async () => {
+    const { deps, events, rejectReplies } = waitRig(async () => "Find why checkout fails");
+    rejectReplies(1);
+    await handleTrigger({ kind: "message", channel: "C1", ts: "1.1" }, deps);
+    expect(events).toEqual([":eyes: on 1.1"]);
+    await retryPending(deps);
+    await retryPending(deps);
+    expect(events).toEqual([":eyes: on 1.1", "reply Started <https://app.t3.codes/threads/E1/T1|Find why checkout fails> on this machine."]);
+  });
+
+  test("a reply that a restart cut off never goes to another Slack owner", async () => {
+    const before = waitRig(() => new Promise<string>(() => {}));
+    void handleTrigger({ kind: "message", channel: "C1", ts: "1.1" }, before.deps);
+    await before.titleAsked("T1");
+    const after = waitRig(async () => "Find why checkout fails", { ...owner, slackUserId: "U0SOMEONE" });
+    after.deps.statePath = before.deps.statePath;
+    const restarted = await import(`./lib/trigger.ts?owner=${Date.now()}`) as typeof import("./lib/trigger.ts");
+    await restarted.retryPending(after.deps);
+    expect(after.events).toEqual([]);
+    expect(after.logs).toContain("C1:1.1: gave up on the reply about T1 because the Slack owner changed since");
   });
 
   test("while one reply waits for its title, another mark starts its thread and replies", async () => {
@@ -1708,14 +1745,19 @@ describe("the reply waits for the title T3 writes", () => {
     expect(late.logs).toContain("C1:3.1: gave up on the reply about T1 after a day");
   });
 
-  test("hedge slack-trigger title prints the title the machine's T3 wrote as JSON", async () => {
-    const asked: unknown[] = [];
-    const threads = { start: async () => ({ id: "never" }), send: async () => true, title: async (def: { id: string; waitMs: number }) => (asked.push(def), "Restore the checkout API") };
-    const deps = commandDeps(temp.make("home-"), { threads, readStdin: async () => JSON.stringify({ threadId: "thread-9" }) });
-    expect(await slackTrigger(["title"], deps)).toBe(0);
+  test("hedge slack-trigger title prints, as JSON, the title the machine's T3 wrote once T3 answers with it", async () => {
+    const generated = Promise.withResolvers<unknown>();
+    const asked = Promise.withResolvers<void>();
+    const t3 = await startT3Stub({ shell: { projects: [], threads: [] }, rpc: (tag) => (tag === "orchestration.getThreadProjection" ? (asked.resolve(), generated.promise) : undefined) });
+    stops.push(() => t3.stop());
+    const deps = commandDeps(temp.make("home-"), { threads: t3Threads(models, { home: t3.home }), readStdin: async () => JSON.stringify({ threadId: "thread-9" }) });
+    const printing = slackTrigger(["title"], deps);
+    await asked.promise;
+    expect(deps.printed).toEqual([]);
+    generated.resolve({ thread: { title: "Restore the checkout API", titleRegeneration: null } });
+    expect(await printing).toBe(0);
     expect(deps.printed).toEqual([JSON.stringify({ title: "Restore the checkout API" })]);
-    expect(asked).toEqual([{ id: "thread-9", waitMs: 60_000 }]);
-    await expect(slackTrigger(["title"], commandDeps(temp.make("home-"), { threads, readStdin: async () => "{}" }))).rejects.toThrow("hedge slack-trigger title reads");
+    await expect(slackTrigger(["title"], commandDeps(temp.make("home-"), { threads: t3Threads(models, { home: t3.home }), readStdin: async () => "{}" }))).rejects.toThrow("hedge slack-trigger title reads");
   });
 
   test("on a node, a title that the node cannot read leaves the first title in the reply", async () => {
