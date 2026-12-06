@@ -37,6 +37,8 @@ function parseJson(text: string): unknown {
   }
 }
 
+const retryAfterMs = (seconds: string | undefined) => (/^\d{1,5}$/.test(seconds ?? "") ? Number(seconds) : 60) * 1_000;
+
 function actionTsOf(value: unknown) {
   const match = typeof value === "string" ? /^(\d{1,10})\.(\d{1,6})$/.exec(value) : null;
   if (!match?.[1] || !match[2]) return undefined;
@@ -107,12 +109,19 @@ export function createHome({ signingSecret, allow, allowVisibleReplies, store, s
     publish(person);
   };
 
+  const reconcile = async (person: Person) => {
+    const settings = await store.answered(store.settingsOf(person)).catch(() => undefined);
+    if (settings?.paired) permit(person, settings);
+    publish(person);
+  };
+
   const introduce = async (person: Person, channel: string, threadTs: string | undefined) => {
     const settings = await store.answered(store.settingsOf(person)).catch(() => undefined);
     if (!settings) return introduced.delete(eventKey(person, ""));
     const text = settings.paired || settings.issued ? introText.offline : introText.unpaired;
     const sent = await withBudget((signal) => slack("chat.postEphemeral", { channel, user: person.user, text, ...(threadTs ? { thread_ts: threadTs } : {}), ...quiet }, signal));
-    if (!mayHaveSent(sent)) introduced.delete(eventKey(person, ""));
+    if (!sent.ok && sent.error === "ratelimited") introduced.set(eventKey(person, ""), monotonic() - introGapMs + retryAfterMs(sent.retryAfter));
+    else if (!mayHaveSent(sent)) introduced.delete(eventKey(person, ""));
     counts.wrote("intro", sent.ok ? "ok" : "failed");
   };
 
@@ -146,7 +155,7 @@ export function createHome({ signingSecret, allow, allowVisibleReplies, store, s
       }
       update.then(
         (choice) => applied(person, click, choice),
-        () => publish(person),
+        () => reconcile(person),
       );
       return answer(500);
     },

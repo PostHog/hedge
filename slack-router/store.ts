@@ -9,7 +9,7 @@ export type MarkPlace = { channel: string; ts: string; threadTs: string | null }
 export type WriteMark = MarkPlace & { visibleReplies: boolean; expiresAt: number };
 export type After = (ms: number, run: () => void) => () => void;
 export type Choice = { visibleReplies: boolean; actionTs: number };
-export type Settings = { paired: boolean; issued: boolean; visibleReplies: boolean };
+export type Settings = Choice & { paired: boolean; issued: boolean };
 type StoreOptions = { now: () => number; after: After; counts: Counts };
 type Claim = "inserted" | "held" | "refused";
 
@@ -102,8 +102,8 @@ export async function openStore(url: string, { now, after, counts }: StoreOption
       return rows[0] && choiceOf(rows[0]);
     },
     async settingsOf({ team, user }: Person): Promise<Settings> {
-      const [row] = await sql<{ min_generation: unknown; issued_generation: unknown; visible_replies: unknown }[]>`SELECT min_generation, issued_generation, visible_replies FROM user_settings WHERE team = ${team} AND user_id = ${user}`;
-      return { paired: Number(row?.min_generation ?? 0) > 0, issued: Number(row?.issued_generation ?? 0) > 0, visibleReplies: Number(row?.visible_replies ?? 0) === 1 };
+      const [row] = await sql<(ChoiceRow & { min_generation: unknown; issued_generation: unknown })[]>`SELECT min_generation, issued_generation, visible_replies, visible_replies_action_ts FROM user_settings WHERE team = ${team} AND user_id = ${user}`;
+      return { paired: Number(row?.min_generation ?? 0) > 0, issued: Number(row?.issued_generation ?? 0) > 0, ...choiceOf(row ?? { visible_replies: 0, visible_replies_action_ts: 0 }) };
     },
     async chooseVisibleReplies({ team, user }: Person, on: boolean, actionTs: number): Promise<Choice | undefined> {
       const [row] = await sql<ChoiceRow[]>`

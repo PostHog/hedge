@@ -118,11 +118,11 @@ describe("the visible-replies button", () => {
     expect((await one.slack.interact(homeClick(team, person.user, "off", "1700000003.000001"))).status).toBe(200);
     expect(await hub.nextOf("permissions")).toEqual({ type: "permissions", permissions: { visibleReplies: false } });
     expect((await one.slack.interact(homeClick(team, person.user, "on", "1700000002.000001"))).status).toBe(200);
-    expect(await settingsOf(database, person)).toEqual([[0, 1_700_000_003_000_001]]);
     expect((await one.slack.interact(homeClick(team, person.user, "off", "1700000004.000001"))).status).toBe(200);
-    expect(await settingsOf(database, person)).toEqual([[0, 1_700_000_004_000_001]]);
+    expect((await one.slack.interact(homeClick(team, person.user, "on", "1700000003.500000"))).status).toBe(200);
     await one.slack.send(reactionAdded(team, person.user));
     expect((await hub.next()).type).toBe("event");
+    expect(textsOf((await openHome(one, person))?.view ?? { blocks: [] }).at(-1)).toEndWith("Visible replies are off.");
   });
 
   test("changes only the clicking person's own setting: one person's click never turns on another's replies", async () => {
@@ -239,15 +239,27 @@ describe("the intro for a mention that reaches no hub", () => {
     expect([later?.thread_ts, one.slackApi.callsOf("chat.postEphemeral").length]).toEqual([undefined, 2]);
   });
 
-  test("tries again on the next mention when Slack refused the intro outright, but not when Slack may have shown it", async () => {
+  test("waits out Slack's Retry-After after a rate limit, tries again at once after another outright refusal, and keeps the day's mark when Slack may have shown the intro", async () => {
     const { one } = await setup();
-    one.slackApi.answerBot("chat.postEphemeral", { ok: false, error: "ratelimited" });
+    const intros = () => one.slackApi.callsOf("chat.postEphemeral").length;
+    const mentionUntil = async (count: number) => {
+      for (let tries = 0; tries < 1_000 && intros() < count; tries += 1) await one.slack.send(mentionIn(team, person.user));
+    };
+    one.slackApi.answerBot("chat.postEphemeral", {}, 429, { "retry-after": "30" });
+    one.slackApi.answerBot("chat.postEphemeral", { ok: false, error: "channel_not_found" });
     one.slackApi.answerBot("chat.postEphemeral", {}, 500);
     await introOf(one, mentionIn(team, person.user));
-    for (let tries = 0; tries < 1_000 && one.slackApi.callsOf("chat.postEphemeral").length < 2; tries += 1) await one.slack.send(mentionIn(team, person.user));
+    await openHome(one, stranger);
+    one.clock.advance(29_000);
     await one.slack.send(mentionIn(team, person.user));
     await openHome(one, stranger);
-    expect(one.slackApi.callsOf("chat.postEphemeral")).toHaveLength(2);
+    expect(intros()).toBe(1);
+    one.clock.advance(1_000);
+    await mentionUntil(2);
+    await mentionUntil(3);
+    await one.slack.send(mentionIn(team, person.user));
+    await openHome(one, stranger);
+    expect(intros()).toBe(3);
   });
 
   test("tells a paired person whose hub is gone past its grace that the hub is not connected, and says nothing while a hub or its grace takes the mention", async () => {
@@ -288,6 +300,8 @@ describe("Slack's action time", () => {
     expect((await ready.one.slack.interact(homeClick(team, person.user, "on", "1700000001.5"))).status).toBe(200);
     expect(await hub.nextOf("permissions")).toEqual({ type: "permissions", permissions: { visibleReplies: true } });
     expect((await ready.one.slack.interact(homeClick(team, person.user, "off", "1700000001.400000"))).status).toBe(200);
+    await ready.one.slack.send(reactionAdded(team, person.user));
+    expect((await hub.next()).type).toBe("event");
     expect((await ready.one.slack.interact(homeClick(team, person.user, "off", "1700000001.500001"))).status).toBe(200);
     expect(await hub.nextOf("permissions")).toEqual({ type: "permissions", permissions: { visibleReplies: false } });
     expect((await ready.one.slack.interact(homeClick(team, person.user, "on", "9007199254.740991"))).status).toBe(200);

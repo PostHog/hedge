@@ -58,7 +58,7 @@ async function lockedRow<T>(statement: (sql: SQL) => Promise<unknown>, run: () =
 }
 const lockSettings = (sql: SQL) => sql`SELECT * FROM user_settings FOR UPDATE`;
 
-type Leg = { upstream?: Socket<Leg>; queued: Uint8Array[]; replies: Buffer; cut?: "drop" | "hold"; held: Buffer[] };
+type Leg = { upstream?: Socket<Leg>; queued: Uint8Array[]; replies: Buffer; cut?: "drop" | "hold"; tag?: string; held: Buffer[] };
 type Cut = { tag: string; how: "drop" | "hold" };
 async function startConnectionDropper() {
   const target = new URL(databaseUrl);
@@ -76,6 +76,7 @@ async function startConnectionDropper() {
       const type = String.fromCharCode(message[0] ?? 0);
       if (type === "C" && armed && message.subarray(5).toString().startsWith(armed.tag)) {
         leg.cut = armed.how;
+        leg.tag = armed.tag;
         armed = undefined;
       }
       if (leg.cut === "drop" && type === "Z") return void client.terminate();
@@ -120,7 +121,7 @@ async function startConnectionDropper() {
   const url = new URL(databaseUrl);
   url.hostname = "127.0.0.1";
   url.port = String(server.port);
-  const holding = () => [...legs].filter((leg) => leg.data.cut === "hold" && leg.data.held.at(-1)?.[0] === "Z".charCodeAt(0));
+  const holding = (tag?: string) => [...legs].filter((leg) => leg.data.cut === "hold" && (tag === undefined || leg.data.tag === tag) && leg.data.held.at(-1)?.[0] === "Z".charCodeAt(0));
   return {
     url: url.toString(),
     dropAfterCommitOf: (tag: string) => void (armed = { tag, how: "drop" }),
@@ -129,8 +130,12 @@ async function startConnectionDropper() {
       await admin`SELECT 1`;
       return holding().length > 0;
     },
-    releaseAnswers() {
-      for (const leg of holding()) {
+    async holdsAnswerOf(tag: string) {
+      await admin`SELECT 1`;
+      return holding(tag).length > 0;
+    },
+    releaseAnswers(tag?: string) {
+      for (const leg of holding(tag)) {
         leg.data.cut = undefined;
         for (const message of leg.data.held.splice(0)) leg.write(message);
       }
@@ -794,7 +799,23 @@ describe("the App Home on Postgres", () => {
     published.release();
     const view = JSON.parse(one.slackApi.callsOf("views.publish").at(-1)?.args.view ?? "{}");
     expect(view.blocks.at(-1).text.text).toEndWith("Visible replies are on.");
-    expect(await stored()).toEqual([[1, 1_700_000_001_000_001]]);
+    await hub.close();
+    expect((await connectPairedHub(one, { ...person, generation: 2, writes: true })).permissions).toEqual({ visibleReplies: true });
+  });
+
+  test("a click whose connection drops after the commit answers 500, and the router reads the stored choice back for the hub and the Home tab", async () => {
+    const dropper = await startConnectionDropper();
+    const one = await startTestRouter({ databaseUrl: dropper.url, allowVisibleReplies: true });
+    started.push(one);
+    const { hub } = await connectPairedHub(one, { ...person, writes: true });
+    const published = one.slackApi.holdBot("views.publish");
+    dropper.dropAfterCommitOf("UPDATE 1");
+    expect((await click(one, "on", "1700000001.000001")).status).toBe(500);
+    expect(await hub.nextOf("permissions")).toEqual({ type: "permissions", permissions: { visibleReplies: true } });
+    await published.callArrived;
+    published.release();
+    const view = JSON.parse(one.slackApi.callsOf("views.publish").at(-1)?.args.view ?? "{}");
+    expect(view.blocks.at(-1).text.text).toEndWith("Visible replies are on.");
   });
 
   test("a click whose committed answer reaches the router after a newer click's never turns the hub back to the older choice", async () => {
@@ -817,7 +838,36 @@ describe("the App Home on Postgres", () => {
     next.release();
     await one.slack.send(reactionAdded(person.team, person.user));
     expect((await hub.next()).type).toBe("event");
-    expect(await stored()).toEqual([[0, 1_700_000_002_000_001]]);
+    await hub.close();
+    expect((await connectPairedHub(one, { ...person, generation: 2, writes: true })).permissions).toEqual({ visibleReplies: false });
+  });
+
+  test("a hub that attaches after two clicks whose answers came back in reverse order during its reconnect gets the newer click", async () => {
+    const dropper = await startConnectionDropper();
+    const one = await startTestRouter({ databaseUrl: dropper.url, allowVisibleReplies: true });
+    started.push(one);
+    await connectPairedHub(one, { ...person, generation: 1, writes: true });
+    dropper.holdAnswerOf("INSERT 0 1");
+    const newerKeys = await createHubKeys();
+    const newer = await TestHub.connect(one.router.url, newerKeys);
+    const ready = newer.reconnect(credentialFor(one, newerKeys, 2), { writes: true });
+    await until(() => dropper.holdsAnswerOf("INSERT 0 1"));
+    dropper.holdAnswerOf("UPDATE 1");
+    const older = click(one, "on", "1700000001.000001");
+    await until(() => dropper.holdsAnswerOf("UPDATE 1"));
+    one.clock.advance(2_500);
+    expect((await older).status).toBe(500);
+    const published = one.slackApi.holdBot("views.publish");
+    expect((await click(one, "off", "1700000002.000001")).status).toBe(200);
+    await published.callArrived;
+    dropper.releaseAnswers("UPDATE 1");
+    published.release();
+    const next = one.slackApi.holdBot("views.publish");
+    await next.callArrived;
+    next.release();
+    dropper.releaseAnswers("INSERT 0 1");
+    expect(await ready).toEqual({ type: "ready", claims: true, writes: true });
+    expect(await newer.nextOf("permissions")).toEqual({ type: "permissions", permissions: { visibleReplies: false } });
   });
 
   test("a click while a newer pairing's reconnect waits on the database tells the hub it replaces nothing, and the newer hub hears the click once it attaches", async () => {
@@ -837,12 +887,18 @@ describe("the App Home on Postgres", () => {
     expect(await older.hub.next().then((frame) => frame.type, () => "closed")).toBe("superseded");
   });
 
-  test("a reply to a person no longer in the channel ends the mark, so later writes are denied and its id stays taken through the next mark sweep", async () => {
+  test("a reply to a person no longer in the channel ends the mark, so later writes are denied and its id stays taken through the router's next mark sweep", async () => {
     const one = await startTestRouter({ databaseUrl, allowVisibleReplies: true });
     started.push(one);
     const writer = await connectPairedHub(one, { ...person, writes: true });
-    one.clock.advance(markSweepIntervalMs - 60_000);
     await admin`UPDATE user_settings SET visible_replies = 1 WHERE user_id = ${person.user}`;
+    const first = reactionAdded(person.team, person.user);
+    await one.slack.send(first);
+    await writer.hub.nextOf("event");
+    writer.hub.claim(first.event_id);
+    expect(await writer.hub.nextOf("claimed")).toMatchObject({ granted: true });
+    writer.hub.ack(first.event_id);
+    one.clock.advance(25 * markSweepIntervalMs - 60_000);
     const event = appMention(person.team, person.user);
     await one.slack.send(event);
     await writer.hub.nextOf("event");
@@ -852,9 +908,7 @@ describe("the App Home on Postgres", () => {
     writer.hub.send({ type: "write", requestId: "gone", id: event.event_id, action: "ephemeral", parts: [{ text: "hi" }] });
     expect(await writer.hub.nextOf("written")).toEqual({ type: "written", requestId: "gone", ok: false, code: "unavailable" });
     one.clock.advance(60_000);
-    const sweeper = await openStore(databaseUrl, { now: () => one.clock.now(), after: () => () => undefined, counts: createCounts(one.clock.now, () => undefined) });
-    await sweeper.sweep();
-    await sweeper.close();
+    await until(async () => (await admin`SELECT id FROM marks WHERE id = ${first.event_id}`).length === 0);
     writer.hub.send({ type: "write", requestId: "after", id: event.event_id, action: "post", text: "hi" });
     expect(await writer.hub.nextOf("written")).toEqual({ type: "written", requestId: "after", ok: false, code: "denied" });
     writer.hub.claim(event.event_id);
