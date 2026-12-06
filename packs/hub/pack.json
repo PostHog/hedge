@@ -206,8 +206,8 @@
         "hub.relayPort",
         "hub.proxyAccounts"
       ],
-      "sentence": "The hub holds your own Claude or Codex subscriptions in a local proxy, and Claude Code and Codex on the hub, your devboxes, and boxes go through it, putting the subscription whose quota resets first on top, with paid Codex plans ahead of free ones.",
-      "risk": "On the Claude and both plans, the hub keeps your Claude sign-ins in CLIProxyAPI, and every machine in the workflow sends Claude Code through it. On the Codex and both plans, it keeps your ChatGPT sign-ins there, and every machine sends Codex through it. The balancer ranks Claude subscriptions by weekly reset date and Codex subscriptions with paid plans ahead of free ones by reset date. Read Anthropic's terms first, and OpenAI's terms for your plan too. As read on 2026-11-05: the Anthropic Usage Policy, effective Nov 12, 2026, section \"Do Not Abuse Our Platform\" (https://www.anthropic.com/legal/aup), lists: \"Resell, proxy, or otherwise provide access to Claude through unauthorized means, including services that route requests through consumer subscriptions or misrepresent the product or client being used\". The Anthropic Consumer Terms, effective Oct 8, 2025, section 2 (https://www.anthropic.com/legal/consumer-terms), say: \"You may not share your Account login information, Anthropic API key, or Account credentials with anyone else. You also may not make your Account available to anyone else.\" Section 3, item 7 of the same terms lists: \"Except when you are accessing our Services via an Anthropic API Key or where we otherwise explicitly permit it, to access the Services through automated or non-human means, whether through a bot, script, or otherwise.\" Balancing is only for your own subscriptions, never for someone else's."
+      "sentence": "The hub holds your own Claude or Codex subscriptions in a local proxy, and Claude Code and Codex on the hub, your devboxes, boxes, and Macs go through it, putting the subscription whose quota resets first on top, with paid Codex plans ahead of free ones.",
+      "risk": "On the Claude and both plans, the hub keeps your Claude sign-ins in CLIProxyAPI, and every machine in the workflow sends Claude Code through it. On the Codex and both plans, it keeps your ChatGPT sign-ins there, and every machine sends Codex through it. A Mac beside the hub has no fallback to its own sign-in: while it cannot reach the hub's proxy, Claude Code and Codex there stop and say so. The balancer ranks Claude subscriptions by weekly reset date and Codex subscriptions with paid plans ahead of free ones by reset date. Read Anthropic's terms first, and OpenAI's terms for your plan too. As read on 2026-11-05: the Anthropic Usage Policy, effective Nov 12, 2026, section \"Do Not Abuse Our Platform\" (https://www.anthropic.com/legal/aup), lists: \"Resell, proxy, or otherwise provide access to Claude through unauthorized means, including services that route requests through consumer subscriptions or misrepresent the product or client being used\". The Anthropic Consumer Terms, effective Oct 8, 2025, section 2 (https://www.anthropic.com/legal/consumer-terms), say: \"You may not share your Account login information, Anthropic API key, or Account credentials with anyone else. You also may not make your Account available to anyone else.\" Section 3, item 7 of the same terms lists: \"Except when you are accessing our Services via an Anthropic API Key or where we otherwise explicitly permit it, to access the Services through automated or non-human means, whether through a bot, script, or otherwise.\" Balancing is only for your own subscriptions, never for someone else's."
     },
     {
       "id": "proxy-panel",
@@ -325,6 +325,87 @@
       ],
       "workflow": "own-account-balancing",
       "after": "cli-proxy-codex"
+    },
+    {
+      "provider": "claude",
+      "key": "env.ANTHROPIC_BASE_URL",
+      "value": "http://127.0.0.1:8317",
+      "roles": [
+        "mac"
+      ],
+      "besideHub": true,
+      "plans": [
+        "claude",
+        "both"
+      ],
+      "workflow": "own-account-balancing"
+    },
+    {
+      "provider": "claude",
+      "key": "apiKeyHelper",
+      "value": "sh \"$HOME/.local/bin/hedge\" cli-proxy key claude",
+      "roles": [
+        "mac"
+      ],
+      "besideHub": true,
+      "plans": [
+        "claude",
+        "both"
+      ],
+      "workflow": "own-account-balancing"
+    },
+    {
+      "provider": "claude",
+      "key": "env.ANTHROPIC_DEFAULT_HAIKU_MODEL",
+      "value": "claude-haiku-5-5",
+      "roles": [
+        "mac"
+      ],
+      "besideHub": true,
+      "plans": [
+        "claude",
+        "both"
+      ],
+      "workflow": "own-account-balancing"
+    },
+    {
+      "provider": "codex",
+      "key": "model_provider",
+      "value": "hedge-proxy",
+      "roles": [
+        "mac"
+      ],
+      "besideHub": true,
+      "plans": [
+        "codex",
+        "both"
+      ],
+      "workflow": "own-account-balancing"
+    },
+    {
+      "provider": "codex",
+      "key": "model_providers.hedge-proxy",
+      "value": {
+        "name": "Hedge CLI proxy",
+        "base_url": "http://127.0.0.1:8317/v1",
+        "wire_api": "responses",
+        "auth": {
+          "command": "/bin/sh",
+          "args": [
+            "-c",
+            "sh \"$HOME/.local/bin/hedge\" cli-proxy key codex"
+          ]
+        }
+      },
+      "roles": [
+        "mac"
+      ],
+      "besideHub": true,
+      "plans": [
+        "codex",
+        "both"
+      ],
+      "workflow": "own-account-balancing"
     }
   ],
   "files": [
@@ -858,6 +939,63 @@
         "both"
       ],
       "workflow": "own-account-balancing"
+    },
+    {
+      "id": "hub-tunnel-proxy",
+      "run": [
+        "sh",
+        "-c",
+        "exit 4"
+      ],
+      "say": "Hub links is off, so this Mac keeps no tunnel to the hub, and Claude Code and Codex here, which use only the hub's model proxy, stop. Turn Hub links on with hedge packs --workflows linked-hub=on, then run hedge apply.",
+      "todo": "Hub links is off, so this Mac keeps no tunnel to the hub, and Claude Code and Codex here, which use only the hub's model proxy, stop. Turn Hub links on with hedge packs --workflows linked-hub=on, then run hedge apply.",
+      "roles": [
+        "mac"
+      ],
+      "besideHub": true,
+      "workflow": "own-account-balancing",
+      "unless": [
+        "linked-hub"
+      ]
+    },
+    {
+      "id": "cli-proxy-mac",
+      "run": [
+        "hedge",
+        "cli-proxy",
+        "check"
+      ],
+      "say": "Claude Code on this Mac does not reach the hub's model proxy, its only route: the proxy does not answer here or refuses this Mac's key, this Mac's settings do not reach it, CLAUDE_CONFIG_DIR is set, an HTTP proxy covers 127.0.0.1, a credential comes ahead of the proxy's key, or a provider switch sends Claude Code to another provider. Run hedge cli-proxy check here to see why, and hedge hub-tunnel doctor to check the forward to the hub.",
+      "todo": "Claude Code on this Mac goes only through the hub's model proxy, and stops until this Mac has a proxy key from the hub and the proxy lists a Claude model. Run hedge cli-proxy check here: it says which is missing, and prints the command that fetches the key from the hub over SSH.",
+      "roles": [
+        "mac"
+      ],
+      "besideHub": true,
+      "plans": [
+        "claude",
+        "both"
+      ],
+      "workflow": "own-account-balancing"
+    },
+    {
+      "id": "cli-proxy-mac-codex",
+      "run": [
+        "hedge",
+        "cli-proxy",
+        "check",
+        "codex"
+      ],
+      "say": "Codex on this Mac goes only through the hub's model proxy, and stops: the proxy does not answer here or refuses this Mac's key, this Mac's settings do not reach it, CODEX_HOME is set, or an HTTP proxy covers 127.0.0.1. Run hedge cli-proxy check codex here to see why, and hedge hub-tunnel doctor to check the forward to the hub.",
+      "todo": "Codex on this Mac goes only through the hub's model proxy, and stops until this Mac has a proxy key from the hub and the proxy lists a Codex model. Run hedge cli-proxy check codex here: it says which is missing, and prints the command that fetches the key from the hub over SSH.",
+      "roles": [
+        "mac"
+      ],
+      "besideHub": true,
+      "plans": [
+        "codex",
+        "both"
+      ],
+      "workflow": "own-account-balancing"
     }
   ],
   "subcommands": {
@@ -895,6 +1033,7 @@
       "connect",
       "disconnect",
       "check",
+      "key",
       "remove",
       "left"
     ],

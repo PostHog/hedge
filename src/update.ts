@@ -8,7 +8,6 @@ import { repoUrl, withoutUserinfo } from "./pack/sources.ts";
 import type { ProfileFile } from "./pack/types.ts";
 import { engineRepo } from "./setup/defaults.ts";
 import { withoutRepoEnv } from "./repo-env.ts";
-import { getShOn } from "./mac-preview.ts";
 import { addedEntries, whatChanged } from "./whats-new.ts";
 
 export type UpdateOptions = {
@@ -16,7 +15,6 @@ export type UpdateOptions = {
   engineDir: string;
   profileDir: string;
   engine: ProfileFile["engine"];
-  platform: NodeJS.Platform;
   print: (line: string) => void;
   runApply: () => Promise<number>;
 };
@@ -170,7 +168,7 @@ async function moveToRelease(options: UpdateOptions, url: string, switched: bool
   const installed = versions.filter((version) => version.commit === head).sort(compare).at(-1);
   if (switched) return checkOutRelease(options, url, target);
   if (!installed) {
-    options.print(`Engine stays at ${head.slice(0, 7)}, which is not a release, so hedge update does not move it back. Set engine.channel to track to follow main, or run ${getShOn(options.platform, ` --ref ${target.tag}`)}.`);
+    options.print(`Engine stays at ${head.slice(0, 7)}, which is not a release, so hedge update does not move it back. Set engine.channel to track to follow main, or run get.sh --ref ${target.tag}.`);
     return {};
   }
   if (compare(installed, target) >= 0) return options.print(`Engine is at ${installed.tag}.`), { release: { tag: installed.tag, commit: head } };
@@ -195,7 +193,7 @@ async function installPackages(engineDir: string) {
 async function rollBack(options: UpdateOptions, before: string, installError: string) {
   const failed = `hedge update: could not install the engine's packages in ${options.engineDir}`;
   const restored = await git(options.engineDir, "checkout", "-q", "--force", "--detach", before);
-  const repairHint = `, so run ${getShOn(options.platform, " again")} to repair it`;
+  const repairHint = ", so run get.sh again to repair it";
   if (!restored.ok) return options.print(`${failed}, and could not roll the engine back to ${before.slice(0, 7)}: ${restored.err}${repairHint}.\n${installError}`);
   const repair = (await installPackages(options.engineDir)) === undefined ? "" : ` Its packages did not install either${repairHint}.`;
   options.print(`${failed}, so the update was rolled back. The engine stays at ${before.slice(0, 7)}.${repair}\n${installError}`);

@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, isAbsolute } from "node:path";
 import { costThread, mapsSessions, recordSession, sessionPlace } from "./cost-log.ts";
 import { isRowProvider } from "../../../src/pack/t3-slug.ts";
+import { loopbackBypass } from "../../../src/adapters/provider-config/proxy-route.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -52,5 +53,6 @@ export function leanClaude(argv: string[], home: string, env: Env, cwd: string):
   try {
     if (mapsSessions(home)) recordSession(home, env, { at: Date.now(), provider: "claude", session, ...sessionPlace(cwd, env) });
   } catch {}
-  return { argv: [binary, ...keyHelper, "--session-id", session, ...rest], env: { ...env, ...settings.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } };
+  const merged = { ...env, ...settings.env };
+  return { argv: [binary, ...keyHelper, "--session-id", session, ...rest], env: { ...merged, ...loopbackBypass(merged), CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } };
 }

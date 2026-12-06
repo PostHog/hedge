@@ -47,6 +47,7 @@ export async function packContext({ home, plan, pack, code, workflows, print, cl
       return { url: `http://127.0.0.1:${entry.port}`, credential };
     },
     isOn: (workflow) => plan.workflows.some((entry) => entry.pack === pack && entry.id === code.workflowId(workflow) && entry.active),
+    onHub: plan.onHub === true,
   };
 }
 

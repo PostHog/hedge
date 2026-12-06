@@ -37,7 +37,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: A newcomer on a Mac runs get.sh and hedge setup from this commit, behind the preview switch
+      - name: A newcomer on a Mac runs get.sh and hedge setup from this commit
         env:
           HEDGE_PROOF_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: HEDGE_PROOF_ENGINE="$GITHUB_WORKSPACE" sh proof/fresh-mac.sh

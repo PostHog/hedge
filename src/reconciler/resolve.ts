@@ -32,7 +32,7 @@ import { oldLoopValues, withLoopEntries } from "../profile/loop-entries.ts";
 import { entriesProblem, entryField } from "../pack/entries.ts";
 import { engineSettings } from "../pack/manifest.ts";
 import { oldNameOnly, packAliases, packNamed, packsNamed, type PackAliases } from "../pack/aliases.ts";
-import { isMember, kindOf, placedMachine } from "../profile/profile.ts";
+import { besideTheHub, isMember, kindOf, linuxMembers, placedMachine } from "../profile/profile.ts";
 import { forwardId, hubForward } from "../hub/ssh.ts";
 import { asHedgeLine } from "./engine-command.ts";
 
@@ -40,7 +40,7 @@ export class ResolveError extends Error {}
 
 const hubAlias = "hub.alias";
 
-export const engineCommands = ["setup", "apply", "doctor", "update", "packs", "settings", "set", "devbox", "machine", "hub", "run", "credential"];
+export const engineCommands = ["setup", "apply", "doctor", "update", "packs", "settings", "set", "devbox", "machine", "hub", "run", "credential", "triage", "refresh", "import-fleet", "retire-fleet", "help", "--help"];
 
 /** Why a machine leaves out an item of the hub while a profile with devboxes names no hub. */
 export const hublessReason = "your profile names no hub. Run hedge hub here on the machine that should be the hub.";
@@ -86,7 +86,7 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
   const active = activateWorkflows(profile, machine, order, names, byOldName, plan);
   const solo = !profile.hub && machine.role !== "devbox" && !names.has("hub") && !profile.devboxes?.length && !machine.devboxes?.length;
   const hubless = !profile.hub && Boolean(profile.devboxes?.length);
-  const onceRunner = profile.devboxes?.find((name) => name !== profile.hub) ?? profile.hub;
+  const onceRunner = linuxMembers(profile).find((name) => name !== profile.hub) ?? profile.hub ?? profile.devboxes?.[0];
   const kinds = new Set<MachineRole | "solo">([machine.role, ...(machine.role === "hub" && isMember(profile, machine) ? [kindOf(os, machine.coder, true)] : [])]);
   if (machine.role === "hub" || solo) plan.onHub = true;
   const declared = declaredWorkflows(sources);
@@ -98,7 +98,9 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
       item.on && !item.on.includes(os) ? `not on ${os}`
       : elected === false ? `runs on one of your machines only, ${onceRunner}`
       : !elected && item.roles && !item.roles.some((role) => kinds.has(role)) && !(solo && item.roles.includes("solo")) ? (hubless && item.roles.includes("hub") ? hublessReason : `not on a ${machine.role}`)
-      : item.notOnHub && machine.role === "hub" ? "it reaches the hub from another machine"
+      : (item.notOnHub || item.besideHub) && machine.role === "hub" ? "it reaches the hub from another machine"
+      : item.besideHub && !profile.hub ? "your profile names no hub"
+      : item.besideHub && !besideTheHub(profile, machine.name, os) ? (os === "darwin" ? "your profile does not list this Mac beside the hub" : "your profile does not list this machine beside the hub")
       : item.whenServed && !plan.catalog?.some((entry) => `${entry.pack}/${entry.id}` === item.whenServed) ? `the hub does not serve ${item.whenServed}`
       : item.plans && !item.plans.includes(profile.plan) ? `not for plan ${profile.plan}`
       : byOldName.has(pack) && !(item.workflow && byOldName.get(pack)!.has(item.workflow)) ? `your profile names ${pack} only by an old name`
@@ -177,7 +179,7 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
   const whole = order.map((candidate) => (byOldName.has(candidate.manifest.name) ? { ...candidate, manifest: { ...candidate.manifest, instructions: undefined, guides: undefined, skills: undefined } } : candidate));
   const otherFiles = [...instructionFiles(whole, profile, plan.models, active), ...packFiles, ...guideFiles(whole, settings, plan, oldLoopValues(profile.settings, settings.map((setting) => setting.key)))];
   plan.files = checkTargets([...otherFiles, ...skillFiles(whole, profile, sources, plan, new Set(otherFiles.map((item) => item.target)))]);
-  plan.commands = packCommands(order);
+  plan.commands = packCommands(order, plan.dropped);
   return plan;
 }
 
@@ -201,7 +203,7 @@ function hubSystem(profile: Pick<Profile, "hub" | "systems">, machine: KnownMach
   return profile.hub !== undefined && profile.systems && Object.hasOwn(profile.systems, profile.hub) ? profile.systems[profile.hub]! : "linux";
 }
 
-/** A node that the profile names, other than the hub, reaches the hub's services through its own forward. The Mac and boxes keep today's forwards. */
+/** A Linux node that the profile names, other than the hub, reaches the hub's services through its own forward. A Mac keeps its hub tunnel, and boxes keep today's forwards. */
 function forwardsToHub(profile: Profile, machine: KnownMachine) {
   return machine.os === "linux" && profile.hub !== undefined && machine.name !== undefined && machine.name !== profile.hub && !boxName.test(machine.name) && Boolean(profile.devboxes?.includes(machine.name));
 }
@@ -359,7 +361,7 @@ function unsetGates(profile: Profile, machine: MachineFile, order: Candidate[], 
 const activeIds = (states: Plan["workflows"]) => new Set(states.filter((state) => state.active).map((state) => state.id));
 
 function workflowStates(profile: Profile, machine: MachineFile, order: Candidate[], names: Set<string>, byOldName: ByOldName, held = new Map<string, string>()): Plan["workflows"] {
-  const devbox = (profile.devboxes?.length ?? 0) > 0 || machine.role === "devbox" || machine.role === "hub";
+  const devbox = linuxMembers(profile).length > 0 || machine.role === "devbox" || machine.role === "hub";
   const holds: Record<Need, boolean> = {
     gh: true,
     devbox,
@@ -741,10 +743,14 @@ function skillDir(pack: string, packDir: string, path: string, sources: FetchedS
   return "error" in source ? undefined : within(join(source.dir, "skills"), path.slice(colon + 1), pack);
 }
 
-function packCommands(order: Candidate[]) {
+function packCommands(order: Candidate[], dropped: Plan["dropped"]) {
   const commands: Plan["commands"] = Object.create(null);
   const add = (name: string, pack: string, path: string, { on, workflow }: { on?: "hub"; workflow?: string } = {}, subcommands?: string[]) => {
-    if (engineCommands.includes(name)) throw new ResolveError(`${pack}: command ${name} is reserved by the engine`);
+    if (engineCommands.includes(name)) {
+      const item = `command ${name}`;
+      if (!dropped.some((entry) => entry.pack === pack && entry.item === item)) dropped.push({ pack, item, reason: `the ${pack} pack ships it, but hedge ${name} is a command of the engine`, shown: true });
+      return;
+    }
     const other = commands[name];
     if (other) throw new ResolveError(`command ${name} is shipped by both ${other.pack} and ${pack}`);
     commands[name] = { pack, path, ...(on ? { on } : {}), ...(workflow ? { workflow } : {}), ...(subcommands?.length ? { subcommands } : {}) };

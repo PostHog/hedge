@@ -50,7 +50,7 @@ const tokensPath = (home: string) => join(home, ".config/hedge/secrets/slack/app
 
 function setupDeps(home: string, extra: Partial<SlackCommandDeps>): SlackCommandDeps {
   const threads = { start: async () => { throw new Error("setup starts no thread"); }, send: async () => { throw new Error("setup sends no message"); } };
-  return { env: {}, home, slackUserId: () => ownerId, slackEmoji: () => "t3code", secrets: secretStore(home, "slack"), stateDir: join(home, "state"), threads, print: () => {}, readStdin: async () => "", every: () => () => {}, run: async () => ({ code: 0, stdout: "Nora Example\n", stderr: "" }), ...extra };
+  return { env: { HEDGE_SETTINGS: settings }, home, slackUserId: () => ownerId, slackEmoji: () => "t3code", secrets: secretStore(home, "slack"), stateDir: join(home, "state"), threads, print: () => {}, readStdin: async () => "", every: () => () => {}, run: async () => ({ code: 0, stdout: "Nora Example\n", stderr: "" }), onHub: true, ...extra };
 }
 
 function harness(home: string) {

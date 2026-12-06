@@ -10,10 +10,12 @@ export const remoteLauncher = '"$(l="$HOME/.local/share/hedge/engine/hedge"; [ -
 const launcher = `${forwardedMark}=1 ${legacyForwardedMark}=1 PATH="$HOME/.local/bin:$HOME/.bun/bin:$PATH" sh ${remoteLauncher}`;
 const local = (port: number) => ["-L", `127.0.0.1:${port}:127.0.0.1:${port}`];
 
+export const forwardArgs = (hub: string, ports: number[]) => ["-NT", ...batch, ...keepAlive, ...ports.flatMap(local), hub];
+
 /** The service on a node that dials the hub and carries every catalog port to the same port at loopback. */
 export function hubForward(hub: string, catalog: CatalogEntry[]): Owned<PackJob> {
   const ports = catalog.map((entry) => entry.port).sort((a, b) => a - b);
-  return { id: forwardId, pack: "engine", schedule: { every: "always" }, command: ["ssh", "-NT", ...batch, ...keepAlive, ...ports.flatMap(local), hub] };
+  return { id: forwardId, pack: "engine", schedule: { every: "always" }, command: ["ssh", ...forwardArgs(hub, ports)] };
 }
 
 export function quote(word: string) {

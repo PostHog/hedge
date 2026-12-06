@@ -49,17 +49,18 @@ async function rebasing(dir: string) {
   return paths.stdout.split("\n").some((path) => existsSync(resolve(dir, path)));
 }
 
+export type DecidedOn = { profile: ProfileFile; keys?: Array<keyof ProfileFile>; settings?: string[] };
+
 /**
  * Saves answers to hedge.json and commits only that file. Settings merge key by
  * key; every other field, workflows included, replaces the saved one, so a
  * caller removes a workflow override by saving the full override set.
  */
-export async function saveAnswers(dir: string, answers: Partial<ProfileFile>, options: { push?: boolean } = {}) {
+export async function saveAnswers(dir: string, answers: Partial<ProfileFile>, options: { push?: boolean; decidedOn?: DecidedOn } = {}) {
   refuseLegacyPath(dir);
+  if (options.push) await pullUnder(dir, answers, options.decidedOn);
   const path = profileFile(dir);
   const name = basename(path);
-  refuseLegacyPath(path);
-  if (options.push) await pullUnder(dir, path, answers);
   refuseLegacyPath(path);
   const current = withPicksOn((await readJson(path)) ?? { schema: 1, migrations: [picksTurnOn] });
   if (current.schema !== 1) throw new ProfileError(`${path}: unknown schema ${String(current.schema)}`);
@@ -89,14 +90,22 @@ export const divergedFromOrigin = (dir: string) => `${bothChanged(dir, "origin")
 
 export const pushedFirst = (dir: string, committed: boolean) => `another machine pushed to your profile before setup could. ${bringUpToDate(dir, committed)}`;
 
-export const pullAnswers = (dir: string, answers: Partial<ProfileFile>) => pullUnder(dir, profileFile(dir), answers);
+export const pullAnswers = (dir: string, answers: Partial<ProfileFile>) => pullUnder(dir, answers);
 
-async function pullUnder(dir: string, path: string, answers: Partial<ProfileFile>) {
-  const before = await readJson(path);
+async function pullUnder(dir: string, answers: Partial<ProfileFile>, decidedOn?: DecidedOn) {
+  const local = await readJson(profileFile(dir));
   await pullProfile(dir);
-  const after = await readJson(path);
-  const changed = Object.keys(answers).filter((key) => key !== "settings" && JSON.stringify(before?.[key]) !== JSON.stringify(after?.[key]));
-  if (changed.length) throw new ProfileError(`${dir}: another machine changed ${changed.join(" and ")} in your profile while this command ran. Run the command again to change them on top of that.`);
+  const pulled = await readJson(profileFile(dir));
+  if (decidedOn && pulled === undefined) throw new ProfileError(`${dir}: another machine removed your profile while this command ran. Run the command again, so it starts from that change.`);
+  const [before, after]: Array<Record<string, unknown> | undefined> = decidedOn ? [decidedOn.profile, profileFrom(pulled ?? {}, dir)] : [local, pulled];
+  const differs = (was: unknown, now: unknown) => !Bun.deepEquals(was, now);
+  const keys = new Set([...Object.keys(answers).filter((key) => key !== "settings"), ...(decidedOn?.keys ?? [])]);
+  const settingsOf = (file: Record<string, unknown> | undefined) => (isRecord(file?.settings) ? file.settings : {});
+  const changed = [
+    ...[...keys].filter((key) => differs(before?.[key], after?.[key])),
+    ...(decidedOn?.settings ?? []).filter((key) => differs(settingsOf(before)[key], settingsOf(after)[key])),
+  ];
+  if (changed.length) throw new ProfileError(`${dir}: another machine changed ${changed.join(" and ")} in your profile while this command ran. Run the command again, so it starts from that change.`);
 }
 
 export function bothChanged(dir: string, other: string) {
@@ -228,6 +237,14 @@ export function kindOf(os: Os, coder: true | undefined, member: boolean): Exclud
 }
 
 export const isMember = (profile: Pick<Profile, "devboxes">, machine: MachineFile) => machine.name !== undefined && Boolean(profile.devboxes?.includes(machine.name));
+
+export const isMacMember = (profile: Pick<ProfileFile, "hub" | "devboxes" | "systems">, name: string) => name !== profile.hub && Boolean(profile.devboxes?.includes(name)) && profile.systems?.[name] === "darwin";
+
+export const besideTheHub = (profile: Pick<ProfileFile, "hub" | "devboxes" | "systems">, name: string | undefined, os: Os) => Boolean(profile.hub) && name !== undefined && (os === "darwin" ? isMacMember(profile, name) : name !== profile.hub && Boolean(profile.devboxes?.includes(name)));
+
+export const linuxMembers = (profile: Pick<ProfileFile, "hub" | "devboxes" | "systems">) => (profile.devboxes ?? []).filter((name) => !isMacMember(profile, name));
+
+export const macNodeHub = (profile: Pick<ProfileFile, "hub" | "devboxes" | "systems">, name: string | undefined) => (name !== undefined && isMacMember(profile, name) ? profile.hub : undefined);
 
 export const isTheHub = (profile: Pick<Profile, "hub">, machine: { role?: unknown; name?: unknown }) => (profile.hub === undefined ? machine.role === "hub" : machine.name === profile.hub);
 

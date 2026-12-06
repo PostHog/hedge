@@ -105,6 +105,7 @@ describe("the install prompt", () => {
         `1. Find where my Hedge runs. Run \`hedge hub status\` here. When it names a hub, the name after "The hub:" is the SSH name of the hub. Run each command of this prompt on the hub over SSH, or here when this machine is the hub. In each SSH command of a note, put that whole name in place of the host that holds \`<hub>\`. When it prints "The hub: not named." or "no profile on this machine", or \`hedge\` is not found, ask me where my Hedge runs: on this machine, on another machine that I reach over SSH, such as my hub or a Linux VM, or nowhere yet. When it runs here and this machine printed "The hub: not named.", run each command of this prompt here, without SSH. For another machine, ask me for its SSH name, and run \`hedge hub status\` there over SSH. When that names a hub, use the hub as above. When it prints "The hub: not named.", run each command of this prompt on that machine over SSH. When it prints anything else, or the SSH call fails, show me what it printed, and stop. When my Hedge runs nowhere yet, or here without a profile, offer to set it up first with ${guide}.`,
         "2. Run `hedge update` there, so it has the newest engine, packs, and profile. Then run `hedge hub status` there again. When it now names a hub that step 1 did not use, go on with that hub as step 1 says. Then run `hedge packs` there, and leave out each pack that is already on.",
         '3. Read the setup note of each pack. Ask me what it asks, and collect the flags that it names. Where a note names "the setup command" or "the command in item 2 of step 9", use the `hedge packs` command of this prompt. Do not run a step that a note puts after that command yet.',
+        "   - Communication: ~/.local/share/hedge/engine/packs/communication/SETUP.md",
         "   - Guards: ~/.local/share/hedge/engine/packs/guards/SETUP.md",
         "   - Memory: ~/.local/share/hedge/engine/packs/memory/SETUP.md",
         "4. Turn the packs on with one command there, and add the flags that the notes name:",
@@ -116,8 +117,9 @@ describe("the install prompt", () => {
     );
   });
 
-  test("for one pack without a setup note, names that pack alone and no note", () => {
-    const text = installPrompt(data, select("communication"));
+  test("for one pack without a setup note, such as a team pack, names that pack alone and no note", () => {
+    const noteless = { ...data, packs: data.packs.map((pack) => (pack.name === "communication" ? { ...pack, setupNote: undefined } : pack)) };
+    const text = installPrompt(noteless, select("communication"));
     expect(text.split("\n")[0]).toBe("Add this Hedge pack to my setup with me: Communication.");
     expect(text).not.toMatch(/\bnotes?\b/);
     expect(text).toContain("4. Run `hedge doctor` there");

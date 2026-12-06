@@ -59,9 +59,9 @@ export type T3Task = {
   project?: string;
 };
 
-/** Limits an item to some machines, plans, or one workflow. An item without a field fits every value. The role solo fits the only machine: it is not a devbox, the Hub pack is off, and the profile lists no devboxes. oncePerHedge keeps the item on one machine: the first node the profile lists, else the hub. */
+/** Limits an item to some machines, plans, or one workflow. An item without a field fits every value. The role solo fits the only machine: it is not a devbox, the Hub pack is off, and the profile lists no devboxes. oncePerHedge keeps the item on one machine: the first Linux node the profile lists, else the hub, else the first member. A member is Linux unless the profile's systems records it as darwin. besideHub keeps the item on a member the profile lists beside its hub, a Mac only once the profile records it as darwin. */
 /** unless: workflows of any pack that the item gives way to: it stays out of the plan while one of them is on. */
-export type Scope = { on?: Os[]; roles?: Array<MachineRole | "solo">; oncePerHedge?: boolean; oncePerFleet?: boolean; notOnHub?: boolean; whenServed?: string; plans?: AiPlan[]; workflow?: string; unless?: string[] };
+export type Scope = { on?: Os[]; roles?: Array<MachineRole | "solo">; oncePerHedge?: boolean; oncePerFleet?: boolean; notOnHub?: boolean; besideHub?: boolean; whenServed?: string; plans?: AiPlan[]; workflow?: string; unless?: string[] };
 
 export type TimerSchedule = { every: "5m" | "15m" | "1h" | "1d"; at?: string };
 

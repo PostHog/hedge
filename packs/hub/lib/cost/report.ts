@@ -315,11 +315,16 @@ export async function report(args: string[], deps: ReportDeps): Promise<number> 
   requireHubRole(deps.home, "cost report");
   const parsed = parse(args, deps.now());
   let ran = false;
-  const code = await underLock({ ...deps, log: deps.warn, env: { ...deps.env, XDG_STATE_HOME: stateHome(deps.home, deps.env) }, self: hostname() }, "cost-report", "hedge cost report", () => {
-    ran = true;
-    return run(parsed, deps);
-  });
-  return ran ? code : 1;
+  const printed: string[] = [];
+  try {
+    const code = await underLock({ ...deps, log: deps.warn, env: { ...deps.env, XDG_STATE_HOME: stateHome(deps.home, deps.env) }, self: hostname() }, "cost-report", "hedge cost report", () => {
+      ran = true;
+      return run(parsed, { ...deps, print: (text) => printed.push(text) });
+    });
+    return ran ? code : 1;
+  } finally {
+    for (const text of printed) deps.print(text);
+  }
 }
 
 async function run({ days, json, last }: ReturnType<typeof parse>, deps: ReportDeps): Promise<number> {

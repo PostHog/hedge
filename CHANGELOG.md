@@ -2,6 +2,190 @@
 
 ## Unreleased
 
+### A profile save stops when another machine changed what the command read
+
+- A command that saves the profile pulls first, and stops when the pull
+  changed a key it saves. A command can now also name the profile it read
+  and the keys and settings it decided on. The save then stops when the
+  pulled profile differs from that profile in one of them, also when another
+  pull on this machine took the change first. It saves nothing and says to
+  run the command again. The save also stops when the pulled profile does
+  not load, or when another machine removed it.
+- `hedge packs --add memory` decides on the settings `memory.repo` and
+  `context.repo` that it read to pick the memory repo, and on none that the
+  command line sets. `hedge devbox remove` decides on `hub`. When its save
+  fails after T3 Code here unlinked the host, it says so.
+- `hedge devbox add` reads the hub from the profile after its save, so it
+  tells the hub that another machine named while it ran. It saves nothing
+  when the pulled profile does not load.
+- A save finds the profile file again after its pull. When another machine
+  renamed `fleet.json` to `hedge.json`, the save writes `hedge.json`, keeps
+  what the other machine changed, such as `systems`, and does not make
+  `fleet.json` again.
+
+### A Mac beside a hub uses the hub's model proxy, with no fallback
+
+- While own-account balancing is on, Claude Code and Codex on a Mac member
+  go through the hub's model proxy. A Mac member is a Mac that the profile
+  lists beside the hub it names, with `darwin` in `systems`. `hedge apply`
+  writes the route whether or not the proxy answers, and never falls back
+  to the Mac's own sign-in. With balancing off, no hub named, or a Mac the
+  profile does not list that way, the Mac gets no proxy settings, and the
+  next `hedge apply` removes Hedge's.
+- The Mac's hub tunnel forwards port 8317 beside the gateway and the relay,
+  over plain SSH and over a Coder tunnel it keeps, and stays while only the
+  proxy needs it. The tunnel belongs to Hub links: while Hub links is off,
+  the Mac has none, its agents stop, and the check `hub-tunnel-proxy` says
+  to turn Hub links on.
+- On the Mac, the key command is `hedge cli-proxy key claude` for Claude
+  Code and `hedge cli-proxy key codex` for Codex. While the proxy does
+  not answer, refuses the key, or the Mac has no key, it exits 1 with one
+  line that says so and how to fix it, without the key, and the agent stops
+  with that line. `hedge doctor` names the same through the checks
+  `cli-proxy-mac` and `cli-proxy-mac-codex`.
+- `hedge cli-proxy key` reads only the engine's packs, so it answers at once
+  while another Hedge run holds a pack source's lock.
+- The Claude check `cli-proxy-mac` fails while a provider switch that
+  Claude Code reads as on sends Claude Code to another provider, and names
+  each switch and where it is set: `CLAUDE_CODE_USE_BEDROCK`,
+  `CLAUDE_CODE_USE_VERTEX`, `CLAUDE_CODE_USE_FOUNDRY`,
+  `CLAUDE_CODE_USE_ANTHROPIC_AWS`, `CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD`,
+  `CLAUDE_CODE_USE_MANTLE`, or `CLAUDE_CODE_USE_GATEWAY`, in the `env` of
+  `~/.claude/settings.json` or in the environment Hedge runs in. A switch is
+  on when its value, as text, is `1`, `true`, `yes`, or `on`, in any case.
+  A switch in the settings outweighs the same switch in the environment.
+- The checks `cli-proxy-mac` and `cli-proxy-mac-codex` fail while
+  `CLAUDE_CONFIG_DIR` or `CODEX_HOME` is set in the environment Hedge runs
+  in, with any value, since the agent can then read settings other than
+  `~/.claude` or `~/.codex`, where Hedge sets the route.
+- The Claude check also fails while `ANTHROPIC_API_KEY`,
+  `ANTHROPIC_AUTH_TOKEN`, or `ANTHROPIC_UNIX_SOCKET` is set, since Claude
+  Code uses it ahead of the key command. Both checks fail while
+  `HTTP_PROXY`, `ALL_PROXY`, or their lowercase forms send 127.0.0.1 through
+  another proxy, and the Claude checks also while `HTTPS_PROXY` or
+  `https_proxy` does, since Claude Code sends its `http` requests through it:
+  each of `NO_PROXY` and `no_proxy` that is set must name `127.0.0.1`. A `*` does not count, since Codex does not read it. The
+  checks name each setting, never its value.
+- The key command checks the agent that calls it. It refuses, without the
+  key, while that agent's settings cannot be read, while the agent's
+  settings folder is moved, while Claude Code's base URL, in its user
+  settings or as Claude Code hands it to the key command, is not the proxy,
+  while
+  `ANTHROPIC_UNIX_SOCKET` is set for Claude Code, and while the agent's
+  environment sends 127.0.0.1 through another proxy. In either agent it also
+  refuses while a Claude setting or a Codex provider holds a copy of Hedge's
+  key command with a base URL other than the proxy. The checks name the same
+  refusal. The checks wait for the
+  proxy as long as the key command does.
+- The proxy checks and the key command read the proxy settings that the
+  agent started with, not the loopback exception that Hedge adds for its
+  own commands.
+- `hedge hub-tunnel doctor` checks the tunnel, not the hub's model proxy.
+  `hedge cli-proxy check` reports whether the proxy answers.
+- A Mac fetches its key from the hub over SSH itself:
+  `ssh -x -o ForwardAgent=no -o ClearAllForwardings=yes <hub> 'cat "$HOME/.config/hedge/cli-proxy.key"' | hedge cli-proxy connect`.
+  The hub's `hedge cli-proxy doctor` prints it for each Mac member.
+  `hedge cli-proxy disconnect` refuses on such a Mac.
+- A pack item can say `"besideHub": true`: it lands only on a member that
+  the profile lists beside the hub it names, a Mac only once recorded
+  `darwin`, and never on the hub itself.
+- While a pack source cannot be fetched, `hedge apply` still removes a part
+  of Hedge's proxy route that left the plan, on every machine, unless the
+  Hub pack itself is missing. Only the Hub pack may bring that route. Before,
+  the outage kept it.
+- The hub, the devboxes, and boxes keep their routes, checks, and fallback
+  as before.
+
+### A pack command with an engine command's name no longer stops Hedge
+
+- When a pack ships a command with the name of an engine command, such as
+  `doctor` or `machine`, Hedge leaves out only that command. This is true for
+  a file in `commands/` and for a command in `pack.ts`.
+- `triage`, `refresh`, `import-fleet`, `retire-fleet`, `help` and `--help`
+  are engine commands too. Before, a pack command with one of these names
+  loaded but never ran.
+- `hedge doctor` and `hedge apply` show a note that names the command and the
+  pack. `hedge <name>` runs the engine's command.
+- The other commands and items of the pack stay on. Your profile resolves
+  again, so `hedge packs --remove <pack>` takes the pack out.
+
+### A Mac beside a hub dials the hub over plain SSH
+
+- The profile's `systems` records the system of each member, not only of
+  the hub. A member without a record is Linux, so profiles from before
+  work as they did.
+- A Mac that the profile lists beside its hub, and records as `darwin`,
+  reaches the MCP gateway and the hub HTTPS relay through a launchd agent
+  that runs plain `ssh -L` to the hub. It needs no Coder CLI.
+- A Mac that already has a Coder tunnel keeps it. To move it, run
+  `hedge hub-tunnel remove`, then `hedge hub-tunnel install`.
+- The hub's SSH tunnels, peer links, disk watch, Coder grants, cost and
+  dream reads, and once-per-Hedge items leave out each Mac member.
+
+### Mode full confirms its last fixes with up to 2 more reads
+
+- At the agent ceiling, a thread in mode full may run up to 2 confirmation
+  reads in all: `hedge proof review --scope final --agent` of a new HEAD that
+  descends from the latest reviewed commit, each of the fixes since that read.
+  They run only while `hedge proof gate` fails on nothing but "HEAD not
+  reviewed", with pending CI allowed.
+- A dropped confirmation read still counts, so a new HEAD does not refill
+  them. The three-failing-reads cut still applies, and no full or fixes
+  panel runs past the ceiling.
+- A retry of a confirmation read with no findings checks mode full and the
+  gate again before its reviewer starts. When HEAD no longer qualifies,
+  Hedge refuses the retry, and the read still counts.
+- The push guard names only a retry, with its scope, base, and phase, for
+  an unfinished confirmation read, and lets a push through once its
+  reviewer failed or a retry was refused, so the next HEAD can drop it.
+- Only `hedge proof review` runs one: `review-start` and `review-finish`
+  refuse it, and the gate counts no author's findings for one. With
+  candidate gating on, HEAD needs its candidate mark.
+- After them, revert or cut the unread commit, and list a finding a
+  finished read left open under Known issues. Modes auto and supervised,
+  the review levels, the merge gate, and the decision ledger do not change.
+
+### Agents check plans and pull requests for overengineering
+
+- The new setting `pull-requests.antiOverengineering`, on by default, runs
+  the Anti-Overengineering lens at more points. The `build` skill runs the
+  plan pass on an issue or a map before the shape round. The plan pass is
+  the spec pass of `qa-swarm`, which now takes a spec, an issue, or a map.
+- `qa-swarm` runs a prune pass after the fixes of the last planned panel
+  round. It cuts the guards, fallbacks, and edge-case checks that review
+  fixes added without need, and a final read reviews the cuts.
+- Triage rejects a finding whose trigger no caller produces under intended
+  use. Guard, redaction, secret, untrusted-input, and send code are the
+  exception, and loss of data never counts as such a case.
+- With the setting `off`, `hedge proof review` leaves the
+  `anti-overengineering` lens out of a level-high panel, and the skills skip
+  the plan pass, the prune pass, the Edge cases rule, and the lens in the
+  design pass. `hedge pr size` still exits 1 above 1.5 times the estimate,
+  but no longer tells the agent to run the delete pass: the Size contract
+  decides that.
+
+### get.sh installs Hedge on every Mac
+
+- The macOS stop and its preview switch are gone. On a Mac,
+  `curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | sh`
+  installs Hedge and runs `hedge setup`, as on Linux. `-- --dry-run` and
+  every other flag for `hedge` after `--` work as on Linux.
+- On a Mac that ran Fleet, `get.sh` keeps its stop: it stops and turns off
+  Fleet's launchd jobs, installs nothing, and says that Hedge does not move
+  an earlier Fleet on a Mac yet. It still leaves Hedge's own `dev.hedge.*`
+  jobs alone. `fleet` on a Mac says the same. When it cannot list the
+  launchd jobs or read `~/Library/LaunchAgents`, it cannot rule out Fleet,
+  so it stops and installs nothing.
+- On a Mac, `get.sh` never copies Fleet's setup, never stops Fleet's other
+  pieces, never relinks Fleet's `~/.local/bin/fleet`, and never applies a
+  Fleet copy that an earlier run left pending.
+- On a Mac, `hedge update`, `hedge apply`, and `hedge refresh` name plain
+  `get.sh` in their messages and no longer call Hedge on a Mac a preview. For
+  a profile in a Fleet path, they say that Hedge does not move an earlier
+  Fleet on a Mac yet, and name no `get.sh`.
+- The setup guide's Mac path is no longer marked as a preview. Its Coder path
+  no longer stops an earlier Fleet on the Mac: it leaves Fleet as it is.
+
 ### The hub reports cost per thread and per pull request
 
 - `hedge cost report [--day <UTC day>] [--json]` on the hub joins the day's
@@ -27,8 +211,9 @@
 - The steps for machines without the `hedge` CLI are gone.
 - A Live run or a UI walk drives the product with the repository's verify
   skill when it has one. Each proof's Done line still holds.
-- The default `agent-skills` pin moves to `a1cd105`, where the design pass
-  falls back to the strongest model with a gap when the Review lane is out.
+- The default `agent-skills` pin moves to `f6e69de`, where the design pass
+  falls back to the strongest model with a gap when the Review lane is out,
+  and the plan pass, the prune pass, and the edge-case triage rule arrive.
 
 ### Each machine maps its agent sessions to threads
 
@@ -447,9 +632,6 @@
   them. `hedge devbox add`, `hedge devbox remove`, and `hedge devbox` are the
   same commands and keep working.
 - Hedge's advice to run an add or a removal again names `hedge machine`.
-- A pack command named `machine` is reserved by the engine. A profile with
-  such a pack no longer resolves, not even for `hedge packs --remove`:
-  rename the command, or take the pack out of `hedge.json` by hand.
 
 ### An add redoes every step on the machine
 
@@ -568,10 +750,8 @@
 
 ### get.sh installs Hedge on a Mac, as a preview
 
-- On a Mac, `get.sh` goes past its stop only with `HEDGE_MAC_PREVIEW=1`, set
-  on the shell side of the pipe:
-  `curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | HEDGE_MAC_PREVIEW=1 sh`.
-  It then installs Bun and the engine, puts `hedge` on the login shell's
+- On a Mac, `get.sh` goes past its stop only with a preview switch, an
+  environment variable set on the shell side of the pipe. It then installs Bun and the engine, puts `hedge` on the login shell's
   `PATH`, and runs `hedge setup`. It needs the T3 Code app's `t3` on the
   Mac already.
 - Behind the switch, `get.sh` checks Apple's Command Line Tools through

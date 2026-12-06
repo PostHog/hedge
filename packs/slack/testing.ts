@@ -1,8 +1,13 @@
-export type Message = { user: string; ts: string; text: string; files?: Array<{ id: string; title?: string; filetype?: string; permalink?: string }> };
+export type Message = { user: string; ts: string; text: string; edited?: { user: string; ts: string }; files?: Array<{ id: string; title?: string; filetype?: string; permalink?: string }>; reactions?: Array<{ name: string; users: string[] }> };
 type Envelope = Record<string, unknown>;
 
-export function startSlackStub(thread: Message[], ownerId: string, appTokens?: Set<string>) {
+const modeledReads = new Set(["auth.test", "reactions.get", "conversations.replies", "chat.getPermalink", "users.info"]);
+
+export function startSlackStub(thread: Message[], ownerId: string, appTokens?: Set<string>, userToken?: string, team = "T0TEAM") {
   const calls: Array<{ method: string; args: Record<string, string>; token: string | null }> = [];
+  const failing = new Map<string, string>();
+  const stalled = new Map<string, Promise<void>>();
+  const held = new Map<string, Promise<void>>();
   const acked: string[] = [];
   const sockets: Array<{ send(text: string): void; close(): void }> = [];
   const waiters: Array<{ until: () => boolean; resolve: () => void }> = [];
@@ -10,24 +15,61 @@ export function startSlackStub(thread: Message[], ownerId: string, appTokens?: S
   const server = Bun.serve({
     port: 0,
     async fetch(request, server) {
-      const url = new URL(request.url);
-      if (url.pathname === "/socket") return server.upgrade(request) ? undefined : new Response(null, { status: 400 });
-      const method = url.pathname.replace(/^\/api\//, "");
-      const args = Object.fromEntries(new URLSearchParams(await request.text()));
-      calls.push({ method, args, token: request.headers.get("authorization") });
-      queueMicrotask(settle);
-      if (method === "apps.connections.open") {
-        const token = request.headers.get("authorization")?.replace(/^Bearer /, "") ?? "";
-        return Response.json(!appTokens || appTokens.has(token) ? { ok: true, url: `ws://127.0.0.1:${server.port}/socket` } : { ok: false, error: "invalid_auth" });
-      }
-      if (method === "auth.test") return Response.json({ ok: true, user_id: ownerId });
-      if (method === "conversations.replies") {
-        const found = thread.filter((message) => args.limit === "1" ? message.ts === args.ts : true).map((message) => ({ ...message, thread_ts: thread[0]!.ts }));
-        return Response.json({ ok: true, messages: found });
-      }
-      if (method === "chat.getPermalink") return Response.json({ ok: true, permalink: `https://example.slack.com/archives/${args.channel}/p${args.message_ts}` });
-      if (method === "users.info") return Response.json({ ok: true, user: { real_name: args.user === ownerId ? "Nora" : "Sam" } });
-      return Response.json({ ok: true });
+      const respond = async (): Promise<Response | undefined> => {
+        const url = new URL(request.url);
+        if (url.pathname === "/socket") return server.upgrade(request) ? undefined : new Response(null, { status: 400 });
+        const method = url.pathname.replace(/^\/api\//, "");
+        const args = Object.fromEntries(new URLSearchParams(await request.text()));
+        calls.push({ method, args, token: request.headers.get("authorization") });
+        queueMicrotask(settle);
+        const stall = stalled.get(method);
+        stalled.delete(method);
+        await stall;
+        if (failing.has(method)) return Response.json({ ok: false, error: failing.get(method) });
+        if (!request.headers.get("authorization")?.startsWith("Bearer ")) return Response.json({ ok: false, error: "not_authed" });
+        if (userToken && method !== "apps.connections.open" && request.headers.get("authorization") !== `Bearer ${userToken}`) return Response.json({ ok: false, error: "invalid_auth" });
+        if (method === "apps.connections.open") {
+          const token = request.headers.get("authorization")?.replace(/^Bearer /, "") ?? "";
+          return Response.json(!appTokens || appTokens.has(token) ? { ok: true, url: `ws://127.0.0.1:${server.port}/socket` } : { ok: false, error: "invalid_auth" });
+        }
+        if (method === "auth.test") return Response.json({ ok: true, user_id: ownerId, team_id: team }, { headers: { "x-oauth-scopes": "reactions:read" } });
+        if ((method === "reactions.get" || method === "conversations.replies" || method.startsWith("reactions.")) && args.channel !== "C1") return Response.json({ ok: false, error: "channel_not_found" });
+        if (method === "reactions.get") {
+          const message = thread.find((candidate) => candidate.ts === args.timestamp);
+          if (!message) return Response.json({ ok: false, error: "message_not_found" });
+          const reactions = (message.reactions ?? []).filter((reaction) => reaction.users.length).map((reaction) => ({ ...reaction, users: args.full === "true" ? reaction.users : [...new Set([reaction.users[0]!, ...reaction.users.filter((user) => user === ownerId)])], count: reaction.users.length }));
+          return Response.json({ ok: true, type: "message", channel: args.channel, message: { type: "message", ...message, thread_ts: thread[0]!.ts, ...(reactions.length ? { reactions } : {}) } });
+        }
+        if (method === "conversations.replies") {
+          const [parent, ...replies] = thread.map((message) => ({ ...message, thread_ts: thread[0]!.ts }));
+          const reply = replies.find((message) => message.ts === args.ts);
+          if (reply) return Response.json({ ok: true, messages: [reply] });
+          if (parent?.ts !== args.ts) return Response.json({ ok: false, error: "thread_not_found" });
+          const after = (ts: string, bound?: string) => !bound || (args.inclusive === "true" ? Number(ts) >= Number(bound) : Number(ts) > Number(bound));
+          const before = (ts: string, bound?: string) => !bound || (args.inclusive === "true" ? Number(ts) <= Number(bound) : Number(ts) < Number(bound));
+          const found = [parent, ...replies.filter((message) => after(message.ts, args.oldest) && before(message.ts, args.latest))];
+          return Response.json({ ok: true, messages: found.slice(0, Number(args.limit ?? found.length)) });
+        }
+        if (method === "reactions.add" || method === "reactions.remove") {
+          const message = thread.find((candidate) => candidate.ts === args.timestamp);
+          if (!message) return Response.json({ ok: false, error: "message_not_found" });
+          const named = (message.reactions ?? []).find((reaction) => reaction.name === args.name);
+          if (method === "reactions.remove" && !named?.users.includes(ownerId)) return Response.json({ ok: false, error: "no_reaction" });
+          const others = named?.users.filter((user) => user !== ownerId) ?? [];
+          const users = method === "reactions.add" ? [...others, ownerId] : others;
+          message.reactions = [...(message.reactions ?? []).filter((reaction) => reaction.name !== args.name), ...(users.length ? [{ name: args.name!, users }] : [])];
+          return Response.json({ ok: true });
+        }
+        if (method === "chat.getPermalink") return Response.json({ ok: true, permalink: `https://example.slack.com/archives/${args.channel}/p${args.message_ts}` });
+        if (method === "users.info") return Response.json({ ok: true, user: { real_name: args.user === ownerId ? "Nora" : "Sam" } });
+        return Response.json({ ok: true });
+      };
+      const response = await respond();
+      const method = new URL(request.url).pathname.replace(/^\/api\//, "");
+      const hold = held.get(method);
+      held.delete(method);
+      await hold;
+      return response;
     },
     websocket: {
       open(socket) {
@@ -46,6 +88,17 @@ export function startSlackStub(thread: Message[], ownerId: string, appTokens?: S
     base: `http://127.0.0.1:${server.port}/api`,
     calls,
     acked,
+    failing,
+    stall(name: string) {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      stalled.set(name, promise);
+      return () => resolve();
+    },
+    hold(name: string) {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      held.set(name, promise);
+      return () => resolve();
+    },
     send(event: Envelope) {
       const envelope_id = `envelope-${++id}`;
       sockets.at(-1)!.send(JSON.stringify({ type: "events_api", envelope_id, payload: { event } }));
@@ -58,6 +111,7 @@ export function startSlackStub(thread: Message[], ownerId: string, appTokens?: S
       });
     },
     method: (name: string) => calls.filter((call) => call.method === name),
+    notReads: () => calls.map((call) => call.method).filter((method) => !modeledReads.has(method)),
     connected(count = 1) {
       return this.until(() => sockets.length >= count);
     },

@@ -93,13 +93,13 @@ async function peerAnswer(home: string, command: string, now: number): Promise<R
   return { code, stdout, stderr };
 }
 
-async function cost(home: string, args: string[], now: number, peers: Record<string, Peer> = {}) {
+async function cost(home: string, args: string[], now: number, peers: Record<string, Peer> = {}, onPrint = (_text: string) => {}) {
   const out: string[] = [];
   const log: string[] = [];
   const warnings: string[] = [];
   const ask = async (peer: Peer | undefined, command: string) => (typeof peer === "function" ? peer(command) : typeof peer === "string" ? peerAnswer(peer, command, now) : { code: peer ?? 255, stdout: "", stderr: "" });
   const reach = () => ({ aliases: Object.keys(peers), ask: (alias: string, command: string) => ask(peers[alias], command) });
-  const code = await costCommand(args, { home, env: { PATH: process.env.PATH }, fetch: activeProxy.fetch, now: () => now, peers: reach, print: (text) => out.push(text), warn: (line) => warnings.push(line), log: (line) => log.push(line) });
+  const code = await costCommand(args, { home, env: { PATH: process.env.PATH }, fetch: activeProxy.fetch, now: () => now, peers: reach, print: (text) => { onPrint(text); out.push(text); }, warn: (line) => warnings.push(line), log: (line) => log.push(line) });
   return { code, out: out.join(""), log, warnings };
 }
 
@@ -416,6 +416,66 @@ test("hedge cost report prints a saved day once its request rows are gone, witho
 
 test("hedge cost report refuses a day with neither request rows nor a saved report", async () => {
   await expect(cost(hub(), ["report", "--day", "2026-12-01"], at("00:50:00"))).rejects.toThrow("No request rows for 2026-12-01.");
+});
+
+test("hedge cost report prints only after it lets go of its lock, so a stalled reader holds up no other report", async () => {
+  const { home, peer, finish } = await dayOfWork();
+  try {
+    const lock = join(home, ".local/state/hedge/cost-report.lock");
+    const lockedWhilePrinting: boolean[] = [];
+    const onPrint = () => { lockedWhilePrinting.push(Bun.spawnSync(["flock", "-n", lock, "true"]).exitCode !== 0); };
+    for (const args of [["report"], ["report", "--json"], ["report", "--last", "2"]]) await cost(home, args, at("00:50:00"), { "devbox-1": peer }, onPrint);
+    expect(lockedWhilePrinting.length).toBeGreaterThanOrEqual(4);
+    expect(lockedWhilePrinting.filter(Boolean)).toEqual([]);
+  } finally {
+    await finish();
+  }
+});
+
+const fullPipeRun = `
+import fcntl, json, os, subprocess, sys, time
+command = sys.argv[1:]
+read, write = os.pipe()
+fcntl.fcntl(write, 1031, 4096)
+os.set_blocking(write, False)
+filler = 0
+try:
+    while True:
+        filler += os.write(write, b"-" * 4096)
+except BlockingIOError:
+    pass
+os.set_blocking(write, True)
+first = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=write, stderr=subprocess.DEVNULL)
+os.close(write)
+while first.poll() is None and "pipe_write" not in open(f"/proc/{first.pid}/wchan").read():
+    time.sleep(0.005)
+tries, second = 0, None
+while tries < 300:
+    tries += 1
+    second = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True)
+    if second.returncode == 0:
+        break
+blocked = first.poll() is None
+received = b""
+while chunk := os.read(read, 1 << 16):
+    received += chunk
+print(json.dumps({"secondCode": second.returncode, "second": second.stdout.decode(), "firstWasBlocked": blocked, "firstCode": first.wait(), "first": received[filler:].decode()}))
+`;
+
+test.skipIf(process.platform !== "linux" || !Bun.which("python3"))("a second hedge cost report finishes while the first waits on a full stdout pipe", async () => {
+  const { home, finish } = await dayOfWork();
+  try {
+    const report = ["bun", join(import.meta.dir, "peer-testing.ts"), "cost", "report", "--day", "2026-12-04"];
+    const child = Bun.spawn(["python3", "-I", "-c", fullPipeRun, ...report], { env: { PATH: process.env.PATH, HOME: home, HEDGE_TEST_NOW: String(at("00:50:00")) }, stdout: "pipe", stderr: "pipe" });
+    const [stdout, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+    expect(code).toBe(0);
+    const run = JSON.parse(stdout) as { secondCode: number; second: string; firstWasBlocked: boolean; firstCode: number; first: string };
+    expect([run.secondCode, run.firstWasBlocked, run.firstCode]).toEqual([0, true, 0]);
+    expect(run.second).toContain("Cost on 2026-12-04 (UTC)");
+    expect(run.first).toBe(run.second);
+  } finally {
+    await finish();
+  }
 });
 
 test("a second hedge cost report ends at once while one runs", async () => {

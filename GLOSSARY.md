@@ -97,7 +97,7 @@ A devbox that stays on, where T3 threads do the work. The hub links the nodes an
 _Avoid_: Worker box
 
 **Member**:
-A machine whose name the profile lists in `devboxes`. The hub can be a member too: it then gets the items of the hub and of a member of its system, except the items a pack marks `"notOnHub": true`.
+A machine whose name the profile lists in `devboxes`. The hub can be a member too: it then gets the items of the hub and of a member of its system, except the items a pack marks `"notOnHub": true`. The profile's `systems` records each member's system, `darwin` or `linux`. A member without a record is Linux. A Mac member gets no work that needs a Linux devbox: no SSH tunnel from the hub, peer link, disk sample, Coder grant, or once-per-Hedge item.
 _Avoid_: Listed box
 
 **Hub**:
@@ -115,7 +115,7 @@ A question a thread asks the person with the question tool: `AskUserQuestion` in
 _Avoid_: Prompt, popup, dialog
 
 **Explainer**:
-A short lesson that Hedge shows while a long step runs, such as "Packs and your profile". One set of words makes two forms: a card in the look of the Hedge site for the chat of T3 Code, and plain text for a terminal. `hedge explain` prints either form.
+A short lesson that Hedge shows while a long step runs: packs, the profile, or one pack. One set of words makes two forms: a card in the look of the Hedge site for the chat of T3 Code, and plain text for a terminal. `hedge explain` prints either form. The words of a pack's explainer are the section "What this pack does for you" at the end of its setup note.
 _Avoid_: Tooltip, tutorial, info box
 
 ## Decisions
@@ -137,7 +137,7 @@ How much review a pull request gets: `low`, `medium`, or `high`. `hedge proof le
 _Avoid_: Review tier, review budget
 
 **Mode**:
-How far an agent takes a thread's work on its own: `supervised`, `auto`, or `full`, each a skill of the Pull requests pack. Supervised asks the user before every decision. Auto decides the review level, proof gaps, and routine asks alone as 🤖 decisions, and brings each pull request to the user's merge card. Full also accepts gaps, stamps, and merges alone, and reports once at the end. A thread takes its mode from the user's grant in it (`hedge mode set`), else from the nearest thread that started it with a grant, else from the most specific repository grant (`hedge mode set --repo`), else it runs in mode supervised. No setting gives a mode. A repository grant names a scope, `owner/name`, `owner/*` or `*`, and only the user's answer to "Which mode should repository `<scope>` run in?" grants it, for that exact scope; the newest grant of a scope counts. Only the user's answer to the question "Which mode should thread <id> run in?" grants a mode, and the grant is the decision ledger row that `hedge mode set` writes right after the answer. A thread without a grant of its own needs its lineage from T3. While the ledger cannot be read, `hedge mode show` goes by the last read of it on this machine, up to 24 hours old, and says how old it is; the proof and decision commands and the merge hook never do. While that lineage cannot be read, or the ledger cannot be read and no such read is left, the thread has no mode: `hedge mode show`, the proof and decision commands, and the merge hook stop and name the source. A thread that starts on its own, such as a side fix, takes the repository grant.
+How far an agent takes a thread's work on its own: `supervised`, `auto`, or `full`, each a skill of the Pull requests pack. Supervised asks the user before scope, plan, detail, review, and proof decisions. Auto aligns on unsettled scope and architecture with the user up front, decides implementation details, review levels, review rounds, and proof gaps alone as 🤖 decisions, and brings each ready stack to the user's merge card. Full decides scope and architecture with the council on hard calls, accepts gaps, stamps, and merges alone, and reports once at the end. A thread takes its mode from the user's grant in it (`hedge mode set`), else from the nearest thread that started it with a grant, else from the most specific repository grant (`hedge mode set --repo`), else it runs in mode supervised. No setting gives a mode. A repository grant names a scope, `owner/name`, `owner/*` or `*`, and only the user's answer to "Which mode should repository `<scope>` run in?" grants it, for that exact scope; the newest grant of a scope counts. Only the user's answer to the question "Which mode should thread <id> run in?" grants a mode, and the grant is the decision ledger row that `hedge mode set` writes right after the answer. A thread without a grant of its own needs its lineage from T3. While the ledger cannot be read, `hedge mode show` goes by the last read of it on this machine, up to 24 hours old, and says how old it is; the proof and decision commands and the merge hook never do. While that lineage cannot be read, or the ledger cannot be read and no such read is left, the thread has no mode: `hedge mode show`, the proof and decision commands, and the merge hook stop and name the source. A thread that starts on its own, such as a side fix, takes the repository grant.
 _Avoid_: Autonomy level, trust level
 
 **Acceptance**:

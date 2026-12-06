@@ -5,9 +5,9 @@ README or the Hedge page. Set up Hedge with them. Pick the path first. Only
 the Coder path installs or uses the Coder CLI: on every other path, never
 download, install, or run `coder`.
 
-- **This Mac**, a preview: when the prompt has the line
+- **This Mac**: when the prompt has the line
   `Where Hedge runs: this Mac`, follow
-  [Hedge on this Mac](#hedge-on-this-mac-preview) at the end of this guide.
+  [Hedge on this Mac](#hedge-on-this-mac) at the end of this guide.
   Ask no question about the path.
 - **Coder workspaces**: only when the prompt has the line
   `Where Hedge runs: cloud` or `Where Hedge runs: coder`, when the person
@@ -19,7 +19,7 @@ download, install, or run `coder`.
   (recommended) and **A Linux machine over SSH**. When it prints `Linux`,
   offer **This Linux machine** (recommended) and **Another Linux machine
   over SSH**. For This Mac, follow
-  [Hedge on this Mac](#hedge-on-this-mac-preview). For a Linux machine,
+  [Hedge on this Mac](#hedge-on-this-mac). For a Linux machine,
   follow [Hedge on a Linux machine](#hedge-on-a-linux-machine). Follow
   steps 1 to 11 only when the person asks in their answer to use Coder
   workspaces; an answer that only names Coder, such as "no Coder", does not.
@@ -217,16 +217,16 @@ When a hub answers, show its packs with `hedge packs` there, and ask:
   recommended option, or to remove it with `--remove`.
 
 An earlier Hedge or Fleet that runs on this Mac stays as it is until the hub
-works. Then offer to stop it. On a Mac, `get.sh` installs nothing: it only
-stops and turns off the launchd jobs of an earlier Fleet, and keeps their
-files. Download it to `~/.cache/hedge-setup/get.sh`, read it, and run
-`sh ~/.cache/hedge-setup/get.sh` here. `get.sh` leaves the `dev.hedge.*`
-jobs of an earlier Hedge alone: stop each one with
-`launchctl bootout gui/$(id -u)/<label>`, and move its
+works. Then offer to stop an earlier Hedge: stop each of its `dev.hedge.*`
+jobs with `launchctl bootout gui/$(id -u)/<label>`, and move its
 `~/Library/LaunchAgents/<label>.plist` out of that folder so that it does
 not start at the next login. Do not run `launchctl disable` on it: a later
 Hedge on this Mac loads its jobs under the same labels. Tell them they can
-delete `~/.local/share/hedge` or `~/.local/share/fleet` by hand afterwards.
+delete `~/.local/share/hedge` by hand afterwards.
+
+Hedge does not move an earlier Fleet on a Mac yet, so leave it as it is.
+Do not run `get.sh` on this Mac: on a Mac without an earlier Fleet, it
+installs Hedge.
 
 ## 2. Ask everything in one call
 
@@ -490,9 +490,9 @@ command only once step 7 has named the hub.
 
 | Pack | What it does | Offer it | Setup note |
 | --- | --- | --- | --- |
-| `pull-requests` | Every change passes proof, a second-model review and a QA swarm before it merges, and a nightly loop you turn on improves one area. | Always | None |
-| `orchestration` | Type /build and say what you want: small work goes straight to a pull request, big work becomes a map that the thread you wrote in shapes with you and then builds on its own, and side work gets its own thread. | Always | `packs/orchestration/SETUP.md` |
-| `communication` | Agents write in your voice, give short updates, and share plans and previews as links. | Always | None |
+| `pull-requests` | Every change passes proof, a second-model review and a QA swarm before it merges, and a nightly loop you turn on improves one area. | Always | `packs/pull-requests/SETUP.md` |
+| `orchestration` | Type /build and say what you want: small work goes straight to a pull request, big work becomes a map whose open scope and architecture follow your mode before building on its own, and side work gets its own thread. | Always | `packs/orchestration/SETUP.md` |
+| `communication` | Agents write in your voice, give short updates, and share plans and previews as links. | Always | `packs/communication/SETUP.md` |
 | `integrations` | Claude Code and Codex get the official GitHub, Context7, and Convex plugins, and Claude can hand work to Codex. | Always | `packs/integrations/SETUP.md` |
 | `memory` | One private repo holds what your agents learn and what you save, and every box reads it. | Always | `packs/memory/SETUP.md` |
 | `guards` | Hooks stop an agent's shell commands from running network code, using GitHub outside your owners, or pushing past review. | Always | `packs/guards/SETUP.md` |
@@ -1048,16 +1048,14 @@ thread`. Otherwise, list what is left and end with
 `❓ **Read the above** and reply`. Before it, check that no background task
 of setup still runs on the thread, as item 3 of step 7 says.
 
-## Hedge on this Mac (preview)
+## Hedge on this Mac
 
 Follow this part when the top of this guide routes you here: the prompt has
 the line `Where Hedge runs: this Mac`, or the person picked This Mac. Hedge
 installs on the Mac you run on, and its
 agents run here. This path sets up no hub, no node, no Coder, and no T3
-Connect. The
-Mac install is a preview: it has not run on a real Mac yet. Tell the person
-so in one line before you start, and say that `hedge triage` reports what
-breaks.
+Connect. Tell the person in one line before you start that `hedge triage`
+reports what breaks.
 
 "How you work" at the top holds here too. Run every command here, not over
 SSH, and begin each one with the `PATH` line of "One PATH".
@@ -1075,7 +1073,7 @@ here already. Then skip Mac 4, and in Mac 5 leave out `--preset` and
 the plan in this Mac's profile, and `--add` and `--remove` name only what
 changes.
 
-The preview does not cover an earlier Fleet on this Mac yet. Look for an
+This path does not cover an earlier Fleet on this Mac yet. Look for an
 earlier Fleet with
 `{ ls -d ~/.config/fleet ~/.local/state/fleet ~/.local/share/fleet ~/.local/share/fleet-cli-proxy ~/.local/share/fleet-hub-https ~/.local/share/fleet-mcphub ~/.ssh/fleet_ed25519 ~/.ssh/fleet_ed25519.pub ~/.ssh/fleet-allowed-signers ~/.ssh/fleet-coder-git.pub ~/.ssh/fleet-peers.conf ~/.local/bin/fleet; ls ~/Library/LaunchAgents; launchctl list; } 2>/dev/null | grep -E '/fleet|(dev|com)[.]fleet[.]'`.
 When Hedge is not set up here and `gh auth status` passes, look for their
@@ -1090,7 +1088,7 @@ profile already, from a Linux machine or another Mac?", with No (recommended)
 and Yes.
 
 When the Fleet check prints anything, or they answer Yes, tell the
-person that the Mac preview does not cover it yet, and stop here. Offer
+person that Hedge on a Mac does not cover it yet, and stop here. Offer
 [Hedge on a Linux machine](#hedge-on-a-linux-machine) instead, or steps 1 to
 11 when their earlier setup ran on Coder workspaces.
 
@@ -1117,12 +1115,10 @@ CLI `gh`, the engine in `~/.local/share/hedge/engine`, `hedge` in
 `~/.local/bin`, and one `PATH` line in their login file. When the script
 does more than this, tell them what, and ask before you start it.
 
-`HEDGE_MAC_PREVIEW=1` lets the script past the stop that keeps it off a Mac
-until the preview ends. Set it on the command, never in a login file. Start
-it in the background:
+Start it in the background:
 
 ```sh
-export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; HEDGE_MAC_PREVIEW=1 sh ~/.cache/hedge-setup/get.sh --install-only
+export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; sh ~/.cache/hedge-setup/get.sh --install-only
 ```
 
 On a Mac without Apple's Command Line Tools, macOS asks to install them the
@@ -1224,44 +1220,57 @@ them only in text before another tool call. When the download fails, give
 the page link only.
 
 Then give the explainers that match their picks, one or two at each wait,
-in this order: **Hedge**, **Packs**, **Your profile**, **T3 Code**. Give
-each one as it is written, under its title, and give none twice. When the
-install ends before the explainers do, give the rest before Mac 5, and
-**Packs** before Mac 4. With no pick, show no lesson, and say only what the
-step does and whether it runs once.
+and give none twice. **Hedge** and **T3 Code** come first, while the
+install runs: give each as it is written below, under its title. **Packs**
+and **Your profile** come from `hedge`, so they wait until the install is
+done: **Packs** right after it, before Mac 4, and **Your profile** at the
+first wait of Mac 5. When the install ends before you gave Hedge and T3
+Code, give them right after it, before Packs. Give each explainer that is
+left when setup ends before the hand over. With no pick, show no lesson,
+and say only what the step does and whether it runs once.
+
+When they picked Packs, the pack explainers come next in the same queue,
+one for each pack the person picks, in the order of the step 6 table. Start
+them at the first wait after the pick, in Mac 5 or Linux 6. For a hub pack
+picked in Linux 7, give its explainer while its `hedge packs` command runs.
+
+Show each of these with its command, as "Show an explainer" says:
+
+- **Packs**: `hedge explain packs pull-requests orchestration communication memory guards integrations`,
+  with the packs of Mac 4.
+- **Your profile**: `hedge explain profile --profile <owner>/<repo>`, with
+  their profile when you know it, such as from the lookup in Mac 1 or from
+  the output of setup. Leave out `--profile` when you do not.
+- **A pack**: `hedge explain pack <pack>`, such as
+  `hedge explain pack memory`.
+
+#### Show an explainer
+
+Hedge makes each of these explainers in two forms from the same words: a
+card for the chat, and plain text for a terminal. In T3 Code, write the
+card to a new file, in a new folder, so no other thread writes over it. The
+command prints the full path of the file:
+
+```sh
+export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; dir="$(mkdir -p ~/.cache && mktemp -d "$HOME/.cache/explainer.XXXXXX")" && hedge explain pack memory --card > "$dir/explainer.html" && echo "$dir/explainer.html"
+```
+
+Then call T3's `html_preview` tool with that path. Then call `html_render` with the same path, the headline of the
+card as `title`, and the `contentHeight` that `html_preview` returned as
+`height`. The card shows in the chat, so do not repeat its words. When you
+have no such tools, or a call fails, run the same `hedge explain` command
+without `--card`, and send its text in a code block with `send_to_user`,
+or in the final message of your turn, as "While something runs" says for
+the video. When `hedge explain` fails in both forms, tell the person in
+one line which explainer failed, with the last line of its error, show no
+more explainers, and go on with setup. An engine older than this guide
+fails this way, and so does a bug in the engine.
 
 #### Hedge: the setup around your agents
 
 Hedge is the setup around your agents. It installs their rules, skills and
 workflows on this Mac. So every thread starts the same way. With what you
 picked. Your agents run here, on this Mac. So they stop while it sleeps.
-
-#### Packs: ways of working you turn on
-
-A workflow is one way of working that agents follow. Such as a draft pull
-request for every fix. A pack is a set of workflows. You turn it on as a
-whole. Base is always on. Next, you pick the others:
-
-- **Quality gates.** Every change passes proof and a second-model review
-  before it merges.
-- **Orchestration.** Type /build and say what you want. Small work goes
-  straight to a pull request. Big work becomes a map of tickets.
-- **Communication.** Agents write in your voice, give short updates, and
-  share plans as links.
-- **Memory.** One private repo holds what your agents learn.
-- **Guards.** Hooks stop risky shell commands, such as a push past review.
-- **Integrations.** Claude Code and Codex get the GitHub, Context7, and
-  Convex plugins.
-
-Hub, Slack, Paging and the MCP gateway need an always-on Linux hub. You add
-them later. You can change your packs any time with `hedge packs`.
-
-#### Your profile: one private repo for your answers
-
-Your answers go to your profile. That is a private GitHub repo, named
-`<login>-hedge`. Setup makes it and pushes your answers there. This Mac
-reads it. So does every machine you add later. So they all get the same
-setup. To change something, open a thread in your profile and say what.
 
 #### T3 Code: threads, worktrees and the inbox
 
@@ -1405,6 +1414,16 @@ While it runs, teach as "Mac: while something runs" says: the lesson
 without a question, then the explainers they picked. Say "this machine"
 for "this Mac", and say that agents there keep working while the Mac
 sleeps.
+
+Show each explainer that comes from `hedge explain` as "Show an explainer"
+says. On this Linux machine, run its command as it is written there. On
+another Linux machine over SSH, run `hedge explain` there, and write the
+file here:
+
+```sh
+dir="$(mkdir -p ~/.cache && mktemp -d "$HOME/.cache/explainer.XXXXXX")"
+ssh <ssh host> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge explain pack memory --card' > "${dir:?}/explainer.html" && echo "$dir/explainer.html"
+```
 
 ### Linux 5. Pick the packs
 

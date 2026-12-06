@@ -227,7 +227,7 @@ ${learnBand(root)}`;
     ${startStep("download", "Download T3 Code", `<p>T3 Code is the app your agents work in. Download the desktop app on your Mac, and open it once. Its Welcome page sets up Claude Code or Codex.</p>
       <p class="cta"><a class="btn btn-yellow big" href="https://t3.codes" target="_blank" rel="noopener" data-next="prompt">Download</a><a class="btn btn-line big" href="#prompt">I already have it</a></p>
       <p>Starting on a Linux VM instead? <a href="#linux">Install it there with one line</a>.</p>`)}
-    ${startStep("prompt", "Pick your packs, and paste the prompt", `<p>Switch packs on or off, and the prompt changes. Start a new thread in T3 Code on your Mac, and paste it. Your agent installs Hedge on your Mac, asks its questions as cards, and opens each sign-in in your browser. Hedge on a Mac is a preview, and your agent says what that means.</p>
+    ${startStep("prompt", "Pick your packs, and paste the prompt", `<p>Switch packs on or off, and the prompt changes. Start a new thread in T3 Code on your Mac, and paste it. Your agent installs Hedge on your Mac, asks its questions as cards, and opens each sign-in in your browser.</p>
       <form id="chooser" class="chooser" autocomplete="off">
         ${box(root)}
         ${promptCard("start", "Your start prompt", startPrompt(data, firstStart), "how-it-works")}

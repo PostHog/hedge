@@ -51,7 +51,7 @@ export function providerConfigAdapter(options: { run?: CommandRunner } = {}): Ad
         return result;
       };
       const result = context.dryRun ? await reconcile() : await withLock(context.home, reconcile);
-      if (outage) result.findings.push({ id: "config:outage", pack: "engine", say: "Kept every provider setting and plugin that Hedge would remove until all your pack sources can be fetched.", repair: "apply" });
+      if (outage) result.findings.push({ id: "config:outage", pack: "engine", say: "Kept every provider setting and plugin that Hedge would remove, except a part of its proxy route that the Hub pack no longer plans, until all your pack sources can be fetched.", repair: "apply" });
       return result;
     },
   };
@@ -70,7 +70,7 @@ async function reconcileFiles(plan: Plan, home: string, dryRun: boolean, adopt: 
     const fields = owned(plan, target);
     let merged: Merged;
     try {
-      merged = merge(target, before, old, fields, adopt.includes(target.path), { outage, gated: gatedPath(gated, target.provider), configPath: join(home, target.path) });
+      merged = merge(target, before, old, fields, adopt.includes(target.path), { outage, holds: outageHolds(plan, target.provider, outage, gated), configPath: join(home, target.path) });
     } catch (error) {
       keepOld();
       result.findings.push({ id: `kept:${target.path}`, pack: "engine", say: `Kept ${target.path} as it is: Hedge cannot read it (${(error as Error).message}). Fix the file, then run hedge apply.`, repair: "human" });
@@ -112,7 +112,7 @@ function owned(plan: Plan, target: Target): Field[] {
   return fields;
 }
 
-function merge(target: Target, text: string | undefined, previous: Field[], wanted: Field[], adopt: boolean, options: { outage: boolean; gated: (path: string[]) => boolean; configPath: string }): Merged {
+function merge(target: Target, text: string | undefined, previous: Field[], wanted: Field[], adopt: boolean, options: { outage: boolean; holds: (field: Field) => boolean; configPath: string }): Merged {
   const current: Document = text === undefined ? {} : target.format.decode(text);
   const original = target.format.encode(current);
   const record: Field[] = [];
@@ -171,7 +171,7 @@ function merge(target: Target, text: string | undefined, previous: Field[], want
   const all = [...wanted, ...trust];
   for (const field of previous) {
     if (all.some((item) => overlaps(item.path, field.path))) continue;
-    if ((options.outage && !options.gated(field.path)) || keepsEdit(field)) record.push(field);
+    if (options.holds(field) || keepsEdit(field)) record.push(field);
     else if (get(current, field.path) !== undefined) {
       remove(current, field.path);
       removed.push(field.path.join("."));
@@ -210,6 +210,13 @@ const isHookTrust = (field: Field) => field.path[0] === "hooks" && field.path[1]
 /** The provider:key of each config entry the gate dropped because its check fails. An outage never keeps these. */
 function gatedKeys(plan: Plan) {
   return plan.dropped.flatMap((entry) => (entry.check && entry.item.startsWith("config ") ? [entry.item.slice("config ".length)] : []));
+}
+
+function outageHolds(plan: Plan, provider: Provider, outage: boolean, gated: string[]) {
+  const missing = new Set(plan.packs.filter((pack) => !pack.available).map((pack) => pack.name));
+  const gatedOut = gatedPath(gated, provider);
+  const routeOfKnownPack = (field: Field) => field.pack !== undefined && !missing.has(field.pack) && hedgeRoute(provider, field.path, field.value, field.pack);
+  return (field: Field) => outage && !gatedOut(field.path) && !routeOfKnownPack(field);
 }
 
 /** Whether a path overlaps a config key of this provider that the gate dropped, so an outage does not keep it. */

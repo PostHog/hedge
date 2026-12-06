@@ -55,3 +55,10 @@ Two more guards run only on a Linux devbox and need root and the person's
 keyboard there: `git-allowlist`, a signed list of the GitHub owners Git may
 use, and `oom-survival`, which stops a runaway build before memory runs out.
 Leave them off on a first setup.
+
+## What this pack does for you
+
+Guards are hooks. While `shell-guards` is on, they check each shell command
+an agent runs. A risky command gets a refusal, such as code piped from the
+network into a shell, or a push past review, also when a prompt injection
+slips it in. The refusal names you, so the agent stops and asks you.

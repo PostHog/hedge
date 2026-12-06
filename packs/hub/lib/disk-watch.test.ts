@@ -147,7 +147,7 @@ esac`);
   return dir;
 }
 
-async function hubHere(devboxes: Record<string, [number, number]>) {
+async function hubHere(devboxes: Record<string, [number, number]>, extraEnv: Record<string, string> = {}) {
   const home = temp.make("disk-hub-");
   const bin = stubs(join(home, "bin"));
   for (const [box, [before, after]] of Object.entries(devboxes)) {
@@ -161,6 +161,7 @@ async function hubHere(devboxes: Record<string, [number, number]>) {
     PATH: `${bin}:/usr/bin:/bin`, HOME: home, HEDGE_ENGINE_DIR: engine,
     HEDGE_SETTINGS: JSON.stringify({ "hub.alias": "my-hub", "hub.diskSweepGigabytes": 15, "hub.diskAlertGigabytes": 10, "hub.threadFolder": "~/notes" }),
     HEDGE_MODELS: JSON.stringify([{ role: "lookup", work: "Lookups", provider: "claude", model: "small-model", effort: "medium" }]),
+    ...extraEnv,
   };
   const lines: string[] = [];
   const context = { home, env, self: "hub-host", now: () => start, log: (line: string) => lines.push(line), localFree: () => 40 * gigabyte, localInodes: () => 0.5 };
@@ -238,4 +239,14 @@ test("a devbox out of inodes with bytes to spare is swept, and alerts while it s
   expect(hub.calls().filter((call) => call.startsWith("t3 thread"))).toHaveLength(1);
   expect(readFileSync(join(hub.bin, "prompt.txt"), "utf8")).toContain("box-7 has 14.0G free, 0% of inodes free, below 10G or 5% of inodes");
   expect(hub.lines).toContain("box-7: 14.0G free, 0% of inodes free; sweeping");
+});
+
+test("hedge disk-watch on the hub samples each Linux member over SSH and never a Mac member the profile records as darwin", async () => {
+  const profile = temp.make("disk-profile-");
+  writeFileSync(join(profile, "hedge.json"), JSON.stringify({ hub: "my-hub", devboxes: ["laptop", "box-1"], systems: { laptop: "darwin" } }));
+  const hub = await hubHere({ "box-1": [40, 40], laptop: [40, 40] }, { HEDGE_PROFILE_DIR: profile });
+  expect(await diskWatchCommand([], hub.context)).toBe(0);
+  expect(hub.calls().filter((call) => call.startsWith("ssh ") && call.includes(" box-1 "))).not.toEqual([]);
+  expect(hub.calls().filter((call) => call.includes("laptop"))).toEqual([]);
+  expect(hub.lines.join("\n")).not.toContain("laptop");
 });
