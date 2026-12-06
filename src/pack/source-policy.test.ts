@@ -173,9 +173,10 @@ describe("tree entries", () => {
       [[entry("SKILLS/jot/SKILL.md")], "spell SKILLS as skills"],
       [[entry("packs/tools/Commands/run.ts")], "spell Commands as commands"],
       [[entry(`docs/${"a".repeat(250)}.md`)], "255 characters"],
-      [[entry(`${"d/".repeat(16)}x.md`)], "16 folders"],
+      [[entry(`${"d/".repeat(17)}x.md`)], "16 folders"],
     ];
     for (const [entries, reason] of cases) expect(validateTreeEntries(entries).join("\n")).toContain(reason);
+    expect(validateTreeEntries([entry(`${"d/".repeat(16)}x.md`)])).toEqual([]);
   });
 
   test("size caps refuse before any byte is read", () => {
@@ -278,6 +279,8 @@ describe("static inspection", () => {
       [[text("packs/README.md", "x"), pack("tools")], "packs/README.md"],
       [[text("README.md", "x")], "skills"],
       [[pack("tools", { settings: [{ key: "identity.signer", question: "Who signs?", type: "string" }] })], "identity.signer"],
+      [[pack("identity", { settings: [{ key: "identity.signer", question: "Who signs?", type: "string", default: "ssh" }] })], "owned by the engine"],
+      [[pack("context", { settings: [{ key: "context.repo", question: "Which repo?", type: "string" }] })], "owned by the engine"],
       [[pack("tools", { instructions: "AGENTS.md" })], "AGENTS.md"],
       [[pack("tools", { guides: [{ guide: "tools", path: "guide.md" }] })], "guide.md"],
       [[pack("tools", { codexRules: [{ path: "rules/x.rules" }] })], "rules/x.rules"],
@@ -302,8 +305,9 @@ describe("static inspection", () => {
   test("skills follow the resolver: unreleased folders and grouped folders under a skill are not offered, and links to other sources are listed", () => {
     const skillsOnly = ok(inspectStaticSource([skill("skills/jot/SKILL.md"), skill("skills/jot/inner/SKILL.md"), skill("skills/deprecated/SKILL.md"), skill("skills/in-progress/draft/SKILL.md"), skill("skills/group/deprecated/SKILL.md")]));
     expect(skillsOnly.card.offeredSkills).toEqual(["jot"]);
-    const linked = ok(inspectStaticSource([pack("notes", { skills: ["agent-skills:review"], settings: [{ key: "notes.style", question: "Which style?", type: "string" }] })]));
-    expect(linked.card.linkedSkills).toEqual(["agent-skills:review"]);
+    const linked = ok(inspectStaticSource([pack("notes", { skills: ["agent-skills:group/review"], settings: [{ key: "notes.style", question: "Which style?", type: "string" }] })], { existingSkills: new Set(["Review"]) }));
+    expect(linked.card.linkedSkills).toEqual(["agent-skills:group/review"]);
+    expect(linked.card.skillCollisions).toEqual(["review"]);
     expect(linked.card.capability).toBe("content-only");
     const both = ok(inspectStaticSource([pack("notes", { skills: ["skills/jot"] }), skill("packs/notes/skills/jot/SKILL.md"), skill("skills/review/SKILL.md")], { existingSkills: new Set(["review"]) }));
     expect(both.card.offeredSkills).toEqual(["jot", "review"]);
@@ -391,6 +395,11 @@ describe("static inspection", () => {
         ["text.webp", encode("RIFF....WEBP")],
         ["nosof.jpg", new Uint8Array([0xff, 0xd8, 0xff, 0xd9])],
         ["nopixels.png", png(4, 4, { pixels: false })],
+        ["empty-idat.png", new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...pngChunk("IHDR", [...be32(4), ...be32(4), 8, 6, 0, 0, 0]), ...pngChunk("IDAT", []), ...pngChunk("IEND", [])])],
+        ["corrupt-idat.png", new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...pngChunk("IHDR", [...be32(4), ...be32(4), 8, 6, 0, 0, 0]), ...pngChunk("IDAT", [1, 2, 3, 4]), ...pngChunk("IEND", [])])],
+        ["short-idat.png", new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...pngChunk("IHDR", [...be32(4), ...be32(4), 8, 6, 0, 0, 0]), ...pngChunk("IDAT", [...deflateSync(new Uint8Array(4))]), ...pngChunk("IEND", [])])],
+        ["bad-filter.png", new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...pngChunk("IHDR", [...be32(1), ...be32(1), 8, 6, 0, 0, 0]), ...pngChunk("IDAT", [...deflateSync(new Uint8Array([9, 0, 0, 0, 0]))]), ...pngChunk("IEND", [])])],
+        ["empty-lzw.gif", new Uint8Array([...ascii("GIF89a"), ...le16(1), ...le16(1), 0x80, 0, 0, 0, 0, 0, 255, 255, 255, 0x2c, ...le16(0), ...le16(0), ...le16(1), ...le16(1), 0, 0x02, 0x00, 0x3b])],
         ["header.webp", riff([vp8x(4, 4, 0)])],
         ["noscan.jpg", jpeg(4, 4, { scan: false })],
       ];

@@ -19,6 +19,7 @@ function served(files: Record<string, string | Uint8Array>, { executable = [] as
   const work = join(root, "work");
   mkdirSync(work);
   git(work, "init", "-q", "-b", "main", `--object-format=${objectFormat}`);
+  git(work, "config", "core.compression", "0");
   for (const [path, content] of Object.entries(files)) {
     mkdirSync(dirname(join(work, path)), { recursive: true });
     writeFileSync(join(work, path), content);
@@ -120,6 +121,40 @@ describe("quarantined fetch", () => {
     for (const ref of [undefined, head]) {
       expect(await quarantinedFetch(source.url, ref, quarantine, { env: source.env })).toMatchObject({ outcome: "failed", error: expect.stringContaining("partial fetches") });
     }
+    expect(readdirSync(quarantine)).toEqual([]);
+  });
+
+  test("fails when partial fetch filtering disappears on a later fetch connection", async () => {
+    const source = served({ "skills/jot/SKILL.md": "x\n" });
+    for (const dropOnCall of [2, 3]) {
+      const counter = join(temp.make(), "count");
+      const baseSsh = source.env.GIT_SSH_COMMAND!;
+      const flaky = join(temp.make(), "flaky-ssh");
+      writeFileSync(flaky, `#!/bin/sh\nn=0\n[ -f "${counter}" ] && n=$(cat "${counter}")\nn=$((n + 1))\necho "$n" > "${counter}"\nif [ "$n" -eq ${dropOnCall} ]; then\n  cd "${join(dirname(baseSsh), "github.com")}/\${1%@*}" || exit 128\n  exec sh -c "git -c uploadpack.allowFilter=false \${2#git-}"\nfi\nexec "${baseSsh}" "$@"\n`, { mode: 0o755 });
+      const quarantine = temp.make();
+      const result = await quarantinedFetch(source.url, undefined, quarantine, { env: { ...source.env, GIT_SSH_COMMAND: flaky } });
+      expect(result).toMatchObject({ outcome: "failed", error: expect.stringContaining("partial fetches") });
+      expect(readdirSync(quarantine)).toEqual([]);
+    }
+  });
+
+  test("refuses a tree whose recursive listing exceeds the stdout byte limit", async () => {
+    const files: Record<string, string> = {};
+    const prefix = "a".repeat(120);
+    for (let index = 0; index < 1500; index += 1) files[`${prefix}/${String(index).padStart(4, "0")}-${"b".repeat(80)}.md`] = "x\n";
+    const source = served(files);
+    const quarantine = temp.make();
+    expect(await quarantinedFetch(source.url, undefined, quarantine, { env: source.env })).toMatchObject({ outcome: "refused", reasons: [expect.stringContaining("256 KB")] });
+    expect(readdirSync(quarantine)).toEqual([]);
+  });
+
+  test("refuses a blob fetch whose incoming pack exceeds the transfer limit", async () => {
+    const files: Record<string, Uint8Array> = { "skills/jot/SKILL.md": encode("x\n") };
+    const { randomBytes } = await import("node:crypto");
+    for (let index = 0; index < 25; index += 1) files[`skills/jot/b${index}.bin`] = randomBytes(420 * 1024);
+    const source = served(files);
+    const quarantine = temp.make();
+    expect(await quarantinedFetch(source.url, undefined, quarantine, { env: source.env })).toMatchObject({ outcome: "refused", reasons: [expect.stringContaining("MB")] });
     expect(readdirSync(quarantine)).toEqual([]);
   });
 

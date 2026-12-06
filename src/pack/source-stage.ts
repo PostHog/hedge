@@ -46,35 +46,174 @@ function quarantineEnv(base: Env) {
 
 const quarantineConfig = ["core.hooksPath=/dev/null", "core.fsmonitor=false", "protocol.file.allow=never", "filter.lfs.smudge=", "filter.lfs.process=", "gc.auto=0", "maintenance.auto=false"].flatMap((setting) => ["-c", setting]);
 
-type Git = (...args: string[]) => Promise<Uint8Array>;
+type Git = (args: string[], maxStdoutBytes: number) => Promise<Uint8Array>;
 type Env = Record<string, string | undefined>;
 
-async function runGit(dir: string, env: Env, timeoutMs: number, args: string[]) {
-  const child = Bun.spawn(["git", ...quarantineConfig, "-C", dir, ...args], { stdin: "ignore", stdout: "pipe", stderr: "pipe", env, timeout: timeoutMs });
-  const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).bytes(), new Response(child.stderr).text()]);
+const maxListingBytes = 256 * 1024;
+const maxTraceBytes = 2 * 1024 * 1024;
+const maxTreePackBytes = 2 * 1024 * 1024;
+const maxBlobPackBytes = 8 * 1024 * 1024;
+const maxControlBytes = 64 * 1024;
+
+class RefusalError extends Error {}
+
+function killProcess(child: ReturnType<typeof Bun.spawn>) {
+  try { process.kill(-child.pid, "SIGKILL"); } catch {}
+  try { child.kill("SIGKILL"); } catch {}
+}
+
+async function readBoundedBytes(stream: ReadableStream<Uint8Array>, maxBytes: number, onOverflow: () => void): Promise<Uint8Array | undefined> {
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return Buffer.concat(chunks);
+      total += value.byteLength;
+      if (total > maxBytes) {
+        onOverflow();
+        await reader.cancel().catch(() => undefined);
+        return undefined;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+const receivedPacket = /packet:\s+[A-Za-z0-9_-]+< (.*)$/;
+const filterCapability = /(?:^|[^A-Za-z0-9_/.-])filter(?:[\s=]|$)/;
+const packetLine = /packet:\s+[A-Za-z0-9_-]+[<>] /;
+
+type TraceResult = { sawFilter: boolean; filterRejected: boolean; overflow: boolean; sizeExceeded: boolean; lastError: string };
+
+async function readPacketTrace(stream: ReadableStream<Uint8Array>, maxBytes: number, requireFilter: boolean, onStop: () => void): Promise<TraceResult> {
+  const reader = stream.getReader();
+  const decoder = new TextDecoder();
+  let total = 0;
+  let pending = "";
+  let sawCapability = false;
+  let sawFilter = false;
+  let filterRejected = false;
+  let sizeExceeded = false;
+  let lastError = "";
+  const handleLine = (line: string) => {
+    const trimmed = line.replace(/\r$/, "");
+    if (!trimmed) return;
+    if (requireFilter && /filtering not recognized by server/i.test(trimmed)) {
+      filterRejected = true;
+      onStop();
+      return;
+    }
+    const packet = trimmed.match(receivedPacket)?.[1];
+    if (packet !== undefined) {
+      if (packet.startsWith("# service=")) return;
+      if (packet === "0000") {
+        if (requireFilter && sawCapability && !sawFilter) {
+          filterRejected = true;
+          onStop();
+        }
+        return;
+      }
+      if (packet !== "0001" && packet !== "0002") sawCapability = true;
+      if (filterCapability.test(packet)) sawFilter = true;
+      return;
+    }
+    if (!packetLine.test(trimmed)) {
+      if (/file too large|efbig|signal 25|sigxfsz/i.test(trimmed)) sizeExceeded = true;
+      lastError = trimmed.slice(0, 512);
+    }
+  };
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) {
+        handleLine(pending + decoder.decode());
+        return { sawFilter, filterRejected, overflow: false, sizeExceeded, lastError };
+      }
+      total += value.byteLength;
+      if (total > maxBytes) {
+        onStop();
+        await reader.cancel().catch(() => undefined);
+        return { sawFilter, filterRejected, overflow: true, sizeExceeded, lastError };
+      }
+      pending += decoder.decode(value, { stream: true });
+      for (let newline = pending.indexOf("\n"); newline >= 0; newline = pending.indexOf("\n")) {
+        handleLine(pending.slice(0, newline));
+        pending = pending.slice(newline + 1);
+        if (filterRejected) {
+          await reader.cancel().catch(() => undefined);
+          return { sawFilter, filterRejected, overflow: false, sizeExceeded, lastError };
+        }
+      }
+      if (pending.length > 16 * 1024) {
+        handleLine(pending);
+        pending = "";
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+async function objectStoreBytes(dir: string): Promise<number> {
+  let total = 0;
+  const walk = async (folder: string) => {
+    const items = await readdir(folder, { withFileTypes: true }).catch(() => []);
+    for (const item of items) {
+      const path = join(folder, item.name);
+      if (item.isDirectory()) await walk(path);
+      else if (item.isFile()) total += (await lstat(path)).size;
+    }
+  };
+  await walk(join(dir, "objects"));
+  return total;
+}
+
+async function runGit(dir: string, env: Env, timeoutMs: number, args: string[], maxStdoutBytes: number, trace = false, requireFilter = false, maxFileBytes?: number) {
+  const gitArgv = ["git", ...quarantineConfig, ...(maxFileBytes ? ["-c", "fetch.unpackLimit=1"] : []), "-C", dir, ...args];
+  const argv = maxFileBytes ? ["sh", "-c", 'trap "" XFSZ && ulimit -f "$1" && shift && exec "$@"', "sh", String(Math.ceil(maxFileBytes / 512)), ...gitArgv] : gitArgv;
+  const childEnv = trace ? { ...env, GIT_TRACE_PACKET: "1" } : env;
+  const child = Bun.spawn(argv, { stdin: "ignore", stdout: "pipe", stderr: "pipe", env: childEnv, timeout: timeoutMs, detached: true });
+  let stdoutOverflow = false;
+  const stop = () => killProcess(child);
+  const [code, stdout, stderr] = await Promise.all([
+    child.exited,
+    readBoundedBytes(child.stdout, maxStdoutBytes, () => {
+      stdoutOverflow = true;
+      stop();
+    }),
+    readPacketTrace(child.stderr, trace ? maxTraceBytes : maxListingBytes, requireFilter, stop),
+  ]);
+  if (stderr.filterRejected) throw new Error(`git ${args[0]} does not offer partial fetches, so Hedge cannot bound what it downloads`);
+  if (stdoutOverflow || stdout === undefined) throw new RefusalError(`git ${args[0]} output exceeded the ${Math.round(maxStdoutBytes / 1024)} KB limit`);
+  if (stderr.overflow) throw new RefusalError(`git ${args[0]} trace exceeded the ${Math.round(maxTraceBytes / (1024 * 1024))} MB limit`);
+  if (maxFileBytes && (child.signalCode === "SIGXFSZ" || stderr.sizeExceeded)) {
+    throw new RefusalError(`git ${args[0]} exceeded the ${Math.round(maxFileBytes / (1024 * 1024))} MB transfer limit`);
+  }
   if (child.signalCode) throw new Error(`git ${args[0]} timed out after ${timeoutMs / 1000} seconds`);
-  if (code !== 0) throw new Error(`git ${args[0]} failed: ${stderr.trim().split("\n").at(-1) ?? ""}`);
-  return { stdout, stderr };
+  if (code !== 0) throw new Error(`git ${args[0]} failed: ${stderr.lastError}`);
+  if (requireFilter && !stderr.sawFilter) throw new Error(`git ${args[0]} does not offer partial fetches, so Hedge cannot bound what it downloads`);
+  return { stdout, sawFilter: stderr.sawFilter };
 }
 
 function quarantinedGit(dir: string, env: Env, timeoutMs: number): Git {
-  return async (...args) => (await runGit(dir, env, timeoutMs, args)).stdout;
+  return async (args, maxStdoutBytes) => (await runGit(dir, env, timeoutMs, args, maxStdoutBytes)).stdout;
 }
 
 const refName = /^[A-Za-z0-9_][A-Za-z0-9._/-]*$/;
 const isRefName = (ref: string) => refName.test(ref) && !ref.includes("..") && !ref.includes("//") && !ref.endsWith("/") && !ref.endsWith(".lock");
 const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
-const receivedPacket = /packet:\s+(?:git|ls-remote)< (.*)$/;
-const filterCapability = /(?:^|[^A-Za-z0-9_/.-])filter(?:[\s=]|$)/;
 
 async function advertisement(dir: string, env: Env, timeoutMs: number, url: string, ref: string) {
-  const { stdout, stderr } = await runGit(dir, { ...env, GIT_TRACE_PACKET: "1" }, timeoutMs, ["ls-remote", "--", url, ref, `${ref}^{}`]);
+  const { stdout, sawFilter } = await runGit(dir, env, timeoutMs, ["ls-remote", "--", url, ref, `${ref}^{}`], maxListingBytes, true);
   const refs = new Map(text(stdout).split("\n").filter(Boolean).map((line) => {
     const [sha, name] = line.split("\t");
     return [name!, sha!.toLowerCase()] as const;
   }));
-  const filters = stderr.split("\n").some((line) => filterCapability.test(line.match(receivedPacket)?.[1] ?? ""));
-  return { refs, filters };
+  return { refs, filters: sawFilter };
 }
 
 function resolveRef(refs: Map<string, string>, ref: string) {
@@ -107,17 +246,24 @@ function parseTree(bytes: Uint8Array): { entries: ListedEntry[]; problems: strin
 
 const fetchFlags = ["fetch", "-q", "--depth", "1", "--no-tags"];
 
-async function fetchedBlobsOrRefusal(git: Git, url: string, commitSha: string): Promise<{ entries: ListedEntry[] } | { refused: string[] }> {
-  await git(...fetchFlags, "--filter=blob:none", "--", url, commitSha);
-  if (text(await git("rev-parse", "--verify", `${commitSha}^{commit}`)).trim() !== commitSha) throw new Error(`${commitSha} is not a commit`);
-  const layout = parseTree(await git("ls-tree", "-r", "-z", commitSha));
+async function boundedFetch(dir: string, env: Env, timeoutMs: number, filter: string, url: string, commitSha: string, maxFileBytes: number, maxStoreBytes: number) {
+  await runGit(dir, env, timeoutMs, [...fetchFlags, filter, "--", url, commitSha], maxControlBytes, true, true, maxFileBytes);
+  if (await objectStoreBytes(dir) > maxStoreBytes) {
+    throw new RefusalError(`fetched data exceeded the ${Math.round(maxStoreBytes / (1024 * 1024))} MB limit`);
+  }
+}
+
+async function fetchedBlobsOrRefusal(dir: string, env: Env, timeoutMs: number, git: Git, url: string, commitSha: string): Promise<{ entries: ListedEntry[] } | { refused: string[] }> {
+  await boundedFetch(dir, env, timeoutMs, "--filter=blob:none", url, commitSha, maxTreePackBytes, maxTreePackBytes);
+  if (text(await git(["rev-parse", "--verify", `${commitSha}^{commit}`], maxControlBytes)).trim() !== commitSha) throw new Error(`${commitSha} is not a commit`);
+  const layout = parseTree(await git(["ls-tree", "-r", "-z", commitSha], maxListingBytes));
   const layoutProblems = [...layout.problems, ...validateTreeLayout(layout.entries)];
   if (layoutProblems.length) return { refused: layoutProblems };
-  await git(...fetchFlags, `--filter=blob:limit=${sourceLimits.imageBytes + 1}`, "--", url, commitSha);
-  const missing = new Set(text(await git("rev-list", "--objects", "--missing=print", commitSha)).split("\n").filter((line) => line.startsWith("?")).map((line) => line.slice(1).trim()));
+  await boundedFetch(dir, env, timeoutMs, `--filter=blob:limit=${sourceLimits.imageBytes + 1}`, url, commitSha, maxBlobPackBytes, maxTreePackBytes + maxBlobPackBytes);
+  const missing = new Set(text(await git(["rev-list", "--objects", "--missing=print", commitSha], maxListingBytes)).split("\n").filter((line) => line.startsWith("?")).map((line) => line.slice(1).trim()));
   const oversized = layout.entries.filter((entry) => missing.has(entry.oid)).map((entry) => `${entry.path} is over the 512 KB fetch limit`);
   if (oversized.length) return { refused: oversized };
-  const listed = parseTree(await git("ls-tree", "-r", "-l", "-z", commitSha));
+  const listed = parseTree(await git(["ls-tree", "-r", "-l", "-z", commitSha], maxListingBytes));
   const problems = [...listed.problems, ...validateTreeEntries(listed.entries)];
   return problems.length ? { refused: problems } : { entries: listed.entries };
 }
@@ -136,27 +282,28 @@ export async function quarantinedFetch(repo: string, ref: string | undefined, te
     const timeoutMs = options.timeoutMs ?? 120_000;
     await mkdir(join(quarantine, "resolve.git"), { mode: 0o700 });
     await mkdir(join(quarantine, "source.git"), { mode: 0o700 });
-    await quarantinedGit(join(quarantine, "resolve.git"), env, timeoutMs)("init", "-q", "--bare");
+    await quarantinedGit(join(quarantine, "resolve.git"), env, timeoutMs)(["init", "-q", "--bare"], maxControlBytes);
     const advertised = await advertisement(join(quarantine, "resolve.git"), env, timeoutMs, remote.url, isFullCommitSha(wanted) ? "HEAD" : wanted);
     if (!advertised.filters) throw new Error(`${remote.url} does not offer partial fetches, so Hedge cannot bound what it downloads`);
     const commitSha = isFullCommitSha(wanted) ? wanted.toLowerCase() : resolveRef(advertised.refs, wanted);
     const bareDir = join(quarantine, "source.git");
     const git = quarantinedGit(bareDir, env, timeoutMs);
-    await git("init", "-q", "--bare", `--object-format=${commitSha.length === 64 ? "sha256" : "sha1"}`);
-    const listed = await fetchedBlobsOrRefusal(git, remote.url, commitSha);
+    await git(["init", "-q", "--bare", `--object-format=${commitSha.length === 64 ? "sha256" : "sha1"}`], maxControlBytes);
+    const listed = await fetchedBlobsOrRefusal(bareDir, env, timeoutMs, git, remote.url, commitSha);
     if ("refused" in listed) {
       await cleanup();
       return { outcome: "refused", reasons: listed.refused };
     }
     const entries: FetchedFile[] = [];
     for (const entry of listed.entries) {
-      const bytes = await git("cat-file", "blob", entry.oid);
+      const bytes = await git(["cat-file", "blob", entry.oid], sourceLimits.imageBytes);
       if (bytes.length !== entry.size) throw new Error(`${entry.path} does not match its listed size`);
       entries.push({ path: entry.path, mode: entry.mode as FileMode, bytes, sha256: sha256(bytes) });
     }
     return { outcome: "fetched", bareDir, repoKey: remote.repoKey, url: remote.url, commitSha, entries, cleanup };
   } catch (error) {
     await cleanup();
+    if (error instanceof RefusalError) return { outcome: "refused", reasons: [error.message] };
     return { outcome: "failed", error: error instanceof Error ? error.message : String(error) };
   }
 }

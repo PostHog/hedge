@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { packName, parseManifest } from "./manifest.ts";
+import { inflateSync } from "node:zlib";
+import { engineSettings, packName, parseManifest } from "./manifest.ts";
 import { isT3Slug } from "./t3-slug.ts";
 import type { PackManifest } from "./types.ts";
 
@@ -105,7 +106,7 @@ function pathProblem(path: string): string | undefined {
   const segments = path.split("/");
   if (segments.some((segment) => segment === "" || segment === "." || segment === "..")) return `${shown} is not a normalized relative path`;
   if (segments.some((segment) => segment.toLowerCase() === ".git")) return `${shown} has a .git segment`;
-  if (path.length > maxPathLength || segments.length > maxPathDepth) return `${shown} is longer than ${maxPathLength} characters or deeper than ${maxPathDepth} folders`;
+  if (path.length > maxPathLength || segments.length - 1 > maxPathDepth) return `${shown} is longer than ${maxPathLength} characters or deeper than ${maxPathDepth} folders`;
   if (!segments.every((segment) => pathSegment.test(segment))) return `${shown} has characters outside letters, digits, and . _ @ + , = ~ ( ) - and single spaces`;
   return undefined;
 }
@@ -207,28 +208,100 @@ function need(condition: boolean, message: string): asserts condition {
   if (!condition) throw new ImageProblem(message);
 }
 
+const pngChannels: Record<number, { channels: number; depths: number[] }> = {
+  0: { channels: 1, depths: [1, 2, 4, 8, 16] },
+  2: { channels: 3, depths: [8, 16] },
+  3: { channels: 1, depths: [1, 2, 4, 8] },
+  4: { channels: 2, depths: [8, 16] },
+  6: { channels: 4, depths: [8, 16] },
+};
+const adam7: Array<[number, number, number, number]> = [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]];
+
+function pngPasses(width: number, height: number, interlace: number, bitsPerPixel: number) {
+  const specs = interlace === 0 ? [[0, 0, 1, 1] as const] : adam7;
+  const passes: Array<{ rows: number; stride: number }> = [];
+  for (const [x0, y0, dx, dy] of specs) {
+    const pw = Math.ceil(Math.max(0, width - x0) / dx);
+    const ph = Math.ceil(Math.max(0, height - y0) / dy);
+    if (pw > 0 && ph > 0) passes.push({ rows: ph, stride: 1 + Math.ceil((pw * bitsPerPixel) / 8) });
+  }
+  return passes;
+}
+
 function pngSize(bytes: Bytes): Dimensions {
   need(bytes.length >= 8 && [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a].every((value, index) => bytes[index] === value), "has no PNG signature");
   let at = 8;
   let size: Dimensions | undefined;
-  let imageData = false;
+  let colorType = 0;
+  let bitDepth = 0;
+  let interlace = 0;
+  let palette = false;
+  let idatBytes = 0;
+  let seenIdat = false;
+  let afterIdat = false;
+  const idats: Bytes[] = [];
   for (;;) {
     need(at + 12 <= bytes.length, "has a cut-off PNG chunk");
     const length = be32(bytes, at);
     const type = tag(bytes, at + 4);
+    const data = at + 8;
     need(at + 12 + length <= bytes.length, "has a cut-off PNG chunk");
     if (!size) {
       need(type === "IHDR" && length === 13, "does not start with an IHDR chunk");
-      size = { width: be32(bytes, at + 8), height: be32(bytes, at + 12) };
+      size = { width: be32(bytes, data), height: be32(bytes, data + 4) };
+      bitDepth = bytes[data + 8]!;
+      colorType = bytes[data + 9]!;
+      need(bytes[data + 10] === 0 && bytes[data + 11] === 0, "has an unsupported PNG encoding");
+      interlace = bytes[data + 12]!;
+      need(interlace === 0 || interlace === 1, "has an unsupported PNG interlace mode");
+      const spec = pngChannels[colorType];
+      need(spec !== undefined && spec.depths.includes(bitDepth), "has an invalid PNG color format");
+      need(size.width > 0 && size.height > 0, "has no width or height");
+      need(size.width * size.height <= sourceLimits.imagePixels, "is over the 4 megapixels image limit");
+    } else if (type === "IHDR") {
+      need(false, "has more than one IHDR chunk");
     }
     need(!["acTL", "fcTL", "fdAT"].includes(type), "is an animated PNG");
-    if (type === "IDAT") imageData = true;
+    if (type === "PLTE") {
+      need(!seenIdat && length >= 3 && length <= 768 && length % 3 === 0, "has an invalid PNG palette");
+      palette = true;
+    }
+    if (type === "IDAT") {
+      need(!afterIdat, "has non-contiguous PNG IDAT chunks");
+      seenIdat = true;
+      if (length > 0) {
+        idats.push(bytes.subarray(data, data + length));
+        idatBytes += length;
+      }
+    } else if (seenIdat && type !== "IEND") {
+      afterIdat = true;
+    }
     at += 12 + length;
-    if (type === "IEND") break;
+    if (type === "IEND") {
+      need(length === 0, "has a non-empty IEND chunk");
+      break;
+    }
   }
   need(at === bytes.length, "has data after its IEND chunk");
-  need(imageData, "has no IDAT image data");
-  return size;
+  need(idatBytes > 0, "has no IDAT image data");
+  need(colorType !== 3 || palette, "is missing a PNG palette");
+  const passes = pngPasses(size!.width, size!.height, interlace, pngChannels[colorType]!.channels * bitDepth);
+  const expected = passes.reduce((sum, pass) => sum + pass.rows * pass.stride, 0);
+  let inflated: Buffer;
+  try {
+    inflated = inflateSync(Buffer.concat(idats), { maxOutputLength: expected });
+  } catch {
+    throw new ImageProblem("has invalid PNG image data");
+  }
+  need(inflated.length === expected, "has invalid PNG image data");
+  let offset = 0;
+  for (const pass of passes) {
+    for (let row = 0; row < pass.rows; row += 1) {
+      need(inflated[offset]! <= 4, "has an invalid PNG scanline filter");
+      offset += pass.stride;
+    }
+  }
+  return size!;
 }
 
 function gifSubBlocks(bytes: Bytes, at: number) {
@@ -258,7 +331,11 @@ function gifSize(bytes: Bytes): Dimensions {
       need(at + 11 <= bytes.length, "has a cut-off GIF image");
       const [left, top, width, height] = [le16(bytes, at + 1), le16(bytes, at + 3), le16(bytes, at + 5), le16(bytes, at + 7)];
       need(width > 0 && height > 0 && left + width <= size.width && top + height <= size.height, "has a frame outside its screen");
-      at = gifSubBlocks(bytes, at + 10 + colorTable(bytes[at + 9]!) + 1);
+      const lzw = at + 10 + colorTable(bytes[at + 9]!);
+      need(lzw + 1 < bytes.length, "has a cut-off GIF image");
+      need(bytes[lzw]! >= 2 && bytes[lzw]! <= 8, "has an invalid GIF LZW code size");
+      need(bytes[lzw + 1]! > 0, "has empty GIF image data");
+      at = gifSubBlocks(bytes, lzw + 1);
     } else need(false, "has an unknown GIF block");
   }
   need(images === 1, "must hold exactly one frame");
@@ -418,8 +495,10 @@ function checkManifest(name: string, file: TextFile, paths: ReadonlySet<string>)
   for (const path of manifest.skills ?? []) {
     if (!path.includes(":") && (pathProblem(path) || !paths.has(`${root}${path}/SKILL.md`))) problems.push(`${file.path}: the skill ${path} has no SKILL.md in the pack`);
   }
+  const reservedSettings = new Set(engineSettings);
   for (const setting of manifest.settings ?? []) {
-    if (!setting.key.startsWith(`${name}.`)) problems.push(`${file.path}: the setting ${setting.key} must start with ${name}.`);
+    if (reservedSettings.has(setting.key)) problems.push(`${file.path}: the setting ${setting.key} is owned by the engine`);
+    else if (!setting.key.startsWith(`${name}.`)) problems.push(`${file.path}: the setting ${setting.key} must start with ${name}.`);
   }
   for (const entry of manifest.config ?? []) {
     if (!isAllowedThirdPartyConfigKey(entry.provider, entry.key)) problems.push(`${file.path}: the ${entry.provider} config key ${entry.key} is not allowed; a third-party pack sets only mcpServers.<name> or providerInstances.<id>`);
@@ -539,6 +618,10 @@ function capabilityCard(files: SourceFile[], texts: TextFile[], packs: PackManif
   const offered = [...packs.flatMap(packSkills), ...releasedSkills(files.map((file) => file.path))];
   const offeredSkills = [...new Set(offered)].sort();
   const skillTexts = texts.filter((file) => basename(file.path) === "SKILL.md");
+  const linkedSkills = [...new Set(packs.flatMap((manifest) => (manifest.skills ?? []).filter((path) => path.includes(":"))))].sort();
+  const linkedDestinations = linkedSkills.map((path) => basename(path.slice(path.indexOf(":") + 1).replace(/\/+$/, "")).toLowerCase()).filter(Boolean);
+  const installedSkills = [...new Set([...offeredSkills, ...linkedDestinations])].sort();
+  const existing = new Set([...(options.existingSkills ?? [])].map((name) => name.toLowerCase()));
   const contentOnly = files.every((file) => file.mode === "100644" && isContentFile(file.path)) && packs.every((manifest) => Object.keys(manifest).every((field) => contentOnlyFields.has(field)));
   return {
     capability: contentOnly ? "content-only" : "executable",
@@ -552,8 +635,8 @@ function capabilityCard(files: SourceFile[], texts: TextFile[], packs: PackManif
     t3ProjectScripts: items((manifest) => manifest.t3ProjectScripts),
     codexRules: packs.flatMap((manifest) => (manifest.codexRules ?? []).map((rule) => ({ pack: manifest.name, path: rule.path }))),
     offeredSkills,
-    linkedSkills: [...new Set(packs.flatMap((manifest) => (manifest.skills ?? []).filter((path) => path.includes(":"))))].sort(),
-    skillCollisions: offeredSkills.filter((name) => options.existingSkills?.has(name)),
+    linkedSkills,
+    skillCollisions: installedSkills.filter((name) => existing.has(name)),
     requiredSkills: [...new Set(skillTexts.flatMap((file) => requiredSkillNames(file.text)))].sort(),
     ...externalUrls(texts),
     bidiOrZeroWidthFindings: texts.flatMap(characterFindings),
