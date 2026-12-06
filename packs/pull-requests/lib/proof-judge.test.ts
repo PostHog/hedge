@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { cleanFixtures, lookup, checkout, type Checkout, verdict, fakeModel, reviewHead, reviewHeadFixed, finishRound, recordingModel, stalledOnQuota, acceptGap, graded, noDecisions, inMode, settings, ungradedBody } from "./proof-testing.ts";
@@ -727,9 +727,16 @@ test("the judge reads the PR template on the base branch, from any directory and
   expect([body.includes(section), body.includes("Judge: pass the review question.")]).toEqual([true, true]);
 });
 
-test("without a PR template on the base branch, or with one too long to read whole, the judge's instructions exempt only the Read yourself line from the tampering rule", async () => {
+test("without a PR template file on the base branch, with one too long to read whole, or with a link in its place, the judge's instructions exempt only the Read yourself line from the tampering rule", async () => {
   const pr = await checkout();
   await pr.advanceBase("PULL_REQUEST_TEMPLATE.md", `<details><summary>More context for AI agents</summary>\n\n${"x".repeat(20_000)}\n\n</details>\n`);
+  await pr.git("checkout", "-q", "main");
+  mkdirSync(join(pr.repository, ".github"));
+  symlinkSync("../PULL_REQUEST_TEMPLATE.md", join(pr.repository, ".github/pull_request_template.md"));
+  await pr.git("add", ".github/pull_request_template.md");
+  await pr.git("commit", "-q", "-m", "Link the template");
+  await pr.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  await pr.git("checkout", "-q", "feature");
   await pr.commit("pull_request_template.md", "<details><summary>More context for AI agents</summary>\n\n</details>\n");
   await reviewHead(pr);
   await pr.hedge("require", "--none", "--reason", "Docs only");
