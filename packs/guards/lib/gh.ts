@@ -1,4 +1,4 @@
-import { commandsIn } from "./shell-words.ts";
+import { commandsIn } from "../../base/lib/shell-words.ts";
 
 const keyReason = (person: string) => `Hedge blocked this command: it changes the SSH or GPG keys on ${person}'s GitHub account, which gives lasting access. If you need it, stop and ask ${person}.`;
 const tokenReason = (person: string) => "Hedge blocked this command: it signs in to GitHub, or prints or widens the GitHub token. "

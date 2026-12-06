@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Agents cannot write Hedge's ledgers, also without the guards pack
+
+- The Base pack refuses an agent's shell command or file edit that writes
+  the decision ledger, the saved mode reads, or the new approvals ledger of
+  outside pack sources, also when the guards pack is off. Agents still read
+  them with `cat`, `rg`, or `jq`.
+- Claude Code and Codex now start Hedge's `PreToolUse` hooks for file edits
+  too: `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, and Codex's
+  `apply_patch`.
+- The engine keeps the approvals ledger in
+  `~/.local/state/hedge/approved-sources.jsonl`, on the hub when the profile
+  has one. No command writes it yet.
+
 ### An agent pairs your hub with the shared Slack app
 
 - `hedge slack-trigger pair --agent` pairs the hub without a terminal. It

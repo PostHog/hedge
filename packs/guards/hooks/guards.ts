@@ -9,7 +9,7 @@ import { gitRisk, repoList } from "../lib/git.ts";
 import { killRisk } from "../lib/kill.ts";
 import { ledgerRisk } from "../lib/ledger.ts";
 import { roundRisk } from "../lib/round.ts";
-import { shellRefusal, shellTools } from "../lib/shell-words.ts";
+import { shellCommand, shellRefusal, shellTools } from "../../base/lib/shell-words.ts";
 
 export type ToolCall = { tool_name?: string; tool_input?: Record<string, unknown>; cwd?: string };
 export type Answer = {
@@ -33,12 +33,6 @@ function guardSettings(home: string): Settings {
   } catch (error) {
     return { person: fallbackPerson, owners: null, mainPushRepos: new Set(), allowRules: new Set(), unreadable: `${file} (${error instanceof Error ? error.message : String(error)})` };
   }
-}
-
-function shellCommand(input: Record<string, unknown> = {}) {
-  const command = input.command ?? input.cmd;
-  if (Array.isArray(command)) return /(?:^|\/)(?:ba)?sh$/.test(String(command[0])) && /^-l?c$/.test(String(command[1])) ? String(command[2] ?? "") : command.join(" ");
-  return typeof command === "string" ? command : "";
 }
 
 const deny = (reason: string): Answer => ({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } });

@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { withDirectories } from "./directories.ts";
 import { shortCluster } from "./kill.ts";
-import { type Command, commandsIn } from "./shell-words.ts";
+import { type Command, commandsIn } from "../../base/lib/shell-words.ts";
 
 export type Repo = { config: (key: string) => string | undefined; values: (key: string) => string[]; branch?: string; branches: () => string[]; refs: (prefixes: string[]) => string[]; agents?: string; stack?: number; symref: (ref: string) => string | undefined };
 export type ReadRepo = (dir: string, selectors: string[]) => Repo | undefined;

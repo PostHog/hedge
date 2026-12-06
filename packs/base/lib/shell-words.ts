@@ -38,6 +38,14 @@ type Token = { word: Word } | { operator: string; at: number } | { heredoc: Here
 
 export const shellTools = new Set(["Bash", "exec_command", "shell", "shell_command", "local_shell"]);
 
+const shellWord = (word: string) => /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
+
+export function shellCommand(input: Record<string, unknown> = {}) {
+  const command = input.command ?? input.cmd;
+  if (Array.isArray(command)) return command.length === 3 && /(?:^|\/)(?:ba)?sh$/.test(String(command[0])) && /^-l?c$/.test(String(command[1])) ? String(command[2]) : command.map((word) => shellWord(String(word))).join(" ");
+  return typeof command === "string" ? command : "";
+}
+
 export const nulWordReason = "Hedge blocked this command: a word in it holds a NUL character, such as `$'\\0'` decodes to. Bash cuts the word at the NUL, so the guards cannot tell which command or flag runs. Write the command without the NUL.";
 export const ansiEscapeReason = "Hedge blocked this command: a `$'…'` quote in it uses `\\c`, `\\u`, `\\U` or `\\x{…}`, or escapes bytes that are not whole UTF-8 characters. Bash versions and locales read these differently, so the guards cannot tell which words run. Write the text without these escapes.";
 export const localeQuoteReason = "Hedge blocked this command: it uses `$\"…\"` quoting, which Bash translates by the locale, so the guards cannot tell which words run. Use plain double quotes.";

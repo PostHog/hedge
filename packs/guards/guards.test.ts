@@ -5,6 +5,7 @@ import { deflateSync } from "node:zlib";
 import type { AvailableSource, Plan } from "../../src/pack/types.ts";
 import { isolateGit, spawnGit, tempDirs } from "../../src/testing/git.ts";
 import { devbox, engineSource, resolveEngine, skillSources } from "../../src/testing/packs.ts";
+import { hook as ledgerGuardHook } from "../base/hooks/ledger-guard.ts";
 import { hook as nameAModelHook } from "../base/hooks/name-a-model.ts";
 import { dispatch, type RunHook } from "../base/hooks/run.ts";
 import type { Hook, HookResult } from "../base/lib/hook.ts";
@@ -64,7 +65,7 @@ async function preToolUseInstalled(home: string, provider: "claude" | "codex", c
   return refusalOf({ code, stdout, stderr: "" });
 }
 
-const hooksInProcess: Record<string, Hook> = { "guards.ts": guardsHook, "name-a-model.ts": nameAModelHook };
+const hooksInProcess: Record<string, Hook> = { "guards.ts": guardsHook, "ledger-guard.ts": ledgerGuardHook, "name-a-model.ts": nameAModelHook };
 
 async function hookProcess(path: string, provider: string, input: string, home: string, env: Record<string, string> = {}): Promise<HookResult> {
   const { GH_CONFIG_DIR: _gh, XDG_CONFIG_HOME: _xdg, ...inherited } = process.env;
