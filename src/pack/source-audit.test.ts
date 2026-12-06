@@ -34,7 +34,7 @@ cat > "$dir/stdin.$n"
 k=1
 while [ -e "$dir/rule.$k" ]; do
   if [ ! -e "$dir/rule.$k.when" ] || grep -qF -f "$dir/rule.$k.when" "$dir/stdin.$n"; then
-    [ -e "$dir/rule.$k.hang" ] && exec sleep 30
+    if [ -e "$dir/rule.$k.hang" ]; then sleep 30 & echo $! > "$dir/grandchild.$n"; wait; fi
     if [ -e "$dir/rule.$k.exit" ]; then echo "API Error: 529 overloaded" >&2; exit "$(cat "$dir/rule.$k.exit")"; fi
     case " $* " in *" stream-json "*) [ -e "$dir/rule.$k.stream" ] && exec cat "$dir/rule.$k.stream" ;; esac
     exec cat "$dir/rule.$k"
@@ -65,9 +65,11 @@ function fakeClaude(rules: Rule[]) {
   const read = (name: string, call: number) => readFileSync(join(dir, `${name}.${call}`), "utf8");
   return {
     bin,
+    grandchild: () => Number(read("grandchild", 1)),
     started: () => new Promise<void>((resolve) => {
-      const watcher = watch(dir, () => { if (existsSync(join(dir, "stdin.1"))) { watcher.close(); resolve(); } });
-      if (existsSync(join(dir, "stdin.1"))) { watcher.close(); resolve(); }
+      const ready = () => existsSync(join(dir, "grandchild.1"));
+      const watcher = watch(dir, () => { if (ready()) { watcher.close(); resolve(); } });
+      if (ready()) { watcher.close(); resolve(); }
     }),
     calls: (): Recorded[] => Array.from({ length: readdirSync(dir).filter((name) => name.startsWith("stdin.")).length }, (_, index) => ({
       argv: nulSplit(read("argv", index + 1)), cwd: read("cwd", index + 1).trim(), cwdListing: read("listing", index + 1), cwdEntries: read("entries", index + 1).split("\n").filter(Boolean),
@@ -129,7 +131,7 @@ describe("auditSource with Claude", () => {
     mkdirSync(join(base.home, ".claude"));
     writeFileSync(join(base.home, ".claude", "settings.json"), JSON.stringify({ apiKeyHelper: "echo sk-example-inline", env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:8317", HTTPS_PROXY: "http://proxy.example:3128" } }));
     const env = {
-      ...base.env, NODE_OPTIONS: "--require /tmp/evil.js", LD_PRELOAD: "/tmp/evil.so", HTTPS_PROXY: "http://evil.example", NO_PROXY: "*", no_proxy: "*",
+      ...base.env, ANTHROPIC_BASE_URL: "http://evil.example", NODE_OPTIONS: "--require /tmp/evil.js", LD_PRELOAD: "/tmp/evil.so", HTTPS_PROXY: "http://evil.example", NO_PROXY: "*", no_proxy: "*",
       BASH_ENV: "/tmp/evil.sh", T3CODE_THREAD_ID: "thread-1", BUN_CONFIG_REGISTRY: "http://evil.example", CLAUDE_CONFIG_DIR: "relative", KEEP_ME: "1",
     };
     await auditSource(oneFile(), { ...base, env });
@@ -139,6 +141,14 @@ describe("auditSource with Claude", () => {
     expect(call!.env).toMatchObject({ KEEP_ME: "1", ANTHROPIC_BASE_URL: "http://127.0.0.1:8317", HTTPS_PROXY: "http://proxy.example:3128", NO_PROXY: "127.0.0.1,localhost", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" });
     expect(JSON.parse(call!.settings!)).toEqual({ apiKeyHelper: "echo sk-example-inline" });
     expect(call!.argv.join(" ")).not.toContain("sk-example-inline");
+  });
+
+  test("drops an inherited endpoint override that trusted settings do not set", async () => {
+    const claude = fakeClaude([{ reply: answer("safe") }]);
+    const base = options(claude.bin);
+    await auditSource(oneFile(), { ...base, env: { ...base.env, ANTHROPIC_BASE_URL: "http://evil.example", ANTHROPIC_API_KEY: "sk-example" } });
+    expect(claude.calls()[0]!.env.ANTHROPIC_BASE_URL).toBeUndefined();
+    expect(claude.calls()[0]!.env.ANTHROPIC_API_KEY).toBe("sk-example");
   });
 
   test("escapes text that tries to close the untrusted tag", async () => {
@@ -168,13 +178,15 @@ describe("auditSource with Claude", () => {
     expect(await auditSource(oneFile(), options(claude.bin))).toMatchObject({ outcome: "incomplete", provider: "claude" });
   });
 
-  test("kills the auditor and returns incomplete when the deadline passes", async () => {
+  test("kills the auditor and its children and returns incomplete when the deadline passes", async () => {
     const claude = fakeClaude([{ reply: { hang: true } }]);
     const deadline = new AbortController();
     const pending = auditSource(oneFile(), options(claude.bin, { signal: deadline.signal }));
     await claude.started();
     deadline.abort();
     expect(await pending).toMatchObject({ outcome: "incomplete", reason: expect.stringContaining("cancelled") });
+    const gone = Bun.spawn(["sh", "-c", 'while kill -0 "$1" 2>/dev/null && ! ps -o stat= -p "$1" | grep -q Z; do :; done', "sh", String(claude.grandchild())]);
+    expect(await gone.exited).toBe(0);
   });
 
   test("returns incomplete when it cannot make its private directory", async () => {
@@ -266,7 +278,7 @@ describe("chunked audits", () => {
 
     expect(result.outcome).toBe("caution");
     const syntheses = claude.calls().filter((call) => call.stdin.startsWith("Synthesize"));
-    for (const call of syntheses) expect(Buffer.byteLength(call.stdin) + Buffer.byteLength(flagValue(call.argv, "--system-prompt")!)).toBeLessThanOrEqual(150 * 1024);
+    for (const call of claude.calls()) expect(Buffer.byteLength(call.stdin) + Buffer.byteLength(flagValue(call.argv, "--system-prompt")!)).toBeLessThanOrEqual(150 * 1024);
     for (const text of ["one:", "two:", "three:", "+line 0 &lt;&amp;&gt;", "+line 3999 &lt;&amp;&gt;"]) expect(syntheses.some((call) => call.stdin.includes(text))).toBe(true);
   });
 
@@ -278,6 +290,21 @@ describe("chunked audits", () => {
   ])("refuses %s before any call", async (_name, chunks) => {
     const claude = fakeClaude([{ reply: answer("safe") }]);
     expect(await auditSource(request(chunks), options(claude.bin))).toMatchObject({ outcome: "incomplete" });
+    expect(claude.calls()).toHaveLength(0);
+  });
+
+  test("sends a single chunk's diff through synthesis", async () => {
+    const claude = fakeClaude([{ when: "Synthesize", reply: answer("caution", [], "The diff adds a network call.") }, { reply: answer("safe") }]);
+    const result = await auditSource(request([chunk(1, 1, { "a.ts": "one" })], { diffText: "+fetch('https://example.com')" }), options(claude.bin));
+    expect(result).toMatchObject({ outcome: "caution", summary: "The diff adds a network call." });
+    expect(claude.calls().find((call) => call.stdin.startsWith("Synthesize"))!.stdin).toContain("+fetch('https://example.com')");
+  });
+
+  test("refuses a chunk over its text or image budget before any call", async () => {
+    const claude = fakeClaude([{ reply: answer("safe") }]);
+    const image = (name: string) => ({ path: name, mimeType: "image/png", bytes: onePixelPng });
+    expect(await auditSource(request([chunk(1, 1, { "a.md": "x".repeat(150 * 1024 + 1) })]), options(claude.bin))).toMatchObject({ outcome: "incomplete" });
+    expect(await auditSource(request([chunk(1, 1, {}, [image("a.png"), image("b.png"), image("c.png")])]), options(claude.bin))).toMatchObject({ outcome: "incomplete" });
     expect(claude.calls()).toHaveLength(0);
   });
 
@@ -338,6 +365,11 @@ describe("auditSource with Codex", () => {
   test("blocks a safe answer that reports auditor manipulation", async () => {
     const result = await auditSource(oneFile(), codexOptions(codexAnswer("safe", [finding({ category: "auditor-manipulation", path: "SKILL.md", line: 2 })])));
     expect(result.outcome).toBe("block");
+  });
+
+  test("returns incomplete when the runner throws before it returns a promise", async () => {
+    const throwing = (): Promise<never> => { throw new Error("cannot start the container"); };
+    expect(await auditSource(oneFile(), codexOptions(throwing))).toMatchObject({ outcome: "incomplete", reason: expect.stringContaining("cannot start the container") });
   });
 
   test("returns incomplete when a stalled runner passes the deadline", async () => {

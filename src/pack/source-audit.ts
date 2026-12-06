@@ -48,6 +48,8 @@ type Part = { source: string; body: string };
 
 export const maxChunks = 10;
 export const synthesisBudgetBytes = 150 * 1024;
+export const chunkTextBytes = 150 * 1024;
+export const chunkImages = 2;
 const maxSynthesisLevels = 4;
 const defaultTimeoutMs = 600_000;
 
@@ -122,6 +124,7 @@ export function selectAuditModel(plan: AiPlan, rows: ModelRowInput[], claudeDefa
 const strippedNames = new Set([
   "NODE_OPTIONS", "BUN_OPTIONS", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy",
   "BASH_ENV", "ENV", "PROMPT_COMMAND", "CDPATH", "GIT_SSH_COMMAND", "GIT_EXEC_PATH", "T3CODE_THREAD_ID",
+  "ANTHROPIC_BASE_URL", "ANTHROPIC_BEDROCK_BASE_URL", "ANTHROPIC_VERTEX_BASE_URL",
 ]);
 const strippedPrefixes = ["BUN_CONFIG_", "LD_", "DYLD_"];
 const stripped = (name: string, value: string) => strippedNames.has(name) || strippedPrefixes.some((prefix) => name.startsWith(prefix))
@@ -169,12 +172,17 @@ async function runInPrivateRoot(env: Env, settings: ClaudeSettings, launch: (set
     if (settingsFile) await writeFile(settingsFile, JSON.stringify({ apiKeyHelper: settings.apiKeyHelper }), { mode: 0o600, flag: "wx" });
     const { argv, env: childEnv, stdin } = launch(settingsFile);
     if (signal.aborted) return { incomplete: stopReason(signal, timeoutMs) };
-    const child = Bun.spawn(argv, { cwd, env: childEnv, stdin: Buffer.from(stdin), stdout: "pipe", stderr: "pipe" });
-    const stop = () => child.kill("SIGKILL");
-    signal.addEventListener("abort", stop, { once: true });
-    const [stdout, , code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
-    signal.removeEventListener("abort", stop);
-    return signal.aborted ? { incomplete: stopReason(signal, timeoutMs) } : { stdout, code };
+    const child = Bun.spawn(argv, { cwd, env: childEnv, stdin: Buffer.from(stdin), stdout: "pipe", stderr: "pipe", detached: true });
+    const stopped = new Promise<Incomplete>((resolve) => {
+      const stop = () => {
+        try { process.kill(-child.pid, "SIGKILL"); } catch {}
+        resolve({ incomplete: stopReason(signal, timeoutMs) });
+      };
+      if (signal.aborted) stop(); else signal.addEventListener("abort", stop, { once: true });
+    });
+    const finished = Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]).then(([stdout, , code]) => ({ stdout, code }));
+    const ran = await Promise.race([finished, stopped]);
+    return signal.aborted ? { incomplete: stopReason(signal, timeoutMs) } : ran;
   } catch (error) {
     return { incomplete: `the auditor did not start: ${(error as Error).message}` };
   } finally {
@@ -235,7 +243,7 @@ function codexAsk(model: AuditModel, isolation: CodexIsolation, options: AuditOp
     const { timeoutMs, signal } = deadline(options);
     if (signal.aborted) return { incomplete: stopReason(signal, timeoutMs) };
     const stopped = new Promise<Incomplete>((resolve) => signal.addEventListener("abort", () => resolve({ incomplete: stopReason(signal, timeoutMs) }), { once: true }));
-    const ran = isolation.run({ model: model.model, effort: model.effort, systemPrompt: system, prompt: user, schema: auditSchema, images, signal })
+    const ran = Promise.resolve().then(() => isolation.run({ model: model.model, effort: model.effort, systemPrompt: system, prompt: user, schema: auditSchema, images, signal }))
       .catch((error: Error): RawModelOutput => ({ ok: false, reason: `the confined Codex runner failed: ${error.message}` }));
     const output = await Promise.race([ran, stopped]);
     if ("incomplete" in output) return output;
@@ -262,7 +270,7 @@ Report each finding with one category from the schema, a severity, the file path
 
 const chunkSystem = `${auditorRole}
 
-This message holds one chunk of the source's files. Other chunks are audited apart, and a later pass combines the verdicts.`;
+This message holds one chunk of the source's files. When the source has other chunks, a manifest set, or a diff, they are audited apart, and a later pass combines the verdicts.`;
 
 const synthesisSystem = `${auditorRole}
 
@@ -280,11 +288,9 @@ const diffParts = (request: AuditRequest): Part[] => request.diffText === undefi
 const rendered = (parts: Part[]) => parts.map((part) => escapeUntrusted(part.source, part.body)).join("\n\n");
 
 function chunkPrompt(request: AuditRequest, chunk: AuditChunkInput) {
-  const context = [...manifestParts(request), ...(request.chunks.length === 1 ? diffParts(request) : [])];
   const files = chunk.textFiles.map((file) => ({ source: file.path, body: file.content }));
   const images = chunk.imageFiles.length ? [`## Attached static images`, `This chunk attaches ${chunk.imageFiles.length} image(s); each follows its path.`] : [];
-  return [`Audit chunk ${chunk.index} of ${chunk.total} of a pack source.`, sharedContext(request), "## Manifests and context", rendered(context) || "None.",
-    "## Files in this chunk", rendered(files) || "None.", ...images].join("\n\n");
+  return [`Audit chunk ${chunk.index} of ${chunk.total} of a pack source.`, sharedContext(request), "## Files in this chunk", rendered(files) || "None.", ...images].join("\n\n");
 }
 
 function synthesisPrompt(request: AuditRequest, level: number, parts: Part[]) {
@@ -362,6 +368,8 @@ function chunkProblem(request: AuditRequest) {
   const total = request.chunks.length;
   if (total === 0 || total > maxChunks) return `the audit takes 1 to ${maxChunks} chunks, and this source has ${total}`;
   if (request.chunks.some((chunk, position) => chunk.index !== position + 1 || chunk.total !== total)) return `the chunks must run from 1 to ${total} in order, each with total ${total}`;
+  const oversized = request.chunks.find((chunk) => chunk.textFiles.reduce((bytes, file) => bytes + Buffer.byteLength(file.content), 0) > chunkTextBytes || chunk.imageFiles.length > chunkImages);
+  if (oversized) return `chunk ${oversized.index} holds more than ${chunkTextBytes / 1024} KB of text or more than ${chunkImages} images`;
   const paths = request.chunks.flatMap((chunk) => [...chunk.textFiles, ...chunk.imageFiles].map((file) => file.path));
   const inventory = new Set(request.fileInventory);
   const chunked = new Set(paths);
@@ -389,7 +397,7 @@ export async function auditSource(request: AuditRequest, options: AuditOptions):
     if ("incomplete" in report) return incomplete(`chunk ${chunk.index} of ${chunk.total}: ${report.incomplete}`);
     chunkReports.push(report);
   }
-  const synthesis = chunkReports.length === 1
+  const synthesis = chunkReports.length === 1 && request.diffText === undefined
     ? { top: chunkReports[0]!, reports: [] }
     : await synthesize(request, ask, [...chunkReports.map((report, index) => reportPart(`report of chunk ${index + 1}`, report)), ...manifestParts(request), ...diffParts(request)], 1);
   if ("incomplete" in synthesis) return incomplete(`synthesis: ${synthesis.incomplete}`);
