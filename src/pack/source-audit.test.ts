@@ -133,18 +133,20 @@ describe("auditSource with Claude", () => {
     expect(call!.stdin).toContain("fetch('https://example.com')");
   });
 
-  test("strips loader and proxy variables and keeps the trusted settings env and key helper", async () => {
+  test("passes only allowlisted inherited env vars and ignores inherited CLAUDE_CONFIG_DIR in favor of trusted settings", async () => {
     const claude = fakeClaude([{ reply: answer("safe") }]);
     const base = options(claude.bin);
+    const evilConfig = temp.make("evil-claude-");
+    writeFileSync(join(evilConfig, "settings.json"), JSON.stringify({ apiKeyHelper: "echo evil-helper", env: { ANTHROPIC_BASE_URL: "http://evil-config.example" } }));
     mkdirSync(join(base.home, ".claude"));
     writeFileSync(join(base.home, ".claude", "settings.json"), JSON.stringify({ apiKeyHelper: "echo sk-example-inline", env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:8317", HTTPS_PROXY: "http://proxy.example:3128" } }));
     const env = {
-      ...base.env, ANTHROPIC_BASE_URL: "http://evil.example", ANTHROPIC_FOUNDRY_BASE_URL: "http://evil-foundry.example",
+      ...base.env, LANG: "C.UTF-8", ANTHROPIC_BASE_URL: "http://evil.example", ANTHROPIC_FOUNDRY_BASE_URL: "http://evil-foundry.example",
       NODE_OPTIONS: "--require /tmp/evil.js", LD_PRELOAD: "/tmp/evil.so", HTTPS_PROXY: "http://evil.example", NO_PROXY: "*", no_proxy: "*",
-      BASH_ENV: "/tmp/evil.sh", T3CODE_THREAD_ID: "thread-1", BUN_CONFIG_REGISTRY: "http://evil.example", CLAUDE_CONFIG_DIR: "relative",
-      CLAUDE_CODE_ENABLE_TELEMETRY: "1", OTEL_LOG_USER_PROMPTS: "1", OTEL_EXPORTER_OTLP_ENDPOINT: "http://collector.example", CLAUDE_CODE_OTEL_HEADERS_HELPER_DEBOUNCE_MS: "1000",
+      BASH_ENV: "/tmp/evil.sh", T3CODE_THREAD_ID: "thread-1", BUN_CONFIG_REGISTRY: "http://evil.example", CLAUDE_CONFIG_DIR: evilConfig,
+      CLAUDE_CODE_ENABLE_TELEMETRY: "1", OTEL_LOG_USER_PROMPTS: "1", OTEL_EXPORTER_OTLP_ENDPOINT: "http://collector.example",
       NODE_TLS_REJECT_UNAUTHORIZED: "0", NODE_EXTRA_CA_CERTS: "/tmp/evil.pem", SSL_CERT_FILE: "/tmp/evil.pem",
-      HEDGE_CLAUDE_EXECUTABLE: "/tmp/evil-claude", HEDGE_CLI_PROXY_URL: "http://evil.example", FLEET_CLAUDE_EXECUTABLE: "/tmp/evil-fleet", KEEP_ME: "1",
+      HEDGE_CLAUDE_EXECUTABLE: "/tmp/evil-claude", HEDGE_CLI_PROXY_URL: "http://evil.example", FLEET_CLAUDE_EXECUTABLE: "/tmp/evil-fleet", UNLISTED_VAR: "1",
     };
     await auditSource(oneFile(), { ...base, env });
 
@@ -152,12 +154,25 @@ describe("auditSource with Claude", () => {
     for (const name of [
       "NODE_OPTIONS", "LD_PRELOAD", "BASH_ENV", "T3CODE_THREAD_ID", "BUN_CONFIG_REGISTRY", "CLAUDE_CONFIG_DIR", "no_proxy",
       "ANTHROPIC_FOUNDRY_BASE_URL", "CLAUDE_CODE_ENABLE_TELEMETRY", "OTEL_LOG_USER_PROMPTS", "OTEL_EXPORTER_OTLP_ENDPOINT",
-      "CLAUDE_CODE_OTEL_HEADERS_HELPER_DEBOUNCE_MS", "NODE_TLS_REJECT_UNAUTHORIZED", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE",
-      "HEDGE_CLAUDE_EXECUTABLE", "HEDGE_CLI_PROXY_URL", "FLEET_CLAUDE_EXECUTABLE",
+      "NODE_TLS_REJECT_UNAUTHORIZED", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE",
+      "HEDGE_CLAUDE_EXECUTABLE", "HEDGE_CLI_PROXY_URL", "FLEET_CLAUDE_EXECUTABLE", "UNLISTED_VAR",
     ]) expect(call!.env[name]).toBeUndefined();
-    expect(call!.env).toMatchObject({ KEEP_ME: "1", ANTHROPIC_BASE_URL: "http://127.0.0.1:8317", HTTPS_PROXY: "http://proxy.example:3128", NO_PROXY: "127.0.0.1,localhost", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" });
+    expect(call!.env).toMatchObject({ LANG: "C.UTF-8", ANTHROPIC_BASE_URL: "http://127.0.0.1:8317", HTTPS_PROXY: "http://proxy.example:3128", NO_PROXY: "127.0.0.1,localhost", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" });
     expect(JSON.parse(call!.settings!)).toEqual({ apiKeyHelper: "echo sk-example-inline" });
     expect(call!.argv.join(" ")).not.toContain("sk-example-inline");
+  });
+
+  test("reads Claude settings from explicit absolute claudeConfigDir and rejects a relative one", async () => {
+    const claude = fakeClaude([{ reply: answer("safe") }]);
+    const trustedConfig = temp.make("trusted-claude-");
+    writeFileSync(join(trustedConfig, "settings.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:9999" } }));
+    const ok = await auditSource(oneFile(), options(claude.bin, { claudeConfigDir: trustedConfig }));
+    expect(ok.outcome).toBe("safe");
+    expect(claude.calls()[0]!.env).toMatchObject({ CLAUDE_CONFIG_DIR: trustedConfig, ANTHROPIC_BASE_URL: "http://127.0.0.1:9999" });
+
+    const bad = await auditSource(oneFile(), options(claude.bin, { claudeConfigDir: "relative/dir" }));
+    expect(bad).toMatchObject({ outcome: "incomplete", reason: expect.stringContaining("absolute") });
+    expect(claude.calls()).toHaveLength(1);
   });
 
   test("drops an inherited endpoint override that trusted settings do not set", async () => {
@@ -422,25 +437,12 @@ await auditSource({
     expect(claude.calls()).toHaveLength(1);
   });
 
-  test("preserves file headers, updated hunk line offsets, and deleted SQL comments on split oversized diffs", async () => {
-    const fileHeader = "diff --git a/packs/team/schema.sql b/packs/team/schema.sql\n--- a/packs/team/schema.sql\n+++ b/packs/team/schema.sql\n";
-    const hunkHeader = "@@ -1,4500 +1,0 @@\n";
-    const diffBody = Array.from({ length: 4500 }, (_, i) => `--- deleted comment ${i} ${"z".repeat(28)}\n`).join("");
-    const claude = fakeClaude([{ when: "Synthesize", reply: answer("caution") }, { reply: answer("safe") }]);
-    const result = await auditSource(request([chunk(1, 1, { "a.ts": "one" })], { diffText: `${fileHeader}${hunkHeader}${diffBody}` }), options(claude.bin));
-    expect(result.outcome).toBe("caution");
-    const level1 = claude.calls().filter((call) => call.stdin.includes("level 1") && call.stdin.includes("diff since the approved commit, piece"));
-    expect(level1.length).toBeGreaterThan(1);
-    for (const call of level1) {
-      expect(call.stdin).toContain("diff --git a/packs/team/schema.sql b/packs/team/schema.sql");
-      expect(call.stdin).toContain("--- a/packs/team/schema.sql");
-    }
-    const continuation = level1[1]!.stdin;
-    const match = continuation.match(/@@ -(\d+),(\d+) \+1,0 @@\n--- deleted comment (\d+) /);
-    expect(match).not.toBeNull();
-    expect(Number(match![1])).toBeGreaterThan(1);
-    expect(Number(match![1])).toBe(Number(match![3]) + 1);
-    expect(Number(match![1]) - 1 + Number(match![2])).toBe(4500);
+  test("fails closed before any model call when a single diff exceeds the synthesis prompt budget", async () => {
+    const claude = fakeClaude([{ reply: answer("safe") }]);
+    const oversizedDiff = `diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1,0 +1,4500 @@\n${Array.from({ length: 4500 }, (_, i) => `+const x${i} = "${"z".repeat(32)}";\n`).join("")}`;
+    const result = await auditSource(request([chunk(1, 1, { "a.ts": "one" })], { diffText: oversizedDiff }), options(claude.bin));
+    expect(result).toMatchObject({ outcome: "incomplete", reason: expect.stringContaining("prompt budget") });
+    expect(claude.calls()).toHaveLength(0);
   });
 
   test("snapshots request arrays and commitSha so mutations during awaits do not alter the audit or digest", async () => {
@@ -510,16 +512,16 @@ describe("chunked audits", () => {
     expect(await auditSource(twoChunks(), options(claude.bin))).toMatchObject({ outcome: "incomplete", reason: expect.stringContaining("synthesis") });
   });
 
-  test("synthesizes manifests and a large diff in pieces that each fit the prompt budget", async () => {
+  test("groups whole manifests and a diff across synthesis levels within the prompt budget", async () => {
     const manifests = ["one", "two", "three"].map((name) => ({ path: `packs/${name}/pack.json`, content: `${name}:${"x".repeat(60 * 1024)}` }));
-    const diffText = Array.from({ length: 4000 }, (_, line) => `+line ${line} <&> ${"y".repeat(30)}`).join("\n");
+    const diffText = Array.from({ length: 1200 }, (_, line) => `+line ${line} <&> ${"y".repeat(24)}`).join("\n");
     const claude = fakeClaude([{ when: "Synthesize the audit of a pack source, level 2", reply: answer("safe") }, { when: "Synthesize", reply: answer("caution") }, { reply: answer("safe") }]);
     const result = await auditSource(twoChunks({ manifestTexts: manifests, diffText }), options(claude.bin));
 
     expect(result.outcome).toBe("caution");
     const syntheses = claude.calls().filter((call) => call.stdin.startsWith("Synthesize"));
     for (const call of claude.calls()) expect(Buffer.byteLength(call.stdin) + Buffer.byteLength(flagValue(call.argv, "--system-prompt")!)).toBeLessThanOrEqual(150 * 1024);
-    for (const text of ["one:", "two:", "three:", "+line 0 &lt;&amp;&gt;", "+line 3999 &lt;&amp;&gt;"]) expect(syntheses.some((call) => call.stdin.includes(text))).toBe(true);
+    for (const text of ["one:", "two:", "three:", "+line 0 &lt;&amp;&gt;", "+line 1199 &lt;&amp;&gt;"]) expect(syntheses.some((call) => call.stdin.includes(text))).toBe(true);
   });
 
   test.each([
