@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Route } from "../../mcp-gateway/lib/route.ts";
 
-export type OpenSlack = () => Promise<Pick<Route, "call" | "close">>;
+export type OpenSlack = () => Promise<Pick<Route, "call" | "close" | "session">>;
 export type ThreadRead = { material: string; hash: string; latestTs: string };
 export type ReadThread = (channel: string, threadTs: string) => Promise<ThreadRead>;
 type Said = { ts: string; author: string; text: string[] };
@@ -30,7 +30,7 @@ function saidIn(messages: string): Said[] {
     if (reply) replies.push([Number(reply[1]), Number(reply[2])]);
     if (line === opensParent || reply) said.push({ ts: "", author: "", text: [] });
     else if (declared) total = Number(declared[1]);
-    else if (!current || line === "" || line.startsWith("Time: ")) continue;
+    else if (!current) continue;
     else if (line.startsWith("From: ")) current.author = author.exec(line)?.[1] ?? "";
     else if (stamp.test(line)) current.ts = stamp.exec(line)![1]!;
     else if (line.startsWith(">")) current.text.push(line.replace(/^> ?/, ""));
@@ -63,12 +63,6 @@ export function threadRead(answer: string): ThreadRead {
   return { material: messages, hash, latestTs };
 }
 
-export class OtherSlackPerson extends Error {
-  constructor() {
-    super("the MCP gateway reads Slack as another person than the one this hub is paired as, so Hedge reads nothing with it");
-  }
-}
-
 const caller = /^User ID: ([A-Z0-9]{2,})\n/;
 const unreadableProfile = () => new Error("Slack answered the gateway's profile read in a form Hedge cannot read, so Hedge reads nothing with it");
 
@@ -89,7 +83,8 @@ export function mcpThreads(open: OpenSlack, pairedUser: string): ReadThread {
   return async (channel, threadTs) => {
     const slack = await open();
     try {
-      if (callerOf((await slack.call("slack_read_user_profile", {})).text) !== pairedUser) throw new OtherSlackPerson();
+      if (!slack.session) throw new Error("the MCP gateway opened no session, so Hedge cannot tie the thread read to the Slack person it checks, and reads nothing with it");
+      if (callerOf((await slack.call("slack_read_user_profile", {})).text) !== pairedUser) throw new Error("the MCP gateway reads Slack as another person than the one this hub is paired as, so Hedge reads nothing with it");
       return threadRead((await slack.call("slack_read_thread", { channel_id: channel, message_ts: threadTs, limit: threadLimit })).text);
     } finally {
       await slack.close();

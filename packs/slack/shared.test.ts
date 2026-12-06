@@ -9,7 +9,7 @@ import { slackTrigger, type SlackCommandDeps } from "./lib/command.ts";
 import { launchHere, launchOnBox, launchOnNodes } from "./lib/launch.ts";
 import { shadowSource, sharedSource, type Admission } from "./lib/shared.ts";
 import { slackApi } from "./lib/slack.ts";
-import { handleTrigger, retryPending, syncFollowed, triggerOf, type Capture, type TriggerDeps } from "./lib/trigger.ts";
+import { handleTrigger, retryPending, syncFollowed, triggerOf, type Capture, type Route, type Share, type TriggerDeps } from "./lib/trigger.ts";
 import { mcpThreads, type OpenSlack, type ReadThread } from "./lib/thread-read.ts";
 import type { WriteAction } from "../../slack-router/wire.ts";
 import { profileAnswer, startSlackStub, startThreadGateway, threadAnswer, type Message } from "./testing.ts";
@@ -39,9 +39,9 @@ const granted = async () => true;
 const reaction = (user: string, name: string, ts: string) => ({ type: "reaction_added", user, reaction: name, item: { type: "message", channel: "C1", ts }, event_ts: "1700000090.1" });
 const mention = (user: string, ts: string) => ({ type: "app_mention", user, channel: "C1", ts, text: `<@${botId}> look`, event_ts: ts });
 
-type Rig = { readThread?: ReadThread; gatewayUser?: string; auth?: string; team?: string; statePath?: string; t3?: "refuses first" | "loses first answer" | "loses first answer, then refuses"; received?: () => void; capture?: Capture | null; owner?: typeof owner };
+type Rig = { readThread?: ReadThread; auth?: string; team?: string; statePath?: string; t3?: "refuses first" | "loses first answer" | "loses first answer, then refuses"; received?: () => void; capture?: Capture | null; share?: Share; owner?: typeof owner };
 
-async function rig(thread: Message[], { readThread: reader, gatewayUser, auth = ownerId, team = "T0TEAM", statePath = join(temp.make("state-"), "slack-trigger.json"), t3: t3Fault, received, capture, owner: settings = owner }: Rig = {}) {
+async function rig(thread: Message[], { readThread: reader, auth = ownerId, team = "T0TEAM", statePath = join(temp.make("state-"), "slack-trigger.json"), t3: t3Fault, received, capture, share, owner: settings = owner }: Rig = {}) {
   const token = `xoxp-test-${auth.toLowerCase()}`;
   const slack = startSlackStub(thread, auth, undefined, token);
   stops.push(slack.stop);
@@ -66,9 +66,10 @@ async function rig(thread: Message[], { readThread: reader, gatewayUser, auth = 
   let refusing = false;
   const reading = { count: 0, failing: undefined as string | undefined, stalls: [] as Array<Promise<void>>, waiters: [] as Array<() => void> };
   const gateway: OpenSlack = async () => ({
+    session: "session-1",
     close: async () => {},
     call: async (tool, { channel_id: channel, message_ts: threadTs }) => {
-      if (tool === "slack_read_user_profile") return { text: profileAnswer(gatewayUser ?? auth) };
+      if (tool === "slack_read_user_profile") return { text: profileAnswer(auth) };
       if (tool !== "slack_read_thread") throw new Error(`slack ${tool}: unknown tool`);
       reading.count += 1;
       reading.waiters.splice(0).forEach((wake) => wake());
@@ -86,6 +87,7 @@ async function rig(thread: Message[], { readThread: reader, gatewayUser, auth = 
     slack: slackApi(token, slack.base, async () => {}),
     router: { write: async (eventId, action) => (written.push({ eventId, ...action }), refusing ? { ok: false, code: "denied" } : { ok: true }), readThread },
     launch: launchHere(t3Threads(models, { home: t3.home }), () => ({ critical: false, message: "" })),
+    share,
     capture: capture === null ? undefined : capture ?? (async (input) => (captured.push(input.source), { path: "notes/checkout.md", title: "Checkout", url: "https://github.com/example/notes/blob/main/notes/checkout.md", updated: captured.length > 1 })),
   });
   const source = { ...live, admit: (event: Record<string, unknown>, claim: () => Promise<boolean>, eventId = `Ev${++events}`) => live.admit(event, claim, eventId) };
@@ -807,16 +809,39 @@ describe("a saved thread the hub follows through the router", () => {
     const elsewhere = { channel: "C1", threadTs: "1700000000.000100", latestTs: "1700000000.000100", failures: 0, markedBy, markedTeam, marks: ["C1:1700000000.000100:capture"], startedAt: 1_700_000_050_000, source: "https://elsewhere.slack.com/archives/C1/p1700000000000100", capturedHash: "earlier", shared: [route] };
     writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: { "C1:1700000000.000100": elsewhere } }));
     const thread: Message[] = [
+      { user: "U0OTHER", ts: "1700000000.000100", text: "checkout is broken", reactions: [{ name: "brain", users: [ownerId] }] },
+      { user: "U0OTHER", ts: "1700000000.000200", text: "the card form fails", reactions: [{ name: "brain", users: [ownerId] }] },
+    ];
+    const sentBefore: Route[][] = [];
+    const share: Share = async (_, before) => (sentBefore.push(before), { sent: [], failed: [] });
+    const capture: Capture = async (input) => (captured.push(input.source), { path: "notes/checkout.md", title: "Checkout", url: "https://github.com/example/notes/blob/main/notes/checkout.md", updated: false, text: "# Checkout" });
+    const captured: string[] = [];
+    const { admit } = await rig(thread, { statePath, capture, share });
+
+    const fresh = await admit(reaction(ownerId, "brain", "1700000000.000200"));
+    const theirs = await admit({ ...reaction(ownerId, "brain", "1700000000.000100"), event_ts: "1700000095.000100" });
+
+    expect([fresh, theirs]).toEqual(["accepted", "accepted"]);
+    expect(captured).toEqual(["https://example.slack.com/archives/C1/p1700000000.000100", "https://example.slack.com/archives/C1/p1700000000.000100"]);
+    expect(sentBefore[0]).toEqual([]);
+  });
+
+  test("a fresh mark on another reply of a thread the own app followed for the owner sends the note to no thread it went to before", async () => {
+    const statePath = join(temp.make("state-"), "slack-trigger.json");
+    const route = { host: "devbox-1", id: "thread-9", title: "Checkout fix", message: "m-1" };
+    const ownFollow = { channel: "C1", threadTs: "1700000000.000100", latestTs: "1700000000.000100", failures: 0, markedBy: ownerId, marks: ["C1:1700000000.000100:capture"], startedAt: 1_700_000_050_000, source: "https://example.slack.com/archives/C1/p1700000000000100", shared: [route] };
+    writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: { "C1:1700000000.000100": ownFollow } }));
+    const thread: Message[] = [
       { user: "U0OTHER", ts: "1700000000.000100", text: "checkout is broken" },
       { user: "U0OTHER", ts: "1700000000.000200", text: "the card form fails", reactions: [{ name: "brain", users: [ownerId] }] },
     ];
-    const { admit, captured } = await rig(thread, { statePath });
+    const sentBefore: Route[][] = [];
+    const share: Share = async (_, before) => (sentBefore.push(before), { sent: [], failed: [] });
+    const { admit } = await rig(thread, { statePath, capture: async () => ({ path: "notes/checkout.md", title: "Checkout", url: "https://github.com/example/notes/blob/main/notes/checkout.md", updated: true, text: "# Checkout" }), share });
 
     await admit(reaction(ownerId, "brain", "1700000000.000200"));
 
-    const followed = JSON.parse(readFileSync(statePath, "utf8")).followed["C1:1700000000.000100"];
-    expect(captured).toEqual(["https://example.slack.com/archives/C1/p1700000000.000100"]);
-    expect([followed.markedBy, followed.markedTeam, followed.source, followed.marks, followed.shared]).toEqual([ownerId, "T0TEAM", "https://example.slack.com/archives/C1/p1700000000.000100", ["C1:1700000000.000200:capture"], undefined]);
+    expect(sentBefore).toEqual([[route]]);
   });
 
   test("reads and saves nothing while the MCP gateway reads Slack as another person than the paired one, for a capture or a later update, and asks who it is in the session of each read", async () => {
@@ -837,7 +862,7 @@ describe("a saved thread the hub follows through the router", () => {
     await source.sync();
 
     expect(refused).toEqual([0, 0]);
-    expect([captured.length, gateway.reads.length, gateway.person.profiles]).toEqual([1, 1, 4]);
+    expect([captured.length, gateway.reads.length, gateway.tools.filter(([tool]) => tool === "slack-slack_read_user_profile").length]).toEqual([1, 1, 4]);
     expect(logged).toContain(`C1:1700000000.000100:capture: capture failed: ${refusal}`);
     expect(logged.filter((line) => line === `C1:1700000000.000100: could not read the saved thread: ${refusal}`)).toHaveLength(2);
     const [profile, read] = gateway.tools.slice(1, 3);
@@ -853,11 +878,36 @@ describe("a saved thread the hub follows through the router", () => {
     await source.sync();
 
     const redelivered = await admit(first);
-    const kept = JSON.parse(readFileSync(statePath, "utf8")).ended;
-    const fresh = await admit({ ...first, event_ts: `${1_700_000_100 + 31 * day / 1000}.000100` });
+    const fresh = await admit({ ...first, event_ts: `${1_700_000_100 + 31 * day / 1000 + 120}.000100` });
 
     expect([redelivered, fresh, captured.length]).toEqual(["duplicate", "accepted", 2]);
-    expect(kept).toEqual({ "C1:1700000000.000100:capture": { team: "T0TEAM", user: ownerId, at: Number(first.event_ts) * 1000 } });
+  });
+
+  test("a mark of an ended follow saves nothing when the router delivers it again, whatever order its marks came in", async () => {
+    const thread: Message[] = [{ ...replies()[0]!, reactions: [{ name: "brain", users: [ownerId] }] }, { ...replies()[1]!, reactions: [{ name: "brain", users: [ownerId] }] }];
+    const { source, admit, captured, later } = await rig(thread);
+    const newer = { ...reaction(ownerId, "brain", thread[1]!.ts), event_ts: "1700000095.000100" };
+    await admit(newer);
+    await admit({ ...reaction(ownerId, "brain", thread[0]!.ts), event_ts: "1700000090.000100" });
+    later(31 * day + 60_000);
+    await source.sync();
+    const saves = captured.length;
+
+    expect([await admit(newer), captured.length]).toEqual(["duplicate", saves]);
+  });
+
+  test("a mark of an ended follow still saves nothing when a newer mark on the message fails to save", async () => {
+    const thread = replies();
+    const { source, admit, captured, reads, later } = await rig(thread);
+    const first = reaction(ownerId, "brain", "1700000000.000100");
+    await admit(first);
+    later(31 * day + 60_000);
+    await source.sync();
+    reads.fail("ratelimited");
+    const fresh = await admit({ ...first, event_ts: `${1_700_000_100 + 31 * day / 1000 + 120}.000100` });
+    reads.fail();
+
+    expect([fresh, await admit(first), captured.length]).toEqual(["accepted", "duplicate", 1]);
   });
 
   test.each([
@@ -865,23 +915,30 @@ describe("a saved thread the hub follows through the router", () => {
     ["another person", "T0TEAM", "U0FORMER"],
   ])("a mark of a follow that ended for %s holds back no mark of the paired owner", async (_, team, user) => {
     const statePath = join(temp.make("state-"), "slack-trigger.json");
-    writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: {}, ended: { "C1:1700000000.000100:capture": { team, user, at: 1_800_000_000_000 } } }));
-    const { admit, captured } = await rig(replies(), { statePath });
+    const marked = (): Message[] => [{ ...replies()[0]!, reactions: [{ name: "brain", users: [user, ownerId] }] }, ...replies().slice(1)];
+    const former = await rig(marked(), { statePath, auth: user, team });
+    await former.admit(reaction(user, "brain", "1700000000.000100"));
+    former.later(31 * day + 60_000);
+    await former.source.sync();
+    const theirsAgain = await former.admit(reaction(user, "brain", "1700000000.000100"));
+    const { admit, captured } = await rig(marked(), { statePath });
 
-    expect([await admit(reaction(ownerId, "brain", "1700000000.000100")), captured.length]).toEqual(["accepted", 1]);
+    expect([theirsAgain, former.captured.length, await admit(reaction(ownerId, "brain", "1700000000.000100")), captured.length]).toEqual(["duplicate", 1, "accepted", 1]);
   });
 
-  test("keeps the marks of the newest thousand ended follows, so the state file stays small", async () => {
+  test("keeps the marks of the newest thousand ended follows, so the state file stays small, and the oldest mark can save again", async () => {
     const statePath = join(temp.make("state-"), "slack-trigger.json");
-    const ended = Object.fromEntries(Array.from({ length: 1000 }, (_, at) => [`C9:1600000000.${String(at).padStart(6, "0")}:capture`, { team: "T0TEAM", user: ownerId, at }]));
+    const markOf = (at: number) => `1600000000.${String(at).padStart(6, "0")}`;
+    const ended = Object.fromEntries(Array.from({ length: 1000 }, (_, at) => [`C1:${markOf(at)}:capture`, { team: "T0TEAM", user: ownerId, at: 1_800_000_000_000 }]));
     const ending = { channel: "C1", threadTs: "1700000000.000100", latestTs: "1700000000.000100", failures: 0, markedBy: ownerId, markedTeam: "T0TEAM", marks: ["C1:1700000000.000100:capture"], startedAt: 1_700_000_000_000 - 32 * day, source: "https://example.slack.com/archives/C1/p1700000000000100", capturedHash: "earlier" };
     writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: { "C1:1700000000.000100": ending }, ended }));
-    const { source } = await rig(replies(), { statePath });
+    const marked = (ts: string): Message[] => [{ user: "U0OTHER", ts, text: "checkout is broken", reactions: [{ name: "brain", users: [ownerId] }] }];
+    await (await rig(replies(), { statePath })).source.sync();
 
-    await source.sync();
+    const outcomes = [];
+    for (const ts of [markOf(0), markOf(1), "1700000000.000100"]) outcomes.push(await (await rig(marked(ts), { statePath })).admit(reaction(ownerId, "brain", ts)));
 
-    const kept = Object.keys(JSON.parse(readFileSync(statePath, "utf8")).ended);
-    expect([kept.length, kept[0], kept.at(-1)]).toEqual([1000, "C9:1600000000.000001:capture", "C1:1700000000.000100:capture"]);
+    expect(outcomes).toEqual(["accepted", "duplicate", "duplicate"]);
   });
 
   test("a follow the own app saved last is left to it: on reads nothing and takes no new mark on it, and the own app updates it again", async () => {
@@ -949,7 +1006,7 @@ describe("a saved thread the hub follows through the router", () => {
     const statePath = join(temp.make("state-"), "slack-trigger.json");
     const followed = { channel: "C1", threadTs: "1700000000.000100", latestTs: "1700000000.000200", failures: 0, markedBy: ownerId, markedTeam: "T0TEAM", marks: ["C1:1700000000.000100:capture"], source: "https://example.slack.com/archives/C1/p1700000000000100", capturedHash: "a".repeat(64), startedAt: 1_700_000_100_000 - 31 * day + 60_000, wisprLookAt: 1_700_000_000_000 };
     writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: { "C1:1700000000.000100": followed } }));
-    const { source, captured, reads, later } = await rig(replies(), { statePath });
+    const { source, admit, captured, reads, later } = await rig(replies(), { statePath });
     const release = reads.stall();
 
     const syncing = source.sync();
@@ -959,8 +1016,9 @@ describe("a saved thread the hub follows through the router", () => {
     await syncing;
     await source.sync();
 
-    expect([captured, reads.count()]).toEqual([[], 1]);
-    expect(Object.keys(JSON.parse(readFileSync(statePath, "utf8")).ended)).toEqual(["C1:1700000000.000100:capture"]);
+    const again = await admit(reaction(ownerId, "brain", "1700000000.000100"));
+
+    expect([captured, reads.count(), again]).toEqual([[], 1, "duplicate"]);
   });
 
   test("stops following without a save when its 31 days end while a sync reads the thread, and keeps its mark as ended", async () => {
@@ -976,9 +1034,10 @@ describe("a saved thread the hub follows through the router", () => {
     later(2 * 60_000);
     release();
     await syncing;
+    await source.sync();
+    const again = await admit(reaction(ownerId, "brain", "1700000000.000100"));
 
-    const state = JSON.parse(readFileSync(statePath, "utf8"));
-    expect([captured.length, state.followed, Object.keys(state.ended)]).toEqual([1, {}, ["C1:1700000000.000100:capture"]]);
+    expect([captured.length, reads.count(), again]).toEqual([1, 2, "duplicate"]);
   });
 
   test("stops following a thread that grew past what one read returns, instead of reading it again on every sync", async () => {
@@ -1073,7 +1132,7 @@ describe("a saved thread the hub follows through the router", () => {
     expect(elsewhere.logged.at(-1)).toEndWith("stopped following the saved thread: the hub paired with another Slack person since");
   });
 
-  test("drops a thread whose update failed three times, and logs the reply the bot cannot post without the mark's event", async () => {
+  test("drops a thread whose update failed three times, saves nothing when the router delivers its mark again, and logs the reply the bot cannot post without the mark's event", async () => {
     let calls = 0;
     const failing: Capture = async () => {
       if (++calls > 1 && calls < 5) throw new Error("the push failed");
@@ -1089,9 +1148,10 @@ describe("a saved thread the hub follows through the router", () => {
     await source.sync();
     later(31 * 60_000);
     await source.sync();
+    const again = await admit(reaction(ownerId, "brain", "1700000000.000100"));
 
-    expect([calls, told().length]).toEqual([4, 1]);
-    expect(logged.at(-1)).toBe("C1:1700000000.000100: the ephemeral reply not sent: the shared Slack app's bot writes only on a mark it handed over in the last 25 hours");
+    expect([calls, told().length, again]).toEqual([4, 1, "duplicate"]);
+    expect(logged).toContain("C1:1700000000.000100: the ephemeral reply not sent: the shared Slack app's bot writes only on a mark it handed over in the last 25 hours");
   });
 });
 
@@ -1116,20 +1176,24 @@ describe("a retry of shared work", () => {
     expect([launched().length, new Set(launched().map((launch) => launch.commandId)).size, pending()]).toEqual([2, 1, []]);
   });
 
-  test("starts nothing once Slack shows the owner's own :eyes: from an earlier start, still saves a capture there, and keeps the mark done, so the same mark delivered again starts nothing", async () => {
+  test.each([
+    ["T3 refused it, so a mark delivered again starts it", "refuses first" as const, "accepted" as const, 2],
+    ["T3 may have it, so a mark delivered again starts nothing", "loses first answer" as const, "duplicate" as const, 1],
+  ])("starts nothing on a retry once Slack shows the owner's own :eyes:, still saves a capture there, and when %s", async (_, t3Fault, againAs, launches) => {
     const marked = thread();
-    const { admit, source, launched, pending, logged, later, statePath, captured } = await rig(marked, { t3: "refuses first" });
+    const { admit, source, launched, pending, logged, later, captured } = await rig(marked, { t3: t3Fault });
     await admit(reaction(ownerId, "t3code", "300.1"));
     marked[0]!.reactions = [{ name: "t3code", users: [ownerId] }, { name: "eyes", users: [ownerId] }, { name: "brain", users: [ownerId] }];
     later(60_000);
     await source.retry();
+    const retried = launched().length;
     const saving = await admit(reaction(ownerId, "brain", "300.1"));
     marked[0]!.reactions = [{ name: "t3code", users: [ownerId] }];
 
     const again = await admit(reaction(ownerId, "t3code", "300.1"));
 
-    expect([launched().length, pending(), again, saving, captured.length]).toEqual([1, [], "duplicate", "accepted", 1]);
-    expect(Object.keys(JSON.parse(readFileSync(statePath, "utf8")).handled)).toEqual(["C1:300.1:message"]);
+    expect([retried, again, saving, captured.length, launched().length]).toEqual([1, againAs, "accepted", 1, launches]);
+    expect(pending()).toEqual([]);
     expect(logged).toContain("C1:300.1:message: Slack shows the owner's :eyes: from an earlier start there");
   });
 

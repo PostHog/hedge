@@ -47,6 +47,7 @@ export function routerLink() {
   };
   return {
     write,
+    takesWrites: () => takesWrites,
     opened(sender: (frame: string) => boolean, writes: boolean) {
       [send, takesWrites] = [sender, writes];
       const tell = !writes && !toldOld;
@@ -101,7 +102,6 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
   const ended = new AbortController();
   let challenged = false;
   let proved = false;
-  let writing = false;
   let heard = now();
   let readyAt: number | undefined;
   let busySince: number | undefined;
@@ -193,11 +193,11 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
       }, bytes);
     }
     if (frame.type === "ready" && proved && !session.ready && deps.claims && frame.claims !== true) return void ((session.end = "no-claims"), end());
-    if (frame.type === "ready" && proved && !session.ready) return void ((session.ready = true), (readyAt = now()), (writing = !!deps.link && frame.writes === true), log(`shared Slack app: connected to the shared Slack app at ${new URL(pairing.router).origin}`), opened(frame.writes === true));
+    if (frame.type === "ready" && proved && !session.ready) return void ((session.ready = true), (readyAt = now()), log(`shared Slack app: connected to the shared Slack app at ${new URL(pairing.router).origin}`), opened(frame.writes === true));
     if (frame.type === "claimed" && session.ready && frame.id === claiming?.id && frame.granted === false && frame.retryable === true) return answerClaim(new Error("the router could not record the mark's claim, so it hands the mark over again"));
     if (frame.type === "claimed" && session.ready && frame.id === claiming?.id && typeof frame.granted === "boolean") return answerClaim(frame.granted);
     if (frame.type === "written" && session.ready && isText(frame.requestId)) return deps.link?.answered(frame.requestId, writtenOf(frame));
-    if (frame.type === "permissions" && session.ready && writing && isPermissions(frame.permissions)) return;
+    if (frame.type === "permissions" && session.ready && !!deps.link?.takesWrites() && isPermissions(frame.permissions)) return;
     if (frame.type === "event" && session.ready) return inOrder(() => onEvent(frame), bytes);
     if (frame.type === "renewed" && session.ready) return inOrder(() => onRenewed(frame), bytes);
     drop("the router answered out of order");

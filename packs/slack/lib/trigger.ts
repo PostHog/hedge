@@ -118,7 +118,6 @@ export function admitTrigger(trigger: Marked & Confirmed, deps: TriggerDeps): bo
     if (held || recent(state.handled[key], now) || Object.values(state.followed).some((entry) => entry.marks?.includes(key))) return false;
     if (ownAppHolds(state, trigger, now) || endedBefore(state.ended?.[key], trigger.mark)) return false;
     delete state.handled[key];
-    delete state.ended?.[key];
     state.pending[key] = { trigger, since: now, commandId: randomUUID() };
     return true;
   });
@@ -126,10 +125,10 @@ export function admitTrigger(trigger: Marked & Confirmed, deps: TriggerDeps): bo
 
 const endedBefore = (ended: Ended | undefined, mark: Mark) => !!ended && sameOwner(mark, ended) && Number(mark.at) * 1000 <= ended.at;
 
-function endFollow(state: State, key: string, entry: Followed): true {
+function endFollow(state: State, key: string, entry: Followed, at: number): true {
   delete state.followed[key];
-  const { markedTeam: team, markedBy: user, startedAt: at } = entry;
-  if (!team || !user || !at) return true;
+  const { markedTeam: team, markedBy: user } = entry;
+  if (!team || !user || !entry.startedAt) return true;
   const ended = (state.ended ??= {});
   for (const mark of entry.marks ?? []) {
     delete ended[mark];
@@ -165,7 +164,8 @@ async function launchTrigger(trigger: Trigger, deps: TriggerDeps): Promise<{ rep
     const outcome: Outcome = await start(trigger, key, pending, deps).catch((error: Error): Outcome => ({ failed: error.message }));
     if ("gone" in outcome) {
       if (trigger.mark && !outcome.done) return void deps.log(`${key}: ${outcome.gone}, so it waits for the next check of the mark`);
-      await forget(key, deps, outcome.done);
+      const entry = readState(deps.statePath).pending[key];
+      await forget(key, deps, !!(outcome.done && entry && mayHaveStarted(entry)));
       return void deps.log(`${key}: ${outcome.gone}`);
     }
     if ("failed" in outcome) {
@@ -458,7 +458,7 @@ function followedBy(deps: TriggerDeps, was: Followed | undefined, from: Trigger 
   return { ...(markedTeam ? { markedTeam } : {}), ...(eventId ? { eventId } : {}), ...(startedAt ? { startedAt } : {}), ...(source ? { source } : {}), ...(hash ? { capturedHash: hash } : {}) };
 }
 
-const heldFor = (entry: Followed | undefined, from: Trigger | undefined) => (entry && from?.mark && (entry.markedTeam !== from.mark.team || entry.markedBy !== from.mark.user) ? undefined : entry);
+const heldFor = (entry: Followed | undefined, from: Trigger | undefined) => (entry && from?.mark && ((entry.markedTeam ?? from.mark.team) !== from.mark.team || entry.markedBy !== from.mark.user) ? undefined : entry);
 
 async function captureThread(channel: string, threadTs: string, capture: Capture, deps: TriggerDeps, wisprLook: WisprLook, from?: Trigger, read?: ThreadRead): Promise<Captured> {
   const key = `${channel}:${threadTs}`;
@@ -470,7 +470,7 @@ async function captureThread(channel: string, threadTs: string, capture: Capture
     if (gone) throw new MarkUnconfirmed(gone, !gone.startsWith(uncheckedMark));
     const following = deps.router && !from && readState(deps.statePath).followed[key];
     if (following && expired(following, deps.now())) {
-      updateState(deps.statePath, (state) => void (state.followed[key] && endFollow(state, key, state.followed[key])));
+      updateState(deps.statePath, (state) => void (state.followed[key] && endFollow(state, key, state.followed[key], deps.now())));
       throw new FollowEnded();
     }
     const saved = await capture({ source: permalink, material, canvases, startedAt: new Date(Number(threadTs) * 1000).toISOString() });
@@ -580,7 +580,7 @@ export async function syncFollowed(deps: TriggerDeps): Promise<void> {
       };
       if (deps.router && !routerFollows(inspected)) continue;
       if (deps.router && expired(inspected, deps.now())) {
-        if (updateState(deps.statePath, (state) => isDeepStrictEqual(state.followed[key], inspected) && endFollow(state, key, inspected))) deps.log(`${key}: stopped following the saved thread`);
+        if (updateState(deps.statePath, (state) => isDeepStrictEqual(state.followed[key], inspected) && endFollow(state, key, inspected, deps.now()))) deps.log(`${key}: stopped following the saved thread`);
         continue;
       }
       if (wisprLookAt && deps.now() >= wisprLookAt) {
@@ -590,7 +590,7 @@ export async function syncFollowed(deps: TriggerDeps): Promise<void> {
       }
       const due = deps.router ? await routerRead(key, inspected, deps.router.readThread, deps) : await ownDue(key, inspected, deps);
       if (due === "stop") {
-        if (updateState(deps.statePath, (state) => isDeepStrictEqual(state.followed[key], inspected) && endFollow(state, key, inspected))) deps.log(`${key}: stopped following the saved thread`);
+        if (updateState(deps.statePath, (state) => isDeepStrictEqual(state.followed[key], inspected) && endFollow(state, key, inspected, deps.now()))) deps.log(`${key}: stopped following the saved thread`);
         continue;
       }
       if (!due || (due !== true && !routerQuiet(key, inspected, due, deps)) || !stillMine()) continue;
@@ -606,7 +606,7 @@ export async function syncFollowed(deps: TriggerDeps): Promise<void> {
         const failures = updateState(deps.statePath, (state) => {
           const entry = state.followed[key];
           if (!entry || entry.markedBy !== markedBy) return 0;
-          if (++entry.failures >= followFailures) delete state.followed[key];
+          if (++entry.failures >= followFailures) endFollow(state, key, entry, deps.now());
           return entry.failures;
         });
         if (failures >= followFailures) {

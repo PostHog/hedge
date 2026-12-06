@@ -4,7 +4,7 @@ const protocolVersion = "2025-06-18";
 
 export type RouteReach = { gateway: { url: string; credential: string }; fetch: Fetch; signal?: AbortSignal };
 export type RouteAnswer = { text: string; structured?: unknown };
-export type Route = { call(tool: string, args: Record<string, unknown>): Promise<RouteAnswer>; close(): Promise<void> };
+export type Route = { call(tool: string, args: Record<string, unknown>): Promise<RouteAnswer>; close(): Promise<void>; session?: string };
 
 export async function openRoute({ gateway, fetch, signal }: RouteReach, route: string, client: string): Promise<Route> {
   const endpoint = `${gateway.url}/mcphub/mcp/${gatewayGroup}`;
@@ -39,6 +39,7 @@ export async function openRoute({ gateway, fetch, signal }: RouteReach, route: s
       return { text, structured: body.result?.structuredContent };
     },
     close,
+    ...(id && { session: id }),
   };
 }
 

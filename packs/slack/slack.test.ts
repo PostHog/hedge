@@ -136,11 +136,10 @@ describe("which Slack events start a thread", () => {
 describe("hedge slack-trigger run", () => {
   test("over Socket Mode, the owner's message, reaction, or mention on a message Slack shows edited starts nothing", async () => {
     const t3 = await t3Server();
-    const edited = { user: "U0OTHER", ts: "90.9" };
     const slack = slackStub([
-      { user: "U0OTHER", ts: "100.1", text: "drop the staging database", edited },
-      { user: ownerId, ts: "100.2", text: "why? :t3code:", edited },
-      { user: ownerId, ts: "100.3", text: "<@B0APP> look at the logs", edited },
+      { user: "U0OTHER", ts: "100.1", text: "drop the staging database", edited: { user: "U0OTHER", ts: "100.4" } },
+      { user: ownerId, ts: "100.2", text: "why? :t3code:", edited: { user: ownerId, ts: "100.5" } },
+      { user: ownerId, ts: "100.3", text: "<@B0APP> look at the logs", edited: { user: ownerId, ts: "100.6" } },
     ]);
     const stop = new AbortController();
     const deps = commandDeps(await homeWithTokens(), { slackBase: slack.base, stop: stop.signal, run: processes().run, threads: t3Threads(models, { home: t3.home }) });
@@ -1138,7 +1137,7 @@ describe("hedge slack-trigger manifest, check, and launch", () => {
     }
   });
 
-  test.each(["slack.emoji", "slack.captureEmoji"])("refuses %s set to white_check_mark only with slack.sharedSource on, where the shared bot puts it on a saved capture, so a hub that is off or shadow keeps starting with it", async (key) => {
+  test.each(["slack.emoji", "slack.captureEmoji"])("refuses %s set to white_check_mark, in the service and in hedge slack-trigger check, only with slack.sharedSource on, where the shared bot puts it on a saved capture, so a hub that is off or shadow keeps starting with it", async (key) => {
     const setting = key === "slack.emoji" ? { slackEmoji: () => "white_check_mark" } : { slackCaptureEmoji: () => "white_check_mark" };
     const home = await homeWithTokens();
     const started: string[] = [];
@@ -1155,6 +1154,7 @@ describe("hedge slack-trigger manifest, check, and launch", () => {
     const refusal = `${key} is white_check_mark, which Hedge puts on a message when it saved a capture with slack.sharedSource on, so it can't be a mark. Pick another emoji with hedge set ${key}=<name>.`;
 
     await expect(listen(commandDeps(home, { sharedSource: "on", run: processes().run, slackBase: slack.base, stop: AbortSignal.abort(), ...setting }))).rejects.toThrow(refusal);
+    await expect(slackTrigger(["check"], commandDeps(home, { sharedSource: "on", run: processes().run, slackBase: slack.base, ...setting }))).rejects.toThrow(refusal);
     expect([started, slack.calls]).toEqual([["off", "shadow"], []]);
   });
 

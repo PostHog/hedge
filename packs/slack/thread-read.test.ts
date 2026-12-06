@@ -1,6 +1,6 @@
-import { expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { mcpThreads, threadRead, ThreadTooLong } from "./lib/thread-read.ts";
-import { profileAnswer, recordedThread } from "./testing.ts";
+import { profileAnswer, recordedThread, startThreadGateway, type Message } from "./testing.ts";
 
 const recorded = () => JSON.parse(recordedThread()) as { messages: string; pagination_info: string };
 const answer = (messages: string) => JSON.stringify({ ...recorded(), messages });
@@ -67,14 +67,37 @@ test("refuses an answer it cannot read instead of hashing it", () => {
   }
 });
 
-test("reads no thread when Slack's answer to the gateway's own profile read names nobody it can read", async () => {
-  const reads: string[] = [];
-  const gatewayAnswering = (profile: string) => async () => ({ close: async () => {}, call: async (tool: string) => (reads.push(tool), { text: tool === "slack_read_user_profile" ? profile : recordedThread() }) });
-  const unreadable = ["not json", JSON.stringify({ result: 3 }), JSON.stringify({ result: "Username: nora" }), profileAnswer("U0OWNER").replace("User ID: U0OWNER", "Username: nora\\nUser ID: U0OWNER")];
+describe("the gateway's own profile read before a thread read", () => {
+  const thread: Message[] = [{ user: "U0OTHER", ts: "1700000000.000100", text: "checkout is broken" }, { user: "U0OWNER", ts: "1700000000.000200", text: "looking" }];
+  const stops: Array<() => void> = [];
+  const gateway = () => {
+    const started = startThreadGateway({ "C1:1700000000.000100": thread });
+    stops.push(started.stop);
+    return started;
+  };
+  afterEach(() => stops.splice(0).forEach((stop) => stop()));
 
-  for (const profile of unreadable) await expect(mcpThreads(gatewayAnswering(profile), "U0OWNER")("C0LAUNCHPLAN", "1795513660.000100")).rejects.toThrow("Slack answered the gateway's profile read in a form Hedge cannot read");
-  const read = await mcpThreads(gatewayAnswering(profileAnswer("U0OWNER")), "U0OWNER")("C0LAUNCHPLAN", "1795513660.000100");
+  test.each(["not json", JSON.stringify({ result: 3 }), JSON.stringify({ result: "Username: nora" }), profileAnswer("U0OWNER").replace("User ID: U0OWNER", "Username: nora\\nUser ID: U0OWNER")])("reads no thread when Slack's answer names nobody Hedge can read: %s", async (profile) => {
+    const slack = gateway();
+    slack.person.answer = profile;
 
-  expect(reads.filter((tool) => tool === "slack_read_thread")).toHaveLength(1);
-  expect(read.latestTs).toBe("1795513900.000500");
+    await expect(mcpThreads(slack.open, "U0OWNER")("C1", "1700000000.000100")).rejects.toThrow("Slack answered the gateway's profile read in a form Hedge cannot read");
+    expect(slack.reads).toEqual([]);
+  });
+
+  test("reads no thread when the gateway opens no session that ties the read to the checked person", async () => {
+    const slack = gateway();
+    slack.person.session = false;
+
+    await expect(mcpThreads(slack.open, "U0OWNER")("C1", "1700000000.000100")).rejects.toThrow("the MCP gateway opened no session, so Hedge cannot tie the thread read to the Slack person it checks, and reads nothing with it");
+    expect(slack.tools).toEqual([]);
+  });
+
+  test("reads the thread once Slack names the paired person, in the same session", async () => {
+    const slack = gateway();
+
+    const read = await mcpThreads(slack.open, "U0OWNER")("C1", "1700000000.000100");
+
+    expect([read.latestTs, slack.reads.length, slack.tools.map(([tool]) => tool), new Set(slack.tools.map(([, session]) => session)).size]).toEqual(["1700000000.000200", 1, ["slack-slack_read_user_profile", "slack-slack_read_thread"], 1]);
+  });
 });

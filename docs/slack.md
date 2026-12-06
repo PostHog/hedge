@@ -416,7 +416,8 @@ start and before each retry. The shared app's `:eyes:` holds nothing back. A cap
 runs, not `:eyes:`. To start a thread from that message again, remove your
 `:eyes:` and mark it again. The hub that started it remembers the start for
 31 days, so within that time it starts nothing from the message, also after
-you removed `:eyes:`.
+you removed `:eyes:`. When a retry finds your `:eyes:` on a mark that never
+reached T3, the hub forgets the mark, so a new mark starts it.
 
 Then the trigger claims the mark from the router. The router grants the claim
 only to the hub that holds your route, and then passes that mark to no other
@@ -427,10 +428,12 @@ and the replies only you see, and only on a mark the router handed over in the
 last 25 hours. It retries a failed start every minute for a day. It reads a
 saved thread through the MCP gateway every 10 minutes, saves it again once it
 was quiet for 30 minutes, and stops 31 days after your mark. After that, the
-same mark saves nothing again, and a new mark does. Before each read of a
-capture or a saved thread, the trigger asks Slack, in the same gateway
-session, who the gateway reads as. When that is not you, it reads nothing and
-logs why. A thread your
+same mark saves nothing again while the hub keeps its record of the newest
+1,000 ended marks, and a mark you put on after the end saves the thread again.
+Before each read of a capture or a saved thread, the trigger asks Slack, in
+the same gateway session, who the gateway reads as. When the gateway opens no
+session, or Slack names someone other than you, it reads nothing and logs
+why. A thread your
 own app saved last does not update in `on`: the hub names it when it starts,
 and it updates again with `slack.sharedSource=off`. It goes on with these after another pairing took
 over, because the router passed those marks to no other hub. In `shadow` it

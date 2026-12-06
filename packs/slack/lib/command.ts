@@ -119,7 +119,7 @@ export function launcher(deps: SlackCommandDeps, run: Run): Launch {
   return launchHere(deps.threads, roomHere(deps));
 }
 
-export async function slackTrigger(args: string[], deps: SlackCommandDeps): Promise<number> {
+export async function slackTrigger(args: string[], deps: SlackCommandDeps & { sharedSource?: unknown }): Promise<number> {
   const [mode = "", ...rest] = args;
   const agent = mode === "pair" && rest.length === 1 && rest[0] === "--agent";
   if ((rest.length && !agent) || !["manifest", "setup", "pair", "check", "launch", "title"].includes(mode)) return deps.print(usage), 2;
@@ -127,8 +127,9 @@ export async function slackTrigger(args: string[], deps: SlackCommandDeps): Prom
   if (mode === "launch") return launchFromStdin(deps);
   if (mode === "title") return titleFromStdin(deps);
   if (mode === "pair") return pairSharedApp(deps, agent);
-  if (mode === "check") captureEmojiOf(deps, !!captureHandler(deps.env, run));
-  const owner = await ownerOf(deps, run);
+  const sharedOn = deps.sharedSource === "on";
+  if (mode === "check") captureEmojiOf(deps, !!captureHandler(deps.env, run), sharedOn);
+  const owner = await ownerOf(deps, run, sharedOn);
   if (mode === "manifest") {
     deps.print(`Create the app: ${manifestLink(owner.name)}\n\n${JSON.stringify(manifest(owner.name), null, 2)}`);
     return 0;

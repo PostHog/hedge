@@ -206,7 +206,7 @@ const readArgs: Record<string, string> = { channel_id: "string", message_ts: "st
 
 export function startThreadGateway(threads: Record<string, Message[]>, signedIn = "U0OWNER") {
   const key = "gateway-key";
-  const person = { signedIn, profiles: 0 };
+  const person = { signedIn, answer: undefined as string | undefined, session: true };
   const tools: Array<[string, string]> = [];
   const reads: Array<Record<string, unknown>> = [];
   const failing = new Map<string, string>();
@@ -230,13 +230,13 @@ export function startThreadGateway(threads: Record<string, Message[]>, signedIn 
       if (body.method === "initialize") {
         const id = crypto.randomUUID();
         sessions.add(id);
-        return Response.json({ jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} } } }, { headers: { "mcp-session-id": id } });
+        return Response.json({ jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} } } }, { headers: person.session ? { "mcp-session-id": id } : {} });
       }
-      if (!sessions.has(session)) return new Response(null, { status: 404 });
+      if (person.session && !sessions.has(session)) return new Response(null, { status: 404 });
       if (body.method !== "tools/call") return new Response(null, { status: 202 });
       const { name, arguments: args } = body.params!;
       tools.push([name, session]);
-      if (name === "slack-slack_read_user_profile" && !Object.keys(args).length) return (person.profiles += 1), sse(body.id, { content: [{ type: "text", text: profileAnswer(person.signedIn) }], isError: false });
+      if (name === "slack-slack_read_user_profile" && !Object.keys(args).length) return sse(body.id, { content: [{ type: "text", text: person.answer ?? profileAnswer(person.signedIn) }], isError: false });
       reads.push(args);
       const misfit = Object.entries(args).find(([arg, value]) => readArgs[arg] !== typeOf(value));
       const thread = threads[`${args.channel_id}:${args.message_ts}`];
