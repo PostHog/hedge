@@ -753,7 +753,7 @@ test("without a PR template file where the PR branched, with a link in its place
 });
 
 test("the judge gets a PR template of 20,000 characters whole, with its exemption, and one character more gets neither", async () => {
-  const input = { cwd: ".", from: "a", commit: "b", diff: "", crossFamily: true, ci: { state: "green", detail: "" }, owed: { kinds: [] }, ledger: [], evidence: [], reviews: [], rubric: "", references: [] } as unknown as JudgeInput;
+  const input: JudgeInput = { cwd: ".", from: "a", commit: "b", diff: "", crossFamily: true, ci: { state: "green", detail: "" }, owed: { kinds: [] }, ledger: [], evidence: [], reviews: [], rubric: "", references: [] };
   const read = async (length: number) => {
     const { prompt } = await judgePrompt({ ...input, template: "t".repeat(length) });
     return [prompt.includes(`<untrusted source="PR template">\n${"t".repeat(length)}\n</untrusted>`), prompt.includes("asks every author to write for AI readers")];
