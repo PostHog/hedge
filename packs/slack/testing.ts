@@ -129,7 +129,7 @@ export const recordedText = (name: string) => {
 };
 
 export type SlackPerson = { name: string; email?: string; title?: string; bot?: true };
-export type SlackChannel = { name?: string; kind: "public" | "private" | "im" | "mpim"; members?: string[]; bare?: true };
+export type SlackChannel = { name?: string; kind: "public" | "private" | "im" | "mpim"; members?: string[] };
 export type SlackPost = { channel: string; user: string; ts: string; text: string; threadTs?: string; unindexed?: true };
 
 const toolArgs: Record<string, Record<string, string | string[]>> = {
@@ -173,7 +173,7 @@ export function slackWorkspace() {
     const channel = channels[id] ?? { kind: "public", name: id.toLowerCase() };
     const direct = channel.kind === "im" || channel.kind === "mpim";
     const label = direct ? "DM" : `#${channel.name}`;
-    if (form === "read") return `Channel: ${channel.bare ? channel.name : label} (${id})`;
+    if (form === "read") return `Channel: ${label} (${id})`;
     return [`Channel: ${label} (ID: ${id})`, ...(direct && channel.members ? [`Participants: ${channel.members.map((member) => `${person(member).name} (ID: ${member})`).join(", ")}`] : [])].join("\n");
   };
   const permalinkOf = (post: SlackPost) => `https://example.slack.com/archives/${post.channel}/p${post.ts.replace(".", "")}${isReply(post) || repliesTo(post).length ? `?thread_ts=${post.threadTs ?? post.ts}&cid=${post.channel}` : ""}`;

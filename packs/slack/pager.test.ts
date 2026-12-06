@@ -1050,20 +1050,17 @@ test("an answer one read finds withdraws the page, and a lost sign-in on the oth
 });
 
 test.each([
-  ["an ignored name stops it before Haiku", "C9", [], 0, false],
-  ["its name reaches the page", "C1", [{ title: "Sam Example needs you in #team-checkout" }], undefined, false],
-  ["an ignored name read without its # stops it before Haiku", "C9", [], 0, true],
-  ["a name read without its # reaches the page", "C1", [{ title: "Sam Example needs you in #team-checkout" }], undefined, true],
-] as const)("a mention tracked before this change under its channel ID learns the channel's name at its checkpoint: %s", async (_, channel, pages, prompts, bare) => {
-  const run = await pagerAt(tuesday, { channels: bare ? { ...defaultChannels, C1: { kind: "public", name: "team-checkout", bare: true }, C9: { kind: "public", name: "github", bare: true } } : defaultChannels });
-  const message = await run.mention(channel);
+  ["a public one tracked before this change finishes unjudged", {}, [], 0, ["unnamed"]],
+  ["a private one is still judged", { private: true }, [{ title: "Sam Example needs you in a private conversation" }], 3, ["check", "paged"]],
+] as const)("a mention saved under its channel ID instead of a name: %s", async (_, fields, pages, prompts, kinds) => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1");
   mkdirSync(run.stateDir, { recursive: true });
-  writeFileSync(join(run.stateDir, "mention-pager.json"), JSON.stringify({ mentions: { [`${channel}:${message.ts}`]: { channel, ts: message.ts, user: sam, channelName: channel, done: [] } }, lastPage: {} }));
+  writeFileSync(join(run.stateDir, "mention-pager.json"), JSON.stringify({ mentions: { [`C1:${message.ts}`]: { channel: "C1", ts: message.ts, user: sam, channelName: "C1", done: [], ...fields } }, lastPage: {} }));
   run.haiku.answers("page", "page", "page");
   await run.checkAt(message, 5);
-  expect(run.pages()).toMatchObject(pages);
+  expect([run.pages(), run.haiku.calls(), run.kinds()]).toMatchObject([pages, prompts, kinds]);
   expect(run.pages()).toHaveLength(pages.length);
-  if (prompts !== undefined) expect(run.haiku.calls()).toBe(prompts);
 });
 
 test("while the Slack bridge is signed in as another account, the pager reads nothing and pages nothing, says so once, and keeps the search's place until the owner signs in again", async () => {

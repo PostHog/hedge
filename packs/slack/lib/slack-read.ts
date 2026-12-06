@@ -60,21 +60,19 @@ function messagesOf(body: string, what: string, form: "thread" | "channel"): Sai
   return said.map(({ lines, ...message }) => ({ ...(message as Said), text: lines.join("\n") }));
 }
 
-async function pages(slack: SlackCall, tool: string, args: Record<string, unknown>, read: (text: string) => { messages: Said[]; cursor?: string; label?: string }, most = Infinity) {
+async function pages(slack: SlackCall, tool: string, args: Record<string, unknown>, read: (text: string) => { messages: Said[]; cursor?: string }, most = Infinity) {
   const messages = new Map<string, Said>();
-  let label: string | undefined;
   const seen = new Set<string>();
   let cursor: string | undefined;
   for (let page = 0; page < most; page++) {
     const found = read((await slack.call(tool, { ...args, ...(cursor ? { cursor } : {}) })).text);
-    label ??= found.label;
     for (const message of found.messages) messages.set(message.ts, message);
-    if (!found.cursor) return { messages: [...messages.values()].sort((a, b) => Number(a.ts) - Number(b.ts)), complete: true, label };
+    if (!found.cursor) return { messages: [...messages.values()].sort((a, b) => Number(a.ts) - Number(b.ts)), complete: true };
     if (seen.has(found.cursor)) throw new SearchFailure(`Slack repeated a page of ${tool}.`);
     seen.add(found.cursor);
     cursor = found.cursor;
   }
-  return { messages: [...messages.values()].sort((a, b) => Number(a.ts) - Number(b.ts)), complete: false, label };
+  return { messages: [...messages.values()].sort((a, b) => Number(a.ts) - Number(b.ts)), complete: false };
 }
 
 function thread(text: string) {
@@ -84,7 +82,7 @@ function thread(text: string) {
 
 function channel(text: string) {
   const { body, cursor } = answerOf(text, "messages", "a channel read", /To view the next page, use cursor: `([^`]+)`/, channelEnd);
-  return { messages: messagesOf(body, "a channel read", "channel"), label: /^Channel: (.*) \([A-Z0-9]+\)$/m.exec(body)![1]!, ...(cursor ? { cursor } : {}) };
+  return { messages: messagesOf(body, "a channel read", "channel"), ...(cursor ? { cursor } : {}) };
 }
 
 function profileOf(text: string): Profile {

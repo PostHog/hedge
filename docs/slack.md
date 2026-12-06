@@ -155,9 +155,10 @@ first is seen only after the Slack trigger restarts.
    ID that does not start with `C`. The pager starts to track a new mention
    only after both searches worked, so it never judges a mention as public
    while the private search fails. It decides whether a mention is private
-   or ignored once, when it starts to track it. A mention tracked before
-   the pager used the search, under its channel ID, learns the channel's
-   name at its next checkpoint, with or without a leading `#`.
+   or ignored once, when it starts to track it. A public mention tracked
+   before the pager used the search, under its channel ID instead of a name,
+   finishes at its next checkpoint without a judgement or a page, and logs
+   `unnamed`.
 2. At 5, 15, and 30 minutes after the mention, the pager first looks for a
    post by you since the mention: with a search for your posts in the
    channel, among the channel's newest messages, and in its thread, in that

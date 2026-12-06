@@ -256,15 +256,10 @@ export function mentionPager(deps: PagerDeps): Pager {
   }
 
   async function checkAt(slack: SlackReads, mention: Tracked, checkpoint: number): Promise<Step> {
+    if (mention.channelName === mention.channel && !mention.private && !mention.pageTried) return record({ kind: "unnamed", ...about(mention) }), "finished";
     mention.author ??= await names.of(slack, mention.user);
     mention.permalink ??= permalinkOf(mention);
     change(mention, { author: mention.author, permalink: mention.permalink });
-    if (mention.channelName === mention.channel && !mention.pageTried) {
-      const { label } = await slack.channel(mention.channel, mention.ts, String(Math.ceil(deps.now() / 1000)), { limit: 1, most: 1 });
-      const name = label && label !== "DM" ? label.replace(/^#/, "") : "";
-      if (name) change(mention, { channelName: (mention.channelName = name) });
-      if (ignored(mention.channel, mention.channelName)) return record({ kind: "ignored", ...about(mention) }), "finished";
-    }
     const posted = await ownerAnswer(slack, mention);
     if (posted !== undefined) answered(mention, posted);
     if (mention.paged || posted !== undefined) return posted === undefined ? "next" : "finished";
