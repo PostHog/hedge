@@ -24,6 +24,7 @@ const repoForms = [
 ];
 const gitRef = /^(?!.*\.\.)(?!.*\/\/)\w[\w./-]*(?<![./])$/;
 
+const withoutStop = (text: string) => text.replace(/\.+$/, "");
 const isRepo = (text: string) => repoForms.some((form) => form.test(text));
 
 export function parseSourceFlag(text: string): SourceFlag {
@@ -80,11 +81,11 @@ export async function withStaging<T>(work: (dir: string) => Promise<T>): Promise
 export async function stageSources(flags: SourceFlag[], current: SourceRef[], dir: string): Promise<StagedSources> {
   const wanted = await Promise.all(flags.map((flag) => wantedRef(flag, current, dir)));
   const failed = wanted.flatMap((item) => ("error" in item ? [item.error] : []));
-  if (failed.length) throw new FlagError(`${failed.join("; ")}. Hedge changed nothing`);
+  if (failed.length) throw new FlagError(`${failed.map(withoutStop).join("; ")}. Hedge changed nothing`);
   const refs = wanted.flatMap((item) => ("ref" in item ? [item.ref] : []));
   const fetched = await Promise.all(refs.map((ref) => fetchSource(ref, dir)));
   const problems = fetched.flatMap((source) => ("error" in source ? [`${source.ref.name}: ${source.error}`] : source.packs.length ? [] : [`${source.ref.name}: ${source.ref.repo} at ${source.ref.ref} holds no packs`]));
-  if (problems.length) throw new FlagError(`${problems.join("; ")}. Hedge changed nothing`);
+  if (problems.length) throw new FlagError(`${problems.map(withoutStop).join("; ")}. Hedge changed nothing`);
   return {
     refs: [...current.map((saved) => refs.find((ref) => ref.name === saved.name) ?? saved), ...refs.filter((ref) => !current.some((saved) => saved.name === ref.name))],
     fetched: fetched.filter((source): source is AvailableSource => !("error" in source)),

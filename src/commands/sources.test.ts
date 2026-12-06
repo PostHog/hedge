@@ -213,6 +213,7 @@ describe("hedge packs --source", () => {
     expect(missing.code).toBe(2);
     expect(missing.output).toStartWith("hedge packs: broken: could not fetch main from ");
     expect(missing.output).toEndWith(". Hedge changed nothing");
+    expect(missing.output).not.toContain("..");
 
     const clashed = await hedge(home, "--source", `acme=${remote}@v2`, "--source", `dup=${clash}`);
     expect(clashed.code).toBe(2);
