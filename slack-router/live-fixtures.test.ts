@@ -16,21 +16,36 @@ const recorded = (name: string) => {
   return found;
 };
 const messageOf = (name: string) => recorded(name).body.message as Record<string, string>;
-const requiredArgs: Record<string, string[]> = {
-  "auth.test": [],
-  "reactions.get": ["channel", "timestamp"],
-  "reactions.add": ["channel", "timestamp", "name"],
-  "reactions.remove": ["channel", "timestamp", "name"],
-  "chat.postEphemeral": ["channel", "user", "text"],
-  "chat.postMessage": ["channel", "text"],
-  "views.publish": ["user_id", "view"],
-};
 
 const team = "T01TEAM0001";
 const owner = "U01USER0001";
 const ownDirect = "D01CHAN0001";
 const parentTs = messageOf("reactionsGetTopLevel").ts ?? "";
 const replyTs = messageOf("reactionsGetReply").ts ?? "";
+const reaction = (channel: string) => ({ channel, timestamp: parentTs, name: "eyes" });
+const ephemeralTo = (channel: string, user = owner) => ({ channel, user, text: "hi" });
+const requestOf: Record<string, Record<string, unknown>> = {
+  authTest: {},
+  reactionsGetTopLevel: { channel: ownDirect, timestamp: parentTs },
+  reactionsGetReply: { channel: ownDirect, timestamp: replyTs },
+  reactionsGetNotInChannel: { channel: "C01CHAN0002", timestamp: parentTs },
+  reactionsGetChannelNotFound: { channel: "C01CHAN0003", timestamp: parentTs },
+  reactionsGetMessageNotFound: { channel: "C01CHAN0001", timestamp: "1700000000.000900" },
+  reactionsAdd: reaction(ownDirect),
+  reactionsAddAlreadyReacted: reaction(ownDirect),
+  reactionsAddNotInChannel: reaction("C01CHAN0002"),
+  reactionsAddChannelNotFound: reaction("C01CHAN0003"),
+  reactionsRemove: reaction(ownDirect),
+  reactionsRemoveNoReaction: reaction(ownDirect),
+  chatPostEphemeral: ephemeralTo(ownDirect),
+  chatPostEphemeralNotInChannel: ephemeralTo("C01CHAN0002"),
+  chatPostEphemeralChannelNotFound: ephemeralTo("C01CHAN0009"),
+  chatPostEphemeralUserNotInChannel: ephemeralTo("C01CHAN0001", "U01USER0009"),
+  chatPostMessageDirect: { channel: owner, text: "hi" },
+  chatPostMessageThreaded: { channel: ownDirect, text: "hi", thread_ts: parentTs },
+  viewsPublish: { user_id: owner, view: { type: "home", blocks: [] } },
+};
+const formOf = (body: string) => Object.fromEntries([...new URLSearchParams(body)].map(([arg, value]) => [arg, arg === "view" ? JSON.parse(value) : value]));
 
 const folder = mkdtempSync(join(existsSync("/dev/shm") ? "/dev/shm" : tmpdir(), "slack-router-live-"));
 let databases = 0;
@@ -44,18 +59,6 @@ afterEach(async () => {
   for (const sql of opened.splice(0)) await sql.close();
 });
 
-const argsFor = (name: string, { method, body }: Recorded): Record<string, unknown> => {
-  const message = body.message as Record<string, string> | undefined;
-  const thread = message?.thread_ts ? { thread_ts: message.thread_ts } : {};
-  const reacted = { channel: message ? String(body.channel) : "C01CHAN0002", timestamp: message?.ts ?? parentTs };
-  if (method === "reactions.get") return reacted;
-  if (method === "reactions.add" || method === "reactions.remove") return { channel: ownDirect, timestamp: parentTs, name: "eyes" };
-  if (method === "chat.postEphemeral") return { channel: name === "chatPostEphemeral" ? ownDirect : "C01CHAN0002", user: owner, text: "hi" };
-  if (method === "chat.postMessage") return { channel: name === "chatPostMessageDirect" ? owner : ownDirect, text: "hi", ...thread };
-  if (method === "views.publish") return { user_id: owner, view: { type: "home", blocks: [] } };
-  return {};
-};
-
 describe("Slack's recorded answers", () => {
   test("read through the bot's Slack client as Slack meant them, and auth.test names the workspace", async () => {
     const server = Bun.serve({
@@ -64,11 +67,8 @@ describe("Slack's recorded answers", () => {
       async fetch(request) {
         const [, name = "", method = ""] = new URL(request.url).pathname.split("/");
         const found = answers[name];
-        const form = new URLSearchParams(await request.text());
-        const view = form.get("view");
-        const validView = view === null || (JSON.parse(view) as { type?: unknown; blocks?: unknown }).type === "home";
-        const matches = found !== undefined && Object.entries(argsFor(name, found)).every(([arg, value]) => form.get(arg) === (typeof value === "string" ? value : JSON.stringify(value)));
-        if (request.headers.get("authorization") !== `Bearer ${testBotToken}` || found?.method !== method || !validView || !matches || !requiredArgs[method]?.every((arg) => form.get(arg))) return new Response("", { status: 404 });
+        const matches = Bun.deepEquals(formOf(await request.text()), requestOf[name]);
+        if (request.headers.get("authorization") !== `Bearer ${testBotToken}` || found?.method !== method || !matches) return new Response("", { status: 404 });
         return new Response(JSON.stringify(found.body), { headers: { "content-type": "application/json; charset=utf-8" } });
       },
     });
@@ -76,7 +76,7 @@ describe("Slack's recorded answers", () => {
     const clientOf = (name: string) => slackBot(testBotToken, `http://127.0.0.1:${server.port}/${name}/`);
     const signal = new AbortController().signal;
     for (const [name, { method, body }] of Object.entries(answers)) {
-      const answer = await clientOf(name)(method, argsFor(name, { method, body }), signal);
+      const answer = await clientOf(name)(method, requestOf[name] ?? {}, signal);
       expect([name, answer]).toEqual([name, body.ok === true ? { ok: true, body } : { ok: false, error: String(body.error) }]);
     }
     expect(await botTeamOf(clientOf("authTest"), signal)).toBe(team);
@@ -141,6 +141,7 @@ describe("the router replays Slack's recorded answers", () => {
     const reply = await marked(one, hub, ownDirect, replyTs);
     answer(one, "reactionsGetReply", "chatPostMessageThreaded");
     expect(await write(hub, reply, { action: "post", text: "hi" })).toEqual({ ok: true });
+    expect(one.slackApi.callsOf("reactions.get").at(-1)?.args).toEqual({ channel: ownDirect, timestamp: replyTs });
     expect(lastDirect(one)).toMatchObject({ channel: ownDirect, thread_ts: parentTs });
   });
 
