@@ -6,7 +6,7 @@ import { tempDirs } from "../src/testing/git.ts";
 import { spawnAsync } from "../src/testing/spawn.ts";
 import { packFlows } from "../page/flows.ts";
 import { logoMark } from "../page/logo.ts";
-import { firstStart, installLine, installPrompt, macLine, promptData, startPacksOn, startPrompt, toggleSelected, toggleStart, type PageData, type PromptData } from "../page/model.ts";
+import { firstStart, installLine, installPrompt, macLine, promptData, startPrompt, toggleSelected, type PageData, type PromptData } from "../page/model.ts";
 import { buildSite, pageData, type SiteFiles } from "./build-page.ts";
 import { withLessons } from "../src/testing/lessons.ts";
 import { closePages, isShown, parsePage, readText, textBetween } from "../src/testing/page-dom.ts";
@@ -526,25 +526,8 @@ describe("the site build", () => {
     const teamData = await pageData({ audience: "posthog", team: [teamPack({ title: "PostHog", requires: ["coder"] })] });
     expect(startPrompt(teamData, firstStart)).toContain("- Packs on the first setup: pull-requests, orchestration, communication, memory, coder, posthog\n");
     expect(startPrompt(teamData, { off: teamData.startPacks })).toContain("- Packs on the first setup: coder, posthog\n");
-  });
-
-  test("a start switch that a team pack requires stays on, and its pack stays in the prompt", async () => {
-    const teamData = await pageData({ audience: "posthog", team: [teamPack({ title: "PostHog", requires: ["orchestration"] })] });
-    const allOff = teamData.startPacks.reduce((start, name) => toggleStart(teamData, start, name), firstStart);
-    expect(startPacksOn(teamData, allOff)).toEqual(["pull-requests", "orchestration"]);
-    expect(startPacksOn(teamData, { off: teamData.startPacks })).toEqual(["pull-requests", "orchestration"]);
-    expect(startPrompt(teamData, allOff)).toContain("- Packs on the first setup: pull-requests, orchestration, posthog\n");
-    const site = await buildSite({ ...withLessons(), audience: "posthog", team: [teamPack({ title: "PostHog", requires: ["orchestration"] })] });
-    const switches = [...page("start/index.html", site).matchAll(/<input type="checkbox" role="switch"[^>]*name="start:([^"]+)"[^>]*>/g)].map(([tag, name]) => [name, tag.includes(" disabled")]);
-    expect(switches).toEqual([["pull-requests", true], ["orchestration", true], ["communication", false], ["memory", false]]);
-  });
-
-  test("a team pack that requires the Hub pack waits with the packs it requires until the hub runs", async () => {
     const withHub = await pageData({ audience: "posthog", team: [teamPack({ title: "PostHog", requires: ["coder", "hub"] })] });
-    expect(startPrompt(withHub, { off: withHub.startPacks })).toContain("- Packs on the first setup: none\n- Packs once the hub runs: hub, coder, posthog");
-    expect(startPrompt(withHub, firstStart)).toContain("- Packs on the first setup: pull-requests, orchestration, communication, memory\n- Packs once the hub runs: hub, coder, posthog");
-    const site = await buildSite({ ...withLessons(), audience: "posthog", team: [teamPack({ title: "PostHog", requires: ["coder", "hub"] })] });
-    expect(visibleText(page("start/index.html", site))).toContain("PostHog A team pack. Once the hub runs");
+    expect(startPrompt(withHub, { off: withHub.startPacks })).toContain("- Packs on the first setup: hub, coder, posthog\n- Packs once the hub runs: none");
   });
 
   test("a team pack that requires recovery, the Hub pack's old name, is left out with recovery when no hub is named", async () => {

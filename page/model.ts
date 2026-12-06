@@ -84,9 +84,8 @@ export function toggleStart(data: PromptData, start: Start, name: string): Start
 }
 
 export function setupSplit(data: PromptData, start: Start) {
-  const waiting = data.teamPacks.filter((name) => requiresOf(data, name).some((required) => data.hubStartPacks.includes(required)));
-  const first = offPageFirst(data, [...startPacksOn(data, start), ...withRequired(data, data.teamPacks.filter((name) => !waiting.includes(name)))]);
-  return { first, later: offPageFirst(data, [...data.hubStartPacks, ...withRequired(data, waiting)]).filter((name) => !first.includes(name)) };
+  const first = offPageFirst(data, [...startPacksOn(data, start), ...withRequired(data, data.teamPacks)]);
+  return { first, later: inPageOrder(data, data.hubStartPacks).filter((name) => !first.includes(name)) };
 }
 
 export function startPrompt(data: PromptData, start: Start) {
