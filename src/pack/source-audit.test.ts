@@ -37,7 +37,7 @@ while [ -e "$dir/rule.$k" ]; do
     if [ -e "$dir/rule.$k.hang" ]; then (exec 3>"$dir/alive.$n"; echo $$ > "$dir/grandchild.$n"; exec sleep 30) & wait; fi
     if [ -e "$dir/rule.$k.flood" ]; then head -c "$(cat "$dir/rule.$k.flood")" /dev/zero | tr '\0' 'a'; exit 0; fi
     if [ -e "$dir/rule.$k.lockdir" ]; then chmod 0500 "$PWD/.."; fi
-    if [ -e "$dir/rule.$k.survivor" ]; then sleep 30 </dev/null >/dev/null 2>&1 & echo $! > "$dir/survivor.$n"; fi
+    if [ -e "$dir/rule.$k.survivor" ]; then (read -r _ < "$dir/ping.$n" && printf 'pong\n' > "$dir/pong.$n") </dev/null >/dev/null 2>&1 & echo $! > "$dir/survivor.$n"; fi
     if [ -e "$dir/rule.$k.exit" ]; then echo "API Error: 529 overloaded" >&2; exit "$(cat "$dir/rule.$k.exit")"; fi
     case " $* " in *" stream-json "*) [ -e "$dir/rule.$k.stream" ] && exec cat "$dir/rule.$k.stream" ;; esac
     exec cat "$dir/rule.$k"
@@ -225,13 +225,18 @@ describe("auditSource with Claude", () => {
 
   test("leaves a process in the completed child group alive when cancelled after completion, and does not report caller TimeoutError as auditor timeout", async () => {
     const claude = fakeClaude([{ reply: { ...answer("safe"), survivor: true } }]);
+    const ping = join(claude.dir, "ping.1");
+    const pong = join(claude.dir, "pong.1");
+    expect(await Bun.spawn(["mkfifo", ping, pong]).exited).toBe(0);
     const controller = new AbortController();
     expect((await auditSource(oneFile(), options(claude.bin, { signal: controller.signal }))).outcome).toBe("safe");
     const survivorPid = claude.survivor();
     try {
       controller.abort();
-      await Promise.resolve();
-      expect(() => process.kill(survivorPid, 0)).not.toThrow();
+      const probe = Bun.spawn(["sh", "-c", 'printf "go\\n" > "$1" && cat "$2"', "sh", ping, pong], { stdout: "pipe", stderr: "ignore", timeout: 5_000 });
+      const [reply, code] = await Promise.all([new Response(probe.stdout).text(), probe.exited]);
+      expect(code).toBe(0);
+      expect(reply.trim()).toBe("pong");
     } finally {
       try { process.kill(survivorPid, "SIGKILL"); } catch {}
     }
