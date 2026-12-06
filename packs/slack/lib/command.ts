@@ -14,7 +14,7 @@ import { followMinutes, handleTrigger, retryPending, syncFollowed, takeTurn, tri
 import { sharedSourceMode } from "./source-mode.ts";
 import { sharedLink, sharedSecret } from "./shared-link.ts";
 import { pairAgain, pairWithRouter, PairingEnded, routerAddress, type Pairing, type PairingEvent, type Refusal } from "./router-client.ts";
-import { codeFiles, type CodeFiles } from "./code-file.ts";
+import { codeFiles, sweepAttempts, type CodeFiles } from "./code-file.ts";
 import { tryLock } from "../../../src/lock.ts";
 import { bunScript } from "../../../src/runner/bun.ts";
 
@@ -44,6 +44,7 @@ export type SlackCommandDeps = {
   stop?: AbortSignal;
   pager?: PagerSettings;
   onHub: boolean;
+  exit?: (code: number) => void;
 };
 
 export const usage = "Usage: hedge slack-trigger manifest | setup | pair [--agent] | check | launch";
@@ -228,9 +229,9 @@ type PairingOutput = { report(event: PairingEvent & { codeFile?: string }): void
 const terminalOutput = (say: (line: string) => void): PairingOutput => ({
   intro: say,
   report(event) {
-    if (event.step === "retry") return say(`   ${event.reason}`);
+    if (event.step === "retry") return say(`   ${event.reason}${event.signInUrl ? ` ${event.signInUrl}` : ""}`);
     say(`1. Open this link and sign in to Slack as yourself before ${event.expiresAt}: ${event.signInUrl}`);
-    say(`2. The page shows ${event.hub} and six words. Type the words here.`);
+    say(`2. The page shows ${event.hub} and six words. Paste the words here.`);
   },
   paired: (team, user) => say(`Paired with ${user} in ${team}. Saved the shared app's token where only you can read it.`),
   failed: ({ cause, next }) => (say(`Pairing failed: ${cause}`), say(`Next: ${next}`)),
@@ -243,6 +244,9 @@ const agentOutput = (say: (line: string) => void, files?: CodeFiles): PairingOut
   failed: ({ cause, next }) => say(JSON.stringify({ step: "failed", reason: cause, next })),
 });
 
+const unprepared = (error: NodeJS.ErrnoException): Refusal => ({ cause: `Hedge could not prepare the pairing's folder${error.code ? ` (${error.code})` : ""}.`, next: "Check that you can write to ~/.local/state/hedge/slack, then run hedge slack-trigger pair again." });
+const unreadHandOver = "Hedge could not read the words that were handed over. Paste them again.";
+const handOverRule = "Hedge reads only a regular file of your own user, with one link and at most 4 KiB, moved into place with one rename.";
 const stopped: Refusal = { cause: "Stopped before the pairing finished.", next: pairAgain };
 
 async function pairSharedApp(deps: SlackCommandDeps, agent: boolean): Promise<number> {
@@ -253,32 +257,47 @@ async function pairSharedApp(deps: SlackCommandDeps, agent: boolean): Promise<nu
   if (!setting) return refuse({ cause: "slack.router has no value.", next: setRouter });
   const router = routerAddress(setting);
   if (!router) return refuse({ cause: "slack.router is not an https:// address without a user name, password, query or fragment.", next: setRouter });
-  const lock = tryLock(join(deps.stateDir, "pair.lock"));
+  let lock: ReturnType<typeof tryLock>;
+  try {
+    lock = tryLock(join(deps.stateDir, "pair.lock"));
+  } catch (error) {
+    return refuse(unprepared(error as NodeJS.ErrnoException));
+  }
   if (!lock) return refuse({ cause: "Another hedge slack-trigger pair runs on this hub.", next: "Let it finish, or stop it, then run hedge slack-trigger pair again." });
   let files: CodeFiles | undefined;
   try {
-    files = agent ? codeFiles(deps.stateDir, deps.sleep ?? Bun.sleep) : undefined;
+    sweepAttempts(deps.stateDir);
+    files = agent ? codeFiles(deps.stateDir, deps.sleep ?? Bun.sleep, (codeFile) => deps.print(JSON.stringify({ step: "retry", reason: unreadHandOver, handOver: handOverRule, codeFile }))) : undefined;
   } catch (error) {
     lock.release();
-    throw error;
+    return refuse(unprepared(error as NodeJS.ErrnoException));
   }
   const output = outputWith(files);
   const reader = files ? { read: files.read, close: files.close } : deps.readSecret ? { read: deps.readSecret, close: () => {} } : (deps.terminal ?? secretReader)();
-  const stop = () => (reader.close(), output.failed(stopped), lock.release(), process.exit(130));
+  let saving = false;
+  let signalled = false;
+  const stop = () => {
+    if (saving || signalled) return;
+    signalled = true;
+    reader.close();
+    output.failed(stopped);
+    (deps.exit ?? process.exit)(130);
+  };
   if (files) process.once("SIGTERM", stop).once("SIGINT", stop);
   output.intro(`Hedge pairs this hub with the shared Slack app at ${router.origin}, so the app passes your Slack marks to it.`);
   try {
     const paired = await pairWithRouter({ router, label: hostname(), report: output.report, readCode: () => reader.read("   The six words: ") });
     const checked = await checkedWithSlack(paired, deps);
     if ("cause" in checked) return output.failed(checked), 1;
+    saving = true;
     const saved = await deps.secrets.write(sharedSecret, `${JSON.stringify({ router: router.origin, ...paired, scopes: checked.scopes }, null, 2)}\n`).then(() => true as const, (error: NodeJS.ErrnoException) => error);
     if (saved !== true) return output.failed({ cause: `Hedge could not save the pairing${saved.code ? ` (${saved.code})` : ""}.`, next: "Check that you can write to ~/.config/hedge/secrets/slack, then run hedge slack-trigger pair again." }), 1;
     output.paired(paired.team, paired.user);
     return 0;
   } catch (error) {
-    if (error instanceof Interrupted) return output.failed(stopped), 130;
+    if (error instanceof Interrupted) return signalled || output.failed(stopped), 130;
     if (error instanceof PairingEnded) return output.failed({ cause: error.message, next: error.next }), 1;
-    throw error;
+    return output.failed({ cause: `Hedge stopped on an unexpected error: ${(error as Error).message}`, next: pairAgain }), 1;
   } finally {
     if (files) process.off("SIGTERM", stop).off("SIGINT", stop);
     reader.close();

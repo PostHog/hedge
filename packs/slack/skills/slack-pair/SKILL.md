@@ -13,68 +13,86 @@ line, a log, or the chat.
 ## 1. Start the pairing
 
 Run it on the hub: `hedge hub status` names this machine and the hub. On
-another machine, run each command below on the hub with `ssh <hub>`.
+another machine, run each command below on the hub with `ssh -T <hub>`.
 
-Start it in the background, with its output in a new private folder. The
-command prints the folder: write it in place of `<dir>` below.
+Start it in the background, in its own process group, with its output in a
+new private folder. The command prints the folder: write it in place of
+`<dir>` below. When it says that `hedge` is not found, as over `ssh`, use
+`~/.local/bin/hedge` in its place.
 
 ```sh
-dir="$(mktemp -d)"; echo "$dir"; (setsid hedge slack-trigger pair --agent > "$dir/out" 2> "$dir/err" < /dev/null & echo $! > "$dir/pid")
+dir="$(mktemp -d)"; echo "$dir"; (set -m; hedge slack-trigger pair --agent > "$dir/out" 2> "$dir/err" < /dev/null & echo $! > "$dir/pid")
 ```
 
 Each line of `<dir>/out` is one JSON object with a `step`. Wait for the next
-line in one call of at most 60 seconds, with `<read>` the number of lines you
-have read so far (0 at first):
+line, with `<read>` the number of lines you have read so far (0 at first).
+The wait ends after 60 seconds, or when the pairing has stopped:
 
 ```sh
-until [ "$(wc -l < '<dir>/out')" -gt <read> ]; do sleep 1; done; tail -n +$((<read> + 1)) '<dir>/out'
+timeout 60 sh -c 'until [ "$(wc -l < "$1/out")" -gt "$2" ] || ! kill -0 "$(cat "$1/pid")" 2>/dev/null; do sleep 1; done' _ '<dir>' <read>; tail -n +$((<read> + 1)) '<dir>/out'
 ```
 
-Handle each line as the section of its `step` says. When no line comes, read
-`<dir>/err`, stop the pairing as step 3 says, and tell the person what it
-says.
+Handle each new line as the section of its `step` says. When no line came
+and the pairing still runs, as while Hedge checks the token with Slack, wait
+again. When the pairing stopped without a line, read `<dir>/err`, tell the
+person what it says, and remove the folder.
+
+To stop the pairing, run `kill -TERM -- "-$(cat '<dir>/pid')"`, then wait
+for its `failed` line. A stopped pairing saves nothing.
 
 ## 2. `sign-in`: ask for the six words
 
-The line has `signInUrl`, `expiresAt`, `hub` and `codeFile`. Open a T3
-secret card with `request_secret`:
+The line has `signInUrl`, `expiresAt`, `hub` and `codeFile`. Use `codeFile`
+only when it holds nothing but letters, digits, `/`, `.`, `_` and `-`.
+Otherwise stop the pairing, and tell the person. Open a T3 secret card with
+`request_secret`:
 
 - `label`: `The six words from Slack's page`
 - `reason`: `Sign in to Slack with the button. The page then shows <hub> and six words: paste them here.`
 - `url`: the line's `signInUrl`
 - `delivery`: `file`
-- `timeoutMs`: the time left until `expiresAt`
+- `timeoutMs`: the time left until `expiresAt`. When less than 10 seconds
+  are left, open no card: stop the pairing instead.
 
 Put neither the link nor the words in the chat.
 
 ## 3. Hand the words over
 
-When the card gives you its file, move it into place in one rename, then
-delete the card's file. Hedge reads `codeFile` and deletes it.
+When the card gives you its file, move it into place in one rename. Delete
+the card's file only after the move worked. Hedge reads `codeFile` and
+deletes it.
 
 ```sh
-cat "<card file>" > "<codeFile>.part" && mv "<codeFile>.part" "<codeFile>"; rm -f "<card file>"
+cat "<card file>" > "<codeFile>.part" && mv "<codeFile>.part" "<codeFile>" && rm -f "<card file>"
 ```
 
 On another machine, send the file to the hub the same way:
 
 ```sh
-ssh <hub> "cat > '<codeFile>.part' && mv '<codeFile>.part' '<codeFile>'" < "<card file>"; rm -f "<card file>"
+ssh -T <hub> "cat > '<codeFile>.part' && mv '<codeFile>.part' '<codeFile>'" < "<card file>" && rm -f "<card file>"
 ```
 
-Then wait for the next line, as step 1 says.
+When the command fails, run it once more. When it fails again, delete the
+card's file, stop the pairing, and tell the person. Then wait for the next
+line, as step 1 says.
 
-When the person dismisses the card, or it times out, stop the pairing with
-`kill -TERM -- "-$(cat '<dir>/pid')"`, delete the card's file, and tell
-them. A stopped pairing writes a `failed` line and saves nothing.
+When the person dismisses the card, or it times out, first read any new
+lines, as step 1 says: the pairing may have ended while the card was open,
+such as when the router refused the Slack account. Report a `failed` line as
+step 5 says. Otherwise stop the pairing and tell the person.
 
 ## 4. `retry`: ask again
 
 The words did not pair. The line has `reason`, a new `codeFile`, and
 `triesLeft` when the router counted a try. Open a new card as in step 2,
-with `reason` from the line, and without `url`: the person already signed
-in, and the page with the words stays open. Then hand the words over as in
-step 3, to the new `codeFile`.
+with `reason` from the line. Give it `url` only when the line has
+`signInUrl`: the person has not finished the sign-in yet. Otherwise the page
+with the words stays open. Then hand the words over as in step 3, to the new
+`codeFile`.
+
+When the line has `handOver`, the words were not at fault: Hedge refused the
+file it found, for the rule that `handOver` names. Hand the next words over
+exactly as step 3 says.
 
 ## 5. `paired` or `failed`: report
 

@@ -256,7 +256,7 @@ hedge slack-trigger pair
 
 1. Open the link it shows, and sign in to Slack as yourself. The link lasts
    10 minutes.
-2. The page shows the hub's host name and six words. Type the words in the
+2. The page shows the hub's host name and six words. Paste the words in the
    terminal. The terminal does not show what you type, and Hedge sends only
    six words to the router. After five wrong tries, or when the sign-in fails
    or its time runs out, run `hedge slack-trigger pair` again. The prompt
@@ -280,7 +280,9 @@ standard output, and nothing else:
   file to put the six words in.
 - `{"step":"retry","reason":…,"codeFile":…}`: the words did not pair. A new
   `codeFile` takes the next words. `triesLeft` says how many tries the router
-  has left, when it counted one.
+  has left, when it counted one. `signInUrl` comes back when the Slack
+  sign-in has not finished. `handOver` names the rule a refused file broke:
+  the words were not at fault.
 - `{"step":"paired","team":…,"user":…}`: the hub is paired. It exits 0.
 - `{"step":"failed","reason":…,"next":…}`: the cause and the one next step.
   It exits 1, or 130 when it was stopped.
@@ -289,10 +291,11 @@ Put the words in `codeFile` with one rename in its folder, such as with
 `cat <file> > <codeFile>.part && mv <codeFile>.part <codeFile>`, so Hedge
 never reads half a file. Hedge makes the folder for each pairing, readable
 only by you, under `~/.local/state/hedge/slack/`. It reads only a plain file of
-yours of at most 4 KiB, never a link, deletes it, and removes the folder
-when the pairing ends. A pairing that was killed leaves its folder, and the
-next pairing removes it. SIGTERM and SIGINT stop the pairing, and it saves
-nothing.
+yours with one link and at most 4 KiB, never a symbolic link, deletes it,
+and removes the folder when the pairing ends. A pairing that was killed
+leaves its folder, and the next pairing removes it. SIGTERM and SIGINT stop
+the pairing and save nothing, unless they come while Hedge saves the
+pairing: then the save finishes, and Hedge reports what it saved.
 
 Before it shows the link, Hedge checks that the link asks Slack only for
 `reactions:read`, which lets the shared app read your reactions and the

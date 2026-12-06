@@ -10,13 +10,13 @@ body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding
 main { width: min(100%, 560px); display: grid; gap: 16px; padding: 28px; background: var(--surface); border: 2px solid var(--edge); border-radius: 22px; box-shadow: 0 8px 0 var(--shadow); }
 h1, p { margin: 0; }
 header { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 1.15rem; letter-spacing: -0.01em; }
-header svg { width: 36px; height: 36px; flex: none; }
+header svg { display: block; width: 36px; height: 36px; flex: none; }
 .eyebrow { font: 600 0.74rem/1.2 var(--f-mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); }
 h1 { font-size: clamp(1.8rem, 6vw, 2.4rem); line-height: 1.08; letter-spacing: -0.03em; }
 strong { font-weight: 700; }
 code { font-family: var(--f-mono); font-size: 0.88em; background: var(--sunk); padding: 0.05em 0.35em; border-radius: 4px; }
-#code { display: flex; flex-wrap: wrap; gap: 8px; padding: 16px; background: var(--sunk); border-radius: 14px; font: 600 1.25rem/1.2 var(--f-mono); user-select: all; -webkit-user-select: all; }
-#code span { padding: 6px 10px; background: var(--yellow); color: #151515; border: 2px solid #151515; border-radius: 8px; }
+#code { padding: 12px; word-spacing: 4px; background: var(--sunk); border-radius: 14px; font: 600 1.25rem/1.2 var(--f-mono); user-select: all; -webkit-user-select: all; }
+#code span { display: inline-block; margin: 4px 0; padding: 6px 10px; background: var(--yellow); color: #151515; border: 2px solid #151515; border-radius: 8px; }
 .warn { padding: 12px 14px; background: var(--warn-bg); color: var(--warn-fg); border-radius: 12px; font-size: 0.95rem; }
 .next { padding: 12px 14px; background: var(--sunk); border-radius: 12px; }
 `;
@@ -26,7 +26,7 @@ const headers = { "content-type": "text/html; charset=utf-8", "cache-control": "
 export const pairAgain = "Pair again: ask your agent to pair your hub, or run <code>hedge slack-trigger pair</code>.";
 
 function page(status: number, title: string, body: string) {
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>${title} · Hedge</title><style>${style}</style></head><body><main><header>${logoMark}<span>Hedge</span></header><p class="eyebrow">Slack sign-in</p><h1>${title}</h1>${body}</main></body></html>`;
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>${title} · Hedge</title><style>${style}</style></head><body><main><header><span aria-hidden="true">${logoMark}</span><span>Hedge</span></header><p class="eyebrow">Slack sign-in</p><h1>${title}</h1>${body}</main></body></html>`;
   return new Response(html, { status, headers });
 }
 

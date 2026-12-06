@@ -1,5 +1,24 @@
 export type SignInFailure = "declined" | "slackBusy" | "slackSlow" | "slackUnconfirmed" | "notAllowed" | "otherScopes" | "unsealable";
 
+export const codeTries = 5;
+
+export const signInFailures: Record<SignInFailure, { cause: string; remedy?: string }> = {
+  declined: { cause: "Slack did not sign you in: the sign-in was cancelled.", remedy: "Choose Allow on Slack's page this time." },
+  slackBusy: { cause: "Slack was too busy to finish the sign-in.", remedy: "Wait a minute." },
+  slackSlow: { cause: "Slack took too long to confirm the sign-in." },
+  slackUnconfirmed: { cause: "Slack did not confirm the sign-in to the router.", remedy: "When this happens twice, ask the router's operator to check the router's Slack app." },
+  notAllowed: { cause: "The Slack account you signed in with may not use the shared Hedge app.", remedy: "Ask the router's operator to add your Slack member ID, or sign in with an account that may use the app." },
+  otherScopes: { cause: "Slack granted the shared Hedge app other permissions than reading your reactions alone, so the router refused the sign-in.", remedy: "Remove the app from your Slack apps." },
+  unsealable: { cause: "The router could not seal your Slack token to this hub's key." },
+};
+
+export const isSignInFailure = (value: unknown): value is SignInFailure => typeof value === "string" && Object.hasOwn(signInFailures, value);
+
+export const failureRefusal = (failure: SignInFailure, pairAgain: string) => {
+  const { cause, remedy } = signInFailures[failure];
+  return { cause, next: remedy ? `${remedy} ${pairAgain}` : pairAgain };
+};
+
 export type SealedToken = { epk: string; iv: string; ciphertext: string };
 
 export type HubRegistration = { signingKey: string; encryptionKey: string; label: string };

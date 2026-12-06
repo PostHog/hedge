@@ -3,13 +3,12 @@ import type { Counts } from "./counts.ts";
 import { credentialClaims, fingerprintOf, issueCredential } from "./credential.ts";
 import { sharedUserScopes } from "./scopes.ts";
 import { sealToken } from "./seal.ts";
-import { sendFrame, toBase64Url, type FrameSocket, type HubRegistration, type SealedToken, type SignInFailure } from "./wire.ts";
+import { sendFrame, toBase64Url, type FrameSocket, type HubRegistration, type SealedToken, type SignInFailure, codeTries, failureRefusal } from "./wire.ts";
 import { isSameCode, pairingCode } from "./words.ts";
 import { codePage, failurePage, pairAgain, type Refusal } from "./page.ts";
 
 const registrationMs = 10 * 60_000;
 const pendingLimit = 100;
-const codeTries = 5;
 const exchangeTimeoutMs = 8_000;
 
 export type SlackAppConfig = { clientId: string; clientSecret: string; redirectUri: string; apiBase?: string };
@@ -29,18 +28,9 @@ const isSameScopeSet = (granted: string, wanted: string[]) => {
 
 export const isAllowed = (allow: Allowlist, person: { team: string; user: string }) => person.team === allow.team && allow.users.includes(person.user);
 
-const refusals = {
-  spentLink: { cause: "This sign-in link is no longer valid: it was used already, or its 10 minutes ran out.", next: pairAgain },
-  slackBusy: { cause: "Slack is busy and could not finish the sign-in.", next: `Wait a minute. ${pairAgain}` },
-  slackSlow: { cause: "Slack took too long to confirm the sign-in.", next: pairAgain },
-  slackUnconfirmed: { cause: "Slack did not confirm the sign-in.", next: `${pairAgain} When it fails again, ask the router's operator to check the router's Slack app.` },
-  notAllowed: { cause: "This Slack account may not use the shared Hedge app.", next: `Ask the router's operator to add your Slack member ID, or sign in with an account that may use the app. ${pairAgain}` },
-  otherScopes: { cause: "Slack granted the shared Hedge app other permissions than reading your reactions alone, so the router refused the sign-in.", next: `Remove the app from your Slack account's apps. ${pairAgain}` },
-  unsealable: { cause: "Hedge sent a key that the router cannot seal your Slack token to.", next: pairAgain },
-  declined: { cause: "Slack did not sign you in.", next: `Choose Allow on Slack's page this time. ${pairAgain}` },
-} satisfies Record<SignInFailure | "spentLink", Refusal>;
+const spentLink: Refusal = { cause: "This sign-in link is no longer valid: it was used already, or its 10 minutes ran out.", next: pairAgain };
 
-const spentLinkPage = () => failurePage(400, refusals.spentLink);
+const spentLinkPage = () => failurePage(400, spentLink);
 
 export function createPairing({ slackApp, allow, credentialKey, now, after, counts, nextGeneration }: PairingOptions) {
   const registrations = new Map<string, Registration>();
@@ -88,7 +78,7 @@ export function createPairing({ slackApp, allow, credentialKey, now, after, coun
   };
 
   type Refused = { outcome: SignInFailure; page: Response };
-  const refused = (outcome: SignInFailure, status: number): Refused => ({ outcome, page: failurePage(status, refusals[outcome]) });
+  const refused = (outcome: SignInFailure, status: number): Refused => ({ outcome, page: failurePage(status, failureRefusal(outcome, pairAgain)) });
 
   const signedInWith = async (registration: Registration, code: string): Promise<SignedIn | Refused> => {
     const grant = await exchangeFor(registration, code);

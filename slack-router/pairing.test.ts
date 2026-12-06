@@ -227,7 +227,7 @@ describe("the Slack callback", () => {
     const { page, code, shown } = await signIn(one, state, { team: person.team, user: "U0000000077" });
     expect(page.status).toBe(403);
     expect(code).toBe("");
-    expect(shown.text).toContain("This Slack account may not use the shared Hedge app.");
+    expect(shown.text).toContain("The Slack account you signed in with may not use the shared Hedge app.");
     expect(shown.next).toBe("Next: Ask the router's operator to add your Slack member ID, or sign in with an account that may use the app. Pair again: ask your agent to pair your hub, or run hedge slack-trigger pair.");
     expect(await hub.next()).toEqual({ type: "code-refused", triesLeft: 0, ended: "notAllowed" });
     expect((await hub.closed).code).toBe(1000);
@@ -239,7 +239,7 @@ describe("the Slack callback", () => {
     const approval = one.slackApi.approve(person.team, "U0000000077", ["reactions:read", "users:read", "files:read"]);
     const page = await callback(one, { code: approval.code, state });
     expect(page.status).toBe(403);
-    expect((await readPage(await page.text())).text).toContain("This Slack account may not use the shared Hedge app.");
+    expect((await readPage(await page.text())).text).toContain("The Slack account you signed in with may not use the shared Hedge app.");
   });
 
   test("a workspace outside the allowlist is refused", async () => {
@@ -303,7 +303,7 @@ describe("the Slack callback", () => {
     const shown = await readPage(await page.text());
     expect(shown.mark).toBe("Hedge");
     expect(shown.text).toContain("Sign-in failed");
-    expect(shown.text).toContain("Slack did not sign you in.");
+    expect(shown.text).toContain("Slack did not sign you in: the sign-in was cancelled.");
     expect(shown.next).toBe("Next: Choose Allow on Slack's page this time. Pair again: ask your agent to pair your hub, or run hedge slack-trigger pair.");
   });
 

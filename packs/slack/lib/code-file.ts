@@ -8,23 +8,28 @@ export type CodeFiles = { next(): string; read(): Promise<string>; close(): void
 const pollMs = 1_000;
 const largestFile = 4096;
 const attemptPrefix = "pair-";
+const refusedShape = Symbol("refused shape");
 
-export function codeFiles(stateDir: string, sleep: Sleep): CodeFiles {
+export function sweepAttempts(stateDir: string) {
   mkdirSync(stateDir, { recursive: true, mode: 0o700 });
   for (const entry of readdirSync(stateDir)) if (entry.startsWith(attemptPrefix)) rmSync(join(stateDir, entry), { recursive: true, force: true });
+}
+
+export function codeFiles(stateDir: string, sleep: Sleep, refused: (codeFile: string) => void): CodeFiles {
   const dir = mkdtempSync(join(stateDir, attemptPrefix));
   let asked = 0;
   let closed = false;
   const path = () => join(dir, `code-${asked}`);
+  const next = () => (asked += 1, path());
   return {
-    next: () => (asked += 1, path()),
+    next,
     async read() {
-      const wanted = path();
       for (;;) {
         if (closed) throw new Interrupted();
-        const text = readPlainFile(wanted);
-        if (text !== undefined) return text;
-        await sleep(pollMs);
+        const text = readPlainFile(path());
+        if (text === refusedShape) refused(next());
+        else if (text !== undefined) return text;
+        else await sleep(pollMs);
       }
     },
     close() {
@@ -34,23 +39,23 @@ export function codeFiles(stateDir: string, sleep: Sleep): CodeFiles {
   };
 }
 
-function readPlainFile(path: string): string | undefined {
+function readPlainFile(path: string): string | typeof refusedShape | undefined {
   let fd: number;
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    rmSync(path, { force: true });
-    return "";
+    rmSync(path, { recursive: true, force: true });
+    return refusedShape;
   }
   try {
     const shown = fstatSync(fd);
-    if (!shown.isFile() || shown.uid !== process.getuid?.() || shown.nlink !== 1 || shown.size > largestFile) return "";
+    if (!shown.isFile() || shown.uid !== process.getuid?.() || shown.nlink !== 1 || shown.size > largestFile) return refusedShape;
     const bytes = Buffer.alloc(largestFile + 1);
     const length = readSync(fd, bytes, 0, bytes.length, 0);
-    return length > largestFile ? "" : bytes.subarray(0, length).toString("utf8");
+    return length > largestFile ? refusedShape : bytes.subarray(0, length).toString("utf8");
   } finally {
     closeSync(fd);
-    rmSync(path, { force: true });
+    rmSync(path, { recursive: true, force: true });
   }
 }
