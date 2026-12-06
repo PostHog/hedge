@@ -499,7 +499,7 @@ describe("the hub's connection to the router, on", () => {
     await running;
 
     expect(log.lines.filter((line) => line.includes("shared")).map((line) => line.replace(/^\S+ /, ""))).toEqual([
-      "slack.sharedSource is on: the shared Slack app starts your threads, and this app only feeds the mention pager",
+      "slack.sharedSource is on: the shared Slack app starts your threads, and this app only keeps the trigger running",
       "slack.sharedSource is on, but Hedge did not check that the saved pairing's Slack token only reads: remove the shared app from your Slack apps, then run hedge slack-trigger pair on this hub, so the shared Slack app passes no marks to this hub",
     ]);
     expect(launched).toEqual([]);

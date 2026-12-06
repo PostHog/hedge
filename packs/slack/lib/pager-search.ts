@@ -1,12 +1,16 @@
 import type { Route } from "../../mcp-gateway/lib/route.ts";
 
 export type SlackMcp = () => Promise<Pick<Route, "call" | "close">>;
-export type Found = { channel: string; ts: string; private: boolean; author: string; label: string };
+export type Found = { channel: string; ts: string; threadTs?: string; private: boolean; author: string; label: string; permalink: string };
 type Hit = Found & { bot: boolean };
 type Page = { hits: Hit[]; cursor?: string };
 
 const searchTool = "slack_search_public_and_private";
 const kinds = [{ types: "public_channel", private: false }, { types: "private_channel,im,mpim", private: true }] as const;
+const fields: Array<[RegExp, "optional"?]> = [
+  [/^Channel: (.*) \(ID: ([A-Z0-9]+)\)$/], [/^Participants: .*$/, "optional"], [/^From: .*\(ID: ([A-Z0-9]+)\)( {1,2}\[BOT\])? ?$/], [/^Time: .+$/],
+  [/^Message_ts: (\d+\.\d+)$/], [/^Reply count: \d+$/, "optional"], [/^Permalink: \[link\]\((https:\/\/[^\s)]+)\)$/], [/^Text: ?.*$/],
+];
 
 export class SearchFailure extends Error {}
 
@@ -14,14 +18,26 @@ function unreadable(): never {
   throw new SearchFailure("Slack answered the mention search in a form the pager cannot read.");
 }
 
-function hitOf(block: string, fromPrivateSearch: boolean): Hit {
-  const channel = /^Channel: (.*) \(ID: ([A-Z0-9]+)\)$/m.exec(block);
-  const from = /^From: .*\(ID: ([A-Z0-9]+)\)(.*)$/m.exec(block);
-  const ts = /^Message_ts: (\d+\.\d+)$/m.exec(block)?.[1];
-  if (!channel || !from || !ts) unreadable();
+function hitOf(lines: string[], at: number, fromPrivateSearch: boolean): { hit: Hit; next: number } {
+  const found: RegExpExecArray[] = [];
+  for (const [pattern, optional] of fields) {
+    const match = pattern.exec(lines[at] ?? "");
+    if (match) at++;
+    else if (!optional) unreadable();
+    found.push(match!);
+  }
+  while (lines[at] === ">" || lines[at]?.startsWith("> ") || lines[at] === "") at++;
+  if (lines[at++] !== "---") unreadable();
+  while (lines[at] === "") at++;
+  const [channel, , from, , stamp, , link] = found as [RegExpExecArray, unknown, RegExpExecArray, unknown, RegExpExecArray, unknown, RegExpExecArray];
   const [, label, id] = channel as unknown as [string, string, string];
+  const ts = stamp[1]!;
+  const threadTs = new URL(link[1]!).searchParams.get("thread_ts") ?? undefined;
   const named = label.startsWith("#");
-  return { channel: id, ts, label: named ? label.slice(1) : "", author: from[1]!, bot: from[2]!.includes("[BOT]"), private: fromPrivateSearch || !named || !id.startsWith("C") };
+  return {
+    next: at,
+    hit: { channel: id, ts, ...(threadTs && threadTs !== ts ? { threadTs } : {}), permalink: link[1]!, label: named ? label.slice(1) : "", author: from[1]!, bot: !!from[2], private: fromPrivateSearch || !named || !id.startsWith("C") },
+  };
 }
 
 function pageOf(text: string, fromPrivateSearch: boolean): Page {
@@ -32,27 +48,33 @@ function pageOf(text: string, fromPrivateSearch: boolean): Page {
     unreadable();
   }
   if (typeof answer.results !== "string" || typeof answer.pagination_info !== "string") unreadable();
-  const blocks = answer.results.split(/^### Result \d+ of \d+$/m).slice(1);
-  const headings = [...answer.results.matchAll(/^### (.*)$/gm)].map(([, heading]) => heading);
-  const declared = Number(/^# Search Results for:.*\n\n## Messages \((\d+) results?\)\n/.exec(answer.results)?.[1] ?? 0);
-  const stamps = answer.results.match(/^Message_ts: /gm)?.length ?? 0;
-  if (!blocks.length && answer.results.replace(/^# Search Results for:.*\n/, "").trim() !== "No results found.") unreadable();
-  if (headings.length !== declared || stamps !== declared || headings.some((heading, at) => heading !== `Result ${at + 1} of ${declared}`)) unreadable();
+  const lines = answer.results.split("\n");
+  if (!lines[0]?.startsWith("# Search Results for:")) unreadable();
+  const hits: Hit[] = [];
+  let at = 1;
+  if (lines.slice(1).join("\n").trim() !== "No results found.") {
+    const declared = lines[1] === "" ? /^## Messages \((\d+) results?\)$/.exec(lines[2] ?? "")?.[1] : undefined;
+    if (declared === undefined) unreadable();
+    at = 3;
+    for (let result = 1; result <= Number(declared); result++) {
+      if (lines[at++] !== `### Result ${result} of ${declared}`) unreadable();
+      const { hit, next } = hitOf(lines, at, fromPrivateSearch);
+      hits.push(hit);
+      at = next;
+    }
+    if (lines.slice(at).some((line) => line !== "")) unreadable();
+  }
   const cursor = /cursor `([^`]+)`/.exec(answer.pagination_info)?.[1];
   if (!cursor && !answer.pagination_info.startsWith("End of results")) unreadable();
-  return { hits: blocks.map((block) => hitOf(block, fromPrivateSearch)), ...(cursor ? { cursor } : {}) };
+  return { hits, ...(cursor ? { cursor } : {}) };
 }
 
-async function search(slack: Pick<Route, "call">, ownerId: string, after: number, kind: (typeof kinds)[number]): Promise<Hit[]> {
+export async function searchPages(slack: Pick<Route, "call">, args: Record<string, unknown>, fromPrivateSearch: boolean): Promise<Hit[]> {
   const hits: Hit[] = [];
   const read = new Set<string>();
   let cursor: string | undefined;
   for (;;) {
-    const { text } = await slack.call(searchTool, {
-      filters: `mentions:<@${ownerId}>`, channel_types: kind.types, after: String(after), sort: "timestamp", limit: 20,
-      include_context: false, include_bots: false, ...(cursor ? { cursor } : {}),
-    });
-    const found = pageOf(text, kind.private);
+    const found = pageOf((await slack.call(searchTool, { ...args, ...(cursor ? { cursor } : {}) })).text, fromPrivateSearch);
     hits.push(...found.hits);
     if (!found.cursor) return hits;
     if (read.has(found.cursor)) throw new SearchFailure("Slack repeated a page of the mention search.");
@@ -61,18 +83,14 @@ async function search(slack: Pick<Route, "call">, ownerId: string, after: number
   }
 }
 
-export async function searchMentions(open: SlackMcp, ownerId: string, after: number, ignoredUsers: string[]): Promise<Map<string, Found>> {
-  const slack = await open();
-  try {
-    const found = new Map<string, Found>();
-    for (const kind of kinds) {
-      for (const { bot, ...hit } of await search(slack, ownerId, after, kind)) {
-        if (bot || hit.author === ownerId || ignoredUsers.includes(hit.author)) continue;
-        found.set(`${hit.channel}:${hit.ts}`, hit);
-      }
+export async function searchMentions(slack: Pick<Route, "call">, ownerId: string, after: number, ignoredUsers: string[]): Promise<Map<string, Found>> {
+  const found = new Map<string, Found>();
+  for (const kind of kinds) {
+    const args = { filters: `mentions:<@${ownerId}>`, channel_types: kind.types, after: String(after), sort: "timestamp", limit: 20, include_context: false, include_bots: false };
+    for (const { bot, ...hit } of await searchPages(slack, args, kind.private)) {
+      if (bot || hit.author === ownerId || ignoredUsers.includes(hit.author)) continue;
+      found.set(`${hit.channel}:${hit.ts}`, hit);
     }
-    return found;
-  } finally {
-    await slack.close();
   }
+  return found;
 }

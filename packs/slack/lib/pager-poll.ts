@@ -1,0 +1,52 @@
+import { mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { writePrivateFile } from "../../../src/files/private.ts";
+import { searchMentions, type Found } from "./pager-search.ts";
+import type { SlackCall } from "./slack-read.ts";
+
+export type PollDeps = {
+  ownerId: string; ignoredUsers: string[]; stateDir: string; now: () => number; keptFor: number;
+  polling: (now: number) => boolean; track: (found: Found[]) => void;
+};
+
+const pollEvery = 2 * 60_000;
+const overlap = 300;
+const coldStart = 900;
+
+export function mentionSearch(deps: PollDeps) {
+  const checkpointPath = join(deps.stateDir, "mention-pager-search.json");
+  let startedAt = -Infinity;
+  let running = false;
+
+  const nextFrom = (): number | undefined => {
+    try {
+      return (JSON.parse(readFileSync(checkpointPath, "utf8")) as { nextFrom?: number }).nextFrom;
+    } catch {
+      return undefined;
+    }
+  };
+
+  const keep = async (from: number) => {
+    mkdirSync(deps.stateDir, { recursive: true, mode: 0o700 });
+    await writePrivateFile(checkpointPath, `${JSON.stringify({ nextFrom: from })}\n`);
+  };
+
+  return async function poll(slack: SlackCall & { ready(): Promise<unknown> }): Promise<boolean> {
+    const now = deps.now();
+    if (running || now - startedAt < pollEvery || !deps.polling(now)) return false;
+    running = true;
+    startedAt = now;
+    try {
+      await slack.ready();
+      const nowSeconds = Math.floor(now / 1000);
+      const saved = nextFrom();
+      const after = Math.max(saved ?? nowSeconds - coldStart, Math.floor((now - deps.keptFor) / 1000));
+      if (saved === undefined) await keep(after);
+      deps.track([...(await searchMentions(slack, deps.ownerId, after, deps.ignoredUsers)).values()]);
+      await keep(nowSeconds - overlap);
+      return true;
+    } finally {
+      running = false;
+    }
+  };
+}

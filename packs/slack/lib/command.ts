@@ -159,24 +159,20 @@ function hedgePage(env: Env, run: Run): Page {
   };
 }
 
-async function slackMcpFor(deps: SlackCommandDeps, log: (line: string) => void, stop: AbortSignal): Promise<SlackMcp | undefined> {
-  const noKey = `this machine has no MCP gateway key. ${grantHint}`;
-  const client = () => readGatewayClient(deps.home, {}).catch(() => undefined);
-  if (!(await client())) return log(`mention pager: the mention search beside Socket Mode is off: ${noKey}`), undefined;
+function slackMcpFor(deps: SlackCommandDeps, stop: AbortSignal): SlackMcp {
   return async () => {
-    const reach = await client();
-    if (!reach) throw new SearchFailure(`The mention search cannot run: ${noKey}`);
+    const reach = await readGatewayClient(deps.home, {}).catch(() => undefined);
+    if (!reach) throw new SearchFailure(`This machine has no MCP gateway key. ${grantHint}`);
     return openRoute({ gateway: { url: reach.baseUrl.replace(/\/mcphub$/, ""), credential: reach.token }, fetch: deps.fetch ?? fetch, signal: stop }, "slack", "hedge-mention-pager");
   };
 }
 
-async function pagerFor(deps: SlackCommandDeps, trigger: TriggerDeps, run: Run, stop: AbortSignal): Promise<Pager | undefined> {
+function pagerFor(deps: SlackCommandDeps, trigger: TriggerDeps, run: Run, stop: AbortSignal): Pager | undefined {
   if (!deps.pager) return undefined;
   const problem = pagerSettingsProblem(deps.pager);
   if (problem) return trigger.log(`mention pager off: ${problem}`), undefined;
   trigger.log("mention pager on");
-  const slackMcp = await slackMcpFor(deps, trigger.log, stop);
-  return mentionPager({ ownerId: trigger.owner.slackUserId, settings: deps.pager, stateDir: deps.stateDir, home: deps.home, slack: trigger.slack, now: trigger.now, log: trigger.log, page: hedgePage(deps.env, run), ...(slackMcp ? { slackMcp } : {}) });
+  return mentionPager({ ownerId: trigger.owner.slackUserId, settings: deps.pager, stateDir: deps.stateDir, home: deps.home, slackMcp: slackMcpFor(deps, stop), now: trigger.now, log: trigger.log, page: hedgePage(deps.env, run) });
 }
 
 export async function listen(deps: SlackCommandDeps & { sharedSource: unknown }): Promise<void> {
@@ -194,10 +190,10 @@ export async function listen(deps: SlackCommandDeps & { sharedSource: unknown })
   const replaced = new AbortController();
   const stop = deps.stop ? AbortSignal.any([deps.stop, replaced.signal]) : replaced.signal;
   const trigger: TriggerDeps = { owner, now, log, slack: slackApi(userToken, deps.slackBase, deps.sleep), launch: launcher(deps, run), capture, share: handler?.share, statePath: triggerState(deps) };
-  if (!ownAppTriggers) log("slack.sharedSource is on: the shared Slack app starts your threads, and this app only feeds the mention pager");
+  if (!ownAppTriggers) log("slack.sharedSource is on: the shared Slack app starts your threads, and this app only keeps the trigger running");
   const frozen = !ownAppTriggers && owner.captureEmoji ? unownedFollows(trigger.statePath) : [];
   if (frozen.length) log(`${frozen.length === 1 ? "1 saved thread was" : `${frozen.length} saved threads were`} saved before saved threads named their owner, so ${frozen.length === 1 ? "it stops" : "they stop"} updating: react with :${owner.captureEmoji}: on ${frozen.length === 1 ? "it" : "each"} again to resume ${frozen.length === 1 ? "it" : "them"}: ${frozen.join(", ")}`);
-  const pager = await pagerFor(deps, trigger, run, stop);
+  const pager = pagerFor(deps, trigger, run, stop);
   const active = new Set<Promise<void>>();
   const track = (work: Promise<void>, failed: (error: unknown) => void) => {
     const tracked = work.catch(failed).finally(() => active.delete(tracked));
@@ -228,7 +224,6 @@ export async function listen(deps: SlackCommandDeps & { sharedSource: unknown })
       onEvent: (event) => {
         const found = ownAppTriggers ? triggerOf(event, owner) : undefined;
         if (found) track(handleTrigger(found, trigger), (error) => log(`${found.channel}:${found.ts}: failed: ${error}`));
-        if (pager) track(pager.onEvent(event), (error) => log(`mention pager: ${error}`));
       },
     });
   } finally {
