@@ -73,8 +73,10 @@ const usage = `Hedge: one setup for T3 Code, agents, and your workflows
                      On the hub, print a served service's credential for a node
   hedge triage [--note <text>] [--print | --save <file> | --send]
                      Show a report of this machine's setup, then send it to the Hedge maintainer
-  hedge explain packs [<pack>...] --profile <owner/repo> [--card]
-                     Explain packs and your profile as text, or as a card for the chat
+  hedge explain packs [<pack>...] [--card]
+  hedge explain profile [--profile <owner/repo>] [--card]
+  hedge explain pack <pack> [--card]
+                     Explain packs, your profile, or one pack as text, or as a card for the chat
   hedge <command>    Run a command that one of your packs ships`;
 
 const changes = { packs: packsCommand, settings: settingsCommand, set: setCommand };
@@ -100,7 +102,7 @@ export async function main(argv: string[], options: CliOptions): Promise<number>
     if (command === "credential") return await credential(rest, options);
     if (command === "setup") return await runSetup(rest, options);
     if (command === "triage") return await triage(rest, options);
-    if (command === "explain" && rest[0] === "packs") return await (await import("./commands/explain.ts")).explainCommand(rest, { engineRoot: options.engineRoot, color: colorTerminal(options), print: options.print });
+    if (command === "explain" && ["packs", "profile", "pack"].includes(rest[0]!)) return await (await import("./commands/explain.ts")).explainCommand(rest, { engineRoot: options.engineRoot, color: colorTerminal(options), print: options.print });
     return await runPackCommand(command, rest, options);
   } catch (error) {
     if (!(error instanceof Error)) throw error;

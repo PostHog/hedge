@@ -1220,53 +1220,54 @@ them only in text before another tool call. When the download fails, give
 the page link only.
 
 Then give the explainers that match their picks, one or two at each wait,
-in this order: **Hedge**, **Packs**, **Your profile**, **T3 Code**. Give
-each one as it is written, under its title, and give none twice. When the
-install ends before the explainers do, give the rest before Mac 5, and
-**Packs** before Mac 4. With no pick, show no lesson, and say only what the
+and give none twice. **Hedge** and **T3 Code** come first, while the
+install runs: give each as it is written below, under its title. **Packs**
+and **Your profile** come from `hedge`, so they wait until the install is
+done: **Packs** right after it, before Mac 4, and **Your profile** at the
+first wait of Mac 5. With no pick, show no lesson, and say only what the
 step does and whether it runs once.
 
 When they picked Packs, the pack explainers come next in the same queue,
-after the explainers above that they picked: for each pack the person
-picks, in the order of the step 6 table, the section "What this pack does
-for you" at the end of its setup note, as it is written, under the pack's
-name. Start them at the first wait after the pick, in Mac 5 or Linux 6,
-and give the ones left when setup ends before the hand over. For a hub pack picked in Linux 7, give its section while its
-`hedge packs` command runs. Send each one with `send_to_user`, or in the
-final message of your turn, as "While something runs" says for the video.
+one for each pack the person picks, in the order of the step 6 table. Start
+them at the first wait after the pick, in Mac 5 or Linux 6, and give the
+ones left when setup ends before the hand over. For a hub pack picked in
+Linux 7, give its explainer while its `hedge packs` command runs.
+
+Show each of these with its command, as "Show an explainer" says:
+
+- **Packs**: `hedge explain packs pull-requests orchestration communication memory guards integrations`,
+  with the packs of Mac 4.
+- **Your profile**: `hedge explain profile --profile <owner>/<repo>`, with
+  their profile when you know it, such as from the lookup in Mac 1 or from
+  the output of setup. Leave out `--profile` when you do not.
+- **A pack**: `hedge explain pack <pack>`, such as
+  `hedge explain pack memory`.
+
+#### Show an explainer
+
+Hedge makes each of these explainers in two forms from the same words: a
+card for the chat, and plain text for a terminal. In T3 Code, write the
+card to a file of its own, named after the explainer, and read the home
+folder:
+
+```sh
+export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; mkdir -p ~/.cache/hedge-setup && hedge explain pack memory --card > ~/.cache/hedge-setup/explain-pack-memory.html && echo "$HOME"
+```
+
+Then call T3's `html_preview` tool with the full path of the file, never
+with `~`. Then call `html_render` with the same path, the headline of the
+card as `title`, and the `contentHeight` that `html_preview` returned as
+`height`. The card shows in the chat, so do not repeat its words. When you
+have no such tools, or a call fails, run the same `hedge explain` command
+without `--card`, and send its text in a code block with `send_to_user`,
+or in the final message of your turn, as "While something runs" says for
+the video.
 
 #### Hedge: the setup around your agents
 
 Hedge is the setup around your agents. It installs their rules, skills and
 workflows on this Mac. So every thread starts the same way. With what you
 picked. Your agents run here, on this Mac. So they stop while it sleeps.
-
-#### Packs: ways of working you turn on
-
-A workflow is one way of working that agents follow. Such as a draft pull
-request for every fix. A pack is a set of workflows. You turn it on as a
-whole. Base is always on. Next, you pick the others:
-
-- **Quality gates.** Every change passes proof and a second-model review
-  before it merges.
-- **Orchestration.** Type /build and say what you want. Small work goes
-  straight to a pull request. Big work becomes a map of tickets.
-- **Communication.** Agents write in your voice, give short updates, and
-  share plans as links.
-- **Memory.** One private repo holds what your agents learn.
-- **Guards.** Hooks stop risky shell commands, such as a push past review.
-- **Integrations.** Claude Code and Codex get the GitHub, Context7, and
-  Convex plugins.
-
-Hub, Slack, Paging and the MCP gateway need an always-on Linux hub. You add
-them later. You can change your packs any time with `hedge packs`.
-
-#### Your profile: one private repo for your answers
-
-Your answers go to your profile. That is a private GitHub repo, named
-`<login>-hedge`. Setup makes it and pushes your answers there. This Mac
-reads it. So does every machine you add later. So they all get the same
-setup. To change something, open a thread in your profile and say what.
 
 #### T3 Code: threads, worktrees and the inbox
 
@@ -1410,6 +1411,14 @@ While it runs, teach as "Mac: while something runs" says: the lesson
 without a question, then the explainers they picked. Say "this machine"
 for "this Mac", and say that agents there keep working while the Mac
 sleeps.
+
+Show each explainer that comes from `hedge explain` as "Show an explainer"
+says, with `hedge explain` run on the machine, and the file written here,
+in the folder that the download of the lesson made:
+
+```sh
+ssh <ssh host> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge explain pack memory --card' > ~/.cache/hedge-setup/explain-pack-memory.html && echo "$HOME"
+```
 
 ### Linux 5. Pick the packs
 

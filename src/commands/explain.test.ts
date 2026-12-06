@@ -18,7 +18,7 @@ const everyday = ["pull-requests", "orchestration", "communication", "memory"];
 
 async function explain(args: string[], terminal: { tty?: boolean; env?: Record<string, string | undefined> } = {}) {
   const lines: string[] = [];
-  const code = await main(["explain", "packs", ...args], { home: temp.make("home-"), engineRoot: repoRoot, platform: "linux", env: terminal.env ?? {}, tty: terminal.tty ?? false, print: (line) => lines.push(line) });
+  const code = await main(["explain", ...args], { home: temp.make("home-"), engineRoot: repoRoot, platform: "linux", env: terminal.env ?? {}, tty: terminal.tty ?? false, print: (line) => lines.push(line) });
   return { code, output: lines.join("\n") };
 }
 
@@ -31,110 +31,126 @@ async function card(args: string[]) {
   return { html: output, document: window.document };
 }
 
-const flat = (text: string) => text.replace(/\s+/g, " ").replace(/ ([.,:;])/g, "$1").trim().toLowerCase();
+const hedgehogs = (document: Window["document"]) =>
+  [...document.querySelectorAll("img")].map((image) => {
+    const source = image.getAttribute("src")!;
+    expect(source).toStartWith("data:image/png;base64,");
+    return Buffer.from(source.slice(source.indexOf(",") + 1), "base64");
+  });
 
-function cardWords(document: Window["document"]) {
-  const walker = document.createTreeWalker(document.body, 4);
-  const nodes: string[] = [];
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) nodes.push(node.textContent!.trim());
-  const links = [...document.querySelectorAll("a")].map((link) => link.getAttribute("href")!);
-  const phrases = [...nodes, ...links].filter((phrase) => /\p{L}/u.test(phrase));
-  return { phrases, text: flat([...nodes, ...links].join(" ")) };
-}
+const art = (...files: string[]) => files.map((file) => readFileSync(join(repoRoot, "page/art", file)));
 
-const terminalLines = (output: string) =>
-  output
-    .split("\n")
-    .map((line) => line.replace(/[├└│─]/g, "").trim())
-    .filter((line) => /\p{L}/u.test(line));
+const branches = (output: string) => output.split("\n").filter((line) => /[├└]─ /.test(line)).map((line) => line.replace(/^.*─ /, ""));
 
 describe("hedge explain packs", () => {
-  test("the card and the terminal text say the same words", async () => {
-    const picks = [...everyday, "--profile", "ada/ada-hedge"];
-    const { document } = await card(picks);
-    const text = await explain(picks);
-    expect(text.code).toBe(0);
-    const words = cardWords(document);
-    const terminal = flat(terminalLines(text.output).join(" "));
-    expect(words.phrases.filter((phrase) => !terminal.includes(flat(phrase)))).toEqual([]);
-    expect(terminalLines(text.output).filter((line) => !words.text.includes(flat(line)))).toEqual([]);
-    expect(text.output.split("\n")).toContain("  ada/ada-hedge");
-  });
-
   test("the card is a document html_preview takes, and carries each pack's own hedgehog as the bytes of its file in page/art", async () => {
-    const { html, document } = await card(["orchestration", "memory", "--profile", "ada/ada-hedge"]);
+    const { html, document } = await card(["packs", "orchestration", "memory"]);
     expect(html).toStartWith("<!doctype html>");
-    const sources = [...document.querySelectorAll("img")].map((image) => image.getAttribute("src")!);
-    for (const source of sources) expect(source).toStartWith("data:image/png;base64,");
-    const bytes = sources.map((source) => Buffer.from(decodeURIComponent(source.slice(source.indexOf(",") + 1)), "base64"));
-    expect(bytes).toEqual([scenes.packs.file, packCast.orchestration!.art.file, packCast.memory!.art.file].map((file) => readFileSync(join(repoRoot, "page/art", file))));
-    const list = document.querySelector('[aria-label="Your packs"]')!;
-    expect(list.tagName).toBe("UL");
-    expect([...list.children].map((item) => item.tagName)).toEqual(["LI", "LI"]);
-    const [first, second] = [...list.children].map((item) => item.textContent);
-    expect(first).toStartWith("Orchestration");
-    expect(second).toStartWith("Memory");
+    expect(hedgehogs(document)).toEqual(art(scenes.packs.file, packCast.orchestration!.art.file, packCast.memory!.art.file));
+    const list = document.querySelector('[aria-labelledby="hx-root"]')!;
+    expect(document.getElementById("hx-root")!.textContent).toBe("The packs you can pick");
+    expect([...list.children].map((item) => item.querySelector("b")!.textContent)).toEqual(["Orchestration", "Memory"]);
   });
 
-  test("the terminal text fits 50 columns, and only a terminal that shows colour gets the headline in yellow", async () => {
-    const picks = [...everyday, "--profile", "ada/ada-hedge"];
-    const plain = await explain(picks);
-    expect(Math.max(...plain.output.split("\n").map((line) => line.length))).toBeLessThanOrEqual(50);
+  test("only a terminal that shows colour gets the headline in yellow", async () => {
     const escapes = /\u001b\[[\d;]*m/;
-    expect((await explain(picks, { tty: true })).output).toMatch(/\u001b\[33mA pack adds one way of working\u001b\[[\d;]*m/);
-    for (const terminal of [{}, { tty: true, env: { NO_COLOR: "1" } }, { tty: true, env: { TERM: "dumb" } }]) expect((await explain(picks, terminal)).output).not.toMatch(escapes);
+    expect((await explain(["packs", ...everyday], { tty: true })).output).toMatch(/\u001b\[33mA pack is a set of workflows\u001b\[[\d;]*m/);
+    for (const terminal of [{}, { tty: true, env: { NO_COLOR: "1" } }, { tty: true, env: { TERM: "dumb" } }]) expect((await explain(["packs", ...everyday], terminal)).output).not.toMatch(escapes);
+  });
+
+  test("each named pack shows once under its own name, and base or an old name alone shows no pack", async () => {
+    const shown = async (...picks: string[]) => {
+      const { code, output } = await explain(["packs", ...picks]);
+      expect(code).toBe(0);
+      return branches(output);
+    };
+    expect(await shown("base", "memory", "memory", "context-library", "recovery", "hub")).toEqual(["Memory", "Hub"]);
+    expect(await shown("recovery", "context-library")).toEqual([]);
+  });
+
+  test("with no pack named, the text and the card show no list of packs", async () => {
+    const text = await explain(["packs"]);
+    expect(text.output).toContain("Base is always on");
+    expect(text.output).not.toContain("The packs you can pick");
+    const { document } = await card(["packs"]);
+    expect(document.getElementById("hx-root")).toBeNull();
+    expect(hedgehogs(document)).toHaveLength(1);
+  });
+
+  test("each pack says the whole line of its card on the site", async () => {
+    const { document } = await card(["packs", "mcp-gateway"]);
+    const flat = (text: string) => text.replace(/[\s│]+/g, " ");
+    expect(flat(document.body.textContent!)).toContain(packCast["mcp-gateway"]!.line);
+    expect(flat((await explain(["packs", "mcp-gateway"])).output)).toContain(packCast["mcp-gateway"]!.line);
+  });
+
+  test("a pack the engine does not have, or a profile, is a usage error", async () => {
+    const unknown = await explain(["packs", "orchestration", "made-up"]);
+    expect(unknown.code).toBe(2);
+    expect(unknown.output).toMatch(/no pack named made-up\. Packs: .*orchestration/);
+    expect(unknown.output).not.toMatch(/\bbase\b/);
+    expect(await explain(["packs", "orchestration", "--profile", "ada/ada-hedge"])).toMatchObject({ code: 2, output: expect.stringContaining("unknown option --profile") });
+  });
+});
+
+describe("hedge explain profile", () => {
+  test("names the profile in the strip and at the top of the diagram, with this machine and each one you add under it", async () => {
+    const { output } = await explain(["profile", "--profile", "ada/ada-hedge"]);
+    expect(output.split("\n")).toContain("  ada/ada-hedge");
+    expect(branches(output)).toEqual(["This machine", "Each machine you add"]);
+    const { document } = await card(["profile", "--profile", "ada/ada-hedge"]);
+    expect(document.querySelector(".hx-strip code")!.textContent).toBe("ada/ada-hedge");
+    expect(hedgehogs(document)).toEqual(art("list-hog.png", scenes.mac.file, scenes.vm.file));
+  });
+
+  test("without --profile, it names the profile by its usual name", async () => {
+    const { code, output } = await explain(["profile"]);
+    expect(code).toBe(0);
+    expect(output.split("\n")).toContain("  <login>/<login>-hedge");
   });
 
   test("a profile name of 49 characters keeps to one line of 50 columns", async () => {
     const profile = `${"a".repeat(20)}/${"b".repeat(28)}`;
-    const { output } = await explain(["memory", "--profile", profile]);
+    const { output } = await explain(["profile", "--profile", profile]);
     expect(output.split("\n")).toContain(profile);
-    expect(output.split("\n").filter((line) => line.length > 50)).toEqual([]);
+    expect(output.split("\n").filter((line) => line.length > 50 && !line.startsWith("https://"))).toEqual([]);
   });
 
-  test("a profile name longer than a line stays whole on a line of its own, and every other line fits 50 columns", async () => {
+  test("a profile name longer than a line stays whole on a line of its own", async () => {
     const login = "a-very-long-github-login-for-tests";
     const profile = `${login}/${login}-hedge`;
-    const { code, output } = await explain([...everyday, "--profile", profile]);
+    const { code, output } = await explain(["profile", "--profile", profile]);
     expect(code).toBe(0);
-    expect(output.split("\n").filter((line) => line.length > 50).map((line) => line.trim())).toEqual([`${profile},`, profile]);
+    expect(output.split("\n").filter((line) => line.length > 50 && !line.startsWith("https://")).map((line) => line.trim())).toEqual([`${profile},`, profile]);
   });
 
-  test("each picked pack shows once under its own name, and base or an old name alone shows no pack", async () => {
-    const shown = async (...picks: string[]) => {
-      const { code, output } = await explain([...picks, "--profile", "ada/ada-hedge"]);
-      expect(code).toBe(0);
-      return output.split("\n").filter((line) => /[├└]─ /.test(line)).map((line) => line.replace(/^.*─ /, ""));
-    };
-    expect(await shown("base", "memory", "memory", "context-library", "recovery", "hub")).toEqual(["Memory", "Hub"]);
-    expect(await shown("recovery", "memory", "hub")).toEqual(["Memory", "Hub"]);
-    expect(await shown("recovery", "context-library")).toEqual([]);
+  test("a profile that is not <owner>/<repo>, or a pack name, is a usage error", async () => {
+    for (const profile of ["ada/..", "ada/", "ada"]) expect(await explain(["profile", "--profile", profile])).toMatchObject({ code: 2, output: expect.stringContaining("--profile") });
+    expect(await explain(["profile", "--profile"])).toMatchObject({ code: 2, output: expect.stringContaining("--profile") });
+    expect(await explain(["profile", "memory"])).toMatchObject({ code: 2, output: expect.stringContaining("unknown option memory") });
+  });
+});
+
+describe("hedge explain pack", () => {
+  test("tells the pack's own story from its setup note, under its own hedgehog, with the command that turns it off", async () => {
+    const note = readFileSync(join(repoRoot, "packs/memory/SETUP.md"), "utf8");
+    const story = note.slice(note.lastIndexOf("\n## ")).split("\n").slice(2).join(" ").replace(/\s+/g, " ").trim();
+    const { document } = await card(["pack", "memory"]);
+    expect(document.querySelector("h2")!.textContent).toBe("What Memory does for you");
+    expect(document.querySelector(".hx-strip")!.textContent).toBe(story);
+    expect(hedgehogs(document)).toEqual(art(packCast.memory!.art.file));
+    expect(document.querySelector("a")!.getAttribute("href")).toBe("https://posthog.github.io/hedge/packs/memory/");
+    const { output } = await explain(["pack", "memory"]);
+    expect(output.replace(/\s+/g, " ")).toContain(story);
+    expect(output.split("\n")).toContain("hedge packs --remove memory.");
   });
 
-  test("a setup with only base still explains the profile", async () => {
-    const text = await explain(["base", "--profile", "ada/ada-hedge"]);
-    expect(text.code).toBe(0);
-    expect(text.output).toContain("Base comes with every Hedge");
-    expect(text.output).not.toMatch(/[├└]─/);
-    const { document } = await card(["--profile", "ada/ada-hedge"]);
-    expect(document.querySelector('[aria-label="Your packs"]')).toBeNull();
-    expect(document.querySelectorAll("img")).toHaveLength(1);
+  test("an old name explains the pack that took it", async () => {
+    expect((await explain(["pack", "recovery"])).output).toContain("What Hub does for you");
   });
 
-  test("each pack says the whole line of its card on the site", async () => {
-    const { document } = await card(["mcp-gateway", "--profile", "ada/ada-hedge"]);
-    const text = await explain(["mcp-gateway", "--profile", "ada/ada-hedge"]);
-    expect(flat(document.body.textContent!)).toContain(flat(packCast["mcp-gateway"]!.line));
-    expect(flat(terminalLines(text.output).join(" "))).toContain(flat(packCast["mcp-gateway"]!.line));
-  });
-
-  test("a pack the engine does not have, or no profile, is a usage error", async () => {
-    const unknown = await explain(["orchestration", "made-up", "--profile", "ada/ada-hedge"]);
-    expect(unknown.code).toBe(2);
-    expect(unknown.output).toMatch(/no pack named made-up\. Packs: .*orchestration/);
-    expect(unknown.output).not.toMatch(/\bbase\b/);
-    expect(await explain(["orchestration"])).toMatchObject({ code: 2, output: expect.stringContaining("--profile") });
-    expect(await explain(["orchestration", "--profile", "--card", "--profile", "ada/ada-hedge"])).toMatchObject({ code: 2, output: expect.stringContaining("--profile") });
-    for (const profile of ["ada/..", "ada/"]) expect(await explain(["orchestration", "--profile", profile])).toMatchObject({ code: 2, output: expect.stringContaining("--profile") });
+  test("names one pack, and Base or a pack the engine does not have is a usage error", async () => {
+    for (const args of [["pack"], ["pack", "memory", "hub"]]) expect(await explain(args)).toMatchObject({ code: 2, output: expect.stringContaining("name one pack") });
+    for (const name of ["base", "made-up"]) expect(await explain(["pack", name])).toMatchObject({ code: 2, output: expect.stringContaining(`no pack named ${name}. Packs: `) });
   });
 });

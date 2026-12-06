@@ -115,7 +115,7 @@ A question a thread asks the person with the question tool: `AskUserQuestion` in
 _Avoid_: Prompt, popup, dialog
 
 **Explainer**:
-A short lesson that Hedge shows while a long step runs, such as "Packs and your profile". One set of words makes two forms: a card in the look of the Hedge site for the chat of T3 Code, and plain text for a terminal. `hedge explain` prints either form.
+A short lesson that Hedge shows while a long step runs: packs, the profile, or one pack. One set of words makes two forms: a card in the look of the Hedge site for the chat of T3 Code, and plain text for a terminal. `hedge explain` prints either form. The words of a pack's explainer are the section "What this pack does for you" at the end of its setup note.
 _Avoid_: Tooltip, tutorial, info box
 
 ## Decisions

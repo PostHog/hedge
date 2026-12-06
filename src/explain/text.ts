@@ -34,11 +34,11 @@ function wrap(words: string[], first = "", rest = first) {
   return [...lines, line];
 }
 
-function diagram(explainer: Explainer) {
+function diagram({ root, items }: NonNullable<Explainer["diagram"]>) {
   return [
-    ...wrap(plain(explainer.diagramRoot), explainer.diagramRoot.length + 2 > textWidth ? "" : "  "),
-    ...explainer.items.flatMap((item, index) => {
-      const last = index === explainer.items.length - 1;
+    ...wrap(plain(root), root.length + 2 > textWidth ? "" : "  "),
+    ...items.flatMap((item, index) => {
+      const last = index === items.length - 1;
       const indent = last ? "     " : "  │  ";
       return [...wrap(plain(item.title), `  ${last ? "└─" : "├─"} `, indent), ...wrap(plain(item.line), indent)];
     }),
@@ -47,6 +47,6 @@ function diagram(explainer: Explainer) {
 
 export function explainerText(explainer: Explainer, color: boolean) {
   const yellow = (line: string) => (color ? `\u001b[33m${line}\u001b[0m` : line);
-  const blocks = [[eyebrow(explainer)], wrap(plain(headline(explainer))).map(yellow), wrap(phrase(explainer.strip)), diagram(explainer), ...explainer.ticks.map((tick) => wrap(phrase(tick))), [explainer.link.label, explainer.link.url]];
+  const blocks = [[eyebrow(explainer)], wrap(plain(headline(explainer))).map(yellow), wrap(phrase(explainer.strip)), ...(explainer.diagram ? [diagram(explainer.diagram)] : []), ...explainer.ticks.map((tick) => wrap(phrase(tick))), [explainer.link.label, explainer.link.url]];
   return blocks.map((block) => block.join("\n")).join("\n\n");
 }
