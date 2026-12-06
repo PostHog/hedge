@@ -1,4 +1,5 @@
 import type { Counts } from "./counts.ts";
+import type { createHome } from "./home.ts";
 import { eventKey, type createRoutes, type Person } from "./routes.ts";
 import { isSignedBySlack } from "./slack-signature.ts";
 import type { MarkPlace } from "./store.ts";
@@ -7,7 +8,7 @@ export const slackEvents = { bot: ["app_mention"], user: ["reaction_added"] };
 const routedTypes = new Set([...slackEvents.bot, ...slackEvents.user]);
 const dedupeMs = 60 * 60_000;
 
-type EventsOptions = { signingSecret: string; team: string; now: () => number; monotonic: () => number; counts: Counts; routes: ReturnType<typeof createRoutes> };
+type EventsOptions = { signingSecret: string; team: string; now: () => number; monotonic: () => number; counts: Counts; routes: ReturnType<typeof createRoutes>; home: ReturnType<typeof createHome> };
 type Delivered = MarkPlace & { receivedAt: number };
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -29,7 +30,7 @@ function parseJson(body: string): unknown {
   }
 }
 
-export function createSlackEvents({ signingSecret, team: allowedTeam, now, monotonic, counts, routes }: EventsOptions) {
+export function createSlackEvents({ signingSecret, team: allowedTeam, now, monotonic, counts, routes, home }: EventsOptions) {
   const seen = new Map<string, number>();
   const delivered = new Map<string, Delivered>();
   const isOld = (receivedAt: number) => monotonic() - receivedAt >= dedupeMs;
@@ -55,7 +56,9 @@ export function createSlackEvents({ signingSecret, team: allowedTeam, now, monot
     if (isRetry) counts.add("retried");
     if (isDuplicate(id)) return counts.add("duplicates");
     counts.received(event.type);
+    if (event.type === "app_home_opened" && event.tab === "home" && isText(event.user)) home.opened({ team: allowedTeam, user: event.user });
     if (!routedTypes.has(event.type) || !isText(event.user)) return;
+    if (event.type === "app_mention" && isText(event.channel)) home.mentioned({ team: allowedTeam, user: event.user }, event.channel, isText(event.thread_ts) ? event.thread_ts : undefined);
     const place = placeOf(event);
     const kept = routes.deliver(event.user, { type: "event", id, team, event });
     if (kept && place) delivered.set(eventKey({ team, user: event.user }, id), { ...place, receivedAt: monotonic() });

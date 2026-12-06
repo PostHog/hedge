@@ -18,10 +18,11 @@ type Env = Record<string, string | undefined>;
 
 const isHttpsUrl = (value: string) => URL.parse(value)?.protocol === "https:";
 const isLoopbackHost = (host: string) => host === "localhost" || host === "[::1]" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host);
-const isSlackApiUrl = (value: string) => {
+const isLoopbackUrl = (value: string) => {
   const url = URL.parse(value);
-  return url?.protocol === "https:" || (url?.protocol === "http:" && isLoopbackHost(url.hostname));
+  return url?.protocol === "http:" && isLoopbackHost(url.hostname);
 };
+const proxySettings = ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"];
 const isHeaderName = (value: string) => /^[!#$%&'*+\-.^_`|~0-9a-z]+$/i.test(value);
 
 function readSettings(env: Env) {
@@ -41,7 +42,8 @@ function readSettings(env: Env) {
   const linkHosts = (env.HEDGE_ROUTER_ALLOWED_LINK_HOSTS ?? "").split(",").map((host) => host.trim().toLowerCase()).filter((host) => host !== "");
   if (!linkHosts.every(isDnsHostname)) return { problem: "HEDGE_ROUTER_ALLOWED_LINK_HOSTS must list DNS host names, separated by commas" };
   const slackBotApi = env.HEDGE_ROUTER_SLACK_API_URL?.trim().replace(/\/?$/, "/") || undefined;
-  if (slackBotApi && !isSlackApiUrl(slackBotApi)) return { problem: "HEDGE_ROUTER_SLACK_API_URL must be an https URL, or http to a loopback address" };
+  if (slackBotApi && !isLoopbackUrl(slackBotApi)) return { problem: "HEDGE_ROUTER_SLACK_API_URL is for tests only and must be http to a loopback address; leave it unset to call slack.com" };
+  if (slackBotApi && proxySettings.some((name) => env[name]?.trim())) return { problem: "HEDGE_ROUTER_SLACK_API_URL cannot go through a proxy: unset HTTP_PROXY and ALL_PROXY" };
   const clientAddressHeader = env.HEDGE_ROUTER_CLIENT_ADDRESS_HEADER?.trim() || undefined;
   if (clientAddressHeader && !isHeaderName(clientAddressHeader)) return { problem: "HEDGE_ROUTER_CLIENT_ADDRESS_HEADER must be a header name" };
   return {

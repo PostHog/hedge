@@ -3,7 +3,7 @@ import type { ServerWebSocket } from "bun";
 import { credentialClaims, fingerprintOf, isRenewalDue, issueCredential, readCredential, type CredentialClaims } from "./credential.ts";
 import { isAllowed, type Allowlist, type createPairing } from "./pairing.ts";
 import type { createRoutes, Person } from "./routes.ts";
-import { storeDeadlineMs, type After, type MarkPlace, type Store } from "./store.ts";
+import { storeDeadlineMs, type After, type Choice, type MarkPlace, type Store } from "./store.ts";
 import { fromBase64Url, parseHubFrame, sendFrame, toBase64Url, type HubRegistration, type HubToRouter, type WriteFrame } from "./wire.ts";
 import type { createWrites } from "./writes.ts";
 
@@ -31,6 +31,7 @@ type HubOptions = {
   store: Store;
   placeDeliveredTo: (person: Person, id: string) => MarkPlace | undefined;
   writes: ReturnType<typeof createWrites>;
+  allowVisibleReplies: boolean;
 };
 
 function p256PublicKey(spki: string) {
@@ -50,8 +51,9 @@ function signs(key: KeyObject, nonce: Uint8Array, signature: string) {
   }
 }
 
-export function createHubConnections({ credentialKey, allow, now, after, routes, pairing, store, placeDeliveredTo, writes }: HubOptions) {
+export function createHubConnections({ credentialKey, allow, now, after, routes, pairing, store, placeDeliveredTo, writes, allowVisibleReplies }: HubOptions) {
   const open = new Set<HubSocket>();
+  const tell = (socket: HubSocket, choice: Choice) => sendFrame(socket, { type: "permissions", permissions: { visibleReplies: allowVisibleReplies && choice.visibleReplies } });
 
   const end = (socket: HubSocket, type: "re-pair" | "superseded") => {
     sendFrame(socket, { type });
@@ -126,6 +128,7 @@ export function createHubConnections({ credentialKey, allow, now, after, routes,
     const greet = () => {
       socket.data.stage = { name: "ready", claims };
       sendFrame(socket, { type: "ready", claims: true, writes: true });
+      if (socket.data.writes) tell(socket, resumed);
       renewIfDue(socket);
     };
     const attached = routes.attach(claims, claims.generation, socket, greet);
@@ -165,6 +168,12 @@ export function createHubConnections({ credentialKey, allow, now, after, routes,
   };
 
   return {
+    permit(person: Person, choice: Choice) {
+      for (const socket of open) {
+        const { stage } = socket.data;
+        if (stage.name === "ready" && socket.data.writes && stage.claims.team === person.team && stage.claims.user === person.user && routes.isActive(person, socket)) tell(socket, choice);
+      }
+    },
     socketData: (): HubSocketData => ({ stage: { name: "hello" }, openedAt: now(), closed: false, writes: false, claiming: false, querying: false }),
     hasRoomForAnother() {
       refuseLateHandshakes();

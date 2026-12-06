@@ -38,6 +38,7 @@ async function restarted(one: TestRouter, databaseUrl: string) {
   return { one: again, hub };
 }
 
+const allowPosts = (database: SQL) => database`UPDATE user_settings SET visible_replies = 1`;
 const quiet = { unfurl_links: "false", unfurl_media: "false", link_names: "false", parse: "none" };
 const actions = [{ action: "react", emoji: "eyes" }, { action: "unreact", emoji: "eyes" }, { action: "ephemeral", parts: [{ text: "hi" }] }, { action: "post", text: "hi" }];
 const slackWrites = (one: TestRouter) => one.slackApi.botCalls.filter((call) => call.method !== "auth.test");
@@ -254,7 +255,7 @@ describe("ephemeral replies", () => {
     expect(slackWrites(one).map((call) => call.method)).toEqual([...Array.from({ length: 7 }, () => "reactions.get"), "chat.postEphemeral"]);
   });
 
-  test("links go only to allowed https hosts without credentials, keep their canonical form, and the parts stay within 50 and 2,000 characters", async () => {
+  test("links go only to allowed https hosts without credentials, keep their canonical form, and the parts stay within 50, 2,000 characters and 3,900 UTF-8 bytes", async () => {
     const { one, hub } = await setup({ linkHosts: ["hedge.example"] });
     const id = await marked(one, hub, appMention(person.team, person.user));
     for (const url of ["http://github.com/a", "https://evil.example/a", "https://user:pass@github.com/a", "https://github.com.evil.example/", "javascript:alert(1)", "https://github.com/a|<https://evil.example|x>"]) expect(await write(hub, id, { action: "ephemeral", parts: [{ url, label: "a" }] })).toEqual({ ok: false, code: "invalid" });
@@ -262,8 +263,10 @@ describe("ephemeral replies", () => {
     expect(await write(hub, id, { action: "ephemeral", parts: Array.from({ length: 51 }, () => ({ text: "a" })) })).toEqual({ ok: false, code: "invalid" });
     expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "&".repeat(401) }] })).toEqual({ ok: false, code: "invalid" });
     expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "&".repeat(400) }] })).toEqual({ ok: true });
+    expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "界".repeat(1_301) }] })).toEqual({ ok: false, code: "invalid" });
+    expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "界".repeat(1_300) }] })).toEqual({ ok: true });
     expect(await write(hub, id, { action: "ephemeral", parts: [{ url: "https://hedge.example/x", label: "ok" }, { url: "https://GitHub.com/a b", label: "x".repeat(200) }] })).toEqual({ ok: true });
-    expect(one.slackApi.callsOf("chat.postEphemeral").map((call) => call.args.text)).toEqual(["&amp;".repeat(400), `<https://hedge.example/x|ok><https://github.com/a%20b|${"x".repeat(200)}>`]);
+    expect(one.slackApi.callsOf("chat.postEphemeral").map((call) => call.args.text)).toEqual(["&amp;".repeat(400), "界".repeat(1_300), `<https://hedge.example/x|ok><https://github.com/a%20b|${"x".repeat(200)}>`]);
   });
 
   test("a channel the bot is not in gets the reply as a direct message with an invite hint, and a direct message channel gets it without one", async () => {
@@ -280,10 +283,25 @@ describe("ephemeral replies", () => {
     ]);
   });
 
+  test("a person no longer in the channel ends the mark at once: no direct message, later writes on it are denied, and its id cannot be claimed again", async () => {
+    const { one, hub, database } = await setup({ allowVisibleReplies: true });
+    await allowPosts(database);
+    const event = appMention(person.team, person.user);
+    const id = await marked(one, hub, event);
+    one.slackApi.answerBot("chat.postEphemeral", { ok: false, error: "user_not_in_channel" });
+    expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "hi" }] })).toEqual({ ok: false, code: "unavailable" });
+    for (const action of actions) expect(await write(hub, id, action)).toEqual({ ok: false, code: "denied" });
+    await one.slack.retry(event);
+    hub.claim(id);
+    expect(await hub.nextOf("claimed")).toMatchObject({ granted: false });
+    expect(slackWrites(one).map((call) => call.method)).toEqual(["chat.postEphemeral"]);
+    expect(await database`SELECT COUNT(*) AS count FROM marks WHERE id = ${id}`).toEqual([{ count: 1 }]);
+  });
+
   test("an ephemeral reply that Slack refuses for another reason is reported, and no direct message goes out", async () => {
     const { one, hub } = await setup();
     const id = await marked(one, hub, appMention(person.team, person.user));
-    one.slackApi.answerBot("chat.postEphemeral", { ok: false, error: "user_not_in_channel" });
+    one.slackApi.answerBot("chat.postEphemeral", { ok: false, error: "channel_is_archived" });
     expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "hi" }] })).toEqual({ ok: false, code: "unavailable" });
     one.slackApi.answerBot("chat.postEphemeral", { ok: false, error: "ratelimited" }, 429, { "retry-after": "3" });
     expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "hi" }] })).toEqual({ ok: false, code: "rate_limited", message: "Slack asked to wait 3 seconds" });
@@ -302,7 +320,7 @@ describe("ephemeral replies", () => {
   test("a direct message that Slack does not answer cleanly, or answers with an error after which it may have sent it, is reported as unknown", async () => {
     const { one, hub } = await setup();
     const id = await marked(one, hub, appMention(person.team, person.user));
-    for (const [status, body] of [[502, {}], [200, { ok: false, error: "internal_error" }], [200, { ok: false, error: "fatal_error" }]] as const) {
+    for (const [status, body] of [[502, {}], [200, { ok: false, error: "internal_error" }], [200, { ok: false, error: "fatal_error" }], [200, {}], [200, { ok: "true", channel: "D0000000001" }]] as const) {
       one.slackApi.answerBot("chat.postEphemeral", { ok: false, error: "not_in_channel" });
       one.slackApi.answerBot("chat.postMessage", body, status);
       expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "hi" }] })).toEqual({ ok: false, code: "unavailable", unknown: true, message: "Slack did not answer cleanly; check the thread before posting again" });
@@ -311,7 +329,6 @@ describe("ephemeral replies", () => {
 });
 
 describe("visible thread replies", () => {
-  const allowPosts = (database: SQL) => database`UPDATE user_settings SET visible_replies = 1`;
 
   test("a post needs both the workspace switch and the person's own opt-in, and without them Slack is not even asked for the thread", async () => {
     const off = await setup();
@@ -383,6 +400,16 @@ describe("visible thread replies", () => {
     expect(await write(hub, id, { action: "post", text: "hi" })).toEqual({ ok: false, code: "unavailable" });
     expect(one.slackApi.callsOf("chat.postMessage")).toHaveLength(4);
   });
+
+  test("a post that Slack answers with a 200 whose body has no true or false ok is reported as unknown", async () => {
+    const { one, hub, database } = await setup({ allowVisibleReplies: true });
+    await allowPosts(database);
+    const id = await marked(one, hub, appMention(person.team, person.user));
+    for (const body of [{}, { error: "internal_error" }, { ok: 1, ts: "1700000001.000200" }]) {
+      one.slackApi.answerBot("chat.postMessage", body);
+      expect(await write(hub, id, { action: "post", text: "hi" })).toMatchObject({ ok: false, code: "unavailable", unknown: true });
+    }
+  });
 });
 
 describe("limits and Slack's answers", () => {
@@ -397,17 +424,30 @@ describe("limits and Slack's answers", () => {
     expect(await write(hub, id, { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "unavailable" });
   });
 
-  test("a mark takes 10 feedback writes and a person 20 writes a minute, then rate_limited until the minute passes", async () => {
+  test("a mark takes 10 feedback writes and a person 20 writes a minute, counting refused ones, then rate_limited until the minute passes", async () => {
     const { one, hub } = await setup();
     const first = await marked(one, hub);
     for (let index = 0; index < 10; index += 1) expect(await write(hub, first, { action: "react", emoji: "eyes" })).toEqual({ ok: true });
     expect(await write(hub, first, { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "rate_limited" });
     const second = await marked(one, hub);
-    for (let index = 0; index < 10; index += 1) expect(await write(hub, second, { action: "react", emoji: "eyes" })).toEqual({ ok: true });
-    const third = await marked(one, hub);
-    expect(await write(hub, third, { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "rate_limited" });
+    for (let index = 0; index < 9; index += 1) expect(await write(hub, second, { action: "react", emoji: "eyes" })).toEqual({ ok: true });
+    expect(await write(hub, second, { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "rate_limited" });
     one.clock.advance(60_000);
-    expect(await write(hub, third, { action: "react", emoji: "eyes" })).toEqual({ ok: true });
+    expect(await write(hub, second, { action: "react", emoji: "eyes" })).toEqual({ ok: true });
+  });
+
+  test("a mark's quota starts when the mark is claimed, so writes refused before the claim neither use it nor end it early", async () => {
+    const { one, hub } = await setup();
+    const event = reactionAdded(person.team, person.user);
+    await one.slack.send(event);
+    await hub.nextOf("event");
+    expect(await write(hub, event.event_id, { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "denied" });
+    one.clock.advance(30 * 60_000);
+    hub.claim(event.event_id);
+    expect(await hub.nextOf("claimed")).toMatchObject({ granted: true });
+    for (let index = 0; index < 10; index += 1) expect(await write(hub, event.event_id, { action: "react", emoji: "eyes" })).toEqual({ ok: true });
+    one.clock.advance(24 * 60 * 60_000 + 45 * 60_000);
+    expect(await write(hub, event.event_id, { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "rate_limited" });
   });
 
   test("a mark takes 5 posts", async () => {

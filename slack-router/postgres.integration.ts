@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { SQL, type Socket } from "bun";
-import { reactionAdded } from "./fake-slack.ts";
+import { appMention, homeClick, homeOpened, reactionAdded } from "./fake-slack.ts";
+import { homeText } from "./home.ts";
 import { createCounts } from "./counts.ts";
 import { openStore } from "./store.ts";
 import { connectPairedHub, createHubKeys, credentialFor as credentialOf, pairThroughSlack, startTestRouter, TestHub, type TestRouter } from "./test-hub.ts";
@@ -744,6 +745,72 @@ describe("writes on Postgres", () => {
       expect(await writer.hub.nextOf("written")).toEqual({ type: "written", requestId: "fenced", ok: false, code: "denied" });
     });
     expect(one.slackApi.callsOf("reactions.add")).toEqual([]);
+  });
+});
+
+describe("the App Home on Postgres", () => {
+  const click = (one: TestRouter, value: string, actionTs: string) => one.slack.interact(homeClick(person.team, person.user, value, actionTs));
+  const stored = async () => (await admin`SELECT visible_replies, visible_replies_action_ts FROM user_settings WHERE user_id = ${person.user}`).map((row: { visible_replies: unknown; visible_replies_action_ts: unknown }) => [Number(row.visible_replies), Number(row.visible_replies_action_ts)]);
+
+  test("two clicks that wait on the same locked row end with the later action time, whichever commits first, and the hub hears only committed changes", async () => {
+    const one = await startTestRouter({ databaseUrl, allowVisibleReplies: true });
+    started.push(one);
+    const { hub, permissions } = await connectPairedHub(one, { ...person, writes: true });
+    expect(permissions).toEqual({ visibleReplies: false });
+    expect((await click(one, "on", "1700000001.000001")).status).toBe(200);
+    expect(await hub.nextOf("permissions")).toEqual({ type: "permissions", permissions: { visibleReplies: true } });
+    const answers = await lockedRow(lockSettings, async () => {
+      const later = click(one, "off", "1700000003.000001");
+      const earlier = click(one, "on", "1700000002.000001");
+      await waitForLock(2);
+      return [later, earlier];
+    });
+    expect((await Promise.all(answers)).map((answer) => answer.status)).toEqual([200, 200]);
+    expect(await stored()).toEqual([[0, 1_700_000_003_000_001]]);
+    expect(await hub.nextOf("permissions")).toEqual({ type: "permissions", permissions: { visibleReplies: false } });
+    await one.slack.send(reactionAdded(person.team, person.user));
+    expect((await hub.next()).type).toBe("event");
+    const held = one.slackApi.holdBot("views.publish");
+    await one.slack.send(homeOpened(person.team, person.user));
+    await held.callArrived;
+    held.release();
+    const view = JSON.parse(one.slackApi.callsOf("views.publish").at(-1)?.args.view ?? "{}");
+    expect(view.blocks.map((block: { text: { text: string } }) => block.text.text)).toEqual([homeText.connected, `${homeText.visibleReplies}\nVisible replies are off.`]);
+  });
+
+  test("a click whose update waits past 5 seconds on a locked row answers 500 and is not reported as stored", async () => {
+    const one = await startTestRouter({ databaseUrl, allowVisibleReplies: true });
+    started.push(one);
+    const { hub } = await connectPairedHub(one, { ...person, writes: true });
+    await lockedRow(lockSettings, async () => {
+      const answer = click(one, "on", "1700000001.000001");
+      await waitForLock();
+      one.clock.advance(5_000);
+      expect((await answer).status).toBe(500);
+    });
+    await one.slack.send(reactionAdded(person.team, person.user));
+    expect((await hub.next()).type).toBe("event");
+  });
+
+  test("a reply to a person no longer in the channel ends the mark in place, so the mark's id stays taken and later writes are denied", async () => {
+    const one = await startTestRouter({ databaseUrl, allowVisibleReplies: true });
+    started.push(one);
+    const writer = await connectPairedHub(one, { ...person, writes: true });
+    await admin`UPDATE user_settings SET visible_replies = 1 WHERE user_id = ${person.user}`;
+    const event = appMention(person.team, person.user);
+    await one.slack.send(event);
+    await writer.hub.nextOf("event");
+    writer.hub.claim(event.event_id);
+    expect(await writer.hub.nextOf("claimed")).toMatchObject({ granted: true });
+    one.slackApi.answerBot("chat.postEphemeral", { ok: false, error: "user_not_in_channel" });
+    writer.hub.send({ type: "write", requestId: "gone", id: event.event_id, action: "ephemeral", parts: [{ text: "hi" }] });
+    expect(await writer.hub.nextOf("written")).toEqual({ type: "written", requestId: "gone", ok: false, code: "unavailable" });
+    expect((await admin`SELECT expires_at FROM marks WHERE id = ${event.event_id}`).map((row: { expires_at: unknown }) => Number(row.expires_at))).toEqual([one.clock.now()]);
+    writer.hub.send({ type: "write", requestId: "after", id: event.event_id, action: "post", text: "hi" });
+    expect(await writer.hub.nextOf("written")).toEqual({ type: "written", requestId: "after", ok: false, code: "denied" });
+    writer.hub.claim(event.event_id);
+    expect(await writer.hub.nextOf("claimed")).toMatchObject({ granted: false });
+    expect(one.slackApi.callsOf("chat.postMessage")).toEqual([]);
   });
 });
 

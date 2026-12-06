@@ -30,6 +30,7 @@ export type BotReaction = (typeof botReactions)[number];
 export type WriteAction = { action: "react"; emoji: BotReaction } | { action: "unreact"; emoji: BotReaction } | { action: "ephemeral"; parts: EphemeralPart[] } | { action: "post"; text: string };
 export type WriteErrorCode = "denied" | "not_in_channel" | "rate_limited" | "invalid" | "unavailable";
 export type WriteFrame = { type: "write"; requestId: string; id: string; write?: WriteAction };
+export type UserPermissions = { visibleReplies: boolean };
 export type Written = { ok: true } | { ok: false; code: WriteErrorCode; message?: string; unknown?: true };
 
 export type HubToRouter =
@@ -50,6 +51,7 @@ export type RouterToHub =
   | { type: "renewed"; credential: string }
   | { type: "event"; id: string; team: string; event: Record<string, unknown> }
   | { type: "claimed"; id: string; granted: boolean; retryable?: true }
+  | { type: "permissions"; permissions: UserPermissions }
   | ({ type: "written"; requestId: string } & Written)
   | { type: "re-pair" }
   | { type: "superseded" };

@@ -117,8 +117,9 @@ describe("the start command", () => {
     for (const hosts of ["hedge.example,https://evil.example", "hedge.example/path", "user@hedge.example", "hedge_box.example", "-hedge.example", "hedge..example", "hedge.example:443", `${"a".repeat(64)}.example`]) expect(await refusal({ ...settings, HEDGE_ROUTER_ALLOWED_LINK_HOSTS: hosts })).toBe("slack-router: HEDGE_ROUTER_ALLOWED_LINK_HOSTS must list DNS host names, separated by commas\n");
   });
 
-  test("sends the bot token only over https, or over http to a loopback address", async () => {
-    for (const url of ["http://slack.example/api/", "ftp://127.0.0.1/api/", "http://8.8.8.8/api/", "http://10.0.0.5/api/", "http://192.168.1.2/api/", "http://172.17.0.1/api/"]) expect(await refusal({ ...settings, HEDGE_ROUTER_SLACK_API_URL: url })).toBe("slack-router: HEDGE_ROUTER_SLACK_API_URL must be an https URL, or http to a loopback address\n");
+  test("sends the bot token to another API URL only over http to a loopback address that no proxy stands in front of", async () => {
+    for (const url of ["https://slack.example/api/", "https://slack.com.evil.example/api/", "https://127.0.0.1/api/", "http://slack.example/api/", "ftp://127.0.0.1/api/", "http://8.8.8.8/api/", "http://10.0.0.5/api/", "http://192.168.1.2/api/", "http://172.17.0.1/api/"]) expect(await refusal({ ...settings, HEDGE_ROUTER_SLACK_API_URL: url })).toBe("slack-router: HEDGE_ROUTER_SLACK_API_URL is for tests only and must be http to a loopback address; leave it unset to call slack.com\n");
+    for (const proxy of ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"]) expect(await refusal({ ...settings, [proxy]: "http://127.0.0.1:9/" })).toBe("slack-router: HEDGE_ROUTER_SLACK_API_URL cannot go through a proxy: unset HTTP_PROXY and ALL_PROXY\n");
     await listening({ ...settings, HEDGE_ROUTER_SLACK_API_URL: slackApi.apiBase.href.replace("127.0.0.1", "localhost") });
   });
 

@@ -186,7 +186,8 @@ export async function connectPairedHub(router: TestRouter, person: { team: strin
   const credential = credentialFor(router, person, keys);
   const hub = await TestHub.connect(router.router.url, keys);
   const first = await hub.reconnect(credential, { writes: person.writes });
-  return { hub, credential, first };
+  const permissions = person.writes && first.type === "ready" ? (await hub.nextOf("permissions")).permissions : undefined;
+  return { hub, credential, first, permissions };
 }
 
 export async function pairThroughSlack(router: TestRouter, person: { team: string; user: string }) {

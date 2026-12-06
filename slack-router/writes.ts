@@ -2,7 +2,7 @@ import type { Counts } from "./counts.ts";
 import { eventKey, type createRoutes, type Person } from "./routes.ts";
 import type { SlackAnswer, SlackCall } from "./slack-api.ts";
 import { renderEphemeral, renderPost } from "./slack-text.ts";
-import { markLifetimeMs, type After, type Store, type WriteMark } from "./store.ts";
+import { type After, type Store, type WriteMark } from "./store.ts";
 import type { BotReaction, FrameSocket, WriteAction, WriteFrame, Written } from "./wire.ts";
 
 export const writeBudgetMs = 12_000;
@@ -14,7 +14,8 @@ const minute = 60_000;
 const ok: Written = { ok: true };
 const denied: Failure = { ok: false, code: "denied" };
 const unavailable: Failure = { ok: false, code: "unavailable" };
-const quiet = { unfurl_links: false, unfurl_media: false, link_names: false, parse: "none" };
+const rateLimited: Failure = { ok: false, code: "rate_limited" };
+export const quiet = { unfurl_links: false, unfurl_media: false, link_names: false, parse: "none" };
 const maybeSent = new Set(["ambiguous", "internal_error", "fatal_error"]);
 
 type Writer = Person & { generation: number };
@@ -58,7 +59,7 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
   const running = new Map<FrameSocket, number>();
   let runningInApp = 0;
   const recent = new Map<string, number[]>();
-  const perMark = new Map<string, { feedback: number; posts: number; since: number }>();
+  const perMark = new Map<string, { feedback: number; posts: number; expiresAt: number }>();
   const resolving = new Map<string, Promise<Thread>>();
 
   const isLive = (socket: FrameSocket, writer: Writer) => routes.isActive(writer, socket) && !routes.isFenced(writer);
@@ -69,15 +70,11 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     return text === undefined || !write ? undefined : { action: write.action, text };
   };
 
-  const admit = (socket: FrameSocket, writer: Writer, id: string, isPost: boolean) => {
+  const admit = (socket: FrameSocket, writer: Writer) => {
     const personKey = eventKey(writer, "");
-    const markKey = eventKey(writer, id);
     const times = (recent.get(personKey) ?? []).filter((time) => monotonic() - time < minute);
-    const mark = perMark.get(markKey) ?? { feedback: 0, posts: 0, since: monotonic() };
-    const full = (running.get(socket) ?? 0) >= writeLimits.perSocket || runningInApp >= writeLimits.app || times.length >= writeLimits.perPersonPerMinute;
-    if (full || (isPost ? mark.posts >= writeLimits.postsPerMark : mark.feedback >= writeLimits.feedbackPerMark)) return undefined;
+    if ((running.get(socket) ?? 0) >= writeLimits.perSocket || runningInApp >= writeLimits.app || times.length >= writeLimits.perPersonPerMinute) return undefined;
     recent.set(personKey, [...times, monotonic()]);
-    perMark.set(markKey, isPost ? { ...mark, posts: mark.posts + 1 } : { ...mark, feedback: mark.feedback + 1 });
     running.set(socket, (running.get(socket) ?? 0) + 1);
     runningInApp += 1;
     return () => {
@@ -86,6 +83,14 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
       if (left > 0) running.set(socket, left);
       else running.delete(socket);
     };
+  };
+
+  const charge = (writer: Writer, id: string, mark: WriteMark, isPost: boolean) => {
+    const key = eventKey(writer, id);
+    const used = perMark.get(key) ?? { feedback: 0, posts: 0, expiresAt: mark.expiresAt };
+    if (isPost ? used.posts >= writeLimits.postsPerMark : used.feedback >= writeLimits.feedbackPerMark) return false;
+    perMark.set(key, isPost ? { ...used, posts: used.posts + 1 } : { ...used, feedback: used.feedback + 1 });
+    return true;
   };
 
   const lookUpThread = async (writer: Writer, id: string, mark: WriteMark, signal: AbortSignal): Promise<Thread> => {
@@ -105,11 +110,12 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     return within(signal, pending);
   };
 
-  const ephemeral = async (writer: Writer, mark: WriteMark, thread: Thread, text: string, signal: AbortSignal, live: Live): Promise<Written> => {
+  const ephemeral = async (writer: Writer, id: string, mark: WriteMark, thread: Thread, text: string, signal: AbortSignal, live: Live): Promise<Written> => {
     if (typeof thread !== "string" && thread.code !== "not_in_channel") return thread;
     if (typeof thread === "string") {
       const answer = await slack("chat.postEphemeral", { channel: mark.channel, user: writer.user, text, ...(thread ? { thread_ts: thread } : {}), ...quiet }, signal);
       if (answer.ok) return ok;
+      if (answer.error === "user_not_in_channel") await within(signal, store.answered(store.expireMark(writer, id))).catch(() => undefined);
       if (!isNotInChannel(answer)) return failureOf(answer);
     }
     if (!live(mark)) return denied;
@@ -134,6 +140,7 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     const live: Live = (mark) => isLive(socket, writer) && now() < mark.expiresAt;
     const mark = await within(signal, store.answered(store.writeMark(writer, writer.generation, id)));
     if (!mark || !live(mark)) return denied;
+    if (!charge(writer, id, mark, prepared.action === "post")) return rateLimited;
     if ("emoji" in prepared) {
       const answer = await slack(prepared.action === "react" ? "reactions.add" : "reactions.remove", { channel: mark.channel, timestamp: mark.ts, name: prepared.emoji }, signal);
       return answer.ok || answer.error === (prepared.action === "react" ? "already_reacted" : "no_reaction") ? ok : failureOf(answer);
@@ -141,7 +148,7 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     if (prepared.action === "post" && !(allowVisibleReplies && mark.visibleReplies)) return denied;
     const thread = await threadOf(writer, id, mark, signal);
     if (!live(mark)) return denied;
-    return prepared.action === "ephemeral" ? ephemeral(writer, mark, thread, prepared.text, signal, live) : post(writer, id, thread, prepared.text, signal, live);
+    return prepared.action === "ephemeral" ? ephemeral(writer, id, mark, thread, prepared.text, signal, live) : post(writer, id, thread, prepared.text, signal, live);
   };
 
   return {
@@ -153,8 +160,8 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
       const prepared = prepare(frame.write);
       if (!prepared) return answer(frame.write?.action ?? "invalid", { ok: false, code: "invalid" });
       if (!isLive(socket, writer)) return answer(prepared.action, denied);
-      const release = admit(socket, writer, frame.id, prepared.action === "post");
-      if (!release) return answer(prepared.action, { ok: false, code: "rate_limited" });
+      const release = admit(socket, writer);
+      if (!release) return answer(prepared.action, rateLimited);
       const budget = new AbortController();
       const stop = after(writeBudgetMs, () => budget.abort());
       void perform(socket, writer, frame.id, prepared, budget.signal)
@@ -167,7 +174,7 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     },
     sweep() {
       for (const [key, times] of recent) if (times.every((time) => monotonic() - time >= minute)) recent.delete(key);
-      for (const [key, mark] of perMark) if (monotonic() - mark.since >= markLifetimeMs) perMark.delete(key);
+      for (const [key, used] of perMark) if (now() >= used.expiresAt) perMark.delete(key);
     },
   };
 }

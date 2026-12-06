@@ -8,6 +8,8 @@ export const markLifetimeMs = 25 * 60 * 60_000;
 export type MarkPlace = { channel: string; ts: string; threadTs: string | null };
 export type WriteMark = MarkPlace & { visibleReplies: boolean; expiresAt: number };
 export type After = (ms: number, run: () => void) => () => void;
+export type Choice = { visibleReplies: boolean };
+export type Settings = Choice & { paired: boolean };
 type StoreOptions = { now: () => number; after: After; counts: Counts };
 type Claim = "inserted" | "held" | "refused";
 
@@ -36,6 +38,9 @@ const schema = [
 ];
 
 export const isDatabaseUrl = (url: string) => url === ":memory:" || /^(postgres|postgresql|sqlite):\/\/./.test(url);
+
+type SettingsRow = { min_generation?: unknown; visible_replies: unknown };
+const choiceOf = (row: SettingsRow): Choice => ({ visibleReplies: Number(row.visible_replies) === 1 });
 
 const unanswered = () => new Error("the database at DATABASE_URL did not answer");
 
@@ -93,8 +98,19 @@ export async function openStore(url: string, { now, after, counts }: StoreOption
         ON CONFLICT (team, user_id) DO UPDATE
           SET min_generation = EXCLUDED.min_generation, updated_at = EXCLUDED.updated_at
           WHERE user_settings.min_generation <= EXCLUDED.min_generation
-        RETURNING min_generation`;
-      return rows.length === 1;
+        RETURNING visible_replies`;
+      return rows[0] && choiceOf(rows[0]);
+    },
+    async settingsOf({ team, user }: Person): Promise<Settings> {
+      const [row] = await sql<SettingsRow[]>`SELECT min_generation, visible_replies FROM user_settings WHERE team = ${team} AND user_id = ${user}`;
+      return { paired: Number(row?.min_generation ?? 0) > 0, visibleReplies: Number(row?.visible_replies ?? 0) === 1 };
+    },
+    async chooseVisibleReplies({ team, user }: Person, on: boolean, actionTs: number): Promise<Choice | undefined> {
+      const [row] = await sql<SettingsRow[]>`
+        UPDATE user_settings SET visible_replies = ${on ? 1 : 0}, visible_replies_action_ts = CAST(${actionTs} AS BIGINT), updated_at = CAST(${now()} AS BIGINT)
+        WHERE team = ${team} AND user_id = ${user} AND min_generation > 0 AND visible_replies_action_ts < CAST(${actionTs} AS BIGINT)
+        RETURNING visible_replies`;
+      return row && choiceOf(row);
     },
     async issueGeneration({ team, user }: Person, candidate: number) {
       const [row] = await sql<{ issued_generation: unknown }[]>`
@@ -140,6 +156,9 @@ export async function openStore(url: string, { now, after, counts }: StoreOption
     },
     async resolveThread({ team, user }: Person, id: string, threadTs: string) {
       await sql`UPDATE marks SET thread_ts = ${threadTs} WHERE id = ${id} AND team = ${team} AND user_id = ${user} AND thread_ts IS NULL`;
+    },
+    async expireMark({ team, user }: Person, id: string) {
+      await sql`UPDATE marks SET expires_at = CASE WHEN expires_at > CAST(${now()} AS BIGINT) THEN CAST(${now()} AS BIGINT) ELSE expires_at END WHERE id = ${id} AND team = ${team} AND user_id = ${user}`;
     },
     sweep() {
       if (sweeping) return Promise.resolve();

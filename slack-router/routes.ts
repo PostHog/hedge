@@ -117,6 +117,11 @@ export function createRoutes(now: () => number, counts: Counts, highestStoredGen
       return true;
     },
     isActive: (person: Person, socket: FrameSocket) => routes.get(keyOf(person))?.socket === socket,
+    isConnected: (person: Person) => routes.get(keyOf(person))?.socket !== undefined,
+    takesEventsFor(person: Person) {
+      const route = routes.get(keyOf(person));
+      return route !== undefined && takesEvents(route);
+    },
     ack(person: Person, socket: FrameSocket, id: string) {
       const route = routes.get(keyOf(person));
       if (route?.socket !== socket || isFenced(route)) return;
