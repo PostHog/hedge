@@ -6,7 +6,7 @@ import { SearchFailure, searchMentions, type Found, type SlackMcp } from "./page
 export type SocketMention = { channel: string; ts: string; private?: true };
 export type ShadowDeps = {
   ownerId: string; ignoredUsers: string[]; stateDir: string; slackMcp: SlackMcp; now: () => number; log: (line: string) => void; keptFor: number;
-  polling: (now: number) => boolean; ignored: (found: Found) => boolean; record: (entry: Record<string, unknown>) => void;
+  polling: (now: number) => boolean; record: (entry: Record<string, unknown>) => void;
 };
 
 const pollEvery = 2 * 60_000;
@@ -35,7 +35,7 @@ export function mentionShadow(deps: ShadowDeps) {
     const kept = Math.max(after, (deps.now() - deps.keptFor) / 1000);
     const within = (ts: string) => Number(ts) >= kept && Number(ts) < until;
     const keyOf = (mention: { channel: string; ts: string }) => `${mention.channel}:${mention.ts}`;
-    const fromSearch = new Map(searched.filter((found) => within(found.ts) && !deps.ignored(found)).map((found) => [keyOf(found), found.private]));
+    const fromSearch = new Map(searched.filter((found) => within(found.ts)).map((found) => [keyOf(found), found.private]));
     const fromSocket = new Map(socket.filter((mention) => within(mention.ts)).map((mention) => [keyOf(mention), !!mention.private]));
     const counts = {
       socket: fromSocket.size,

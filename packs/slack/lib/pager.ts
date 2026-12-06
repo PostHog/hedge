@@ -88,7 +88,6 @@ export function mentionPager(deps: PagerDeps): Pager {
   const searchInShadow = deps.slackMcp && mentionShadow({
     ownerId: deps.ownerId, ignoredUsers: deps.settings.ignoredUsers, keptFor: keepFor, stateDir: deps.stateDir, slackMcp: deps.slackMcp, now: deps.now, log: deps.log, record: (entry) => record(entry),
     polling: (now) => inPagingHours(now, deps.settings) || inPagingHours(now + searchLeadIn, deps.settings),
-    ignored: (found) => ignored(found.channel, found.label),
   });
 
   function readState(): State {
@@ -265,7 +264,7 @@ export function mentionPager(deps: PagerDeps): Pager {
       });
       const open = Object.entries(readState().mentions).filter(([, mention]) => !mention.finished || awaitsResolve(mention));
       const channels = [...new Set(open.map(([, mention]) => mention.channel))].filter((channel) => !busy.has(channel));
-      const shadow = searchInShadow?.(() => Object.values(readState().mentions).filter((mention) => !ignored(mention.channel, mention.channelName)));
+      const shadow = searchInShadow?.(() => Object.values(readState().mentions));
       await Promise.all([shadow, ...channels.map(async (channel) => {
         busy.add(channel);
         try {

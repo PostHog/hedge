@@ -869,13 +869,14 @@ test("compares the mentions both searches find with the mentions Socket Mode saw
   expect(gateway.searches[0]).toMatchObject({ filters: `mentions:<@${ownerId}>`, after: "1795513500", include_bots: false });
 });
 
-test("leaves the mentions in ignored channels and from ignored people out of the search's side too", async () => {
+test("leaves the mentions from ignored people out of the search's side, and counts a mention in an ignored channel as extra in search", async () => {
   const gateway = fakeSlackGateway();
   gateway.answers[privateTypes] = [recorded("search-private").replace("#launch-planning (ID: C0LAUNCHPLAN)", "#secret-room (ID: G0SECRET)")];
   const run = await pagerAt(tuesday, { gateway, channels: searchChannels, changed: { ignoredChannels: ["team-billing", "secret-room"], ignoredUsers: ["U0DASH"] } });
   await socketSaw(run, "C0CHECKOUT", "1795513920.001100");
+  await socketSaw(run, "C0BILLING", "1795513850.000700");
   await run.pager.check();
-  expect(shadows(run)).toMatchObject([{ socket: 1, search: 1, missedBySearch: 0, extraInSearch: 0 }]);
+  expect(shadows(run)).toMatchObject([{ socket: 1, search: 3, missedBySearch: 0, extraInSearch: 2 }]);
 });
 
 test.each([
@@ -928,7 +929,7 @@ test("a catch-up search reaches into the second where Socket Mode's mentions sta
   expect(shadows(run)).toMatchObject([{ socket: 1, search: 1, missedBySearch: 0 }]);
 });
 
-test("a Socket Mode mention in a channel the pager has since named as ignored is left out, also when the search misses it", async () => {
+test("a Socket Mode mention in a channel the pager has since named as ignored still counts, so a search that misses it shows the miss", async () => {
   const gateway = fakeSlackGateway();
   gateway.failing.add(privateTypes);
   const run = await pagerAt(tuesday, { gateway, channels: searchChannels, changed: { ignoredChannels: ["team-checkout"] } });
@@ -941,7 +942,7 @@ test("a Socket Mode mention in a channel the pager has since named as ignored is
   gateway.answers[privateTypes] = [recorded("search-empty")];
   run.clock.now += 2 * minute;
   await run.pager.check();
-  expect([run.kinds().includes("ignored"), shadows(run)]).toMatchObject([true, [{ socket: 0, missedBySearch: 0 }]]);
+  expect([run.kinds().includes("ignored"), shadows(run)]).toMatchObject([true, [{ socket: 1, missedBySearch: 1 }]]);
 });
 
 const newline = "\\\\n";
