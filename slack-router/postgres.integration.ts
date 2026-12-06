@@ -326,7 +326,7 @@ describe("reconnects that race", () => {
     });
   });
 
-  test("events an older hub missed while a newer reconnect waited reach it once the database supersedes that reconnect", async () => {
+  test("events an older hub missed while a newer reconnect waited reach the hub of the stored generation once the database supersedes that reconnect", async () => {
     const one = await router();
     const older = await connectPairedHub(one, { ...person, generation: 1, writes: true });
     await admin`UPDATE user_settings SET min_generation = 5`;
@@ -340,7 +340,11 @@ describe("reconnects that race", () => {
       return { reply };
     });
     expect(await answer.reply).toEqual({ type: "superseded" });
-    expect(await older.hub.next()).toMatchObject({ type: "event", id: event.event_id });
+    const ownerKeys = await createHubKeys();
+    const owner = await TestHub.connect(one.router.url, ownerKeys);
+    expect(await owner.reconnect(credentialFor(one, ownerKeys, 5))).toEqual({ type: "ready", claims: true });
+    expect(await owner.nextOf("event")).toMatchObject({ type: "event", id: event.event_id });
+    expect(await older.hub.nextOf("superseded")).toEqual({ type: "superseded" });
   });
 
   test("a pairing whose generation the database cannot store closes with 1011 and sends no credential", async () => {
