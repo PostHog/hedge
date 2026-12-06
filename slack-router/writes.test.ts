@@ -438,8 +438,9 @@ describe("visible thread replies", () => {
   });
 
   test("a post that Slack answers with a 200 whose body has no true or false ok is reported as unknown", async () => {
-    const { one, hub, database } = await setup({ allowVisibleReplies: true });
-    await allowPosts(database);
+    const { one, hub } = await setup({ allowVisibleReplies: true });
+    expect((await one.slack.interact(homeClick(person.team, person.user, "on", "1700000001.000001"))).status).toBe(200);
+    expect(await hub.nextOf("permissions")).toEqual({ type: "permissions", permissions: { visibleReplies: true } });
     const id = await marked(one, hub, appMention(person.team, person.user));
     for (const body of [{}, { error: "internal_error" }, { ok: 1, ts: "1700000001.000200" }]) {
       one.slackApi.answerBot("chat.postMessage", body);

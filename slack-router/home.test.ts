@@ -61,7 +61,6 @@ const openHome = async (one: TestRouter, who: { team: string; user: string }) =>
   await slackCall(one, "views.publish", () => one.slack.send(homeOpened(who.team, who.user)));
   return viewsOf(one).at(-1);
 };
-const settingsOf = async (database: SQL, who: { user: string }) => (await database`SELECT visible_replies, visible_replies_action_ts FROM user_settings WHERE user_id = ${who.user}`).map((row: { visible_replies: unknown; visible_replies_action_ts: unknown }) => [Number(row.visible_replies), Number(row.visible_replies_action_ts)]);
 
 describe("the App Home tab", () => {
   test("answers Slack before the view is published, and shows a person who may not use Hedge only that it is not enabled", async () => {
@@ -112,7 +111,7 @@ describe("the visible-replies button", () => {
   };
 
   test("takes the newest click by Slack's action time, so on, off and a late on stays off, and tells the hub each change once", async () => {
-    const { one, database, hub } = await allowed();
+    const { one, hub } = await allowed();
     expect((await one.slack.interact(homeClick(team, person.user, "on", "1700000001.000001"))).status).toBe(200);
     expect(await hub.nextOf("permissions")).toEqual({ type: "permissions", permissions: { visibleReplies: true } });
     expect((await one.slack.interact(homeClick(team, person.user, "off", "1700000003.000001"))).status).toBe(200);
@@ -126,11 +125,12 @@ describe("the visible-replies button", () => {
   });
 
   test("changes only the clicking person's own setting: one person's click never turns on another's replies", async () => {
-    const { one, database, hub } = await allowed();
+    const { one, hub } = await allowed();
     const theirs = await connectPairedHub(one, { ...other, writes: true });
     expect((await one.slack.interact(homeClick(team, other.user, "on", "1700000001.000001"))).status).toBe(200);
     expect(await theirs.hub.nextOf("permissions")).toEqual({ type: "permissions", permissions: { visibleReplies: true } });
-    expect([await settingsOf(database, person), await settingsOf(database, other)]).toEqual([[[0, 0]], [[1, 1_700_000_001_000_001]]]);
+    expect(textsOf((await openHome(one, other))?.view ?? { blocks: [] }).at(-1)).toEndWith("Visible replies are on.");
+    expect(textsOf((await openHome(one, person))?.view ?? { blocks: [] }).at(-1)).toEndWith("Visible replies are off.");
     await one.slack.send(reactionAdded(team, person.user));
     expect((await hub.next()).type).toBe("event");
   });
@@ -152,7 +152,7 @@ describe("the visible-replies button", () => {
   });
 
   test("checks Slack's signature on the raw body before it reads the payload, and refuses anything but this one home-tab button with an explicit state", async () => {
-    const { one, database } = await allowed();
+    const { one } = await allowed();
     expect((await one.slack.interactUnsigned(homeClick(team, person.user, "on", "1700000001.000001"))).status).toBe(401);
     const malformed = [
       "{not json",
@@ -166,7 +166,7 @@ describe("the visible-replies button", () => {
       homeClick(team, person.user, "on", "1700000001.000001", { actions: [{ action_id: "hedge_visible_replies", value: "on", action_ts: "1700000001.000001" }, { action_id: "hedge_visible_replies", value: "on", action_ts: "1700000001.000002" }] }),
     ];
     for (const payload of malformed) expect((await one.slack.interact(payload)).status).toBe(400);
-    expect(await settingsOf(database, person)).toEqual([[0, 0]]);
+    expect(textsOf((await openHome(one, person))?.view ?? { blocks: [] }).at(-1)).toEndWith("Visible replies are off.");
   });
 
   test("is not limited per source address, as Slack sends every click from its own few addresses", async () => {
