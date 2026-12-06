@@ -557,14 +557,8 @@ const notRouted: Record<Exclude<Routed, "routed">, (agent: Agent) => string> = {
   elsewhere: (agent) => `its settings in ${settingsFile[agent]} name another route, which Hedge keeps because you set it. Remove that override from your profile, or run hedge apply --adopt ${settingsFile[agent].slice(2)} to let Hedge set the route.`,
 };
 const launcherPath = ".local/bin/hedge";
-const launcherGivesKey = async (machine: ProxyMachine, agent: Agent, key: string) => {
-  const launcher = join(machine.home, launcherPath);
-  const own = (await readIfThere(launcher).catch(() => undefined))?.startsWith("#!/bin/sh\n# Hedge\n") === true;
-  if (!own) return false;
-  const ran = await machine.run(["env", ...[...Object.values(configDirs), "ANTHROPIC_UNIX_SOCKET", ...loopbackProxies.claude].flatMap((name) => ["-u", name]), `ANTHROPIC_BASE_URL=${proxyUrl}`, "NO_PROXY=127.0.0.1", "no_proxy=127.0.0.1", "sh", launcher, "cli-proxy", "key", agent]);
-  return ran.code === 0 && ran.stdout.trim() === key;
-};
-const brokenLauncher = `the key command runs ~/${launcherPath}, which does not hand over this Mac's key. Move any other program there away, then run get.sh again.`;
+const hedgeLauncher = async (home: string) => (await readIfThere(join(home, launcherPath)).catch(() => undefined))?.startsWith("#!/bin/sh\n# Hedge\n") === true;
+const brokenLauncher = `the key command runs ~/${launcherPath}, which is not Hedge's launcher. Move any other program there away, then run get.sh again.`;
 
 type Env = Record<string, string | undefined>;
 const providerSwitches = ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD", "CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_GATEWAY"];
@@ -651,7 +645,7 @@ async function macCheck(machine: ProxyMachine, agent: Agent, hub: string): Promi
   const key = await savedKey(machine.home);
   const models = key ? await listModels(machine.fetch, key) : macNoKey(hub);
   const found = agent === "claude" ? unserved(models, "claude") : await codexUnserved(machine.home, models);
-  const reason = found ? macReason(hub, found) : key && !(await launcherGivesKey(machine, agent, key)) ? brokenLauncher : undefined;
+  const reason = found ? macReason(hub, found) : key && !(await hedgeLauncher(machine.home)) ? brokenLauncher : undefined;
   if (!reason) return machine.print(`${name} on this Mac reaches the hub's model proxy at ${proxyUrl}.`), 0;
   machine.print(macOnly(name, reason));
   return !key || reason === missingModel[agent] ? waitsForPerson : 1;

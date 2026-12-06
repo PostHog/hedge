@@ -54,10 +54,8 @@
   environment sends 127.0.0.1 through another proxy. In either agent it also
   refuses while a Claude setting or a Codex provider holds a copy of Hedge's
   key command with a base URL other than the proxy. The checks name the same
-  refusal. The checks run the key
-  command once in a fixed environment, with the proxy's base URL and
-  `NO_PROXY` set to `127.0.0.1` and without the other variables it checks, to
-  see that the launcher hands over the key.
+  refusal. The checks also confirm
+  that `~/.local/bin/hedge`, which the key command runs, is Hedge's launcher.
 - The proxy checks and the key command read the proxy settings that the
   agent started with, not the loopback exception that Hedge adds for its
   own commands.

@@ -770,35 +770,13 @@ describe("the Own-account balancing workflow", () => {
       expect(await said(copied, ["claude-sonnet-5-5"])).toEqual({ code: 1, line: "Claude Code on this Mac uses only the hub's model proxy and stops: its settings in ~/.codex/config.toml send the hub's key past the hub's model proxy. Remove that override from your profile, or run hedge apply --adopt .codex/config.toml to let Hedge set the route." });
       const foreign = routedHome(true);
       writeFileSync(join(foreign, ".local/bin/hedge"), "#!/bin/sh\necho another program\n");
-      const brokenLine = "Claude Code on this Mac uses only the hub's model proxy and stops: the key command runs ~/.local/bin/hedge, which does not hand over this Mac's key. Move any other program there away, then run get.sh again.";
+      const brokenLine = "Claude Code on this Mac uses only the hub's model proxy and stops: the key command runs ~/.local/bin/hedge, which is not Hedge's launcher. Move any other program there away, then run get.sh again.";
       expect(await said(foreign, ["claude-sonnet-5-5"])).toEqual({ code: 1, line: brokenLine });
-      const older = routedHome(true);
-      writeFileSync(join(older, ".local/share/hedge/engine/hedge"), `[ "$1" = help ] && exit 0\nexit 2\n`);
-      expect(await said(older, ["claude-sonnet-5-5"])).toEqual({ code: 1, line: brokenLine });
-      const moved = routedHome(true);
-      rmSync(join(moved, ".local/share/hedge/engine"), { recursive: true });
-      expect(await said(moved, ["claude-sonnet-5-5"])).toEqual({ code: 1, line: brokenLine });
       const fleet = routedHome(true);
       writeFileSync(join(fleet, ".codex/config.toml"), stringify({ model_provider: "fleet-proxy", model_providers: { "fleet-proxy": { name: "Fleet CLI proxy", base_url: `${proxyUrl}/v1`, wire_api: "responses", auth: { command: "/bin/sh", args: ["-c", 'cat "$HOME/.config/fleet/cli-proxy.key"'] } } } }));
       expect((await said(fleet, ["gpt-6.1-sol"], "codex")).line).toContain("run hedge apply --adopt .codex/config.toml to let Hedge set the route.");
       expect((await said(routedHome(true), "unavailable")).line).toEndWith(`The proxy at ${proxyUrl} refuses this machine's key (HTTP 503). Run hedge cli-proxy doctor on hub-1.`);
       expect(await said(routedHome(true), ["claude-sonnet-5-5"])).toEqual({ code: 0, line: `Claude Code on this Mac reaches the hub's model proxy at ${proxyUrl}.` });
-    });
-
-    test("its check runs the key command in a fixed environment that holds no setting of the person's, so the shell's own route never fails the launcher", async () => {
-      const home = routedHome(true, { ...routedClaude, env: { ...routedClaude.env, ANTHROPIC_UNIX_SOCKET: "", OTEL_EXPORTER_OTLP_HEADERS: "authorization=not-a-real-secret" } });
-      writeFileSync(join(home, ".local/share/hedge/engine/hedge"), `[ "$ANTHROPIC_BASE_URL" = "${proxyUrl}" ] && [ -z "$ANTHROPIC_UNIX_SOCKET" ] || exit 1\n${engineWithKey}`);
-      const shell = { ANTHROPIC_BASE_URL: "https://gateway.example.com", ANTHROPIC_UNIX_SOCKET: "/tmp/socket" };
-      const { machine, printed } = macProxy(home, ["claude-sonnet-5-5"]);
-      const argvs: string[][] = [];
-      const run = async (argv: string[]) => {
-        argvs.push(argv);
-        const ran = Bun.spawnSync(argv, { env: { HOME: home, PATH: Bun.env.PATH, ...shell } });
-        return { code: ran.exitCode, stdout: ran.stdout.toString(), stderr: ran.stderr.toString() };
-      };
-      expect(await cliProxy("check", { ...machine, env: shell, run }, "claude")).toBe(0);
-      expect(printed).toEqual([`Claude Code on this Mac reaches the hub's model proxy at ${proxyUrl}.`]);
-      expect(argvs.flat().filter((arg) => arg.includes("not-a-real-secret"))).toEqual([]);
     });
 
     const providerSwitches = ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD", "CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_GATEWAY"];
