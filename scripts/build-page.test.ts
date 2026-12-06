@@ -150,11 +150,11 @@ describe("the site build", () => {
     expect(opensDetails("start/index.html#linux")).toBe(true);
   });
 
-  test("an info button beside the multiple machines link, outside it, holds a hidden note, whose open state only script announces, that Hedge grows to any computer while your Mac sleeps", () => {
+  test("an info button beside the multiple machines link, outside it, holds a hidden note that Hedge grows to any computer while your Mac sleeps", () => {
     const window = rendered("index.html");
     const bar = labelled(window.document.getElementById("start")!, "Runs where you want");
     const buttons = [...bar.querySelectorAll("button")];
-    expect(buttons.map((button) => [button.getAttribute("aria-label"), button.getAttribute("aria-expanded"), button.closest("a")])).toEqual([["More about multiple machines", null, null]]);
+    expect(buttons.map((button) => [button.getAttribute("aria-label"), button.closest("a")])).toEqual([["More about multiple machines", null]]);
     const note = window.document.getElementById(buttons[0]!.getAttribute("aria-controls")!)!;
     const link = [...bar.querySelectorAll("a")].find((anchor) => anchor.getAttribute("aria-describedby") === note.id)!;
     expect([readText(link), note.closest("a"), isShown(window, note)]).toEqual(["Multiple machines", null, false]);

@@ -97,6 +97,7 @@ function placeNotes() {
         if (!note.matches(":hover")) show(false);
       });
     }
+    note.querySelector(".tip")!.addEventListener("click", () => show(false));
     document.addEventListener("click", (event) => {
       if (!note.contains(event.target as Node)) show(false);
     });
