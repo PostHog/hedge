@@ -33,7 +33,7 @@ sends nothing.
 | Event | When | Fields |
 | --- | --- | --- |
 | `$pageview` | A page of the site loads. | Only the fields every event carries. |
-| `get_started_clicked` | You click a Get started link. | `place`: where the link is. `header` is the top bar, `hero` is the first screen of the home page, `packs` is the Packs page, and `footer` is the bottom of a page. |
+| `get_started_clicked` | You click a Get started link. | `place`: where the link is. `header` is the top bar, `hero` is the first screen of the home page, `closing` is the last band of the home page, `packs` is the Packs page, and `footer` is the bottom of a page. |
 | `prompt_copied` | The page copies a setup prompt to your clipboard. | `prompt`: which text you copied. `start` is the start prompt on Get started, `install` is the prompt on the Packs page, and `by-hand` is the Linux VM line on Get started. |
 
 ### Fields every event carries

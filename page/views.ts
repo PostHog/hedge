@@ -185,7 +185,7 @@ ${videoBand(root)}
 <section class="band band-ink finale" aria-labelledby="finale-h"><div class="wrap">
   <h2 id="finale-h">Start your Hedge with one prompt.</h2>
   <p class="lead">Download T3 Code, paste one prompt, and your agent sets up the rest.</p>
-  <p class="cta"><a class="btn btn-yellow big" href="start/">Get started</a></p>
+  <p class="cta"><a class="btn btn-yellow big" href="start/" data-event="get_started_clicked" data-place="closing">Get started</a></p>
 </div></section>`;
     return frame({
       root,
