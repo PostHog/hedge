@@ -45,7 +45,7 @@ const t3LinkOn = (html: string, id: string) => unescaped(html.match(new RegExp(`
 const carried = (html: string) => JSON.parse(html.match(/<script id="hedge-data" type="application\/json">([\s\S]*?)<\/script>/)![1]!) as PromptData;
 const boxOf = (html: string) => html.match(/<section class="box">[\s\S]*?<\/section>/)![0];
 const stepOf = (html: string, id: string) => html.match(new RegExp(`<li class="step" id="${id}">[\\s\\S]*?</li>\\s*(?=<li class="step"|</ol>)`))![0];
-const growCards = (html: string) => [...html.matchAll(/<li class="grow-card">([\s\S]*?)<\/li>/g)].map((match) => match[1]!);
+const heroOf = (html: string) => html.match(/<section class="hero hero-ship" id="start"[^>]*>[\s\S]*?<\/section>/)![0];
 
 function localTargets(path: string, html: string) {
   const links = [...html.matchAll(/\s(?:href|src|srcset)="([^"]*)"/g)].map((match) => unescaped(match[1]!));
@@ -80,31 +80,49 @@ describe("the site build", () => {
     }
   });
 
-  test("the first screen says Start on your Mac. Grow to any Linux VM., with Get started to the start route and Browse the packs, and the #start anchor of the landing page lands on it", () => {
-    const hero = page("index.html").match(/<section class="hero hero-first" id="start"[^>]*>[\s\S]*?<\/section>/)![0];
-    expect(visibleText(hero.match(/<h1[\s\S]*?<\/h1>/)![0]).trim()).toBe("Start on your Mac. Grow to any Linux VM.");
+  test("the first screen says Turn Claude Code and Codex into a team that ships., with one line, Get started to the start route and Browse the packs, and the #start anchor of the landing page lands on it", () => {
+    const hero = heroOf(page("index.html"));
+    expect(visibleText(hero.match(/<h1[\s\S]*?<\/h1>/)![0]).trim()).toBe("Turn Claude Code and Codex into a team that ships.");
+    expect(hero.match(/<h1[\s\S]*?<\/h1>/)![0]).toContain("<mark>a team that ships.</mark>");
+    expect(visibleText(hero.match(/<p class="lead">[\s\S]*?<\/p>/)![0]).trim()).toBe("Every change comes back proven, reviewed by a second model, and ready to merge.");
     expect([...hero.matchAll(/<a class="btn[^"]*" href="([^"]*)">([^<]*)<\/a>/g)].map((match) => [match[1], match[2]])).toEqual([["start/", "Get started"], ["packs/", "Browse the packs"]]);
     expect(page("index.html").match(/ id="start"/g)).toHaveLength(1);
   });
 
   test("no page says that Hedge runs only in the cloud or not on the Mac, in its text, its title, or its description", () => {
     for (const [path, html] of pagesOf(files)) expect([path, `${html.match(/<head>[\s\S]*?<\/head>/)![0]} ${visibleText(html)}`.match(/in the cloud|not on your Mac|not on my Mac|cloud boxes|a hub and a node/gi)]).toEqual([path, null]);
-    expect(page("index.html")).toContain("<title>PostHog Hedge: start on your Mac, grow to any Linux VM</title>");
-    expect(visibleText(page("index.html").match(/<footer[\s\S]*?<\/footer>/)![0])).toContain("Start on your Mac. Grow to any Linux VM.");
   });
 
-  test("three cards say how Hedge grows: start on your Mac, add any Linux VM over SSH, and add a hub", () => {
-    const cards = growCards(page("index.html")).map((card) => visibleText(card).trim().replace(/ ([.,])/g, "$1"));
-    expect(cards).toHaveLength(3);
-    expect(cards[0]).toStartWith("Today Start on your Mac Download T3 Code and paste one prompt.");
-    expect(cards[0]).toContain("hands you a first prompt for your project.");
-    expect(cards[1]).toStartWith("When you need always-on Add any Linux VM Add any Linux machine you reach over SSH: AWS, Hetzner, a cloud workspace, or a box at home. It needs x86_64 or arm64, systemd with lingering on, and a user that is not root.");
-    expect(cards[2]).toStartWith("For many machines Add a hub Make one always-on Linux VM your hub with hedge hub here.");
+  test("the landing title and the footer of every page carry the tagline", () => {
+    expect(page("index.html")).toContain("<title>PostHog Hedge: turn Claude Code and Codex into a team that ships</title>");
+    for (const [path, html] of pagesOf(files)) expect([path, visibleText(html.match(/<footer[\s\S]*?<\/footer>/)![0])]).toEqual([path, expect.stringContaining("Turn Claude Code and Codex into a team that ships.")]);
   });
 
-  test("a card marks each part that is not live yet, in plain words, and the first card has none", () => {
-    const marks = growCards(page("index.html")).map((card) => [...card.matchAll(/<p class="not-yet">([\s\S]*?)<\/p>/g)].map((mark) => visibleText(mark[1]!).trim()));
-    expect(marks).toEqual([[], ["Not live yet adding a Mac over SSH."], ["Not live yet a Mac as the hub, and moving the hub to another machine."]]);
+  test("a stage of four hedgehogs shows the shipping loop in order, each with a bubble", () => {
+    const loop = heroOf(page("index.html")).match(/<ol class="loop">[\s\S]*?<\/ol>/)![0];
+    const beats = [...loop.matchAll(/<li class="beat">([\s\S]*?)<\/li>/g)].map((match) => match[1]!);
+    expect(beats.map((beat) => beat.match(/<span class="beat-name"><span class="beat-num">(\d)<\/span>([^<]+)<\/span>/)!.slice(1).map(unescaped))).toEqual([["1", "Ask /build"], ["2", "Proof & tests"], ["3", "Second-model review"], ["4", "Ready PR"]]);
+    expect(beats.map((beat) => (beat.match(/<span class="bubble">([^<]+)<\/span>/)?.[1] ?? "").length > 0)).toEqual([true, true, true, true]);
+    expect(beats.map((beat) => beat.match(/<img\b/g)?.length)).toEqual([1, 1, 1, 1]);
+  });
+
+  test("a bar says where Hedge runs, and links your Mac, any Linux VM, and the hub to where each is set up", () => {
+    const where = heroOf(page("index.html")).match(/<nav class="runs" id="where"[^>]*>[\s\S]*?<\/nav>/)![0];
+    expect(attributesOf(where.match(/<nav\b[^>]*>/)![0])["aria-label"]).toBe("Runs where you want");
+    expect([...where.matchAll(/<a class="place" href="([^"]*)">[\s\S]*?<b>([^<]+)<\/b>/g)].map((match) => [match[1], match[2]])).toEqual([["./start/", "Your Mac"], ["./start/#linux", "Any Linux VM"], ["./packs/hub/", "Always-on hub"]]);
+  });
+
+  test("the landing page says nothing is not live yet, and the pages that set up a Linux VM and a hub name what is not live yet", () => {
+    expect(visibleText(page("index.html"))).not.toMatch(/not live|not built/i);
+    expect(visibleText(stepOf(page("start/index.html"), "how-it-works"))).toContain("Adding a Mac over SSH is not live yet.");
+    expect(visibleText(page("packs/hub/index.html"))).toContain("A Mac cannot be the hub yet, and you cannot move the hub to another machine yet.");
+  });
+
+  test("below the first screen the landing page has only the first lesson and the problem cards, each with one line", () => {
+    const html = page("index.html");
+    expect([...html.matchAll(/<h2[^>]*>([\s\S]*?)<\/h2>/g)].map((match) => visibleText(match[1]!).trim())).toEqual(["The tour", "Good agents need a good setup."]);
+    expect(html.match(/<section\b/g)).toHaveLength(3);
+    expect([...html.matchAll(/<p class="lead">([\s\S]*?)<\/p>/g)].map((match) => visibleText(match[1]!).trim().split(/(?<=\.) /).length)).toEqual([1, 1]);
   });
 
   test("the landing page plays the first lesson in place, with its poster and English captions, and links its page and all lessons", () => {
@@ -142,7 +160,7 @@ describe("the site build", () => {
     ]);
     expect(stepOf(html, "download")).toContain('href="https://t3.codes"');
     expect(attributesOf(stepOf(html, "how-it-works").match(/<video\b[^>]*>/)![0]).src).toBe("../assets/lessons/tour.mp4");
-    expect(stepOf(html, "how-it-works")).toContain('<a href="../#grow">How Hedge grows</a>');
+    expect(stepOf(html, "how-it-works")).toContain('<a href="../#where">Where Hedge runs</a>');
     expect(visibleText(stepOf(html, "download"))).toContain("Starting on a Linux VM instead? Install it there with one line");
     expect(stepOf(html, "download")).toContain('<a href="#linux">Install it there with one line</a>');
     expect(visibleText(stepOf(html, "how-it-works"))).toContain("Setup ends with a first prompt: your agent gives it to you in T3 Code, or the terminal of your Linux VM shows it. Start a new thread in a project of yours, and paste it.");
@@ -317,7 +335,7 @@ describe("the site build", () => {
 
   test("the credits name the source of every picture in the art folder, and the folder holds no picture that no build shows but the ones kept for a later page", async () => {
     const artDir = join(root, "page/art");
-    const keptUnshown = ["hospital-hog.png"];
+    const keptUnshown = ["hospital-hog.png", "robot-hog.png"];
     const held = readdirSync(artDir).filter((name) => !name.endsWith(".md") && name !== "LICENSE");
     const credits = readFileSync(join(artDir, "README.md"), "utf8");
     expect(held.filter((name) => !new RegExp(`^\\| \`${name}\` \\| \`[^\`]+/${name}\` \\| \`[0-9a-f]{40}\` \\|$`, "m").test(credits))).toEqual([]);

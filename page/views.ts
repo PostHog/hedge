@@ -14,13 +14,15 @@ export type Assets = { script: string; styles: string };
 
 type Frame = { root: string; title: string; description: string; current?: "packs" | "learn"; body: string; data?: unknown };
 
-type GrowStep = { when: string; title: string; line: string; art: Art; tone: Tone; notLiveYet?: string };
+type Place = { title: string; line: string; href: string; art: Art };
 
-const growth: GrowStep[] = [
-  { when: "Today", title: "Start on your Mac", line: "Download T3 Code and paste one prompt. Hedge installs your rules, skills, and packs on your Mac, saves your answers in a private GitHub profile repo, and hands you a first prompt for your project.", art: scenes.mac, tone: "yellow" },
-  { when: "When you need always-on", title: "Add any Linux VM", line: "Add any Linux machine you reach over SSH: AWS, Hetzner, a cloud workspace, or a box at home. It needs x86_64 or arm64, systemd with lingering on, and a user that is not root. It reads the same profile and the same memory, so nothing drifts, and agents keep working while your Mac sleeps.", art: scenes.vm, tone: "sky", notLiveYet: "adding a Mac over SSH" },
-  { when: "For many machines", title: "Add a hub", line: "Make one always-on Linux VM your hub with <code>hedge hub here</code>. It links T3 Code across your machines, keeps the secrets of your packs, and runs shared MCP servers.", art: scenes.hub, tone: "lilac", notLiveYet: "a Mac as the hub, and moving the hub to another machine" },
+const places: Place[] = [
+  { title: "Your Mac", line: "Start here with one prompt.", href: "start/", art: scenes.mac },
+  { title: "Any Linux VM", line: "Agents work while you sleep.", href: "start/#linux", art: scenes.vm },
+  { title: "Always-on hub", line: "Links machines, keeps secrets.", href: "packs/hub/", art: scenes.hub },
 ];
+
+const tagline = "Turn Claude Code and Codex into a team that ships.";
 
 export function site(data: PageData, sizes: ArtSizes, assets: Assets, lessons: BuiltLesson[] = []): Route[] {
   const repoUrl = `https://github.com/${data.engineRepo}`;
@@ -64,7 +66,7 @@ export function site(data: PageData, sizes: ArtSizes, assets: Assets, lessons: B
 ${body}
 </main>
 <footer class="foot"><div class="wrap foot-in">
-  <div class="foot-brand"><a class="brand" href="${root}"><span class="mark" aria-hidden="true">${logoMark}</span><span>Hedge</span></a><p>Start on your Mac. Grow to any Linux VM.</p></div>
+  <div class="foot-brand"><a class="brand" href="${root}"><span class="mark" aria-hidden="true">${logoMark}</span><span>Hedge</span></a><p>${tagline}</p></div>
   <nav aria-label="More"><a href="${root}start/">Get started</a>${lessons.length ? `<a href="${root}learn/">Learn</a>` : ""}<a href="${root}packs/">Packs</a><a href="${repoUrl}">GitHub</a><a href="${repoUrl}#set-it-up-by-hand">Set it up by hand</a></nav>
   <p class="foot-note"><span>A side project at</span>${posthogLogo(root)}<span>The hedgehogs and the PostHog logo belong to PostHog.</span><a href="${repoUrl}/tree/main/page/art">Credits</a></p>
 </div></footer>
@@ -114,19 +116,9 @@ ${pageJson ? `<script id="hedge-data" type="application/json">${JSON.stringify(p
   const videoBand = (root: string) => {
     if (!firstLesson) return "";
     return `<section class="band band-ink" id="watch" aria-labelledby="watch-h"><div class="wrap watch-band">
-  <header class="band-head"><p class="eyebrow">See how Hedge works · ${minutes(firstLesson.cut.seconds)}</p><h2 id="watch-h">${esc(firstLesson.title)}</h2><p class="lead">The first lesson, with a narrator and drawings. Watch it here, or read it as text.</p></header>
+  <header class="band-head"><p class="eyebrow">See how Hedge works · ${minutes(firstLesson.cut.seconds)}</p><h2 id="watch-h">${esc(firstLesson.title)}</h2><p class="lead">Watch the first lesson here, or read it as text.</p></header>
   ${lessonInPlace(root, firstLesson)}
   <p class="after"><a class="link-arrow" href="${root}learn/${firstLesson.id}/">Read it as text${uiIcons.arrow}</a><a class="link-arrow" href="${root}learn/">All lessons${uiIcons.arrow}</a></p>
-</div></section>`;
-  };
-
-  const learnBand = (root: string) => {
-    const start = lessons.filter((lesson) => lesson !== firstLesson).slice(0, 3);
-    if (!start.length) return "";
-    return `<section class="band" aria-labelledby="learn-h"><div class="wrap">
-  <header class="band-head"><p class="eyebrow">Learn Hedge</p><h2 id="learn-h">Watch how Hedge works.</h2><p class="lead">Short lessons with a narrator and drawings, each with its full text below the video.</p></header>
-  <ul class="lesson-grid">${start.map((lesson) => lessonCard(root, lesson)).join("")}</ul>
-  <p class="after"><a class="link-arrow" href="${root}learn/">All lessons${uiIcons.arrow}</a></p>
 </div></section>`;
   };
 
@@ -171,41 +163,30 @@ ${shelves
   const landing = () => {
     const root = "./";
     const problems = scenes.problems.map(({ art, tone, title, line }) => `<li class="problem">${stage(root, art, tone)}<h3>${title}</h3><p>${line}</p></li>`).join("");
-    const card = ({ when, title, line, art, tone, notLiveYet }: GrowStep) =>
-      `<li class="grow-card"><p class="eyebrow">${when}</p>${stage(root, art, tone, true)}<h3>${title}</h3><p>${line}</p>${notLiveYet ? `<p class="not-yet"><span class="tag">Not live yet</span> ${notLiveYet}.</p>` : ""}</li>`;
-    const body = `<section class="hero hero-first" id="start"><div class="wrap">
-  <div class="hero-text">
-    <h1 class="pitch">Start on your Mac. <mark>Grow to any Linux VM.</mark></h1>
-    <p class="lead">Hedge sets up Claude Code, Codex, and T3 Code with safe rules, skills, and a review flow for every change. It saves your answers in a private GitHub repo, so every machine you add gets the same setup.</p>
+    const beat = ({ art, title, says }: (typeof scenes.loop)[number], index: number) =>
+      `<li class="beat"><span class="bubble">${esc(says)}</span>${image(root, art, true)}<span class="beat-name"><span class="beat-num">${index + 1}</span>${esc(title)}</span></li>`;
+    const place = ({ title, line, href, art }: Place) => `<a class="place" href="${root}${href}"><span class="place-art">${image(root, art, true)}</span><span><b>${title}</b>${line}</span></a>`;
+    const body = `<section class="hero hero-ship" id="start"><div class="wrap">
+  <div class="ship-head">
+    <p class="eyebrow">The harness for Claude Code, Codex, and T3 Code</p>
+    <h1>Turn Claude Code and Codex into <mark>a team that ships.</mark></h1>
+    <p class="lead">Every change comes back proven, reviewed by a second model, and ready to merge.</p>
     <p class="cta"><a class="btn btn-yellow big" href="start/">Get started</a><a class="btn btn-line big" href="packs/">Browse the packs</a></p>
   </div>
-</div></section>
-<section class="band band-tight" id="grow" aria-label="How Hedge grows"><div class="wrap">
-  <ol class="grow">${growth.map(card).join("")}</ol>
+  <figure class="ship-stage" aria-label="How a change ships with Hedge">
+    <ol class="loop">${scenes.loop.map(beat).join(`<li class="loop-arrow" aria-hidden="true">${uiIcons.arrow}</li>`)}</ol>
+  </figure>
+  <nav class="runs" id="where" aria-label="Runs where you want"><span class="eyebrow">Runs where you want</span>${places.map(place).join("")}</nav>
 </div></section>
 ${videoBand(root)}
 <section class="band" aria-labelledby="problem-h"><div class="wrap">
   <header class="band-head"><p class="eyebrow">The problem</p><h2 id="problem-h">Good agents need a good setup.</h2></header>
   <ul class="problems">${problems}</ul>
-</div></section>
-<section class="band" aria-labelledby="hedge-h"><div class="wrap split">
-  ${stage(root, scenes.hedge, "red")}
-  <div class="split-text">
-    <p class="eyebrow">What Hedge does</p>
-    <h2 id="hedge-h">One prompt sets up all of it.</h2>
-    <ul class="ticks">
-      <li><span>It sets up T3 Code, Claude Code, Codex, rules, and skills on your Mac, and on each Linux machine you add.</span></li>
-      <li><span>You pick the workflows as <b>packs</b>.</span></li>
-      <li><span>It saves your answers in your private <b>profile</b> repo, so every machine matches.</span></li>
-    </ul>
-    <p class="cta"><a class="btn btn-yellow big" href="start/">Get started</a></p>
-  </div>
-</div></section>
-${learnBand(root)}`;
+</div></section>`;
     return frame({
       root,
-      title: "PostHog Hedge: start on your Mac, grow to any Linux VM",
-      description: "Hedge sets up your coding agents on your Mac with safe rules, skills, and a review flow for every change. Add any Linux VM over SSH when you want agents that keep working while your Mac sleeps. Copy one prompt that sets it up.",
+      title: "PostHog Hedge: turn Claude Code and Codex into a team that ships",
+      description: "Hedge sets up Claude Code, Codex, and T3 Code so every change comes back proven, reviewed by a second model, and ready to merge. Start on your Mac, and add any Linux VM and an always-on hub.",
       body,
     });
   };
@@ -244,7 +225,7 @@ ${learnBand(root)}`;
         <li><span><b>Packs.</b> Sets of workflows, such as a draft pull request for every fix. You turn a pack on as a whole.</span></li>
         <li><span><b>Then your first prompt.</b> Setup ends with a first prompt: your agent gives it to you in T3 Code, or the terminal of your Linux VM shows it. Start a new thread in a project of yours, and paste it.</span></li>
       </ul>
-      <p>When you want more, ask your agent to add a Linux VM or a hub. <a href="../#grow">How Hedge grows</a></p>`)}
+      <p>When you want more, ask your agent to add a Linux VM or a hub. Adding a Mac over SSH is not live yet. <a href="../#where">Where Hedge runs</a></p>`)}
   </ol>
 </div></section>`;
     return frame({ root, title: "Get started with PostHog Hedge", description: "Download T3 Code, pick your packs, and paste one prompt. Your agent sets up Hedge on your Mac and asks you each choice. Or start on any Linux VM with one line.", body, data: promptData(data) });

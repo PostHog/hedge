@@ -130,19 +130,13 @@ describe("lessons", () => {
 });
 
 describe("the lessons on the site", () => {
-  test("the landing page plays the first lesson, shows the next lessons once, links the library, and the start route plays the first lesson while setup runs", async () => {
-    const html = page("index.html");
-    expect(html).toContain('<a href="./learn/">Learn</a>');
-    const learnBand = (landing: string) => landing.match(/<section class="band" aria-labelledby="learn-h">[\s\S]*?<\/section>/)?.[0];
-    expect(learnBand(html)).toBeUndefined();
+  test("the landing page plays only the first lesson, links the library, and the start route plays the first lesson while setup runs", async () => {
+    expect(page("index.html")).toContain('<a href="./learn/">Learn</a>');
     const second = { ...builtLesson("second", tourSource.replace("title: The tour", "title: The second lesson").replace("shelf: start", "shelf: build")), cut: builtLesson().cut };
     const landing = (await buildSite({ audience: "public", lessons: [builtLesson(), second], lessonMedia }))["index.html"] as string;
     expect(landing.match(/<section class="band band-ink" id="watch"[\s\S]*?<\/section>/)![0]).toContain('<video class="clip" src="./assets/lessons/tour.mp4"');
-    const band = learnBand(landing)!;
-    expect(band).toContain('href="./learn/second/"');
-    expect(band).toContain('src="./assets/lessons/second.jpg"');
-    expect(band).not.toContain('href="./learn/tour/"');
-    expect(band).toContain('href="./learn/"');
+    expect(landing).toContain('href="./learn/"');
+    expect(landing).not.toMatch(/learn\/second\/|assets\/lessons\/second\./);
     const howItWorks = page("start/index.html").match(/<li class="step" id="how-it-works">[\s\S]*?<\/li>\s*<\/ol>/)![0];
     expect(howItWorks).toContain('<video class="clip" src="../assets/lessons/tour.mp4" poster="../assets/lessons/tour.jpg"');
   });
