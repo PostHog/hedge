@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import type { BoxHooks } from "../../../hub/lib/box.ts";
-import type { Coder, Env } from "../../../hub/lib/coder.ts";
+import type { Coder } from "../../../hub/lib/coder.ts";
+import type { Env } from "../../../hub/lib/process.ts";
 import { remoteHedge } from "../../../hub/lib/machine.ts";
 import { indexesShown } from "../notes.ts";
 import { redactCredentials, redactValue } from "./redact.ts";

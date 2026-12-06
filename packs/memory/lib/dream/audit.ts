@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import type { Env, Result } from "../../../hub/lib/coder.ts";
+import type { Env, Result } from "../../../hub/lib/process.ts";
 import { failureOf, render, type Ask } from "./analyze.ts";
 import { frontmatterField, isIndex } from "./budget.ts";
 import { clip, memoryCheckout, stateDir, type Digest } from "./digest.ts";

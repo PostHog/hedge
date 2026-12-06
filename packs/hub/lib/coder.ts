@@ -2,7 +2,7 @@ import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, re
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { boxPrefix } from "../../../src/hub/names.ts";
-import { heldLocks } from "./box-lock.ts";
+import { capture, timedOut, timeoutResult, type Capture, type Env, type Result } from "./process.ts";
 
 const idleStopMs = 2 * 3_600_000;
 const idleStatuses = new Set(["stopped", "failed", "canceled"]);
@@ -10,11 +10,7 @@ const tokenLifetime = "720h";
 const tokenRenewWithinMs = 7 * 86_400_000;
 const tokenScopes = ["coder:workspaces.create", "coder:workspaces.operate", "coder:workspaces.access", "coder:workspaces.delete", "user:read"];
 
-export type Env = Record<string, string | undefined>;
-export type Result = { code: number; stdout: string; stderr: string };
 export type Box = { name: string; id: string; template: string; status: string; lastUsedAt: string };
-export type Capture = (argv: string[], options: { env?: Env; stdin?: string; timeoutMs: number; inherit?: boolean }) => Promise<Result>;
-export type Timer = (ms: number, fire: () => void) => () => void;
 export type CoderOptions = { home: string; env: Env; coderUrl: string; template: string; capture?: Capture; fetch?: typeof fetch };
 export type SessionSource = "environment" | "hedge" | "cli" | "none";
 export type SessionKey = { rejected: true } | { rejected: false; expiresAt: number; lifetimeMs: number };
@@ -30,54 +26,7 @@ export function slugFor(name: string): string {
   return `${slug.slice(0, 19).replace(/-+$/, "")}-${hash}`;
 }
 
-export const timedOut = 124;
 export const coderLimitMs = 10 * 60_000;
-const timeoutResult = (timeoutMs: number, stdout = ""): Result => ({ code: timedOut, stdout, stderr: `timed out after ${timeoutMs} ms` });
-
-function kill(target: number): void {
-  try {
-    process.kill(target, "SIGKILL");
-  } catch {
-    return;
-  }
-}
-
-const realTimer: Timer = (ms, fire) => {
-  const timeout = setTimeout(fire, Math.max(1, Math.ceil(ms)));
-  return () => clearTimeout(timeout);
-};
-
-export const orphanGraceSeconds = 10;
-
-function holdingLocks(argv: string[], locks: number[], timeoutMs: number): string[] {
-  if (!locks.length) return argv;
-  const closed = locks.map((_, index) => `${index + 3}>&-`).join(" ");
-  return ["timeout", "-s", "KILL", String(Math.ceil(timeoutMs / 1000) + orphanGraceSeconds), "/bin/sh", "-c", `exec "$@" ${closed}`, "hedge-box-lock", ...argv];
-}
-
-export function captureWith(timer: Timer): Capture {
-  return async (argv, { env, stdin, timeoutMs, inherit = false }) => {
-    const output = inherit ? "inherit" : "pipe";
-    const locks = heldLocks();
-    const input = stdin === undefined ? "ignore" : new TextEncoder().encode(stdin);
-    const child = Bun.spawn(holdingLocks(argv, locks, timeoutMs), { env: env as Record<string, string> | undefined, stdio: [input, output, output, ...locks], detached: true });
-    let expired = false;
-    const cancel = timer(timeoutMs, () => {
-      expired = true;
-      kill(-child.pid);
-      kill(child.pid);
-    });
-    try {
-      const text = (stream: ReadableStream<Uint8Array> | number | undefined) => (stream instanceof ReadableStream ? new Response(stream).text() : "");
-      const [stdout, stderr, code] = await Promise.all([text(child.stdout), text(child.stderr), child.exited]);
-      return expired ? timeoutResult(timeoutMs, stdout) : { code, stdout, stderr };
-    } finally {
-      cancel();
-    }
-  };
-}
-
-export const capture = captureWith(realTimer);
 const limit = (timeoutMs: number) => AbortSignal.timeout(Math.max(1, Math.ceil(timeoutMs)));
 
 export class Coder {

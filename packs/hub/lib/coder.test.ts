@@ -3,7 +3,8 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync,
 import { dirname, join } from "node:path";
 import { tempDirs } from "../../../src/testing/git.ts";
 import { withBoxLock } from "./box-lock.ts";
-import { captureWith, Coder, grant, reap, type Box, type Capture, type Timer } from "./coder.ts";
+import { Coder, grant, reap, type Box } from "./coder.ts";
+import { captureWith, type Capture, type Timer } from "./process.ts";
 import { appeared } from "./testing.ts";
 
 const temp = tempDirs();
