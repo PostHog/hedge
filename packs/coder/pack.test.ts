@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { AvailableSource, FetchedSource, KnownMachine, PackManifest, Plan, Profile } from "../../src/pack/types.ts";
+import type { AvailableSource, FetchedSource, KnownMachine, LoadedPack, PackManifest, Plan, Profile } from "../../src/pack/types.ts";
 import { tempDirs } from "../../src/testing/git.ts";
 import { devbox, engineSource, engineSteps, mac, resolveEngine, skillSources } from "../../src/testing/packs.ts";
 import { main, type CliOptions } from "../../src/cli.ts";
@@ -56,7 +56,7 @@ describe("the Coder pack", () => {
       const listed = resolveEngine([...sources, team], { settings: answers, packs: ["hub", "posthog", "coder"] }, hub);
       expect([order(listed).includes("coder"), grants(listed)]).toEqual([true, true]);
     }
-    const helper = { dir: blocked.dir, manifest: { schema: 1, name: "helper", summary: "Another team pack.", requires: ["coder", "memory"] } } as const;
+    const helper: LoadedPack = { dir: blocked.dir, manifest: { schema: 1, name: "helper", summary: "Another team pack.", requires: ["coder", "memory"] } };
     const beside = resolveEngine([...sources, { ...blocked, packs: [...blocked.packs, helper] }], { settings: answers, packs: ["hub", "posthog", "helper"] }, hub);
     expect(beside.packs.filter((pack) => !pack.available).map((pack) => [pack.name, pack.reason])).toEqual([["posthog", "requires slack"], ["helper", "requires coder, memory"]]);
   });
