@@ -43,7 +43,7 @@ async function pairThroughSlack(one: TestRouter) {
   const state = new URL(registered.signInUrl).searchParams.get("state") ?? "";
   const approval = one.slackApi.approve(person.team, person.user);
   const page = await (await fetch(new URL(`/slack/oauth/callback?${new URLSearchParams({ code: approval.code, state })}`, one.router.url))).text();
-  hub.typeCode(page.match(/<p id="code">([^<]+)<\/p>/)?.[1] ?? "");
+  hub.typeCode((page.match(/<p id="code">(.*?)<\/p>/)?.[1] ?? "").replace(/<[^>]+>/g, ""));
   const paired = await hub.nextOf("paired");
   return { keys: hub.keys, credential: paired.credential };
 }
