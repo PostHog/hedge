@@ -277,7 +277,7 @@ describe("hedge packs --add memory", () => {
     expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "memory"], settings: { "context.repo": "nora/nora-hedge" } });
   });
 
-  test("refuses to share the profile repo when another machine names a memory repo while it looks for one, and saves nothing", async () => {
+  async function packsWhileElsewhere(args: string[], settings: Record<string, string>) {
     const { home } = await packsAfterSetup();
     const elsewhere = temp.make("elsewhere-");
     await spawnGit(elsewhere, "clone", "-q", githubRepo(home, "nora/nora-hedge"), ".");
@@ -288,19 +288,30 @@ describe("hedge packs --add memory", () => {
         raced = true;
         const file = join(elsewhere, "hedge.json");
         const profile = JSON.parse(readFileSync(file, "utf8"));
-        writeFileSync(file, JSON.stringify({ ...profile, settings: { ...profile.settings, "memory.repo": "nora/team-notes" } }, null, 2) + "\n");
+        writeFileSync(file, JSON.stringify({ ...profile, settings: { ...profile.settings, ...settings } }, null, 2) + "\n");
         await spawnGit(elsewhere, "commit", "-q", "-am", "Name a memory repo");
         await spawnGit(elsewhere, "push", "-q");
       }
       return box.machine.exec(command, options);
     };
     const io = scripted([]);
-    const code = await main(["packs", "--add", "memory"], { home, engineRoot, platform: "darwin", print: io.terminal.print, terminal: io.terminal, apply: async () => 0, setup: { machine: { ...box.machine, exec } } });
+    const code = await main(["packs", ...args], { home, engineRoot, platform: "darwin", print: io.terminal.print, terminal: io.terminal, apply: async () => 0, setup: { machine: { ...box.machine, exec } } });
+    return { code, output: io.output(), pushed: await pushedAnswers(home), raced };
+  }
+
+  test("refuses to share the profile repo when another machine names a memory repo while it looks for one, and saves nothing", async () => {
+    const { code, output, pushed } = await packsWhileElsewhere(["--add", "memory"], { "memory.repo": "nora/team-notes" });
     expect(code).toBe(1);
-    expect(io.output()).toContain("another machine changed memory.repo in your profile while this command ran. Run the command again to change them on top of that.");
-    const pushed = await pushedAnswers(home);
+    expect(output).toContain("another machine changed memory.repo in your profile while this command ran. Run the command again, so it starts from that change.");
     expect(pushed).toMatchObject({ packs: ["pull-requests"], settings: { "memory.repo": "nora/team-notes" } });
     expect(pushed.settings).not.toHaveProperty("context.repo");
+  });
+
+  test("saves the memory repo named on the command line when another machine changes the saved memory settings meanwhile, since the choice read none of them", async () => {
+    const { code, pushed, raced } = await packsWhileElsewhere(["--add", "memory", "--set", "memory.repo=nora/chosen-notes"], { "memory.repo": "nora/team-notes", "context.repo": "nora/team-context" });
+    expect(raced).toBe(true);
+    expect(code).toBe(0);
+    expect(pushed).toMatchObject({ packs: ["pull-requests", "memory"], settings: { "memory.repo": "nora/chosen-notes", "context.repo": "nora/team-context" } });
   });
 
   test("reuses an existing hedge-memory repo via memory.repo", async () => {

@@ -1,6 +1,6 @@
 import type { LoadedPack, Plan, ProfileFile } from "../pack/types.ts";
 import type { HumanStepsResult } from "../reconciler/apply.ts";
-import { type ReadSet, saveAnswers } from "../profile/profile.ts";
+import { saveAnswers } from "../profile/profile.ts";
 import type { Machine } from "../setup/commands.ts";
 
 /** What hedge packs, hedge settings and hedge set work on: the profile on this machine and every pack its sources offer. */
@@ -18,8 +18,8 @@ export type ChangeContext = {
 };
 
 /** Commits and pushes the change, then applies it here; other machines take it at their next update. */
-export async function saveAndApply(context: ChangeContext, answers: Partial<ProfileFile>, what: string, read: ReadSet = {}) {
-  await saveAnswers(context.profileDir, answers, { push: true, ...read });
+export async function saveAndApply(context: ChangeContext, answers: Partial<ProfileFile>, what: string, readSettings: string[] = []) {
+  await saveAnswers(context.profileDir, answers, { push: true, decidedOn: { profile: context.profile, settings: readSettings } });
   context.print(`✓ Saved ${what} in your profile and pushed it.`);
   const code = await context.apply();
   if (code !== 0) return context.print("The change is saved. Fix what it says above, then run hedge apply."), code;

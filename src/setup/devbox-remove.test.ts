@@ -115,7 +115,7 @@ test("hedge devbox remove keeps a host in the profile when another machine names
     return box.machine.exec(command, options);
   };
   expect(await hedge(["devbox", "remove", "coder.old-hub"], { ...box, machine: { ...box.machine, exec } })).toBe(1);
-  expect(io.output()).toContain("another machine changed hub in your profile while this command ran. Run the command again to change them on top of that.");
+  expect(io.output()).toContain("another machine changed hub in your profile while this command ran. Run the command again, so it starts from that change. T3 Code here unlinked coder.old-hub before the save stopped. Link it again in T3 Code here if it should stay linked.");
   expect(await pushedAnswers(home)).toMatchObject({ hub: "coder.old-hub", devboxes: ["coder.old-hub", "coder.hedge-hub-2", "coder.hedge-node-1"] });
   expect(machineFile(home).devboxes).toContain("coder.old-hub");
 });
