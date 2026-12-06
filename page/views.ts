@@ -223,7 +223,7 @@ ${shelves
       <div class="beat-panel" id="beat-panel" role="region" aria-label="Step detail">${scenes.loop.map(beatInfo).join("")}</div>
     </div>
   </figure>
-  <p class="hero-summary">Workflow packs of rules, skills, and hooks for <a href="https://t3.codes" target="_blank" rel="noopener">T3 Code</a>.<span class="summary-sep" aria-hidden="true"> · </span><span class="summary-req">Needs GitHub and a Claude or ChatGPT plan.</span></p>
+  <p class="hero-summary">Workflow packs of rules, skills, and hooks for <a href="https://t3.codes" target="_blank" rel="noopener">T3 Code</a><span class="summary-sep" aria-hidden="true"> · </span><span class="summary-req">Needs GitHub and a Claude or ChatGPT plan.</span></p>
   <nav class="runs" id="grow" aria-label="Runs where you want"><span class="eyebrow">Runs where you want</span>${places.map(place).join("")}</nav>
 </div></section>
 ${videoBand(root)}
@@ -303,7 +303,7 @@ ${videoBand(root)}
           ${promptCard("start", "Your start prompt", startPrompt(data, firstStart), "how-it-works")}
         </form>
       </div>
-      <details class="by-hand" id="linux"><summary>Start on a Linux VM<span class="linux-instead"> instead</span></summary>
+      <details class="by-hand" id="linux"><summary><span>Start on a Linux VM<span class="linux-instead"> instead</span></span></summary>
         <p>Any Linux machine you reach over SSH works: AWS, Hetzner, a cloud workspace, or a box at home. It needs x86_64 or arm64, systemd with lingering on, a user that is not root, and curl, git, tar, sha256sum, and python3. Log in to it over SSH as that user, and paste this line. Setup asks its questions there.</p>
         <div class="line"><pre id="by-hand-text" tabindex="0">${esc(installLine(data.engineRepo))}</pre><button type="button" class="btn btn-yellow" data-copy="by-hand-text" data-next="how-it-works">Copy</button></div>
       </details>

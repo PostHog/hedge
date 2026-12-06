@@ -757,6 +757,18 @@ describe("the progressive disclosure and polish controls", () => {
       true,
       "mac",
     ]);
+
+    const viaStep1 = visit("start/index.html", { url: "https://hedge.test/hedge-engine/start/#linux" });
+    (viaStep1.document.querySelector('#step-rail [data-rail="download"]') as unknown as HTMLAnchorElement).click();
+    viaStep1.dispatchEvent(new viaStep1.HashChangeEvent("hashchange"));
+    const already = [...viaStep1.document.querySelectorAll("#download a")].find((link) => link.textContent?.trim() === "I already have it") as unknown as HTMLAnchorElement;
+    already.click();
+    viaStep1.dispatchEvent(new viaStep1.HashChangeEvent("hashchange"));
+    expect([
+      (viaStep1.document.getElementById("linux") as unknown as HTMLDetailsElement).open,
+      (viaStep1.document.getElementById("prompt") as unknown as HTMLElement).dataset.mode,
+      (viaStep1.document.getElementById("mac-path") as unknown as HTMLElement).hidden,
+    ]).toEqual([false, "mac", false]);
   });
 
   test("setup progress stays unified between rail and collapsed steps and records completion only after clipboard success", async () => {
@@ -803,15 +815,28 @@ describe("the progressive disclosure and polish controls", () => {
     expect(trayToggle.textContent).toBe("Collapse");
   });
 
-  test("custom video play overlay hides idle native controls and restores them on play, and transcript jumps stay active during playback", () => {
+  test("custom video play overlay and idle poster click restore native controls, and rejected playback resets cleanly", async () => {
     const lesson = visit("learn/tour/index.html");
     const vid = video(lesson, "#lesson-video");
     const clipPlay = lesson.document.querySelector(".clip-play") as unknown as HTMLButtonElement;
     const clipBox = clipPlay.closest(".clip-box") as unknown as HTMLElement;
     expect(vid.controls).toBe(false);
-    clipPlay.click();
+    vid.click();
     expect([clipBox.dataset.playing, vid.controls, vid.paused]).toEqual(["true", true, false]);
 
+    const broken = visit("learn/tour/index.html");
+    const brokenVid = video(broken, "#lesson-video");
+    const brokenBox = brokenVid.closest(".clip-box") as unknown as HTMLElement;
+    brokenVid.play = () => Promise.reject(new Error("unsupported"));
+    (broken.document.querySelector(".clip-play") as unknown as HTMLButtonElement).click();
+    for (let turn = 0; turn < 4; turn++) await Promise.resolve();
+    expect([brokenBox.dataset.playing, brokenVid.controls]).toEqual([undefined, false]);
+  });
+
+  test("transcript chapter jumps stay highlighted during playback until the viewer seeks", () => {
+    const lesson = visit("learn/tour/index.html");
+    const vid = video(lesson, "#lesson-video");
+    (lesson.document.querySelector(".clip-play") as unknown as HTMLButtonElement).click();
     const buttons = [...lesson.document.querySelectorAll(".chapters button[data-seek]")] as unknown as HTMLButtonElement[];
     const jumps = [...lesson.document.querySelectorAll(".chapters a.chapter-jump")] as unknown as HTMLAnchorElement[];
     jumps[1]!.click();

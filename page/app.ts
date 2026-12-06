@@ -442,6 +442,7 @@ function startSteps(list: HTMLElement) {
         else {
           downloaded = true;
           viaLinux = false;
+          if (linuxDetails) linuxDetails.open = false;
         }
       }
       moveToStep(control.dataset.next ?? control.getAttribute("href")!.slice(1));
@@ -499,24 +500,34 @@ function player(dialog: HTMLDialogElement) {
   });
 }
 
+function playClip(video: HTMLVideoElement) {
+  const box = video.closest<HTMLElement>(".clip-box");
+  video.controls = true;
+  if (box) box.dataset.playing = "true";
+  video.play()?.catch(() => {
+    if (box) delete box.dataset.playing;
+    video.controls = false;
+  });
+}
+
 function clipPlayers() {
   for (const box of document.querySelectorAll<HTMLElement>(".clip-box")) {
     const video = box.querySelector<HTMLVideoElement>("video");
     const play = box.querySelector<HTMLButtonElement>(".clip-play");
     if (!video || !play) continue;
     video.controls = false;
-    const activate = () => {
+    const start = () => {
+      playClip(video);
+      video.focus({ preventScroll: true });
+    };
+    play.addEventListener("click", start);
+    video.addEventListener("click", () => {
+      if (box.dataset.playing !== "true") start();
+    });
+    video.addEventListener("play", () => {
       video.controls = true;
       box.dataset.playing = "true";
-    };
-    play.addEventListener("click", () => {
-      activate();
-      video.play()?.catch(() => {
-        delete box.dataset.playing;
-      });
-      video.focus({ preventScroll: true });
     });
-    video.addEventListener("play", activate);
     video.addEventListener("ended", () => {
       delete box.dataset.playing;
       video.controls = false;
@@ -532,10 +543,6 @@ function chapters(video: HTMLVideoElement) {
   let currentActive: HTMLButtonElement | undefined = buttons.find((button) => button.getAttribute("aria-current") === "true");
   let spyPausedUntil = 0;
   let readingText = false;
-  const revealPlayer = () => {
-    video.controls = true;
-    video.closest<HTMLElement>(".clip-box")?.setAttribute("data-playing", "true");
-  };
   const markCurrent = (active?: HTMLButtonElement, scrollStrip = true) => {
     const changed = active !== currentActive;
     currentActive = active;
@@ -553,7 +560,7 @@ function chapters(video: HTMLVideoElement) {
     const target = pendingSeek;
     pendingSeek = undefined;
     video.currentTime = target;
-    video.play()?.catch(() => {});
+    playClip(video);
   });
   for (const button of buttons)
     button.addEventListener("click", () => {
@@ -561,7 +568,6 @@ function chapters(video: HTMLVideoElement) {
       readingText = false;
       spyPausedUntil = Date.now() + 900;
       markCurrent(button);
-      revealPlayer();
       const rect = video.getBoundingClientRect();
       if (rect.bottom < 80 || rect.top > window.innerHeight) {
         video.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
@@ -569,7 +575,7 @@ function chapters(video: HTMLVideoElement) {
       if (video.readyState >= 1) {
         pendingSeek = undefined;
         video.currentTime = target;
-        video.play()?.catch(() => {});
+        playClip(video);
       } else {
         const needsLoad = pendingSeek === undefined;
         pendingSeek = target;
