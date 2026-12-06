@@ -3,12 +3,14 @@ import { createSlackEvents } from "./events.ts";
 import { createHubConnections, type HubSocketData } from "./hub-connection.ts";
 import { createPairing, type Allowlist, type SlackAppConfig } from "./pairing.ts";
 import { createRoutes } from "./routes.ts";
+import { openStore } from "./store.ts";
 import { createSourceLimit, defaultLimitPerMinute, sourceOf, type LimitedPath, type LimitPerMinute } from "./source-limit.ts";
 
 export type Every = (intervalMs: number, run: () => void) => () => void;
-export type RouterOptions = { signingSecret: string; credentialKey: string; slackApp: SlackAppConfig; allow: Allowlist; now: () => number; monotonic: () => number; every: Every; log: (line: string) => unknown; clientAddressHeader?: string; limitPerMinute?: LimitPerMinute };
+export type RouterOptions = { signingSecret: string; credentialKey: string; slackApp: SlackAppConfig; allow: Allowlist; databaseUrl: string; now: () => number; monotonic: () => number; every: Every; log: (line: string) => unknown; clientAddressHeader?: string; limitPerMinute?: LimitPerMinute };
 
 export const sweepIntervalMs = 60_000;
+export const markSweepIntervalMs = 60 * 60_000;
 export const pingIntervalMs = 30_000;
 export const minimumCredentialKeyLength = 32;
 
@@ -27,15 +29,16 @@ export const realEvery: Every = (intervalMs, run) => {
 
 const limitedPathOf = (pathname: string): LimitedPath | undefined => (pathname === "/hub" ? "hub" : pathname === "/slack/oauth/callback" ? "callback" : undefined);
 
-export function startRouter(options: RouterOptions & { hostname?: string; port?: number }) {
+export async function startRouter(options: RouterOptions & { hostname?: string; port?: number }) {
   if (!options.signingSecret) throw new Error("the router needs Slack's signing secret");
   if (options.credentialKey.length < minimumCredentialKeyLength) throw new Error(`the router needs a credential key of at least ${minimumCredentialKeyLength} characters`);
   const counts = createCounts(options.now, options.log);
-  const routes = createRoutes(options.now, counts);
-  const events = createSlackEvents({ signingSecret: options.signingSecret, now: options.now, counts, routes });
+  const store = await openStore(options.databaseUrl, { now: options.now, after: once(options.every), counts });
+  const routes = createRoutes(options.now, counts, store.highestGeneration);
+  const events = createSlackEvents({ signingSecret: options.signingSecret, team: options.allow.team, now: options.now, counts, routes });
   const pairing = createPairing({ slackApp: options.slackApp, allow: options.allow, credentialKey: options.credentialKey, now: options.now, after: once(options.every), counts, nextGeneration: routes.nextGeneration });
   const limit = createSourceLimit(options.monotonic, options.limitPerMinute ?? defaultLimitPerMinute);
-  const hubs = createHubConnections({ credentialKey: options.credentialKey, allow: options.allow, now: options.now, routes, pairing });
+  const hubs = createHubConnections({ credentialKey: options.credentialKey, allow: options.allow, now: options.now, routes, pairing, store, placeDeliveredTo: events.placeDeliveredTo });
   const server = Bun.serve<HubSocketData>({
     hostname: options.hostname ?? "127.0.0.1",
     port: options.port ?? 0,
@@ -63,6 +66,7 @@ export function startRouter(options: RouterOptions & { hostname?: string; port?:
     events.sweep();
     counts.writeFinishedHours();
   });
+  const stopSweepingMarks = options.every(markSweepIntervalMs, () => void store.sweep().catch(() => undefined));
   let stopped = false;
   return {
     url: server.url,
@@ -70,8 +74,10 @@ export function startRouter(options: RouterOptions & { hostname?: string; port?:
       if (stopped) return;
       stopped = true;
       stopSweeping();
+      stopSweepingMarks();
       stopPinging();
       server.stop(true);
+      void store.close();
       counts.writeAllHours();
     },
   };

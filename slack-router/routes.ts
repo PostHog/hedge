@@ -14,9 +14,9 @@ type Route = { generation: number; socket?: FrameSocket; disconnectedAt: number;
 const keyOf = ({ team, user }: Person) => JSON.stringify([team, user]);
 const bytesOf = (buffer: Outstanding[]) => buffer.reduce((sum, outstanding) => sum + outstanding.bytes, 0);
 
-export function createRoutes(now: () => number, counts: Counts) {
+export function createRoutes(now: () => number, counts: Counts, highestStoredGeneration: number) {
   const routes = new Map<string, Route>();
-  let highestGeneration = 0;
+  let highestGeneration = Math.max(now(), highestStoredGeneration + 1);
 
   const takesEvents = (route: Route) => route.socket !== undefined || now() - route.disconnectedAt < graceMs;
   const isFresh = (outstanding: Outstanding) => now() - outstanding.receivedAt < graceMs;
@@ -75,6 +75,7 @@ export function createRoutes(now: () => number, counts: Counts) {
       counts.add("routed");
       route.socket?.send(outstanding.text);
     },
+    isActive: (person: Person, socket: FrameSocket) => routes.get(keyOf(person))?.socket === socket,
     ack(person: Person, socket: FrameSocket, id: string) {
       const route = routes.get(keyOf(person));
       if (route?.socket !== socket) return false;

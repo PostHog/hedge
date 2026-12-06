@@ -6,8 +6,8 @@ import { connectPairedHub, createHubKeys, openSealedToken, signNonce, startTestR
 import { fromBase64Url, toBase64Url } from "./wire.ts";
 
 const started: TestRouter[] = [];
-const router = () => {
-  const one = startTestRouter();
+const router = async () => {
+  const one = await startTestRouter();
   started.push(one);
   return one;
 };
@@ -47,7 +47,7 @@ const p384Key = async () => toBase64Url(await crypto.subtle.exportKey("spki", (a
 
 describe("setup registers a hub", () => {
   test("a proved registration gets a Slack sign-in link that expires in ten minutes", async () => {
-    const one = router();
+    const one = await router();
     const { registered, state } = await registeredHub(one);
     const link = new URL(registered.signInUrl);
     expect(`${link.origin}${link.pathname}`).toBe("https://slack.com/oauth/v2/authorize");
@@ -59,7 +59,7 @@ describe("setup registers a hub", () => {
   });
 
   test("a registration with an encryption key on another curve closes the socket", async () => {
-    const one = router();
+    const one = await router();
     const hub = await TestHub.connect(one.router.url);
     hub.send({ type: "hello", register: { signingKey: hub.keys.signingKey, encryptionKey: await p384Key(), label: "laptop" } });
     expect((await hub.closed).code).toBe(1008);
@@ -68,7 +68,7 @@ describe("setup registers a hub", () => {
 
 describe("registration checks", () => {
   test("a registration with a bad proof closes the socket and gets no sign-in link", async () => {
-    const one = router();
+    const one = await router();
     const hub = await TestHub.connect(one.router.url);
     hub.send({ type: "hello", register: { signingKey: hub.keys.signingKey, encryptionKey: hub.keys.encryptionKey, label: "laptop" } });
     await hub.nextOf("challenge");
@@ -77,7 +77,7 @@ describe("registration checks", () => {
   });
 
   test("a label longer than 100 characters closes the socket", async () => {
-    const one = router();
+    const one = await router();
     const hub = await TestHub.connect(one.router.url);
     hub.send({ type: "hello", register: { signingKey: hub.keys.signingKey, encryptionKey: hub.keys.encryptionKey, label: "x".repeat(101) } });
     expect((await hub.closed).code).toBe(1008);
@@ -86,7 +86,7 @@ describe("registration checks", () => {
 
 describe("the Slack callback", () => {
   test("pairs from the answer Slack documents for oauth.v2.access on an install with a bot and a user token", async () => {
-    const one = router();
+    const one = await router();
     const userToken = ["xoxp", crypto.randomUUID()].join("-");
     const documented = {
       ok: true,
@@ -110,7 +110,7 @@ describe("the Slack callback", () => {
   });
 
   test("pairs with the right code: the hub opens the token, and its credential reconnects", async () => {
-    const one = router();
+    const one = await router();
     const { hub, state } = await registeredHub(one, "work laptop");
     const { page, shown, code, tokenParts } = await signIn(one, state);
     expect(page.status).toBe(200);
@@ -129,7 +129,7 @@ describe("the Slack callback", () => {
   });
 
   test("the code may be typed in capitals and with extra spaces", async () => {
-    const one = router();
+    const one = await router();
     const { hub, state } = await registeredHub(one);
     const { code } = await signIn(one, state);
     hub.typeCode(`  ${code.toUpperCase().split(" ").join("   ")} `);
@@ -137,14 +137,14 @@ describe("the Slack callback", () => {
   });
 
   test("a sign-in link works once", async () => {
-    const one = router();
+    const one = await router();
     const { state } = await registeredHub(one);
     expect((await signIn(one, state)).page.status).toBe(200);
     expect((await signIn(one, state)).page.status).toBe(400);
   });
 
   test("a second callback while the first one's exchange runs is refused, and the first still finishes", async () => {
-    const one = router();
+    const one = await router();
     const { state } = await registeredHub(one);
     const held = one.slackApi.holdNext();
     const approval = one.slackApi.approve(person.team, person.user);
@@ -156,7 +156,7 @@ describe("the Slack callback", () => {
   });
 
   test("a used link opened again after ten minutes, before the sweep, ends its registration at once", async () => {
-    const one = router();
+    const one = await router();
     const { hub, state } = await registeredHub(one);
     expect((await signIn(one, state)).page.status).toBe(200);
     one.clock.time += 10 * 60_000;
@@ -165,7 +165,7 @@ describe("the Slack callback", () => {
   });
 
   test("an unknown state gets an error page and no exchange with Slack", async () => {
-    const one = router();
+    const one = await router();
     const approval = one.slackApi.approve(person.team, person.user);
     const page = await callback(one, { code: approval.code, state: "not-a-registration" });
     expect(page.status).toBe(400);
@@ -173,7 +173,7 @@ describe("the Slack callback", () => {
   });
 
   test("a callback after ten minutes, before the sweep, gets an error page, no exchange with Slack, and ends the registration", async () => {
-    const one = router();
+    const one = await router();
     const { hub, state } = await registeredHub(one);
     one.clock.time += 10 * 60_000;
     expect((await signIn(one, state)).page.status).toBe(400);
@@ -185,7 +185,7 @@ describe("the Slack callback", () => {
   });
 
   test("a hub that closes while Slack confirms its sign-in gets no words on the page", async () => {
-    const one = router();
+    const one = await router();
     const { hub, state } = await registeredHub(one);
     const held = one.slackApi.holdNext();
     const approval = one.slackApi.approve(person.team, person.user);
@@ -199,7 +199,7 @@ describe("the Slack callback", () => {
   });
 
   test("a bot token from Slack is refused and the registration ends", async () => {
-    const one = router();
+    const one = await router();
     const { hub, state } = await registeredHub(one);
     one.slackApi.answerNext(200, { ok: true, team: { id: person.team }, authed_user: { id: person.user, access_token: "not-a-user-token", token_type: "bot" } });
     expect((await callback(one, { code: "any", state })).status).toBe(502);
@@ -207,7 +207,7 @@ describe("the Slack callback", () => {
   });
 
   test("a sign-in that Slack confirms after ten minutes, before the sweep, shows no words and ends the registration", async () => {
-    const one = router();
+    const one = await router();
     const { hub, state } = await registeredHub(one);
     const held = one.slackApi.holdNext();
     const approval = one.slackApi.approve(person.team, person.user);
@@ -222,7 +222,7 @@ describe("the Slack callback", () => {
   });
 
   test("a person outside the allowlist is refused and the registration ends", async () => {
-    const one = router();
+    const one = await router();
     const { hub, state } = await registeredHub(one);
     const { page, code, shown } = await signIn(one, state, { team: person.team, user: "U0000000077" });
     expect(page.status).toBe(403);
@@ -234,7 +234,7 @@ describe("the Slack callback", () => {
   });
 
   test("a person outside the allowlist hears so, whatever scopes Slack granted", async () => {
-    const one = router();
+    const one = await router();
     const { state } = await registeredHub(one);
     const approval = one.slackApi.approve(person.team, "U0000000077", ["reactions:read", "users:read", "files:read"]);
     const page = await callback(one, { code: approval.code, state });
@@ -243,7 +243,7 @@ describe("the Slack callback", () => {
   });
 
   test("a workspace outside the allowlist is refused", async () => {
-    const one = router();
+    const one = await router();
     const { hub, state } = await registeredHub(one);
     const { page } = await signIn(one, state, { team: "T0000000099", user: person.user });
     expect(page.status).toBe(403);
@@ -251,7 +251,7 @@ describe("the Slack callback", () => {
   });
 
   test("a failed exchange with Slack ends the registration", async () => {
-    const one = router();
+    const one = await router();
     const { hub, state } = await registeredHub(one);
     const page = await callback(one, { code: "a-code-slack-never-issued", state });
     expect(page.status).toBe(502);
@@ -259,7 +259,7 @@ describe("the Slack callback", () => {
   });
 
   test("Slack's 429 ends the registration", async () => {
-    const one = router();
+    const one = await router();
     const { hub, state } = await registeredHub(one);
     one.slackApi.answerNext(429, { ok: false, error: "ratelimited" });
     const page = await callback(one, { code: "any", state });
@@ -268,7 +268,7 @@ describe("the Slack callback", () => {
   });
 
   test("Slack out of reach ends the registration with an error page", async () => {
-    const one = router();
+    const one = await router();
     const { hub, state } = await registeredHub(one);
     one.slackApi.stop();
     const page = await callback(one, { code: "any", state });
@@ -277,7 +277,7 @@ describe("the Slack callback", () => {
   });
 
   test("a callback without a code ends the registration", async () => {
-    const one = router();
+    const one = await router();
     const { hub, state } = await registeredHub(one);
     const page = await callback(one, { error: "access_denied", state });
     expect(page.status).toBe(400);
@@ -285,7 +285,7 @@ describe("the Slack callback", () => {
   });
 
   test("the sign-in page wears Hedge's mark and runs only the one inline style its policy allows, and no script", async () => {
-    const one = router();
+    const one = await router();
     const { state } = await registeredHub(one);
     const { page, shown } = await signIn(one, state);
     const policy = page.headers.get("content-security-policy") ?? "";
@@ -297,7 +297,7 @@ describe("the Slack callback", () => {
   });
 
   test("a failed sign-in shows its cause and the one next step on a page that looks like Hedge", async () => {
-    const one = router();
+    const one = await router();
     const { state } = await registeredHub(one);
     const page = await callback(one, { error: "access_denied", state });
     const shown = await readPage(await page.text());
@@ -308,7 +308,7 @@ describe("the Slack callback", () => {
   });
 
   test("the host label is shown as text, never as markup", async () => {
-    const one = router();
+    const one = await router();
     const { state } = await registeredHub(one, "<script>alert(1)</script>");
     const { shown } = await signIn(one, state);
     expect(shown.label).toBe("<script>alert(1)</script>");
@@ -360,7 +360,7 @@ describe("a router in its own process", () => {
 
 describe("the exchange with Slack", () => {
   test("an exchange that takes eight seconds is cancelled, gets an error page, and ends the registration", async () => {
-    const one = router();
+    const one = await router();
     const { hub, state } = await registeredHub(one);
     const held = one.slackApi.holdNext();
     const approval = one.slackApi.approve(person.team, person.user);
@@ -377,7 +377,7 @@ describe("the exchange with Slack", () => {
   });
 
   test("an exchange that Slack answers after 7,999 milliseconds still signs the person in", async () => {
-    const one = router();
+    const one = await router();
     const { hub, state } = await registeredHub(one);
     const held = one.slackApi.holdNext();
     const approval = one.slackApi.approve(person.team, person.user);
@@ -392,7 +392,7 @@ describe("the exchange with Slack", () => {
   });
 
   test("a wall clock stepped forward eight seconds during the exchange does not cut it short", async () => {
-    const one = router();
+    const one = await router();
     const { hub, state } = await registeredHub(one);
     const held = one.slackApi.holdNext();
     const pending = callback(one, { code: one.slackApi.approve(person.team, person.user).code, state });
@@ -432,7 +432,7 @@ describe("the exchange with Slack", () => {
   ];
 
   test.each(outcomes)("the hourly counts name %s as %s, and never who signed in", async (_, outcome, status, attempt) => {
-    const one = router();
+    const one = await router();
     expect((await attempt(one)).status).toBe(status);
     one.clock.advance(60 * 60_000);
     expect(JSON.parse(one.logs[0] ?? "{}").signIns).toEqual({ [outcome]: 1 });
@@ -440,7 +440,7 @@ describe("the exchange with Slack", () => {
   });
 
   test("a sign-in that pairs counts signedIn and paired, and never who signed in", async () => {
-    const one = router();
+    const one = await router();
     const { hub, state } = await registeredHub(one);
     const { code } = await signIn(one, state);
     hub.typeCode(code);
@@ -451,7 +451,7 @@ describe("the exchange with Slack", () => {
   });
 
   test("a sign-in counts signedIn in the hour its page showed the words, and paired in the hour the hub typed them", async () => {
-    const one = router();
+    const one = await router();
     one.clock.advance(60 * 60_000 - 5_000);
     const { hub, state } = await registeredHub(one);
     const { code } = await signIn(one, state);
@@ -464,7 +464,7 @@ describe("the exchange with Slack", () => {
 
 
   test("an encryption key the router cannot seal to never pairs, whichever step refuses it", async () => {
-    const one = router();
+    const one = await router();
     const keys = await createHubKeys();
     const hub = await TestHub.connect(one.router.url, { ...keys, encryptionKey: toBase64Url(new Uint8Array([...fromBase64Url(keys.encryptionKey), 0])) });
     const frameOrClose = () => hub.next().then((frame) => ({ frame }), async () => ({ closed: await hub.closed }));
@@ -484,7 +484,7 @@ describe("the exchange with Slack", () => {
   });
 
   test("a sign-in that Slack confirms after its registration expired counts as no outcome", async () => {
-    const one = router();
+    const one = await router();
     const { state } = await registeredHub(one);
     const held = one.slackApi.holdNext();
     const pending = callback(one, { code: one.slackApi.approve(person.team, person.user).code, state });
@@ -497,7 +497,7 @@ describe("the exchange with Slack", () => {
   });
 
   test("an exchange cancelled because its hub closed counts as no outcome", async () => {
-    const one = router();
+    const one = await router();
     const { hub, state } = await registeredHub(one);
     const held = one.slackApi.holdNext();
     const pending = callback(one, { code: one.slackApi.approve(person.team, person.user).code, state });
@@ -511,7 +511,7 @@ describe("the exchange with Slack", () => {
   });
 
   test("an answer whose body stalls past eight seconds gets the same error page as a slow answer", async () => {
-    const one = router();
+    const one = await router();
     const { hub, state } = await registeredHub(one);
     const stalled = one.slackApi.stallBodyNext();
     const approval = one.slackApi.approve(person.team, person.user);
@@ -525,7 +525,7 @@ describe("the exchange with Slack", () => {
   });
 
   test("an exchange that answers in time keeps its sign-in after the eight seconds pass", async () => {
-    const one = router();
+    const one = await router();
     const { hub, state } = await registeredHub(one);
     const { code } = await signIn(one, state);
     one.clock.advance(8_000);
@@ -534,7 +534,7 @@ describe("the exchange with Slack", () => {
   });
 
   test("a hub that closes during the exchange cancels it", async () => {
-    const one = router();
+    const one = await router();
     const { hub, state } = await registeredHub(one);
     const held = one.slackApi.holdNext();
     const approval = one.slackApi.approve(person.team, person.user);
@@ -547,7 +547,7 @@ describe("the exchange with Slack", () => {
   });
 
   test("eviction spares a registration whose exchange runs, and it still pairs", async () => {
-    const one = router();
+    const one = await router();
     const exchanging = await registeredHub(one);
     const held = one.slackApi.holdNext();
     const approval = one.slackApi.approve(person.team, person.user);
@@ -569,7 +569,7 @@ describe("the exchange with Slack", () => {
     ["a missing scope", []],
   ] as const) {
     test(`a grant with ${name} is refused, shows no words, and ends the registration`, async () => {
-      const one = router();
+      const one = await router();
       const { hub, state } = await registeredHub(one);
       const approval = one.slackApi.approve(person.team, person.user, [...scopes]);
       const page = await callback(one, { code: approval.code, state });
@@ -581,7 +581,7 @@ describe("the exchange with Slack", () => {
   }
 
   test("a grant whose scope is missing is refused", async () => {
-    const one = router();
+    const one = await router();
     const { hub, state } = await registeredHub(one);
     one.slackApi.answerNext(200, { ok: true, team: { id: person.team }, authed_user: { id: person.user, access_token: "xoxp-no-scope", token_type: "user" } });
     const page = await callback(one, { code: "any", state });
@@ -590,7 +590,7 @@ describe("the exchange with Slack", () => {
   });
 
   test("a registration that the sweep ends during its exchange cancels the exchange", async () => {
-    const one = router();
+    const one = await router();
     const { hub, state } = await registeredHub(one);
     one.clock.advance(10 * 60_000 - 1_000);
     const held = one.slackApi.holdNext();
@@ -607,7 +607,7 @@ describe("the exchange with Slack", () => {
 
 describe("the code", () => {
   test("a code typed before the callback does not count as a try", async () => {
-    const one = router();
+    const one = await router();
     const { hub, state } = await registeredHub(one);
     hub.typeCode("too early");
     expect(await hub.next()).toEqual({ type: "code-refused", triesLeft: 5, pending: true });
@@ -617,7 +617,7 @@ describe("the code", () => {
   });
 
   test("five wrong codes drop the whole record", async () => {
-    const one = router();
+    const one = await router();
     const { hub, state } = await registeredHub(one);
     await signIn(one, state);
     for (const [triesLeft, typed] of [[4, "wrong words typed here by someone"], [3, ""], [2, "wrong words typed here by someone"], [1, "wrong words typed here by someone"]] as const) {
@@ -630,7 +630,7 @@ describe("the code", () => {
   });
 
   test("a registration expires after ten minutes", async () => {
-    const one = router();
+    const one = await router();
     const { hub, state } = await registeredHub(one);
     one.clock.advance(10 * 60_000);
     expect(await hub.next()).toEqual({ type: "code-refused", triesLeft: 0 });
@@ -638,7 +638,7 @@ describe("the code", () => {
   });
 
   test("a right code typed after ten minutes, before the sweep, ends the registration", async () => {
-    const one = router();
+    const one = await router();
     const { hub, state } = await registeredHub(one);
     const { code } = await signIn(one, state);
     one.clock.time += 10 * 60_000;
@@ -647,7 +647,7 @@ describe("the code", () => {
   });
 
   test("a registered hub waiting for its sign-in outlives the one-minute proof deadline", async () => {
-    const one = router();
+    const one = await router();
     const { hub, state } = await registeredHub(one);
     one.clock.advance(5 * 60_000);
     hub.typeCode("too early");
@@ -657,28 +657,28 @@ describe("the code", () => {
   });
 
   test("an empty code before the sign-in does not count and keeps the socket", async () => {
-    const one = router();
+    const one = await router();
     const { hub } = await registeredHub(one);
     hub.typeCode("");
     expect(await hub.next()).toEqual({ type: "code-refused", triesLeft: 5, pending: true });
   });
 
   test("a registered hub sends nothing but codes", async () => {
-    const one = router();
+    const one = await router();
     const { hub } = await registeredHub(one);
     hub.ack("Ev000000001");
     expect((await hub.closed).code).toBe(1008);
   });
 
   test("a registration whose socket closed is gone", async () => {
-    const one = router();
+    const one = await router();
     const { hub, state } = await registeredHub(one);
     await hub.close();
     expect((await signIn(one, state)).page.status).toBe(400);
   });
 
   test("the oldest pending registration is evicted past 100", async () => {
-    const one = router();
+    const one = await router();
     const oldest = await registeredHub(one);
     for (let index = 0; index < 99; index += 1) await registeredHub(one);
     oldest.hub.typeCode("still here");
@@ -693,7 +693,7 @@ describe("the code", () => {
 
 describe("eviction spares a finished sign-in", () => {
   test("past 100, the oldest registration without a sign-in goes, and a signed-in one still pairs", async () => {
-    const one = router();
+    const one = await router();
     const signedIn = await registeredHub(one);
     const { code } = await signIn(one, signedIn.state);
     const oldestWaiting = await registeredHub(one);
@@ -707,7 +707,7 @@ describe("eviction spares a finished sign-in", () => {
 
 describe("a pool of finished sign-ins", () => {
   test("when every registration has a finished sign-in, a new one is refused and the others still pair", async () => {
-    const one = router();
+    const one = await router();
     const pool = [];
     for (let index = 0; index < 100; index += 1) {
       const registered = await registeredHub(one);
@@ -721,7 +721,7 @@ describe("a pool of finished sign-ins", () => {
   });
 
   test("registrations past their ten minutes make room before the sweep removes them", async () => {
-    const one = router();
+    const one = await router();
     for (let index = 0; index < 100; index += 1) {
       const registered = await registeredHub(one);
       await signIn(one, registered.state);
@@ -734,7 +734,7 @@ describe("a pool of finished sign-ins", () => {
 
 describe("the allowlist", () => {
   test("a hub whose person left the allowlist gets re-pair on reconnect", async () => {
-    const one = router();
+    const one = await router();
     const { first } = await connectPairedHub(one, { team: person.team, user: "U0000000077" });
     expect(first).toEqual({ type: "re-pair" });
   });
@@ -742,7 +742,7 @@ describe("the allowlist", () => {
 
 describe("pairing again", () => {
   test("a pairing after a restart beats a credential from a host whose clock ran ahead", async () => {
-    const one = router();
+    const one = await router();
     const ahead = await connectPairedHub(one, { ...person, generation: one.clock.now() + 60_000 });
     expect(ahead.first).toEqual({ type: "ready", claims: true });
     const { hub, state } = await registeredHub(one);
@@ -754,7 +754,7 @@ describe("pairing again", () => {
   });
 
   test("a second paired hub supersedes the first, which cannot resume", async () => {
-    const one = router();
+    const one = await router();
     const pair = async () => {
       const { hub, state } = await registeredHub(one);
       hub.typeCode((await signIn(one, state)).code);
@@ -771,7 +771,7 @@ describe("pairing again", () => {
   });
 
   test("two pairings before either hub reconnects get different generations, and the later one wins", async () => {
-    const one = router();
+    const one = await router();
     const paired = async () => {
       const { hub, state } = await registeredHub(one);
       hub.typeCode((await signIn(one, state)).code);

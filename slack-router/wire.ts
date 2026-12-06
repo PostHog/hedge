@@ -24,7 +24,7 @@ export type SealedToken = { epk: string; iv: string; ciphertext: string };
 export type HubRegistration = { signingKey: string; encryptionKey: string; label: string };
 
 export type HubToRouter =
-  | { type: "hello"; credential: string; signingKey: string }
+  | { type: "hello"; credential: string; signingKey: string; writes?: true }
   | { type: "hello"; register: HubRegistration }
   | { type: "proof"; signature: string }
   | { type: "code"; code: string }
@@ -39,7 +39,7 @@ export type RouterToHub =
   | { type: "ready"; claims?: true }
   | { type: "renewed"; credential: string }
   | { type: "event"; id: string; team: string; event: Record<string, unknown> }
-  | { type: "claimed"; id: string; granted: boolean }
+  | { type: "claimed"; id: string; granted: boolean; retryable?: true }
   | { type: "re-pair" }
   | { type: "superseded" };
 
@@ -67,7 +67,7 @@ export function parseHubFrame(text: string): HubToRouter | undefined {
     return undefined;
   }
   if (!isRecord(frame)) return undefined;
-  if (frame.type === "hello" && isText(frame.credential) && isText(frame.signingKey)) return { type: "hello", credential: frame.credential, signingKey: frame.signingKey };
+  if (frame.type === "hello" && isText(frame.credential) && isText(frame.signingKey)) return { type: "hello", credential: frame.credential, signingKey: frame.signingKey, ...(frame.writes === true ? { writes: true } : {}) };
   if (frame.type === "hello" && isRecord(frame.register)) {
     const { signingKey, encryptionKey, label } = frame.register;
     if (isText(signingKey) && isText(encryptionKey) && isText(label, 100)) return { type: "hello", register: { signingKey, encryptionKey, label } };
