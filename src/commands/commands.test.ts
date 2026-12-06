@@ -79,7 +79,9 @@ describe("hedge packs", () => {
     expect(result.output).toContain("  ✓ pull-requests  ");
     expect(result.output).toContain("      Workflows: draft-prs on, pr-care on, ship-words on");
     expect(result.output).toContain("  · memory  ");
-    expect(result.output).toEndWith("Change them with hedge packs [--add <pack>]... [--remove <pack>]... [--workflows <id=on|off,...>] [--set <pack.key=value>]....");
+    expect(result.output).toEndWith(
+      "Change them with hedge packs [--source <name>=<repo>[@ref]]... [--add <pack>]... [--remove <pack>]... [--workflows <id=on|off,...>] [--set <pack.key=value>]....\n--source adds a pack source, such as your team's, and turns on each of its packs that you do not --remove. For a source your profile has, it moves the source to that repo or ref and keeps your packs.",
+    );
   });
 
   test("turns packs and workflows on and off, pushes the profile, and applies here", async () => {

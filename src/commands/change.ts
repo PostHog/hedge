@@ -1,4 +1,4 @@
-import type { LoadedPack, Plan, ProfileFile } from "../pack/types.ts";
+import type { FetchedSource, LoadedPack, Plan, ProfileFile } from "../pack/types.ts";
 import type { HumanStepsResult } from "../reconciler/apply.ts";
 import { saveAnswers } from "../profile/profile.ts";
 import type { Machine } from "../setup/commands.ts";
@@ -8,8 +8,10 @@ export type ChangeContext = {
   profileDir: string;
   profile: ProfileFile;
   plan: Plan;
-  /** The plan this machine would get from the profile with these answers. */
-  preview(answers: Partial<ProfileFile>): Plan;
+  /** The plan this machine would get from the profile with these answers, from these sources or the cached ones. */
+  preview(answers: Partial<ProfileFile>, sources?: FetchedSource[]): Plan;
+  /** The engine, then each source of the profile as this machine last fetched it. */
+  sources: FetchedSource[];
   packs: LoadedPack[];
   machine: Machine;
   print(line: string): void;

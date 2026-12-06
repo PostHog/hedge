@@ -192,6 +192,14 @@ async function git(dir: string, ...args: string[]) {
   return { ok: code === 0, stdout: stdout.trim(), stderr: message };
 }
 
+/** The branch a repository's HEAD points at, such as main. */
+export async function defaultBranch(repo: string, dir: string): Promise<{ branch: string } | { error: string }> {
+  const listed = await git(dir, "ls-remote", "--symref", repoUrl(repo), "HEAD");
+  if (!listed.ok) return { error: withoutUserinfo(`could not reach ${repo}: ${listed.stderr}`) };
+  const branch = listed.stdout.match(/^ref: refs\/heads\/(\S+)\tHEAD$/m)?.[1];
+  return branch ? { branch } : { error: withoutUserinfo(`${repo} names no default branch`) };
+}
+
 export function sourceCache(home: string) {
   return join(home, ".local", "share", "hedge", "sources");
 }

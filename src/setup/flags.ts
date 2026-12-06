@@ -61,7 +61,9 @@ export function hasPicks(flags: SetupFlags) {
 
 function parseWorkflows(text: string) {
   const choices: Record<string, boolean> = {};
-  for (const item of text.split(",").filter(Boolean)) {
+  const items = text.split(",");
+  if (items.some((item) => !item.trim())) throw new FlagError("--workflows takes id=on or id=off, separated by commas, with no empty item");
+  for (const item of items) {
     const [id, state] = splitPair(item, "--workflows takes id=on or id=off, separated by commas");
     if (state !== "on" && state !== "off") throw new FlagError(`--workflows ${id}: use on or off`);
     choices[id] = state === "on";
