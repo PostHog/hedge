@@ -926,19 +926,18 @@ describe("a saved thread the hub follows through the router", () => {
     expect([theirsAgain, former.captured.length, await admit(reaction(ownerId, "brain", "1700000000.000100")), captured.length]).toEqual(["duplicate", 1, "accepted", 1]);
   });
 
-  test("keeps the marks of the newest thousand ended follows, so the state file stays small, and the oldest mark can save again", async () => {
+  test("keeps the newest thousand saved marks, so the state file stays small, and the oldest mark can save again", async () => {
     const statePath = join(temp.make("state-"), "slack-trigger.json");
     const markOf = (at: number) => `1600000000.${String(at).padStart(6, "0")}`;
-    const ended = Object.fromEntries(Array.from({ length: 1000 }, (_, at) => [`C1:${markOf(at)}:capture`, { team: "T0TEAM", user: ownerId, at: 1_800_000_000_000 }]));
-    const ending = { channel: "C1", threadTs: "1700000000.000100", latestTs: "1700000000.000100", failures: 0, markedBy: ownerId, markedTeam: "T0TEAM", marks: ["C1:1700000000.000100:capture"], startedAt: 1_700_000_095_000 - 31 * day, source: "https://example.slack.com/archives/C1/p1700000000000100", capturedHash: "earlier" };
-    writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: { "C1:1700000000.000100": ending }, ended }));
+    const saved = Object.fromEntries(Array.from({ length: 1000 }, (_, at) => [`C1:${markOf(at)}:capture`, { team: "T0TEAM", user: ownerId, at: Number("1700000090.1") * 1000 }]));
+    writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: {}, saved }));
     const marked = (ts: string): Message[] => [{ user: "U0OTHER", ts, text: "checkout is broken", reactions: [{ name: "brain", users: [ownerId] }] }];
-    await (await rig(replies(), { statePath })).source.sync();
+    const newest = await (await rig(marked("1700000000.000100"), { statePath })).admit(reaction(ownerId, "brain", "1700000000.000100"));
 
     const outcomes = [];
-    for (const ts of [markOf(0), markOf(1), "1700000000.000100"]) outcomes.push(await (await rig(marked(ts), { statePath })).admit(reaction(ownerId, "brain", ts)));
+    for (const ts of [markOf(1), markOf(0)]) outcomes.push(await (await rig(marked(ts), { statePath })).admit(reaction(ownerId, "brain", ts)));
 
-    expect(outcomes).toEqual(["accepted", "duplicate", "duplicate"]);
+    expect([newest, ...outcomes]).toEqual(["accepted", "duplicate", "accepted"]);
   });
 
   test("a follow the own app saved last is left to it: on reads nothing and takes no new mark on it, and the own app updates it again", async () => {
@@ -1002,10 +1001,10 @@ describe("a saved thread the hub follows through the router", () => {
     expect(again.told()).toEqual(["Added the meeting's Wispr notes to <https://github.com/example/notes/blob/main/notes/checkout.md|Checkout>."].map((text) => `:brain: ${text}`));
   });
 
-  test("stops following without a save when its 31 days end while a Wispr look reads the thread, and keeps its mark as ended", async () => {
+  test("stops following without a save when its 31 days end while a Wispr look reads the thread, and its mark saves nothing again", async () => {
     const statePath = join(temp.make("state-"), "slack-trigger.json");
     const followed = { channel: "C1", threadTs: "1700000000.000100", latestTs: "1700000000.000200", failures: 0, markedBy: ownerId, markedTeam: "T0TEAM", marks: ["C1:1700000000.000100:capture"], source: "https://example.slack.com/archives/C1/p1700000000000100", capturedHash: "a".repeat(64), startedAt: 1_700_000_100_000 - 31 * day + 60_000, wisprLookAt: 1_700_000_000_000 };
-    writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: { "C1:1700000000.000100": followed } }));
+    writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: { "C1:1700000000.000100": followed }, saved: { "C1:1700000000.000100:capture": { team: "T0TEAM", user: ownerId, at: Number("1700000090.1") * 1000 } } }));
     const { source, admit, captured, reads, later } = await rig(replies(), { statePath });
     const release = reads.stall();
 
@@ -1021,7 +1020,7 @@ describe("a saved thread the hub follows through the router", () => {
     expect([captured, reads.count(), again]).toEqual([[], 1, "duplicate"]);
   });
 
-  test("stops following without a save when its 31 days end while a sync reads the thread, and keeps its mark as ended", async () => {
+  test("stops following without a save when its 31 days end while a sync reads the thread, and its mark saves nothing again", async () => {
     const thread = replies();
     const { source, admit, captured, reads, later, statePath } = await rig(thread);
     await admit(reaction(ownerId, "brain", "1700000000.000100"));
@@ -1132,7 +1131,7 @@ describe("a saved thread the hub follows through the router", () => {
     expect(elsewhere.logged.at(-1)).toEndWith("stopped following the saved thread: the hub paired with another Slack person since");
   });
 
-  test("drops a thread whose update failed three times, saves nothing when the router delivers its mark again, and logs the reply the bot cannot post without the mark's event", async () => {
+  test("drops a thread whose update failed three times, saves nothing when the router delivers its mark again, saves for a newer mark that Slack dates before the hub's clock, and logs the reply the bot cannot post without the mark's event", async () => {
     let calls = 0;
     const failing: Capture = async () => {
       if (++calls > 1 && calls < 5) throw new Error("the push failed");
@@ -1149,8 +1148,9 @@ describe("a saved thread the hub follows through the router", () => {
     later(31 * 60_000);
     await source.sync();
     const again = await admit(reaction(ownerId, "brain", "1700000000.000100"));
+    const fresh = await admit({ ...reaction(ownerId, "brain", "1700000000.000100"), event_ts: "1700000095.000100" });
 
-    expect([calls, told().length, again]).toEqual([4, 1, "duplicate"]);
+    expect([calls, told().length, again, fresh]).toEqual([5, 2, "duplicate", "accepted"]);
     expect(logged).toContain("C1:1700000000.000100: the ephemeral reply not sent: the shared Slack app's bot writes only on a mark it handed over in the last 25 hours");
   });
 });
