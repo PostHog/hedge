@@ -2,6 +2,40 @@
 
 ## Unreleased
 
+### Each decision ledger append holds one lock on the hub
+
+- Every append to the decision ledger, `~/.local/state/hedge/decisions.jsonl`,
+  holds `decisions.lock` in the same folder. Appends from this machine and
+  appends from other machines over SSH take the same lock, so two appends
+  never mix their lines. The ledger path and its rows do not change.
+- Other machines append through `hedge decision append` on the hub. The hub
+  checks each event it gets on stdin before it takes the lock, and refuses an
+  event with a missing or wrongly typed field. When the SSH connection drops
+  in the middle of the events, the hub writes nothing.
+- The hub syncs the ledger, its folder and each folder above it up to the
+  home folder to disk, then says how many events it appended. The other
+  machine counts an append as written only when it gets that answer, and
+  reads the ledger back when it does not. When a sync fails after the write,
+  it says so and asks you to look for the events in the ledger before you run
+  the command again.
+- An append waits up to 5 seconds for the lock, then stops and writes
+  nothing.
+- When the hub answers an append with an error, such as a failed sync, the
+  other machine shows that error. It no longer says that the hub is
+  unreachable.
+- A Hedge lock file that is a symlink is refused, and a lock file that was
+  replaced while Hedge locked it is opened again. An append that finds its
+  `decisions.lock` replaced before it writes, writes nothing.
+- The guards pack refuses an agent's own `hedge decision append` and an
+  agent's change to `decisions.lock`. A search for the command, or a
+  decision that quotes it, still runs. A command that names
+  `decisions.lock` or `decisions.jsonl` in any argument is refused, a
+  decision's question and any `ssh` command included, so word such a
+  question without the file name.
+- Update the hub first. A machine with this Hedge cannot append to a hub that
+  runs an older Hedge: it says so and asks you to run `hedge update` on the
+  hub. It never falls back to a raw write.
+
 ### A pack command with an engine command's name no longer stops Hedge
 
 - When a pack ships a command with the name of an engine command, such as

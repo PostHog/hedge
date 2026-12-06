@@ -355,7 +355,8 @@
       "list",
       "void",
       "reverse",
-      "report"
+      "report",
+      "append"
     ]
   },
   "jobs": [
