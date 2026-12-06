@@ -42,7 +42,6 @@ export type TriggerDeps = {
 export function triggerOf(event: Record<string, any>, owner: Owner): Trigger | undefined {
   if (event.user !== owner.slackUserId) return undefined;
   if (event.type === "reaction_added") {
-    if (withoutSkinTone(String(event.reaction ?? "")) === capturingEmoji) return undefined;
     if (withoutSkinTone(String(event.reaction ?? "")) === owner.captureEmoji && event.item?.type === "message") return { kind: "capture", channel: event.item.channel, ts: event.item.ts };
     return withoutSkinTone(String(event.reaction ?? "")) === owner.emoji && event.item?.type === "message" ? { kind: "reaction", channel: event.item.channel, ts: event.item.ts } : undefined;
   }

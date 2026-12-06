@@ -108,6 +108,7 @@ export async function slackTrigger(args: string[], deps: SlackCommandDeps): Prom
     deps.print(`Create the app: ${manifestLink(owner.name)}\n\n${JSON.stringify(manifest(owner.name), null, 2)}`);
     return 0;
   }
+  if (mode === "check" && captureHandler(deps.env, run)) emojiName(deps.slackCaptureEmoji?.() ?? "brain", "slack.captureEmoji");
   if (mode === "check") return checkApp(owner, deps);
   return setUpApp(owner, deps);
 }

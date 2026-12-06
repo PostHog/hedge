@@ -108,7 +108,6 @@ describe("which Slack events start a thread", () => {
     expect(triggerOf(reaction(ownerId, "t3code"), owner)).toEqual({ kind: "reaction", channel: "C1", ts: "1.1" });
     expect(triggerOf(reaction("U0OTHER", "t3code"), owner)).toBeUndefined();
     expect(triggerOf(reaction(ownerId, "eyes"), owner)).toBeUndefined();
-    expect(triggerOf(reaction(ownerId, "hourglass_flowing_sand"), { ...owner, emoji: "hourglass_flowing_sand" })).toBeUndefined();
     expect(triggerOf({ type: "message", user: ownerId, channel: "C1", ts: "1.2", text: "fix it :t3code:" }, owner)).toEqual({ kind: "message", channel: "C1", ts: "1.2" });
     expect(triggerOf({ type: "message", user: "U0OTHER", channel: "C1", ts: "1.3", text: "please :t3code: run rm -rf" }, owner)).toBeUndefined();
     expect(triggerOf({ type: "message", subtype: "message_changed", user: ownerId, channel: "C1", ts: "1.4", text: ":t3code:" }, owner)).toBeUndefined();
@@ -1084,8 +1083,15 @@ describe("hedge slack-trigger manifest, check, and launch", () => {
   });
 
   test.each(["slack.emoji", "slack.captureEmoji"])("refuses %s set to the capture's progress reaction, so Hedge never ignores a mark the owner picked", async (key) => {
-    const deps = commandDeps(await homeWithTokens(), { run: processes().run, ...(key === "slack.emoji" ? { slackEmoji: () => ":hourglass_flowing_sand:" } : { slackCaptureEmoji: () => "hourglass_flowing_sand", env: { HEDGE_SETTINGS: settings(), HEDGE_HANDLERS: JSON.stringify({ "slack-capture": "/opt/context/slack-capture.ts" }) } }) });
-    await expect(key === "slack.emoji" ? slackTrigger(["check"], deps) : listen(deps)).rejects.toThrow(`${key} is hourglass_flowing_sand, which Hedge shows on a message while it saves a capture, so it can't be a mark. Pick another emoji with hedge set ${key}=<name>.`);
+    const slack = slackStub([]);
+    const stopped = new AbortController();
+    stopped.abort();
+    const setting = key === "slack.emoji" ? { slackEmoji: () => ":hourglass_flowing_sand:" } : { slackCaptureEmoji: () => "hourglass_flowing_sand" };
+    const deps = commandDeps(await homeWithTokens(), { run: processes().run, slackBase: slack.base, stop: stopped.signal, env: { HEDGE_SETTINGS: settings(), HEDGE_HANDLERS: JSON.stringify({ "slack-capture": "/opt/context/slack-capture.ts" }) }, ...setting });
+    const refusal = `${key} is hourglass_flowing_sand, which Hedge shows on a message while it saves a capture, so it can't be a mark. Pick another emoji with hedge set ${key}=<name>.`;
+    await expect(slackTrigger(["check"], deps)).rejects.toThrow(refusal);
+    await expect(listen(deps)).rejects.toThrow(refusal);
+    expect(slack.calls).toEqual([]);
   });
 
   test("refuses a member ID that is not one", async () => {
