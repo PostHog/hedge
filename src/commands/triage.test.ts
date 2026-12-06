@@ -7,7 +7,6 @@ import type { Clock } from "../runner/context.ts";
 import { git, gitEnv, isolateGit, tempDirs } from "../testing/git.ts";
 import { defaultSources } from "../setup/defaults.ts";
 import { engineRoot, fakeMachine, githubRewrite, hedgeSetup, machineFile, scripted } from "../setup/testing.ts";
-import { typeScriptPacks } from "./triage-snapshot.ts";
 
 isolateGit();
 const temp = tempDirs();
@@ -179,7 +178,7 @@ async function triageOn(home: string, args: string[], replies: string[] = [], en
 }
 
 const refusal = "Hedge cannot prove this report holds no private names, so it saves it to a file.";
-const privateRoute = "It may name private repos, so do not post it in a public issue. Send the file in a private message to the person who set up Hedge for your team, or to the Hedge maintainer if your team lets you share those names.";
+const privateRoute = "It may name private repos, so do not post it in a public issue. Send the file in a private message to the person who set up Hedge for your team. If you set up Hedge alone, or your team lets you share those names, send it to the Hedge maintainer in a private message.";
 const teamSource = { name: "acme-tools", repo: "acme/acme-tools", ref: "main" };
 
 describe("hedge triage", () => {
@@ -596,7 +595,7 @@ describe("hedge triage opens a public issue only when it proves the report names
       defaultsMachine(home);
       writeRecords(home, "  fetched acme/git@github.com:PostHog/hedge");
     }],
-    ["a profile pack that no engine pack names", (home) => void defaultsMachine(home, { ...defaultsProfile, packs: ["pull-requests", "acme-tools"] })],
+    ["a profile pack that ships only as TypeScript, whose name no manifest proves", (home) => void defaultsMachine(home, { ...defaultsProfile, packs: ["pull-requests", "slack"] })],
     ["an apply ledger whose human step waits on a value that is not text", (home) => {
       defaultsMachine(home);
       writeJson(join(home, ".local/state/hedge/steps.json"), { version: 1, steps: [], human: [{ pack: "pull-requests", id: "login", probe: ["true"], undo: "Sign out", after: { toString: null } }] });
@@ -1241,35 +1240,6 @@ describe("hedge triage opens a public issue only when it proves the report names
     expect(result.code).toBe(0);
   });
 
-  test("the engine's own TypeScript packs in the profile keep the public route", async () => {
-    const home = temp.make("home-");
-    defaultsMachine(home, { ...defaultsProfile, packs: ["pull-requests", ...typeScriptPacks] });
-    const result = await triageOn(home, ["--send"]);
-    expect(result.code).toBe(0);
-    expect(result.opened).toHaveLength(1);
-  });
-
-  test("the engine's own TypeScript packs are every engine pack that ships as TypeScript", () => {
-    const shipped = readdirSync(join(engineRoot, "packs")).filter((pack) => existsSync(join(engineRoot, "packs", pack, "pack.ts")));
-    expect(typeScriptPacks).toEqual(shipped.sort());
-  });
-
-  test("a TypeScript pack in the engine that Hedge does not ship keeps the report off the public route", async () => {
-    const home = temp.make("home-");
-    defaultsMachine(home, { ...defaultsProfile, packs: ["pull-requests", "acme-tools"] });
-    const engine = temp.make("engine-");
-    mkdirSync(join(engine, "packs/pull-requests"), { recursive: true });
-    writeFileSync(join(engine, "packs/pull-requests/pack.json"), readFileSync(join(engineRoot, "packs/pull-requests/pack.json")));
-    mkdirSync(join(engine, "packs/acme-tools"), { recursive: true });
-    writeFileSync(join(engine, "packs/acme-tools/pack.ts"), readFileSync(join(engineRoot, "packs/slack/pack.ts"), "utf8").replace('name: "slack"', 'name: "acme-tools"'));
-    const io = scripted([]);
-    const issues = temp.make("github-");
-    const code = await main(["triage", "--send"], { home, engineRoot: engine, platform: "darwin", env: {}, print: io.terminal.print, terminal: io.terminal, capture: github(issues), hostname: () => "noras-mbp.local", run: async () => 0 });
-    expect(code).toBe(1);
-    expect(readdirSync(issues)).toEqual([]);
-    expect(io.output()).toContain(refusal);
-  });
-
   test("an engine whose pack folder is a dangling link keeps the report off the public route", async () => {
     const home = temp.make("home-");
     newcomer(home, defaultSources);
@@ -1402,6 +1372,22 @@ describe("a newcomer on Hedge's defaults whose setup made a profile, answered it
     expect(picked.opened).toHaveLength(1);
   });
 
+  test("a note that names the profile repo by its bare name opens the issue without it", async () => {
+    const { home } = await setUp();
+    const sent = await triageOn(home, ["--send", "--note", "nora-hedge has no answers"], [], {}, undefined, undefined, realOrigin);
+    expect(sent.opened).toHaveLength(1);
+    expect(sent.opened[0]).toContain("# hedge triage: <profile repo> has no answers");
+    expect(sent.opened[0]!.toLowerCase()).not.toContain("nora-hedge");
+  });
+
+  test("a note gets none of the setup records' allowances", async () => {
+    const { home } = await setUp();
+    for (const note of ["nora/nora-hedge does not load", "Failed to refresh token: error sending request for url (https://auth.openai.com/oauth/token): operation timed out"]) {
+      const result = await triageOn(home, ["--send", "--note", note], [], {}, undefined, undefined, realOrigin);
+      expect({ note, opened: result.opened.length, refused: result.output.includes(refusal) }).toEqual({ note, opened: 0, refused: true });
+    }
+  });
+
   const samePlace: Array<[string, string, string]> = [
     ["a private repo where setup names the profile repo", "the private repo nora/nora-hedge in", "the private repo acme/team-pack in"],
     ["a private repo after the profile repo and a slash", "✓ Created the private repo nora/nora-hedge\n", "✓ Created the private repo nora/nora-hedge/acme/team-pack\n"],
@@ -1413,6 +1399,7 @@ describe("a newcomer on Hedge's defaults whose setup made a profile, answered it
     ["a private Git URL where Codex names its endpoint", "(https://auth.openai.com/oauth/token)", "(https://git.example.org/acme/team-pack)"],
     ["a private repo after the Codex endpoint", "(https://auth.openai.com/oauth/token)", "(https://auth.openai.com/oauth/token/acme/team-pack)"],
     ["the Codex endpoint inside a private URL", "for url (https://auth.openai.com/oauth/token)", "for url https://git.example.org?repo=acme%2Fteam-pack&next=(https://auth.openai.com/oauth/token)"],
+    ["the Codex endpoint after another error", "Failed to refresh token: error sending request for url (https://auth.openai.com/oauth/token)", "Failed to fetch acme%2Fteam-pack: error sending request for url (https://auth.openai.com/oauth/token)"],
   ];
 
   test("refuses the public route for a private name in the place of each allowed token", async () => {
@@ -1425,8 +1412,13 @@ describe("a newcomer on Hedge's defaults whose setup made a profile, answered it
     }
   });
 
-  test("refuses the public route when the profile checkout's origin is not Hedge's default profile repo, or is gone", async () => {
+  test("refuses the public route when the profile checkout's origin is not on github.com, not Hedge's default profile repo, or gone", async () => {
     const { home, profileDir } = await setUp();
+    for (const origin of ["https://notgithub.com/nora/nora-hedge.git", "https://git.example.org/github.com/nora/nora-hedge.git", "https://github.com/nora/nora-hedge/"]) {
+      git(profileDir, "remote", "set-url", "origin", origin);
+      const result = await triageOn(home, ["--send"], [], {}, undefined, undefined, realOrigin);
+      expect({ origin, opened: result.opened.length, refused: result.output.includes(refusal) }).toEqual({ origin, opened: 0, refused: true });
+    }
     git(profileDir, "remote", "set-url", "origin", "https://github.com/nora/team-pack.git");
     writeFileSync(join(logs(home), "setup.log"), readFileSync(join(logs(home), "setup.log"), "utf8").replaceAll("nora/nora-hedge", "nora/team-pack"));
     const renamed = await triageOn(home, ["--send"], [], {}, undefined, undefined, realOrigin);

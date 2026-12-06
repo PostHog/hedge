@@ -2,19 +2,6 @@
 
 ## Unreleased
 
-### `hedge triage` opens the public issue for a newcomer on Hedge's defaults
-
-- A newcomer whose setup made the profile, answered Hedge's yes/no prompts
-  and hit a Codex token refresh timeout gets option 1 and `--send` again.
-- The check allows only names that Hedge wrote or that the report removes:
-  the profile repo of the profile checkout's GitHub origin, when it has
-  Hedge's default name, `<login>/<login>-hedge`, as a whole word; Hedge's
-  own prompts with a yes or no answer; the Codex token endpoint in the error
-  of a token refresh; and the engine's own TypeScript packs. The same names
-  in any other place, and any other name, still save the report.
-- After a refusal, the saved message says to send the file in a private
-  message, not in a public issue.
-
 ### A pack command with an engine command's name no longer stops Hedge
 
 - When a pack ships a command with the name of an engine command, such as
@@ -429,10 +416,18 @@
   `HEDGE_PROFILE_DIR` must be unset or name the same profile.
 - In every other case, and when one of these files does not read or parse,
   it says that it cannot prove the report holds no private names and saves
-  the report to a file. `--send` then exits 1. A newcomer whose first setup
-  failed before its transcript named the profile repo still gets the public
-  issue. Once the transcript names that repo, triage always saves the report
-  to a file.
+  the report to a file. `--send` then exits 1.
+- A newcomer on Hedge's defaults whose setup made the profile, answered
+  Hedge's yes/no prompts and hit a Codex token refresh timeout still gets the
+  public issue. The setup records may name the profile repo of the profile
+  checkout's GitHub origin when it has Hedge's default name,
+  `<login>/<login>-hedge`, as a whole word; the report shows it as
+  `<profile repo>`. They may hold Hedge's own prompts with an empty, yes or
+  no answer, and the Codex token endpoint in the error of a token refresh.
+  The note gets none of these, and the same names in any other place still
+  save the report.
+- After a refusal, the saved message says to send the file in a private
+  message, not in a public issue.
 - Each report file is written for its owner only. A report that triage
   names itself never takes the place of an earlier one; `--save <file>`
   replaces the file it names.

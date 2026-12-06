@@ -8,6 +8,7 @@ import { checkParents } from "../files/install.ts";
 import { defaultSources, engineRepo } from "../setup/defaults.ts";
 import { parseManifest } from "../pack/manifest.ts";
 import { profileRepoName } from "../setup/profile.ts";
+import { escape } from "./triage-redact.ts";
 import { failurePath, timingsPath, transcriptPath, type SetupFailure, type SetupTimings, type TimedStep } from "./triage-record.ts";
 
 export type Snapshot = { machine?: MachineFile; profile?: Profile; failure?: SetupFailure; timings?: SetupTimings; sources: Source[]; transcript: string[]; records: string[]; teamFree: boolean; fingerprint: string };
@@ -20,14 +21,12 @@ const publicRepos = new Set([engineRepo, ...defaultSources.map((source) => sourc
 const githubHosts = new Set(["github.com", "www.github.com", "ssh.github.com", "raw.githubusercontent.com"]);
 const onGitHub = (host: string, slug: string, also: string) => githubHosts.has(host.toLowerCase()) && (publicRepos.has(slug) || slug === also);
 
-export const typeScriptPacks = ["incident-io", "mcp-gateway", "slack"];
 const hedgePrompts = ["  Turn it on? (Y/n) ", "  Turn it on? (y/N) ", "  Go ahead? (Y/n) ", "  Go ahead? (Y/n, or type another name for your profile repo) "];
 const answeredHedgePrompt = (line: string) => hedgePrompts.some((prompt) => line.startsWith(prompt) && /^(?:y|yes|n|no)?$/i.test(line.slice(prompt.length)));
 const withoutHedgePrompts = (log: string) => log.split("\n").map((line) => (answeredHedgePrompt(line) ? "" : line)).join("\n");
-const codexTokenEndpoint = /(?<=(?:^|\s)error sending request for url \()https:\/\/auth\.openai\.com\/oauth\/token(?=\):(?:\s|$))/g;
-const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const wholeWord = (repo: string) => new RegExp(`(?<=^|\\s)${escaped(repo)}(?=[.,;:!?'"\`)\\]}>]*(?:\\s|$))`, "gi");
-const hedgeNamed = (repo: string) => /^[\w.-]+\/[\w.-]+$/.test(repo) && repo.toLowerCase() === `${repo.split("/")[0]!.toLowerCase()}/${profileRepoName(repo.split("/")[0]!)}`;
+const codexRefreshEndpoint = /(?<=(?:^|\s)Failed to refresh token: error sending request for url \()https:\/\/auth\.openai\.com\/oauth\/token(?=\):(?:\s|$))/g;
+const wholeWord = (repo: string) => new RegExp(`(?<=^|\\s)${escape(repo)}(?=[.,;:!?'"\`)\\]}>]*(?:\\s|$))`, "gi");
+const githubOrigin = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+)\/([\w.-]+?)(?:\.git)?$/;
 
 const trim = (part: string) => part.replace(/(?<![.,;:!?'"`)\]}>])[.,;:!?'"`)\]}>]+$/, "").replace(/\.git$/i, "");
 
@@ -66,7 +65,7 @@ export async function readSnapshot(home: string, engineRoot: string, env: Record
   const ledgerText = await strictly(() => readText(join(home, ".local/state/hedge/steps.json"), linked));
   const ledger = await strictly(() => (ledgerText === undefined ? { steps: [], human: [] } : (asLedger(JSON.parse(ledgerText)) ?? fail("the apply ledger is not a Hedge step ledger"))));
   const packFiles = await strictly(() => enginePackFolders(engineRoot).map((pack) => [pack, readText(join(engineRoot, "packs", pack, "pack.json"), linked), kindAt(join(engineRoot, "packs", pack, "pack.ts"), linked)] as const));
-  const enginePacks = await strictly(() => (packFiles ?? []).flatMap(([pack, json, code]) => (json !== undefined && code !== undefined ? fail(`pack ${pack} has both pack.json and pack.ts`) : json !== undefined ? namesIn(pack, parseManifest(JSON.parse(json), join(engineRoot, "packs", pack, "pack.json"))) : code !== undefined && typeScriptPacks.includes(pack) ? [pack] : [])));
+  const enginePacks = await strictly(() => (packFiles ?? []).flatMap(([pack, json, code]) => (json !== undefined && code !== undefined ? fail(`pack ${pack} has both pack.json and pack.ts`) : json !== undefined ? namesIn(pack, parseManifest(JSON.parse(json), join(engineRoot, "packs", pack, "pack.json"))) : [])));
   const ledgerStrings = await strictly(() => [...(ledger?.steps ?? []), ...(ledger?.human ?? [])].flatMap((step) => [step.id, waitsOn(step)]).concat((ledger?.human ?? []).map((step) => step.undo)).join("\n"));
   const profileStrings = await strictly(() => (profile ? textsIn({ ...profile, dir: "", aboutMe: "" }).map((text) => text.replace(/^refs\/(?:heads|tags)\//, "")).join("\n") : ""));
   const secrets = await strictly(() => folders(join(home, ".config/hedge/secrets")));
@@ -88,9 +87,20 @@ export async function readSnapshot(home: string, engineRoot: string, env: Record
   return { ...(machine ? { machine } : {}), ...(profile ? { profile } : {}), ...(failure ? { failure: failure.value } : {}), ...(timings ? { timings: timings.value } : {}), sources, transcript: log ? log.replace(/\n$/, "").split("\n") : [], records, teamFree, fingerprint };
 }
 
-export function namesOnlyPublicRepos(text: string, profileRepo?: string) {
+/** The profile repo of a GitHub origin when it has Hedge's default name, `<login>/<login>-hedge`. */
+export function defaultProfileRepo(origin: string | undefined) {
+  const [, owner, name] = origin?.match(githubOrigin) ?? [];
+  return owner && name?.toLowerCase() === profileRepoName(owner) ? `${owner}/${name}` : undefined;
+}
+
+/** A setup record may also name the default profile repo, which the report redacts, and the Codex token endpoint in a token refresh error. */
+export function setupRecordNamesOnlyPublicRepos(text: string, profileRepo: string | undefined) {
+  return !/--team/i.test(text) && namesOnlyPublicRepos((profileRepo ? text.replace(wholeWord(profileRepo), "") : text).replace(codexRefreshEndpoint, ""));
+}
+
+export function namesOnlyPublicRepos(text: string) {
   if (/--team/i.test(text)) return false;
-  let rest = (profileRepo && hedgeNamed(profileRepo) ? text.replace(wholeWord(profileRepo), "") : text).replace(codexTokenEndpoint, "");
+  let rest = text;
   for (const [shape, allowed] of repoShapes) {
     for (const [whole, host, owner, repo] of rest.matchAll(shape)) if (!allowed(host!, `${owner}/${trim(repo!)}`.toLowerCase(), whole)) return false;
     rest = rest.replace(shape, shape === repoShapes[2]![0] ? " " : "x");
