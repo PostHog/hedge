@@ -30,7 +30,10 @@ Give the emoji's name, with or without the colons: `eye` and `:eye:` are the
 same. Names such as `+1` and `thumbsup` work. A reaction with a skin tone, such
 as `:thumbsup::skin-tone-2:`, counts as `thumbsup`. A value with a space or a
 colon inside it is not an emoji name: the trigger does not start, and its log
-and `hedge slack-trigger check` say why.
+and `hedge slack-trigger check` say why. The same goes for `eyes`, which Hedge
+puts on a message when it starts a thread there, and `hourglass_flowing_sand`,
+which it shows while it saves a capture. Neither can be `slack.emoji` or
+`slack.captureEmoji`.
 
 `hedge set` applies the change, and the running trigger starts again with the
 new emoji. The hub takes the change at its next `hedge update`.
