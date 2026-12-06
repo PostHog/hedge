@@ -44,6 +44,18 @@ afterEach(async () => {
   for (const sql of opened.splice(0)) await sql.close();
 });
 
+const argsFor = (name: string, { method, body }: Recorded): Record<string, unknown> => {
+  const message = body.message as Record<string, string> | undefined;
+  const thread = message?.thread_ts ? { thread_ts: message.thread_ts } : {};
+  const reacted = { channel: message ? String(body.channel) : "C01CHAN0002", timestamp: message?.ts ?? parentTs };
+  if (method === "reactions.get") return reacted;
+  if (method === "reactions.add" || method === "reactions.remove") return { channel: ownDirect, timestamp: parentTs, name: "eyes" };
+  if (method === "chat.postEphemeral") return { channel: name === "chatPostEphemeral" ? ownDirect : "C01CHAN0002", user: owner, text: "hi" };
+  if (method === "chat.postMessage") return { channel: name === "chatPostMessageDirect" ? owner : ownDirect, text: "hi", ...thread };
+  if (method === "views.publish") return { user_id: owner, view: { type: "home", blocks: [] } };
+  return {};
+};
+
 describe("Slack's recorded answers", () => {
   test("read through the bot's Slack client as Slack meant them, and auth.test names the workspace", async () => {
     const server = Bun.serve({
@@ -55,24 +67,16 @@ describe("Slack's recorded answers", () => {
         const form = new URLSearchParams(await request.text());
         const view = form.get("view");
         const validView = view === null || (JSON.parse(view) as { type?: unknown; blocks?: unknown }).type === "home";
-        if (request.headers.get("authorization") !== `Bearer ${testBotToken}` || found?.method !== method || !validView || !requiredArgs[method]?.every((arg) => form.get(arg))) return new Response("", { status: 404 });
+        const matches = found !== undefined && Object.entries(argsFor(name, found)).every(([arg, value]) => form.get(arg) === (typeof value === "string" ? value : JSON.stringify(value)));
+        if (request.headers.get("authorization") !== `Bearer ${testBotToken}` || found?.method !== method || !validView || !matches || !requiredArgs[method]?.every((arg) => form.get(arg))) return new Response("", { status: 404 });
         return new Response(JSON.stringify(found.body), { headers: { "content-type": "application/json; charset=utf-8" } });
       },
     });
     servers.push(server);
     const clientOf = (name: string) => slackBot(testBotToken, `http://127.0.0.1:${server.port}/${name}/`);
     const signal = new AbortController().signal;
-    const argsOf: Record<string, Record<string, unknown>> = {
-      "auth.test": {},
-      "reactions.get": { channel: ownDirect, timestamp: parentTs },
-      "reactions.add": { channel: ownDirect, timestamp: parentTs, name: "eyes" },
-      "reactions.remove": { channel: ownDirect, timestamp: parentTs, name: "eyes" },
-      "chat.postEphemeral": { channel: ownDirect, user: owner, text: "hi" },
-      "chat.postMessage": { channel: ownDirect, text: "hi", thread_ts: parentTs },
-      "views.publish": { user_id: owner, view: { type: "home", blocks: [] } },
-    };
     for (const [name, { method, body }] of Object.entries(answers)) {
-      const answer = await clientOf(name)(method, argsOf[method] ?? {}, signal);
+      const answer = await clientOf(name)(method, argsFor(name, { method, body }), signal);
       expect([name, answer]).toEqual([name, body.ok === true ? { ok: true, body } : { ok: false, error: String(body.error) }]);
     }
     expect(await botTeamOf(clientOf("authTest"), signal)).toBe(team);
