@@ -8,8 +8,7 @@ export const markLifetimeMs = 25 * 60 * 60_000;
 export type MarkPlace = { channel: string; ts: string; threadTs: string | null };
 export type After = (ms: number, run: () => void) => () => void;
 type StoreOptions = { now: () => number; after: After; counts: Counts };
-type Claim = "inserted" | "held" | "refused" | "unknown";
-export type Attempt = { generation: number; claimedAt: number; expiresAt: number };
+type Claim = "inserted" | "held" | "refused";
 
 const schema = [
   `CREATE TABLE IF NOT EXISTS user_settings (
@@ -37,7 +36,6 @@ const schema = [
 export const isDatabaseUrl = (url: string) => url === ":memory:" || /^(postgres|postgresql|sqlite):\/\/./.test(url);
 
 const unanswered = () => new Error("the database at DATABASE_URL did not answer");
-const isRefusal = (error: unknown) => error instanceof SQL.SQLiteError || (error instanceof SQL.PostgresError && error.code === "ERR_POSTGRES_SERVER_ERROR");
 
 export async function openStore(url: string, { now, after, counts }: StoreOptions) {
   let sql: SQL;
@@ -74,17 +72,15 @@ export async function openStore(url: string, { now, after, counts }: StoreOption
     await answered(sql`SELECT 1`);
     for (const statement of schema) await answered(sql.unsafe(statement));
     const [settings] = await answered<{ highest: unknown }[]>(sql`SELECT MAX(min_generation) AS highest FROM user_settings`);
-    const [marks] = await answered<{ latest: unknown }[]>(sql`SELECT MAX(claimed_at) AS latest FROM marks`);
-    return { highestGeneration: Number(settings?.highest ?? 0), latestClaimedAt: Number(marks?.latest ?? 0) };
+    return Number(settings?.highest ?? 0);
   };
-  const { highestGeneration, latestClaimedAt } = await boot().catch(async () => {
+  const highestGeneration = await boot().catch(async () => {
     await sql.close({ timeout: 0 }).catch(() => undefined);
     throw unanswered();
   });
 
   return {
     highestGeneration,
-    latestClaimedAt,
     answered,
     async resume({ team, user }: Person, generation: number) {
       const rows = await sql`
@@ -96,18 +92,14 @@ export async function openStore(url: string, { now, after, counts }: StoreOption
         RETURNING min_generation`;
       return rows.length === 1;
     },
-    async claim({ team, user }: Person, { generation, claimedAt, expiresAt }: Attempt, id: string, place: MarkPlace | undefined): Promise<Claim> {
+    async claim({ team, user }: Person, generation: number, id: string, place: MarkPlace | undefined): Promise<Claim> {
       if (place) {
         const inserted = await sql<{ id: string }[]>`
           INSERT INTO marks (id, team, user_id, channel, ts, thread_ts, generation, claimed_at, expires_at)
-          SELECT ${id}, ${team}, ${user}, ${place.channel}, ${place.ts}, ${place.threadTs}, CAST(${generation} AS BIGINT), CAST(${claimedAt} AS BIGINT), CAST(${expiresAt} AS BIGINT)
+          SELECT ${id}, ${team}, ${user}, ${place.channel}, ${place.ts}, ${place.threadTs}, CAST(${generation} AS BIGINT), CAST(${now()} AS BIGINT), CAST(${now() + markLifetimeMs} AS BIGINT)
           WHERE EXISTS (SELECT 1 FROM user_settings WHERE team = ${team} AND user_id = ${user} AND min_generation <= CAST(${generation} AS BIGINT))
           ON CONFLICT (id) DO NOTHING
-          RETURNING id`.catch((error: unknown) => {
-          if (isRefusal(error)) throw error;
-          return undefined;
-        });
-        if (!inserted) return "unknown";
+          RETURNING id`;
         if (inserted.length === 1) return "inserted";
       }
       const [mark] = await sql<{ generation: unknown }[]>`
@@ -118,11 +110,6 @@ export async function openStore(url: string, { now, after, counts }: StoreOption
           AND user_settings.min_generation <= CAST(${generation} AS BIGINT)`;
       return mark !== undefined && Number(mark.generation) === generation ? "held" : "refused";
     },
-    release: ({ team, user }: Person, { generation, claimedAt }: Attempt, id: string) =>
-      sql`DELETE FROM marks WHERE id = ${id} AND team = ${team} AND user_id = ${user} AND generation = CAST(${generation} AS BIGINT) AND claimed_at = CAST(${claimedAt} AS BIGINT)`.then(
-        () => true,
-        () => (counts.add("storeFailed"), false),
-      ),
     sweep: () => sql`DELETE FROM marks WHERE expires_at <= CAST(${now()} AS BIGINT)`.then(
       () => undefined,
       () => counts.add("storeFailed"),

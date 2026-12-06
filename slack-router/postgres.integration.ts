@@ -21,7 +21,7 @@ const restart = (one: TestRouter) => {
 };
 beforeEach(async () => {
   await admin`DROP TABLE IF EXISTS marks, user_settings`;
-  await admin`DROP FUNCTION IF EXISTS hold_mark(), refuse_delete(), note_timeout(), refuse_generation_two() CASCADE`;
+  await admin`DROP FUNCTION IF EXISTS hold_mark(), note_timeout(), refuse_generation_two() CASCADE`;
   await admin`DROP TABLE IF EXISTS timeouts_seen`;
 });
 afterEach(() => {
@@ -35,14 +35,9 @@ afterAll(async () => {
 const person = { team: "T0000000001", user: "U0000000001" };
 const day = 24 * 60 * 60_000;
 const credentialFor = (one: TestRouter, keys: { signingKey: string }, generation: number) => credentialOf(one, { ...person, generation }, keys);
-const holdMarkInserts = async ({ pastCancel = false } = {}) => {
-  const hold = pastCancel ? "BEGIN PERFORM pg_advisory_xact_lock(42); EXCEPTION WHEN query_canceled THEN PERFORM pg_advisory_xact_lock(42); END;" : "PERFORM pg_advisory_xact_lock(42);";
-  await admin.unsafe(`CREATE FUNCTION hold_mark() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN ${hold} RETURN NEW; END $$`);
+const holdMarkInserts = async () => {
+  await admin.unsafe("CREATE FUNCTION hold_mark() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(42); RETURN NEW; END $$");
   await admin.unsafe("CREATE TRIGGER hold_mark AFTER INSERT ON marks FOR EACH ROW EXECUTE FUNCTION hold_mark()");
-};
-const refuseEveryDelete = async () => {
-  await admin.unsafe("CREATE FUNCTION refuse_delete() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no delete'; END $$");
-  await admin.unsafe("CREATE TRIGGER refuse_every_delete BEFORE DELETE ON marks FOR EACH STATEMENT EXECUTE FUNCTION refuse_delete()");
 };
 const holdingMarkInserts = <T>(run: () => Promise<T>) => lockedRow((sql) => sql`SELECT pg_advisory_xact_lock(42)`, run);
 const storedGenerations = async () => (await admin`SELECT min_generation FROM user_settings`).map((row: { min_generation: unknown }) => Number(row.min_generation));
@@ -59,7 +54,6 @@ async function lockedRow<T>(statement: (sql: SQL) => Promise<unknown>, run: () =
   }
 }
 const lockSettings = (sql: SQL) => sql`SELECT * FROM user_settings FOR UPDATE`;
-const storeFailures = (one: TestRouter) => one.logs.map((line) => JSON.parse(line) as { storeFailed: number }).reduce((sum, hour) => sum + hour.storeFailed, 0);
 
 type Leg = { upstream?: Socket<Leg>; queued: Uint8Array[]; replies: Buffer; cut?: "drop" | "hold"; held: Buffer[] };
 type Cut = { tag: string; how: "drop" | "hold" };
@@ -138,12 +132,6 @@ async function startConnectionDropper() {
         for (const message of leg.data.held.splice(0)) leg.write(message);
       }
     },
-    dropEveryConnection() {
-      for (const leg of legs) {
-        leg.data.cut = "drop";
-        leg.terminate();
-      }
-    },
   };
 }
 
@@ -170,6 +158,39 @@ describe("Postgres keeps generations and marks as numbers", () => {
     one.clock.advance(day + 2 * 60 * 60_000);
     await until(async () => (await admin`SELECT id FROM marks`).length === 1);
     expect(await admin`SELECT id FROM marks`).toEqual([{ id: event.event_id }]);
+  });
+
+  test("a mark past its 25 hours is not held, even before the hourly sweep deletes it", async () => {
+    const one = await router();
+    const { hub } = await connectPairedHub(one, person);
+    const event = reactionAdded(person.team, person.user);
+    await one.slack.send(event);
+    await hub.nextOf("event");
+    hub.claim(event.event_id);
+    expect(await hub.next()).toEqual({ type: "claimed", id: event.event_id, granted: true });
+    one.clock.time += 25 * 60 * 60_000;
+    hub.claim(event.event_id);
+    expect(await hub.next()).toEqual({ type: "claimed", id: event.event_id, granted: false });
+    expect(await admin`SELECT id FROM marks`).toEqual([{ id: event.event_id }]);
+  });
+
+  test("a claim from a generation below the stored one is refused while the router still routes to it, also for an event that generation holds", async () => {
+    const one = await router();
+    const { hub } = await connectPairedHub(one, person);
+    const held = reactionAdded(person.team, person.user);
+    await one.slack.send(held);
+    await hub.nextOf("event");
+    hub.claim(held.event_id);
+    expect(await hub.next()).toEqual({ type: "claimed", id: held.event_id, granted: true });
+    const event = reactionAdded(person.team, person.user);
+    await one.slack.send(event);
+    await hub.nextOf("event");
+    await admin`UPDATE user_settings SET min_generation = min_generation + 1`;
+    hub.claim(held.event_id);
+    expect(await hub.next()).toEqual({ type: "claimed", id: held.event_id, granted: false });
+    hub.claim(event.event_id);
+    expect(await hub.next()).toEqual({ type: "claimed", id: event.event_id, granted: false });
+    expect(await admin`SELECT id FROM marks`).toEqual([{ id: held.event_id }]);
   });
 
   test("an epoch-millisecond generation survives a restart: its claim is granted again, and an older one is superseded", async () => {
@@ -269,7 +290,7 @@ describe("reconnects that race", () => {
     expect(await back.reconnect(credentialFor(one, keys, ahead))).toEqual({ type: "superseded" });
   });
 
-  test("a claim the database grants after a newer pairing took over is released, so the newer hub can claim the replayed event", async () => {
+  test("a claim the database grants after a newer pairing took over is granted to neither hub, so no hub starts the event twice", async () => {
     const one = await router();
     const older = await connectPairedHub(one, { ...person, generation: 1 });
     const event = reactionAdded(person.team, person.user);
@@ -278,86 +299,35 @@ describe("reconnects that race", () => {
     await holdMarkInserts();
     const newerKeys = await createHubKeys();
     const newer = await holdingMarkInserts(async () => {
-        older.hub.claim(event.event_id);
-        await waitForLock();
-        const hub = await TestHub.connect(one.router.url, newerKeys);
-        expect(await hub.reconnect(credentialFor(one, newerKeys, 2))).toEqual({ type: "ready", claims: true });
-        expect(await older.hub.next()).toEqual({ type: "superseded" });
-        expect(await hub.next()).toMatchObject({ type: "event", id: event.event_id });
-        hub.claim(event.event_id);
-        return hub;
-    });
-    expect(await newer.next()).toEqual({ type: "claimed", id: event.event_id, granted: true });
-  });
-
-  test("a claim whose insert commits after its 5 seconds, while a newer pairing took over, is released before the newer hub's claim of the replay runs", async () => {
-    const one = await router();
-    const older = await connectPairedHub(one, { ...person, generation: 1 });
-    const event = reactionAdded(person.team, person.user);
-    await one.slack.send(event);
-    await older.hub.nextOf("event");
-    await holdMarkInserts({ pastCancel: true });
-    const newerKeys = await createHubKeys();
-    const newer = await holdingMarkInserts(async () => {
-      older.hub.claim(event.event_id);
-      await waitForLock();
-      one.clock.advance(5_000);
-      expect((await older.hub.closed).code).toBe(1011);
-      const hub = await TestHub.connect(one.router.url, newerKeys);
-      expect(await hub.reconnect(credentialFor(one, newerKeys, 2), { writes: true })).toEqual({ type: "ready", claims: true });
-      expect(await hub.next()).toMatchObject({ type: "event", id: event.event_id });
-      hub.claim(event.event_id);
-      hub.claim(event.event_id);
-      expect(await hub.next()).toEqual({ type: "claimed", id: event.event_id, granted: false });
-      return hub;
-    });
-    expect(await newer.next()).toEqual({ type: "claimed", id: event.event_id, granted: true });
-  });
-
-  test("a mark the router could not delete after a takeover is deleted on the newer hub's next claim, which is retryable until it is", async () => {
-    const one = await router();
-    const older = await connectPairedHub(one, { ...person, generation: 1 });
-    const event = reactionAdded(person.team, person.user);
-    await one.slack.send(event);
-    await older.hub.nextOf("event");
-    await holdMarkInserts();
-    await admin.unsafe("CREATE FUNCTION refuse_delete() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no delete'; END $$");
-    await admin.unsafe("CREATE TRIGGER refuse_delete BEFORE DELETE ON marks FOR EACH ROW EXECUTE FUNCTION refuse_delete()");
-    const newerKeys = await createHubKeys();
-    const newer = await holdingMarkInserts(async () => {
       older.hub.claim(event.event_id);
       await waitForLock();
       const hub = await TestHub.connect(one.router.url, newerKeys);
-      expect(await hub.reconnect(credentialFor(one, newerKeys, 2), { writes: true })).toEqual({ type: "ready", claims: true });
+      expect(await hub.reconnect(credentialFor(one, newerKeys, 2))).toEqual({ type: "ready", claims: true });
+      expect(await older.hub.next()).toEqual({ type: "superseded" });
       expect(await hub.next()).toMatchObject({ type: "event", id: event.event_id });
       return hub;
     });
+    await until(async () => (await admin`SELECT id FROM marks`).length === 1);
     newer.claim(event.event_id);
-    expect(await newer.next()).toEqual({ type: "claimed", id: event.event_id, granted: false, retryable: true });
-    await admin`DROP TRIGGER refuse_delete ON marks`;
-    newer.claim(event.event_id);
-    expect(await newer.next()).toEqual({ type: "claimed", id: event.event_id, granted: true });
-    one.clock.advance(60 * 60_000);
-    expect(storeFailures(one)).toBe(2);
+    expect(await newer.next()).toEqual({ type: "claimed", id: event.event_id, granted: false });
   });
 
-  test("a claim whose insert commits but whose answer the connection loses is deleted before the event's next claim, so a newer pairing can claim the replay", async () => {
+  test("a claim whose insert commits but whose answer the connection loses is retryable, then granted to the same pairing and refused to a newer one", async () => {
     const dropper = await startConnectionDropper();
     const one = await router(undefined, dropper.url);
-    const older = await connectPairedHub(one, { ...person, generation: 1 });
+    const older = await connectPairedHub(one, { ...person, generation: 1, writes: true });
     const event = reactionAdded(person.team, person.user);
     await one.slack.send(event);
     await older.hub.nextOf("event");
     dropper.dropAfterCommitOf("INSERT 0 1");
     older.hub.claim(event.event_id);
-    expect((await older.hub.closed).code).toBe(1011);
-    expect(await admin`SELECT id FROM marks`).toHaveLength(1);
-    one.clock.advance(5_000);
+    expect(await older.hub.next()).toEqual({ type: "claimed", id: event.event_id, granted: false, retryable: true });
+    older.hub.claim(event.event_id);
+    expect(await older.hub.next()).toEqual({ type: "claimed", id: event.event_id, granted: true });
     const newer = await connectPairedHub(one, { ...person, generation: 2 });
-    expect(newer.first).toEqual({ type: "ready", claims: true });
     expect(await newer.hub.next()).toMatchObject({ type: "event", id: event.event_id });
     newer.hub.claim(event.event_id);
-    expect(await newer.hub.next()).toEqual({ type: "claimed", id: event.event_id, granted: true });
+    expect(await newer.hub.next()).toEqual({ type: "claimed", id: event.event_id, granted: false });
   });
 
   test("a granted claim keeps its mark when the same pairing's next claim of the event loses its answer, so a newer pairing is still refused", async () => {
@@ -410,141 +380,6 @@ describe("reconnects that race", () => {
     dropper.releaseAnswers();
     await expect(answer).rejects.toThrow("1011");
     expect(await storedGenerations()).toEqual([2]);
-  });
-
-  test("a claim that runs out of its 5 seconds and then loses its connection while its insert still runs counts one store failure, keeps its cleanup for 5 more seconds, until the insert can no longer commit, through a sweep, and the newer hub's claim is retryable until then", async () => {
-    const dropper = await startConnectionDropper();
-    const one = await router(undefined, dropper.url);
-    const older = await connectPairedHub(one, { ...person, generation: 1 });
-    const event = reactionAdded(person.team, person.user);
-    await one.slack.send(event);
-    await older.hub.nextOf("event");
-    one.clock.advance(54_000);
-    await holdMarkInserts();
-    const newer = await holdingMarkInserts(async () => {
-      older.hub.claim(event.event_id);
-      await waitForLock();
-      one.clock.advance(5_000);
-      expect((await older.hub.closed).code).toBe(1011);
-      dropper.dropEveryConnection();
-      const { hub, first } = await connectPairedHub(one, { ...person, generation: 2, writes: true });
-      expect(first).toEqual({ type: "ready", claims: true });
-      expect(await hub.next()).toMatchObject({ type: "event", id: event.event_id });
-      hub.claim(event.event_id);
-      expect(await hub.next()).toEqual({ type: "claimed", id: event.event_id, granted: false, retryable: true });
-      one.clock.advance(2_000);
-      await new Promise((resume) => setImmediate(resume));
-      return hub;
-    });
-    await until(async () => (await admin`SELECT id FROM marks`).length === 1);
-    one.clock.advance(5_000);
-    newer.claim(event.event_id);
-    expect(await newer.next()).toEqual({ type: "claimed", id: event.event_id, granted: true });
-    one.clock.advance(60 * 60_000);
-    expect(storeFailures(one)).toBe(1);
-  });
-
-  test("a claim that loses its answer after a restart at the same millisecond as the pairing's granted claim leaves that grant in place", async () => {
-    const dropper = await startConnectionDropper();
-    const first = await router(undefined, dropper.url);
-    const older = await connectPairedHub(first, { ...person, generation: 1 });
-    const event = reactionAdded(person.team, person.user);
-    await first.slack.send(event);
-    await older.hub.nextOf("event");
-    older.hub.claim(event.event_id);
-    expect(await older.hub.next()).toEqual({ type: "claimed", id: event.event_id, granted: true });
-    await older.hub.close();
-    first.stop();
-    const one = await router(first.clock.now(), dropper.url);
-    const again = await TestHub.connect(one.router.url, older.hub.keys);
-    expect(await again.reconnect(older.credential)).toEqual({ type: "ready", claims: true });
-    await one.slack.send(event);
-    await again.nextOf("event");
-    dropper.dropAfterCommitOf("INSERT 0 0");
-    again.claim(event.event_id);
-    expect((await again.closed).code).toBe(1011);
-    one.clock.advance(5_000);
-    const newer = await connectPairedHub(one, { ...person, generation: 2 });
-    expect(await newer.hub.next()).toMatchObject({ type: "event", id: event.event_id });
-    newer.hub.claim(event.event_id);
-    expect(await newer.hub.next()).toEqual({ type: "claimed", id: event.event_id, granted: false });
-  });
-
-  test("a claim whose lookup loses its answer leaves no cleanup behind, so the next claim of that id is refused, not retryable", async () => {
-    const dropper = await startConnectionDropper();
-    const one = await router(undefined, dropper.url);
-    const { hub } = await connectPairedHub(one, { ...person, writes: true });
-    const id = reactionAdded(person.team, person.user).event_id;
-    dropper.dropAfterCommitOf("SELECT");
-    hub.claim(id);
-    expect(await hub.next()).toEqual({ type: "claimed", id, granted: false, retryable: true });
-    await refuseEveryDelete();
-    hub.claim(id);
-    expect(await hub.next()).toEqual({ type: "claimed", id, granted: false });
-  });
-
-  test("a cleanup the router still owes stays owed past 25 hours until a delete of its mark succeeds", async () => {
-    const dropper = await startConnectionDropper();
-    const one = await router(undefined, dropper.url);
-    const { hub } = await connectPairedHub(one, { ...person, writes: true });
-    const event = reactionAdded(person.team, person.user);
-    await one.slack.send(event);
-    await hub.nextOf("event");
-    dropper.dropAfterCommitOf("INSERT 0 1");
-    hub.claim(event.event_id);
-    expect(await hub.next()).toEqual({ type: "claimed", id: event.event_id, granted: false, retryable: true });
-    await refuseEveryDelete();
-    one.clock.advance(25 * 60 * 60_000 + 60_000);
-    hub.claim(event.event_id);
-    expect(await hub.nextOf("claimed")).toEqual({ type: "claimed", id: event.event_id, granted: false, retryable: true });
-    await admin`DROP TRIGGER refuse_every_delete ON marks`;
-    await one.slack.send(event);
-    await hub.nextOf("event");
-    hub.claim(event.event_id);
-    expect(await hub.nextOf("claimed")).toEqual({ type: "claimed", id: event.event_id, granted: true });
-  });
-
-  test("a cleanup the router owes runs again on the next sweep, so the mark goes without another claim of the event", async () => {
-    const dropper = await startConnectionDropper();
-    const one = await router(undefined, dropper.url);
-    const { hub } = await connectPairedHub(one, { ...person, writes: true });
-    const event = reactionAdded(person.team, person.user);
-    await one.slack.send(event);
-    await hub.nextOf("event");
-    dropper.dropAfterCommitOf("INSERT 0 1");
-    hub.claim(event.event_id);
-    expect(await hub.next()).toEqual({ type: "claimed", id: event.event_id, granted: false, retryable: true });
-    expect(await admin`SELECT id FROM marks`).toEqual([{ id: event.event_id }]);
-    one.clock.advance(60_000);
-    await until(async () => (await admin`SELECT id FROM marks`).length === 0);
-  });
-
-  test("a brief forward clock jump past an owed cleanup's 25 hours does not forget it while its mark is still stored, so Slack's next retry is granted", async () => {
-    const dropper = await startConnectionDropper();
-    const one = await router(undefined, dropper.url);
-    const older = await connectPairedHub(one, { ...person, generation: 1, writes: true });
-    const event = reactionAdded(person.team, person.user);
-    await one.slack.send(event);
-    await older.hub.nextOf("event");
-    dropper.dropAfterCommitOf("INSERT 0 1");
-    older.hub.claim(event.event_id);
-    expect(await older.hub.next()).toEqual({ type: "claimed", id: event.event_id, granted: false, retryable: true });
-    one.clock.advance(5_000);
-    const newerKeys = await createHubKeys();
-    const newer = await TestHub.connect(one.router.url, newerKeys);
-    expect(await newer.reconnect(credentialFor(one, newerKeys, 2), { writes: true })).toEqual({ type: "ready", claims: true });
-    expect(await newer.nextOf("event")).toMatchObject({ type: "event", id: event.event_id });
-    await refuseEveryDelete();
-    const jump = 25 * 60 * 60_000 + 60_000;
-    one.clock.time += jump;
-    one.clock.advance(60_000);
-    await new Promise((resume) => setImmediate(resume));
-    one.clock.time -= jump;
-    await admin`DROP TRIGGER refuse_every_delete ON marks`;
-    await one.slack.send(event);
-    await newer.nextOf("event");
-    newer.claim(event.event_id);
-    expect(await newer.nextOf("claimed")).toEqual({ type: "claimed", id: event.event_id, granted: true });
   });
 
   test("an older hub that failed newer writes closed connects again once 5 seconds pass after the last of them, when no newer write committed", async () => {
