@@ -6,7 +6,7 @@ import type { SlackCall } from "./slack-read.ts";
 
 export type PollDeps = {
   ownerId: string; ignoredUsers: string[]; stateDir: string; now: () => number; keptFor: number;
-  polling: (now: number) => boolean; track: (found: Found[]) => void;
+  polling: (now: number) => boolean; update: (found: Found[]) => void; track: (found: Found[]) => void;
 };
 
 const pollEvery = 2 * 60_000;
@@ -45,8 +45,8 @@ export function mentionSearch(deps: PollDeps) {
         throw error;
       });
       if (saved === undefined) await keep(after);
-      const newer = (found: Found[]) => found.filter((hit) => Number(hit.ts) > after);
-      await searchMentions(slack, deps.ownerId, after, deps.ignoredUsers, (found) => deps.track(newer(found)));
+      const found = await searchMentions(slack, deps.ownerId, after, deps.ignoredUsers, deps.update);
+      deps.track([...found.values()].filter((hit) => Number(hit.ts) > after));
       await keep(nowSeconds - overlap);
       return true;
     } finally {

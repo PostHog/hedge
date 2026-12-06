@@ -138,13 +138,17 @@ Slack trigger.
    of `slack.pagerIgnoredChannels` (names or IDs, default `github`) does not
    count. A mention is private when the private search finds it, when it is
    in a direct or group message, or when its channel has no name or has an
-   ID that does not start with `C`. When a later search finds a mention it
-   already tracks, a private result makes it private, and an ignored channel
-   name stops it, unless it already paged.
+   ID that does not start with `C`. The pager starts to track a new mention
+   only after both searches worked, so it never judges a mention as public
+   while the private search fails. Each page of either search updates the
+   mentions it already tracks, older ones included: a private result makes
+   a mention private, and an ignored channel name stops it, unless it
+   already paged.
 2. At 5, 15, and 30 minutes after the mention, the pager first looks for a
    post by you since the mention: in its thread, among the channel's newest
    messages, and with a search for your posts in the channel. When you
-   posted, it stops, even when another of those reads failed.
+   posted, it stops, even when another of those reads failed. A lost sign-in
+   on another read is still said.
 3. Otherwise it gives Haiku (`claude-haiku-5-5`, high effort) the
    conversation around the mention three times, with the prompt in
    `packs/slack/lib/pager-gate.md`. When 2 of the 3 answers say page, it runs
@@ -154,7 +158,8 @@ Slack trigger.
    the source URL. For a private mention, the title says "a private
    conversation" and the description holds only the minutes and the link, so
    the name, the text, and the reason stay in Slack. It then stops judging
-   that mention. A call that fails is tried once more.
+   that mention. A call that fails is tried once more, unless the
+   mention's channel became ignored in the meantime.
 4. It pages each channel at most once in 3 hours. It pages only Monday to
    Friday, from `slack.pagerFrom` (default 5) to `slack.pagerUntil` (default
    21) o'clock in `slack.pagerTimeZone`. Outside those hours, and inside the

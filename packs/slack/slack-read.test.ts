@@ -244,8 +244,12 @@ test.each(["-03", "+0530", "ChST", "CET"])("reads times in a zone Slack writes a
   expect(thread.length).toBeGreaterThan(1);
 });
 
-function searchAt(now: number, track: (found: Found[]) => void = () => {}, stateDir = temp.make("search-")) {
-  return { stateDir, poll: mentionSearch({ ownerId, ignoredUsers: [], stateDir, now: () => now, keptFor: 3 * 86_400_000, polling: () => true, track }) };
+type Seen = { updated: string[]; tracked: string[] };
+const seen = (): Seen => ({ updated: [], tracked: [] });
+
+function searchAt(now: number, into: Seen = seen(), stateDir = temp.make("search-")) {
+  const stamps = (found: Found[]) => found.map((hit) => hit.ts);
+  return { stateDir, poll: mentionSearch({ ownerId, ignoredUsers: [], stateDir, now: () => now, keptFor: 3 * 86_400_000, polling: () => true, update: (found) => into.updated.push(...stamps(found)), track: (found) => into.tracked.push(...stamps(found)) }) };
 }
 
 const privateSearch = { "private_channel,im,mpim": recordedText("search-private"), public_channel: recordedText("search-empty") };
@@ -257,23 +261,22 @@ test.each([
 ] as const)("a first search that cannot open the gateway %s", async (_, error, expected) => {
   const first = searchAt(1_795_514_700_000);
   expect(await first.poll({ ready: () => Promise.reject(error), call: () => Promise.reject(new Error("no call")) }).catch((failed) => failed)).toBe(error);
-  const tracked: string[] = [];
-  await searchAt(1_795_515_300_000, (found) => tracked.push(...found.map((hit) => hit.ts)), first.stateDir).poll(answersPrivate);
-  expect(tracked).toEqual([...expected]);
+  const later = seen();
+  await searchAt(1_795_515_300_000, later, first.stateDir).poll(answersPrivate);
+  expect(later.tracked).toEqual([...expected]);
 });
 
-test("the search tracks no hit older than its place, even when Slack returns one", async () => {
-  const tracked: string[] = [];
-  await searchAt(1_795_514_400_000, (found) => tracked.push(...found.map((hit) => hit.ts))).poll(answersPrivate);
-  expect(tracked).toEqual(["1795513900.001400", "1795513700.001600"]);
+test("the search adds no hit older than its place, but still hands that hit on as an update to a mention it tracks", async () => {
+  const into = seen();
+  await searchAt(1_795_514_400_000, into).poll(answersPrivate);
+  expect(into.tracked).toEqual(["1795513900.001400", "1795513700.001600"]);
+  expect(into.updated).toEqual(["1795513900.001400", "1795513700.001600", "1795512000.001500"]);
 });
 
-test("the search tracks each page as it arrives, so a later page that fails keeps what earlier pages found", async () => {
-  const tracked: string[] = [];
+const pagedPrivate = (failing: Error) => {
   const firstPage = JSON.parse(recordedText("search-private").content[0]!.text);
   const withMore = JSON.stringify({ ...firstPage, pagination_info: JSON.parse(recordedText("search-public-page-1").content[0]!.text).pagination_info });
-  const failing = new Error("slack slack_search_public_and_private: execution_failed: ratelimited");
-  const slack = {
+  return {
     ready: async () => undefined,
     call: async (_: string, args: Record<string, unknown>) => {
       if (args.channel_types === "public_channel") return { text: recordedText("search-empty").content[0]!.text };
@@ -281,6 +284,27 @@ test("the search tracks each page as it arrives, so a later page that fails keep
       return { text: withMore };
     },
   };
-  expect(await searchAt(1_795_514_400_000, (found) => tracked.push(...found.map((hit) => hit.ts))).poll(slack).catch((error) => error)).toBe(failing);
-  expect(tracked).toEqual(["1795513900.001400", "1795513700.001600"]);
+};
+
+test("the search hands each page on as an update as it arrives, and adds nothing when a later page fails", async () => {
+  const failing = new Error("slack slack_search_public_and_private: execution_failed: ratelimited");
+  const into = seen();
+  expect(await searchAt(1_795_514_400_000, into).poll(pagedPrivate(failing)).catch((error) => error)).toBe(failing);
+  expect(into.updated).toEqual(["1795513900.001400", "1795513700.001600", "1795512000.001500"]);
+  expect(into.tracked).toEqual([]);
+});
+
+test("the search adds no mention from the public search while the private search fails", async () => {
+  const failing = new Error("slack slack_search_public_and_private: execution_failed: ratelimited");
+  const into = seen();
+  const slack = {
+    ready: async () => undefined,
+    call: async (_: string, args: Record<string, unknown>) => {
+      if (args.channel_types === "public_channel") return { text: recordedText("search-private").content[0]!.text };
+      throw failing;
+    },
+  };
+  expect(await searchAt(1_795_514_400_000, into).poll(slack).catch((error) => error)).toBe(failing);
+  expect(into.updated).toEqual(["1795513900.001400", "1795513700.001600", "1795512000.001500"]);
+  expect(into.tracked).toEqual([]);
 });

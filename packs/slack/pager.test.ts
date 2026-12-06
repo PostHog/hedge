@@ -1,5 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { open } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { tempDirs } from "../../src/testing/git.ts";
 import { secretStore } from "../../src/runner/context.ts";
@@ -61,6 +63,7 @@ case " $* " in *" --model claude-haiku-5-5 --effort high "*"--output-format json
 i=1
 while ! (set -C; : > "$dir/claim.$i") 2>/dev/null; do [ -e "$dir/claim.$i" ] || exit 3; i=$((i+1)); done
 cat > "$dir/prompt.$i"
+if [ -p "$dir/gate.$i" ]; then cat "$dir/gate.$i" > /dev/null; fi
 if [ -f "$dir/fail.$i" ]; then cat "$dir/fail.$i" >&2; exit 1; fi
 if [ -f "$dir/garbled.$i" ]; then cat "$dir/garbled.$i" >&2; echo "not json"; exit 0; fi
 if [ -f "$dir/answer.$i" ]; then cat "$dir/answer.$i"; exit 0; fi
@@ -84,6 +87,11 @@ exit 1
     },
     garbles(stderr: string) {
       writeFileSync(join(dir, `garbled.${++next}`), stderr);
+    },
+    async holds(...calls: number[]) {
+      for (const call of calls) spawnSync("mkfifo", [join(dir, `gate.${call}`)]);
+      const gates = await Promise.all(calls.map((call) => open(join(dir, `gate.${call}`), "w")));
+      return async () => void (await Promise.all(gates.map((gate) => gate.close())));
     },
     calls: () => readdirSync(dir).filter((name) => name.startsWith("prompt.")).length,
     prompt: (call: number) => readFileSync(join(dir, `prompt.${call}`), "utf8"),
@@ -637,6 +645,7 @@ test("keeps a page open until its withdrawal goes through, also after the last c
   await run.checkAt(message, 90);
   expect(run.pages().map((event) => event.status)).toEqual(["firing"]);
   await run.checkAt(message, 91);
+  console.log("DBG", JSON.stringify(run.log().slice(-4)), run.logs.slice(-3));
   expect(run.pages().map((event) => event.status)).toEqual(["firing", "resolved"]);
   await run.checkAt(message, 95);
   expect(run.pages()).toHaveLength(2);
@@ -717,6 +726,7 @@ test("an answer that arrives while the page is sent withdraws the page at the ne
   await run.checkAt(message, 5);
   expect(run.pages().map((event) => event.status)).toEqual(["firing"]);
   await run.checkAt(message, 7);
+  console.log("DBG", JSON.stringify(run.log().slice(-4)), run.logs.slice(-3));
   expect(run.pages().map((event) => event.status)).toEqual(["firing", "resolved"]);
 });
 
@@ -738,6 +748,7 @@ test("while a page is open, Slack is read every 2 minutes, also outside the pagi
   await run.ownerPosts("C1", { thread_ts: message.ts });
   run.clock.now += minute;
   await run.pager.check();
+  console.log("DBG", JSON.stringify(run.log().slice(-4)), run.logs.slice(-3));
   expect(run.pages().map((event) => event.status)).toEqual(["firing", "resolved"]);
 });
 
@@ -751,6 +762,7 @@ test("an answer after the last checkpoint withdraws the page, also after a resta
   run.slack.post("C1", ownerId, "sorry, was offline", { thread_ts: message.ts });
   run.restart();
   await run.checkAt(message, 125);
+  console.log("DBG", JSON.stringify(run.log().slice(-4)), run.logs.slice(-3));
   expect(run.pages().map((event) => event.status)).toEqual(["firing", "resolved"]);
 });
 
@@ -997,24 +1009,34 @@ test("a mention that says someone has left the channel still reaches Haiku and t
   expect(run.pages()).toMatchObject([{ description: expect.stringContaining("the on-call has left the channel, can you take over?") }]);
 });
 
+function pollBetweenReads(run: Awaited<ReturnType<typeof pagerAt>>, after: (tool: string) => boolean, change: () => void) {
+  let poll: Promise<void> | undefined;
+  run.slack.gateway.pauseAfter((tool) => {
+    if (poll || !after(tool)) return;
+    change();
+    run.clock.now += 2 * minute;
+    return (poll = run.pager.check());
+  });
+  return () => poll;
+}
+
+const privatePage = (message: Posted) => ({
+  title: "Sam Example needs you in a private conversation", status: "firing", deduplication_key: `mention:C1:${message.ts}`,
+  description: `No reply from you for 5 min.\nOpen in Slack: ${permalinkOf(message)}`, source_url: permalinkOf(message), metadata: { sent_by: "hedge page" },
+});
+
 test.each([
-  ["private", { kind: "private", name: "team-checkout" }, [{ title: "Sam Example needs you in a private conversation" }]],
-  ["ignored", { kind: "public", name: "github" }, []],
-] as const)("a search that finds a mention %s while its checkpoint runs decides its page", async (_, changed, expected) => {
+  ["private", { kind: "private", name: "team-checkout" }, (message: Posted) => [privatePage(message)]],
+  ["ignored", { kind: "public", name: "github" }, () => []],
+] as const)("a search that finds a mention %s between the reads after Haiku decides its page", async (_, changed, expected) => {
   const run = await pagerAt(tuesday);
   const message = await run.mention("C1");
   await run.checkAt(message, 1);
   run.haiku.answers("page", "page", "page");
-  let overlapping: Promise<void> | undefined;
-  run.slack.during(async (tool) => {
-    if (overlapping || tool !== "slack_read_thread" || run.haiku.calls() === 0) return;
-    run.slack.gateway.workspace.channel("C1", { ...changed });
-    run.clock.now += 2 * minute;
-    await (overlapping = run.pager.check());
-  });
+  const poll = pollBetweenReads(run, (tool) => tool === "slack_read_thread" && run.haiku.calls() > 0, () => run.slack.gateway.workspace.channel("C1", { ...changed }));
   await run.checkAt(message, 5);
-  expect(run.pages()).toMatchObject(expected);
-  expect(run.pages()).toHaveLength(expected.length);
+  expect(poll()).toBeDefined();
+  expect(run.pages()).toEqual(expected(message));
 });
 
 test("a mention whose page failed and whose channel is now ignored is judged no more, but its answer still withdraws the page", async () => {
@@ -1039,20 +1061,14 @@ test("gateway answers the pager cannot parse are logged without their text, and 
   expect(run.kinds()).toContain("outage");
 });
 
-test("a search that finds a mention's channel ignored while the checkpoint reads the conversation keeps it from Haiku", async () => {
+test("a search that finds a mention's channel ignored between the checkpoint's reads keeps it from Haiku", async () => {
   const run = await pagerAt(tuesday);
   const message = await run.mention("C1");
   await run.checkAt(message, 1);
   run.haiku.answers("page", "page", "page");
-  let threads = 0;
-  let overlapping: Promise<void> | undefined;
-  run.slack.during(async (tool) => {
-    if (overlapping || tool !== "slack_read_thread" || ++threads < 2) return;
-    run.slack.gateway.workspace.channel("C1", { kind: "public", name: "github" });
-    run.clock.now += 2 * minute;
-    await (overlapping = run.pager.check());
-  });
+  const poll = pollBetweenReads(run, (tool) => tool === "slack_read_thread", () => run.slack.gateway.workspace.channel("C1", { kind: "public", name: "github" }));
   await run.checkAt(message, 5);
+  expect(poll()).toBeDefined();
   expect([run.haiku.calls(), run.pages()]).toEqual([0, []]);
 });
 
@@ -1076,4 +1092,60 @@ test("a lost sign-in behind a conversation Slack no longer shows is still said",
   run.clock.now = tuesday + 12 * 60 * minute;
   await run.every(2, 1);
   expect(run.kinds()).toContain("sign-in-lost");
+});
+
+test("a mention the public search finds waits until the private search works too, and then pages as private", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1");
+  let privateWorks = false;
+  run.slack.during((tool, args) => {
+    if (tool !== "slack_search_public_and_private" || args.channel_types === "public_channel" || privateWorks) return;
+    run.slack.gateway.workspace.channel("C1", { kind: "private", name: "team-checkout" });
+    return "execution_failed: ratelimited";
+  });
+  run.haiku.answers("page", "page", "page");
+  await run.checkAt(message, 1);
+  await run.checkAt(message, 5);
+  expect([run.pages(), run.haiku.calls(), run.kinds().filter((kind) => kind !== "search-failed")]).toEqual([[], 0, []]);
+  privateWorks = true;
+  await run.checkAt(message, 7);
+  expect(run.pages()).toMatchObject([{ title: "Sam Example needs you in a private conversation", description: expect.not.stringContaining("checkout is down") }]);
+});
+
+test("a channel ignored while Haiku judges gets no retry of a failed call", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1");
+  await run.checkAt(message, 1);
+  run.haiku.answers("fail", "fail", "fail", "page", "page", "page");
+  run.clock.now = Math.ceil(Number(message.ts) * 1000) + 5 * minute;
+  const checking = run.pager.check();
+  const release = await run.haiku.holds(1, 2, 3);
+  run.slack.gateway.workspace.channel("C1", { kind: "public", name: "github" });
+  run.clock.now += 2 * minute;
+  await run.pager.check();
+  await release();
+  await checking;
+  expect([run.haiku.calls(), run.pages()]).toEqual([3, []]);
+});
+
+test("a gateway answer in a shape it does not use is said without its text, and counts toward the outage", async () => {
+  const run = await pagerAt(tuesday);
+  run.slack.gateway.garble("null", 12);
+  await run.every(2, 12);
+  expect(run.log()[0]).toMatchObject({ kind: "search-failed", error: "The MCP gateway sent an answer in a shape it does not use." });
+  expect(run.kinds()).toContain("outage");
+});
+
+test("an answer one read finds withdraws the page, and a lost sign-in on the other reads is still said", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1");
+  run.haiku.answers("page", "page", "page");
+  await run.checkAt(message, 5);
+  run.clock.now = tuesday + 12 * 60 * minute;
+  await run.ownerPosts("C1", { thread_ts: message.ts });
+  run.clock.now += 2 * minute;
+  run.slack.during((tool) => (tool === "slack_read_thread" ? undefined : "execution_failed: invalid_auth"));
+  await run.every(2, 1);
+  expect(run.pages().map((event) => event.status)).toEqual(["firing", "resolved"]);
+  expect(run.kinds().filter((kind) => ["answered", "resolved", "sign-in-lost"].includes(kind))).toEqual(["answered", "resolved", "sign-in-lost"]);
 });

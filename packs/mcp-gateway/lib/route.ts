@@ -31,9 +31,7 @@ export async function openRoute({ gateway, fetch, signal }: RouteReach, route: s
   let next = 1;
   return {
     async call(tool, args) {
-      const body = (await jsonOf(await send("POST", { id: next++, method: "tools/call", params: { name: `${route}-${tool}`, arguments: args } }))) as {
-        result?: { content?: { text?: string }[]; isError?: boolean; structuredContent?: unknown }; error?: { message: string };
-      };
+      const body = envelopeOf(await jsonOf(await send("POST", { id: next++, method: "tools/call", params: { name: `${route}-${tool}`, arguments: args } })));
       if (body.error) throw failure(`${route} ${tool}: ${body.error.message}`, body.error.message);
       const text = body.result?.content?.map((part) => part.text ?? "").join("") ?? "";
       if (body.result?.isError) throw failure(`${route} ${tool}: ${text.slice(0, 300)}`, [text, body.result.structuredContent]);
@@ -41,6 +39,19 @@ export async function openRoute({ gateway, fetch, signal }: RouteReach, route: s
     },
     close,
   };
+}
+
+type Envelope = { result?: { content?: { text?: string }[]; isError?: boolean; structuredContent?: unknown }; error?: { message: string } };
+
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+function envelopeOf(body: unknown): Envelope {
+  const fits = isObject(body)
+    && (body.error === undefined || (isObject(body.error) && typeof body.error.message === "string"))
+    && (body.result === undefined || (isObject(body.result)
+      && (body.result.content === undefined || (Array.isArray(body.result.content) && body.result.content.every((part) => isObject(part) && (part.text === undefined || typeof part.text === "string"))))));
+  if (!fits) throw new Error("The MCP gateway sent an answer in a shape it does not use.");
+  return body as Envelope;
 }
 
 function failure(message: string, said: unknown): Error {

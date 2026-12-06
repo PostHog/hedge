@@ -144,7 +144,7 @@ export function mentionPager(deps: PagerDeps): Pager {
   };
   const health = healthOf(note);
   const search = mentionSearch({
-    ownerId: deps.ownerId, ignoredUsers: deps.settings.ignoredUsers, keptFor: keepFor, stateDir: deps.stateDir, now: deps.now, track: (found) => track(found),
+    ownerId: deps.ownerId, ignoredUsers: deps.settings.ignoredUsers, keptFor: keepFor, stateDir: deps.stateDir, now: deps.now, update: (found) => track(found, false), track: (found) => track(found, true),
     polling: (now) => inPagingHours(now, deps.settings) || inPagingHours(now + searchLeadIn, deps.settings),
   });
 
@@ -179,7 +179,7 @@ export function mentionPager(deps: PagerDeps): Pager {
   const ignored = (channel: string, name: string) => deps.settings.ignoredChannels.includes(name) || deps.settings.ignoredChannels.includes(channel);
   const dueAt = (mention: Tracked, checkpoint: number) => Number(mention.ts) * 1000 + checkpoint * minute;
 
-  function track(found: Found[]): void {
+  function track(found: Found[], adding: boolean): void {
     const fresh = found.filter((hit) => deps.now() - Number(hit.ts) * 1000 <= keepFor);
     const added = updateState((state) => fresh.flatMap((hit) => {
       const key = `${hit.channel}:${hit.ts}`;
@@ -192,7 +192,7 @@ export function mentionPager(deps: PagerDeps): Pager {
         if (skipped && !known.pageTried) known.finished = true;
         return [];
       }
-      if (skipped) return [];
+      if (skipped || !adding) return [];
       return [(state.mentions[key] = {
         channel: hit.channel, ts: hit.ts, ...(hit.threadTs ? { threadTs: hit.threadTs } : {}), user: hit.author, channelName: hit.label || (hit.channel.startsWith("D") ? "direct message" : hit.channel),
         permalink: hit.permalink, ...(hit.private ? { private: true as const } : {}), done: [],
@@ -229,8 +229,10 @@ export function mentionPager(deps: PagerDeps): Pager {
     for (const read of reads) settled.push(await read().then((ok) => ({ ok }), (error: unknown) => ({ error })));
     const until = deps.now() / 1000;
     const times = settled.flatMap((read) => ("ok" in read ? read.ok : [])).map(Number).filter((ts) => ts > Number(mention.ts) && ts <= until);
-    if (times.length) return Math.min(...times);
     const errors = settled.flatMap((read) => ("error" in read ? [read.error] : []));
+    const lost = errors.find(signInOf);
+    if (times.length && lost) answered(mention, Math.min(...times));
+    if (times.length && !lost) return Math.min(...times);
     if (errors.length) throw worstOf(errors);
     return undefined;
   }
@@ -264,7 +266,7 @@ export function mentionPager(deps: PagerDeps): Pager {
     const factsFor = login && repo ? (visible: string) => prFacts({ login, repo, gh: deps.gh, stateDir: deps.stateDir, now: deps.now, log: deps.log }, visible) : undefined;
     const { prompt, excerpt } = await renderMention(slack, mention, checkpoint, names, factsFor);
     if (stored(mention)?.ignored) return "next";
-    const calls: Call[] = await judge(redactSecrets(prompt), (failure, attempt) => record({ kind: "failure", ...about(mention), checkpoint, attempt, ...failure }));
+    const calls: Call[] = await judge(redactSecrets(prompt), (failure, attempt) => record({ kind: "failure", ...about(mention), checkpoint, attempt, ...failure }), () => !stored(mention)?.ignored);
     const pages = calls.filter((call) => !isFailure(call) && call.page);
     record({ kind: "check", ...about(mention), checkpoint, votes: pages.length, calls });
     const paging = pages.length >= votesToPage;
@@ -288,7 +290,11 @@ export function mentionPager(deps: PagerDeps): Pager {
   async function watchAnswer(slack: SlackReads, mention: Tracked): Promise<boolean> {
     if (deps.now() - (mention.checkedAt ?? 0) < answerEvery) return false;
     change(mention, { checkedAt: deps.now() });
-    const posted = await ownerAnswer(slack, mention);
+    const posted = await ownerAnswer(slack, mention).catch(async (error: unknown) => {
+      const latest = stored(mention);
+      if (latest && awaitsResolve(latest)) await resolve(latest);
+      throw error;
+    });
     health.ok();
     if (posted === undefined) return false;
     answered(mention, posted);
