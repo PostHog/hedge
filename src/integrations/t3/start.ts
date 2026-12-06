@@ -58,7 +58,8 @@ async function generatedTitle(client: T3HttpClient, threadId: string, until: num
 }
 
 async function readTitle(client: T3HttpClient, threadId: string, timeoutMs: number): Promise<{ title: string; generating: boolean }> {
-  const { thread } = await client.call<{ thread: { title: string; titleRegeneration?: unknown } }>("orchestration.getThreadProjection", { threadId }, timeoutMs);
+  const { thread } = await client.call<{ thread?: { title?: unknown; titleRegeneration?: unknown } }>("orchestration.getThreadProjection", { threadId }, timeoutMs);
+  if (typeof thread?.title !== "string" || !thread.title) throw new Error(`T3 answered thread ${threadId} without a title`);
   return { title: thread.title, generating: Boolean(thread.titleRegeneration) };
 }
 

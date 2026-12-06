@@ -1607,9 +1607,11 @@ describe("the reply waits for the title T3 writes", () => {
     const titleAsked = (id: string) => (asked[id] ??= Promise.withResolvers<number>()).promise;
     const replied: Record<string, PromiseWithResolvers<void>> = {};
     const replyFor = (ts: string) => (replied[ts] ??= Promise.withResolvers<void>()).promise;
+    let generateTitle = false;
     const threads = {
-      start: async () => {
+      start: async (def: { generateTitle?: boolean }) => {
         if (failing) throw new Error("T3 did not answer");
+        generateTitle = def.generateTitle === true;
         return { id: `T${++started}`, url: `https://app.t3.codes/threads/E1/T${started}` };
       },
       send: async () => true,
@@ -1644,7 +1646,7 @@ describe("the reply waits for the title T3 writes", () => {
       now += ms;
       for (const timer of timers) if (timer.at <= now) (timers.delete(timer), timer.fire());
       for (let turn = 0; turn < 20; turn++) await Promise.resolve();
-    }, rejectReplies: (count: number) => void (rejectReplies = count), elapsed: () => now - 1_700_000_000_000 };
+    }, rejectReplies: (count: number) => void (rejectReplies = count), elapsed: () => now - 1_700_000_000_000, generatesTitle: () => generateTitle };
   }
 
   test("the :eyes: mark comes at once, the same mark starts nothing more, and the reply links the thread by the title T3 wrote", async () => {
@@ -1679,11 +1681,11 @@ describe("the reply waits for the title T3 writes", () => {
     expect(logs).toContain("C1:1.1: T3 gave no title of T1 within 60 s, so the reply names the first one");
   });
 
-  test("a title T3 writes at 55 s goes in the reply, read by the real reader from T3's answers", async () => {
+  test("a Slack launch asks T3 for a title, and a title T3 writes at 55 s goes in the reply, read by the real reader from T3's answers", async () => {
     const fixture = (name: string) => Bun.file(join(repoRoot, "src/integrations/t3/fixtures", name)).json();
     const [generating, generated] = [await fixture("title-generating.json"), await fixture("title-generated.json")];
     let elapsed = () => 0;
-    const t3 = await startT3Stub({ shell: { projects: [], threads: [] }, rpc: (tag, payload) => (tag === "orchestration.getThreadProjection" && (payload as { threadId: string }).threadId === "T1" ? (elapsed() >= 55_000 ? generated : generating) : undefined) });
+    const t3 = await startT3Stub({ shell: { projects: [], threads: [] }, rpc: (tag, payload) => (tag === "orchestration.getThreadProjection" && (payload as { threadId: string }).threadId === "T1" ? (elapsed() >= 55_000 && rig.generatesTitle() ? generated : generating) : undefined) });
     stops.push(() => t3.stop());
     const rig = waitRig((id, waitMs) => t3Threads(models, { home: t3.home }, { now: () => 1_700_000_000_000 + rig.elapsed(), sleep: (ms) => rig.later(ms) }).title({ id, waitMs }));
     elapsed = rig.elapsed;
