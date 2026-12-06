@@ -54,18 +54,20 @@ export type DecidedOn = { profile: ProfileFile; keys?: Array<keyof ProfileFile>;
 /**
  * Saves answers to hedge.json and commits only that file. Settings merge key by
  * key; every other field, workflows included, replaces the saved one, so a
- * caller removes a workflow override by saving the full override set.
+ * caller removes a workflow override by saving the full override set. A
+ * function of the file as it stands takes the place of answers read earlier.
  */
-export async function saveAnswers(dir: string, answers: Partial<ProfileFile>, options: { push?: boolean; decidedOn?: DecidedOn } = {}) {
+export async function saveAnswers(dir: string, answers: Partial<ProfileFile> | ((current: ProfileFile) => Partial<ProfileFile>), options: { push?: boolean; decidedOn?: DecidedOn } = {}) {
   refuseLegacyPath(dir);
-  if (options.push) await pullUnder(dir, answers, options.decidedOn);
+  if (options.push) await pullUnder(dir, typeof answers === "function" ? {} : answers, options.decidedOn);
   const path = profileFile(dir);
   const name = basename(path);
   refuseLegacyPath(path);
   const current = withPicksOn((await readJson(path)) ?? { schema: 1, migrations: [picksTurnOn] });
   if (current.schema !== 1) throw new ProfileError(`${path}: unknown schema ${String(current.schema)}`);
-  const settings = { ...(current.settings as Record<string, unknown> | undefined), ...answers.settings };
-  await writeOwnFile(path, JSON.stringify(withNewPicksOn({ ...current, ...answers, settings, schema: 1 }, current.packs), null, 2) + "\n");
+  const given = typeof answers === "function" ? answers(current as ProfileFile) : answers;
+  const settings = { ...(current.settings as Record<string, unknown> | undefined), ...given.settings };
+  await writeOwnFile(path, JSON.stringify(withNewPicksOn({ ...current, ...given, settings, schema: 1 }, current.packs), null, 2) + "\n");
   const added = await run(dir, "git", "add", "--", name);
   if (!added.ok) throw new ProfileError(`${dir}: could not stage ${name}: ${added.stderr}`);
   const changed = await run(dir, "git", "diff", "--cached", "--quiet", "--", name);

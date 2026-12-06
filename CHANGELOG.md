@@ -18,21 +18,26 @@
   hub's proxy key over SSH once the forward is up, saves it with
   `hedge cli-proxy connect`, and checks
   with `hedge cli-proxy check` that each agent of the plan reaches the
-  proxy. Setup then asks no devbox question, and, with the proxy, no Claude
-  or ChatGPT sign-in. A listing whose push failed is pushed on the next run.
+  proxy. Setup then asks no devbox question, and, with balancing on, no
+  Claude or ChatGPT sign-in. With balancing on and Hub links off, setup
+  stops before "Ready to use" and says to turn Hub links on. A listing
+  whose push failed is pushed on the next run. A changed answer has the
+  hub take the Mac again and checks the proxy again.
 - Setup lists nothing and stops when the Mac cannot reach the hub, when
   SSH reaches a machine that is not the hub, when the profile repository is
   public or the clone pushes to another repo, and when another machine
   changes the hub meanwhile. It stops before "Ready to use" when the hub
   does not take the Mac, the forward to the hub is down, the key does not
   come, or the proxy serves no model for an agent of the plan, and says what
-  to do. A Mac whose profile moves to another hub joins that hub on its next
-  run. Its SSH calls to the hub carry no forward from the SSH config.
+  to do. A Mac whose profile moves to another hub, or back, joins that hub
+  on its next run. Setup checks the name and the hub again in the profile
+  file it writes. Its SSH calls to the hub carry no forward from the SSH config.
 - Setup refuses to list the Mac under the hub's name or the name of a Linux
   machine in the profile, and when it cannot tell the Mac's name. The new
   flag `--name <name>` names the Mac; setup keeps that name only once the
-  Mac joins under it, and refuses it while the profile names no hub. Setup
-  changes no thread weight in T3 Code.
+  Mac joins under it, and refuses it while the profile names no hub or on
+  the hub. A Mac that was the hub and joins another hub loses its hub role.
+  Setup changes no thread weight in T3 Code.
 - A profile save refuses to write through a profile file that is a
   symbolic link.
 - A Mac that `hedge hub here` made the hub, and a Mac with a profile

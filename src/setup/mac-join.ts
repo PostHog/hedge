@@ -44,7 +44,7 @@ export function hubToJoin(members: Members | undefined, self: Joiner): string | 
 
 export function nameProblem(members: Members, name: string | undefined): string | undefined {
   if (!name) return `Hedge cannot tell this Mac's name from its host name. ${ownName}`;
-  if (name === members.hub) return `${name} is the name of your hub, so this Mac cannot join under it. When this Mac is your hub, run hedge hub here on it instead. Otherwise: ${ownName}`;
+  if (name === members.hub) return `${name} is the name of your hub, so this Mac cannot join under it. When this Mac is your hub, run hedge apply here, which saves its hub role, then run hedge setup again. Otherwise: ${ownName}`;
   const linux = members.systems?.[name] === "linux" || (Boolean(members.devboxes?.includes(name)) && members.systems?.[name] !== "darwin");
   if (linux) return `${name} is a Linux machine in your profile, and Hedge leaves it as it is. ${ownName}`;
   return undefined;
@@ -60,7 +60,7 @@ export function joinStep(context: JoinContext): Step {
     if (hubToJoin(profile, self) !== hub) throw new Error(moved);
     const problem = nameProblem(profile, self.name);
     if (problem) throw new Error(problem);
-    return { profile, name: self.name! };
+    return { name: self.name! };
   };
   return {
     id: joinedId(hub),
@@ -74,9 +74,14 @@ export function joinStep(context: JoinContext): Step {
       await reachHub(machine, hub);
       await privateOrigin(machine, dir);
       const target = await saveTarget(machine, dir);
-      const { profile, name } = await checked(dir);
+      const { name } = await checked(dir);
       if (!isMacMember((await published(machine, dir)) ?? {}, name)) {
-        const committed = await saveAnswers(dir, { devboxes: [...(profile.devboxes ?? []).filter((member) => member !== name), name], systems: { ...profile.systems, [name]: "darwin" } });
+        const committed = await saveAnswers(dir, (current) => {
+          if (current.hub !== hub) throw new Error(moved);
+          const problem = nameProblem(current, name);
+          if (problem) throw new Error(problem);
+          return { devboxes: [...(current.devboxes ?? []).filter((member) => member !== name), name], systems: { ...current.systems, [name]: "darwin" } };
+        });
         await pushAnswers(machine, dir, target, committed);
       }
       await context.named(name);
@@ -122,7 +127,7 @@ async function reachHub(machine: Machine, hub: string) {
 const checksOf: Record<AiPlan, string[][]> = { claude: [[]], codex: [["codex"]], both: [[], ["codex"]] };
 
 /** Takes the hub's proxy key over SSH once the tunnel to the hub is up, so the key goes only to the hub's proxy, then checks each agent of the plan reaches it. */
-export function keyStep(context: Pick<JoinContext, "terminal" | "machine" | "hub"> & { engineRoot: string; plan: AiPlan }): Step {
+export function keyStep(context: Pick<JoinContext, "terminal" | "machine" | "hub"> & { engineRoot: string; plan: AiPlan; linked: boolean }): Step {
   const { terminal, machine, hub } = context;
   const hedge = (args: string[], input?: string) => machine.exec([join(context.engineRoot, "hedge"), ...args], { timeoutMs: keyLimitMs, ...(input === undefined ? {} : { input }) });
   const lastLine = (output: string) => output.trim().split("\n").at(-1) || "it gave no reason";
@@ -132,6 +137,7 @@ export function keyStep(context: Pick<JoinContext, "terminal" | "machine" | "hub
     minutes: 1,
     kind: "auto",
     async run() {
+      if (!context.linked) throw new Error("Hub links is off, so this Mac keeps no tunnel to the hub, and Claude Code and Codex here, which use only the hub's model proxy, stop. Turn Hub links on with hedge packs --workflows linked-hub=on, then run hedge setup again.");
       const tunnel = await hedge(["hub-tunnel", "doctor"]);
       if (tunnel.code !== 0) throw new Error(`the tunnel to your hub, ${hub}, is not up, so this Mac does not send for the hub's model proxy key yet: ${lastLine(tunnel.output)}. Run hedge hub-tunnel doctor here to see why, then run hedge setup again.`);
       const fetched = await machine.exec(["ssh", ...noForwards, "-o", "BatchMode=yes", "-o", "ForwardAgent=no", hub, keyHelper], { timeoutMs: keyLimitMs });

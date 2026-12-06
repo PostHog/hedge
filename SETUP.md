@@ -1222,7 +1222,8 @@ because the hub or a Linux machine of the profile has this Mac's name, or
 because it cannot tell the name, ask for a name for this Mac with your
 question tool. Recommend their GitHub login with `-mac` after it. Run the
 same command again with `--name <name>` added. When this Mac is the hub
-itself, run `hedge hub here` instead. When setup stops because this Mac
+itself, run `hedge apply` here, which saves its hub role, then run the
+command again. When setup stops because this Mac
 cannot reach the hub over SSH, help the person add the hub to their SSH
 config here, then run the command again. When it stops at the hub's
 model proxy key, do what its message says, then run setup again.
