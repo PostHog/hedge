@@ -225,6 +225,15 @@ describe("ephemeral replies", () => {
     expect(slackWrites(one).map((call) => [call.method, "thread_ts" in call.args])).toEqual([["reactions.get", false], ["chat.postEphemeral", false], ["chat.postEphemeral", false]]);
   });
 
+  test("a reaction on the parent of a thread keeps its replies in that thread, with one lookup", async () => {
+    const { one, hub } = await setup();
+    const id = await marked(one, hub);
+    one.slackApi.threadReply("1700000000.000100", "1700000000.000100");
+    expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "one" }] })).toEqual({ ok: true });
+    expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "two" }] })).toEqual({ ok: true });
+    expect(slackWrites(one).map((call) => [call.method, call.args.thread_ts ?? "none"])).toEqual([["reactions.get", "none"], ["chat.postEphemeral", "1700000000.000100"], ["chat.postEphemeral", "1700000000.000100"]]);
+  });
+
   test("a thread lookup that Slack answers without the marked message is unavailable, and the next write asks again", async () => {
     const { one, hub } = await setup();
     const id = await marked(one, hub);
@@ -236,12 +245,13 @@ describe("ephemeral replies", () => {
       { channel: "C0000000001", message: { type: "message", ts: "1700000000.000999", thread_ts: "1700000000.000050" } },
       { channel: "C0000000009", message: { type: "message", ts: "1700000000.000100", thread_ts: "1700000000.000050" } },
       { channel: "C0000000001", message: { type: "message", ts: "1700000000.000100", thread_ts: "" } },
+      { channel: "C0000000001", message: { type: "message", ts: "1700000000.000100", thread_ts: "1700000000.000200" } },
     ]) {
       one.slackApi.answerBot("reactions.get", { ok: true, type: "message", ...answer });
       expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "three" }] })).toEqual({ ok: false, code: "unavailable" });
     }
     expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "four" }] })).toEqual({ ok: true });
-    expect(slackWrites(one).map((call) => call.method)).toEqual([...Array.from({ length: 6 }, () => "reactions.get"), "chat.postEphemeral"]);
+    expect(slackWrites(one).map((call) => call.method)).toEqual([...Array.from({ length: 7 }, () => "reactions.get"), "chat.postEphemeral"]);
   });
 
   test("links go only to allowed https hosts without credentials, keep their canonical form, and the parts stay within 50 and 2,000 characters", async () => {

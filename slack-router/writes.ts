@@ -35,13 +35,14 @@ function failureOf(answer: Extract<SlackAnswer, { ok: false }>): Failure {
 
 const sentOrNot = (answer: SlackAnswer): Written => (answer.ok ? ok : maybeSent.has(answer.error) ? unknownDelivery : failureOf(answer));
 
-const isSlackTs = (value: unknown): value is string => typeof value === "string" && /^\d+\.\d+$/.test(value);
+const isSlackTs = (value: unknown): value is string => typeof value === "string" && /^\d{1,13}\.\d{6}$/.test(value);
+const notAfter = (earlier: string, later: string) => earlier.padStart(20, "0") <= later.padStart(20, "0");
 
 function parentOf(answer: Extract<SlackAnswer, { ok: true }>, mark: WriteMark) {
   const message = answer.body.message;
   if (answer.body.channel !== mark.channel || !isRecord(message) || message.ts !== mark.ts) return undefined;
-  if (message.thread_ts === undefined || message.thread_ts === mark.ts) return "";
-  return isSlackTs(message.thread_ts) ? message.thread_ts : undefined;
+  if (message.thread_ts === undefined) return "";
+  return isSlackTs(message.thread_ts) && notAfter(message.thread_ts, mark.ts) ? message.thread_ts : undefined;
 }
 
 function within<T>(signal: AbortSignal, work: Promise<T>) {
