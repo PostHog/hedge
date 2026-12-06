@@ -937,7 +937,7 @@ describe("hedge setup with a profile repo typed as owner/name", () => {
     await seededRepo(home, "team-org/hedge-profile");
     const box = fakeMachine(home);
     const exec = box.machine.exec;
-    box.machine.exec = async (command, run) => (command[0] === "git" && command[1] === "clone" ? { code: 128, output: "fatal: unable to access 'https://github.com/team-org/hedge-profile.git/': Could not resolve host: github.com\n" } : exec(command, run));
+    box.machine.exec = async (command, run) => (command[0] === "git" && command[1] === "clone" ? { code: 128, output: "fatal: unable to access 'https://github.com/team-org/hedge-profile.git/': Could not resolve host: github.com\n", stdout: "" } : exec(command, run));
 
     const result = await hedgeSetup(home, starter, ["", "team-org/hedge-profile", ""], box);
 
