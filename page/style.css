@@ -645,17 +645,19 @@ details > summary::-webkit-details-marker { display: none; }
 @media (min-width: 50.01em) {
   .lesson-end-cta { display: none; }
 }
-@media (max-width: 56.25em) {
-  :root { --rail-w: 252px; --rail-gap: 20px; }
-  .top-in { gap: 10px; }
+@media (max-width: 56.25em), (pointer: coarse) {
   .brand { min-height: 44px; }
-  .byline { padding-left: 10px; font-size: 0.76rem; }
-  .posthog { height: 15px; }
   .top nav a:not(.btn) { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 44px; }
   .top nav .btn.small { min-height: 44px; }
   .theme-toggle { width: 44px; height: 44px; }
   .btn, .btn.small, .filter-btn, .chapters button, .chapter-jump, .pack-main, .more, .watch, button.tray-chip, .tray-clear, .prompt-toggle, .by-hand > summary, .sub > summary, .wf-opt-box > summary, .settings > summary, .step-back, .back, .link-arrow, .link-btn, a.tag-link, .pager-all, .next-link, .foot nav a, .foot-note a { min-height: 44px; }
   .chapter-jump, .foot nav a, .foot-note a { min-width: 44px; justify-content: center; }
+}
+@media (max-width: 56.25em) {
+  :root { --rail-w: 252px; --rail-gap: 20px; }
+  .top-in { gap: 10px; }
+  .byline { padding-left: 10px; font-size: 0.76rem; }
+  .posthog { height: 15px; }
   .pack-card:has(.watch) .stage { height: 158px; padding-top: 56px; }
   .loop { grid-template-columns: repeat(3, minmax(0, 1fr) 18px) minmax(0, 1fr); }
   .loop-arrow svg { width: 18px; height: 18px; }
@@ -807,7 +809,7 @@ details > summary::-webkit-details-marker { display: none; }
   .lesson-hero .lesson-facts dt { width: 6.8em; white-space: nowrap; font-size: 0.66rem; line-height: 1.5; }
   .lesson-hero .lesson-facts dd { font-size: 0.8rem; line-height: 1.32; }
   .lesson-watch > .lesson-rail { top: 56px; max-height: calc(100dvh - 64px); }
-  .clip-box-lesson .clip-play { top: 10px; bottom: auto; left: 4%; min-height: 44px; padding: 0 14px 0 11px; font-size: 0.76rem; }
+  .lesson-watch .clip-box-lesson .clip-play { top: 12px; bottom: auto; left: 12px; min-height: 44px; padding: 0 14px 0 11px; font-size: 0.76rem; }
 }
 @media (max-width: 24em) {
   .top .wrap { padding-inline: 10px; }
@@ -818,6 +820,7 @@ details > summary::-webkit-details-marker { display: none; }
 }
 @media (max-width: 21.5em) {
   html { scroll-padding-top: 120px; }
+  .pack-grid > .pack-card.fixed .pack-line { -webkit-line-clamp: 3; }
   .top-in { flex-wrap: wrap; row-gap: 4px; }
   .top nav { width: 100%; justify-content: space-between; margin-left: 0; }
   .ship-head .cta { width: 100%; align-items: stretch; }

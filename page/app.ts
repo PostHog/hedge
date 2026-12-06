@@ -368,7 +368,9 @@ function startSteps(list: HTMLElement) {
   const rail = [...document.querySelectorAll<HTMLAnchorElement>("#step-rail a[data-rail]")];
   const promptStep = document.getElementById("prompt");
   const promptTitle = promptStep?.querySelector<HTMLElement>(".step-title") ?? null;
-  const promptRailLabel = document.querySelector<HTMLElement>('#step-rail [data-rail="prompt"] .rail-label');
+  const promptRailLink = document.querySelector<HTMLAnchorElement>('#step-rail a[data-rail="prompt"]');
+  const promptRailLabel = promptRailLink?.querySelector<HTMLElement>(".rail-label") ?? null;
+  const promptBackLink = promptStep?.querySelector<HTMLAnchorElement>("a.step-back") ?? null;
   const macPath = document.getElementById("mac-path");
   const linuxDetails = document.getElementById("linux") as HTMLDetailsElement | null;
   const linuxSwitch = document.getElementById("linux-switch");
@@ -378,11 +380,15 @@ function startSteps(list: HTMLElement) {
   let promptActed = false;
   const syncMode = () => {
     const isLinux = Boolean(linuxDetails?.open);
+    const linuxActive = isLinux || viaLinux;
+    const promptHref = linuxActive ? "#linux" : "#prompt";
     if (promptStep) promptStep.dataset.mode = isLinux ? "linux" : "mac";
     if (macPath) macPath.hidden = isLinux;
     if (linuxSwitch) linuxSwitch.hidden = !isLinux;
     if (promptTitle) promptTitle.textContent = isLinux ? (promptTitle.dataset.linuxTitle ?? promptTitle.textContent) : (promptTitle.dataset.macTitle ?? promptTitle.textContent);
-    if (promptRailLabel) promptRailLabel.textContent = isLinux || viaLinux ? (promptRailLabel.dataset.linuxLabel ?? promptRailLabel.textContent) : (promptRailLabel.dataset.macLabel ?? promptRailLabel.textContent);
+    if (promptRailLabel) promptRailLabel.textContent = linuxActive ? (promptRailLabel.dataset.linuxLabel ?? promptRailLabel.textContent) : (promptRailLabel.dataset.macLabel ?? promptRailLabel.textContent);
+    if (promptRailLink) promptRailLink.setAttribute("href", promptHref);
+    if (promptBackLink) promptBackLink.setAttribute("href", promptHref);
   };
   const stepState = (index: number, open: number) => {
     if (index === open) return "active";
@@ -478,6 +484,7 @@ function startSteps(list: HTMLElement) {
     (inside ?? step).scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
     if (location.hash === movedByPage) (inside?.querySelector<HTMLElement>("summary") ?? step.querySelector<HTMLElement>(".step-title")!).focus({ preventScroll: true });
     movedByPage = undefined;
+    if (location.hash === "#prompt" && linuxDetails?.open) history.replaceState(null, "", "#linux");
   });
   list.classList.add("stepped");
   show();
@@ -523,7 +530,7 @@ function setClipPlaying(video: HTMLVideoElement, playing: boolean, moveFocus = f
     if (play) play.hidden = true;
     return;
   }
-  const returnFocus = moveFocus || document.activeElement === video;
+  const returnFocus = document.activeElement === video;
   if (box) delete box.dataset.playing;
   if (play) play.hidden = false;
   if (returnFocus) play?.focus({ preventScroll: true });
@@ -531,11 +538,8 @@ function setClipPlaying(video: HTMLVideoElement, playing: boolean, moveFocus = f
 }
 
 function playClip(video: HTMLVideoElement, focusVideo = false) {
-  const box = video.closest<HTMLElement>(".clip-box");
-  const play = box?.querySelector<HTMLButtonElement>(".clip-play");
-  const restoreFocus = focusVideo && (document.activeElement === play || document.activeElement === video);
   setClipPlaying(video, true, focusVideo);
-  video.play()?.catch(() => setClipPlaying(video, false, restoreFocus));
+  video.play()?.catch(() => setClipPlaying(video, false));
 }
 
 function clipPlayers() {

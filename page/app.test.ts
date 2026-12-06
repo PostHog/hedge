@@ -943,6 +943,40 @@ describe("the progressive disclosure and polish controls", () => {
     expect([finishedPlay.hidden, finishedVid.controls, finished.document.activeElement as unknown]).toEqual([false, false, finishedPlay]);
   });
 
+  test("returning to Linux step 2 from step 3 via Back to this step or the rail preserves #linux on reload", () => {
+    for (const selector of ["#prompt a.step-back", '#step-rail a[data-rail="prompt"]']) {
+      const linuxStart = visit("start/index.html", { url: "https://hedge.test/hedge-engine/start/#linux" });
+      (linuxStart.document.querySelector('#step-rail a[data-rail="prompt"]') as unknown as HTMLAnchorElement).click();
+      expect(linuxStart.location.hash).toBe("#linux");
+      (linuxStart.document.querySelector('#step-rail a[data-rail="how-it-works"]') as unknown as HTMLAnchorElement).click();
+      linuxStart.dispatchEvent(new linuxStart.HashChangeEvent("hashchange"));
+      expect(linuxStart.location.hash).toBe("#how-it-works");
+      (linuxStart.document.querySelector(selector) as unknown as HTMLAnchorElement).click();
+      linuxStart.dispatchEvent(new linuxStart.HashChangeEvent("hashchange"));
+      expect(linuxStart.location.hash).toBe("#linux");
+      const reloaded = visit("start/index.html", { url: linuxStart.location.href });
+      expect([
+        (reloaded.document.querySelector("#prompt .step-title") as unknown as HTMLElement).textContent,
+        (reloaded.document.getElementById("linux") as unknown as HTMLDetailsElement).open,
+      ]).toEqual(["Install Hedge on your Linux VM", true]);
+    }
+  });
+
+  test("delayed playback rejection does not steal focus after the viewer moves to a chapter", async () => {
+    const lesson = visit("learn/tour/index.html");
+    const vid = video(lesson, "#lesson-video");
+    const clipPlay = lesson.document.querySelector(".clip-play") as unknown as HTMLButtonElement;
+    const chapter = lesson.document.querySelector(".chapters button[data-seek]") as unknown as HTMLButtonElement;
+    let rejectPlay: (reason?: unknown) => void = () => {};
+    vid.play = () => new Promise<void>((_, reject) => (rejectPlay = reject));
+    clipPlay.focus();
+    clipPlay.click();
+    chapter.focus();
+    rejectPlay(new Error("delayed failure"));
+    for (let turn = 0; turn < 4; turn++) await Promise.resolve();
+    expect([clipPlay.hidden, vid.controls, lesson.document.activeElement as unknown]).toEqual([false, false, chapter]);
+  });
+
   test("transcript jump links include their visible Text label in their accessible name", () => {
     const lesson = visit("learn/tour/index.html");
     const jumps = [...lesson.document.querySelectorAll(".chapters a.chapter-jump")];
