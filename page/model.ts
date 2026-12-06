@@ -62,18 +62,15 @@ export function toggleSelected(data: PromptData, selected: string[], name: strin
   return inPageOrder(data, packs);
 }
 
-const requiresOf = (data: PromptData, name: string) => data.packs.find((pack) => pack.name === name)?.requires ?? [];
-
-const withRequired = (data: PromptData, names: string[]) => names.flatMap((name) => [...requiresOf(data, name), name]);
-
-function offPageFirst(data: PromptData, names: string[]) {
+export function installNames(data: PromptData, picks: string[]): string[] {
+  const names = new Set([...picks.flatMap((name) => data.packs.find((pack) => pack.name === name)?.requires ?? []), ...picks]);
   const onPage = new Set(data.packs.map((pack) => pack.name));
-  return [...new Set(names.filter((name) => !onPage.has(name))), ...inPageOrder(data, names)];
+  return [...[...names].filter((name) => !onPage.has(name)), ...inPageOrder(data, names)];
 }
 
-export const installNames = (data: PromptData, picks: string[]): string[] => offPageFirst(data, withRequired(data, picks));
+const requiredBy = (data: PromptData, names: string[]) => names.flatMap((name) => [...(data.packs.find((pack) => pack.name === name)?.requires ?? []), name]);
 
-export const heldOnStart = (data: PromptData) => data.startPacks.filter((name) => withRequired(data, data.teamPacks).includes(name));
+export const heldOnStart = (data: PromptData) => data.startPacks.filter((name) => requiredBy(data, data.teamPacks).includes(name));
 
 export const startPacksOn = (data: PromptData, start: Start) => data.startPacks.filter((name) => !start.off.includes(name) || heldOnStart(data).includes(name));
 
@@ -84,8 +81,8 @@ export function toggleStart(data: PromptData, start: Start, name: string): Start
 }
 
 export function setupSplit(data: PromptData, start: Start) {
-  const first = offPageFirst(data, [...startPacksOn(data, start), ...withRequired(data, data.teamPacks)]);
-  return { first, later: inPageOrder(data, data.hubStartPacks).filter((name) => !first.includes(name)) };
+  const later = inPageOrder(data, data.hubStartPacks);
+  return { first: inPageOrder(data, [...startPacksOn(data, start), ...requiredBy(data, data.teamPacks)]).filter((name) => !later.includes(name)), later };
 }
 
 export function startPrompt(data: PromptData, start: Start) {
@@ -102,7 +99,7 @@ export function startPrompt(data: PromptData, start: Start) {
 
 export const startStatus = (data: PromptData, start: Start) => {
   const { first } = setupSplit(data, start);
-  const titles = first.map((name) => data.packs.find((pack) => pack.name === name)?.title ?? name);
+  const titles = first.map((name) => data.packs.find((pack) => pack.name === name)!.title);
   return `The prompt now sets up ${titles.length ? listed(titles) : "no pack"} first.`;
 };
 

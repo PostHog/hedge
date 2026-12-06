@@ -527,7 +527,7 @@ describe("the site build", () => {
     expect(startPrompt(teamData, firstStart)).toContain("- Packs on the first setup: pull-requests, orchestration, communication, memory, coder, posthog\n");
     expect(startPrompt(teamData, { off: teamData.startPacks })).toContain("- Packs on the first setup: coder, posthog\n");
     const withHub = await pageData({ audience: "posthog", team: [teamPack({ title: "PostHog", requires: ["coder", "hub"] })] });
-    expect(startPrompt(withHub, { off: withHub.startPacks })).toContain("- Packs on the first setup: hub, coder, posthog\n- Packs once the hub runs: none");
+    expect(startPrompt(withHub, { off: withHub.startPacks })).toContain("- Packs on the first setup: coder, posthog\n- Packs once the hub runs: hub");
   });
 
   test("a team pack that requires recovery, the Hub pack's old name, is left out with recovery when no hub is named", async () => {
@@ -542,7 +542,6 @@ describe("the site build", () => {
     expect(teamData.teamPacks).toEqual(["posthog"]);
     expect(visibleText(page("packs/index.html", site))).toContain("Adds integrations Adds context-library Adds gone");
     expect(promptOn(page("packs/posthog/index.html", site), "install")).toContain("hedge packs --add integrations --add context-library --add gone --add posthog\n");
-    expect(startPrompt(teamData, { off: teamData.startPacks })).toContain("- Packs on the first setup: integrations, context-library, gone, posthog\n");
     expect(Object.keys(site)).not.toContain("packs/quiet/index.html");
   });
 

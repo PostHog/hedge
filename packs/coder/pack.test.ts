@@ -47,7 +47,7 @@ describe("the Coder pack", () => {
 
   test("stays off beside the posthog team pack that keeps it while that pack is off, and stays on when the profile lists it", () => {
     const unreachable: FetchedSource = { ref: { name: "team", repo: "example/team-packs", ref: "main" }, error: "the team source did not answer" };
-    const blocked = teamSource({ requires: ["slack"] });
+    const blocked = teamSource({ requires: ["coder", "slack"] });
     const grants = (result: Plan) => result.jobs.some((job) => job.id === "devbox-grants");
     for (const [team, posthog] of [[unreachable, "not found; unreachable sources: team"], [blocked, "requires slack"]] as const) {
       const carried = resolveEngine([...sources, team], { settings: answers, packs: ["hub", "posthog"] }, hub);
@@ -121,28 +121,29 @@ describe("the Coder pack", () => {
     expect(resolved.settings["mcp-gateway.mailQuery"]).toBe("in:inbox -from:me -category:promotions -category:social -category:forums");
   });
 
-  test("hedge doctor on the hub runs hedge box session through the CLI with the profile's settings, and names the fix when Coder rejects the hub's Coder session", async () => {
+  test("hedge doctor on the hub asks the profile's Coder about the hub's Coder session, and names the fix only while Coder rejects it", async () => {
     const home = temp.make("hub-session-");
     const profile = temp.make("profile-");
     const asked: string[] = [];
-    using coder = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (request) => (asked.push(new URL(request.url).pathname), Response.json({ message: "API key expired." }, { status: 401 })) });
+    let accepted = false;
+    const valid = { expires_at: new Date(Date.now() + 90 * 86_400_000).toISOString(), lifetime_seconds: 90 * 86_400 };
+    using coder = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (request) => (asked.push(new URL(request.url).pathname), accepted ? Response.json(valid) : Response.json({ message: "API key expired." }, { status: 401 })) });
     writeFileSync(join(profile, "hedge.json"), JSON.stringify({ schema: 1, engine: { repo: "example/engine", ref: "main", channel: "track" }, sources: [], packs: ["hub", "coder"], plan: "codex", settings: { ...answers, "hub.coderUrl": coder.url.origin }, workflows: { "linked-hub": false }, hub: "my-hub" }));
     for (const dir of [".config/hedge", ".config/coderv2"]) mkdirSync(join(home, dir), { recursive: true });
     writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "hub", os: "linux", name: "my-hub", profileDir: profile }));
     writeFileSync(join(home, ".config/coderv2/session"), `${["Ab3dE6gH9k", "x".repeat(22)].join("-")}\n`);
     const env = Object.fromEntries(Object.entries(Bun.env).filter(([key]) => !key.startsWith("CODER_")));
-    const printed: string[] = [];
-    const become = async (command: string[], childEnv: Record<string, string | undefined>) => {
-      const child = Bun.spawn(command, { env: Object.fromEntries(Object.entries(childEnv).filter(([key]) => !key.startsWith("CODER_"))), stdout: "pipe", stderr: "pipe" });
-      const output = await new Response(child.stdout).text();
-      if (command.some((part) => part.endsWith("/packs/hub/commands/box.ts"))) printed.push(`${command.slice(command.findIndex((part) => part.endsWith("box.ts")) + 1).join(" ")}: ${output}`);
-      return child.exited;
-    };
+    const become = async (command: string[], childEnv: Record<string, string | undefined>) => Bun.spawn(command, { env: Object.fromEntries(Object.entries(childEnv).filter(([key]) => !key.startsWith("CODER_"))), stdout: "ignore", stderr: "ignore" }).exited;
     const lines: string[] = [];
     const options: CliOptions = { home, engineRoot: repoRoot, platform: "linux", env, print: (line) => lines.push(line), hostname: () => "my-hub", adapters: () => [], become, run: engineSteps(repoRoot, (args) => main(args, { ...options, print: () => {} })) };
-    await main(["doctor"], options);
+    const finding = "Fix: The hub's Coder session expires soon, has expired, or Coder did not answer, so devbox tokens and boxes stop working when it runs out. Run hedge box session on the hub to see which. Most often the fix is coder login <your Coder address> on the hub.";
+    expect(await main(["doctor"], options)).toBe(1);
     expect(asked).toEqual(["/api/v2/users/me/keys/Ab3dE6gH9k"]);
-    expect(printed).toEqual([`session: Coder rejects the hub's Coder session: it expired or was removed. Run coder login ${coder.url.origin} on the hub to sign in again.\n`]);
-    expect(lines.join("\n")).toContain("coder login");
+    expect(lines).toContain(finding);
+    accepted = true;
+    lines.length = 0;
+    await main(["doctor"], options);
+    expect(asked).toHaveLength(2);
+    expect(lines).not.toContain(finding);
   });
 });

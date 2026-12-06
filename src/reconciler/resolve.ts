@@ -307,7 +307,9 @@ function choosePacks(profile: Profile, sources: FetchedSource[], orphans: string
     visiting.delete(name);
     const entry = { name, source: candidate.source.ref.name, ref: candidate.source.ref.ref };
     if (missing.length || blocked.length) {
-      packs.push({ ...entry, available: false, reason: `requires ${[...missing, ...blocked].join(", ")}` });
+      const unmet = [...missing, ...blocked];
+      const named = unmet.filter((name) => !orphans.includes(packNamed(aliases, name)));
+      packs.push({ ...entry, available: false, reason: `requires ${(named.length ? named : unmet).join(", ")}` });
       return false;
     }
     packs.push({ ...entry, available: true, ...(candidate.source.stale ? { reason: candidate.source.stale } : {}) });
