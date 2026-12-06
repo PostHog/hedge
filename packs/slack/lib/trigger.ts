@@ -113,7 +113,7 @@ export function admitTrigger(trigger: Marked & Confirmed, deps: TriggerDeps): bo
   return updateState(deps.statePath, (state) => {
     const held = state.pending[key];
     if (held?.trigger.mark && sameOwner(held.trigger.mark, trigger.mark)) pin(held, trigger, now);
-    if (held || recent(state.handled[key], now) || Object.values(state.followed).some((entry) => entry.marks?.includes(key))) return false;
+    if (held || recent(state.handled[key], now) || Object.values(state.followed).some((entry) => entry.marks?.includes(key) && (!deps.router || routerFollows(entry)))) return false;
     if (ownAppHolds(state, trigger, now)) return false;
     delete state.handled[key];
     state.pending[key] = { trigger, since: now, commandId: randomUUID() };
@@ -484,6 +484,12 @@ class MarkUnconfirmed extends Error {
 
 let syncing = false;
 
+const routerFollows = (entry: Followed) => !!(entry.startedAt && entry.source && entry.markedTeam && entry.capturedHash);
+
+export function ownAppFollows(statePath: string): string[] {
+  return Object.entries(readState(statePath).followed).filter(([, entry]) => entry.markedBy && !routerFollows(entry)).map(([key]) => key);
+}
+
 export function unownedFollows(statePath: string): string[] {
   return Object.entries(readState(statePath).followed).filter(([, entry]) => !entry.markedBy).map(([key]) => key);
 }
@@ -550,10 +556,7 @@ export async function syncFollowed(deps: TriggerDeps): Promise<void> {
         const current = readState(deps.statePath).followed[key];
         return !!current && current.markedBy === markedBy && current.wisprLookAt === wisprLookAt && !inFlight.has(`note:${key}`);
       };
-      if (deps.router && (!inspected.startedAt || !inspected.source)) {
-        if (updateState(deps.statePath, (state) => isDeepStrictEqual(state.followed[key], inspected) && delete state.followed[key])) deps.log(`${key}: stopped following the saved thread: it was saved before the shared Slack app, so react with :${deps.owner.captureEmoji}: on it again to follow it`);
-        continue;
-      }
+      if (deps.router && !routerFollows(inspected)) continue;
       if (deps.router && expired(inspected, deps.now())) {
         if (updateState(deps.statePath, (state) => isDeepStrictEqual(state.followed[key], inspected) && delete state.followed[key])) deps.log(`${key}: stopped following the saved thread`);
         continue;

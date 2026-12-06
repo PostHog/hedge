@@ -10,7 +10,7 @@ import { launchHere, launchOnBox, launchOnNodes } from "./lib/launch.ts";
 import { shadowSource, sharedSource, type Admission } from "./lib/shared.ts";
 import { slackApi } from "./lib/slack.ts";
 import { handleTrigger, retryPending, syncFollowed, triggerOf, type Capture, type TriggerDeps } from "./lib/trigger.ts";
-import { threadRead } from "./lib/thread-read.ts";
+import { mcpThreads, type OpenSlack } from "./lib/thread-read.ts";
 import type { WriteAction } from "../../slack-router/wire.ts";
 import { startSlackStub, threadAnswer, type Message } from "./testing.ts";
 
@@ -65,15 +65,20 @@ async function rig(thread: Message[], { auth = ownerId, team = "T0TEAM", statePa
   const written: Array<{ eventId: string } & WriteAction> = [];
   let refusing = false;
   const reading = { count: 0, failing: undefined as string | undefined, paged: false, stalls: [] as Array<Promise<void>>, waiters: [] as Array<() => void> };
-  const readThread = async (channel: string, threadTs: string) => {
-    reading.count += 1;
-    reading.waiters.splice(0).forEach((wake) => wake());
-    await reading.stalls.shift();
-    if (reading.failing) throw new Error(`slack slack_read_thread: ${reading.failing}`);
-    if (channel !== "C1" || thread[0]?.ts !== threadTs) throw new Error("slack slack_read_thread: thread_not_found");
-    const answer = threadAnswer(thread);
-    return threadRead(reading.paged ? JSON.stringify({ ...JSON.parse(answer), pagination_info: "There are more messages in this thread. To view the next page, use cursor: `cursor-1`\n" }) : answer);
-  };
+  const gateway: OpenSlack = async () => ({
+    close: async () => {},
+    call: async (tool, { channel_id: channel, message_ts: threadTs }) => {
+      if (tool !== "slack_read_thread") throw new Error(`slack ${tool}: unknown tool`);
+      reading.count += 1;
+      reading.waiters.splice(0).forEach((wake) => wake());
+      await reading.stalls.shift();
+      if (reading.failing) throw new Error(`slack slack_read_thread: ${reading.failing}`);
+      if (channel !== "C1" || thread[0]?.ts !== threadTs) throw new Error("slack slack_read_thread: thread_not_found");
+      const answer = threadAnswer(thread);
+      return { text: reading.paged ? JSON.stringify({ ...JSON.parse(answer), pagination_info: "There are more messages in this thread. To view the next page, use cursor: `cursor-1`\n" }) : answer };
+    },
+  });
+  const readThread = mcpThreads(gateway);
   let events = 0;
   const stopping = new AbortController();
   const live = sharedSource({
@@ -477,7 +482,7 @@ describe("a capture through the shared source", () => {
   test("keeps following a thread the newly paired person saved while a sync of another thread waited", async () => {
     const statePath = join(temp.make("state-"), "slack-trigger.json");
     const savedBefore = { channel: "C1", threadTs: "1700000000.000100", latestTs: "1700000000.000200", failures: 0, markedBy: ownerId, marks: ["C1:1700000000.000100:capture"] };
-    const other = { channel: "C1", threadTs: "1699999000.000100", latestTs: "1699999000.000100", failures: 0, markedBy: "U0SOMEONE", startedAt: 1_700_000_000_000, source: "https://example.slack.com/archives/C1/p1699999000000100" };
+    const other = { channel: "C1", threadTs: "1699999000.000100", latestTs: "1699999000.000100", failures: 0, markedBy: "U0SOMEONE", markedTeam: "T0TEAM", startedAt: 1_700_000_000_000, source: "https://example.slack.com/archives/C1/p1699999000000100", capturedHash: "a".repeat(64) };
     mkdirSync(join(statePath, ".."), { recursive: true });
     writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: { "C1:1699999000.000100": other, "C1:1700000000.000100": savedBefore } }));
     const thread = replies();
@@ -794,23 +799,30 @@ describe("a saved thread the hub follows through the router", () => {
     expect(logged.at(-1)).toBe("C1:1700000000.000100: stopped following the saved thread");
   });
 
-  test("a follow saved before the router stops, reads nothing, and logs that the owner can react again to follow it", async () => {
+  test("a follow the own app saved last is left as it is, reads nothing, and a fresh mark saves the thread and follows it", async () => {
     const statePath = join(temp.make("state-"), "slack-trigger.json");
-    writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: { "C1:1700000000.000100": { channel: "C1", threadTs: "1700000000.000100", latestTs: "1700000000.000200", failures: 0, markedBy: ownerId, wisprLookAt: 1_700_000_000_000 } } }));
+    const ownFollow = { channel: "C1", threadTs: "1700000000.000100", latestTs: "1700000000.000200", failures: 0, markedBy: ownerId, marks: ["C1:1700000000.000100:capture"], startedAt: 1_700_000_000_000, source: "https://example.slack.com/archives/C1/p1700000000000100", wisprLookAt: 1_700_000_000_000 };
+    writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: { "C1:1700000000.000100": ownFollow } }));
     const thread = [...replies(), { user: "U0OTHER", ts: "1700000050.000300", text: "fixed" }];
-    const { source, captured, reads, written, logged, later } = await rig(thread, { statePath });
+    const { source, admit, captured, reads, written, later } = await rig(thread, { statePath });
 
     await source.sync();
     later(31 * 60_000);
     await source.sync();
+    const untouched = [captured.length, reads.count(), written.length, JSON.parse(readFileSync(statePath, "utf8")).followed["C1:1700000000.000100"]];
+    const marked = await admit({ ...reaction(ownerId, "brain", "1700000000.000100"), event_ts: "1700001960.000100" });
+    thread.push({ user: "U0OTHER", ts: "1700002000.000400", text: "and it holds" });
+    await source.sync();
+    later(31 * 60_000);
+    await source.sync();
 
-    expect([captured, reads.count(), written]).toEqual([[], 0, []]);
-    expect(logged).toEqual(["C1:1700000000.000100: stopped following the saved thread: it was saved before the shared Slack app, so react with :brain: on it again to follow it"]);
+    expect(untouched).toEqual([0, 0, 0, ownFollow]);
+    expect([marked, captured.length]).toEqual(["accepted", 2]);
   });
 
   test("makes no Wispr look on a thread 31 days after its mark", async () => {
     const statePath = join(temp.make("state-"), "slack-trigger.json");
-    const followed = { channel: "C1", threadTs: "1700000000.000100", latestTs: "1700000000.000200", failures: 0, markedBy: ownerId, markedTeam: "T0TEAM", source: "https://example.slack.com/archives/C1/p1700000000000100", startedAt: 1_700_000_100_000 - 32 * day, wisprLookAt: 1_700_000_000_000 };
+    const followed = { channel: "C1", threadTs: "1700000000.000100", latestTs: "1700000000.000200", failures: 0, markedBy: ownerId, markedTeam: "T0TEAM", source: "https://example.slack.com/archives/C1/p1700000000000100", capturedHash: "a".repeat(64), startedAt: 1_700_000_100_000 - 32 * day, wisprLookAt: 1_700_000_000_000 };
     writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: { "C1:1700000000.000100": followed } }));
     const { source, captured, logged } = await rig(replies(), { statePath });
 
@@ -822,7 +834,7 @@ describe("a saved thread the hub follows through the router", () => {
 
   test("keeps a due Wispr look when the hub stops while the look reads the thread", async () => {
     const statePath = join(temp.make("state-"), "slack-trigger.json");
-    const followed = { channel: "C1", threadTs: "1700000000.000100", latestTs: "1700000000.000200", failures: 0, markedBy: ownerId, markedTeam: "T0TEAM", eventId: "Ev1", source: "https://example.slack.com/archives/C1/p1700000000000100", startedAt: 1_700_000_000_000, wisprLookAt: 1_700_000_000_000 };
+    const followed = { channel: "C1", threadTs: "1700000000.000100", latestTs: "1700000000.000200", failures: 0, markedBy: ownerId, markedTeam: "T0TEAM", eventId: "Ev1", source: "https://example.slack.com/archives/C1/p1700000000000100", capturedHash: "a".repeat(64), startedAt: 1_700_000_000_000, wisprLookAt: 1_700_000_000_000 };
     writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: { "C1:1700000000.000100": followed } }));
     const { source, reads, stopHub } = await rig(replies(), { statePath });
     const release = reads.stall();
@@ -842,7 +854,7 @@ describe("a saved thread the hub follows through the router", () => {
 
   test("stops following without a save when its 31 days end while a Wispr look reads the thread", async () => {
     const statePath = join(temp.make("state-"), "slack-trigger.json");
-    const followed = { channel: "C1", threadTs: "1700000000.000100", latestTs: "1700000000.000200", failures: 0, markedBy: ownerId, markedTeam: "T0TEAM", source: "https://example.slack.com/archives/C1/p1700000000000100", startedAt: 1_700_000_100_000 - 31 * day + 60_000, wisprLookAt: 1_700_000_000_000 };
+    const followed = { channel: "C1", threadTs: "1700000000.000100", latestTs: "1700000000.000200", failures: 0, markedBy: ownerId, markedTeam: "T0TEAM", source: "https://example.slack.com/archives/C1/p1700000000000100", capturedHash: "a".repeat(64), startedAt: 1_700_000_100_000 - 31 * day + 60_000, wisprLookAt: 1_700_000_000_000 };
     writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: { "C1:1700000000.000100": followed } }));
     const { source, captured, reads, later } = await rig(replies(), { statePath });
     const release = reads.stall();
@@ -871,25 +883,28 @@ describe("a saved thread the hub follows through the router", () => {
     expect(logged.filter((line) => line.endsWith("stopped following the saved thread"))).toEqual(["C1:1700000000.000100: stopped following the saved thread"]);
   });
 
-  test("a capture the own app made while the hub was rolled back follows its thread for 31 days from that capture", async () => {
+  test("a follow the own app updated while the hub was rolled back is left to it: on reads nothing, and the own app updates it again after a switch back", async () => {
     const thread = replies();
     const routed = await rig(thread);
     await routed.admit(reaction(ownerId, "brain", "1700000000.000100"));
-    const ownApp: TriggerDeps = {
-      owner: { ...owner, slackUserId: ownerId }, statePath: routed.statePath, now: () => 1_700_000_100_000 + 32 * day, log: () => {}, launch: async () => ({ failed: "no" }),
+    const ownSaves: string[] = [];
+    const ownAt = (now: number): TriggerDeps => ({
+      owner: { ...owner, slackUserId: ownerId }, statePath: routed.statePath, now: () => now, log: () => {}, launch: async () => ({ failed: "no" }),
       slack: slackApi(`xoxp-test-${ownerId.toLowerCase()}`, routed.slack.base, async () => {}),
-      capture: async () => ({ path: "notes/checkout.md", title: "Checkout", url: "https://github.com/example/notes/blob/main/notes/checkout.md", updated: true }),
-    };
-    await handleTrigger({ kind: "capture", channel: "C1", ts: "1700000000.000100" }, ownApp);
+      capture: async (input) => (ownSaves.push(input.source), { path: "notes/checkout.md", title: "Checkout", url: "https://github.com/example/notes/blob/main/notes/checkout.md", updated: true }),
+    });
+    thread.push({ user: "U0OTHER", ts: "1700000050.000300", text: "fixed" });
+    await syncFollowed(ownAt(1_700_000_100_000 + 31 * 60_000));
     const back = await rig(thread, { statePath: routed.statePath });
-    back.later(33 * day);
-    thread.push({ user: "U0OTHER", ts: "1702851300.000300", text: "fixed" });
-
+    back.later(62 * 60_000);
     await back.source.sync();
     back.later(31 * 60_000);
     await back.source.sync();
+    thread.push({ user: "U0OTHER", ts: "1700005000.000400", text: "and again" });
 
-    expect(back.captured).toHaveLength(1);
+    await syncFollowed(ownAt(1_700_005_000_000 + 31 * 60_000));
+
+    expect([ownSaves.length, back.reads.count(), back.captured.length]).toEqual([2, 0, 0]);
   });
 
   test("a follow the own app updated while the hub was rolled back still stops when the hub pairs in another workspace", async () => {

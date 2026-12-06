@@ -45,12 +45,14 @@ test("changes the hash when a message's text, author or time stamp changes, or a
   for (const messages of changed) expect(threadRead(answer(messages)).hash).not.toBe(threadRead(recordedThread()).hash);
 });
 
-test("refuses an answer whose replies fall short of the total it declares, instead of saving part of the thread", () => {
+test("refuses an answer whose replies fall short of the total it declares or repeat a message, instead of saving part of the thread", () => {
   const base = recorded().messages;
   const lastReply = base.lastIndexOf("--- Reply 4 of 4 ---");
 
   expect(() => threadRead(answer(base.slice(0, lastReply)))).toThrow("Slack answered the thread read in a form Hedge cannot read");
   expect(() => threadRead(answer(base.replace("--- Reply 2 of 4 ---", "--- Reply 3 of 4 ---")))).toThrow("Slack answered the thread read in a form Hedge cannot read");
+  const third = base.slice(base.indexOf("--- Reply 3 of 4 ---"), lastReply).replace("--- Reply 3 of 4 ---", "--- Reply 4 of 4 ---");
+  expect(() => threadRead(answer(`${base.slice(0, lastReply)}${third}`))).toThrow("Slack answered the thread read in a form Hedge cannot read");
 });
 
 test("refuses an answer it cannot read instead of hashing it", () => {

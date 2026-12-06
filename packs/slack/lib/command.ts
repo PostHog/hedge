@@ -10,7 +10,7 @@ import { ackEmoji, capturedEmoji, capturingEmoji } from "./marker.ts";
 import { authTest, manifest, manifestLink, serve, slackApi, slackApiBase, slackApp, type Sleep } from "./slack.ts";
 import { Interrupted, secretReader, type ReadSecret, type SecretReader } from "./secret.ts";
 import { mentionPager, pagerSettingsProblem, type Page, type Pager, type PagerSettings } from "./pager.ts";
-import { followMinutes, handleTrigger, retryPending, syncFollowed, takeTurn, triggerOf, unownedFollows, type Capture, type Owner, type Share, type Shared, type TriggerDeps } from "./trigger.ts";
+import { followMinutes, handleTrigger, retryPending, syncFollowed, takeTurn, triggerOf, ownAppFollows, unownedFollows, type Capture, type Owner, type Share, type Shared, type TriggerDeps } from "./trigger.ts";
 import { sharedSourceMode } from "./source-mode.ts";
 import { sharedLink, sharedSecret } from "./shared-link.ts";
 import { pairAgain, pairWithRouter, PairingEnded, routerAddress, type Pairing, type PairingEvent, type Refusal } from "./router-client.ts";
@@ -206,6 +206,8 @@ export async function listen(deps: SlackCommandDeps & { sharedSource: unknown })
   const trigger: TriggerDeps = { owner, now, log, slack: slackApi(userToken, deps.slackBase, deps.sleep), launch: launcher(deps, run), capture, share: handler?.share, statePath: triggerState(deps), stop };
   if (!ownAppTriggers) log("slack.sharedSource is on: the shared Slack app starts your threads, and this app only feeds the mention pager");
   const frozen = !ownAppTriggers && owner.captureEmoji ? unownedFollows(trigger.statePath) : [];
+  const ownApps = !ownAppTriggers && owner.captureEmoji ? ownAppFollows(trigger.statePath) : [];
+  if (ownApps.length) log(`${ownApps.length === 1 ? "1 saved thread was" : `${ownApps.length} saved threads were`} saved last by your own Slack app, so ${ownApps.length === 1 ? "it stops" : "they stop"} updating while slack.sharedSource is on: react with :${owner.captureEmoji}: on ${ownApps.length === 1 ? "it" : "each"} again to follow ${ownApps.length === 1 ? "it" : "them"} through the shared app: ${ownApps.join(", ")}`);
   if (frozen.length) log(`${frozen.length === 1 ? "1 saved thread was" : `${frozen.length} saved threads were`} saved before saved threads named their owner, so ${frozen.length === 1 ? "it stops" : "they stop"} updating: react with :${owner.captureEmoji}: on ${frozen.length === 1 ? "it" : "each"} again to resume ${frozen.length === 1 ? "it" : "them"}: ${frozen.join(", ")}`);
   const pager = await pagerFor(deps, trigger, run, stop);
   const active = new Set<Promise<void>>();

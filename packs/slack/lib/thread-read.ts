@@ -36,7 +36,7 @@ function saidIn(messages: string): Said[] {
     else current.text.push(line.replace(/^> ?/, ""));
   }
   const complete = said.length === replies.length + 1 && replies.length === total && replies.every(([at, of], index) => at === index + 1 && of === total);
-  if (!complete || said.some((message) => !message.ts || !message.author)) throw new UnreadableThread();
+  if (!complete || new Set(said.map((message) => message.ts)).size !== said.length || said.some((message) => !message.ts || !message.author)) throw new UnreadableThread();
   return said;
 }
 
