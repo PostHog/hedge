@@ -1248,6 +1248,31 @@ describe("hedge slack-trigger pair --agent", () => {
     expect(readFileSync(join(folder, "notes"), "utf8")).toBe("mine");
   });
 
+  test("asks again at most once a second while the owner has locked its folder", async () => {
+    const router = routerUnderTest();
+    let token = "";
+    const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }));
+    let clock = 0;
+    let words = "";
+    const steps: Step[] = [];
+    const askedAt: number[] = [];
+    const code = await slackTrigger(["pair", "--agent"], pairDeps(temp.make("home-"), router, slack.base, {
+      sleep: async (ms) => ((clock += ms), await nextTurn()),
+      print: (line) => {
+        const step = JSON.parse(line) as Step;
+        steps.push(step);
+        const folder = dirname(step.codeFile ?? "");
+        if (step.step === "sign-in") void signIn(router, [step.signInUrl ?? ""]).then((signedIn) => (([token, words] = [signedIn.token, signedIn.code]), chmodSync(folder, 0o600)));
+        if (step.step !== "retry" || askedAt.push(clock) < 3) return;
+        chmodSync(folder, 0o700);
+        handOver(step.codeFile ?? "", words);
+      },
+    }));
+
+    expect([code, steps.map((step) => step.step)]).toEqual([0, ["sign-in", "retry", "retry", "retry", "paired"]]);
+    expect(askedAt.slice(1).map((at, index) => at - askedAt[index]! >= 1_000)).toEqual([true, true]);
+  });
+
   test("takes no other word after pair", async () => {
     const printed: string[] = [];
     expect(await slackTrigger(["pair", "--json"], pairDeps(temp.make("home-"), "http://127.0.0.1:9/", "http://127.0.0.1:9/api", { print: (line) => printed.push(line) }))).toBe(2);
