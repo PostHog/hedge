@@ -7,6 +7,7 @@ import { devbox, engineSource, mac, resolveEngine, skillSources } from "../../sr
 import { t3CliRunner, t3Threads } from "../../src/integrations/t3/index.ts";
 import { startT3Stub, type T3Stub } from "../../src/integrations/t3/testing.ts";
 import type { ModelRow } from "../../src/pack/types.ts";
+import type { Threads } from "../../src/sdk/index.ts";
 import { secretStore } from "../../src/runner/context.ts";
 import { launcher, listen, ownerOf, slackTrigger, type SlackCommandDeps } from "./lib/command.ts";
 import { launchHere, launchOnBox, launchOnNodes, spawnRunner, type Run } from "./lib/launch.ts";
@@ -1595,7 +1596,7 @@ describe("the switch from the own app to the shared source", () => {
 });
 
 describe("the reply waits for the title T3 writes", () => {
-  function waitRig(title: (id: string, waitMs: number) => Promise<string>) {
+  function waitRig(title: (id: string, waitMs: number) => Promise<string>, real?: (clock: { now(): number; sleep(ms: number): Promise<void> }) => Threads) {
     let now = 1_700_000_000_000;
     let rejectReplies = 0;
     const timers = new Set<{ fire: () => void; at: number }>();
@@ -1607,11 +1608,14 @@ describe("the reply waits for the title T3 writes", () => {
     const titleAsked = (id: string) => (asked[id] ??= Promise.withResolvers<number>()).promise;
     const replied: Record<string, PromiseWithResolvers<void>> = {};
     const replyFor = (ts: string) => (replied[ts] ??= Promise.withResolvers<void>()).promise;
-    let generateTitle = false;
+    const later = async (ms: number) => {
+      now += ms;
+      for (const timer of timers) if (timer.at <= now) (timers.delete(timer), timer.fire());
+      for (let turn = 0; turn < 20; turn++) await Promise.resolve();
+    };
     const threads = {
-      start: async (def: { generateTitle?: boolean }) => {
+      start: async () => {
         if (failing) throw new Error("T3 did not answer");
-        generateTitle = def.generateTitle === true;
         return { id: `T${++started}`, url: `https://app.t3.codes/threads/E1/T${started}` };
       },
       send: async () => true,
@@ -1640,13 +1644,9 @@ describe("the reply waits for the title T3 writes", () => {
         if (method === "chat.getPermalink") return { permalink: "https://example.slack.com/p1" };
         return {};
       },
-      launch: launchHere(threads, () => ({ critical: false, message: "" })),
+      launch: launchHere(real ? real({ now: () => now, sleep: later }) : threads, () => ({ critical: false, message: "" })),
     };
-    return { deps, events, logs, titleAsked, replyFor, started: () => started, fail: (on: boolean) => void (failing = on), later: async (ms: number) => {
-      now += ms;
-      for (const timer of timers) if (timer.at <= now) (timers.delete(timer), timer.fire());
-      for (let turn = 0; turn < 20; turn++) await Promise.resolve();
-    }, rejectReplies: (count: number) => void (rejectReplies = count), elapsed: () => now - 1_700_000_000_000, generatesTitle: () => generateTitle };
+    return { deps, events, logs, titleAsked, replyFor, started: () => started, fail: (on: boolean) => void (failing = on), later, rejectReplies: (count: number) => void (rejectReplies = count), elapsed: () => now - 1_700_000_000_000 };
   }
 
   test("the :eyes: mark comes at once, the same mark starts nothing more, and the reply links the thread by the title T3 wrote", async () => {
@@ -1685,9 +1685,19 @@ describe("the reply waits for the title T3 writes", () => {
     const fixture = (name: string) => Bun.file(join(repoRoot, "src/integrations/t3/fixtures", name)).json();
     const [generating, generated] = [await fixture("title-generating.json"), await fixture("title-generated.json")];
     let elapsed = () => 0;
-    const t3 = await startT3Stub({ shell: { projects: [], threads: [] }, rpc: (tag, payload) => (tag === "orchestration.getThreadProjection" && (payload as { threadId: string }).threadId === "T1" ? (elapsed() >= 55_000 && rig.generatesTitle() ? generated : generating) : undefined) });
+    let askedForTitle = false;
+    const t3 = await startT3Stub({
+      shell: { projects: [], threads: [] },
+      environmentId: "E1",
+      rpc: (tag, payload) => {
+        const { threadId, generateTitle } = payload as { threadId?: string; generateTitle?: boolean };
+        if (tag === "projects.ensureScratch") return { projectId: "scratch" };
+        if (tag === "orchestration.launchThread") return (askedForTitle = generateTitle === true), { threadId: "T1" };
+        if (tag === "orchestration.getThreadProjection" && threadId === "T1") return elapsed() >= 55_000 && askedForTitle ? generated : generating;
+      },
+    });
     stops.push(() => t3.stop());
-    const rig = waitRig((id, waitMs) => t3Threads(models, { home: t3.home }, { now: () => 1_700_000_000_000 + rig.elapsed(), sleep: (ms) => rig.later(ms) }).title({ id, waitMs }));
+    const rig = waitRig(async () => "not asked", (clock) => t3Threads(models, { home: t3.home }, clock));
     elapsed = rig.elapsed;
     await handleTrigger({ kind: "message", channel: "C1", ts: "1.1" }, rig.deps);
     expect(rig.events).toEqual([":eyes: on 1.1", "reply Started <https://app.t3.codes/threads/E1/T1|Capital of France> on this machine."]);
