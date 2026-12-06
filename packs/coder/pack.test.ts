@@ -102,6 +102,14 @@ describe("the Coder pack", () => {
     expect(resolved.settings["mcp-gateway.mailQuery"]).toBe("in:inbox -from:me -category:promotions -category:social -category:forums");
   });
 
+  test("leaves a carried MCP gateway after every listed pack, as before the Coder pack, so its own mail query default wins", () => {
+    const query = { key: "mcp-gateway.mailQuery", question: "Which Gmail search?", type: "string" as const, default: "team-query" };
+    const team = teamSource({ settingPrefixes: ["mcp-gateway"], settings: [query] });
+    const resolved = resolveEngine([...sources, team], { settings: answers, packs: ["hub", "posthog"], workflows: { "linked-hub": false, gmail: true, "mail-watch": true } }, hub);
+    expect(order(resolved).filter((name) => ["hub", "posthog", "mcp-gateway"].includes(name))).toEqual(["hub", "posthog", "mcp-gateway"]);
+    expect(resolved.settings["mcp-gateway.mailQuery"]).toBe("in:inbox -from:me -category:promotions -category:social -category:forums");
+  });
+
   test("hedge doctor on the hub names the fix when Coder rejects the hub's Coder session", async () => {
     const home = temp.make("hub-session-");
     for (const dir of [".config/hedge", ".config/coderv2"]) mkdirSync(join(home, dir), { recursive: true });

@@ -284,7 +284,7 @@ function choosePacks(profile: Profile, sources: FetchedSource[]) {
   const unreachable = sources.filter((source) => "error" in source).map((source) => source.ref.name);
   const kept = keptPacks(profile);
   const carried = kept.filter((move) => !listed.includes(move.pack));
-  const ahead = kept.filter((move) => move.aheadWhenListed || !listed.includes(move.pack));
+  const ahead = kept.filter((move) => move.ahead);
   const chosen = [...profile.packs, ...carried.map((item) => item.pack)];
   const packs: ResolvedPack[] = [];
   const order: Candidate[] = [];
@@ -332,10 +332,10 @@ export const listedPack = (plan: Pick<Plan, "aliases">, name: string) => (plan.a
 
 export function keptPacks(profile: Pick<Profile, "packs" | "workflows">) {
   const moves = [
-    { pack: "mcp-gateway", by: "hub", kept: profile.workflows["mcp-gateway"] !== false, aheadWhenListed: false },
-    { pack: "coder", by: "posthog", kept: true, aheadWhenListed: true },
+    { pack: "mcp-gateway", by: "hub", kept: profile.workflows["mcp-gateway"] !== false, ahead: false },
+    { pack: "coder", by: "posthog", kept: true, ahead: true },
   ];
-  return moves.filter((move) => move.kept && profile.packs.includes(move.by)).map(({ pack, by, aheadWhenListed }) => ({ pack, by, aheadWhenListed }));
+  return moves.filter((move) => move.kept && profile.packs.includes(move.by)).map(({ pack, by, ahead }) => ({ pack, by, ahead }));
 }
 
 export const carriedPacks = (profile: Pick<Profile, "packs" | "workflows">, listed: string[]) => keptPacks(profile).filter((move) => !listed.includes(move.pack));

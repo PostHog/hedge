@@ -41,6 +41,7 @@ Git signs commits with the Coder account's Git key through
 ## What this pack does for you
 
 Your devboxes are Coder workspaces, and Hedge treats them as such. Each
-night the hub gives every devbox a fresh Coder token before its old one
-runs out, so a devbox you set up a month ago still reaches Coder. Other
-packs turn on what needs Coder, such as previews and boxes.
+night the hub gives every devbox a fresh Coder token for Hedge before its
+old one runs out, so Hedge on a devbox you set up a month ago still
+reaches Coder. The `coder` command on the devbox keeps its own sign-in.
+Other packs turn on what needs Coder, such as previews and boxes.
