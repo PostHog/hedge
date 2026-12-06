@@ -1124,6 +1124,8 @@ describe("the ledger guard", () => {
     `rg -n "hedge decision append" CHANGELOG.md`,
     "echo 'hedge decision append --events 1'",
     "ls -l ~/.local/state/hedge/decisions.lock",
+    `hedge decision reverse d-00000001 --words '2026-12-06 "keep decisions.lock beside the ledger"' --thread proof-thread`,
+    "hedge decision record --mark 🤖 --class design --pr example/product#1 --question 'Keep decisions.lock beside the ledger?' --answer 'Keep it' --rejected 'Move it' --reason 'One folder'",
     "ssh hub hedge decision list",
   ])("allows a read of the ledger and any other setting: %s", (command) => {
     expect(refusal(bash(command))).toBeUndefined();
