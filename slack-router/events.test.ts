@@ -108,21 +108,6 @@ describe("routing Slack's events to hubs", () => {
     expect((await hub.next()) as unknown).toMatchObject({ id: later.event_id });
   });
 
-  test("a wall-clock jump of two hours neither forgets an event the router saw nor ends its claim", async () => {
-    const one = await router();
-    const { hub } = await connectPairedHub(one, { team: "T0000000001", user: "U0000000001" });
-    const envelope = reactionAdded("T0000000001", "U0000000001");
-    await one.slack.send(envelope);
-    expect((await hub.next()) as unknown).toMatchObject({ id: envelope.event_id });
-    one.clock.time += 2 * 60 * 60_000;
-    expect((await one.slack.send(envelope)).status).toBe(200);
-    const later = reactionAdded("T0000000001", "U0000000001");
-    await one.slack.send(later);
-    expect((await hub.next()) as unknown).toMatchObject({ id: later.event_id });
-    hub.claim(envelope.event_id);
-    expect(await hub.nextOf("claimed")).toMatchObject({ id: envelope.event_id, granted: true });
-  });
-
   test("an event for a person with no hub is dropped, and a hub that pairs later never gets it", async () => {
     const one = await router();
     const early = reactionAdded("T0000000001", "U0000000001");

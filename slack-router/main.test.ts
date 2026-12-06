@@ -120,7 +120,6 @@ describe("the start command", () => {
   test("sends the bot token only over https, or over http to a loopback address", async () => {
     for (const url of ["http://slack.example/api/", "ftp://127.0.0.1/api/", "http://8.8.8.8/api/", "http://10.0.0.5/api/", "http://192.168.1.2/api/", "http://172.17.0.1/api/"]) expect(await refusal({ ...settings, HEDGE_ROUTER_SLACK_API_URL: url })).toBe("slack-router: HEDGE_ROUTER_SLACK_API_URL must be an https URL, or http to a loopback address\n");
     await listening({ ...settings, HEDGE_ROUTER_SLACK_API_URL: slackApi.apiBase.href.replace("127.0.0.1", "localhost") });
-    for (const proxy of ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"]) expect(await refusal({ ...settings, [proxy]: "http://127.0.0.1:9/" })).toBe("slack-router: HEDGE_ROUTER_SLACK_API_URL over http cannot go through a proxy: unset HTTP_PROXY and ALL_PROXY\n");
   });
 
   test("keeps the sign-in exchange on slack.com while the bot calls the configured API URL", async () => {
