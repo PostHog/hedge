@@ -138,14 +138,15 @@ describe("writes reach Slack only through a hub's own fresh mark", () => {
     expect(one.slackApi.callsOf("reactions.add")).toEqual([]);
   });
 
-  test("a mark that a person of the same user id and generation claimed in another workspace is denied", async () => {
-    const { one, hub, databaseUrl } = await setup();
-    const theirRouter = await startTestRouter({ databaseUrl, team: "T0000000002" });
-    started.push(theirRouter);
-    const { hub: theirHub } = await connectPairedHub(theirRouter, { team: "T0000000002", user: person.user, writes: true });
-    const theirs = await marked(theirRouter, theirHub, reactionAdded("T0000000002", person.user));
+  test("a mark that another workspace's person of the same user id holds is denied, even at the writer's own generation", async () => {
+    const { one, hub, database } = await setup();
+    const own = await marked(one, hub);
+    const [row] = await database`SELECT generation FROM marks WHERE id = ${own}`;
+    const theirs = "Ev0000000THEIRS";
+    await database`INSERT INTO user_settings (team, user_id, visible_replies, updated_at) VALUES ('T0000000002', ${person.user}, 1, 0)`;
+    await database`INSERT INTO marks (id, team, user_id, channel, ts, thread_ts, generation, claimed_at, expires_at) VALUES (${theirs}, 'T0000000002', ${person.user}, 'C0000000009', '1700000000.000900', '', ${row.generation}, 0, ${one.clock.now() + 60_000})`;
     for (const action of actions) expect(await write(hub, theirs, action)).toEqual({ ok: false, code: "denied" });
-    expect([slackWrites(one), slackWrites(theirRouter)]).toEqual([[], []]);
+    expect(slackWrites(one)).toEqual([]);
   });
 
   test("a reply whose not_in_channel answer arrives after the mark's 25 hours sends no direct message", async () => {
