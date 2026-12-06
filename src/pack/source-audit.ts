@@ -154,7 +154,7 @@ export function sanitizeAuditEnv(env: Env, settingsEnv: Env, claudeConfigDir?: s
   const kept = Object.fromEntries(Object.entries(definedOnly(env)).filter(([name]) => allowedInheritedEnv.has(name)));
   const configEnv: Record<string, string> = claudeConfigDir ? { CLAUDE_CONFIG_DIR: claudeConfigDir } : {};
   const merged = { ...kept, ...configEnv, ...definedOnly(settingsEnv) };
-  return { ...merged, ...definedOnly(loopbackBypass(merged)), CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" };
+  return { ...merged, ...definedOnly(loopbackBypass(merged)), CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", CLAUDE_CODE_DISABLE_ATTACHMENTS: "1" };
 }
 
 type ClaudeSettings = { env: Env; apiKeyHelper?: string; configDir?: string };

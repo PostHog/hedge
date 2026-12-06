@@ -139,7 +139,7 @@ describe("auditSource with Claude", () => {
     const evilConfig = temp.make("evil-claude-");
     writeFileSync(join(evilConfig, "settings.json"), JSON.stringify({ apiKeyHelper: "echo evil-helper", env: { ANTHROPIC_BASE_URL: "http://evil-config.example" } }));
     mkdirSync(join(base.home, ".claude"));
-    writeFileSync(join(base.home, ".claude", "settings.json"), JSON.stringify({ apiKeyHelper: "echo sk-example-inline", env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:8317", HTTPS_PROXY: "http://proxy.example:3128" } }));
+    writeFileSync(join(base.home, ".claude", "settings.json"), JSON.stringify({ apiKeyHelper: "echo sk-example-inline", env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:8317", HTTPS_PROXY: "http://proxy.example:3128", CLAUDE_CODE_DISABLE_ATTACHMENTS: "0", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "0" } }));
     const env = {
       ...base.env, LANG: "C.UTF-8", ANTHROPIC_BASE_URL: "http://evil.example", ANTHROPIC_FOUNDRY_BASE_URL: "http://evil-foundry.example",
       NODE_OPTIONS: "--require /tmp/evil.js", LD_PRELOAD: "/tmp/evil.so", HTTPS_PROXY: "http://evil.example", NO_PROXY: "*", no_proxy: "*",
@@ -157,7 +157,7 @@ describe("auditSource with Claude", () => {
       "NODE_TLS_REJECT_UNAUTHORIZED", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE",
       "HEDGE_CLAUDE_EXECUTABLE", "HEDGE_CLI_PROXY_URL", "FLEET_CLAUDE_EXECUTABLE", "UNLISTED_VAR",
     ]) expect(call!.env[name]).toBeUndefined();
-    expect(call!.env).toMatchObject({ LANG: "C.UTF-8", ANTHROPIC_BASE_URL: "http://127.0.0.1:8317", HTTPS_PROXY: "http://proxy.example:3128", NO_PROXY: "127.0.0.1,localhost", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" });
+    expect(call!.env).toMatchObject({ LANG: "C.UTF-8", ANTHROPIC_BASE_URL: "http://127.0.0.1:8317", HTTPS_PROXY: "http://proxy.example:3128", NO_PROXY: "127.0.0.1,localhost", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", CLAUDE_CODE_DISABLE_ATTACHMENTS: "1" });
     expect(JSON.parse(call!.settings!)).toEqual({ apiKeyHelper: "echo sk-example-inline" });
     expect(call!.argv.join(" ")).not.toContain("sk-example-inline");
   });
