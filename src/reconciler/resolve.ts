@@ -289,7 +289,6 @@ function choosePacks(profile: Profile, sources: FetchedSource[], orphans: string
   const packs: ResolvedPack[] = [];
   const order: Candidate[] = [];
   const visiting = new Set<string>();
-  const outage = new Set<string>();
   const visit = (name: string): boolean => {
     if (order.some((pack) => pack.manifest.name === name)) return true;
     if (packs.some((pack) => pack.name === name)) return false;
@@ -297,7 +296,6 @@ function choosePacks(profile: Profile, sources: FetchedSource[], orphans: string
     const candidate = byName.get(name);
     if (!candidate) {
       const reason = unreachable.length ? `not found; unreachable sources: ${unreachable.join(", ")}` : "not found in any source";
-      if (unreachable.length) outage.add(name);
       packs.push({ name, source: "", ref: "", available: false, reason });
       return false;
     }
@@ -309,7 +307,6 @@ function choosePacks(profile: Profile, sources: FetchedSource[], orphans: string
     visiting.delete(name);
     const entry = { name, source: candidate.source.ref.name, ref: candidate.source.ref.ref };
     if (missing.length || blocked.length) {
-      if (!missing.length && blocked.every((name) => outage.has(packNamed(aliases, name)))) outage.add(name);
       const unmet = [...missing, ...blocked];
       const dropped = keptPacks(profile).filter((move) => move.by === name && orphans.includes(move.pack)).map((move) => move.pack);
       const named = unmet.filter((name) => !dropped.includes(packNamed(aliases, name)));
@@ -324,7 +321,7 @@ function choosePacks(profile: Profile, sources: FetchedSource[], orphans: string
   const base = packs.find((pack) => pack.name === "base");
   if (!base?.available) throw new ResolveError(`the base pack is not available: ${base?.reason ?? "missing"}`);
   const available = (name: string) => packs.some((pack) => pack.name === name && pack.available);
-  const orphaned = carried.filter((move) => move.ahead && available(move.pack) && !available(move.by) && !outage.has(move.by)).map((move) => move.pack);
+  const orphaned = unreachable.length ? [] : carried.filter((move) => move.ahead && available(move.pack) && !available(move.by)).map((move) => move.pack);
   if (orphaned.length) return choosePacks(profile, sources, [...orphans, ...orphaned]);
   return { order, packs, aliases, byOldName: oldNameOnly(aliases, profile.packs) };
 }
