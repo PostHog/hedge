@@ -223,9 +223,17 @@ function picker(form: HTMLFormElement, data: PromptData) {
     const count = named === 1 ? "1 pack selected" : `${named} packs selected`;
     document.getElementById("install-count")!.textContent = count;
     if (chips) {
+      const cardNames = new Set(boxes.map((box) => box.value));
       chips.replaceChildren(
         ...names.map((name) => {
           const item = document.createElement("li");
+          if (!cardNames.has(name)) {
+            const label = document.createElement("span");
+            label.className = "tray-chip tray-chip-static";
+            label.textContent = titleOf(name);
+            item.append(label);
+            return item;
+          }
           const button = document.createElement("button");
           button.type = "button";
           button.className = "tray-chip";
@@ -315,8 +323,11 @@ function copyButtons() {
     const visit = stepVisits;
     const targetId = button.dataset.copy!;
     const status = document.getElementById(targetId.replace(/-text$/, "-status"));
-    const previous = timers.get(button);
-    if (previous) clearTimeout(previous);
+    const clearPrevious = () => {
+      const previous = timers.get(button);
+      if (previous) clearTimeout(previous);
+    };
+    clearPrevious();
     try {
       await navigator.clipboard.writeText(document.getElementById(targetId)!.textContent!);
       button.textContent = "Copied";
@@ -328,6 +339,7 @@ function copyButtons() {
       button.textContent = "Select the text and copy it";
       if (status) status.textContent = "Copy failed. Select the text and copy it.";
     }
+    clearPrevious();
     timers.set(
       button,
       setTimeout(() => {
@@ -437,9 +449,9 @@ function startSteps(list: HTMLElement) {
     const control = (event.target as Element).closest<HTMLElement>('[data-next]:not([data-copy]), a[href^="#"]');
     const plain = event.button === 0 && !(event.ctrlKey || event.metaKey || event.shiftKey || event.altKey);
     if (control && plain) {
-      if (control.closest("#download")) {
+      if (control.closest("#download") && !control.classList.contains("step-back")) {
         if (control.getAttribute("href") === "#linux") viaLinux = true;
-        else {
+        else if (control.hasAttribute("data-next") || control.getAttribute("href") === "#prompt") {
           downloaded = true;
           viaLinux = false;
           if (linuxDetails) linuxDetails.open = false;
@@ -500,14 +512,20 @@ function player(dialog: HTMLDialogElement) {
   });
 }
 
-function playClip(video: HTMLVideoElement) {
+function setClipPlaying(video: HTMLVideoElement, playing: boolean) {
   const box = video.closest<HTMLElement>(".clip-box");
-  video.controls = true;
-  if (box) box.dataset.playing = "true";
-  video.play()?.catch(() => {
-    if (box) delete box.dataset.playing;
-    video.controls = false;
-  });
+  const play = box?.querySelector<HTMLButtonElement>(".clip-play");
+  video.controls = playing;
+  if (box) {
+    if (playing) box.dataset.playing = "true";
+    else delete box.dataset.playing;
+  }
+  if (play) play.hidden = playing;
+}
+
+function playClip(video: HTMLVideoElement) {
+  setClipPlaying(video, true);
+  video.play()?.catch(() => setClipPlaying(video, false));
 }
 
 function clipPlayers() {
@@ -515,23 +533,17 @@ function clipPlayers() {
     const video = box.querySelector<HTMLVideoElement>("video");
     const play = box.querySelector<HTMLButtonElement>(".clip-play");
     if (!video || !play) continue;
-    video.controls = false;
+    setClipPlaying(video, false);
     const start = () => {
       playClip(video);
       video.focus({ preventScroll: true });
     };
     play.addEventListener("click", start);
     video.addEventListener("click", () => {
-      if (box.dataset.playing !== "true") start();
+      if (!play.hidden) start();
     });
-    video.addEventListener("play", () => {
-      video.controls = true;
-      box.dataset.playing = "true";
-    });
-    video.addEventListener("ended", () => {
-      delete box.dataset.playing;
-      video.controls = false;
-    });
+    video.addEventListener("play", () => setClipPlaying(video, true));
+    video.addEventListener("ended", () => setClipPlaying(video, false));
   }
 }
 

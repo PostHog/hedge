@@ -132,11 +132,11 @@ ${pageJson ? `<script id="hedge-data" type="application/json">${JSON.stringify(p
       <span class="lesson-copy"><span class="eyebrow">Lesson ${index + 1}</span><span class="lesson-name">${esc(lesson.title)}</span><span class="lesson-for">${esc(lesson.for)}</span><span class="lesson-after"><b>After it:</b> ${esc(lesson.after)}</span></span>
     </a></li>`;
 
-  const clipBox = (videoHtml: string, label: string, kind: "lesson" | "pack") =>
-    `<div class="clip-box clip-box-${kind}">${videoHtml}<button type="button" class="clip-play" aria-label="Play ${esc(label)}">${uiIcons.play}</button></div>`;
+  const clipBox = (videoHtml: string, label: string, kind: "lesson" | "pack", duration: string) =>
+    `<div class="clip-box clip-box-${kind}">${videoHtml}<button type="button" class="clip-play" data-pill="Watch · ${esc(duration)}" aria-label="Watch · ${esc(duration)}, ${esc(label)}">${uiIcons.play}</button></div>`;
 
   const lessonInPlace = (root: string, lesson: BuiltLesson) =>
-    clipBox(`<video class="clip" src="${lessonPath(root, `${lesson.id}.mp4`)}" poster="${lessonPath(root, `${lesson.id}.jpg`)}" width="1280" height="720" controls playsinline preload="metadata"><track kind="captions" srclang="en" label="English" src="${lessonPath(root, `${lesson.id}.vtt`)}" default></video>`, lesson.title, "lesson");
+    clipBox(`<video class="clip" src="${lessonPath(root, `${lesson.id}.mp4`)}" poster="${lessonPath(root, `${lesson.id}.jpg`)}" width="1280" height="720" controls playsinline preload="metadata"><track kind="captions" srclang="en" label="English" src="${lessonPath(root, `${lesson.id}.vtt`)}" default></video>`, lesson.title, "lesson", minutes(lesson.cut.seconds));
 
   const videoBand = (root: string) => {
     if (!firstLesson) return "";
@@ -188,7 +188,7 @@ ${shelves
   <dl class="lesson-facts"><div><dt>For</dt><dd>${esc(lesson.for)}</dd></div><div><dt>After it</dt><dd>${esc(lesson.after)}</dd></div></dl>
 </div></section>
 <section class="band band-tight" aria-label="Lesson"><div class="wrap lesson-watch">
-  ${clipBox(`<video id="lesson-video" class="clip" src="${lessonPath(root, `${lesson.id}.mp4`)}" poster="${lessonPath(root, `${lesson.id}.jpg`)}" width="1280" height="720" controls playsinline preload="metadata"><track kind="captions" srclang="en" label="English" src="${lessonPath(root, `${lesson.id}.vtt`)}"></video>`, lesson.title, "lesson")}
+  ${clipBox(`<video id="lesson-video" class="clip" src="${lessonPath(root, `${lesson.id}.mp4`)}" poster="${lessonPath(root, `${lesson.id}.jpg`)}" width="1280" height="720" controls playsinline preload="metadata"><track kind="captions" srclang="en" label="English" src="${lessonPath(root, `${lesson.id}.vtt`)}"></video>`, lesson.title, "lesson", minutes(lesson.cut.seconds))}
   <aside class="lesson-rail" aria-label="Lesson navigation">
     <nav class="chapters" aria-label="Chapters"><h2>Chapters</h2><ol>${chapters.map((chapter, idx) => `<li><button type="button"${idx === 0 ? ' aria-current="true"' : ""} data-seek="${chapter.at}"><span class="at">${clock(chapter.at)}</span>${esc(chapter.headline)}</button><a class="chapter-jump" href="#${chapter.anchor}" aria-label="Read ${esc(chapter.headline)}">Text</a></li>`).join("")}</ol></nav>
     ${railAside}
@@ -350,7 +350,7 @@ ${videoBand(root)}
   const videoSection = (root: string, pack: PagePack) => {
     const video = packVideos[pack.name];
     if (!video) return "";
-    return `<section class="band band-tight" aria-labelledby="video-h"><div class="wrap"><h2 id="video-h">Watch it work</h2>${clipBox(`<video class="clip" src="${videoPath(root, video.file)}" poster="${videoPath(root, video.poster)}" width="1280" height="720" muted loop playsinline controls preload="none" aria-label="${esc(pack.title)} explainer, a silent loop" aria-describedby="pack-summary${packFlows[pack.name] ? " flow-steps" : ""}"></video>`, `${pack.title} video`, "pack")}</div></section>`;
+    return `<section class="band band-tight" aria-labelledby="video-h"><div class="wrap"><h2 id="video-h">Watch it work</h2>${clipBox(`<video class="clip" src="${videoPath(root, video.file)}" poster="${videoPath(root, video.poster)}" width="1280" height="720" muted loop playsinline controls preload="none" aria-label="${esc(pack.title)} explainer, a silent loop" aria-describedby="pack-summary${packFlows[pack.name] ? " flow-steps" : ""}"></video>`, `${pack.title} video`, "pack", `${Math.round(video.seconds)} s`)}</div></section>`;
   };
 
   const packCard = (root: string, pack: PagePack) => {

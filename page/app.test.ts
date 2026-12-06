@@ -81,9 +81,14 @@ function showEverything(window: Window) {
 }
 
 function carryStorage(from: Window, to: Window) {
-  for (let index = 0; index < from.sessionStorage.length; index++) {
-    const key = from.sessionStorage.key(index)!;
-    to.sessionStorage.setItem(key, from.sessionStorage.getItem(key)!);
+  for (const [source, target] of [
+    [from.sessionStorage, to.sessionStorage],
+    [from.localStorage, to.localStorage],
+  ] as const) {
+    for (let index = 0; index < source.length; index++) {
+      const key = source.key(index)!;
+      target.setItem(key, source.getItem(key)!);
+    }
   }
 }
 
@@ -637,13 +642,25 @@ describe("the pack videos in a browser", () => {
 });
 
 describe("the progressive disclosure and polish controls", () => {
-  test("the theme toggle switches between light and dark and remembers the choice", () => {
-    const window = visit("index.html");
-    const button = window.document.getElementById("theme-toggle") as unknown as HTMLButtonElement;
-    button.click();
-    expect([window.document.documentElement.dataset.theme, window.localStorage.getItem("hedge-theme")]).toEqual(["dark", "dark"]);
-    button.click();
-    expect([window.document.documentElement.dataset.theme, window.localStorage.getItem("hedge-theme")]).toEqual(["light", "light"]);
+  const railEntry = (window: Window, id: string) => {
+    const item = window.document.querySelector(`#step-rail [data-rail="${id}"]`) as unknown as HTMLElement;
+    return [
+      item.querySelector(".rail-num")?.textContent ?? "",
+      item.querySelector(".rail-sr")?.textContent ?? "",
+      item.getAttribute("aria-current"),
+    ];
+  };
+
+  test("the theme toggle switches between light and dark and persists across reloads", () => {
+    const first = visit("index.html");
+    const toggle = (win: Window) => win.document.getElementById("theme-toggle") as unknown as HTMLButtonElement;
+    toggle(first).click();
+    expect([first.document.documentElement.dataset.theme, toggle(first).getAttribute("aria-label")]).toEqual(["dark", "Switch to light theme"]);
+    const darkReload = visit("index.html", { from: first });
+    expect([darkReload.document.documentElement.dataset.theme, toggle(darkReload).getAttribute("aria-label")]).toEqual(["dark", "Switch to light theme"]);
+    toggle(darkReload).click();
+    const lightReload = visit("index.html", { from: darkReload });
+    expect([lightReload.document.documentElement.dataset.theme, toggle(lightReload).getAttribute("aria-label")]).toEqual(["light", "Switch to dark theme"]);
   });
 
   test("the shipping-loop opens on step 1, switches on button or card click, navigates with arrows, and closes on Escape", () => {
@@ -662,66 +679,106 @@ describe("the progressive disclosure and polish controls", () => {
     expect([panel.hidden, button.getAttribute("aria-expanded")]).toEqual([true, "false"]);
   });
 
-  test("pack filters announce counts and sync the URL, and removing chips or clearing restores focus to a visible control even when filtered", () => {
+  test("pack filters announce the matching card count", () => {
     const window = visit("packs/index.html");
     const visibleCards = () => [...window.document.querySelectorAll("li.pack-card")].filter((card) => !(card as unknown as HTMLElement).hidden).length;
     const total = visibleCards();
-    const hubFilter = window.document.querySelector('button.filter-btn[data-filter="hub"]') as unknown as HTMLButtonElement;
-    hubFilter.click();
+    (window.document.querySelector('button.filter-btn[data-filter="hub"]') as unknown as HTMLButtonElement).click();
     const hubOnly = visibleCards();
     expect(hubOnly).toBeGreaterThan(0);
     expect(hubOnly).toBeLessThan(total);
-    expect([window.location.search, text(window, "pack-filter-status")]).toEqual(["?filter=hub", `Showing ${hubOnly} packs`]);
+    expect(text(window, "pack-filter-status")).toBe(`Showing ${hubOnly} packs`);
+  });
+
+  test("pack filters sync the URL query parameter and clear it on All", () => {
+    const window = visit("packs/index.html");
+    (window.document.querySelector('button.filter-btn[data-filter="hub"]') as unknown as HTMLButtonElement).click();
+    expect(window.location.search).toBe("?filter=hub");
     (window.document.querySelector('button.filter-btn[data-filter="all"]') as unknown as HTMLButtonElement).click();
-    expect([visibleCards(), window.location.search]).toEqual([total, ""]);
+    expect(window.location.search).toBe("");
+  });
+
+  test("removing a pack chip moves focus to the next chip or to a visible filter when its card is filtered out", () => {
+    const window = visit("packs/index.html");
     input(window, "#pick-pull-requests").click();
     input(window, "#pick-memory").click();
-    expect(window.document.querySelectorAll("#install-chips button.tray-chip")).toHaveLength(2);
     const removeMemory = window.document.querySelector('#install-chips button[aria-label="Remove Memory"]') as unknown as HTMLButtonElement;
     removeMemory.focus();
     removeMemory.click();
     expect(selected(window)).toEqual(["pull-requests"]);
     expect((window.document.activeElement as unknown as HTMLElement).getAttribute("aria-label")).toBe("Remove Quality gates");
-    (window.document.getElementById("install-clear") as unknown as HTMLButtonElement).click();
-    expect([selected(window), shown(window, "install-empty"), window.document.activeElement?.id]).toEqual([[], true, "pick-pull-requests"]);
 
-    input(window, "#pick-memory").click();
-    hubFilter.click();
-    const removeHiddenMemory = window.document.querySelector('#install-chips button[aria-label="Remove Memory"]') as unknown as HTMLButtonElement;
-    removeHiddenMemory.focus();
-    removeHiddenMemory.click();
+    (window.document.querySelector('button.filter-btn[data-filter="hub"]') as unknown as HTMLButtonElement).click();
+    const removeHidden = window.document.querySelector('#install-chips button[aria-label="Remove Quality gates"]') as unknown as HTMLButtonElement;
+    removeHidden.focus();
+    removeHidden.click();
     expect([selected(window), window.document.activeElement?.getAttribute("data-filter")]).toEqual([[], "hub"]);
   });
 
-  test("collapsible prompts show line counts and manage tabindex, rapid copies keep their label, and Linux skip persists into step 3", async () => {
+  test("clearing selected packs empties the tray and focuses the first selected checkbox", () => {
+    const window = visit("packs/index.html");
+    input(window, "#pick-pull-requests").click();
+    input(window, "#pick-memory").click();
+    (window.document.getElementById("install-clear") as unknown as HTMLButtonElement).click();
+    expect([selected(window), shown(window, "install-empty"), window.document.activeElement?.id]).toEqual([[], true, "pick-pull-requests"]);
+  });
+
+  test("required packs without a card appear as plain text instead of inert remove buttons", async () => {
+    const acme: LoadedPack = { dir: "/team/packs/acme", manifest: { schema: 1, name: "acme", summary: "A team pack.", requires: ["helper"] } };
+    const helper: LoadedPack = { dir: "/team/packs/helper", manifest: { schema: 1, name: "helper", summary: "A hidden helper.", onSite: false, requires: ["hub"] } };
+    const files = await buildSite({ ...withLessons(), audience: "posthog", team: [acme, helper] });
+    const picker = visit("packs/index.html", { files });
+    input(picker, "#pick-acme").click();
+    const removeLabels = [...picker.document.querySelectorAll("#install-chips button")].map((btn) => btn.getAttribute("aria-label"));
+    const staticChips = [...picker.document.querySelectorAll("#install-chips span.tray-chip-static")].map((span) => span.textContent);
+    expect(removeLabels).toEqual(["Remove Hub", "Remove Acme"]);
+    expect(staticChips).toEqual(["helper"]);
+  });
+
+  test("collapsible prompts show remaining line counts, expand, and update keyboard tabindex", () => {
     const detail = visit("packs/pull-requests/index.html");
-    const prompt = detail.document.getElementById("install") as unknown as HTMLElement;
     const pre = detail.document.getElementById("install-text") as unknown as HTMLElement;
     const toggle = detail.document.querySelector('button[data-expand="install"]') as unknown as HTMLButtonElement;
-    expect([prompt.dataset.collapsed, toggle.getAttribute("aria-expanded"), pre.getAttribute("tabindex")]).toEqual(["true", "false", "-1"]);
+    expect([toggle.getAttribute("aria-expanded"), pre.getAttribute("tabindex")]).toEqual(["false", "-1"]);
     expect(toggle.textContent).toMatch(/^Show full prompt \(\+\d+ lines\)$/);
     toggle.click();
-    expect([prompt.dataset.collapsed, toggle.getAttribute("aria-expanded"), toggle.textContent, pre.getAttribute("tabindex")]).toEqual(["false", "true", "Collapse prompt", "0"]);
+    expect([toggle.getAttribute("aria-expanded"), toggle.textContent, pre.getAttribute("tabindex")]).toEqual(["true", "Collapse prompt", "0"]);
+  });
+
+  test("rapid copy clicks return the button text to Copy prompt once the reset timer fires", async () => {
+    const detail = visit("packs/pull-requests/index.html");
+    const scheduled = new Map<number, () => void>();
+    let nextId = 1;
+    (detail as unknown as { setTimeout: (fn: () => void) => number }).setTimeout = (fn) => {
+      const id = nextId++;
+      scheduled.set(id, fn);
+      return id;
+    };
+    (detail as unknown as { clearTimeout: (id: number) => void }).clearTimeout = (id) => {
+      scheduled.delete(id);
+    };
     const copy = detail.document.querySelector('[data-copy="install-text"]') as unknown as HTMLButtonElement;
     copy.click();
     copy.click();
-    await detail.happyDOM.waitUntilComplete();
-    expect([copy.dataset.label, text(detail, "install-status")]).toEqual(["Copy prompt", "Copied to clipboard"]);
+    for (let turn = 0; turn < 5; turn++) await Promise.resolve();
+    expect([copy.textContent, text(detail, "install-status"), scheduled.size]).toEqual(["Copied", "Copied to clipboard", 1]);
+    for (const runTimer of scheduled.values()) runTimer();
+    expect(copy.textContent).toBe("Copy prompt");
+  });
 
+  test("Linux skip stays skipped in the step rail when advancing to step 3", () => {
     const linuxStart = visit("start/index.html", { url: "https://hedge.test/hedge-engine/start/#linux" });
-    const railStates = () =>
-      [...linuxStart.document.querySelectorAll("#step-rail [data-rail]")].map((item) => [
-        (item as unknown as HTMLElement).dataset.rail,
-        (item as unknown as HTMLElement).dataset.state,
-        item.getAttribute("aria-current"),
-      ]);
-    expect([railStates(), (linuxStart.document.getElementById("prompt") as unknown as HTMLElement).dataset.mode]).toEqual([
-      [["download", "skipped", null], ["prompt", "active", "step"], ["how-it-works", "upcoming", null]],
-      "linux",
+    expect([railEntry(linuxStart, "download"), railEntry(linuxStart, "prompt")]).toEqual([
+      ["—", " (skipped)", null],
+      ["2", "", "step"],
     ]);
     linuxStart.location.hash = "#how-it-works";
     linuxStart.dispatchEvent(new linuxStart.HashChangeEvent("hashchange"));
-    expect(railStates()).toEqual([["download", "skipped", null], ["prompt", "visited", null], ["how-it-works", "active", "step"]]);
+    expect([railEntry(linuxStart, "download"), railEntry(linuxStart, "prompt"), linuxStart.document.querySelector('#step-rail [data-rail="how-it-works"]')?.getAttribute("aria-current")]).toEqual([
+      ["—", " (skipped)", null],
+      ["2", " (not completed)", null],
+      "step",
+    ]);
   });
 
   test("lesson chapter selection updates aria-current without emitting aria-current=false", () => {
@@ -734,28 +791,26 @@ describe("the progressive disclosure and polish controls", () => {
     }
   });
 
-  test("Linux mode hides the Mac path, updates the step 2 rail label, and refreshes step 1 state when switching back to Mac", () => {
+  test("Linux mode hides the Mac path, updates the step 2 rail label, and refreshes step 1 when switching back to Mac", () => {
     const linuxStart = visit("start/index.html", { url: "https://hedge.test/hedge-engine/start/#linux" });
     const title = linuxStart.document.querySelector("#prompt .step-title") as unknown as HTMLElement;
     const railLabel = linuxStart.document.querySelector('#step-rail [data-rail="prompt"] .rail-label') as unknown as HTMLElement;
-    const downloadRail = linuxStart.document.querySelector('#step-rail [data-rail="download"]') as unknown as HTMLElement;
     const macPath = linuxStart.document.getElementById("mac-path") as unknown as HTMLElement;
     const linuxSwitch = linuxStart.document.getElementById("linux-switch") as unknown as HTMLElement;
-    expect([title.textContent, railLabel.textContent, downloadRail.dataset.state, macPath.hidden, linuxSwitch.hidden]).toEqual([
+    expect([title.textContent, railLabel.textContent, railEntry(linuxStart, "download"), macPath.hidden, linuxSwitch.hidden]).toEqual([
       "Install Hedge on your Linux VM",
       "Install on Linux VM",
-      "skipped",
+      ["—", " (skipped)", null],
       true,
       false,
     ]);
     (linuxStart.document.getElementById("use-mac") as unknown as HTMLButtonElement).click();
-    expect([title.textContent, railLabel.textContent, downloadRail.dataset.state, macPath.hidden, linuxSwitch.hidden, (linuxStart.document.getElementById("prompt") as unknown as HTMLElement).dataset.mode]).toEqual([
+    expect([title.textContent, railLabel.textContent, railEntry(linuxStart, "download"), macPath.hidden, linuxSwitch.hidden]).toEqual([
       "Pick your packs, and paste the prompt",
       "Pick packs & prompt",
-      "visited",
+      ["1", " (not completed)", null],
       false,
       true,
-      "mac",
     ]);
 
     const viaStep1 = visit("start/index.html", { url: "https://hedge.test/hedge-engine/start/#linux" });
@@ -766,36 +821,54 @@ describe("the progressive disclosure and polish controls", () => {
     viaStep1.dispatchEvent(new viaStep1.HashChangeEvent("hashchange"));
     expect([
       (viaStep1.document.getElementById("linux") as unknown as HTMLDetailsElement).open,
-      (viaStep1.document.getElementById("prompt") as unknown as HTMLElement).dataset.mode,
       (viaStep1.document.getElementById("mac-path") as unknown as HTMLElement).hidden,
-    ]).toEqual([false, "mac", false]);
+      railEntry(viaStep1, "download"),
+    ]).toEqual([false, false, ["✓", " (done)", null]]);
   });
 
-  test("setup progress stays unified between rail and collapsed steps and records completion only after clipboard success", async () => {
-    const stepStates = (win: Window) =>
-      ["download", "prompt", "how-it-works"].map((id) => [
-        (win.document.getElementById(id) as unknown as HTMLElement).dataset.state,
-        (win.document.querySelector(`#step-rail [data-rail="${id}"]`) as unknown as HTMLElement).dataset.state,
-      ]);
+  test("clicking Back to this step from Linux keeps step 1 skipped and preserves Linux mode", () => {
+    const linuxStart = visit("start/index.html", { url: "https://hedge.test/hedge-engine/start/#linux" });
+    (linuxStart.document.querySelector("#download a.step-back") as unknown as HTMLAnchorElement).click();
+    linuxStart.dispatchEvent(new linuxStart.HashChangeEvent("hashchange"));
+    (linuxStart.document.querySelector('#step-rail [data-rail="prompt"]') as unknown as HTMLAnchorElement).click();
+    linuxStart.dispatchEvent(new linuxStart.HashChangeEvent("hashchange"));
+    expect([
+      railEntry(linuxStart, "download"),
+      (linuxStart.document.getElementById("linux") as unknown as HTMLDetailsElement).open,
+      (linuxStart.document.getElementById("mac-path") as unknown as HTMLElement).hidden,
+    ]).toEqual([["—", " (skipped)", null], true, true]);
 
+    (linuxStart.document.querySelector("#download a.step-back") as unknown as HTMLAnchorElement).click();
+    linuxStart.dispatchEvent(new linuxStart.HashChangeEvent("hashchange"));
+    (linuxStart.document.querySelector('#download a[href="#linux"]') as unknown as HTMLAnchorElement).click();
+    linuxStart.dispatchEvent(new linuxStart.HashChangeEvent("hashchange"));
+    expect(railEntry(linuxStart, "download")).toEqual(["—", " (skipped)", null]);
+  });
+
+  test("jumping ahead via the step rail marks skipped earlier steps as not completed rather than done", () => {
     const direct = visit("start/index.html");
     (direct.document.querySelector('#step-rail a[data-rail="how-it-works"]') as unknown as HTMLAnchorElement).click();
     direct.dispatchEvent(new direct.HashChangeEvent("hashchange"));
-    expect(stepStates(direct)).toEqual([["visited", "visited"], ["visited", "visited"], ["active", "active"]]);
+    expect([railEntry(direct, "download"), railEntry(direct, "prompt")]).toEqual([
+      ["1", " (not completed)", null],
+      ["2", " (not completed)", null],
+    ]);
+  });
 
+  test("step 2 marks done in the step rail only after clipboard copy succeeds", async () => {
     const failed = visit("start/index.html", { url: "https://hedge.test/hedge-engine/start/#prompt" });
     failed.navigator.clipboard.writeText = () => Promise.reject(new Error("denied"));
     (failed.document.querySelector('[data-copy="start-text"]') as unknown as HTMLButtonElement).click();
     for (let turn = 0; turn < 5; turn++) await Promise.resolve();
     (failed.document.querySelector('#step-rail a[data-rail="how-it-works"]') as unknown as HTMLAnchorElement).click();
     failed.dispatchEvent(new failed.HashChangeEvent("hashchange"));
-    expect(stepStates(failed)[1]).toEqual(["visited", "visited"]);
+    expect(railEntry(failed, "prompt")).toEqual(["2", " (not completed)", null]);
 
     const succeeded = visit("start/index.html", { url: "https://hedge.test/hedge-engine/start/#prompt" });
     (succeeded.document.querySelector('[data-copy="start-text"]') as unknown as HTMLButtonElement).click();
     for (let turn = 0; turn < 5; turn++) await Promise.resolve();
     succeeded.dispatchEvent(new succeeded.HashChangeEvent("hashchange"));
-    expect(stepStates(succeeded)[1]).toEqual(["done", "done"]);
+    expect(railEntry(succeeded, "prompt")).toEqual(["✓", " (done)", null]);
   });
 
   test("closing the pack video dialog restores focus to its opener button", () => {
@@ -815,22 +888,21 @@ describe("the progressive disclosure and polish controls", () => {
     expect(trayToggle.textContent).toBe("Collapse");
   });
 
-  test("custom video play overlay and idle poster click restore native controls, and rejected playback resets cleanly", async () => {
+  test("idle poster click hides the play overlay button and restores native controls, and rejected playback shows it again", async () => {
     const lesson = visit("learn/tour/index.html");
     const vid = video(lesson, "#lesson-video");
     const clipPlay = lesson.document.querySelector(".clip-play") as unknown as HTMLButtonElement;
-    const clipBox = clipPlay.closest(".clip-box") as unknown as HTMLElement;
-    expect(vid.controls).toBe(false);
+    expect([clipPlay.hidden, vid.controls]).toEqual([false, false]);
     vid.click();
-    expect([clipBox.dataset.playing, vid.controls, vid.paused]).toEqual(["true", true, false]);
+    expect([clipPlay.hidden, vid.controls, vid.paused]).toEqual([true, true, false]);
 
     const broken = visit("learn/tour/index.html");
     const brokenVid = video(broken, "#lesson-video");
-    const brokenBox = brokenVid.closest(".clip-box") as unknown as HTMLElement;
+    const brokenPlay = broken.document.querySelector(".clip-play") as unknown as HTMLButtonElement;
     brokenVid.play = () => Promise.reject(new Error("unsupported"));
-    (broken.document.querySelector(".clip-play") as unknown as HTMLButtonElement).click();
+    brokenPlay.click();
     for (let turn = 0; turn < 4; turn++) await Promise.resolve();
-    expect([brokenBox.dataset.playing, brokenVid.controls]).toEqual([undefined, false]);
+    expect([brokenPlay.hidden, brokenVid.controls]).toEqual([false, false]);
   });
 
   test("transcript chapter jumps stay highlighted during playback until the viewer seeks", () => {

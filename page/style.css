@@ -462,9 +462,10 @@ label.pack-main::after { content: ""; position: absolute; inset: 0; border-radiu
 .tray-clear:hover { border-color: var(--edge); background: var(--sunk); }
 .tray-chips { list-style: none; padding: 0; margin: 0 0 12px; display: flex; flex-wrap: wrap; gap: 7px; }
 .tray-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 5px 10px 5px 12px; border-radius: 999px; background: var(--surface); border: 1.5px solid var(--line-strong); font: 600 0.82rem/1.2 var(--f-brand); color: var(--fg); transition: border-color 0.14s, background 0.14s; }
-.tray-chip:hover { border-color: var(--edge); background: var(--sunk); }
+.tray-chip-static { padding: 5px 12px; color: var(--muted); }
+button.tray-chip:hover { border-color: var(--edge); background: var(--sunk); }
 .chip-x { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--sunk); color: var(--fg); }
-.tray-chip:hover .chip-x { background: var(--fg); color: var(--bg); }
+button.tray-chip:hover .chip-x { background: var(--fg); color: var(--bg); }
 .chip-x svg { width: 11px; height: 11px; }
 .tray .prompt pre { max-height: 36vh; overflow-y: auto; font-size: 0.8rem; }
 .tray .prompt[data-collapsed="true"] pre { max-height: calc(5 * 1.68em + 26px); overflow: hidden; }
@@ -486,12 +487,13 @@ label.pack-main::after { content: ""; position: absolute; inset: 0; border-radiu
 .clip { border: 2px solid var(--edge); border-radius: 20px; box-shadow: 0 6px 0 var(--shadow); }
 .clip-box { position: relative; width: 100%; }
 .clip-box:not([data-playing="true"]) .clip { cursor: pointer; }
-.clip-play { position: absolute; z-index: 2; width: 58px; height: 58px; border-radius: 50%; border: 2.5px solid var(--ink); background: var(--yellow); color: var(--ink); display: grid; place-items: center; padding-left: 3px; box-shadow: 0 4px 0 var(--ink), 0 8px 22px rgb(0 0 0 / 0.28); transition: transform 0.14s ease, box-shadow 0.14s ease, background 0.14s ease; }
+.clip-play { position: absolute; z-index: 2; display: inline-flex; align-items: center; gap: 8px; min-height: 46px; padding: 0 18px 0 14px; border-radius: 999px; border: 2px solid var(--ink); background: var(--yellow); color: var(--ink); font: 700 0.82rem/1 var(--f-mono); letter-spacing: 0.01em; white-space: nowrap; box-shadow: 0 4px 0 var(--ink), 0 8px 22px rgb(0 0 0 / 0.22); transition: transform 0.14s ease, box-shadow 0.14s ease, background 0.14s ease; }
+.clip-play::after { content: attr(data-pill); }
 .clip-box-lesson .clip-play { left: 4%; bottom: 8%; }
-.clip-box-pack .clip-play { right: 4%; top: 17%; }
-.clip-play:hover { transform: translateY(-2px) scale(1.04); background: var(--yellow-hover); box-shadow: 0 6px 0 var(--ink), 0 10px 26px rgb(0 0 0 / 0.34); }
+.clip-box-pack .clip-play { right: 3.5%; top: 16%; }
+.clip-play:hover { transform: translateY(-2px); background: var(--yellow-hover); box-shadow: 0 6px 0 var(--ink), 0 10px 26px rgb(0 0 0 / 0.28); }
 .clip-play:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--ink); }
-.clip-play svg { width: 22px; height: 22px; }
+.clip-play svg { width: 16px; height: 16px; flex: none; }
 .clip-box[data-playing="true"] .clip-play, html:not(.js) .clip-play { display: none; }
 [hidden] { display: none !important; }
 
@@ -649,7 +651,8 @@ details > summary::-webkit-details-marker { display: none; }
   .top nav a:not(.btn) { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 44px; }
   .top nav .btn.small { min-height: 44px; }
   .theme-toggle { width: 44px; height: 44px; }
-  .btn, .btn.small, .filter-btn, .chapters button, .pack-main, .more, .watch, .tray-chip, .tray-clear, .prompt-toggle, .by-hand > summary, .sub > summary, .wf-opt-box > summary, .settings > summary, .step-back, .back, .link-arrow, .link-btn, a.tag-link, .pager-all, .next-link, .foot nav a, .foot-note a { min-height: 44px; }
+  .btn, .btn.small, .filter-btn, .chapters button, .pack-main, .more, .watch, button.tray-chip, .tray-clear, .prompt-toggle, .by-hand > summary, .sub > summary, .wf-opt-box > summary, .settings > summary, .step-back, .back, .link-arrow, .link-btn, a.tag-link, .pager-all, .next-link, .foot nav a, .foot-note a { min-height: 44px; }
+  .foot nav a, .foot-note a { min-width: 44px; justify-content: center; }
   .pack-card:has(.watch) .stage { height: 158px; padding-top: 56px; }
   .loop { grid-template-columns: repeat(3, minmax(0, 1fr) 18px) minmax(0, 1fr); }
   .loop-arrow svg { width: 18px; height: 18px; }
@@ -734,8 +737,8 @@ details > summary::-webkit-details-marker { display: none; }
   .problem .stage { height: 184px; }
   .finale-stage { width: min(100%, 172px); height: 124px; }
   .finale-pair { width: min(100%, 280px); height: 132px; }
-  .clip-play { width: 44px; height: 44px; }
-  .clip-play svg { width: 18px; height: 18px; }
+  .clip-play { min-height: 44px; padding: 0 14px 0 11px; font-size: 0.74rem; gap: 6px; }
+  .clip-play svg { width: 14px; height: 14px; }
   .step-rail { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; padding: 6px; margin-bottom: 14px; }
   .rail-item { flex-direction: column; text-align: center; gap: 4px; padding: 7px 4px; font-size: 0.74rem; line-height: 1.15; }
   .rail-num { width: 22px; height: 22px; font-size: 0.72rem; }
@@ -785,6 +788,22 @@ details > summary::-webkit-details-marker { display: none; }
   .step::before { grid-row: auto; }
   .step > * { grid-column: 1; }
   .steps .step-title { line-height: 1.25; }
+}
+@media (max-width: 34em) {
+  .clip-play { width: 44px; height: 44px; padding: 0 0 0 2px; justify-content: center; }
+  .clip-play::after { content: none; }
+  .clip-play svg { width: 18px; height: 18px; }
+}
+@media (min-width: 50em) and (max-height: 30em) {
+  html { scroll-padding-top: 62px; }
+  .top { padding-block: 4px; }
+  .lesson-hero { padding-block: 4px 8px; }
+  .lesson-hero .lesson-eyebrow { margin-top: 0; margin-bottom: 2px; }
+  .lesson-hero h1 { font-size: 1.65rem; }
+  .lesson-hero .lesson-facts { margin-top: 6px; padding: 6px 12px; gap: 2px; }
+  .lesson-hero .lesson-facts dt { width: 6.8em; white-space: nowrap; font-size: 0.66rem; line-height: 1.5; }
+  .lesson-hero .lesson-facts dd { font-size: 0.8rem; line-height: 1.32; }
+  .lesson-watch > .lesson-rail { top: 56px; max-height: calc(100dvh - 64px); }
 }
 @media (max-width: 24em) {
   .top .wrap { padding-inline: 10px; }
