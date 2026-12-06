@@ -4,9 +4,9 @@ import { fromBase64Url } from "../../../slack-router/wire.ts";
 import type { Secrets } from "../../../src/sdk/index.ts";
 import { isCredentialFor, routerAddress } from "./router-client.ts";
 import { followRouter, type RouterPairing } from "./router-source.ts";
-import { shadowSource } from "./shared.ts";
+import { shadowSource, sharedSource } from "./shared.ts";
 import { slackApi, type Sleep } from "./slack.ts";
-import type { TriggerDeps } from "./trigger.ts";
+import { followMinutes, type TriggerDeps } from "./trigger.ts";
 
 export const sharedSecret = "shared";
 const renewalSecret = "shared.renewal";
@@ -21,6 +21,7 @@ export type SharedLinkDeps = {
   sleep?: Sleep;
   every: (work: () => void, ms: number) => () => void;
   trigger: TriggerDeps;
+  track: (work: Promise<void>, failed: (error: unknown) => void) => void;
   stop: AbortSignal;
 };
 
@@ -53,12 +54,11 @@ async function renewedCredential(secrets: Secrets, pairing: Pairing) {
 const readSaved = (secrets: Secrets) => secrets.read(sharedSecret).catch((error: Error) => `unreadable: ${error.message}`);
 
 export async function sharedLink(deps: SharedLinkDeps) {
-  const { mode, trigger } = deps;
+  const { mode, trigger, track } = deps;
   const { log } = trigger;
   const saved = await readSaved(deps.secrets);
   const changed = async () => (await readSaved(deps.secrets)) !== saved;
-  const off = (why: string) => (log(`slack.sharedSource is ${mode}, but ${why}, so the shared Slack app passes no marks to this hub`), { changed, done: Promise.resolve() });
-  if (mode === "on") return off("this Hedge version connects to it only in shadow: set slack.sharedSource=shadow to try it");
+  const off = (why: string) => (log(`slack.sharedSource is ${mode}, but ${why}, so the shared Slack app passes no marks to this hub`), { changed, minute: () => {}, done: Promise.resolve() });
   if (saved === undefined) return off("this hub is not paired with it: run hedge slack-trigger pair on this hub");
   const pairing = await usablePairing(saved);
   if (!pairing) return off("the saved pairing cannot be read: run hedge slack-trigger pair on this hub");
@@ -71,7 +71,12 @@ export async function sharedLink(deps: SharedLinkDeps) {
     return () => (started ??= start().catch((error) => ((started = undefined), Promise.reject(error))));
   };
   const shadow = once(() => shadowSource({ botId, owner: trigger.owner, slack, log, now: trigger.now, statePath: join(deps.stateDir, "slack-shadow.json"), captures: false }));
-  const admit = async (event: Record<string, unknown>, signal: AbortSignal) => void (await (await shadow()).admit(event, signal));
+  const live = once(() => sharedSource({ ...trigger, slack, botId }));
+  const admit = async (event: Record<string, unknown>, signal: AbortSignal, claim: () => Promise<boolean>) => {
+    if (mode === "shadow") return void (await (await shadow()).admit(event, signal));
+    const admitted = await (await live()).admit(event, claim);
+    if (admitted.outcome === "accepted") track(admitted.work, (error) => log(`shared Slack app: failed: ${error}`));
+  };
   const renew = async (credential: string) => {
     if (!isCredentialFor(credential, pairing.team, pairing.user, pairing.signingKey)) return false;
     await deps.secrets.write(renewalSecret, `${JSON.stringify({ credential }, null, 2)}\n`);
@@ -79,8 +84,16 @@ export async function sharedLink(deps: SharedLinkDeps) {
     return true;
   };
   const credential = await renewedCredential(deps.secrets, pairing);
-  const done = followRouter({ pairing: { ...pairing, credential }, admit, renew, log, now: trigger.now, every: deps.every, sleep: deps.sleep ?? Bun.sleep, stop: deps.stop })
+  const done = followRouter({ pairing: { ...pairing, credential }, admit, claims: mode === "on", renew, log, now: trigger.now, every: deps.every, sleep: deps.sleep ?? Bun.sleep, stop: deps.stop })
     .then(() => {})
     .catch((error: Error) => log(`shared Slack app: stopped: ${error.message}`));
-  return { changed, done };
+  return {
+    changed,
+    minute(count: number) {
+      if (mode !== "on") return;
+      track(live().then((source) => source.retry()), (error) => log(`shared Slack app: retry failed: ${error}`));
+      if (count % followMinutes === 0) track(live().then((source) => source.sync()), (error) => log(`shared Slack app: saved thread sync failed: ${error}`));
+    },
+    done,
+  };
 }

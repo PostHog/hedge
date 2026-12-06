@@ -164,7 +164,7 @@ export async function listen(deps: SlackCommandDeps & { sharedSource: unknown })
     const tracked = work.catch(failed).finally(() => active.delete(tracked));
     active.add(tracked);
   };
-  const shared = mode === "off" ? undefined : await sharedLink({ mode, secrets: deps.secrets, env: deps.env, stateDir: deps.stateDir, slackBase: deps.slackBase, sleep: deps.sleep, every: deps.every, trigger, stop });
+  const shared = mode === "off" ? undefined : await sharedLink({ mode, secrets: deps.secrets, env: deps.env, stateDir: deps.stateDir, slackBase: deps.slackBase, sleep: deps.sleep, every: deps.every, trigger, track, stop });
   let minutes = 0;
   const minute = async () => {
     if (stop.aborted) return;
@@ -177,7 +177,9 @@ export async function listen(deps: SlackCommandDeps & { sharedSource: unknown })
       return replaced.abort();
     }
     if (pager) track(pager.check(), (error) => log(`mention pager: check failed: ${error}`));
-    if (ownAppTriggers && ++minutes % followMinutes === 0) track(syncFollowed(trigger), (error) => log(`saved thread sync failed: ${error}`));
+    minutes += 1;
+    if (ownAppTriggers && minutes % followMinutes === 0) track(syncFollowed(trigger), (error) => log(`saved thread sync failed: ${error}`));
+    shared?.minute(minutes);
     await retryPending(trigger);
   };
   const stopMinutes = deps.every(() => track(minute(), (error) => log(`retry failed: ${error}`)), 60_000);

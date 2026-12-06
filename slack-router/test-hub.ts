@@ -102,6 +102,10 @@ export class TestHub {
     this.send({ type: "ack", id });
   }
 
+  claim(id: string) {
+    this.send({ type: "claim", id });
+  }
+
   close() {
     this.socket.close();
     return this.closed;

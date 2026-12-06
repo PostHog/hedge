@@ -80,6 +80,12 @@ export function createRoutes(now: () => number, counts: Counts) {
       if (route?.socket !== socket) return;
       route.buffer = route.buffer.filter((outstanding) => outstanding.id !== id);
     },
+    claim(person: Person, socket: FrameSocket, id: string) {
+      const route = routes.get(keyOf(person));
+      if (route?.socket !== socket) return false;
+      route.buffer = route.buffer.filter((outstanding) => outstanding.id !== id);
+      return true;
+    },
     sweep() {
       for (const route of routes.values()) dropExpired(route);
     },

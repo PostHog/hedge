@@ -19,5 +19,21 @@ describe("replay", () => {
     routes.attach(person, 1, slowSocket, () => {});
     expect(sent).toEqual(["Ev000000001"]);
   });
+});
 
+describe("claims", () => {
+  test("a claim from a socket the route replaced is refused and leaves the event for the socket that holds the route", () => {
+    const now = () => Date.parse("2026-12-05T10:00:00Z");
+    const routes = createRoutes(now, createCounts(now, () => {}));
+    const replaced = { send: () => 1, close: () => {} };
+    const current = { send: () => 1, close: () => {} };
+    routes.attach(person, 1, replaced, () => {});
+    routes.deliver(person.user, frame("Ev000000001"));
+    routes.attach(person, 1, current, () => {});
+    expect(routes.claim(person, replaced, "Ev000000001")).toBe(false);
+    expect(routes.claim(person, current, "Ev000000001")).toBe(true);
+    const replayed: string[] = [];
+    routes.attach(person, 1, { send: (data: string) => (replayed.push(JSON.parse(data).id), 1), close: () => {} }, () => {});
+    expect(replayed).toEqual([]);
+  });
 });

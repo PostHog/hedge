@@ -2,7 +2,7 @@ import { confirmed, markOf, type Marked, type Paired } from "./marker.ts";
 import type { SlackApi } from "./slack.ts";
 import { admitTrigger, handleTrigger, keyOf, recordOnce, retryPending, syncFollowed, type Owner, type Trigger, type TriggerDeps } from "./trigger.ts";
 
-export type Admission = { outcome: "accepted"; work: Promise<void> } | { outcome: "ignored" | "rejected" | "duplicate" };
+export type Admission = { outcome: "accepted"; work: Promise<void> } | { outcome: "ignored" | "rejected" | "duplicate" | "unclaimed" };
 export type ShadowAdmission = { outcome: "accepted" | "ignored" | "rejected" | "duplicate" };
 type ShadowDeps = Pick<TriggerDeps, "owner" | "statePath" | "now" | "log" | "slack"> & { botId: string; captures: boolean };
 
@@ -20,11 +20,12 @@ export async function sharedSource({ botId, ...deps }: TriggerDeps & { botId: st
   const trigger: TriggerDeps = { ...deps, paired, owner: sourceOwner(deps.owner, paired, !!deps.capture) };
   return {
     trigger,
-    async admit(event: Record<string, unknown>): Promise<Admission> {
+    async admit(event: Record<string, unknown>, claim?: () => Promise<boolean>): Promise<Admission> {
       const found = markOf(event, trigger.owner, paired, trigger.now());
       if (!found) return { outcome: "ignored" };
       const shown = await confirmed(found, trigger.owner, paired, trigger.slack);
       if (!shown) return { outcome: "rejected" };
+      if (claim && !(await claim())) return { outcome: "unclaimed" };
       const marked = { ...shown, ...found };
       if (!admitTrigger(marked, trigger)) return { outcome: "duplicate" };
       return { outcome: "accepted", work: handleTrigger(marked, trigger) };
