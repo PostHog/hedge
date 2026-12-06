@@ -153,6 +153,12 @@ describe("the site build", () => {
     expect(moving.map((match) => match[2]!.match(/animation:\s*([^;]+)/)![1]!.trim())).toEqual(["bob 4s ease-in-out 1"]);
   });
 
+  test("the shipping loop changes its columns at widths in em, so a reader's larger default text gets fewer, wider columns", () => {
+    const styles = page("index.html").match(/<style>([\s\S]*?)<\/style>/)![1]!;
+    const queries = [...styles.matchAll(/@media\s*\(([^)]*)\)\s*\{((?:[^{}]*\{[^{}]*\})*)\s*\}/g)].filter((match) => /\.loop\s*\{/.test(match[2]!)).map((match) => match[1]!.trim());
+    expect(queries).toEqual(["max-width: 56.25em", "max-width: 24em"]);
+  });
+
   test("the labels and bubbles of the shipping loop may wrap, so large text never runs one over the next", () => {
     const styles = page("index.html").match(/<style>([\s\S]*?)<\/style>/)![1]!;
     const rules = [...styles.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((match) => /\.(?:loop|beat|beat-name|bubble)\b/.test(match[1]!));
