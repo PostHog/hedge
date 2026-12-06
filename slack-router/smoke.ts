@@ -56,7 +56,7 @@ async function listeningLine(container: string) {
   return text.split("\n")[0] ?? "";
 }
 
-const runtimeModules = ["counts.ts", "credential.ts", "events.ts", "hub-connection.ts", "main.ts", "page.ts", "pairing.ts", "router.ts", "routes.ts", "scopes.ts", "seal.ts", "slack-api.ts", "slack-signature.ts", "slack-text.ts", "source-limit.ts", "store.ts", "wire.ts", "words.ts", "writes.ts"];
+const runtimeModules = ["counts.ts", "credential.ts", "events.ts", "home.ts", "hub-connection.ts", "main.ts", "page.ts", "pairing.ts", "router.ts", "routes.ts", "scopes.ts", "seal.ts", "slack-api.ts", "slack-signature.ts", "slack-text.ts", "source-limit.ts", "store.ts", "wire.ts", "words.ts", "writes.ts"];
 
 const environment = Object.keys(settings).flatMap((name) => ["--env", name]);
 const container = await docker("run", "--detach", "--network", "host", ...environment, image);
@@ -72,6 +72,8 @@ try {
   checks.push([`a signed url_verification gets its challenge back: ${verified.status}`, verified.status === 200 && (await verified.json()).challenge === challenge]);
   const unsigned = await slack.post(verification, {});
   checks.push([`an unsigned request gets 401: ${unsigned.status}`, unsigned.status === 401]);
+  const click = await slack.interactUnsigned({ type: "block_actions" });
+  checks.push([`an unsigned click on /slack/interactions gets 401: ${click.status}`, click.status === 401]);
   const shipped = (await docker("exec", container, "find", "/app", "-mindepth", "1", "-printf", "%y %P\\n")).split("\n").sort();
   checks.push([`the image holds the router's runtime modules as plain files and nothing else: ${shipped.join(", ")}`, JSON.stringify(shipped) === JSON.stringify(runtimeModules.map((name) => `f ${name}`))]);
   const uid = (await docker("exec", container, "cat", "/proc/1/status")).match(/^Uid:\s+(\d+)/m)?.[1];

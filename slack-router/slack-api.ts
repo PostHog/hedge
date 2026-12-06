@@ -18,7 +18,7 @@ export function slackBot(token: string, apiBase = slackApiBase): SlackCall {
     }
     if (response.status === 429) return { ok: false, error: "ratelimited", retryAfter: response.headers.get("retry-after") ?? undefined };
     const body: unknown = await response.json().catch(() => undefined);
-    if (response.status >= 500 || !isRecord(body)) return { ok: false, error: "ambiguous" };
+    if (response.status >= 500 || !isRecord(body) || typeof body.ok !== "boolean") return { ok: false, error: "ambiguous" };
     if (response.ok && body.ok === true) return { ok: true, body };
     return { ok: false, error: typeof body.error === "string" ? body.error : "unknown_error" };
   };

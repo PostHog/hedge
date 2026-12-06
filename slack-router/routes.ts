@@ -56,7 +56,7 @@ export function createRoutes(now: () => number, counts: Counts, highestStoredGen
     attach(person: Person, generation: number, socket: FrameSocket, greet: () => void): "attached" | "superseded" | "doubted" {
       const route = routeOf(person);
       if (generation < route.generation) return "superseded";
-      if ([...route.doubts].some((doubt) => generation < doubt.generation)) return "doubted";
+      if ([...route.doubts, ...route.fences].some((newer) => generation < newer.generation)) return "doubted";
       raise(route, generation);
       const previous = route.socket;
       route.socket = socket;
@@ -117,6 +117,11 @@ export function createRoutes(now: () => number, counts: Counts, highestStoredGen
       return true;
     },
     isActive: (person: Person, socket: FrameSocket) => routes.get(keyOf(person))?.socket === socket,
+    isConnected: (person: Person) => routes.get(keyOf(person))?.socket !== undefined,
+    takesEventsFor(person: Person) {
+      const route = routes.get(keyOf(person));
+      return route !== undefined && takesEvents(route);
+    },
     ack(person: Person, socket: FrameSocket, id: string) {
       const route = routes.get(keyOf(person));
       if (route?.socket !== socket || isFenced(route)) return;
