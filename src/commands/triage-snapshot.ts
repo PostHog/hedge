@@ -27,7 +27,7 @@ const answeredHedgePrompt = (line: string) => hedgePrompts.some((prompt) => line
 const withoutHedgePrompts = (log: string) => log.split("\n").map((line) => (answeredHedgePrompt(line) ? "" : line)).join("\n");
 const codexRefreshEndpoint = /(?<=^  (?:Codex is signed in, but its test request failed|Codex's test request failed): Failed to refresh token: error sending request for url \()https:\/\/auth\.openai\.com\/oauth\/token(?=\)[.:,]?(?:\s|$))/gm;
 const wholeWord = (repo: string) => new RegExp(`(?<=^|\\s)${escape(repo)}(?=[.,;:!?'"\`)\\]}>]*(?:\\s|$))`, "gi");
-const githubOrigin = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+)\/([\w.-]+?)(?:\.git)?$/;
+const setupOrigin = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\.git$/;
 
 const trim = (part: string) => part.replace(/(?<![.,;:!?'"`)\]}>])[.,;:!?'"`)\]}>]+$/, "").replace(/\.git$/i, "");
 
@@ -91,7 +91,7 @@ export async function readSnapshot(home: string, engineRoot: string, env: Record
 }
 
 export function defaultProfileRepo(origin: string | undefined) {
-  const [, owner, name] = origin?.match(githubOrigin) ?? [];
+  const [, owner, name] = origin?.match(setupOrigin) ?? [];
   return owner && name?.toLowerCase() === profileRepoName(owner) ? `${owner}/${name}` : undefined;
 }
 

@@ -1475,9 +1475,9 @@ describe("a newcomer on Hedge's defaults whose setup made a profile, answered it
     }
   });
 
-  test("refuses the public route when the profile checkout's origin is not on github.com, not Hedge's default profile repo, only an enclosing checkout's, only a Git hook's repository's, only a rewritten URL, one of two fetch URLs, or gone with an origin in the global Git config", async () => {
+  test("refuses the public route when the profile checkout's origin is not the HTTPS GitHub URL setup clones, not Hedge's default profile repo, only an enclosing checkout's, only a Git hook's repository's, only a rewritten URL, one of two fetch URLs, or gone with an origin in the global Git config", async () => {
     const { home, profileDir } = await setUp();
-    for (const origin of ["https://notgithub.com/nora/nora-hedge.git", "https://git.example.org/github.com/nora/nora-hedge.git", "https://github.com/nora/nora-hedge/"]) {
+    for (const origin of ["https://notgithub.com/nora/nora-hedge.git", "https://git.example.org/github.com/nora/nora-hedge.git", "https://github.com/nora/nora-hedge/", "https://github.com/nora/nora-hedge", "git@github.com:nora/nora-hedge.git", "ssh://git@github.com/nora/nora-hedge.git", "https://github.com/nora/nora-hedge.git.git"]) {
       git(profileDir, "remote", "set-url", "origin", origin);
       const result = await triageOn(home, ["--send"], [], {}, undefined, undefined, realOrigin);
       expect({ origin, opened: result.opened.length, refused: result.output.includes(refusal) }).toEqual({ origin, opened: 0, refused: true });
