@@ -561,8 +561,9 @@ describe("chunked audits", () => {
       expect(result.findings).toContainEqual(findingOne);
       expect(result.findings).toContainEqual(findingThree);
     }
+    const syntheses = seen.slice(2);
     for (const call of seen) expect(Buffer.byteLength(call.prompt) + Buffer.byteLength(call.systemPrompt)).toBeLessThanOrEqual(150 * 1024);
-    for (const text of ["one:", "two:", "three:", "+line 0 &lt;&amp;&gt;", "+line 1199 &lt;&amp;&gt;"]) expect(seen.some((call) => call.prompt.includes(text))).toBe(true);
+    for (const text of ["one:", "two:", "three:", "+line 0 &lt;&amp;&gt;", "+line 1199 &lt;&amp;&gt;"]) expect(syntheses.some((call) => call.prompt.includes(text))).toBe(true);
   });
 
   test("stops synthesis at the 24-call ceiling and returns incomplete", async () => {

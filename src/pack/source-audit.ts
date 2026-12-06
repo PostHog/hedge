@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, rmSync, writeSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { loopbackBypass } from "../adapters/provider-config/proxy-route.ts";
@@ -272,56 +271,41 @@ async function runInPrivateRoot(env: Env, settings: ClaudeSettings, launch: (set
     if (signal.aborted) {
       result = { incomplete: stopReason(signal, timeoutMs) };
     } else {
-      root = await mkdtemp(join(env.TMPDIR || tmpdir(), "hedge-source-audit-"));
-      if (interrupted) {
-        result = { incomplete: interruptReason(interrupted, interruptCleanupFailed) };
-      } else {
-        const cwd = join(root, "work");
-        await mkdir(cwd, { mode: 0o700 });
-        const settingsFile = settings.apiKeyHelper === undefined ? undefined : join(root, "settings.json");
-        if (settingsFile) await writeFile(settingsFile, JSON.stringify({ apiKeyHelper: settings.apiKeyHelper }), { mode: 0o600, flag: "wx" });
-        const { argv, env: childEnv, stdin } = launch(settingsFile);
-        if (interrupted) {
-          result = { incomplete: interruptReason(interrupted, interruptCleanupFailed) };
-        } else if (signal.aborted) {
-          result = { incomplete: stopReason(signal, timeoutMs) };
-        } else {
-          const child = Bun.spawn(argv, { cwd, env: childEnv, stdin: Buffer.from(stdin), stdout: "pipe", stderr: "ignore", detached: true });
-          let settled = false;
-          const killGroup = () => {
-            if (settled) return;
-            settled = true;
-            try { process.kill(-child.pid, "SIGKILL"); } catch {}
-          };
-          killChild = killGroup;
-          let stop = () => {};
-          const stopped = new Promise<Incomplete>((resolve) => {
-            stop = () => {
-              killGroup();
-              resolve({ incomplete: stopReason(signal, timeoutMs) });
-            };
-            resolveInterrupt = resolve;
-          });
-          if (interrupted) {
-            killGroup();
-            result = { incomplete: interruptReason(interrupted, interruptCleanupFailed) };
-          } else {
-            if (signal.aborted) stop(); else signal.addEventListener("abort", stop, { once: true });
-            try {
-              const finished = Promise.all([readBounded(child.stdout, maxStdoutBytes, killGroup), child.exited]).then(([stdout, code]): Ran => {
-                settled = true;
-                return stdout === undefined ? { incomplete: `the auditor output exceeded ${maxStdoutBytes / 1024} KiB` } : { stdout, code };
-              });
-              const ran = await Promise.race([finished, stopped]);
-              result = signal.aborted ? { incomplete: stopReason(signal, timeoutMs) } : ran;
-            } finally {
-              settled = true;
-              killChild = () => {};
-              resolveInterrupt = () => {};
-              signal.removeEventListener("abort", stop);
-            }
-          }
-        }
+      root = mkdtempSync(join(env.TMPDIR || tmpdir(), "hedge-source-audit-"));
+      const cwd = join(root, "work");
+      mkdirSync(cwd, { mode: 0o700 });
+      const settingsFile = settings.apiKeyHelper === undefined ? undefined : join(root, "settings.json");
+      if (settingsFile) writeFileSync(settingsFile, JSON.stringify({ apiKeyHelper: settings.apiKeyHelper }), { mode: 0o600, flag: "wx" });
+      const { argv, env: childEnv, stdin } = launch(settingsFile);
+      const child = Bun.spawn(argv, { cwd, env: childEnv, stdin: Buffer.from(stdin), stdout: "pipe", stderr: "ignore", detached: true });
+      let settled = false;
+      const killGroup = () => {
+        if (settled) return;
+        settled = true;
+        try { process.kill(-child.pid, "SIGKILL"); } catch {}
+      };
+      killChild = killGroup;
+      let stop = () => {};
+      const stopped = new Promise<Incomplete>((resolve) => {
+        stop = () => {
+          killGroup();
+          resolve({ incomplete: stopReason(signal, timeoutMs) });
+        };
+        resolveInterrupt = resolve;
+      });
+      if (signal.aborted) stop(); else signal.addEventListener("abort", stop, { once: true });
+      try {
+        const finished = Promise.all([readBounded(child.stdout, maxStdoutBytes, killGroup), child.exited]).then(([stdout, code]): Ran => {
+          settled = true;
+          return stdout === undefined ? { incomplete: `the auditor output exceeded ${maxStdoutBytes / 1024} KiB` } : { stdout, code };
+        });
+        const ran = await Promise.race([finished, stopped]);
+        result = signal.aborted ? { incomplete: stopReason(signal, timeoutMs) } : ran;
+      } finally {
+        settled = true;
+        killChild = () => {};
+        resolveInterrupt = () => {};
+        signal.removeEventListener("abort", stop);
       }
     }
   } catch (error) {
@@ -331,13 +315,8 @@ async function runInPrivateRoot(env: Env, settings: ClaudeSettings, launch: (set
   }
   try {
     if (root) {
-      try {
-        await rm(root, { recursive: true, force: true });
-        root = undefined;
-        interruptCleanupFailed = false;
-      } catch {
-        return { incomplete: "could not remove the temporary audit directory" };
-      }
+      if (!removeRootSync()) return { incomplete: "could not remove the temporary audit directory" };
+      interruptCleanupFailed = false;
     }
   } finally {
     process.off("SIGINT", onSigint);
