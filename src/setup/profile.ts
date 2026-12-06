@@ -80,6 +80,7 @@ function github(machine: Machine) {
     throw new Error(`could not look up ${repo}: ${lastLine(view.output)}`);
   };
   const exists = async (repo: string) => (await visibility(repo)) !== undefined;
+  const canPush = async (repo: string) => ["ADMIN", "MAINTAIN", "WRITE"].includes(await gh("repo", "view", repo, "--json", "viewerPermission", "--jq", ".viewerPermission"));
   const holdsProfile = async (repo: string) => {
     for (const name of [profileFileName, legacyProfileFileName]) {
       const file = await machine.exec(["gh", "api", `repos/${repo}/contents/${name}`, "--jq", 'if type == "object" then .type else "dir" end']);
@@ -88,7 +89,7 @@ function github(machine: Machine) {
     }
     return false;
   };
-  return { gh, exists, visibility, holdsProfile, login: () => gh("api", "user", "--jq", ".login") };
+  return { gh, exists, visibility, holdsProfile, canPush, login: () => gh("api", "user", "--jq", ".login") };
 }
 
 const kinds = {
@@ -312,7 +313,7 @@ async function adoptProfile({ terminal, machine, home, adopted }: ProfileContext
   throw new Stopped();
 }
 
-function refuseLinks(dir: string, repo: string) {
+export function refuseLinks(dir: string, repo: string) {
   const linked = [profileFileName, legacyProfileFileName, ...startFileNames].find((name) => lstatSync(join(dir, name), { throwIfNoEntry: false })?.isSymbolicLink());
   if (linked) throw new Error(`${repo} holds ${linked} as a link. Hedge writes that file, so it takes no link there. Replace the link with a file, then run hedge setup again.`);
 }
@@ -425,7 +426,7 @@ const isOwnerAndName = (text: string) => /^(?=[^/]{1,39}\/)[A-Za-z0-9](?:-?[A-Za
 
 type PickedProfile = { profile: string | undefined; existing: boolean };
 
-async function confirm({ terminal, nonInteractive }: ProfileContext, proposed: string | undefined, others: string[], org: string | undefined, { visibility, holdsProfile }: Pick<ReturnType<typeof github>, "visibility" | "holdsProfile">, sharesMemory: boolean, ownAccountOnly: boolean, shareOrg?: string): Promise<PickedProfile> {
+async function confirm({ terminal, nonInteractive }: ProfileContext, proposed: string | undefined, others: string[], org: string | undefined, { visibility, holdsProfile, canPush }: Pick<ReturnType<typeof github>, "visibility" | "holdsProfile" | "canPush">, sharesMemory: boolean, ownAccountOnly: boolean, shareOrg?: string): Promise<PickedProfile> {
   if ((!proposed && !others.length && !shareOrg) || nonInteractive) return { profile: proposed, existing: false };
   let profile = proposed;
   let existing = false;
@@ -460,6 +461,7 @@ async function confirm({ terminal, nonInteractive }: ProfileContext, proposed: s
       else if (seen === undefined) terminal.print(`  ${reply} does not exist, or you cannot read it. Type the owner/name of a profile repo that exists, or a name for a new repo, or press ↵ for ${profile}.`);
       else if (!isPrivate(seen)) terminal.print(`  ${reply} is not private. Make it private, or type another name, or press ↵ for ${profile}.`);
       else if (!(await holdsProfile(reply))) terminal.print(`  ${reply} holds no hedge.json, so it is not a Hedge profile. Type the owner/name of a profile repo, or a name for a new repo, or press ↵ for ${profile}.`);
+      else if (!(await canPush(reply))) terminal.print(`  You can read ${reply} but not push to it, and Hedge saves your answers there. Ask for write access, or type another name, or press ↵ for ${profile}.`);
       else (profile = reply), (existing = true), show();
       continue;
     }

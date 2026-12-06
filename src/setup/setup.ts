@@ -13,7 +13,7 @@ import { devboxQuestion, devboxSteps, hubSteps, overSsh, profileForBox, type Dev
 import { preflight } from "./preflight.ts";
 import { doneScreen, finalCheck, firstPrompt, repoName, runsByItself } from "./done.ts";
 import { readTimings, usableSeconds } from "../commands/triage-record.ts";
-import { existingProfile, fetchOrigin, profileSteps, saveSettings, takeFetched } from "./profile.ts";
+import { existingProfile, fetchOrigin, profileSteps, refuseLinks, saveSettings, takeFetched } from "./profile.ts";
 import { runSteps, type Step } from "./runner.ts";
 import { chatgptSignIn, claudeSignIn, githubSignIn, memberSources } from "./signins.ts";
 import { Stopped, type Terminal } from "./terminal.ts";
@@ -42,6 +42,8 @@ const answersChanged = ["profile", "apply", "apply-codex", "check"];
 
 const askedAgain = ["packs", "plans", "setting"];
 
+const isAskedAgain = (id: string) => askedAgain.some((step) => id === step || id.startsWith(`${step}:`));
+
 const checked = (done: string[] = []) => done.some((id) => id === "check" || id.startsWith("check:"));
 
 export const sourceCache = (home: string) => join(home, ".local", "share", "hedge", "sources");
@@ -54,10 +56,15 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const machine: KnownMachine = thisMachine(await loadMachine(options.home), options.platform, options.env ?? process.env);
   const unfinished = Boolean(machine.setup?.done.length) && !checked(machine.setup?.done);
   const box: Machine = { ...realMachine, ...options.machine };
-  if (machine.profileDir) await fastForward(box, options.home, machine.profileDir, terminal.print);
+  if (machine.profileDir) {
+    await fastForward(box, options.home, machine.profileDir, terminal.print);
+    refuseLinks(machine.profileDir, `Your profile in ${machine.profileDir}`);
+  }
   const progress = { done: machine.setup?.done ?? [], draft: machine.profileDir ? profileDraft(await loadProfile(machine.profileDir)) : withInferred(machine.setup ?? { done: [] }) };
   const catalog = await loadCatalog(options.engineRoot, teamRefs(progress.draft), options.home);
-  const remember = () => saveMachine(options.home, { ...machine, setup: machine.profileDir ? { done: progress.done } : { done: progress.done, ...withoutInferred(progress.draft) } });
+  const doneAtStart = [...progress.done];
+  const kept = () => (machine.profileDir ? progress.done.filter((id) => progress.done.includes("profile") || doneAtStart.includes(id) || !isAskedAgain(id)) : progress.done);
+  const remember = () => saveMachine(options.home, { ...machine, setup: machine.profileDir ? { done: kept() } : { done: progress.done, ...withoutInferred(progress.draft) } });
   const fetchTeam = (ref: SourceRef) => (options.fetchSource ?? fetchSource)(ref, sourceCache(options.home));
   if (progress.done.includes("github")) {
     catalog.teamsKnown = true;
@@ -148,7 +155,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     },
     async adopted(dir) {
       machine.profileDir = dir;
-      progress.done = progress.done.filter((id) => !askedAgain.some((step) => id === step || id.startsWith(`${step}:`)));
+      progress.done = progress.done.filter((id) => !isAskedAgain(id));
       await remember();
     },
   });
@@ -259,7 +266,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       return 2;
     }
     if (!(error instanceof Stopped)) throw error;
-    const next = steps().find((step) => !progress.done.includes(step.id));
+    const next = steps().find((step) => !kept().includes(step.id));
     terminal.print("");
     terminal.print(`Stopped. Run hedge setup again to pick up${next ? ` at ${next.title}` : ""}.`);
     return 130;

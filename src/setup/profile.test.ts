@@ -798,6 +798,25 @@ describe("hedge setup with a profile repo typed as owner/name", () => {
     expect((await pushedAnswers(home, "team-org/hedge-profile")).settings).toEqual({ "orchestration.digestProject": "~/code/app" });
   });
 
+  test("on a devbox, the next run asks again a setting an earlier run answered before a later run picked the profile", async () => {
+    const home = temp.make("home-");
+    mkdirSync(join(home, ".config/hedge"), { recursive: true });
+    writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "devbox" }) + "\n");
+    await seededRepo(home, "team-org/hedge-profile", { workflows: { "pr-digest": true } });
+    const answered = await hedgeSetup(home, ["--preset", "everyday", "--plan", "claude", "--workflows", "pr-digest=on"], ["", "~/code/first"]);
+    expect(answered.code).toBe(130);
+    expect(answered.output).toContain("? Which T3 project does the PR digest run in?");
+
+    const picked = await hedgeSetup(home, [], ["team-org/hedge-profile", ""]);
+    expect(picked.code).toBe(130);
+    expect(machineFile(home).profileDir).toBe(profilePath(home));
+
+    const next = await hedgeSetup(home, [], ["", "", "~/code/app"]);
+
+    expect(next.code).toBe(0);
+    expect((await pushedAnswers(home, "team-org/hedge-profile")).settings).toEqual({ "orchestration.digestProject": "~/code/app" });
+  });
+
   test("the next run takes the answers another machine pushed after the clone", async () => {
     const home = temp.make("home-");
     await seededRepo(home, "team-org/hedge-profile", { settings: { "pull-requests.reviewCeiling": 3 } });
@@ -931,9 +950,56 @@ describe("hedge setup with a profile repo typed as owner/name", () => {
     const next = await hedgeSetup(home, ["--non-interactive"]);
 
     expect(next.code).toBe(1);
-    expect(next.output).toContain("hedge: team-org/hedge-profile holds README.md as a link.");
+    expect(next.output).toContain(`hedge: Your profile in ${profilePath(home)} holds README.md as a link.`);
     expect(existsSync(outside(home))).toBe(false);
     expect(await remoteLog(home, "team-org/hedge-profile")).toBe("Change it elsewhere\nMy profile");
+  });
+
+  test("the next run stops on a hedge.json that turns into a link after the clone, before it reads through it", async () => {
+    const home = temp.make("home-");
+    await seededRepo(home, "team-org/hedge-profile");
+    await adopt(home, "team-org/hedge-profile");
+    await pushedBySomeoneElse(home, "team-org/hedge-profile", (clone) => (rmSync(join(clone, "hedge.json")), symlinkSync("../../outside-the-profile", join(clone, "hedge.json"))));
+    mkdirSync(join(outside(home), ".."), { recursive: true });
+    writeFileSync(outside(home), "not a profile\n");
+
+    const next = await hedgeSetup(home, ["--non-interactive"]);
+
+    expect(next.code).toBe(1);
+    expect(next.output).toContain(`hedge: Your profile in ${profilePath(home)} holds hedge.json as a link.`);
+    expect(readFileSync(outside(home), "utf8")).toBe("not a profile\n");
+  });
+
+  test("a next run that stops before it saves to the typed profile asks its questions again the run after", async () => {
+    const home = temp.make("home-");
+    mkdirSync(join(home, ".config/hedge"), { recursive: true });
+    writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "devbox" }) + "\n");
+    await seededRepo(home, "team-org/hedge-profile", { workflows: { "pr-digest": true } });
+    await adopt(home, "team-org/hedge-profile");
+    const refusing = join(githubRepo(home, "team-org/hedge-profile"), "hooks/pre-receive");
+    writeFileSync(refusing, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+
+    const refused = await hedgeSetup(home, [], ["", "", "~/code/lost"]);
+    expect(refused.code).toBe(1);
+    rmSync(refusing);
+
+    const next = await hedgeSetup(home, [], ["", "", "~/code/app"]);
+
+    expect(next.code).toBe(0);
+    expect(next.output).toContain("? Which T3 project does the PR digest run in?");
+    expect((await pushedAnswers(home, "team-org/hedge-profile")).settings).toEqual({ "orchestration.digestProject": "~/code/app" });
+  });
+
+  test("refuses a profile repo it can read but not push to, and asks again", async () => {
+    const home = temp.make("home-");
+    await seededRepo(home, "team-org/read-only");
+    await seededRepo(home, "team-org/hedge-profile");
+
+    const result = await hedgeSetup(home, starter, ["", "team-org/read-only", "team-org/hedge-profile", ""], fakeMachine(home, {}, { readOnlyRepos: ["team-org/read-only"] }));
+
+    expect(result.code).toBe(130);
+    expect(result.output).toContain("  You can read team-org/read-only but not push to it, and Hedge saves your answers there. Ask for write access, or type another name, or press ↵ for nora/nora-hedge.");
+    expect(git(profilePath(home), "config", "--get", "remote.origin.url")).toBe("https://github.com/team-org/hedge-profile.git");
   });
 
   test.each([
