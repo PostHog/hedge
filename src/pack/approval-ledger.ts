@@ -311,10 +311,6 @@ export async function listApprovals(home: string, options: LedgerOptions = {}): 
   return [...(await readAuthoritative(home, options)).values()].flatMap((source) => [...source.approvals.values()]);
 }
 
-export async function readLocalApprovalCache(home: string, options: LedgerOptions = {}): Promise<FoldedApprovals> {
-  return options.hub ? new Map() : foldText(await lockedRead(home, options));
-}
-
 export async function appendApproval(home: string, input: ApprovalInput, expectedEpoch: number, options: LedgerOptions = {}): Promise<ApprovalRow> {
   return (await append(home, { type: "approve", input, expectedEpoch }, options)) as ApprovalRow;
 }

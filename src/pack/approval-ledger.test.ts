@@ -18,7 +18,6 @@ import {
   listApprovals,
   lookupApproval,
   parseApprovalLedger,
-  readLocalApprovalCache,
   StaleEpochError,
   type ApprovalInput,
   type LedgerOptions,
@@ -145,7 +144,6 @@ describe("the local approvals ledger", () => {
     symlinkSync(elsewhere, join(home, ".local/state"));
     await expect(appendApproval(home, input(), 0, local())).rejects.toThrow("Parent is not a real directory");
     await expect(lookupApproval(home, repoKey, sha, local())).rejects.toThrow("Parent is not a real directory");
-    await expect(readLocalApprovalCache(home)).rejects.toThrow("Parent is not a real directory");
     expect(existsSync(join(elsewhere, "hedge/approved-sources.jsonl"))).toBe(false);
 
     const linked = temp.make("home-");
@@ -163,7 +161,6 @@ describe("the local approvals ledger", () => {
     mkdirSync(join(home, ".local/state/hedge"), { recursive: true });
     symlinkSync(join(elsewhere, "made.lock"), lockFile(home));
     await expect(lookupApproval(home, repoKey, sha, local())).rejects.toThrow();
-    await expect(readLocalApprovalCache(home)).rejects.toThrow();
     expect(existsSync(join(elsewhere, "made.lock"))).toBe(false);
   });
 
@@ -309,15 +306,6 @@ describe("the approvals ledger on a hub", () => {
       expect(error).toBeInstanceOf(HubLedgerError);
       expect(error).not.toBeInstanceOf(HubUnreachableError);
     }
-  });
-
-  test("a node with a hub serves no offline approval, not even one it kept alone", async () => {
-    const { hub, node, options } = setup();
-    await appendApproval(node, input(), 0, local());
-    await appendApproval(node, input(), 0, options);
-    hub.down = true;
-    expect((await readLocalApprovalCache(node, options)).size).toBe(0);
-    expect((await readLocalApprovalCache(node)).get(repoKey)?.approvals.has(sha)).toBe(true);
   });
 
   test.each([
