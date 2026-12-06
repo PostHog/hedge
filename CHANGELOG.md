@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+### A profile save stops when another machine changed what the command read
+
+- A command that saves the profile pulls first, and stops when the pull
+  changed a key it saves. A command can now also name the profile it read
+  and the keys and settings it decided on. The save then stops when the
+  pulled profile differs from that profile in one of them, also when another
+  pull on this machine took the change first. It saves nothing and says to
+  run the command again. The save also stops when the pulled profile does
+  not load, or when another machine removed it.
+- `hedge packs --add memory` decides on the settings `memory.repo` and
+  `context.repo` that it read to pick the memory repo, and on none that the
+  command line sets. `hedge devbox remove` decides on `hub`. When its save
+  fails after T3 Code here unlinked the host, it says so.
+- `hedge devbox add` reads the hub from the profile after its save, so it
+  tells the hub that another machine named while it ran. It saves nothing
+  when the pulled profile does not load.
+- A save finds the profile file again after its pull. When another machine
+  renamed `fleet.json` to `hedge.json`, the save writes `hedge.json`, keeps
+  what the other machine changed, such as `systems`, and does not make
+  `fleet.json` again.
+
 ### A Mac beside a hub uses the hub's model proxy, with no fallback
 
 - While own-account balancing is on, Claude Code and Codex on a Mac member

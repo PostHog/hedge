@@ -38,7 +38,9 @@ export async function packsCommand(args: string[], context: ChangeContext): Prom
       if (isOn && (!wasOn || flags.workflows[workflow.id] === true)) context.print(`Before you use ${workflow.name}: ${workflow.risk}`);
     }
   }
-  if (flags.add.includes("memory") && packs.includes("memory")) {
+  const addsMemory = flags.add.includes("memory") && packs.includes("memory");
+  const readSettings = addsMemory ? savedMemoryKeysRead(context.profile.settings, settings) : [];
+  if (addsMemory) {
     const { named, kind } = namedMemory({ ...context.profile.settings, ...settings });
     const existing = await memoryRepo(context.machine, named, undefined, kind);
     if (existing) {
@@ -61,7 +63,17 @@ export async function packsCommand(args: string[], context: ChangeContext): Prom
     const state = after.find((workflow) => workflow.id === id);
     if (on && state && !state.active && state.reason) context.print(`${id} is on in your profile, but stays off: ${state.reason}.`);
   }
-  return saveAndApply(context, { packs, workflows, settings }, "your packs");
+  return saveAndApply(context, { packs, workflows, settings }, "your packs", readSettings);
+}
+
+function savedMemoryKeysRead(saved: Record<string, unknown>, given: Record<string, unknown>) {
+  const read: string[] = [];
+  for (const key of ["memory.repo", "context.repo"]) {
+    if (given[key] !== undefined) return read;
+    read.push(key);
+    if (saved[key] !== undefined) return read;
+  }
+  return read;
 }
 
 function affectedWorkflows(plan: Plan, steps: Array<Owned<HumanStep>>): Set<string> {
