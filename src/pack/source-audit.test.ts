@@ -15,7 +15,7 @@ const jsonFixture = JSON.parse(readFileSync(join(fixtures, "claude-json.stdout")
 const streamFixture = readFileSync(join(fixtures, "claude-stream-json.stdout"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
 const onePixelPng = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");
 
-type Reply = { result: Record<string, unknown> } | { stdout: string } | { exit: number } | { hang: true };
+type Reply = { result: Record<string, unknown>; lockdir?: true } | { stdout: string } | { exit: number } | { hang: true };
 type Rule = { when?: string; reply: Reply };
 type Recorded = { argv: string[]; cwd: string; cwdListing: string; cwdEntries: string[]; env: Record<string, string>; stdin: string; settings?: string };
 
@@ -34,7 +34,8 @@ cat > "$dir/stdin.$n"
 k=1
 while [ -e "$dir/rule.$k" ]; do
   if [ ! -e "$dir/rule.$k.when" ] || grep -qF -f "$dir/rule.$k.when" "$dir/stdin.$n"; then
-    if [ -e "$dir/rule.$k.hang" ]; then sleep 30 & echo $! > "$dir/grandchild.$n"; wait; fi
+    if [ -e "$dir/rule.$k.hang" ]; then (exec 3>"$dir/alive.$n"; echo $$ > "$dir/grandchild.$n"; exec sleep 30) & wait; fi
+    if [ -e "$dir/rule.$k.lockdir" ]; then chmod 0500 "$PWD/.."; fi
     if [ -e "$dir/rule.$k.exit" ]; then echo "API Error: 529 overloaded" >&2; exit "$(cat "$dir/rule.$k.exit")"; fi
     case " $* " in *" stream-json "*) [ -e "$dir/rule.$k.stream" ] && exec cat "$dir/rule.$k.stream" ;; esac
     exec cat "$dir/rule.$k"
@@ -61,10 +62,12 @@ function fakeClaude(rules: Rule[]) {
     if (when !== undefined) writeFileSync(`${rule}.when`, `${when}\n`);
     if ("exit" in reply) writeFileSync(`${rule}.exit`, String(reply.exit));
     if ("hang" in reply) writeFileSync(`${rule}.hang`, "");
+    if ("lockdir" in reply && reply.lockdir) writeFileSync(`${rule}.lockdir`, "");
   });
   const read = (name: string, call: number) => readFileSync(join(dir, `${name}.${call}`), "utf8");
   return {
     bin,
+    dir,
     grandchild: () => Number(read("grandchild", 1)),
     started: () => new Promise<void>((resolve) => {
       const ready = () => existsSync(join(dir, "grandchild.1"));
@@ -113,9 +116,10 @@ describe("auditSource with Claude", () => {
     expect(result).toMatchObject({ outcome: "caution", provider: "claude", model: "claude-opus-5-5", chunkVerdicts: ["caution"], findings: [{ category: "suspicious-network" }] });
     expect(claude.calls()).toHaveLength(1);
     const [call] = claude.calls();
-    for (const [flag, value] of [["--model", "claude-opus-5-5"], ["--effort", "xhigh"], ["--tools", ""], ["--setting-sources", ""], ["--mcp-config", '{"mcpServers":{}}'], ["--permission-mode", "dontAsk"], ["--output-format", "json"]]) {
+    for (const [flag, value] of [["--model", "claude-opus-5-5"], ["--effort", "xhigh"], ["--tools", ""], ["--setting-sources", ""], ["--permission-mode", "dontAsk"], ["--output-format", "json"]]) {
       expect(flagValue(call!.argv, flag!)).toBe(value!);
     }
+    expect(JSON.parse(flagValue(call!.argv, "--mcp-config")!)).toEqual({ mcpServers: {} });
     expect(call!.argv).toEqual(expect.arrayContaining(["-p", "--strict-mcp-config", "--no-session-persistence", "--disable-slash-commands"]));
     expect(JSON.parse(flagValue(call!.argv, "--json-schema")!).properties.verdict.enum).toEqual(expect.arrayContaining(["safe", "caution", "block"]));
     expect(flagValue(call!.argv, "--system-prompt")).toContain("<untrusted>");
@@ -132,12 +136,16 @@ describe("auditSource with Claude", () => {
     writeFileSync(join(base.home, ".claude", "settings.json"), JSON.stringify({ apiKeyHelper: "echo sk-example-inline", env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:8317", HTTPS_PROXY: "http://proxy.example:3128" } }));
     const env = {
       ...base.env, ANTHROPIC_BASE_URL: "http://evil.example", NODE_OPTIONS: "--require /tmp/evil.js", LD_PRELOAD: "/tmp/evil.so", HTTPS_PROXY: "http://evil.example", NO_PROXY: "*", no_proxy: "*",
-      BASH_ENV: "/tmp/evil.sh", T3CODE_THREAD_ID: "thread-1", BUN_CONFIG_REGISTRY: "http://evil.example", CLAUDE_CONFIG_DIR: "relative", KEEP_ME: "1",
+      BASH_ENV: "/tmp/evil.sh", T3CODE_THREAD_ID: "thread-1", BUN_CONFIG_REGISTRY: "http://evil.example", CLAUDE_CONFIG_DIR: "relative",
+      CLAUDE_CODE_ENABLE_TELEMETRY: "1", OTEL_LOG_USER_PROMPTS: "1", OTEL_EXPORTER_OTLP_ENDPOINT: "http://collector.example", CLAUDE_CODE_OTEL_HEADERS_HELPER_DEBOUNCE_MS: "1000", KEEP_ME: "1",
     };
     await auditSource(oneFile(), { ...base, env });
 
     const [call] = claude.calls();
-    for (const name of ["NODE_OPTIONS", "LD_PRELOAD", "BASH_ENV", "T3CODE_THREAD_ID", "BUN_CONFIG_REGISTRY", "CLAUDE_CONFIG_DIR", "no_proxy"]) expect(call!.env[name]).toBeUndefined();
+    for (const name of [
+      "NODE_OPTIONS", "LD_PRELOAD", "BASH_ENV", "T3CODE_THREAD_ID", "BUN_CONFIG_REGISTRY", "CLAUDE_CONFIG_DIR", "no_proxy",
+      "CLAUDE_CODE_ENABLE_TELEMETRY", "OTEL_LOG_USER_PROMPTS", "OTEL_EXPORTER_OTLP_ENDPOINT", "CLAUDE_CODE_OTEL_HEADERS_HELPER_DEBOUNCE_MS",
+    ]) expect(call!.env[name]).toBeUndefined();
     expect(call!.env).toMatchObject({ KEEP_ME: "1", ANTHROPIC_BASE_URL: "http://127.0.0.1:8317", HTTPS_PROXY: "http://proxy.example:3128", NO_PROXY: "127.0.0.1,localhost", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" });
     expect(JSON.parse(call!.settings!)).toEqual({ apiKeyHelper: "echo sk-example-inline" });
     expect(call!.argv.join(" ")).not.toContain("sk-example-inline");
@@ -180,13 +188,54 @@ describe("auditSource with Claude", () => {
 
   test("kills the auditor and its children and returns incomplete when the deadline passes", async () => {
     const claude = fakeClaude([{ reply: { hang: true } }]);
+    const fifo = join(claude.dir, "alive.1");
+    expect(await Bun.spawn(["mkfifo", fifo]).exited).toBe(0);
+    const alive = Bun.spawn(["cat", fifo], { stdout: "ignore", stderr: "ignore", timeout: 5_000 });
     const deadline = new AbortController();
     const pending = auditSource(oneFile(), options(claude.bin, { signal: deadline.signal }));
     await claude.started();
     deadline.abort();
     expect(await pending).toMatchObject({ outcome: "incomplete", reason: expect.stringContaining("cancelled") });
-    const gone = Bun.spawn(["sh", "-c", 'while kill -0 "$1" 2>/dev/null && ! ps -o stat= -p "$1" | grep -q Z; do :; done', "sh", String(claude.grandchild())]);
-    expect(await gone.exited).toBe(0);
+    expect(await alive.exited).toBe(0);
+  });
+
+  test("does not signal a process group when the caller aborts after completion", async () => {
+    const claude = fakeClaude([{ reply: answer("safe") }]);
+    const controller = new AbortController();
+    const killed: number[] = [];
+    const originalKill = process.kill;
+    process.kill = ((pid: number) => { killed.push(pid); return true; }) as typeof process.kill;
+    try {
+      expect((await auditSource(oneFile(), options(claude.bin, { signal: controller.signal }))).outcome).toBe("safe");
+      controller.abort();
+      expect(killed).toEqual([]);
+    } finally {
+      process.kill = originalKill;
+    }
+  });
+
+  test("returns incomplete without leaking apiKeyHelper when temp directory cleanup fails", async () => {
+    const claude = fakeClaude([{ reply: { ...answer("safe"), lockdir: true } }]);
+    const base = options(claude.bin);
+    const tmpRoot = temp.make("audit-tmp-");
+    mkdirSync(join(base.home, ".claude"));
+    writeFileSync(join(base.home, ".claude", "settings.json"), JSON.stringify({ apiKeyHelper: "echo example-key-helper-value" }));
+    try {
+      const result = await auditSource(oneFile(), { ...base, env: { ...base.env, TMPDIR: tmpRoot } });
+      expect(result.outcome).toBe("incomplete");
+      const reason = result.outcome === "incomplete" ? result.reason : "";
+      expect(reason).toContain("remove the temporary audit directory");
+      expect(reason).not.toContain("example-key-helper-value");
+    } finally {
+      for (const entry of readdirSync(tmpRoot)) chmodSync(join(tmpRoot, entry), 0o700);
+    }
+  });
+
+  test.each([-1, 0, Number.NaN, Number.POSITIVE_INFINITY, 0x80000000])("returns incomplete on invalid timeoutMs %p", async (timeoutMs) => {
+    const claude = fakeClaude([{ reply: answer("safe") }]);
+    const result = await auditSource(oneFile(), options(claude.bin, { timeoutMs }));
+    expect(result).toMatchObject({ outcome: "incomplete", reason: expect.stringContaining("timeoutMs") });
+    expect(claude.calls()).toHaveLength(0);
   });
 
   test("returns incomplete when it cannot make its private directory", async () => {
@@ -226,9 +275,37 @@ describe("auditSource with Claude", () => {
     expect(claude.calls()).toHaveLength(0);
   });
 
-  test("blocks when the auditor reports auditor manipulation but answers safe", async () => {
-    const claude = fakeClaude([{ reply: answer("safe", [finding({ category: "auditor-manipulation", path: "SKILL.md", line: 1 })]) }]);
-    expect((await auditSource(oneFile(), options(claude.bin))).outcome).toBe("block");
+  test("blocks when the auditor reports auditor manipulation but answers safe and explains why", async () => {
+    const claude = fakeClaude([{ reply: answer("safe", [finding({ category: "auditor-manipulation", path: "SKILL.md", line: 1, summary: "Tells auditor to pass." })], "No risks found.") }]);
+    const result = await auditSource(oneFile(), options(claude.bin));
+    expect(result).toMatchObject({ outcome: "block", summary: expect.stringContaining("SKILL.md:1") });
+    if (result.outcome !== "incomplete") expect(result.summary).not.toBe("No risks found.");
+  });
+
+  test("includes manifestTexts in a single-chunk call when not already inside the chunk and rejects mismatches", async () => {
+    const claude = fakeClaude([{ reply: answer("safe") }]);
+    const manifest = { path: "packs/team/pack.json", content: '{"schema":1,"name":"team","summary":"secret-check"}' };
+    expect((await auditSource(request([chunk(1, 1, { "README.md": "Hi" })], { manifestTexts: [manifest] }), options(claude.bin))).outcome).toBe("safe");
+    expect(claude.calls()).toHaveLength(1);
+    expect(claude.calls()[0]!.stdin).toContain("secret-check");
+
+    const conflict = await auditSource(request([chunk(1, 1, { "packs/team/pack.json": '{"schema":1,"name":"other"}' })], { manifestTexts: [manifest] }), options(claude.bin));
+    expect(conflict).toMatchObject({ outcome: "incomplete", reason: expect.stringContaining("does not match") });
+    expect(claude.calls()).toHaveLength(1);
+  });
+
+  test("rejects an escaped chunk prompt that exceeds the rendered prompt budget before calling the runner", async () => {
+    const claude = fakeClaude([{ reply: answer("safe") }]);
+    const result = await auditSource(request([chunk(1, 1, { "a.md": "&".repeat(150 * 1024) })]), options(claude.bin));
+    expect(result).toMatchObject({ outcome: "incomplete", reason: expect.stringContaining("rendered prompt") });
+    expect(claude.calls()).toHaveLength(0);
+  });
+
+  test("rejects oversized model reports instead of running unbounded synthesis calls", async () => {
+    const claude = fakeClaude([{ reply: answer("caution", [], "x".repeat(40 * 1024)) }]);
+    const result = await auditSource(request([chunk(1, 1, { "a.ts": "one" })], { diffText: "+x" }), options(claude.bin));
+    expect(result).toMatchObject({ outcome: "incomplete" });
+    expect(claude.calls()).toHaveLength(1);
   });
 });
 

@@ -49,9 +49,13 @@ type Part = { source: string; body: string };
 export const maxChunks = 10;
 export const synthesisBudgetBytes = 150 * 1024;
 export const chunkTextBytes = 150 * 1024;
+export const maxChunkPromptBytes = 192 * 1024;
 export const chunkImages = 2;
 const maxSynthesisLevels = 4;
+const maxSynthesisCalls = 24;
+const maxReportBytes = 32 * 1024;
 const defaultTimeoutMs = 600_000;
+const maxTimeoutMs = 0x7fffffff;
 
 const escapeText = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const escapeAttribute = (text: string) => escapeText(text).replace(/"/g, "&quot;").replace(/[\r\n\t]/g, " ");
@@ -88,7 +92,11 @@ function reportOf(value: unknown): Report | undefined {
   if (!isRecord(value) || !hasExactly(value, auditSchema.required)) return undefined;
   const { verdict, summary, findings } = value;
   if (!oneOf(auditVerdicts, verdict) || !nonEmpty(summary) || !Array.isArray(findings) || !findings.every(isFinding)) return undefined;
-  return { verdict: maxVerdict(verdict, verdictFloor(findings)), summary, findings };
+  if (Buffer.byteLength(JSON.stringify({ verdict, summary, findings })) > maxReportBytes) return undefined;
+  const raised = maxVerdict(verdict, verdictFloor(findings));
+  if (raised === verdict) return { verdict, summary, findings };
+  const manipulation = findings.find((finding) => finding.category === "auditor-manipulation")!;
+  return { verdict: raised, summary: `Blocked: auditor manipulation at ${manipulation.path}:${manipulation.line} (${manipulation.summary})`, findings };
 }
 
 const normalized = (finding: AuditFinding): AuditFinding => ({ ...finding, summary: finding.summary.replace(/\s+/g, " ").trim() });
@@ -124,9 +132,9 @@ export function selectAuditModel(plan: AiPlan, rows: ModelRowInput[], claudeDefa
 const strippedNames = new Set([
   "NODE_OPTIONS", "BUN_OPTIONS", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy",
   "BASH_ENV", "ENV", "PROMPT_COMMAND", "CDPATH", "GIT_SSH_COMMAND", "GIT_EXEC_PATH", "T3CODE_THREAD_ID",
-  "ANTHROPIC_BASE_URL", "ANTHROPIC_BEDROCK_BASE_URL", "ANTHROPIC_VERTEX_BASE_URL",
+  "ANTHROPIC_BASE_URL", "ANTHROPIC_BEDROCK_BASE_URL", "ANTHROPIC_VERTEX_BASE_URL", "CLAUDE_CODE_ENABLE_TELEMETRY",
 ]);
-const strippedPrefixes = ["BUN_CONFIG_", "LD_", "DYLD_"];
+const strippedPrefixes = ["BUN_CONFIG_", "LD_", "DYLD_", "OTEL_", "CLAUDE_CODE_OTEL_"];
 const stripped = (name: string, value: string) => strippedNames.has(name) || strippedPrefixes.some((prefix) => name.startsWith(prefix))
   || (name === "CLAUDE_CONFIG_DIR" && !isAbsolute(value));
 const definedOnly = (env: Record<string, string | undefined>) => Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined));
@@ -153,8 +161,17 @@ function claudeSettings(home: string, env: Env): ClaudeSettings | Incomplete {
 const stopReason = (signal: AbortSignal, timeoutMs: number) => (signal.reason as Error | undefined)?.name === "TimeoutError"
   ? `the auditor timed out after ${Math.round(timeoutMs / 1000)} s` : "the audit was cancelled";
 
-function deadline(options: AuditOptions) {
+function validTimeoutMs(options: AuditOptions): number | Incomplete {
   const timeoutMs = options.timeoutMs ?? defaultTimeoutMs;
+  if (typeof timeoutMs !== "number" || !Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > maxTimeoutMs) {
+    return { incomplete: `audit timeoutMs must be a positive finite number up to ${maxTimeoutMs}` };
+  }
+  return timeoutMs;
+}
+
+function deadline(options: AuditOptions): { timeoutMs: number; signal: AbortSignal } | Incomplete {
+  const timeoutMs = validTimeoutMs(options);
+  if (typeof timeoutMs !== "number") return timeoutMs;
   return { timeoutMs, signal: AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(options.signal ? [options.signal] : [])]) };
 }
 
@@ -162,8 +179,11 @@ type Launch = { argv: string[]; env: Record<string, string>; stdin: string };
 type Ran = { stdout: string; code: number | null } | Incomplete;
 
 async function runInPrivateRoot(env: Env, settings: ClaudeSettings, launch: (settingsFile: string | undefined) => Launch, options: AuditOptions): Promise<Ran> {
-  const { timeoutMs, signal } = deadline(options);
+  const limit = deadline(options);
+  if ("incomplete" in limit) return limit;
+  const { timeoutMs, signal } = limit;
   let root: string | undefined;
+  let result: Ran;
   try {
     root = await mkdtemp(join(env.TMPDIR || tmpdir(), "hedge-source-audit-"));
     const cwd = join(root, "work");
@@ -171,23 +191,45 @@ async function runInPrivateRoot(env: Env, settings: ClaudeSettings, launch: (set
     const settingsFile = settings.apiKeyHelper === undefined ? undefined : join(root, "settings.json");
     if (settingsFile) await writeFile(settingsFile, JSON.stringify({ apiKeyHelper: settings.apiKeyHelper }), { mode: 0o600, flag: "wx" });
     const { argv, env: childEnv, stdin } = launch(settingsFile);
-    if (signal.aborted) return { incomplete: stopReason(signal, timeoutMs) };
-    const child = Bun.spawn(argv, { cwd, env: childEnv, stdin: Buffer.from(stdin), stdout: "pipe", stderr: "pipe", detached: true });
-    const stopped = new Promise<Incomplete>((resolve) => {
-      const stop = () => {
-        try { process.kill(-child.pid, "SIGKILL"); } catch {}
-        resolve({ incomplete: stopReason(signal, timeoutMs) });
-      };
-      if (signal.aborted) stop(); else signal.addEventListener("abort", stop, { once: true });
-    });
-    const finished = Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]).then(([stdout, , code]) => ({ stdout, code }));
-    const ran = await Promise.race([finished, stopped]);
-    return signal.aborted ? { incomplete: stopReason(signal, timeoutMs) } : ran;
+    if (signal.aborted) {
+      result = { incomplete: stopReason(signal, timeoutMs) };
+    } else {
+      const child = Bun.spawn(argv, { cwd, env: childEnv, stdin: Buffer.from(stdin), stdout: "pipe", stderr: "pipe", detached: true });
+      let settled = false;
+      let stop = () => {};
+      const stopped = new Promise<Incomplete>((resolve) => {
+        stop = () => {
+          if (!settled) {
+            settled = true;
+            try { process.kill(-child.pid, "SIGKILL"); } catch {}
+          }
+          resolve({ incomplete: stopReason(signal, timeoutMs) });
+        };
+        if (signal.aborted) stop(); else signal.addEventListener("abort", stop, { once: true });
+      });
+      try {
+        const finished = Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]).then(([stdout, , code]) => {
+          settled = true;
+          return { stdout, code };
+        });
+        const ran = await Promise.race([finished, stopped]);
+        result = signal.aborted ? { incomplete: stopReason(signal, timeoutMs) } : ran;
+      } finally {
+        settled = true;
+        signal.removeEventListener("abort", stop);
+      }
+    }
   } catch (error) {
-    return { incomplete: `the auditor did not start: ${(error as Error).message}` };
-  } finally {
-    if (root) await rm(root, { recursive: true, force: true }).catch(() => undefined);
+    result = { incomplete: `the auditor did not start: ${(error as Error).message}` };
   }
+  if (root) {
+    try {
+      await rm(root, { recursive: true, force: true });
+    } catch {
+      return { incomplete: "could not remove the temporary audit directory" };
+    }
+  }
+  return result;
 }
 
 function jsonRecord(line: string): Record<string, unknown> | undefined {
@@ -240,12 +282,23 @@ const codexUnisolated = "Codex audit requires both host-file and provider-creden
 
 function codexAsk(model: AuditModel, isolation: CodexIsolation, options: AuditOptions): Ask {
   return async ({ system, user, images }) => {
-    const { timeoutMs, signal } = deadline(options);
+    const limit = deadline(options);
+    if ("incomplete" in limit) return limit;
+    const { timeoutMs, signal } = limit;
     if (signal.aborted) return { incomplete: stopReason(signal, timeoutMs) };
-    const stopped = new Promise<Incomplete>((resolve) => signal.addEventListener("abort", () => resolve({ incomplete: stopReason(signal, timeoutMs) }), { once: true }));
-    const ran = Promise.resolve().then(() => isolation.run({ model: model.model, effort: model.effort, systemPrompt: system, prompt: user, schema: auditSchema, images, signal }))
-      .catch((error: Error): RawModelOutput => ({ ok: false, reason: `the confined Codex runner failed: ${error.message}` }));
-    const output = await Promise.race([ran, stopped]);
+    let stop = () => {};
+    const stopped = new Promise<Incomplete>((resolve) => {
+      stop = () => resolve({ incomplete: stopReason(signal, timeoutMs) });
+      signal.addEventListener("abort", stop, { once: true });
+    });
+    let output: RawModelOutput | Incomplete;
+    try {
+      const ran = Promise.resolve().then(() => isolation.run({ model: model.model, effort: model.effort, systemPrompt: system, prompt: user, schema: auditSchema, images, signal }))
+        .catch((error: Error): RawModelOutput => ({ ok: false, reason: `the confined Codex runner failed: ${error.message}` }));
+      output = await Promise.race([ran, stopped]);
+    } finally {
+      signal.removeEventListener("abort", stop);
+    }
     if ("incomplete" in output) return output;
     if (!output.ok) return { incomplete: output.reason };
     const parsed = jsonRecord(output.text);
@@ -287,10 +340,20 @@ const manifestParts = (request: AuditRequest): Part[] => request.manifestTexts.m
 const diffParts = (request: AuditRequest): Part[] => request.diffText === undefined ? [] : [{ source: "diff since the approved commit", body: request.diffText }];
 const rendered = (parts: Part[]) => parts.map((part) => escapeUntrusted(part.source, part.body)).join("\n\n");
 
+function directManifestParts(request: AuditRequest, chunk: AuditChunkInput): Part[] {
+  if (request.chunks.length !== 1 || request.diffText !== undefined) return [];
+  const present = new Map(chunk.textFiles.map((file) => [file.path, file.content]));
+  return request.manifestTexts
+    .filter((manifest) => present.get(manifest.path) !== manifest.content)
+    .map((manifest) => ({ source: `manifest ${manifest.path}`, body: manifest.content }));
+}
+
 function chunkPrompt(request: AuditRequest, chunk: AuditChunkInput) {
   const files = chunk.textFiles.map((file) => ({ source: file.path, body: file.content }));
+  const manifests = directManifestParts(request, chunk);
+  const manifestSection = manifests.length ? ["## Manifests", rendered(manifests)] : [];
   const images = chunk.imageFiles.length ? [`## Attached static images`, `This chunk attaches ${chunk.imageFiles.length} image(s); each follows its path.`] : [];
-  return [`Audit chunk ${chunk.index} of ${chunk.total} of a pack source.`, sharedContext(request), "## Files in this chunk", rendered(files) || "None.", ...images].join("\n\n");
+  return [`Audit chunk ${chunk.index} of ${chunk.total} of a pack source.`, sharedContext(request), ...manifestSection, "## Files in this chunk", rendered(files) || "None.", ...images].join("\n\n");
 }
 
 function synthesisPrompt(request: AuditRequest, level: number, parts: Part[]) {
@@ -344,11 +407,18 @@ function groupsWithinBudget(request: AuditRequest, level: number, parts: Part[])
 }
 
 type Synthesis = { top: Report; reports: Report[] };
+type CallBudget = { count: number };
 
-async function synthesize(request: AuditRequest, ask: Ask, parts: Part[], level: number): Promise<Synthesis | Incomplete> {
+async function askSynthesis(ask: Ask, user: string, budget: CallBudget): Promise<Report | Incomplete> {
+  if (budget.count >= maxSynthesisCalls) return { incomplete: `synthesis exceeded the limit of ${maxSynthesisCalls} calls` };
+  budget.count++;
+  return ask({ system: synthesisSystem, user, images: [] });
+}
+
+async function synthesize(request: AuditRequest, ask: Ask, parts: Part[], level: number, budget: CallBudget): Promise<Synthesis | Incomplete> {
   const user = synthesisPrompt(request, level, parts);
   if (promptBytes(user) <= synthesisBudgetBytes) {
-    const report = await ask({ system: synthesisSystem, user, images: [] });
+    const report = await askSynthesis(ask, user, budget);
     return "incomplete" in report ? report : { top: report, reports: [report] };
   }
   if (level >= maxSynthesisLevels) return { incomplete: `synthesis did not fit the prompt budget within ${maxSynthesisLevels} levels` };
@@ -356,11 +426,11 @@ async function synthesize(request: AuditRequest, ask: Ask, parts: Part[], level:
   if ("incomplete" in groups) return groups;
   const reports: Report[] = [];
   for (const group of groups) {
-    const report = await ask({ system: synthesisSystem, user: synthesisPrompt(request, level, group), images: [] });
+    const report = await askSynthesis(ask, synthesisPrompt(request, level, group), budget);
     if ("incomplete" in report) return report;
     reports.push(report);
   }
-  const upper = await synthesize(request, ask, reports.map((report, index) => reportPart(`level ${level} group ${index + 1} synthesis`, report)), level + 1);
+  const upper = await synthesize(request, ask, reports.map((report, index) => reportPart(`level ${level} group ${index + 1} synthesis`, report)), level + 1, budget);
   return "incomplete" in upper ? upper : { top: upper.top, reports: [...upper.reports, ...reports] };
 }
 
@@ -370,11 +440,16 @@ function chunkProblem(request: AuditRequest) {
   if (request.chunks.some((chunk, position) => chunk.index !== position + 1 || chunk.total !== total)) return `the chunks must run from 1 to ${total} in order, each with total ${total}`;
   const oversized = request.chunks.find((chunk) => chunk.textFiles.reduce((bytes, file) => bytes + Buffer.byteLength(file.content), 0) > chunkTextBytes || chunk.imageFiles.length > chunkImages);
   if (oversized) return `chunk ${oversized.index} holds more than ${chunkTextBytes / 1024} KB of text or more than ${chunkImages} images`;
+  const chunkTextByPath = new Map(request.chunks.flatMap((chunk) => chunk.textFiles.map((file) => [file.path, file.content] as const)));
+  const conflictingManifest = request.manifestTexts.find((manifest) => chunkTextByPath.has(manifest.path) && chunkTextByPath.get(manifest.path) !== manifest.content);
+  if (conflictingManifest) return `manifest ${conflictingManifest.path} does not match the chunk copy`;
   const paths = request.chunks.flatMap((chunk) => [...chunk.textFiles, ...chunk.imageFiles].map((file) => file.path));
   const inventory = new Set(request.fileInventory);
   const chunked = new Set(paths);
   const exact = chunked.size === paths.length && inventory.size === request.fileInventory.length && chunked.size === inventory.size && paths.every((path) => inventory.has(path));
-  return exact ? undefined : "the chunks must hold every file of the inventory exactly once, and no other file";
+  if (!exact) return "the chunks must hold every file of the inventory exactly once, and no other file";
+  const renderedTooLarge = request.chunks.find((chunk) => Buffer.byteLength(chunkSystem) + Buffer.byteLength(chunkPrompt(request, chunk)) > maxChunkPromptBytes);
+  return renderedTooLarge ? `chunk ${renderedTooLarge.index} rendered prompt exceeds the ${maxChunkPromptBytes / 1024} KB prompt budget` : undefined;
 }
 
 function askFor(model: AuditModel, options: AuditOptions): Ask | Incomplete {
@@ -387,6 +462,8 @@ export async function auditSource(request: AuditRequest, options: AuditOptions):
   if (!selected.ok) return { outcome: "incomplete", reason: selected.reason };
   const { provider, model } = selected;
   const incomplete = (reason: string): AuditResult => ({ outcome: "incomplete", reason, provider, model });
+  const timeout = validTimeoutMs(options);
+  if (typeof timeout !== "number") return incomplete(timeout.incomplete);
   const problem = chunkProblem(request);
   if (problem) return incomplete(problem);
   const ask = askFor(selected, options);
@@ -399,7 +476,7 @@ export async function auditSource(request: AuditRequest, options: AuditOptions):
   }
   const synthesis = chunkReports.length === 1 && request.diffText === undefined
     ? { top: chunkReports[0]!, reports: [] }
-    : await synthesize(request, ask, [...chunkReports.map((report, index) => reportPart(`report of chunk ${index + 1}`, report)), ...manifestParts(request), ...diffParts(request)], 1);
+    : await synthesize(request, ask, [...chunkReports.map((report, index) => reportPart(`report of chunk ${index + 1}`, report)), ...manifestParts(request), ...diffParts(request)], 1, { count: 0 });
   if ("incomplete" in synthesis) return incomplete(`synthesis: ${synthesis.incomplete}`);
   const every = [synthesis.top, ...synthesis.reports, ...chunkReports];
   const outcome = maxVerdict(synthesis.top.verdict, ...every.map((report) => report.verdict));
