@@ -39,6 +39,7 @@ function slackFor(answers: (token: string) => Record<string, unknown>, scopes: s
   const server = Bun.serve({
     port: 0,
     fetch(request) {
+      if (new URL(request.url).pathname === "/ping") return new Response("pong");
       if (busyFirst-- > 0) return new Response(null, { status: 429, headers: { "retry-after": "30" } });
       const method = new URL(request.url).pathname.replace(/^\/api\//, "");
       const token = request.headers.get("authorization")?.replace(/^Bearer /, "") ?? "";
@@ -46,7 +47,7 @@ function slackFor(answers: (token: string) => Record<string, unknown>, scopes: s
     },
   });
   stops.push(() => server.stop(true));
-  return { base: `http://127.0.0.1:${server.port}/api` };
+  return { base: `http://127.0.0.1:${server.port}/api`, ping: `http://127.0.0.1:${server.port}/ping` };
 }
 
 type Reply = string | string[] | ((heard: HubToRouter) => Promise<string>);
@@ -508,8 +509,9 @@ describe("hedge slack-trigger pair", () => {
     const home = temp.make("home-");
     const printed: string[] = [];
     const waited: number[] = [];
-    const sentWhileWaiting: number[] = [];
     const sent: string[] = [];
+    const waiting = Promise.withResolvers<void>();
+    let wake = () => {};
     const realFetch = globalThis.fetch;
     globalThis.fetch = Object.assign((input: string | URL | Request, init?: RequestInit) => {
       const url = String(input instanceof Request ? input.url : input);
@@ -518,10 +520,10 @@ describe("hedge slack-trigger pair", () => {
     }, realFetch);
     const pairing = slackTrigger(["pair"], pairDeps(home, router, slack.base, {
       print: (line) => printed.push(line),
-      sleep: async (ms) => {
+      sleep: (ms) => {
         waited.push(ms);
-        await Promise.resolve();
-        sentWhileWaiting.push(sent.length);
+        waiting.resolve();
+        return new Promise<void>((resolve) => (wake = resolve));
       },
       readSecret: async () => {
         const signedIn = await signIn(router, printed);
@@ -529,9 +531,13 @@ describe("hedge slack-trigger pair", () => {
         return signedIn.code;
       },
     })).finally(() => (globalThis.fetch = realFetch));
+    await Promise.race([waiting.promise, pairing]);
+    for (const _ of [1, 2, 3]) await realFetch(slack.ping);
+    const sentWhileWaiting = sent.length;
+    wake();
     const code = await pairing;
 
-    expect([code, waited, sentWhileWaiting, sent.length]).toEqual([0, [30_000], [1], 2]);
+    expect([code, waited, sentWhileWaiting, sent.length]).toEqual([0, [30_000], 1, 2]);
     expect(JSON.parse(readFileSync(sharedSecretPath(home), "utf8")).scopes).toEqual(["reactions:read"]);
   });
 

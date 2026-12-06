@@ -1105,15 +1105,23 @@ describe("hedge slack-trigger manifest, check, and launch", () => {
     expect({ code, failed }).toEqual({ code: 1, failed: [`hedge: ${key} is hourglass_flowing_sand, which Hedge shows on a message while it saves a capture, so it can't be a mark. Pick another emoji with hedge set ${key}=<name>.`] });
   });
 
-  test("hedge slack-trigger check takes a slack.captureEmoji that is not an emoji name while no capture handler is installed, and refuses it with one", async () => {
-    const lines = async (env: Record<string, string>) => {
-      const failed: string[] = [];
-      const deps = commandDeps(temp.make("home-"), { run: processes().run, slackCaptureEmoji: () => "two words", env: { HEDGE_SETTINGS: settings(), ...env } });
-      await slackTrigger(["check"], deps).catch((error: Error) => failed.push(error.message));
-      return failed.filter((line) => line.includes("slack.captureEmoji"));
-    };
-    expect(await lines({})).toEqual([]);
-    expect(await lines({ HEDGE_HANDLERS: JSON.stringify({ "slack-capture": "/opt/context/slack-capture.ts" }) })).toEqual(['slack.captureEmoji is "two words", not a Slack emoji name such as eye or +1. Set it with hedge set slack.captureEmoji=<name>.']);
+  test("without a capture handler, a slack.captureEmoji that is not an emoji name passes check and lets a mark start a thread; with one, check refuses it", async () => {
+    const t3 = await t3Server();
+    const slack = slackStub([{ user: "U0OTHER", ts: "100.1", text: "checkout is broken" }]);
+    const home = await homeWithTokens();
+    const stop = new AbortController();
+    const deps = commandDeps(home, { slackBase: slack.base, stop: stop.signal, run: processes().run, threads: t3Threads(models, { home: t3.home }), slackCaptureEmoji: () => "two words" });
+    expect(await slackTrigger(["check"], deps)).toBe(0);
+    const running = listen(deps);
+    await slack.connected();
+    slack.send({ type: "reaction_added", user: ownerId, reaction: "t3code", item: { type: "message", channel: "C1", ts: "100.1" } });
+    await slack.until(() => slack.method("chat.postEphemeral").length === 1);
+    stop.abort();
+    await running;
+    expect(t3.rpcCalls.filter((call) => call.tag === "orchestration.launchThread").map((call) => (call.payload as Record<string, unknown>).title)).toEqual(["Slack: checkout is broken"]);
+
+    const capturing = { ...deps, env: { ...deps.env, HEDGE_HANDLERS: JSON.stringify({ "slack-capture": "/opt/context/slack-capture.ts" }) } };
+    await expect(slackTrigger(["check"], capturing)).rejects.toThrow('slack.captureEmoji is "two words", not a Slack emoji name such as eye or +1. Set it with hedge set slack.captureEmoji=<name>.');
   });
 
   test("refuses a member ID that is not one", async () => {
