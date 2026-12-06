@@ -414,7 +414,7 @@ function scripted(onFrame: (frame: Record<string, any>, send: (frame: unknown) =
 async function scriptedPairing(home: string, router: string) {
   const keys = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
   const signingKey = toBase64Url(await crypto.subtle.exportKey("spki", keys.publicKey));
-  await secretStore(home, "slack").write("shared", JSON.stringify({ router, team: person.team, user: person.user, userToken: ["xoxp", "shared", "user"].join("-"), credential: "the-saved-credential", signingKey, signingPrivateKey: toBase64Url(await crypto.subtle.exportKey("pkcs8", keys.privateKey)), scopes: ["reactions:read"] }));
+  await secretStore(home, "slack").write("shared", JSON.stringify({ router, team: person.team, user: person.user, userToken: ["xoxp", "shared", "user"].join("-"), credential: "the-saved-credential", signingKey, signingPrivateKey: toBase64Url(await crypto.subtle.exportKey("pkcs8", keys.privateKey)), scopes: ["identify", "reactions:read"] }));
   return signingKey;
 }
 
@@ -486,6 +486,8 @@ describe("the hub's connection to the router, on", () => {
     ["whose token can also post", ["reactions:read", "chat:write"]],
     ["whose scopes Slack named as none", []],
     ["whose one scope is another one", ["users:read"]],
+    ["whose only scope is the identity Slack adds", ["identify"]],
+    ["that names reading twice", ["identify", "reactions:read", "reactions:read"]],
   ])("in on, a pairing %s connects to no router, says how to pair again, and starts nothing", async (_, scopes) => {
     const { router, slack, home, saved } = await paired([{ user: person.user, ts: "100.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [person.user] }] }]);
     await secretStore(home, "slack").write("shared", JSON.stringify({ ...saved, scopes }));
@@ -501,6 +503,24 @@ describe("the hub's connection to the router, on", () => {
       "slack.sharedSource is on, but Hedge did not check that the saved pairing's Slack token only reads: remove the shared app from your Slack apps, then run hedge slack-trigger pair on this hub, so the shared Slack app passes no marks to this hub",
     ]);
     expect(launched).toEqual([]);
+  });
+
+  test.each([
+    ["saved by an engine that did not accept Slack's identity yet", ["reactions:read"]],
+    ["saved with the identity Slack adds to every user token", ["reactions:read", "identify"]],
+  ])("in on, a pairing %s starts the thread of a reaction Slack confirms", async (_, scopes) => {
+    const { router, slack, home, saved } = await paired([{ user: person.user, ts: "100.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [person.user] }] }]);
+    await secretStore(home, "slack").write("shared", JSON.stringify({ ...saved, scopes }));
+    const log = watchedLog();
+    const { deps, stop, launched } = onDeps(home, router, slack.base, log);
+    const running = listen(deps);
+    await log.until(ready);
+    await router.slack.send(reaction("100.1"));
+    await log.until(started);
+    stop.abort();
+    await running;
+
+    expect(launched).toHaveLength(1);
   });
 
   test("when another pairing takes over while the hub checks a mark with Slack, only the new hub starts it", async () => {
