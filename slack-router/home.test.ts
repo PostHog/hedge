@@ -166,9 +166,11 @@ describe("the visible-replies button", () => {
       homeClick(team, person.user, "on", "99999999999.000001"),
       homeClick(team, person.user, "on", "1700000001.000001", { type: "view_submission" }),
       homeClick(team, person.user, "on", "1700000001.000001", { view: { type: "modal" } }),
-      homeClick(team, person.user, "on", "1700000001.000001", { actions: [{ action_id: "other", value: "on", action_ts: "1700000001.000001" }] }),
+      homeClick(team, person.user, "on", "1700000001.000001", { actions: [{ type: "button", action_id: "other", value: "on", action_ts: "1700000001.000001" }] }),
       homeClick(team, person.user, "on", "1700000001.000001", { actions: [] }),
-      homeClick(team, person.user, "on", "1700000001.000001", { actions: [{ action_id: "hedge_visible_replies", value: "on", action_ts: "1700000001.000001" }, { action_id: "hedge_visible_replies", value: "on", action_ts: "1700000001.000002" }] }),
+      homeClick(team, person.user, "on", "1700000001.000001", { actions: [{ type: "static_select", action_id: "hedge_visible_replies", value: "on", action_ts: "1700000001.000001" }] }),
+      homeClick(team, person.user, "on", "1700000001.000001", { actions: [{ action_id: "hedge_visible_replies", value: "on", action_ts: "1700000001.000001" }] }),
+      homeClick(team, person.user, "on", "1700000001.000001", { actions: [{ type: "button", action_id: "hedge_visible_replies", value: "on", action_ts: "1700000001.000001" }, { type: "button", action_id: "hedge_visible_replies", value: "on", action_ts: "1700000001.000002" }] }),
     ];
     for (const payload of malformed) expect((await one.slack.interact(payload)).status).toBe(400);
     expect(textsOf((await openHome(one, person))?.view ?? { blocks: [] }).at(-1)).toEndWith("Visible replies are off.");
@@ -320,7 +322,7 @@ describe("Slack's action time", () => {
     const { one } = await setup({ allowVisibleReplies: true });
     await connectPairedHub(one, { ...person, writes: true });
     const refused = ["1700000001", "0.000000", "1700000001.1234567", "99999999999.000001", "9007199254.740992", "-1.000001", " 1700000001.000001", 1_700_000_001];
-    for (const actionTs of refused) expect((await one.slack.interact(homeClick(team, person.user, "on", "1700000001.000001", { actions: [{ action_id: "hedge_visible_replies", value: "on", action_ts: actionTs }] }))).status).toBe(400);
+    for (const actionTs of refused) expect((await one.slack.interact(homeClick(team, person.user, "on", "1700000001.000001", { actions: [{ type: "button", action_id: "hedge_visible_replies", value: "on", action_ts: actionTs }] }))).status).toBe(400);
     expect((await one.slack.interact(homeClick(team, person.user, "on", "1.000001"))).status).toBe(200);
   });
 });

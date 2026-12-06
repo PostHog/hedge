@@ -487,6 +487,17 @@ describe("limits and Slack's answers", () => {
     expect(await write(hub, event.event_id, { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "rate_limited" });
   });
 
+  test("a wall clock that jumps two days ahead across a minute sweep and is then set back keeps the mark's used quota", async () => {
+    const { one, hub } = await setup();
+    const id = await marked(one, hub);
+    for (let index = 0; index < 10; index += 1) expect(await write(hub, id, { action: "react", emoji: "eyes" })).toEqual({ ok: true });
+    const before = one.clock.time;
+    one.clock.time = before + 2 * 24 * 60 * 60_000;
+    one.clock.advance(60_000);
+    one.clock.time = before + 60_000;
+    expect(await write(hub, id, { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "rate_limited" });
+  });
+
   test("a mark takes 5 posts", async () => {
     const { one, hub, database } = await setup({ allowVisibleReplies: true });
     await database`UPDATE user_settings SET visible_replies = 1`;

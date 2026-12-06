@@ -49,7 +49,7 @@ function clickOf(payload: unknown, team: string): Click | undefined {
   const { team: from, user, actions } = payload;
   if (!isRecord(from) || from.id !== team || !isRecord(user) || !isText(user.id) || (user.team_id !== undefined && user.team_id !== team)) return undefined;
   const action: unknown = Array.isArray(actions) && actions.length === 1 ? actions[0] : undefined;
-  if (!isRecord(action) || action.action_id !== visibleRepliesAction || (action.value !== "on" && action.value !== "off")) return undefined;
+  if (!isRecord(action) || action.type !== "button" || action.action_id !== visibleRepliesAction || (action.value !== "on" && action.value !== "off")) return undefined;
   const actionTs = actionTsOf(action.action_ts);
   return actionTs === undefined ? undefined : { team, user: user.id, on: action.value === "on", actionTs };
 }

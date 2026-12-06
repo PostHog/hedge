@@ -2,7 +2,7 @@ import type { Counts } from "./counts.ts";
 import { eventKey, type createRoutes, type Person } from "./routes.ts";
 import type { SlackAnswer, SlackCall } from "./slack-api.ts";
 import { renderEphemeral, renderPost } from "./slack-text.ts";
-import { type After, type Store, type WriteMark } from "./store.ts";
+import { type After, markLifetimeMs, type Store, type WriteMark } from "./store.ts";
 import type { BotReaction, FrameSocket, WriteAction, WriteFrame, Written } from "./wire.ts";
 
 export const writeBudgetMs = 12_000;
@@ -60,7 +60,7 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
   const running = new Map<FrameSocket, number>();
   let runningInApp = 0;
   const recent = new Map<string, number[]>();
-  const perMark = new Map<string, { feedback: number; posts: number; expiresAt: number; ended: boolean }>();
+  const perMark = new Map<string, { feedback: number; posts: number; expiresAt: number; since: number; ended: boolean }>();
   const resolving = new Map<string, Promise<Thread>>();
 
   const isLive = (socket: FrameSocket, writer: Writer) => routes.isActive(writer, socket) && !routes.isFenced(writer);
@@ -88,7 +88,7 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
 
   const charge = (writer: Writer, id: string, mark: WriteMark, isPost: boolean) => {
     const key = eventKey(writer, id);
-    const used = perMark.get(key) ?? { feedback: 0, posts: 0, expiresAt: mark.expiresAt, ended: false };
+    const used = perMark.get(key) ?? { feedback: 0, posts: 0, expiresAt: mark.expiresAt, since: monotonic(), ended: false };
     if (isPost ? used.posts >= writeLimits.postsPerMark : used.feedback >= writeLimits.feedbackPerMark) return false;
     perMark.set(key, isPost ? { ...used, posts: used.posts + 1 } : { ...used, feedback: used.feedback + 1 });
     return true;
@@ -96,7 +96,7 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
 
   const end = async (writer: Writer, id: string, mark: WriteMark, signal: AbortSignal) => {
     const key = eventKey(writer, id);
-    perMark.set(key, { ...(perMark.get(key) ?? { feedback: 0, posts: 0, expiresAt: mark.expiresAt }), ended: true });
+    perMark.set(key, { ...(perMark.get(key) ?? { feedback: 0, posts: 0, expiresAt: mark.expiresAt, since: monotonic() }), ended: true });
     await within(signal, store.answered(store.endMark(writer, id))).catch(() => undefined);
   };
 
@@ -182,7 +182,7 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     },
     sweep() {
       for (const [key, times] of recent) if (times.every((time) => monotonic() - time >= minute)) recent.delete(key);
-      for (const [key, used] of perMark) if (now() >= used.expiresAt) perMark.delete(key);
+      for (const [key, used] of perMark) if (now() >= used.expiresAt && monotonic() - used.since >= markLifetimeMs) perMark.delete(key);
     },
   };
 }
