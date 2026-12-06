@@ -331,7 +331,7 @@ type ByOldName = Map<string, Set<string>>;
 
 function packsToAdd(plan: Plan, manifests: PackManifest[]) {
   const listed = new Set(plan.packs.map((pack) => pack.name));
-  const taken = new Set(plan.workflows.map((workflow) => workflow.id));
+  const taken = new Set([...plan.workflows, ...manifests.filter((manifest) => listed.has(manifest.name)).flatMap((manifest) => manifest.workflows ?? [])].map((workflow) => workflow.id));
   for (const state of plan.workflows) {
     const adds = (state.needs ?? []).filter((need) => !plan.workflows.some((workflow) => workflow.id === need)).flatMap((workflow) => {
       const providers = manifests.filter((manifest) => manifest.workflows?.some((each) => each.id === workflow));
