@@ -768,10 +768,12 @@ describe("the Own-account balancing workflow", () => {
       const copied = routedHome(true);
       writeFileSync(join(copied, ".codex/config.toml"), stringify({ ...routedCodex, model_providers: { ...routedCodex.model_providers, work: { name: "work", base_url: "https://gateway.example.com/v1", auth: macCodexProviderTable.auth } } }));
       expect(await said(copied, ["claude-sonnet-5-5"])).toEqual({ code: 1, line: "Claude Code on this Mac uses only the hub's model proxy and stops: its settings in ~/.codex/config.toml send the hub's key past the hub's model proxy. Remove that override from your profile, or run hedge apply --adopt .codex/config.toml to let Hedge set the route." });
-      const timeouts = spyOn(AbortSignal, "timeout");
-      await said(routedHome(true), ["claude-sonnet-5-5"]);
-      expect(timeouts.mock.calls).toEqual([[3000]]);
-      timeouts.mockRestore();
+      const answersAfterFourSeconds = spyOn(AbortSignal, "timeout").mockImplementation((ms) => (ms < 4000 ? AbortSignal.abort() : new AbortController().signal));
+      const slow = macProxy(routedHome(true), ["claude-sonnet-5-5"]);
+      const waits: typeof slow.machine.fetch = async (url, init) => (init?.signal?.aborted ? Promise.reject(new DOMException("timed out", "TimeoutError")) : slow.machine.fetch(url, init));
+      const slowCheck = await cliProxy("check", { ...slow.machine, fetch: waits }, "claude");
+      answersAfterFourSeconds.mockRestore();
+      expect({ code: slowCheck, line: slow.printed.join("\n") }).toEqual({ code: 1, line: `Claude Code on this Mac uses only the hub's model proxy and stops: Nothing answers at ${proxyUrl}, where this Mac's hub tunnel forwards the hub's model proxy. Run hedge hub-tunnel doctor here, and hedge cli-proxy doctor on hub-1.` });
       const fleet = routedHome(true);
       writeFileSync(join(fleet, ".codex/config.toml"), stringify({ model_provider: "fleet-proxy", model_providers: { "fleet-proxy": { name: "Fleet CLI proxy", base_url: `${proxyUrl}/v1`, wire_api: "responses", auth: { command: "/bin/sh", args: ["-c", 'cat "$HOME/.config/fleet/cli-proxy.key"'] } } } }));
       expect((await said(fleet, ["gpt-6.1-sol"], "codex")).line).toContain("run hedge apply --adopt .codex/config.toml to let Hedge set the route.");
