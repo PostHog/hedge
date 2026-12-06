@@ -182,7 +182,7 @@ describe("hedge packs", () => {
     await spawnGit(dir, "commit", "-q", "-am", "Team");
     await spawnGit(dir, "push", "-q");
     const result = await hedge(home, ["packs", "--remove", "coder"]);
-    expect([result.code, result.output.trim()]).toEqual([2, expect.stringContaining("Coder stays on while Posthog is on. Remove posthog too, or turn off Coder's token grants with --workflows devbox-tokens=off.")]);
+    expect([result.code, result.output.trim()]).toEqual([2, expect.stringContaining("Coder stays on while Posthog is on. Remove posthog too, or keep Coder and stop its token grants with --workflows devbox-tokens=off alone.")]);
     expect((await pushed()).packs).toEqual(["pull-requests", "posthog", "coder"]);
     const both = await hedge(home, ["packs", "--remove", "coder", "--remove", "posthog"]);
     expect([both.code, (await pushed()).packs]).toEqual([0, ["pull-requests"]]);

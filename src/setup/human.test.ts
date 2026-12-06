@@ -219,9 +219,10 @@ describe("hedge setup sign-ins", () => {
 
     const optedOut = temp.make("home-");
     const without = [...args, "--remove", "posthog"];
-    await hedgeSetup(optedOut, without, [], fakeMachine(optedOut, { github: 1 }, { org: true }), teamSource({}, requiring));
-    await hedgeSetup(optedOut, without, [], fakeMachine(optedOut, { coder: 1 }, { org: true }), teamSource({}, requiring));
+    const stopped = await hedgeSetup(optedOut, without, [], fakeMachine(optedOut, { github: 1 }, { org: true }), teamSource({}, requiring));
+    const resumed = await hedgeSetup(optedOut, without, [], fakeMachine(optedOut, { coder: 1 }, { org: true }), teamSource({}, requiring));
     expect(savedAnswers(optedOut).packs).toEqual(["pull-requests"]);
+    expect([stopped.output, resumed.output].filter((output) => output.includes("ticked"))).toEqual([]);
   });
 
   test("a team pack that requires itself stops setup with the cycle named", async () => {

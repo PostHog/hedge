@@ -132,7 +132,7 @@ export function picksFrom(flags: SetupFlags, catalog: Catalog, saved: Draft = {}
   return { packs, workflows };
 }
 
-const keptOff: Record<string, string> = { "mcp-gateway": "add --workflows mcp-gateway=off", coder: "turn off Coder's token grants with --workflows devbox-tokens=off" };
+const keptOff: Record<string, string> = { "mcp-gateway": "add --workflows mcp-gateway=off", coder: "keep Coder and stop its token grants with --workflows devbox-tokens=off alone" };
 
 /** Stops a removal that the resolver would undo, because a pack that stays on keeps the removed one. */
 export function refuseKeptRemoval(listed: string[], workflows: Record<string, boolean>, removed: string[], catalog: Pick<Catalog, "packs">) {
@@ -219,8 +219,7 @@ async function oneByOne(terminal: Terminal, catalog: Catalog, current: { packs: 
     packs.push(...unmet.needs.filter((name) => !packs.includes(name)));
   }
   for (const carried of carriedPacks({ packs, workflows: current.workflows }, packsNamed(aliases, packs))) {
-    terminal.print(`  ${title(carried.pack, catalog.packs)} comes with ${title(carried.by, catalog.packs)}, so it is on too.`);
-    packs.push(carried.pack);
+    terminal.print(`  ${title(carried.pack, catalog.packs)} comes with ${title(carried.by, catalog.packs)}, so it stays on while ${title(carried.by, catalog.packs)} is on.`);
   }
   return packs;
 }
