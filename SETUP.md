@@ -1224,8 +1224,9 @@ and give none twice. **Hedge** and **T3 Code** come first, while the
 install runs: give each as it is written below, under its title. **Packs**
 and **Your profile** come from `hedge`, so they wait until the install is
 done: **Packs** right after it, before Mac 4, and **Your profile** at the
-first wait of Mac 5. With no pick, show no lesson, and say only what the
-step does and whether it runs once.
+first wait of Mac 5. When the install ends before you gave Hedge and T3
+Code, give them right after it, before Packs. With no pick, show no
+lesson, and say only what the step does and whether it runs once.
 
 When they picked Packs, the pack explainers come next in the same queue,
 one for each pack the person picks, in the order of the step 6 table. Start
