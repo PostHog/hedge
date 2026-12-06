@@ -131,11 +131,11 @@ describe("the shared source acts only on a mark Slack confirms the owner made", 
     expect(outcomes).toEqual(["ignored", "ignored", "ignored", "ignored", "ignored", "ignored", "ignored"]);
   });
 
-  test("never takes the hub's own acknowledgement emoji as the owner's mark, even when the owner picks it", async () => {
-    const acked: Message[] = [{ user: "U0OTHER", ts: "100.5", text: "checkout is broken", reactions: [{ name: "eyes", users: [ownerId] }] }];
-    const { admit, launched, captured } = await rig(acked, { owner: { ...owner, emoji: "eyes", captureEmoji: "eyes" } });
+  test.each(["eyes", "hourglass_flowing_sand"])("never takes :%s:, which the hub puts on messages itself, as the owner's mark, even when the owner picks it", async (name) => {
+    const acked: Message[] = [{ user: "U0OTHER", ts: "100.5", text: "checkout is broken", reactions: [{ name, users: [ownerId] }] }];
+    const { admit, launched, captured } = await rig(acked, { owner: { ...owner, emoji: name, captureEmoji: name } });
 
-    expect(await admit(reaction(ownerId, "eyes", "100.5"))).toBe("ignored");
+    expect(await admit(reaction(ownerId, name, "100.5"))).toBe("ignored");
     expect([launched(), captured]).toEqual([[], []]);
   });
 

@@ -3,6 +3,7 @@ import type { SlackApi } from "./slack.ts";
 import type { Owner, Trigger } from "./trigger.ts";
 
 export const ackEmoji = "eyes";
+export const capturingEmoji = "hourglass_flowing_sand";
 export type Paired = { team: string; user: string; botId: string };
 export type Mark = { team: string; user: string; at: string; marker: "reaction"; emoji: string } | { team: string; user: string; at: string; marker: "mention"; botId: string };
 export type Marked = { channel: string; ts: string; mark: Mark };
@@ -21,7 +22,7 @@ const clockSkewMs = 300_000;
 const goneFromSlack = /: (message_not_found|channel_not_found|bad_timestamp)$/;
 const text = (value: unknown) => (typeof value === "string" ? value : undefined);
 const fields = (value: unknown): Record<string, unknown> => (typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {});
-const isOwnersEmoji = (emoji: string, owner: Owner) => emoji !== ackEmoji && (emoji === owner.emoji || emoji === owner.captureEmoji);
+const isOwnersEmoji = (emoji: string, owner: Owner) => emoji !== ackEmoji && emoji !== capturingEmoji && (emoji === owner.emoji || emoji === owner.captureEmoji);
 const isPaired = (mark: Mark, paired: Paired) => mark.team === paired.team && mark.user === paired.user && (mark.marker === "reaction" || mark.botId === paired.botId);
 
 export function markOf(event: Record<string, unknown>, owner: Owner, paired: Paired, now: number): Marked | undefined {

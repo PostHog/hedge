@@ -108,6 +108,7 @@ describe("which Slack events start a thread", () => {
     expect(triggerOf(reaction(ownerId, "t3code"), owner)).toEqual({ kind: "reaction", channel: "C1", ts: "1.1" });
     expect(triggerOf(reaction("U0OTHER", "t3code"), owner)).toBeUndefined();
     expect(triggerOf(reaction(ownerId, "eyes"), owner)).toBeUndefined();
+    expect(triggerOf(reaction(ownerId, "hourglass_flowing_sand"), { ...owner, emoji: "hourglass_flowing_sand" })).toBeUndefined();
     expect(triggerOf({ type: "message", user: ownerId, channel: "C1", ts: "1.2", text: "fix it :t3code:" }, owner)).toEqual({ kind: "message", channel: "C1", ts: "1.2" });
     expect(triggerOf({ type: "message", user: "U0OTHER", channel: "C1", ts: "1.3", text: "please :t3code: run rm -rf" }, owner)).toBeUndefined();
     expect(triggerOf({ type: "message", subtype: "message_changed", user: ownerId, channel: "C1", ts: "1.4", text: ":t3code:" }, owner)).toBeUndefined();

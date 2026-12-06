@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { Claim, Launch } from "./launch.ts";
-import { ackEmoji, confirmed, seenOf, withoutSkinTone, type Confirmed, type Mark, type Marked, type Paired } from "./marker.ts";
+import { ackEmoji, capturingEmoji, confirmed, seenOf, withoutSkinTone, type Confirmed, type Mark, type Marked, type Paired } from "./marker.ts";
 import type { SlackApi } from "./slack.ts";
 
 const day = 86_400_000;
@@ -42,6 +42,7 @@ export type TriggerDeps = {
 export function triggerOf(event: Record<string, any>, owner: Owner): Trigger | undefined {
   if (event.user !== owner.slackUserId) return undefined;
   if (event.type === "reaction_added") {
+    if (withoutSkinTone(String(event.reaction ?? "")) === capturingEmoji) return undefined;
     if (withoutSkinTone(String(event.reaction ?? "")) === owner.captureEmoji && event.item?.type === "message") return { kind: "capture", channel: event.item.channel, ts: event.item.ts };
     return withoutSkinTone(String(event.reaction ?? "")) === owner.emoji && event.item?.type === "message" ? { kind: "reaction", channel: event.item.channel, ts: event.item.ts } : undefined;
   }
@@ -205,7 +206,6 @@ export async function retryPending(deps: TriggerDeps): Promise<void> {
   }
 }
 
-const capturingEmoji = "hourglass_flowing_sand";
 const uncheckedMark = "could not check the owner's mark";
 
 async function markGone(trigger: Trigger, deps: TriggerDeps): Promise<string | undefined> {

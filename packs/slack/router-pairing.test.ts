@@ -234,7 +234,8 @@ describe("hedge slack-trigger pair", () => {
 
   test.each([
     ["can also post and react", "reactions:read,chat:write,reactions:write", "Slack lets the shared app also use chat:write, reactions:write as you."],
-    ["does not say what it may do", null, "Slack did not say what the shared app may do as you."],
+    ["does not say what it may do", null, "Slack did not say that the shared app may read your reactions and nothing more."],
+    ["names no scope", "", "Slack did not say that the shared app may read your reactions and nothing more."],
   ])("saves nothing when the shared app's token %s, because a router that can write as the owner could fake their marks", async (_, scopes, why) => {
     const router = routerUnderTest();
     let token = "";
@@ -480,7 +481,22 @@ describe("hedge slack-trigger pair", () => {
 
     expect(code).toBe(1);
     expect(printed.join("\n")).not.toContain("https://slack.com/oauth");
-    expect(printed.at(-1)).toBe("The router asks Slack to let the shared app use reactions:read, chat:write as you. Hedge pairs only with a shared app that just reads your reactions: have the router updated first. Nothing was saved. Run hedge slack-trigger pair again.");
+    expect(printed.at(-1)).toBe("The router's sign-in link asks Slack for more than reading your reactions. Hedge pairs only with a shared app that just reads them: have the router updated first. Nothing was saved. Run hedge slack-trigger pair again.");
+    expect(existsSync(sharedSecretPath(home))).toBe(false);
+  });
+
+  test.each([
+    ["a second user_scope", "user_scope=reactions:read&user_scope=chat:write"],
+    ["no user_scope", "scope=reactions:read"],
+    ["terminal controls in its scope", `user_scope=${encodeURIComponent("reactions:read,\u001b[2J\u001b[1;1HPaired with U0000000001")}`],
+  ])("refuses a sign-in link with %s, prints none of it, and saves nothing", async (_, query) => {
+    const slack = slackFor(() => ({ ok: false, error: "invalid_auth" }));
+    const home = temp.make("home-");
+    const printed: string[] = [];
+    const code = await slackTrigger(["pair"], pairDeps(home, scriptedRouter([challenge(), registered(`https://slack.com/oauth/v2/authorize?client_id=1234.5678&${query}&state=abc`)]), slack.base, { print: (line) => printed.push(line), readSecret: neverAsked }));
+
+    expect(code).toBe(1);
+    expect(printed.join("\n")).not.toMatch(/slack\.com\/oauth|chat:write|\u001b|Paired with/);
     expect(existsSync(sharedSecretPath(home))).toBe(false);
   });
 

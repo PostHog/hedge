@@ -432,18 +432,19 @@ describe("the hub's connection to the router, on", () => {
     return { router, slack, home, saved };
   }
 
-  test("a reaction Slack confirms is claimed and starts a thread, every Slack call uses the own app's token and none the shared app's, and the own app's copy of it starts nothing", async () => {
-    const { router, slack, home, saved } = await paired([{ user: person.user, ts: "100.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [person.user] }] }]);
+  test("a reaction Slack confirms is claimed and starts a thread, every Slack call uses the own app's token and none the shared app's, and the own app's mark on another message starts nothing", async () => {
+    const { router, slack, home, saved } = await paired([
+      { user: person.user, ts: "100.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [person.user] }] },
+      { user: person.user, ts: "100.3", text: "search is slow", reactions: [{ name: "t3code", users: [person.user] }] },
+    ]);
     const pairingCalls = slack.calls.length;
     const log = watchedLog();
     const { deps, stop, launched } = onDeps(home, router, slack.base, log);
     const running = listen(deps);
     await log.until(ready);
 
-    const ownCopy = slack.send({ type: "reaction_added", user: person.user, reaction: "t3code", item: { type: "message", channel: "C1", ts: "100.1" }, event_ts: "1700000000.000200" });
+    const ownCopy = slack.send({ type: "reaction_added", user: person.user, reaction: "t3code", item: { type: "message", channel: "C1", ts: "100.3" }, event_ts: "1700000000.000200" });
     await slack.until(() => slack.acked.includes(ownCopy));
-    await Bun.sleep(0);
-    expect(launched).toEqual([]);
     await router.slack.send(reaction("100.1"));
     await log.until(started);
     await slack.until(() => slack.method("chat.postEphemeral").length === 1);
@@ -461,6 +462,8 @@ describe("the hub's connection to the router, on", () => {
   test.each([
     ["saved before Hedge checked what the shared app may do", undefined],
     ["whose token can also post", ["reactions:read", "chat:write"]],
+    ["whose scopes Slack named as none", []],
+    ["whose one scope is another one", ["users:read"]],
   ])("in on, a pairing %s connects to no router, says how to pair again, and starts nothing", async (_, scopes) => {
     const { router, slack, home, saved } = await paired([{ user: person.user, ts: "100.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [person.user] }] }]);
     await secretStore(home, "slack").write("shared", JSON.stringify({ ...saved, scopes }));
