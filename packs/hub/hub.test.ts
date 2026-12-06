@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse, stringify } from "smol-toml";
@@ -647,7 +647,7 @@ describe("the Own-account balancing workflow", () => {
       const home = temp.make("hedge-mac-route-");
       mkdirSync(join(home, ".local/bin"), { recursive: true });
       mkdirSync(join(home, ".local/share/hedge/engine"), { recursive: true });
-      writeFileSync(join(home, ".local/bin/hedge"), `#!/bin/sh\n# Hedge\nexec sh "$HOME/.local/share/hedge/engine/hedge" "$@"\n`);
+      writeFileSync(join(home, ".local/bin/hedge"), `#!/bin/sh\n# Hedge\nexec sh '${join(home, ".local/share/hedge/engine/hedge")}' "$@"\n`);
       writeFileSync(join(home, ".local/share/hedge/engine/hedge"), engineWithKey);
       if (withKey) {
         mkdirSync(join(home, ".config/hedge"), { recursive: true });
@@ -770,8 +770,15 @@ describe("the Own-account balancing workflow", () => {
       expect(await said(copied, ["claude-sonnet-5-5"])).toEqual({ code: 1, line: "Claude Code on this Mac uses only the hub's model proxy and stops: its settings in ~/.codex/config.toml send the hub's key past the hub's model proxy. Remove that override from your profile, or run hedge apply --adopt .codex/config.toml to let Hedge set the route." });
       const foreign = routedHome(true);
       writeFileSync(join(foreign, ".local/bin/hedge"), "#!/bin/sh\necho another program\n");
-      const brokenLine = "Claude Code on this Mac uses only the hub's model proxy and stops: the key command runs ~/.local/bin/hedge, which is not Hedge's launcher. Move any other program there away, then run get.sh again.";
+      const brokenLine = "Claude Code on this Mac uses only the hub's model proxy and stops: the key command runs ~/.local/bin/hedge, which is not Hedge's launcher or runs no installed engine. Move any other program there away, then run get.sh again.";
       expect(await said(foreign, ["claude-sonnet-5-5"])).toEqual({ code: 1, line: brokenLine });
+      const moved = routedHome(true);
+      rmSync(join(moved, ".local/share/hedge/engine"), { recursive: true });
+      expect(await said(moved, ["claude-sonnet-5-5"])).toEqual({ code: 1, line: brokenLine });
+      const timeouts = spyOn(AbortSignal, "timeout");
+      await said(routedHome(true), ["claude-sonnet-5-5"]);
+      expect(timeouts.mock.calls).toEqual([[3000]]);
+      timeouts.mockRestore();
       const fleet = routedHome(true);
       writeFileSync(join(fleet, ".codex/config.toml"), stringify({ model_provider: "fleet-proxy", model_providers: { "fleet-proxy": { name: "Fleet CLI proxy", base_url: `${proxyUrl}/v1`, wire_api: "responses", auth: { command: "/bin/sh", args: ["-c", 'cat "$HOME/.config/fleet/cli-proxy.key"'] } } } }));
       expect((await said(fleet, ["gpt-6.1-sol"], "codex")).line).toContain("run hedge apply --adopt .codex/config.toml to let Hedge set the route.");
