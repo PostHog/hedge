@@ -908,6 +908,34 @@ describe("hedge setup with a profile repo typed as owner/name", () => {
     expect(await spawnGit(githubRepo(home, "team-org/hedge-profile"), "log", "--format=%s", "main")).toBe("Link the readme\nMy profile");
   });
 
+  test("keeps the answers another machine pushes while setup fetches the typed profile again", async () => {
+    const home = temp.make("home-");
+    await seededRepo(home, "team-org/hedge-profile", { settings: { "pull-requests.reviewCeiling": 3 } });
+    const box = fakeMachine(home);
+    const exec = box.machine.exec;
+    let changed = false;
+    box.machine.exec = async (command, run) => {
+      if (!changed && command.includes("fetch")) {
+        changed = true;
+        const work = temp.make("late-");
+        await spawnGit(work, "clone", "-q", githubRepo(home, "team-org/hedge-profile"), "clone");
+        const answers = JSON.parse(readFileSync(join(work, "clone/hedge.json"), "utf8"));
+        writeFileSync(join(work, "clone/hedge.json"), JSON.stringify({ ...answers, packs: ["pull-requests", "guards"], workflows: { "quality-loop": true }, settings: { "pull-requests.reviewCeiling": 5 } }, null, 2) + "\n");
+        await spawnGit(join(work, "clone"), "commit", "-q", "-am", "Change the answers");
+        await spawnGit(join(work, "clone"), "push", "-q", "origin", "main");
+      }
+      return exec(command, run);
+    };
+
+    const result = await hedgeSetup(home, starter, ["", "team-org/hedge-profile", ""], box);
+
+    expect(changed).toBe(true);
+    expect(result.code).toBe(0);
+    const pushed = await pushedAnswers(home, "team-org/hedge-profile");
+    expect({ packs: pushed.packs, settings: pushed.settings }).toEqual({ packs: ["pull-requests", "guards"], settings: { "pull-requests.reviewCeiling": 5 } });
+    expect(pushed.workflows).toMatchObject({ "quality-loop": true });
+  });
+
   test("stops on a hedge.json that turns into a link before the clone, and reads nothing through it", async () => {
     const home = temp.make("home-");
     await seededRepo(home, "team-org/hedge-profile");

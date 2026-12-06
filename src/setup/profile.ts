@@ -221,7 +221,7 @@ export async function existingProfile(machine: Machine, home: string, packs: Pac
 async function makeProfile(context: ProfileContext): Promise<void> {
   const { terminal, machine, home, draft } = context;
   const { gh, login, exists, name, org, team, dir, found, movable } = await lookUp(machine, home, context.packs(), draft.packs ?? [], context.current);
-  if (context.adopted) refuseLinks(dir, context.adopted);
+  if (context.adopted) await keepAnswers(draft, dir, context.adopted);
   const create = (repo: string) => machine.exec(["gh", "repo", "create", repo, "--private", "--description", "My Hedge profile"]);
   const saved = found ? savedSettings(dir) : {};
   const owned = { ...saved, ...draft.settings }[ownerSetting];
@@ -304,15 +304,18 @@ async function adoptProfile(context: ProfileContext, repo: string, dir: string):
     await checkout(context.machine, context.home, dir, repo);
     cloned = await head();
     refuseLinks(dir, repo);
-    const kept = await loadProfile(dir);
-    const { draft } = context;
-    const sources = draft.sources && [...kept.sources, ...draft.sources.filter((ref) => !kept.sources.some((source) => source.name === ref.name))];
-    Object.assign(draft, { packs: kept.packs, workflows: kept.workflows, settings: { ...kept.settings, ...draft.settings }, ...(sources ? { sources } : {}) });
     await makeProfile({ ...context, current: dir, adopted: repo });
   } catch (error) {
     if (fresh && (!existsSync(dir) || (await head()) === cloned)) await rm(dir, { recursive: true, force: true });
     throw error;
   }
+}
+
+async function keepAnswers(draft: Draft, dir: string, repo: string) {
+  refuseLinks(dir, repo);
+  const kept = await loadProfile(dir);
+  const sources = draft.sources && [...kept.sources, ...draft.sources.filter((ref) => !kept.sources.some((source) => source.name === ref.name))];
+  Object.assign(draft, { packs: kept.packs, workflows: kept.workflows, settings: { ...kept.settings, ...draft.settings }, ...(sources ? { sources } : {}) });
 }
 
 function refuseLinks(dir: string, repo: string) {
