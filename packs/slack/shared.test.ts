@@ -768,7 +768,7 @@ describe("a saved thread the hub follows through the router", () => {
 
   test("a follow saved before the router reads the thread once to learn it, and saves no update for that first read", async () => {
     const statePath = join(temp.make("state-"), "slack-trigger.json");
-    writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: { "C1:1700000000.000100": { channel: "C1", threadTs: "1700000000.000100", latestTs: "1700000000.000100", failures: 0, markedBy: ownerId } } }));
+    writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: { "C1:1700000000.000100": { channel: "C1", threadTs: "1700000000.000100", latestTs: "1700000000.000200", failures: 0, markedBy: ownerId } } }));
     const thread = replies();
     const { source, captured, written, later } = await rig(thread, { statePath });
 
@@ -782,6 +782,20 @@ describe("a saved thread the hub follows through the router", () => {
     await source.sync();
 
     expect([learned, captured.length, written]).toEqual([0, 1, []]);
+  });
+
+  test("a follow saved before the router saves a reply that came after its last save, once the thread is quiet", async () => {
+    const statePath = join(temp.make("state-"), "slack-trigger.json");
+    writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: { "C1:1700000000.000100": { channel: "C1", threadTs: "1700000000.000100", latestTs: "1700000000.000200", failures: 0, markedBy: ownerId } } }));
+    const thread = [...replies(), { user: "U0OTHER", ts: "1700000050.000300", text: "fixed" }];
+    const { source, captured, later } = await rig(thread, { statePath });
+
+    await source.sync();
+    const first = captured.length;
+    later(31 * 60_000);
+    await source.sync();
+
+    expect([first, captured.length]).toEqual([0, 1]);
   });
 
   test("stops following when the hub pairs with the same Slack user ID in another workspace", async () => {

@@ -492,7 +492,8 @@ async function routerDue(key: string, inspected: Followed, readThread: ReadThrea
   const quiet = updateState(deps.statePath, (state) => {
     const entry = state.followed[key];
     if (!entry || !isDeepStrictEqual(entry, inspected)) return false;
-    if (!entry.capturedHash || read.hash === entry.capturedHash) {
+    const learning = !entry.capturedHash && Number(read.latestTs) <= Number(entry.latestTs);
+    if (learning || read.hash === entry.capturedHash) {
       entry.capturedHash = read.hash;
       delete entry.lastHash;
       delete entry.changedAt;
