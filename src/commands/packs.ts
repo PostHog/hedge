@@ -7,7 +7,7 @@ import { FlagError, parseSetupFlags, type SetupFlags } from "../setup/flags.ts";
 import { memoryRepo, namedMemory, newMemoryRepo, shareableProfileOrigin } from "../setup/profile.ts";
 import { catalogAliases, changedPacks, filledBySetup, settingsFrom, title, unmetNeeds } from "../setup/questions.ts";
 import { activePacks, type ChangeContext, manifests, saveAndApply } from "./change.ts";
-import { savedSources, stageSources, type StagedSources, takeSourceFlags, withStaged, withStaging, withWanted } from "./sources.ts";
+import { refuseClashes, savedSources, stageSources, type StagedSources, takeSourceFlags, withStaged, withStaging, withWanted } from "./sources.ts";
 
 const usage = "hedge packs [--source <name>=<repo>[@ref]]... [--add <pack>]... [--remove <pack>]... [--workflows <id=on|off,...>] [--set <pack.key=value>]...";
 const sourceNote = "--source adds a pack source, such as your team's, and turns on each of its packs that you do not --remove. For a source your profile has, it moves the source to that repo or ref and keeps your packs.";
@@ -33,6 +33,7 @@ export async function packsCommand(args: string[], context: ChangeContext): Prom
 async function changePacks(context: ChangeContext, flags: SetupFlags, staged?: StagedSources): Promise<number> {
   const base = withStaged(context.sources, staged?.filled ?? []);
   const sources = withStaged(base, staged?.fetched ?? []);
+  if (staged) refuseClashes(sources);
   const catalog = { packs: sources.flatMap((source) => ("error" in source ? [] : source.packs)) };
   const known = manifests(catalog);
   const aliases = catalogAliases(catalog);

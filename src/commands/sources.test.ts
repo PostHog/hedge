@@ -231,6 +231,9 @@ describe("hedge packs --source", () => {
     const clashed = await hedge(home, "--source", `acme=${remote}@v2`, "--source", `dup=${clash}`);
     expect(clashed.code).toBe(2);
     expect(clashed.output).toBe("hedge packs: pack pull-requests is in both engine and dup. Hedge changed nothing");
+    const renamed = await teamRemote([["v1", { hub: {} }]]);
+    const twice = await hedge(home, "--source", `dup=${renamed}`);
+    expect(twice.output).toBe("hedge packs: pack hub is in both engine and dup. Hedge changed nothing");
 
     const unnamed = await hedge(home, "--source", `acme=${remote}@v2`, "--source", `later=${join(remote, "..", "missing.git")}`);
     expect(unnamed.code).toBe(2);

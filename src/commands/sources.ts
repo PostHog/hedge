@@ -107,6 +107,18 @@ async function wantedRef(flag: SourceFlag, current: SourceRef[], dir: string): P
   return { ref: { name: flag.name, repo: flag.repo, ref: found.branch } };
 }
 
+export function refuseClashes(sources: FetchedSource[]) {
+  const seen = new Map<string, string>();
+  for (const source of sources) {
+    if ("error" in source) continue;
+    for (const pack of source.packs) {
+      const other = seen.get(pack.manifest.name);
+      if (other) throw new FlagError(`pack ${pack.manifest.name} is in both ${other} and ${source.ref.name}. Hedge changed nothing`);
+      seen.set(pack.manifest.name, source.ref.name);
+    }
+  }
+}
+
 export function withWanted(sources: SourceRef[], wanted: SourceRef[]): SourceRef[] {
   return [...sources.map((source) => wanted.find((ref) => ref.name === source.name) ?? source), ...wanted.filter((ref) => !sources.some((source) => source.name === ref.name))];
 }
