@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { writePrivateFile } from "../../../src/files/private.ts";
-import { searchMentions, type Found } from "./pager-search.ts";
+import { NoGatewayKey, searchMentions, type Found } from "./pager-search.ts";
 import type { SlackCall } from "./slack-read.ts";
 
 export type PollDeps = {
@@ -37,12 +37,15 @@ export function mentionSearch(deps: PollDeps) {
     running = true;
     startedAt = now;
     try {
-      await slack.ready();
       const nowSeconds = Math.floor(now / 1000);
       const saved = nextFrom();
       const after = Math.max(saved ?? nowSeconds - coldStart, Math.floor((now - deps.keptFor) / 1000));
+      await slack.ready().catch(async (error: unknown) => {
+        if (saved === undefined && !(error instanceof NoGatewayKey)) await keep(after);
+        throw error;
+      });
       if (saved === undefined) await keep(after);
-      deps.track([...(await searchMentions(slack, deps.ownerId, after, deps.ignoredUsers)).values()]);
+      deps.track([...(await searchMentions(slack, deps.ownerId, after, deps.ignoredUsers)).values()].filter((hit) => Number(hit.ts) > after));
       await keep(nowSeconds - overlap);
       return true;
     } finally {

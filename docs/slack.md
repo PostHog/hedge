@@ -413,8 +413,9 @@ Once the shadow log shows what you expect, turn it on:
 hedge set slack.sharedSource=on
 ```
 
-In `on`, the shared app passes your marks, and your own app only keeps the
-trigger running. Two marks count in `on`: your reaction with your trigger emoji
+In `on`, the shared app passes your marks, and your own app no longer hears
+them. Your own app still checks each mark and answers in Slack with its token,
+so keep it installed. Two marks count in `on`: your reaction with your trigger emoji
 or capture emoji, and your message that mentions the shared app. A message
 with the trigger emoji in its text does not count.
 

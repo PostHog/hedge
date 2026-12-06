@@ -13,6 +13,7 @@ const fields: Array<[RegExp, "optional"?]> = [
 ];
 
 export class SearchFailure extends Error {}
+export class NoGatewayKey extends SearchFailure {}
 
 function unreadable(): never {
   throw new SearchFailure("Slack answered the mention search in a form the pager cannot read.");

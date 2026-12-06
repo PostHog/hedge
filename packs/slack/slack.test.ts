@@ -1323,7 +1323,7 @@ describe("the mention pager in the Slack trigger", () => {
     await running;
 
     expect([t3.rpcCalls.filter((call) => call.tag === "orchestration.launchThread"), slack.method("chat.postEphemeral"), slack.method("reactions.add")]).toEqual([[], [], []]);
-    expect(deps.printed).toContainEqual(expect.stringMatching(/ slack\.sharedSource is on: the shared Slack app starts your threads, and this app only keeps the trigger running$/));
+    expect(deps.printed).toContainEqual(expect.stringMatching(/ slack\.sharedSource is on: the shared Slack app starts your threads, and this app no longer hears them, but still checks each mark and answers in Slack$/));
     expect(readFileSync(pagerLog(home), "utf8").trim().split("\n").map((line) => JSON.parse(line))).toMatchObject([{ kind: "mention", channel: "C1", ts: "1795513920.001100" }, { kind: "late" }]);
   });
 

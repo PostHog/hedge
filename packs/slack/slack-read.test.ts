@@ -1,9 +1,14 @@
 import { expect, test } from "bun:test";
-import { SearchFailure, searchMentions } from "./lib/pager-search.ts";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { tempDirs } from "../../src/testing/git.ts";
+import { mentionSearch } from "./lib/pager-poll.ts";
+import { NoGatewayKey, SearchFailure, searchMentions, type Found } from "./lib/pager-search.ts";
 import { slackReads } from "./lib/slack-read.ts";
 import { recordedAnswer, recordedText, slackWorkspace, type SlackWorkspace } from "./testing.ts";
 
 const ownerId = "U0OWNER";
+const temp = tempDirs();
 const fields = ["channel_id", "message_ts", "cursor", "user_id", "channel_types", "filters"];
 const keyOf = (tool: string, args: Record<string, unknown>) => JSON.stringify([tool, ...fields.map((field) => args[field])]);
 type Change = (body: string) => string;
@@ -74,6 +79,7 @@ test.each<[string, string, Change]>([
   ["a second parent", "thread-single", (body) => `${body}=== THREAD PARENT MESSAGE ===\n`],
   ["an author without an ID", "thread-single", (body) => body.replace("(U0KIM)", "")],
   ["quoted text outside a message", "thread-single", (body) => `> stray\n${body}`],
+  ["a last reply heading without its message", "thread-page-1", (body) => body.replace(/--- Reply 3 of 3 ---[\s\S]*$/, "--- Reply 3 of 3 ---\n")],
 ])("a thread page with %s fails", async (_, name, change) => {
   const read = slackReads(recorded(["thread-page-1", "thread-page-2", "thread-page-3", "thread-single"], { [name]: change }));
   const ts = name === "thread-single" ? "1795513900.333409" : "1795513600.565209";
@@ -84,6 +90,7 @@ test.each<[string, Change]>([
   ["a message heading without its time", (body) => body.replace(/ at 2026-11-24 10:48:18 CET ===/, " ===")],
   ["a message without its stamp", (body) => body.replace("Message TS: 1795513698.917039\n", "")],
   ["a heading it does not know", (body) => body.replace("=== Message from", "=== Post from")],
+  ["no channel line", (body) => body.replace(/^Channel: .*\n/, "")],
 ])("a channel page with %s fails", async (_, change) => {
   const read = slackReads(recorded(["channel-history"], { "channel-history": change }));
   expect(await read.channel("C0INCIDENT", "1795423403", "1795513788.460319").catch((error) => error)).toEqual(unreadable("a channel read"));
@@ -226,4 +233,40 @@ test.each([["search-public-page-1", ["search-public-page-1", "search-public-page
   const { request } = recordedAnswer(name);
   const { after: _, ...args } = request.args;
   expect(JSON.parse(workspace.answer(request.tool, name === "search-private" ? args : request.args).content[0]!.text)).toEqual(JSON.parse(recordedText(name).content[0]!.text));
+});
+
+test("a channel without messages but also without its channel line fails", async () => {
+  const read = slackReads(recorded(["channel-empty"], { "channel-empty": () => "" }));
+  expect(await read.channel("C0CHECKOUT", "1", "2").catch((error) => error)).toEqual(unreadable("a channel read"));
+});
+
+test.each(["-03", "+0530", "ChST", "CET"])("reads times in a zone Slack writes as %s", async (zone) => {
+  const history = await slackReads(recorded(["channel-history"], { "channel-history": (body) => body.replaceAll(" CET ===", ` ${zone} ===`) })).channel("C0INCIDENT", "1795423403", "1795513788.460319");
+  expect(history.messages).toHaveLength(19);
+  const thread = await slackReads(recorded(["thread-replies"], { "thread-replies": (body) => body.replace(/^Time: (.*) [A-Z]+$/gm, `Time: $1 ${zone}`) })).thread(recordedAnswer("thread-replies").request.args.channel_id as string, recordedAnswer("thread-replies").request.args.message_ts as string);
+  expect(thread.length).toBeGreaterThan(1);
+});
+
+function searchAt(now: number, track: (found: Found[]) => void = () => {}) {
+  const stateDir = temp.make("search-");
+  const poll = mentionSearch({ ownerId, ignoredUsers: [], stateDir, now: () => now, keptFor: 3 * 86_400_000, polling: () => true, track });
+  const place = () => (existsSync(join(stateDir, "mention-pager-search.json")) ? JSON.parse(readFileSync(join(stateDir, "mention-pager-search.json"), "utf8")).nextFrom : undefined);
+  return { poll, place };
+}
+
+test.each([
+  ["keeps its first place when the gateway fails", new Error("Cannot reach the MCP gateway at http://127.0.0.1:9: refused"), 1_795_513_800 - 900],
+  ["keeps no place while the machine has no gateway key", new NoGatewayKey("This machine has no MCP gateway key."), undefined],
+] as const)("a first search that cannot open the gateway %s", async (_, error, place) => {
+  const search = searchAt(1_795_513_800_000);
+  expect(await search.poll({ ready: () => Promise.reject(error), call: () => Promise.reject(new Error("no call")) }).catch((failed) => failed)).toBe(error);
+  expect(search.place()).toBe(place);
+});
+
+test("the search tracks no hit older than its place, even when Slack returns one", async () => {
+  const tracked: string[] = [];
+  const search = searchAt(1_795_514_400_000, (found) => tracked.push(...found.map((hit) => hit.ts)));
+  const answers = { "private_channel,im,mpim": recordedText("search-private"), public_channel: recordedText("search-empty") };
+  await search.poll({ ready: async () => undefined, call: async (_, args) => ({ text: answers[args.channel_types as keyof typeof answers].content.map((part) => part.text).join("") }) });
+  expect(tracked).toEqual(["1795513900.001400", "1795513700.001600"]);
 });

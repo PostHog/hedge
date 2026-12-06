@@ -19,7 +19,7 @@ import { tryLock } from "../../../src/lock.ts";
 import { bunScript } from "../../../src/runner/bun.ts";
 import { grantHint, readGatewayClient, type Fetch } from "../../mcp-gateway/lib/client.ts";
 import { openRoute } from "../../mcp-gateway/lib/route.ts";
-import { SearchFailure, type SlackMcp } from "./pager-search.ts";
+import { NoGatewayKey, type SlackMcp } from "./pager-search.ts";
 
 
 type Env = Record<string, string | undefined>;
@@ -162,7 +162,7 @@ function hedgePage(env: Env, run: Run): Page {
 function slackMcpFor(deps: SlackCommandDeps, stop: AbortSignal): SlackMcp {
   return async () => {
     const reach = await readGatewayClient(deps.home, {}).catch(() => undefined);
-    if (!reach) throw new SearchFailure(`This machine has no MCP gateway key. ${grantHint}`);
+    if (!reach) throw new NoGatewayKey(`This machine has no MCP gateway key. ${grantHint}`);
     return openRoute({ gateway: { url: reach.baseUrl.replace(/\/mcphub$/, ""), credential: reach.token }, fetch: deps.fetch ?? fetch, signal: stop }, "slack", "hedge-mention-pager");
   };
 }
@@ -190,7 +190,7 @@ export async function listen(deps: SlackCommandDeps & { sharedSource: unknown })
   const replaced = new AbortController();
   const stop = deps.stop ? AbortSignal.any([deps.stop, replaced.signal]) : replaced.signal;
   const trigger: TriggerDeps = { owner, now, log, slack: slackApi(userToken, deps.slackBase, deps.sleep), launch: launcher(deps, run), capture, share: handler?.share, statePath: triggerState(deps) };
-  if (!ownAppTriggers) log("slack.sharedSource is on: the shared Slack app starts your threads, and this app only keeps the trigger running");
+  if (!ownAppTriggers) log("slack.sharedSource is on: the shared Slack app starts your threads, and this app no longer hears them, but still checks each mark and answers in Slack");
   const frozen = !ownAppTriggers && owner.captureEmoji ? unownedFollows(trigger.statePath) : [];
   if (frozen.length) log(`${frozen.length === 1 ? "1 saved thread was" : `${frozen.length} saved threads were`} saved before saved threads named their owner, so ${frozen.length === 1 ? "it stops" : "they stop"} updating: react with :${owner.captureEmoji}: on ${frozen.length === 1 ? "it" : "each"} again to resume ${frozen.length === 1 ? "it" : "them"}: ${frozen.join(", ")}`);
   const pager = pagerFor(deps, trigger, run, stop);

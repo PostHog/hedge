@@ -9,7 +9,7 @@ type Line = { author: string; authorId?: string; ts: string; text: string };
 type Conversation = { recipient: Recipient; channelName: string; ts: string; threadReply: boolean; head: Line[]; before: Line[]; after: Line[]; mentionText: string };
 
 const byTs = (a: Said, b: Said) => Number(a.ts) - Number(b.ts);
-const shown = (messages: Said[]) => messages.filter((message) => !/has (joined|left) the channel/.test(message.text));
+const shown = (messages: Said[]) => messages.filter((message) => !/^<@[UW][A-Z0-9]+(?:\|[^>]*)?> has (?:joined|left) the channel$/.test(message.text));
 
 export class Names {
   private readonly known = new Map<string, string>();

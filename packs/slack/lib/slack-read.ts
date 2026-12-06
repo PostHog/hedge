@@ -7,7 +7,7 @@ export type Profile = { name: string; title: string };
 export type SlackReads = ReturnType<typeof slackReads>;
 
 const author = /^(.*?)(?: <[^<>]*>)? \(([A-Z0-9]+)\)$/;
-const stamp = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d [A-Z]{2,5}$/;
+const stamp = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d (?:[A-Za-z]{2,6}|[+-]\d\d(?:\d\d)?)$/;
 const threadEnd = "There are no more messages in this thread.";
 const channelEnd = "There are no more messages available.";
 
@@ -39,10 +39,11 @@ function messagesOf(body: string, what: string, form: "thread" | "channel"): Sai
   let declared: number | undefined;
   let replies = 0;
   let parents = 0;
+  let headed = false;
   body.split("\n").forEach((line, at) => {
     const current = said.at(-1);
     let match: RegExpExecArray | null;
-    if (form === "channel" && at === 0 && /^Channel: .* \([A-Z0-9]+\)$/.test(line)) return;
+    if (form === "channel" && at === 0 && /^Channel: .* \([A-Z0-9]+\)$/.test(line)) return void (headed = true);
     if (form === "channel" && (match = /^=== Message from (.*) at (.*) === ?$/.exec(line)) && stamp.test(match[2]!)) return start(match[1]!);
     if (form === "thread" && line === "=== THREAD PARENT MESSAGE ===" && !said.length) return void parents++;
     if (form === "thread" && (match = /^=== THREAD REPLIES \((\d+) total\) ===$/.exec(line)) && declared === undefined && said.length === 1) return void (declared = Number(match[1]));
@@ -54,7 +55,8 @@ function messagesOf(body: string, what: string, form: "thread" | "channel"): Sai
     if (line === "" || (form === "thread" && line === "No thread messsages" && declared === undefined && said.length === 1)) return;
     unreadable(what);
   });
-  if ((form === "thread" && (parents !== 1 || replies !== (declared ?? 0))) || said.some((message) => message.ts === undefined)) unreadable(what);
+  const whole = form === "thread" ? parents === 1 && replies === (declared ?? 0) && said.length === 1 + replies : headed;
+  if (!whole || said.some((message) => message.ts === undefined)) unreadable(what);
   return said.map(({ lines, ...message }) => ({ ...(message as Said), text: lines.join("\n") }));
 }
 

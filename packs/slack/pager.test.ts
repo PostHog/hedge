@@ -5,6 +5,7 @@ import { tempDirs } from "../../src/testing/git.ts";
 import { secretStore } from "../../src/runner/context.ts";
 import type { Context } from "../../src/sdk/index.ts";
 import { page } from "../incident-io/lib/page.ts";
+import { reAuthLine } from "../mcp-gateway/lib/sign-in-lost.ts";
 import { mentionPager, type PagerSettings } from "./lib/pager.ts";
 import { slackWorkspace, startSlackGateway, type SlackChannel } from "./testing.ts";
 
@@ -797,11 +798,36 @@ test("an answer posted while Slack reads fail stops the page once they work agai
   let failing = true;
   run.slack.during((tool) => (failing && tool === "slack_read_thread" && run.haiku.calls() > 0 ? "execution_failed: ratelimited" : undefined));
   await run.checkAt(message, 5);
-  await run.ownerPosts("C1", { thread_ts: message.ts });
+  await run.ownerPosts("C1", { thread_ts: message.ts, unindexed: true });
   await run.checkAt(message, 6);
   failing = false;
   await run.checkAt(message, 8);
   expect([run.pages(), run.haiku.calls(), run.kinds().filter((kind) => kind !== "failure")]).toEqual([[], 3, ["mention", "check", "error", "error", "answered"]]);
+});
+
+test("an answer one read finds counts while another read fails", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1");
+  run.slack.during((tool) => (tool === "slack_read_thread" ? "execution_failed: ratelimited" : undefined));
+  await run.checkAt(message, 1);
+  await run.ownerPosts("C1", { thread_ts: message.ts });
+  await run.checkAt(message, 5);
+  expect([run.pages(), run.haiku.calls(), run.kinds()]).toEqual([[], 0, ["mention", "answered"]]);
+});
+
+test("an owner answer posted while the last read runs stops the page", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1");
+  run.haiku.answers("page", "page", "page");
+  let posted = false;
+  run.slack.during((tool) => {
+    if (tool !== "slack_search_public_and_private" || run.haiku.calls() === 0 || posted) return;
+    posted = true;
+    run.clock.now += 1_000;
+    void run.ownerPosts("C1", { thread_ts: message.ts });
+  });
+  await run.checkAt(message, 5);
+  expect(run.pages()).toEqual([]);
 });
 
 test("a checkpoint whose reads fail for more than 5 minutes is left, and the next one judges", async () => {
@@ -921,4 +947,52 @@ test("each minute opens one gateway session and closes it, also when a read fail
   run.slack.gateway.fail("slack_read_thread", "execution_failed: ratelimited");
   await run.checkAt(message, 5);
   expect(run.slack.gateway.openSessions()).toBe(0);
+});
+
+test("a mention the search later finds as private pages without its text", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1");
+  await run.checkAt(message, 1);
+  run.slack.gateway.workspace.channel("C1", { kind: "private", name: "team-checkout" });
+  run.haiku.answers("page", "page", "page");
+  await run.checkAt(message, 5);
+  expect(run.pages()).toMatchObject([{ title: "Sam Example needs you in a private conversation", description: expect.not.stringContaining("checkout is down") }]);
+});
+
+test("a tracked mention whose channel the search now names as ignored is never judged", async () => {
+  const run = await pagerAt(tuesday, { channels: named({ C7: "team-new" }) });
+  const message = await run.mention("C7");
+  await run.checkAt(message, 1);
+  run.slack.gateway.workspace.channel("C7", { kind: "public", name: "github" });
+  run.haiku.answers("page", "page", "page");
+  await run.checkAt(message, 5);
+  expect([run.pages(), run.haiku.calls(), run.kinds()]).toEqual([[], 0, ["mention"]]);
+});
+
+test("a bridge answer that asks for a new sign-in counts as a lost sign-in", async () => {
+  const run = await pagerAt(tuesday);
+  run.slack.gateway.fail("*", `execution_failed: request failed${reAuthLine({ name: "slack", title: "Slack" })}`, 1);
+  await run.every(2, 2);
+  expect(run.kinds()).toEqual(["sign-in-lost", "search-failed", "recovered"]);
+  expect(run.log()[0]).toMatchObject({ code: "re-auth" });
+});
+
+test("a paged conversation Slack no longer shows fails only its own watch, and never says the pager is blind", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1");
+  run.haiku.answers("page", "page", "page");
+  await run.checkAt(message, 5);
+  run.slack.during((tool) => (tool === "slack_read_thread" ? "execution_failed: channel_not_found" : undefined));
+  run.clock.now = tuesday + 12 * 60 * minute;
+  await run.every(2, 12);
+  expect(run.kinds().filter((kind) => kind === "error")).toHaveLength(12);
+  expect(run.kinds()).not.toContain("outage");
+});
+
+test("a mention that says someone has left the channel still reaches Haiku and the page", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1", `<@${ownerId}> the on-call has left the channel, can you take over?`);
+  run.haiku.answers("page", "page", "page");
+  await run.checkAt(message, 5);
+  expect(run.pages()).toMatchObject([{ description: expect.stringContaining("the on-call has left the channel, can you take over?") }]);
 });
