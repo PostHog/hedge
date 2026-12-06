@@ -78,7 +78,7 @@ case " $* " in *" --model claude-haiku-5-5 --effort high "*"--output-format json
 i=1
 while ! (set -C; : > "$dir/claim.$i") 2>/dev/null; do [ -e "$dir/claim.$i" ] || exit 3; i=$((i+1)); done
 cat > "$dir/prompt.$i"
-if [ -f "$dir/hold" ]; then sh "$dir/hold"; fi
+for hold in "$dir/hold" "$dir/hold.$i"; do if [ -f "$hold" ]; then sh "$hold"; fi; done
 if [ -f "$dir/fail.$i" ]; then cat "$dir/fail.$i" >&2; exit 1; fi
 if [ -f "$dir/garbled.$i" ]; then cat "$dir/garbled.$i" >&2; echo "not json"; exit 0; fi
 if [ -f "$dir/answer.$i" ]; then cat "$dir/answer.$i"; exit 0; fi
@@ -103,7 +103,7 @@ exit 1
     garbles(stderr: string) {
       writeFileSync(join(dir, `garbled.${++next}`), stderr);
     },
-    holds: (wait: string) => writeFileSync(join(dir, "hold"), `${wait}\n`),
+    holds: (wait: string, call?: number) => writeFileSync(join(dir, call ? `hold.${call}` : "hold"), `${wait}\n`),
     calls: () => readdirSync(dir).filter((name) => name.startsWith("prompt.")).length,
     prompt: (call: number) => readFileSync(join(dir, `prompt.${call}`), "utf8"),
   };
@@ -676,21 +676,24 @@ test("after a restart, checkpoints that passed long ago are logged, not judged",
 });
 
 test("a slow check in one channel does not hold up another channel", async () => {
+  const hold = holdPoint();
   const run = await pagerAt(tuesday);
   const first = await run.mention("C1");
   run.clock.now += 2 * minute;
   const second = await run.mention("C2", `<@${ownerId}> invoices are failing`);
-  let nested = false;
-  run.slack.during(async (tool, args) => {
-    if (tool !== "slack_read_user_profile" || args.user_id !== ownerId || nested) return;
-    nested = true;
-    run.clock.now = Math.ceil(Number(second.ts) * 1000) + 5 * minute;
-    await run.pager.check();
-  });
+  run.haiku.holds(hold.wait, 1);
   run.haiku.answers("wait", "wait", "wait", "wait", "wait", "wait");
-  await run.checkAt(first, 5);
-  expect(run.haiku.prompt(1)).toContain("Channel: #team-billing");
-  expect(run.haiku.prompt(4)).toContain("Channel: #team-checkout");
+  run.clock.now = Math.ceil(Number(first.ts) * 1000) + 5 * minute;
+  const older = run.pager.check();
+  await hold.entered;
+  run.clock.now = Math.ceil(Number(second.ts) * 1000) + 5 * minute;
+  await run.pager.check();
+  const judged = () => run.log().filter((entry) => entry.kind === "check").map((entry) => entry.channel);
+  expect([run.haiku.prompt(1), run.haiku.prompt(4)].map((prompt) => /Channel: #(\S+)/.exec(prompt)?.[1])).toEqual(["team-checkout", "team-billing"]);
+  expect(judged()).toEqual(["C2"]);
+  hold.release();
+  await older;
+  expect(judged()).toEqual(["C2", "C1"]);
 });
 
 test("pages under the owner's ID while Slack cannot read the owner's profile, and names the owner once it can", async () => {
@@ -1037,9 +1040,11 @@ test("a lost sign-in behind a conversation Slack no longer shows is still said",
   const message = await run.mention("C1");
   run.haiku.answers("page", "page", "page");
   await run.checkAt(message, 5);
-  run.slack.during((tool) => (tool === "slack_read_thread" ? "execution_failed: channel_not_found" : "execution_failed: invalid_auth"));
+  run.slack.during((tool) => ({ slack_read_channel: "execution_failed: channel_not_found", slack_read_thread: "execution_failed: invalid_auth" } as Record<string, string>)[tool]);
   run.clock.now = tuesday + 12 * 60 * minute;
+  const before = run.slack.gateway.calls.length;
   await run.every(2, 1);
+  expect(run.slack.gateway.calls.slice(before).map((call) => call.tool)).toContain("slack_read_thread");
   expect(run.kinds()).toContain("sign-in-lost");
 });
 
@@ -1186,7 +1191,7 @@ test("a sign-in the bridge loses during a minute stops that minute's reads, so a
   expect(run.slack.gateway.calls.slice(before).map((call) => call.tool)).toEqual(["slack_read_user_profile", "slack_search_public_and_private"]);
   await run.checkAt(message, 6);
   expect(run.slack.gateway.calls.slice(before + 2).map((call) => [call.tool, call.args.user_id])).toEqual([["slack_read_user_profile", undefined]]);
-  expect([run.haiku.calls(), run.pages(), run.kinds().filter((kind) => kind !== "error")]).toEqual([0, [], ["mention", "sign-in-lost", "search-failed", "recovered", "other-account"]]);
+  expect([run.haiku.calls(), run.pages(), run.kinds().filter((kind) => kind !== "error")]).toEqual([0, [], ["mention", "sign-in-lost", "search-failed", "other-account"]]);
 });
 
 test("checks the account once on each minute that reads Slack, and a minute with nothing to read opens no session", async () => {
@@ -1251,6 +1256,13 @@ test("search failures add up to the outage notice while the account check keeps 
   run.slack.gateway.fail("slack_search_public_and_private", "execution_failed: ratelimited", 100);
   await run.every(2, 12);
   expect(run.kinds().filter((kind) => kind !== "search-failed")).toEqual(["outage"]);
+});
+
+test("a search that keeps losing the sign-in while the account check works says the loss once and no recovery", async () => {
+  const run = await pagerAt(tuesday);
+  run.slack.gateway.fail("slack_search_public_and_private", "execution_failed: invalid_auth", 100);
+  await run.every(2, 6);
+  expect(run.kinds().filter((kind) => kind !== "search-failed")).toEqual(["sign-in-lost"]);
 });
 
 test.each([
@@ -1364,7 +1376,7 @@ test("a lost sign-in in the structured answer of an error about a missing conver
   run.haiku.answers("page", "page", "page");
   await run.checkAt(message, 5);
   run.clock.now = tuesday + 12 * 60 * minute;
-  run.slack.gateway.fail("*", "execution_failed: channel_not_found", 12, { error: "invalid_auth" });
+  run.slack.gateway.fail("slack_read_thread", "execution_failed: channel_not_found", 12, { error: "invalid_auth" });
   await run.every(2, 1);
   expect(run.kinds()).toContain("sign-in-lost");
 });

@@ -121,9 +121,6 @@ function healthOf(note: Note) {
       failures = 0;
       lost = false;
     },
-    signedIn() {
-      if (lost) this.ok();
-    },
     failed(error: unknown) {
       const code = signInOf(error);
       failures += 1;
@@ -340,7 +337,6 @@ export function mentionPager(deps: PagerDeps): Pager {
 
   async function sameAccount(slack: SlackReads): Promise<void> {
     const caller = await slack.caller();
-    health.signedIn();
     if (caller !== deps.ownerId) {
       generation++;
       if (!otherAccount) note({ kind: "other-account" }, "mention pager: the Slack bridge is signed in as another Slack account than the pager's owner, so the pager reads nothing and pages nothing. On the hub, sign the Slack bridge in again as the owner: hedge mcp-gateway slack-bridge sign-in");
