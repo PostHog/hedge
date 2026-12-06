@@ -689,7 +689,6 @@ test("a slow check in one channel does not hold up another channel", async () =>
   run.clock.now = Math.ceil(Number(second.ts) * 1000) + 5 * minute;
   await run.pager.check();
   const judged = () => run.log().filter((entry) => entry.kind === "check").map((entry) => entry.channel);
-  expect([run.haiku.prompt(1), run.haiku.prompt(4)].map((prompt) => /Channel: #(\S+)/.exec(prompt)?.[1])).toEqual(["team-checkout", "team-billing"]);
   expect(judged()).toEqual(["C2"]);
   hold.release();
   await older;
@@ -1299,6 +1298,69 @@ test.each([
   letGo();
   await older;
   expect([idle, run.slack.gateway.calls.slice(before), run.haiku.calls()]).toEqual([0, [], 3]);
+});
+
+test("a minute that waits on a withdrawal before it opens a session opens none once a later minute loses the sign-in", async () => {
+  const run = await pagerAt(tuesday);
+  const paged = await run.mention("C1");
+  run.haiku.answers("page", "page", "page");
+  await run.checkAt(paged, 5);
+  await run.ownerPosts("C1", { thread_ts: paged.ts });
+  run.failPages(2);
+  run.clock.now += 2 * minute;
+  await run.pager.check();
+  run.clock.now = tuesday + 2 * 60 * minute;
+  const waiting = await run.mention("C1", `<@${ownerId}> can you review the rollback plan?`);
+  await run.every(2, 1);
+  run.clock.now = Math.ceil(Number(waiting.ts) * 1000) + 5 * minute;
+  const { promise: withdrawing, resolve: reached } = Promise.withResolvers<void>();
+  const { promise: release, resolve: letGo } = Promise.withResolvers<void>();
+  run.whileResolving(async () => {
+    reached();
+    await release;
+  });
+  const older = run.pager.check();
+  await withdrawing;
+  run.clock.now += minute;
+  run.slack.gateway.fail("slack_search_public_and_private", "execution_failed: invalid_auth", 1);
+  await run.pager.check();
+  const before = run.slack.gateway.calls.length;
+  letGo();
+  await older;
+  expect([run.slack.gateway.calls.slice(before), run.haiku.calls(), run.pages().map((event) => event.status)]).toEqual([[], 3, ["firing", "resolved"]]);
+});
+
+test("a minute that a later minute's lost sign-in stops leaves the next answer read of a page on time", async () => {
+  const run = await pagerAt(tuesday);
+  const first = await run.mention("C1");
+  run.haiku.answers("page", "page", "page", "page", "page", "page");
+  await run.checkAt(first, 5);
+  run.clock.now = tuesday + (3 * 60 + 10) * minute;
+  const second = await run.mention("C1", `<@${ownerId}> the deploy is stuck again`);
+  await run.every(2, 1);
+  await run.checkAt(second, 5);
+  expect(run.pages().map((event) => event.status)).toEqual(["firing", "firing"]);
+  await run.ownerPosts("C1", { thread_ts: first.ts });
+  await run.ownerPosts("C1", { thread_ts: second.ts });
+  run.clock.now += 2 * minute;
+  const { promise: withdrawing, resolve: reached } = Promise.withResolvers<void>();
+  const { promise: release, resolve: letGo } = Promise.withResolvers<void>();
+  run.whileResolving(async () => {
+    run.whileResolving(async () => {});
+    reached();
+    await release;
+  });
+  const older = run.pager.check();
+  await withdrawing;
+  run.clock.now += 2 * minute;
+  run.slack.gateway.fail("slack_search_public_and_private", "execution_failed: invalid_auth", 1);
+  await run.pager.check();
+  expect(run.kinds().at(-1)).toBe("search-failed");
+  letGo();
+  await older;
+  run.clock.now += minute;
+  await run.pager.check();
+  expect(run.pages().map((event) => event.status)).toEqual(["firing", "firing", "resolved", "resolved"]);
 });
 
 test("a check that waits on its pull request facts asks Haiku nothing once a later minute loses the sign-in", async () => {

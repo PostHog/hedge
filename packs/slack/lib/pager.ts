@@ -292,8 +292,9 @@ export function mentionPager(deps: PagerDeps): Pager {
       : sendPage(mention, checkpoint, "could-not-judge", couldNotJudge(shownOf(mention), checkpoint));
   }
 
-  async function watchAnswer(slack: SlackReads, mention: Tracked): Promise<boolean> {
+  async function watchAnswer(slack: Reads, mention: Tracked): Promise<boolean> {
     if (!answerDue(mention)) return false;
+    if (!slack.intact()) throw new AccountUnchecked(lostThisMinute);
     change(mention, { checkedAt: deps.now() });
     const posted = await ownerAnswer(slack, mention).catch(async (error: unknown) => {
       const latest = stored(mention);
@@ -405,13 +406,13 @@ export function mentionPager(deps: PagerDeps): Pager {
 
   return {
     async check() {
+      const mine = generation;
       updateState((state) => {
         for (const [key, mention] of Object.entries(state.mentions)) if (deps.now() - Number(mention.ts) * 1000 > keepFor) delete state.mentions[key];
       });
       await eachChannel(Object.entries(readState().mentions).filter(([, mention]) => awaitsResolve(mention)), (_, mention) => resolve(mention));
-      if (!search.due() && !Object.values(readState().mentions).some(readsNow)) return;
+      if (generation !== mine || (!search.due() && !Object.values(readState().mentions).some(readsNow))) return;
       const session = sessionOf(deps.slackMcp);
-      const mine = generation;
       try {
         if (!(await checkedAccount(slackReads(session)))) return;
         const reads = guarded(session, mine);
