@@ -866,8 +866,10 @@ describe("the progressive disclosure and polish controls", () => {
   test("pack detail pages keep included workflows visible and move optional workflows into a collapsed disclosure", () => {
     const detail = visit("packs/pull-requests/index.html");
     const optBox = detail.document.querySelector("details.wf-opt-box") as unknown as HTMLDetailsElement;
-    const includedTitles = [...detail.document.querySelectorAll("ul.wfs > li.wf:not(.wf-opt) h3")].map((el) => el.textContent?.trim());
-    const optionalTitles = [...optBox.querySelectorAll("li.wf-opt h3")].map((el) => el.textContent?.trim());
+    const includedTitles = [...detail.document.querySelectorAll("ul.wfs > li.wf h3")]
+      .filter((el) => !el.closest("details.wf-opt-box"))
+      .map((el) => el.textContent?.trim());
+    const optionalTitles = [...optBox.querySelectorAll("li.wf h3")].map((el) => el.textContent?.trim());
     expect(optBox.open).toBe(false);
     expect(includedTitles).toContain("Draft PR flow");
     expect(includedTitles).not.toContain("Quality loop");
@@ -1192,6 +1194,37 @@ describe("the progressive disclosure and polish controls", () => {
     play.click();
     await Promise.resolve();
     expect([vid.error, vid.controls, play.hidden, vid.paused]).toEqual([null, true, true, false]);
+  });
+
+  test("clicking a chapter after a mid-playback error defers the seek until the reload emits loadedmetadata", async () => {
+    const lesson = visit("learn/tour/index.html");
+    const vid = video(lesson, "#lesson-video");
+    let readyState = 3;
+    let mediaError: { code: number } | null = { code: 2 };
+    let playing = false;
+    let reloaded = false;
+    Object.defineProperty(vid, "readyState", { get: () => readyState, configurable: true });
+    Object.defineProperty(vid, "error", { get: () => mediaError, configurable: true });
+    Object.defineProperty(vid, "paused", { get: () => !playing, configurable: true });
+    vid.currentTime = 40;
+    vid.load = () => {
+      reloaded = true;
+      mediaError = null;
+      readyState = 0;
+      vid.currentTime = 0;
+    };
+    vid.play = () => {
+      playing = true;
+      return Promise.resolve();
+    };
+    vid.dispatchEvent(new lesson.Event("error") as unknown as Event);
+    const buttons = [...lesson.document.querySelectorAll(".chapters button[data-seek]")] as unknown as HTMLButtonElement[];
+    buttons[1]!.click();
+    await Promise.resolve();
+    expect([reloaded, vid.error, vid.currentTime, vid.paused, vid.controls]).toEqual([true, null, 0, false, true]);
+    readyState = 1;
+    vid.dispatchEvent(new lesson.Event("loadedmetadata") as unknown as Event);
+    expect(vid.currentTime).toBe(65);
   });
 
   test("below-the-fold illustrations stay lazy-loaded while hero illustrations load eagerly", () => {

@@ -608,14 +608,14 @@ function chapters(video: HTMLVideoElement) {
       if (rect.bottom < 80 || rect.top > window.innerHeight) {
         video.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
       }
-      if (video.readyState >= 1) {
+      if (video.readyState >= 1 && !video.error) {
         pendingSeek = undefined;
         video.currentTime = target;
         playClip(video);
       } else {
-        const needsLoad = pendingSeek === undefined;
+        const needsLoad = pendingSeek === undefined || Boolean(video.error);
         pendingSeek = target;
-        if (needsLoad) video.load();
+        if (needsLoad && !video.error) video.load();
         if (needsLoad || video.paused) playClip(video);
       }
     });
