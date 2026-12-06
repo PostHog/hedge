@@ -57,7 +57,11 @@ function appendsRaw(command: Command, depth = 0): boolean {
   return cli !== undefined && (cli.args[0] === "decision" || cli.loose(0)) && appendsAt(cli, 1);
 }
 
-const writesLedger = ({ name, args, writes, chdir }: Command) => writes.some(isLedger) || (!readers.has(basename(name)) && [...args, chdir ?? ""].some(isLedger));
+function writesLedger(command: Command, depth = 0): boolean {
+  const { name, args, writes, chdir } = command;
+  if (writes.some(isLedger) || (!readers.has(basename(name)) && [...args, chdir ?? ""].some(isLedger))) return true;
+  return (remoteCommands(command, depth) ?? []).some((each) => writesLedger(each, depth + 1));
+}
 
 const changesGuard = ({ name, args }: Command) => launchers.has(basename(name)) && args.some((arg, index) => setsGuard(arg) && (args[0] === "set" || args[index - 1] === "--set"));
 
