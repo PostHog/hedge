@@ -1083,34 +1083,111 @@ describe("the progressive disclosure and polish controls", () => {
     const lesson = visit("learn/tour/index.html");
     const vid = video(lesson, "#lesson-video");
     Object.defineProperty(vid, "readyState", { value: 1, configurable: true });
-    let played = 0;
+    let playing = false;
     vid.play = () => {
-      played++;
+      playing = true;
       return Promise.resolve();
     };
+    Object.defineProperty(vid, "paused", { get: () => !playing, configurable: true });
     const buttons = [...lesson.document.querySelectorAll(".chapters button[data-seek]")] as unknown as HTMLButtonElement[];
     buttons[1]!.click();
-    expect([vid.currentTime, played, vid.controls]).toEqual([65, 1, true]);
+    expect([vid.currentTime, vid.paused, vid.controls]).toEqual([65, false, true]);
   });
 
-  test("clicking a chapter before metadata loads calls load and seeks on loadedmetadata", () => {
+  test("clicking a chapter before metadata loads starts playback inside the click gesture and defers the seek", async () => {
     const lesson = visit("learn/tour/index.html");
     const vid = video(lesson, "#lesson-video");
     Object.defineProperty(vid, "readyState", { value: 0, configurable: true });
-    let loads = 0;
-    let played = 0;
+    let inGesture = false;
+    let playing = false;
+    let readyToDeliver = false;
     vid.load = () => {
-      loads++;
+      readyToDeliver = true;
     };
     vid.play = () => {
-      played++;
+      if (!inGesture) return Promise.reject(new Error("NotAllowedError"));
+      playing = true;
       return Promise.resolve();
     };
+    Object.defineProperty(vid, "paused", { get: () => !playing, configurable: true });
+    const buttons = [...lesson.document.querySelectorAll(".chapters button[data-seek]")] as unknown as HTMLButtonElement[];
+    inGesture = true;
+    buttons[1]!.click();
+    inGesture = false;
+    await Promise.resolve();
+    expect([readyToDeliver, vid.controls, vid.paused, vid.currentTime]).toEqual([true, true, false, 0]);
+    vid.dispatchEvent(new lesson.Event("loadedmetadata") as unknown as Event);
+    await Promise.resolve();
+    expect([vid.controls, vid.paused, vid.currentTime]).toEqual([true, false, 65]);
+  });
+
+  test("clicking a chapter retries loading after a media error and restores controls on failure", async () => {
+    const lesson = visit("learn/tour/index.html");
+    const vid = video(lesson, "#lesson-video");
+    const play = lesson.document.querySelector(".clip-play") as unknown as HTMLButtonElement;
+    Object.defineProperty(vid, "readyState", { value: 0, configurable: true });
+    let online = false;
+    const results: Array<"error" | "loadedmetadata"> = [];
+    let playing = false;
+    vid.load = () => {
+      results.push(online ? "loadedmetadata" : "error");
+    };
+    vid.play = () => {
+      playing = online;
+      return online ? Promise.resolve() : Promise.reject(new Error("NetworkError"));
+    };
+    Object.defineProperty(vid, "paused", { get: () => !playing, configurable: true });
     const buttons = [...lesson.document.querySelectorAll(".chapters button[data-seek]")] as unknown as HTMLButtonElement[];
     buttons[1]!.click();
-    expect([loads, played, vid.currentTime]).toEqual([1, 0, 0]);
-    vid.dispatchEvent(new lesson.Event("loadedmetadata") as unknown as Event);
-    expect([vid.currentTime, played, vid.controls]).toEqual([65, 1, true]);
+    expect(results).toEqual(["error"]);
+    vid.dispatchEvent(new lesson.Event(results.shift()!) as unknown as Event);
+    await Promise.resolve();
+    expect([vid.controls, play.hidden, vid.currentTime]).toEqual([false, false, 0]);
+    online = true;
+    buttons[1]!.click();
+    expect(results).toEqual(["loadedmetadata"]);
+    vid.dispatchEvent(new lesson.Event(results.shift()!) as unknown as Event);
+    await Promise.resolve();
+    expect([vid.controls, play.hidden, vid.paused, vid.currentTime]).toEqual([true, true, false, 65]);
+  });
+
+  test("below-the-fold illustrations stay lazy-loaded while hero illustrations load eagerly", () => {
+    const home = visit("index.html");
+    const heroLoading = [...home.document.querySelectorAll(".loop img, .runs img")].map((img) => img.getAttribute("loading"));
+    const belowFoldHome = [...home.document.querySelectorAll(".problems img, .finale img")].map((img) => img.getAttribute("loading"));
+    expect(heroLoading.every((value) => value === null)).toBe(true);
+    expect(belowFoldHome).toEqual(["lazy", "lazy", "lazy", "lazy"]);
+    const learn = visit("learn/index.html");
+    expect(learn.document.querySelector(".finale img")?.getAttribute("loading")).toBe("lazy");
+    const lesson = visit("learn/tour/index.html");
+    expect(lesson.document.querySelector(".lesson-end-hog img")?.getAttribute("loading")).toBe("lazy");
+  });
+
+  test("install prompts stay expanded with no dead toggle when JavaScript is disabled", () => {
+    const noJs = new Window({
+      url: "https://hedge.test/hedge-engine/packs/pull-requests/",
+      settings: { enableJavaScriptEvaluation: false, disableJavaScriptFileLoading: true, disableCSSFileLoading: true },
+    });
+    open.push(noJs);
+    noJs.document.write(site["packs/pull-requests/index.html"] as string);
+    const style = noJs.document.createElement("style");
+    style.textContent = site["style.css"] as string;
+    noJs.document.head.appendChild(style);
+    const toggle = noJs.document.querySelector(".prompt-toggle") as unknown as Element;
+    const pre = noJs.document.querySelector(".prompt[data-collapsed='true'] pre") as unknown as Element;
+    expect(noJs.document.documentElement.classList.contains("js")).toBe(false);
+    expect(noJs.getComputedStyle(toggle as never).display).toBe("none");
+    expect(noJs.getComputedStyle(pre as never).overflow).not.toBe("hidden");
+    expect(noJs.getComputedStyle(pre as never).maxHeight).toBe("");
+    const withJs = visit("packs/pull-requests/index.html");
+    const jsStyle = withJs.document.createElement("style");
+    jsStyle.textContent = site["style.css"] as string;
+    withJs.document.head.appendChild(jsStyle);
+    const jsToggle = withJs.document.querySelector(".prompt-toggle") as unknown as Element;
+    const jsPre = withJs.document.querySelector(".prompt[data-collapsed='true'] pre") as unknown as Element;
+    expect(withJs.document.documentElement.classList.contains("js")).toBe(true);
+    expect(withJs.getComputedStyle(jsToggle as never).display).not.toBe("none");
+    expect(withJs.getComputedStyle(jsPre as never).overflow).toBe("hidden");
   });
 
   test("scrolling past the lesson video updates the active chapter when a heading intersects", () => {

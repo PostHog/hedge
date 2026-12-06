@@ -162,7 +162,7 @@ ${shelves
   .map((shelf) => `<section class="band band-tight" aria-labelledby="shelf-${shelf.id}"><div class="wrap"><h2 class="group-head" id="shelf-${shelf.id}">${shelf.title}</h2><ul class="lesson-grid">${shelf.lessons.map((lesson) => lessonCard(root, lesson, lessons.indexOf(lesson))).join("")}</ul></div></section>`)
   .join("\n")}
 <section class="band band-ink finale" aria-labelledby="learn-start-h"><div class="wrap">
-  <div class="stage tone-mint finale-stage">${image(root, packCast.memory!.art, true)}</div>
+  <div class="stage tone-mint finale-stage">${image(root, packCast.memory!.art)}</div>
   <h2 id="learn-start-h">Ready to set up your Hedge?</h2>
   <p class="lead">Download T3 Code, paste one prompt, and watch the first lesson while setup runs.</p>
   <p class="cta"><a class="btn btn-yellow big" href="${root}start/">Get started</a></p>
@@ -196,7 +196,7 @@ ${shelves
   <article class="lesson-text" aria-labelledby="text-h">
     <h2 id="text-h">The lesson as text</h2>
     ${chapters.map((chapter) => `<section class="lesson-chapter"><span class="chapter-meta" aria-hidden="true">${clock(chapter.at)}</span><h3 id="${chapter.anchor}">${esc(chapter.headline)}</h3>${paragraphs(chapter.text)}</section>`).join("\n    ")}
-    <div class="lesson-end">${nextBlock}<div class="lesson-end-cta"><span class="lesson-end-hog">${image(root, packCast["pull-requests"]!.art, true)}</span><div><p>Ready to try it yourself?</p><span class="muted">Download T3 Code, paste one prompt, and let your agent set up the rest.</span></div><a class="btn btn-yellow" href="${root}start/">Get started</a></div></div>
+    <div class="lesson-end">${nextBlock}<div class="lesson-end-cta"><span class="lesson-end-hog">${image(root, packCast["pull-requests"]!.art)}</span><div><p>Ready to try it yourself?</p><span class="muted">Download T3 Code, paste one prompt, and let your agent set up the rest.</span></div><a class="btn btn-yellow" href="${root}start/">Get started</a></div></div>
   </article>
 </div></section>`;
     return frame({ root, current: "learn", title: `${lesson.title}: a Hedge lesson`, description: `${lesson.for} ${lesson.after}`, body });
@@ -204,7 +204,7 @@ ${shelves
 
   const landing = () => {
     const root = "./";
-    const problems = scenes.problems.map(({ art, tone, title, line }) => `<li class="problem">${stage(root, art, tone, true)}<h3>${title}</h3><p>${line}</p></li>`).join("");
+    const problems = scenes.problems.map(({ art, tone, title, line }) => `<li class="problem">${stage(root, art, tone)}<h3>${title}</h3><p>${line}</p></li>`).join("");
     const beat = ({ art, title, says }: (typeof scenes.loop)[number], index: number) =>
       `<li class="beat" data-beat-item="${index}"${index === 0 ? ' data-active="true"' : ""}><span class="bubble">${esc(says)}</span>${image(root, art, true)}<button type="button" class="beat-name" data-beat="${index}" aria-expanded="${index === 0 ? "true" : "false"}" aria-controls="beat-panel"><span class="beat-num">${index + 1}</span><span>${esc(title)}</span></button></li>`;
     const beatInfo = ({ title, detail, pack, packLabel }: (typeof scenes.loop)[number], index: number) =>
@@ -232,7 +232,7 @@ ${videoBand(root)}
   <ul class="problems">${problems}</ul>
 </div></section>
 <section class="band band-ink finale" aria-labelledby="finale-h"><div class="wrap">
-  <div class="stage tone-yellow finale-stage finale-pair">${image(root, scenes.finale, true)}</div>
+  <div class="stage tone-yellow finale-stage finale-pair">${image(root, scenes.finale)}</div>
   <h2 id="finale-h">Start your Hedge with one prompt.</h2>
   <p class="lead">Download T3 Code, paste one prompt, and your agent sets up the rest.</p>
   <p class="cta"><a class="btn btn-yellow big" href="start/">Get started</a></p>

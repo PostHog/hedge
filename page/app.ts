@@ -592,7 +592,10 @@ function chapters(video: HTMLVideoElement) {
     const target = pendingSeek;
     pendingSeek = undefined;
     video.currentTime = target;
-    playClip(video);
+  });
+  video.addEventListener("error", () => {
+    pendingSeek = undefined;
+    setClipPlaying(video, false);
   });
   for (const button of buttons)
     button.addEventListener("click", () => {
@@ -612,6 +615,7 @@ function chapters(video: HTMLVideoElement) {
         const needsLoad = pendingSeek === undefined;
         pendingSeek = target;
         if (needsLoad) video.load();
+        if (needsLoad || video.paused) playClip(video);
       }
     });
   jumps.forEach((jump, idx) => {

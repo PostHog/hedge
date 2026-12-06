@@ -398,11 +398,12 @@ html:not(.js) .beat-info { display: flex !important; }
 .prompt-dots i { width: 9px; height: 9px; border-radius: 50%; background: rgb(255 255 255 / 0.24); }
 .prompt-head h3 { font: 600 0.73rem/1.2 var(--f-mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--yellow); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .prompt-toggle { margin-left: auto; flex: none; white-space: nowrap; min-height: 30px; padding: 4px 10px; border-radius: 6px; border: 1px solid rgb(255 255 255 / 0.28); background: rgb(255 255 255 / 0.05); color: var(--on-ink); font: 600 0.72rem/1.2 var(--f-mono); }
+html:not(.js) .prompt-toggle { display: none; }
 .prompt-toggle:hover { border-color: var(--yellow); color: var(--yellow); }
 .prompt-body { position: relative; }
 .prompt pre { margin: 0; padding: 15px 16px; font: 0.86rem/1.68 var(--f-mono); white-space: pre-wrap; overflow-wrap: break-word; }
-.prompt[data-collapsed="true"] pre { max-height: calc(5 * 1.68em + 28px); overflow: hidden; }
-.prompt[data-collapsed="true"] .prompt-body::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2.8em; pointer-events: none; background: linear-gradient(180deg, transparent, var(--code-bg) 92%); }
+html.js .prompt[data-collapsed="true"] pre { max-height: calc(5 * 1.68em + 28px); overflow: hidden; }
+html.js .prompt[data-collapsed="true"] .prompt-body::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2.8em; pointer-events: none; background: linear-gradient(180deg, transparent, var(--code-bg) 92%); }
 .tok { color: var(--yellow); font-weight: 500; }
 .fresh { border-radius: 4px; animation: flash 1.2s ease-out; }
 @keyframes flash { from { background: rgb(249 189 43 / 0.4); } to { background: transparent; } }
@@ -468,7 +469,7 @@ button.tray-chip:hover { border-color: var(--edge); background: var(--sunk); }
 button.tray-chip:hover .chip-x { background: var(--fg); color: var(--bg); }
 .chip-x svg { width: 11px; height: 11px; }
 .tray .prompt pre { max-height: 36vh; overflow-y: auto; font-size: 0.8rem; }
-.tray .prompt[data-collapsed="true"] pre { max-height: calc(5 * 1.68em + 26px); overflow: hidden; }
+html.js .tray .prompt[data-collapsed="true"] pre { max-height: calc(5 * 1.68em + 26px); overflow: hidden; }
 
 .watch { position: absolute; top: 20px; left: 20px; z-index: 1; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 5px 10px 5px 8px; border: 1.5px solid var(--ink); border-radius: 999px; background: var(--paper); color: var(--ink); font: 600 0.72rem/1 var(--f-mono); box-shadow: 0 2px 0 var(--ink); transition: transform 0.1s, box-shadow 0.1s; }
 .watch:hover { transform: translateY(-1px); box-shadow: 0 3px 0 var(--ink); }
