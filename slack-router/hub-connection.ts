@@ -4,7 +4,7 @@ import { credentialClaims, fingerprintOf, isRenewalDue, issueCredential, readCre
 import { isAllowed, type Allowlist, type createPairing } from "./pairing.ts";
 import type { createRoutes, Person } from "./routes.ts";
 import { storeDeadlineMs, type After, type MarkPlace, type Store } from "./store.ts";
-import { fromBase64Url, parseHubFrame, sendFrame, toBase64Url, type HubRegistration, type HubToRouter } from "./wire.ts";
+import { fromBase64Url, parseHubFrame, sendFrame, toBase64Url, type HubRegistration, type HubToRouter, type WriteFrame } from "./wire.ts";
 import type { createWrites } from "./writes.ts";
 
 const proofDeadlineMs = 60_000;
@@ -152,7 +152,7 @@ export function createHubConnections({ credentialKey, allow, now, after, routes,
     store.answered(outcome).then(reply, () => reply("failed"));
   };
 
-  const write = (socket: HubSocket, claims: CredentialClaims, frame: Extract<HubToRouter, { type: "write" }>) =>
+  const write = (socket: HubSocket, claims: CredentialClaims, frame: WriteFrame) =>
     writes.write(socket, claims, frame, (written) => {
       if (!socket.data.closed) sendFrame(socket, { type: "written", requestId: frame.requestId, ...written });
     });

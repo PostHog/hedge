@@ -27,10 +27,9 @@ export type HubRegistration = { signingKey: string; encryptionKey: string; label
 
 export const botReactions = ["eyes", "hourglass_flowing_sand", "white_check_mark"] as const;
 export type BotReaction = (typeof botReactions)[number];
-export type UserPermissions = { visibleReplies: boolean };
 export type WriteAction = { action: "react"; emoji: BotReaction } | { action: "unreact"; emoji: BotReaction } | { action: "ephemeral"; parts: EphemeralPart[] } | { action: "post"; text: string };
 export type WriteErrorCode = "denied" | "not_in_channel" | "rate_limited" | "invalid" | "unavailable";
-export type WriteFrame = { type: "write"; requestId: string; id: string } & WriteAction;
+export type WriteFrame = { type: "write"; requestId: string; id: string; write?: WriteAction };
 export type Written = { ok: true } | { ok: false; code: WriteErrorCode; message?: string; unknown?: true };
 
 export type HubToRouter =
@@ -40,8 +39,7 @@ export type HubToRouter =
   | { type: "code"; code: string }
   | { type: "ack"; id: string }
   | { type: "claim"; id: string }
-  | WriteFrame
-  | { type: "write"; requestId: string; id: string; action: "invalid" };
+  | WriteFrame;
 
 export type RouterToHub =
   | { type: "challenge"; nonce: string }
@@ -89,7 +87,7 @@ export function parseHubFrame(text: string): HubToRouter | undefined {
   if (frame.type === "code" && typeof frame.code === "string" && frame.code.length <= 200) return { type: "code", code: frame.code };
   if (frame.type === "ack" && isText(frame.id, 200)) return { type: "ack", id: frame.id };
   if (frame.type === "claim" && isText(frame.id, 200)) return { type: "claim", id: frame.id };
-  if (frame.type === "write" && typeof frame.requestId === "string" && requestIdPattern.test(frame.requestId) && isText(frame.id, 200)) return { type: "write", requestId: frame.requestId, id: frame.id, ...(writeActionOf(frame) ?? { action: "invalid" as const }) };
+  if (frame.type === "write" && typeof frame.requestId === "string" && requestIdPattern.test(frame.requestId) && isText(frame.id, 200)) return { type: "write", requestId: frame.requestId, id: frame.id, write: writeActionOf(frame) };
   return undefined;
 }
 

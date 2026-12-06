@@ -10,7 +10,7 @@ import { createWrites, writeBudgetMs } from "./writes.ts";
 import { createSourceLimit, defaultLimitPerMinute, sourceOf, type LimitedPath, type LimitPerMinute } from "./source-limit.ts";
 
 export type Every = (intervalMs: number, run: () => void) => () => void;
-export type RouterOptions = { signingSecret: string; credentialKey: string; slackApp: SlackAppConfig; botToken: string; allowVisibleReplies?: boolean; linkHosts?: string[]; allow: Allowlist; databaseUrl: string; now: () => number; monotonic: () => number; every: Every; log: (line: string) => unknown; clientAddressHeader?: string; limitPerMinute?: LimitPerMinute };
+export type RouterOptions = { signingSecret: string; credentialKey: string; slackApp: SlackAppConfig; botToken: string; slackBotApi?: string; allowVisibleReplies?: boolean; linkHosts?: string[]; allow: Allowlist; databaseUrl: string; now: () => number; monotonic: () => number; every: Every; log: (line: string) => unknown; clientAddressHeader?: string; limitPerMinute?: LimitPerMinute };
 
 export const sweepIntervalMs = 60_000;
 export const markSweepIntervalMs = 60 * 60_000;
@@ -35,7 +35,7 @@ const limitedPathOf = (pathname: string): LimitedPath | undefined => (pathname =
 export async function startRouter(options: RouterOptions & { hostname?: string; port?: number }) {
   if (!options.signingSecret) throw new Error("the router needs Slack's signing secret");
   if (options.credentialKey.length < minimumCredentialKeyLength) throw new Error(`the router needs a credential key of at least ${minimumCredentialKeyLength} characters`);
-  const slack = slackBot(options.botToken, options.slackApp.apiBase);
+  const slack = slackBot(options.botToken, options.slackBotApi);
   const checked = new AbortController();
   const stopChecking = once(options.every)(writeBudgetMs, () => checked.abort());
   const botTeam = await botTeamOf(slack, checked.signal).finally(stopChecking);
@@ -47,7 +47,7 @@ export async function startRouter(options: RouterOptions & { hostname?: string; 
   const events = createSlackEvents({ signingSecret: options.signingSecret, team: options.allow.team, now: options.now, monotonic: options.monotonic, counts, routes });
   const pairing = createPairing({ slackApp: options.slackApp, allow: options.allow, credentialKey: options.credentialKey, now: options.now, after: once(options.every), counts, issueGeneration: (person) => store.answered(store.issueGeneration(person, routes.nextGeneration())) });
   const limit = createSourceLimit(options.monotonic, options.limitPerMinute ?? defaultLimitPerMinute);
-  const writes = createWrites({ store, slack, counts, routes, monotonic: options.monotonic, after: once(options.every), allowVisibleReplies: options.allowVisibleReplies === true, linkHosts: [...defaultLinkHosts, ...(options.linkHosts ?? [])] });
+  const writes = createWrites({ store, slack, counts, routes, now: options.now, monotonic: options.monotonic, after: once(options.every), allowVisibleReplies: options.allowVisibleReplies === true, linkHosts: [...defaultLinkHosts, ...(options.linkHosts ?? [])] });
   const hubs = createHubConnections({ credentialKey: options.credentialKey, allow: options.allow, now: options.now, after: once(options.every), routes, pairing, store, placeDeliveredTo: events.placeDeliveredTo, writes });
   const server = Bun.serve<HubSocketData>({
     hostname: options.hostname ?? "127.0.0.1",

@@ -114,7 +114,12 @@ describe("the start command", () => {
 
   test("refuses a visible-replies switch other than true or false, and link hosts that are not DNS host names", async () => {
     expect(await refusal({ ...settings, HEDGE_ROUTER_ALLOW_VISIBLE_REPLIES: "yes" })).toBe("slack-router: HEDGE_ROUTER_ALLOW_VISIBLE_REPLIES must be true or false\n");
-    for (const hosts of ["hedge.example,https://evil.example", "hedge.example/path", "user@hedge.example"]) expect(await refusal({ ...settings, HEDGE_ROUTER_ALLOWED_LINK_HOSTS: hosts })).toBe("slack-router: HEDGE_ROUTER_ALLOWED_LINK_HOSTS must list DNS host names, separated by commas\n");
+    for (const hosts of ["hedge.example,https://evil.example", "hedge.example/path", "user@hedge.example", "hedge_box.example", "-hedge.example", "hedge..example", "hedge.example:443", `${"a".repeat(64)}.example`]) expect(await refusal({ ...settings, HEDGE_ROUTER_ALLOWED_LINK_HOSTS: hosts })).toBe("slack-router: HEDGE_ROUTER_ALLOWED_LINK_HOSTS must list DNS host names, separated by commas\n");
+  });
+
+  test("sends the bot token only over https, or over http to a loopback or private address, and keeps the sign-in exchange on Slack", async () => {
+    for (const url of ["http://slack.example/api/", "ftp://127.0.0.1/api/", "http://8.8.8.8/api/"]) expect(await refusal({ ...settings, HEDGE_ROUTER_SLACK_API_URL: url })).toBe("slack-router: HEDGE_ROUTER_SLACK_API_URL must be an https URL, or http to a loopback or private address\n");
+    await listening({ ...settings, HEDGE_ROUTER_SLACK_API_URL: slackApi.apiBase.href.replace("127.0.0.1", "localhost") });
   });
 
   test("serves Slack's events with the configured signing secret", async () => {

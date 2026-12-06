@@ -71,20 +71,20 @@ function botAnswerOf(method: string, args: Record<string, string>, team: string)
 export function startFakeSlackApi(app: SlackApp, bot: { token: string; team: string }) {
   const botCalls: BotCall[] = [];
   const botAnswers = new Map<string, BotAnswer[]>();
-  const botHolds = new Map<string, { arrived: () => void; released: Promise<void> }>();
+  const botHolds = new Map<string, { arrive: () => void; released: Promise<void> }>();
   const threads = new Map<string, string>();
   const answerBot = async (method: string, request: Request) => {
     const args = Object.fromEntries(new URLSearchParams(await request.text()));
     const authorization = request.headers.get("authorization");
     botCalls.push({ method, args, authorization });
+    if (authorization !== `Bearer ${bot.token}`) return Response.json({ ok: false, error: "invalid_auth" });
     const queued = botAnswers.get(method)?.shift();
     const held = botHolds.get(method);
     if (held) {
-      held.arrived();
+      held.arrive();
       await held.released;
     }
     if (queued) return Response.json(queued.body, { status: queued.status, headers: queued.headers });
-    if (authorization !== `Bearer ${bot.token}`) return Response.json({ ok: false, error: "invalid_auth" });
     const body = botAnswerOf(method, args, bot.team);
     const parent = threads.get(args.timestamp ?? "");
     if (method === "reactions.get" && parent) Object.assign(body.message as Record<string, unknown>, { thread_ts: parent });
@@ -147,12 +147,18 @@ export function startFakeSlackApi(app: SlackApp, bot: { token: string; team: str
       botAnswers.set(method, [...(botAnswers.get(method) ?? []), { status, body, headers }]);
     },
     holdBot(method: string) {
-      let arrived = () => {};
       let release = () => {};
-      const callArrived = new Promise<void>((resolve) => (arrived = resolve));
-      botHolds.set(method, { arrived, released: new Promise<void>((resolve) => (release = resolve)) });
+      let count = 0;
+      const waiters: { count: number; wake: () => void }[] = [];
+      const arrive = () => {
+        count += 1;
+        for (const waiter of waiters.filter((one) => one.count <= count)) waiter.wake();
+      };
+      const arrived = (wanted: number) => new Promise<void>((wake) => (count >= wanted ? wake() : waiters.push({ count: wanted, wake })));
+      botHolds.set(method, { arrive, released: new Promise<void>((resolve) => (release = resolve)) });
       return {
-        callArrived,
+        callArrived: arrived(1),
+        arrived,
         release() {
           botHolds.delete(method);
           release();

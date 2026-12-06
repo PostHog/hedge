@@ -1,6 +1,6 @@
 export const slackApiBase = "https://slack.com/api/";
 
-export type SlackAnswer = { ok: true; body: Record<string, unknown> } | { ok: false; error: string; retryAfter?: string } | { ok: false; error: "ambiguous" };
+export type SlackAnswer = { ok: true; body: Record<string, unknown> } | { ok: false; error: string; retryAfter?: string };
 export type SlackCall = (method: string, args: Record<string, unknown>, signal: AbortSignal) => Promise<SlackAnswer>;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);

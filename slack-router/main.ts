@@ -17,6 +17,11 @@ const names = {
 type Env = Record<string, string | undefined>;
 
 const isHttpsUrl = (value: string) => URL.parse(value)?.protocol === "https:";
+const isPrivateHost = (host: string) => host === "localhost" || host === "[::1]" || /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)\d{1,3}\.\d{1,3}(\.\d{1,3})?$/.test(host);
+const isSlackApiUrl = (value: string) => {
+  const url = URL.parse(value);
+  return url?.protocol === "https:" || (url?.protocol === "http:" && isPrivateHost(url.hostname));
+};
 const isHeaderName = (value: string) => /^[!#$%&'*+\-.^_`|~0-9a-z]+$/i.test(value);
 
 function readSettings(env: Env) {
@@ -35,15 +40,16 @@ function readSettings(env: Env) {
   if (visibleReplies !== "true" && visibleReplies !== "false") return { problem: "HEDGE_ROUTER_ALLOW_VISIBLE_REPLIES must be true or false" };
   const linkHosts = (env.HEDGE_ROUTER_ALLOWED_LINK_HOSTS ?? "").split(",").map((host) => host.trim().toLowerCase()).filter((host) => host !== "");
   if (!linkHosts.every(isDnsHostname)) return { problem: "HEDGE_ROUTER_ALLOWED_LINK_HOSTS must list DNS host names, separated by commas" };
-  const apiBase = env.HEDGE_ROUTER_SLACK_API_URL?.trim().replace(/\/?$/, "/") || undefined;
-  if (apiBase && !/^https?:$/.test(URL.parse(apiBase)?.protocol ?? "")) return { problem: "HEDGE_ROUTER_SLACK_API_URL must be an http or https URL" };
+  const slackBotApi = env.HEDGE_ROUTER_SLACK_API_URL?.trim().replace(/\/?$/, "/") || undefined;
+  if (slackBotApi && !isSlackApiUrl(slackBotApi)) return { problem: "HEDGE_ROUTER_SLACK_API_URL must be an https URL, or http to a loopback or private address" };
   const clientAddressHeader = env.HEDGE_ROUTER_CLIENT_ADDRESS_HEADER?.trim() || undefined;
   if (clientAddressHeader && !isHeaderName(clientAddressHeader)) return { problem: "HEDGE_ROUTER_CLIENT_ADDRESS_HEADER must be a header name" };
   return {
     settings: {
       signingSecret: value("signingSecret"),
       credentialKey: value("credentialKey"),
-      slackApp: { clientId: value("clientId"), clientSecret: value("clientSecret"), redirectUri: value("redirectUri"), apiBase },
+      slackApp: { clientId: value("clientId"), clientSecret: value("clientSecret"), redirectUri: value("redirectUri") },
+      slackBotApi,
       botToken: value("botToken"),
       allowVisibleReplies: visibleReplies === "true",
       linkHosts,

@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { SQL } from "bun";
 import { appMention, reactionAdded } from "./fake-slack.ts";
 import { connectPairedHub, startTestRouter, TestHub, testBotToken, type TestRouter } from "./test-hub.ts";
-import { inviteHint, writeLimits } from "./writes.ts";
 
 const folder = mkdtempSync(join(existsSync("/dev/shm") ? "/dev/shm" : tmpdir(), "slack-router-writes-"));
 let databases = 0;
@@ -28,8 +27,20 @@ async function setup(settings: Parameters<typeof startTestRouter>[0] = {}) {
   const database = new SQL(databaseUrl);
   opened.push(database);
   const { hub } = await connectPairedHub(one, { ...person, writes: true });
-  return { one, hub, database };
+  return { one, hub, database, databaseUrl };
 }
+
+async function restarted(one: TestRouter, databaseUrl: string) {
+  one.stop();
+  const again = await startTestRouter({ databaseUrl, start: one.clock.now() });
+  started.push(again);
+  const { hub } = await connectPairedHub(again, { ...person, writes: true });
+  return { one: again, hub };
+}
+
+const quiet = { unfurl_links: "false", unfurl_media: "false", link_names: "false", parse: "none" };
+const actions = [{ action: "react", emoji: "eyes" }, { action: "unreact", emoji: "eyes" }, { action: "ephemeral", parts: [{ text: "hi" }] }, { action: "post", text: "hi" }];
+const slackWrites = (one: TestRouter) => one.slackApi.botCalls.filter((call) => call.method !== "auth.test");
 
 async function marked(one: TestRouter, hub: TestHub, event: { event_id: string } = reactionAdded(person.team, person.user)) {
   await one.slack.send(event);
@@ -85,14 +96,38 @@ describe("writes reach Slack only through a hub's own fresh mark", () => {
     const unclaimed = reactionAdded(person.team, person.user);
     await one.slack.send(unclaimed);
     await hub.nextOf("event");
-    for (const action of [{ action: "react", emoji: "eyes" }, { action: "unreact", emoji: "eyes" }, { action: "ephemeral", parts: [{ text: "hi" }] }, { action: "post", text: "hi" }]) {
+    for (const action of actions) {
       expect(await write(hub, theirMark, action)).toEqual({ ok: false, code: "denied" });
       expect(await write(hub, unclaimed.event_id, action)).toEqual({ ok: false, code: "denied" });
     }
     const mine = await marked(one, hub);
     one.clock.advance(25 * 60 * 60_000);
     expect(await write(hub, mine, { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "denied" });
-    expect(one.slackApi.botCalls.filter((call) => call.method !== "auth.test")).toEqual([]);
+    expect(slackWrites(one)).toEqual([]);
+  });
+
+  test("a newer pairing of the same person gets the older pairing's unacked event again, but cannot write with its mark", async () => {
+    const { one, hub } = await setup({ allowVisibleReplies: true });
+    const id = await marked(one, hub);
+    const newer = await connectPairedHub(one, { ...person, generation: 2, writes: true });
+    expect(await newer.hub.nextOf("event")).toMatchObject({ id });
+    newer.hub.claim(id);
+    expect(await newer.hub.nextOf("claimed")).toMatchObject({ granted: false });
+    for (const action of actions) expect(await write(newer.hub, id, action)).toEqual({ ok: false, code: "denied" });
+    expect(slackWrites(one)).toEqual([]);
+  });
+
+  test("a mark that passes its 25 hours while its write waits on Slack sends nothing more", async () => {
+    const { one, hub } = await setup();
+    const id = await marked(one, hub);
+    one.clock.advance(25 * 60 * 60_000 - 5_000);
+    const lookup = one.slackApi.holdBot("reactions.get");
+    send(hub, id, { action: "ephemeral", parts: [{ text: "hi" }] });
+    await lookup.callArrived;
+    one.clock.advance(6_000);
+    lookup.release();
+    expect(await hub.nextOf("written")).toMatchObject({ ok: false, code: "denied" });
+    expect(slackWrites(one).map((call) => call.method)).toEqual(["reactions.get"]);
   });
 
   test("a hub whose generation the database revoked cannot write with its own mark", async () => {
@@ -101,6 +136,31 @@ describe("writes reach Slack only through a hub's own fresh mark", () => {
     await database`UPDATE user_settings SET min_generation = 5`;
     expect(await write(hub, id, { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "denied" });
     expect(one.slackApi.callsOf("reactions.add")).toEqual([]);
+  });
+
+  test("a mark that another workspace's person of the same user id holds is denied, even at the writer's own generation", async () => {
+    const { one, hub, database } = await setup();
+    const own = await marked(one, hub);
+    const [row] = await database`SELECT generation FROM marks WHERE id = ${own}`;
+    const theirs = "Ev0000000THEIRS";
+    await database`INSERT INTO user_settings (team, user_id, visible_replies, updated_at) VALUES ('T0000000002', ${person.user}, 1, 0)`;
+    await database`INSERT INTO marks (id, team, user_id, channel, ts, thread_ts, generation, claimed_at, expires_at) VALUES (${theirs}, 'T0000000002', ${person.user}, 'C0000000009', '1700000000.000900', '', ${row.generation}, 0, ${one.clock.now() + 60_000})`;
+    for (const action of actions) expect(await write(hub, theirs, action)).toEqual({ ok: false, code: "denied" });
+    expect(slackWrites(one)).toEqual([]);
+  });
+
+  test("a reply whose not_in_channel answer arrives after the mark's 25 hours sends no direct message", async () => {
+    const { one, hub } = await setup();
+    const id = await marked(one, hub, appMention(person.team, person.user));
+    one.clock.advance(25 * 60 * 60_000 - 5_000);
+    one.slackApi.answerBot("chat.postEphemeral", { ok: false, error: "not_in_channel" });
+    const reply = one.slackApi.holdBot("chat.postEphemeral");
+    send(hub, id, { action: "ephemeral", parts: [{ text: "hi" }] });
+    await reply.callArrived;
+    one.clock.advance(6_000);
+    reply.release();
+    expect(await hub.nextOf("written")).toMatchObject({ ok: false, code: "denied" });
+    expect(slackWrites(one).map((call) => call.method)).toEqual(["chat.postEphemeral"]);
   });
 
   test("a write frame cannot choose the channel, message or person: the mark and the hub's credential do", async () => {
@@ -114,31 +174,33 @@ describe("writes reach Slack only through a hub's own fresh mark", () => {
   test("a request id or event id out of shape closes the socket, and an action out of shape is answered invalid without a Slack call", async () => {
     const { one, hub } = await setup();
     const id = await marked(one, hub);
-    for (const action of [{ action: "react", emoji: "thumbsup" }, { action: "ephemeral", parts: [] }, { action: "ephemeral", parts: [{ text: "a", url: "https://github.com" }] }, { action: "post", text: "  " }, { action: "post", text: "x".repeat(3_001) }, { action: "shout" }]) expect(await write(hub, id, action)).toEqual({ ok: false, code: "invalid" });
+    for (const action of [{ action: "react", emoji: "thumbsup" }, { action: "ephemeral", parts: [] }, { action: "ephemeral", parts: [{ text: "a", url: "https://github.com" }] }, { action: "post", text: " \n " }, { action: "post", text: "x".repeat(3_001) }, { action: "post", text: "&".repeat(601) }, { action: "shout" }]) expect(await write(hub, id, action)).toEqual({ ok: false, code: "invalid" });
     hub.send({ type: "write", requestId: "bad id", id, action: "react", emoji: "eyes" });
     expect((await hub.closed).code).toBe(1008);
-    expect(one.slackApi.botCalls.filter((call) => call.method !== "auth.test")).toEqual([]);
+    expect(slackWrites(one)).toEqual([]);
   });
 });
 
 describe("ephemeral replies", () => {
-  test("a top-level mention gets its reply in the channel without a thread, escaped and without unfurls or mentions", async () => {
+  test("a top-level mention gets its reply in the channel without a thread, escaped, with Slack's own parsing off and only its checked link", async () => {
     const { one, hub } = await setup();
     const id = await marked(one, hub, appMention(person.team, person.user));
-    expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "<!channel> & <@U0000000002>" }, { url: "https://github.com/a?b=1&c=2", label: "the PR | <now>\n" }] })).toEqual({ ok: true });
-    expect(one.slackApi.callsOf("chat.postEphemeral")[0]?.args).toEqual({ channel: "C0000000001", user: person.user, text: "&lt;!channel&gt; &amp; &lt;@U0000000002&gt;<https://github.com/a?b=1&amp;c=2|the PR ¦ &lt;now&gt;>", unfurl_links: "false", unfurl_media: "false", link_names: "false" });
+    expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "<!channel> & <@U0000000002> @here https://evil.example " }, { url: "https://github.com/a?b=1&c=2", label: "the PR | <now>\n" }] })).toEqual({ ok: true });
+    expect(one.slackApi.callsOf("chat.postEphemeral")[0]?.args).toEqual({ channel: "C0000000001", user: person.user, text: "&lt;!channel&gt; &amp; &lt;@U0000000002&gt; @here https://evil.example <https://github.com/a?b=1&amp;c=2|the PR ¦ &lt;now&gt;>", ...quiet });
     expect(one.slackApi.callsOf("reactions.get")).toEqual([]);
   });
 
-  test("a reaction's thread is looked up once with the bot, stored, and the reply goes into that thread", async () => {
-    const { one, hub, database } = await setup();
+  test("a reaction's thread is looked up once with the bot, kept across a restart, and the reply goes into that thread", async () => {
+    const { one, hub, databaseUrl } = await setup();
     one.slackApi.threadReply("1700000000.000100", "1700000000.000050");
     const id = await marked(one, hub);
     expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "one" }] })).toEqual({ ok: true });
     expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "two" }] })).toEqual({ ok: true });
     expect(one.slackApi.callsOf("reactions.get").map((call) => call.args)).toEqual([{ channel: "C0000000001", timestamp: "1700000000.000100" }]);
     expect(one.slackApi.callsOf("chat.postEphemeral").map((call) => call.args.thread_ts)).toEqual(["1700000000.000050", "1700000000.000050"]);
-    expect(await database`SELECT thread_ts FROM marks`).toEqual([{ thread_ts: "1700000000.000050" }]);
+    const again = await restarted(one, databaseUrl);
+    expect(await write(again.hub, id, { action: "ephemeral", parts: [{ text: "three" }] })).toEqual({ ok: true });
+    expect(slackWrites(again.one).map((call) => [call.method, call.args.thread_ts])).toEqual([["chat.postEphemeral", "1700000000.000050"]]);
   });
 
   test("writes on one mark that arrive together share one thread lookup", async () => {
@@ -155,36 +217,50 @@ describe("ephemeral replies", () => {
     expect(one.slackApi.callsOf("chat.postEphemeral").map((call) => call.args.thread_ts)).toEqual(["1700000000.000050", "1700000000.000050"]);
   });
 
-  test("a reaction on a top-level message is stored as top level, so its reply has no thread", async () => {
-    const { one, hub, database } = await setup();
+  test("a reaction on a top-level message is kept as top level, so its replies have no thread and need no second lookup", async () => {
+    const { one, hub } = await setup();
     const id = await marked(one, hub);
     expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "one" }] })).toEqual({ ok: true });
-    expect(one.slackApi.callsOf("chat.postEphemeral")[0]?.args.thread_ts).toBeUndefined();
-    expect(await database`SELECT thread_ts FROM marks`).toEqual([{ thread_ts: "" }]);
+    expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "two" }] })).toEqual({ ok: true });
+    expect(slackWrites(one).map((call) => [call.method, "thread_ts" in call.args])).toEqual([["reactions.get", false], ["chat.postEphemeral", false], ["chat.postEphemeral", false]]);
   });
 
-  test("links go only to allowed https hosts without credentials, and the parts stay within 50 and 2,000 characters", async () => {
+  test("a thread lookup that Slack answers without the marked message is unavailable, and the next write asks again", async () => {
+    const { one, hub } = await setup();
+    const id = await marked(one, hub);
+    one.slackApi.answerBot("reactions.get", { ok: true, type: "message", channel: "C0000000001" });
+    expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "one" }] })).toEqual({ ok: false, code: "unavailable" });
+    one.slackApi.answerBot("reactions.get", { ok: true, type: "message", channel: "C0000000001", message: { type: "message", ts: "1700000000.000100", thread_ts: 5 } });
+    expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "two" }] })).toEqual({ ok: false, code: "unavailable" });
+    one.slackApi.answerBot("reactions.get", { ok: true, type: "message", channel: "C0000000001", message: { type: "message", ts: "1700000000.000999", thread_ts: "1700000000.000050" } });
+    expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "three" }] })).toEqual({ ok: false, code: "unavailable" });
+    expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "four" }] })).toEqual({ ok: true });
+    expect(slackWrites(one).map((call) => call.method)).toEqual(["reactions.get", "reactions.get", "reactions.get", "reactions.get", "chat.postEphemeral"]);
+  });
+
+  test("links go only to allowed https hosts without credentials, keep their canonical form, and the parts stay within 50 and 2,000 characters", async () => {
     const { one, hub } = await setup({ linkHosts: ["hedge.example"] });
     const id = await marked(one, hub, appMention(person.team, person.user));
-    for (const url of ["http://github.com/a", "https://evil.example/a", "https://user:pass@github.com/a", "https://github.com.evil.example/", "javascript:alert(1)"]) expect(await write(hub, id, { action: "ephemeral", parts: [{ url, label: "a" }] })).toEqual({ ok: false, code: "invalid" });
-    for (const label of ["", "\n", "x".repeat(201)]) expect(await write(hub, id, { action: "ephemeral", parts: [{ url: "https://github.com/a", label }] })).toEqual({ ok: false, code: "invalid" });
+    for (const url of ["http://github.com/a", "https://evil.example/a", "https://user:pass@github.com/a", "https://github.com.evil.example/", "javascript:alert(1)", "https://github.com/a|<https://evil.example|x>"]) expect(await write(hub, id, { action: "ephemeral", parts: [{ url, label: "a" }] })).toEqual({ ok: false, code: "invalid" });
+    for (const label of ["", "\n\u0000", "x".repeat(201)]) expect(await write(hub, id, { action: "ephemeral", parts: [{ url: "https://github.com/a", label }] })).toEqual({ ok: false, code: "invalid" });
     expect(await write(hub, id, { action: "ephemeral", parts: Array.from({ length: 51 }, () => ({ text: "a" })) })).toEqual({ ok: false, code: "invalid" });
     expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "&".repeat(401) }] })).toEqual({ ok: false, code: "invalid" });
-    expect(await write(hub, id, { action: "ephemeral", parts: [{ url: "https://hedge.example/x", label: "ok" }] })).toEqual({ ok: true });
-    expect(one.slackApi.callsOf("chat.postEphemeral").map((call) => call.args.text)).toEqual(["<https://hedge.example/x|ok>"]);
+    expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "&".repeat(400) }] })).toEqual({ ok: true });
+    expect(await write(hub, id, { action: "ephemeral", parts: [{ url: "https://hedge.example/x", label: "ok" }, { url: "https://GitHub.com/a b", label: "x".repeat(200) }] })).toEqual({ ok: true });
+    expect(one.slackApi.callsOf("chat.postEphemeral").map((call) => call.args.text)).toEqual(["&amp;".repeat(400), `<https://hedge.example/x|ok><https://github.com/a%20b|${"x".repeat(200)}>`]);
   });
 
-  test("a channel the bot is not in gets the reply as a direct message with an invite hint, and a direct message channel without one", async () => {
-    const { one, hub, database } = await setup();
+  test("a channel the bot is not in gets the reply as a direct message with an invite hint, and a direct message channel gets it without one", async () => {
+    const { one, hub } = await setup();
     const id = await marked(one, hub, appMention(person.team, person.user));
     one.slackApi.answerBot("chat.postEphemeral", { ok: false, error: "not_in_channel" });
     expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "hi" }] })).toEqual({ ok: true });
-    await database`UPDATE marks SET channel = 'D0000000001'`;
-    one.slackApi.answerBot("chat.postEphemeral", { ok: false, error: "channel_not_found" });
-    expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "hi" }] })).toEqual({ ok: true });
-    expect(one.slackApi.callsOf("chat.postMessage").map((call) => [call.args.channel, call.args.text, call.args.unfurl_links])).toEqual([
-      [person.user, `hi${inviteHint}`, "false"],
-      [person.user, "hi", "false"],
+    const direct = await marked(one, hub, reactionAdded(person.team, person.user, { event: { type: "reaction_added", user: person.user, reaction: "eyes", item_user: "U0000000099", item: { type: "message", channel: "D0000000001", ts: "1700000000.000500" }, event_ts: "1700000000.000600" } }));
+    one.slackApi.answerBot("reactions.get", { ok: false, error: "channel_not_found" });
+    expect(await write(hub, direct, { action: "ephemeral", parts: [{ text: "hi" }] })).toEqual({ ok: true });
+    expect(one.slackApi.callsOf("chat.postMessage").map((call) => call.args)).toEqual([
+      { channel: person.user, text: "hi\n_Invite Hedge to that channel for in-channel feedback._", ...quiet },
+      { channel: person.user, text: "hi", ...quiet },
     ]);
   });
 
@@ -198,21 +274,23 @@ describe("ephemeral replies", () => {
     expect(one.slackApi.callsOf("chat.postMessage")).toEqual([]);
   });
 
-  test("a reaction in a channel the bot cannot read goes straight to a direct message, and its thread stays unknown", async () => {
-    const { one, hub, database } = await setup();
+  test("a reaction in a channel the bot cannot read goes straight to a direct message, and the next write asks Slack again", async () => {
+    const { one, hub } = await setup();
     const id = await marked(one, hub);
     one.slackApi.answerBot("reactions.get", { ok: false, error: "not_in_channel" });
     expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "hi" }] })).toEqual({ ok: true });
-    expect([one.slackApi.callsOf("chat.postEphemeral").length, one.slackApi.callsOf("chat.postMessage").length]).toEqual([0, 1]);
-    expect(await database`SELECT thread_ts FROM marks`).toEqual([{ thread_ts: null }]);
+    expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "hi" }] })).toEqual({ ok: true });
+    expect(slackWrites(one).map((call) => call.method)).toEqual(["reactions.get", "chat.postMessage", "reactions.get", "chat.postEphemeral"]);
   });
 
-  test("a direct message that Slack does not answer cleanly is reported as unknown", async () => {
+  test("a direct message that Slack does not answer cleanly, or answers with an error after which it may have sent it, is reported as unknown", async () => {
     const { one, hub } = await setup();
     const id = await marked(one, hub, appMention(person.team, person.user));
-    one.slackApi.answerBot("chat.postEphemeral", { ok: false, error: "not_in_channel" });
-    one.slackApi.answerBot("chat.postMessage", {}, 502);
-    expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "hi" }] })).toEqual({ ok: false, code: "unavailable", unknown: true, message: "Slack did not answer cleanly; check the thread before posting again" });
+    for (const [status, body] of [[502, {}], [200, { ok: false, error: "internal_error" }], [200, { ok: false, error: "fatal_error" }]] as const) {
+      one.slackApi.answerBot("chat.postEphemeral", { ok: false, error: "not_in_channel" });
+      one.slackApi.answerBot("chat.postMessage", body, status);
+      expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "hi" }] })).toEqual({ ok: false, code: "unavailable", unknown: true, message: "Slack did not answer cleanly; check the thread before posting again" });
+    }
   });
 });
 
@@ -228,16 +306,16 @@ describe("visible thread replies", () => {
     expect([off, on].flatMap(({ one }) => one.slackApi.botCalls.filter((call) => call.method !== "auth.test"))).toEqual([]);
   });
 
-  test("a post goes into the marked message's thread, escaped, without broadcast, unfurls or mentions, and names its owner", async () => {
+  test("a post goes into the marked message's thread, escaped, without broadcast, unfurls or Slack's own parsing, and names its owner in the text and the blocks", async () => {
     const { one, hub, database } = await setup({ allowVisibleReplies: true });
     await allowPosts(database);
     const id = await marked(one, hub, appMention(person.team, person.user));
-    expect(await write(hub, id, { action: "post", text: "done <!here> & shipped" })).toEqual({ ok: true });
-    const [call] = one.slackApi.callsOf("chat.postMessage");
-    expect(call?.args).toMatchObject({ channel: "C0000000001", thread_ts: "1700000000.000300", reply_broadcast: "false", unfurl_links: "false", unfurl_media: "false", link_names: "false", text: "done &lt;!here&gt; &amp; shipped\n— via Hedge" });
-    expect(JSON.parse(call?.args.blocks ?? "[]")).toEqual([
-      { type: "section", text: { type: "mrkdwn", text: "done &lt;!here&gt; &amp; shipped" } },
-      { type: "context", elements: [{ type: "mrkdwn", text: `Sent via Hedge for <@${person.user}>` }] },
+    expect(await write(hub, id, { action: "post", text: "done <!here> & @here #general shipped" })).toEqual({ ok: true });
+    const { blocks, ...args } = one.slackApi.callsOf("chat.postMessage")[0]?.args ?? {};
+    expect(args).toEqual({ channel: "C0000000001", thread_ts: "1700000000.000300", reply_broadcast: "false", ...quiet, text: `done &lt;!here&gt; &amp; @here #general shipped\nSent via Hedge for <@${person.user}>` });
+    expect(JSON.parse(blocks ?? "[]")).toEqual([
+      { type: "section", text: { type: "mrkdwn", text: "done &lt;!here&gt; &amp; @here #general shipped", verbatim: true } },
+      { type: "context", elements: [{ type: "mrkdwn", text: `Sent via Hedge for <@${person.user}>`, verbatim: true }] },
     ]);
   });
 
@@ -283,7 +361,11 @@ describe("visible thread replies", () => {
     held.release();
     one.slackApi.answerBot("chat.postMessage", { ok: false }, 503);
     expect(await write(hub, id, { action: "post", text: "hi" })).toMatchObject({ ok: false, code: "unavailable", unknown: true });
-    expect(one.slackApi.callsOf("chat.postMessage")).toHaveLength(2);
+    one.slackApi.answerBot("chat.postMessage", { ok: false, error: "internal_error" });
+    expect(await write(hub, id, { action: "post", text: "hi" })).toMatchObject({ ok: false, code: "unavailable", unknown: true });
+    one.slackApi.answerBot("chat.postMessage", { ok: false, error: "msg_too_long" });
+    expect(await write(hub, id, { action: "post", text: "hi" })).toEqual({ ok: false, code: "unavailable" });
+    expect(one.slackApi.callsOf("chat.postMessage")).toHaveLength(4);
   });
 });
 
@@ -302,7 +384,7 @@ describe("limits and Slack's answers", () => {
   test("a mark takes 10 feedback writes and a person 20 writes a minute, then rate_limited until the minute passes", async () => {
     const { one, hub } = await setup();
     const first = await marked(one, hub);
-    for (let index = 0; index < writeLimits.feedbackPerMark; index += 1) expect(await write(hub, first, { action: "react", emoji: "eyes" })).toEqual({ ok: true });
+    for (let index = 0; index < 10; index += 1) expect(await write(hub, first, { action: "react", emoji: "eyes" })).toEqual({ ok: true });
     expect(await write(hub, first, { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "rate_limited" });
     const second = await marked(one, hub);
     for (let index = 0; index < 10; index += 1) expect(await write(hub, second, { action: "react", emoji: "eyes" })).toEqual({ ok: true });
@@ -316,7 +398,7 @@ describe("limits and Slack's answers", () => {
     const { one, hub, database } = await setup({ allowVisibleReplies: true });
     await database`UPDATE user_settings SET visible_replies = 1`;
     const id = await marked(one, hub, appMention(person.team, person.user));
-    for (let index = 0; index < writeLimits.postsPerMark; index += 1) expect(await write(hub, id, { action: "post", text: "hi" })).toEqual({ ok: true });
+    for (let index = 0; index < 5; index += 1) expect(await write(hub, id, { action: "post", text: "hi" })).toEqual({ ok: true });
     expect(await write(hub, id, { action: "post", text: "hi" })).toEqual({ ok: false, code: "rate_limited" });
   });
 
@@ -326,7 +408,7 @@ describe("limits and Slack's answers", () => {
     for (let index = 0; index < 6; index += 1) ids.push(await marked(one, hub));
     const held = one.slackApi.holdBot("reactions.add");
     const waiting = ids.slice(0, 5).map((id) => send(hub, id, { action: "react", emoji: "eyes" }));
-    await held.callArrived;
+    await held.arrived(5);
     const sixth = send(hub, ids[5] ?? "", { action: "react", emoji: "eyes" });
     expect(await hub.nextOf("written")).toEqual({ type: "written", requestId: sixth, ok: false, code: "rate_limited" });
     held.release();
@@ -344,12 +426,12 @@ describe("limits and Slack's answers", () => {
     const ids = [];
     for (const [index, someone] of people.entries()) ids.push(await marked(one, hubs[index] as TestHub, reactionAdded(someone.team, someone.user)));
     const held = one.slackApi.holdBot("reactions.add");
-    for (const index of [0, 1, 2, 3]) for (let count = 0; count < writeLimits.perSocket; count += 1) send(hubs[index] as TestHub, ids[index] ?? "", { action: "react", emoji: "eyes" });
-    await held.callArrived;
+    for (const index of [0, 1, 2, 3]) for (let count = 0; count < 5; count += 1) send(hubs[index] as TestHub, ids[index] ?? "", { action: "react", emoji: "eyes" });
+    await held.arrived(20);
     const last = hubs[4] as TestHub;
     expect(await write(last, ids[4] ?? "", { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "rate_limited" });
     held.release();
-    for (const index of [0, 1, 2, 3]) for (let count = 0; count < writeLimits.perSocket; count += 1) expect(await (hubs[index] as TestHub).nextOf("written")).toMatchObject({ ok: true });
+    for (const index of [0, 1, 2, 3]) for (let count = 0; count < 5; count += 1) expect(await (hubs[index] as TestHub).nextOf("written")).toMatchObject({ ok: true });
     expect(await write(last, ids[4] ?? "", { action: "react", emoji: "eyes" })).toEqual({ ok: true });
   });
 
@@ -369,7 +451,7 @@ describe("limits and Slack's answers", () => {
 });
 
 describe("the bot token at start", () => {
-  test("a bot token of another workspace, or one Slack does not confirm, stops the router from starting", async () => {
-    expect(startTestRouter({ botTeam: "T0000000002" })).rejects.toThrow("SLACK_BOT_TOKEN belongs to another Slack workspace than HEDGE_ROUTER_ALLOWED_TEAM");
+  test("a bot token of another workspace stops the router from starting", async () => {
+    await expect(startTestRouter({ botTeam: "T0000000002" })).rejects.toThrow("SLACK_BOT_TOKEN belongs to another Slack workspace than HEDGE_ROUTER_ALLOWED_TEAM");
   });
 });
