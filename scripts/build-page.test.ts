@@ -102,7 +102,11 @@ describe("the site build", () => {
     const wordsOf = (element: Element) => element.textContent.replace(/\s+/g, " ").trim();
     expect(wordsOf(heading)).toBe("Turn Claude Code and Codex into a team that ships.");
     expect(wordsOf(heading.querySelector("mark")!)).toBe("a team that ships.");
-    expect(heading.previousElementSibling).toBeNull();
+    const window = rendered("index.html");
+    const shownHero = window.document.getElementById("start")!;
+    const shownHeading = shownHero.querySelector("h1")!;
+    const before = [...shownHero.querySelectorAll("*")].filter((element) => !element.contains(shownHeading) && shownHeading.compareDocumentPosition(element) & element.DOCUMENT_POSITION_PRECEDING && isShown(window, element) && readText(element) !== "");
+    expect(before.map(readText)).toEqual([]);
     expect(visibleText(page("index.html"))).not.toMatch(/the harness for/i);
     const highlight = (colorScheme: "light" | "dark") => {
       const window = rendered("index.html", colorScheme);
@@ -167,10 +171,10 @@ describe("the site build", () => {
   });
 
   test("the landing page ends with one line and a Get started button to the start route", () => {
-    const sections = [...rendered("index.html").document.querySelectorAll("main > section")];
-    const last = sections.at(-1)!;
-    const heading = last.querySelector("h2")!;
-    expect(readText(heading)).toBe("Start your Hedge with one prompt.");
+    const document = rendered("index.html").document;
+    const heading = [...document.querySelectorAll("main h2")].find((title) => readText(title) === "Start your Hedge with one prompt.")!;
+    const last = heading.closest("section")!;
+    expect(textBetween(document.querySelector("main")!, last)).toBe("");
     expect(textBetween(last, heading)).toBe("Download T3 Code, paste one prompt, and your agent sets up the rest. Get started");
     expect(linksOf("index.html", last)).toEqual([["Get started", "start/index.html"]]);
   });
