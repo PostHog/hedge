@@ -129,9 +129,7 @@ function keepSaved(state: State, key: string, { team, user, at }: Mark) {
   const saved = (state.saved ??= {});
   delete saved[key];
   saved[key] = { team, user, at: Number(at) * 1000 };
-  const held = new Set(Object.values(state.followed).flatMap((entry) => entry.marks ?? []));
-  const retired = Object.keys(saved).filter((mark) => !held.has(mark));
-  for (const old of retired.slice(0, Object.keys(saved).length - savedKept)) delete saved[old];
+  for (const old of Object.keys(saved).slice(0, Math.max(0, Object.keys(saved).length - savedKept))) delete saved[old];
 }
 
 export async function handleTrigger(trigger: Trigger, deps: TriggerDeps): Promise<void> {
@@ -477,11 +475,11 @@ async function captureThread(channel: string, threadTs: string, capture: Capture
       const marks = [...new Set([...(was?.marks ?? []), ...(from ? [markKeyOf(from)] : [])])];
       const markedBy = from ? (from.mark?.user ?? deps.owner.slackUserId) : was?.markedBy;
       if (from) delete state.pending[keyOf(from)];
-      if (from?.mark && deps.router) keepSaved(state, markKeyOf(from), from.mark);
       state.followed[key] = {
         channel, threadTs, latestTs, failures: 0, ...(wisprLookAt ? { wisprLookAt } : {}), ...(was?.shared ? { shared: was.shared } : {}), ...(marks.length ? { marks } : {}), ...(markedBy ? { markedBy } : {}),
         ...followedBy(deps, was, from, hash, permalink),
       };
+      if (from?.mark && deps.router) keepSaved(state, markKeyOf(from), from.mark);
     });
     return saved;
   } finally {
