@@ -10,9 +10,11 @@ export type Claim = { box: string; environmentId?: string };
 export type Failed = { failed: string; claim?: Claim; reachedT3?: true; unanswered?: true; noRoom?: true };
 export type Timer = (fire: () => void, ms: number) => { cancel(): void };
 export type LaunchRequest = { title: string; prompt: string; commandId: string; claim?: Claim; replay?: boolean; modelRole?: string };
-export type Launch = ((request: LaunchRequest) => Promise<Started | Failed>) & { release?: (claim: Claim) => Promise<void> };
+export type Launch = ((request: LaunchRequest) => Promise<Started | Failed>) & { release?: (claim: Claim) => Promise<void>; title?: (started: Started) => Promise<string> };
 
-const realTimer: Timer = (fire, ms) => {
+export const titleWaitMs = 60_000;
+
+export const realTimer: Timer = (fire, ms) => {
   const id = setTimeout(fire, ms);
   return { cancel: () => clearTimeout(id) };
 };
@@ -39,16 +41,18 @@ const lastLine = (text: string) => text.trim().split("\n").at(-1)?.trim() ?? "";
 const why = (result: { code: number; stderr: string; stdout: string }) => lastLine(result.stderr) || lastLine(result.stdout) || `exit ${result.code}`;
 
 export function launchHere(threads: Threads, room: () => DiskStatus): Launch {
-  return async ({ title, prompt, commandId, replay, modelRole = "implementation" }) => {
+  const launch: Launch = async ({ title, prompt, commandId, replay, modelRole = "implementation" }) => {
     const disk = replay ? undefined : room();
     if (disk?.critical) return { failed: disk.message.replaceAll("\n", " "), noRoom: true };
     try {
-      const { id, url } = await threads.start({ key: commandId, title, prompt, modelRole });
+      const { id, url } = await threads.start({ key: commandId, title, prompt, modelRole, generateTitle: true });
       return { threadId: id, url, where: "this machine" };
     } catch (error) {
       return error instanceof UnansweredLaunch ? { failed: error.message, reachedT3: true } : { failed: (error as Error).message };
     }
   };
+  launch.title = ({ threadId }) => threads.title({ id: threadId, waitMs: titleWaitMs });
+  return launch;
 }
 
 export function launchOnBox(hedge: string, run: Run): Launch {
@@ -68,6 +72,7 @@ export function launchOnBox(hedge: string, run: Run): Launch {
     return answer.reachedT3 ? { failed, claim, reachedT3: true } : answer.failed === undefined ? { failed, claim, unanswered: true } : { failed, claim };
   };
   launch.release = async (claim) => void (await run([hedge, "box", "release", claim.box]));
+  launch.title = async ({ threadId, where }) => titleOf(where, await run([hedge, "box", "run", where, "--", "hedge", "slack-trigger", "title"], JSON.stringify({ threadId }), { timeoutMs: titleWaitMs }));
   return launch;
 }
 
@@ -82,7 +87,7 @@ const notConnected = /^ssh: (connect to host \S+ port \d+: |Could not resolve ho
  * A claim from another mode, such as a box, does not hold here.
  */
 export function launchOnNodes(nodes: string[], run: Run, turn: () => number): Launch {
-  return async ({ claim, ...request }) => {
+  const launch: Launch = async ({ claim, ...request }) => {
     const held = claim && nodes.includes(claim.box) ? claim.box : undefined;
     const node = held ?? nodes[turn() % nodes.length]!;
     const ran = await run(onHost(node, ["slack-trigger", "launch"], keepAlive), JSON.stringify(held ? request : { ...request, replay: undefined }), { timeoutMs: nodeLaunchLimitMs });
@@ -93,6 +98,19 @@ export function launchOnNodes(nodes: string[], run: Run, turn: () => number): La
     if (!replaying && (answer.noRoom || (answer.failed === undefined && notConnected.test(ran.stderr)))) return { failed };
     return { failed, claim: { box: node }, ...(answer.reachedT3 || answer.failed === undefined ? { reachedT3: true as const } : {}) };
   };
+  launch.title = async ({ threadId, where }) => {
+    if (!nodes.includes(where)) throw new Error(`${where} is not one of slack.nodes`);
+    return titleOf(where, await run(onHost(where, ["slack-trigger", "title"], keepAlive), JSON.stringify({ threadId }), { timeoutMs: titleWaitMs }));
+  };
+  return launch;
+}
+
+function titleOf(where: string, ran: { code: number; stdout: string; stderr: string }): string {
+  try {
+    const { title } = JSON.parse(lastLine(ran.stdout)) as { title?: unknown };
+    if (ran.code === 0 && typeof title === "string" && title.trim()) return title;
+  } catch {}
+  throw new Error(`hedge slack-trigger title on ${where}: ${why(ran)}`);
 }
 
 function answerOf(line: string): { threadId?: string; url?: string; failed?: string; reachedT3?: true; noRoom?: true } {

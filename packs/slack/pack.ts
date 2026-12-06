@@ -149,7 +149,7 @@ export default {
     });
     hedge.command("slack-trigger", {
       summary: "Set up or check your Slack app",
-      subcommands: ["manifest", "setup", "pair", "check", "launch"],
+      subcommands: ["manifest", "setup", "pair", "check", "launch", "title"],
       run: async (args, ctx) => (await import("./lib/command.ts")).slackTrigger(args, await commandDeps(ctx, userId, emoji, captureEmoji)),
     });
     hedge.service({

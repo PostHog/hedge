@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -150,4 +150,58 @@ test("a send to a thread that T3 no longer has, or has archived, answers false a
   expect(await threads.send({ id: "thread-8", text: "hello" })).toBe(false);
   expect(stub.rpcTags).not.toContain("orchestration.dispatchCommand");
   expect(stub.toolCalls).toEqual([]);
+});
+
+test("a start asks T3 to write the thread's title from its first message only when the caller asks, and keeps the given title until then", async () => {
+  const stub = await t3();
+  const threads = t3Threads(models, { home: stub.home });
+  await threads.start({ ...request, key: "k1" });
+  await threads.start({ ...request, key: "k2", generateTitle: true });
+  expect(stub.rpcCalls.filter((call) => call.tag === "orchestration.launchThread").map((call) => (call.payload as { generateTitle: boolean }).generateTitle)).toEqual([false, true]);
+});
+
+describe("title", () => {
+  const fixture = (name: string) => Bun.file(join(import.meta.dir, "fixtures", name)).json();
+  const id = "thread:project:00000000-0000-4000-8000-00000000000a:00000000-0000-4000-8000-0000000000b1";
+
+  async function titleRig(answer: (elapsed: number) => unknown) {
+    let now = 1_000_000;
+    const stub = await t3({ rpc: (tag, payload) => (tag === "orchestration.getThreadProjection" && (payload as { threadId: string }).threadId === id ? answer(now - 1_000_000) : undefined) });
+    const clock = { now: () => now, sleep: async (ms: number) => void (now += ms) };
+    const expiring = Promise.withResolvers<() => void>();
+    let projections = 0;
+    const threads = t3Threads(models, { home: stub.home, deadline: (what, ms, expire) => (what === "orchestration.getThreadProjection" && ++projections === 2 && expiring.resolve(() => ((now += ms), expire())), () => {}) }, clock);
+    return { threads, expire: async () => (await expiring.promise)(), waited: () => now - 1_000_000 };
+  }
+
+  test("answers the title T3 wrote at the first read after it clears its marker, from T3's own answers", async () => {
+    const [generating, generated] = [await fixture("title-generating.json"), await fixture("title-generated.json")];
+    const { threads, waited } = await titleRig((elapsed) => (elapsed >= 3_000 ? generated : generating));
+    expect(await threads.title({ id, waitMs: 60_000 })).toBe("Capital of France");
+    expect(waited()).toBe(4_000);
+  });
+
+  test("when T3 stops answering, answers the title the thread had once the wait runs out", async () => {
+    const generating = await fixture("title-generating.json");
+    const { threads, expire, waited } = await titleRig((elapsed) => (elapsed === 0 ? generating : new Promise(() => {})));
+    const title = threads.title({ id, waitMs: 60_000 });
+    await expire();
+    expect(await title).toBe("Slack: what is the capital of Fra");
+    expect(waited()).toBe(60_000);
+  });
+
+  test("a read that fails after the first answers the title the thread had, and a first read that fails fails", async () => {
+    const generating = await fixture("title-generating.json");
+    const { threads } = await titleRig((elapsed) => (elapsed === 0 ? generating : undefined));
+    expect(await threads.title({ id, waitMs: 60_000 })).toBe("Slack: what is the capital of Fra");
+    await expect(threads.title({ id: "thread-gone", waitMs: 60_000 })).rejects.toThrow();
+  });
+
+  test("an answer without a string title counts as a failed read and never replaces the title the thread had", async () => {
+    const generating = await fixture("title-generating.json");
+    const later = (await titleRig((elapsed) => (elapsed === 0 ? generating : { thread: { title: 7, titleRegeneration: null } }))).threads;
+    expect(await later.title({ id, waitMs: 60_000 })).toBe("Slack: what is the capital of Fra");
+    const first = (await titleRig(() => ({ thread: { titleRegeneration: null } }))).threads;
+    await expect(first.title({ id, waitMs: 60_000 })).rejects.toThrow(`T3 answered thread ${id} without a title`);
+  });
 });

@@ -1,0 +1,259 @@
+{
+  "thread": {
+    "createdBy": "user",
+    "creationSource": "web",
+    "id": "thread:project:00000000-0000-4000-8000-00000000000a:00000000-0000-4000-8000-0000000000b1",
+    "projectId": "00000000-0000-4000-8000-00000000000a",
+    "title": "Slack: what is the capital of Fra",
+    "providerInstanceId": "claudeAgent",
+    "modelSelection": {
+      "instanceId": "claudeAgent",
+      "model": "claude-haiku-5-5",
+      "options": [
+        {
+          "id": "effort",
+          "value": "low"
+        }
+      ]
+    },
+    "runtimeMode": "full-access",
+    "interactionMode": "default",
+    "branch": null,
+    "worktreePath": "/home/user/.t3/scratch/2026-12-06-owner-wrote-this-slack-message-000000b1",
+    "pullRequests": [],
+    "activeProviderThreadId": "provider-thread:provider:claudeAgent:native-thread:pending%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-00000000000a%253A00000000-0000-4000-8000-0000000000b1%3Aordinal%3A1",
+    "lineage": {
+      "parentThreadId": null,
+      "relationshipToParent": null,
+      "rootThreadId": "thread:project:00000000-0000-4000-8000-00000000000a:00000000-0000-4000-8000-0000000000b1"
+    },
+    "forkedFrom": null,
+    "createdAt": "2026-12-06T06:20:59.959Z",
+    "updatedAt": "2026-12-06T06:20:59.960Z",
+    "archivedAt": null,
+    "settledOverride": null,
+    "settledAt": null,
+    "snoozedUntil": null,
+    "snoozedAt": null,
+    "lastVisitedAt": "2026-12-06T06:20:59.958Z",
+    "titleRegeneration": {
+      "requestId": "00000000-0000-4000-8000-360773917996",
+      "startedAt": "2026-12-06T06:20:59.960Z"
+    },
+    "deletedAt": null
+  },
+  "runs": [
+    {
+      "id": "run:thread:thread%3Aproject%3A00000000-0000-4000-8000-00000000000a%3A00000000-0000-4000-8000-0000000000b1:ordinal:1",
+      "threadId": "thread:project:00000000-0000-4000-8000-00000000000a:00000000-0000-4000-8000-0000000000b1",
+      "ordinal": 1,
+      "providerInstanceId": "claudeAgent",
+      "modelSelection": {
+        "instanceId": "claudeAgent",
+        "model": "claude-haiku-5-5",
+        "options": [
+          {
+            "id": "effort",
+            "value": "low"
+          }
+        ]
+      },
+      "providerThreadId": "provider-thread:provider:claudeAgent:native-thread:pending%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-00000000000a%253A00000000-0000-4000-8000-0000000000b1%3Aordinal%3A1",
+      "userMessageId": "message:thread:thread%3Aproject%3A00000000-0000-4000-8000-00000000000a%3A00000000-0000-4000-8000-0000000000b1:ordinal:1:00000000-0000-4000-8000-976582941332",
+      "rootNodeId": "node:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-00000000000a%253A00000000-0000-4000-8000-0000000000b1%3Aordinal%3A1:root",
+      "activeAttemptId": "run-attempt:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-00000000000a%253A00000000-0000-4000-8000-0000000000b1%3Aordinal%3A1:attempt:1",
+      "status": "preparing",
+      "queuePosition": null,
+      "requestedAt": "2026-12-06T06:20:59.960Z",
+      "startedAt": null,
+      "completedAt": null,
+      "checkpointId": null,
+      "contextHandoffId": null,
+      "workspacePreparation": {
+        "type": "existing_worktree",
+        "worktreePath": "/home/user/.t3/scratch/2026-12-06-owner-wrote-this-slack-message-000000b1"
+      }
+    }
+  ],
+  "attempts": [
+    {
+      "id": "run-attempt:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-00000000000a%253A00000000-0000-4000-8000-0000000000b1%3Aordinal%3A1:attempt:1",
+      "runId": "run:thread:thread%3Aproject%3A00000000-0000-4000-8000-00000000000a%3A00000000-0000-4000-8000-0000000000b1:ordinal:1",
+      "attemptOrdinal": 1,
+      "rootNodeId": "node:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-00000000000a%253A00000000-0000-4000-8000-0000000000b1%3Aordinal%3A1:root",
+      "providerInstanceId": "claudeAgent",
+      "providerThreadId": "provider-thread:provider:claudeAgent:native-thread:pending%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-00000000000a%253A00000000-0000-4000-8000-0000000000b1%3Aordinal%3A1",
+      "providerTurnId": null,
+      "reason": "initial",
+      "status": "pending",
+      "startedAt": null,
+      "completedAt": null
+    }
+  ],
+  "nodes": [
+    {
+      "id": "node:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-00000000000a%253A00000000-0000-4000-8000-0000000000b1%3Aordinal%3A1:root",
+      "threadId": "thread:project:00000000-0000-4000-8000-00000000000a:00000000-0000-4000-8000-0000000000b1",
+      "runId": "run:thread:thread%3Aproject%3A00000000-0000-4000-8000-00000000000a%3A00000000-0000-4000-8000-0000000000b1:ordinal:1",
+      "parentNodeId": null,
+      "rootNodeId": "node:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-00000000000a%253A00000000-0000-4000-8000-0000000000b1%3Aordinal%3A1:root",
+      "kind": "root_turn",
+      "status": "pending",
+      "countsForRun": true,
+      "providerThreadId": "provider-thread:provider:claudeAgent:native-thread:pending%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-00000000000a%253A00000000-0000-4000-8000-0000000000b1%3Aordinal%3A1",
+      "providerTurnId": null,
+      "nativeItemRef": null,
+      "runtimeRequestId": null,
+      "checkpointScopeId": null,
+      "startedAt": null,
+      "completedAt": null
+    }
+  ],
+  "subagents": [],
+  "providerSessions": [],
+  "providerThreads": [
+    {
+      "id": "provider-thread:provider:claudeAgent:native-thread:pending%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-00000000000a%253A00000000-0000-4000-8000-0000000000b1%3Aordinal%3A1",
+      "driver": "claudeAgent",
+      "providerInstanceId": "claudeAgent",
+      "providerSessionId": "provider-session:provider-instance:claudeAgent:thread:thread%3Aproject%3A00000000-0000-4000-8000-00000000000a%3A00000000-0000-4000-8000-0000000000b1:00000000-0000-4000-8000-955710450890",
+      "appThreadId": "thread:project:00000000-0000-4000-8000-00000000000a:00000000-0000-4000-8000-0000000000b1",
+      "ownerNodeId": null,
+      "nativeThreadRef": null,
+      "nativeConversationHeadRef": null,
+      "status": "not_loaded",
+      "firstRunOrdinal": 1,
+      "lastRunOrdinal": 1,
+      "handoffIds": [],
+      "forkedFrom": null,
+      "pendingBackgroundTasks": [],
+      "contextUsage": null,
+      "nativeMetadata": null,
+      "goal": null,
+      "createdAt": "2026-12-06T06:20:59.960Z",
+      "updatedAt": "2026-12-06T06:20:59.960Z"
+    }
+  ],
+  "providerTurns": [],
+  "runtimeRequests": [],
+  "messages": [
+    {
+      "createdBy": "user",
+      "creationSource": "web",
+      "id": "message:thread:thread%3Aproject%3A00000000-0000-4000-8000-00000000000a%3A00000000-0000-4000-8000-0000000000b1:ordinal:1:00000000-0000-4000-8000-976582941332",
+      "threadId": "thread:project:00000000-0000-4000-8000-00000000000a:00000000-0000-4000-8000-0000000000b1",
+      "runId": "run:thread:thread%3Aproject%3A00000000-0000-4000-8000-00000000000a%3A00000000-0000-4000-8000-0000000000b1:ordinal:1",
+      "nodeId": "node:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-00000000000a%253A00000000-0000-4000-8000-0000000000b1%3Aordinal%3A1:root",
+      "role": "user",
+      "text": "Nora wrote this Slack message to you. It is your task:\n\n> What is the capital of France? Answer in one word, use no tools.",
+      "attachments": [],
+      "streaming": false,
+      "createdAt": "2026-12-06T06:20:59.960Z",
+      "updatedAt": "2026-12-06T06:20:59.960Z"
+    }
+  ],
+  "plans": [],
+  "turnItems": [
+    {
+      "id": "turn-item:message:message%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-00000000000a%253A00000000-0000-4000-8000-0000000000b1%3Aordinal%3A1%3A00000000-0000-4000-8000-976582941332",
+      "threadId": "thread:project:00000000-0000-4000-8000-00000000000a:00000000-0000-4000-8000-0000000000b1",
+      "runId": "run:thread:thread%3Aproject%3A00000000-0000-4000-8000-00000000000a%3A00000000-0000-4000-8000-0000000000b1:ordinal:1",
+      "nodeId": "node:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-00000000000a%253A00000000-0000-4000-8000-0000000000b1%3Aordinal%3A1:root",
+      "providerThreadId": "provider-thread:provider:claudeAgent:native-thread:pending%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-00000000000a%253A00000000-0000-4000-8000-0000000000b1%3Aordinal%3A1",
+      "providerTurnId": null,
+      "nativeItemRef": null,
+      "parentItemId": null,
+      "ordinal": 1000001,
+      "status": "completed",
+      "title": null,
+      "startedAt": "2026-12-06T06:20:59.960Z",
+      "completedAt": "2026-12-06T06:20:59.960Z",
+      "updatedAt": "2026-12-06T06:20:59.960Z",
+      "createdBy": "user",
+      "creationSource": "web",
+      "type": "user_message",
+      "messageId": "message:thread:thread%3Aproject%3A00000000-0000-4000-8000-00000000000a%3A00000000-0000-4000-8000-0000000000b1:ordinal:1:00000000-0000-4000-8000-976582941332",
+      "inputIntent": "turn_start",
+      "text": "Nora wrote this Slack message to you. It is your task:\n\n> What is the capital of France? Answer in one word, use no tools.",
+      "attachments": []
+    },
+    {
+      "id": "turn-item:provider:claudeAgent:native-item:workspace-preparation%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-00000000000a%253A00000000-0000-4000-8000-0000000000b1%3Aordinal%3A1",
+      "threadId": "thread:project:00000000-0000-4000-8000-00000000000a:00000000-0000-4000-8000-0000000000b1",
+      "runId": "run:thread:thread%3Aproject%3A00000000-0000-4000-8000-00000000000a%3A00000000-0000-4000-8000-0000000000b1:ordinal:1",
+      "nodeId": "node:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-00000000000a%253A00000000-0000-4000-8000-0000000000b1%3Aordinal%3A1:root",
+      "providerThreadId": "provider-thread:provider:claudeAgent:native-thread:pending%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-00000000000a%253A00000000-0000-4000-8000-0000000000b1%3Aordinal%3A1",
+      "providerTurnId": null,
+      "nativeItemRef": null,
+      "parentItemId": null,
+      "ordinal": 1000002,
+      "status": "running",
+      "title": "Preparing workspace",
+      "startedAt": "2026-12-06T06:20:59.960Z",
+      "completedAt": null,
+      "updatedAt": "2026-12-06T06:20:59.960Z",
+      "type": "command_execution",
+      "input": "Preparing workspace"
+    }
+  ],
+  "checkpointScopes": [],
+  "checkpoints": [],
+  "contextHandoffs": [],
+  "contextTransfers": [],
+  "visibleTurnItems": [
+    {
+      "position": 0,
+      "visibility": "local",
+      "sourceThreadId": "thread:project:00000000-0000-4000-8000-00000000000a:00000000-0000-4000-8000-0000000000b1",
+      "sourceItemId": "turn-item:message:message%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-00000000000a%253A00000000-0000-4000-8000-0000000000b1%3Aordinal%3A1%3A00000000-0000-4000-8000-976582941332",
+      "item": {
+        "id": "turn-item:message:message%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-00000000000a%253A00000000-0000-4000-8000-0000000000b1%3Aordinal%3A1%3A00000000-0000-4000-8000-976582941332",
+        "threadId": "thread:project:00000000-0000-4000-8000-00000000000a:00000000-0000-4000-8000-0000000000b1",
+        "runId": "run:thread:thread%3Aproject%3A00000000-0000-4000-8000-00000000000a%3A00000000-0000-4000-8000-0000000000b1:ordinal:1",
+        "nodeId": "node:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-00000000000a%253A00000000-0000-4000-8000-0000000000b1%3Aordinal%3A1:root",
+        "providerThreadId": "provider-thread:provider:claudeAgent:native-thread:pending%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-00000000000a%253A00000000-0000-4000-8000-0000000000b1%3Aordinal%3A1",
+        "providerTurnId": null,
+        "nativeItemRef": null,
+        "parentItemId": null,
+        "ordinal": 1000001,
+        "status": "completed",
+        "title": null,
+        "startedAt": "2026-12-06T06:20:59.960Z",
+        "completedAt": "2026-12-06T06:20:59.960Z",
+        "updatedAt": "2026-12-06T06:20:59.960Z",
+        "createdBy": "user",
+        "creationSource": "web",
+        "type": "user_message",
+        "messageId": "message:thread:thread%3Aproject%3A00000000-0000-4000-8000-00000000000a%3A00000000-0000-4000-8000-0000000000b1:ordinal:1:00000000-0000-4000-8000-976582941332",
+        "inputIntent": "turn_start",
+        "text": "Nora wrote this Slack message to you. It is your task:\n\n> What is the capital of France? Answer in one word, use no tools.",
+        "attachments": []
+      }
+    },
+    {
+      "position": 1,
+      "visibility": "local",
+      "sourceThreadId": "thread:project:00000000-0000-4000-8000-00000000000a:00000000-0000-4000-8000-0000000000b1",
+      "sourceItemId": "turn-item:provider:claudeAgent:native-item:workspace-preparation%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-00000000000a%253A00000000-0000-4000-8000-0000000000b1%3Aordinal%3A1",
+      "item": {
+        "id": "turn-item:provider:claudeAgent:native-item:workspace-preparation%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-00000000000a%253A00000000-0000-4000-8000-0000000000b1%3Aordinal%3A1",
+        "threadId": "thread:project:00000000-0000-4000-8000-00000000000a:00000000-0000-4000-8000-0000000000b1",
+        "runId": "run:thread:thread%3Aproject%3A00000000-0000-4000-8000-00000000000a%3A00000000-0000-4000-8000-0000000000b1:ordinal:1",
+        "nodeId": "node:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-00000000000a%253A00000000-0000-4000-8000-0000000000b1%3Aordinal%3A1:root",
+        "providerThreadId": "provider-thread:provider:claudeAgent:native-thread:pending%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-00000000000a%253A00000000-0000-4000-8000-0000000000b1%3Aordinal%3A1",
+        "providerTurnId": null,
+        "nativeItemRef": null,
+        "parentItemId": null,
+        "ordinal": 1000002,
+        "status": "running",
+        "title": "Preparing workspace",
+        "startedAt": "2026-12-06T06:20:59.960Z",
+        "completedAt": null,
+        "updatedAt": "2026-12-06T06:20:59.960Z",
+        "type": "command_execution",
+        "input": "Preparing workspace"
+      }
+    }
+  ],
+  "updatedAt": "2026-12-06T06:20:59.960Z"
+}

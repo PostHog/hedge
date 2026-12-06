@@ -16,7 +16,7 @@ export const credentialName = (id: string) => `credential.${id}`;
 export async function packContext({ home, plan, pack, code, workflows, print, clock, stdin = () => Bun.stdin.stream() }: ContextOptions): Promise<Context> {
   const stateDir = join(home, ".local/state/hedge", pack);
   await mkdir(stateDir, { recursive: true, mode: 0o700 });
-  const threads = t3Threads(plan.models, { home });
+  const threads = t3Threads(plan.models, { home }, clock);
   const secrets = secretStore(home, pack);
   return {
     get: <T extends Value>(setting: Setting<T>) => {
@@ -36,7 +36,7 @@ export async function packContext({ home, plan, pack, code, workflows, print, cl
     log: (line) => print(`${new Date(clock.now()).toISOString()} ${line}`),
     now: clock.now,
     sleep: clock.sleep,
-    threads: { start: (request) => threads.start({ ...request, key: `${pack}:${request.key}` }), send: threads.send },
+    threads: { start: (request) => threads.start({ ...request, key: `${pack}:${request.key}` }), send: threads.send, title: threads.title },
     stdin,
     use: async (service) => {
       const id = code.serviceId(service);
