@@ -25,17 +25,21 @@ afterEach(async () => {
 
 const pages = () => Object.entries(site).flatMap(([path, content]) => (path.endsWith(".html") ? [[path, content as string] as const] : []));
 
-function visit(path: string, doNotTrack?: string, origin = "https://posthog.github.io") {
-  const window = new Window({ url: `${origin}/hedge/${path.replace(/index\.html$/, "")}`, settings: { enableJavaScriptEvaluation: true, suppressInsecureJavaScriptEnvironmentWarning: true, disableJavaScriptFileLoading: true, disableCSSFileLoading: true } });
+type Visit = { doNotTrack?: string; at?: string; preloaded?: { capture: (...call: unknown[]) => void } };
+
+function visit(path: string, { doNotTrack, at = "https://posthog.github.io/hedge/", preloaded }: Visit = {}) {
+  const window = new Window({ url: `${at}${path.replace(/index\.html$/, "")}`, settings: { enableJavaScriptEvaluation: true, suppressInsecureJavaScriptEnvironmentWarning: true, disableJavaScriptFileLoading: true, disableCSSFileLoading: true } });
   open.push(window);
   if (doNotTrack) Object.defineProperty(window.navigator, "doNotTrack", { value: doNotTrack, configurable: true });
+  if (preloaded) Object.assign(window, { posthog: preloaded });
+  window.document.write(site[path] as string);
   window.document.addEventListener("click", (event) => {
     if ((event.target as unknown as Element).closest("a")) event.preventDefault();
   });
-  window.document.write(site[path] as string);
   return window;
 }
 
+const press = (window: Window, link: unknown) => (link as EventTarget).dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true }) as unknown as Event);
 const snippetOf = (window: Window) => (window as unknown as { posthog?: Snippet }).posthog;
 const libraryScripts = (window: Window) => [...window.document.querySelectorAll("script[src]")].map((script) => script.getAttribute("src")).filter((src) => src === library);
 const captures = (window: Window) => [...(snippetOf(window) ?? [])].filter((call) => Array.isArray(call) && call[0] === "capture");
@@ -52,18 +56,27 @@ describe("site analytics", () => {
 
   test("a browser that sends Do Not Track starts no PostHog and loads no library", () => {
     for (const value of ["1", "yes"]) {
-      const window = visit("index.html", value);
+      const window = visit("index.html", { doNotTrack: value });
       expect([value, snippetOf(window), libraryScripts(window)]).toEqual([value, undefined, []]);
     }
-    expect(libraryScripts(visit("index.html", "0"))).toEqual([library]);
+    expect(libraryScripts(visit("index.html", { doNotTrack: "0" }))).toEqual([library]);
   });
 
-  test("a copy of the site on any other host, such as a local build, a team build, or a preview, starts no PostHog and loads no library", () => {
-    for (const origin of ["http://127.0.0.1:8080", "http://localhost:3000", "https://hedge.test", "https://team.example.com", "https://posthog.github.io.example.com"]) {
-      const window = visit("index.html", undefined, origin);
-      (window.document.querySelector('header a[data-event="get_started_clicked"]') as unknown as HTMLAnchorElement).click();
-      expect([origin, snippetOf(window), libraryScripts(window)]).toEqual([origin, undefined, []]);
+  test("a copy of the site anywhere but /hedge/ on posthog.github.io, such as a local build, a team build, or a preview under another path, starts no PostHog and loads no library", () => {
+    for (const at of ["http://127.0.0.1:8080/hedge/", "http://localhost:3000/", "https://hedge.test/hedge/", "https://team.example.com/hedge/", "https://posthog.github.io.example.com/hedge/", "https://posthog.github.io/hedge-preview/", "https://posthog.github.io/"]) {
+      const window = visit("index.html", { at });
+      press(window, window.document.querySelector('header a[data-event="get_started_clicked"]'));
+      expect([at, snippetOf(window), libraryScripts(window)]).toEqual([at, undefined, []]);
     }
+  });
+
+  test("a copy on another host that already has a PostHog client sends neither clicks nor copies through it", async () => {
+    const calls: unknown[][] = [];
+    const window = visit("start/index.html", { at: "https://team.example.com/hedge/", preloaded: { capture: (...call) => calls.push(call) } });
+    press(window, window.document.querySelector('header a[data-event="get_started_clicked"]'));
+    (window.document.querySelector('[data-copy="start-text"]') as unknown as HTMLButtonElement).click();
+    for (let turn = 0; turn < 5; turn++) await Promise.resolve();
+    expect([await window.navigator.clipboard.readText(), calls]).toEqual([window.document.getElementById("start-text")!.textContent, []]);
   });
 
   test("a middle click on Get started, which opens it in a new tab, sends get_started_clicked too, and other buttons send nothing", () => {
@@ -79,7 +92,7 @@ describe("site analytics", () => {
       const window = visit(path);
       for (const link of window.document.querySelectorAll("a")) {
         const before = captures(window).length;
-        (link as unknown as HTMLAnchorElement).click();
+        press(window, link);
         const sent = captures(window).slice(before);
         const getStarted = /^(No Hedge yet\? )?Get started$/.test(link.textContent!.trim());
         expect([path, link.textContent!.trim(), sent.length]).toEqual([path, link.textContent!.trim(), getStarted ? 1 : 0]);
@@ -124,6 +137,6 @@ describe("site analytics", () => {
     const html = pages().map(([, content]) => content).join("\n");
     const events = new Set(["$pageview", "prompt_copied", ...[...html.matchAll(/data-event="([^"]+)"/g)].map((match) => match[1]!)]);
     const fields = ["place", "prompt", ...[...html.matchAll(/data-place="([^"]+)"/g)].map((match) => match[1]!), "start", "install", "by-hand"];
-    expect([...[...events, ...fields].map((word) => `\`${word}\``), "`us.i.posthog.com`", "`posthog.github.io`", "Do Not Track", "`utm_source`", "`gclid`", "`hedge-packs`"].filter((word) => !doc.includes(word))).toEqual([]);
+    expect([...[...events, ...fields].map((word) => `\`${word}\``), "`us.i.posthog.com`", "`posthog.github.io/hedge/`", "Do Not Track", "`utm_source`", "`gclid`", "`hedge-packs`", "`app.t3.codes`"].filter((word) => !doc.includes(word))).toEqual([]);
   });
 });

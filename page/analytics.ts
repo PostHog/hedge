@@ -35,8 +35,9 @@ declare global {
 }
 
 const publicHost = "posthog.github.io";
+const publicPath = "/hedge/";
 
-const sends = () => location.hostname === publicHost && navigator.doNotTrack !== "1" && navigator.doNotTrack !== "yes";
+const sends = () => location.hostname === publicHost && location.pathname.startsWith(publicPath) && navigator.doNotTrack !== "1" && navigator.doNotTrack !== "yes";
 
 export function startAnalytics() {
   if (!sends()) return;
@@ -49,6 +50,7 @@ export function startAnalytics() {
 }
 
 export function track(event: string, properties: Record<string, string>) {
+  if (!sends()) return;
   const call: Capture = [event, properties, { send_instantly: true }];
   const posthog = window.posthog;
   if (Array.isArray(posthog)) posthog.push(["capture", ...call]);

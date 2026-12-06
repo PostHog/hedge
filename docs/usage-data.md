@@ -10,14 +10,15 @@ same pull request.
 
 The [Hedge site](https://posthog.github.io/hedge/) loads posthog-js,
 PostHog's JavaScript library, from `us-assets.i.posthog.com`, and sends its
-events to `us.i.posthog.com`. Only the site at `posthog.github.io` sends: a
-copy that you build and open yourself, or a team build on another host,
-sends nothing.
+events to `us.i.posthog.com`. Only the site at `posthog.github.io/hedge/`
+sends: a copy that you build and open yourself, a team build on another
+host, or a preview under another path sends nothing.
 
 - posthog-js sets no cookie and writes nothing to local or session storage.
   The Packs page keeps the packs you select in session storage under
-  `hedge-packs`, so a reload keeps them. That value never leaves your
-  browser.
+  `hedge-packs`, so a reload keeps them. No event sends that value. When you
+  click Open in T3 Code, the prompt with your packs goes to `app.t3.codes`
+  in the link, as the page shows it.
 - It makes no person profile and records no session.
 - It captures no clicks, form fields, or text on its own. It sends only the
   events below.
