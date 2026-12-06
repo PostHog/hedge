@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDirs } from "../../src/testing/git.ts";
 import { secretStore } from "../../src/runner/context.ts";
@@ -871,10 +871,52 @@ test("compares the mentions both searches find with the mentions Socket Mode saw
 
 test("leaves the mentions in ignored channels and from ignored people out of the search's side too", async () => {
   const gateway = fakeSlackGateway();
-  const run = await pagerAt(tuesday, { gateway, channels: searchChannels, changed: { ignoredChannels: ["team-billing"], ignoredUsers: ["U0DASH"] } });
+  gateway.answers[privateTypes] = [recorded("search-private").replace("#launch-planning (ID: C0LAUNCHPLAN)", "#secret-room (ID: G0SECRET)")];
+  const run = await pagerAt(tuesday, { gateway, channels: searchChannels, changed: { ignoredChannels: ["team-billing", "secret-room"], ignoredUsers: ["U0DASH"] } });
   await socketSaw(run, "C0CHECKOUT", "1795513920.001100");
   await run.pager.check();
-  expect(shadows(run)).toMatchObject([{ socket: 1, search: 2, missedBySearch: 0, extraInSearch: 1 }]);
+  expect(shadows(run)).toMatchObject([{ socket: 1, search: 1, missedBySearch: 0, extraInSearch: 0 }]);
+});
+
+test("a mention Socket Mode kept before it knew its channel's name is left out once the search names that channel as ignored", async () => {
+  const gateway = fakeSlackGateway();
+  const run = await pagerAt(tuesday, { gateway, channels: searchChannels, changed: { ignoredChannels: ["team-checkout"] } });
+  run.slack.infoFailsOnce("C0CHECKOUT");
+  await socketSaw(run, "C0CHECKOUT", "1795513920.001100");
+  await run.pager.check();
+  expect(shadows(run)).toMatchObject([{ socket: 0, missedBySearch: 0 }]);
+});
+
+test("a page whose results do not match the count it declares fails and keeps its place", async () => {
+  const gateway = fakeSlackGateway();
+  gateway.answers[privateTypes] = [recorded("search-private").replace("### Result 2 of 3", "### Hit 2 of 3")];
+  const run = await pagerAt(tuesday, { gateway });
+  await run.pager.check();
+  run.clock.now += 2 * minute;
+  await run.pager.check();
+  expect(gateway.polls().map((args) => Number(args.after) - tuesdaySeconds)).toEqual([-900, -900]);
+  expect(run.log().filter((entry) => entry.kind === "shadow-failed").map((entry) => entry.error)).toEqual([unreadable, unreadable]);
+});
+
+test("after a gap longer than Socket Mode keeps its mentions, the search starts where Socket Mode's mentions start", async () => {
+  const gateway = fakeSlackGateway();
+  const run = await pagerAt(tuesday, { gateway });
+  mkdirSync(run.stateDir, { recursive: true });
+  writeFileSync(join(run.stateDir, "mention-pager-search.json"), JSON.stringify({ nextFrom: tuesdaySeconds - 4 * 86_400 }));
+  await run.pager.check();
+  expect(gateway.polls().map((args) => Number(args.after) - tuesdaySeconds)).toEqual([-3 * 86_400]);
+});
+
+test("a comparison the log cannot keep does not move the search's place", async () => {
+  const gateway = fakeSlackGateway();
+  const run = await pagerAt(tuesday, { gateway });
+  const logPath = join(run.stateDir, "mention-pager.jsonl");
+  mkdirSync(logPath, { recursive: true });
+  await run.pager.check().catch(() => {});
+  rmSync(logPath, { recursive: true });
+  run.clock.now += 2 * minute;
+  await run.pager.check();
+  expect(gateway.polls().map((args) => Number(args.after) - tuesdaySeconds)).toEqual([-900, -900]);
 });
 
 test("a result the public search returns from a DM or from a conversation it cannot name counts as private", async () => {
@@ -993,5 +1035,6 @@ test("Socket Mode stays the only source of pages: a mention only the search find
   await run.pager.check();
   run.clock.now += 30 * minute;
   await run.pager.check();
+  expect(shadows(run)[0]).toMatchObject({ socket: 0, extraInSearch: 5 });
   expect([run.pages(), run.haiku.calls(), run.kinds().filter((kind) => kind !== "shadow")]).toEqual([[], 0, []]);
 });

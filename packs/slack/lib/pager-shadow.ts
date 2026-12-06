@@ -1,10 +1,11 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { writePrivateFile } from "../../../src/files/private.ts";
 import { SearchFailure, searchMentions, type Found, type SlackMcp } from "./pager-search.ts";
 
 export type SocketMention = { channel: string; ts: string; private?: true };
 export type ShadowDeps = {
-  ownerId: string; ignoredUsers: string[]; stateDir: string; slackMcp: SlackMcp; now: () => number; log: (line: string) => void;
+  ownerId: string; ignoredUsers: string[]; stateDir: string; slackMcp: SlackMcp; now: () => number; log: (line: string) => void; keptFor: number;
   polling: (now: number) => boolean; ignored: (found: Found) => boolean; record: (entry: Record<string, unknown>) => void;
 };
 
@@ -25,16 +26,17 @@ export function mentionShadow(deps: ShadowDeps) {
     }
   };
 
-  const keep = (from: number) => {
+  const keep = async (from: number) => {
     mkdirSync(deps.stateDir, { recursive: true, mode: 0o700 });
-    writeFileSync(`${checkpointPath}.tmp`, `${JSON.stringify({ nextFrom: from })}\n`, { mode: 0o600 });
-    renameSync(`${checkpointPath}.tmp`, checkpointPath);
+    await writePrivateFile(checkpointPath, `${JSON.stringify({ nextFrom: from })}\n`);
   };
 
   function compare(after: number, until: number, searched: Found[], socket: SocketMention[]) {
     const within = (ts: string) => Number(ts) >= after && Number(ts) < until;
-    const fromSearch = new Map(searched.filter((found) => within(found.ts) && !deps.ignored(found)).map((found) => [`${found.channel}:${found.ts}`, found.private]));
-    const fromSocket = new Map(socket.filter((mention) => within(mention.ts)).map((mention) => [`${mention.channel}:${mention.ts}`, !!mention.private]));
+    const keyOf = (mention: { channel: string; ts: string }) => `${mention.channel}:${mention.ts}`;
+    const left = new Set(searched.filter(deps.ignored).map(keyOf));
+    const fromSearch = new Map(searched.filter((found) => within(found.ts) && !left.has(keyOf(found))).map((found) => [keyOf(found), found.private]));
+    const fromSocket = new Map(socket.filter((mention) => within(mention.ts) && !left.has(keyOf(mention))).map((mention) => [keyOf(mention), !!mention.private]));
     const counts = {
       socket: fromSocket.size,
       search: fromSearch.size,
@@ -52,14 +54,17 @@ export function mentionShadow(deps: ShadowDeps) {
     running = true;
     startedAt = now;
     const nowSeconds = Math.floor(now / 1000);
-    const after = nextFrom() ?? nowSeconds - coldStart;
+    const saved = nextFrom();
+    const after = Math.max(saved ?? nowSeconds - coldStart, Math.ceil((now - deps.keptFor) / 1000));
     try {
-      keep(after);
-      const searched = await searchMentions(deps.slackMcp, deps.ownerId, after, deps.ignoredUsers);
-      keep(nowSeconds - overlap);
+      if (saved === undefined) await keep(after);
+      const searched = await searchMentions(deps.slackMcp, deps.ownerId, after, deps.ignoredUsers).catch((error: unknown) => {
+        throw error instanceof SearchFailure ? error : new SearchFailure("The mention search through the MCP gateway failed.");
+      });
       compare(after, nowSeconds - overlap, [...searched.values()], socket());
+      await keep(nowSeconds - overlap);
     } catch (error) {
-      const reason = error instanceof SearchFailure ? error.message : "The mention search through the MCP gateway failed.";
+      const reason = (error as Error).message;
       deps.record({ kind: "shadow-failed", after, error: reason });
       deps.log(`mention pager: search shadow failed: ${reason}`);
     } finally {

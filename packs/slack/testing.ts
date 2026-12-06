@@ -167,7 +167,8 @@ export function startSlackGateway() {
       reached.splice(0).forEach((resolve) => resolve());
       await held;
       const misfit = Object.entries(args).find((arg) => !fitsSearch(arg));
-      const refused = name !== "slack-slack_search_public_and_private" ? `Tool not found: ${name}` : misfit && `Invalid arguments: ${misfit[0]}`;
+      const unasked = !["filters", "keywords", "natural_language_query"].some((arg) => arg in args);
+      const refused = name !== "slack-slack_search_public_and_private" ? `Tool not found: ${name}` : misfit ? `Invalid arguments: ${misfit[0]}` : unasked ? "Give filters, keywords or a natural language query." : undefined;
       const pages = answers[args.channel_types];
       const page = args.cursor === undefined ? 0 : (pages ?? []).findIndex((body) => body.includes(`cursor \`${args.cursor}\``)) + 1 || -1;
       const text = refused ?? (failing.has(args.channel_types) ? "channel_not_found: #team-secret-plans" : !pages?.[page] ? `no recorded answer for ${args.channel_types} page ${page}` : undefined);
@@ -181,6 +182,7 @@ export function startSlackGateway() {
     open: () => openRoute({ gateway: { url, credential: key }, fetch: (input, init) => fetch(input, init) }, "slack", "hedge-mention-pager"),
     polls: () => searches.filter((args) => args.channel_types === publicTypes && args.cursor === undefined),
     reached: () => new Promise<void>((resolve) => reached.push(resolve)),
+    openSessions: () => sessions.size,
     hold() {
       const { promise, resolve } = Promise.withResolvers<void>();
       held = promise;

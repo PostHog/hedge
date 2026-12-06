@@ -20,8 +20,8 @@ function hitOf(block: string, fromPrivateSearch: boolean): Hit {
   const ts = /^Message_ts: (\d+\.\d+)$/m.exec(block)?.[1];
   if (!channel || !from || !ts) unreadable();
   const [, label, id] = channel as unknown as [string, string, string];
-  const named = label.startsWith("#") && id.startsWith("C");
-  return { channel: id, ts, label: named ? label.slice(1) : "", author: from[1]!, bot: from[2]!.includes("[BOT]"), private: fromPrivateSearch || !named };
+  const named = label.startsWith("#");
+  return { channel: id, ts, label: named ? label.slice(1) : "", author: from[1]!, bot: from[2]!.includes("[BOT]"), private: fromPrivateSearch || !named || !id.startsWith("C") };
 }
 
 function pageOf(text: string, fromPrivateSearch: boolean): Page {
@@ -33,7 +33,10 @@ function pageOf(text: string, fromPrivateSearch: boolean): Page {
   }
   if (typeof answer.results !== "string" || typeof answer.pagination_info !== "string") unreadable();
   const blocks = answer.results.split(/^### Result \d+ of \d+$/m).slice(1);
+  const headings = [...answer.results.matchAll(/^### (.*)$/gm)].map(([, heading]) => heading);
+  const declared = Number(/^## Messages \((\d+) results?\)$/m.exec(answer.results)?.[1] ?? 0);
   if (!blocks.length && !/^No results found\.$/m.test(answer.results)) unreadable();
+  if (headings.length !== declared || headings.some((heading, at) => heading !== `Result ${at + 1} of ${declared}`)) unreadable();
   const cursor = /cursor `([^`]+)`/.exec(answer.pagination_info)?.[1];
   if (!cursor && !answer.pagination_info.startsWith("End of results")) unreadable();
   return { hits: blocks.map((block) => hitOf(block, fromPrivateSearch)), ...(cursor ? { cursor } : {}) };
