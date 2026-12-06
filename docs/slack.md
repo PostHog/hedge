@@ -361,6 +361,9 @@ you removed `:eyes:`.
 Then the trigger claims the mark from the router. The router grants the claim
 only to the hub that holds your route, and then passes that mark to no other
 hub, so a mark starts on one hub, also while another pairing takes over. The
+router keeps its grants only while it runs: after a router restart, Slack can
+deliver a mark again, and it can start on a second hub if the first hub's
+start has not put `:eyes:` on the message yet. The
 trigger starts it as your own app does, and Slack's replies come from your own
 app. It retries a failed start every minute for a day, and follows saved
 threads every 10 minutes. It goes on with these after another pairing took
