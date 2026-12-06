@@ -429,9 +429,10 @@ last 25 hours. It retries a failed start every minute for a day. It reads a
 saved thread through the MCP gateway every 10 minutes, saves it again once it
 was quiet for 30 minutes, and stops 31 days after your mark. After that, the
 same mark saves nothing again while the hub keeps its record of the newest
-1,000 ended marks, and a mark you put on after the end saves the thread again.
-Before each read of a capture or a saved thread, the trigger asks Slack, in
-the same gateway session, who the gateway reads as. When the gateway opens no
+1,000 ended marks, and a mark you put on after the 31 days, or after an
+earlier stop, saves the thread again. Before and after each read of a capture
+or a saved thread, the trigger asks Slack, in the same gateway session, who
+the gateway reads as. When the gateway opens no
 session, or Slack names someone other than you, it reads nothing and logs
 why. A thread your
 own app saved last does not update in `on`: the hub names it when it starts,

@@ -98,6 +98,14 @@ describe("the gateway's own profile read before a thread read", () => {
 
     const read = await mcpThreads(slack.open, "U0OWNER")("C1", "1700000000.000100");
 
-    expect([read.latestTs, slack.reads.length, slack.tools.map(([tool]) => tool), new Set(slack.tools.map(([, session]) => session)).size]).toEqual(["1700000000.000200", 1, ["slack-slack_read_user_profile", "slack-slack_read_thread"], 1]);
+    expect([read.latestTs, slack.reads.length, slack.tools.map(([tool]) => tool), new Set(slack.tools.map(([, session]) => session)).size]).toEqual(["1700000000.000200", 1, ["slack-slack_read_user_profile", "slack-slack_read_thread", "slack-slack_read_user_profile"], 1]);
+  });
+
+  test("keeps nothing of a thread read when the gateway reads Slack as another person after it", async () => {
+    const slack = gateway();
+    slack.person.afterRead = "U0SOMEONE";
+
+    await expect(mcpThreads(slack.open, "U0OWNER")("C1", "1700000000.000100")).rejects.toThrow("the MCP gateway reads Slack as another person than the one this hub is paired as, so Hedge reads nothing with it");
+    expect(slack.reads).toHaveLength(1);
   });
 });

@@ -862,14 +862,14 @@ describe("a saved thread the hub follows through the router", () => {
     await source.sync();
 
     expect(refused).toEqual([0, 0]);
-    expect([captured.length, gateway.reads.length, gateway.tools.filter(([tool]) => tool === "slack-slack_read_user_profile").length]).toEqual([1, 1, 4]);
+    expect([captured.length, gateway.reads.length, gateway.tools.filter(([tool]) => tool === "slack-slack_read_user_profile").length]).toEqual([1, 1, 5]);
     expect(logged).toContain(`C1:1700000000.000100:capture: capture failed: ${refusal}`);
     expect(logged.filter((line) => line === `C1:1700000000.000100: could not read the saved thread: ${refusal}`)).toHaveLength(2);
     const [profile, read] = gateway.tools.slice(1, 3);
     expect([profile?.[0], read?.[0], profile?.[1] === read?.[1]]).toEqual(["slack-slack_read_user_profile", "slack-slack_read_thread", true]);
   });
 
-  test("a mark whose follow ended after 31 days saves nothing when the router delivers it again, while a newer mark of the owner saves the thread again", async () => {
+  test("a mark whose follow ended after 31 days saves nothing when the router delivers it again, while a mark the owner put on after the 31 days saves the thread again, also when the hub stopped the follow later", async () => {
     const thread = replies();
     const { source, admit, captured, later, statePath } = await rig(thread);
     const first = { ...reaction(ownerId, "brain", "1700000000.000100"), event_ts: "1700000090.000100" };
@@ -878,7 +878,7 @@ describe("a saved thread the hub follows through the router", () => {
     await source.sync();
 
     const redelivered = await admit(first);
-    const fresh = await admit({ ...first, event_ts: `${1_700_000_100 + 31 * day / 1000 + 120}.000100` });
+    const fresh = await admit({ ...first, event_ts: `${1_700_000_090 + 31 * day / 1000 + 5}.000100` });
 
     expect([redelivered, fresh, captured.length]).toEqual(["duplicate", "accepted", 2]);
   });
@@ -930,7 +930,7 @@ describe("a saved thread the hub follows through the router", () => {
     const statePath = join(temp.make("state-"), "slack-trigger.json");
     const markOf = (at: number) => `1600000000.${String(at).padStart(6, "0")}`;
     const ended = Object.fromEntries(Array.from({ length: 1000 }, (_, at) => [`C1:${markOf(at)}:capture`, { team: "T0TEAM", user: ownerId, at: 1_800_000_000_000 }]));
-    const ending = { channel: "C1", threadTs: "1700000000.000100", latestTs: "1700000000.000100", failures: 0, markedBy: ownerId, markedTeam: "T0TEAM", marks: ["C1:1700000000.000100:capture"], startedAt: 1_700_000_000_000 - 32 * day, source: "https://example.slack.com/archives/C1/p1700000000000100", capturedHash: "earlier" };
+    const ending = { channel: "C1", threadTs: "1700000000.000100", latestTs: "1700000000.000100", failures: 0, markedBy: ownerId, markedTeam: "T0TEAM", marks: ["C1:1700000000.000100:capture"], startedAt: 1_700_000_095_000 - 31 * day, source: "https://example.slack.com/archives/C1/p1700000000000100", capturedHash: "earlier" };
     writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: { "C1:1700000000.000100": ending }, ended }));
     const marked = (ts: string): Message[] => [{ user: "U0OTHER", ts, text: "checkout is broken", reactions: [{ name: "brain", users: [ownerId] }] }];
     await (await rig(replies(), { statePath })).source.sync();
@@ -1181,7 +1181,7 @@ describe("a retry of shared work", () => {
     ["T3 may have it, so a mark delivered again starts nothing", "loses first answer" as const, "duplicate" as const, 1],
   ])("starts nothing on a retry once Slack shows the owner's own :eyes:, still saves a capture there, and when %s", async (_, t3Fault, againAs, launches) => {
     const marked = thread();
-    const { admit, source, launched, pending, logged, later, captured } = await rig(marked, { t3: t3Fault });
+    const { admit, source, launched, logged, later, captured } = await rig(marked, { t3: t3Fault });
     await admit(reaction(ownerId, "t3code", "300.1"));
     marked[0]!.reactions = [{ name: "t3code", users: [ownerId] }, { name: "eyes", users: [ownerId] }, { name: "brain", users: [ownerId] }];
     later(60_000);
@@ -1189,11 +1189,13 @@ describe("a retry of shared work", () => {
     const retried = launched().length;
     const saving = await admit(reaction(ownerId, "brain", "300.1"));
     marked[0]!.reactions = [{ name: "t3code", users: [ownerId] }];
+    later(60_000);
+    await source.retry();
+    const unmarked = launched().length;
 
     const again = await admit(reaction(ownerId, "t3code", "300.1"));
 
-    expect([retried, again, saving, captured.length, launched().length]).toEqual([1, againAs, "accepted", 1, launches]);
-    expect(pending()).toEqual([]);
+    expect([retried, unmarked, again, saving, captured.length, launched().length]).toEqual([1, 1, againAs, "accepted", 1, launches]);
     expect(logged).toContain("C1:300.1:message: Slack shows the owner's :eyes: from an earlier start there");
   });
 

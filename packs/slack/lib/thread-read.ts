@@ -84,8 +84,13 @@ export function mcpThreads(open: OpenSlack, pairedUser: string): ReadThread {
     const slack = await open();
     try {
       if (!slack.session) throw new Error("the MCP gateway opened no session, so Hedge cannot tie the thread read to the Slack person it checks, and reads nothing with it");
-      if (callerOf((await slack.call("slack_read_user_profile", {})).text) !== pairedUser) throw new Error("the MCP gateway reads Slack as another person than the one this hub is paired as, so Hedge reads nothing with it");
-      return threadRead((await slack.call("slack_read_thread", { channel_id: channel, message_ts: threadTs, limit: threadLimit })).text);
+      const asPaired = async () => {
+        if (callerOf((await slack.call("slack_read_user_profile", {})).text) !== pairedUser) throw new Error("the MCP gateway reads Slack as another person than the one this hub is paired as, so Hedge reads nothing with it");
+      };
+      await asPaired();
+      const read = await slack.call("slack_read_thread", { channel_id: channel, message_ts: threadTs, limit: threadLimit });
+      await asPaired();
+      return threadRead(read.text);
     } finally {
       await slack.close();
     }

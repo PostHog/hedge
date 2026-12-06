@@ -224,6 +224,14 @@ test("hedge slack-trigger check refuses slack.emoji set to white_check_mark only
   expect(checked).toEqual([false, true]);
 });
 
+test("hedge slack-trigger check with an extra argument prints its usage, also while Start a thread from Slack is off", async () => {
+  const { profile, hedge } = await hub();
+  writeFileSync(join(profile, "hedge.json"), JSON.stringify({ schema: 1, engine: { repo: "example/engine", ref: "main", channel: "track" }, sources: [], packs: ["slack"], plan: "claude", settings: { "slack.userId": ownerId, "base.startFloorGigabytes": 0 }, workflows: { "slack-thread": false } }));
+  await hedge("apply", "--profile", profile);
+
+  expect((await hedge("slack-trigger", "check", "extra")).code).toBe(2);
+});
+
 test("hedge slack-trigger names the Slack pack when the pack is off", async () => {
   const { profile, hedge } = await hub();
   writeFileSync(join(profile, "hedge.json"), JSON.stringify({ schema: 1, engine: { repo: "example/engine", ref: "main", channel: "track" }, sources: [], packs: [], plan: "claude", settings: {}, workflows: {} }));

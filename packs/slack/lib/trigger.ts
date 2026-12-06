@@ -127,12 +127,12 @@ const endedBefore = (ended: Ended | undefined, mark: Mark) => !!ended && sameOwn
 
 function endFollow(state: State, key: string, entry: Followed, at: number): true {
   delete state.followed[key];
-  const { markedTeam: team, markedBy: user } = entry;
-  if (!team || !user || !entry.startedAt) return true;
+  const { markedTeam: team, markedBy: user, startedAt } = entry;
+  if (!team || !user || !startedAt) return true;
   const ended = (state.ended ??= {});
   for (const mark of entry.marks ?? []) {
     delete ended[mark];
-    ended[mark] = { team, user, at };
+    ended[mark] = { team, user, at: Math.min(at, startedAt + keepFor) };
   }
   for (const old of Object.keys(ended).slice(0, -endedKept)) delete ended[old];
   return true;

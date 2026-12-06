@@ -206,7 +206,7 @@ const readArgs: Record<string, string> = { channel_id: "string", message_ts: "st
 
 export function startThreadGateway(threads: Record<string, Message[]>, signedIn = "U0OWNER") {
   const key = "gateway-key";
-  const person = { signedIn, answer: undefined as string | undefined, session: true };
+  const person = { signedIn, answer: undefined as string | undefined, session: true, afterRead: undefined as string | undefined };
   const tools: Array<[string, string]> = [];
   const reads: Array<Record<string, unknown>> = [];
   const failing = new Map<string, string>();
@@ -238,6 +238,7 @@ export function startThreadGateway(threads: Record<string, Message[]>, signedIn 
       tools.push([name, session]);
       if (name === "slack-slack_read_user_profile" && !Object.keys(args).length) return sse(body.id, { content: [{ type: "text", text: person.answer ?? profileAnswer(person.signedIn) }], isError: false });
       reads.push(args);
+      if (person.afterRead) person.signedIn = person.afterRead;
       const misfit = Object.entries(args).find(([arg, value]) => readArgs[arg] !== typeOf(value));
       const thread = threads[`${args.channel_id}:${args.message_ts}`];
       const refused = name !== "slack-slack_read_thread" ? `Tool not found: ${name}` : misfit ? `Invalid arguments: ${misfit[0]}` : failing.get(String(args.channel_id)) ?? (thread ? undefined : "thread_not_found");
