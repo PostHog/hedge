@@ -28,21 +28,23 @@ a devbox:
 3. **Dotfiles.** The template's dotfiles parameter must be the person's
    profile repo, so a new devbox applies the profile at its first start.
    When it points elsewhere, ask before you change it, as step 5 says.
-4. **Coder token.** Each night the hub gives each devbox a fresh Coder
-   token, while the `devbox-tokens` workflow is on. When a devbox cannot
-   reach Coder, run `hedge box session` on the hub. When it prints `setting
-   hub.coderUrl is not declared by an enabled pack`, run `hedge packs` on
-   the hub, and report to the person what it says about the Coder pack, the
-   team pack that keeps it, `devbox-tokens`, and Boxes. Turn a pack or a
-   workflow on only when the person says so: `devbox-tokens` gives every
-   Coder devbox a token each night. When Coder and a workflow are on, the
-   Coder address has no answer: set it as step 2 of the Coder pack's
-   SETUP.md says. When `hedge box session` does not say how long the hub's
-   session lasts, report what it prints to the person, and point them to
-   step 3 of the Coder pack's SETUP.md. When the hub's session is fine, the
-   devbox's own token is missing or Coder rejects it. `hedge doctor` checks
-   only the hub's session, so run `hedge box grant <devbox>` on the hub to
-   give that devbox a fresh token now.
+4. **Coder token.** Each night, while the `devbox-tokens` workflow is on,
+   the hub checks each devbox's Coder token, and gives it a fresh one when
+   it is missing, Coder no longer knows it, or it expires within a week.
+   When a devbox cannot reach Coder, run `hedge box session` on the hub.
+   When it prints `setting hub.coderUrl is not declared by an enabled
+   pack`, run `hedge packs` on the hub, and report to the person what it
+   says about the Coder pack, the team pack that keeps it, `devbox-tokens`,
+   and Boxes. Turn a pack or a workflow on only when the person says so:
+   `devbox-tokens` gives Coder tokens to every Coder devbox. When the Coder
+   pack and `devbox-tokens` or Boxes are on, the Coder address has no
+   answer: set it as step 2 of the Coder pack's SETUP.md says. When `hedge
+   box session` does not say how long the hub's session lasts, report what
+   it prints to the person, and point them to step 3 of the Coder pack's
+   SETUP.md. When the hub's session is fine, the devbox's own token is
+   missing or Coder rejects it. `hedge doctor` checks only the hub's
+   session, so run `hedge box grant <devbox>` on the hub to give that
+   devbox a fresh token now.
 5. **Check.** The devbox is done when `coder list` shows it running, and
    `hedge doctor` on it ends with `Everything matches your profile.`, or
    with only `To do:` lines that wait for the person. Report each failed

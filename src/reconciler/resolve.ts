@@ -308,7 +308,8 @@ function choosePacks(profile: Profile, sources: FetchedSource[], orphans: string
     const entry = { name, source: candidate.source.ref.name, ref: candidate.source.ref.ref };
     if (missing.length || blocked.length) {
       const unmet = [...missing, ...blocked];
-      const named = unmet.filter((name) => !orphans.includes(packNamed(aliases, name)));
+      const dropped = keptPacks(profile).filter((move) => move.by === name && orphans.includes(move.pack)).map((move) => move.pack);
+      const named = unmet.filter((name) => !dropped.includes(packNamed(aliases, name)));
       packs.push({ ...entry, available: false, reason: `requires ${(named.length ? named : unmet).join(", ")}` });
       return false;
     }
