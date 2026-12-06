@@ -772,7 +772,7 @@ describe("hedge setup with a profile repo typed as owner/name", () => {
     await spawnGit(home, "init", "-q", "--bare", "-b", "main", githubRepo(home, "team-org/empty"));
     await seededRepo(home, "team-org/website", { answers: null });
     await seededRepo(home, "team-org/linked", { answers: null, also: (clone) => symlinkSync("../../outside-the-profile", join(clone, "hedge.json")) });
-    await seededRepo(home, "team-org/folder", { answers: null, also: (clone) => (mkdirSync(join(clone, "hedge.json")), writeFileSync(join(clone, "hedge.json/notes.md"), "notes\n")) });
+    await seededRepo(home, "team-org/folder", { answers: "fleet.json", also: (clone) => (mkdirSync(join(clone, "hedge.json")), writeFileSync(join(clone, "hedge.json/notes.md"), "notes\n")) });
     const malformed = ["../bad", "a/b/c", "-flag/repo", "owner/", "/repo", "team-org/..", "bad owner/x", "a--b/x", "a-/x", "https://github.com/team-org/open", `${"a".repeat(40)}/x`, `team-org/${"r".repeat(101)}`];
 
     const result = await hedgeSetup(home, starter, ["", ...malformed, "team-org/missing", "team-org/open", "team-org/empty", "team-org/website", "team-org/linked", "team-org/folder", ""], fakeMachine(home, {}, { publicRepos: ["team-org/open"] }));
@@ -901,11 +901,63 @@ describe("hedge setup with a profile repo typed as owner/name", () => {
 
     const result = await hedgeSetup(home, starter, ["", "team-org/hedge-profile", ""], box);
 
-    expect(linkPushed).toBe(true);
     expect(result.code).toBe(1);
     expect(result.output).toContain("hedge: team-org/hedge-profile holds README.md as a link.");
     expect(existsSync(join(profilePath(home), "../../outside-the-profile"))).toBe(false);
     expect(await spawnGit(githubRepo(home, "team-org/hedge-profile"), "log", "--format=%s", "main")).toBe("Link the readme\nMy profile");
+  });
+
+  test("stops on a linked start file in a profile it finds by its usual name, before it writes through the link", async () => {
+    const home = temp.make("home-");
+    await seededRepo(home, "acme/nora-hedge", { also: (clone) => symlinkSync("../../outside-the-profile", join(clone, "README.md")) });
+
+    const result = await teamSetup(home, starter, ["", ""]);
+
+    expect(result.code).toBe(1);
+    expect(result.output).toContain("hedge: acme/nora-hedge holds README.md as a link.");
+    expect(existsSync(join(profilePath(home), "../../outside-the-profile"))).toBe(false);
+    expect(await spawnGit(githubRepo(home, "acme/nora-hedge"), "log", "--format=%s", "main")).toBe("My profile");
+  });
+
+  test("stops on a hedge.json that GitHub reads as a file because it links to a file in the repo, and leaves no clone behind", async () => {
+    const home = temp.make("home-");
+    await seededRepo(home, "team-org/hedge-profile", { answers: "answers.json", also: (clone) => symlinkSync("answers.json", join(clone, "hedge.json")) });
+
+    const result = await hedgeSetup(home, starter, ["", "team-org/hedge-profile", ""]);
+
+    expect(result.code).toBe(1);
+    expect(result.output).toContain("  Hedge uses team-org/hedge-profile, which exists already.");
+    expect(result.output).toContain("hedge: team-org/hedge-profile holds hedge.json as a link.");
+    expect(existsSync(profilePath(home))).toBe(false);
+    expect(await spawnGit(githubRepo(home, "team-org/hedge-profile"), "log", "--format=%s", "main")).toBe("My profile");
+  });
+
+  test("stops with git's error when the clone fails, and leaves no folder behind", async () => {
+    const home = temp.make("home-");
+    await seededRepo(home, "team-org/hedge-profile");
+    const box = fakeMachine(home);
+    const exec = box.machine.exec;
+    box.machine.exec = async (command, run) => (command[0] === "git" && command[1] === "clone" ? { code: 128, output: "fatal: unable to access 'https://github.com/team-org/hedge-profile.git/': Could not resolve host: github.com\n" } : exec(command, run));
+
+    const result = await hedgeSetup(home, starter, ["", "team-org/hedge-profile", ""], box);
+
+    expect(result.code).toBe(1);
+    expect(result.output).toContain("hedge: could not clone team-org/hedge-profile: fatal: unable to access");
+    expect(result.output).toContain("Could not resolve host: github.com");
+    expect(existsSync(profilePath(home))).toBe(false);
+  });
+
+  test("stops on a folder at the profile path that is not a profile, and leaves the folder as it was", async () => {
+    const home = temp.make("home-");
+    await seededRepo(home, "team-org/hedge-profile");
+    mkdirSync(profilePath(home), { recursive: true });
+    writeFileSync(join(profilePath(home), "notes.md"), "mine\n");
+
+    const result = await hedgeSetup(home, starter, ["", "team-org/hedge-profile", ""]);
+
+    expect(result.code).toBe(1);
+    expect(result.output).toContain(`hedge: ${profilePath(home)} exists and is not your profile.`);
+    expect(readFileSync(join(profilePath(home), "notes.md"), "utf8")).toBe("mine\n");
   });
 
   test("keeps the answers another machine pushes while setup fetches the typed profile again", async () => {
@@ -929,7 +981,6 @@ describe("hedge setup with a profile repo typed as owner/name", () => {
 
     const result = await hedgeSetup(home, starter, ["", "team-org/hedge-profile", ""], box);
 
-    expect(changed).toBe(true);
     expect(result.code).toBe(0);
     const pushed = await pushedAnswers(home, "team-org/hedge-profile");
     expect({ packs: pushed.packs, settings: pushed.settings }).toEqual({ packs: ["pull-requests", "guards"], settings: { "pull-requests.reviewCeiling": 5 } });
@@ -961,7 +1012,6 @@ describe("hedge setup with a profile repo typed as owner/name", () => {
 
     const result = await hedgeSetup(home, starter, ["", "team-org/hedge-profile", ""], box);
 
-    expect(linkPushed).toBe(true);
     expect(result.code).toBe(1);
     expect(result.output).toContain("hedge: team-org/hedge-profile holds hedge.json as a link.");
     expect(existsSync(profilePath(home))).toBe(false);

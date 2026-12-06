@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, posix, resolve } from "node:path";
 import { parse as parseToml } from "smol-toml";
 import { main } from "../cli.ts";
 import type { FetchedSource, SourceRef } from "../pack/types.ts";
@@ -104,8 +104,8 @@ export const onBox = (command: string[]) => (command[0] === "ssh" ? command.at(-
  * repo, then reports a 502; lookupFails answers a lookup of a repo that
  * exists there with a 502; topicFails refuses every topic edit; gh repo list
  * answers the topics that markRepo or a topic edit set; gh api of a repo's
- * contents answers file when its HEAD holds that file, symlink for a link,
- * gh's jq error when it is a folder, a 502 in the org named by contentsFails, and GitHub's 404
+ * contents answers file when its HEAD holds that file or a link to a file in
+ * the repo, symlink for any other link, gh's jq error when it is a folder, a 502 in the org named by contentsFails, and GitHub's 404
  * otherwise), and
  * git runs for real with github.com rewritten to them. Its ssh reaches a fake
  * devbox whose sign-ins work the same way, and which, like real ssh, warns
@@ -439,8 +439,13 @@ export function fakeMachine(home: string, polls: Partial<Record<SignInName, numb
       const contents = /^gh api repos\/([^/]+\/[^/]+)\/contents\/(\S+) --jq \.type$/.exec(line);
       if (contents && contents[1]!.split("/")[0] === options.contentsFails) return result(false, "HTTP 502: Bad Gateway\n");
       if (contents) {
-        const entry = existsSync(githubRepo(home, contents[1]!)) ? (await realGit(home, ["--git-dir", githubRepo(home, contents[1]!), "ls-tree", "HEAD", "--", contents[2]!])).output.trim().split(/\s+/) : [];
-        if (entry[0] === "120000") return result(true, "symlink\n");
+        const bare = githubRepo(home, contents[1]!);
+        const entryOf = async (path: string) => (existsSync(bare) ? (await realGit(home, ["--git-dir", bare, "ls-tree", "HEAD", "--", path])).output.trim().split(/\s+/) : []);
+        const entry = await entryOf(contents[2]!);
+        if (entry[0] === "120000") {
+          const target = posix.normalize(posix.join(posix.dirname(contents[2]!), (await realGit(home, ["--git-dir", bare, "cat-file", "blob", entry[2]!])).output));
+          return result(true, !target.startsWith("..") && (await entryOf(target))[1] === "blob" ? "file\n" : "symlink\n");
+        }
         if (entry[1] === "blob") return result(true, "file\n");
         if (entry[1] === "tree") return result(false, `expected an object but got: array ([{"_links":{"git":"https: ...])\n`);
         return result(false, `{"message":"Not Found","documentation_url":"https://docs.github.com/rest/repos/contents#get-repository-content","status":"404"}gh: Not Found (HTTP 404)\n`);
