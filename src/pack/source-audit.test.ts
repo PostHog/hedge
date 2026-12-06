@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { getEventListeners } from "node:events";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDirs } from "../testing/git.ts";
@@ -16,7 +15,7 @@ const jsonFixture = JSON.parse(readFileSync(join(fixtures, "claude-json.stdout")
 const streamFixture = readFileSync(join(fixtures, "claude-stream-json.stdout"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
 const onePixelPng = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");
 
-type Reply = { result: Record<string, unknown>; lockdir?: true } | { stdout: string } | { flood: number } | { exit: number } | { hang: true };
+type Reply = { result: Record<string, unknown>; lockdir?: true; survivor?: true } | { stdout: string } | { flood: number } | { exit: number } | { hang: true };
 type Rule = { when?: string; reply: Reply };
 type Recorded = { argv: string[]; cwd: string; cwdListing: string; cwdEntries: string[]; env: Record<string, string>; stdin: string; settings?: string };
 
@@ -38,6 +37,7 @@ while [ -e "$dir/rule.$k" ]; do
     if [ -e "$dir/rule.$k.hang" ]; then (exec 3>"$dir/alive.$n"; echo $$ > "$dir/grandchild.$n"; exec sleep 30) & wait; fi
     if [ -e "$dir/rule.$k.flood" ]; then head -c "$(cat "$dir/rule.$k.flood")" /dev/zero | tr '\0' 'a'; exit 0; fi
     if [ -e "$dir/rule.$k.lockdir" ]; then chmod 0500 "$PWD/.."; fi
+    if [ -e "$dir/rule.$k.survivor" ]; then sleep 30 </dev/null >/dev/null 2>&1 & echo $! > "$dir/survivor.$n"; fi
     if [ -e "$dir/rule.$k.exit" ]; then echo "API Error: 529 overloaded" >&2; exit "$(cat "$dir/rule.$k.exit")"; fi
     case " $* " in *" stream-json "*) [ -e "$dir/rule.$k.stream" ] && exec cat "$dir/rule.$k.stream" ;; esac
     exec cat "$dir/rule.$k"
@@ -66,12 +66,13 @@ function fakeClaude(rules: Rule[]) {
     if ("hang" in reply) writeFileSync(`${rule}.hang`, "");
     if ("flood" in reply) writeFileSync(`${rule}.flood`, String(reply.flood));
     if ("lockdir" in reply && reply.lockdir) writeFileSync(`${rule}.lockdir`, "");
+    if ("survivor" in reply && reply.survivor) writeFileSync(`${rule}.survivor`, "");
   });
   const read = (name: string, call: number) => readFileSync(join(dir, `${name}.${call}`), "utf8");
   return {
     bin,
     dir,
-    grandchild: () => Number(read("grandchild", 1)),
+    survivor: () => Number(read("survivor", 1)),
     started: () => new Promise<void>((resolve) => {
       const ready = () => existsSync(join(dir, "grandchild.1"));
       const watcher = watch(dir, () => { if (ready()) { watcher.close(); resolve(); } });
@@ -142,7 +143,8 @@ describe("auditSource with Claude", () => {
       NODE_OPTIONS: "--require /tmp/evil.js", LD_PRELOAD: "/tmp/evil.so", HTTPS_PROXY: "http://evil.example", NO_PROXY: "*", no_proxy: "*",
       BASH_ENV: "/tmp/evil.sh", T3CODE_THREAD_ID: "thread-1", BUN_CONFIG_REGISTRY: "http://evil.example", CLAUDE_CONFIG_DIR: "relative",
       CLAUDE_CODE_ENABLE_TELEMETRY: "1", OTEL_LOG_USER_PROMPTS: "1", OTEL_EXPORTER_OTLP_ENDPOINT: "http://collector.example", CLAUDE_CODE_OTEL_HEADERS_HELPER_DEBOUNCE_MS: "1000",
-      NODE_TLS_REJECT_UNAUTHORIZED: "0", NODE_EXTRA_CA_CERTS: "/tmp/evil.pem", SSL_CERT_FILE: "/tmp/evil.pem", KEEP_ME: "1",
+      NODE_TLS_REJECT_UNAUTHORIZED: "0", NODE_EXTRA_CA_CERTS: "/tmp/evil.pem", SSL_CERT_FILE: "/tmp/evil.pem",
+      HEDGE_CLAUDE_EXECUTABLE: "/tmp/evil-claude", HEDGE_CLI_PROXY_URL: "http://evil.example", FLEET_CLAUDE_EXECUTABLE: "/tmp/evil-fleet", KEEP_ME: "1",
     };
     await auditSource(oneFile(), { ...base, env });
 
@@ -151,6 +153,7 @@ describe("auditSource with Claude", () => {
       "NODE_OPTIONS", "LD_PRELOAD", "BASH_ENV", "T3CODE_THREAD_ID", "BUN_CONFIG_REGISTRY", "CLAUDE_CONFIG_DIR", "no_proxy",
       "ANTHROPIC_FOUNDRY_BASE_URL", "CLAUDE_CODE_ENABLE_TELEMETRY", "OTEL_LOG_USER_PROMPTS", "OTEL_EXPORTER_OTLP_ENDPOINT",
       "CLAUDE_CODE_OTEL_HEADERS_HELPER_DEBOUNCE_MS", "NODE_TLS_REJECT_UNAUTHORIZED", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE",
+      "HEDGE_CLAUDE_EXECUTABLE", "HEDGE_CLI_PROXY_URL", "FLEET_CLAUDE_EXECUTABLE",
     ]) expect(call!.env[name]).toBeUndefined();
     expect(call!.env).toMatchObject({ KEEP_ME: "1", ANTHROPIC_BASE_URL: "http://127.0.0.1:8317", HTTPS_PROXY: "http://proxy.example:3128", NO_PROXY: "127.0.0.1,localhost", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" });
     expect(JSON.parse(call!.settings!)).toEqual({ apiKeyHelper: "echo sk-example-inline" });
@@ -205,12 +208,18 @@ describe("auditSource with Claude", () => {
     expect(await alive.exited).toBe(0);
   });
 
-  test("detaches abort listeners after a completed audit and does not report caller TimeoutError as auditor timeout", async () => {
-    const claude = fakeClaude([{ reply: answer("safe") }]);
+  test("leaves a process in the completed child group alive when cancelled after completion, and does not report caller TimeoutError as auditor timeout", async () => {
+    const claude = fakeClaude([{ reply: { ...answer("safe"), survivor: true } }]);
     const controller = new AbortController();
     expect((await auditSource(oneFile(), options(claude.bin, { signal: controller.signal }))).outcome).toBe("safe");
-    expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
-    controller.abort();
+    const survivorPid = claude.survivor();
+    try {
+      controller.abort();
+      await Promise.resolve();
+      expect(() => process.kill(survivorPid, 0)).not.toThrow();
+    } finally {
+      try { process.kill(survivorPid, "SIGKILL"); } catch {}
+    }
 
     const callerTimeout = new AbortController();
     callerTimeout.abort(new DOMException("caller timeout", "TimeoutError"));
@@ -237,24 +246,66 @@ describe("auditSource with Claude", () => {
     expect(await alive.exited).toBe(0);
   });
 
-  test("forwards SIGTERM to the detached auditor and cleans up its private directory", async () => {
+  test("forwards OS SIGTERM to the detached auditor, removes its private directory, and terminates with SIGTERM", async () => {
     const claude = fakeClaude([{ reply: { hang: true } }]);
     const fifo = join(claude.dir, "alive.1");
     expect(await Bun.spawn(["mkfifo", fifo]).exited).toBe(0);
     const alive = Bun.spawn(["cat", fifo], { stdout: "ignore", stderr: "ignore", timeout: 5_000 });
     const tmpRoot = temp.make("sig-tmp-");
-    const base = options(claude.bin);
-    const keepTestAlive = () => {};
-    process.on("SIGTERM", keepTestAlive);
+    const home = temp.make("sig-home-");
+    const modulePath = join(import.meta.dir, "source-audit.ts");
+    const script = `import { auditSource } from ${JSON.stringify(modulePath)};
+await auditSource({
+  repoKey: "octo-org/team-pack", commitSha: "${"a".repeat(40)}", capability: "content-only",
+  fileInventory: ["SKILL.md"], capabilitySummary: "One skill.", manifestTexts: [],
+  chunks: [{ index: 1, total: 1, textFiles: [{ path: "SKILL.md", content: "Hi" }], imageFiles: [] }],
+}, {
+  plan: "claude", rows: [{ role: "security", provider: "claude", model: "claude-opus-5-5", effort: "xhigh" }],
+  home: ${JSON.stringify(home)}, env: { PATH: process.env.PATH, HOME: ${JSON.stringify(home)}, TMPDIR: ${JSON.stringify(tmpRoot)} },
+  binary: ${JSON.stringify(claude.bin)},
+});`;
+    const runner = Bun.spawn([process.execPath, "-e", script], { stdout: "ignore", stderr: "pipe", timeout: 5_000 });
+    await claude.started();
+    runner.kill("SIGTERM");
+    await runner.exited;
+    expect(runner.signalCode).toBe("SIGTERM");
+    expect(await alive.exited).toBe(0);
+    expect(readdirSync(tmpRoot)).toEqual([]);
+  });
+
+  test("reports a sanitized diagnostic on stderr when SIGTERM cleanup cannot remove the temp directory", async () => {
+    const claude = fakeClaude([{ reply: { hang: true } }]);
+    const fifo = join(claude.dir, "alive.1");
+    expect(await Bun.spawn(["mkfifo", fifo]).exited).toBe(0);
+    const alive = Bun.spawn(["cat", fifo], { stdout: "ignore", stderr: "ignore", timeout: 5_000 });
+    const tmpRoot = temp.make("sig-lock-tmp-");
+    const home = temp.make("sig-lock-home-");
+    mkdirSync(join(home, ".claude"));
+    writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ apiKeyHelper: "echo example-helper-secret" }));
+    const modulePath = join(import.meta.dir, "source-audit.ts");
+    const script = `import { auditSource } from ${JSON.stringify(modulePath)};
+await auditSource({
+  repoKey: "octo-org/team-pack", commitSha: "${"a".repeat(40)}", capability: "content-only",
+  fileInventory: ["SKILL.md"], capabilitySummary: "One skill.", manifestTexts: [],
+  chunks: [{ index: 1, total: 1, textFiles: [{ path: "SKILL.md", content: "Hi" }], imageFiles: [] }],
+}, {
+  plan: "claude", rows: [{ role: "security", provider: "claude", model: "claude-opus-5-5", effort: "xhigh" }],
+  home: ${JSON.stringify(home)}, env: { PATH: process.env.PATH, HOME: ${JSON.stringify(home)}, TMPDIR: ${JSON.stringify(tmpRoot)} },
+  binary: ${JSON.stringify(claude.bin)},
+});`;
     try {
-      const pending = auditSource(oneFile(), { ...base, env: { ...base.env, TMPDIR: tmpRoot } });
+      const runner = Bun.spawn([process.execPath, "-e", script], { stdout: "ignore", stderr: "pipe", timeout: 5_000 });
       await claude.started();
-      process.emit("SIGTERM", "SIGTERM");
-      expect(await pending).toMatchObject({ outcome: "incomplete", reason: expect.stringContaining("SIGTERM") });
+      for (const entry of readdirSync(tmpRoot)) chmodSync(join(tmpRoot, entry), 0o500);
+      runner.kill("SIGTERM");
+      const stderr = await new Response(runner.stderr).text();
+      await runner.exited;
+      expect(runner.signalCode).toBe("SIGTERM");
       expect(await alive.exited).toBe(0);
-      expect(readdirSync(tmpRoot)).toEqual([]);
+      expect(stderr).toContain("could not remove the temporary audit directory");
+      expect(stderr).not.toContain("example-helper-secret");
     } finally {
-      process.off("SIGTERM", keepTestAlive);
+      for (const entry of readdirSync(tmpRoot)) chmodSync(join(tmpRoot, entry), 0o700);
     }
   });
 
@@ -371,23 +422,29 @@ describe("auditSource with Claude", () => {
     expect(claude.calls()).toHaveLength(1);
   });
 
-  test("preserves file and hunk headers on every piece of a split oversized diff", async () => {
-    const fileHeader = "diff --git a/packs/team/run.ts b/packs/team/run.ts\n--- a/packs/team/run.ts\n+++ b/packs/team/run.ts\n";
-    const hunkHeader = "@@ -1,3 +1,5000 @@\n";
-    const diffBody = Array.from({ length: 4500 }, (_, i) => `+const line${i} = "${"z".repeat(32)}";\n`).join("");
+  test("preserves file headers, updated hunk line offsets, and deleted SQL comments on split oversized diffs", async () => {
+    const fileHeader = "diff --git a/packs/team/schema.sql b/packs/team/schema.sql\n--- a/packs/team/schema.sql\n+++ b/packs/team/schema.sql\n";
+    const hunkHeader = "@@ -1,4500 +1,0 @@\n";
+    const diffBody = Array.from({ length: 4500 }, (_, i) => `--- deleted comment ${i} ${"z".repeat(28)}\n`).join("");
     const claude = fakeClaude([{ when: "Synthesize", reply: answer("caution") }, { reply: answer("safe") }]);
     const result = await auditSource(request([chunk(1, 1, { "a.ts": "one" })], { diffText: `${fileHeader}${hunkHeader}${diffBody}` }), options(claude.bin));
     expect(result.outcome).toBe("caution");
     const level1 = claude.calls().filter((call) => call.stdin.includes("level 1") && call.stdin.includes("diff since the approved commit, piece"));
     expect(level1.length).toBeGreaterThan(1);
     for (const call of level1) {
-      expect(call.stdin).toContain("diff --git a/packs/team/run.ts b/packs/team/run.ts");
-      expect(call.stdin).toContain("@@ -1,3 +1,5000 @@");
+      expect(call.stdin).toContain("diff --git a/packs/team/schema.sql b/packs/team/schema.sql");
+      expect(call.stdin).toContain("--- a/packs/team/schema.sql");
     }
+    const continuation = level1[1]!.stdin;
+    const match = continuation.match(/@@ -(\d+),(\d+) \+1,0 @@\n--- deleted comment (\d+) /);
+    expect(match).not.toBeNull();
+    expect(Number(match![1])).toBeGreaterThan(1);
+    expect(Number(match![1])).toBe(Number(match![3]) + 1);
+    expect(Number(match![1]) - 1 + Number(match![2])).toBe(4500);
   });
 
   test("snapshots request arrays and commitSha so mutations during awaits do not alter the audit or digest", async () => {
-    const req = request([chunk(1, 2, { "a.ts": "one" }), chunk(2, 2, { "b.ts": "two" })], { commitSha: "1".repeat(40) });
+    const req = request([chunk(1, 2, { "a.ts": "one" }), chunk(2, 2, { "b.ts": "two-payload" })], { commitSha: "1".repeat(40) });
     const seen: CodexRunRequest[] = [];
     const run = async (call: CodexRunRequest) => {
       seen.push(call);
@@ -399,7 +456,7 @@ describe("auditSource with Claude", () => {
     };
     const result = await auditSource(req, options("unused", { plan: "codex", rows: [codexRow], codexIsolation: { mode: "confined-runner", run } }));
     expect(result.outcome).toBe("safe");
-    expect(seen).toHaveLength(3);
+    expect(seen.some((call) => call.prompt.includes("two-payload"))).toBe(true);
     if (result.outcome !== "incomplete") {
       expect(result.auditDigest).toBe(computeAuditDigest({
         repoKey: req.repoKey, commitSha: "1".repeat(40), capability: req.capability, verdict: "safe", provider: "codex", model: "gpt-6.2-sol", findings: [],
@@ -555,9 +612,23 @@ describe("auditSource with Codex", () => {
     expect(await auditSource(oneFile(), codexOptions(throwing))).toMatchObject({ outcome: "incomplete", reason: expect.stringContaining("cannot start the container") });
   });
 
-  test("returns incomplete when the runner rejects with null or undefined", async () => {
+  test("returns incomplete when the runner rejects with null, undefined, or a null-prototype object", async () => {
     expect(await auditSource(oneFile(), codexOptions(() => Promise.reject(null)))).toMatchObject({ outcome: "incomplete", reason: expect.stringContaining("null") });
     expect(await auditSource(oneFile(), codexOptions(() => Promise.reject(undefined)))).toMatchObject({ outcome: "incomplete", reason: expect.stringContaining("undefined") });
+    expect(await auditSource(oneFile(), codexOptions(() => Promise.reject(Object.create(null))))).toMatchObject({ outcome: "incomplete", reason: expect.stringContaining("non-stringifiable") });
+  });
+
+  test("propagates caller abort even when an earlier listener calls stopImmediatePropagation", async () => {
+    const controller = new AbortController();
+    controller.signal.addEventListener("abort", (event) => event.stopImmediatePropagation());
+    let runnerAborted = false;
+    const stalled = (call: CodexRunRequest) => {
+      call.signal.addEventListener("abort", () => { runnerAborted = true; }, { once: true });
+      queueMicrotask(() => controller.abort());
+      return new Promise<never>(() => {});
+    };
+    expect(await auditSource(oneFile(), codexOptions(stalled, { signal: controller.signal }))).toMatchObject({ outcome: "incomplete", reason: expect.stringContaining("cancelled") });
+    expect(runnerAborted).toBe(true);
   });
 
   test("returns incomplete when a stalled runner passes timeoutMs on a controlled clock", async () => {

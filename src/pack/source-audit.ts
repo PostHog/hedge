@@ -65,7 +65,12 @@ const realClock: AuditClock = {
     return () => clearTimeout(timer);
   },
 };
-const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
+function errorText(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (typeof error === "string") return error;
+  if (error === null || error === undefined || typeof error === "number" || typeof error === "boolean" || typeof error === "bigint" || typeof error === "symbol") return String(error);
+  try { return String(error); } catch { return "non-stringifiable rejection"; }
+}
 
 const escapeText = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const escapeAttribute = (text: string) => escapeText(text).replace(/"/g, "&quot;").replace(/[\r\n\t]/g, " ");
@@ -145,7 +150,7 @@ const strippedNames = new Set([
   "ANTHROPIC_BASE_URL", "CLAUDE_CODE_ENABLE_TELEMETRY",
   "NODE_TLS_REJECT_UNAUTHORIZED", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR", "CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE",
 ]);
-const strippedPrefixes = ["BUN_CONFIG_", "LD_", "DYLD_", "OTEL_", "CLAUDE_CODE_OTEL_"];
+const strippedPrefixes = ["BUN_CONFIG_", "LD_", "DYLD_", "OTEL_", "CLAUDE_CODE_OTEL_", "HEDGE_", "FLEET_"];
 const stripped = (name: string, value: string) => strippedNames.has(name) || strippedPrefixes.some((prefix) => name.startsWith(prefix))
   || /^ANTHROPIC_.*_BASE_URL$/.test(name) || (name === "CLAUDE_CONFIG_DIR" && !isAbsolute(value));
 const definedOnly = (env: Record<string, string | undefined>) => Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined));
@@ -185,23 +190,12 @@ type Deadline = { timeoutMs: number; signal: AbortSignal; dispose: () => void };
 function deadline(options: AuditOptions): Deadline | Incomplete {
   const timeoutMs = validTimeoutMs(options);
   if (typeof timeoutMs !== "number") return timeoutMs;
-  const controller = new AbortController();
+  const timerController = new AbortController();
   const caller = options.signal;
-  const onCallerAbort = () => controller.abort(caller?.reason);
-  if (caller?.aborted) {
-    controller.abort(caller.reason);
-    return { timeoutMs, signal: controller.signal, dispose: () => {} };
-  }
-  if (caller) caller.addEventListener("abort", onCallerAbort, { once: true });
-  const cancelTimer = (options.clock ?? realClock).after(timeoutMs, () => controller.abort(timeoutTag));
-  return {
-    timeoutMs,
-    signal: controller.signal,
-    dispose: () => {
-      cancelTimer();
-      if (caller) caller.removeEventListener("abort", onCallerAbort);
-    },
-  };
+  const signal = caller ? AbortSignal.any([timerController.signal, caller]) : timerController.signal;
+  if (signal.aborted) return { timeoutMs, signal, dispose: () => {} };
+  const cancelTimer = (options.clock ?? realClock).after(timeoutMs, () => timerController.abort(timeoutTag));
+  return { timeoutMs, signal, dispose: cancelTimer };
 }
 
 async function readBounded(stream: ReadableStream<Uint8Array>, maxBytes: number, onOverflow: () => void): Promise<string | undefined> {
@@ -261,12 +255,18 @@ async function runInPrivateRoot(env: Env, settings: ClaudeSettings, launch: (set
         };
         interrupt = (sig) => {
           killGroup();
+          let cleanupFailed = false;
           if (root) {
-            try { rmSync(root, { recursive: true, force: true }); } catch {}
+            try { rmSync(root, { recursive: true, force: true }); } catch { cleanupFailed = true; }
           }
           process.off("SIGINT", onSigint);
           process.off("SIGTERM", onSigterm);
-          resolve({ incomplete: `the audit was interrupted by ${sig}` });
+          if (cleanupFailed) process.stderr.write("hedge source-audit: could not remove the temporary audit directory on interruption\n");
+          resolve({
+            incomplete: cleanupFailed
+              ? `the audit was interrupted by ${sig}; could not remove the temporary audit directory`
+              : `the audit was interrupted by ${sig}`,
+          });
           if (process.listenerCount(sig) === 0) process.kill(process.pid, sig);
         };
       });
@@ -462,15 +462,33 @@ function bodyPieces(body: string, limit: number) {
 }
 
 const isFileHeaderLine = (line: string) => /^(?:diff --git |index |old mode |new mode |new file mode |deleted file mode |rename from |rename to |copy from |copy to |--- |\+\+\+ )/.test(line);
+const hunkPattern = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$/;
+
+type HunkState = { oldLine: number; oldRemaining: number; newLine: number; newRemaining: number; suffix: string };
+
+function parseHunk(line: string): HunkState | undefined {
+  const match = line.replace(/\r?\n$/, "").match(hunkPattern);
+  if (!match) return undefined;
+  return {
+    oldLine: Number(match[1]),
+    oldRemaining: match[2] === undefined ? 1 : Number(match[2]),
+    newLine: Number(match[3]),
+    newRemaining: match[4] === undefined ? 1 : Number(match[4]),
+    suffix: match[5] ?? "",
+  };
+}
+
+const formatHunk = (hunk: HunkState) => `@@ -${hunk.oldLine},${hunk.oldRemaining} +${hunk.newLine},${hunk.newRemaining} @@${hunk.suffix}\n`;
 
 function diffPieces(body: string, limit: number): string[] | undefined {
   const pieces: string[] = [];
   let fileHeader: string[] = [];
-  let hunkHeader = "";
+  let hunk: HunkState | undefined;
   let inHeader = false;
   let current = "";
   let size = 0;
-  const activePrefix = () => `${fileHeader.join("")}${hunkHeader}`;
+  const inActiveHunk = () => hunk !== undefined && (hunk.oldRemaining > 0 || hunk.newRemaining > 0);
+  const activePrefix = () => `${fileHeader.join("")}${hunk && inActiveHunk() ? formatHunk(hunk) : ""}`;
   const startWith = (prefix: string) => {
     const bytes = escapedBytes(prefix);
     if (bytes >= limit) return false;
@@ -479,10 +497,11 @@ function diffPieces(body: string, limit: number): string[] | undefined {
     return true;
   };
   for (const line of body.split(/(?<=\n)/)) {
+    const insideHunk = inActiveHunk();
     const startsDiff = line.startsWith("diff --git ");
-    const startsMinus = line.startsWith("--- ") && !inHeader;
-    const startsHunk = line.startsWith("@@ ");
-    const prefixForFlush = startsDiff || startsMinus ? "" : startsHunk ? fileHeader.join("") : activePrefix();
+    const startsMinus = !insideHunk && !inHeader && line.startsWith("--- ");
+    const parsedHunk = !insideHunk && line.startsWith("@@ ") ? parseHunk(line) : undefined;
+    const prefixForFlush = startsDiff || startsMinus ? "" : parsedHunk ? fileHeader.join("") : activePrefix();
     const lineBytes = escapedBytes(line);
     const fitsWhole = (current ? size + lineBytes <= limit : lineBytes <= limit) || escapedBytes(prefixForFlush) + lineBytes <= limit;
     if (fitsWhole) {
@@ -506,13 +525,27 @@ function diffPieces(body: string, limit: number): string[] | undefined {
     }
     if (startsDiff || startsMinus) {
       fileHeader = [line];
-      hunkHeader = "";
+      hunk = undefined;
       inHeader = true;
-    } else if (inHeader && isFileHeaderLine(line)) {
+    } else if (!insideHunk && inHeader && isFileHeaderLine(line)) {
       fileHeader.push(line);
-    } else if (startsHunk) {
-      hunkHeader = line;
+    } else if (parsedHunk) {
+      hunk = parsedHunk;
       inHeader = false;
+    } else if (insideHunk && hunk) {
+      if (line.startsWith("+")) {
+        hunk.newLine++;
+        hunk.newRemaining = Math.max(0, hunk.newRemaining - 1);
+      } else if (line.startsWith("-")) {
+        hunk.oldLine++;
+        hunk.oldRemaining = Math.max(0, hunk.oldRemaining - 1);
+      } else if (line.startsWith(" ")) {
+        hunk.oldLine++;
+        hunk.newLine++;
+        hunk.oldRemaining = Math.max(0, hunk.oldRemaining - 1);
+        hunk.newRemaining = Math.max(0, hunk.newRemaining - 1);
+      }
+      if (!inActiveHunk()) hunk = undefined;
     } else {
       inHeader = false;
     }
