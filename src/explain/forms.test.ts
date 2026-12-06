@@ -63,7 +63,7 @@ describe("the explainer of each pack", () => {
   test("every pack but Base has an explainer, made from the section at the end of its setup note", async () => {
     expect(packs.length).toBeGreaterThan(5);
     for (const name of packs) {
-      const [, story = ""] = readFileSync(join(repoRoot, "packs", name, "SETUP.md"), "utf8").split("\n## What this pack does for you\n");
+      const [, story = ""] = readFileSync(join(repoRoot, "packs", name, "SETUP.md"), "utf8").replace(/\r\n/g, "\n").split("\n## What this pack does for you\n");
       const output = (await explain(["pack", name])).output;
       expect([name, output.split("\n")[2]!.endsWith("does for you"), flat(story).split(" ").length > 20, flat(output).includes(flat(story.replace(/`/g, "")))]).toEqual([name, true, true, true]);
     }

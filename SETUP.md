@@ -1252,7 +1252,7 @@ card to a new file, in a new folder, so no other thread writes over it. The
 command prints the full path of the file:
 
 ```sh
-export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; dir="$(mktemp -d)" && hedge explain pack memory --card > "$dir/explainer.html" && echo "$dir/explainer.html"
+export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; dir="$(mkdir -p ~/.cache && mktemp -d "$HOME/.cache/explainer.XXXXXX")" && hedge explain pack memory --card > "$dir/explainer.html" && echo "$dir/explainer.html"
 ```
 
 Then call T3's `html_preview` tool with that path. Then call `html_render` with the same path, the headline of the
@@ -1418,7 +1418,7 @@ another Linux machine over SSH, run `hedge explain` there, and write the
 file here:
 
 ```sh
-dir="$(mktemp -d)"
+dir="$(mkdir -p ~/.cache && mktemp -d "$HOME/.cache/explainer.XXXXXX")"
 ssh <ssh host> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge explain pack memory --card' > "${dir:?}/explainer.html" && echo "$dir/explainer.html"
 ```
 

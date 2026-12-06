@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join } from "node:path";
+import { join } from "node:path";
 import { main } from "../src/cli.ts";
 import { loadPacks } from "../src/pack/manifest.ts";
 import { fetchSource } from "../src/pack/sources.ts";
@@ -1052,18 +1052,18 @@ describe("the Mac path of the agent setup guide", () => {
     for (const [block, hedgeHere] of [[here, true], [overSsh, false]] as const) {
       const home = temp.make("home-");
       if (hedgeHere) hedgeIn(home);
-      const run = async () => {
-        const { code, stdout } = await runShell(block.replace("<ssh host>", "box"), { HOME: home, PATH: `${bin}:/usr/bin:/bin` });
+      const run = async (path = `${bin}:/usr/bin:/bin`) => {
+        const { code, stdout } = await runShell(block.replace("<ssh host>", "box"), { HOME: home, TMPDIR: ".", PATH: path });
         const file = stdout.trim();
-        const card = isAbsolute(file) && existsSync(file) ? readFileSync(file, "utf8").slice(0, 15) : "";
-        if (isAbsolute(file)) rmSync(dirname(file), { recursive: true, force: true });
-        return { code, file, card };
+        return { code, file, card: file.startsWith(`${home}/`) && existsSync(file) ? readFileSync(file, "utf8").slice(0, 15) : "" };
       };
       const [first, second] = [await run(), await run()];
       expect({ first: { ...first, file: "" }, second: { ...second, file: "" }, apart: first.file !== second.file }).toEqual({ first: { code: 0, file: "", card: "<!doctype html>" }, second: { code: 0, file: "", card: "<!doctype html>" }, apart: true });
+      const cards = () => readdirSync(home, { recursive: true }).filter((name) => String(name).endsWith(".html")).length;
+      const before = cards();
+      const failing = await run(`${fakeTools({ mktemp: "exit 1" })}:${bin}:/usr/bin:/bin`);
+      expect({ failed: failing.code !== 0, file: failing.file, written: cards() - before }).toEqual({ failed: true, file: "", written: 0 });
     }
-    const noFolder = await runShell(overSsh.replace("<ssh host>", "box").replace('dir="$(mktemp -d)"', 'dir=""'), { HOME: temp.make("home-"), PATH: `${bin}:/usr/bin:/bin` });
-    expect([noFolder.code === 0, noFolder.stdout, /\bdir\b/.test(noFolder.stderr)]).toEqual([false, "", true]);
     expect(words(linuxPath())).toContain("On this Linux machine, run its command as it is written there.");
     expect(words(show)).toContain("Then call T3's `html_preview` tool with that path. Then call `html_render` with the same path, the headline of the card as `title`, and the `contentHeight` that `html_preview` returned as `height`.");
     expect(words(show)).toContain("When you have no such tools, or a call fails, run the same `hedge explain` command without `--card`");
