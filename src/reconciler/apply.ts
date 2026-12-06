@@ -503,12 +503,10 @@ function neededFindings(plan: Plan): Finding[] {
   }] : []));
 }
 
-function neededSay(plan: Plan, id: string, needs: string[], adds: string[]): string {
+function neededSay(plan: Plan, id: string, needs: string[], adds: Array<{ workflow: string; packs: string[] }>): string {
   const off = needs.filter((need) => plan.workflows.find((workflow) => workflow.id === need)?.reason === "turned off");
-  const absent = needs.filter((need) => !plan.workflows.some((workflow) => workflow.id === need));
   const turnOn = off.length ? ` Turn it on with hedge packs --workflows ${off.map((need) => `${need}=on`).join(",")}.` : "";
-  const add = adds.length ? adds.map((pack) => `--add ${pack}`).join(" ") : "--add <pack>";
-  const addPack = absent.length ? ` No pack in your profile has workflow ${absent.join(", ")}: add its pack and turn it on with hedge packs ${add} --workflows ${absent.map((need) => `${need}=on`).join(",")}.` : "";
+  const addPack = adds.map(({ workflow, packs }) => ` Workflow ${workflow} is in ${packs.length > 1 ? `one of the packs ${packs.join(", ")}` : `the ${packs[0]} pack`}, which your profile leaves out. Add it and turn the workflow on with hedge packs --add ${packs.length > 1 ? "<pack>" : packs[0]} --workflows ${workflow}=on.`).join("");
   return `Workflow ${id} is on in your profile but stays off until workflow ${needs.join(", ")} runs.${turnOn}${addPack} Then run hedge apply and do what its To do lines name, such as a sign-in.`;
 }
 

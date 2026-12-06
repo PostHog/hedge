@@ -1049,18 +1049,62 @@ test.each([
   expect(run.kinds()).not.toContain("sign-in-lost");
 });
 
-test("an answer one read finds withdraws the page, and a lost sign-in on the other reads is still said", async () => {
+test("an answer a read finds before another read loses the sign-in withdraws the page, and the lost sign-in is still said", async () => {
   const run = await pagerAt(tuesday);
   const message = await run.mention("C1");
   run.haiku.answers("page", "page", "page");
   await run.checkAt(message, 5);
   run.clock.now = tuesday + 12 * 60 * minute;
-  await run.ownerPosts("C1", { thread_ts: message.ts });
+  await run.ownerPosts("C1");
   run.clock.now += 2 * minute;
-  run.slack.during((tool) => (tool === "slack_read_thread" ? undefined : "execution_failed: invalid_auth"));
+  run.slack.during((tool) => (tool === "slack_read_thread" ? "execution_failed: invalid_auth" : undefined));
   await run.every(2, 1);
   expect(run.pages().map((event) => event.status)).toEqual(["firing", "resolved"]);
   expect(run.kinds().filter((kind) => ["answered", "resolved", "sign-in-lost"].includes(kind))).toEqual(["answered", "resolved", "sign-in-lost"]);
+});
+
+test("a read that loses the sign-in stops the reads after it, also inside one check of the owner's answer", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1");
+  await run.checkAt(message, 1);
+  run.slack.during((tool, args) => (tool === "slack_search_public_and_private" && String(args.filters ?? "").startsWith("from:") ? "execution_failed: invalid_auth" : undefined));
+  run.haiku.answers("page", "page", "page");
+  const before = run.slack.gateway.calls.length;
+  await run.checkAt(message, 5);
+  const read = run.slack.gateway.calls.slice(before).map((call) => call.tool);
+  expect([read.at(-1), read.filter((tool) => tool === "slack_read_channel" || tool === "slack_read_thread"), run.haiku.calls(), run.pages()]).toEqual(["slack_search_public_and_private", [], 0, []]);
+});
+
+test("a check that started before a lost sign-in reads nothing more after a later minute checks the account again", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1");
+  await run.checkAt(message, 1);
+  run.haiku.answers("page", "page", "page");
+  const { promise: release, resolve: let_go } = Promise.withResolvers<void>();
+  const { promise: held, resolve: holding } = Promise.withResolvers<void>();
+  let stalled = false;
+  let refuseSearch = false;
+  run.slack.during(async (tool, args) => {
+    if (tool === "slack_read_user_profile" && args.user_id === sam && !stalled) {
+      stalled = true;
+      holding();
+      await release;
+    }
+    if (refuseSearch && tool === "slack_search_public_and_private" && args.channel_types) return "execution_failed: invalid_auth";
+  });
+  run.clock.now = Math.ceil(Number(message.ts) * 1000) + 5 * minute;
+  const older = run.pager.check();
+  await held;
+  refuseSearch = true;
+  run.clock.now += 2 * minute;
+  await run.pager.check();
+  refuseSearch = false;
+  run.clock.now += minute;
+  await run.pager.check();
+  const before = run.slack.gateway.calls.length;
+  let_go();
+  await older;
+  expect([run.slack.gateway.calls.slice(before).map((call) => call.tool), run.haiku.calls(), run.pages()]).toEqual([[], 0, []]);
 });
 
 test.each([

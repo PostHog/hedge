@@ -330,9 +330,12 @@ function carriedPacks(profile: Profile, listed: string[]) {
 type ByOldName = Map<string, Set<string>>;
 
 function packsToAdd(plan: Plan, manifests: PackManifest[]) {
+  const listed = new Set(plan.packs.map((pack) => pack.name));
   for (const state of plan.workflows) {
-    const absent = (state.needs ?? []).filter((need) => !plan.workflows.some((workflow) => workflow.id === need));
-    const adds = [...new Set(absent.flatMap((need) => manifests.filter((manifest) => manifest.workflows?.some((workflow) => workflow.id === need)).map((manifest) => manifest.name)))];
+    const adds = (state.needs ?? []).filter((need) => !plan.workflows.some((workflow) => workflow.id === need)).flatMap((workflow) => {
+      const packs = manifests.filter((manifest) => manifest.workflows?.some((each) => each.id === workflow)).map((manifest) => manifest.name);
+      return packs.length && !packs.some((pack) => listed.has(pack)) ? [{ workflow, packs }] : [];
+    });
     if (adds.length) state.adds = adds;
   }
 }

@@ -361,8 +361,16 @@ export function mentionPager(deps: PagerDeps): Pager {
     return false;
   }
 
-  function whileConfirmed(session: Session): Session {
-    const call = (tool: string, args: Record<string, unknown>) => confirmed ? session.call(tool, args) : Promise.reject(new AccountUnchecked("The Slack bridge lost its sign-in during this check, so the pager reads nothing more until it checks the Slack account again."));
+  function whileConfirmed(session: Session, mine: typeof confirmed): Session {
+    const call = async (tool: string, args: Record<string, unknown>) => {
+      if (!mine || confirmed !== mine) throw new AccountUnchecked("The Slack bridge lost its sign-in during this check, so the pager reads nothing more until it checks the Slack account again.");
+      try {
+        return await session.call(tool, args);
+      } catch (error) {
+        if (signInOf(error) && confirmed === mine) confirmed = undefined;
+        throw error;
+      }
+    };
     return { ...session, call };
   }
 
@@ -394,10 +402,10 @@ export function mentionPager(deps: PagerDeps): Pager {
       });
       await eachChannel(Object.entries(readState().mentions).filter(([, mention]) => awaitsResolve(mention)), (_, mention) => resolve(mention));
       const session = sessionOf(deps.slackMcp);
-      const reads = whileConfirmed(session);
-      const slack = slackReads(reads);
       try {
         if (!(await checkedAccount(session, slackReads(session)))) return;
+        const reads = whileConfirmed(session, confirmed);
+        const slack = slackReads(reads);
         await searched(reads);
         await eachChannel(Object.entries(readState().mentions).filter(([, mention]) => !mention.finished && !awaitsResolve(mention)), (key, mention) => checkMention(slack, key, mention));
       } finally {

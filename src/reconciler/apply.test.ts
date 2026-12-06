@@ -315,11 +315,14 @@ describe("a workflow turned on while a workflow it requires is off", () => {
     expect(report.findings.find((finding) => finding.id === "needs:mention-pager")?.say).toBe("Workflow mention-pager is on in your profile but stays off until workflow slack-bridge runs. Then run hedge apply and do what its To do lines name, such as a sign-in.");
   });
 
-  test("names the command that adds the pack and turns the workflow on while no pack in the profile has it", async () => {
+  test.each([
+    ["one pack has it", ["mcp-gateway"], " Workflow slack-bridge is in the mcp-gateway pack, which your profile leaves out. Add it and turn the workflow on with hedge packs --add mcp-gateway --workflows slack-bridge=on."],
+    ["two packs have it", ["mcp-gateway", "bridges"], " Workflow slack-bridge is in one of the packs mcp-gateway, bridges, which your profile leaves out. Add it and turn the workflow on with hedge packs --add <pack> --workflows slack-bridge=on."],
+  ])("names the command that adds the pack and turns the workflow on while the profile leaves out every pack that has it: %s", async (_, packs, added) => {
     const home = temp.make("home-");
-    const workflows = [{ id: "mention-pager", pack: "slack", active: false, reason: "needs workflow slack-bridge", needs: ["slack-bridge"], adds: ["mcp-gateway"] }];
+    const workflows = [{ id: "mention-pager", pack: "slack", active: false, reason: "needs workflow slack-bridge", needs: ["slack-bridge"], adds: [{ workflow: "slack-bridge", packs }] }];
     const report = await apply(plan({ workflows }), { home });
-    expect(report.findings.find((finding) => finding.id === "needs:mention-pager")?.say).toBe("Workflow mention-pager is on in your profile but stays off until workflow slack-bridge runs. No pack in your profile has workflow slack-bridge: add its pack and turn it on with hedge packs --add mcp-gateway --workflows slack-bridge=on. Then run hedge apply and do what its To do lines name, such as a sign-in.");
+    expect(report.findings.find((finding) => finding.id === "needs:mention-pager")?.say).toBe(`Workflow mention-pager is on in your profile but stays off until workflow slack-bridge runs.${added} Then run hedge apply and do what its To do lines name, such as a sign-in.`);
   });
 });
 
