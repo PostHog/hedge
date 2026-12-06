@@ -142,10 +142,23 @@ describe("the site build", () => {
     expect(sources.filter((url) => url.origin !== siteOrigin || !url.pathname.startsWith("/assets/art/") || !(url.pathname.slice(1) in files)).map(String)).toEqual([]);
   });
 
-  test("a bar says where Hedge runs, and links your Mac, any Linux VM, and the hub to where each is set up", () => {
+  test("a bar says where Hedge runs, and links your Mac, multiple machines, and the hub to where each is set up", () => {
     const bar = labelled(heroOf("index.html"), "Runs where you want");
-    expect(linksOf("index.html", bar)).toEqual([["Your Mac Start here with one prompt.", "start/index.html"], ["Any Linux VM Agents work while you sleep.", "start/index.html#linux"], ["Always-on hub Links machines, keeps secrets.", "packs/hub/index.html"]]);
+    expect(linksOf("index.html", bar)).toEqual([["Your Mac", "start/index.html"], ["Multiple machines", "start/index.html#linux"], ["Always-on hub", "packs/hub/index.html"]]);
+    const places = [...bar.querySelectorAll(".place")].map(readText);
+    expect(["Start here with one prompt.", "Agents work while you sleep.", "Links machines, keeps secrets."].map((line, index) => places[index]!.includes(line))).toEqual([true, true, true]);
     expect(opensDetails("start/index.html#linux")).toBe(true);
+  });
+
+  test("an info button beside the multiple machines link, outside it, holds a hidden note that Hedge grows to any computer while your Mac sleeps", () => {
+    const window = rendered("index.html");
+    const bar = labelled(window.document.getElementById("start")!, "Runs where you want");
+    const buttons = [...bar.querySelectorAll("button")];
+    expect(buttons.map((button) => [button.getAttribute("aria-label"), button.closest("a")])).toEqual([["More about multiple machines", null]]);
+    const note = window.document.getElementById(buttons[0]!.getAttribute("aria-controls")!)!;
+    const link = [...bar.querySelectorAll("a")].find((anchor) => anchor.getAttribute("aria-describedby") === note.id)!;
+    expect([readText(link), note.closest("a"), isShown(window, note)]).toEqual(["Multiple machines", null, false]);
+    expect(readText(note)).toBe("Hedge grows to any computer that you reach over SSH, such as a cloud VM, a dev server, or a box at home. Your agents keep working there while your Mac sleeps. Linux machines work today, and Macs come next.");
   });
 
   test("the start route links back to the bar, and an old link to how Hedge grows still lands on it", () => {

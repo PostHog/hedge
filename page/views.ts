@@ -14,11 +14,11 @@ export type Assets = { script: string; styles: string };
 
 type Frame = { root: string; title: string; description: string; current?: "packs" | "learn" | "start"; body: string; data?: unknown };
 
-type Place = { title: string; line: string; href: string; art: Art; tone: Tone };
+type Place = { title: string; line: string; href: string; art: Art; tone: Tone; more?: string };
 
 const places: Place[] = [
   { title: "Your Mac", line: "Start here with one prompt.", href: "start/", art: scenes.mac, tone: "cream" },
-  { title: "Any Linux VM", line: "Agents work while you sleep.", href: "start/#linux", art: scenes.vm, tone: "sky" },
+  { title: "Multiple machines", line: "Agents work while you sleep.", href: "start/#linux", art: scenes.vm, tone: "sky", more: "Hedge grows to any computer that you reach over SSH, such as a cloud VM, a dev server, or a box at home. Your agents keep working there while your Mac sleeps. Linux machines work today, and Macs come next." },
   { title: "Always-on hub", line: "Links machines, keeps secrets.", href: "packs/hub/", art: scenes.hub, tone: "lilac" },
 ];
 
@@ -209,7 +209,11 @@ ${shelves
       `<li class="beat" data-beat-item="${index}"${index === 0 ? ' data-active="true"' : ""}><span class="bubble">${esc(says)}</span>${image(root, art, true)}<button type="button" class="beat-name" data-beat="${index}" aria-expanded="${index === 0 ? "true" : "false"}" aria-controls="beat-panel"><span class="beat-num">${index + 1}</span><span>${esc(title)}</span></button></li>`;
     const beatInfo = ({ title, detail, pack, packLabel }: (typeof scenes.loop)[number], index: number) =>
       `<div class="beat-info" data-beat-panel="${index}"${index === 0 ? "" : " hidden"}><p><span class="beat-step-tag">Step ${index + 1} of ${scenes.loop.length}</span><b class="beat-info-title">${esc(title)}:</b> ${esc(detail)}</p><a class="link-arrow" href="${root}packs/${pack}/">${esc(packLabel)}${uiIcons.arrow}</a></div>`;
-    const place = ({ title, line, href, art, tone }: Place) => `<a class="place" href="${root}${href}"><span class="place-art tone-${tone}">${image(root, art, true)}</span><span><b>${title}</b>${line}</span><span class="place-go" aria-hidden="true">${uiIcons.arrow}</span></a>`;
+    const place = ({ title, line, href, art, tone, more }: Place, index: number) => {
+      const tip = `place-more-${index}`;
+      const info = more ? `<span class="place-more"><button type="button" class="info" aria-label="More about ${title.toLowerCase()}" aria-controls="${tip}">${uiIcons.info}</button><span class="tip" id="${tip}">${more}</span></span>` : "";
+      return `<div class="place"><span class="place-art tone-${tone}">${image(root, art, true)}</span><span><b><a class="place-link" href="${root}${href}"${more ? ` aria-describedby="${tip}"` : ""}>${title}</a>${info}</b>${line}</span><span class="place-go" aria-hidden="true">${uiIcons.arrow}</span></div>`;
+    };
     const body = `<section class="hero hero-ship" id="start"><div class="wrap">
   <div class="ship-head">
     <h1>Turn Claude Code and Codex into <mark>a&nbsp;team that ships.</mark></h1>
@@ -240,7 +244,7 @@ ${videoBand(root)}
     return frame({
       root,
       title: "PostHog Hedge: turn Claude Code and Codex into a team that ships",
-      description: "Hedge sets up Claude Code, Codex, and T3 Code so every change comes back proven, reviewed by a second model, and ready to merge. Start on your Mac, and add any Linux VM and an always-on hub.",
+      description: "Hedge sets up Claude Code, Codex, and T3 Code so every change comes back proven, reviewed by a second model, and ready to merge. Start on your Mac, and grow to multiple machines and an always-on hub.",
       body,
     });
   };

@@ -9,6 +9,7 @@ import { engineRoot, fakeMachine, githubRepo, hedgeSetup, pushedAnswers, scripte
 import { cachedCheckout, isolateGit, spawnGit, tempDirs } from "../src/testing/git.ts";
 import { buildSite, type SiteFiles } from "../scripts/build-page.ts";
 import { builtLesson, lessonMedia, withLessons } from "../src/testing/lessons.ts";
+import { isShown } from "../src/testing/page-dom.ts";
 
 isolateGit();
 const temp = tempDirs();
@@ -695,6 +696,29 @@ describe("the progressive disclosure and polish controls", () => {
     const panel = window.document.getElementById("beat-panel") as unknown as HTMLElement;
     window.document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     expect([panel.hidden, first.getAttribute("aria-expanded")]).toEqual([true, "false"]);
+  });
+
+  test("clicking the multiple machines info button, which sits outside every link, pins its note, a second click, Escape, a click elsewhere, or a click on the note hides it, and the button always says whether it is open", () => {
+    const window = visit("index.html");
+    const button = window.document.querySelector('button[aria-label="More about multiple machines"]') as unknown as HTMLButtonElement;
+    const note = window.document.getElementById(button.getAttribute("aria-controls")!)!;
+    expect(button.closest("a")).toBeNull();
+    const state = () => [button.getAttribute("aria-expanded"), isShown(window, note)];
+    expect(state()).toEqual(["false", false]);
+    button.click();
+    expect(state()).toEqual(["true", true]);
+    window.document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(state()).toEqual(["false", false]);
+    button.click();
+    expect(state()).toEqual(["true", true]);
+    (window.document.querySelector("h1") as unknown as HTMLElement).click();
+    expect(state()).toEqual(["false", false]);
+    button.click();
+    (note as unknown as HTMLElement).click();
+    expect(state()).toEqual(["false", false]);
+    button.click();
+    button.click();
+    expect(state()).toEqual(["false", false]);
   });
 
   test("pack filters announce the matching card count", () => {

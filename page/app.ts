@@ -59,6 +59,54 @@ function themeToggle() {
   label();
 }
 
+function placeNotes() {
+  for (const note of document.querySelectorAll<HTMLElement>(".place-more")) {
+    const button = note.querySelector("button")!;
+    const link = note.closest(".place")!.querySelector<HTMLElement>(".place-link")!;
+    let pinned = false;
+    let closing: ReturnType<typeof setTimeout> | undefined;
+    const show = (open: boolean) => {
+      clearTimeout(closing);
+      if (!open) pinned = false;
+      note.toggleAttribute("data-open", open);
+      button.setAttribute("aria-expanded", String(open));
+    };
+    const peek = (open: boolean) => {
+      if (!pinned) show(open);
+    };
+    show(false);
+    button.addEventListener("click", () => {
+      const pin = !pinned;
+      show(pin);
+      pinned = pin;
+    });
+    note.addEventListener("pointerenter", (event) => {
+      if (event.pointerType === "mouse") peek(true);
+    });
+    const holders = [link, button];
+    note.addEventListener("pointerleave", (event) => {
+      if (event.pointerType === "mouse") closing = setTimeout(() => holders.some((holder) => holder.matches(":focus-visible")) || peek(false), 300);
+    });
+    for (const holder of holders) {
+      holder.addEventListener("focus", () => {
+        if (holder.matches(":focus-visible")) peek(true);
+      });
+      holder.addEventListener("blur", (event) => {
+        if (holders.includes(event.relatedTarget as HTMLElement)) return;
+        pinned = false;
+        if (!note.matches(":hover")) show(false);
+      });
+    }
+    note.querySelector(".tip")!.addEventListener("click", () => show(false));
+    document.addEventListener("click", (event) => {
+      if (!note.contains(event.target as Node)) show(false);
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") show(false);
+    });
+  }
+}
+
 function shippingLoop() {
   const buttons = [...document.querySelectorAll<HTMLButtonElement>("button[data-beat]")];
   const items = [...document.querySelectorAll<HTMLElement>("[data-beat-item]")];
@@ -667,6 +715,7 @@ const lessonVideo = document.getElementById("lesson-video") as HTMLVideoElement 
 if (lessonVideo) chapters(lessonVideo);
 clipPlayers();
 themeToggle();
+placeNotes();
 shippingLoop();
 promptToggles();
 packFilters();
