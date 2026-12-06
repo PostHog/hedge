@@ -135,8 +135,9 @@ describe("the lessons on the site", () => {
     const landing = (await buildSite({ audience: "public", lessons: [builtLesson(), second], lessonMedia }))["index.html"] as string;
     const band = landing.match(/<section[^>]* id="watch"[\s\S]*?<\/section>/)![0];
     const resolved = (href: string) => new URL(href, "https://site.test/index.html").pathname;
+    const textOf = (html: string) => [...`>${html}<`.matchAll(/>([^<]*)</g)].map((match) => match[1]).join("").trim();
     expect([...band.matchAll(/<(?:video|source)\b[^>]*\ssrc="([^"]*)"/g)].map((match) => resolved(match[1]!))).toEqual(["/assets/lessons/tour.mp4"]);
-    expect([...band.matchAll(/<a\b[^>]*\shref="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g)].map((match) => [match[2]!.replace(/<svg[\s\S]*?<\/svg>|<[^>]+>/g, "").trim(), resolved(match[1]!)])).toEqual([["Read it as text", "/learn/tour/"], ["All lessons", "/learn/"]]);
+    expect([...band.matchAll(/<a\b[^>]*\shref="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g)].map((match) => [textOf(match[2]!), resolved(match[1]!)])).toEqual([["Read it as text", "/learn/tour/"], ["All lessons", "/learn/"]]);
     expect(landing.match(/<main[\s\S]*?<\/main>/)![0]).not.toMatch(/learn\/second\/|assets\/lessons\/second\./);
     const howItWorks = page("start/index.html").match(/<li class="step" id="how-it-works">[\s\S]*?<\/li>\s*<\/ol>/)![0];
     expect(howItWorks).toContain('<video class="clip" src="../assets/lessons/tour.mp4" poster="../assets/lessons/tour.jpg"');
