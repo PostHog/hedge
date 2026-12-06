@@ -4,6 +4,13 @@ export const fmt = (text: string) => esc(text).replace(/`([^`]+)`/g, "<code>$1</
 
 export const t3Link = (prompt: string) => `https://app.t3.codes/new?prompt=${encodeURIComponent(prompt)}`;
 
+export function promptToggleLabel(text: string, collapsed: boolean, compact = false) {
+  if (!collapsed) return compact ? "Collapse" : "Collapse prompt";
+  const hidden = Math.max(0, (text ? text.split("\n").length : 0) - 5);
+  if (compact) return hidden > 0 ? `Show all (+${hidden})` : "Show all";
+  return hidden > 0 ? `Show full prompt (+${hidden} lines)` : "Show full prompt";
+}
+
 const pickLine = /^(- [^:]+: |Add th(?:is|ese) Hedge packs? to my setup with me: )(.*)$/;
 const commandLine = /^( +)(hedge packs --add .*)$/;
 

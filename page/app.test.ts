@@ -734,28 +734,41 @@ describe("the progressive disclosure and polish controls", () => {
     }
   });
 
-  test("Linux mode hides the Mac path with a clean switch back, setup progress stays unified and honest, player restores opener focus, and tray uses compact labels", async () => {
+  test("Linux mode hides the Mac path, updates the step 2 rail label, and refreshes step 1 state when switching back to Mac", () => {
     const linuxStart = visit("start/index.html", { url: "https://hedge.test/hedge-engine/start/#linux" });
     const title = linuxStart.document.querySelector("#prompt .step-title") as unknown as HTMLElement;
+    const railLabel = linuxStart.document.querySelector('#step-rail [data-rail="prompt"] .rail-label') as unknown as HTMLElement;
+    const downloadRail = linuxStart.document.querySelector('#step-rail [data-rail="download"]') as unknown as HTMLElement;
     const macPath = linuxStart.document.getElementById("mac-path") as unknown as HTMLElement;
     const linuxSwitch = linuxStart.document.getElementById("linux-switch") as unknown as HTMLElement;
-    expect([title.textContent, macPath.hidden, linuxSwitch.hidden]).toEqual(["Install Hedge on your Linux VM", true, false]);
+    expect([title.textContent, railLabel.textContent, downloadRail.dataset.state, macPath.hidden, linuxSwitch.hidden]).toEqual([
+      "Install Hedge on your Linux VM",
+      "Install on Linux VM",
+      "skipped",
+      true,
+      false,
+    ]);
     (linuxStart.document.getElementById("use-mac") as unknown as HTMLButtonElement).click();
-    expect([title.textContent, macPath.hidden, linuxSwitch.hidden, (linuxStart.document.getElementById("prompt") as unknown as HTMLElement).dataset.mode]).toEqual([
+    expect([title.textContent, railLabel.textContent, downloadRail.dataset.state, macPath.hidden, linuxSwitch.hidden, (linuxStart.document.getElementById("prompt") as unknown as HTMLElement).dataset.mode]).toEqual([
       "Pick your packs, and paste the prompt",
+      "Pick packs & prompt",
+      "visited",
       false,
       true,
       "mac",
     ]);
+  });
 
-    const direct = visit("start/index.html");
-    (direct.document.querySelector('#step-rail a[data-rail="how-it-works"]') as unknown as HTMLAnchorElement).click();
-    direct.dispatchEvent(new direct.HashChangeEvent("hashchange"));
+  test("setup progress stays unified between rail and collapsed steps and records completion only after clipboard success", async () => {
     const stepStates = (win: Window) =>
       ["download", "prompt", "how-it-works"].map((id) => [
         (win.document.getElementById(id) as unknown as HTMLElement).dataset.state,
         (win.document.querySelector(`#step-rail [data-rail="${id}"]`) as unknown as HTMLElement).dataset.state,
       ]);
+
+    const direct = visit("start/index.html");
+    (direct.document.querySelector('#step-rail a[data-rail="how-it-works"]') as unknown as HTMLAnchorElement).click();
+    direct.dispatchEvent(new direct.HashChangeEvent("hashchange"));
     expect(stepStates(direct)).toEqual([["visited", "visited"], ["visited", "visited"], ["active", "active"]]);
 
     const failed = visit("start/index.html", { url: "https://hedge.test/hedge-engine/start/#prompt" });
@@ -771,23 +784,41 @@ describe("the progressive disclosure and polish controls", () => {
     for (let turn = 0; turn < 5; turn++) await Promise.resolve();
     succeeded.dispatchEvent(new succeeded.HashChangeEvent("hashchange"));
     expect(stepStates(succeeded)[1]).toEqual(["done", "done"]);
+  });
 
+  test("closing the pack video dialog restores focus to its opener button", () => {
     const packs = visit("packs/index.html");
     const opener = watchButton(packs, "Memory");
     opener.click();
     (packs.document.querySelector("dialog button.player-close") as unknown as HTMLButtonElement).click();
     expect(packs.document.activeElement as unknown).toBe(opener);
+  });
 
+  test("the packs tray prompt toggle uses compact labels", () => {
+    const packs = visit("packs/index.html");
     input(packs, "#pick-pull-requests").click();
     const trayToggle = packs.document.querySelector('button[data-expand="install"]') as unknown as HTMLButtonElement;
     expect(trayToggle.textContent).toMatch(/^Show all \(\+\d+\)$/);
     trayToggle.click();
     expect(trayToggle.textContent).toBe("Collapse");
+  });
 
+  test("custom video play overlay hides idle native controls and restores them on play, and transcript jumps stay active during playback", () => {
     const lesson = visit("learn/tour/index.html");
+    const vid = video(lesson, "#lesson-video");
     const clipPlay = lesson.document.querySelector(".clip-play") as unknown as HTMLButtonElement;
     const clipBox = clipPlay.closest(".clip-box") as unknown as HTMLElement;
+    expect(vid.controls).toBe(false);
     clipPlay.click();
-    expect([clipBox.dataset.playing, video(lesson, "#lesson-video").paused]).toEqual(["true", false]);
+    expect([clipBox.dataset.playing, vid.controls, vid.paused]).toEqual(["true", true, false]);
+
+    const buttons = [...lesson.document.querySelectorAll(".chapters button[data-seek]")] as unknown as HTMLButtonElement[];
+    const jumps = [...lesson.document.querySelectorAll(".chapters a.chapter-jump")] as unknown as HTMLAnchorElement[];
+    jumps[1]!.click();
+    vid.currentTime = 2;
+    vid.dispatchEvent(new lesson.Event("timeupdate") as unknown as Event);
+    expect(buttons.map((button) => button.getAttribute("aria-current"))).toEqual([null, "true"]);
+    buttons[0]!.click();
+    expect(buttons.map((button) => button.getAttribute("aria-current"))).toEqual(["true", null]);
   });
 });

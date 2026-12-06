@@ -4,7 +4,7 @@ import { brandIcons, packIcon, uiIcons } from "./icons.ts";
 import { clock, minutes, shelves, type BuiltLesson } from "./lessons.ts";
 import { logoMark } from "./logo.ts";
 import { firstStart, installLine, installPrompt, promptData, startPacksOn, startPrompt, type PageData, type PagePack } from "./model.ts";
-import { esc, fmt, promptHtml, t3Link } from "./prompt.ts";
+import { esc, fmt, promptHtml, promptToggleLabel, t3Link } from "./prompt.ts";
 
 export type ArtSizes = Record<string, { width: number; height: number }>;
 
@@ -39,15 +39,8 @@ const splitSummary = (text: string): [string, string] => {
   if (text.length <= 145) return [text, ""];
   if (sentences.length >= 2) return [sentences[0]!, sentences.slice(1).join(" ")];
   const colon = text.indexOf(": ");
-  if (colon > 24 && colon < text.length - 24) return [text.slice(0, colon + 1), text.slice(colon + 2)];
+  if (colon > 24 && colon < text.length - 24) return [`${text.slice(0, colon)}.`, text.slice(colon + 2)];
   return [text, ""];
-};
-
-const hiddenLinesLabel = (text: string, compact = false) => {
-  const lines = text ? text.split("\n").length : 0;
-  const hidden = Math.max(0, lines - 5);
-  if (compact) return hidden > 0 ? `Show all (+${hidden})` : "Show all";
-  return hidden > 0 ? `Show full prompt (+${hidden} lines)` : "Show full prompt";
 };
 
 export function site(data: PageData, sizes: ArtSizes, assets: Assets, lessons: BuiltLesson[] = []): Route[] {
@@ -106,7 +99,7 @@ ${pageJson ? `<script id="hedge-data" type="application/json">${JSON.stringify(p
   const nextStep = (step?: string) => (step ? ` data-next="${step}"` : "");
 
   const promptCard = (id: string, title: string, text: string, next?: string, collapsible = false, compact = false) => `<div class="prompt" id="${id}"${collapsible ? ' data-collapsed="true"' : ""}>
-    <div class="prompt-head"><span class="prompt-dots" aria-hidden="true"><i></i><i></i><i></i></span><h3 id="${id}-title">${title}</h3>${collapsible ? `<button type="button" class="prompt-toggle" data-expand="${id}"${compact ? ' data-compact="true"' : ""} aria-controls="${id}-text" aria-expanded="false">${esc(hiddenLinesLabel(text, compact))}</button>` : ""}</div>
+    <div class="prompt-head"><span class="prompt-dots" aria-hidden="true"><i></i><i></i><i></i></span><h3 id="${id}-title">${title}</h3>${collapsible ? `<button type="button" class="prompt-toggle" data-expand="${id}"${compact ? ' data-compact="true"' : ""} aria-controls="${id}-text" aria-expanded="false">${esc(promptToggleLabel(text, true, compact))}</button>` : ""}</div>
     <div class="prompt-body"><pre id="${id}-text" tabindex="${collapsible ? "-1" : "0"}" aria-labelledby="${id}-title">${promptHtml(text)}</pre></div>
     <div class="prompt-foot"><button type="button" class="btn btn-yellow" data-copy="${id}-text"${nextStep(next)}>Copy prompt</button><a class="btn btn-ghost" id="${id}-t3" href="${t3Link(text)}" target="_blank" rel="noopener"${nextStep(next)}>Open in T3 Code${uiIcons.arrow}</a><span class="sr" role="status" id="${id}-status"></span></div>
   </div>`;
@@ -136,14 +129,14 @@ ${pageJson ? `<script id="hedge-data" type="application/json">${JSON.stringify(p
 
   const lessonCard = (root: string, lesson: BuiltLesson, index: number) => `<li class="lesson-card"><a href="${root}learn/${lesson.id}/">
       <span class="poster"><img src="${lessonPath(root, `${lesson.id}.jpg`)}" width="1280" height="720" alt="" loading="lazy" decoding="async"><span class="watch">${uiIcons.play}${minutes(lesson.cut.seconds)}</span></span>
-      <span class="lesson-copy"><span class="eyebrow">Lesson ${index + 1} · ${minutes(lesson.cut.seconds)}</span><span class="lesson-name">${esc(lesson.title)}</span><span class="lesson-for">${esc(lesson.for)}</span><span class="lesson-after"><b>After it:</b> ${esc(lesson.after)}</span></span>
+      <span class="lesson-copy"><span class="eyebrow">Lesson ${index + 1}</span><span class="lesson-name">${esc(lesson.title)}</span><span class="lesson-for">${esc(lesson.for)}</span><span class="lesson-after"><b>After it:</b> ${esc(lesson.after)}</span></span>
     </a></li>`;
 
-  const clipBox = (videoHtml: string, label: string) =>
-    `<div class="clip-box">${videoHtml}<button type="button" class="clip-play" aria-label="Play ${esc(label)}">${uiIcons.play}</button></div>`;
+  const clipBox = (videoHtml: string, label: string, kind: "lesson" | "pack") =>
+    `<div class="clip-box clip-box-${kind}">${videoHtml}<button type="button" class="clip-play" aria-label="Play ${esc(label)}">${uiIcons.play}</button></div>`;
 
   const lessonInPlace = (root: string, lesson: BuiltLesson) =>
-    clipBox(`<video class="clip" src="${lessonPath(root, `${lesson.id}.mp4`)}" poster="${lessonPath(root, `${lesson.id}.jpg`)}" width="1280" height="720" controls playsinline preload="metadata"><track kind="captions" srclang="en" label="English" src="${lessonPath(root, `${lesson.id}.vtt`)}" default></video>`, lesson.title);
+    clipBox(`<video class="clip" src="${lessonPath(root, `${lesson.id}.mp4`)}" poster="${lessonPath(root, `${lesson.id}.jpg`)}" width="1280" height="720" controls playsinline preload="metadata"><track kind="captions" srclang="en" label="English" src="${lessonPath(root, `${lesson.id}.vtt`)}" default></video>`, lesson.title, "lesson");
 
   const videoBand = (root: string) => {
     if (!firstLesson) return "";
@@ -195,7 +188,7 @@ ${shelves
   <dl class="lesson-facts"><div><dt>For</dt><dd>${esc(lesson.for)}</dd></div><div><dt>After it</dt><dd>${esc(lesson.after)}</dd></div></dl>
 </div></section>
 <section class="band band-tight" aria-label="Lesson"><div class="wrap lesson-watch">
-  ${clipBox(`<video id="lesson-video" class="clip" src="${lessonPath(root, `${lesson.id}.mp4`)}" poster="${lessonPath(root, `${lesson.id}.jpg`)}" width="1280" height="720" controls playsinline preload="metadata"><track kind="captions" srclang="en" label="English" src="${lessonPath(root, `${lesson.id}.vtt`)}"></video>`, lesson.title)}
+  ${clipBox(`<video id="lesson-video" class="clip" src="${lessonPath(root, `${lesson.id}.mp4`)}" poster="${lessonPath(root, `${lesson.id}.jpg`)}" width="1280" height="720" controls playsinline preload="metadata"><track kind="captions" srclang="en" label="English" src="${lessonPath(root, `${lesson.id}.vtt`)}"></video>`, lesson.title, "lesson")}
   <aside class="lesson-rail" aria-label="Lesson navigation">
     <nav class="chapters" aria-label="Chapters"><h2>Chapters</h2><ol>${chapters.map((chapter, idx) => `<li><button type="button"${idx === 0 ? ' aria-current="true"' : ""} data-seek="${chapter.at}"><span class="at">${clock(chapter.at)}</span>${esc(chapter.headline)}</button><a class="chapter-jump" href="#${chapter.anchor}" aria-label="Read ${esc(chapter.headline)}">Text</a></li>`).join("")}</ol></nav>
     ${railAside}
@@ -230,7 +223,7 @@ ${shelves
       <div class="beat-panel" id="beat-panel" role="region" aria-label="Step detail">${scenes.loop.map(beatInfo).join("")}</div>
     </div>
   </figure>
-  <p class="hero-summary">Workflow packs of rules, skills, and hooks for <a href="https://t3.codes" target="_blank" rel="noopener">T3 Code</a> · Needs GitHub and a Claude or ChatGPT plan.</p>
+  <p class="hero-summary">Workflow packs of rules, skills, and hooks for <a href="https://t3.codes" target="_blank" rel="noopener">T3 Code</a>.<span class="summary-sep" aria-hidden="true"> · </span><span class="summary-req">Needs GitHub and a Claude or ChatGPT plan.</span></p>
   <nav class="runs" id="grow" aria-label="Runs where you want"><span class="eyebrow">Runs where you want</span>${places.map(place).join("")}</nav>
 </div></section>
 ${videoBand(root)}
@@ -284,7 +277,7 @@ ${videoBand(root)}
 <section class="band band-tight"><div class="wrap">
   <nav class="step-rail" id="step-rail" aria-label="Setup progress">
     <a class="rail-item" href="#download" data-rail="download" data-state="active" aria-current="step"><span class="rail-num">1</span><span class="rail-label">Download T3 Code</span><span class="sr rail-sr"></span></a>
-    <a class="rail-item" href="#prompt" data-rail="prompt" data-state="upcoming"><span class="rail-num">2</span><span class="rail-label">Pick packs &amp; prompt</span><span class="sr rail-sr"></span></a>
+    <a class="rail-item" href="#prompt" data-rail="prompt" data-state="upcoming"><span class="rail-num">2</span><span class="rail-label" data-mac-label="Pick packs &amp; prompt" data-linux-label="Install on Linux VM">Pick packs &amp; prompt</span><span class="sr rail-sr"></span></a>
     <a class="rail-item" href="#how-it-works" data-rail="how-it-works" data-state="upcoming" data-optional="true"><span class="rail-num" aria-hidden="true">${uiIcons.play}</span><span class="rail-label">How Hedge works</span><span class="sr rail-sr"> (while it runs)</span></a>
   </nav>
   <ol class="steps" id="steps">
@@ -310,7 +303,7 @@ ${videoBand(root)}
           ${promptCard("start", "Your start prompt", startPrompt(data, firstStart), "how-it-works")}
         </form>
       </div>
-      <details class="by-hand" id="linux"><summary>Start on a Linux VM instead</summary>
+      <details class="by-hand" id="linux"><summary>Start on a Linux VM<span class="linux-instead"> instead</span></summary>
         <p>Any Linux machine you reach over SSH works: AWS, Hetzner, a cloud workspace, or a box at home. It needs x86_64 or arm64, systemd with lingering on, a user that is not root, and curl, git, tar, sha256sum, and python3. Log in to it over SSH as that user, and paste this line. Setup asks its questions there.</p>
         <div class="line"><pre id="by-hand-text" tabindex="0">${esc(installLine(data.engineRepo))}</pre><button type="button" class="btn btn-yellow" data-copy="by-hand-text" data-next="how-it-works">Copy</button></div>
       </details>
@@ -357,7 +350,7 @@ ${videoBand(root)}
   const videoSection = (root: string, pack: PagePack) => {
     const video = packVideos[pack.name];
     if (!video) return "";
-    return `<section class="band band-tight" aria-labelledby="video-h"><div class="wrap"><h2 id="video-h">Watch it work</h2>${clipBox(`<video class="clip" src="${videoPath(root, video.file)}" poster="${videoPath(root, video.poster)}" width="1280" height="720" muted loop playsinline controls preload="none" aria-label="${esc(pack.title)} explainer, a silent loop" aria-describedby="pack-summary${packFlows[pack.name] ? " flow-steps" : ""}"></video>`, `${pack.title} video`)}</div></section>`;
+    return `<section class="band band-tight" aria-labelledby="video-h"><div class="wrap"><h2 id="video-h">Watch it work</h2>${clipBox(`<video class="clip" src="${videoPath(root, video.file)}" poster="${videoPath(root, video.poster)}" width="1280" height="720" muted loop playsinline controls preload="none" aria-label="${esc(pack.title)} explainer, a silent loop" aria-describedby="pack-summary${packFlows[pack.name] ? " flow-steps" : ""}"></video>`, `${pack.title} video`, "pack")}</div></section>`;
   };
 
   const packCard = (root: string, pack: PagePack) => {

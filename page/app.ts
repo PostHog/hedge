@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 import { uiIcons } from "./icons.ts";
 import { installNames, installPrompt, startPrompt, startStatus, toggleSelected, toggleStart, type PromptData, type Start } from "./model.ts";
-import { promptHtml, t3Link } from "./prompt.ts";
+import { promptHtml, promptToggleLabel, t3Link } from "./prompt.ts";
 
 const selectionKey = "hedge-packs";
 const themeKey = "hedge-theme";
@@ -25,13 +25,6 @@ function storeSelection(selected: string[]) {
   } catch {}
 }
 
-function toggleLabel(text: string, collapsed: boolean, compact = false) {
-  if (!collapsed) return compact ? "Collapse" : "Collapse prompt";
-  const hidden = Math.max(0, (text ? text.split("\n").length : 0) - 5);
-  if (compact) return hidden > 0 ? `Show all (+${hidden})` : "Show all";
-  return hidden > 0 ? `Show full prompt (+${hidden} lines)` : "Show full prompt";
-}
-
 function showPrompt(id: string, text: string, status: string) {
   const pre = document.getElementById(`${id}-text`)!;
   pre.innerHTML = promptHtml(text, pre.textContent!.split("\n"));
@@ -39,7 +32,7 @@ function showPrompt(id: string, text: string, status: string) {
   document.getElementById(`${id}-status`)!.textContent = status;
   const card = document.getElementById(id);
   const toggle = document.querySelector<HTMLButtonElement>(`button[data-expand="${id}"]`);
-  if (card && toggle) toggle.textContent = toggleLabel(text, card.dataset.collapsed === "true", toggle.dataset.compact === "true");
+  if (card && toggle) toggle.textContent = promptToggleLabel(text, card.dataset.collapsed === "true", toggle.dataset.compact === "true");
 }
 
 function themeToggle() {
@@ -134,7 +127,7 @@ function promptToggles() {
     card.dataset.collapsed = String(collapsed);
     button.setAttribute("aria-expanded", String(!collapsed));
     const pre = document.getElementById(`${card.id}-text`);
-    button.textContent = toggleLabel(pre?.textContent ?? "", collapsed, button.dataset.compact === "true");
+    button.textContent = promptToggleLabel(pre?.textContent ?? "", collapsed, button.dataset.compact === "true");
     if (pre) pre.setAttribute("tabindex", collapsed ? "-1" : "0");
   });
 }
@@ -363,6 +356,7 @@ function startSteps(list: HTMLElement) {
   const rail = [...document.querySelectorAll<HTMLAnchorElement>("#step-rail a[data-rail]")];
   const promptStep = document.getElementById("prompt");
   const promptTitle = promptStep?.querySelector<HTMLElement>(".step-title") ?? null;
+  const promptRailLabel = document.querySelector<HTMLElement>('#step-rail [data-rail="prompt"] .rail-label');
   const macPath = document.getElementById("mac-path");
   const linuxDetails = document.getElementById("linux") as HTMLDetailsElement | null;
   const linuxSwitch = document.getElementById("linux-switch");
@@ -376,6 +370,7 @@ function startSteps(list: HTMLElement) {
     if (macPath) macPath.hidden = isLinux;
     if (linuxSwitch) linuxSwitch.hidden = !isLinux;
     if (promptTitle) promptTitle.textContent = isLinux ? (promptTitle.dataset.linuxTitle ?? promptTitle.textContent) : (promptTitle.dataset.macTitle ?? promptTitle.textContent);
+    if (promptRailLabel) promptRailLabel.textContent = isLinux || viaLinux ? (promptRailLabel.dataset.linuxLabel ?? promptRailLabel.textContent) : (promptRailLabel.dataset.macLabel ?? promptRailLabel.textContent);
   };
   const stepState = (index: number, open: number) => {
     if (index === open) return "active";
@@ -384,21 +379,11 @@ function startSteps(list: HTMLElement) {
     if (index === 1) return promptActed ? "done" : "visited";
     return "done";
   };
-  const show = () => {
-    const open = steps.indexOf(addressedStep()!);
-    const target = addressedTarget();
-    const isLinux = target?.id === "linux";
-    if (isLinux) viaLinux = true;
-    if (target instanceof HTMLDetailsElement) target.open = true;
-    syncMode();
+  const syncIndicators = (open: number) => {
     steps.forEach((step, index) => {
       const state = stepState(index, open);
-      if (index === open && (step.hidden || step.classList.contains("done"))) stepVisits++;
-      step.hidden = index > open;
-      step.classList.toggle("done", index < open);
       step.dataset.state = state;
       if (index === 0) step.dataset.skipped = String(state === "skipped");
-      if (index !== open) for (const video of step.querySelectorAll("video")) video.pause();
     });
     rail.forEach((item, index) => {
       const state = stepState(index, open);
@@ -412,18 +397,36 @@ function startSteps(list: HTMLElement) {
         if (sr) sr.textContent = state === "done" ? " (done)" : state === "skipped" ? " (skipped)" : state === "visited" ? " (not completed)" : "";
       }
     });
+  };
+  const show = () => {
+    const open = steps.indexOf(addressedStep()!);
+    const target = addressedTarget();
+    const isLinux = target?.id === "linux";
+    if (isLinux) viaLinux = true;
+    if (target instanceof HTMLDetailsElement) target.open = true;
+    syncMode();
+    steps.forEach((step, index) => {
+      if (index === open && (step.hidden || step.classList.contains("done"))) stepVisits++;
+      step.hidden = index > open;
+      step.classList.toggle("done", index < open);
+      if (index !== open) for (const video of step.querySelectorAll("video")) video.pause();
+    });
+    syncIndicators(open);
     return steps[open]!;
   };
   linuxDetails?.addEventListener("toggle", () => {
-    if (linuxDetails.open) viaLinux = true;
+    viaLinux = linuxDetails.open;
+    if (!linuxDetails.open && location.hash === "#linux") history.replaceState(null, "", "#prompt");
     syncMode();
+    syncIndicators(steps.indexOf(addressedStep()!));
     if (linuxDetails.open && promptStep) promptStep.scrollIntoView({ block: "start", behavior: "auto" });
   });
   useMac?.addEventListener("click", () => {
     if (linuxDetails) linuxDetails.open = false;
     viaLinux = false;
-    syncMode();
     if (location.hash === "#linux") history.replaceState(null, "", "#prompt");
+    syncMode();
+    syncIndicators(steps.indexOf(addressedStep()!));
     promptTitle?.focus({ preventScroll: true });
   });
   list.addEventListener("hedge:copied", (event) => {
@@ -501,16 +504,22 @@ function clipPlayers() {
     const video = box.querySelector<HTMLVideoElement>("video");
     const play = box.querySelector<HTMLButtonElement>(".clip-play");
     if (!video || !play) continue;
-    play.addEventListener("click", () => {
+    video.controls = false;
+    const activate = () => {
+      video.controls = true;
       box.dataset.playing = "true";
-      video.play().catch(() => {});
+    };
+    play.addEventListener("click", () => {
+      activate();
+      video.play()?.catch(() => {
+        delete box.dataset.playing;
+      });
       video.focus({ preventScroll: true });
     });
-    video.addEventListener("play", () => {
-      box.dataset.playing = "true";
-    });
+    video.addEventListener("play", activate);
     video.addEventListener("ended", () => {
       delete box.dataset.playing;
+      video.controls = false;
     });
   }
 }
@@ -522,6 +531,11 @@ function chapters(video: HTMLVideoElement) {
   let pendingSeek: number | undefined;
   let currentActive: HTMLButtonElement | undefined = buttons.find((button) => button.getAttribute("aria-current") === "true");
   let spyPausedUntil = 0;
+  let readingText = false;
+  const revealPlayer = () => {
+    video.controls = true;
+    video.closest<HTMLElement>(".clip-box")?.setAttribute("data-playing", "true");
+  };
   const markCurrent = (active?: HTMLButtonElement, scrollStrip = true) => {
     const changed = active !== currentActive;
     currentActive = active;
@@ -539,13 +553,15 @@ function chapters(video: HTMLVideoElement) {
     const target = pendingSeek;
     pendingSeek = undefined;
     video.currentTime = target;
-    video.play().catch(() => {});
+    video.play()?.catch(() => {});
   });
   for (const button of buttons)
     button.addEventListener("click", () => {
       const target = Number(button.dataset.seek);
+      readingText = false;
       spyPausedUntil = Date.now() + 900;
       markCurrent(button);
+      revealPlayer();
       const rect = video.getBoundingClientRect();
       if (rect.bottom < 80 || rect.top > window.innerHeight) {
         video.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
@@ -553,7 +569,7 @@ function chapters(video: HTMLVideoElement) {
       if (video.readyState >= 1) {
         pendingSeek = undefined;
         video.currentTime = target;
-        video.play().catch(() => {});
+        video.play()?.catch(() => {});
       } else {
         const needsLoad = pendingSeek === undefined;
         pendingSeek = target;
@@ -562,11 +578,19 @@ function chapters(video: HTMLVideoElement) {
     });
   jumps.forEach((jump, idx) => {
     jump.addEventListener("click", () => {
+      readingText = true;
       spyPausedUntil = Date.now() + 600;
       if (buttons[idx]) markCurrent(buttons[idx]);
     });
   });
+  video.addEventListener("seeking", () => {
+    readingText = false;
+  });
+  video.addEventListener("play", () => {
+    readingText = false;
+  });
   video.addEventListener("timeupdate", () => {
+    if (readingText) return;
     const current = buttons.filter((button) => Number(button.dataset.seek) <= video.currentTime + 0.05).at(-1);
     markCurrent(current);
   });
@@ -574,7 +598,7 @@ function chapters(video: HTMLVideoElement) {
   if (headings.length && "IntersectionObserver" in window) {
     const spy = new IntersectionObserver(
       (entries) => {
-        if (!video.paused || Date.now() < spyPausedUntil) return;
+        if ((!video.paused && !readingText) || Date.now() < spyPausedUntil) return;
         const videoBottom = video.getBoundingClientRect().bottom;
         if (videoBottom > 140) return;
         const visible = entries.find((entry) => entry.isIntersecting);
