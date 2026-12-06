@@ -305,6 +305,16 @@ describe("a workflow turned on while a workflow it requires is off", () => {
     expect(report.findings).toContainEqual({ id: "needs:mention-pager", pack: "slack", say: "Workflow mention-pager is on in your profile but stays off until workflow slack-bridge runs. Turn it on with hedge packs --workflows slack-bridge=on. Then run hedge apply and do what its To do lines name, such as a sign-in.", todo: true });
   });
 
+  test("on a machine that is not the hub, says to run hedge apply on the hub too, where sign-ins such as the Slack bridge's show", async () => {
+    const home = temp.make("home-");
+    const workflows = [
+      { id: "mention-pager", pack: "slack", active: false, reason: "needs workflow slack-bridge", needs: ["slack-bridge"] },
+      { id: "slack-bridge", pack: "mcp-gateway", active: false, reason: "turned off" },
+    ];
+    const report = await apply(plan({ workflows, hub: "hub-box", onHub: false }), { home });
+    expect(report.findings.find((finding) => finding.id === "needs:mention-pager")?.say).toBe("Workflow mention-pager is on in your profile but stays off until workflow slack-bridge runs. Turn it on with hedge packs --workflows slack-bridge=on. Then run hedge apply here and on your hub hub-box, and do what their To do lines name, such as a sign-in that only the hub shows.");
+  });
+
   test("leaves the turn-on command out while the required one is on but waits", async () => {
     const home = temp.make("home-");
     const workflows = [
