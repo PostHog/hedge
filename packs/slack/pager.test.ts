@@ -918,6 +918,16 @@ test("a mention Socket Mode drops while a search runs is left out of both sides"
   expect(shadows(run)).toMatchObject([{ socket: 0, search: 0, missedBySearch: 0, extraInSearch: 0 }]);
 });
 
+test("a catch-up search reaches into the second where Socket Mode's mentions start", async () => {
+  const gateway = fakeSlackGateway();
+  const run = await pagerAt(1795513920000.5 + 3 * 86_400_000, { gateway, channels: searchChannels });
+  mkdirSync(run.stateDir, { recursive: true });
+  writeFileSync(join(run.stateDir, "mention-pager-search.json"), JSON.stringify({ nextFrom: 1795513910 }));
+  await socketSaw(run, "C0CHECKOUT", "1795513920.001100");
+  await run.pager.check();
+  expect(shadows(run)).toMatchObject([{ socket: 1, search: 1, missedBySearch: 0 }]);
+});
+
 test("a Socket Mode mention in a channel the pager has since named as ignored is left out, also when the search misses it", async () => {
   const gateway = fakeSlackGateway();
   gateway.failing.add(privateTypes);
