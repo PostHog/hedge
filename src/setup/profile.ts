@@ -447,10 +447,9 @@ async function confirm({ terminal, nonInteractive }: ProfileContext, proposed: s
     }
     if (!proposed) continue;
     if (reply.includes("/")) {
-      const outside = ownAccountOnly && !same(owner(reply), owner(proposed));
-      const seen = isOwnerAndName(reply) && !outside ? await visibility(reply) : undefined;
+      const seen = isOwnerAndName(reply) ? await visibility(reply) : undefined;
       if (!isOwnerAndName(reply)) terminal.print("  Type owner/name: a GitHub owner of letters, digits and single dashes, then a repo name of letters, digits, -, _ and dots.");
-      else if (outside) terminal.print(`  ${reply} is not in your own account, where ${ownerSetting}=own puts your profile. Type a repo in your account, or press ↵ for ${profile}.`);
+      else if (ownAccountOnly && !same(owner(reply), owner(proposed))) terminal.print(`  ${reply} is not in your own account, where ${ownerSetting}=own puts your profile. Type a repo in your account, or press ↵ for ${profile}.`);
       else if (seen === undefined) terminal.print(`  ${reply} does not exist, or you cannot read it. Type the owner/name of a profile repo that exists, or a name for a new repo, or press ↵ for ${profile}.`);
       else if (!isPrivate(seen)) terminal.print(`  ${reply} is not private. Make it private, or type another name, or press ↵ for ${profile}.`);
       else if (!(await holdsProfile(reply))) terminal.print(`  ${reply} holds no hedge.json, so it is not a Hedge profile. Type the owner/name of a profile repo, or a name for a new repo, or press ↵ for ${profile}.`);
