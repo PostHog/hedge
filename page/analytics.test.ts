@@ -96,11 +96,11 @@ describe("site analytics", () => {
       const link = window.document.querySelectorAll("a")[index]!;
       const before = captures(window).length;
       press(window, link);
-      return { text: link.textContent!.trim(), at: window.location.origin + window.location.pathname, sent: captures(window).slice(before) };
+      return { text: link.textContent!.trim(), at: `${window.location.origin}${window.location.pathname} doNotTrack=${window.navigator.doNotTrack} snippet=${Array.isArray(snippetOf(window))}`, sent: captures(window).slice(before) };
     };
     for (const [path] of pages()) {
       const window = visit(path);
-      const url = window.location.origin + window.location.pathname;
+      const url = `${window.location.origin}${window.location.pathname} doNotTrack=unspecified snippet=true`;
       [...window.document.querySelectorAll("a")].forEach((link, index) => {
         const getStarted = isGetStarted(link as unknown as Element);
         const { text, at, sent } = pressed(getStarted ? visit(path) : window, index);
