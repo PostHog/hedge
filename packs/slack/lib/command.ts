@@ -279,9 +279,7 @@ async function pairSharedApp(deps: SlackCommandDeps, agent: boolean): Promise<nu
   const stop = () => {
     if (saving || signalled) return;
     signalled = true;
-    try {
-      reader.close();
-    } catch {}
+    closeQuietly(reader);
     output.failed(stopped);
     (deps.exit ?? process.exit)(130);
   };
@@ -302,9 +300,15 @@ async function pairSharedApp(deps: SlackCommandDeps, agent: boolean): Promise<nu
     return output.failed({ cause: `Hedge stopped on an unexpected error: ${(error as Error).message}`, next: pairAgain }), 1;
   } finally {
     if (files) process.off("SIGTERM", stop).off("SIGINT", stop);
-    reader.close();
+    closeQuietly(reader);
     lock.release();
   }
+}
+
+function closeQuietly(reader: { close(): void }) {
+  try {
+    reader.close();
+  } catch {}
 }
 
 async function checkedWithSlack(paired: Pairing, deps: SlackCommandDeps): Promise<Refusal | { scopes: string[] }> {

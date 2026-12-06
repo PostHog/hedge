@@ -44,7 +44,8 @@ for its `failed` line. A stopped pairing saves nothing.
 
 The line has `signInUrl`, `expiresAt`, `hub` and `codeFile`. Use `codeFile`
 only when it starts with `/`, its folder's name starts with `pair-`, and it
-holds none of `'`, `"`, `` ` ``, `$`, `\` or a line break. Otherwise stop
+holds none of `'`, `"`, `` ` ``, `$`, `\` or a line break. Every later
+`codeFile` must sit in the same folder as this first one. Otherwise stop
 the pairing, and tell the person. Open a T3 secret card with
 `request_secret`:
 
@@ -73,9 +74,11 @@ On another machine, send the file to the hub the same way:
 ssh -T <hub> "cat > '<codeFile>.part' && mv '<codeFile>.part' '<codeFile>'" < "<card file>" && rm -f "<card file>"
 ```
 
-When the command fails, run it once more. When it fails again, delete the
-card's file, stop the pairing, and tell the person. Then wait for the next
-line, as step 1 says.
+Then wait for the next line, as step 1 says. When the command fails, first
+read any new lines the same way: the words may have arrived before the
+connection broke. When a line came, act on it and delete the card's file.
+When none came, run the command once more. When it fails again, delete the
+card's file, stop the pairing, and tell the person.
 
 When the person dismisses the card, or it times out, first read any new
 lines, as step 1 says: the pairing may have ended while the card was open,

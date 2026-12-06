@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, jest, setSystemTime, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { PassThrough } from "node:stream";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
@@ -14,7 +14,6 @@ import { pairDeps, savedKeys, signIn as signInAs } from "./router-testing.ts";
 import { secretReader } from "./lib/secret.ts";
 import { tryLock } from "../../src/lock.ts";
 import { logoMark as siteMark } from "../../page/logo.ts";
-import { codePage } from "../../slack-router/page.ts";
 import { codeFiles } from "./lib/code-file.ts";
 import { secretStore } from "../../src/runner/context.ts";
 
@@ -1077,7 +1076,7 @@ describe("hedge slack-trigger pair --agent", () => {
     }));
 
     expect(exits).toEqual([130]);
-    expect(steps.slice(0, 2)).toEqual([expect.objectContaining({ step: "sign-in" }), { step: "failed", reason: "Stopped before the pairing finished.", next: "Run hedge slack-trigger pair again." }]);
+    expect(steps).toEqual([expect.objectContaining({ step: "sign-in" }), { step: "failed", reason: "Stopped before the pairing finished.", next: "Run hedge slack-trigger pair again." }]);
   });
 
   test("names the router's cause and the next step as a JSON line when the Slack account may not use the app", async () => {
@@ -1165,6 +1164,63 @@ describe("hedge slack-trigger pair --agent", () => {
     expect([code, printed.map((line) => JSON.parse(line))]).toEqual([1, [{ step: "failed", reason: "This machine is not your hub. Pairing runs on the hub, where the Slack trigger runs.", next: "Run hedge slack-trigger pair on your hub." }]]);
   });
 
+  test("serves the sign-in page and the refusal page with the same Hedge mark as the site", async () => {
+    const router = routerUnderTest();
+    let token = "";
+    const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }));
+    const pages: string[] = [];
+    const run = agentRun(temp.make("home-"), router, slack.base, async (step) => {
+      if (step.step !== "sign-in") return;
+      const state = new URL(step.signInUrl ?? "").searchParams.get("state") ?? "";
+      const approval = router.slackApi.approve(person.team, person.user);
+      token = `xoxp-${approval.tokenParts[0]}-${approval.tokenParts[1]}`;
+      pages.push(await (await fetch(new URL(`/slack/oauth/callback?${new URLSearchParams({ code: approval.code, state })}`, router.router.url))).text());
+      pages.push(await (await fetch(new URL(`/slack/oauth/callback?${new URLSearchParams({ code: approval.code, state })}`, router.router.url))).text());
+      handOver(step.codeFile ?? "", [...(pages[0]!.match(/<p id="code">(.*?)<\/p>/)?.[1] ?? "").matchAll(/<span>([a-z]+)<\/span>/g)].map((match) => match[1]).join(" "));
+    });
+
+    expect(await run.done).toBe(0);
+    expect(pages.map((page) => [page.includes(siteMark), /<h1>[^<]+<\/h1>/.exec(page)?.[0]])).toEqual([[true, expect.stringContaining("<h1>")], [true, expect.stringContaining("<h1>")]]);
+    expect(pages[0]).not.toBe(pages[1]);
+  });
+
+  test("reports the pairing it saved and frees the lock when it cannot remove its folder afterwards", async () => {
+    const router = routerUnderTest();
+    let token = "";
+    const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }));
+    const home = temp.make("home-");
+    const store = secretStore(home, "slack");
+    const steps: Step[] = [];
+    const code = await slackTrigger(["pair", "--agent"], pairDeps(home, router, slack.base, {
+      sleep: nextTurn,
+      secrets: { ...store, write: async (name: string, value: string) => (await store.write(name, value), chmodSync(join(home, "state"), 0o500)) },
+      print: (line) => {
+        const step = JSON.parse(line) as Step;
+        steps.push(step);
+        if (step.step === "sign-in") void signIn(router, [step.signInUrl ?? ""]).then((signedIn) => ((token = signedIn.token), handOver(step.codeFile ?? "", signedIn.code)));
+      },
+    }));
+    chmodSync(join(home, "state"), 0o700);
+
+    expect([code, steps.map((step) => step.step)]).toEqual([0, ["sign-in", "paired"]]);
+    expect(tryLock(join(home, "state", "pair.lock"))).toBeDefined();
+  });
+
+  test("stops at the open, with a failed line and no delete, when the code file cannot be opened for a reason other than its shape", async () => {
+    const router = routerUnderTest();
+    const home = temp.make("home-");
+    const run = agentRun(home, router, "http://127.0.0.1:9/api", (step) => {
+      if (step.step !== "sign-in") return;
+      const folder = dirname(step.codeFile ?? "");
+      rmSync(folder, { recursive: true });
+      writeFileSync(folder, "acid acid acid acid acid acid");
+    });
+
+    expect(await run.done).toBe(1);
+    expect(run.steps.map((step) => step.step)).toEqual(["sign-in", "failed"]);
+    expect(run.steps[1]!.reason).toStartWith("Hedge stopped on an unexpected error: ENOTDIR: not a directory, open ");
+  });
+
   test("takes no other word after pair", async () => {
     const printed: string[] = [];
     expect(await slackTrigger(["pair", "--json"], pairDeps(temp.make("home-"), "http://127.0.0.1:9/", "http://127.0.0.1:9/api", { print: (line) => printed.push(line) }))).toBe(2);
@@ -1172,6 +1228,3 @@ describe("hedge slack-trigger pair --agent", () => {
   });
 });
 
-test("the router's sign-in page shows the same Hedge mark as the site", async () => {
-  expect(await codePage("box", ["acid"]).text()).toContain(siteMark);
-});

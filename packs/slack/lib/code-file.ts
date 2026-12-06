@@ -9,6 +9,7 @@ const pollMs = 1_000;
 const largestFile = 4096;
 const attemptPrefix = "pair-";
 const refusedShape = Symbol("refused shape");
+const shapeErrors = new Set(["ELOOP", "EACCES", "EPERM", "ENXIO", "EISDIR", "EMLINK", "EFTYPE"]);
 
 export function sweepAttempts(stateDir: string) {
   mkdirSync(stateDir, { recursive: true, mode: 0o700 });
@@ -44,7 +45,9 @@ function readPlainFile(path: string): string | typeof refusedShape | undefined {
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    const code = (error as NodeJS.ErrnoException).code ?? "";
+    if (code === "ENOENT") return undefined;
+    if (!shapeErrors.has(code)) throw error;
     rmSync(path, { recursive: true, force: true });
     return refusedShape;
   }
