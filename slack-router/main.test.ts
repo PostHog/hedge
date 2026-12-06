@@ -11,7 +11,6 @@ const settings = {
   SLACK_CLIENT_ID: "1234.5678",
   SLACK_CLIENT_SECRET: clientSecret,
   SLACK_REDIRECT_URI: "https://router.example/slack/oauth/callback",
-  SLACK_USER_SCOPES: "reactions:read,chat:write",
   HEDGE_ROUTER_CREDENTIAL_KEY: credentialKey,
   HEDGE_ROUTER_ALLOWED_TEAM: "T0000000001",
   HEDGE_ROUTER_ALLOWED_USERS: "U0000000001,U0000000002",
@@ -67,7 +66,6 @@ describe("the start command", () => {
   });
 
   test("refuses an empty entry in a list", async () => {
-    expect(await refusal({ ...settings, SLACK_USER_SCOPES: "reactions:read, ,chat:write" })).toBe("slack-router: SLACK_USER_SCOPES has an empty entry\n");
     expect(await refusal({ ...settings, HEDGE_ROUTER_ALLOWED_USERS: "U0000000001," })).toBe("slack-router: HEDGE_ROUTER_ALLOWED_USERS has an empty entry\n");
   });
 
@@ -115,13 +113,13 @@ describe("the start command", () => {
     expect([fromOne.includes(429), (await open("203.0.113.8")).status]).toEqual([true, 404]);
   });
 
-  test("trims each setting and list entry before the sign-in link uses it", async () => {
-    const url = await listening({ ...settings, SLACK_CLIENT_ID: " 1234.5678 ", SLACK_USER_SCOPES: " reactions:read , chat:write ", HEDGE_ROUTER_ALLOWED_TEAM: " T0000000001\n" });
+  test("trims each setting and list entry before the sign-in link uses it, which asks only for reactions:read as the person", async () => {
+    const url = await listening({ ...settings, SLACK_CLIENT_ID: " 1234.5678 ", HEDGE_ROUTER_ALLOWED_TEAM: " T0000000001\n" });
     const hub = await TestHub.connect(url);
     const registered = await hub.register("laptop");
     if (registered.type !== "registered") throw new Error(`expected registered, got ${JSON.stringify(registered)}`);
     const query = new URL(registered.signInUrl).searchParams;
-    expect([query.get("client_id"), query.get("user_scope"), query.get("team"), query.get("redirect_uri")]).toEqual(["1234.5678", "reactions:read,chat:write", "T0000000001", settings.SLACK_REDIRECT_URI]);
+    expect([query.get("client_id"), query.get("user_scope"), query.get("team"), query.get("redirect_uri")]).toEqual(["1234.5678", "reactions:read", "T0000000001", settings.SLACK_REDIRECT_URI]);
     await hub.close();
   });
 });

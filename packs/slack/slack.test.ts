@@ -42,6 +42,7 @@ async function homeWithTokens(tokens: Record<string, string> = { appToken, userT
 
 const saveApp = (home: string, tokens: Record<string, string>) => secretStore(home, "slack").write("app", JSON.stringify(tokens));
 const statePath = (home: string) => join(home, ".local/state/hedge/slack/slack-trigger.json");
+const granted = async () => true;
 
 function processes(answers: (argv: string[], input?: string) => { code: number; stdout: string; stderr?: string } | undefined = () => undefined) {
   const calls: Array<{ argv: string[]; input?: string; timeoutMs?: number }> = [];
@@ -344,7 +345,7 @@ describe("saving to the context library", () => {
   const sends = (ran: ReturnType<typeof processes>) => ran.calls.filter((call) => call.argv.at(-1) === captureScript).map((call) => JSON.parse(call.input!)).filter((input) => "note" in input);
   const reactionCalls = (slack: ReturnType<typeof slackStub>) => slack.calls.filter((call) => call.method.startsWith("reactions.")).map((call) => `${call.method} ${call.args.timestamp} ${call.args.name}`);
 
-  test("the owner's :brain: hands the whole thread and its canvases to the context library, shows :eyes: while it runs, then clears both and says where the note went", async () => {
+  test("the owner's :brain: hands the whole thread and its canvases to the context library, shows :hourglass_flowing_sand: while it runs, so a launch's :eyes: means only a start, then clears both and says where the note went", async () => {
     const { slack, ran, end } = await listening(() => ({ code: 0, stdout: `${JSON.stringify(captured)}\n` }));
     slack.send({ type: "reaction_added", user: "U0OTHER", reaction: "brain", item: { type: "message", channel: "C1", ts: "200.2" } });
     slack.send({ type: "reaction_added", user: ownerId, reaction: "brain::skin-tone-3", item: { type: "message", channel: "C1", ts: "200.2" } });
@@ -357,7 +358,7 @@ describe("saving to the context library", () => {
       startedAt: "1970-01-01T00:03:20.100Z",
     }]);
     expect(sends(ran)).toEqual([{ note: { title: captured.title, url: captured.url, text: captured.text }, sentBefore: [] }]);
-    expect(reactionCalls(slack)).toEqual(["reactions.add 200.2 eyes", "reactions.remove 200.2 eyes", "reactions.remove 200.2 brain"]);
+    expect(reactionCalls(slack)).toEqual(["reactions.add 200.2 hourglass_flowing_sand", "reactions.remove 200.2 hourglass_flowing_sand", "reactions.remove 200.2 brain"]);
     const told = slack.method("chat.postEphemeral")[0]!.args;
     expect(told).toMatchObject({ channel: "C1", user: ownerId, thread_ts: "200.1" });
     expect(told.text).toBe(`:brain: Added <${captured.url}|Sprint &lt;planning&gt;> in your context library (\`${captured.path}\`). It updates as the thread gets replies.\nNo open thread needed it.`);
@@ -403,7 +404,7 @@ describe("saving to the context library", () => {
     const brain = await brainWith({ packs: ["memory", "slack"] });
     await brain.done(() => brain.slack.method("chat.postEphemeral").length === 1);
     expect(brain.slack.method("chat.postEphemeral")[0]!.args.text).toStartWith(`:brain: Added <${join(brain.home, "dev/library/notes/sprint-planning.md")}|Sprint planning> in your context library`);
-    expect(reactionCalls(brain.slack)).toEqual(["reactions.add 200.1 eyes", "reactions.remove 200.1 eyes", "reactions.remove 200.1 brain"]);
+    expect(reactionCalls(brain.slack)).toEqual(["reactions.add 200.1 hourglass_flowing_sand", "reactions.remove 200.1 hourglass_flowing_sand", "reactions.remove 200.1 brain"]);
     expect(await brain.notes("notes/sprint-planning.md")).toBe(brain.note.trimEnd());
   });
 
@@ -429,7 +430,7 @@ describe("saving to the context library", () => {
       ":brain: Could not save this to your context library: the push to main kept failing; nothing was saved. React again to retry.",
       `:brain: Updated <${captured.url}|Sprint &lt;planning&gt;> in your context library (\`${captured.path}\`). It updates as the thread gets replies.\nNo open thread needed it.`,
     ]);
-    expect(reactionCalls(slack)).toEqual(["reactions.add 200.1 eyes", "reactions.remove 200.1 eyes", "reactions.add 200.1 eyes", "reactions.remove 200.1 eyes", "reactions.remove 200.1 brain"]);
+    expect(reactionCalls(slack)).toEqual(["reactions.add 200.1 hourglass_flowing_sand", "reactions.remove 200.1 hourglass_flowing_sand", "reactions.add 200.1 hourglass_flowing_sand", "reactions.remove 200.1 hourglass_flowing_sand", "reactions.remove 200.1 brain"]);
     expect(ran.calls.some((call) => call.argv.at(-1) !== captureScript && call.argv[0] !== "git")).toBe(false);
   });
 
@@ -1048,7 +1049,7 @@ describe("hedge slack-trigger manifest, check, and launch", () => {
     expect(manifest("Nora Example").settings.socket_mode_enabled).toBe(true);
   });
 
-  test("the shared router's Slack app is a person's own app but for its name, its events over HTTP, and reactions alone as user events", async () => {
+  test("the shared router's Slack app is a person's own app but for its name, its events over HTTP, reactions alone as user events, and user scopes that only read", async () => {
     const child = Bun.spawn([process.execPath, join(repoRoot, "slack-router", "manifest.ts"), "https://router.example"], { stdout: "pipe", stderr: "pipe" });
     const [exit, stdout] = await Promise.all([child.exited, new Response(child.stdout).text()]);
     expect(exit).toBe(0);
@@ -1058,7 +1059,7 @@ describe("hedge slack-trigger manifest, check, and launch", () => {
       ...own,
       display_information: { name: "Hedge", description: "Passes your Slack reactions and mentions to your own Hedge hub." },
       features: { bot_user: { display_name: "Hedge", always_online: false } },
-      oauth_config: { ...own.oauth_config, redirect_urls: ["https://router.example/slack/oauth/callback"] },
+      oauth_config: { ...own.oauth_config, scopes: { ...own.oauth_config.scopes, user: ["reactions:read"] }, redirect_urls: ["https://router.example/slack/oauth/callback"] },
       settings: {
         ...own.settings,
         event_subscriptions: { request_url: "https://router.example/slack/events", bot_events: own.settings.event_subscriptions.bot_events, user_events: ["reaction_added"] },
@@ -1079,6 +1080,48 @@ describe("hedge slack-trigger manifest, check, and launch", () => {
       const deps = commandDeps(temp.make("home-"), { run: processes().run, slackEmoji: () => value });
       await expect(slackTrigger(["check"], deps)).rejects.toThrow(`slack.emoji is ${JSON.stringify(value)}, not a Slack emoji name such as eye or +1. Set it with hedge set slack.emoji=<name>.`);
     }
+  });
+
+  test.each(["slack.emoji", "slack.captureEmoji"])("refuses %s set to the capture's progress reaction, so Hedge never ignores a mark the owner picked", async (key) => {
+    const slack = slackStub([]);
+    const stopped = new AbortController();
+    stopped.abort();
+    const setting = key === "slack.emoji" ? { slackEmoji: () => ":hourglass_flowing_sand:" } : { slackCaptureEmoji: () => "hourglass_flowing_sand" };
+    const deps = commandDeps(await homeWithTokens(), { run: processes().run, slackBase: slack.base, stop: stopped.signal, ...setting });
+    const refusal = `${key} is hourglass_flowing_sand, which Hedge shows on a message while it saves a capture, so it can't be a mark. Pick another emoji with hedge set ${key}=<name>.`;
+    await expect(slackTrigger(["check"], deps)).rejects.toThrow(refusal);
+    await expect(listen(deps)).rejects.toThrow(refusal);
+    expect(slack.calls).toEqual([]);
+  });
+
+  test.each(["slack.emoji", "slack.captureEmoji"])("hedge slack-trigger check exits 1 with %s set to the capture's progress reaction, before it reads the owner or a token", async (key) => {
+    const home = temp.make("home-");
+    const profile = temp.make("profile-");
+    mkdirSync(join(home, ".config/hedge"), { recursive: true });
+    writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "linux", profileDir: profile }));
+    writeFileSync(join(profile, "hedge.json"), JSON.stringify({ schema: 1, engine: { repo: "example/engine", ref: "main", channel: "track" }, sources: [], packs: ["slack"], plan: "claude", settings: { "slack.userId": ownerId, [key]: "hourglass_flowing_sand" }, workflows: { "slack-thread": true } }));
+    const failed: string[] = [];
+    const code = await main(["slack-trigger", "check"], { home, engineRoot: repoRoot, platform: "linux", env: {}, print: () => {}, fail: (line) => failed.push(line), run: async () => 0 });
+    expect({ code, failed }).toEqual({ code: 1, failed: [`hedge: ${key} is hourglass_flowing_sand, which Hedge shows on a message while it saves a capture, so it can't be a mark. Pick another emoji with hedge set ${key}=<name>.`] });
+  });
+
+  test("without a capture handler, a slack.captureEmoji that is not an emoji name passes check and lets a mark start a thread; with one, check refuses it", async () => {
+    const t3 = await t3Server();
+    const slack = slackStub([{ user: "U0OTHER", ts: "100.1", text: "checkout is broken" }]);
+    const home = await homeWithTokens();
+    const stop = new AbortController();
+    const deps = commandDeps(home, { slackBase: slack.base, stop: stop.signal, run: processes().run, threads: t3Threads(models, { home: t3.home }), slackCaptureEmoji: () => "two words" });
+    expect(await slackTrigger(["check"], deps)).toBe(0);
+    const running = listen(deps);
+    await slack.connected();
+    slack.send({ type: "reaction_added", user: ownerId, reaction: "t3code", item: { type: "message", channel: "C1", ts: "100.1" } });
+    await slack.until(() => slack.method("chat.postEphemeral").length === 1);
+    stop.abort();
+    await running;
+    expect(t3.rpcCalls.filter((call) => call.tag === "orchestration.launchThread").map((call) => (call.payload as Record<string, unknown>).title)).toEqual(["Slack: checkout is broken"]);
+
+    const capturing = { ...deps, env: { ...deps.env, HEDGE_HANDLERS: JSON.stringify({ "slack-capture": "/opt/context/slack-capture.ts" }) } };
+    await expect(slackTrigger(["check"], capturing)).rejects.toThrow('slack.captureEmoji is "two words", not a Slack emoji name such as eye or +1. Set it with hedge set slack.captureEmoji=<name>.');
   });
 
   test("refuses a member ID that is not one", async () => {
@@ -1340,14 +1383,14 @@ describe("the switch from the own app to the shared source", () => {
       return deps.printed;
     };
     const captured: string[] = [];
-    const source = await sharedSource({
-      owner: { ...owner, captureEmoji: "brain" }, botId, statePath: statePath(home), now: () => now, log: () => {},
+    const source = sharedSource({
+      owner: { ...owner, captureEmoji: "brain" }, paired: { team: "T0TEAM", user: owner.slackUserId, botId }, statePath: statePath(home), now: () => now, log: () => {},
       slack: slackApi(userToken, slack.base, async () => {}),
       launch: launchHere(t3Threads(models, { home: t3.home }), () => ({ critical: false, message: "" })),
       capture: async (input) => (captured.push(input.source), note),
     });
     const admit = async (event: Record<string, unknown>) => {
-      const admitted = await source.admit(event);
+      const admitted = await source.admit(event, granted);
       if (admitted.outcome === "accepted") await admitted.work;
       return admitted.outcome;
     };
@@ -1356,8 +1399,8 @@ describe("the switch from the own app to the shared source", () => {
       const other = startSlackStub(thread, auth);
       stops.push(other.stop);
       const logged: string[] = [];
-      const repaired = await sharedSource({
-        owner: { ...owner, captureEmoji: "brain" }, botId, statePath: statePath(home), now: () => now, log: (line) => logged.push(line),
+      const repaired = sharedSource({
+        owner: { ...owner, captureEmoji: "brain" }, paired: { team: "T0TEAM", user: auth, botId }, statePath: statePath(home), now: () => now, log: (line) => logged.push(line),
         slack: slackApi(userToken, other.base, async () => {}),
         launch: launchHere(t3Threads(models, { home: t3.home }), () => ({ critical: false, message: "" })),
         capture: async (input) => (captured.push(input.source), note),
@@ -1373,10 +1416,22 @@ describe("the switch from the own app to the shared source", () => {
 
     const whileQueued = await admit(reaction("t3code", "400.2"));
     await listenIn("on", 100, (minute) => minute(), () => slack.method("reactions.add").length === 1);
+    await slackApi(userToken, slack.base, async () => {})("reactions.remove", { channel: "C1", timestamp: "400.2", name: "eyes" });
     const afterStart = await admit(reaction("t3code", "400.2"));
 
     expect([whileQueued, afterStart]).toEqual(["duplicate", "duplicate"]);
     expect(t3.threads.map((thread) => thread.title)).toEqual(["Slack: why?"]);
+  });
+
+  test("after the shared source started a mark, the own app's Socket Mode copy of it starts nothing once the hub is back in off", async () => {
+    const { t3, slack, listenIn, admit } = await cutover([{ user: ownerId, ts: "400.2", text: "the deploy is stuck", reactions: [{ name: "t3code", users: [ownerId] }] }]);
+    const shared = await admit(reaction("t3code", "400.2"));
+    let ownCopy = "";
+    const printed = await listenIn("off", 100, () => (ownCopy = slack.send(reaction("t3code", "400.2"))), () => slack.acked.includes(ownCopy));
+
+    expect(shared).toBe("accepted");
+    expect(t3.threads.map((thread) => thread.title)).toEqual(["Slack: the deploy is stuck"]);
+    expect(printed.filter((line) => line.includes(": started "))).toEqual([]);
   });
 
   test("still captures a message whose task the own app queued or started over Socket Mode before the switch", async () => {
@@ -1503,17 +1558,20 @@ describe("the switch from the own app to the shared source", () => {
     await rig.listenIn("off", 100, () => rig.slack.send(asked("400.2")), () => rig.slack.method("chat.postEphemeral").length === 1);
     writeFileSync(statePath(home), stopped);
     rig.later(86_400_000 + 60_000);
+    await slackApi(userToken, rig.slack.base, async () => {})("reactions.remove", { channel: "C1", timestamp: "400.2", name: "eyes" });
 
     expect(await rig.admit(reaction("t3code", "400.2"))).toBe("duplicate");
     expect(rig.t3.threads).toHaveLength(1);
   });
 
-  test("starts a fresh mark on a message the own app started more than 31 days ago", async () => {
+  test("starts a fresh mark on a message the own app started more than 31 days ago, once the owner removed the :eyes: from that start", async () => {
     const { t3, slack, listenIn, admit, later } = await cutover([{ user: ownerId, ts: "400.2", text: "why? :t3code:", reactions: [{ name: "t3code", users: [ownerId] }] }]);
     await listenIn("off", 100, () => slack.send(asked("400.2")), () => slack.method("chat.postEphemeral").length === 1);
     later(32 * 86_400_000);
+    const whileEyes = await admit(reaction("t3code", "400.2"));
+    await slackApi(userToken, slack.base, async () => {})("reactions.remove", { channel: "C1", timestamp: "400.2", name: "eyes" });
 
-    expect(await admit(reaction("t3code", "400.2"))).toBe("accepted");
+    expect([whileEyes, await admit(reaction("t3code", "400.2"))]).toEqual(["rejected", "accepted"]);
     expect(t3.threads).toHaveLength(2);
   });
 });

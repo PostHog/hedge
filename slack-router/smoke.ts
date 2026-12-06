@@ -12,7 +12,6 @@ const settings = {
   SLACK_CLIENT_ID: "1234.5678",
   SLACK_CLIENT_SECRET: crypto.randomUUID(),
   SLACK_REDIRECT_URI: "https://router.example/slack/oauth/callback",
-  SLACK_USER_SCOPES: "reactions:read",
   HEDGE_ROUTER_CREDENTIAL_KEY: `${crypto.randomUUID()}${crypto.randomUUID()}`,
   HEDGE_ROUTER_ALLOWED_TEAM: "T0000000001",
   HEDGE_ROUTER_ALLOWED_USERS: "U0000000001",
@@ -39,7 +38,7 @@ async function listeningLine(container: string) {
   return text.split("\n")[0] ?? "";
 }
 
-const runtimeModules = ["counts.ts", "credential.ts", "events.ts", "hub-connection.ts", "main.ts", "pairing.ts", "router.ts", "routes.ts", "seal.ts", "slack-signature.ts", "source-limit.ts", "wire.ts", "words.ts"];
+const runtimeModules = ["counts.ts", "credential.ts", "events.ts", "hub-connection.ts", "main.ts", "pairing.ts", "router.ts", "routes.ts", "scopes.ts", "seal.ts", "slack-signature.ts", "source-limit.ts", "wire.ts", "words.ts"];
 
 const environment = Object.keys(settings).flatMap((name) => ["--env", name]);
 const container = await docker("run", "--detach", "--publish", "127.0.0.1::8080", ...environment, image);

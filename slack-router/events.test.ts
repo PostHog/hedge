@@ -125,7 +125,7 @@ describe("routing Slack's events to hubs", () => {
 });
 
 describe("starting the router", () => {
-  const slackApp = { clientId: "1234.5678", clientSecret: ["test", "client", "secret"].join("-"), redirectUri: "https://router.example/slack/oauth/callback", userScopes: ["reactions:read"] };
+  const slackApp = { clientId: "1234.5678", clientSecret: ["test", "client", "secret"].join("-"), redirectUri: "https://router.example/slack/oauth/callback" };
   const allow = { team: "T0000000001", users: ["U0000000001"] };
   type Overrides = Partial<{ signingSecret: string; credentialKey: string }>;
   const options = (overrides: Overrides) => {

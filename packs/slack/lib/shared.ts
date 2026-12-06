@@ -1,4 +1,4 @@
-import { confirmed, markOf, type Marked, type Paired } from "./marker.ts";
+import { ackEmoji, confirmed, markOf, type Marked, type Paired } from "./marker.ts";
 import type { SlackApi } from "./slack.ts";
 import { admitTrigger, handleTrigger, keyOf, recordOnce, retryPending, syncFollowed, type Owner, type Trigger, type TriggerDeps } from "./trigger.ts";
 
@@ -15,17 +15,20 @@ function sourceOwner({ captureEmoji, ...owner }: Owner, paired: Paired, captures
   return { ...owner, slackUserId: paired.user, ...(captures ? { captureEmoji } : {}) };
 }
 
-export async function sharedSource({ botId, ...deps }: TriggerDeps & { botId: string }) {
-  const paired = await pairing(deps.slack, botId);
+export function sharedSource({ paired, ...deps }: TriggerDeps & { paired: Paired }) {
   const trigger: TriggerDeps = { ...deps, paired, owner: sourceOwner(deps.owner, paired, !!deps.capture) };
   return {
     trigger,
-    async admit(event: Record<string, unknown>): Promise<Admission> {
+    async admit(event: Record<string, unknown>, claim: () => Promise<boolean>): Promise<Admission> {
       const found = markOf(event, trigger.owner, paired, trigger.now());
       if (!found) return { outcome: "ignored" };
+      const at = `${found.channel}:${found.ts}`;
       const shown = await confirmed(found, trigger.owner, paired, trigger.slack);
-      if (!shown) return { outcome: "rejected" };
-      const marked = { ...shown, ...found };
+      if (!shown) return trigger.log(`${at}: starts nothing: Slack does not show the owner's ${markName(found)} there`), { outcome: "rejected" };
+      const { acked, ...kept } = shown;
+      if (acked && kept.kind !== "capture") return trigger.log(`${at}: starts nothing: Slack shows the owner's :${ackEmoji}: from an earlier start there`), { outcome: "rejected" };
+      if (!(await claim())) return trigger.log(`${at}: starts nothing: the router did not confirm that this connection holds the mark`), { outcome: "rejected" };
+      const marked = { ...kept, ...found };
       if (!admitTrigger(marked, trigger)) return { outcome: "duplicate" };
       return { outcome: "accepted", work: handleTrigger(marked, trigger) };
     },
@@ -34,6 +37,7 @@ export async function sharedSource({ botId, ...deps }: TriggerDeps & { botId: st
   };
 }
 
+const markName = ({ mark }: Marked) => (mark.marker === "reaction" ? `:${mark.emoji}:` : "mention");
 const rememberedDeliveries = 10_000;
 const deliveryOf = ({ channel, ts, mark }: Marked) => `${channel}:${ts}:${mark.at}:${mark.marker === "reaction" ? mark.emoji : "mention"}`;
 const wouldStart: Record<Trigger["kind"], string> = { message: "a thread with this task", reaction: "a thread to find the cause", capture: "a capture" };
@@ -56,9 +60,9 @@ export async function shadowSource({ botId, owner, slack, log, now, statePath, c
       ended?.throwIfAborted();
       if (delivered.has(delivery)) return { outcome: "duplicate" };
       if (!shown) {
-        const { channel, ts, mark } = found;
+        const { channel, ts } = found;
         remember(delivery);
-        log(`${channel}:${ts}: would start nothing: Slack does not show the owner's ${mark.marker === "reaction" ? `:${mark.emoji}:` : "mention"} there`);
+        log(`${channel}:${ts}: would start nothing: Slack does not show the owner's ${markName(found)} there`);
         return { outcome: "rejected" };
       }
       const marked = { ...shown, ...found };

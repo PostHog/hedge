@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { Claim, Launch } from "./launch.ts";
-import { ackEmoji, confirmed, seenOf, withoutSkinTone, type Confirmed, type Mark, type Marked, type Paired } from "./marker.ts";
+import { ackEmoji, capturingEmoji, confirmed, seenOf, withoutSkinTone, type Confirmed, type Mark, type Marked, type Paired } from "./marker.ts";
 import type { SlackApi } from "./slack.ts";
 
 const day = 86_400_000;
@@ -93,6 +93,10 @@ function ownAppHolds(state: State, { channel, ts, kind }: Trigger, now: number):
   return kind !== "capture" && recent(state.handled[`${channel}:${ts}`], now);
 }
 
+function sharedHolds(state: State, { channel, ts }: Trigger, now: number): boolean {
+  return (["message", "reaction"] as const).some((kind) => state.pending[`${channel}:${ts}:${kind}`] || recent(state.handled[`${channel}:${ts}:${kind}`], now));
+}
+
 export function admitTrigger(trigger: Marked & Confirmed, deps: TriggerDeps): boolean {
   const key = markKeyOf(trigger);
   const now = deps.now();
@@ -122,7 +126,7 @@ export async function handleTrigger(trigger: Trigger, deps: TriggerDeps): Promis
     if (answer) await reply(trigger, key, answer.thread, deps, answer.text);
     return;
   }
-  if (recent(readState(deps.statePath).handled[key], deps.now()) || inFlight.has(key)) return;
+  if (recent(readState(deps.statePath).handled[key], deps.now()) || inFlight.has(key) || (!trigger.mark && sharedHolds(readState(deps.statePath), trigger, deps.now()))) return;
   inFlight.add(key);
   try {
     const pending = updateState(deps.statePath, (state) => (state.pending[key] ??= { trigger, since: deps.now(), commandId: randomUUID() }));
@@ -277,7 +281,7 @@ async function saveToContext(trigger: Trigger, key: string, capture: Capture, de
   const react = (method: "reactions.add" | "reactions.remove", name: string) =>
     deps.slack(method, { channel: trigger.channel, timestamp: trigger.ts, name }).catch((error) => deps.log(`${key}: ${method} :${name}: failed: ${error}`));
   updateState(deps.statePath, (state) => void (state.pending[key] ??= { trigger, since: deps.now(), commandId: randomUUID() }));
-  await react("reactions.add", ackEmoji);
+  await react("reactions.add", capturingEmoji);
   let thread: string | undefined;
   try {
     const first = (await deps.slack("conversations.replies", { channel: trigger.channel, ts: trigger.ts, limit: "1" })).messages?.[0] as Message | undefined;
@@ -285,7 +289,7 @@ async function saveToContext(trigger: Trigger, key: string, capture: Capture, de
     thread = first.thread_ts;
     const threadTs = first.thread_ts ?? first.ts;
     const saved = await captureThread(trigger.channel, threadTs, capture, deps, "plan", trigger);
-    await react("reactions.remove", ackEmoji);
+    await react("reactions.remove", capturingEmoji);
     await react("reactions.remove", emoji);
     const wispr = saved.wispr === "pending" ? " Its Wispr notes are not ready yet, so it looks again in 30 minutes." : hasWispr(saved) ? " It includes the meeting's Wispr notes." : "";
     const shared = await shareSaved(trigger.channel, threadTs, saved, deps);
@@ -293,12 +297,12 @@ async function saveToContext(trigger: Trigger, key: string, capture: Capture, de
   } catch (error) {
     if (error instanceof MarkUnconfirmed) {
       if (error.gone) updateState(deps.statePath, (state) => void (state.pending[key]?.trigger.mark?.at === trigger.mark?.at && delete state.pending[key]));
-      await react("reactions.remove", ackEmoji);
+      await react("reactions.remove", capturingEmoji);
       return void deps.log(`${key}: ${error.message}, so ${error.gone ? "it saves nothing" : "it waits for the next check of the mark"}`);
     }
     deps.log(`${key}: capture failed: ${(error as Error).message}`);
     updateState(deps.statePath, (state) => void (state.pending[key]?.trigger.mark?.at === trigger.mark?.at && delete state.pending[key]));
-    await react("reactions.remove", ackEmoji);
+    await react("reactions.remove", capturingEmoji);
     return { thread, text: `:${emoji}: Could not save this to your context library: ${slackText((error as Error).message)}. React again to retry.` };
   }
 }

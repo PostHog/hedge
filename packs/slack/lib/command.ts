@@ -5,7 +5,9 @@ import { optionalStringSetting } from "../../base/lib/settings.ts";
 import { isKeptForBoxes, isNodeName } from "../../../src/hub/names.ts";
 import type { Secrets, Threads } from "../../../src/sdk/index.ts";
 import { launchHere, launchOnBox, launchOnNodes, spawnRun, type Launch, type LaunchRequest, type Run } from "./launch.ts";
-import { manifest, manifestLink, serve, slackApi, slackApiBase, slackApp, type Sleep } from "./slack.ts";
+import { isSharedUserScopeSet, sharedUserScopes } from "../../../slack-router/scopes.ts";
+import { capturingEmoji } from "./marker.ts";
+import { authTest, manifest, manifestLink, serve, slackApi, slackApiBase, slackApp, type Sleep } from "./slack.ts";
 import { Interrupted, secretReader, type ReadSecret, type SecretReader } from "./secret.ts";
 import { mentionPager, pagerSettingsProblem, type Page, type Pager, type PagerSettings } from "./pager.ts";
 import { followMinutes, handleTrigger, retryPending, syncFollowed, takeTurn, triggerOf, unownedFollows, type Capture, type Owner, type Share, type Shared, type TriggerDeps } from "./trigger.ts";
@@ -65,16 +67,25 @@ export function everyOn(sleep: Sleep): Every {
 export async function ownerOf(deps: Pick<SlackCommandDeps, "slackUserId" | "slackEmoji">, run: Run): Promise<Owner> {
   const slackUserId = deps.slackUserId();
   if (!memberId.test(slackUserId)) throw new Error(`slack.userId is ${JSON.stringify(slackUserId)}, not a Slack member ID such as U012ABCDEF. Set it with hedge set slack.userId=<your member ID>.`);
+  const emoji = emojiName(deps.slackEmoji());
   const name = (await run(["git", "config", "--get", "user.name"])).stdout.trim();
   if (!name) throw new Error("Git has no user.name, which names your Slack app. Run hedge apply after gh auth login, so Hedge sets your Git identity.");
-  return { name, slackUserId, emoji: emojiName(deps.slackEmoji()) };
+  return { name, slackUserId, emoji };
+}
+
+function notReserved(value: string, key: string): string {
+  const name = value.trim().replace(/^:(.*):$/, "$1");
+  if (name === capturingEmoji) throw new Error(`${key} is ${name}, which Hedge shows on a message while it saves a capture, so it can't be a mark. Pick another emoji with hedge set ${key}=<name>.`);
+  return name;
 }
 
 function emojiName(value: string, key = "slack.emoji"): string {
-  const name = value.trim().replace(/^:(.*):$/, "$1");
+  const name = notReserved(value, key);
   if (!emojiNamePattern.test(name)) throw new Error(`${key} is ${JSON.stringify(value)}, not a Slack emoji name such as eye or +1. Set it with hedge set ${key}=<name>.`);
   return name;
 }
+
+const captureEmojiOf = (deps: SlackCommandDeps, capturing: boolean) => (capturing ? emojiName : notReserved)(deps.slackCaptureEmoji?.() ?? "brain", "slack.captureEmoji");
 
 const roomHere = (deps: SlackCommandDeps) => startRoom(deps.home, deps.env, deps.freeBytes ?? freeBytes);
 
@@ -100,6 +111,7 @@ export async function slackTrigger(args: string[], deps: SlackCommandDeps): Prom
   const run = deps.run ?? spawnRun;
   if (mode === "launch") return launchFromStdin(deps);
   if (mode === "pair") return pairSharedApp(deps);
+  if (mode === "check") captureEmojiOf(deps, !!captureHandler(deps.env, run));
   const owner = await ownerOf(deps, run);
   if (mode === "manifest") {
     deps.print(`Create the app: ${manifestLink(owner.name)}\n\n${JSON.stringify(manifest(owner.name), null, 2)}`);
@@ -147,7 +159,8 @@ export async function listen(deps: SlackCommandDeps & { sharedSource: unknown })
   const ownAppTriggers = mode !== "on";
   const handler = captureHandler(deps.env, run);
   const capture = handler?.capture;
-  const owner = { ...(await ownerOf(deps, run)), ...(capture ? { captureEmoji: emojiName(deps.slackCaptureEmoji?.() ?? "brain", "slack.captureEmoji") } : {}) };
+  const captureEmoji = captureEmojiOf(deps, !!capture);
+  const owner = { ...(await ownerOf(deps, run)), ...(capture ? { captureEmoji } : {}) };
   const now = deps.now ?? Date.now;
   const log = (line: string) => deps.print(`${new Date(now()).toISOString()} ${line}`);
   const saved = await deps.secrets.read(appSecret);
@@ -164,7 +177,7 @@ export async function listen(deps: SlackCommandDeps & { sharedSource: unknown })
     const tracked = work.catch(failed).finally(() => active.delete(tracked));
     active.add(tracked);
   };
-  const shared = mode === "off" ? undefined : await sharedLink({ mode, secrets: deps.secrets, env: deps.env, stateDir: deps.stateDir, slackBase: deps.slackBase, sleep: deps.sleep, every: deps.every, trigger, stop });
+  const shared = mode === "off" ? undefined : await sharedLink({ mode, secrets: deps.secrets, env: deps.env, stateDir: deps.stateDir, slackBase: deps.slackBase, sleep: deps.sleep, every: deps.every, trigger, track, stop });
   let minutes = 0;
   const minute = async () => {
     if (stop.aborted) return;
@@ -177,7 +190,9 @@ export async function listen(deps: SlackCommandDeps & { sharedSource: unknown })
       return replaced.abort();
     }
     if (pager) track(pager.check(), (error) => log(`mention pager: check failed: ${error}`));
-    if (ownAppTriggers && ++minutes % followMinutes === 0) track(syncFollowed(trigger), (error) => log(`saved thread sync failed: ${error}`));
+    minutes += 1;
+    if (ownAppTriggers && minutes % followMinutes === 0) track(syncFollowed(trigger), (error) => log(`saved thread sync failed: ${error}`));
+    shared?.minute(minutes);
     await retryPending(trigger);
   };
   const stopMinutes = deps.every(() => track(minute(), (error) => log(`retry failed: ${error}`)), 60_000);
@@ -211,10 +226,12 @@ async function pairSharedApp(deps: SlackCommandDeps): Promise<number> {
   say(`Hedge pairs this hub with the shared Slack app at ${router.origin}, so the app passes your Slack marks to it.`);
   try {
     const paired = await pairWithRouter({ router, label: hostname(), say, readCode: reader.read });
-    const shown = await slackApi(paired.userToken, deps.slackBase ?? slackApiBase, deps.sleep)("auth.test", {}).catch((error: Error) => error);
-    if (shown instanceof Error || shown.ok !== true) return say(`Slack did not confirm the token from the sign-in. ${notSaved}`), 1;
-    if (shown.team_id !== paired.team || shown.user_id !== paired.user) return say(`Slack did not confirm that the token belongs to ${paired.user} in ${paired.team}. ${notSaved}`), 1;
-    await deps.secrets.write(sharedSecret, `${JSON.stringify({ router: router.origin, ...paired }, null, 2)}\n`);
+    const shown = await authTest(paired.userToken, deps.slackBase ?? slackApiBase, deps.sleep).catch((error: Error) => error);
+    if (shown instanceof Error || shown.answer.ok !== true) return say(`Slack did not confirm the token from the sign-in. ${notSaved}`), 1;
+    if (shown.answer.team_id !== paired.team || shown.answer.user_id !== paired.user) return say(`Slack did not confirm that the token belongs to ${paired.user} in ${paired.team}. ${notSaved}`), 1;
+    const writes = shown.scopes?.filter((scope) => !sharedUserScopes.includes(scope)) ?? [];
+    if (writes.length || !isSharedUserScopeSet(shown.scopes)) return say(`${writes.length ? `Slack lets the shared app also use ${writes.join(", ")} as you` : "Slack did not say that the shared app may read your reactions and nothing more"}. Hedge pairs only with a shared app that just reads, because one that can post or react as you could fake your marks. Remove the app from your Slack apps and have the router updated first. ${notSaved}`), 1;
+    await deps.secrets.write(sharedSecret, `${JSON.stringify({ router: router.origin, ...paired, scopes: shown.scopes }, null, 2)}\n`);
     say(`Paired with ${paired.user} in ${paired.team}. Saved the shared app's token where only you can read it.`);
     return 0;
   } catch (error) {

@@ -5,7 +5,6 @@ const names = {
   clientId: "SLACK_CLIENT_ID",
   clientSecret: "SLACK_CLIENT_SECRET",
   redirectUri: "SLACK_REDIRECT_URI",
-  userScopes: "SLACK_USER_SCOPES",
   credentialKey: "HEDGE_ROUTER_CREDENTIAL_KEY",
   allowedTeam: "HEDGE_ROUTER_ALLOWED_TEAM",
   allowedUsers: "HEDGE_ROUTER_ALLOWED_USERS",
@@ -20,9 +19,8 @@ function readSettings(env: Env) {
   const missing = Object.values(names).filter((name) => !env[name]?.trim());
   if (missing.length > 0) return { problem: `missing: ${missing.join(", ")}` };
   const value = (key: keyof typeof names) => (env[names[key]] ?? "").trim();
-  const list = (key: "userScopes" | "allowedUsers") => value(key).split(",").map((entry) => entry.trim());
-  const emptyList = (["userScopes", "allowedUsers"] as const).find((key) => list(key).includes(""));
-  if (emptyList) return { problem: `${names[emptyList]} has an empty entry` };
+  const allowedUsers = value("allowedUsers").split(",").map((entry) => entry.trim());
+  if (allowedUsers.includes("")) return { problem: `${names.allowedUsers} has an empty entry` };
   if (value("credentialKey").length < minimumCredentialKeyLength) return { problem: `${names.credentialKey} needs at least ${minimumCredentialKeyLength} characters` };
   if (!isHttpsUrl(value("redirectUri"))) return { problem: `${names.redirectUri} must be an https URL` };
   const port = Number(env.PORT?.trim() || 8080);
@@ -33,8 +31,8 @@ function readSettings(env: Env) {
     settings: {
       signingSecret: value("signingSecret"),
       credentialKey: value("credentialKey"),
-      slackApp: { clientId: value("clientId"), clientSecret: value("clientSecret"), redirectUri: value("redirectUri"), userScopes: list("userScopes") },
-      allow: { team: value("allowedTeam"), users: list("allowedUsers") },
+      slackApp: { clientId: value("clientId"), clientSecret: value("clientSecret"), redirectUri: value("redirectUri") },
+      allow: { team: value("allowedTeam"), users: allowedUsers },
       hostname: env.HOST?.trim() || "0.0.0.0",
       clientAddressHeader,
       port,

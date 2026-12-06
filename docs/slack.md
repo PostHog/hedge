@@ -8,6 +8,10 @@ The Slack pack starts a T3 thread from Slack in three ways:
 - your own reaction with your trigger emoji to any message, which asks the
   thread to find the cause of the problem in that message and propose the fix.
 
+With the shared Slack app in `on`, a mention of the shared app and your
+reaction count, and a message with the trigger emoji does not: see
+[Let the shared Slack app start your threads](#let-the-shared-slack-app-start-your-threads).
+
 The trigger emoji is `:t3code:` by default. Only your own Slack member ID, the
 setting `slack.userId`, counts. A message or reaction from anyone else starts
 nothing.
@@ -220,8 +224,8 @@ work in every channel you are in, without the app.
 ## Pair the hub with the shared Slack app
 
 A shared Hedge Slack app passes your Slack marks to your hub through a
-router. So far the hub only tries it in shadow, next to your own app: the
-trigger and the mention pager still need your own app.
+router. Try it in shadow first, next to your own app, then let it start your
+threads with `on`. The trigger and the mention pager still need your own app.
 
 Set the router's address, then pair on the hub. `pair` runs only on the hub,
 where the trigger runs, and refuses on any other machine. Put your router's address in
@@ -245,9 +249,15 @@ own app.
    ends when the sign-in's time runs out, and never before the link's 10
    minutes.
 
-The router seals your Slack user token to a key that only this hub holds.
-Hedge opens it, checks with Slack that it belongs to the person and workspace
-the router named, and only then saves it. It saves the token, the hub's
+Before it shows the link, Hedge checks that the link asks Slack only for
+`reactions:read`, which lets the shared app read your reactions and the
+messages they are on. The router seals your Slack user token to a key that
+only this hub holds. Hedge opens it, checks with Slack that it belongs to the
+person and workspace the router named and that `reactions:read` is all it
+may do, and only then saves it. A
+token that can post or react as you could fake your marks, so Hedge saves
+none: then remove the app from your Slack apps, and ask the router's operator
+to update the router. It saves the token, the scopes Slack named, the hub's
 credential for the router, and the hub's signing key in
 `~/.config/hedge/secrets/slack/shared`, readable only by you, apart from your
 own app's tokens. When a check fails, or you stop, it saves nothing.
@@ -300,9 +310,10 @@ acks each mark once it logged the mark, or once Slack showed it is not
 yours. When a check fails before that, for example because Slack did not
 answer, the trigger does not ack it, connects again, and the router passes
 the mark again. The router keeps a mark it did not get an ack for 10 minutes,
-and at most 200 of them. The trigger connects again after 1 second, and
-waits twice as long after each connection that fails or drops, up to 5
-minutes. It goes back to 1 second only after a connection stayed up for 30
+and at most 200 of them. The trigger connects again after 0.5 to 1 second,
+and doubles that wait after each connection that fails or drops, up to 2.5 to
+5 minutes. The random part keeps many hubs from connecting at the same moment.
+It goes back to the shortest wait only after a connection stayed up for 30
 seconds. It also connects again when the router is quiet for 2 minutes, when
 a mark's check takes 2 minutes, or when the marks that wait for their check
 are more than 1,000 or hold more than 16 MiB. It saves the credential the
@@ -318,7 +329,59 @@ Slack account took over. Your own app keeps running.
 Run `hedge slack-trigger pair` on the hub to pair it again; the trigger
 starts again with the new pairing within a minute.
 
-`hedge set slack.sharedSource=on`, where the shared app starts your threads,
-does not work yet: this Hedge version logs that it connects only in shadow,
-and in `on` neither app starts your threads. Set it back to `shadow` or
-`off`.
+## Let the shared Slack app start your threads
+
+Once the shadow log shows what you expect, turn it on:
+
+```sh
+hedge set slack.sharedSource=on
+```
+
+In `on`, the shared app passes your marks, and your own app only feeds the
+mention pager. Two marks count in `on`: your reaction with your trigger emoji
+or capture emoji, and your message that mentions the shared app. A message
+with the trigger emoji in its text does not count.
+
+For each mark, the trigger checks in Slack with your own app's token that you
+made it. The shared app can only read your reactions and the messages they
+are on: a router that could
+post or react as you could fake your marks, so `hedge slack-trigger pair`
+refuses a shared app that can do more. `on` takes no marks from a pairing
+that Hedge saved before it checked this: remove the shared app from your
+Slack apps, then run `hedge slack-trigger pair` again.
+
+A mark of a task starts nothing when Slack shows your `:eyes:` on the
+message: the trigger puts it there when a thread starts, so the router cannot
+start an old task again. A capture shows `:hourglass_flowing_sand:` while it
+runs, not `:eyes:`. To start a thread from that message again, remove your
+`:eyes:` and mark it again. The hub that started it remembers the start for
+31 days, so within that time it starts nothing from the message, also after
+you removed `:eyes:`.
+
+Then the trigger claims the mark from the router. The router grants the claim
+only to the hub that holds your route, and then passes that mark to no other
+hub, so a mark starts on one hub, also while another pairing takes over. The
+trigger starts it as your own app does, and Slack's replies come from your own
+app. It retries a failed start every minute for a day, and follows saved
+threads every 10 minutes. It goes on with these after another pairing took
+over, because the router passed those marks to no other hub. In `shadow` it
+still retries the marks it claimed in `on`; in `off` it does not.
+After a switch to `off`, your own app starts nothing from a message whose
+claimed start is still waiting. That lasts a day, until the trigger gives the
+start up. When T3 may have started it, the trigger then keeps the message for
+31 more days. Switch to `shadow` to let the retries go on.
+
+Turn `on` on every hub that runs your own app. A hub in `shadow` or `off` still
+starts threads from your own app, so a mark can start on both hubs.
+
+`on` needs a router that grants claims. With an older router, the trigger
+logs that the router is too old and starts nothing from it: set `shadow`
+until the router is updated.
+
+A mark starts nothing when it waited in the router while the router
+restarted: mark the message again. When the connection drops after the
+router granted a claim, the trigger may or may not have saved the mark.
+Read the trigger's log before you mark the message again: when it says
+`launch failed`, the trigger retries the mark, and a new mark can start a
+second thread. Set `slack.sharedSource` back to `shadow` or `off` to let
+your own app start your threads again.

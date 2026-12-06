@@ -11,14 +11,12 @@ function pagerSettings(ctx: Context, pager?: PagerHandles) {
   return { pager: { timeZone: ctx.get(pager.timeZone), from: ctx.get(pager.from), until: ctx.get(pager.until), ignoredUsers: words(ctx.get(pager.ignoredUsers)), ignoredChannels: words(ctx.get(pager.ignoredChannels)).map((name) => name.replace(/^#/, "")), githubLogin: ctx.get(pager.githubLogin).trim(), githubRepo: ctx.get(pager.githubRepo).trim() } };
 }
 
-type ServiceHandles = { captureEmoji: Setting<string>; pager: PagerHandles };
-
-async function commandDeps(ctx: Context, userId: Setting<string>, emoji: Setting<string>, service?: ServiceHandles) {
+async function commandDeps(ctx: Context, userId: Setting<string>, emoji: Setting<string>, captureEmoji: Setting<string>, pager?: PagerHandles) {
   const { everyOn } = await import("./lib/command.ts");
   return {
-    ...pagerSettings(ctx, service?.pager),
+    ...pagerSettings(ctx, pager),
     env: process.env, home: homedir(), slackUserId: () => ctx.get(userId), slackEmoji: () => ctx.get(emoji),
-    ...(service ? { slackCaptureEmoji: () => ctx.get(service.captureEmoji) } : {}), secrets: ctx.secrets, stateDir: ctx.stateDir, threads: ctx.threads,
+    slackCaptureEmoji: () => ctx.get(captureEmoji), secrets: ctx.secrets, stateDir: ctx.stateDir, threads: ctx.threads,
     print: ctx.print, now: ctx.now, sleep: ctx.sleep, every: everyOn(ctx.sleep), readStdin: () => Bun.stdin.text(), onHub: ctx.onHub,
   };
 }
@@ -77,7 +75,7 @@ export default {
       type: "string",
       optional: true,
       ask: "never",
-      question: "What is the shared Hedge Slack app's Slack member ID, such as U012ABCDEF? A mention of the shared app starts a thread only when it names this ID.",
+      question: "What is the shared Hedge Slack app's Slack member ID, such as U012ABCDEF? A mention of the shared app counts only when it names this ID.",
     });
     const threads = hedge.workflow({
       id: "slack-thread",
@@ -152,13 +150,13 @@ export default {
     hedge.command("slack-trigger", {
       summary: "Set up or check your Slack app",
       subcommands: ["manifest", "setup", "pair", "check", "launch"],
-      run: async (args, ctx) => (await import("./lib/command.ts")).slackTrigger(args, await commandDeps(ctx, userId, emoji)),
+      run: async (args, ctx) => (await import("./lib/command.ts")).slackTrigger(args, await commandDeps(ctx, userId, emoji, captureEmoji)),
     });
     hedge.service({
       ...hub,
       after: app,
       id: "slack-trigger",
-      run: async (ctx) => (await import("./lib/command.ts")).listen({ ...(await commandDeps(ctx, userId, emoji, { captureEmoji, pager })), sharedSource: ctx.get(sharedSource) }),
+      run: async (ctx) => (await import("./lib/command.ts")).listen({ ...(await commandDeps(ctx, userId, emoji, captureEmoji, pager)), sharedSource: ctx.get(sharedSource) }),
     });
   },
 } satisfies Pack;

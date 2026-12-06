@@ -7,16 +7,18 @@ export type HubToRouter =
   | { type: "hello"; register: HubRegistration }
   | { type: "proof"; signature: string }
   | { type: "code"; code: string }
-  | { type: "ack"; id: string };
+  | { type: "ack"; id: string }
+  | { type: "claim"; id: string };
 
 export type RouterToHub =
   | { type: "challenge"; nonce: string }
   | { type: "registered"; signInUrl: string; expiresAt: string }
   | { type: "code-refused"; triesLeft: number }
   | { type: "paired"; team: string; user: string; token: SealedToken; credential: string }
-  | { type: "ready" }
+  | { type: "ready"; claims?: true }
   | { type: "renewed"; credential: string }
   | { type: "event"; id: string; team: string; event: Record<string, unknown> }
+  | { type: "claimed"; id: string; granted: boolean }
   | { type: "re-pair" }
   | { type: "superseded" };
 
@@ -52,5 +54,6 @@ export function parseHubFrame(text: string): HubToRouter | undefined {
   if (frame.type === "proof" && isText(frame.signature)) return { type: "proof", signature: frame.signature };
   if (frame.type === "code" && typeof frame.code === "string" && frame.code.length <= 200) return { type: "code", code: frame.code };
   if (frame.type === "ack" && isText(frame.id, 200)) return { type: "ack", id: frame.id };
+  if (frame.type === "claim" && isText(frame.id, 200)) return { type: "claim", id: frame.id };
   return undefined;
 }

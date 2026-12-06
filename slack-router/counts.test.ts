@@ -79,7 +79,7 @@ describe("the hourly counts log", () => {
     await hub.nextOf("event");
     await hub.close();
     const again = await TestHub.connect(one.router.url, hub.keys);
-    expect(await again.reconnect(credential)).toEqual({ type: "ready" });
+    expect(await again.reconnect(credential)).toEqual({ type: "ready", claims: true });
     const replayed = await again.nextOf("event");
     again.ack(replayed.id);
     await again.close();

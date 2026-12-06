@@ -32,7 +32,7 @@ export function startSlackStub(thread: Message[], ownerId: string, appTokens?: S
           const token = request.headers.get("authorization")?.replace(/^Bearer /, "") ?? "";
           return Response.json(!appTokens || appTokens.has(token) ? { ok: true, url: `ws://127.0.0.1:${server.port}/socket` } : { ok: false, error: "invalid_auth" });
         }
-        if (method === "auth.test") return Response.json({ ok: true, user_id: ownerId, team_id: team });
+        if (method === "auth.test") return Response.json({ ok: true, user_id: ownerId, team_id: team }, { headers: { "x-oauth-scopes": "reactions:read" } });
         if ((method === "reactions.get" || method === "conversations.replies" || method.startsWith("reactions.")) && args.channel !== "C1") return Response.json({ ok: false, error: "channel_not_found" });
         if (method === "reactions.get") {
           const message = thread.find((candidate) => candidate.ts === args.timestamp);

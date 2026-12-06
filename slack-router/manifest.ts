@@ -1,6 +1,5 @@
 import { slackEvents } from "./events.ts";
-
-const userScopes = ["channels:history", "channels:read", "groups:history", "groups:read", "im:history", "mpim:history", "reactions:read", "reactions:write", "chat:write", "users:read"];
+import { sharedUserScopes } from "./scopes.ts";
 
 function slackAppManifest(routerUrl: string) {
   const input = routerUrl.trim();
@@ -13,7 +12,7 @@ function slackAppManifest(routerUrl: string) {
     features: { bot_user: { display_name: "Hedge", always_online: false } },
     oauth_config: {
       redirect_urls: [`${base.origin}/slack/oauth/callback`],
-      scopes: { bot: ["app_mentions:read"], user: userScopes },
+      scopes: { bot: ["app_mentions:read"], user: sharedUserScopes },
     },
     settings: {
       event_subscriptions: { request_url: `${base.origin}/slack/events`, bot_events: slackEvents.bot, user_events: slackEvents.user },

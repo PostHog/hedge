@@ -2,6 +2,7 @@ import { fingerprintOf } from "../../../slack-router/credential.ts";
 import { openToken } from "../../../slack-router/seal.ts";
 import { fromBase64Url, toBase64Url, type HubToRouter, type RouterToHub, type SealedToken } from "../../../slack-router/wire.ts";
 import { couldBeCode, typedCode } from "../../../slack-router/words.ts";
+import { isSharedUserScopeSet } from "../../../slack-router/scopes.ts";
 
 export type Pairing = { team: string; user: string; userToken: string; credential: string; signingKey: string; signingPrivateKey: string };
 export type PairDeps = { router: URL; label: string; say: (line: string) => void; readCode: (prompt: string) => Promise<string> };
@@ -157,6 +158,8 @@ export async function pairWithRouter({ router, label, say, readCode }: PairDeps)
     const link = slackSignIn(registered.signInUrl);
     const expires = new Date(registered.expiresAt);
     if (!link || Number.isNaN(expires.getTime())) throw new PairingEnded("The router sent a sign-in link that is not Slack's.");
+    const asked = link.searchParams.getAll("user_scope");
+    if (link.searchParams.has("scope") || asked.length !== 1 || !isSharedUserScopeSet(asked[0]!.split(",").map((scope) => scope.trim()))) throw new PairingEnded("The router's sign-in link asks Slack for more than reading your reactions. Hedge pairs only with a shared app that just reads them: have the router updated first.");
     const deadline = Date.now() + Math.min(longestSignInMs, Math.max(signInMs, expires.getTime() - Date.now()));
     say(`1. Open this link and sign in to Slack as yourself before ${expires.toISOString()}: ${link.href}`);
     say(`2. The page shows ${label} and six words. Type the words here.`);

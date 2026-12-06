@@ -52,7 +52,7 @@ describe("setup registers a hub", () => {
     const link = new URL(registered.signInUrl);
     expect(`${link.origin}${link.pathname}`).toBe("https://slack.com/oauth/v2/authorize");
     expect(link.searchParams.get("client_id")).toBe("1234.5678");
-    expect(link.searchParams.get("user_scope")).toBe("reactions:read,chat:write");
+    expect(link.searchParams.get("user_scope")).toBe("reactions:read");
     expect(link.searchParams.get("redirect_uri")).toBe("https://router.example/slack/oauth/callback");
     expect(link.searchParams.get("team")).toBe(person.team);
     expect(registered.expiresAt).toBe("2026-12-05T10:10:00.000Z");
@@ -97,7 +97,7 @@ describe("the Slack callback", () => {
       app_id: "A0000000001",
       team: { name: "Test team", id: person.team },
       enterprise: { name: "Test grid", id: "E0000000001" },
-      authed_user: { id: person.user, scope: "reactions:read,chat:write", access_token: userToken, token_type: "user" },
+      authed_user: { id: person.user, scope: "reactions:read", access_token: userToken, token_type: "user" },
     };
     const { hub, state } = await registeredHub(one);
     one.slackApi.answerNext(200, documented);
@@ -125,7 +125,7 @@ describe("the Slack callback", () => {
     expect(await openSealedToken(hub.keys, paired.token)).toBe(`xoxp-${tokenParts[0]}-${tokenParts[1]}`);
     expect((await hub.closed).code).toBe(1000);
     const again = await TestHub.connect(one.router.url, hub.keys);
-    expect(await again.reconnect(paired.credential)).toEqual({ type: "ready" });
+    expect(await again.reconnect(paired.credential)).toEqual({ type: "ready", claims: true });
   });
 
   test("the code may be typed in capitals and with extra spaces", async () => {
@@ -235,7 +235,7 @@ describe("the Slack callback", () => {
   test("a person outside the allowlist hears so, whatever scopes Slack granted", async () => {
     const one = router();
     const { state } = await registeredHub(one);
-    const approval = one.slackApi.approve(person.team, "U0000000077", ["reactions:read", "chat:write", "files:read"]);
+    const approval = one.slackApi.approve(person.team, "U0000000077", ["reactions:read", "users:read", "files:read"]);
     const page = await callback(one, { code: approval.code, state });
     expect(page.status).toBe(403);
     expect((await readPage(await page.text())).text).toContain("This Slack account may not use this app yet.");
@@ -401,7 +401,7 @@ describe("the exchange with Slack", () => {
   const outcomes: [string, string, number, (one: TestRouter) => Promise<Response>][] = [
     ["a declined sign-in", "declined", 400, async (one) => callback(one, { error: "access_denied", state: (await registeredHub(one)).state })],
     ["a code Slack did not confirm", "slackUnconfirmed", 502, async (one) => callback(one, { code: "a-code-slack-never-issued", state: (await registeredHub(one)).state })],
-    ["a grant of other scopes", "otherScopes", 403, async (one) => callback(one, { code: one.slackApi.approve(person.team, person.user, ["reactions:read", "chat:write", "files:read"]).code, state: (await registeredHub(one)).state })],
+    ["a grant of other scopes", "otherScopes", 403, async (one) => callback(one, { code: one.slackApi.approve(person.team, person.user, ["reactions:read", "users:read", "files:read"]).code, state: (await registeredHub(one)).state })],
     ["Slack's 429", "slackBusy", 503, busySlack],
     ["a Slack that answers too late", "slackSlow", 504, slowSlack],
     ["an account the router does not allow", "notAllowed", 403, async (one) => (await signIn(one, (await registeredHub(one)).state, { team: person.team, user: "U0000000099" })).page],
@@ -540,9 +540,9 @@ describe("the exchange with Slack", () => {
   });
 
   for (const [name, scopes] of [
-    ["an extra scope", ["reactions:read", "chat:write", "files:read"]],
-    ["a scope swapped for another", ["reactions:read", "files:read"]],
-    ["a missing scope", ["reactions:read"]],
+    ["an extra scope", ["reactions:read", "files:read"]],
+    ["a scope swapped for another", ["files:read"]],
+    ["a missing scope", []],
   ] as const) {
     test(`a grant with ${name} is refused, shows no words, and ends the registration`, async () => {
       const one = router();
@@ -556,9 +556,8 @@ describe("the exchange with Slack", () => {
     });
   }
 
-  test("a grant whose scope is missing is refused, even by a router that asks for an empty scope", async () => {
-    const one = startTestRouter({ userScopes: [""] });
-    started.push(one);
+  test("a grant whose scope is missing is refused", async () => {
+    const one = router();
     const { hub, state } = await registeredHub(one);
     one.slackApi.answerNext(200, { ok: true, team: { id: person.team }, authed_user: { id: person.user, access_token: "xoxp-no-scope", token_type: "user" } });
     const page = await callback(one, { code: "any", state });
@@ -721,12 +720,12 @@ describe("pairing again", () => {
   test("a pairing after a restart beats a credential from a host whose clock ran ahead", async () => {
     const one = router();
     const ahead = await connectPairedHub(one, { ...person, generation: one.clock.now() + 60_000 });
-    expect(ahead.first).toEqual({ type: "ready" });
+    expect(ahead.first).toEqual({ type: "ready", claims: true });
     const { hub, state } = await registeredHub(one);
     hub.typeCode((await signIn(one, state)).code);
     const { credential } = await hub.nextOf("paired");
     const fresh = await TestHub.connect(one.router.url, hub.keys);
-    expect(await fresh.reconnect(credential)).toEqual({ type: "ready" });
+    expect(await fresh.reconnect(credential)).toEqual({ type: "ready", claims: true });
     expect(await ahead.hub.next()).toEqual({ type: "superseded" });
   });
 
@@ -737,7 +736,7 @@ describe("pairing again", () => {
       hub.typeCode((await signIn(one, state)).code);
       const { credential } = await hub.nextOf("paired");
       const live = await TestHub.connect(one.router.url, hub.keys);
-      expect(await live.reconnect(credential)).toEqual({ type: "ready" });
+      expect(await live.reconnect(credential)).toEqual({ type: "ready", claims: true });
       return { live, credential, keys: hub.keys };
     };
     const first = await pair();
@@ -757,7 +756,7 @@ describe("pairing again", () => {
     const first = await paired();
     const second = await paired();
     const secondLive = await TestHub.connect(one.router.url, second.keys);
-    expect(await secondLive.reconnect(second.credential)).toEqual({ type: "ready" });
+    expect(await secondLive.reconnect(second.credential)).toEqual({ type: "ready", claims: true });
     const firstLive = await TestHub.connect(one.router.url, first.keys);
     expect(await firstLive.reconnect(first.credential)).toEqual({ type: "superseded" });
   });

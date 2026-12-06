@@ -3,10 +3,10 @@
 One always-on server for a shared Hedge Slack app. It receives Slack's events over HTTP and passes each person's events to their own hub over a WebSocket. `hedge apply` does not install it.
 
 - `POST /slack/events`: Slack's Request URL. The router checks Slack's signature, answers 200 at once, drops a retried `event_id`, and routes `reaction_added` and `app_mention` by the verified `team_id` and `event.user`.
-- `/hub`: the hub's WebSocket. A hub proves its credential and signing key within a minute of opening the socket, gets `ready`, then gets its events, and acks each one. The router takes at most 100 unproven sockets at once.
+- `/hub`: the hub's WebSocket. A hub proves its credential and signing key within a minute of opening the socket, gets `ready` with `claims: true`, then gets its events, and acks each one. Before a hub starts a thread from an event, it sends `claim` with the event's `id`. The router answers `claimed` with `granted: true` only when the claim comes from the socket that holds the person's route, and then drops the event from its buffer, so it replays it to no hub. A claim from any other socket gets `granted: false`. The router takes at most 100 unproven sockets at once.
 - `GET /slack/oauth/callback`: the Slack app's redirect URL for pairing.
 
-Delivery is at least once. The router sends an unacked event again when the hub reconnects, or to a newer pairing of the same person, so a hub acts on each event `id` once. Each person's buffer keeps the newest 200 events and at most 2 MiB, so a whole replay fits in the socket's 4 MiB send queue. Bun closes a socket that overfills its queue; its hub reconnects and gets the unacked events again.
+Delivery is at least once. The router sends an unacked event again when the hub reconnects, or to a newer pairing of the same person, so a hub acts on each event `id` once. A claim makes the start once across hubs: a granted event goes to no other hub. Each person's buffer keeps the newest 200 events and at most 2 MiB, so a whole replay fits in the socket's 4 MiB send queue. Bun closes a socket that overfills its queue; its hub reconnects and gets the unacked events again.
 
 The router keeps routes and buffers in memory only. A restart loses them. Once an hour it writes one JSON line of counts to stdout, never the content of an event:
 
@@ -26,7 +26,7 @@ Setup pairs a hub with one person:
 
 1. The hub opens `/hub`, sends `hello` with `register` (its signing key, its encryption key, and a host label), and proves the signing key.
 2. The router answers `registered` with a Slack sign-in link. The link and its registration belong to that socket and last 10 minutes.
-3. The person signs in to Slack. The router exchanges the code once, checks that Slack's verified workspace and person are on the allowlist and that Slack granted exactly the configured user scopes, and seals the user token to the hub's encryption key at once. It keeps no plaintext token.
+3. The person signs in to Slack. The router exchanges the code once, checks that Slack's verified workspace and person are on the allowlist and that Slack granted exactly the user scopes in `scopes.ts`, which is `reactions:read` alone, and seals the user token to the hub's encryption key at once. It keeps no plaintext token.
 4. The sign-in page shows the host label and six words. The person types the words into setup, and the hub sends them as `code`.
 5. The right code gets `paired` with the sealed token and a credential, and the router closes the socket. The hub reconnects with that credential. A newer pairing of the same person supersedes the older one on its first proved reconnect.
 
@@ -44,7 +44,6 @@ The router checks the allowlist again on every reconnect: a hub whose person is 
 | `SLACK_CLIENT_ID` | The Slack app's client id | no |
 | `SLACK_CLIENT_SECRET` | The Slack app's client secret | yes |
 | `SLACK_REDIRECT_URI` | The public https URL of `/slack/oauth/callback`, as the Slack app lists it | no |
-| `SLACK_USER_SCOPES` | The user scopes a person grants, comma-separated | no |
 | `HEDGE_ROUTER_CREDENTIAL_KEY` | The key that signs hub credentials, 32 characters or more; a new key makes every hub run setup again | yes |
 | `HEDGE_ROUTER_ALLOWED_TEAM` | The Slack workspace id whose people may sign in | no |
 | `HEDGE_ROUTER_ALLOWED_USERS` | The Slack user ids that may sign in, comma-separated | no |
@@ -60,8 +59,8 @@ A host that builds on each push should track a release branch that only a review
 
 ## Host it yourself
 
-1. Make the Slack app. Run `bun slack-router/manifest.ts https://<router host>`, with the public https origin of your router. It prints the app's manifest: Slack's events go to `/slack/events`, the sign-in returns to `/slack/oauth/callback`, a mention comes as a bot event and a reaction as a user event. On [Slack's app page](https://api.slack.com/apps), choose **Create New App**, then **From a manifest**, and paste it. Install the app to the workspace once, so its bot hears mentions. Each person grants the user scopes when they pair their hub.
-2. Set the environment from the table above. Take `SLACK_SIGNING_SECRET`, `SLACK_CLIENT_ID` and `SLACK_CLIENT_SECRET` from the app's **Basic Information** page. `SLACK_REDIRECT_URI` is `https://<router host>/slack/oauth/callback`. `SLACK_USER_SCOPES` is the manifest's user scopes: `bun slack-router/manifest.ts https://<router host> | jq -r '.oauth_config.scopes.user | join(",")'`. Make the credential key once, such as with `openssl rand -base64 48`, and keep it: a new key makes every hub pair again. Set `HEDGE_ROUTER_CLIENT_ADDRESS_HEADER` to the header your proxy appends the caller's address to, such as `X-Forwarded-For`. Keep the settings in a file only you can read, outside any Git checkout, so no commit can take the secrets with it: such as `/etc/hedge-slack-router/router.env` with mode 600.
+1. Make the Slack app. Run `bun slack-router/manifest.ts https://<router host>`, with the public https origin of your router. It prints the app's manifest: Slack's events go to `/slack/events`, the sign-in returns to `/slack/oauth/callback`, a mention comes as a bot event and a reaction as a user event. On [Slack's app page](https://api.slack.com/apps), choose **Create New App**, then **From a manifest**, and paste it. Install the app to the workspace once, so its bot hears mentions. Each person grants `reactions:read` when they pair their hub, and nothing else: a router that could post or react as a person could fake their marks, so the hub refuses a sign-in link or a pairing that asks for more.
+2. Set the environment from the table above. Take `SLACK_SIGNING_SECRET`, `SLACK_CLIENT_ID` and `SLACK_CLIENT_SECRET` from the app's **Basic Information** page. `SLACK_REDIRECT_URI` is `https://<router host>/slack/oauth/callback`. Make the credential key once, such as with `openssl rand -base64 48`, and keep it: a new key makes every hub pair again. Set `HEDGE_ROUTER_CLIENT_ADDRESS_HEADER` to the header your proxy appends the caller's address to, such as `X-Forwarded-For`. Keep the settings in a file only you can read, outside any Git checkout, so no commit can take the secrets with it: such as `/etc/hedge-slack-router/router.env` with mode 600.
 3. Run the image. Each release tag `slack-router-v<major>.<minor>.<patch>` on a commit on `main` publishes `ghcr.io/posthog/hedge-slack-router:<version>` for amd64 and arm64, and the same image as `sha-<commit>`, once the pushed image passed its checks on both. Until a package admin makes the package public, pulling it needs a GitHub login with access to it; build the image yourself instead, as below. Use Docker Engine 28 or later: older releases let other hosts on the local network reach a port published on `127.0.0.1`, and a caller that skips the proxy can claim any address in the forwarded header. Give the router a network of its own, so no other container reaches its port and claims an address in the forwarded header:
 
    ```sh

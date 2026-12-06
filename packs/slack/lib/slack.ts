@@ -12,20 +12,30 @@ export function slackApp(saved: string | undefined): Tokens {
   return tokens as Tokens;
 }
 
+async function post(token: string, base: string, sleep: Sleep, method: string, args: Record<string, string | undefined>) {
+  const body = new URLSearchParams(Object.entries(args).filter((entry): entry is [string, string] => entry[1] !== undefined));
+  for (let attempt = 0; ; attempt++) {
+    const response = await fetch(`${base}/${method}`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body });
+    if (response.status === 429 && attempt < 3) {
+      await sleep(Number(response.headers.get("retry-after") ?? 5) * 1000);
+      continue;
+    }
+    return { headers: response.headers, status: response.status, result: (await response.json()) as Record<string, any> };
+  }
+}
+
 export function slackApi(token: string, base = slackApiBase, sleep: Sleep = Bun.sleep): SlackApi {
   return async (method, args) => {
-    const body = new URLSearchParams(Object.entries(args).filter((entry): entry is [string, string] => entry[1] !== undefined));
-    for (let attempt = 0; ; attempt++) {
-      const response = await fetch(`${base}/${method}`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body });
-      if (response.status === 429 && attempt < 3) {
-        await sleep(Number(response.headers.get("retry-after") ?? 5) * 1000);
-        continue;
-      }
-      const result = (await response.json()) as Record<string, any>;
-      if (!result.ok) throw new Error(`${method}: ${result.error ?? response.status}`);
-      return result;
-    }
+    const { status, result } = await post(token, base, sleep, method, args);
+    if (!result.ok) throw new Error(`${method}: ${result.error ?? status}`);
+    return result;
   };
+}
+
+export async function authTest(token: string, base = slackApiBase, sleep: Sleep = Bun.sleep) {
+  const { headers, result } = await post(token, base, sleep, "auth.test", {});
+  const header = headers.get("x-oauth-scopes");
+  return { answer: result, scopes: header === null ? undefined : header.split(",").map((scope) => scope.trim()).filter(Boolean) };
 }
 
 export type ServeOptions = { appToken: string; onEvent: (event: Record<string, any>) => void; log: (line: string) => void; base?: string; sleep?: Sleep; stop?: AbortSignal };
