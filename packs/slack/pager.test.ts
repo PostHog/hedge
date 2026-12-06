@@ -699,6 +699,20 @@ test("security, alert, and incident channels get the could-not-judge page, and o
   expect(run.pages().map((event) => event.title)).toEqual(names.slice(0, 4).map((name) => `Pager could not judge a mention in #${name}`));
 });
 
+test("withdraws a page whose answer is saved after a restart while the gateway is down, since the withdrawal reads no Slack", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1");
+  run.haiku.answers("page", "page", "page");
+  await run.checkAt(message, 5);
+  run.failPages(1);
+  await run.ownerPosts("C1");
+  await run.checkAt(message, 7);
+  run.slack.gateway.failHttp(500, 50);
+  run.restart();
+  await run.checkAt(message, 9);
+  expect([run.pages().map((event) => event.status), run.kinds().at(-1)]).toEqual([["firing", "resolved"], "account-check-failed"]);
+});
+
 test("withdraws a page whose send had no answer, once the owner answers", async () => {
   const run = await pagerAt(tuesday);
   const message = await run.mention("C1");

@@ -130,8 +130,10 @@ so Claude Code must be installed and signed in on the machine that runs the
 Slack trigger.
 
 Before it reads anything else, the pager checks that the Slack bridge is
-signed in as you: it reads the profile of the signed-in Slack account and
-compares its member ID with yours. It checks once per process, and again
+signed in as you. A page whose answer the pager already saved is withdrawn
+before this check, since the withdrawal reads no Slack. To check, the pager
+reads the profile of the signed-in Slack account and compares its member ID
+with yours. It checks once per process, and again
 after the gateway key changes, after a lost sign-in, and after a check that
 failed or found another account. When a read loses the sign-in, the pager
 reads nothing more that minute. While the bridge is signed in as another

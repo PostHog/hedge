@@ -375,27 +375,31 @@ export function mentionPager(deps: PagerDeps): Pager {
     if (ran) health.ok();
   }
 
+  async function eachChannel(entries: Array<[string, Tracked]>, each: (key: string, mention: Tracked) => Promise<void>): Promise<void> {
+    const channels = [...new Set(entries.map(([, mention]) => mention.channel))].filter((channel) => !busy.has(channel));
+    await Promise.all(channels.map(async (channel) => {
+      busy.add(channel);
+      try {
+        for (const [key, mention] of entries) if (mention.channel === channel) await each(key, mention);
+      } finally {
+        busy.delete(channel);
+      }
+    }));
+  }
+
   return {
     async check() {
       updateState((state) => {
         for (const [key, mention] of Object.entries(state.mentions)) if (deps.now() - Number(mention.ts) * 1000 > keepFor) delete state.mentions[key];
       });
+      await eachChannel(Object.entries(readState().mentions).filter(([, mention]) => awaitsResolve(mention)), (_, mention) => resolve(mention));
       const session = sessionOf(deps.slackMcp);
       const reads = whileConfirmed(session);
       const slack = slackReads(reads);
       try {
         if (!(await checkedAccount(session, slackReads(session)))) return;
         await searched(reads);
-        const open = Object.entries(readState().mentions).filter(([, mention]) => !mention.finished || awaitsResolve(mention));
-        const channels = [...new Set(open.map(([, mention]) => mention.channel))].filter((channel) => !busy.has(channel));
-        await Promise.all(channels.map(async (channel) => {
-          busy.add(channel);
-          try {
-            for (const [key, mention] of open) if (mention.channel === channel) await checkMention(slack, key, mention);
-          } finally {
-            busy.delete(channel);
-          }
-        }));
+        await eachChannel(Object.entries(readState().mentions).filter(([, mention]) => !mention.finished && !awaitsResolve(mention)), (key, mention) => checkMention(slack, key, mention));
       } finally {
         await session.close();
       }
