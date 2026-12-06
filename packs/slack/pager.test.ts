@@ -980,6 +980,14 @@ test("a comparison the log cannot keep still moves the search's place, so its wi
   expect(shadows(run)).toMatchObject([{ after: tuesdaySeconds - 300, until: tuesdaySeconds - 180 }]);
 });
 
+test("a shadow that cannot write to the log at all never fails the minute's check", async () => {
+  const gateway = fakeSlackGateway();
+  const run = await pagerAt(tuesday, { gateway });
+  mkdirSync(join(run.stateDir, "mention-pager.jsonl"), { recursive: true });
+  expect(await run.pager.check().then(() => "checked", () => "failed")).toBe("checked");
+  expect(run.logs.filter((line) => line.includes("search shadow"))).toEqual([expect.stringMatching(/^mention pager: search shadow failed and could not log it: /)]);
+});
+
 test("a place the search cannot save records no comparison, so the retry counts its window once", async () => {
   const gateway = fakeSlackGateway();
   const run = await pagerAt(tuesday, { gateway });

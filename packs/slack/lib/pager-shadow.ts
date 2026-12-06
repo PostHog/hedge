@@ -68,8 +68,12 @@ export function mentionShadow(deps: ShadowDeps) {
       report();
     } catch (error) {
       const reason = (error as Error).message;
-      deps.record({ kind: "shadow-failed", after, error: reason });
-      deps.log(`mention pager: search shadow failed: ${reason}`);
+      try {
+        deps.record({ kind: "shadow-failed", after, error: reason });
+        deps.log(`mention pager: search shadow failed: ${reason}`);
+      } catch (unlogged) {
+        deps.log(`mention pager: search shadow failed and could not log it: ${(unlogged as Error).message}`);
+      }
     } finally {
       running = false;
     }
