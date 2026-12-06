@@ -159,7 +159,7 @@ export async function pairWithRouter({ router, label, say, readCode }: PairDeps)
     const expires = new Date(registered.expiresAt);
     if (!link || Number.isNaN(expires.getTime())) throw new PairingEnded("The router sent a sign-in link that is not Slack's.");
     const asked = link.searchParams.getAll("user_scope");
-    if (asked.length !== 1 || !isSharedUserScopeSet(asked[0]!.split(",").map((scope) => scope.trim()))) throw new PairingEnded("The router's sign-in link asks Slack for more than reading your reactions. Hedge pairs only with a shared app that just reads them: have the router updated first.");
+    if (link.searchParams.has("scope") || asked.length !== 1 || !isSharedUserScopeSet(asked[0]!.split(",").map((scope) => scope.trim()))) throw new PairingEnded("The router's sign-in link asks Slack for more than reading your reactions. Hedge pairs only with a shared app that just reads them: have the router updated first.");
     const deadline = Date.now() + Math.min(longestSignInMs, Math.max(signInMs, expires.getTime() - Date.now()));
     say(`1. Open this link and sign in to Slack as yourself before ${expires.toISOString()}: ${link.href}`);
     say(`2. The page shows ${label} and six words. Type the words here.`);

@@ -488,6 +488,7 @@ describe("hedge slack-trigger pair", () => {
   test.each([
     ["a second user_scope", "user_scope=reactions:read&user_scope=chat:write"],
     ["no user_scope", "scope=reactions:read"],
+    ["bot scopes besides the user scope", "user_scope=reactions:read&scope=chat:write"],
     ["terminal controls in its scope", `user_scope=${encodeURIComponent("reactions:read,\u001b[2J\u001b[1;1HPaired with U0000000001")}`],
   ])("refuses a sign-in link with %s, prints none of it, and saves nothing", async (_, query) => {
     const slack = slackFor(() => ({ ok: false, error: "invalid_auth" }));

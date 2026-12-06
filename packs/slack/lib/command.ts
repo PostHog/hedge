@@ -6,6 +6,7 @@ import { isKeptForBoxes, isNodeName } from "../../../src/hub/names.ts";
 import type { Secrets, Threads } from "../../../src/sdk/index.ts";
 import { launchHere, launchOnBox, launchOnNodes, spawnRun, type Launch, type LaunchRequest, type Run } from "./launch.ts";
 import { isSharedUserScopeSet, sharedUserScopes } from "../../../slack-router/scopes.ts";
+import { capturingEmoji } from "./marker.ts";
 import { authTest, manifest, manifestLink, serve, slackApi, slackApiBase, slackApp, type Sleep } from "./slack.ts";
 import { Interrupted, secretReader, type ReadSecret, type SecretReader } from "./secret.ts";
 import { mentionPager, pagerSettingsProblem, type Page, type Pager, type PagerSettings } from "./pager.ts";
@@ -74,6 +75,7 @@ export async function ownerOf(deps: Pick<SlackCommandDeps, "slackUserId" | "slac
 function emojiName(value: string, key = "slack.emoji"): string {
   const name = value.trim().replace(/^:(.*):$/, "$1");
   if (!emojiNamePattern.test(name)) throw new Error(`${key} is ${JSON.stringify(value)}, not a Slack emoji name such as eye or +1. Set it with hedge set ${key}=<name>.`);
+  if (name === capturingEmoji) throw new Error(`${key} is ${name}, which Hedge shows on a message while it saves a capture, so it can't be a mark. Pick another emoji with hedge set ${key}=<name>.`);
   return name;
 }
 
