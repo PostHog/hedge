@@ -349,6 +349,9 @@ details > summary::-webkit-details-marker { display: none; }
 .ship-head h1 { font-size: clamp(2.5rem, 5vw, 4rem); letter-spacing: -0.045em; line-height: 1.02; }
 .ship-head .lead { max-width: 46ch; color: var(--muted); }
 .ship-head .cta { justify-content: center; margin-top: 4px; }
+.finale .wrap { display: grid; justify-items: center; text-align: center; gap: 18px; }
+.finale h2 { font-size: clamp(1.8rem, 3.6vw, 2.6rem); letter-spacing: -0.035em; line-height: 1.08; }
+.finale .lead { max-width: 46ch; }
 .ship-stage { margin-top: 28px; padding: 44px 28px 16px; border: 2px solid var(--ink); border-radius: 26px; background: var(--yellow) radial-gradient(rgb(21 21 21 / 0.14) 1.4px, transparent 1.6px) 0 0 / 18px 18px; box-shadow: 0 8px 0 var(--shadow); }
 .loop { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr) 40px) minmax(0, 1fr); align-items: end; }
 .beat { display: grid; justify-items: center; gap: 10px; color: var(--ink); }
