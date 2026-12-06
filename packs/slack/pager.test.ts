@@ -53,6 +53,22 @@ function fakeSlack(clock: { now: number }, channels: Record<string, SlackChannel
 }
 
 
+function holdPoint() {
+  const { promise: entered, resolve: enter } = Promise.withResolvers<void>();
+  const { promise: released, resolve: release } = Promise.withResolvers<void>();
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: async () => (enter(), await released, new Response("go")) });
+  stops.push(() => server.stop(true));
+  const wait = `'${process.execPath}' -e 'await fetch(process.argv[1])' 'http://127.0.0.1:${server.port}/'`;
+  return { wait, entered, release: () => release() };
+}
+
+function heldGh(gh: string, wait: string) {
+  const bin = join(temp.make("gh-held-"), "gh");
+  writeFileSync(bin, `#!/bin/sh\n${wait}\nexec '${gh}' "$@"\n`);
+  chmodSync(bin, 0o755);
+  return bin;
+}
+
 function fakeHaiku() {
   const dir = temp.make("haiku-");
   const bin = join(dir, "claude");
@@ -62,6 +78,7 @@ case " $* " in *" --model claude-haiku-5-5 --effort high "*"--output-format json
 i=1
 while ! (set -C; : > "$dir/claim.$i") 2>/dev/null; do [ -e "$dir/claim.$i" ] || exit 3; i=$((i+1)); done
 cat > "$dir/prompt.$i"
+if [ -f "$dir/hold" ]; then sh "$dir/hold"; fi
 if [ -f "$dir/fail.$i" ]; then cat "$dir/fail.$i" >&2; exit 1; fi
 if [ -f "$dir/garbled.$i" ]; then cat "$dir/garbled.$i" >&2; echo "not json"; exit 0; fi
 if [ -f "$dir/answer.$i" ]; then cat "$dir/answer.$i"; exit 0; fi
@@ -86,6 +103,7 @@ exit 1
     garbles(stderr: string) {
       writeFileSync(join(dir, `garbled.${++next}`), stderr);
     },
+    holds: (wait: string) => writeFileSync(join(dir, "hold"), `${wait}\n`),
     calls: () => readdirSync(dir).filter((name) => name.startsWith("prompt.")).length,
     prompt: (call: number) => readFileSync(join(dir, `prompt.${call}`), "utf8"),
   };
@@ -186,6 +204,8 @@ async function pagerAt(start: number, { channels = defaultChannels, github: firs
     },
   };
 }
+
+type Run = Awaited<ReturnType<typeof pagerAt>>;
 
 const permalinkOf = (message: Posted, threadTs = message.thread_ts) => `https://example.slack.com/archives/${message.channel}/p${message.ts.replace(".", "")}${threadTs ? `?thread_ts=${threadTs}&cid=${message.channel}` : ""}`;
 
@@ -1082,11 +1102,14 @@ test("a read that loses the sign-in stops the reads after it, also inside one ch
   expect([read.at(-1), read.filter((tool) => tool === "slack_read_channel" || tool === "slack_read_thread"), run.haiku.calls(), run.pages()]).toEqual(["slack_search_public_and_private", [], 0, []]);
 });
 
-test("a profile read for a name that loses the sign-in stops the check before Haiku and is said in the same minute", async () => {
+test.each([
+  ["the author", sam],
+  ["the owner", ownerId],
+])("a profile read for %s's name that loses the sign-in stops the check before Haiku and is said in the same minute", async (_, user) => {
   const run = await pagerAt(tuesday);
   const message = await run.mention("C1");
   await run.checkAt(message, 1);
-  run.slack.during((tool, args) => (tool === "slack_read_user_profile" && args.user_id === ownerId ? "execution_failed: invalid_auth" : undefined));
+  run.slack.during((tool, args) => (tool === "slack_read_user_profile" && args.user_id === user ? "execution_failed: invalid_auth" : undefined));
   run.haiku.answers("page", "page", "page");
   await run.checkAt(message, 5);
   expect([run.haiku.calls(), run.pages(), run.kinds().includes("sign-in-lost")]).toEqual([0, [], true]);
@@ -1204,10 +1227,102 @@ test("a profile read that fails for another reason saves no member ID as the aut
   run.slack.during((tool, args) => (tool === "slack_read_user_profile" && args.user_id === sam && !refused++ ? "execution_failed: ratelimited" : undefined));
   run.haiku.answers("wait", "wait", "wait", "page", "page", "page");
   await run.checkAt(message, 5);
-  const saved = () => JSON.parse(readFileSync(join(run.stateDir, "mention-pager.json"), "utf8")).mentions[`C1:${message.ts}`].author;
-  const unnamed = saved();
+  run.restart();
   await run.checkAt(message, 15);
-  expect([unnamed, saved(), run.pages().map((event) => event.title)]).toEqual([undefined, "Sam Example", ["Sam Example needs you in #team-checkout"]]);
+  expect(run.pages().map((event) => event.title)).toEqual(["Sam Example needs you in #team-checkout"]);
+});
+
+test("an author saved as a member ID before this change is named at the next checkpoint", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1");
+  await run.checkAt(message, 1);
+  const path = join(run.stateDir, "mention-pager.json");
+  const state = JSON.parse(readFileSync(path, "utf8"));
+  state.mentions[`C1:${message.ts}`].author = sam;
+  writeFileSync(path, JSON.stringify(state));
+  run.restart();
+  run.haiku.answers("page", "page", "page");
+  await run.checkAt(message, 5);
+  expect(run.pages().map((event) => event.title)).toEqual(["Sam Example needs you in #team-checkout"]);
+});
+
+test("search failures add up to the outage notice while the account check keeps working", async () => {
+  const run = await pagerAt(tuesday);
+  run.slack.gateway.fail("slack_search_public_and_private", "execution_failed: ratelimited", 100);
+  await run.every(2, 12);
+  expect(run.kinds().filter((kind) => kind !== "search-failed")).toEqual(["outage"]);
+});
+
+test.each([
+  ["a read of a later minute loses the sign-in", (run: Run) => run.slack.gateway.fail("slack_search_public_and_private", "execution_failed: invalid_auth", 1)],
+  ["the account check of a later minute loses the sign-in", (run: Run) => run.slack.gateway.fail("slack_read_user_profile", "execution_failed: invalid_auth", 1)],
+  ["a later minute finds another account", (run: Run) => run.slack.gateway.workspace.signIn(sam)],
+])("a minute that waits on a page withdrawal reads nothing more once %s, also after the bridge signs in as another account", async (_, lose) => {
+  const run = await pagerAt(tuesday);
+  const paged = await run.mention("C1");
+  run.haiku.answers("page", "page", "page");
+  await run.checkAt(paged, 5);
+  run.clock.now = tuesday + 2 * 60 * minute;
+  const waiting = await run.mention("C1", `<@${ownerId}> can you review the rollback plan?`);
+  await run.every(2, 1);
+  await run.ownerPosts("C1", { thread_ts: paged.ts });
+  run.clock.now = Math.ceil(Number(waiting.ts) * 1000) + 5 * minute;
+  const { promise: withdrawing, resolve: reached } = Promise.withResolvers<void>();
+  const { promise: release, resolve: letGo } = Promise.withResolvers<void>();
+  run.whileResolving(async () => {
+    reached();
+    await release;
+  });
+  const older = run.pager.check();
+  await withdrawing;
+  const opened = run.slack.gateway.opened();
+  run.clock.now += minute;
+  await run.pager.check();
+  const idle = run.slack.gateway.opened() - opened;
+  run.clock.now += minute;
+  lose(run);
+  await run.pager.check();
+  run.slack.gateway.workspace.signIn(sam);
+  const before = run.slack.gateway.calls.length;
+  letGo();
+  await older;
+  expect([idle, run.slack.gateway.calls.slice(before), run.haiku.calls()]).toEqual([0, [], 3]);
+});
+
+test("a check that waits on its pull request facts asks Haiku nothing once a later minute loses the sign-in", async () => {
+  const hold = holdPoint();
+  const gh = heldGh(fakeGh([{ repo: "octo-repo", number: 12345, title: "Speed up checkout", author: "nora-example", mergedAt: new Date(tuesday - 86_400_000).toISOString() }]), hold.wait);
+  const run = await pagerAt(tuesday, { github: { login: "nora-example", repo: "octo-org/octo-repo", gh } });
+  const message = await run.mention("C1", `<@${ownerId}> did https://github.com/octo-org/octo-repo/pull/12345 break checkout?`);
+  await run.checkAt(message, 1);
+  run.haiku.answers("page", "page", "page");
+  run.clock.now = Math.ceil(Number(message.ts) * 1000) + 5 * minute;
+  const older = run.pager.check();
+  await hold.entered;
+  run.clock.now += 2 * minute;
+  run.slack.gateway.fail("slack_search_public_and_private", "execution_failed: invalid_auth", 1);
+  await run.pager.check();
+  hold.release();
+  await older;
+  expect([run.haiku.calls(), run.pages()]).toEqual([0, []]);
+});
+
+test("a Haiku call that fails after a later minute lost the sign-in is not tried again", async () => {
+  const hold = holdPoint();
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1");
+  await run.checkAt(message, 1);
+  run.haiku.holds(hold.wait);
+  run.haiku.answers("fail", "fail", "fail", "page", "page", "page");
+  run.clock.now = Math.ceil(Number(message.ts) * 1000) + 5 * minute;
+  const older = run.pager.check();
+  await hold.entered;
+  run.clock.now += 2 * minute;
+  run.slack.gateway.fail("slack_search_public_and_private", "execution_failed: invalid_auth", 1);
+  await run.pager.check();
+  hold.release();
+  await older;
+  expect([run.haiku.calls(), run.pages()]).toEqual([3, []]);
 });
 
 test("an incident channel's first messages that lose the sign-in stop the check before Haiku, also once the names are known, and the lost sign-in is said in the same minute", async () => {
