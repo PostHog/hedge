@@ -25,7 +25,8 @@ export type Share = (note: { title: string; url: string; text: string }, sentBef
 type Pending = { trigger: Trigger; since: number; commandId: string; told?: true; claim?: Claim; reachedT3?: true; dispatched?: true; next?: Trigger; nextSince?: number };
 type Followed = { channel: string; threadTs: string; latestTs: string; failures: number; wisprLookAt?: number; shared?: Route[]; marks?: string[]; markedBy?: string };
 type WisprLook = "plan" | "keep" | "drop";
-type State = { handled: Record<string, number>; pending: Record<string, Pending>; followed: Record<string, Followed>; next?: number };
+type Announcing = { trigger: Trigger; started: Started; name: string; thread?: string; incident: boolean; since: number };
+type State = { handled: Record<string, number>; pending: Record<string, Pending>; followed: Record<string, Followed>; announcing: Record<string, Announcing>; next?: number };
 export type Started = { threadId: string; url?: string; where: string };
 export type TriggerDeps = {
   owner: Owner;
@@ -156,22 +157,32 @@ async function launchTrigger(trigger: Trigger, deps: TriggerDeps): Promise<{ rep
       if (tell) await reply(trigger, key, outcome.thread, deps, "Could not start a T3 thread. Hedge retries every minute for a day.");
       return;
     }
+    const announcing: Announcing = { trigger, started: outcome.started, name: outcome.name, ...(outcome.thread ? { thread: outcome.thread } : {}), incident: outcome.incident, since: deps.now() };
+    inFlight.add(announceKey(key));
     updateState(deps.statePath, (state) => {
       keepHandled(state, key, deps.now());
       delete state.pending[key];
+      state.announcing[key] = announcing;
     });
     deps.log(`${key}: started ${outcome.started.threadId} on ${outcome.started.where}`);
     await deps.slack("reactions.add", { channel: trigger.channel, timestamp: trigger.ts, name: ackEmoji }).catch((error) => deps.log(`${key}: :${ackEmoji}: failed: ${error}`));
-    return { replied: announce(trigger, key, outcome, deps) };
+    return { replied: announce(key, announcing, deps) };
   } finally {
     inFlight.delete(key);
   }
 }
 
-async function announce(trigger: Trigger, key: string, { started, name, thread, incident }: Extract<Outcome, { started: Started }>, deps: TriggerDeps): Promise<void> {
-  const title = await shownTitle(started, key, deps) || name;
-  const link = started.url ? `<${started.url}|${slackText(title)}>` : `${slackText(title)} (thread ${started.threadId})`;
-  await reply(trigger, key, thread, deps, `Started ${link} on ${slackText(started.where)}${incident ? " as an incident, on the incident row of your model table" : ""}.`);
+const announceKey = (key: string) => `announce:${key}`;
+
+async function announce(key: string, { trigger, started, name, thread, incident }: Announcing, deps: TriggerDeps): Promise<void> {
+  try {
+    const title = await shownTitle(started, key, deps) || name;
+    const link = started.url ? `<${started.url}|${slackText(title)}>` : `${slackText(title)} (thread ${started.threadId})`;
+    await reply(trigger, key, thread, deps, `Started ${link} on ${slackText(started.where)}${incident ? " as an incident, on the incident row of your model table" : ""}.`);
+    updateState(deps.statePath, (state) => void delete state.announcing[key]);
+  } finally {
+    inFlight.delete(announceKey(key));
+  }
 }
 
 async function shownTitle(started: Started, key: string, deps: TriggerDeps): Promise<string | undefined> {
@@ -203,6 +214,16 @@ export async function retryPending(deps: TriggerDeps): Promise<void> {
     const launched = await launchTrigger(trigger, deps);
     if (launched) replies.push(launched.replied);
   };
+  for (const [key, entry] of Object.entries(readState(deps.statePath).announcing)) {
+    if (inFlight.has(announceKey(key))) continue;
+    if (deps.now() - entry.since > retryFor) {
+      updateState(deps.statePath, (state) => void delete state.announcing[key]);
+      deps.log(`${key}: gave up on the reply about ${entry.started.threadId} after a day`);
+      continue;
+    }
+    inFlight.add(announceKey(key));
+    replies.push(announce(key, entry, deps));
+  }
   for (const key of Object.keys(readState(deps.statePath).pending)) {
     const entry = readState(deps.statePath).pending[key];
     if (!entry || inFlight.has(key) || inFlight.has(`capture:${key}`)) continue;
@@ -553,8 +574,8 @@ function updateState<T>(path: string, change: (state: State) => T): T {
 function readState(path: string): State {
   try {
     const state = JSON.parse(readFileSync(path, "utf8")) as Partial<State>;
-    return { handled: state.handled ?? {}, pending: state.pending ?? {}, followed: state.followed ?? {}, ...(typeof state.next === "number" ? { next: state.next } : {}) };
+    return { handled: state.handled ?? {}, pending: state.pending ?? {}, followed: state.followed ?? {}, announcing: state.announcing ?? {}, ...(typeof state.next === "number" ? { next: state.next } : {}) };
   } catch {
-    return { handled: {}, pending: {}, followed: {} };
+    return { handled: {}, pending: {}, followed: {}, announcing: {} };
   }
 }

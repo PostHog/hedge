@@ -11,23 +11,9 @@ export type Failed = { failed: string; claim?: Claim; reachedT3?: true; unanswer
 export type Timer = (fire: () => void, ms: number) => { cancel(): void };
 export type LaunchRequest = { title: string; prompt: string; commandId: string; claim?: Claim; replay?: boolean; modelRole?: string };
 export type Launch = ((request: LaunchRequest) => Promise<Started | Failed>) & { release?: (claim: Claim) => Promise<void>; title?: (started: Started) => Promise<string> };
-export type Clock = { now: () => number; sleep: (ms: number) => Promise<void> };
 
 export const titleWaitMs = 60_000;
-const titleLookMs = 2_000;
-const titleAnswerMs = titleWaitMs + 60_000;
-const realClock: Clock = { now: Date.now, sleep: Bun.sleep };
-
-/** The title T3 generates from the thread's first message, or the title the thread has after titleWaitMs. */
-export async function generatedTitle(threads: Pick<Threads, "title">, threadId: string, clock: Clock): Promise<string> {
-  const until = clock.now() + titleWaitMs;
-  for (;;) {
-    const { title, generating } = await threads.title(threadId);
-    const left = until - clock.now();
-    if (!generating || left <= 0) return title;
-    await clock.sleep(Math.min(titleLookMs, left));
-  }
-}
+const titleAnswerMs = titleWaitMs + 30_000;
 
 const realTimer: Timer = (fire, ms) => {
   const id = setTimeout(fire, ms);
@@ -55,18 +41,18 @@ export const spawnRun = spawnRunner();
 const lastLine = (text: string) => text.trim().split("\n").at(-1)?.trim() ?? "";
 const why = (result: { code: number; stderr: string; stdout: string }) => lastLine(result.stderr) || lastLine(result.stdout) || `exit ${result.code}`;
 
-export function launchHere(threads: Threads, room: () => DiskStatus, clock: Clock = realClock): Launch {
+export function launchHere(threads: Threads, room: () => DiskStatus): Launch {
   const launch: Launch = async ({ title, prompt, commandId, replay, modelRole = "implementation" }) => {
     const disk = replay ? undefined : room();
     if (disk?.critical) return { failed: disk.message.replaceAll("\n", " "), noRoom: true };
     try {
-      const { id, url } = await threads.start({ key: commandId, title, prompt, modelRole });
+      const { id, url } = await threads.start({ key: commandId, title, prompt, modelRole, generateTitle: true });
       return { threadId: id, url, where: "this machine" };
     } catch (error) {
       return error instanceof UnansweredLaunch ? { failed: error.message, reachedT3: true } : { failed: (error as Error).message };
     }
   };
-  launch.title = ({ threadId }) => generatedTitle(threads, threadId, clock);
+  launch.title = ({ threadId }) => threads.title({ id: threadId, waitMs: titleWaitMs });
   return launch;
 }
 

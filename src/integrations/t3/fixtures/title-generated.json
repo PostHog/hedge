@@ -294,21 +294,21 @@
       "startedAt": "2026-12-06T06:21:00.288Z",
       "completedAt": "2026-12-06T06:21:02.326Z",
       "tokenUsage": {
-        "usedTokens": 44092,
-        "maxTokens": 1000000,
-        "inputTokens": 44064,
-        "cachedInputTokens": 15048,
-        "outputTokens": 28,
+        "usedTokens": 7,
+        "maxTokens": 7,
+        "inputTokens": 7,
+        "cachedInputTokens": 7,
+        "outputTokens": 7,
         "reasoningOutputTokens": 0,
-        "promptCacheTtlMs": 3600000,
-        "autoCompactThreshold": 300000,
+        "promptCacheTtlMs": 7,
+        "autoCompactThreshold": 7,
         "promptCacheExpiresAt": "2026-12-06T07:21:02.060Z",
         "updatedAt": "2026-12-06T06:21:02.236Z"
       },
       "turnTokenUsage": {
         "usageScope": "main_agent",
-        "cachedInputTokens": 15048,
-        "cacheCreationTokens": 29014,
+        "cachedInputTokens": 7,
+        "cacheCreationTokens": 7,
         "reasoningTokens": 0,
         "hasSubagents": false,
         "models": [
@@ -319,8 +319,8 @@
           "outputTokens": 0
         },
         "usageStatus": "complete",
-        "inputTokens": 44064,
-        "outputTokens": 28
+        "inputTokens": 7,
+        "outputTokens": 7
       },
       "model": "claude-haiku-5-5"
     }

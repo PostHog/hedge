@@ -1595,88 +1595,88 @@ describe("the switch from the own app to the shared source", () => {
 });
 
 describe("the reply waits for the title T3 writes", () => {
-  type TitleAnswer = { title: string; generating: boolean };
-  function waitRig(titles: (id: string, call: number) => Promise<TitleAnswer>) {
+  function waitRig(title: (id: string) => Promise<string>) {
     let now = 1_700_000_000_000;
     let started = 0;
+    let failing = false;
     const events: string[] = [];
-    const sleeps: number[] = [];
-    const reads: string[] = [];
     const logs: string[] = [];
+    const asked: Record<string, PromiseWithResolvers<number>> = {};
+    const titleAsked = (id: string) => (asked[id] ??= Promise.withResolvers<number>()).promise;
+    const replied: Record<string, PromiseWithResolvers<void>> = {};
+    const replyFor = (ts: string) => (replied[ts] ??= Promise.withResolvers<void>()).promise;
     const threads = {
-      start: async () => ({ id: `T${++started}`, url: `https://app.t3.codes/threads/E1/T${started}` }),
+      start: async () => {
+        if (failing) throw new Error("T3 did not answer");
+        return { id: `T${++started}`, url: `https://app.t3.codes/threads/E1/T${started}` };
+      },
       send: async () => true,
-      title: (id: string) => (reads.push(id), events.push(`title ${id}`), titles(id, reads.filter((read) => read === id).length)),
+      title: ({ id, waitMs }: { id: string; waitMs: number }) => {
+        (asked[id] ??= Promise.withResolvers<number>()).resolve(waitMs);
+        return title(id);
+      },
     };
-    const clock = { now: () => now, sleep: async (ms: number) => void (sleeps.push(ms), (now += ms)) };
     const deps: TriggerDeps = {
       owner, now: () => now, log: (line) => void logs.push(line),
       statePath: join(temp.make("state-"), "slack-trigger.json"),
       slack: async (method, args) => {
         if (method === "reactions.add") events.push(`:${args.name}: on ${args.timestamp}`);
-        if (method === "chat.postEphemeral") events.push(`reply ${args.text}`);
+        if (method === "chat.postEphemeral") {
+          events.push(`reply ${args.text}`);
+          const thread = args.text!.match(/\/(T\d+)\|/)?.[1];
+          if (thread) (replied[thread] ??= Promise.withResolvers<void>()).resolve();
+        }
         if (method === "conversations.replies") return { messages: [{ user: ownerId, ts: args.ts!, thread_ts: args.ts!, text: `why ${args.ts}? :t3code:` }] };
         if (method === "chat.getPermalink") return { permalink: "https://example.slack.com/p1" };
         return {};
       },
-      launch: launchHere(threads, () => ({ critical: false, message: "" }), clock),
+      launch: launchHere(threads, () => ({ critical: false, message: "" })),
     };
-    const handled = () => Object.keys((JSON.parse(readFileSync(deps.statePath, "utf8")) as { handled: Record<string, number> }).handled);
-    return { deps, events, sleeps, reads, logs, handled };
+    return { deps, events, logs, titleAsked, replyFor, started: () => started, fail: (on: boolean) => void (failing = on), later: (ms: number) => void (now += ms) };
   }
 
-  test("after the :eyes: mark and the claim, the reply links the thread with the title T3 wrote", async () => {
-    let handledAtFirstRead: string[] = [];
-    const { deps, events, sleeps, handled } = waitRig(async (_id, call) => {
-      if (call === 1) handledAtFirstRead = handled();
-      return call < 3 ? { title: "Slack: why 1.1?", generating: true } : { title: "Find why checkout fails", generating: false };
-    });
+  test("the :eyes: mark comes at once, the same mark starts nothing more, and the reply links the thread by the title T3 wrote", async () => {
+    const title = Promise.withResolvers<string>();
+    const { deps, events, titleAsked, started } = waitRig(() => title.promise);
+    const handling = handleTrigger({ kind: "message", channel: "C1", ts: "1.1" }, deps);
+    expect(await titleAsked("T1")).toBe(60_000);
+    expect(events).toEqual([":eyes: on 1.1"]);
     await handleTrigger({ kind: "message", channel: "C1", ts: "1.1" }, deps);
-    expect(handledAtFirstRead).toEqual(["C1:1.1"]);
-    expect(events).toEqual([":eyes: on 1.1", "title T1", "title T1", "title T1", "reply Started <https://app.t3.codes/threads/E1/T1|Find why checkout fails> on this machine."]);
-    expect(sleeps).toEqual([2_000, 2_000]);
+    expect(started()).toBe(1);
+    title.resolve("Find why checkout fails");
+    await handling;
+    expect(events).toEqual([":eyes: on 1.1", "reply Started <https://app.t3.codes/threads/E1/T1|Find why checkout fails> on this machine."]);
   });
 
-  test("when T3 has written no title after 60 seconds, the reply goes with the title the thread has", async () => {
-    const { deps, events, sleeps, reads } = waitRig(async () => ({ title: "Slack: why 1.1?", generating: true }));
+  test("when T3 cannot say the title, the reply goes with the first title, and the log says why", async () => {
+    const { deps, events, logs } = waitRig(async () => Promise.reject(new Error("T3 did not answer")));
     await handleTrigger({ kind: "message", channel: "C1", ts: "1.1" }, deps);
-    expect(sleeps.reduce((sum, ms) => sum + ms, 0)).toBe(60_000);
-    expect(reads).toHaveLength(31);
-    expect(events.at(-1)).toBe("reply Started <https://app.t3.codes/threads/E1/T1|Slack: why 1.1?> on this machine.");
-  });
-
-  test("when T3 cannot say the title, the reply goes at once with the first title, and the log says why", async () => {
-    const { deps, events, sleeps, logs } = waitRig(async () => Promise.reject(new Error("T3 did not answer")));
-    await handleTrigger({ kind: "message", channel: "C1", ts: "1.1" }, deps);
-    expect(sleeps).toEqual([]);
-    expect(events.at(-1)).toBe("reply Started <https://app.t3.codes/threads/E1/T1|Slack: why 1.1?> on this machine.");
+    expect(events).toEqual([":eyes: on 1.1", "reply Started <https://app.t3.codes/threads/E1/T1|Slack: why 1.1?> on this machine."]);
     expect(logs).toContain("C1:1.1: could not read the title of T1, so the reply names the first one: T3 did not answer");
   });
 
   test("while one reply waits for its title, another mark starts its thread and replies", async () => {
-    const first = Promise.withResolvers<TitleAnswer>();
-    const { deps, events } = waitRig(async (id) => (id === "T1" ? first.promise : { title: "Second", generating: false }));
+    const first = Promise.withResolvers<string>();
+    const { deps, events, titleAsked } = waitRig(async (id) => (id === "T1" ? first.promise : "Second"));
     const waiting = handleTrigger({ kind: "message", channel: "C1", ts: "1.1" }, deps);
-    while (!events.includes("title T1")) await Bun.sleep(0);
+    await titleAsked("T1");
     await handleTrigger({ kind: "message", channel: "C1", ts: "2.1" }, deps);
     expect(events.at(-1)).toBe("reply Started <https://app.t3.codes/threads/E1/T2|Second> on this machine.");
-    first.resolve({ title: "First", generating: false });
+    first.resolve("First");
     await waiting;
     expect(events.at(-1)).toBe("reply Started <https://app.t3.codes/threads/E1/T1|First> on this machine.");
   });
 
   test("a retry that starts a thread does not hold the next retry while its reply waits for the title", async () => {
-    const first = Promise.withResolvers<TitleAnswer>();
-    const { deps, events } = waitRig(async (id) => (id === "T1" ? first.promise : { title: "Second", generating: false }));
-    const launch = deps.launch;
-    let failing = true;
-    deps.launch = Object.assign(async (request: Parameters<typeof launch>[0]) => (failing ? { failed: "T3 did not answer" } : launch(request)), { title: launch.title });
+    const first = Promise.withResolvers<string>();
+    const { deps, events, replyFor, fail } = waitRig(async (id) => (id === "T1" ? first.promise : "Second"));
+    fail(true);
     await handleTrigger({ kind: "message", channel: "C1", ts: "1.1" }, deps);
     await handleTrigger({ kind: "message", channel: "C1", ts: "2.1" }, deps);
-    failing = false;
+    fail(false);
     const retrying = retryPending(deps);
-    while (!events.some((event) => event.includes("|Second>"))) await Bun.sleep(0);
-    first.resolve({ title: "First", generating: false });
+    await replyFor("T2");
+    first.resolve("First");
     await retrying;
     expect(events.filter((event) => event.startsWith("reply Started"))).toEqual([
       "reply Started <https://app.t3.codes/threads/E1/T2|Second> on this machine.",
@@ -1684,22 +1684,43 @@ describe("the reply waits for the title T3 writes", () => {
     ]);
   });
 
-  test("hedge slack-trigger title waits on the machine for the title T3 writes, and prints it as JSON", async () => {
-    const answers = [{ title: "Slack: down", generating: true }, { title: "Restore the checkout API", generating: false }];
-    const read: string[] = [];
-    const sleeps: number[] = [];
-    const threads = { start: async () => ({ id: "never" }), send: async () => true, title: async (id: string) => (read.push(id), answers.shift()!) };
-    const deps = commandDeps(temp.make("home-"), { threads, sleep: async (ms) => void sleeps.push(ms), readStdin: async () => JSON.stringify({ threadId: "thread-9" }) });
+  test("a reply that a restart cut off goes out at the next retry with the title, once, and a day-old one is dropped", async () => {
+    const before = waitRig(() => new Promise<string>(() => {}));
+    void handleTrigger({ kind: "message", channel: "C1", ts: "1.1" }, before.deps);
+    await before.titleAsked("T1");
+    const after = waitRig(async () => "Find why checkout fails");
+    after.deps.statePath = before.deps.statePath;
+    const restarted = await import(`./lib/trigger.ts?restart=${Date.now()}`) as typeof import("./lib/trigger.ts");
+    await restarted.retryPending(after.deps);
+    await restarted.retryPending(after.deps);
+    expect(after.events).toEqual(["reply Started <https://app.t3.codes/threads/E1/T1|Find why checkout fails> on this machine."]);
+    expect(after.started()).toBe(0);
+
+    const stale = waitRig(() => new Promise<string>(() => {}));
+    void handleTrigger({ kind: "message", channel: "C1", ts: "3.1" }, stale.deps);
+    await stale.titleAsked("T1");
+    const late = waitRig(async () => "Too late");
+    late.deps.statePath = stale.deps.statePath;
+    late.later(86_400_001);
+    const again = await import(`./lib/trigger.ts?restart=${Date.now()}-2`) as typeof import("./lib/trigger.ts");
+    await again.retryPending(late.deps);
+    expect(late.events).toEqual([]);
+    expect(late.logs).toContain("C1:3.1: gave up on the reply about T1 after a day");
+  });
+
+  test("hedge slack-trigger title prints the title the machine's T3 wrote as JSON", async () => {
+    const asked: unknown[] = [];
+    const threads = { start: async () => ({ id: "never" }), send: async () => true, title: async (def: { id: string; waitMs: number }) => (asked.push(def), "Restore the checkout API") };
+    const deps = commandDeps(temp.make("home-"), { threads, readStdin: async () => JSON.stringify({ threadId: "thread-9" }) });
     expect(await slackTrigger(["title"], deps)).toBe(0);
     expect(deps.printed).toEqual([JSON.stringify({ title: "Restore the checkout API" })]);
-    expect(read).toEqual(["thread-9", "thread-9"]);
-    expect(sleeps).toEqual([2_000]);
+    expect(asked).toEqual([{ id: "thread-9", waitMs: 60_000 }]);
     await expect(slackTrigger(["title"], commandDeps(temp.make("home-"), { threads, readStdin: async () => "{}" }))).rejects.toThrow("hedge slack-trigger title reads");
   });
 
   test("on a node, a title that the node cannot read leaves the first title in the reply", async () => {
     const hedge = processes((argv) => (argv[0] !== "ssh" ? undefined : argv.at(-1)!.endsWith("slack-trigger title") ? { code: 2, stdout: "Usage: hedge slack-trigger manifest | setup | pair | check | launch\n" } : { code: 0, stdout: `${JSON.stringify({ threadId: "t-1", url: "https://app.t3.codes/threads/env-1/t-1" })}\n` }));
-    const { deps, events, logs } = waitRig(async () => ({ title: "unused", generating: false }));
+    const { deps, events, logs } = waitRig(async () => "unused");
     deps.launch = launchOnNodes(["devbox-1"], hedge.run, () => 0);
     await handleTrigger({ kind: "message", channel: "C1", ts: "1.1" }, deps);
     const title = hedge.calls.find((call) => call.argv.at(-1)!.endsWith("slack-trigger title"))!;

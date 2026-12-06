@@ -76,9 +76,8 @@ export type Context = {
   onHub: boolean;
 };
 
-export type ThreadStart = { key: string; title: string; prompt: string; modelRole: string };
+export type ThreadStart = { key: string; title: string; prompt: string; modelRole: string; generateTitle?: boolean };
 export type StartedThread = { id: string; url?: string };
 export type ThreadSend = { id: string; text: string };
-/** generating: T3 still writes a title from the thread's first message, so title is the one start gave it. */
-export type ThreadTitle = { title: string; generating: boolean };
-export type Threads = { start(def: ThreadStart): Promise<StartedThread>; send(def: ThreadSend): Promise<boolean>; title(id: string): Promise<ThreadTitle> };
+export type ThreadTitle = { id: string; waitMs: number };
+export type Threads = { start(def: ThreadStart): Promise<StartedThread>; send(def: ThreadSend): Promise<boolean>; title(def: ThreadTitle): Promise<string> };

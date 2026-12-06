@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -152,23 +152,48 @@ test("a send to a thread that T3 no longer has, or has archived, answers false a
   expect(stub.toolCalls).toEqual([]);
 });
 
-test("a start asks T3 to write the thread's title from its first message, and keeps the given title until then", async () => {
+test("a start asks T3 to write the thread's title from its first message only when the caller asks, and keeps the given title until then", async () => {
   const stub = await t3();
-  await t3Threads(models, { home: stub.home }).start({ ...request, key: "k" });
-  expect(stub.rpcCalls.find((call) => call.tag === "orchestration.launchThread")!.payload).toMatchObject({ title: request.title, generateTitle: true });
-});
-
-test("title reads the thread's title, and whether T3 still writes it, from T3's answers before and after it wrote it", async () => {
-  const answers = [await Bun.file(join(import.meta.dir, "fixtures/title-generating.json")).json(), await Bun.file(join(import.meta.dir, "fixtures/title-generated.json")).json()];
-  const stub = await t3({ rpc: (tag) => (tag === "orchestration.getThreadProjection" ? answers.shift() : undefined) });
   const threads = t3Threads(models, { home: stub.home });
-  const id = "thread:project:00000000-0000-4000-8000-00000000000a:00000000-0000-4000-8000-0000000000b1";
-  expect(await threads.title(id)).toEqual({ title: "Slack: what is the capital of Fra", generating: true });
-  expect(await threads.title(id)).toEqual({ title: "Capital of France", generating: false });
-  expect(stub.rpcCalls.filter((call) => call.tag === "orchestration.getThreadProjection").map((call) => call.payload)).toEqual([{ threadId: id }, { threadId: id }]);
+  await threads.start({ ...request, key: "k1" });
+  await threads.start({ ...request, key: "k2", generateTitle: true });
+  expect(stub.rpcCalls.filter((call) => call.tag === "orchestration.launchThread").map((call) => (call.payload as { generateTitle: boolean }).generateTitle)).toEqual([false, true]);
 });
 
-test("title fails when T3 does not know the thread", async () => {
-  const stub = await t3();
-  await expect(t3Threads(models, { home: stub.home }).title("thread-gone")).rejects.toThrow();
+describe("title", () => {
+  const fixture = (name: string) => Bun.file(join(import.meta.dir, "fixtures", name)).json();
+  const id = "thread:project:00000000-0000-4000-8000-00000000000a:00000000-0000-4000-8000-0000000000b1";
+
+  async function titleRig(answers: unknown[]) {
+    const stub = await t3({ rpc: (tag) => (tag === "orchestration.getThreadProjection" ? answers.shift() : undefined) });
+    let now = 1_000_000;
+    const deadlines: number[] = [];
+    const clock = { now: () => now, sleep: async (ms: number) => void (now += ms) };
+    const threads = t3Threads(models, { home: stub.home, deadline: (what, ms) => (what === "orchestration.getThreadProjection" && deadlines.push(ms), () => {}) }, clock);
+    const reads = () => stub.rpcCalls.filter((call) => call.tag === "orchestration.getThreadProjection").map((call) => call.payload);
+    return { stub, threads, reads, deadlines, waited: () => now - 1_000_000 };
+  }
+
+  test("answers the title T3 wrote once it clears its marker, from T3's own answers, over one session", async () => {
+    const generating = await fixture("title-generating.json");
+    const { stub, threads, reads, waited } = await titleRig([generating, generating, await fixture("title-generated.json")]);
+    expect(await threads.title({ id, waitMs: 60_000 })).toBe("Capital of France");
+    expect(reads()).toEqual([{ threadId: id }, { threadId: id }, { threadId: id }]);
+    expect(waited()).toBe(4_000);
+    expect((await stub.cliCalls()).filter((line) => line.includes("auth session issue"))).toHaveLength(1);
+  });
+
+  test("at the wait's end, answers the title the thread has, and gives each read only the time left", async () => {
+    const generating = await fixture("title-generating.json");
+    const { threads, deadlines, waited } = await titleRig(Array.from({ length: 40 }, () => generating));
+    expect(await threads.title({ id, waitMs: 5_000 })).toBe("Slack: what is the capital of Fra");
+    expect(waited()).toBe(5_000);
+    expect(deadlines).toEqual([5_000, 3_000, 1_000, 1]);
+  });
+
+  test("a read that fails after the first answers the title the thread had, and a first read that fails fails", async () => {
+    const { threads } = await titleRig([await fixture("title-generating.json")]);
+    expect(await threads.title({ id, waitMs: 60_000 })).toBe("Slack: what is the capital of Fra");
+    await expect(threads.title({ id: "thread-gone", waitMs: 60_000 })).rejects.toThrow();
+  });
 });
