@@ -103,8 +103,13 @@ describe("quarantined fetch", () => {
 
   test("a blob over the image limit is refused from the tree without being transferred", async () => {
     const source = served({ "skills/jot/SKILL.md": "x\n", "skills/jot/big.png": new Uint8Array(600 * 1024).fill(7) });
+    const calls = join(temp.make(), "calls");
+    const baseSsh = source.env.GIT_SSH_COMMAND!;
+    const spy = join(temp.make(), "spy-ssh");
+    writeFileSync(spy, `#!/bin/sh\necho "$2" >> "${calls}"\nexec "${baseSsh}" "$@"\n`, { mode: 0o755 });
     const quarantine = temp.make();
-    expect(await quarantinedFetch(source.url, undefined, quarantine, { env: source.env })).toEqual({ outcome: "refused", reasons: ["skills/jot/big.png is over the 512 KB fetch limit"] });
+    expect(await quarantinedFetch(source.url, undefined, quarantine, { env: { ...source.env, GIT_SSH_COMMAND: spy } })).toEqual({ outcome: "refused", reasons: ["skills/jot/big.png is over the 512 KB fetch limit"] });
+    expect(readFileSync(calls, "utf8").trim().split("\n")).toHaveLength(3);
     expect(readdirSync(quarantine)).toEqual([]);
   });
 

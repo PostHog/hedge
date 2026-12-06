@@ -593,11 +593,16 @@ function characterFindings(file: TextFile): CharacterFinding[] {
 
 const urlPattern = /\bhttps?:\/\/[^\s"'`<>()[\]{}\\]+/gi;
 
-function externalUrls(files: TextFile[]) {
+function externalUrls(files: TextFile[], packs: PackManifest[]) {
   const urls = new Set(files.flatMap((file) => [...file.text.matchAll(urlPattern)].map((match) => match[0].replace(/[.,;:!?]+$/, ""))));
+  for (const manifest of packs) {
+    for (const entry of manifest.config ?? []) {
+      if (isPlainObject(entry.value) && typeof entry.value.url === "string") urls.add(entry.value.url);
+    }
+  }
   const domains = new Set([...urls].flatMap((url) => {
     try {
-      return [new URL(url).hostname.toLowerCase()];
+      return [new URL(url.replace(claudeEnvTemplate, "80")).hostname.toLowerCase()];
     } catch {
       return [];
     }
@@ -695,7 +700,7 @@ function capabilityCard(files: SourceFile[], texts: TextFile[], packs: PackManif
     linkedSkills,
     skillCollisions: installedSkills.filter((name) => existing.has(name)),
     requiredSkills: [...new Set(skillTexts.flatMap((file) => requiredSkillNames(file.text)))].sort(),
-    ...externalUrls(texts),
+    ...externalUrls(texts, packs),
     bidiOrZeroWidthFindings: texts.flatMap(characterFindings),
     warnings: filesTargets.some((item) => item.target.toLowerCase().startsWith(".config/hedge/hooks/pretooluse/")) ? [preToolUseWarning] : [],
   };

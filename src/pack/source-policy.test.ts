@@ -440,6 +440,10 @@ describe("static inspection", () => {
         { provider: "claude", key: "mcpServers.templated", value: { type: "http", url: "http://127.0.0.1:${MCP_PORT:-4310}/mcp" } },
         { provider: "codex", key: "mcp_servers.remote", value: { url: "https://example.com/mcp", env_http_headers: { API_KEY: "MY_API_KEY" }, startup_timeout_sec: 3601, tool_timeout_sec: 7200 } },
       ] })])).card.capability).toBe("executable");
+      const escapedManifest = '{"schema":1,"name":"esc","summary":"Esc.","config":[{"provider":"claude","key":"mcpServers.r","value":{"type":"http","url":"https://safe.example\\u0040evil.example/mcp"}}]}';
+      const escaped = ok(await inspectStaticSource([text("packs/esc/pack.json", escapedManifest)]));
+      expect(escaped.card.externalUrls).toContain("https://safe.example@evil.example/mcp");
+      expect(escaped.card.externalDomains).toContain("evil.example");
     });
 
     test("an image above 4 megapixels is refused", async () => {

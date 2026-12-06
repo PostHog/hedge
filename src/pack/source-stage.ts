@@ -285,7 +285,8 @@ async function runGit(dir: string, ctx: RunContext, args: string[], maxStdoutByt
 }
 
 function quarantinedGit(dir: string, ctx: RunContext): Git {
-  return async (args, maxStdoutBytes) => (await runGit(dir, ctx, args, maxStdoutBytes)).stdout;
+  const offline: RunContext = { ...ctx, env: { ...ctx.env, GIT_ALLOW_PROTOCOL: "", GIT_SSH_COMMAND: "false" } };
+  return async (args, maxStdoutBytes) => (await runGit(dir, offline, args, maxStdoutBytes)).stdout;
 }
 
 const refName = /^[A-Za-z0-9_][A-Za-z0-9._/-]*$/;
