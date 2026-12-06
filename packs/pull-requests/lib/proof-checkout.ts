@@ -50,6 +50,15 @@ export function baseTip(identity: ProofIdentity, run: Run) {
   throw new Error(`Cannot find the base branch of ${identity.repository}#${identity.pr} here. Fetch it from a remote of ${identity.repository}`);
 }
 
+const templatePath = /^(?:\.github\/|docs\/)?pull_request_template\.md$/i;
+
+export function pullRequestTemplate(commit: string, run: Run) {
+  const listed = run(["git", "ls-tree", "--name-only", commit, "--", ".", ".github/", "docs/"]);
+  const path = listed.code === 0 ? listed.stdout.split("\n").find((name) => templatePath.test(name)) : undefined;
+  const shown = path ? run(["git", "show", `${commit}:${path}`]) : undefined;
+  return shown?.code === 0 && shown.stdout.trim() ? shown.stdout : undefined;
+}
+
 export function diffOf(from: string, to: string, run: Run) {
   const diff = run(["git", "diff", "--no-ext-diff", "--no-textconv", "--no-relative", from, to]);
   if (diff.code !== 0) throw new Error(`Cannot diff ${short(from)}..${short(to)} here (${firstLine(diff.stderr)})`);
