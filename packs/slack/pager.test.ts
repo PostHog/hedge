@@ -887,9 +887,12 @@ test("a mention Socket Mode kept before it knew its channel's name is left out o
   expect(shadows(run)).toMatchObject([{ socket: 0, missedBySearch: 0 }]);
 });
 
-test("a page whose results do not match the count it declares fails and keeps its place", async () => {
+test.each([
+  ["a result under a heading it does not know", "### Result 2 of 3", "### Hit 2 of 3"],
+  ["a result without its heading", "### Result 3 of 3\\\\n", ""],
+])("a page with %s fails and keeps its place", async (_, heading, changed) => {
   const gateway = fakeSlackGateway();
-  gateway.answers[privateTypes] = [recorded("search-private").replace("### Result 2 of 3", "### Hit 2 of 3")];
+  gateway.answers[privateTypes] = [recorded("search-private").replace(heading, changed)];
   const run = await pagerAt(tuesday, { gateway });
   await run.pager.check();
   run.clock.now += 2 * minute;
@@ -921,13 +924,13 @@ test("a comparison the log cannot keep does not move the search's place", async 
 
 test("a result the public search returns from a DM or from a conversation it cannot name counts as private", async () => {
   const gateway = fakeSlackGateway();
-  const unnamed = recorded("search-private").replace("Channel: DM (ID: D0SAMDM)", "Channel: Group DM (ID: C0GROUPDM)").replaceAll("1795512000.001500", "1795513750.001500");
+  const unnamed = recorded("search-private").replace("Channel: DM (ID: D0SAMDM)", "Channel: Group DM (ID: C0GROUPDM)").replaceAll("1795512000.001500", "1795513750.001500").replace("(ID: C0LAUNCHPLAN)", "(ID: G0LAUNCHPLAN)");
   gateway.answers[publicTypes] = [unnamed];
   gateway.answers[privateTypes] = [recorded("search-empty")];
   const run = await pagerAt(tuesday, { gateway, channels: searchChannels });
   await socketSaw(run, "D0DASHDM", "1795513900.001400", "im");
   await socketSaw(run, "C0GROUPDM", "1795513750.001500", "mpim");
-  await socketSaw(run, "C0LAUNCHPLAN", "1795513700.001600");
+  await socketSaw(run, "G0LAUNCHPLAN", "1795513700.001600", "group");
   await run.pager.check();
   expect(shadows(run)).toMatchObject([{ socket: 3, search: 3, missedBySearch: 0, extraInSearch: 0, visibilityMismatch: 0 }]);
 });
