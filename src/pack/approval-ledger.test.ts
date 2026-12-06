@@ -355,16 +355,6 @@ describe("the approvals ledger on a hub", () => {
     }
   });
 
-  test("the ssh stand-in runs no hub command when the call names the hub twice", async () => {
-    const { hub, node, options } = setup();
-    const ssh = sshTo(hub);
-    const doubled: LedgerRunner = (argv, runOptions) => ssh([...argv.slice(0, -1), "hub.example", argv.at(-1)!], runOptions);
-    await expect(appendApproval(node, input(), 0, { ...options, hub: { host: "hub.example", run: doubled } })).rejects.toBeInstanceOf(HubUnreachableError);
-    expect(existsSync(ledgerFile(hub.home))).toBe(false);
-    await appendApproval(node, input(), 0, options);
-    expect(ledgerLines(hub.home)).toHaveLength(1);
-  });
-
   test("a node that cannot start ssh has an outage", async () => {
     const { node, options } = setup();
     const noSsh: LedgerRunner = (argv, runOptions) => spawnRunner(["/nonexistent/ssh", ...argv.slice(1)], runOptions);

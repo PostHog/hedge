@@ -99,6 +99,9 @@ describe("the Base ledger guard on shell calls", () => {
     "mv notes.txt ~/",
     "mkdir -p ~/.local/state/hedge/proof",
     "ls -R ~/.local/state/hedge",
+    "find ~/.local/state/hedge -name notes.txt",
+    "(cd ~/.local/state/hedge && ls); printf done",
+    "printf %s /tmp/project.local/state",
     "cd ~/.local/state/hedge && ls logs",
     "cp report.md ~/.local/state/hedge/proof/",
     "rm -rf ~/.local/state/hedge/proof/*",
@@ -131,6 +134,9 @@ describe("the Base ledger guard on shell calls", () => {
     "mv -t ./old ~/.local/state/hedge/logs",
     "mv -t./old ~/.local/state/hedge/logs",
     "mv --target-directory ./old ~/.local/state/hedge",
+    "mv --target-directory=./old ~/.local",
+    "mv -t./old ~/.local",
+    "cd ~/.local/state/./hedge && rm -rf logs",
   ])("refuses any command but a read that names the state folder or its logs: %s", async (command) => {
     expect(await refusalOf(bash(command))).toContain(blocksCommand);
   });
@@ -143,6 +149,12 @@ describe("the Base ledger guard on shell calls", () => {
     "cd ~/.local/state/hedge; sh -c 'rm -rf logs'",
   ])("refuses a nested shell that inherits a folder holding a ledger: %s", async (command) => {
     expect(await refusalOf(bash(command))).toContain(blocksCommand);
+  });
+
+  test("refuses a command after a cd through a link into the state folder", async () => {
+    const { home, state } = homeWithState();
+    symlinkSync(state, join(home, "linked"));
+    expect(await refusalOf(bash("cd linked && touch notes.txt", home), "claude", home)).toContain(blocksCommand);
   });
 
   test("checks a command in the folder it leaves too, since its cd can fail", async () => {

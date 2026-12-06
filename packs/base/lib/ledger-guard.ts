@@ -1,6 +1,6 @@
 import { readlinkSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { commandsIn, shellCommand, shellTools, type Command } from "./shell-words.ts";
+import { commandsIn, shellCommand, shellTools, type Command, type Scope } from "./shell-words.ts";
 
 export type ToolCall = { tool_name: string; tool_input: Record<string, unknown>; cwd?: string };
 
@@ -72,32 +72,38 @@ const expanded = (word: string, home: string) => word.replace(/^(?:~|\$HOME|\$\{
 const joined = (base: string, path: string) => (isAbsolute(path) ? path : `${base.replace(/\/+$/, "")}/${path}`);
 const located = (word: string, base: string, home: string) => joined(base, expanded(word, home));
 const operands = (args: string[]) => args.filter((arg) => !arg.startsWith("-"));
-const removed = (name: string, args: string[]) => (name === "mv" ? operands(args).slice(0, -1) : operands(args));
+const namesTarget = (args: string[]) => args.some((arg) => /^(?:-t|--target-directory)/.test(arg));
+const removed = (name: string, args: string[]) => (name === "mv" && !namesTarget(args) ? operands(args).slice(0, -1) : operands(args));
+const findActions = /^-(?:delete|exec|execdir|ok|okdir|fprint|fprint0|fprintf|fls)$/;
+const reads = ({ name, args }: Command) => readers.has(basename(name)) || (basename(name) === "find" && !args.some((arg) => findActions.test(arg)));
 const changesFolder = new Set(["cd", "pushd", "popd"]);
-const stateWord = /(?:^|\/)\.local\/state(?:\/+hedge(?:\/|$)|\/*$)/;
+const stateWord = /(?:^|[\/=])\.local\/state(?:\/+hedge(?:\/|$)|\/*$)/;
 const namesStateFolder = (word: string, home: string) => stateWord.test(expanded(word, home));
-const stateHolder = /\.local\/state(?:\/+hedge(?:\/+logs)?)?(?:\/+\.?)?$/;
+const stateHolder = /(?:^|[\/=])\.local\/state(?:\/+hedge(?:\/+logs)?)?(?:\/+\.?)?$/;
 const insideState = (folder: string, home: string) => formsOf(folder).some((form) => stateWord.test(form) || stateRoots(home).some((root) => form === root || inside(root, form) !== undefined));
 
 function baseOf({ chdir }: Command, cwd: string, home: string) {
   return chdir ? located(chdir, cwd, home) : cwd;
 }
 
-export const writesLedger = ({ name, args, writes, chdir }: Command) =>
-  writes.some(mentionsLedger) || (!readers.has(basename(name)) && [...args, chdir ?? ""].some(mentionsLedger));
+export const writesLedger = (command: Command) =>
+  command.writes.some(mentionsLedger) || (!reads(command) && [...command.args, command.chdir ?? ""].some(mentionsLedger));
 
 function writesLedgerAt(command: Command, cwd: string, home: string): boolean {
   const base = baseOf(command, cwd, home);
   const name = basename(command.name);
   if (command.writes.some((target) => isLedgerPath(located(target, base, home), home))) return true;
   if (removers.has(name) && removed(name, command.args).some((arg) => holdsLedger(located(arg, base, home), home))) return true;
-  if (readers.has(name) || changesFolder.has(name)) return false;
+  if (reads(command) || changesFolder.has(name)) return false;
   return [...command.args, command.chdir ?? ""].some((arg) => stateHolder.test(arg) || isLedgerPath(located(arg, base, home), home));
 }
 
-const entersState = (command: Command, home: string) =>
-  [command.chdir ?? "", ...(changesFolder.has(basename(command.name)) ? command.args : [])].some((word) => namesStateFolder(word, home));
-const runsSomething = (command: Command) => command.name !== "" && !readers.has(basename(command.name)) && !changesFolder.has(basename(command.name));
+const entersState = (command: Command, cwd: string, home: string) =>
+  [command.chdir ?? "", ...(changesFolder.has(basename(command.name)) ? command.args : [])]
+    .filter(Boolean)
+    .some((word) => namesStateFolder(word, home) || insideState(located(word, cwd, home), home));
+const runsSomething = (command: Command) => command.name !== "" && !reads(command) && !changesFolder.has(basename(command.name));
+const within = (scope: Scope, outer: Scope): boolean => scope === outer || (scope.parent !== undefined && within(scope.parent, outer));
 
 function patchTargets(text: string): string[] | undefined {
   const targets: string[] = [];
@@ -127,8 +133,9 @@ function shellPatchRisk(command: Command, cwd: string, home: string): string | u
 function shellRisk(program: string, cwd: string, home: string): string | undefined {
   const commands = commandsIn(program);
   if (commands.some((command) => writesLedger(command) || writesLedgerAt(command, cwd, home))) return commandReason;
-  const inState = insideState(cwd, home) || commands.some((command) => entersState(command, home));
-  if (inState && commands.some(runsSomething)) return commandReason;
+  const entered = commands.filter((command) => entersState(command, cwd, home)).map(({ scope }) => scope);
+  const inState = (command: Command) => insideState(cwd, home) || entered.some((scope) => within(command.scope, scope));
+  if (commands.some((command) => runsSomething(command) && inState(command))) return commandReason;
   return commands.map((command) => shellPatchRisk(command, cwd, home)).find(Boolean);
 }
 
