@@ -114,7 +114,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       const ticked = teamPicks(fetched.packs.map((pack) => pack.manifest.name), catalog, flags.remove);
       const picked = progress.draft.packs ? { packs: [...new Set([...progress.draft.packs, ...ticked])] } : {};
       await context.answer({ sources: [...(progress.draft.sources ?? defaultSources), ref], ...picked });
-      if (ticked.length) terminal.print(`  ✓ You are in the ${ref.repo.split("/")[0]} org, so the ${packList(ticked, catalog)} ${ticked.length === 1 ? "pack is" : "packs are"} ticked`);
+      terminal.print(`  ✓ You are in the ${ref.repo.split("/")[0]} org, so the ${packList(fetched.packs.map((pack) => pack.manifest.name), catalog)} pack is ticked`);
     }
     catalog.teamsKnown = true;
     if (!machine.profileDir) await startFromExisting();

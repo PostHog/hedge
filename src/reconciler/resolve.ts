@@ -329,7 +329,6 @@ function namedAliases(manifests: PackManifest[]): PackAliases {
 
 export const listedPack = (plan: Pick<Plan, "aliases">, name: string) => (plan.aliases && Object.hasOwn(plan.aliases, name) ? plan.aliases[name]! : name);
 
-/** Packs that left another pack for their own, and resolve just before it, listed or not. A profile that lists the Hub pack keeps the MCP gateway until it turns the old mcp-gateway workflow off, and one that lists the posthog team pack keeps Coder. */
 export function keptPacks(profile: Pick<Profile, "packs" | "workflows">) {
   const moves = [
     { pack: "mcp-gateway", by: "hub", kept: profile.workflows["mcp-gateway"] !== false },
@@ -338,7 +337,6 @@ export function keptPacks(profile: Pick<Profile, "packs" | "workflows">) {
   return moves.filter((move) => move.kept && profile.packs.includes(move.by)).map(({ pack, by }) => ({ pack, by }));
 }
 
-/** The kept packs that the profile does not list itself. */
 export const carriedPacks = (profile: Pick<Profile, "packs" | "workflows">, listed: string[]) => keptPacks(profile).filter((move) => !listed.includes(move.pack));
 
 type ByOldName = Map<string, Set<string>>;

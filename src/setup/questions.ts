@@ -134,7 +134,6 @@ export function picksFrom(flags: SetupFlags, catalog: Catalog, saved: Draft = {}
 
 const keptOff: Record<string, string> = { "mcp-gateway": "add --workflows mcp-gateway=off", coder: "keep Coder and stop its token grants with --workflows devbox-tokens=off alone" };
 
-/** Stops a removal that the resolver would undo, because a pack that stays on keeps the removed one. */
 export function refuseKeptRemoval(listed: string[], workflows: Record<string, boolean>, removed: string[], catalog: Pick<Catalog, "packs">) {
   const aliases = catalogAliases(catalog);
   const [kept] = keptPacks({ packs: listed, workflows }).filter((move) => removed.some((name) => packNamed(aliases, name) === move.pack));
