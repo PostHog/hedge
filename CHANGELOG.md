@@ -14,8 +14,9 @@
   in the middle of the events, the hub writes nothing.
 - The hub syncs the ledger, its folder and each folder above it up to the
   home folder to disk, then says how many events it appended. The other
-  machine counts an append as written only when it gets that answer, and
-  reads the ledger back when it does not. When a sync fails after the write,
+  machine counts an append as written only when it gets that answer. When
+  it does not, a recorded decision is read back from the ledger, and
+  `hedge decision void` says it was not recorded. When a sync fails after the write,
   it says so and asks you to look for the events in the ledger before you run
   the command again.
 - An append waits up to 5 seconds for the lock, then stops and writes
@@ -26,12 +27,8 @@
 - A Hedge lock file that is a symlink is refused, and a lock file that was
   replaced while Hedge locked it is opened again. An append that finds its
   `decisions.lock` replaced before it writes, writes nothing.
-- The guards pack refuses an agent's own `hedge decision append` and an
-  agent's change to `decisions.lock`. A search for the command, or a
-  decision that quotes it, still runs. A command that names
-  `decisions.lock` or `decisions.jsonl` in any argument is refused, a
-  decision's question and any `ssh` command included, so word such a
-  question without the file name.
+- The guards pack refuses an agent's own `hedge decision append`, also over
+  `ssh`. A search for the command, or a decision that quotes it, still runs.
 - Update the hub first. A machine with this Hedge cannot append to a hub that
   runs an older Hedge: it says so and asks you to run `hedge update` on the
   hub. It never falls back to a raw write.

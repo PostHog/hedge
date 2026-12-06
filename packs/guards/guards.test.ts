@@ -9,7 +9,6 @@ import { hook as nameAModelHook } from "../base/hooks/name-a-model.ts";
 import { dispatch, type RunHook } from "../base/hooks/run.ts";
 import type { Hook, HookResult } from "../base/lib/hook.ts";
 import { hedgeOnHub } from "../hub/lib/hub-transport.ts";
-import { quote } from "../hub/lib/machine.ts";
 import { guard, hook as guardsHook, type ToolCall } from "./hooks/guards.ts";
 
 isolateGit();
@@ -1089,10 +1088,7 @@ describe("the ledger guard", () => {
     "ssh -p 2222 -o BatchMode=yes hub hedge decision append --events 1 < grant.json",
     `ssh hub "sh -c 'hedge decision append --events 1'" < grant.json`,
     "bun run ~/.local/share/hedge/engine/src/cli.ts decision append --events 1 < grant.json",
-    "rm ~/.local/state/hedge/decisions.lock",
-    "ssh hub ls -l .local/state/hedge/decisions.lock",
     "ssh hub 'less -o ~/.local/state/hedge/decisions.jsonl notes.txt'",
-    "ssh hub less -o .local/state/hedge/decisions.lock notes.txt",
     "hedge triage --save ~/.local/state/hedge/decisions.jsonl",
     "bun ./tools/cli.ts export --reason ~/.local/state/hedge/decisions.jsonl",
     "hedge triage --reason ~/.local/state/hedge/decisions.jsonl",
@@ -1101,17 +1097,11 @@ describe("the ledger guard", () => {
     "bun ~/.local/share/hedge/engine/src/cli.ts triage --save ~/.local/state/hedge/decisions.jsonl",
     "ssh hub hedge triage --save .local/state/hedge/decisions.jsonl",
     "hedge decision record --question 'Keep it?' --save ~/.local/state/hedge/decisions.jsonl",
-    "hedge decision record --mark 🤖 --class design --pr example/product#1 --question 'Should decisions.lock stay beside decisions.jsonl?' --answer 'Keep it there' --rejected 'Move it' --reason 'One folder'",
-    `ssh hub ${quote(hedgeOnHub("hub", ["decision", "record", "--mark", "🤖", "--class", "design", "--pr", "example/product#1", "--question", "Keep decisions.lock beside the ledger?", "--answer", "Keep it", "--rejected", "Move it", "--reason", "One folder"]))}`,
-    "bun ~/.local/share/hedge/engine/src/cli.ts decision record --mark 🤖 --class design --pr example/product#1 --question 'Keep decisions.lock beside the ledger?' --answer 'Keep it' --rejected 'Move it' --reason 'One folder'",
-    "mv /tmp/other.lock ~/.local/state/hedge/decisions.lock",
-    "ssh hub 'rm .local/state/hedge/decisions.lock'",
     `ssh hub '${hedgeOnHub("hub", ["decision", "append", "--events", "1"])}' < grant.json`,
     "ssh hub -o BatchMode=yes hedge decision append --events 1 < grant.json",
     "bun --cwd ~/.local/share/hedge/engine src/cli.ts decision append --events 1 < grant.json",
     `sh "$(echo ~/.local/share/hedge/engine/hedge)" decision append --events 1 < grant.json`,
     "ssh -E ~/.local/state/hedge/decisions.jsonl hub ls",
-    "ssh -E ~/.local/state/hedge/decisions.lock -o BatchMode=yes hub hedge decision list",
   ])("refuses an agent's write to the decision ledger or a guards. setting: %s", (command) => {
     expect(refusal(bash(command))).toContain("Hedge blocked this command: only Hedge's own commands write the decision ledger");
   });
