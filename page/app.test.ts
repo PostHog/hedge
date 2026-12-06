@@ -1078,4 +1078,73 @@ describe("the progressive disclosure and polish controls", () => {
     buttons[0]!.click();
     expect(buttons.map((button) => button.getAttribute("aria-current"))).toEqual(["true", null]);
   });
+
+  test("clicking a chapter seeks and starts playback immediately when video metadata is already loaded", () => {
+    const lesson = visit("learn/tour/index.html");
+    const vid = video(lesson, "#lesson-video");
+    Object.defineProperty(vid, "readyState", { value: 1, configurable: true });
+    let played = 0;
+    vid.play = () => {
+      played++;
+      return Promise.resolve();
+    };
+    const buttons = [...lesson.document.querySelectorAll(".chapters button[data-seek]")] as unknown as HTMLButtonElement[];
+    buttons[1]!.click();
+    expect([vid.currentTime, played, vid.controls]).toEqual([65, 1, true]);
+  });
+
+  test("clicking a chapter before metadata loads calls load and seeks on loadedmetadata", () => {
+    const lesson = visit("learn/tour/index.html");
+    const vid = video(lesson, "#lesson-video");
+    Object.defineProperty(vid, "readyState", { value: 0, configurable: true });
+    let loads = 0;
+    let played = 0;
+    vid.load = () => {
+      loads++;
+    };
+    vid.play = () => {
+      played++;
+      return Promise.resolve();
+    };
+    const buttons = [...lesson.document.querySelectorAll(".chapters button[data-seek]")] as unknown as HTMLButtonElement[];
+    buttons[1]!.click();
+    expect([loads, played, vid.currentTime]).toEqual([1, 0, 0]);
+    vid.dispatchEvent(new lesson.Event("loadedmetadata") as unknown as Event);
+    expect([vid.currentTime, played, vid.controls]).toEqual([65, 1, true]);
+  });
+
+  test("scrolling past the lesson video updates the active chapter when a heading intersects", () => {
+    let report: ((entries: Array<{ target: Element; isIntersecting: boolean }>) => void) | undefined;
+    const fresh = new Window({ url: "https://hedge.test/hedge-engine/learn/tour/", settings: { enableJavaScriptEvaluation: true, suppressInsecureJavaScriptEnvironmentWarning: true, disableJavaScriptFileLoading: true, disableCSSFileLoading: true } });
+    open.push(fresh);
+    Object.assign(fresh, {
+      IntersectionObserver: class {
+        constructor(callback: (entries: Array<{ target: Element; isIntersecting: boolean }>) => void) {
+          report = callback;
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+        takeRecords() {
+          return [];
+        }
+      },
+    });
+    fresh.document.write(site["learn/tour/index.html"] as string);
+    const vid = video(fresh, "#lesson-video");
+    vid.getBoundingClientRect = () => ({ bottom: 0, top: -200, left: 0, right: 0, width: 0, height: 200, x: 0, y: -200, toJSON: () => ({}) });
+    const buttons = [...fresh.document.querySelectorAll(".chapters button[data-seek]")] as unknown as HTMLButtonElement[];
+    const headings = [...fresh.document.querySelectorAll(".lesson-chapter h3[id]")] as unknown as Element[];
+    report!([{ target: headings[1]!, isIntersecting: true }]);
+    expect(buttons.map((button) => button.getAttribute("aria-current"))).toEqual([null, "true"]);
+  });
+
+  test("the packs jump button hides while the install prompt tray is in view", () => {
+    const packs = visit("packs/index.html", { inView: true });
+    input(packs, "#pick-pull-requests").click();
+    expect(shown(packs, "install-jump")).toBe(false);
+    const outOfView = visit("packs/index.html");
+    input(outOfView, "#pick-pull-requests").click();
+    expect(shown(outOfView, "install-jump")).toBe(true);
+  });
 });
