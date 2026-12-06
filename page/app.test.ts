@@ -745,7 +745,7 @@ describe("the progressive disclosure and polish controls", () => {
     expect([toggle.getAttribute("aria-expanded"), toggle.textContent, pre.getAttribute("tabindex")]).toEqual(["true", "Collapse prompt", "0"]);
   });
 
-  test("staggered copy clicks keep Copied past the first deadline and return to Copy prompt after the second", async () => {
+  test("overlapping copy clicks while clipboard writes are pending keep Copied past the first deadline and reset after the second", async () => {
     const detail = visit("packs/pull-requests/index.html");
     let now = 0;
     let nextId = 1;
@@ -767,11 +767,16 @@ describe("the progressive disclosure and polish controls", () => {
         }
       }
     };
+    const resolves: Array<() => void> = [];
+    detail.navigator.clipboard.writeText = () => new Promise<void>((resolve) => resolves.push(resolve));
     const copy = detail.document.querySelector('[data-copy="install-text"]') as unknown as HTMLButtonElement;
     copy.click();
+    copy.click();
+    expect(resolves).toHaveLength(2);
+    resolves[0]!();
     for (let turn = 0; turn < 5; turn++) await Promise.resolve();
     advance(1000);
-    copy.click();
+    resolves[1]!();
     for (let turn = 0; turn < 5; turn++) await Promise.resolve();
     advance(700);
     expect([copy.textContent, text(detail, "install-status")]).toEqual(["Copied", "Copied to clipboard"]);
