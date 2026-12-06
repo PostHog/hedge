@@ -97,6 +97,7 @@ export function createHubConnections({ credentialKey, allow, now, routes, pairin
     if (claims.expiresAt <= now() || !isAllowed(allow, claims)) return end(socket, "re-pair");
     socket.data.stage = { name: "resuming" };
     const resumed = await store.resume(claims, claims.generation).catch(() => "failed" as const);
+    if (resumed === true) routes.raise(claims, claims.generation);
     if (socket.data.closed) return;
     if (resumed === "failed") return failedStore(socket);
     if (!resumed) return end(socket, "superseded");

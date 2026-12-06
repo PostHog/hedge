@@ -26,21 +26,28 @@ export function createRoutes(now: () => number, counts: Counts, highestStoredGen
     route.buffer = fresh;
   };
 
+  const raise = (route: Route, generation: number) => {
+    highestGeneration = Math.max(highestGeneration, generation);
+    if (generation <= route.generation) return;
+    route.generation = generation;
+    const previous = route.socket;
+    if (!previous) return;
+    route.socket = undefined;
+    route.disconnectedAt = now();
+    sendFrame(previous, { type: "superseded" });
+    previous.close(1000, "superseded");
+  };
+
   return {
     attach(person: Person, generation: number, socket: FrameSocket, greet: () => void): "attached" | "superseded" {
       const key = keyOf(person);
       const route = routes.get(key) ?? { generation, disconnectedAt: now(), buffer: [] };
       if (generation < route.generation) return "superseded";
-      highestGeneration = Math.max(highestGeneration, generation);
+      raise(route, generation);
       const previous = route.socket;
-      const supersedes = generation > route.generation;
-      route.generation = generation;
       route.socket = socket;
       routes.set(key, route);
-      if (previous && previous !== socket) {
-        if (supersedes) sendFrame(previous, { type: "superseded" });
-        previous.close(supersedes ? 1000 : 4000, supersedes ? "superseded" : "replaced");
-      }
+      if (previous && previous !== socket) previous.close(4000, "replaced");
       greet();
       dropExpired(route);
       for (const outstanding of route.buffer) {
@@ -49,6 +56,10 @@ export function createRoutes(now: () => number, counts: Counts, highestStoredGen
         counts.add("replayed");
       }
       return "attached";
+    },
+    raise(person: Person, generation: number) {
+      const route = routes.get(keyOf(person));
+      if (route) raise(route, generation);
     },
     nextGeneration() {
       highestGeneration = Math.max(now(), highestGeneration + 1);

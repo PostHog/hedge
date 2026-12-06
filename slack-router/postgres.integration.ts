@@ -1,7 +1,8 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { SQL } from "bun";
+import { credentialClaims, fingerprintOf, issueCredential } from "./credential.ts";
 import { reactionAdded } from "./fake-slack.ts";
-import { connectPairedHub, startTestRouter, TestHub, type TestRouter } from "./test-hub.ts";
+import { connectPairedHub, createHubKeys, startTestRouter, TestHub, type TestRouter } from "./test-hub.ts";
 
 const databaseUrl = process.env.TEST_DATABASE_URL ?? "";
 if (!/^postgres(ql)?:\/\//.test(databaseUrl)) throw new Error("TEST_DATABASE_URL must name a Postgres database that these tests may empty");
@@ -82,6 +83,25 @@ describe("reconnects that race", () => {
     expect(newer?.first).toEqual({ type: "ready", claims: true });
     expect(older?.first.type === "superseded" ? older.first : await older?.hub.next()).toEqual({ type: "superseded" });
     expect(await admin`SELECT min_generation FROM user_settings`).toEqual([{ min_generation: "3" }]);
+  });
+
+  test("a newer generation that hangs up while the database stores it still supersedes the older hub, and gets its events once it is back", async () => {
+    const one = await router();
+    const older = await connectPairedHub(one, { ...person, generation: 1 });
+    const newerKeys = await createHubKeys();
+    const newerCredential = issueCredential(one.credentialKey, credentialClaims({ ...person, fingerprint: fingerprintOf(newerKeys.signingKey), generation: 2 }, one.clock.now()));
+    await lockedRow(lockSettings, async () => {
+      const newer = await TestHub.connect(one.router.url, newerKeys);
+      void newer.reconnect(newerCredential).catch(() => undefined);
+      await waitForLock();
+      await newer.close();
+    });
+    expect(await older.hub.next()).toEqual({ type: "superseded" });
+    const event = reactionAdded(person.team, person.user);
+    await one.slack.send(event);
+    const back = await TestHub.connect(one.router.url, newerKeys);
+    expect(await back.reconnect(newerCredential)).toEqual({ type: "ready", claims: true });
+    expect(await back.next()).toMatchObject({ type: "event", id: event.event_id });
   });
 });
 
