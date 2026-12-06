@@ -308,8 +308,9 @@ TypeScript, such as Slack, Hedge always saves the report to a file.
 The setup transcript may still name these things, because Hedge wrote them or
 the report removes them. Your note and the other records get none of them.
 
-- Your profile repo, when your profile checkout has one origin URL and it is
-  the one `hedge setup` clones, `https://github.com/<login>/<login>-hedge.git`.
+- Your profile repo, when Git finds one origin URL for your profile checkout,
+  in its own config, and it is the one `hedge setup` clones,
+  `https://github.com/<login>/<login>-hedge.git`.
   The report shows it as `<profile repo>`.
 - Hedge's own yes/no prompts, when the answer is empty, a yes or a no.
 - The Codex token endpoint, in the token refresh error that starts setup's

@@ -420,9 +420,10 @@
 - A newcomer on Hedge's defaults whose setup made the profile, answered
   Hedge's yes/no prompts and hit a Codex token refresh timeout still gets the
   public issue. The setup transcript may name the profile repo as a whole
-  word when the profile checkout's one origin URL is the one `hedge setup`
-  clones, `https://github.com/<login>/<login>-hedge.git`; the report shows it
-  as `<profile repo>`. They may hold Hedge's own prompts with an empty, yes or
+  word when Git finds one origin URL for the profile checkout, in its own
+  config, and it is the one `hedge setup` clones,
+  `https://github.com/<login>/<login>-hedge.git`; the report shows it as
+  `<profile repo>`. They may hold Hedge's own prompts with an empty, yes or
   no answer, and the Codex token endpoint in the token refresh error that
   starts setup's own line about the failed Codex test request. The
   profile's `context.repo` setting may be that same profile repo, as the

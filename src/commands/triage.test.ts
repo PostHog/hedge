@@ -1475,7 +1475,7 @@ describe("a newcomer on Hedge's defaults whose setup made a profile, answered it
     }
   });
 
-  test("refuses the public route when the profile checkout's origin is not the HTTPS GitHub URL setup clones, not Hedge's default profile repo, only an enclosing checkout's, only a Git hook's repository's, only a rewritten URL, one of two fetch URLs, or gone with an origin in the global Git config", async () => {
+  test("refuses the public route when the profile checkout's origin is not the HTTPS GitHub URL setup clones, not Hedge's default profile repo, only an enclosing checkout's, only a Git hook's repository's, only a rewritten URL, one of two URLs from any config file, a URL with spaces, or gone with an origin in the global Git config", async () => {
     const { home, profileDir } = await setUp();
     for (const origin of ["https://notgithub.com/nora/nora-hedge.git", "https://git.example.org/github.com/nora/nora-hedge.git", "https://github.com/nora/nora-hedge/", "https://github.com/nora/nora-hedge", "git@github.com:nora/nora-hedge.git", "ssh://git@github.com/nora/nora-hedge.git", "https://github.com/nora/nora-hedge.git.git"]) {
       git(profileDir, "remote", "set-url", "origin", origin);
@@ -1491,12 +1491,36 @@ describe("a newcomer on Hedge's defaults whose setup made a profile, answered it
     git(profileDir, "config", "--remove-section", "url.https://github.com/");
     git(profileDir, "remote", "set-url", "origin", "https://github.com/acme/team-pack.git");
     git(profileDir, "config", "--add", "remote.origin.url", "https://github.com/nora/nora-hedge.git");
-    expect(git(profileDir, "config", "--get", "remote.origin.url")).toBe("https://github.com/nora/nora-hedge.git");
     const twoUrls = await triageOn(home, ["--send"], [], {}, undefined, undefined, realOrigin);
     expect(twoUrls.opened).toEqual([]);
     expect(twoUrls.output).toContain(refusal);
     git(profileDir, "config", "--unset-all", "remote.origin.url");
     git(profileDir, "config", "remote.origin.url", "https://github.com/nora/nora-hedge.git");
+    const extraUrl = join(home, "extra-url.gitconfig");
+    writeFileSync(extraUrl, '[remote "origin"]\n\turl = https://github.com/acme/team-pack.git\n');
+    const extras: Array<[string, () => void, () => void]> = [
+      ["an empty second URL", () => git(profileDir, "config", "--add", "remote.origin.url", ""), () => git(profileDir, "config", "--unset", "remote.origin.url", "^$")],
+      ["a URL with a trailing space", () => git(profileDir, "config", "remote.origin.url", "https://github.com/nora/nora-hedge.git "), () => git(profileDir, "config", "remote.origin.url", "https://github.com/nora/nora-hedge.git")],
+      ["a second URL in an included file", () => git(profileDir, "config", "include.path", extraUrl), () => git(profileDir, "config", "--unset", "include.path")],
+      [
+        "a second URL in the worktree config",
+        () => {
+          git(profileDir, "config", "extensions.worktreeConfig", "true");
+          git(profileDir, "config", "--worktree", "remote.origin.url", "https://github.com/acme/team-pack.git");
+        },
+        () => {
+          git(profileDir, "config", "--worktree", "--unset", "remote.origin.url");
+          git(profileDir, "config", "--unset", "extensions.worktreeConfig");
+        },
+      ],
+    ];
+    for (const [extra, add, remove] of extras) {
+      add();
+      const result = await triageOn(home, ["--send"], [], {}, undefined, undefined, realOrigin);
+      remove();
+      expect({ extra, opened: result.opened.length, refused: result.output.includes(refusal) }).toEqual({ extra, opened: 0, refused: true });
+      expect((await triageOn(home, ["--send"], [], {}, undefined, undefined, realOrigin)).opened).toHaveLength(1);
+    }
     git(profileDir, "remote", "set-url", "origin", "https://github.com/nora/team-pack.git");
     writeFileSync(join(logs(home), "setup.log"), readFileSync(join(logs(home), "setup.log"), "utf8").replaceAll("nora/nora-hedge", "nora/team-pack"));
     const renamed = await triageOn(home, ["--send"], [], {}, undefined, undefined, realOrigin);
