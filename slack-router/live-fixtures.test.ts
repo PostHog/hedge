@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SQL } from "bun";
-import { homeClick, homeOpened, reactionAdded } from "./fake-slack.ts";
+import { homeClick, homeOpened, mentionIn, reactionAdded } from "./fake-slack.ts";
 import { botTeamOf, slackBot } from "./slack-api.ts";
 import { connectPairedHub, startTestRouter, type TestHub, testBotToken, type TestRouter } from "./test-hub.ts";
 import { inviteHint } from "./writes.ts";
@@ -53,7 +53,9 @@ describe("Slack's recorded answers", () => {
         const [, name = "", method = ""] = new URL(request.url).pathname.split("/");
         const found = answers[name];
         const form = new URLSearchParams(await request.text());
-        if (found?.method !== method || !requiredArgs[method]?.every((arg) => form.get(arg))) return new Response("", { status: 404 });
+        const view = form.get("view");
+        const validView = view === null || (JSON.parse(view) as { type?: unknown; blocks?: unknown }).type === "home";
+        if (request.headers.get("authorization") !== `Bearer ${testBotToken}` || found?.method !== method || !validView || !requiredArgs[method]?.every((arg) => form.get(arg))) return new Response("", { status: 404 });
         return new Response(JSON.stringify(found.body), { headers: { "content-type": "application/json; charset=utf-8" } });
       },
     });
@@ -95,9 +97,13 @@ const answer = (one: TestRouter, ...names: string[]) => {
 };
 
 let events = 0;
-async function marked(one: TestRouter, hub: TestHub, channel: string, ts: string) {
-  events += 1;
-  const event = reactionAdded(team, owner, { event: { type: "reaction_added", user: owner, reaction: "eyes", item_user: "U01BOT00001", item: { type: "message", channel, ts }, event_ts: `1700000009.${String(events).padStart(6, "0")}` } });
+const nextEventTs = () => `1700000009.${String((events += 1)).padStart(6, "0")}`;
+const reactionOn = (channel: string, ts: string) => reactionAdded(team, owner, { event: { type: "reaction_added", user: owner, reaction: "eyes", item_user: "U01BOT00001", item: { type: "message", channel, ts }, event_ts: nextEventTs() } });
+const mentionOn = (channel: string) => {
+  const ts = nextEventTs();
+  return mentionIn(team, owner, { channel, ts, event_ts: ts });
+};
+async function marked(one: TestRouter, hub: TestHub, channel: string, ts: string, event: { event_id: string } = reactionOn(channel, ts)) {
   await one.slack.send(event);
   await hub.nextOf("event");
   hub.claim(event.event_id);
@@ -164,19 +170,24 @@ describe("the router replays Slack's recorded answers", () => {
     expect(one.slackApi.callsOf("chat.postMessage")).toHaveLength(1);
   });
 
-  test.each(["chatPostEphemeralNotInChannel", "chatPostEphemeralChannelNotFound"])("an ephemeral reply Slack refuses with %s goes to the owner's direct message", async (refused) => {
+  test.each([
+    ["the public channel the bot did not join", "C01CHAN0002", "chatPostEphemeralNotInChannel"],
+    ["a channel that does not exist", "C01CHAN0009", "chatPostEphemeralChannelNotFound"],
+  ])("an ephemeral reply to a mention in %s that Slack refuses goes to the owner's direct message", async (_place, channel, refused) => {
     const { one, hub } = await setup();
-    const id = await marked(one, hub, ownDirect, parentTs);
-    answer(one, "reactionsGetTopLevel", refused, "chatPostMessageDirect");
+    const id = await marked(one, hub, channel, "", mentionOn(channel));
+    answer(one, refused, "chatPostMessageDirect");
     expect(await write(hub, id, ephemeral)).toEqual({ ok: true });
-    expect(lastDirect(one)).toMatchObject({ channel: owner });
-    expect(lastDirect(one)?.text?.endsWith(inviteHint)).toBe(false);
+    expect(one.slackApi.callsOf("reactions.get")).toEqual([]);
+    expect(one.slackApi.callsOf("chat.postEphemeral").map((call) => call.args.channel)).toEqual([channel]);
+    expect(one.slackApi.callsOf("chat.postMessage").map((call) => call.args.channel)).toEqual([owner]);
+    expect(lastDirect(one)?.text?.endsWith(inviteHint)).toBe(true);
   });
 
-  test("user_not_in_channel ends the mark without a direct message", async () => {
+  test("user_not_in_channel in a joined channel ends the mark without a direct message", async () => {
     const { one, hub, database } = await setup();
-    const id = await marked(one, hub, ownDirect, parentTs);
-    answer(one, "reactionsGetTopLevel", "chatPostEphemeralUserNotInChannel");
+    const id = await marked(one, hub, "C01CHAN0001", "", mentionOn("C01CHAN0001"));
+    answer(one, "chatPostEphemeralUserNotInChannel");
     expect(await write(hub, id, ephemeral)).toEqual({ ok: false, code: "unavailable" });
     expect(one.slackApi.callsOf("chat.postMessage")).toEqual([]);
     expect(await database`SELECT expires_at FROM marks WHERE id = ${id}`).toEqual([{ expires_at: 0 }]);
@@ -184,7 +195,7 @@ describe("the router replays Slack's recorded answers", () => {
 
   test("message_not_found leaves the write unavailable", async () => {
     const { one, hub } = await setup();
-    const id = await marked(one, hub, ownDirect, parentTs);
+    const id = await marked(one, hub, "C01CHAN0001", "1700000000.000900");
     answer(one, "reactionsGetMessageNotFound");
     expect(await write(hub, id, ephemeral)).toEqual({ ok: false, code: "unavailable" });
     expect(one.slackApi.callsOf("chat.postEphemeral")).toEqual([]);
@@ -199,12 +210,13 @@ describe("the router replays Slack's recorded answers", () => {
       held.release();
     };
     answer(one, "viewsPublish");
-    one.slackApi.answerBot("views.publish", { ok: false, error: "invalid_blocks" });
-    await openHome();
-    await openHome();
+    for (let refusals = 0; refusals < 2; refusals += 1) one.slackApi.answerBot("views.publish", { ok: false, error: "invalid_blocks" });
+    for (let opens = 0; opens < 3; opens += 1) await openHome();
     one.clock.advance(60 * 60_000);
-    const homes = one.logs.map((line) => JSON.parse(line).writes?.["home ok"] ?? 0);
-    expect(one.slackApi.callsOf("views.publish")).toHaveLength(2);
-    expect(homes.reduce((sum, count) => sum + count, 0)).toBe(1);
+    const counted = one.logs.map((line) => JSON.parse(line).writes ?? {});
+    const total = (key: string) => counted.reduce((sum, writes) => sum + (writes[key] ?? 0), 0);
+    expect(one.slackApi.callsOf("views.publish")).toHaveLength(3);
+    expect(total("home ok")).toBe(1);
+    expect(total("home failed")).toBeGreaterThanOrEqual(1);
   });
 });

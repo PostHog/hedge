@@ -6,7 +6,8 @@
     "C01CHAN0002": "a public channel the bot did not join",
     "C01CHAN0003": "a private channel without the bot",
     "D01CHAN0001": "the bot's direct message with its owner",
-    "D01CHAN0002": "a direct message between two other people"
+    "D01CHAN0002": "a direct message between two other people",
+    "C01CHAN0009": "a channel that does not exist"
   },
   "answers": {
     "authTest": {
@@ -291,11 +292,11 @@
       "body": {
         "ok": true,
         "channel": "D01CHAN0001",
-        "ts": "1700000001.000100",
+        "ts": "1700000004.000100",
         "message": {
           "user": "U01BOT00001",
           "type": "message",
-          "ts": "1700000001.000100",
+          "ts": "1700000004.000100",
           "bot_id": "B01BOT00001",
           "app_id": "A01APP00001",
           "text": "example text",
