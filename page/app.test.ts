@@ -863,22 +863,42 @@ describe("the progressive disclosure and polish controls", () => {
     ]).toEqual([false, false, ["✓", " (done)", null]]);
   });
 
-  test("pack detail pages separate optional workflows into a collapsed disclosure and fold long workflow summaries under More details", () => {
+  test("pack detail pages keep included workflows visible and move optional workflows into a collapsed disclosure", () => {
     const detail = visit("packs/pull-requests/index.html");
     const optBox = detail.document.querySelector("details.wf-opt-box") as unknown as HTMLDetailsElement;
-    const moreDetails = [...detail.document.querySelectorAll("details.sub-more summary")].map((el) => el.textContent);
+    const includedTitles = [...detail.document.querySelectorAll("ul.wfs > li.wf:not(.wf-opt) h3")].map((el) => el.textContent?.trim());
+    const optionalTitles = [...optBox.querySelectorAll("li.wf-opt h3")].map((el) => el.textContent?.trim());
     expect(optBox.open).toBe(false);
-    expect(optBox.querySelectorAll("li").length).toBeGreaterThan(0);
-    expect(moreDetails.length).toBeGreaterThan(0);
-    expect(moreDetails.every((label) => label === "More details")).toBe(true);
+    expect(includedTitles).toContain("Draft PR flow");
+    expect(includedTitles).not.toContain("Quality loop");
+    expect(optionalTitles).toContain("Quality loop");
+    expect(optionalTitles).not.toContain("Draft PR flow");
   });
 
-  test("pack detail pages render an adjacent-pack pager and link required dependency tags to their pack pages", () => {
+  test("pack detail pages fold long workflow summaries under a collapsed More details disclosure and leave short ones inline", () => {
+    const detail = visit("packs/pull-requests/index.html");
+    const cards = [...detail.document.querySelectorAll("li.wf")];
+    const draftPr = cards.find((card) => card.querySelector("h3")?.textContent?.trim() === "Draft PR flow")!;
+    const qualityLoop = cards.find((card) => card.querySelector("h3")?.textContent?.trim() === "Quality loop")!;
+    const more = draftPr.querySelector("details.sub-more") as unknown as HTMLDetailsElement;
+    expect(more.open).toBe(false);
+    expect(more.querySelector("summary")?.textContent?.trim()).toBe("More details");
+    expect(more.querySelector("p")?.textContent?.length).toBeGreaterThan(20);
+    expect(qualityLoop.querySelector("details.sub-more")).toBeNull();
+  });
+
+  test("pack detail pages render an adjacent-pack pager with links back to all packs", () => {
     const orchestration = visit("packs/orchestration/index.html");
     const pagerLinks = [...orchestration.document.querySelectorAll("nav.pack-pager a")].map((a) => a.getAttribute("href"));
-    const depHref = orchestration.document.querySelector("a.tag-link")?.getAttribute("href");
     expect(pagerLinks).toHaveLength(3);
+    expect(pagerLinks[0]).toMatch(/^\.\.\/[a-z-]+\/$/);
     expect(pagerLinks[1]).toBe("../");
+    expect(pagerLinks[2]).toMatch(/^\.\.\/[a-z-]+\/$/);
+  });
+
+  test("pack detail pages link required dependency tags to their pack pages", () => {
+    const orchestration = visit("packs/orchestration/index.html");
+    const depHref = orchestration.document.querySelector("a.tag-link")?.getAttribute("href");
     expect(depHref).toBe("../pull-requests/");
   });
 
@@ -1149,6 +1169,29 @@ describe("the progressive disclosure and polish controls", () => {
     vid.dispatchEvent(new lesson.Event(results.shift()!) as unknown as Event);
     await Promise.resolve();
     expect([vid.controls, play.hidden, vid.paused, vid.currentTime]).toEqual([true, true, false, 65]);
+  });
+
+  test("clicking the poster play button reloads a video whose source failed to load", async () => {
+    const lesson = visit("learn/tour/index.html");
+    const vid = video(lesson, "#lesson-video");
+    const play = lesson.document.querySelector(".clip-play") as unknown as HTMLButtonElement;
+    let mediaError: { code: number } | null = { code: 4 };
+    let playing = false;
+    Object.defineProperty(vid, "error", { get: () => mediaError, configurable: true });
+    Object.defineProperty(vid, "paused", { get: () => !playing, configurable: true });
+    vid.load = () => {
+      mediaError = null;
+    };
+    vid.play = () => {
+      if (mediaError) return Promise.reject(new Error("NotSupportedError"));
+      playing = true;
+      return Promise.resolve();
+    };
+    vid.dispatchEvent(new lesson.Event("error") as unknown as Event);
+    expect([vid.controls, play.hidden]).toEqual([false, false]);
+    play.click();
+    await Promise.resolve();
+    expect([vid.error, vid.controls, play.hidden, vid.paused]).toEqual([null, true, true, false]);
   });
 
   test("below-the-fold illustrations stay lazy-loaded while hero illustrations load eagerly", () => {

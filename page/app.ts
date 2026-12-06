@@ -547,6 +547,7 @@ function setClipPlaying(video: HTMLVideoElement, playing: boolean, moveFocus = f
 }
 
 function playClip(video: HTMLVideoElement, focusVideo = false) {
+  if (video.error) video.load();
   setClipPlaying(video, true, focusVideo);
   video.play()?.catch(() => setClipPlaying(video, false));
 }
