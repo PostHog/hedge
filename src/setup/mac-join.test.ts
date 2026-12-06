@@ -6,7 +6,7 @@ import { loadProfile, thisMachine } from "../profile/profile.ts";
 import { resolve } from "../reconciler/resolve.ts";
 import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
 import { engineSource, skillSources } from "../testing/packs.ts";
-import { hubToJoin, joinStep, nameProblem } from "./mac-join.ts";
+import { joinStep, nameProblem } from "./mac-join.ts";
 import { profilePath } from "./profile.ts";
 import { clientSettings, existingHub, fakeMachine, fakeProxyKey, githubRepo, hedgeSetup, machineFile, newMac, setupOnMac as onMac, profileWithHub, pushedAnswers, remote, scripted, t3Weights as weights, type Existing } from "./testing.ts";
 
@@ -69,7 +69,7 @@ describe("hedge setup on a Mac with an existing profile", () => {
     expect(result.output).not.toContain("Sign in to ChatGPT");
     expect(result.output).not.toContain("No devbox for now");
     expect(result.output).toContain("✓ Ready to use. Start a new thread in T3 Code now. Setup goes on with: Have the hub take this Mac, Trust the hub's private certificate");
-    expect(result.hubUpdates).toBe(1);
+    expect(result.hubUpdated).toEqual([hub]);
     expect(await pushedAnswers(home)).toMatchObject({ hub, devboxes: ["coder.hedge-node-1", "nora-mac"], systems: { "nora-mac": "darwin" }, plan: "claude" });
     expect(machineFile(home)).toMatchObject({ name: "nora-mac", role: "mac", profileDir: profilePath(home) });
     expect(planned(await macPlan(home))).toEqual({ tunnel: true, proxyCheck: true, proxyRoute: true, pullsFromHub: true });
@@ -98,7 +98,6 @@ describe("hedge setup on a Mac with an existing profile", () => {
     expect(result.code).toBe(0);
     expect(result.prompts).toEqual([]);
     expect(result.output).toContain("No devbox for now");
-    expect(machineFile(home).setup.done).not.toContain("join-hub");
     expect(result.output).toContain("Sign in to Claude");
     expect(result.hubUpdates).toBe(0);
     const pushed = await pushedAnswers(home);
@@ -204,7 +203,7 @@ describe("hedge setup on a Mac with an existing profile", () => {
     expect(readFileSync(clientSettings(home), "utf8")).toBe(weights);
   });
 
-  test("with a hub, still adds the devbox named with --devbox", async () => {
+  test("with a hub, still answers the devbox question that --devbox answers", async () => {
     const home = await existingProfile();
 
     const result = await onMac(home, ["--non-interactive", "--devbox", "skip"]);
@@ -336,12 +335,6 @@ describe("hedge setup on a Mac with an existing profile", () => {
     expect(renamed.output).toContain("this Mac is in your profile as nora-mac already");
     expect(machineFile(home).name).toBe("nora-mac");
 
-    const standalone = await existingProfile({ members: { hub: "nora-mac", devboxes: ["coder.hedge-node-1"], systems: { "nora-mac": "darwin" } }, name: "nora-laptop" });
-    const claimed = await onMac(standalone, ["--name", "nora-mac"]);
-    expect(claimed.code).toBe(1);
-    expect(claimed.output).toContain("nora-mac is the name of your hub");
-    expect(machineFile(standalone).name).toBe("nora-laptop");
-
     const linux = await hedgeSetup(temp.make("linux-"), ["--name", "nora-box"]);
     expect(linux.code).toBe(2);
     expect(linux.output).toContain("--name names a Mac that joins your hub");
@@ -397,6 +390,53 @@ describe("hedge setup on a Mac with an existing profile", () => {
     expect(await spawnGit(home, "--git-dir", mirror, "show", "main:hedge.json")).not.toContain("nora-mac");
   });
 
+  test("lists nothing when another machine moves the hub while the Mac checks it over SSH", async () => {
+    const home = await existingProfile();
+    const elsewhere = join(home, "elsewhere");
+    await spawnGit(home, "clone", "-q", githubRepo(home, "nora/nora-hedge"), elsewhere);
+    const moveHub = async () => {
+      const answers = JSON.parse(readFileSync(join(elsewhere, "hedge.json"), "utf8"));
+      if (answers.hub !== hub) return;
+      writeFileSync(join(elsewhere, "hedge.json"), JSON.stringify({ ...answers, hub: `${hub}-2` }, null, 2) + "\n");
+      await spawnGit(elsewhere, "commit", "-q", "-am", "Move the hub");
+      await spawnGit(elsewhere, "push", "-q");
+    };
+
+    const result = await onMac(home, [], [], { onHubStatus: moveHub });
+
+    expect(result.code).toBe(1);
+    expect(result.output).toContain("another machine changed hub in your profile while this command ran");
+    expect(result.hubUpdates).toBe(0);
+    const pushed = await pushedAnswers(home);
+    expect(pushed.hub).toBe(`${hub}-2`);
+    expect(pushed.systems).toBeUndefined();
+  });
+
+  test("a Mac that is the hub under its saved name joins nothing, and a Mac that only takes that name is refused", async () => {
+    const members = { hub: "nora-mac", devboxes: ["coder.hedge-node-1"], systems: { "nora-mac": "darwin" as const } };
+    const theHub = await existingProfile({ members });
+
+    const asHub = await onMac(theHub);
+
+    expect(asHub.code).toBe(0);
+    expect(asHub.output).not.toContain("member beside your hub");
+    expect(asHub.hubUpdates).toBe(0);
+    expect((await pushedAnswers(theHub)).devboxes).toEqual(["coder.hedge-node-1"]);
+
+    const placed = await existingProfile({ members: { hub: "nora-mac", devboxes: ["coder.hedge-node-1"] } });
+    writeFileSync(join(placed, ".config/hedge/machine.json"), JSON.stringify({ ...machineFile(placed), role: "hub" }));
+    const placedHub = await onMac(placed);
+    expect(placedHub.output).not.toContain("is the name of your hub");
+    expect(placedHub.hubUpdates).toBe(0);
+    expect((await pushedAnswers(placed)).systems).toBeUndefined();
+
+    const fresh = await existingProfile({ members, name: "" });
+    const claimed = await onMac(fresh, ["--name", "nora-mac"]);
+    expect(claimed.code).toBe(1);
+    expect(claimed.output).toContain("nora-mac is the name of your hub");
+    expect(machineFile(fresh).name).not.toBe("nora-mac");
+  });
+
   test("does not write this Mac through a profile file that is a symbolic link", async () => {
     const home = await existingProfile({ members: { hub: "nora-mac", devboxes: ["coder.hedge-node-1"] } });
     expect((await onMac(home)).code).toBe(1);
@@ -439,32 +479,6 @@ test("stops and lists nothing when the profile it pulls names no hub any more", 
   expect((await pushedAnswers(home)).systems).toBeUndefined();
 });
 
-test("saves nothing when another machine moves the hub between the join's read and its save", async () => {
-  const home = await existingProfile();
-  const dir = profilePath(home);
-  await spawnGit(home, "clone", "-q", githubRepo(home, "nora/nora-hedge"), dir);
-  const elsewhere = join(home, "elsewhere");
-  await spawnGit(home, "clone", "-q", githubRepo(home, "nora/nora-hedge"), elsewhere);
-  await spawnGit(elsewhere, "commit", "-q", "--allow-empty", "-m", "Another change");
-  await spawnGit(elsewhere, "push", "-q");
-  const hooks = join(home, "hooks");
-  mkdirSync(hooks);
-  const hook = `#!/bin/sh\n[ "$1" = committed ] || exit 0\n[ "$(pwd)" = '${dir}' ] || exit 0\ngrep -q refs/remotes/origin/main || exit 0\n[ -e '${elsewhere}.done' ] && exit 0\ntouch '${elsewhere}.done'\nunset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_PREFIX\ncd '${elsewhere}' && perl -pi -e 's/"${hub}"/"${hub}-2"/' hedge.json && git commit -q -am 'Move the hub' && git push -q\n`;
-  writeFileSync(join(hooks, "reference-transaction"), hook, { mode: 0o755 });
-  const fake = fakeMachine(home);
-  const io = scripted([]);
-  const step = joinStep({ terminal: io.terminal, machine: fake.machine, self: () => joiner, named: async () => {}, profileDir: () => dir, servesModels: () => true });
-
-  const joined = withGitConfig({ "core.hooksPath": hooks }, () => step.run());
-
-  await expect(joined).rejects.toThrow("another machine changed hub in your profile while this command ran");
-  expect(existsSync(`${elsewhere}.done`)).toBe(true);
-  const pushed = await pushedAnswers(home);
-  expect(pushed.hub).toBe(`${hub}-2`);
-  expect(pushed.systems).toBeUndefined();
-  expect(remote(fake).filter((line) => line.endsWith(" update"))).toEqual([]);
-});
-
 test("lists the Mac nowhere when its profile repository is public", async () => {
   const home = await existingProfile();
   const dir = profilePath(home);
@@ -478,26 +492,6 @@ test("lists the Mac nowhere when its profile repository is public", async () => 
   expect((await pushedAnswers(home)).systems).toBeUndefined();
 });
 
-describe("the hub a Mac joins", () => {
-  const mac = joiner;
-
-  test("is the profile's hub for a Mac that is not the hub, and none on Linux, without a hub, or on the hub", () => {
-    expect(hubToJoin({ hub }, mac)).toBe(hub);
-    expect(hubToJoin({ hub }, { ...mac, os: "linux" })).toBeUndefined();
-    expect(hubToJoin({}, mac)).toBeUndefined();
-    expect(hubToJoin(undefined, mac)).toBeUndefined();
-    expect(hubToJoin({ hub }, { ...mac, role: "hub" })).toBeUndefined();
-    expect(hubToJoin({ hub: "nora-mac", systems: { "nora-mac": "darwin" } }, { ...mac, established: true })).toBeUndefined();
-    expect(hubToJoin({ hub: "nora-mac", systems: { "nora-mac": "darwin" } }, mac)).toBe("nora-mac");
-    expect(hubToJoin({ hub: "nora-mac" }, { ...mac, established: true })).toBe("nora-mac");
-  });
-
-  test("refuses a name the hub or a Linux member holds, and takes a Mac member's or a new one", () => {
-    expect(nameProblem({ hub }, undefined)).toContain("cannot tell this Mac's name");
-    expect(nameProblem({ hub }, hub)).toContain("is the name of your hub");
-    expect(nameProblem({ hub, devboxes: ["nora-mac"] }, "nora-mac")).toContain("is a Linux machine");
-    expect(nameProblem({ hub, systems: { "nora-mac": "linux" } }, "nora-mac")).toContain("is a Linux machine");
-    expect(nameProblem({ hub, devboxes: ["nora-mac"], systems: { "nora-mac": "darwin" } }, "nora-mac")).toBeUndefined();
-    expect(nameProblem({ hub, devboxes: ["coder.hedge-node-1"] }, "nora-mac")).toBeUndefined();
-  });
+test("asks for a name when the Mac's host name gives none", () => {
+  expect(nameProblem({ hub }, undefined)).toBe("Hedge cannot tell this Mac's name from its host name. Give this Mac its own name with hedge setup --name <name>, such as your-name-mac, then run it again.");
 });

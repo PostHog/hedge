@@ -10,7 +10,7 @@ import { profilePath } from "../src/setup/profile.ts";
 import { devboxesOf } from "../packs/hub/lib/machine.ts";
 import { legacyPaths } from "../src/legacy.ts";
 import { cliFixtures } from "../src/testing/cli.ts";
-import { clientSettings, fakeMachine, hedgeSetup, profileWithHub, pushedAnswers, repoTopics, savedAnswers, scripted, setupOnMac, t3Weights } from "../src/setup/testing.ts";
+import { clientSettings, existingHub, fakeMachine, hedgeSetup, profileWithHub, pushedAnswers, repoTopics, savedAnswers, scripted, setupOnMac, t3Weights } from "../src/setup/testing.ts";
 import { isolateGit, spawnGit, tempDirs } from "../src/testing/git.ts";
 import { fakeCoder } from "../src/testing/coder.ts";
 import { needsHubPacks } from "../src/setup/defaults.ts";
@@ -964,7 +964,7 @@ describe("the Mac path of the agent setup guide", () => {
 
     const result = await setupOnMac(home, asked.filter((arg, index) => !leftOut.includes(arg) && !leftOut.includes(asked[index - 1]!)));
 
-    expect({ code: result.code, prompts: result.prompts, hubUpdates: result.hubUpdates, systems: (await pushedAnswers(home)).systems, weights: readFileSync(clientSettings(home), "utf8") }).toEqual({ code: 0, prompts: [], hubUpdates: 1, systems: { "nora-mac": "darwin" }, weights: t3Weights });
+    expect({ code: result.code, prompts: result.prompts, hubUpdated: result.hubUpdated, systems: (await pushedAnswers(home)).systems, weights: readFileSync(clientSettings(home), "utf8") }).toEqual({ code: 0, prompts: [], hubUpdated: [existingHub], systems: { "nora-mac": "darwin" }, weights: t3Weights });
   });
 
   test("follows Mac 1's profile lookup into Mac 4 on a new Mac: a found profile gets setup without what Mac 1 leaves out and keeps its packs and AI plan, and none found gets the picks", async () => {
