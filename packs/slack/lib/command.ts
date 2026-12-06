@@ -67,9 +67,10 @@ export function everyOn(sleep: Sleep): Every {
 export async function ownerOf(deps: Pick<SlackCommandDeps, "slackUserId" | "slackEmoji">, run: Run): Promise<Owner> {
   const slackUserId = deps.slackUserId();
   if (!memberId.test(slackUserId)) throw new Error(`slack.userId is ${JSON.stringify(slackUserId)}, not a Slack member ID such as U012ABCDEF. Set it with hedge set slack.userId=<your member ID>.`);
+  const emoji = emojiName(deps.slackEmoji());
   const name = (await run(["git", "config", "--get", "user.name"])).stdout.trim();
   if (!name) throw new Error("Git has no user.name, which names your Slack app. Run hedge apply after gh auth login, so Hedge sets your Git identity.");
-  return { name, slackUserId, emoji: emojiName(deps.slackEmoji()) };
+  return { name, slackUserId, emoji };
 }
 
 function emojiName(value: string, key = "slack.emoji"): string {
@@ -103,7 +104,7 @@ export async function slackTrigger(args: string[], deps: SlackCommandDeps): Prom
   const run = deps.run ?? spawnRun;
   if (mode === "launch") return launchFromStdin(deps);
   if (mode === "pair") return pairSharedApp(deps);
-  if (mode === "check" && captureHandler(deps.env, run)) emojiName(deps.slackCaptureEmoji?.() ?? "brain", "slack.captureEmoji");
+  if (mode === "check") emojiName(deps.slackCaptureEmoji?.() ?? "brain", "slack.captureEmoji");
   const owner = await ownerOf(deps, run);
   if (mode === "manifest") {
     deps.print(`Create the app: ${manifestLink(owner.name)}\n\n${JSON.stringify(manifest(owner.name), null, 2)}`);
@@ -151,7 +152,8 @@ export async function listen(deps: SlackCommandDeps & { sharedSource: unknown })
   const ownAppTriggers = mode !== "on";
   const handler = captureHandler(deps.env, run);
   const capture = handler?.capture;
-  const owner = { ...(await ownerOf(deps, run)), ...(capture ? { captureEmoji: emojiName(deps.slackCaptureEmoji?.() ?? "brain", "slack.captureEmoji") } : {}) };
+  const captureEmoji = emojiName(deps.slackCaptureEmoji?.() ?? "brain", "slack.captureEmoji");
+  const owner = { ...(await ownerOf(deps, run)), ...(capture ? { captureEmoji } : {}) };
   const now = deps.now ?? Date.now;
   const log = (line: string) => deps.print(`${new Date(now()).toISOString()} ${line}`);
   const saved = await deps.secrets.read(appSecret);

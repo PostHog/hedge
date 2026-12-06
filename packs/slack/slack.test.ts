@@ -7,7 +7,7 @@ import { devbox, engineSource, mac, resolveEngine, skillSources } from "../../sr
 import { t3CliRunner, t3Threads } from "../../src/integrations/t3/index.ts";
 import { startT3Stub, type T3Stub } from "../../src/integrations/t3/testing.ts";
 import type { ModelRow } from "../../src/pack/types.ts";
-import { packContext, secretStore } from "../../src/runner/context.ts";
+import { secretStore } from "../../src/runner/context.ts";
 import { launcher, listen, ownerOf, slackTrigger, type SlackCommandDeps } from "./lib/command.ts";
 import { launchHere, launchOnBox, launchOnNodes, spawnRunner, type Run } from "./lib/launch.ts";
 import { manifest, serve } from "./lib/slack.ts";
@@ -1087,29 +1087,22 @@ describe("hedge slack-trigger manifest, check, and launch", () => {
     const stopped = new AbortController();
     stopped.abort();
     const setting = key === "slack.emoji" ? { slackEmoji: () => ":hourglass_flowing_sand:" } : { slackCaptureEmoji: () => "hourglass_flowing_sand" };
-    const deps = commandDeps(await homeWithTokens(), { run: processes().run, slackBase: slack.base, stop: stopped.signal, env: { HEDGE_SETTINGS: settings(), HEDGE_HANDLERS: JSON.stringify({ "slack-capture": "/opt/context/slack-capture.ts" }) }, ...setting });
+    const deps = commandDeps(await homeWithTokens(), { run: processes().run, slackBase: slack.base, stop: stopped.signal, ...setting });
     const refusal = `${key} is hourglass_flowing_sand, which Hedge shows on a message while it saves a capture, so it can't be a mark. Pick another emoji with hedge set ${key}=<name>.`;
     await expect(slackTrigger(["check"], deps)).rejects.toThrow(refusal);
     await expect(listen(deps)).rejects.toThrow(refusal);
     expect(slack.calls).toEqual([]);
   });
 
-  test("hedge slack-trigger check, with the plan's settings and handlers, refuses slack.captureEmoji set to the capture's progress reaction before it reads a token", async () => {
+  test.each(["slack.emoji", "slack.captureEmoji"])("hedge slack-trigger check exits 1 with %s set to the capture's progress reaction, before it reads the owner or a token", async (key) => {
     const home = temp.make("home-");
-    const engine = await engineSource();
-    const plan = resolveEngine([engine, ...skillSources(temp.make("skills-"), engine)], { packs: ["memory", "slack"], settings: { "slack.userId": ownerId, "slack.captureEmoji": "hourglass_flowing_sand", "memory.repo": "me/memory", "context-library.repo": "me/library", "context-library.path": "~/dev/library", "context-library.owner": "Nora" } }, devbox);
-    const slack = engine.packs.find((pack) => pack.manifest.name === "slack")!;
-    const ctx = await packContext({ home, plan, pack: "slack", code: slack.code!, workflows: slack.manifest.workflows ?? [], print: () => {}, clock: { now: Date.now, sleep: async () => {} } });
-    const environment = packEnvironment(plan, { home, engineRoot: repoRoot, env: {} });
-    expect(JSON.parse(environment.HEDGE_HANDLERS!)).toHaveProperty("slack-capture");
-    const saved = Object.fromEntries(Object.keys(environment).map((key) => [key, process.env[key]]));
-    const assign = (values: Record<string, string | undefined>) => Object.entries(values).forEach(([key, value]) => (value === undefined ? delete process.env[key] : (process.env[key] = value)));
-    assign(environment);
-    try {
-      await expect(slack.code!.commands["slack-trigger"]!.run(["check"], ctx)).rejects.toThrow("slack.captureEmoji is hourglass_flowing_sand, which Hedge shows on a message while it saves a capture, so it can't be a mark.");
-    } finally {
-      assign(saved);
-    }
+    const profile = temp.make("profile-");
+    mkdirSync(join(home, ".config/hedge"), { recursive: true });
+    writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "linux", profileDir: profile }));
+    writeFileSync(join(profile, "hedge.json"), JSON.stringify({ schema: 1, engine: { repo: "example/engine", ref: "main", channel: "track" }, sources: [], packs: ["slack"], plan: "claude", settings: { "slack.userId": ownerId, [key]: "hourglass_flowing_sand" }, workflows: { "slack-thread": true } }));
+    const failed: string[] = [];
+    const code = await main(["slack-trigger", "check"], { home, engineRoot: repoRoot, platform: "linux", env: {}, print: () => {}, fail: (line) => failed.push(line), run: async () => 0 });
+    expect({ code, failed }).toEqual({ code: 1, failed: [`hedge: ${key} is hourglass_flowing_sand, which Hedge shows on a message while it saves a capture, so it can't be a mark. Pick another emoji with hedge set ${key}=<name>.`] });
   });
 
   test("refuses a member ID that is not one", async () => {

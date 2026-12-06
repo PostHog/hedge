@@ -366,6 +366,10 @@ app. It retries a failed start every minute for a day, and follows saved
 threads every 10 minutes. It goes on with these after another pairing took
 over, because the router passed those marks to no other hub. In `shadow` it
 still retries the marks it claimed in `on`; in `off` it does not.
+After a switch to `off`, your own app starts nothing from a message whose
+claimed start is still waiting. That lasts a day, until the trigger gives the
+start up, or 31 days when T3 may have started it. Switch to `shadow` to let the
+retries go on.
 
 Turn `on` on every hub that runs your own app. A hub in `shadow` or `off` still
 starts threads from your own app, so a mark can start on both hubs.

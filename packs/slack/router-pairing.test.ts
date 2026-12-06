@@ -36,9 +36,12 @@ function routerUnderTest() {
 }
 
 function slackFor(answers: (token: string) => Record<string, unknown>, scopes: string | null = sharedUserScopes.join(","), busyFirst = 0) {
+  let calls = 0;
   const server = Bun.serve({
     port: 0,
     fetch(request) {
+      if (new URL(request.url).pathname === "/ping") return new Response("pong");
+      calls++;
       if (busyFirst-- > 0) return new Response(null, { status: 429, headers: { "retry-after": "30" } });
       const method = new URL(request.url).pathname.replace(/^\/api\//, "");
       const token = request.headers.get("authorization")?.replace(/^Bearer /, "") ?? "";
@@ -46,7 +49,7 @@ function slackFor(answers: (token: string) => Record<string, unknown>, scopes: s
     },
   });
   stops.push(() => server.stop(true));
-  return { base: `http://127.0.0.1:${server.port}/api` };
+  return { base: `http://127.0.0.1:${server.port}/api`, calls: () => calls, ping: () => fetch(`http://127.0.0.1:${server.port}/ping`) };
 }
 
 type Reply = string | string[] | ((heard: HubToRouter) => Promise<string>);
@@ -508,9 +511,16 @@ describe("hedge slack-trigger pair", () => {
     const home = temp.make("home-");
     const printed: string[] = [];
     const waited: number[] = [];
+    const callsWhileWaiting: number[] = [];
     const code = await slackTrigger(["pair"], pairDeps(home, router, slack.base, {
       print: (line) => printed.push(line),
-      sleep: async (ms) => void waited.push(ms),
+      sleep: async (ms) => {
+        waited.push(ms);
+        await Promise.resolve();
+        await slack.ping();
+        await slack.ping();
+        callsWhileWaiting.push(slack.calls());
+      },
       readSecret: async () => {
         const signedIn = await signIn(router, printed);
         token = signedIn.token;
@@ -518,7 +528,7 @@ describe("hedge slack-trigger pair", () => {
       },
     }));
 
-    expect([code, waited]).toEqual([0, [30_000]]);
+    expect([code, waited, callsWhileWaiting, slack.calls()]).toEqual([0, [30_000], [1], 2]);
     expect(JSON.parse(readFileSync(sharedSecretPath(home), "utf8")).scopes).toEqual(["reactions:read"]);
   });
 
