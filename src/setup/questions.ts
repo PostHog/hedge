@@ -161,7 +161,7 @@ async function askPacks(context: QuestionContext): Promise<StepOutcome> {
   const last = draft.packs && !hasPicks(flags) ? { packs: draft.packs, workflows: draft.workflows ?? {} } : undefined;
   const picked = last ?? picksFrom(flags, catalog, draft);
   const show = (picks: typeof picked) => terminal.print(`  ✓ ${packList(picks.packs, catalog)}`);
-  if (flags.nonInteractive || (context.fromProfile && last)) return context.answer(picked).then(() => show(picked));
+  if (flags.nonInteractive || (context.fromProfile && draft.packs)) return context.answer(picked).then(() => show(picked));
   terminal.print("? Which packs do you want?");
   terminal.print("  A pack is a set of workflows. Base is always on. Read what each does on the explainer page.");
   if (last || hasPicks(flags)) {

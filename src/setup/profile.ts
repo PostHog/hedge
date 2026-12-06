@@ -380,7 +380,7 @@ export async function saveTarget(machine: Machine, dir: string): Promise<PushTar
 
 const isPrivate = (visibility: string | undefined) => visibility === "PRIVATE" || visibility === "INTERNAL";
 
-async function requirePrivate(machine: Machine, repo: string) {
+export async function requirePrivate(machine: Machine, repo: string) {
   if (!isPrivate(await github(machine).visibility(repo))) throw new Error(`${repo} is not private. Make it private, then run hedge setup again.`);
 }
 

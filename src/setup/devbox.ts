@@ -574,11 +574,11 @@ export async function listInProfile(profileDir: string | undefined, host: string
 }
 
 /** Has the hub take the new node before the node applies its profile, so the hub serves the node's credentials, and its disk watch and tunnels include it. */
-export async function tellHub({ machine, terminal }: HubContext, hub: string, host: string): Promise<boolean> {
+export async function tellHub({ machine, terminal }: HubContext, hub: string, host: string, took = "its disk watch, tunnels and credentials include it now"): Promise<boolean> {
   terminal.print(`▶ The hub, ${hub}, takes ${host} with hedge update there. This can take some minutes.`);
   const updated = await machine.exec(onHub(hub, ["update"]), { timeoutMs: hubUpdateLimitMs });
   const reason = updated.output.trim().split("\n").at(-1);
-  if (updated.code === 0) terminal.print(`✓ The hub, ${hub}, took ${host}: its disk watch, tunnels and credentials include it now.`);
+  if (updated.code === 0) terminal.print(`✓ The hub, ${hub}, took ${host}: ${took}.`);
   else if (updated.code === sshFailed || !reason) terminal.print(`· The hub, ${hub}, did not answer. It takes ${host} at its next hedge update, or run hedge update there now.`);
   else terminal.print(`· The hub, ${hub}, could not update: ${reason} Fix that there and run hedge update there; it takes ${host} then.`);
   return updated.code === 0;

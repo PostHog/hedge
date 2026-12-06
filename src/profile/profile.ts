@@ -1,5 +1,5 @@
-import { existsSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { constants, existsSync } from "node:fs";
+import { mkdir, open } from "node:fs/promises";
 import { hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { KnownMachine, MachineFile, MachineRole, Os, PackManifest, Profile, ProfileFile, SourceRef } from "../pack/types.ts";
@@ -56,7 +56,7 @@ export type DecidedOn = { profile: ProfileFile; keys?: Array<keyof ProfileFile>;
  * key; every other field, workflows included, replaces the saved one, so a
  * caller removes a workflow override by saving the full override set.
  */
-export async function saveAnswers(dir: string, answers: Partial<ProfileFile>, options: { push?: boolean; decidedOn?: DecidedOn } = {}) {
+export async function saveAnswers(dir: string, answers: Partial<ProfileFile>, options: { push?: boolean; pushTo?: string[]; decidedOn?: DecidedOn } = {}) {
   refuseLegacyPath(dir);
   if (options.push) await pullUnder(dir, answers, options.decidedOn);
   const path = profileFile(dir);
@@ -65,7 +65,7 @@ export async function saveAnswers(dir: string, answers: Partial<ProfileFile>, op
   const current = withPicksOn((await readJson(path)) ?? { schema: 1, migrations: [picksTurnOn] });
   if (current.schema !== 1) throw new ProfileError(`${path}: unknown schema ${String(current.schema)}`);
   const settings = { ...(current.settings as Record<string, unknown> | undefined), ...answers.settings };
-  await writeFile(path, JSON.stringify(withNewPicksOn({ ...current, ...answers, settings, schema: 1 }, current.packs), null, 2) + "\n");
+  await writeOwnFile(path, JSON.stringify(withNewPicksOn({ ...current, ...answers, settings, schema: 1 }, current.packs), null, 2) + "\n");
   const added = await run(dir, "git", "add", "--", name);
   if (!added.ok) throw new ProfileError(`${dir}: could not stage ${name}: ${added.stderr}`);
   const changed = await run(dir, "git", "diff", "--cached", "--quiet", "--", name);
@@ -74,8 +74,19 @@ export async function saveAnswers(dir: string, answers: Partial<ProfileFile>, op
     const committed = await run(dir, "git", "commit", "-q", "-m", "Save Hedge answers", "--", name);
     if (!committed.ok) throw new ProfileError(`${dir}: could not commit answers: ${committed.stderr}`);
   }
-  if (options.push) await pushProfile(dir);
+  if (options.push) await pushProfile(dir, options.pushTo);
   return changed.code === 1;
+}
+
+async function writeOwnFile(path: string, content: string) {
+  const file = await open(path, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW).catch((error: NodeJS.ErrnoException) => {
+    throw error.code === "ELOOP" ? new ProfileError(`${path} is a symbolic link, so Hedge does not write your answers into it. Make it a file of its own, then try again.`) : error;
+  });
+  try {
+    await file.writeFile(content);
+  } finally {
+    await file.close();
+  }
 }
 
 export function hubHolder(profile: Pick<ProfileFile, "hub" | "packs" | "settings">) {
@@ -130,12 +141,12 @@ export async function rebaseNonProfileChanges(dir: string, remoteRef?: string, g
   return false;
 }
 
-export async function pushProfile(dir: string) {
-  const pushed = await run(dir, "git", "push", "-q");
+export async function pushProfile(dir: string, target: string[] = []) {
+  const pushed = await run(dir, "git", "push", "-q", ...target);
   if (pushed.ok) return;
   if (!pushedBehind(pushed.stderr)) throw pushFailed(dir, pushed.stderr);
   if (!(await rebaseNonProfileChanges(dir))) throw pushFailed(dir, pushed.stderr);
-  const retried = await run(dir, "git", "push", "-q");
+  const retried = await run(dir, "git", "push", "-q", ...target);
   if (!retried.ok) throw pushFailed(dir, retried.stderr);
 }
 

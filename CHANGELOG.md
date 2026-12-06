@@ -9,17 +9,26 @@
   no setting that has a value. It asks a setting only while the profile has
   no value for it. `--preset`, `--add`, `--remove`, `--plan`, and `--set`
   still change what they name.
-- When that profile names a hub, setup lists this Mac beside the hub in
-  the profile's `devboxes`, records `darwin` for it in `systems`, pushes
-  the change, and has the hub take it with `hedge update` there. Then
-  `hedge apply` gives the Mac its forward to the hub and, while
-  own-account balancing is on, the route to the hub's model proxy. Setup
-  then asks no devbox question, and, with balancing on, no Claude or
+- When that profile names a hub, setup checks with `hedge hub status` over
+  SSH that this Mac reaches that hub. Then it lists this Mac beside the hub
+  in the profile's `devboxes`, records `darwin` for it in `systems`, pushes
+  the change to the profile's origin, and has the hub take it with
+  `hedge update` there. Then `hedge apply` gives the Mac its forward to the
+  hub and, while own-account balancing is on, the route to the hub's model
+  proxy, and setup gets the hub's proxy key with `hedge cli-proxy connect`.
+  Setup then asks no devbox question, and, with balancing on, no Claude or
   ChatGPT sign-in.
+- Setup lists nothing and stops when the Mac cannot reach the hub, when
+  SSH reaches a machine that is not the hub, when the profile repository is
+  public, and when another machine changes the hub meanwhile. It stops
+  before "Ready to use" when it cannot get the proxy key, and prints the
+  command that gets it.
 - Setup refuses to list the Mac under the hub's name or the name of a Linux
   machine in the profile, and when it cannot tell the Mac's name. The new
-  flag `--name <name>` names the Mac. Setup changes no thread weight in T3
-  Code.
+  flag `--name <name>` names the Mac; setup keeps that name only once the
+  Mac joins under it. Setup changes no thread weight in T3 Code.
+- A profile save refuses to write through a profile file that is a
+  symbolic link.
 - A Mac that is the hub, and a Mac with a profile without a hub, set up as
   before.
 

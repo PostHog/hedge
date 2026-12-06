@@ -1,4 +1,5 @@
 import { isKeptForBoxes, isNodeName } from "../hub/names.ts";
+import { validHost } from "../profile/profile.ts";
 import { entriesProblem, trimmedEntries } from "../pack/entries.ts";
 import type { AiPlan, PackSetting, SettingEntry, SettingValue } from "../pack/types.ts";
 
@@ -50,7 +51,7 @@ export function parseSetupFlags(args: string[]): SetupFlags {
     }
     else if (arg === "--name") {
       flags.name = value();
-      if (!/^[\w][\w.@-]*$/.test(flags.name)) throw new FlagError("--name takes a name of letters, digits, dots, dashes and underscores, such as your-name-mac");
+      if (!validHost(flags.name)) throw new FlagError("--name takes a machine name: letters, digits, and . _ - @, starting with a letter, digit or _, such as your-name-mac");
     }
     else if (arg === "--non-interactive") flags.nonInteractive = quiet = true;
     else if (arg === "--chat") flags.nonInteractive = flags.chat = true;

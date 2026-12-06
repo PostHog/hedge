@@ -1086,7 +1086,10 @@ plan. When the profile names a hub, they use Hedge today, and this
 Mac joins that hub: follow [Mac beside the hub](#mac-beside-the-hub) in
 Mac 5. See the hub with
 `gh api -H 'Accept: application/vnd.github.raw' repos/<profile>/contents/hedge.json --jq '.hub // empty'`,
-with each profile it found in place of `<profile>`. When the lookup finds none, or `gh auth status` does not pass, ask
+with each profile it found in place of `<profile>`. When that file is
+missing, the profile keeps its answers under their name from before the
+rename to Hedge: run
+`gh api -H 'Accept: application/vnd.github.raw' repos/<profile>/contents/fleet.json --jq '.hub // empty'`. When the lookup finds none, or `gh auth status` does not pass, ask
 one **Profile** question on its own, before Mac 2: "Do you have a Hedge
 profile already, from a Linux machine or another Mac?", with No (recommended)
 and Yes.
@@ -1207,9 +1210,10 @@ three lines what setup does on this Mac:
 
 - It finds their profile and its hub from their GitHub account, and asks
   only what the profile does not answer.
-- It lists this Mac beside the hub in the profile, and has the hub take
-  it. When the hub runs own-account balancing, Claude Code and Codex here
-  use the hub's model proxy, so setup asks for no Claude or ChatGPT sign-in.
+- It checks that this Mac reaches the hub over SSH, lists this Mac beside
+  the hub in the profile, and has the hub take it. When the hub runs
+  own-account balancing, setup gets the hub's model proxy key for Claude
+  Code and Codex here, so it asks for no Claude or ChatGPT sign-in.
 - It changes no thread weight in T3 Code: new threads start where they
   started before.
 
@@ -1217,7 +1221,10 @@ Run the command of Mac 5 without `--preset` and `--plan`. When setup stops
 because the hub or a Linux machine of the profile has this Mac's name, or
 because it cannot tell the name, ask for a name for this Mac with your
 question tool. Recommend their GitHub login with `-mac` after it. Run the
-same command again with `--name <name>` added.
+same command again with `--name <name>` added. When setup stops because
+this Mac cannot reach the hub over SSH, help the person add the hub to
+their SSH config here, then run the command again. When it stops at the
+hub's model proxy key, run the command it prints, then run setup again.
 
 When setup is done, run `hedge doctor` here, and explain each line as
 step 8 says. `hedge hub-tunnel doctor` says whether this Mac reaches the

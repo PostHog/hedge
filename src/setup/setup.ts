@@ -18,7 +18,7 @@ import { runSteps, type Step } from "./runner.ts";
 import { chatgptSignIn, claudeSignIn, githubSignIn, memberSources } from "./signins.ts";
 import { Stopped, type Terminal } from "./terminal.ts";
 import { openTimings } from "./timings.ts";
-import { hubToJoin, joinId, joinStep, type Members } from "./mac-join.ts";
+import { hubToJoin, joinId, joinStep, keyStep, tookId, tookStep, type Joiner, type Members } from "./mac-join.ts";
 
 export type SetupOptions = {
   home: string;
@@ -41,6 +41,8 @@ export type SetupOptions = {
 /** Steps that run again when the command changes an answer: the profile saves it, apply puts it on this machine, and the check confirms it. */
 const answersChanged = ["profile", "apply", "apply-codex", "check"];
 
+const afterJoin = [tookId, "apply", "apply-codex", "check"];
+
 const checked = (done: string[] = []) => done.some((id) => id === "check" || id.startsWith("check:"));
 
 export const sourceCache = (home: string) => join(home, ".local", "share", "hedge", "sources");
@@ -50,12 +52,19 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   let waits = 0;
   const terminal: Terminal = { ...options.terminal, ask: (prompt) => (waits++, options.terminal.ask(prompt)) };
   let flags: SetupFlags;
-  const machine: KnownMachine = thisMachine(await loadMachine(options.home), options.platform, options.env ?? process.env);
+  const savedMachine = await loadMachine(options.home);
+  const machine: KnownMachine = thisMachine(savedMachine, options.platform, options.env ?? process.env);
   const unfinished = Boolean(machine.setup?.done.length) && !checked(machine.setup?.done);
   const box: Machine = { ...realMachine, ...options.machine };
   if (machine.profileDir) await fastForward(box, options.home, machine.profileDir, terminal.print);
   const current = machine.profileDir ? await loadProfile(machine.profileDir) : undefined;
   let members: Members | undefined = current;
+  let proposedName: string | undefined;
+  const joiner = (): Joiner => {
+    const name = proposedName ?? machine.name;
+    return { os: machine.os, role: machine.role, name, established: name !== undefined && name === savedMachine?.name };
+  };
+  const joining = () => hubToJoin(members, joiner());
   const progress = { done: machine.setup?.done ?? [], draft: current ? profileDraft(current) : withInferred(machine.setup ?? { done: [] }) };
   const catalog = await loadCatalog(options.engineRoot, teamRefs(progress.draft), options.home);
   const remember = () => saveMachine(options.home, { ...machine, setup: machine.profileDir ? { done: progress.done } : { done: progress.done, ...withoutInferred(progress.draft) } });
@@ -71,8 +80,8 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   }
   try {
     flags = parseSetupFlags(args);
-    if (flags.name !== undefined) await nameThisMac(flags.name, machine, members, options.platform, progress, remember);
-    if (hubToJoin(members, machine) && !progress.done.includes(joinId)) progress.done = progress.done.filter((id) => !answersChanged.some((step) => id === step || id.startsWith(`${step}:`)));
+    if (flags.name !== undefined) proposedName = nameThisMac(flags.name, machine, members, options.platform, progress);
+    if (joining() && !progress.done.includes(joinId)) progress.done = progress.done.filter((id) => !afterJoin.some((step) => id === step || id.startsWith(`${step}:`)));
     const saved = progress.draft;
     const picked = picksFrom(flags, catalog, saved);
     const fromFlags = settingsFrom(flags, catalog);
@@ -101,6 +110,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     defaultPlan: planDefault,
     timeZone: options.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
     draftMayBeBehind: Boolean(machine.profileDir),
+    fromProfile: options.platform === "darwin" && current !== undefined && !checked(machine.setup?.done),
     async answer(fields) {
       Object.assign(progress.draft, fields);
       await remember();
@@ -218,15 +228,30 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       devboxes: machine.devboxes ?? [],
       doctor: () => (machine.profileDir && options.doctor ? options.doctor(machine.profileDir) : Promise.resolve(1)),
     });
+  const servesModels = () => hubServesModels(planFor(context, machine).plan);
   const join = joinStep({
     terminal,
     machine: box,
-    self: machine,
+    self: joiner,
+    async named(name) {
+      machine.name = name;
+      proposedName = undefined;
+      await remember();
+    },
     profileDir: () => machine.profileDir,
-    servesModels: () => hubServesModels(planFor(context, machine).plan),
+    servesModels,
   });
-  const joining = () => hubToJoin(members, machine);
-  const steps = () => [...setupSteps(context, machine, options, human, addTeamSources, (codexOnly) => [...profile(), ...(joining() ? [join] : []), ...applySteps(appliedWhole ? [] : codexOnly)], devbox, joining()), later(check())];
+  const joinSteps = (): Step[] => {
+    const hub = joining();
+    return hub ? [join] : [];
+  };
+  const keySteps = (): Step[] => {
+    const hub = joining();
+    if (!hub) return [];
+    const took = machine.name ? [tookStep({ terminal, machine: box, hub, name: machine.name })] : [];
+    return [...(servesModels() ? [keyStep({ terminal, machine: box, hub, engineRoot: options.engineRoot })] : []), ...took];
+  };
+  const steps = () => [...setupSteps(context, machine, options, human, addTeamSources, (codexOnly) => [...profile(), ...joinSteps(), ...applySteps(appliedWhole ? [] : codexOnly), ...keySteps()], devbox, joining()), later(check())];
   const timings = openTimings(options.home, clock.now(), unfinished);
   try {
     const result = await runSteps(steps, {
@@ -291,7 +316,7 @@ function setupSteps(context: QuestionContext, machine: KnownMachine, options: Se
   const fromHub = hub !== undefined && hubServesModels(plan);
   const waitsForSignIns = !human.nonInteractive || human.chat === true;
   const devboxAsked = !asksDevbox || machine.devboxes !== undefined || context.flags.devbox !== undefined;
-  const codexOnly = plan.ai === "both" && waitsForSignIns ? plan.steps.filter((step) => step.plans && !step.plans.includes("claude")).map((step) => `${step.pack}/${step.id}`) : [];
+  const codexOnly = plan.ai === "both" && waitsForSignIns && !fromHub ? plan.steps.filter((step) => step.plans && !step.plans.includes("claude")).map((step) => `${step.pack}/${step.id}`) : [];
   const devboxAsk = sshDevbox && machine.devboxes?.length ? planFor(context, asDevbox(machine)).plan.ask.filter((setting) => !plan.ask.some((asked) => asked.key === setting.key)) : [];
   return [
     bootstrapStep(context.terminal, box.has, options.platform),
@@ -319,13 +344,12 @@ function chatgptStep(signIn: SignIn, human: HumanContext, plan: Plan): Step {
   return hubServesModels(plan) ? optionalStep(signIn, human, proxyServesCodex) : humanStep(signIn, human);
 }
 
-async function nameThisMac(name: string, machine: KnownMachine, members: Members | undefined, platform: NodeJS.Platform, progress: { done: string[] }, remember: () => Promise<void>) {
+function nameThisMac(name: string, machine: KnownMachine, members: Members | undefined, platform: NodeJS.Platform, progress: { done: string[] }): string | undefined {
   if (platform !== "darwin") throw new FlagError("--name names a Mac that joins your hub. Run hedge setup without it here.");
-  if (name === machine.name) return;
+  if (name === machine.name) return undefined;
   if (members && machine.name && isMacMember(members, machine.name)) throw new FlagError(`this Mac is in your profile as ${machine.name} already, and Hedge does not rename a member. Run hedge setup without --name.`);
-  machine.name = name;
   progress.done = progress.done.filter((id) => id !== joinId);
-  await remember();
+  return name;
 }
 
 async function fastForward(box: Machine, home: string, dir: string, print: (line: string) => void) {
