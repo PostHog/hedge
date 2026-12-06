@@ -91,9 +91,9 @@ sends each event within a second, and no address is public.
    posts an ephemeral reply, which only you see, with the thread's link on
    `app.t3.codes` and its title. On a node or a box, it reads the title there
    with `hedge slack-trigger title`. When it cannot read the title, the reply
-   names the first title. When the trigger restarts before the reply, it
-   sends the reply at its next retry, but only from the same Slack app to the
-   same Slack person.
+   names the first title. When the trigger stops, it sends the replies that
+   still wait first. When it is killed before a reply, that reply is lost,
+   and its log names the thread.
 4. A failed launch retries every minute for a day, with the same command ID,
    so T3 starts one thread even when an answer got lost. On a box, the retries
    go to the same box, and Hedge releases that box when it gives up. On nodes,

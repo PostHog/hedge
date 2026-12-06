@@ -12,8 +12,7 @@ export type Timer = (fire: () => void, ms: number) => { cancel(): void };
 export type LaunchRequest = { title: string; prompt: string; commandId: string; claim?: Claim; replay?: boolean; modelRole?: string };
 export type Launch = ((request: LaunchRequest) => Promise<Started | Failed>) & { release?: (claim: Claim) => Promise<void>; title?: (started: Started) => Promise<string> };
 
-export const replyWaitMs = 60_000;
-export const titleWaitMs = 50_000;
+export const titleWaitMs = 60_000;
 
 export const realTimer: Timer = (fire, ms) => {
   const id = setTimeout(fire, ms);
@@ -73,7 +72,7 @@ export function launchOnBox(hedge: string, run: Run): Launch {
     return answer.reachedT3 ? { failed, claim, reachedT3: true } : answer.failed === undefined ? { failed, claim, unanswered: true } : { failed, claim };
   };
   launch.release = async (claim) => void (await run([hedge, "box", "release", claim.box]));
-  launch.title = async ({ threadId, where }) => titleOf(where, await run([hedge, "box", "run", where, "--", "hedge", "slack-trigger", "title"], JSON.stringify({ threadId }), { timeoutMs: replyWaitMs }));
+  launch.title = async ({ threadId, where }) => titleOf(where, await run([hedge, "box", "run", where, "--", "hedge", "slack-trigger", "title"], JSON.stringify({ threadId }), { timeoutMs: titleWaitMs }));
   return launch;
 }
 
@@ -101,7 +100,7 @@ export function launchOnNodes(nodes: string[], run: Run, turn: () => number): La
   };
   launch.title = async ({ threadId, where }) => {
     if (!nodes.includes(where)) throw new Error(`${where} is not one of slack.nodes`);
-    return titleOf(where, await run(onHost(where, ["slack-trigger", "title"], keepAlive), JSON.stringify({ threadId }), { timeoutMs: replyWaitMs }));
+    return titleOf(where, await run(onHost(where, ["slack-trigger", "title"], keepAlive), JSON.stringify({ threadId }), { timeoutMs: titleWaitMs }));
   };
   return launch;
 }
