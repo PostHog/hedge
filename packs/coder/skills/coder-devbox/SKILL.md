@@ -41,7 +41,10 @@ a devbox:
    answer: set it as step 2 of the Coder pack's SETUP.md says. When `hedge
    box session` does not say how long the hub's session lasts, report what
    it prints to the person, and point them to step 3 of the Coder pack's
-   SETUP.md. When the hub's session is fine, the devbox's own token is
+   SETUP.md. When the hub's session is fine, run
+   `curl -sS -o /dev/null <coder address>` on the devbox. When it fails,
+   the devbox's network is at fault, not its token: report the error to
+   the person, and give no token. When it works, the devbox's own token is
    missing or Coder rejects it. `hedge doctor` checks only the hub's
    session, so run `hedge box grant <devbox>` on the hub to give that
    devbox a fresh token now.

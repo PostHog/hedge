@@ -320,7 +320,9 @@ function choosePacks(profile: Profile, sources: FetchedSource[], orphans: string
   for (const name of ["base", ...listed.filter((name) => name !== "base"), ...carried.map((item) => item.pack)]) visit(name);
   const base = packs.find((pack) => pack.name === "base");
   if (!base?.available) throw new ResolveError(`the base pack is not available: ${base?.reason ?? "missing"}`);
-  const orphaned = carried.filter((move) => move.ahead && !packs.some((pack) => pack.name === move.by && pack.available)).map((move) => move.pack);
+  const resolved = (name: string) => packs.find((pack) => pack.name === name);
+  const keeps = (by: string) => resolved(by)?.available || resolved(by)?.reason?.startsWith("not found; unreachable");
+  const orphaned = carried.filter((move) => move.ahead && resolved(move.pack)?.available && !keeps(move.by)).map((move) => move.pack);
   if (orphaned.length) return choosePacks(profile, sources, [...orphans, ...orphaned]);
   return { order, packs, aliases, byOldName: oldNameOnly(aliases, profile.packs) };
 }

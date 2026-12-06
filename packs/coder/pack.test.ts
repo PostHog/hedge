@@ -45,17 +45,22 @@ describe("the Coder pack", () => {
     expect(order(resolveEngine([...sources, requiring], { packs: ["coder", "posthog"] }, mac))).toEqual(["base", "coder", "posthog"]);
   });
 
-  test("stays off beside the posthog team pack that keeps it while that pack is off, and stays on when the profile lists it", () => {
+  test("stays off beside the posthog team pack that keeps it while that pack is off, stays on while its source does not answer, and stays on when the profile lists it", () => {
     const unreachable: FetchedSource = { ref: { name: "team", repo: "example/team-packs", ref: "main" }, error: "the team source did not answer" };
     const blocked = teamSource({ requires: ["coder", "slack"] });
     const grants = (result: Plan) => result.jobs.some((job) => job.id === "devbox-grants");
-    for (const [team, posthog] of [[unreachable, "not found; unreachable sources: team"], [blocked, "requires slack"]] as const) {
+    const cases = [[unreachable, "not found; unreachable sources: team", true], [blocked, "requires slack", false]] as const;
+    for (const [team, posthog, kept] of cases) {
       const carried = resolveEngine([...sources, team], { settings: answers, packs: ["hub", "posthog"] }, hub);
       expect(carried.packs.find((pack) => pack.name === "posthog")).toMatchObject({ available: false, reason: posthog });
-      expect([order(carried).includes("coder"), grants(carried)]).toEqual([false, false]);
+      expect([order(carried).includes("coder"), grants(carried)]).toEqual([kept, kept]);
       const listed = resolveEngine([...sources, team], { settings: answers, packs: ["hub", "posthog", "coder"] }, hub);
       expect([order(listed).includes("coder"), grants(listed)]).toEqual([true, true]);
     }
+    const [engine, ...rest] = sources;
+    const withoutCoder = { ...engine!, packs: engine!.packs.filter((pack) => pack.manifest.name !== "coder") };
+    const missing = resolveEngine([withoutCoder, ...rest, blocked], { settings: answers, packs: ["hub", "posthog"] }, hub);
+    expect(missing.packs.find((pack) => pack.name === "posthog")).toMatchObject({ available: false, reason: "requires slack, coder" });
     const helper: LoadedPack = { dir: blocked.dir, manifest: { schema: 1, name: "helper", summary: "Another team pack.", requires: ["coder", "memory"] } };
     const beside = resolveEngine([...sources, { ...blocked, packs: [...blocked.packs, helper] }], { settings: answers, packs: ["hub", "posthog", "helper"] }, hub);
     expect(beside.packs.filter((pack) => !pack.available).map((pack) => [pack.name, pack.reason])).toEqual([["posthog", "requires slack"], ["helper", "requires coder, memory"]]);
