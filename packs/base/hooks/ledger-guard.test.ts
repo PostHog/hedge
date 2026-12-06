@@ -126,6 +126,7 @@ describe("the Base ledger guard on shell calls", () => {
     "cd ~/.local/state/hedge && ls 2>/dev/null",
     "cd ~/.local/state/hedge && cat decisions.jsonl > /tmp/out.txt",
     "time -f '%e' cat /tmp/foo.txt",
+    'env -C /tmp/time cat "$HOME/.local/state/hedge/decisions.jsonl"',
   ])("allows a read and any other command: %s", async (command) => {
     expect(await refusalOf(bash(command), "claude", homeWithState().home)).toBeUndefined();
   });
@@ -186,7 +187,16 @@ describe("the Base ledger guard on shell calls", () => {
     const command = "mkdir -p read-alias/new/sub; printf forged > read-alias/new/../001796371200000-1-0.json";
     expect(await refusalOf(bash(command, home), "claude", home)).toContain(blocksCommand);
     expect(await refusalOf(bash("cd read-alias && cat r > 0017.json", home), "claude", home)).toContain(blocksCommand);
+    expect(await refusalOf(bash("cd read-alias && cat r > '~/0017.json'", home), "claude", home)).toContain(blocksCommand);
+    expect(await refusalOf(bash("cd read-alias && cat r > '$HOME/0017.json'", home), "claude", home)).toContain(blocksCommand);
     expect(await refusalOf(bash(`printf x > ${"./".repeat(2030)}read-alias/0017.json`, home), "claude", home)).toContain(blocksCommand);
+    const pad4200 = "./".repeat(2100);
+    expect(await refusalOf(bash(`cd ~/.local/${pad4200}state/hedge && rm -rf logs`, home), "claude", home)).toContain(blocksCommand);
+    expect(await refusalOf(bash(`cd ~/.local/${pad4200}state/hedge && truncate -s0 *.jsonl`, home), "claude", home)).toContain(blocksCommand);
+    expect(await refusalOf(call("Write", { file_path: `${home}/.local/${pad4200}state/hedge/logs/mode-ledger/0017.json`, content: "{}" }), "claude", home)).toContain("Hedge blocked this edit");
+    expect(await refusalOf(call("Write", { file_path: `${home}/.local/state/hedge/logs/mode-ledger/${pad4200}0017.json`, content: "{}" }), "claude", home)).toContain("Hedge blocked this edit");
+    expect(await refusalOf(call("apply_patch", { command: patch(`*** Add File: .local/${pad4200}state/hedge/logs/mode-ledger/0017.json`, "+{}") }, home), "codex", home)).toContain("Hedge blocked this edit");
+    expect(await refusalOf(call("Write", { file_path: `${home}/read-alias/${"x/../".repeat(1000)}0017.json`, content: "{}" }), "claude", home)).toContain("Hedge blocked this edit");
     expect(await refusalOf(bash("env -C read-alias /usr/bin/time -o 0017.json env -C /tmp ls", home), "claude", home)).toContain(blocksCommand);
     expect(await refusalOf(call("Write", { file_path: join(home, "read-alias/new/../001796371200000-1-0.json"), content: "{}" }), "claude", home)).toContain("Hedge blocked this edit");
   });

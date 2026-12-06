@@ -82,26 +82,20 @@ function stateRoots(home: string, state: ResolveState) {
 
 const formsOf = (path: string, state: ResolveState) => [...new Set([path, resolve(path), resolvedPath(path, state)])];
 
-function isLedgerPath(path: string | undefined, home: string, state: ResolveState): boolean {
-  if (path === undefined) return false;
+function isLedgerPath(path: string, home: string, state: ResolveState): boolean {
   return formsOf(path, state).some((form) => statePattern.test(form) || stateRoots(home, state).some((root) => isLedgerEntry(inside(root, form))));
 }
 
 const ledgerPaths = (home: string, state: ResolveState) => stateRoots(home, state).flatMap((root) => [...ledgerFiles, modeReads].map((entry) => join(root, entry)));
 
-function holdsLedger(path: string | undefined, home: string, state: ResolveState): boolean {
-  if (path === undefined) return false;
+function holdsLedger(path: string, home: string, state: ResolveState): boolean {
   return formsOf(path, state).some((form) => ledgerPaths(home, state).some((ledger) => ledger === form || inside(form, ledger) !== undefined));
 }
 
 const expanded = (word: string, home: string) => word.replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/, home);
 const joined = (base: string, path: string) => (isAbsolute(path) ? path : `${base.replace(/\/+$/, "")}/${path}`);
-
-function located(word: string, base: string, home: string): string | undefined {
-  const value = expanded(word, home);
-  if (value.includes("\0") || Buffer.byteLength(value) > maxPathBytes) return undefined;
-  return compact(joined(base, value));
-}
+const overPathLimit = (path: string) => Buffer.byteLength(compact(path)) > maxPathBytes;
+const located = (word: string, base: string, home: string) => compact(joined(base, expanded(word, home)));
 
 function operands(args: string[]): string[] {
   const separator = args.indexOf("--");
@@ -122,17 +116,17 @@ function namesTarget(args: string[]): boolean {
 const removed = (name: string, args: string[]) => (name === "mv" && !namesTarget(args) ? operands(args).slice(0, -1) : operands(args));
 const findActions = /^-(?:delete|exec|execdir|ok|okdir|fprint|fprint0|fprintf|fls)$/;
 const writingWrappers = new Set(["time", "nohup"]);
-const hasWritingWrapper = ({ prefix }: Command) => prefix.some((word) => writingWrappers.has(word));
+const hasWritingWrapper = ({ wrappers }: Command) => (wrappers ?? []).some((word) => writingWrappers.has(word));
 const reads = (command: Command) =>
   !hasWritingWrapper(command) && (readers.has(basename(command.name)) || (basename(command.name) === "find" && !command.args.some((arg) => findActions.test(arg))));
 const changesFolder = new Set(["cd", "pushd", "popd"]);
 const stateWord = /(?:^|[\/=])\.local\/state(?:\/+hedge(?:\/|$)|\/*$)/;
 const namesStateFolder = (word: string, home: string) => stateWord.test(expanded(word, home));
 const stateHolder = /(?:^|[\/=])\.local\/state(?:\/+hedge(?:\/+logs)?)?(?:\/+\.?)?$/;
-const insideState = (folder: string | undefined, home: string, state: ResolveState) =>
-  folder !== undefined && formsOf(folder, state).some((form) => stateWord.test(form) || stateRoots(home, state).some((root) => form === root || inside(root, form) !== undefined));
+const insideState = (folder: string, home: string, state: ResolveState) =>
+  formsOf(folder, state).some((form) => stateWord.test(form) || stateRoots(home, state).some((root) => form === root || inside(root, form) !== undefined));
 const pointsIntoState = (word: string, cwd: string, home: string, state: ResolveState) =>
-  namesStateFolder(word, home) || insideState(located(word, cwd, home), home, state);
+  overPathLimit(expanded(word, home)) || namesStateFolder(word, home) || insideState(located(word, cwd, home), home, state);
 
 const unquote = (word: string) =>
   word.length >= 2 && ((word[0] === '"' && word.at(-1) === '"') || (word[0] === "'" && word.at(-1) === "'")) ? word.slice(1, -1) : word;
@@ -177,7 +171,7 @@ function nonChdirPrefix(command: Command): string[] {
 }
 
 function baseOf({ chdir }: Command, cwd: string, home: string) {
-  return (chdir ? located(chdir, cwd, home) : undefined) ?? cwd;
+  return chdir ? located(chdir, cwd, home) : cwd;
 }
 
 export const writesLedger = (command: Command) =>
@@ -186,14 +180,14 @@ export const writesLedger = (command: Command) =>
 function writesLedgerAt(command: Command, cwd: string, home: string, state: ResolveState): boolean {
   const base = baseOf(command, cwd, home);
   const name = basename(command.name);
-  if (command.writes.some((target) => isLedgerPath(located(target, cwd, home), home, state))) return true;
+  if (command.writes.some((target) => overPathLimit(expanded(target, home)) || isLedgerPath(located(target, cwd, home), home, state))) return true;
   if (hasWritingWrapper(command) && prefixValues(command).some((arg) =>
     stateHolder.test(arg)
     || isLedgerPath(located(arg, cwd, home), home, state)
     || isLedgerPath(located(arg, base, home), home, state)
     || pointsIntoState(arg, cwd, home, state),
   )) return true;
-  if (removers.has(name) && removed(name, command.args).some((arg) => holdsLedger(located(arg, base, home), home, state))) return true;
+  if (removers.has(name) && removed(name, command.args).some((arg) => overPathLimit(expanded(arg, home)) || holdsLedger(located(arg, base, home), home, state))) return true;
   if (reads(command) || changesFolder.has(name)) return false;
   return [...command.args, command.chdir ?? ""]
     .flatMap((arg) => [arg, arg.slice(arg.indexOf("=") + 1)])
@@ -202,7 +196,7 @@ function writesLedgerAt(command: Command, cwd: string, home: string, state: Reso
 
 const entersScopeState = (command: Command, cwd: string, home: string, state: ResolveState) =>
   changesFolder.has(basename(command.name)) && command.args.filter(Boolean).some((word) => pointsIntoState(word, cwd, home, state));
-const writesRelativeFile = (command: Command, home: string) => command.writes.some((target) => !isAbsolute(expanded(target, home)));
+const writesRelativeFile = (command: Command) => command.writes.some((target) => !isAbsolute(target));
 const runsSomething = (command: Command) => command.name !== "" && !reads(command) && !changesFolder.has(basename(command.name));
 const within = (scope: Scope, outer: Scope): boolean => scope === outer || (scope.parent !== undefined && within(scope.parent, outer));
 
@@ -240,7 +234,7 @@ function patchTargets(text: string): string[] | undefined {
 function patchRisk(patch: string, base: string, home: string, state: ResolveState): string | undefined {
   const targets = patchTargets(patch);
   if (!targets) return unseenPatchReason;
-  return targets.some((target) => Buffer.byteLength(target) <= maxPathBytes && isLedgerPath(compact(joined(base, target)), home, state)) ? editReason : undefined;
+  return targets.some((target) => overPathLimit(target) || isLedgerPath(compact(joined(base, target)), home, state)) ? editReason : undefined;
 }
 
 function shellPatchRisk(command: Command, cwd: string, home: string, state: ResolveState): string | undefined {
@@ -258,7 +252,7 @@ function shellRisk(program: string, cwd: string, home: string): string | undefin
   const entered = commands.filter((command) => entersScopeState(command, cwd, home, state)).map(({ scope }) => scope);
   const scopeInState = (command: Command) => cwdInState || entered.some((scope) => within(command.scope, scope));
   const commandInState = (command: Command) => scopeInState(command) || (command.chdir !== undefined && pointsIntoState(command.chdir, cwd, home, state));
-  if (commands.some((command) => (runsSomething(command) && commandInState(command)) || (writesRelativeFile(command, home) && scopeInState(command)))) return commandReason;
+  if (commands.some((command) => (runsSomething(command) && commandInState(command)) || (writesRelativeFile(command) && scopeInState(command)))) return commandReason;
   return commands.map((command) => shellPatchRisk(command, cwd, home, state)).find(Boolean);
 }
 
@@ -288,7 +282,7 @@ export function ledgerCallRisk({ tool_name, tool_input, cwd = "/" }: ToolCall, h
   const path = text(tool_input[field]);
   if (!path) return unreadableReason;
   const full = path.replace(/^~(?=\/|$)/, home);
-  return Buffer.byteLength(full) <= maxPathBytes && isLedgerPath(compact(joined(cwd, full)), home, newResolveState()) ? editReason : undefined;
+  return overPathLimit(full) || isLedgerPath(compact(joined(cwd, full)), home, newResolveState()) ? editReason : undefined;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
