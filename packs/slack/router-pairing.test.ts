@@ -36,12 +36,9 @@ function routerUnderTest() {
 }
 
 function slackFor(answers: (token: string) => Record<string, unknown>, scopes: string | null = sharedUserScopes.join(","), busyFirst = 0) {
-  let calls = 0;
   const server = Bun.serve({
     port: 0,
     fetch(request) {
-      if (new URL(request.url).pathname === "/ping") return new Response("pong");
-      calls++;
       if (busyFirst-- > 0) return new Response(null, { status: 429, headers: { "retry-after": "30" } });
       const method = new URL(request.url).pathname.replace(/^\/api\//, "");
       const token = request.headers.get("authorization")?.replace(/^Bearer /, "") ?? "";
@@ -49,7 +46,7 @@ function slackFor(answers: (token: string) => Record<string, unknown>, scopes: s
     },
   });
   stops.push(() => server.stop(true));
-  return { base: `http://127.0.0.1:${server.port}/api`, calls: () => calls, ping: () => fetch(`http://127.0.0.1:${server.port}/ping`) };
+  return { base: `http://127.0.0.1:${server.port}/api` };
 }
 
 type Reply = string | string[] | ((heard: HubToRouter) => Promise<string>);
@@ -511,24 +508,30 @@ describe("hedge slack-trigger pair", () => {
     const home = temp.make("home-");
     const printed: string[] = [];
     const waited: number[] = [];
-    const callsWhileWaiting: number[] = [];
-    const code = await slackTrigger(["pair"], pairDeps(home, router, slack.base, {
+    const sentWhileWaiting: number[] = [];
+    const sent: string[] = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = Object.assign((input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.startsWith(slack.base)) sent.push(url);
+      return realFetch(input, init);
+    }, realFetch);
+    const pairing = slackTrigger(["pair"], pairDeps(home, router, slack.base, {
       print: (line) => printed.push(line),
       sleep: async (ms) => {
         waited.push(ms);
         await Promise.resolve();
-        await slack.ping();
-        await slack.ping();
-        callsWhileWaiting.push(slack.calls());
+        sentWhileWaiting.push(sent.length);
       },
       readSecret: async () => {
         const signedIn = await signIn(router, printed);
         token = signedIn.token;
         return signedIn.code;
       },
-    }));
+    })).finally(() => (globalThis.fetch = realFetch));
+    const code = await pairing;
 
-    expect([code, waited, callsWhileWaiting, slack.calls()]).toEqual([0, [30_000], [1], 2]);
+    expect([code, waited, sentWhileWaiting, sent.length]).toEqual([0, [30_000], [1], 2]);
     expect(JSON.parse(readFileSync(sharedSecretPath(home), "utf8")).scopes).toEqual(["reactions:read"]);
   });
 

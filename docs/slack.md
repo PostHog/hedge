@@ -368,8 +368,8 @@ over, because the router passed those marks to no other hub. In `shadow` it
 still retries the marks it claimed in `on`; in `off` it does not.
 After a switch to `off`, your own app starts nothing from a message whose
 claimed start is still waiting. That lasts a day, until the trigger gives the
-start up, or 31 days when T3 may have started it. Switch to `shadow` to let the
-retries go on.
+start up. When T3 may have started it, the trigger then keeps the message for
+31 more days. Switch to `shadow` to let the retries go on.
 
 Turn `on` on every hub that runs your own app. A hub in `shadow` or `off` still
 starts threads from your own app, so a mark can start on both hubs.

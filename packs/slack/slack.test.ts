@@ -1105,6 +1105,17 @@ describe("hedge slack-trigger manifest, check, and launch", () => {
     expect({ code, failed }).toEqual({ code: 1, failed: [`hedge: ${key} is hourglass_flowing_sand, which Hedge shows on a message while it saves a capture, so it can't be a mark. Pick another emoji with hedge set ${key}=<name>.`] });
   });
 
+  test("hedge slack-trigger check takes a slack.captureEmoji that is not an emoji name while no capture handler is installed, and refuses it with one", async () => {
+    const lines = async (env: Record<string, string>) => {
+      const failed: string[] = [];
+      const deps = commandDeps(temp.make("home-"), { run: processes().run, slackCaptureEmoji: () => "two words", env: { HEDGE_SETTINGS: settings(), ...env } });
+      await slackTrigger(["check"], deps).catch((error: Error) => failed.push(error.message));
+      return failed.filter((line) => line.includes("slack.captureEmoji"));
+    };
+    expect(await lines({})).toEqual([]);
+    expect(await lines({ HEDGE_HANDLERS: JSON.stringify({ "slack-capture": "/opt/context/slack-capture.ts" }) })).toEqual(['slack.captureEmoji is "two words", not a Slack emoji name such as eye or +1. Set it with hedge set slack.captureEmoji=<name>.']);
+  });
+
   test("refuses a member ID that is not one", async () => {
     const deps = commandDeps(temp.make("home-"), { run: processes().run, slackUserId: () => "nora" });
     expect(slackTrigger(["manifest"], deps)).rejects.toThrow('slack.userId is "nora", not a Slack member ID');
