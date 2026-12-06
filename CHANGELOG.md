@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### `hedge triage` opens the public issue for a newcomer on Hedge's defaults
+
+- A newcomer whose setup made the profile, answered Hedge's yes/no prompts
+  and hit a Codex token refresh timeout gets option 1 and `--send` again.
+- The check allows only names that Hedge wrote or that the report removes:
+  the profile repo of the profile checkout's GitHub origin, when it has
+  Hedge's default name, `<login>/<login>-hedge`, as a whole word; Hedge's
+  own prompts with a yes or no answer; the Codex token endpoint in the error
+  of a token refresh; and the engine's own TypeScript packs. The same names
+  in any other place, and any other name, still save the report.
+- After a refusal, the saved message says to send the file in a private
+  message, not in a public issue.
+
 ### A pack command with an engine command's name no longer stops Hedge
 
 - When a pack ships a command with the name of an engine command, such as
