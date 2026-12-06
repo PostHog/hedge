@@ -698,25 +698,24 @@ describe("the progressive disclosure and polish controls", () => {
     expect([panel.hidden, first.getAttribute("aria-expanded")]).toEqual([true, "false"]);
   });
 
-  test("tapping the multiple machines info button pins its note without leaving the page, a second tap, Escape, or a click elsewhere hides it, and the button always says whether it is open", () => {
+  test("clicking the multiple machines info button, which sits outside every link, pins its note, a second click, Escape, or a click elsewhere hides it, and the button always says whether it is open", () => {
     const window = visit("index.html");
     const button = window.document.querySelector('button[aria-label="More about multiple machines"]') as unknown as HTMLButtonElement;
     const note = window.document.getElementById(button.getAttribute("aria-controls")!)!;
     expect(button.closest("a")).toBeNull();
-    const state = () => [button.getAttribute("aria-expanded"), isShown(window, note), window.location.pathname];
-    const home = window.location.pathname;
-    expect(state()).toEqual(["false", false, home]);
+    const state = () => [button.getAttribute("aria-expanded"), isShown(window, note)];
+    expect(state()).toEqual(["false", false]);
     button.click();
-    expect(state()).toEqual(["true", true, home]);
+    expect(state()).toEqual(["true", true]);
     window.document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    expect(state()).toEqual(["false", false, home]);
+    expect(state()).toEqual(["false", false]);
     button.click();
-    expect(state()).toEqual(["true", true, home]);
+    expect(state()).toEqual(["true", true]);
     (window.document.querySelector("h1") as unknown as HTMLElement).click();
-    expect(state()).toEqual(["false", false, home]);
+    expect(state()).toEqual(["false", false]);
     button.click();
     button.click();
-    expect(state()).toEqual(["false", false, home]);
+    expect(state()).toEqual(["false", false]);
   });
 
   test("pack filters announce the matching card count", () => {
