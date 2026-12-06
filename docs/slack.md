@@ -375,6 +375,10 @@ claimed start is still waiting. That lasts a day, until the trigger gives the
 start up. When T3 may have started it, the trigger then keeps the message for
 31 more days. Switch to `shadow` to let the retries go on.
 
+Before you move a hub back to an engine older than the one that paired it,
+set `slack.sharedSource=shadow`. An older engine may refuse the saved
+pairing in `on`, and in `on` your own app starts no threads.
+
 Turn `on` on every hub that runs your own app. A hub in `shadow` or `off` still
 starts threads from your own app, so a mark can start on both hubs.
 

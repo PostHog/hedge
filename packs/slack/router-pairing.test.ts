@@ -239,6 +239,7 @@ describe("hedge slack-trigger pair", () => {
     ["can also post, next to the identity Slack adds to every user token", "identify,reactions:read,chat:write", "Slack lets the shared app also use chat:write as you."],
     ["names reading twice", "identify,reactions:read,reactions:read", "Slack did not say that the shared app may read your reactions and nothing more."],
     ["names the identity twice", "identify,identify,reactions:read", "Slack did not say that the shared app may read your reactions and nothing more."],
+    ["only names the identity Slack adds", "identify", "Slack did not say that the shared app may read your reactions and nothing more."],
     ["does not say what it may do", null, "Slack did not say that the shared app may read your reactions and nothing more."],
     ["names no scope", "", "Slack did not say that the shared app may read your reactions and nothing more."],
   ])("saves nothing when the shared app's token %s, because a router that can write as the owner could fake their marks", async (_, scopes, why) => {
