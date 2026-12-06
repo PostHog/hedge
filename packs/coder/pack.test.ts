@@ -1,13 +1,12 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { check } from "../../src/reconciler/apply.ts";
 import type { AvailableSource, FetchedSource, KnownMachine, PackManifest, Plan, Profile } from "../../src/pack/types.ts";
 import { tempDirs } from "../../src/testing/git.ts";
 import { devbox, engineSource, engineSteps, mac, resolveEngine, skillSources } from "../../src/testing/packs.ts";
-import { packEnvironment } from "../../src/cli.ts";
-import { bunScript } from "../../src/runner/bun.ts";
+import { main, type CliOptions } from "../../src/cli.ts";
 
+const repoRoot = join(import.meta.dir, "../..");
 const temp = tempDirs();
 const suite = tempDirs();
 afterEach(() => temp.cleanup());
@@ -122,26 +121,28 @@ describe("the Coder pack", () => {
     expect(resolved.settings["mcp-gateway.mailQuery"]).toBe("in:inbox -from:me -category:promotions -category:social -category:forums");
   });
 
-  test("hedge doctor on the hub runs hedge box session with the plan's settings, and names the fix when Coder rejects the hub's Coder session", async () => {
+  test("hedge doctor on the hub runs hedge box session through the CLI with the profile's settings, and names the fix when Coder rejects the hub's Coder session", async () => {
     const home = temp.make("hub-session-");
-    for (const dir of [".config/hedge", ".config/coderv2"]) mkdirSync(join(home, dir), { recursive: true });
-    writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "hub", os: "linux" }));
-    writeFileSync(join(home, ".config/coderv2/session"), `${["Ab3dE6gH9k", "x".repeat(22)].join("-")}\n`);
+    const profile = temp.make("profile-");
     const asked: string[] = [];
     using coder = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (request) => (asked.push(new URL(request.url).pathname), Response.json({ message: "API key expired." }, { status: 401 })) });
-    const plan = resolveEngine(sources, { settings: { ...answers, "hub.coderUrl": coder.url.origin }, packs: ["hub", "coder"], workflows: { "linked-hub": false } }, hub);
-    const engineRoot = plan.engineRoot!;
+    writeFileSync(join(profile, "hedge.json"), JSON.stringify({ schema: 1, engine: { repo: "example/engine", ref: "main", channel: "track" }, sources: [], packs: ["hub", "coder"], plan: "codex", settings: { ...answers, "hub.coderUrl": coder.url.origin }, workflows: { "linked-hub": false }, hub: "my-hub" }));
+    for (const dir of [".config/hedge", ".config/coderv2"]) mkdirSync(join(home, dir), { recursive: true });
+    writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "hub", os: "linux", name: "my-hub", profileDir: profile }));
+    writeFileSync(join(home, ".config/coderv2/session"), `${["Ab3dE6gH9k", "x".repeat(22)].join("-")}\n`);
     const env = Object.fromEntries(Object.entries(Bun.env).filter(([key]) => !key.startsWith("CODER_")));
     const printed: string[] = [];
-    const hedge = async ([name = "", ...args]: string[]) => {
-      if (name !== "box") return 0;
-      const child = Bun.spawn(bunScript(plan.commands.box!.path, ...args), { env: { ...env, ...packEnvironment(plan, { home, engineRoot, env }) }, stdout: "pipe", stderr: "pipe" });
-      printed.push(await new Response(child.stdout).text());
+    const become = async (command: string[], childEnv: Record<string, string | undefined>) => {
+      const child = Bun.spawn(command, { env: Object.fromEntries(Object.entries(childEnv).filter(([key]) => !key.startsWith("CODER_"))), stdout: "pipe", stderr: "pipe" });
+      const output = await new Response(child.stdout).text();
+      if (command.some((part) => part.endsWith("/packs/hub/commands/box.ts"))) printed.push(`${command.slice(command.findIndex((part) => part.endsWith("box.ts")) + 1).join(" ")}: ${output}`);
       return child.exited;
     };
-    const report = await check(plan, { home, adapters: [], run: engineSteps(engineRoot, hedge) });
+    const lines: string[] = [];
+    const options: CliOptions = { home, engineRoot: repoRoot, platform: "linux", env, print: (line) => lines.push(line), hostname: () => "my-hub", adapters: () => [], become, run: engineSteps(repoRoot, (args) => main(args, { ...options, print: () => {} })) };
+    await main(["doctor"], options);
     expect(asked).toEqual(["/api/v2/users/me/keys/Ab3dE6gH9k"]);
-    expect(printed).toEqual([`Coder rejects the hub's Coder session: it expired or was removed. Run coder login ${coder.url.origin} on the hub to sign in again.\n`]);
-    expect(report.findings.find((item) => item.id === "check:coder-session")?.say).toContain("coder login");
+    expect(printed).toEqual([`session: Coder rejects the hub's Coder session: it expired or was removed. Run coder login ${coder.url.origin} on the hub to sign in again.\n`]);
+    expect(lines.join("\n")).toContain("coder login");
   });
 });
