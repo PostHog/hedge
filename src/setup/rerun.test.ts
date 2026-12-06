@@ -277,6 +277,32 @@ describe("hedge packs --add memory", () => {
     expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "memory"], settings: { "context.repo": "nora/nora-hedge" } });
   });
 
+  test("refuses to share the profile repo when another machine names a memory repo while it looks for one, and saves nothing", async () => {
+    const { home } = await packsAfterSetup();
+    const elsewhere = temp.make("elsewhere-");
+    await spawnGit(elsewhere, "clone", "-q", githubRepo(home, "nora/nora-hedge"), ".");
+    const box = fakeMachine(home);
+    let raced = false;
+    const exec: typeof box.machine.exec = async (command, options) => {
+      if (!raced && command[0] === "gh") {
+        raced = true;
+        const file = join(elsewhere, "hedge.json");
+        const profile = JSON.parse(readFileSync(file, "utf8"));
+        writeFileSync(file, JSON.stringify({ ...profile, settings: { ...profile.settings, "memory.repo": "nora/team-notes" } }, null, 2) + "\n");
+        await spawnGit(elsewhere, "commit", "-q", "-am", "Name a memory repo");
+        await spawnGit(elsewhere, "push", "-q");
+      }
+      return box.machine.exec(command, options);
+    };
+    const io = scripted([]);
+    const code = await main(["packs", "--add", "memory"], { home, engineRoot, platform: "darwin", print: io.terminal.print, terminal: io.terminal, apply: async () => 0, setup: { machine: { ...box.machine, exec } } });
+    expect(code).toBe(1);
+    expect(io.output()).toContain("another machine changed memory.repo in your profile while this command ran. Run the command again to change them on top of that.");
+    const pushed = await pushedAnswers(home);
+    expect(pushed).toMatchObject({ packs: ["pull-requests"], settings: { "memory.repo": "nora/team-notes" } });
+    expect(pushed.settings).not.toHaveProperty("context.repo");
+  });
+
   test("reuses an existing hedge-memory repo via memory.repo", async () => {
     const { home, packs } = await packsAfterSetup();
     await spawnGit(home, "init", "-q", "--bare", githubRepo(home, "nora/hedge-memory"));

@@ -49,17 +49,19 @@ async function rebasing(dir: string) {
   return paths.stdout.split("\n").some((path) => existsSync(resolve(dir, path)));
 }
 
+export type ReadSet = { read?: Array<keyof ProfileFile>; readSettings?: string[] };
+
 /**
  * Saves answers to hedge.json and commits only that file. Settings merge key by
  * key; every other field, workflows included, replaces the saved one, so a
- * caller removes a workflow override by saving the full override set.
+ * caller removes a workflow override by saving the full override set. With push,
+ * it pulls first, and refuses when the pull changed a key it saves or reads.
  */
-export async function saveAnswers(dir: string, answers: Partial<ProfileFile>, options: { push?: boolean } = {}) {
+export async function saveAnswers(dir: string, answers: Partial<ProfileFile>, options: { push?: boolean } & ReadSet = {}) {
   refuseLegacyPath(dir);
+  if (options.push) await pullUnder(dir, answers, options);
   const path = profileFile(dir);
   const name = basename(path);
-  refuseLegacyPath(path);
-  if (options.push) await pullUnder(dir, path, answers);
   refuseLegacyPath(path);
   const current = withPicksOn((await readJson(path)) ?? { schema: 1, migrations: [picksTurnOn] });
   if (current.schema !== 1) throw new ProfileError(`${path}: unknown schema ${String(current.schema)}`);
@@ -89,13 +91,19 @@ export const divergedFromOrigin = (dir: string) => `${bothChanged(dir, "origin")
 
 export const pushedFirst = (dir: string, committed: boolean) => `another machine pushed to your profile before setup could. ${bringUpToDate(dir, committed)}`;
 
-export const pullAnswers = (dir: string, answers: Partial<ProfileFile>) => pullUnder(dir, profileFile(dir), answers);
+export const pullAnswers = (dir: string, answers: Partial<ProfileFile>, read: ReadSet = {}) => pullUnder(dir, answers, read);
 
-async function pullUnder(dir: string, path: string, answers: Partial<ProfileFile>) {
-  const before = await readJson(path);
+async function pullUnder(dir: string, answers: Partial<ProfileFile>, { read = [], readSettings = [] }: ReadSet) {
+  const before = await readJson(profileFile(dir));
   await pullProfile(dir);
-  const after = await readJson(path);
-  const changed = Object.keys(answers).filter((key) => key !== "settings" && JSON.stringify(before?.[key]) !== JSON.stringify(after?.[key]));
+  const after = await readJson(profileFile(dir));
+  const differs = (was: unknown, now: unknown) => JSON.stringify(was) !== JSON.stringify(now);
+  const keys = new Set([...Object.keys(answers).filter((key) => key !== "settings"), ...read]);
+  const settingsOf = (file: Record<string, unknown> | undefined) => (isRecord(file?.settings) ? file.settings : {});
+  const changed = [
+    ...[...keys].filter((key) => differs(before?.[key], after?.[key])),
+    ...readSettings.filter((key) => differs(settingsOf(before)[key], settingsOf(after)[key])),
+  ];
   if (changed.length) throw new ProfileError(`${dir}: another machine changed ${changed.join(" and ")} in your profile while this command ran. Run the command again to change them on top of that.`);
 }
 

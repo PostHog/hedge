@@ -571,6 +571,19 @@ describe("hedge hub here places a first hub", () => {
     expect(machineFile().role).toBe("linux");
   });
 
+  test("another machine that turns on the Hub pack with its hub.alias after the check and before the save stops the save, and leaves its hub.alias the only hub", async () => {
+    const { home, remote, profile, hedge, pushed } = await hedgeMachine({ devboxes: ["node-2"] }, {}, ["hub"]);
+    const edit = join(home, "turn-on-hub.ts");
+    writeFileSync(edit, `const profile = await Bun.file("hedge.json").json();\nawait Bun.write("hedge.json", JSON.stringify({ ...profile, packs: [...profile.packs, "hub"], settings: { ...profile.settings, "hub.alias": "old-hub" } }, null, 2) + "\\n");\n`);
+    const pulls = join(home, "pulls");
+    const hook = join(profile, ".git/hooks/reference-transaction");
+    writeFileSync(hook, `#!/bin/sh\n[ "$1" = committed ] && grep -q ' ORIG_HEAD$' || exit 0\necho >> '${pulls}'\n[ "$(wc -l < '${pulls}')" -eq 2 ] || exit 0\nunset GIT_DIR GIT_INDEX_FILE\ngit clone -q '${remote}' '${home}/elsewhere' && cd '${home}/elsewhere' && '${process.execPath}' '${edit}' && git commit -qam 'Turn on the Hub pack' && git push -q\n`);
+    chmodSync(hook, 0o755);
+    expect(await hedge(["hub", "here"])).toEqual({ code: 1, output: `✗ ${profile}: another machine changed packs and hub.alias in your profile while this command ran. Run the command again to change them on top of that.` });
+    expect(await pushed()).toMatchObject({ packs: ["placed", "hub"], settings: { "hub.alias": "old-hub" } });
+    expect((await pushed()).hub).toBeUndefined();
+  });
+
   test("a profile in a folder of its repository gets the hub in that folder's hedge.json, and the repository's own hedge.json stays as it was", async () => {
     const { home, remote, profile, hedge, machineFile } = await hedgeMachine({ devboxes: ["node-2"] });
     mkdirSync(join(profile, "team"));

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ProfileFile } from "../pack/types.ts";
 import { defaultSources } from "../setup/defaults.ts";
@@ -254,6 +254,56 @@ describe("saving answers", () => {
     expect(error).toBeInstanceOf(ProfileError);
     expect((error as Error).message).toBe(`${dir}: another machine changed packs in your profile while this command ran. Run the command again to change them on top of that.`);
     expect(JSON.parse(await spawnGit(remote, "show", "main:hedge.json")).packs).toEqual(["orchestration", "memory"]);
+    expect(await spawnGit(dir, "status", "--porcelain")).toBe("");
+  });
+
+  test("a change decided on a key it does not save refuses when another machine changed that key, and leaves the profile as it was", async () => {
+    const { dir, remote, elsewhere } = await profileBehind();
+    await elsewhere((file) => ({ ...file, hub: "node-1" }));
+    const error = await saveAnswers(dir, { devboxes: [] }, { push: true, read: ["hub"] }).catch((caught: Error) => caught);
+    expect(error).toBeInstanceOf(ProfileError);
+    expect((error as Error).message).toBe(`${dir}: another machine changed hub in your profile while this command ran. Run the command again to change them on top of that.`);
+    expect(JSON.parse(await spawnGit(remote, "show", "main:hedge.json"))).not.toHaveProperty("devboxes");
+    expect(await spawnGit(dir, "status", "--porcelain")).toBe("");
+  });
+
+  test("a change decided on one setting refuses when another machine changed that setting, and saves over a change to any other setting", async () => {
+    const { dir, remote, elsewhere } = await profileBehind();
+    await elsewhere((file) => ({ ...file, settings: { "team.other": 1 } }));
+    await saveAnswers(dir, { settings: { "team.one": 1 } }, { push: true, readSettings: ["hub.alias"] });
+    expect(JSON.parse(await spawnGit(remote, "show", "main:hedge.json")).settings).toEqual({ "team.other": 1, "team.one": 1 });
+
+    const raced = await profileBehind();
+    await raced.elsewhere((file) => ({ ...file, settings: { "team.other": 1, "hub.alias": "node-1" } }));
+    const error = await saveAnswers(raced.dir, { packs: ["hub"], settings: { "team.one": 2 } }, { push: true, readSettings: ["team.one", "hub.alias"] }).catch((caught: Error) => caught);
+    expect((error as Error).message).toBe(`${raced.dir}: another machine changed hub.alias in your profile while this command ran. Run the command again to change them on top of that.`);
+    expect(JSON.parse(await spawnGit(raced.remote, "show", "main:hedge.json"))).toMatchObject({ packs: ["orchestration"], settings: { "team.other": 1, "hub.alias": "node-1" } });
+  });
+
+  test("a save after another machine renamed fleet.json to hedge.json lands in hedge.json, keeps the systems it added, and leaves no fleet.json", async () => {
+    const remote = temp.make("remote-");
+    await spawnGit(remote, "init", "-q", "--bare", "-b", "main");
+    const dir = temp.make("profile-");
+    await spawnGit(dir, "init", "-q", "-b", "main");
+    writeFileSync(join(dir, "fleet.json"), JSON.stringify({ ...profile, devboxes: ["node-1"], systems: { "node-1": "linux" } }, null, 2) + "\n");
+    await spawnGit(dir, "add", ".");
+    await spawnGit(dir, "commit", "-q", "-m", "Start");
+    await spawnGit(dir, "remote", "add", "origin", remote);
+    await spawnGit(dir, "push", "-q", "-u", "origin", "main");
+    const loaded = await loadProfile(dir);
+    const other = temp.make("other-");
+    await spawnGit(other, "clone", "-q", remote, ".");
+    await spawnGit(other, "mv", "fleet.json", "hedge.json");
+    const renamed = JSON.parse(readFileSync(join(other, "hedge.json"), "utf8"));
+    writeFileSync(join(other, "hedge.json"), JSON.stringify({ ...renamed, systems: { ...renamed.systems, "mac-1": "darwin" } }, null, 2) + "\n");
+    await spawnGit(other, "commit", "-q", "-am", "Rename fleet.json to hedge.json");
+    await spawnGit(other, "push", "-q");
+
+    await saveAnswers(dir, { devboxes: [...(loaded.devboxes ?? []), "node-2"] }, { push: true });
+
+    expect(await spawnGit(remote, "ls-tree", "--name-only", "main")).toBe("hedge.json");
+    expect(JSON.parse(await spawnGit(remote, "show", "main:hedge.json"))).toMatchObject({ devboxes: ["node-1", "node-2"], systems: { "node-1": "linux", "mac-1": "darwin" } });
+    expect(existsSync(join(dir, "fleet.json"))).toBe(false);
     expect(await spawnGit(dir, "status", "--porcelain")).toBe("");
   });
 

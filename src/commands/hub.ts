@@ -49,8 +49,7 @@ async function placeHere(context: HubContext, name: string, profile: Profile, up
   const { machine } = context.plan;
   const dir = context.profileDir;
   const answers = { hub: name, systems: { ...profile.systems, [name]: machine.os } };
-  await pullAnswers(dir, answers);
-  if (hubHolder(await loadProfile(dir)) !== hubHolder(profile)) throw new ProfileError(`${dir} changed while hedge hub here ran. Run hedge hub here again.`);
+  await pullAnswers(dir, answers, { read: ["packs"], readSettings: ["hub.alias"] });
   await saveMachineFields(context, { name });
   const committed = await saveAnswers(dir, answers);
   try { await pushProfile(dir); }

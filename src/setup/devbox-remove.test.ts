@@ -99,3 +99,23 @@ test("hedge devbox remove finds a host Hedge never recorded by the one link here
   expect(await hedge(["devbox", "remove", "coder.old-hub"], gone)).toBe(0);
   expect(gone.hereLinks().map((link) => link.environmentId)).toEqual(["env-coder.hedge-hub-2", "env-coder.hedge-node-1"]);
 });
+
+test("hedge devbox remove keeps a host in the profile when another machine names it the hub while T3 Code here unlinks it", async () => {
+  const { home, io, hedge } = await macWithMachines("coder.hedge-hub-2");
+  const elsewhere = temp.make("elsewhere-");
+  await spawnGit(elsewhere, "clone", "-q", githubRepo(home, "nora/nora-hedge"), ".");
+  const box = fakeMachine(home, {}, { hereLinks: linkedHere });
+  const exec: typeof box.machine.exec = async (command, options) => {
+    if (command.join(" ").startsWith("t3 environment unlink")) {
+      const file = join(elsewhere, "hedge.json");
+      writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), hub: "coder.old-hub" }, null, 2) + "\n");
+      await spawnGit(elsewhere, "commit", "-q", "-am", "Name the hub");
+      await spawnGit(elsewhere, "push", "-q");
+    }
+    return box.machine.exec(command, options);
+  };
+  expect(await hedge(["devbox", "remove", "coder.old-hub"], { ...box, machine: { ...box.machine, exec } })).toBe(1);
+  expect(io.output()).toContain("another machine changed hub in your profile while this command ran. Run the command again to change them on top of that.");
+  expect(await pushedAnswers(home)).toMatchObject({ hub: "coder.old-hub", devboxes: ["coder.old-hub", "coder.hedge-hub-2", "coder.hedge-node-1"] });
+  expect(machineFile(home).devboxes).toContain("coder.old-hub");
+});

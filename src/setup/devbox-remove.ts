@@ -24,7 +24,7 @@ export async function removeDevbox(host: string, context: RemoveContext) {
     const unlinked = await context.machine.exec(["t3", "environment", "unlink", id]);
     if (unlinked.code !== 0) throw new Error(`T3 Code here could not unlink ${host}: ${unlinked.output.trim().split("\n").at(-1) ?? ""} Fix that, then run hedge machine remove ${host} again.`);
   }
-  if (profileDir) await saveAnswers(profileDir, { devboxes: (profile?.devboxes ?? []).filter((name) => name !== host) }, { push: true });
+  if (profileDir) await saveAnswers(profileDir, { devboxes: (profile?.devboxes ?? []).filter((name) => name !== host) }, { push: true, read: ["hub"] });
   const { [host]: _, ...kept } = recorded;
   machineFile.devboxes = (machineFile.devboxes ?? []).filter((name) => name !== host);
   machineFile.t3Environments = kept;
