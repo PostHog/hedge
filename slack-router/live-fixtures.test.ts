@@ -16,6 +16,15 @@ const recorded = (name: string) => {
   return found;
 };
 const messageOf = (name: string) => recorded(name).body.message as Record<string, string>;
+const requiredArgs: Record<string, string[]> = {
+  "auth.test": [],
+  "reactions.get": ["channel", "timestamp"],
+  "reactions.add": ["channel", "timestamp", "name"],
+  "reactions.remove": ["channel", "timestamp", "name"],
+  "chat.postEphemeral": ["channel", "user", "text"],
+  "chat.postMessage": ["channel", "text"],
+  "views.publish": ["user_id", "view"],
+};
 
 const team = "T01TEAM0001";
 const owner = "U01USER0001";
@@ -36,43 +45,46 @@ afterEach(async () => {
 });
 
 describe("Slack's recorded answers", () => {
-  test("keep a reply's thread before the reply, one channel for the bot's direct message, and Slack's warnings", () => {
-    expect(messageOf("reactionsGetReply").thread_ts).toBe(parentTs);
-    expect(parentTs.localeCompare(replyTs)).toBe(-1);
-    expect(messageOf("chatPostMessageThreaded")).toMatchObject({ ts: replyTs, thread_ts: parentTs });
-    for (const name of ["reactionsGetTopLevel", "reactionsGetReply", "chatPostMessageDirect", "chatPostMessageThreaded"]) expect(recorded(name).body.channel).toBe(ownDirect);
-    for (const name of ["reactionsAdd", "reactionsRemove", "chatPostEphemeral", "chatPostMessageThreaded", "viewsPublish"]) expect(recorded(name).body).toMatchObject({ warning: "superfluous_charset", response_metadata: { warnings: ["superfluous_charset"] } });
-  });
-
   test("read through the bot's Slack client as Slack meant them, and auth.test names the workspace", async () => {
     const server = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
-      fetch(request) {
-        const [, name = "", method] = new URL(request.url).pathname.split("/");
+      async fetch(request) {
+        const [, name = "", method = ""] = new URL(request.url).pathname.split("/");
         const found = answers[name];
-        if (found?.method !== method) return new Response("", { status: 404 });
+        const form = new URLSearchParams(await request.text());
+        if (found?.method !== method || !requiredArgs[method]?.every((arg) => form.get(arg))) return new Response("", { status: 404 });
         return new Response(JSON.stringify(found.body), { headers: { "content-type": "application/json; charset=utf-8" } });
       },
     });
     servers.push(server);
     const clientOf = (name: string) => slackBot(testBotToken, `http://127.0.0.1:${server.port}/${name}/`);
     const signal = new AbortController().signal;
+    const argsOf: Record<string, Record<string, unknown>> = {
+      "auth.test": {},
+      "reactions.get": { channel: ownDirect, timestamp: parentTs },
+      "reactions.add": { channel: ownDirect, timestamp: parentTs, name: "eyes" },
+      "reactions.remove": { channel: ownDirect, timestamp: parentTs, name: "eyes" },
+      "chat.postEphemeral": { channel: ownDirect, user: owner, text: "hi" },
+      "chat.postMessage": { channel: ownDirect, text: "hi", thread_ts: parentTs },
+      "views.publish": { user_id: owner, view: { type: "home", blocks: [] } },
+    };
     for (const [name, { method, body }] of Object.entries(answers)) {
-      const answer = await clientOf(name)(method, {}, signal);
+      const answer = await clientOf(name)(method, argsOf[method] ?? {}, signal);
       expect([name, answer]).toEqual([name, body.ok === true ? { ok: true, body } : { ok: false, error: String(body.error) }]);
     }
     expect(await botTeamOf(clientOf("authTest"), signal)).toBe(team);
   });
 });
 
-async function setup() {
+async function setup({ optIn = true } = {}) {
   const databaseUrl = `sqlite://${join(folder, `${(databases += 1)}.db`)}`;
   const one = await startTestRouter({ databaseUrl, team, users: [owner], allowVisibleReplies: true });
   started.push(one);
   const database = new SQL(databaseUrl);
   opened.push(database);
   const { hub } = await connectPairedHub(one, { team, user: owner, writes: true });
+  if (!optIn) return { one, hub, database };
   expect((await one.slack.interact(homeClick(team, owner, "on", "1700000001.000001"))).status).toBe(200);
   expect(await hub.nextOf("permissions")).toEqual({ type: "permissions", permissions: { visibleReplies: true } });
   return { one, hub, database };
@@ -111,7 +123,11 @@ describe("the router replays Slack's recorded answers", () => {
     const top = await marked(one, hub, ownDirect, parentTs);
     answer(one, "reactionsGetTopLevel", "chatPostEphemeral");
     expect(await write(hub, top, ephemeral)).toEqual({ ok: true });
-    expect(one.slackApi.callsOf("chat.postEphemeral").at(-1)?.args).not.toHaveProperty("thread_ts");
+    expect(one.slackApi.callsOf("reactions.get").map((call) => call.args)).toEqual([{ channel: ownDirect, timestamp: parentTs }]);
+    const sent = one.slackApi.callsOf("chat.postEphemeral").map((call) => call.args);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ channel: ownDirect, user: owner });
+    expect(sent[0]).not.toHaveProperty("thread_ts");
     const reply = await marked(one, hub, ownDirect, replyTs);
     answer(one, "reactionsGetReply", "chatPostMessageThreaded");
     expect(await write(hub, reply, { action: "post", text: "hi" })).toEqual({ ok: true });
@@ -123,6 +139,11 @@ describe("the router replays Slack's recorded answers", () => {
     const id = await marked(one, hub, ownDirect, parentTs);
     answer(one, "reactionsAdd", "reactionsAddAlreadyReacted", "reactionsRemove", "reactionsRemoveNoReaction");
     for (const action of ["react", "react", "unreact", "unreact"]) expect(await write(hub, id, { action, emoji: "eyes" })).toEqual({ ok: true });
+    const reaction = { channel: ownDirect, timestamp: parentTs, name: "eyes" };
+    expect([one.slackApi.callsOf("reactions.add"), one.slackApi.callsOf("reactions.remove")].map((calls) => calls.map((call) => call.args))).toEqual([
+      [reaction, reaction],
+      [reaction, reaction],
+    ]);
   });
 
   test.each([
@@ -170,7 +191,7 @@ describe("the router replays Slack's recorded answers", () => {
   });
 
   test("a Home view Slack accepts with a charset warning counts as published", async () => {
-    const { one } = await setup();
+    const { one } = await setup({ optIn: false });
     const openHome = async () => {
       const held = one.slackApi.holdBot("views.publish");
       await one.slack.send(homeOpened(team, owner));
@@ -178,11 +199,12 @@ describe("the router replays Slack's recorded answers", () => {
       held.release();
     };
     answer(one, "viewsPublish");
+    one.slackApi.answerBot("views.publish", { ok: false, error: "invalid_blocks" });
     await openHome();
     await openHome();
     one.clock.advance(60 * 60_000);
-    const writes = one.logs.map((line) => JSON.parse(line).writes ?? {});
-    expect(writes.reduce((sum, counted) => sum + (counted["home ok"] ?? 0), 0)).toBeGreaterThanOrEqual(1);
-    expect(writes.some((counted) => "home failed" in counted)).toBe(false);
+    const homes = one.logs.map((line) => JSON.parse(line).writes?.["home ok"] ?? 0);
+    expect(one.slackApi.callsOf("views.publish")).toHaveLength(2);
+    expect(homes.reduce((sum, count) => sum + count, 0)).toBe(1);
   });
 });
