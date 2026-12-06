@@ -15,7 +15,7 @@ import { manifest, serve } from "./lib/slack.ts";
 import { sharedSource } from "./lib/shared.ts";
 import { slackApi } from "./lib/slack.ts";
 import { followMinutes, handleTrigger, retryPending, syncFollowed, takeTurn, triggerOf, type Started, type TriggerDeps } from "./lib/trigger.ts";
-import { startSlackStub, type Message } from "./testing.ts";
+import { startSlackGateway, startSlackStub, type Message } from "./testing.ts";
 import { remoteLauncher } from "../../src/hub/ssh.ts";
 import { main, packEnvironment } from "../../src/cli.ts";
 import { repoRoot } from "../../src/testing/cli.ts";
@@ -1335,6 +1335,39 @@ describe("the mention pager in the Slack trigger", () => {
     await expect(refused).rejects.toThrow("slack.sharedSource is not off, shadow, on. Set it with hedge set slack.sharedSource=off.");
     await expect(refused).rejects.not.toThrow("xoxp-pasted-by-mistake");
     expect(deps.printed.join("\n")).not.toContain("xoxp-pasted-by-mistake");
+  });
+
+  async function minuteWithGateway(key: boolean) {
+    const gateway = startSlackGateway();
+    stops.push(gateway.stop);
+    const slack = slackStub([]);
+    const home = await homeWithTokens();
+    if (key) {
+      mkdirSync(join(home, ".config/hedge"), { recursive: true });
+      writeFileSync(join(home, ".config/hedge/mcphub.client.json"), JSON.stringify({ baseUrl: "http://127.0.0.1:3317/mcphub", token: gateway.key }));
+    }
+    const stop = new AbortController();
+    let minute = () => {};
+    const toGateway = (input: string | URL | Request, init?: RequestInit) => fetch(String(input).replace("http://127.0.0.1:3317", gateway.url), init);
+    const deps = commandDeps(home, { pager, slackBase: slack.base, stop: stop.signal, run: processes().run, fetch: toGateway, now: () => Date.UTC(2026, 10, 24, 10, 0), every: (work) => ((minute = work), () => {}) });
+    const running = listen(deps);
+    await slack.connected();
+    minute();
+    stop.abort();
+    await running;
+    return { gateway, home, printed: deps.printed };
+  }
+
+  test("with the hub's MCP gateway key, each minute's check also runs the mention search beside Socket Mode", async () => {
+    const { gateway, home } = await minuteWithGateway(true);
+    expect(gateway.searches.map((args) => [args.channel_types, args.filters])).toEqual([["public_channel", `mentions:<@${ownerId}>`], ["public_channel", `mentions:<@${ownerId}>`], ["private_channel,im,mpim", `mentions:<@${ownerId}>`]]);
+    expect(readFileSync(pagerLog(home), "utf8").trim().split("\n").map((line) => JSON.parse(line).kind)).toEqual(["shadow"]);
+  });
+
+  test("without an MCP gateway key, the pager runs on Socket Mode alone and says the search is off", async () => {
+    const { gateway, printed } = await minuteWithGateway(false);
+    expect(gateway.searches).toEqual([]);
+    expect(printed).toContainEqual(expect.stringMatching(/ mention pager: the mention search beside Socket Mode is off: this machine has no MCP gateway key\. Run hedge apply on this machine to pull its key from the hub\.$/));
   });
 
   test("while its workflow is off, or its settings are wrong, the trigger runs without it", async () => {

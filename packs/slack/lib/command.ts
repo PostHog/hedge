@@ -15,6 +15,9 @@ import { sharedSourceMode } from "./source-mode.ts";
 import { sharedLink, sharedSecret } from "./shared-link.ts";
 import { pairWithRouter, PairingEnded, routerAddress } from "./router-client.ts";
 import { bunScript } from "../../../src/runner/bun.ts";
+import { grantHint, readGatewayClient, type Fetch } from "../../mcp-gateway/lib/client.ts";
+import { openRoute } from "../../mcp-gateway/lib/route.ts";
+import type { SlackMcp } from "./pager-search.ts";
 
 const notSaved = "Nothing was saved. Run hedge slack-trigger pair again.";
 
@@ -42,6 +45,7 @@ export type SlackCommandDeps = {
   now?: () => number;
   stop?: AbortSignal;
   pager?: PagerSettings;
+  fetch?: Fetch;
   onHub: boolean;
 };
 
@@ -152,12 +156,24 @@ function hedgePage(env: Env, run: Run): Page {
   };
 }
 
-function pagerFor(deps: SlackCommandDeps, trigger: TriggerDeps, run: Run): Pager | undefined {
+async function slackMcpFor(deps: SlackCommandDeps, log: (line: string) => void): Promise<SlackMcp | undefined> {
+  const noKey = `this machine has no MCP gateway key. ${grantHint}`;
+  const client = () => readGatewayClient(deps.home, {}).catch(() => undefined);
+  if (!(await client())) return log(`mention pager: the mention search beside Socket Mode is off: ${noKey}`), undefined;
+  return async () => {
+    const reach = await client();
+    if (!reach) throw new Error(`The mention search cannot run: ${noKey}`);
+    return openRoute({ gateway: { url: reach.baseUrl.replace(/\/mcphub$/, ""), credential: reach.token }, fetch: deps.fetch ?? fetch }, "slack", "hedge-mention-pager");
+  };
+}
+
+async function pagerFor(deps: SlackCommandDeps, trigger: TriggerDeps, run: Run): Promise<Pager | undefined> {
   if (!deps.pager) return undefined;
   const problem = pagerSettingsProblem(deps.pager);
   if (problem) return trigger.log(`mention pager off: ${problem}`), undefined;
   trigger.log("mention pager on");
-  return mentionPager({ ownerId: trigger.owner.slackUserId, settings: deps.pager, stateDir: deps.stateDir, home: deps.home, slack: trigger.slack, now: trigger.now, log: trigger.log, page: hedgePage(deps.env, run) });
+  const slackMcp = await slackMcpFor(deps, trigger.log);
+  return mentionPager({ ownerId: trigger.owner.slackUserId, settings: deps.pager, stateDir: deps.stateDir, home: deps.home, slack: trigger.slack, now: trigger.now, log: trigger.log, page: hedgePage(deps.env, run), ...(slackMcp ? { slackMcp } : {}) });
 }
 
 export async function listen(deps: SlackCommandDeps & { sharedSource: unknown }): Promise<void> {
@@ -178,7 +194,7 @@ export async function listen(deps: SlackCommandDeps & { sharedSource: unknown })
   if (!ownAppTriggers) log("slack.sharedSource is on: the shared Slack app starts your threads, and this app only feeds the mention pager");
   const frozen = !ownAppTriggers && owner.captureEmoji ? unownedFollows(trigger.statePath) : [];
   if (frozen.length) log(`${frozen.length === 1 ? "1 saved thread was" : `${frozen.length} saved threads were`} saved before saved threads named their owner, so ${frozen.length === 1 ? "it stops" : "they stop"} updating: react with :${owner.captureEmoji}: on ${frozen.length === 1 ? "it" : "each"} again to resume ${frozen.length === 1 ? "it" : "them"}: ${frozen.join(", ")}`);
-  const pager = pagerFor(deps, trigger, run);
+  const pager = await pagerFor(deps, trigger, run);
   const active = new Set<Promise<void>>();
   const track = (work: Promise<void>, failed: (error: unknown) => void) => {
     const tracked = work.catch(failed).finally(() => active.delete(tracked));

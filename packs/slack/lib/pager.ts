@@ -4,11 +4,13 @@ import { prFacts } from "./pager-facts.ts";
 import { haikuJudge, isFailure, type Call, type Judge } from "./pager-judge.ts";
 import { redactSecrets } from "../../base/hooks/secret-guard.ts";
 import { Names, renderMention, type SlackMessage } from "./pager-render.ts";
+import type { SlackMcp } from "./pager-search.ts";
+import { mentionShadow } from "./pager-shadow.ts";
 import type { SlackApi } from "./slack.ts";
 
 export type PagerSettings = { timeZone: string; from: number; until: number; ignoredUsers: string[]; ignoredChannels: string[]; githubLogin: string; githubRepo: string };
 export type Page = (args: string[]) => Promise<{ code: number; output: string }>;
-export type PagerDeps = { ownerId: string; settings: PagerSettings; stateDir: string; home: string; slack: SlackApi; now: () => number; log: (line: string) => void; page: Page; claude?: string; gh?: string };
+export type PagerDeps = { ownerId: string; settings: PagerSettings; stateDir: string; home: string; slack: SlackApi; now: () => number; log: (line: string) => void; page: Page; claude?: string; gh?: string; slackMcp?: SlackMcp };
 export type Pager = { onEvent(event: Record<string, any>): Promise<void>; check(): Promise<void> };
 
 type Tracked = { channel: string; ts: string; threadTs?: string; user: string; channelName: string; author?: string; permalink?: string; done: number[]; private?: true; pageTried?: true; paged?: true; checkedAt?: number; answered?: number; resolved?: true; finished?: true };
@@ -23,6 +25,7 @@ const dedupeFor = 3 * 3_600_000;
 const votesToPage = 2;
 const lateBy = 5 * minute;
 const answerEvery = 30 * minute;
+const searchLeadIn = 15 * minute;
 const humanPosts = [undefined, "thread_broadcast", "file_share", "me_message"];
 const alertWords = new Set(["alert", "alerts", "security", "incident", "incidents"]);
 
@@ -82,6 +85,11 @@ export function mentionPager(deps: PagerDeps): Pager {
   const judge: Judge = haikuJudge({ claude: deps.claude, home: deps.home, dir: join(deps.stateDir, "mention-pager-judge") });
   const busy = new Set<string>();
   const sending = new Set<string>();
+  const searchInShadow = deps.slackMcp && mentionShadow({
+    ownerId: deps.ownerId, stateDir: deps.stateDir, slackMcp: deps.slackMcp, now: deps.now, log: deps.log, record: (entry) => record(entry),
+    polling: (now) => inPagingHours(now, deps.settings) || inPagingHours(now + searchLeadIn, deps.settings),
+    ignored: (found) => ignored(found.channel, found.label),
+  });
 
   function readState(): State {
     try {
@@ -257,14 +265,15 @@ export function mentionPager(deps: PagerDeps): Pager {
       });
       const open = Object.entries(readState().mentions).filter(([, mention]) => !mention.finished || awaitsResolve(mention));
       const channels = [...new Set(open.map(([, mention]) => mention.channel))].filter((channel) => !busy.has(channel));
-      await Promise.all(channels.map(async (channel) => {
+      const shadow = searchInShadow?.(() => Object.values(readState().mentions));
+      await Promise.all([shadow, ...channels.map(async (channel) => {
         busy.add(channel);
         try {
           for (const [key, mention] of open) if (mention.channel === channel) await checkMention(key, mention);
         } finally {
           busy.delete(channel);
         }
-      }));
+      })]);
     },
   };
 }

@@ -7,6 +7,7 @@ import type { Context } from "../../src/sdk/index.ts";
 import { page } from "../incident-io/lib/page.ts";
 import { mentionPager, type PagerSettings } from "./lib/pager.ts";
 import type { SlackApi } from "./lib/slack.ts";
+import { recordedAnswer, searchTypes, startSlackGateway, type SlackGateway } from "./testing.ts";
 
 const temp = tempDirs();
 const stops: Array<() => void> = [];
@@ -163,7 +164,7 @@ exec jq -r "$filter" '${dir}/'"$page"
   return bin;
 }
 
-async function pagerAt(start: number, { channels = defaultChannels, github: firstGithub }: { channels?: Record<string, string>; github?: { login: string; repo: string; gh: string } } = {}) {
+async function pagerAt(start: number, { channels = defaultChannels, github: firstGithub, gateway, changed }: { channels?: Record<string, string>; github?: { login: string; repo: string; gh: string }; gateway?: SlackGateway; changed?: Partial<PagerSettings> } = {}) {
   const home = temp.make("home-");
   const clock = { now: start };
   const slack = fakeSlack(clock, channels);
@@ -175,7 +176,7 @@ async function pagerAt(start: number, { channels = defaultChannels, github: firs
   const logs: string[] = [];
   let github = firstGithub;
   const launch = () => mentionPager({
-    ownerId, settings: { ...settings, githubLogin: github?.login ?? "", githubRepo: github?.repo ?? "" }, stateDir, home, slack: slack.api, now: () => clock.now, log: (line) => void logs.push(line), claude: haiku.bin, gh: github?.gh,
+    ownerId, settings: { ...settings, ...changed, githubLogin: github?.login ?? "", githubRepo: github?.repo ?? "" }, stateDir, home, slack: slack.api, now: () => clock.now, log: (line) => void logs.push(line), claude: haiku.bin, gh: github?.gh, slackMcp: gateway?.open,
     page: async (args) => {
       const output: string[] = [];
       const code = await page(args, { print: (line: string) => output.push(line), secrets: pageSecrets } as unknown as Context);
@@ -829,4 +830,141 @@ test("judges an incident channel's mention when reading the channel's start fail
   run.haiku.answers("wait", "wait", "wait");
   await run.checkAt(message, 5);
   expect(run.haiku.calls()).toBe(3);
+});
+
+const recorded = recordedAnswer;
+const { publicTypes, privateTypes, nextPage } = searchTypes;
+
+function fakeSlackGateway() {
+  const gateway = startSlackGateway();
+  stops.push(gateway.stop);
+  return gateway;
+}
+
+type Run = Awaited<ReturnType<typeof pagerAt>>;
+const searchChannels = { ...defaultChannels, C0CHECKOUT: "team-checkout", C0BILLING: "team-billing", C0LAUNCHPLAN: "launch-planning", C0QUIET: "team-quiet-room", C0GROUPDM: "group-chat" };
+const tuesdaySeconds = tuesday / 1000;
+
+async function socketSaw(run: Run, channel: string, ts: string, channelType = "channel") {
+  await run.pager.onEvent({ type: "message", channel, channel_type: channelType, user: sam, ts, text: `<@${ownerId}> can you look?` });
+  await run.pager.onEvent({ type: "message", channel, channel_type: channelType, user: ownerId, ts: `${tuesdaySeconds}.000001`, text: "on it" });
+}
+
+const shadows = (run: Run) => run.log().filter((entry) => entry.kind === "shadow");
+
+test("compares the mentions both searches find with the mentions Socket Mode saw, in counts only", async () => {
+  const gateway = fakeSlackGateway();
+  const run = await pagerAt(tuesday, { gateway, channels: searchChannels });
+  await socketSaw(run, "C0CHECKOUT", "1795513920.001100");
+  await socketSaw(run, "C0CHECKOUT", "1795513800.001200");
+  await socketSaw(run, "D0DASHDM", "1795513900.001400", "im");
+  await socketSaw(run, "C0LAUNCHPLAN", "1795513700.001600");
+  await socketSaw(run, "C0QUIET", "1795513600.000200");
+  await socketSaw(run, "C0QUIET", "1795513400.000300");
+  await socketSaw(run, "C0QUIET", "1795514200.000400");
+  await run.pager.check();
+  expect(shadows(run)).toEqual([{ at: "2026-11-24T10:00:00.000Z", kind: "shadow", after: 1795513500, until: 1795514100, socket: 5, search: 5, missedBySearch: 1, extraInSearch: 1, visibilityMismatch: 1 }]);
+  expect(run.logs.filter((line) => line.includes("search shadow"))).toEqual(["mention pager: search shadow from 1795513500 to 1795514100: Socket Mode 5, search 5, missed by search 1, extra in search 1, visibility mismatch 1"]);
+  expect(gateway.searches.map((args) => [args.channel_types, args.cursor])).toEqual([[publicTypes, undefined], [publicTypes, nextPage], [privateTypes, undefined]]);
+  expect(gateway.searches[0]).toMatchObject({ filters: `mentions:<@${ownerId}>`, after: "1795513500", include_bots: false });
+});
+
+test("leaves the mentions in ignored channels out of the search's side too", async () => {
+  const gateway = fakeSlackGateway();
+  const run = await pagerAt(tuesday, { gateway, channels: searchChannels, changed: { ignoredChannels: ["team-billing", "D0DASHDM"] } });
+  await socketSaw(run, "C0CHECKOUT", "1795513920.001100");
+  await run.pager.check();
+  expect(shadows(run)).toMatchObject([{ socket: 1, search: 3, missedBySearch: 0, extraInSearch: 2 }]);
+});
+
+test("a result the public search returns from a DM or from a conversation it cannot name counts as private", async () => {
+  const gateway = fakeSlackGateway();
+  const unnamed = recorded("search-private").replace("Channel: DM (ID: D0SAMDM)", "Channel: Group DM (ID: C0GROUPDM)").replaceAll("1795512000.001500", "1795513750.001500");
+  gateway.answers[publicTypes] = [unnamed];
+  gateway.answers[privateTypes] = [recorded("search-empty")];
+  const run = await pagerAt(tuesday, { gateway, channels: searchChannels });
+  await socketSaw(run, "D0DASHDM", "1795513900.001400", "im");
+  await socketSaw(run, "C0GROUPDM", "1795513750.001500", "mpim");
+  await socketSaw(run, "C0LAUNCHPLAN", "1795513700.001600");
+  await run.pager.check();
+  expect(shadows(run)).toMatchObject([{ socket: 3, search: 3, missedBySearch: 0, extraInSearch: 0, visibilityMismatch: 0 }]);
+});
+
+test("a mention both searches return counts as private", async () => {
+  const gateway = fakeSlackGateway();
+  gateway.answers[publicTypes] = [recorded("search-private")];
+  const run = await pagerAt(tuesday, { gateway, channels: searchChannels });
+  await socketSaw(run, "C0LAUNCHPLAN", "1795513700.001600", "group");
+  await run.pager.check();
+  expect(shadows(run)).toMatchObject([{ socket: 1, search: 2, visibilityMismatch: 0 }]);
+});
+
+test("searches every 2 minutes within the paging hours and the 15 minutes before them, and not outside them", async () => {
+  const gateway = fakeSlackGateway();
+  const run = await pagerAt(Date.UTC(2026, 10, 24, 3, 44), { gateway });
+  const at = async (time: number) => ((run.clock.now = time), await run.pager.check());
+  await at(Date.UTC(2026, 10, 24, 3, 44));
+  await at(Date.UTC(2026, 10, 24, 3, 45));
+  await at(Date.UTC(2026, 10, 24, 3, 46));
+  await at(Date.UTC(2026, 10, 24, 3, 47));
+  await at(Date.UTC(2026, 10, 24, 19, 59));
+  await at(Date.UTC(2026, 10, 24, 20, 1));
+  await at(saturday);
+  expect(gateway.polls().map((args) => args.after)).toEqual([String(Date.UTC(2026, 10, 24, 3, 30) / 1000), String(Date.UTC(2026, 10, 24, 3, 40) / 1000), String(Date.UTC(2026, 10, 24, 3, 42) / 1000)]);
+});
+
+test("searches 5 minutes back from the last search that worked, and keeps that place while a search fails", async () => {
+  const gateway = fakeSlackGateway();
+  const run = await pagerAt(tuesday, { gateway });
+  await run.pager.check();
+  gateway.failing.add(privateTypes);
+  run.clock.now += 2 * minute;
+  await run.pager.check();
+  gateway.failing.clear();
+  run.clock.now += 2 * minute;
+  await run.pager.check();
+  run.clock.now += 2 * minute;
+  await run.pager.check();
+  expect(gateway.polls().map((args) => Number(args.after) - tuesdaySeconds)).toEqual([-900, -300, -300, 240 - 300]);
+  expect(run.kinds().filter((kind) => kind.startsWith("shadow"))).toEqual(["shadow", "shadow-failed", "shadow", "shadow"]);
+  expect(run.log().find((entry) => entry.kind === "shadow-failed")).toMatchObject({ after: tuesdaySeconds - 300, error: "slack slack_search_public_and_private: Slack is unavailable." });
+});
+
+test("a search that repeats its page fails and keeps its place", async () => {
+  const gateway = fakeSlackGateway();
+  gateway.answers[publicTypes] = [recorded("search-public-page-1"), recorded("search-public-page-1")];
+  const run = await pagerAt(tuesday, { gateway });
+  await run.pager.check();
+  run.clock.now += 2 * minute;
+  await run.pager.check();
+  expect(gateway.polls().map((args) => Number(args.after) - tuesdaySeconds)).toEqual([-900, -900]);
+  expect(run.log().filter((entry) => entry.kind === "shadow-failed").map((entry) => entry.error)).toEqual(["Slack repeated a page of the mention search.", "Slack repeated a page of the mention search."]);
+});
+
+test("a slow search holds back the next one, and not the mention checks", async () => {
+  const gateway = fakeSlackGateway();
+  const run = await pagerAt(tuesday, { gateway });
+  const message = await run.mention("C1");
+  run.haiku.answers("page", "page", "page");
+  const release = gateway.hold();
+  const { promise: firing, resolve } = Promise.withResolvers<void>();
+  run.whileFiring(async () => resolve());
+  run.clock.now = Math.ceil(Number(message.ts) * 1000) + 5 * minute;
+  const checking = run.pager.check();
+  await firing;
+  run.clock.now += 2 * minute;
+  await run.pager.check();
+  release();
+  await checking;
+  expect([gateway.polls().length, run.pages().map((event) => event.status)]).toEqual([1, ["firing"]]);
+});
+
+test("Socket Mode stays the only source of pages: a mention only the search finds is never tracked", async () => {
+  const gateway = fakeSlackGateway();
+  const run = await pagerAt(tuesday, { gateway, channels: searchChannels });
+  run.haiku.answers("page", "page", "page");
+  await run.pager.check();
+  run.clock.now += 30 * minute;
+  await run.pager.check();
+  expect([run.pages(), run.haiku.calls(), run.kinds().filter((kind) => kind !== "shadow")]).toEqual([[], 0, []]);
 });
