@@ -449,11 +449,26 @@ function attributeProblems(file: TextFile): string[] {
 type ManifestResult = { manifest: PackManifest } | { problems: string[] };
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
-const isNonEmptyString = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
-const isHttpUrl = (value: unknown) => isNonEmptyString(value) && /^https?:\/\/\S+$/.test(value);
-const isStringArray = (value: unknown) => Array.isArray(value) && value.every((item) => typeof item === "string");
-const isStringMap = (value: unknown) => isPlainObject(value) && Object.values(value).every((item) => typeof item === "string");
-const isPositiveNumber = (value: unknown) => typeof value === "number" && Number.isFinite(value) && value > 0;
+const hasNoControl = (value: string) => !/[\u0000-\u001f\u007f]/.test(value);
+const isNonEmptyString = (value: unknown): value is string => typeof value === "string" && value.trim() !== "" && !value.includes("\u0000");
+const isEnvVarName = (value: unknown) => typeof value === "string" && /^[A-Za-z_][A-Za-z0-9_]*$/.test(value);
+const isHttpUrl = (value: unknown) => {
+  if (!isNonEmptyString(value) || !hasNoControl(value)) return false;
+  try {
+    const parsed = new URL(value);
+    return (parsed.protocol === "http:" || parsed.protocol === "https:") && parsed.hostname !== "";
+  } catch {
+    return false;
+  }
+};
+const isStringArray = (value: unknown) => Array.isArray(value) && value.every((item) => typeof item === "string" && !item.includes("\u0000"));
+const isNonEmptyStringArray = (value: unknown) => Array.isArray(value) && value.every(isNonEmptyString);
+const isEnvVarArray = (value: unknown) => Array.isArray(value) && value.every(isEnvVarName);
+const isStringMap = (value: unknown, validKey: (key: string) => boolean = isNonEmptyString) =>
+  isPlainObject(value) && Object.entries(value).every(([key, item]) => validKey(key) && hasNoControl(key) && typeof item === "string" && !item.includes("\u0000"));
+const isHeaderMap = (value: unknown) => isPlainObject(value) && Object.entries(value).every(([key, item]) => isNonEmptyString(key) && hasNoControl(key) && typeof item === "string" && hasNoControl(item));
+const isEnvHeaderMap = (value: unknown) => isPlainObject(value) && Object.entries(value).every(([key, item]) => isNonEmptyString(key) && hasNoControl(key) && isEnvVarName(item));
+const isTimeoutSeconds = (value: unknown) => typeof value === "number" && Number.isFinite(value) && value > 0 && value <= 3600;
 const onlyKeys = (record: Record<string, unknown>, allowed: ReadonlySet<string>) => Object.keys(record).every((key) => allowed.has(key));
 const optional = (value: unknown, check: (item: unknown) => boolean) => value === undefined || check(value);
 
@@ -471,24 +486,24 @@ function isMcpServerConfig(provider: "claude" | "codex", value: unknown): boolea
   if (provider === "claude") {
     if (hasCommand) {
       return onlyKeys(value, claudeStdioKeys) && (value.type === undefined || value.type === "stdio")
-        && isNonEmptyString(value.command) && optional(value.args, isStringArray) && optional(value.env, isStringMap) && optional(value.cwd, isNonEmptyString);
+        && isNonEmptyString(value.command) && optional(value.args, isStringArray) && optional(value.env, (item) => isStringMap(item, isEnvVarName)) && optional(value.cwd, isNonEmptyString);
     }
-    return onlyKeys(value, claudeRemoteKeys) && (value.type === undefined || value.type === "http" || value.type === "sse")
-      && isHttpUrl(value.url) && optional(value.headers, isStringMap);
+    return onlyKeys(value, claudeRemoteKeys) && (value.type === "http" || value.type === "sse")
+      && isHttpUrl(value.url) && optional(value.headers, isHeaderMap);
   }
   const commonOk = optional(value.enabled, (item) => typeof item === "boolean")
     && optional(value.required, (item) => typeof item === "boolean")
-    && optional(value.startup_timeout_sec, isPositiveNumber)
-    && optional(value.tool_timeout_sec, isPositiveNumber)
-    && optional(value.enabled_tools, isStringArray)
-    && optional(value.disabled_tools, isStringArray);
+    && optional(value.startup_timeout_sec, isTimeoutSeconds)
+    && optional(value.tool_timeout_sec, isTimeoutSeconds)
+    && optional(value.enabled_tools, isNonEmptyStringArray)
+    && optional(value.disabled_tools, isNonEmptyStringArray);
   if (!commonOk) return false;
   if (hasCommand) {
     return onlyKeys(value, codexStdioKeys) && isNonEmptyString(value.command) && optional(value.args, isStringArray)
-      && optional(value.env, isStringMap) && optional(value.env_vars, isStringArray) && optional(value.cwd, isNonEmptyString);
+      && optional(value.env, (item) => isStringMap(item, isEnvVarName)) && optional(value.env_vars, isEnvVarArray) && optional(value.cwd, isNonEmptyString);
   }
-  return onlyKeys(value, codexRemoteKeys) && isHttpUrl(value.url) && optional(value.bearer_token_env_var, isNonEmptyString)
-    && optional(value.http_headers, isStringMap) && optional(value.env_http_headers, isStringMap);
+  return onlyKeys(value, codexRemoteKeys) && isHttpUrl(value.url) && optional(value.bearer_token_env_var, isEnvVarName)
+    && optional(value.http_headers, isHeaderMap) && optional(value.env_http_headers, isEnvHeaderMap);
 }
 
 function checkManifest(name: string, file: TextFile, paths: ReadonlySet<string>): ManifestResult {

@@ -299,7 +299,10 @@ describe("static inspection", () => {
       [[pack("tools", { config: [{ provider: "codex", key: "mcp_servers.sample", value: { command: "printf", args: [42] } }] })], "MCP server schema"],
       [[pack("tools", { config: [{ provider: "codex", key: "mcp_servers.sample", value: { command: "printf", extra: true } }] })], "MCP server schema"],
       [[pack("tools", { config: [{ provider: "codex", key: "mcp_servers.sample", value: { command: "printf", url: "https://example.com" } }] })], "MCP server schema"],
+      [[pack("tools", { config: [{ provider: "codex", key: "mcp_servers.sample", value: { command: "printf", startup_timeout_sec: 1e100 } }] })], "MCP server schema"],
+      [[pack("tools", { config: [{ provider: "codex", key: "mcp_servers.sample", value: { command: "printf", tool_timeout_sec: 3601 } }] })], "MCP server schema"],
       [[pack("tools", { config: [{ provider: "claude", key: "mcpServers.sample", value: { command: "" } }] })], "MCP server schema"],
+      [[pack("tools", { config: [{ provider: "claude", key: "mcpServers.sample", value: { url: "https://example.com/mcp" } }] })], "MCP server schema"],
       [[pack("tools", { config: [{ provider: "claude", key: "mcpServers.sample", value: { type: "http", command: "printf" } }] })], "MCP server schema"],
     ];
     for (const [files, reason] of cases) expect(refusedFor(await inspectStaticSource(files))).toContain(reason);
@@ -429,6 +432,12 @@ describe("static inspection", () => {
         ["noscan.jpg", jpeg(4, 4, { scan: false })],
       ];
       for (const [path, bytes] of cases) expect(refusedFor(await withImage(path, bytes))).toContain(path);
+      const badDepth = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...pngChunk("IHDR", [...be32(2000), ...be32(2000), 255, 6, 0, 0, 0]), ...pngChunk("IDAT", [1, 2]), ...pngChunk("IEND", [])]);
+      expect(refusedFor(await withImage("bad-depth.png", badDepth))).toContain("invalid PNG header");
+      expect(ok(await inspectStaticSource([pack("ok-mcp", { config: [
+        { provider: "claude", key: "mcpServers.remote", value: { type: "http", url: "https://example.com/mcp", headers: { Authorization: "Bearer x" } } },
+        { provider: "codex", key: "mcp_servers.remote", value: { url: "https://example.com/mcp", env_http_headers: { API_KEY: "MY_API_KEY" }, startup_timeout_sec: 30, tool_timeout_sec: 120 } },
+      ] })])).card.capability).toBe("executable");
     });
 
     test("an image above 4 megapixels is refused", async () => {
