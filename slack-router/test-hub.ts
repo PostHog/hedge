@@ -153,16 +153,16 @@ export function testClock(start: number) {
   return clock;
 }
 
-type TestRouterSettings = { start?: number; signingSecret?: string; log?: (line: string) => unknown; clientAddressHeader?: string; limitPerMinute?: LimitPerMinute; databaseUrl?: string; botTeam?: string; allowVisibleReplies?: boolean; linkHosts?: string[]; users?: string[] };
+type TestRouterSettings = { start?: number; signingSecret?: string; log?: (line: string) => unknown; clientAddressHeader?: string; limitPerMinute?: LimitPerMinute; databaseUrl?: string; team?: string; botTeam?: string; allowVisibleReplies?: boolean; linkHosts?: string[]; users?: string[] };
 
 export const testBotToken = ["xoxb", "0000000000", "test", "bot"].join("-");
 
-export async function startTestRouter({ start = Date.parse("2026-12-05T10:00:00Z"), signingSecret = ["test", "signing", "secret"].join("-"), log, clientAddressHeader, limitPerMinute = { hub: 10_000, callback: 10_000, sources: 10_000 }, databaseUrl = ":memory:", botTeam, allowVisibleReplies, linkHosts, users = ["U0000000001", "U0000000002"] }: TestRouterSettings = {}) {
+export async function startTestRouter({ start = Date.parse("2026-12-05T10:00:00Z"), signingSecret = ["test", "signing", "secret"].join("-"), log, clientAddressHeader, limitPerMinute = { hub: 10_000, callback: 10_000, sources: 10_000 }, databaseUrl = ":memory:", team = "T0000000001", botTeam, allowVisibleReplies, linkHosts, users = ["U0000000001", "U0000000002"] }: TestRouterSettings = {}) {
   const clock = testClock(start);
   const logs: string[] = [];
   const credentialKey = ["test", "credential", "key", "of", "enough", "length"].join("-");
   const app = { clientId: "1234.5678", clientSecret: ["test", "client", "secret"].join("-"), redirectUri: "https://router.example/slack/oauth/callback" };
-  const allow = { team: "T0000000001", users };
+  const allow = { team, users };
   const slackApi = startFakeSlackApi(app, { token: testBotToken, team: botTeam ?? allow.team });
   const slackApp = { ...app, apiBase: slackApi.apiBase.href };
   const router = await startRouter({ signingSecret, credentialKey, slackApp, botToken: testBotToken, slackBotApi: slackApi.apiBase.href, allowVisibleReplies, linkHosts, allow, databaseUrl, now: clock.now, monotonic: clock.monotonic, every: clock.every, log: log ?? ((line) => void logs.push(line)), clientAddressHeader, limitPerMinute }).catch((error: unknown) => {
