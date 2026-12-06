@@ -211,8 +211,8 @@ ${shelves
       `<div class="beat-info" data-beat-panel="${index}"${index === 0 ? "" : " hidden"}><p><span class="beat-step-tag">Step ${index + 1} of ${scenes.loop.length}</span><b class="beat-info-title">${esc(title)}:</b> ${esc(detail)}</p><a class="link-arrow" href="${root}packs/${pack}/">${esc(packLabel)}${uiIcons.arrow}</a></div>`;
     const place = ({ title, line, href, art, tone, more }: Place, index: number) => {
       const tip = `place-more-${index}`;
-      const info = more ? `<span class="info">${uiIcons.info}<span class="tip" role="tooltip" id="${tip}">${more}</span></span>` : "";
-      return `<a class="place" href="${root}${href}"${more ? ` aria-describedby="${tip}"` : ""}><span class="place-art tone-${tone}">${image(root, art, true)}</span><span><b>${title}${info}</b>${line}</span><span class="place-go" aria-hidden="true">${uiIcons.arrow}</span></a>`;
+      const info = more ? `<span class="place-more"><button type="button" class="info" aria-label="More about ${title.toLowerCase()}" aria-expanded="false" aria-controls="${tip}">${uiIcons.info}</button><span class="tip" id="${tip}">${more}</span></span>` : "";
+      return `<div class="place"><span class="place-art tone-${tone}">${image(root, art, true)}</span><span><b><a class="place-link" href="${root}${href}"${more ? ` aria-describedby="${tip}"` : ""}>${title}</a>${info}</b>${line}</span><span class="place-go" aria-hidden="true">${uiIcons.arrow}</span></div>`;
     };
     const body = `<section class="hero hero-ship" id="start"><div class="wrap">
   <div class="ship-head">

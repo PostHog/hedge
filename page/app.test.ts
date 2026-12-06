@@ -9,6 +9,7 @@ import { engineRoot, fakeMachine, githubRepo, hedgeSetup, pushedAnswers, scripte
 import { cachedCheckout, isolateGit, spawnGit, tempDirs } from "../src/testing/git.ts";
 import { buildSite, type SiteFiles } from "../scripts/build-page.ts";
 import { builtLesson, lessonMedia, withLessons } from "../src/testing/lessons.ts";
+import { isShown } from "../src/testing/page-dom.ts";
 
 isolateGit();
 const temp = tempDirs();
@@ -695,6 +696,26 @@ describe("the progressive disclosure and polish controls", () => {
     const panel = window.document.getElementById("beat-panel") as unknown as HTMLElement;
     window.document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     expect([panel.hidden, first.getAttribute("aria-expanded")]).toEqual([true, "false"]);
+  });
+
+  test("tapping the multiple machines info button shows its note without leaving the page, and Escape or a click elsewhere hides it", () => {
+    const window = visit("index.html");
+    const button = window.document.querySelector('button[aria-label="More about multiple machines"]') as unknown as HTMLButtonElement;
+    const note = window.document.getElementById(button.getAttribute("aria-controls")!)!;
+    const state = () => [button.getAttribute("aria-expanded"), isShown(window, note), window.location.pathname];
+    const home = window.location.pathname;
+    expect(state()).toEqual(["false", false, home]);
+    button.click();
+    expect(state()).toEqual(["true", true, home]);
+    window.document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(state()).toEqual(["false", false, home]);
+    button.click();
+    expect(state()).toEqual(["true", true, home]);
+    (window.document.querySelector("h1") as unknown as HTMLElement).click();
+    expect(state()).toEqual(["false", false, home]);
+    button.click();
+    button.click();
+    expect(state()).toEqual(["false", false, home]);
   });
 
   test("pack filters announce the matching card count", () => {

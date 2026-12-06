@@ -59,6 +59,30 @@ function themeToggle() {
   label();
 }
 
+function moreInfo() {
+  for (const more of document.querySelectorAll<HTMLElement>(".place-more")) {
+    const button = more.querySelector("button")!;
+    const setOpen = (open: boolean) => {
+      more.toggleAttribute("data-open", open);
+      button.setAttribute("aria-expanded", String(open));
+    };
+    button.addEventListener("click", () => {
+      more.removeAttribute("data-dismissed");
+      setOpen(!more.hasAttribute("data-open"));
+    });
+    button.addEventListener("focus", () => more.removeAttribute("data-dismissed"));
+    more.addEventListener("mouseleave", () => more.removeAttribute("data-dismissed"));
+    document.addEventListener("click", (event) => {
+      if (!more.contains(event.target as Node)) setOpen(false);
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || !(more.hasAttribute("data-open") || more.matches(":hover, :focus-within"))) return;
+      setOpen(false);
+      more.setAttribute("data-dismissed", "");
+    });
+  }
+}
+
 function shippingLoop() {
   const buttons = [...document.querySelectorAll<HTMLButtonElement>("button[data-beat]")];
   const items = [...document.querySelectorAll<HTMLElement>("[data-beat-item]")];
@@ -667,6 +691,7 @@ const lessonVideo = document.getElementById("lesson-video") as HTMLVideoElement 
 if (lessonVideo) chapters(lessonVideo);
 clipPlayers();
 themeToggle();
+moreInfo();
 shippingLoop();
 promptToggles();
 packFilters();
