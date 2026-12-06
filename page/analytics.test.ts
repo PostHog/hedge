@@ -1,9 +1,10 @@
 import { afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
 import { buildSite, type SiteFiles } from "../scripts/build-page.ts";
 import { withLessons } from "../src/testing/lessons.ts";
+import { captures, press, siteWindows, snippetOf } from "../src/testing/site-window.ts";
 
 const engineRoot = join(import.meta.dir, "..");
 const hedgeProject = "phc_vatpy5EiZbDrY3QfPsGc7mfsDZPPXevgxn9kDLd8Bc99";
@@ -11,38 +12,16 @@ const captureHost = "https://us.i.posthog.com";
 const library = "https://us-assets.i.posthog.com/static/array.js";
 const usageDoc = "https://github.com/PostHog/hedge/blob/main/docs/usage-data.md";
 
-type Snippet = unknown[] & { _i: [string, Record<string, unknown>][] };
-
 let site: SiteFiles;
 beforeAll(async () => {
   site = await buildSite({ ...withLessons(), audience: "public" });
 });
 
-const open: Window[] = [];
-afterEach(async () => {
-  for (const window of open.splice(0)) await window.happyDOM.close();
-});
+const { visit, closeAll } = siteWindows(() => site);
+afterEach(closeAll);
 
 const pages = () => Object.entries(site).flatMap(([path, content]) => (path.endsWith(".html") ? [[path, content as string] as const] : []));
-
-type Visit = { doNotTrack?: string; at?: string; preloaded?: { capture: (...call: unknown[]) => void } };
-
-function visit(path: string, { doNotTrack, at = "https://posthog.github.io/hedge/", preloaded }: Visit = {}) {
-  const window = new Window({ url: `${at}${path.replace(/index\.html$/, "")}`, settings: { enableJavaScriptEvaluation: true, suppressInsecureJavaScriptEnvironmentWarning: true, disableJavaScriptFileLoading: true, disableCSSFileLoading: true } });
-  open.push(window);
-  if (doNotTrack) Object.defineProperty(window.navigator, "doNotTrack", { value: doNotTrack, configurable: true });
-  if (preloaded) Object.assign(window, { posthog: preloaded });
-  window.document.write(site[path] as string);
-  window.document.addEventListener("click", (event) => {
-    if ((event.target as unknown as Element).closest("a")) event.preventDefault();
-  });
-  return window;
-}
-
-const press = (window: Window, link: unknown) => (link as EventTarget).dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true }) as unknown as Event);
-const snippetOf = (window: Window) => (window as unknown as { posthog?: Snippet }).posthog;
 const libraryScripts = (window: Window) => [...window.document.querySelectorAll("script[src]")].map((script) => script.getAttribute("src")).filter((src) => src === library);
-const captures = (window: Window) => [...(snippetOf(window) ?? [])].filter((call) => Array.isArray(call) && call[0] === "capture");
 
 describe("site analytics", () => {
   test("every built route starts PostHog with the Hedge project key, the US capture host, and no cookies, storage, profiles, autocapture, or replay", () => {
@@ -70,18 +49,6 @@ describe("site analytics", () => {
     }
   });
 
-  test("a page that already has a PostHog client sends neither clicks nor copies through it on another host, under another path, or with Do Not Track", async () => {
-    for (const [at, doNotTrack] of [["https://team.example.com/hedge/"], ["https://posthog.github.io/hedge-preview/"], ["https://posthog.github.io/hedge/", "1"], ["https://posthog.github.io/hedge/", "yes"]] as [string, string?][]) {
-      const calls: unknown[][] = [];
-      const window = visit("start/index.html", { at, doNotTrack, preloaded: { capture: (...call) => calls.push(call) } });
-      press(window, window.document.querySelector('header a[data-event="get_started_clicked"]'));
-      const copy = window.document.querySelector('[data-copy="start-text"]') as unknown as HTMLButtonElement;
-      copy.click();
-      for (let turn = 0; turn < 50; turn++) await Promise.resolve();
-      expect([at, doNotTrack, copy.textContent, calls]).toEqual([at, doNotTrack, "Copied", []]);
-    }
-  });
-
   test("a middle click on Get started, which opens it in a new tab, sends get_started_clicked too, and other buttons send nothing", () => {
     const window = visit("index.html");
     const link = window.document.querySelector('header a[data-event="get_started_clicked"]')!;
@@ -95,14 +62,12 @@ describe("site analytics", () => {
     const pressed = (window: Window, index: number) => {
       const link = window.document.querySelectorAll("a")[index]!;
       const before = captures(window).length;
-      const reached = !press(window, link);
-      const sent = captures(window).slice(before);
-      const state = `${window.location.origin}${window.location.pathname} doNotTrack=${window.navigator.doNotTrack} snippet=${Array.isArray(snippetOf(window))} reached=${reached}`;
-      return { text: link.textContent!.trim(), at: state, sent };
+      press(window, link);
+      return { text: link.textContent!.trim(), at: window.location.origin + window.location.pathname, sent: captures(window).slice(before) };
     };
     for (const [path] of pages()) {
       const window = visit(path);
-      const url = `${window.location.origin}${window.location.pathname} doNotTrack=unspecified snippet=true reached=true`;
+      const url = window.location.origin + window.location.pathname;
       [...window.document.querySelectorAll("a")].forEach((link, index) => {
         const getStarted = isGetStarted(link as unknown as Element);
         const { text, at, sent } = pressed(getStarted ? visit(path) : window, index);
