@@ -977,15 +977,6 @@ test("a mention that says someone has left the channel still reaches Haiku and t
   expect(run.pages()).toMatchObject([{ description: expect.stringContaining("the on-call has left the channel, can you take over?") }]);
 });
 
-test("gateway answers the pager cannot parse are logged without their text, and count toward the outage", async () => {
-  const run = await pagerAt(tuesday);
-  run.slack.gateway.garble("{secretword", 12);
-  await run.every(2, 12);
-  expect(run.logs.some((line) => line.includes("secretword"))).toBe(false);
-  expect(run.log()[0]).toMatchObject({ kind: "search-failed", error: "The MCP gateway sent an answer that is not JSON." });
-  expect(run.kinds()).toContain("outage");
-});
-
 test.each([
   ["an error the pager does not know counts toward the outage", "Something broke upstream", "outage"],
   ["the bridge without its Slack app counts as a lost sign-in", "The Slack app is not connected to the bridge's ChatGPT sign-in. On the hub, run: hedge mcp-gateway sign-in slack", "sign-in-lost"],
@@ -1026,11 +1017,16 @@ test("a mention the public search finds waits until the private search works too
   expect(run.pages()).toMatchObject([{ title: "Sam Example needs you in a private conversation", description: expect.not.stringContaining("checkout is down") }]);
 });
 
-test.each([["a JSON answer", undefined], ["an event-stream frame", true]] as const)("%s in a shape the gateway does not use is said without its text, and counts toward the outage", async (_, stream) => {
+test.each([
+  ["text that is not JSON", "{secretword", undefined, "SyntaxError"],
+  ["a JSON answer in a shape the gateway does not use", "null", undefined, "TypeError"],
+  ["an event-stream frame in a shape the gateway does not use", "null", true, "TypeError"],
+] as const)("%s is logged by its kind without its text, and counts toward the outage", async (_, raw, stream, kind) => {
   const run = await pagerAt(tuesday);
-  run.slack.gateway.garble("null", 12, stream);
+  run.slack.gateway.garble(raw, 12, stream);
   await run.every(2, 12);
-  expect(run.log()[0]).toMatchObject({ kind: "search-failed", error: "The MCP gateway sent an answer in a shape it does not use." });
+  expect(run.logs.some((line) => line.includes("secretword"))).toBe(false);
+  expect(run.log()[0]).toMatchObject({ kind: "search-failed", error: `the pager failed with ${kind}` });
   expect(run.kinds()).toContain("outage");
 });
 

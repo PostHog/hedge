@@ -31,7 +31,9 @@ export async function openRoute({ gateway, fetch, signal }: RouteReach, route: s
   let next = 1;
   return {
     async call(tool, args) {
-      const body = envelopeOf(await jsonOf(await send("POST", { id: next++, method: "tools/call", params: { name: `${route}-${tool}`, arguments: args } })));
+      const body = (await jsonOf(await send("POST", { id: next++, method: "tools/call", params: { name: `${route}-${tool}`, arguments: args } }))) as {
+        result?: { content?: { text?: string }[]; isError?: boolean; structuredContent?: unknown }; error?: { message: string };
+      };
       if (body.error) throw failure(`${route} ${tool}: ${body.error.message}`, body.error.message);
       const text = body.result?.content?.map((part) => part.text ?? "").join("") ?? "";
       if (body.result?.isError) throw failure(`${route} ${tool}: ${text.slice(0, 300)}`, [text, body.result.structuredContent]);
@@ -41,39 +43,15 @@ export async function openRoute({ gateway, fetch, signal }: RouteReach, route: s
   };
 }
 
-const misshapen = "The MCP gateway sent an answer in a shape it does not use.";
-
-type Envelope = { result?: { content?: { text?: string }[]; isError?: boolean; structuredContent?: unknown }; error?: { message: string } };
-
-const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
-
-function envelopeOf(body: unknown): Envelope {
-  const fits = isObject(body)
-    && (body.error === undefined || (isObject(body.error) && typeof body.error.message === "string"))
-    && (body.result === undefined || (isObject(body.result)
-      && (body.result.content === undefined || (Array.isArray(body.result.content) && body.result.content.every((part) => isObject(part) && (part.text === undefined || typeof part.text === "string"))))));
-  if (!fits) throw new Error(misshapen);
-  return body as Envelope;
-}
-
 function failure(message: string, said: unknown): Error {
   const signIn = signInCode(said);
   return Object.assign(new Error(message), signIn ? { signIn } : {});
 }
 
-const parsed = (text: string): unknown => {
-  try {
-    return JSON.parse(text);
-  } catch {
-    throw new Error("The MCP gateway sent an answer that is not JSON.");
-  }
-};
-
 async function jsonOf(response: Response): Promise<unknown> {
   const text = await response.text();
-  if (!response.headers.get("content-type")?.includes("text/event-stream")) return parsed(text);
-  const events = text.split("\n").filter((line) => line.startsWith("data:")).map((line) => parsed(line.slice("data:".length)));
-  if (!events.every(isObject)) throw new Error(misshapen);
+  if (!response.headers.get("content-type")?.includes("text/event-stream")) return JSON.parse(text);
+  const events = text.split("\n").filter((line) => line.startsWith("data:")).map((line) => JSON.parse(line.slice("data:".length)) as { id?: unknown });
   const answer = events.find((event) => event.id !== undefined);
   if (!answer) throw new Error("The MCP gateway ended its answer early.");
   return answer;

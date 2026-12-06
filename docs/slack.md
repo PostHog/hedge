@@ -187,9 +187,9 @@ it. The pager also says when it cannot see:
   the fix: on the hub, run `hedge mcp-gateway slack-bridge sign-in`.
 - When 10 reads in a row fail for another reason, it logs `outage` once, with
   `hedge mcp-gateway doctor`. A conversation that Slack no longer shows, such
-  as a channel you left, fails only its own mention and does not count, and
-  neither does an error outside Slack, which the log names by its kind
-  without its text.
+  as a channel you left, fails only its own mention and does not count. An
+  error outside Slack, such as an answer the pager cannot parse, counts, and
+  the log names it by its kind without its text.
 - When a read works again after either, it logs `recovered`.
 - On a machine without the hub's MCP gateway key, each search fails with
   `search-failed` and says to run `hedge apply`.

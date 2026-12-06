@@ -86,7 +86,7 @@ const slackCode = (error: unknown) => /^slack (\w+): (?:execution_failed: )?([a-
 const gone = new Set(["channel_not_found", "not_in_channel", "thread_not_found", "message_not_found", "is_archived"]);
 const signInOf = (error: unknown) => (error as { signIn?: string } | undefined)?.signIn ?? signInCode(messageOf(error));
 const fromSlack = (error: unknown) => error instanceof SearchFailure || (error as Error)?.name === "TimeoutError" || /^(Cannot reach the MCP gateway|The MCP gateway|slack \w+:) /.test(messageOf(error));
-const countsAsOutage = (error: unknown) => !!signInOf(error) || (fromSlack(error) && !gone.has(slackCode(error)?.[2] ?? ""));
+const countsAsOutage = (error: unknown) => !!signInOf(error) || !gone.has(slackCode(error)?.[2] ?? "");
 const worstOf = (errors: unknown[]) => errors.find(signInOf) ?? errors.find(countsAsOutage) ?? errors[0];
 
 function reasonOf(error: unknown): string {
