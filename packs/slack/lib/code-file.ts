@@ -55,9 +55,9 @@ export function codeFiles(stateDir: string, sleep: Sleep, refused: (codeFile: st
       for (;;) {
         if (closed) throw new Interrupted();
         const text = readPlainFile(path());
-        if (text !== undefined && text !== refusedShape) return text;
         if (text === refusedShape) refused(next());
-        await sleep(pollMs);
+        else if (text !== undefined) return text;
+        else await sleep(pollMs);
       }
     },
     close() {
