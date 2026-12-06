@@ -291,8 +291,12 @@ describe("static inspection", () => {
       [[pack("tools", { skills: ["other:group/review/."] })], "not a normalized"],
       [[pack("tools", { skills: ["other:group/../review"] })], "not a normalized"],
       [[pack("tools", { skills: ["other:group/review/"] })], "not a normalized"],
+      [[pack("tools", { skills: ["sample.library:review"] })], "not a normalized"],
       [[pack("tools", { skills: [":review"] })], "not a normalized"],
       [[pack("tools", { skills: ["other:"] })], "not a normalized"],
+      [[pack("tools", { config: [{ provider: "codex", key: "mcp_servers.sample", value: 42 }] })], "command or url"],
+      [[pack("tools", { config: [{ provider: "codex", key: "mcp_servers.sample", value: {} }] })], "command or url"],
+      [[pack("tools", { config: [{ provider: "claude", key: "mcpServers.sample", value: { command: "" } }] })], "command or url"],
     ];
     for (const [files, reason] of cases) expect(refusedFor(await inspectStaticSource(files))).toContain(reason);
   });
@@ -411,6 +415,7 @@ describe("static inspection", () => {
         ["corrupt-idat.png", new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...pngChunk("IHDR", [...be32(4), ...be32(4), 8, 6, 0, 0, 0]), ...pngChunk("IDAT", [1, 2, 3, 4]), ...pngChunk("IEND", [])])],
         ["short-idat.png", new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...pngChunk("IHDR", [...be32(4), ...be32(4), 8, 6, 0, 0, 0]), ...pngChunk("IDAT", [...deflateSync(new Uint8Array(4))]), ...pngChunk("IEND", [])])],
         ["bad-filter.png", new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...pngChunk("IHDR", [...be32(1), ...be32(1), 8, 6, 0, 0, 0]), ...pngChunk("IDAT", [...deflateSync(new Uint8Array([9, 0, 0, 0, 0]))]), ...pngChunk("IEND", [])])],
+        ["surplus-idat.png", new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...pngChunk("IHDR", [...be32(1), ...be32(1), 8, 6, 0, 0, 0]), ...pngChunk("IDAT", [...deflateSync(new Uint8Array(10))]), ...pngChunk("IEND", [])])],
         ["unknown-crit.png", new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...pngChunk("IHDR", [...be32(1), ...be32(1), 8, 6, 0, 0, 0]), ...pngChunk("FOOB", [1]), ...pngChunk("IDAT", [...deflateSync(new Uint8Array(5))]), ...pngChunk("IEND", [])])],
         ["empty-lzw.gif", new Uint8Array([...ascii("GIF89a"), ...le16(1), ...le16(1), 0x80, 0, 0, 0, 0, 0, 255, 255, 255, 0x2c, ...le16(0), ...le16(0), ...le16(1), ...le16(1), 0, 0x02, 0x00, 0x3b])],
         ["header-vp8l.webp", riff([vp8l(4, 4)])],
@@ -486,5 +491,13 @@ describe("source directories", () => {
     const big = source();
     writeFileSync(join(big, "skills/jot/big.md"), "x".repeat(64 * 1024 + 1));
     expect(refusedFor(await validateSourceDirectory(big))).toContain("64 KB");
+
+    const many = source();
+    for (let index = 0; index < 501; index += 1) mkdirSync(join(many, `empty-${index}`));
+    expect(refusedFor(await validateSourceDirectory(many))).toContain("500 entries");
+
+    const deep = source();
+    mkdirSync(join(deep, "d/".repeat(17)), { recursive: true });
+    expect(refusedFor(await validateSourceDirectory(deep))).toContain("16 folders");
   });
 });

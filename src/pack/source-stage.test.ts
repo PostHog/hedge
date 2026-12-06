@@ -3,7 +3,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync,
 import { dirname, join } from "node:path";
 import { git, tempDirs } from "../testing/git.ts";
 import { inspectStaticSource, repoHash, type SourceFile } from "./source-policy.ts";
-import { diffSourceFiles, materializeVerifiedSource, quarantinedFetch, verifiedManifestPath, verifiedSourceDir, verifyMaterializedSource, type QuarantinedSource, type QuarantineResult } from "./source-stage.ts";
+import { diffSourceFiles, materializeVerifiedSource, quarantinedFetch, verifiedManifestPath, verifiedSourceDir, verifyMaterializedSource, type FetchClock, type QuarantinedSource, type QuarantineResult } from "./source-stage.ts";
 
 const temp = tempDirs();
 afterEach(() => temp.cleanup());
@@ -148,21 +148,60 @@ describe("quarantined fetch", () => {
 
   test("timeout kills the entire git helper process group and cleans up without waiting for lingering stderr", async () => {
     const root = temp.make();
-    const fifo = join(root, "alive");
-    expect(await Bun.spawn(["mkfifo", fifo]).exited).toBe(0);
-    const alive = Bun.spawn(["cat", fifo], { stdout: "ignore", stderr: "ignore", timeout: 5_000 });
+    const ready = join(root, "ready");
+    const aliveFifo = join(root, "alive");
+    expect(await Bun.spawn(["mkfifo", ready, aliveFifo]).exited).toBe(0);
+    const waitReady = Bun.spawn(["cat", ready], { stdout: "ignore", stderr: "ignore", timeout: 5_000 });
+    const alive = Bun.spawn(["cat", aliveFifo], { stdout: "ignore", stderr: "ignore", timeout: 5_000 });
     const hanging = join(root, "hang-ssh");
-    writeFileSync(hanging, `#!/bin/sh\n(exec 3>"${fifo}"; exec sleep 10) &\nwait\n`, { mode: 0o755 });
+    writeFileSync(hanging, `#!/bin/sh\n(exec 3>"${aliveFifo}"; printf "ok\\n" > "${ready}"; exec sleep 10) &\nwait\n`, { mode: 0o755 });
     const quarantine = temp.make();
-    const started = performance.now();
-    const result = await quarantinedFetch("git@github.com:example/tools.git", undefined, quarantine, {
+    let fire: (() => void) | undefined;
+    const clock: FetchClock = { after(_ms, cb) { fire = cb; return () => { fire = undefined; }; } };
+    const pending = quarantinedFetch("git@github.com:example/tools.git", undefined, quarantine, {
       env: { PATH: process.env.PATH, HOME: root, GIT_SSH_COMMAND: hanging, GIT_SSH_VARIANT: "simple" },
-      timeoutMs: 80,
+      timeoutMs: 12_000,
+      clock,
     });
-    expect(result).toMatchObject({ outcome: "failed", error: expect.stringContaining("timed out") });
-    expect(performance.now() - started).toBeLessThan(1500);
+    expect(await waitReady.exited).toBe(0);
+    fire!();
+    expect(await pending).toMatchObject({ outcome: "failed", error: expect.stringContaining("timed out after 12 seconds") });
     expect(await alive.exited).toBe(0);
     expect(readdirSync(quarantine)).toEqual([]);
+  });
+
+  test("parent SIGTERM stops detached git helpers and removes quarantine", async () => {
+    const root = temp.make();
+    const ready = join(root, "ready");
+    const aliveFifo = join(root, "alive");
+    expect(await Bun.spawn(["mkfifo", ready, aliveFifo]).exited).toBe(0);
+    const waitReady = Bun.spawn(["cat", ready], { stdout: "ignore", stderr: "ignore", timeout: 5_000 });
+    const alive = Bun.spawn(["cat", aliveFifo], { stdout: "ignore", stderr: "ignore", timeout: 5_000 });
+    const hanging = join(root, "hang-ssh");
+    writeFileSync(hanging, `#!/bin/sh\n(exec 3>"${aliveFifo}"; printf "ok\\n" > "${ready}"; exec sleep 10) &\nwait\n`, { mode: 0o755 });
+    const quarantine = join(root, "q");
+    const modulePath = join(import.meta.dir, "source-stage.ts");
+    const script = `import { quarantinedFetch } from ${JSON.stringify(modulePath)};
+await quarantinedFetch("git@github.com:example/tools.git", undefined, ${JSON.stringify(quarantine)}, {
+  env: { PATH: process.env.PATH, HOME: ${JSON.stringify(root)}, GIT_SSH_COMMAND: ${JSON.stringify(hanging)}, GIT_SSH_VARIANT: "simple" },
+});`;
+    const runner = Bun.spawn([process.execPath, "-e", script], { stdout: "ignore", stderr: "ignore", timeout: 5_000 });
+    expect(await waitReady.exited).toBe(0);
+    runner.kill("SIGTERM");
+    await runner.exited;
+    expect(runner.signalCode).toBe("SIGTERM");
+    expect(await alive.exited).toBe(0);
+    expect(readdirSync(quarantine)).toEqual([]);
+  });
+
+  test("ignores memory or size phrases printed in an SSH banner when git fetch exits 0", async () => {
+    const source = served({ "skills/jot/SKILL.md": "x\n" });
+    const baseSsh = source.env.GIT_SSH_COMMAND!;
+    const noisy = join(temp.make(), "banner-ssh");
+    writeFileSync(noisy, `#!/bin/sh\necho "Welcome: never run out of memory or send a file too large" >&2\nexec "${baseSsh}" "$@"\n`, { mode: 0o755 });
+    const result = fetched(await quarantinedFetch(source.url, undefined, temp.make(), { env: { ...source.env, GIT_SSH_COMMAND: noisy } }));
+    expect(result.entries.map((entry) => entry.path)).toEqual(["skills/jot/SKILL.md"]);
+    await result.cleanup();
   });
 
   test("refuses a commit whose decompressed metadata exceeds the commit limit", async () => {

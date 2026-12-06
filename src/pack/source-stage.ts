@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { constants } from "node:fs";
+import { constants, rmSync } from "node:fs";
 import { chmod, lstat, mkdir, mkdtemp, open, readdir, rename, rm } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { checkParents } from "../files/install.ts";
@@ -10,7 +10,8 @@ import { isFullCommitSha, readNoFollow, repoHash, sourceLimits, validateRemoteRe
 export type FetchedFile = SourceFile & { sha256: string };
 export type QuarantinedSource = { outcome: "fetched"; bareDir: string; repoKey: string; url: string; commitSha: string; entries: FetchedFile[]; cleanup(): Promise<void> };
 export type QuarantineResult = QuarantinedSource | { outcome: "refused"; reasons: string[] } | { outcome: "failed"; error: string };
-export type FetchOptions = { env?: Record<string, string | undefined>; timeoutMs?: number };
+export type FetchClock = { after: (ms: number, fire: () => void) => () => void };
+export type FetchOptions = { env?: Record<string, string | undefined>; timeoutMs?: number; clock?: FetchClock };
 export type StageOptions = { sleep?: (ms: number) => Promise<void>; waitMs?: number };
 export type Verified = { ok: true; dir: string } | { ok: false; reason: string };
 
@@ -194,26 +195,55 @@ function limitedArgv(gitArgv: string[], maxFileBytes: number) {
   return ["sh", "-c", 'trap "" XFSZ && ulimit -f "$1" && shift && exec "$@"', "sh", blocks, ...gitArgv];
 }
 
-async function runGit(dir: string, env: Env, timeoutMs: number, args: string[], maxStdoutBytes: number, trace = false, requireFilter = false, maxFileBytes?: number) {
+const realClock: FetchClock = {
+  after(ms, fire) {
+    const timer = setTimeout(fire, ms);
+    return () => clearTimeout(timer);
+  },
+};
+
+type RunContext = { env: Env; timeoutMs: number; clock: FetchClock; onInterrupt: () => void };
+
+async function runGit(dir: string, ctx: RunContext, args: string[], maxStdoutBytes: number, trace = false, requireFilter = false, maxFileBytes?: number) {
   const gitArgv = ["git", ...quarantineConfig, ...(maxFileBytes ? fetchMemoryConfig : []), "-C", dir, ...args];
   const argv = maxFileBytes ? limitedArgv(gitArgv, maxFileBytes) : gitArgv;
-  const childEnv = trace ? { ...env, GIT_TRACE_PACKET: "1" } : env;
+  const childEnv = trace ? { ...ctx.env, GIT_TRACE_PACKET: "1" } : ctx.env;
   const child = Bun.spawn(argv, { stdin: "ignore", stdout: "pipe", stderr: "pipe", env: childEnv, detached: true });
   let settled = false;
   let timedOut = false;
+  let interrupted: NodeJS.Signals | undefined;
   let stdoutOverflow = false;
   const stop = () => {
     if (settled) return;
     settled = true;
     killProcess(child);
   };
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<"timeout">((resolve) => {
-    timer = setTimeout(() => {
-      timedOut = true;
-      stop();
-      resolve("timeout");
-    }, timeoutMs);
+  let resolveStop = (_why: "timeout" | "interrupted") => {};
+  const stopped = new Promise<"timeout" | "interrupted">((resolve) => {
+    resolveStop = resolve;
+  });
+  const onSignal = (sig: NodeJS.Signals) => {
+    interrupted = sig;
+    stop();
+    ctx.onInterrupt();
+    detachSignals();
+    resolveStop("interrupted");
+    if (process.listenerCount(sig) === 0) process.kill(process.pid, sig);
+  };
+  const onSigint = () => onSignal("SIGINT");
+  const onSigterm = () => onSignal("SIGTERM");
+  const detachSignals = () => {
+    process.off("SIGINT", onSigint);
+    process.off("SIGTERM", onSigterm);
+    process.off("exit", stop);
+  };
+  process.on("SIGINT", onSigint);
+  process.on("SIGTERM", onSigterm);
+  process.on("exit", stop);
+  const cancelTimer = ctx.clock.after(ctx.timeoutMs, () => {
+    timedOut = true;
+    stop();
+    resolveStop("timeout");
   });
   const finished = Promise.all([
     child.exited,
@@ -226,40 +256,44 @@ async function runGit(dir: string, env: Env, timeoutMs: number, args: string[], 
     settled = true;
     return outcome;
   });
-  let outcome: [number, Uint8Array | undefined, TraceResult] | "timeout";
+  let outcome: [number, Uint8Array | undefined, TraceResult] | "timeout" | "interrupted";
   try {
-    outcome = await Promise.race([finished, deadline]);
+    outcome = await Promise.race([finished, stopped]);
   } finally {
-    if (timer !== undefined) clearTimeout(timer);
-    if (timedOut) void finished.catch(() => undefined);
+    cancelTimer();
+    detachSignals();
+    if (timedOut || interrupted) void finished.catch(() => undefined);
   }
-  if (outcome === "timeout" || timedOut) throw new Error(`git ${args[0]} timed out after ${timeoutMs / 1000} seconds`);
+  if (interrupted || outcome === "interrupted") throw new Error(`git ${args[0]} was interrupted by ${interrupted ?? "signal"}`);
+  if (outcome === "timeout" || timedOut) throw new Error(`git ${args[0]} timed out after ${ctx.timeoutMs / 1000} seconds`);
   const [code, stdout, stderr] = outcome;
   if (stderr.filterRejected) throw new Error(`git ${args[0]} does not offer partial fetches, so Hedge cannot bound what it downloads`);
   if (stdoutOverflow || stdout === undefined) throw new RefusalError(`git ${args[0]} output exceeded the ${Math.round(maxStdoutBytes / 1024)} KB limit`);
   if (stderr.overflow) throw new RefusalError(`git ${args[0]} trace exceeded the ${Math.round(maxTraceBytes / (1024 * 1024))} MB limit`);
-  if (maxFileBytes && (child.signalCode === "SIGXFSZ" || stderr.sizeExceeded)) {
-    throw new RefusalError(`git ${args[0]} exceeded the ${Math.round(maxFileBytes / (1024 * 1024))} MB transfer limit`);
+  if (child.signalCode || code !== 0) {
+    if (maxFileBytes && (child.signalCode === "SIGXFSZ" || stderr.sizeExceeded)) {
+      throw new RefusalError(`git ${args[0]} exceeded the ${Math.round(maxFileBytes / (1024 * 1024))} MB transfer limit`);
+    }
+    if (maxFileBytes && stderr.memoryExceeded) {
+      throw new RefusalError(`git ${args[0]} exceeded the ${Math.round(maxFetchMemoryKiB / 1024)} MB memory limit`);
+    }
+    if (child.signalCode) throw new Error(`git ${args[0]} ended with signal ${child.signalCode}`);
+    throw new Error(`git ${args[0]} failed: ${stderr.lastError}`);
   }
-  if (maxFileBytes && stderr.memoryExceeded) {
-    throw new RefusalError(`git ${args[0]} exceeded the ${Math.round(maxFetchMemoryKiB / 1024)} MB memory limit`);
-  }
-  if (child.signalCode) throw new Error(`git ${args[0]} ended with signal ${child.signalCode}`);
-  if (code !== 0) throw new Error(`git ${args[0]} failed: ${stderr.lastError}`);
   if (requireFilter && !stderr.sawFilter) throw new Error(`git ${args[0]} does not offer partial fetches, so Hedge cannot bound what it downloads`);
   return { stdout, sawFilter: stderr.sawFilter };
 }
 
-function quarantinedGit(dir: string, env: Env, timeoutMs: number): Git {
-  return async (args, maxStdoutBytes) => (await runGit(dir, env, timeoutMs, args, maxStdoutBytes)).stdout;
+function quarantinedGit(dir: string, ctx: RunContext): Git {
+  return async (args, maxStdoutBytes) => (await runGit(dir, ctx, args, maxStdoutBytes)).stdout;
 }
 
 const refName = /^[A-Za-z0-9_][A-Za-z0-9._/-]*$/;
 const isRefName = (ref: string) => refName.test(ref) && !ref.includes("..") && !ref.includes("//") && !ref.endsWith("/") && !ref.endsWith(".lock");
 const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 
-async function advertisement(dir: string, env: Env, timeoutMs: number, url: string, ref: string) {
-  const { stdout, sawFilter } = await runGit(dir, env, timeoutMs, ["ls-remote", "--", url, ref, `${ref}^{}`], maxListingBytes, true);
+async function advertisement(dir: string, ctx: RunContext, url: string, ref: string) {
+  const { stdout, sawFilter } = await runGit(dir, ctx, ["ls-remote", "--", url, ref, `${ref}^{}`], maxListingBytes, true);
   const refs = new Map(text(stdout).split("\n").filter(Boolean).map((line) => {
     const [sha, name] = line.split("\t");
     return [name!, sha!.toLowerCase()] as const;
@@ -297,8 +331,8 @@ function parseTree(bytes: Uint8Array): { entries: ListedEntry[]; problems: strin
 
 const fetchFlags = ["fetch", "-q", "--depth", "1", "--no-tags"];
 
-async function boundedFetch(dir: string, env: Env, timeoutMs: number, filter: string, url: string, commitSha: string, maxFileBytes: number, maxStoreBytes: number) {
-  await runGit(dir, env, timeoutMs, [...fetchFlags, filter, "--", url, commitSha], maxControlBytes, true, true, maxFileBytes);
+async function boundedFetch(dir: string, ctx: RunContext, filter: string, url: string, commitSha: string, maxFileBytes: number, maxStoreBytes: number) {
+  await runGit(dir, ctx, [...fetchFlags, filter, "--", url, commitSha], maxControlBytes, true, true, maxFileBytes);
   if (await objectStoreBytes(dir) > maxStoreBytes) {
     throw new RefusalError(`fetched data exceeded the ${Math.round(maxStoreBytes / (1024 * 1024))} MB limit`);
   }
@@ -321,14 +355,14 @@ async function checkMetadataSizes(git: Git, commitSha: string) {
   }
 }
 
-async function fetchedBlobsOrRefusal(dir: string, env: Env, timeoutMs: number, git: Git, url: string, commitSha: string): Promise<{ entries: ListedEntry[] } | { refused: string[] }> {
-  await boundedFetch(dir, env, timeoutMs, "--filter=blob:none", url, commitSha, maxTreePackBytes, maxTreePackBytes);
+async function fetchedBlobsOrRefusal(dir: string, ctx: RunContext, git: Git, url: string, commitSha: string): Promise<{ entries: ListedEntry[] } | { refused: string[] }> {
+  await boundedFetch(dir, ctx, "--filter=blob:none", url, commitSha, maxTreePackBytes, maxTreePackBytes);
   if (text(await git(["rev-parse", "--verify", `${commitSha}^{commit}`], maxControlBytes)).trim() !== commitSha) throw new Error(`${commitSha} is not a commit`);
   await checkMetadataSizes(git, commitSha);
   const layout = parseTree(await git(["ls-tree", "-r", "-z", commitSha], maxListingBytes));
   const layoutProblems = [...layout.problems, ...validateTreeLayout(layout.entries)];
   if (layoutProblems.length) return { refused: layoutProblems };
-  await boundedFetch(dir, env, timeoutMs, `--filter=blob:limit=${sourceLimits.imageBytes + 1}`, url, commitSha, maxBlobPackBytes, maxTreePackBytes + maxBlobPackBytes);
+  await boundedFetch(dir, ctx, `--filter=blob:limit=${sourceLimits.imageBytes + 1}`, url, commitSha, maxBlobPackBytes, maxTreePackBytes + maxBlobPackBytes);
   const missing = new Set(text(await git(["rev-list", "--objects", "--missing=print", commitSha], maxListingBytes)).split("\n").filter((line) => line.startsWith("?")).map((line) => line.slice(1).trim()));
   const oversized = layout.entries.filter((entry) => missing.has(entry.oid)).map((entry) => `${entry.path} is over the 512 KB fetch limit`);
   if (oversized.length) return { refused: oversized };
@@ -345,20 +379,22 @@ export async function quarantinedFetch(repo: string, ref: string | undefined, te
   await mkdir(tempRoot, { recursive: true, mode: 0o700 });
   const quarantine = await mkdtemp(join(tempRoot, "hedge-quarantine-"));
   const cleanup = () => rm(quarantine, { recursive: true, force: true });
+  const onInterrupt = () => {
+    try { rmSync(quarantine, { recursive: true, force: true }); } catch {}
+  };
   try {
     await chmod(quarantine, 0o700);
-    const env = quarantineEnv(options.env ?? Bun.env);
-    const timeoutMs = options.timeoutMs ?? 120_000;
+    const ctx: RunContext = { env: quarantineEnv(options.env ?? Bun.env), timeoutMs: options.timeoutMs ?? 120_000, clock: options.clock ?? realClock, onInterrupt };
     await mkdir(join(quarantine, "resolve.git"), { mode: 0o700 });
     await mkdir(join(quarantine, "source.git"), { mode: 0o700 });
-    await quarantinedGit(join(quarantine, "resolve.git"), env, timeoutMs)(["init", "-q", "--bare"], maxControlBytes);
-    const advertised = await advertisement(join(quarantine, "resolve.git"), env, timeoutMs, remote.url, isFullCommitSha(wanted) ? "HEAD" : wanted);
+    await quarantinedGit(join(quarantine, "resolve.git"), ctx)(["init", "-q", "--bare"], maxControlBytes);
+    const advertised = await advertisement(join(quarantine, "resolve.git"), ctx, remote.url, isFullCommitSha(wanted) ? "HEAD" : wanted);
     if (!advertised.filters) throw new Error(`${remote.url} does not offer partial fetches, so Hedge cannot bound what it downloads`);
     const commitSha = isFullCommitSha(wanted) ? wanted.toLowerCase() : resolveRef(advertised.refs, wanted);
     const bareDir = join(quarantine, "source.git");
-    const git = quarantinedGit(bareDir, env, timeoutMs);
+    const git = quarantinedGit(bareDir, ctx);
     await git(["init", "-q", "--bare", `--object-format=${commitSha.length === 64 ? "sha256" : "sha1"}`], maxControlBytes);
-    const listed = await fetchedBlobsOrRefusal(bareDir, env, timeoutMs, git, remote.url, commitSha);
+    const listed = await fetchedBlobsOrRefusal(bareDir, ctx, git, remote.url, commitSha);
     if ("refused" in listed) {
       await cleanup();
       return { outcome: "refused", reasons: listed.refused };

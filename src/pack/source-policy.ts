@@ -2,7 +2,9 @@ import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, readdir } from "node:fs/promises";
 import { join } from "node:path";
+import { inflateSync } from "node:zlib";
 import { engineSettings, packName, parseManifest } from "./manifest.ts";
+import { sourceName } from "./sources.ts";
 import { isT3Slug } from "./t3-slug.ts";
 import type { PackManifest } from "./types.ts";
 
@@ -208,22 +210,50 @@ function need(condition: boolean, message: string): asserts condition {
   if (!condition) throw new ImageProblem(message);
 }
 
+const pngChannels: Record<number, number> = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 };
+const adam7: Array<[number, number, number, number]> = [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]];
+
+function pngExpectedBytes(width: number, height: number, interlace: number, bitsPerPixel: number) {
+  const specs = interlace === 0 ? [[0, 0, 1, 1] as const] : adam7;
+  let total = 0;
+  for (const [x0, y0, dx, dy] of specs) {
+    const pw = Math.ceil(Math.max(0, width - x0) / dx);
+    const ph = Math.ceil(Math.max(0, height - y0) / dy);
+    if (pw > 0 && ph > 0) total += ph * (1 + Math.ceil((pw * bitsPerPixel) / 8));
+  }
+  return total;
+}
+
 function pngSize(bytes: Bytes): Dimensions {
   need(bytes.length >= 8 && [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a].every((value, index) => bytes[index] === value), "has no PNG signature");
   let at = 8;
   let size: Dimensions | undefined;
+  let bitDepth = 0;
+  let channels = 0;
+  let interlace = 0;
   let idatBytes = 0;
+  const idats: Bytes[] = [];
   for (;;) {
     need(at + 12 <= bytes.length, "has a cut-off PNG chunk");
     const length = be32(bytes, at);
     const type = tag(bytes, at + 4);
+    const data = at + 8;
     need(at + 12 + length <= bytes.length, "has a cut-off PNG chunk");
     if (!size) {
       need(type === "IHDR" && length === 13, "does not start with an IHDR chunk");
-      size = { width: be32(bytes, at + 8), height: be32(bytes, at + 12) };
+      size = { width: be32(bytes, data), height: be32(bytes, data + 4) };
+      bitDepth = bytes[data + 8]!;
+      channels = pngChannels[bytes[data + 9]!] ?? 0;
+      interlace = bytes[data + 12]!;
+      need(channels > 0 && bitDepth > 0 && (interlace === 0 || interlace === 1), "has an invalid PNG header");
+      need(size.width > 0 && size.height > 0, "has no width or height");
+      need(size.width * size.height <= sourceLimits.imagePixels, "is over the 4 megapixels image limit");
     }
     need(!["acTL", "fcTL", "fdAT"].includes(type), "is an animated PNG");
-    if (type === "IDAT") idatBytes += length;
+    if (type === "IDAT" && length > 0) {
+      idats.push(bytes.subarray(data, data + length));
+      idatBytes += length;
+    }
     at += 12 + length;
     if (type === "IEND") {
       need(length === 0, "has a non-empty IEND chunk");
@@ -232,6 +262,14 @@ function pngSize(bytes: Bytes): Dimensions {
   }
   need(at === bytes.length, "has data after its IEND chunk");
   need(idatBytes > 0, "has no IDAT image data");
+  const expected = pngExpectedBytes(size!.width, size!.height, interlace, channels * bitDepth);
+  let inflated: Buffer;
+  try {
+    inflated = inflateSync(Buffer.concat(idats), { maxOutputLength: expected + 1 });
+  } catch {
+    throw new ImageProblem("has invalid or oversized PNG image data");
+  }
+  need(inflated.length === expected, "has surplus or truncated PNG image data");
   return size!;
 }
 
@@ -403,6 +441,14 @@ function attributeProblems(file: TextFile): string[] {
 
 type ManifestResult = { manifest: PackManifest } | { problems: string[] };
 
+function isMcpServerConfig(value: unknown): boolean {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  const hasCommand = typeof record.command === "string" && record.command.trim() !== "";
+  const hasUrl = typeof record.url === "string" && record.url.trim() !== "";
+  return hasCommand || hasUrl;
+}
+
 function checkManifest(name: string, file: TextFile, paths: ReadonlySet<string>): ManifestResult {
   let raw: unknown;
   try {
@@ -436,7 +482,7 @@ function checkManifest(name: string, file: TextFile, paths: ReadonlySet<string>)
       const colon = path.indexOf(":");
       const source = path.slice(0, colon);
       const target = path.slice(colon + 1);
-      if (!source || source.includes("/") || pathProblem(source) || target.includes(":") || pathProblem(target)) {
+      if (!sourceName.test(source) || target.includes(":") || pathProblem(target)) {
         problems.push(`${file.path}: linked skill ${path} is not a normalized <source>:<path> reference`);
       }
     } else if (pathProblem(path) || !paths.has(`${root}${path}/SKILL.md`)) {
@@ -449,7 +495,11 @@ function checkManifest(name: string, file: TextFile, paths: ReadonlySet<string>)
     else if (!setting.key.startsWith(`${name}.`)) problems.push(`${file.path}: the setting ${setting.key} must start with ${name}.`);
   }
   for (const entry of manifest.config ?? []) {
-    if (!isAllowedThirdPartyConfigKey(entry.provider, entry.key)) problems.push(`${file.path}: the ${entry.provider} config key ${entry.key} is not allowed; a third-party pack sets only mcpServers.<name> (claude), mcp_servers.<name> (codex), or providerInstances.<id> (t3)`);
+    if (!isAllowedThirdPartyConfigKey(entry.provider, entry.key)) {
+      problems.push(`${file.path}: the ${entry.provider} config key ${entry.key} is not allowed; a third-party pack sets only mcpServers.<name> (claude), mcp_servers.<name> (codex), or providerInstances.<id> (t3)`);
+    } else if ((entry.provider === "claude" || entry.provider === "codex") && !isMcpServerConfig(entry.value)) {
+      problems.push(`${file.path}: ${entry.provider} config ${entry.key} must be an object with a non-empty command or url`);
+    }
   }
   return problems.length ? { problems } : { manifest };
 }
@@ -615,22 +665,30 @@ export async function inspectStaticSource(input: ReadonlyArray<SourceFile>, opti
   return { outcome: "ok", card, chunks, packs: layout.packs, textFiles, imageFiles, layout: layout.layout };
 }
 
-type Walked = { files: Array<TreeEntry & { full: string }>; problems: string[] };
+const maxWalkEntries = 500;
+type Walked = { files: Array<TreeEntry & { full: string }>; problems: string[]; visited: number };
 
-async function walk(root: string, relative: string, found: Walked) {
+async function walk(root: string, relative: string, depth: number, found: Walked) {
   const dir = relative ? join(root, relative) : root;
-  for (const name of (await readdir(dir)).sort()) {
+  const names = (await readdir(dir)).sort();
+  for (const name of names) {
     if (!relative && name === ".git") continue;
+    found.visited += 1;
+    if (found.visited > maxWalkEntries) {
+      found.problems.push(`the source directory has over ${maxWalkEntries} entries`);
+      return;
+    }
     const path = relative ? `${relative}/${name}` : name;
     const full = join(root, path);
     const info = await lstat(full);
     if (info.isSymbolicLink()) found.problems.push(`${path} is a symbolic link`);
     else if (info.isDirectory()) {
       if (name.toLowerCase() === ".git") found.problems.push(`${path} is a nested .git folder`);
-      else await walk(root, path, found);
+      else if (depth >= maxPathDepth) found.problems.push(`${path} is deeper than ${maxPathDepth} folders`);
+      else await walk(root, path, depth + 1, found);
     } else if (!info.isFile()) found.problems.push(`${path} is not a regular file`);
     else found.files.push({ path, full, mode: info.mode & 0o111 ? "100755" : "100644", size: info.size });
-    if (found.files.length > sourceLimits.files) return;
+    if (found.files.length > sourceLimits.files || found.visited > maxWalkEntries) return;
   }
 }
 
@@ -651,8 +709,8 @@ export async function readNoFollow(path: string, size?: number) {
 }
 
 export async function validateSourceDirectory(dir: string, options: InspectOptions = {}): Promise<StaticInspection> {
-  const found: Walked = { files: [], problems: [] };
-  await walk(dir, "", found);
+  const found: Walked = { files: [], problems: [], visited: 0 };
+  await walk(dir, "", 0, found);
   if (found.problems.length) return { outcome: "refused", reasons: found.problems };
   const treeProblems = validateTreeEntries(found.files);
   if (treeProblems.length) return { outcome: "refused", reasons: treeProblems };
