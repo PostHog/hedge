@@ -96,9 +96,9 @@ async function pullUnder(dir: string, answers: Partial<ProfileFile>, decidedOn?:
   const local = await readJson(profileFile(dir));
   await pullProfile(dir);
   const pulled = await readJson(profileFile(dir));
-  if (decidedOn && !pulled) throw new ProfileError(`${dir}: another machine removed your profile while this command ran. Run the command again, so it starts from that change.`);
-  const [before, after]: Array<Record<string, unknown> | undefined> = decidedOn ? [decidedOn.profile, pulled && profileFrom(pulled, dir)] : [local, pulled];
-  const differs = (was: unknown, now: unknown) => JSON.stringify(was) !== JSON.stringify(now);
+  if (decidedOn && pulled === undefined) throw new ProfileError(`${dir}: another machine removed your profile while this command ran. Run the command again, so it starts from that change.`);
+  const [before, after]: Array<Record<string, unknown> | undefined> = decidedOn ? [decidedOn.profile, profileFrom(pulled ?? {}, dir)] : [local, pulled];
+  const differs = (was: unknown, now: unknown) => !Bun.deepEquals(was, now);
   const keys = new Set([...Object.keys(answers).filter((key) => key !== "settings"), ...(decidedOn?.keys ?? [])]);
   const settingsOf = (file: Record<string, unknown> | undefined) => (isRecord(file?.settings) ? file.settings : {});
   const changed = [

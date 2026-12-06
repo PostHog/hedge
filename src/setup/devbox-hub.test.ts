@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { main } from "../cli.ts";
 import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
 import { profilePath } from "./profile.ts";
@@ -54,10 +54,11 @@ describe("hedge devbox add with a hub", () => {
     const answers = JSON.parse(readFileSync(join(elsewhere, "hedge.json"), "utf8"));
     writeFileSync(join(elsewhere, "hedge.json"), JSON.stringify({ ...answers, hub: "coder.new-hub" }, null, 2) + "\n");
     await spawnGit(elsewhere, "commit", "-q", "-am", "Move the hub");
-    const marker = join(elsewhere, "..", `${basename(elsewhere)}-pushed`);
-    writeFileSync(join(profile, ".git/hooks/reference-transaction"), `#!/bin/sh\n[ "$1" = committed ] && grep -q ' ORIG_HEAD$' || exit 0\n[ -e '${marker}' ] && exit 0\ntouch '${marker}'\nunset GIT_DIR GIT_INDEX_FILE\ncd '${elsewhere}' && git push -q\n`, { mode: 0o755 });
+    const pulls = join(elsewhere, ".git/pulls-there");
+    writeFileSync(join(profile, ".git/hooks/reference-transaction"), `#!/bin/sh\n[ "$1" = committed ] && grep -q ' ORIG_HEAD$' || exit 0\necho pull >> '${pulls}'\n[ "$(wc -l < '${pulls}')" -eq 1 ] || exit 0\nunset GIT_DIR GIT_INDEX_FILE\ncd '${elsewhere}' && git push -q\n`, { mode: 0o755 });
     const box = fakeMachine(home);
     expect(await add("coder.hedge-node-1", box)).toBe(0);
+    expect(readFileSync(pulls, "utf8")).toBe("pull\npull\n");
     expect(box.hubUpdates).toEqual(["coder.new-hub"]);
     expect(io.output()).toContain("The hub, coder.new-hub, took coder.hedge-node-1");
     expect(await pushedAnswers(home)).toMatchObject({ hub: "coder.new-hub", devboxes: ["coder.hedge-node-1"] });

@@ -277,6 +277,29 @@ describe("saving answers", () => {
     expect(JSON.parse(await spawnGit(saved.remote, "show", "main:hedge.json")).devboxes).toEqual(["node-2"]);
   });
 
+  test("a change decided on the profile saves when another machine only reordered a saved key, also after a pull here took that change", async () => {
+    const { dir, remote, elsewhere } = await profileBehind();
+    await elsewhere((file) => ({ ...file, workflows: { "first-flow": true, "second-flow": false } }));
+    await spawnGit(dir, "pull", "-q", "--rebase");
+    const decided = await loadProfile(dir);
+    await elsewhere((file) => ({ ...file, workflows: { "second-flow": false, "first-flow": true } }));
+    await spawnGit(dir, "pull", "-q", "--rebase");
+    await saveAnswers(dir, { workflows: { ...decided.workflows, "third-flow": true } }, { push: true, decidedOn: { profile: decided } });
+    expect(JSON.parse(await spawnGit(remote, "show", "main:hedge.json")).workflows).toEqual({ "first-flow": true, "second-flow": false, "third-flow": true });
+  });
+
+  test("a change decided on the profile refuses a pulled profile file that holds null as one that does not load", async () => {
+    const { dir, other } = await profileBehind();
+    const decided = await loadProfile(dir);
+    writeFileSync(join(other, "hedge.json"), "null\n");
+    await spawnGit(other, "commit", "-q", "-am", "Empty the profile");
+    await spawnGit(other, "push", "-q");
+    const error = await saveAnswers(dir, { devboxes: ["node-1"] }, { push: true, decidedOn: { profile: decided } }).catch((caught: Error) => caught);
+    expect(error).toBeInstanceOf(ProfileError);
+    expect((error as Error).message).toBe(`${join(dir, "hedge.json")}: unknown schema undefined`);
+    expect(await spawnGit(dir, "status", "--porcelain")).toBe("");
+  });
+
   test("a change decided on the profile refuses when another machine removed the profile, and writes nothing", async () => {
     const { dir, remote, other } = await profileBehind();
     const decided = await loadProfile(dir);
