@@ -6,7 +6,7 @@ import { isKeptForBoxes, isNodeName } from "../../../src/hub/names.ts";
 import type { Secrets, Threads } from "../../../src/sdk/index.ts";
 import { launchHere, launchOnBox, launchOnNodes, spawnRun, titleWaitMs, type Launch, type LaunchRequest, type Run } from "./launch.ts";
 import { isReadOnlyUserGrant, scopesBeyondReading } from "../../../slack-router/scopes.ts";
-import { ackEmoji, capturingEmoji } from "./marker.ts";
+import { ackEmoji, capturedEmoji, capturingEmoji } from "./marker.ts";
 import { authTest, manifest, manifestLink, serve, slackApi, slackApiBase, slackApp, type Sleep } from "./slack.ts";
 import { Interrupted, secretReader, type ReadSecret, type SecretReader } from "./secret.ts";
 import { mentionPager, pagerSettingsProblem, type Page, type Pager, type PagerSettings } from "./pager.ts";
@@ -20,6 +20,7 @@ import { bunScript } from "../../../src/runner/bun.ts";
 import { grantHint, readGatewayClient, type Fetch } from "../../mcp-gateway/lib/client.ts";
 import { openRoute } from "../../mcp-gateway/lib/route.ts";
 import { SearchFailure, type SlackMcp } from "./pager-search.ts";
+import type { OpenSlack } from "./thread-read.ts";
 
 
 type Env = Record<string, string | undefined>;
@@ -82,6 +83,7 @@ export async function ownerOf(deps: Pick<SlackCommandDeps, "slackUserId" | "slac
 const reservedEmoji = new Map([
   [capturingEmoji, "shows on a message while it saves a capture"],
   [ackEmoji, "puts on a message when it starts a thread there"],
+  [capturedEmoji, "puts on a message when it saved a capture"],
 ]);
 
 function notReserved(value: string, key: string): string {
@@ -170,6 +172,14 @@ async function slackMcpFor(deps: SlackCommandDeps, log: (line: string) => void, 
   };
 }
 
+function gatewaySlack(deps: SlackCommandDeps, stop: AbortSignal, client: string): OpenSlack {
+  return async () => {
+    const reach = await readGatewayClient(deps.home, {}).catch(() => undefined);
+    if (!reach) throw new Error(`this machine has no MCP gateway key. ${grantHint}`);
+    return openRoute({ gateway: { url: reach.baseUrl.replace(/\/mcphub$/, ""), credential: reach.token }, fetch: deps.fetch ?? fetch, signal: stop }, "slack", client);
+  };
+}
+
 async function pagerFor(deps: SlackCommandDeps, trigger: TriggerDeps, run: Run, stop: AbortSignal): Promise<Pager | undefined> {
   if (!deps.pager) return undefined;
   const problem = pagerSettingsProblem(deps.pager);
@@ -203,7 +213,7 @@ export async function listen(deps: SlackCommandDeps & { sharedSource: unknown })
     const tracked = work.catch(failed).finally(() => active.delete(tracked));
     active.add(tracked);
   };
-  const shared = mode === "off" ? undefined : await sharedLink({ mode, secrets: deps.secrets, env: deps.env, stateDir: deps.stateDir, slackBase: deps.slackBase, sleep: deps.sleep, every: deps.every, trigger, track, stop });
+  const shared = mode === "off" ? undefined : await sharedLink({ mode, secrets: deps.secrets, env: deps.env, stateDir: deps.stateDir, slackBase: deps.slackBase, sleep: deps.sleep, every: deps.every, trigger, track, stop, slackMcp: gatewaySlack(deps, stop, "hedge-slack-trigger") });
   let minutes = 0;
   const minute = async () => {
     if (stop.aborted) return;

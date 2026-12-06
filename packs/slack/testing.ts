@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { openRoute } from "../mcp-gateway/lib/route.ts";
 export type Message = { user: string; ts: string; text: string; edited?: { user: string; ts: string }; files?: Array<{ id: string; title?: string; filetype?: string; permalink?: string }>; reactions?: Array<{ name: string; users: string[] }> };
@@ -187,6 +187,66 @@ export function startSlackGateway() {
       const { promise, resolve } = Promise.withResolvers<void>();
       held = promise;
       return () => ((held = undefined), resolve());
+    },
+    stop: () => void server.stop(true),
+  };
+}
+
+export const recordedThread = () => (JSON.parse(readFileSync(join(import.meta.dir, "fixtures/mcp/read-thread.json"), "utf8")) as { text: string }).text;
+
+export function threadAnswer([parent, ...replies]: Message[]): string {
+  const said = (message: Message, heading: string) => [heading, `From: Person ${message.user} <${message.user.toLowerCase()}@example> (${message.user})`, "Time: 2026-11-24 10:00:00 CET", `Message TS: ${message.ts}`, ...message.text.split("\n").map((line) => `> ${line}`), ""];
+  const lines = [...said(parent!, "=== THREAD PARENT MESSAGE ==="), ...(replies.length ? [`=== THREAD REPLIES (${replies.length} total) ===`, "", ...replies.flatMap((reply, at) => said(reply, `--- Reply ${at + 1} of ${replies.length} ---`))] : [])];
+  return JSON.stringify({ messages: lines.join("\n"), pagination_info: "There are no more messages in this thread.\n" });
+}
+
+const readArgs: Record<string, string> = { channel_id: "string", message_ts: "string", limit: "integer", cursor: "string" };
+
+export function startThreadGateway(threads: Record<string, Message[]>) {
+  const key = "gateway-key";
+  const reads: Array<Record<string, unknown>> = [];
+  const failing = new Map<string, string>();
+  const sessions = new Set<string>();
+  const closes = { count: 0, waiters: [] as Array<() => void> };
+  const sse = (id: number | undefined, result: unknown) => new Response(`event: message\ndata: ${JSON.stringify({ result, jsonrpc: "2.0", id })}\n\n`, { headers: { "content-type": "text/event-stream" } });
+  const server = Bun.serve({
+    port: 0,
+    async fetch(request) {
+      if (new URL(request.url).pathname !== "/mcphub/mcp/hedge") return new Response(null, { status: 404 });
+      if (request.headers.get("authorization") !== `Bearer ${key}`) return new Response(null, { status: 401 });
+      const session = request.headers.get("mcp-session-id") ?? "";
+      if (request.method === "DELETE") {
+        const known = sessions.delete(session);
+        closes.count += known ? 1 : 0;
+        closes.waiters.splice(0).forEach((wake) => wake());
+        return new Response(null, { status: known ? 200 : 404 });
+      }
+      const body = (await request.json()) as { id?: number; method: string; params?: { name: string; arguments: Record<string, unknown> } };
+      if (body.method === "initialize") {
+        const id = crypto.randomUUID();
+        sessions.add(id);
+        return Response.json({ jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} } } }, { headers: { "mcp-session-id": id } });
+      }
+      if (!sessions.has(session)) return new Response(null, { status: 404 });
+      if (body.method !== "tools/call") return new Response(null, { status: 202 });
+      const { name, arguments: args } = body.params!;
+      reads.push(args);
+      const misfit = Object.entries(args).find(([arg, value]) => readArgs[arg] !== typeOf(value));
+      const thread = threads[`${args.channel_id}:${args.message_ts}`];
+      const refused = name !== "slack-slack_read_thread" ? `Tool not found: ${name}` : misfit ? `Invalid arguments: ${misfit[0]}` : failing.get(String(args.channel_id)) ?? (thread ? undefined : "thread_not_found");
+      if (refused) return sse(body.id, { content: [{ type: "text", text: refused }], isError: true });
+      return sse(body.id, { content: [{ type: "text", text: threadAnswer(thread!) }], isError: false });
+    },
+  });
+  const url = `http://127.0.0.1:${server.port}`;
+  return {
+    url, key, reads, failing,
+    closed: (count: number) => new Promise<void>(function wait(resolve) { if (closes.count >= count) resolve(); else closes.waiters.push(() => wait(resolve)); }),
+    open: () => openRoute({ gateway: { url, credential: key }, fetch: (input, init) => fetch(input, init) }, "slack", "hedge-slack-trigger"),
+    fetch: (input: string | URL | Request, init?: RequestInit) => fetch(String(input instanceof Request ? input.url : input).replace("http://127.0.0.1:3317", url), init),
+    client: (home: string) => {
+      mkdirSync(join(home, ".config/hedge"), { recursive: true, mode: 0o700 });
+      writeFileSync(join(home, ".config/hedge/mcphub.client.json"), JSON.stringify({ baseUrl: "http://127.0.0.1:3317/mcphub", token: key }), { mode: 0o600 });
     },
     stop: () => void server.stop(true),
   };

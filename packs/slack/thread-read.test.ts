@@ -1,0 +1,38 @@
+import { expect, test } from "bun:test";
+import { threadRead } from "./lib/thread-read.ts";
+import { recordedThread } from "./testing.ts";
+
+const recorded = () => JSON.parse(recordedThread()) as { messages: string; pagination_info: string };
+const answer = (messages: string) => JSON.stringify({ ...recorded(), messages });
+
+test("reads Slack's recorded thread answer whole as the capture's material, and finds its newest message", () => {
+  const read = threadRead(recordedThread());
+
+  expect(read.material).toBe(recorded().messages);
+  expect(read.latestTs).toBe("1795513900.000500");
+});
+
+test("keeps the hash when only names, emails, times or the page note change, as when someone renames themselves or reacts", () => {
+  const renamed = recorded().messages.replaceAll("Person Two <person2@example>", "Sam Renamed <sam@example>").replace(/Time: .*/g, "Time: 2026-12-01 08:00:00 UTC");
+
+  expect(threadRead(answer(renamed)).hash).toBe(threadRead(recordedThread()).hash);
+  expect(threadRead(JSON.stringify({ ...recorded(), pagination_info: "There are more messages." })).hash).toBe(threadRead(recordedThread()).hash);
+});
+
+test("changes the hash when a message's text, author or time stamp changes, or a reply arrives", () => {
+  const base = recorded().messages;
+  const changed = [
+    base.replace("> Message 2 line 1 about the launch plan", "> Message 2 line 1 about the launch plan, moved to Friday"),
+    base.replace("(U0PERSON2)", "(U0PERSON9)"),
+    base.replace("Message TS: 1795513720.000200", "Message TS: 1795513720.000201"),
+    `${base}\n\n--- Reply 5 of 5 ---\nFrom: Person One <person1@example> (U0PERSON1)\nTime: 2026-11-24 10:16:00 CET\nMessage TS: 1795513960.000600\n> one more thing`,
+  ];
+
+  for (const messages of changed) expect(threadRead(answer(messages)).hash).not.toBe(threadRead(recordedThread()).hash);
+});
+
+test("refuses an answer it cannot read instead of hashing it", () => {
+  for (const text of ["not json", JSON.stringify({ messages: 3 }), answer("=== THREAD PARENT MESSAGE ===\n> no author or time stamp"), answer("")]) {
+    expect(() => threadRead(text)).toThrow("Slack answered the thread read in a form Hedge cannot read");
+  }
+});
