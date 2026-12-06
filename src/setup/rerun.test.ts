@@ -318,6 +318,17 @@ describe("hedge packs --add memory", () => {
     expect(pushed).toMatchObject({ packs: ["pull-requests", "memory"], settings: { "memory.repo": "nora/chosen-notes", "context.repo": "nora/team-context" } });
   });
 
+  test("saves the context repo named on the command line over another machine's context.repo, and refuses when another machine names a memory.repo that would win", async () => {
+    const overridden = await packsWhileElsewhere(["--add", "memory", "--set", "context.repo=nora/chosen-context"], { "context.repo": "nora/team-context" });
+    expect(overridden.code).toBe(0);
+    expect(overridden.pushed).toMatchObject({ packs: ["pull-requests", "memory"], settings: { "context.repo": "nora/chosen-context" } });
+
+    const outranked = await packsWhileElsewhere(["--add", "memory", "--set", "context.repo=nora/chosen-context"], { "memory.repo": "nora/team-notes" });
+    expect(outranked.code).toBe(1);
+    expect(outranked.output).toContain("another machine changed memory.repo in your profile while this command ran.");
+    expect(outranked.pushed).toMatchObject({ packs: ["pull-requests"], settings: { "memory.repo": "nora/team-notes" } });
+  });
+
   test("saves the memory repo the saved memory.repo names when another machine changes context.repo meanwhile, since memory.repo decided", async () => {
     const { code, pushed } = await packsWhileElsewhere(["--add", "memory"], { "context.repo": "nora/team-context" }, { "memory.repo": "nora/saved-notes" });
     expect(code).toBe(0);
