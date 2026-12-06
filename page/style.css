@@ -296,12 +296,12 @@ html:not(.js) .beat-info { display: flex !important; }
 .place-link::after { content: ""; position: absolute; inset: 0; border-radius: 12px; }
 .place-link:focus-visible { outline: none; }
 .place:has(.place-link:focus-visible) { outline: 3px solid var(--accent); outline-offset: 3px; }
-.info { position: relative; z-index: 1; flex: none; display: inline-flex; margin-left: 4px; padding: 2px; border: 0; border-radius: 50%; background: none; color: var(--muted); cursor: help; }
-.info::before { content: ""; position: absolute; inset: -4px -8px -4px -4px; }
+.info { position: relative; z-index: 1; flex: none; display: inline-flex; margin-left: 2px; padding: 4px; border: 0; border-radius: 50%; background: none; color: var(--muted); cursor: help; }
 .info svg { width: 15px; height: 15px; }
 .info:hover, .place-more[data-open] .info { color: var(--fg); }
 .tip { position: absolute; z-index: 5; left: 4px; right: 4px; bottom: calc(100% + 6px); padding: 9px 12px; border: 2px solid var(--ink); border-radius: 12px; background: var(--paper); box-shadow: 0 3px 0 var(--ink); color: var(--ink); font: 400 0.82rem/1.4 var(--f-body); text-align: left; transform: translateY(4px); opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 0.14s, transform 0.14s, visibility 0.14s; }
-.place-more[data-open] .tip, html:not(.js) .place-more:hover .tip, html:not(.js) .place-more:focus-within .tip, html:not(.js) .place:has(.place-link:focus-visible) .tip { opacity: 1; visibility: visible; pointer-events: auto; transform: none; }
+html:not(.js) .place-more { display: none; }
+.place-more[data-open] .tip { opacity: 1; visibility: visible; pointer-events: auto; transform: none; }
 .place-art { flex: none; width: 44px; height: 44px; border-radius: 12px; background: var(--tone, #b8d3ff); border: 1.5px solid var(--ink); overflow: hidden; display: grid; place-items: end center; }
 .place-art img { width: 40px; height: 40px; object-fit: contain; object-position: center bottom; }
 
