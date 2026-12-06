@@ -37,8 +37,6 @@ function parseJson(text: string): unknown {
   }
 }
 
-const retryAfterMs = (seconds: string | undefined) => (/^\d{1,5}$/.test(seconds ?? "") ? Number(seconds) : 60) * 1_000;
-
 function actionTsOf(value: unknown) {
   const match = typeof value === "string" ? /^(\d{1,10})\.(\d{1,6})$/.exec(value) : null;
   if (!match?.[1] || !match[2]) return undefined;
@@ -58,7 +56,6 @@ function clickOf(payload: unknown, team: string): Click | undefined {
 
 export function createHome({ signingSecret, allow, allowVisibleReplies, store, slack, counts, routes, now, monotonic, after, permit }: HomeOptions) {
   const introduced = new Map<string, number>();
-  let introsPausedUntil = Number.NEGATIVE_INFINITY;
   const publishing = new Map<string, { again: boolean }>();
 
   const withBudget = async <T>(work: (signal: AbortSignal) => Promise<T>) => {
@@ -113,11 +110,10 @@ export function createHome({ signingSecret, allow, allowVisibleReplies, store, s
 
   const introduce = async (person: Person, channel: string, threadTs: string | undefined) => {
     const settings = await store.answered(store.settingsOf(person)).catch(() => undefined);
-    if (!settings || monotonic() < introsPausedUntil) return introduced.delete(eventKey(person, ""));
+    if (!settings) return introduced.delete(eventKey(person, ""));
     const text = settings.paired || settings.issued ? introText.offline : introText.unpaired;
     const sent = await withBudget((signal) => slack("chat.postEphemeral", { channel, user: person.user, text, ...(threadTs ? { thread_ts: threadTs } : {}), ...quiet }, signal));
-    if (!sent.ok && sent.error === "ratelimited") introsPausedUntil = Math.max(introsPausedUntil, monotonic() + retryAfterMs(sent.retryAfter));
-    if (!mayHaveSent(sent)) introduced.delete(eventKey(person, ""));
+    if (!sent.ok && sent.error !== "ratelimited" && !mayHaveSent(sent)) introduced.delete(eventKey(person, ""));
     counts.wrote("intro", sent.ok ? "ok" : "failed");
   };
 
@@ -126,7 +122,7 @@ export function createHome({ signingSecret, allow, allowVisibleReplies, store, s
       publish(person);
     },
     mentioned(person: Person, channel: string, threadTs: string | undefined) {
-      if (!isAllowed(allow, person) || routes.takesEventsFor(person) || monotonic() < introsPausedUntil) return;
+      if (!isAllowed(allow, person) || routes.takesEventsFor(person)) return;
       const key = eventKey(person, "");
       const last = introduced.get(key);
       if (last !== undefined && monotonic() - last < introGapMs) return;

@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { SQL, type Socket } from "bun";
-import { appMention, homeClick, homeOpened, mentionIn, reactionAdded } from "./fake-slack.ts";
+import { appMention, homeClick, homeOpened, reactionAdded } from "./fake-slack.ts";
 import { markSweepIntervalMs } from "./router.ts";
 import { createCounts } from "./counts.ts";
 import { openStore } from "./store.ts";
@@ -771,53 +771,6 @@ describe("writes on Postgres", () => {
 });
 
 describe("the App Home on Postgres", () => {
-  test("a mention during the pause holds no intro, so the person's first mention after it gets the intro in its own thread", async () => {
-    const dropper = await startConnectionDropper();
-    const one = await startTestRouter({ databaseUrl: dropper.url });
-    started.push(one);
-    const other = { team: person.team, user: "U0000000002" };
-    const intros = () => one.slackApi.callsOf("chat.postEphemeral");
-    const introsReach = (count: number) => until(async () => (await admin`SELECT 1`) && intros().length >= count);
-    one.slackApi.answerBot("chat.postEphemeral", {}, 429, { "retry-after": "3" });
-    await one.slack.send(mentionIn(person.team, person.user));
-    await introsReach(1);
-    for (let turn = 0; turn < 20; turn += 1) await admin`SELECT 1`;
-    dropper.holdAnswerOf("SELECT 0");
-    await one.slack.send(mentionIn(other.team, other.user, { thread_ts: "1700000000.000100" }));
-    one.clock.advance(3_000);
-    await one.slack.send(mentionIn(other.team, other.user, { thread_ts: "1700000000.000200" }));
-    await until(() => dropper.holdsAnswerOf("SELECT 0"));
-    dropper.releaseAnswers("SELECT 0");
-    await introsReach(2);
-    expect(intros().map((call) => [call.args.user, call.args.thread_ts ?? "none"])).toEqual([[person.user, "none"], [other.user, "1700000000.000200"]]);
-  });
-
-  test("an intro whose settings read finishes after another person's intro met Slack's rate limit waits out the same pause", async () => {
-    const dropper = await startConnectionDropper();
-    const one = await startTestRouter({ databaseUrl: dropper.url });
-    started.push(one);
-    const other = { team: person.team, user: "U0000000002" };
-    const intros = () => one.slackApi.callsOf("chat.postEphemeral").map((call) => call.args.user);
-    const introsReach = (count: number) => until(async () => (await admin`SELECT 1`) && intros().length >= count);
-    const settle = async () => {
-      for (let turn = 0; turn < 20; turn += 1) await admin`SELECT 1`;
-    };
-    dropper.holdAnswerOf("SELECT 0");
-    await one.slack.send(mentionIn(other.team, other.user));
-    await until(() => dropper.holdsAnswerOf("SELECT 0"));
-    one.slackApi.answerBot("chat.postEphemeral", {}, 429, { "retry-after": "30" });
-    await one.slack.send(mentionIn(person.team, person.user));
-    await introsReach(1);
-    await settle();
-    dropper.releaseAnswers("SELECT 0");
-    await settle();
-    expect(intros()).toEqual([person.user]);
-    one.clock.advance(30_000);
-    await one.slack.send(mentionIn(other.team, other.user));
-    await introsReach(2);
-    expect(intros()).toEqual([person.user, other.user]);
-  });
-
   const click = (one: TestRouter, value: string, actionTs: string) => one.slack.interact(homeClick(person.team, person.user, value, actionTs));
   const stored = async () => (await admin`SELECT visible_replies, visible_replies_action_ts FROM user_settings WHERE user_id = ${person.user}`).map((row: { visible_replies: unknown; visible_replies_action_ts: unknown }) => [Number(row.visible_replies), Number(row.visible_replies_action_ts)]);
 
