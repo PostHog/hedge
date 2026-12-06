@@ -1498,10 +1498,23 @@ describe("a newcomer on Hedge's defaults whose setup made a profile, answered it
     git(profileDir, "config", "remote.origin.url", "https://github.com/nora/nora-hedge.git");
     const extraUrl = join(home, "extra-url.gitconfig");
     writeFileSync(extraUrl, '[remote "origin"]\n\turl = https://github.com/acme/team-pack.git\n');
+    const ownUrl = join(home, "own-url.gitconfig");
     const extras: Array<[string, () => void, () => void]> = [
       ["an empty second URL", () => git(profileDir, "config", "--add", "remote.origin.url", ""), () => git(profileDir, "config", "--unset", "remote.origin.url", "^$")],
       ["a URL with a trailing space", () => git(profileDir, "config", "remote.origin.url", "https://github.com/nora/nora-hedge.git "), () => git(profileDir, "config", "remote.origin.url", "https://github.com/nora/nora-hedge.git")],
       ["a second URL in an included file", () => git(profileDir, "config", "include.path", extraUrl), () => git(profileDir, "config", "--unset", "include.path")],
+      [
+        "the only URL in an included file",
+        () => {
+          writeFileSync(ownUrl, '[remote "origin"]\n\turl = https://github.com/nora/nora-hedge.git\n');
+          git(profileDir, "config", "--unset", "remote.origin.url");
+          git(profileDir, "config", "include.path", ownUrl);
+        },
+        () => {
+          git(profileDir, "config", "--unset", "include.path");
+          git(profileDir, "config", "remote.origin.url", "https://github.com/nora/nora-hedge.git");
+        },
+      ],
       [
         "a second URL in the worktree config",
         () => {

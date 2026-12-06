@@ -76,7 +76,7 @@ export async function triageReport(context: TriageContext, snapshot: Snapshot, n
     context.doctor().catch((error: Error) => [`hedge doctor could not run: ${error.message}`]),
     firstLine(context, ["git", "config", "--global", "user.name"]),
     machine?.profileDir ? firstLine(context, ["git", "-C", machine.profileDir, "remote", "get-url", "origin"]) : Promise.resolve(undefined),
-    machine?.profileDir ? onlyLocalValue(context, ["git", "-C", machine.profileDir, "--git-dir", ".git", "config", "--null", "--show-scope", "--get-all", "remote.origin.url"]) : Promise.resolve(undefined),
+    machine?.profileDir ? onlyOwnValue(context, ["git", "-C", machine.profileDir, "--git-dir", ".git", "config", "--null", "--show-origin", "--get-all", "remote.origin.url"]) : Promise.resolve(undefined),
   ]);
   const ownRepo = defaultProfileRepo(ownOrigin);
   const known = knownNames(context.hostname, snapshot, gitName, origin, ownRepo);
@@ -154,10 +154,10 @@ async function engineVersion(context: TriageContext) {
 
 const ownContextRepo = (contextRepo: string | undefined, ownRepo: string | undefined) => contextRepo !== undefined && ownRepo !== undefined && contextRepo.toLowerCase() === ownRepo.toLowerCase();
 
-async function onlyLocalValue(context: TriageContext, command: string[]) {
+async function onlyOwnValue(context: TriageContext, command: string[]) {
   const answer = await context.capture(command, { signal: AbortSignal.timeout(10_000) }).catch(() => undefined);
-  const [scope, value, ...rest] = answer?.code === 0 ? answer.stdout.split("\0") : [];
-  return scope === "local" && rest.length === 1 && rest[0] === "" ? value : undefined;
+  const [file, value, ...rest] = answer?.code === 0 ? answer.stdout.split("\0") : [];
+  return file === "file:.git/config" && rest.length === 1 && rest[0] === "" ? value : undefined;
 }
 
 async function firstLine(context: TriageContext, command: string[]) {
