@@ -3,7 +3,7 @@ import type { ServerWebSocket } from "bun";
 import { credentialClaims, fingerprintOf, isRenewalDue, issueCredential, readCredential, type CredentialClaims } from "./credential.ts";
 import { isAllowed, type Allowlist, type createPairing } from "./pairing.ts";
 import { eventKey, type createRoutes, type Person } from "./routes.ts";
-import type { MarkPlace, Store } from "./store.ts";
+import type { Attempt, MarkPlace, Store } from "./store.ts";
 import { fromBase64Url, parseHubFrame, sendFrame, toBase64Url, type HubRegistration } from "./wire.ts";
 
 const proofDeadlineMs = 60_000;
@@ -50,7 +50,8 @@ function signs(key: KeyObject, nonce: Uint8Array, signature: string) {
 export function createHubConnections({ credentialKey, allow, now, routes, pairing, store, placeDeliveredTo }: HubOptions) {
   const open = new Set<HubSocket>();
   const claimsInFlight = new Map<string, Promise<unknown>>();
-  const unreleased = new Map<string, number>();
+  const unreleased = new Map<string, Attempt>();
+  let lastClaimedAt = 0;
 
   const end = (socket: HubSocket, type: "re-pair" | "superseded") => {
     sendFrame(socket, { type });
@@ -101,7 +102,7 @@ export function createHubConnections({ credentialKey, allow, now, routes, pairin
     const stored = store.resume(claims, claims.generation);
     stored.then(
       (raised) => raised && routes.raise(claims, claims.generation),
-      () => undefined,
+      () => routes.reprove(claims, claims.generation),
     );
     const resumed = await store.answered(stored).catch(() => "failed" as const);
     if (socket.data.closed) return;
@@ -116,12 +117,12 @@ export function createHubConnections({ credentialKey, allow, now, routes, pairin
     if (routes.attach(claims, claims.generation, socket, greet) === "superseded") end(socket, "superseded");
   };
 
-  const release = (person: Person, generation: number, id: string) => {
+  const release = async (person: Person, attempt: Attempt, id: string) => {
     const key = eventKey(person, id);
-    return store.release(person, generation, id).then(
-      () => (unreleased.delete(key), true),
-      () => (unreleased.set(key, generation), false),
-    );
+    const released = await store.release(person, attempt, id);
+    if (released) unreleased.delete(key);
+    else unreleased.set(key, attempt);
+    return released;
   };
 
   const claim = (socket: HubSocket, claims: CredentialClaims, id: string) => {
@@ -138,21 +139,23 @@ export function createHubConnections({ credentialKey, allow, now, routes, pairin
       failedStore(socket);
     };
     const outcome = (claimsInFlight.get(key) ?? Promise.resolve()).then(async () => {
-      if (replied) return false;
+      if (replied) return "refused";
       const earlier = unreleased.get(key);
-      if (earlier !== undefined && !(await release(claims, earlier, id))) throw new Error("an earlier mark of this event is still stored");
-      const claimed = await store.claim(claims, claims.generation, id, placeDeliveredTo(claims, id));
+      if (earlier && !(await release(claims, earlier, id))) return "failed";
+      lastClaimedAt = Math.max(now(), lastClaimedAt + 1);
+      const attempt = { generation: claims.generation, claimedAt: lastClaimedAt };
+      const claimed = await store.claim(claims, attempt, id, placeDeliveredTo(claims, id)).catch((error: unknown) => {
+        unreleased.set(key, attempt);
+        throw error;
+      });
       const granted = claimed !== "refused" && !replied && !socket.data.closed && routes.isActive(claims, socket);
-      if (claimed === "inserted" && !granted) await release(claims, claims.generation, id);
-      return granted;
+      if (claimed === "inserted" && !granted) await release(claims, attempt, id);
+      return granted ? "granted" : "refused";
     });
     const settled = outcome.catch(() => undefined);
     claimsInFlight.set(key, settled);
     void settled.then(() => claimsInFlight.get(key) === settled && claimsInFlight.delete(key));
-    store.answered(outcome).then(
-      (granted) => reply(granted ? "granted" : "refused"),
-      () => reply("failed"),
-    );
+    store.answered(outcome).then(reply, () => reply("failed"));
   };
 
   const proof = (socket: HubSocket, stage: Extract<Stage, { name: "challenged" }>, signature: string) => {

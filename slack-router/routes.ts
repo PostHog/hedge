@@ -34,14 +34,19 @@ export function createRoutes(now: () => number, counts: Counts, highestStoredGen
     return route;
   };
 
+  const detach = (route: Route) => {
+    const previous = route.socket;
+    route.socket = undefined;
+    route.disconnectedAt = now();
+    return previous;
+  };
+
   const raise = (route: Route, generation: number) => {
     highestGeneration = Math.max(highestGeneration, generation);
     if (generation <= route.generation) return;
     route.generation = generation;
-    const previous = route.socket;
+    const previous = route.socket && detach(route);
     if (!previous) return;
-    route.socket = undefined;
-    route.disconnectedAt = now();
     sendFrame(previous, { type: "superseded" });
     previous.close(1000, "superseded");
   };
@@ -66,15 +71,17 @@ export function createRoutes(now: () => number, counts: Counts, highestStoredGen
     raise(person: Person, generation: number) {
       raise(routeOf(person), generation);
     },
+    reprove(person: Person, generation: number) {
+      const route = routes.get(keyOf(person));
+      if (route?.socket && generation > route.generation) detach(route)?.close(1011, "store");
+    },
     nextGeneration() {
       highestGeneration = Math.max(now(), highestGeneration + 1);
       return highestGeneration;
     },
     disconnect(person: Person, socket: FrameSocket) {
       const route = routes.get(keyOf(person));
-      if (route?.socket !== socket) return;
-      route.socket = undefined;
-      route.disconnectedAt = now();
+      if (route?.socket === socket) detach(route);
     },
     deliver(user: string, frame: EventFrame): boolean {
       const route = routes.get(keyOf({ team: frame.team, user }));
