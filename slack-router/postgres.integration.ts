@@ -717,7 +717,7 @@ describe("writes on Postgres", () => {
     expect(await other.hub.nextOf("written")).toEqual({ type: "written", requestId: "theirs", ok: false, code: "denied" });
     writer.hub.send({ type: "write", requestId: "first", id, action: "ephemeral", parts: [{ text: "hi" }] });
     expect(await writer.hub.nextOf("written")).toEqual({ type: "written", requestId: "first", ok: true });
-    expect(await admin`SELECT thread_ts FROM marks`).toEqual([{ thread_ts: "1700000000.000050" }]);
+    expect(one.slackApi.callsOf("chat.postEphemeral").map((call) => call.args.thread_ts)).toEqual(["1700000000.000050"]);
     writer.hub.send({ type: "write", requestId: "denied", id, action: "post", text: "hi" });
     expect(await writer.hub.nextOf("written")).toEqual({ type: "written", requestId: "denied", ok: false, code: "denied" });
     await admin`UPDATE user_settings SET visible_replies = 1 WHERE user_id = ${person.user}`;
