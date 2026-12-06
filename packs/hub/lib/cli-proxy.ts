@@ -561,7 +561,7 @@ const launcherGivesKey = async (machine: ProxyMachine, agent: Agent, key: string
   const launcher = join(machine.home, launcherPath);
   const own = (await readIfThere(launcher).catch(() => undefined))?.startsWith("#!/bin/sh\n# Hedge\n") === true;
   if (!own) return false;
-  const ran = await machine.run(["env", `ANTHROPIC_BASE_URL=${proxyUrl}`, "NO_PROXY=127.0.0.1", "no_proxy=127.0.0.1", "sh", launcher, "cli-proxy", "key", agent]);
+  const ran = await machine.run(["env", ...[...Object.values(configDirs), "ANTHROPIC_UNIX_SOCKET", ...loopbackProxies.claude].flatMap((name) => ["-u", name]), `ANTHROPIC_BASE_URL=${proxyUrl}`, "NO_PROXY=127.0.0.1", "no_proxy=127.0.0.1", "sh", launcher, "cli-proxy", "key", agent]);
   return ran.code === 0 && ran.stdout.trim() === key;
 };
 const brokenLauncher = `the key command runs ~/${launcherPath}, which does not hand over this Mac's key. Move any other program there away, then run get.sh again.`;

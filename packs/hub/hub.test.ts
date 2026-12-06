@@ -786,9 +786,9 @@ describe("the Own-account balancing workflow", () => {
     });
 
     test("its check runs the key command in a fixed environment that holds no setting of the person's, so the shell's own route never fails the launcher", async () => {
-      const home = routedHome(true, { ...routedClaude, env: { ...routedClaude.env, OTEL_EXPORTER_OTLP_HEADERS: "authorization=not-a-real-secret" } });
-      writeFileSync(join(home, ".local/share/hedge/engine/hedge"), `[ "$ANTHROPIC_BASE_URL" = "${proxyUrl}" ] || exit 1\n${engineWithKey}`);
-      const shell = { ANTHROPIC_BASE_URL: "https://gateway.example.com" };
+      const home = routedHome(true, { ...routedClaude, env: { ...routedClaude.env, ANTHROPIC_UNIX_SOCKET: "", OTEL_EXPORTER_OTLP_HEADERS: "authorization=not-a-real-secret" } });
+      writeFileSync(join(home, ".local/share/hedge/engine/hedge"), `[ "$ANTHROPIC_BASE_URL" = "${proxyUrl}" ] && [ -z "$ANTHROPIC_UNIX_SOCKET" ] || exit 1\n${engineWithKey}`);
+      const shell = { ANTHROPIC_BASE_URL: "https://gateway.example.com", ANTHROPIC_UNIX_SOCKET: "/tmp/socket" };
       const { machine, printed } = macProxy(home, ["claude-sonnet-5-5"]);
       const argvs: string[][] = [];
       const run = async (argv: string[]) => {
