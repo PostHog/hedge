@@ -1091,14 +1091,17 @@ describe("hedge slack-trigger manifest, check, and launch", () => {
 
   test.each(reservedEmoji)("refuses %s set to %s, which Hedge %s, so Hedge never ignores a mark the owner picked", async (key, emoji, reason) => {
     const slack = slackStub([]);
-    const stopped = new AbortController();
-    stopped.abort();
+    const running = new AbortController();
     const setting = key === "slack.emoji" ? { slackEmoji: () => `:${emoji}:` } : { slackCaptureEmoji: () => emoji };
-    const deps = commandDeps(await homeWithTokens(), { run: processes().run, slackBase: slack.base, stop: stopped.signal, ...setting });
+    const deps = commandDeps(await homeWithTokens(), { run: processes().run, slackBase: slack.base, stop: running.signal, ...setting });
     const refusal = `${key} is ${emoji}, which Hedge ${reason}, so it can't be a mark. Pick another emoji with hedge set ${key}=<name>.`;
-    await expect(slackTrigger(["check"], deps)).rejects.toThrow(refusal);
-    await expect(listen(deps)).rejects.toThrow(refusal);
-    expect(slack.calls).toEqual([]);
+    try {
+      await expect(slackTrigger(["check"], deps)).rejects.toThrow(refusal);
+      await expect(listen(deps)).rejects.toThrow(refusal);
+      expect(slack.calls).toEqual([]);
+    } finally {
+      running.abort();
+    }
   });
 
   test.each(reservedEmoji)("hedge slack-trigger check exits 1 with %s set to %s, which Hedge %s, before it reads the owner or a token", async (key, emoji, reason) => {
