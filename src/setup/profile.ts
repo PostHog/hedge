@@ -221,6 +221,7 @@ export async function existingProfile(machine: Machine, home: string, packs: Pac
 async function makeProfile(context: ProfileContext): Promise<void> {
   const { terminal, machine, home, draft } = context;
   const { gh, login, exists, name, org, team, dir, found, movable } = await lookUp(machine, home, context.packs(), draft.packs ?? [], context.current);
+  if (context.adopted) refuseLinks(dir, context.adopted);
   const create = (repo: string) => machine.exec(["gh", "repo", "create", repo, "--private", "--description", "My Hedge profile"]);
   const saved = found ? savedSettings(dir) : {};
   const owned = { ...saved, ...draft.settings }[ownerSetting];
@@ -271,7 +272,6 @@ async function makeProfile(context: ProfileContext): Promise<void> {
 
   if (!found) await checkout(machine, home, dir, profileRepo);
   const target = await saveTarget(machine, dir);
-  if (context.adopted) refuseLinks(dir, context.adopted);
   await git(machine, dir, "config", "user.name", login);
   await git(machine, dir, "config", "user.email", `${login}@users.noreply.github.com`);
   await startFiles(dir, context, same(profileRepo, team) ? org : undefined);

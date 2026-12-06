@@ -753,6 +753,19 @@ describe("hedge setup with a profile repo typed as owner/name", () => {
     expect(ownedRepos(home, "nora")).toEqual([]);
   });
 
+  test("with a devbox, offers the devbox setting the typed profile holds as the default", async () => {
+    const home = temp.make("home-");
+    await seededRepo(home, "team-org/hedge-profile", { settings: { "orchestration.digestProject": "~/code/app" }, workflows: { "pr-digest": true } });
+
+    const result = await hedgeSetup(home, [...starter, "--devbox", "node-1"], ["", "team-org/hedge-profile", "", ""], fakeMachine(home));
+
+    expect(result.code).toBe(0);
+    expect(result.output).toContain("  ✓ Reusing your repo team-org/hedge-profile");
+    expect(result.output).toContain("▶ Install Hedge on node-1");
+    expect(result.output).toContain("? Which T3 project does the PR digest run in?\nPress ↵ for ~/code/app, or type a value: ");
+    expect((await pushedAnswers(home, "team-org/hedge-profile")).settings).toEqual({ "orchestration.digestProject": "~/code/app" });
+  });
+
   test("refuses an owner/name that is not one, does not exist, is public, or is not a Hedge profile, and asks again", async () => {
     const home = temp.make("home-");
     await spawnGit(home, "init", "-q", "--bare", "-b", "main", githubRepo(home, "team-org/open"));
@@ -893,6 +906,38 @@ describe("hedge setup with a profile repo typed as owner/name", () => {
     expect(result.output).toContain("hedge: team-org/hedge-profile holds README.md as a link.");
     expect(existsSync(join(profilePath(home), "../../outside-the-profile"))).toBe(false);
     expect(await spawnGit(githubRepo(home, "team-org/hedge-profile"), "log", "--format=%s", "main")).toBe("Link the readme\nMy profile");
+  });
+
+  test("stops on a hedge.json that turns into a link before the clone, and reads nothing through it", async () => {
+    const home = temp.make("home-");
+    await seededRepo(home, "team-org/hedge-profile");
+    const outside = join(profilePath(home), "../../outside-the-profile");
+    mkdirSync(join(outside, ".."), { recursive: true });
+    writeFileSync(outside, "not a profile\n");
+    const box = fakeMachine(home);
+    const exec = box.machine.exec;
+    let linkPushed = false;
+    box.machine.exec = async (command, run) => {
+      if (!linkPushed && command.includes("clone")) {
+        linkPushed = true;
+        const work = temp.make("late-");
+        await spawnGit(work, "clone", "-q", githubRepo(home, "team-org/hedge-profile"), "clone");
+        rmSync(join(work, "clone/hedge.json"));
+        symlinkSync("../../outside-the-profile", join(work, "clone/hedge.json"));
+        await spawnGit(join(work, "clone"), "add", "-A");
+        await spawnGit(join(work, "clone"), "commit", "-q", "-m", "Link the answers");
+        await spawnGit(join(work, "clone"), "push", "-q", "origin", "main");
+      }
+      return exec(command, run);
+    };
+
+    const result = await hedgeSetup(home, starter, ["", "team-org/hedge-profile", ""], box);
+
+    expect(linkPushed).toBe(true);
+    expect(result.code).toBe(1);
+    expect(result.output).toContain("hedge: team-org/hedge-profile holds hedge.json as a link.");
+    expect(existsSync(profilePath(home))).toBe(false);
+    expect(readFileSync(outside, "utf8")).toBe("not a profile\n");
   });
 
   test("keeps the clone with setup's commits when the push fails, so the person can push it later", async () => {
