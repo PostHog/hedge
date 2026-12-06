@@ -123,7 +123,7 @@ async function startConnectionDropper() {
     dropAfterCommitOf: (tag: string) => void (armed = { tag, how: "drop" }),
     holdAnswerOf: (tag: string) => void (armed = { tag, how: "hold" }),
     async holdsAnAnswer() {
-      await new Promise((resume) => setImmediate(resume));
+      await admin`SELECT 1`;
       return holding().length > 0;
     },
     releaseAnswers() {
@@ -497,6 +497,29 @@ describe("a database that does not answer within 5 seconds", () => {
       },
     );
     expect(await hub.next()).toEqual({ type: "claimed", id: events[0]!.event_id, granted: true });
+  });
+
+  test("a claim whose insert commits after its 5 seconds keeps its mark: the same pairing's retry is granted and a newer pairing's claim is refused", async () => {
+    const one = await router();
+    const writer = await connectPairedHub(one, { ...person, generation: 1, writes: true });
+    const event = reactionAdded(person.team, person.user);
+    await one.slack.send(event);
+    await writer.hub.nextOf("event");
+    await holdMarkInserts();
+    await holdingMarkInserts(async () => {
+      writer.hub.claim(event.event_id);
+      await waitForLock();
+      one.clock.advance(5_000);
+      expect(await writer.hub.next()).toEqual({ type: "claimed", id: event.event_id, granted: false, retryable: true });
+    });
+    await until(async () => (await admin`SELECT id FROM marks`).length === 1);
+    writer.hub.claim(event.event_id);
+    expect(await writer.hub.next()).toEqual({ type: "claimed", id: event.event_id, granted: true });
+    const newer = await connectPairedHub(one, { ...person, generation: 2 });
+    expect(await newer.hub.next()).toMatchObject({ type: "event", id: event.event_id });
+    newer.hub.claim(event.event_id);
+    expect(await newer.hub.next()).toEqual({ type: "claimed", id: event.event_id, granted: false });
+    expect(await admin`SELECT id FROM marks`).toEqual([{ id: event.event_id }]);
   });
 
   test("a claim that waits on a locked table is refused as retryable to a hub that writes, and closes an older hub with 1011", async () => {
