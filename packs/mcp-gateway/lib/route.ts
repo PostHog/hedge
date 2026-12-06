@@ -41,6 +41,8 @@ export async function openRoute({ gateway, fetch, signal }: RouteReach, route: s
   };
 }
 
+const misshapen = "The MCP gateway sent an answer in a shape it does not use.";
+
 type Envelope = { result?: { content?: { text?: string }[]; isError?: boolean; structuredContent?: unknown }; error?: { message: string } };
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -50,7 +52,7 @@ function envelopeOf(body: unknown): Envelope {
     && (body.error === undefined || (isObject(body.error) && typeof body.error.message === "string"))
     && (body.result === undefined || (isObject(body.result)
       && (body.result.content === undefined || (Array.isArray(body.result.content) && body.result.content.every((part) => isObject(part) && (part.text === undefined || typeof part.text === "string"))))));
-  if (!fits) throw new Error("The MCP gateway sent an answer in a shape it does not use.");
+  if (!fits) throw new Error(misshapen);
   return body as Envelope;
 }
 
@@ -70,7 +72,8 @@ const parsed = (text: string): unknown => {
 async function jsonOf(response: Response): Promise<unknown> {
   const text = await response.text();
   if (!response.headers.get("content-type")?.includes("text/event-stream")) return parsed(text);
-  const events = text.split("\n").filter((line) => line.startsWith("data:")).map((line) => parsed(line.slice("data:".length)) as { id?: unknown });
+  const events = text.split("\n").filter((line) => line.startsWith("data:")).map((line) => parsed(line.slice("data:".length)));
+  if (!events.every(isObject)) throw new Error(misshapen);
   const answer = events.find((event) => event.id !== undefined);
   if (!answer) throw new Error("The MCP gateway ended its answer early.");
   return answer;

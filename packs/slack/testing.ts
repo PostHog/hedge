@@ -155,7 +155,7 @@ const timeOf = (ts: string) => {
 const quoted = (text: string) => text.split("\n").map((line) => (line ? `> ${line}` : ">")).join("\n");
 const cursorOf = (ts: string) => btoa(`next_ts:${ts.replace(".", "")}`);
 const byTs = (a: SlackPost, b: SlackPost) => Number(a.ts) - Number(b.ts);
-const failure = (text: string) => ({ content: [{ type: "text", text }], isError: true });
+const failure = (text: string, structuredContent?: unknown) => ({ content: [{ type: "text", text }], isError: true, ...(structuredContent === undefined ? {} : { structuredContent }) });
 const channelNotFound = "execution_failed: channel_not_found\n\nThe channel could not be found. It may not exist, may be in a different workspace than your app is installed on, or your app may lack permission to access it. Verify the channel ID is correct and belongs to a workspace where your app is installed. Do not retry with the same channel ID unless the underlying issue is resolved.";
 const answer = (text: unknown) => ({ content: [{ type: "text", text: JSON.stringify(text) }] });
 
@@ -256,7 +256,7 @@ export function slackWorkspace() {
 
 export type SlackWorkspace = ReturnType<typeof slackWorkspace>;
 export type SlackGateway = ReturnType<typeof startSlackGateway>;
-type Fault = { tool: string; text?: string; status?: number; raw?: string; times: number };
+type Fault = { tool: string; text?: string; structured?: unknown; status?: number; raw?: string; stream?: true; times: number };
 
 export function startSlackGateway(workspace = slackWorkspace()) {
   const key = "gateway-key";
@@ -300,8 +300,8 @@ export function startSlackGateway(workspace = slackWorkspace()) {
       if (fault) {
         fault.times--;
         if (fault.status) return new Response(null, { status: fault.status });
-        if (fault.raw !== undefined) return new Response(fault.raw, { headers: { "content-type": "application/json" } });
-        return sse(body.id, failure(fault.text!));
+        if (fault.raw !== undefined) return fault.stream ? new Response(`event: message\ndata: ${fault.raw}\n\n`, { headers: { "content-type": "text/event-stream" } }) : new Response(fault.raw, { headers: { "content-type": "application/json" } });
+        return sse(body.id, failure(fault.text!, fault.structured));
       }
       if (!body.params!.name.startsWith("slack-")) return sse(body.id, failure(`Tool not found: ${body.params!.name}`));
       return sse(body.id, workspace.answer(tool, args));
@@ -311,9 +311,9 @@ export function startSlackGateway(workspace = slackWorkspace()) {
   return {
     url, key, workspace, calls,
     open: () => openRoute({ gateway: { url, credential: key }, fetch: (input, init) => fetch(input, init) }, "slack", "hedge-mention-pager"),
-    fail: (tool: string, text: string, times = 1) => void faults.push({ tool, text, times }),
+    fail: (tool: string, text: string, times = 1, structured?: unknown) => void faults.push({ tool, text, times, structured }),
     failHttp: (status: number, times = 1) => void faults.push({ tool: "*", status, times }),
-    garble: (raw: string, times = 1) => void faults.push({ tool: "*", raw, times }),
+    garble: (raw: string, times = 1, stream?: true) => void faults.push({ tool: "*", raw, times, ...(stream ? { stream } : {}) }),
     heal: () => void faults.splice(0),
     during: (hook: (typeof hooks)[number]) => void hooks.push(hook),
     searches: () => calls.filter((call) => call.tool === "slack_search_public_and_private").map((call) => call.args),

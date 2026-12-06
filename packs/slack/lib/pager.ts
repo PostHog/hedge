@@ -86,7 +86,7 @@ const slackCode = (error: unknown) => /^slack (\w+): (?:execution_failed: )?([a-
 const gone = new Set(["channel_not_found", "not_in_channel", "thread_not_found", "message_not_found", "is_archived"]);
 const signInOf = (error: unknown) => (error as { signIn?: string } | undefined)?.signIn ?? signInCode(messageOf(error));
 const fromSlack = (error: unknown) => error instanceof SearchFailure || (error as Error)?.name === "TimeoutError" || /^(Cannot reach the MCP gateway|The MCP gateway|slack \w+:) /.test(messageOf(error));
-const countsAsOutage = (error: unknown) => fromSlack(error) && !gone.has(slackCode(error)?.[2] ?? "");
+const countsAsOutage = (error: unknown) => !!signInOf(error) || (fromSlack(error) && !gone.has(slackCode(error)?.[2] ?? ""));
 const worstOf = (errors: unknown[]) => errors.find(signInOf) ?? errors.find(countsAsOutage) ?? errors[0];
 
 function reasonOf(error: unknown): string {
@@ -212,9 +212,9 @@ export function mentionPager(deps: PagerDeps): Pager {
   async function ownerAnswer(slack: SlackReads, mention: Tracked): Promise<number | undefined> {
     const posted = (messages: Said[]) => messages.filter((message) => message.user === deps.ownerId).map((message) => message.ts);
     const reads = [
-      () => slack.thread(mention.channel, mention.threadTs ?? mention.ts).then(posted),
-      () => slack.channel(mention.channel, mention.ts, String(deps.now() / 1000 + readsLast), { most: 1 }).then((read) => posted(read.messages)),
       () => slack.postedBy(deps.ownerId, mention.channel, Math.floor(Number(mention.ts))),
+      () => slack.channel(mention.channel, mention.ts, String(deps.now() / 1000 + readsLast), { most: 1 }).then((read) => posted(read.messages)),
+      () => slack.thread(mention.channel, mention.threadTs ?? mention.ts).then(posted),
     ];
     const settled: Array<{ ok: string[] } | { error: unknown }> = [];
     for (const read of reads) settled.push(await read().then((ok) => ({ ok }), (error: unknown) => ({ error })));
@@ -249,6 +249,11 @@ export function mentionPager(deps: PagerDeps): Pager {
     mention.author ??= await names.of(slack, mention.user);
     mention.permalink ??= permalinkOf(mention);
     change(mention, { author: mention.author, permalink: mention.permalink });
+    if (mention.channelName === mention.channel && !mention.pageTried) {
+      const { label } = await slack.channel(mention.channel, mention.ts, String(Math.ceil(deps.now() / 1000)), { limit: 1, most: 1 });
+      if (label?.startsWith("#")) change(mention, { channelName: (mention.channelName = label.slice(1)) });
+      if (ignored(mention.channel, mention.channelName)) return record({ kind: "ignored", ...about(mention) }), "finished";
+    }
     const posted = await ownerAnswer(slack, mention);
     if (posted !== undefined) answered(mention, posted);
     if (mention.paged || posted !== undefined) return posted === undefined ? "next" : "finished";

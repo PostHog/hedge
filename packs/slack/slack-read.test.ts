@@ -288,16 +288,22 @@ test("the search tracks nothing when a later page fails", async () => {
   expect(tracked).toEqual([]);
 });
 
-test("the search tracks no mention from the public search while the private search fails", async () => {
+test("a public mention waits while the private search fails, and is tracked once it works", async () => {
   const failing = new Error("slack slack_search_public_and_private: execution_failed: ratelimited");
-  const tracked: string[] = [];
+  let privateWorks = false;
   const slack = {
     ready: async () => undefined,
     call: async (_: string, args: Record<string, unknown>) => {
-      if (args.channel_types === "public_channel") return { text: recordedText("search-private").content[0]!.text };
-      throw failing;
+      if (args.channel_types === "public_channel") return { text: recordedText(args.cursor ? "search-public-page-2" : "search-public-page-1").content[0]!.text };
+      if (!privateWorks) throw failing;
+      return { text: recordedText("search-empty").content[0]!.text };
     },
   };
-  expect(await searchAt(1_795_514_400_000, tracked).poll(slack).catch((error) => error)).toBe(failing);
+  const stateDir = temp.make("search-");
+  const tracked: string[] = [];
+  expect(await searchAt(1_795_514_400_000, tracked, stateDir).poll(slack).catch((error) => error)).toBe(failing);
   expect(tracked).toEqual([]);
+  privateWorks = true;
+  await searchAt(1_795_514_520_000, tracked, stateDir).poll(slack);
+  expect(tracked).toEqual(["1795513920.001100", "1795513800.001200", "1795513650.001300"]);
 });

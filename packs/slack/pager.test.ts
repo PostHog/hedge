@@ -637,7 +637,6 @@ test("keeps a page open until its withdrawal goes through, also after the last c
   await run.checkAt(message, 90);
   expect(run.pages().map((event) => event.status)).toEqual(["firing"]);
   await run.checkAt(message, 91);
-  console.log("DBG", JSON.stringify(run.log().slice(-4)), run.logs.slice(-3));
   expect(run.pages().map((event) => event.status)).toEqual(["firing", "resolved"]);
   await run.checkAt(message, 95);
   expect(run.pages()).toHaveLength(2);
@@ -718,7 +717,6 @@ test("an answer that arrives while the page is sent withdraws the page at the ne
   await run.checkAt(message, 5);
   expect(run.pages().map((event) => event.status)).toEqual(["firing"]);
   await run.checkAt(message, 7);
-  console.log("DBG", JSON.stringify(run.log().slice(-4)), run.logs.slice(-3));
   expect(run.pages().map((event) => event.status)).toEqual(["firing", "resolved"]);
 });
 
@@ -740,7 +738,6 @@ test("while a page is open, Slack is read every 2 minutes, also outside the pagi
   await run.ownerPosts("C1", { thread_ts: message.ts });
   run.clock.now += minute;
   await run.pager.check();
-  console.log("DBG", JSON.stringify(run.log().slice(-4)), run.logs.slice(-3));
   expect(run.pages().map((event) => event.status)).toEqual(["firing", "resolved"]);
 });
 
@@ -754,7 +751,6 @@ test("an answer after the last checkpoint withdraws the page, also after a resta
   run.slack.post("C1", ownerId, "sorry, was offline", { thread_ts: message.ts });
   run.restart();
   await run.checkAt(message, 125);
-  console.log("DBG", JSON.stringify(run.log().slice(-4)), run.logs.slice(-3));
   expect(run.pages().map((event) => event.status)).toEqual(["firing", "resolved"]);
 });
 
@@ -1030,9 +1026,9 @@ test("a mention the public search finds waits until the private search works too
   expect(run.pages()).toMatchObject([{ title: "Sam Example needs you in a private conversation", description: expect.not.stringContaining("checkout is down") }]);
 });
 
-test("a gateway answer in a shape it does not use is said without its text, and counts toward the outage", async () => {
+test.each([["a JSON answer", undefined], ["an event-stream frame", true]] as const)("%s in a shape the gateway does not use is said without its text, and counts toward the outage", async (_, stream) => {
   const run = await pagerAt(tuesday);
-  run.slack.gateway.garble("null", 12);
+  run.slack.gateway.garble("null", 12, stream);
   await run.every(2, 12);
   expect(run.log()[0]).toMatchObject({ kind: "search-failed", error: "The MCP gateway sent an answer in a shape it does not use." });
   expect(run.kinds()).toContain("outage");
@@ -1050,4 +1046,44 @@ test("an answer one read finds withdraws the page, and a lost sign-in on the oth
   await run.every(2, 1);
   expect(run.pages().map((event) => event.status)).toEqual(["firing", "resolved"]);
   expect(run.kinds().filter((kind) => ["answered", "resolved", "sign-in-lost"].includes(kind))).toEqual(["answered", "resolved", "sign-in-lost"]);
+});
+
+test.each([
+  ["an ignored name stops it before Haiku", "C9", 0, []],
+  ["its name reaches the page", "C1", 3, [{ title: "Sam Example needs you in #team-checkout" }]],
+] as const)("a mention tracked before this change under its channel ID learns the channel's name at its checkpoint: %s", async (_, channel, calls, pages) => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention(channel);
+  mkdirSync(run.stateDir, { recursive: true });
+  writeFileSync(join(run.stateDir, "mention-pager.json"), JSON.stringify({ mentions: { [`${channel}:${message.ts}`]: { channel, ts: message.ts, user: sam, channelName: channel, done: [] } }, lastPage: {} }));
+  run.haiku.answers("page", "page", "page");
+  await run.checkAt(message, 5);
+  expect([run.haiku.calls(), run.pages()]).toMatchObject([calls, pages]);
+  expect(run.pages()).toHaveLength(pages.length);
+});
+
+test("an owner reply in the thread that the search has not indexed while it runs still stops the page", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1");
+  run.haiku.answers("page", "page", "page");
+  let posted = false;
+  run.slack.during((tool, args) => {
+    if (tool !== "slack_search_public_and_private" || !String(args.filters ?? args.query ?? "").includes("from:") || run.haiku.calls() === 0 || posted) return;
+    posted = true;
+    run.clock.now += 1_000;
+    void run.ownerPosts("C1", { thread_ts: message.ts, unindexed: true });
+  });
+  await run.checkAt(message, 5);
+  expect([posted, run.pages()]).toEqual([true, []]);
+});
+
+test("a lost sign-in in the structured answer of an error about a missing conversation is still said", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1");
+  run.haiku.answers("page", "page", "page");
+  await run.checkAt(message, 5);
+  run.clock.now = tuesday + 12 * 60 * minute;
+  run.slack.gateway.fail("*", "execution_failed: channel_not_found", 12, { error: "invalid_auth" });
+  await run.every(2, 1);
+  expect(run.kinds()).toContain("sign-in-lost");
 });
