@@ -1,0 +1,195 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { git, tempDirs } from "../testing/git.ts";
+import { inspectStaticSource, repoHash, type SourceFile } from "./source-policy.ts";
+import { diffSourceFiles, materializeVerifiedSource, quarantinedFetch, verifiedManifestPath, verifiedSourceDir, verifyMaterializedSource, type QuarantinedSource, type QuarantineResult } from "./source-stage.ts";
+
+const temp = tempDirs();
+afterEach(() => temp.cleanup());
+
+const encode = (text: string) => new TextEncoder().encode(text);
+const sha = "a".repeat(40);
+const repoKey = "github:example/tools";
+
+type Served = { url: string; env: Record<string, string | undefined>; work: string };
+
+function served(files: Record<string, string>, { executable = [] as string[], links = {} as Record<string, string> } = {}): Served {
+  const root = temp.make();
+  const work = join(root, "work");
+  mkdirSync(work);
+  git(work, "init", "-q", "-b", "main");
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(work, path)), { recursive: true });
+    writeFileSync(join(work, path), content);
+  }
+  for (const path of executable) chmodSync(join(work, path), 0o755);
+  for (const [path, target] of Object.entries(links)) symlinkSync(target, join(work, path));
+  git(work, "add", "-A");
+  git(work, "commit", "-q", "-m", "source");
+  const user = "git";
+  git(root, "clone", "-q", "--bare", work, join(root, "github.com", user, "example/tools.git"));
+  const ssh = join(root, "ssh");
+  writeFileSync(ssh, `#!/bin/sh\ncase "$1" in *@github.com) ;; *) exit 255;; esac\ncd "${join(root, "github.com")}/\${1%@*}" || exit 128\nexec sh -c "git \${2#git-}"\n`, { mode: 0o755 });
+  return { url: `${user}@github.com:example/tools.git`, env: { PATH: process.env.PATH, HOME: root, GIT_SSH_COMMAND: ssh, GIT_SSH_VARIANT: "simple" }, work };
+}
+
+function fetched(result: QuarantineResult): QuarantinedSource {
+  if (result.outcome !== "fetched") throw new Error(`not fetched: ${JSON.stringify(result)}`);
+  return result;
+}
+
+const file = (path: string, content: string, mode: SourceFile["mode"] = "100644"): SourceFile => ({ path, mode, bytes: encode(content) });
+const tree = [file("skills/jot/SKILL.md", "---\nname: jot\ndescription: A skill.\n---\n"), file("skills/jot/run.sh", "echo hi\n", "100755"), file("README.md", "# Tools\n")];
+
+describe("quarantined fetch", () => {
+  test("fetches the default branch tip into a private bare repository and reads raw bytes and modes", async () => {
+    const source = served({ "skills/jot/SKILL.md": "---\nname: jot\ndescription: A skill.\n---\n", "skills/jot/run.sh": "echo hi\r\n", "README.md": "# Tools\n" }, { executable: ["skills/jot/run.sh"] });
+    const quarantine = temp.make();
+    const result = fetched(await quarantinedFetch(source.url, undefined, quarantine, { env: source.env }));
+    expect(result.commitSha).toBe(git(source.work, "rev-parse", "HEAD"));
+    expect(result.repoKey).toBe(repoKey);
+    expect(statSync(result.bareDir).mode & 0o777).toBe(0o700);
+    expect(result.entries.map((entry) => [entry.path, entry.mode, new TextDecoder().decode(entry.bytes)])).toEqual([
+      ["README.md", "100644", "# Tools\n"],
+      ["skills/jot/SKILL.md", "100644", "---\nname: jot\ndescription: A skill.\n---\n"],
+      ["skills/jot/run.sh", "100755", "echo hi\r\n"],
+    ]);
+    expect(inspectStaticSource(result.entries).outcome).toBe("ok");
+    await result.cleanup();
+    expect(readdirSync(quarantine)).toEqual([]);
+  });
+
+  test("a full SHA is fetched as given and a branch name resolves to its commit", async () => {
+    const source = served({ "skills/jot/SKILL.md": "x\n" });
+    const head = git(source.work, "rev-parse", "HEAD");
+    expect(fetched(await quarantinedFetch(source.url, head.toUpperCase(), temp.make(), { env: source.env })).commitSha).toBe(head);
+    expect(fetched(await quarantinedFetch(source.url, "main", temp.make(), { env: source.env })).commitSha).toBe(head);
+    expect(await quarantinedFetch(source.url, "nope", temp.make(), { env: source.env })).toMatchObject({ outcome: "failed", error: expect.stringContaining("nope") });
+  });
+
+  test("a tree with a link is refused before any blob is read, and nothing stays behind", async () => {
+    const source = served({ "skills/jot/SKILL.md": "x\n" }, { links: { "skills/jot/key": "/etc/hostname" } });
+    const quarantine = temp.make();
+    const result = await quarantinedFetch(source.url, undefined, quarantine, { env: source.env });
+    expect(result).toMatchObject({ outcome: "refused", reasons: [expect.stringContaining("120000")] });
+    expect(readdirSync(quarantine)).toEqual([]);
+  });
+
+  test("file URLs, local paths, and option-shaped refs are refused without running git", async () => {
+    const quarantine = join(temp.make(), "never");
+    for (const [repo, ref] of [["file:///tmp/tools", undefined], ["/tmp/tools", undefined], ["-uowner/repo", undefined], ["owner/repo", "--upload-pack=touch"], ["owner/repo", "a..b"]] as const) {
+      expect((await quarantinedFetch(repo, ref, quarantine)).outcome).toBe("refused");
+    }
+    expect(existsSync(quarantine)).toBe(false);
+  });
+
+  test("git config and templates from the caller's environment do not reach the fetch", async () => {
+    const source = served({ "skills/jot/SKILL.md": "x\n" });
+    const head = git(source.work, "rev-parse", "HEAD");
+    git(source.work, "commit", "-q", "--allow-empty", "-m", "decoy");
+    git(source.work, "clone", "-q", "--bare", source.work, join(source.work, "../github.com/git/example/decoy.git"));
+    const decoy = source.url.replace("tools", "decoy");
+    const templates = temp.make();
+    const marker = join(templates, "ran");
+    mkdirSync(join(templates, "hooks"));
+    writeFileSync(join(templates, "hooks/reference-transaction"), `#!/bin/sh\ntouch ${marker}\n`, { mode: 0o755 });
+    const env = { ...source.env, GIT_TEMPLATE_DIR: templates, GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: `url.${decoy}.insteadOf`, GIT_CONFIG_VALUE_0: source.url };
+    expect(fetched(await quarantinedFetch(source.url, undefined, temp.make(), { env })).commitSha).toBe(head);
+    expect(existsSync(marker)).toBe(false);
+  });
+});
+
+describe("verified commit directories", () => {
+  function setup() {
+    const home = temp.make();
+    return { home, cache: join(home, ".local/share/hedge/sources") };
+  }
+
+  test("a commit is written once into its own directory with exact modes and a private manifest", async () => {
+    const { home, cache } = setup();
+    const dir = await materializeVerifiedSource(home, cache, repoKey, sha.toUpperCase(), tree);
+    expect(dir).toBe(join(cache, ".verified", repoHash(repoKey), sha));
+    expect(verifiedSourceDir(cache, repoKey, sha)).toBe(dir);
+    expect(readFileSync(join(dir, "skills/jot/run.sh"), "utf8")).toBe("echo hi\n");
+    expect(statSync(join(dir, "skills/jot/run.sh")).mode & 0o777).toBe(0o755);
+    expect(statSync(join(dir, "README.md")).mode & 0o777).toBe(0o644);
+    expect(statSync(verifiedManifestPath(cache, repoKey, sha)).mode & 0o777).toBe(0o600);
+    expect(readdirSync(dirname(dir)).sort()).toEqual([sha, `${sha}.manifest.json`]);
+    expect(await verifyMaterializedSource(home, cache, repoKey, sha)).toEqual({ ok: true, dir });
+  });
+
+  test("an existing verified commit is kept as it is", async () => {
+    const { home, cache } = setup();
+    const dir = await materializeVerifiedSource(home, cache, repoKey, sha, tree);
+    const inode = statSync(dir).ino;
+    expect(await materializeVerifiedSource(home, cache, repoKey, sha, [file("README.md", "# Other\n")])).toBe(dir);
+    expect(statSync(dir).ino).toBe(inode);
+    expect(readFileSync(join(dir, "README.md"), "utf8")).toBe("# Tools\n");
+  });
+
+  test("an unsafe tree or a linked parent folder is never written", async () => {
+    const { home, cache } = setup();
+    await expect(materializeVerifiedSource(home, cache, repoKey, sha, [file("../escape.md", "x")])).rejects.toThrow("normalized");
+    await expect(materializeVerifiedSource(home, cache, repoKey, "main", tree)).rejects.toThrow("commit SHA");
+    const elsewhere = temp.make();
+    mkdirSync(join(home, ".local/share/hedge"), { recursive: true });
+    symlinkSync(elsewhere, cache);
+    await expect(materializeVerifiedSource(home, cache, repoKey, sha, tree)).rejects.toThrow("real directory");
+    expect(readdirSync(elsewhere)).toEqual([]);
+  });
+
+  describe("tampering is caught on every load", () => {
+    const tamperings: Array<[string, (dir: string) => void, string]> = [
+      ["a changed byte", (dir) => writeFileSync(join(dir, "README.md"), "# Tooks\n"), "README.md differs"],
+      ["a flipped executable bit", (dir) => chmodSync(join(dir, "skills/jot/run.sh"), 0o644), "executable bit"],
+      ["an added file", (dir) => writeFileSync(join(dir, "skills/jot/extra.md"), "x"), "skills/jot/extra.md"],
+      ["a missing file", (dir) => rmSync(join(dir, "README.md")), "README.md is missing"],
+      ["a file replaced by a link", (dir) => {
+        rmSync(join(dir, "README.md"));
+        symlinkSync("/etc/hostname", join(dir, "README.md"));
+      }, "symbolic link"],
+    ];
+    for (const [name, tamper, reason] of tamperings) {
+      test(name, async () => {
+        const { home, cache } = setup();
+        const dir = await materializeVerifiedSource(home, cache, repoKey, sha, tree);
+        tamper(dir);
+        expect(await verifyMaterializedSource(home, cache, repoKey, sha)).toEqual({ ok: false, reason: expect.stringContaining(reason) });
+        await expect(materializeVerifiedSource(home, cache, repoKey, sha, tree)).rejects.toThrow(reason);
+      });
+    }
+
+    test("a linked parent folder", async () => {
+      const { home, cache } = setup();
+      await materializeVerifiedSource(home, cache, repoKey, sha, tree);
+      const moved = join(temp.make(), "verified");
+      renameSync(join(cache, ".verified"), moved);
+      symlinkSync(moved, join(cache, ".verified"));
+      expect(lstatSync(join(cache, ".verified")).isSymbolicLink()).toBe(true);
+      expect(await verifyMaterializedSource(home, cache, repoKey, sha)).toEqual({ ok: false, reason: expect.stringContaining("real directory") });
+    });
+
+    test("a missing commit directory", async () => {
+      const { home, cache } = setup();
+      expect(await verifyMaterializedSource(home, cache, repoKey, sha)).toEqual({ ok: false, reason: expect.stringContaining("missing") });
+    });
+  });
+});
+
+describe("source diffs", () => {
+  test("lists added, removed, mode, and line changes in path order with hidden characters shown", () => {
+    const before = [file("a.md", "one\ntwo\nthree\n"), file("gone.md", "x"), file("run.sh", "echo\n"), file("same.md", "s")];
+    const after = [file("a.md", "one\n2\nthree\nfour‮\n"), file("new.md", "y"), file("run.sh", "echo\n", "100755"), file("same.md", "s")];
+    expect(diffSourceFiles(before, after)).toBe(["changed a.md", "  -two", "  +2", "  +four<U+202E>", "removed gone.md", "added new.md", "mode run.sh 100644 -> 100755"].join("\n"));
+    expect(diffSourceFiles(after, after)).toBe("");
+  });
+
+  test("a binary change has no line diff and a long diff is cut with a count", () => {
+    expect(diffSourceFiles([{ path: "a.png", mode: "100644", bytes: new Uint8Array([0x89, 0xff]) }], [{ path: "a.png", mode: "100644", bytes: new Uint8Array([0x89, 0xfe]) }])).toBe("changed a.png (no line diff)");
+    const lines = Array.from({ length: 2500 }, (_, index) => `line ${index}`).join("\n");
+    const diff = diffSourceFiles([file("a.md", "")], [file("a.md", lines)]).split("\n");
+    expect(diff).toHaveLength(2001);
+    expect(diff.at(-1)).toBe("... 502 more lines");
+  });
+});
