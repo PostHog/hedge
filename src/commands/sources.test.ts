@@ -386,6 +386,7 @@ describe("hedge packs --source", () => {
 describe("--source", () => {
   test("reads the name, the repo in each form, and the ref after the last @", () => {
     expect(parseSourceFlag("acme=acme/packs")).toEqual({ name: "acme", repo: "acme/packs" });
+    expect(parseSourceFlag("acme=acme/.github@v1")).toEqual({ name: "acme", repo: "acme/.github", ref: "v1" });
     expect(parseSourceFlag("acme=acme/packs@feature/x")).toEqual({ name: "acme", repo: "acme/packs", ref: "feature/x" });
     expect(parseSourceFlag("acme=https://github.com/acme/packs.git@v2")).toEqual({ name: "acme", repo: "https://github.com/acme/packs.git", ref: "v2" });
     expect(parseSourceFlag("acme=git@github.com:acme/packs.git")).toEqual({ name: "acme", repo: "git@github.com:acme/packs.git" });

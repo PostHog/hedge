@@ -18,7 +18,7 @@ export type StagedSources = {
 const host = String.raw`\w[\w.-]*`;
 const repoPath = String.raw`[\w.~/][\w.~/-]*`;
 const repoForms = [
-  new RegExp(String.raw`^\w[\w.-]*/\w[\w.-]*$`),
+  new RegExp(String.raw`^\w[\w.-]*/[\w.][\w.-]*$`),
   new RegExp(String.raw`^https://${host}(?::\d+)?/${repoPath}$`),
   new RegExp(String.raw`^ssh://(?:${host}@)?${host}(?::\d+)?/${repoPath}$`),
   new RegExp(String.raw`^${host}@${host}:${repoPath}$`),
