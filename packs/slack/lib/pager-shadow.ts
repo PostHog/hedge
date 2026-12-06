@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { writePrivateFile } from "../../../src/files/private.ts";
 import { SearchFailure, searchMentions, type Found, type SlackMcp } from "./pager-search.ts";
 
-export type SocketMention = { channel: string; channelName: string; ts: string; private?: true };
+export type SocketMention = { channel: string; ts: string; private?: true };
 export type ShadowDeps = {
   ownerId: string; ignoredUsers: string[]; stateDir: string; slackMcp: SlackMcp; now: () => number; log: (line: string) => void; keptFor: number;
   polling: (now: number) => boolean; ignored: (found: Found) => boolean; record: (entry: Record<string, unknown>) => void;
@@ -35,12 +35,8 @@ export function mentionShadow(deps: ShadowDeps) {
     const kept = Math.max(after, (deps.now() - deps.keptFor) / 1000);
     const within = (ts: string) => Number(ts) >= kept && Number(ts) < until;
     const keyOf = (mention: { channel: string; ts: string }) => `${mention.channel}:${mention.ts}`;
-    const left = new Set(searched.filter(deps.ignored).map((found) => found.channel));
-    const named = new Set(searched.filter((found) => found.label).map((found) => found.channel));
-    const searchedKeys = new Set(searched.map(keyOf));
-    const comparable = (mention: SocketMention) => mention.channelName !== mention.channel || named.has(mention.channel) || searchedKeys.has(keyOf(mention));
-    const fromSearch = new Map(searched.filter((found) => within(found.ts) && !left.has(found.channel)).map((found) => [keyOf(found), found.private]));
-    const fromSocket = new Map(socket.filter((mention) => within(mention.ts) && !left.has(mention.channel) && comparable(mention)).map((mention) => [keyOf(mention), !!mention.private]));
+    const fromSearch = new Map(searched.filter((found) => within(found.ts) && !deps.ignored(found)).map((found) => [keyOf(found), found.private]));
+    const fromSocket = new Map(socket.filter((mention) => within(mention.ts)).map((mention) => [keyOf(mention), !!mention.private]));
     const counts = {
       socket: fromSocket.size,
       search: fromSearch.size,

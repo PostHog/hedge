@@ -878,15 +878,6 @@ test("leaves the mentions in ignored channels and from ignored people out of the
   expect(shadows(run)).toMatchObject([{ socket: 1, search: 1, missedBySearch: 0, extraInSearch: 0 }]);
 });
 
-test("a mention Socket Mode kept before it knew its channel's name is left out once the search names that channel as ignored", async () => {
-  const gateway = fakeSlackGateway();
-  const run = await pagerAt(tuesday, { gateway, channels: searchChannels, changed: { ignoredChannels: ["team-checkout"] } });
-  run.slack.infoFailsOnce("C0CHECKOUT");
-  await socketSaw(run, "C0CHECKOUT", "1795513920.001100");
-  await run.pager.check();
-  expect(shadows(run)).toMatchObject([{ socket: 0, missedBySearch: 0 }]);
-});
-
 test.each([
   ["a result under a heading it does not know", "### Result 2 of 3", "### Hit 2 of 3"],
   ["a result without its heading", "### Result 3 of 3\\\\n", ""],
@@ -927,17 +918,6 @@ test("a group DM both sources saw matches even when neither can name it", async 
   expect(shadows(run)).toMatchObject([{ socket: 1, missedBySearch: 0, extraInSearch: 5, visibilityMismatch: 0 }]);
 });
 
-test("a Socket Mode mention in a channel neither Slack nor the search can name is left out as uncomparable", async () => {
-  const gateway = fakeSlackGateway();
-  gateway.answers[publicTypes] = [recorded("search-empty")];
-  gateway.answers[privateTypes] = [recorded("search-empty")];
-  const run = await pagerAt(tuesday, { gateway, channels: searchChannels, changed: { ignoredChannels: ["team-unnamed"] } });
-  await socketSaw(run, "C0UNNAMED", "1795513850.000100");
-  await socketSaw(run, "D0DASHDM", "1795513860.000100", "im");
-  await run.pager.check();
-  expect(shadows(run)).toMatchObject([{ socket: 1, missedBySearch: 1 }]);
-});
-
 test("a catch-up search reaches into the second where Socket Mode's mentions start", async () => {
   const gateway = fakeSlackGateway();
   const run = await pagerAt(1795513920000.5 + 3 * 86_400_000, { gateway, channels: searchChannels });
@@ -962,15 +942,6 @@ test("a Socket Mode mention in a channel the pager has since named as ignored is
   run.clock.now += 2 * minute;
   await run.pager.check();
   expect([run.kinds().includes("ignored"), shadows(run)]).toMatchObject([true, [{ socket: 0, missedBySearch: 0 }]]);
-});
-
-test("a Socket Mode mention in a channel where the search names another mention as ignored is left out", async () => {
-  const gateway = fakeSlackGateway();
-  const run = await pagerAt(tuesday, { gateway, channels: searchChannels, changed: { ignoredChannels: ["team-checkout"] } });
-  run.slack.infoFailsOnce("C0CHECKOUT");
-  await socketSaw(run, "C0CHECKOUT", "1795513850.000100");
-  await run.pager.check();
-  expect(shadows(run)).toMatchObject([{ socket: 0, missedBySearch: 0 }]);
 });
 
 test("after a gap longer than Socket Mode keeps its mentions, the search starts where Socket Mode's mentions start", async () => {
