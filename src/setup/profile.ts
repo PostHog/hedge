@@ -31,6 +31,7 @@ export type ProfileContext = {
   draft: Draft;
   defaultPlan: AiPlan;
   current?: string;
+  adopted?: string;
   packs(): PackManifest[];
   answer(fields: Draft): Promise<void>;
   /** Called once hedge.json holds every answer and is pushed: the draft is no longer needed. */
@@ -82,8 +83,8 @@ function github(machine: Machine) {
   const holdsProfile = async (repo: string) => {
     for (const name of [profileFileName, legacyProfileFileName]) {
       const file = await machine.exec(["gh", "api", `repos/${repo}/contents/${name}`, "--jq", ".type"]);
-      if (file.code === 0) return true;
-      if (!file.output.includes("HTTP 404")) throw new Error(`could not look up ${repo}: ${lastLine(file.output)}`);
+      if (file.code === 0 && file.output.trim() === "file") return true;
+      if (file.code !== 0 && !file.output.includes("HTTP 404") && !file.output.includes("expected an object")) throw new Error(`could not look up ${repo}: ${lastLine(file.output)}`);
     }
     return false;
   };
@@ -270,6 +271,7 @@ async function makeProfile(context: ProfileContext): Promise<void> {
 
   if (!found) await checkout(machine, home, dir, profileRepo);
   const target = await saveTarget(machine, dir);
+  if (context.adopted) refuseLinks(dir, context.adopted);
   await git(machine, dir, "config", "user.name", login);
   await git(machine, dir, "config", "user.email", `${login}@users.noreply.github.com`);
   await startFiles(dir, context, same(profileRepo, team) ? org : undefined);
@@ -296,19 +298,26 @@ async function makeProfile(context: ProfileContext): Promise<void> {
 
 async function adoptProfile(context: ProfileContext, repo: string, dir: string): Promise<void> {
   const fresh = !existsSync(dir);
+  const head = async () => (await context.machine.exec(["git", "-C", dir, "rev-parse", "-q", "--verify", "HEAD"])).output.trim();
+  let cloned = "";
   try {
     await checkout(context.machine, context.home, dir, repo);
-    const linked = [profileFileName, legacyProfileFileName, ...startFileNames].find((name) => lstatSync(join(dir, name), { throwIfNoEntry: false })?.isSymbolicLink());
-    if (linked) throw new Error(`${repo} holds ${linked} as a link. Hedge writes that file, so it takes no link there. Replace the link with a file, then run hedge setup again.`);
+    cloned = await head();
+    refuseLinks(dir, repo);
     const kept = await loadProfile(dir);
     const { draft } = context;
     const sources = draft.sources && [...kept.sources, ...draft.sources.filter((ref) => !kept.sources.some((source) => source.name === ref.name))];
-    Object.assign(draft, { packs: [...new Set([...kept.packs, ...(draft.packs ?? [])])], workflows: { ...kept.workflows, ...draft.workflows }, ...(sources ? { sources } : {}) });
-    await makeProfile({ ...context, current: dir });
+    Object.assign(draft, { packs: kept.packs, workflows: kept.workflows, settings: { ...kept.settings, ...draft.settings }, ...(sources ? { sources } : {}) });
+    await makeProfile({ ...context, current: dir, adopted: repo });
   } catch (error) {
-    if (fresh) await rm(dir, { recursive: true, force: true });
+    if (fresh && (!existsSync(dir) || (await head()) === cloned)) await rm(dir, { recursive: true, force: true });
     throw error;
   }
+}
+
+function refuseLinks(dir: string, repo: string) {
+  const linked = [profileFileName, legacyProfileFileName, ...startFileNames].find((name) => lstatSync(join(dir, name), { throwIfNoEntry: false })?.isSymbolicLink());
+  if (linked) throw new Error(`${repo} holds ${linked} as a link. Hedge writes that file, so it takes no link there. Replace the link with a file, then run hedge setup again.`);
 }
 
 export async function saveSettings(machine: Machine, dir: string, settings: Record<string, SettingValue>) {
@@ -427,7 +436,7 @@ async function confirm({ terminal, nonInteractive }: ProfileContext, proposed: s
   const show = () => {
     const missing = [...(profile ? [profile] : []), ...others].filter((repo, index, all) => all.findIndex((item) => same(item, repo)) === index);
     if (existing) {
-      terminal.print(`  Hedge uses ${profile}, which exists already, and adds your answers to it.`);
+      terminal.print(`  Hedge uses ${profile}, which exists already. It keeps its packs and workflows, and takes your other answers. Change its packs later with hedge packs.`);
       return;
     }
     if (!missing.length && shareOrg) {
@@ -447,9 +456,10 @@ async function confirm({ terminal, nonInteractive }: ProfileContext, proposed: s
     }
     if (!proposed) continue;
     if (reply.includes("/")) {
-      const seen = isOwnerAndName(reply) ? await visibility(reply) : undefined;
+      const outside = ownAccountOnly && !same(owner(reply), owner(proposed));
+      const seen = isOwnerAndName(reply) && !outside ? await visibility(reply) : undefined;
       if (!isOwnerAndName(reply)) terminal.print("  Type owner/name: a GitHub owner of letters, digits and single dashes, then a repo name of letters, digits, -, _ and dots.");
-      else if (ownAccountOnly && !same(owner(reply), owner(proposed))) terminal.print(`  ${reply} is not in your own account, where ${ownerSetting}=own puts your profile. Type a repo in your account, or press ↵ for ${profile}.`);
+      else if (outside) terminal.print(`  ${reply} is not in your own account, where ${ownerSetting}=own puts your profile. Type a repo in your account, or press ↵ for ${profile}.`);
       else if (seen === undefined) terminal.print(`  ${reply} does not exist, or you cannot read it. Type the owner/name of a profile repo that exists, or a name for a new repo, or press ↵ for ${profile}.`);
       else if (!isPrivate(seen)) terminal.print(`  ${reply} is not private. Make it private, or type another name, or press ↵ for ${profile}.`);
       else if (!(await holdsProfile(reply))) terminal.print(`  ${reply} holds no hedge.json, so it is not a Hedge profile. Type the owner/name of a profile repo, or a name for a new repo, or press ↵ for ${profile}.`);
