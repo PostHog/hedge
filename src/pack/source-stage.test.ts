@@ -194,6 +194,35 @@ await quarantinedFetch("git@github.com:example/tools.git", undefined, ${JSON.str
     expect(readdirSync(quarantine)).toEqual([]);
   });
 
+  test("preserves a caller's process.once SIGTERM handler instead of re-raising SIGTERM", async () => {
+    const root = temp.make();
+    const ready = join(root, "ready");
+    const aliveFifo = join(root, "alive");
+    expect(await Bun.spawn(["mkfifo", ready, aliveFifo]).exited).toBe(0);
+    const waitReady = Bun.spawn(["cat", ready], { stdout: "ignore", stderr: "ignore", timeout: 5_000 });
+    const alive = Bun.spawn(["cat", aliveFifo], { stdout: "ignore", stderr: "ignore", timeout: 5_000 });
+    const hanging = join(root, "hang-ssh");
+    writeFileSync(hanging, `#!/bin/sh\n(exec 3>"${aliveFifo}"; printf "ok\\n" > "${ready}"; exec sleep 10) &\nwait\n`, { mode: 0o755 });
+    const quarantine = join(root, "q");
+    const modulePath = join(import.meta.dir, "source-stage.ts");
+    const script = `import { quarantinedFetch } from ${JSON.stringify(modulePath)};
+let handled = false;
+process.once("SIGTERM", () => { handled = true; });
+const result = await quarantinedFetch("git@github.com:example/tools.git", undefined, ${JSON.stringify(quarantine)}, {
+  env: { PATH: process.env.PATH, HOME: ${JSON.stringify(root)}, GIT_SSH_COMMAND: ${JSON.stringify(hanging)}, GIT_SSH_VARIANT: "simple" },
+});
+console.log(JSON.stringify({ handled, result }));`;
+    const runner = Bun.spawn([process.execPath, "-e", script], { stdout: "pipe", stderr: "ignore", timeout: 5_000 });
+    expect(await waitReady.exited).toBe(0);
+    runner.kill("SIGTERM");
+    const [code, stdout] = await Promise.all([runner.exited, new Response(runner.stdout).text()]);
+    expect(code).toBe(0);
+    expect(runner.signalCode).toBeNull();
+    expect(JSON.parse(stdout.trim())).toMatchObject({ handled: true, result: { outcome: "failed", error: expect.stringContaining("interrupted by SIGTERM") } });
+    expect(await alive.exited).toBe(0);
+    expect(readdirSync(quarantine)).toEqual([]);
+  });
+
   test("ignores memory or size phrases printed in an SSH banner when git fetch exits 0", async () => {
     const source = served({ "skills/jot/SKILL.md": "x\n" });
     const baseSsh = source.env.GIT_SSH_COMMAND!;

@@ -237,8 +237,8 @@ async function runGit(dir: string, ctx: RunContext, args: string[], maxStdoutByt
     process.off("SIGTERM", onSigterm);
     process.off("exit", stop);
   };
-  process.on("SIGINT", onSigint);
-  process.on("SIGTERM", onSigterm);
+  process.prependListener("SIGINT", onSigint);
+  process.prependListener("SIGTERM", onSigterm);
   process.on("exit", stop);
   const cancelTimer = ctx.clock.after(ctx.timeoutMs, () => {
     timedOut = true;

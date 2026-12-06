@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, open, readdir } from "node:fs/promises";
+import { lstat, open, opendir } from "node:fs/promises";
 import { join } from "node:path";
 import { inflateSync } from "node:zlib";
 import { engineSettings, packName, parseManifest } from "./manifest.ts";
@@ -210,7 +210,13 @@ function need(condition: boolean, message: string): asserts condition {
   if (!condition) throw new ImageProblem(message);
 }
 
-const pngChannels: Record<number, number> = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 };
+const pngFormats: Record<number, { channels: number; depths: readonly number[] }> = {
+  0: { channels: 1, depths: [1, 2, 4, 8, 16] },
+  2: { channels: 3, depths: [8, 16] },
+  3: { channels: 1, depths: [1, 2, 4, 8] },
+  4: { channels: 2, depths: [8, 16] },
+  6: { channels: 4, depths: [8, 16] },
+};
 const adam7: Array<[number, number, number, number]> = [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]];
 
 function pngExpectedBytes(width: number, height: number, interlace: number, bitsPerPixel: number) {
@@ -243,9 +249,10 @@ function pngSize(bytes: Bytes): Dimensions {
       need(type === "IHDR" && length === 13, "does not start with an IHDR chunk");
       size = { width: be32(bytes, data), height: be32(bytes, data + 4) };
       bitDepth = bytes[data + 8]!;
-      channels = pngChannels[bytes[data + 9]!] ?? 0;
+      const format = pngFormats[bytes[data + 9]!];
       interlace = bytes[data + 12]!;
-      need(channels > 0 && bitDepth > 0 && (interlace === 0 || interlace === 1), "has an invalid PNG header");
+      need(format !== undefined && format.depths.includes(bitDepth) && bytes[data + 10] === 0 && bytes[data + 11] === 0 && (interlace === 0 || interlace === 1), "has an invalid PNG header");
+      channels = format!.channels;
       need(size.width > 0 && size.height > 0, "has no width or height");
       need(size.width * size.height <= sourceLimits.imagePixels, "is over the 4 megapixels image limit");
     }
@@ -441,12 +448,47 @@ function attributeProblems(file: TextFile): string[] {
 
 type ManifestResult = { manifest: PackManifest } | { problems: string[] };
 
-function isMcpServerConfig(value: unknown): boolean {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
-  const record = value as Record<string, unknown>;
-  const hasCommand = typeof record.command === "string" && record.command.trim() !== "";
-  const hasUrl = typeof record.url === "string" && record.url.trim() !== "";
-  return hasCommand || hasUrl;
+const isPlainObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const isNonEmptyString = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
+const isHttpUrl = (value: unknown) => isNonEmptyString(value) && /^https?:\/\/\S+$/.test(value);
+const isStringArray = (value: unknown) => Array.isArray(value) && value.every((item) => typeof item === "string");
+const isStringMap = (value: unknown) => isPlainObject(value) && Object.values(value).every((item) => typeof item === "string");
+const isPositiveNumber = (value: unknown) => typeof value === "number" && Number.isFinite(value) && value > 0;
+const onlyKeys = (record: Record<string, unknown>, allowed: ReadonlySet<string>) => Object.keys(record).every((key) => allowed.has(key));
+const optional = (value: unknown, check: (item: unknown) => boolean) => value === undefined || check(value);
+
+const claudeStdioKeys = new Set(["type", "command", "args", "env", "cwd"]);
+const claudeRemoteKeys = new Set(["type", "url", "headers"]);
+const codexCommonKeys = ["enabled", "required", "startup_timeout_sec", "tool_timeout_sec", "enabled_tools", "disabled_tools"];
+const codexStdioKeys = new Set(["command", "args", "env", "env_vars", "cwd", ...codexCommonKeys]);
+const codexRemoteKeys = new Set(["url", "bearer_token_env_var", "http_headers", "env_http_headers", ...codexCommonKeys]);
+
+function isMcpServerConfig(provider: "claude" | "codex", value: unknown): boolean {
+  if (!isPlainObject(value)) return false;
+  const hasCommand = value.command !== undefined;
+  const hasUrl = value.url !== undefined;
+  if (hasCommand === hasUrl) return false;
+  if (provider === "claude") {
+    if (hasCommand) {
+      return onlyKeys(value, claudeStdioKeys) && (value.type === undefined || value.type === "stdio")
+        && isNonEmptyString(value.command) && optional(value.args, isStringArray) && optional(value.env, isStringMap) && optional(value.cwd, isNonEmptyString);
+    }
+    return onlyKeys(value, claudeRemoteKeys) && (value.type === undefined || value.type === "http" || value.type === "sse")
+      && isHttpUrl(value.url) && optional(value.headers, isStringMap);
+  }
+  const commonOk = optional(value.enabled, (item) => typeof item === "boolean")
+    && optional(value.required, (item) => typeof item === "boolean")
+    && optional(value.startup_timeout_sec, isPositiveNumber)
+    && optional(value.tool_timeout_sec, isPositiveNumber)
+    && optional(value.enabled_tools, isStringArray)
+    && optional(value.disabled_tools, isStringArray);
+  if (!commonOk) return false;
+  if (hasCommand) {
+    return onlyKeys(value, codexStdioKeys) && isNonEmptyString(value.command) && optional(value.args, isStringArray)
+      && optional(value.env, isStringMap) && optional(value.env_vars, isStringArray) && optional(value.cwd, isNonEmptyString);
+  }
+  return onlyKeys(value, codexRemoteKeys) && isHttpUrl(value.url) && optional(value.bearer_token_env_var, isNonEmptyString)
+    && optional(value.http_headers, isStringMap) && optional(value.env_http_headers, isStringMap);
 }
 
 function checkManifest(name: string, file: TextFile, paths: ReadonlySet<string>): ManifestResult {
@@ -497,8 +539,8 @@ function checkManifest(name: string, file: TextFile, paths: ReadonlySet<string>)
   for (const entry of manifest.config ?? []) {
     if (!isAllowedThirdPartyConfigKey(entry.provider, entry.key)) {
       problems.push(`${file.path}: the ${entry.provider} config key ${entry.key} is not allowed; a third-party pack sets only mcpServers.<name> (claude), mcp_servers.<name> (codex), or providerInstances.<id> (t3)`);
-    } else if ((entry.provider === "claude" || entry.provider === "codex") && !isMcpServerConfig(entry.value)) {
-      problems.push(`${file.path}: ${entry.provider} config ${entry.key} must be an object with a non-empty command or url`);
+    } else if ((entry.provider === "claude" || entry.provider === "codex") && !isMcpServerConfig(entry.provider, entry.value)) {
+      problems.push(`${file.path}: ${entry.provider} config ${entry.key} does not match the ${entry.provider} MCP server schema`);
     }
   }
   return problems.length ? { problems } : { manifest };
@@ -665,29 +707,39 @@ export async function inspectStaticSource(input: ReadonlyArray<SourceFile>, opti
   return { outcome: "ok", card, chunks, packs: layout.packs, textFiles, imageFiles, layout: layout.layout };
 }
 
-const maxWalkEntries = 500;
+const maxWalkEntries = sourceLimits.files * (maxPathDepth + 1);
 type Walked = { files: Array<TreeEntry & { full: string }>; problems: string[]; visited: number };
 
 async function walk(root: string, relative: string, depth: number, found: Walked) {
   const dir = relative ? join(root, relative) : root;
-  const names = (await readdir(dir)).sort();
-  for (const name of names) {
-    if (!relative && name === ".git") continue;
-    found.visited += 1;
-    if (found.visited > maxWalkEntries) {
-      found.problems.push(`the source directory has over ${maxWalkEntries} entries`);
-      return;
+  const handle = await opendir(dir);
+  const subdirs: string[] = [];
+  try {
+    for await (const entry of handle) {
+      const name = entry.name;
+      if (!relative && name === ".git") continue;
+      found.visited += 1;
+      if (found.visited > maxWalkEntries) {
+        found.problems.push(`the source directory has over ${maxWalkEntries} entries`);
+        return;
+      }
+      const path = relative ? `${relative}/${name}` : name;
+      const full = join(root, path);
+      const info = await lstat(full);
+      if (info.isSymbolicLink()) found.problems.push(`${path} is a symbolic link`);
+      else if (info.isDirectory()) {
+        if (name.toLowerCase() === ".git") found.problems.push(`${path} is a nested .git folder`);
+        else if (depth >= maxPathDepth) found.problems.push(`${path} is deeper than ${maxPathDepth} folders`);
+        else subdirs.push(path);
+      } else if (!info.isFile()) found.problems.push(`${path} is not a regular file`);
+      else found.files.push({ path, full, mode: info.mode & 0o111 ? "100755" : "100644", size: info.size });
+      if (found.files.length > sourceLimits.files) return;
     }
-    const path = relative ? `${relative}/${name}` : name;
-    const full = join(root, path);
-    const info = await lstat(full);
-    if (info.isSymbolicLink()) found.problems.push(`${path} is a symbolic link`);
-    else if (info.isDirectory()) {
-      if (name.toLowerCase() === ".git") found.problems.push(`${path} is a nested .git folder`);
-      else if (depth >= maxPathDepth) found.problems.push(`${path} is deeper than ${maxPathDepth} folders`);
-      else await walk(root, path, depth + 1, found);
-    } else if (!info.isFile()) found.problems.push(`${path} is not a regular file`);
-    else found.files.push({ path, full, mode: info.mode & 0o111 ? "100755" : "100644", size: info.size });
+  } finally {
+    await handle.close().catch(() => undefined);
+  }
+  for (const path of subdirs.sort()) {
+    await walk(root, path, depth + 1, found);
     if (found.files.length > sourceLimits.files || found.visited > maxWalkEntries) return;
   }
 }
