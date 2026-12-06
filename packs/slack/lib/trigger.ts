@@ -139,12 +139,11 @@ function keepSaved(state: State, key: string, { team, user, at }: Saved) {
 
 function retireFollow(state: State, key: string, entry: Followed): true {
   delete state.followed[key];
-  const { markedTeam: team, markedBy: user, startedAt: at } = entry;
-  if (!team || !user || at === undefined) return true;
-  const missing = (entry.marks ?? []).map((mark) => savedKeyOf({ team, user }, mark)).filter((owned) => !state.saved?.[owned]);
-  const room = Math.max(0, savedKept - Object.keys(state.saved ?? {}).length);
-  const kept = missing.slice(Math.max(0, missing.length - room));
-  if (kept.length) state.saved = { ...Object.fromEntries(kept.map((owned) => [owned, { team, user, at }])), ...state.saved };
+  const { markedTeam: team, markedBy: user, startedAt: at, eventId } = entry;
+  const last = entry.marks?.at(-1);
+  if (!team || !user || at === undefined || !eventId || !last) return true;
+  const owned = savedKeyOf({ team, user }, last);
+  if (!state.saved?.[owned] && Object.keys(state.saved ?? {}).length < savedKept) state.saved = { [owned]: { team, user, at }, ...state.saved };
   return true;
 }
 
@@ -341,7 +340,7 @@ async function start(trigger: Trigger, key: string, pending: Pending, deps: Trig
     deps.slack("chat.getPermalink", { channel: trigger.channel, message_ts: trigger.ts }).then((result) => String(result.permalink)),
   ]);
   const latest = await exactMessage(deps.slack, trigger, threadTs).catch((error: Error) => {
-    if (goneThread.test(error.message)) return undefined;
+    if (goneReplies.test(error.message)) return undefined;
     throw error;
   });
   if (!latest || latest.edited || latest.text !== message.text || (trigger.kind === "message" && latest.user !== deps.owner.slackUserId)) return { gone: "Slack shows the message changed while Hedge read its thread, so it starts nothing" };
@@ -537,6 +536,7 @@ export function unownedFollows(statePath: string): string[] {
 }
 
 const goneThread = /thread_not_found|channel_not_found|not_in_channel|is_archived/;
+const goneReplies = /^conversations\.replies: (thread_not_found|channel_not_found|not_in_channel|is_archived)$/;
 
 async function ownDue(key: string, { channel, threadTs, latestTs }: Followed, deps: TriggerDeps): Promise<"stop" | boolean> {
   const page: Record<string, any> | undefined = await deps.slack("conversations.replies", { channel, ts: threadTs, oldest: latestTs, limit: "200" }).catch((error: Error) => {

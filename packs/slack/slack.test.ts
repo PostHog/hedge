@@ -580,13 +580,14 @@ describe("saving to the context library", () => {
   });
 
   test.each([
-    ["unchanged", (message: Record<string, unknown>) => message, 1],
-    ["edited", (message: Record<string, unknown>) => ({ ...message, edited: { user: ownerId, ts: "1794830001.000100" } }), 0],
-    ["rewritten", (message: Record<string, unknown>) => ({ ...message, text: "drop the staging database :t3code:" }), 0],
-    ["deleted from its thread", () => undefined, 0],
-    ["gone with its whole thread", () => "thread_not_found", 0],
-    ["posted by someone else", (message: Record<string, unknown>) => ({ ...message, user: "U0OTHER" }), 0],
-  ])("the owner's message that Slack shows %s once Hedge read its thread starts a thread only when it is unchanged", async (_, change, starts) => {
+    ["unchanged", (message: Record<string, unknown>) => message, 1, 1],
+    ["edited", (message: Record<string, unknown>) => ({ ...message, edited: { user: ownerId, ts: "1794830001.000100" } }), 0, 0],
+    ["rewritten", (message: Record<string, unknown>) => ({ ...message, text: "drop the staging database :t3code:" }), 0, 0],
+    ["deleted from its thread", () => undefined, 0, 0],
+    ["gone with its whole thread", () => new Error("conversations.replies: thread_not_found"), 0, 0],
+    ["unreadable for a moment, in a body that names thread_not_found", () => new SyntaxError('JSON Parse error: Unexpected identifier "thread_not_found"'), 0, 1],
+    ["posted by someone else", (message: Record<string, unknown>) => ({ ...message, user: "U0OTHER" }), 0, 0],
+  ])("the owner's message that Slack shows %s once Hedge read its thread starts a thread only when it is unchanged, and a failed read stays a failure", async (_, change, starts, tells) => {
     const message = { user: ownerId, ts: "1794830000.000100", text: "fix the login :t3code:" };
     const launched: string[] = [];
     const told: string[] = [];
@@ -600,13 +601,13 @@ describe("saving to the context library", () => {
       if (!args.inclusive) return { messages: [message] };
       if (args.oldest !== message.ts || args.latest !== message.ts) throw new Error("conversations.replies: invalid_arguments");
       const now = change(message);
-      if (typeof now === "string") throw new Error(`conversations.replies: ${now}`);
+      if (now instanceof Error) throw now;
       return { messages: now ? [now] : [] };
     };
 
     await handleTrigger({ kind: "message", channel: "C1", ts: "1794830000.000100" }, deps);
 
-    expect([launched.length, told.length]).toEqual([starts, starts]);
+    expect([launched.length, told.length]).toEqual([starts, tells]);
   });
 
   async function importedFleetQueue() {
