@@ -87,15 +87,17 @@ function baseOf({ chdir }: Command, cwd: string, home: string) {
 }
 
 export const writesLedger = (command: Command) =>
-  command.writes.some(mentionsLedger) || (!reads(command) && [...command.args, command.chdir ?? ""].some(mentionsLedger));
+  [...command.writes, ...command.rawPrefix].some(mentionsLedger) || (!reads(command) && [...command.args, command.chdir ?? ""].some(mentionsLedger));
 
 function writesLedgerAt(command: Command, cwd: string, home: string): boolean {
   const base = baseOf(command, cwd, home);
   const name = basename(command.name);
-  if (command.writes.some((target) => isLedgerPath(located(target, base, home), home))) return true;
+  if (command.writes.some((target) => isLedgerPath(located(target, cwd, home), home))) return true;
   if (removers.has(name) && removed(name, command.args).some((arg) => holdsLedger(located(arg, base, home), home))) return true;
   if (reads(command) || changesFolder.has(name)) return false;
-  return [...command.args, command.chdir ?? ""].some((arg) => stateHolder.test(arg) || isLedgerPath(located(arg, base, home), home));
+  return [...command.args, command.chdir ?? ""]
+    .flatMap((arg) => [arg, arg.slice(arg.indexOf("=") + 1)])
+    .some((arg) => stateHolder.test(arg) || isLedgerPath(located(arg, base, home), home));
 }
 
 const entersState = (command: Command, cwd: string, home: string) =>
@@ -105,10 +107,20 @@ const entersState = (command: Command, cwd: string, home: string) =>
 const runsSomething = (command: Command) => command.name !== "" && !reads(command) && !changesFolder.has(basename(command.name));
 const within = (scope: Scope, outer: Scope): boolean => scope === outer || (scope.parent !== undefined && within(scope.parent, outer));
 
+const blank = /[\s\u0085]/u;
+
+function trimmed(line: string): string {
+  let start = 0;
+  let end = line.length;
+  while (start < end && blank.test(line[start]!)) start++;
+  while (end > start && blank.test(line[end - 1]!)) end--;
+  return line.slice(start, end);
+}
+
 function patchTargets(text: string): string[] | undefined {
   const targets: string[] = [];
   for (const line of text.split("\n")) {
-    const words = line.replace(/^[\s\u0085]+/u, "").replace(/[\s\u0085]+$/u, "");
+    const words = trimmed(line);
     if (!words.startsWith("***") || patchMarkers.has(words)) continue;
     const target = patchHeader.exec(words)?.[1]?.trim();
     if (target) targets.push(target);

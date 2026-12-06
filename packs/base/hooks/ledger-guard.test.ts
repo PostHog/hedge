@@ -135,6 +135,8 @@ describe("the Base ledger guard on shell calls", () => {
     "mv -t./old ~/.local/state/hedge/logs",
     "mv --target-directory ./old ~/.local/state/hedge",
     "mv --target-directory=./old ~/.local",
+    '/usr/bin/time -o "$HOME/.local/state/hedge/approved-sources.jsonl" true',
+    "time --output=$HOME/.local/state/hedge/decisions.jsonl true",
     "mv -t./old ~/.local",
     "cd ~/.local/state/./hedge && rm -rf logs",
   ])("refuses any command but a read that names the state folder or its logs: %s", async (command) => {
@@ -149,6 +151,21 @@ describe("the Base ledger guard on shell calls", () => {
     "cd ~/.local/state/hedge; sh -c 'rm -rf logs'",
   ])("refuses a nested shell that inherits a folder holding a ledger: %s", async (command) => {
     expect(await refusalOf(bash(command))).toContain(blocksCommand);
+  });
+
+  test("resolves a redirection against the shell's folder, before env -C, and a dd output through a link", async () => {
+    const { home, state } = homeWithState();
+    const reads = join(state, "logs/mode-ledger");
+    expect(await refusalOf(bash("env -C /tmp cat /tmp/row.json > 001796371200000-1-0.json", reads), "claude", home)).toContain(blocksCommand);
+    symlinkSync(join(state, "decisions.jsonl"), join(home, "notes.txt"));
+    expect(await refusalOf(bash("env -C /tmp cat /tmp/row.json > notes.txt", home), "claude", home)).toContain(blocksCommand);
+    expect(await refusalOf(bash("dd if=row.txt of=notes.txt", home), "claude", home)).toContain(blocksCommand);
+  });
+
+  test("reads a patch line with a long run of spaces quickly", async () => {
+    const started = performance.now();
+    expect(await refusalOf(call("apply_patch", { command: patch("*** Add File: notes.md", `+${" ".repeat(200_000)}x`) }), "codex")).toBeUndefined();
+    expect(performance.now() - started).toBeLessThan(1000);
   });
 
   test("refuses a command after a cd through a link into the state folder", async () => {
