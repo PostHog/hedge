@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { defaultBranch, fetchSource, repoUrl, sourceName } from "../pack/sources.ts";
+import { dirname, join } from "node:path";
+import { defaultBranch, fetchSource, followsBranch, sameRepo, sourceName } from "../pack/sources.ts";
 import type { AvailableSource, FetchedSource, SourceRef } from "../pack/types.ts";
 import { profileFile } from "../legacy.ts";
 import { FlagError } from "../setup/flags.ts";
@@ -13,6 +13,7 @@ export type StagedSources = {
   fetched: AvailableSource[];
   filled: AvailableSource[];
   added: string[];
+  unseen: string[];
 };
 
 const host = String.raw`\w[\w.-]*`;
@@ -79,27 +80,34 @@ export async function stageSources(flags: SourceFlag[], current: FetchedSource[]
   const failed = wanted.flatMap((item) => ("error" in item ? [item.error] : []));
   if (failed.length) throw new FlagError(`${failed.map(withoutStop).join("; ")}. Hedge changed nothing`);
   const refs = wanted.flatMap((item) => ("ref" in item ? [item.ref] : []));
-  const unfetched = current.filter((source) => "error" in source && source.ref.name !== "engine").map((source) => source.ref);
   const named = (name: string) => refs.some((ref) => ref.name === name);
+  const kept = current.filter((source) => source.ref.name !== "engine" && !named(source.ref.name));
+  const unfetched = kept.flatMap((source) => ("error" in source ? [source.ref] : []));
+  const moving = (await Promise.all(kept.map(async (source) => ("error" in source || !(await followsBranch(source.ref, dirname(source.dir))) ? [] : [source.ref])))).flat();
   const fetchAll = (list: SourceRef[], into: string) => Promise.all(list.map((ref) => fetchSource(ref, join(dir, into))));
-  const [fetched, filled] = await Promise.all([fetchAll(refs, "wanted"), fetchAll(unfetched, "saved")]);
+  const [fetched, filled, moved] = await Promise.all([fetchAll(refs, "wanted"), fetchAll(unfetched, "saved"), fetchAll(moving, "moved")]);
   const problems = [
     ...fetched.flatMap((source) => ("error" in source ? [`${source.ref.name}: ${source.error}`] : source.packs.length ? [] : [`${source.ref.name}: ${source.ref.repo} at ${source.ref.ref} holds no packs`])),
-    ...filled.flatMap((source) => ("error" in source && !named(source.ref.name) ? [`${source.ref.name}, which your profile has and this machine has not fetched, so Hedge cannot check the change against it: ${source.error}`] : [])),
+    ...filled.flatMap((source) => ("error" in source ? [`${source.ref.name}, which your profile has and this machine has not fetched, so Hedge cannot check the change against it: ${unfetchedReason(source)}`] : [])),
   ];
   if (problems.length) throw new FlagError(`${problems.map(withoutStop).join("; ")}. Hedge changed nothing`);
   const available = (list: FetchedSource[]) => list.filter((source): source is AvailableSource => !("error" in source));
   return {
     wanted: refs,
     fetched: available(fetched),
-    filled: available(filled),
+    filled: available([...filled, ...moved]),
     added: refs.filter((ref) => !saved.some((source) => source.name === ref.name)).map((ref) => ref.name),
+    unseen: current.filter((source) => "error" in source && named(source.ref.name)).map((source) => source.ref.name),
   };
+}
+
+function unfetchedReason(source: { ref: SourceRef; error: string }) {
+  return /[?#]/.test(source.ref.repo) ? "it did not load, and its repo URL holds a query or fragment, which Hedge does not print" : source.error;
 }
 
 async function wantedRef(flag: SourceFlag, current: SourceRef[], dir: string): Promise<{ ref: SourceRef } | { error: string }> {
   if (flag.ref !== undefined) return { ref: { name: flag.name, repo: flag.repo, ref: flag.ref } };
-  const saved = current.find((ref) => ref.name === flag.name && repoUrl(ref.repo) === repoUrl(flag.repo));
+  const saved = current.find((ref) => ref.name === flag.name && sameRepo(ref.repo, flag.repo));
   if (saved) return { ref: saved };
   const found = await defaultBranch(flag.repo, dir);
   if ("error" in found) return { error: `${flag.name}: ${found.error}` };

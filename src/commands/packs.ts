@@ -1,11 +1,11 @@
-import type { FetchedSource, HumanStep, KnownMachine, LoadedPack, Owned, Plan, ProfileFile } from "../pack/types.ts";
+import type { FetchedSource, HumanStep, KnownMachine, LoadedPack, Owned, Plan, ProfileFile, SettingValue } from "../pack/types.ts";
 import { withoutUserinfo } from "../pack/sources.ts";
 import { contextPathSetting, contextRepoSetting, resolve, ResolveError } from "../reconciler/resolve.ts";
 import { oldNameOnly } from "../pack/aliases.ts";
 import { keptWorkflows, workflowDefaults } from "../profile/profile.ts";
 import { FlagError, parseSetupFlags, type SetupFlags } from "../setup/flags.ts";
 import { memoryRepo, namedMemory, newMemoryRepo, shareableProfileOrigin } from "../setup/profile.ts";
-import { catalogAliases, changedPacks, filledBySetup, settingsFrom, title, unmetNeeds } from "../setup/questions.ts";
+import { catalogAliases, changedPacks, settingsFrom, title, unmetNeeds } from "../setup/questions.ts";
 import { activePacks, type ChangeContext, manifests, saveAndApply } from "./change.ts";
 import { refuseClashes, savedSources, stageSources, type StagedSources, takeSourceFlags, withStaged, withStaging, withWanted } from "./sources.ts";
 
@@ -47,6 +47,9 @@ async function changePacks(context: ChangeContext, flags: SetupFlags, staged?: S
   const workflows = keptWorkflows(context.profile.workflows, flags.workflows, known);
   const saved = staged ? { sources: await savedSources(context.profileDir) } : undefined;
   const answers: Partial<ProfileFile> = { packs, workflows, ...(staged && saved ? { sources: withWanted(saved.sources ?? [], staged.wanted) } : {}) };
+  const addsMemory = flags.add.includes("memory") && packs.includes("memory");
+  const given = { ...settings };
+  const makeMemory = addsMemory ? await chooseMemory(context, settings) : undefined;
   const checked = staged ? checkStaged(context, staged, base, sources, { ...answers, settings: { ...context.profile.settings, ...settings } }) : undefined;
   for (const manifest of known) {
     for (const workflow of manifest.workflows ?? []) {
@@ -56,32 +59,33 @@ async function changePacks(context: ChangeContext, flags: SetupFlags, staged?: S
       if (isOn && (!wasOn || flags.workflows[workflow.id] === true)) context.print(`Before you use ${workflow.name}: ${workflow.risk}`);
     }
   }
-  const addsMemory = flags.add.includes("memory") && packs.includes("memory");
-  const readSettings = [...new Set([...(checked ? settingsRead(checked, catalog.packs) : []), ...(addsMemory ? savedMemoryKeysRead(context.profile.settings, settings) : [])])].filter((key) => settings[key] === undefined);
-  if (addsMemory) {
-    const { named, kind } = namedMemory({ ...context.profile.settings, ...settings });
-    const existing = await memoryRepo(context.machine, named, undefined, kind);
-    if (existing) {
-      await existing.make(context.print);
-      if (existing.repo !== named) settings[existing.key] = existing.repo;
-    } else {
-      const profile = await shareableProfileOrigin(context.machine, context.profileDir);
-      if (profile) {
-        context.print(`✓ Using ${profile} for memory and context`);
-        settings["context.repo"] = profile;
-      } else {
-        const created = await newMemoryRepo(context.machine);
-        await created.make(context.print);
-        settings[created.key] = created.repo;
-      }
-    }
-  }
+  const readSettings = [...new Set([...(checked ? settingsRead(checked, catalog.packs) : []), ...(addsMemory ? savedMemoryKeysRead(context.profile.settings, given) : [])])].filter((key) => given[key] === undefined);
+  await makeMemory?.();
   const after = (checked ? resolve({ ...context.profile, dir: context.profileDir, ...answers, settings: { ...context.profile.settings, ...settings } }, context.plan.machine, sources) : context.preview({ packs, workflows, settings: { ...context.profile.settings, ...settings } })).workflows;
   for (const [id, on] of Object.entries(flags.workflows)) {
     const state = after.find((workflow) => workflow.id === id);
     if (on && state && !state.active && state.reason) context.print(`${id} is on in your profile, but stays off: ${state.reason}.`);
   }
-  return saveAndApply(context, { ...answers, settings }, staged ? "your packs and pack sources" : "your packs", { settings: readSettings, ...(saved ? { saved } : {}) });
+  return saveAndApply(context, { ...answers, settings }, staged ? "your packs and pack sources" : "your packs", { settings: readSettings, ...(saved ? { saved, keys: readByPreflight } : {}) });
+}
+
+const readByPreflight: Array<keyof ProfileFile> = ["plan", "hub", "devboxes", "systems", "overrides"];
+
+async function chooseMemory(context: ChangeContext, settings: Record<string, SettingValue>): Promise<() => Promise<void>> {
+  const { named, kind } = namedMemory({ ...context.profile.settings, ...settings });
+  const existing = await memoryRepo(context.machine, named, undefined, kind);
+  if (existing) {
+    if (existing.repo !== named) settings[existing.key] = existing.repo;
+    return () => existing.make(context.print);
+  }
+  const profile = await shareableProfileOrigin(context.machine, context.profileDir);
+  if (profile) {
+    settings["context.repo"] = profile;
+    return async () => context.print(`✓ Using ${profile} for memory and context`);
+  }
+  const created = await newMemoryRepo(context.machine);
+  settings[created.key] = created.repo;
+  return () => created.make(context.print);
 }
 
 function checkStaged(context: ChangeContext, staged: StagedSources, base: FetchedSource[], sources: FetchedSource[], answers: Partial<ProfileFile>): Plan {
@@ -94,9 +98,13 @@ function checkStaged(context: ChangeContext, staged: StagedSources, base: Fetche
   }
   for (const source of staged.fetched) context.print(`✓ ${source.ref.name} at ${source.ref.ref} has ${source.packs.map((pack) => pack.manifest.name).join(", ")}`);
   const was = "error" in here!.was ? undefined : here!.was;
-  const lost = after.packs.filter((pack) => !pack.available && was?.packs.find((old) => old.name === pack.name)?.available !== false);
+  const unseen = (old: Plan["packs"][number]) => staged.unseen.length > 0 && old.source === "";
+  const lost = after.packs.filter((pack) => {
+    const old = was?.packs.find((one) => one.name === pack.name);
+    return !pack.available && (old?.available !== false || unseen(old));
+  });
   if (lost.length) throw new FlagError(`${lost.map((pack) => `${pack.name} ${pack.reason ?? "is not available"}`).join("; ")}. Remove ${lost.length === 1 ? "it" : "them"} with --remove, or pick a ref that has ${lost.length === 1 ? "it" : "them"}. Hedge changed nothing`);
-  const newlyUnanswered = (old: Plan | undefined, now: Plan) => now.unanswered.filter((setting) => !filledBySetup.has(setting.key) && !old?.unanswered.some((one) => one.key === setting.key));
+  const newlyUnanswered = (old: Plan | undefined, now: Plan) => now.unanswered.filter((setting) => !old?.unanswered.some((one) => one.key === setting.key));
   const missing = [
     ...newlyUnanswered(was, after),
     ...others.flatMap(({ was: old, now }) => ("error" in now || "error" in old ? [] : newlyUnanswered(old, now))),
