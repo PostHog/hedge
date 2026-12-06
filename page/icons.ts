@@ -30,4 +30,9 @@ export const packIcon = (name: string) => packIcons[name] ?? teamIcon;
 export const uiIcons = {
   arrow: drawn(`<path d="M5 12h14"/><path d="m13 6 6 6-6 6"/>`),
   play: `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.6-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5Z"/></svg>`,
+  sun: drawn(`<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2"/><path d="M12 19.5v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2.5 12h2"/><path d="M19.5 12h2"/><path d="m4.93 19.07 1.41-1.41"/><path d="m17.66 6.34 1.41-1.41"/>`),
+  moon: drawn(`<path d="M20.2 14.4A8.5 8.5 0 1 1 9.6 3.8a6.8 6.8 0 0 0 10.6 10.6Z"/>`),
+  copy: drawn(`<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>`),
+  check: drawn(`<path d="m5 12.5 4.5 4.5L19 7.5"/>`),
+  close: drawn(`<path d="M18 6 6 18"/><path d="m6 6 12 12"/>`),
 };

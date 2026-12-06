@@ -635,3 +635,60 @@ describe("the pack videos in a browser", () => {
     expect(video(window, "video.clip").paused).toBe(true);
   });
 });
+
+describe("the progressive disclosure and polish controls", () => {
+  test("the theme toggle switches between light and dark and remembers the choice", () => {
+    const window = visit("index.html");
+    const button = window.document.getElementById("theme-toggle") as unknown as HTMLButtonElement;
+    button.click();
+    expect([window.document.documentElement.dataset.theme, window.localStorage.getItem("hedge-theme")]).toEqual(["dark", "dark"]);
+    button.click();
+    expect([window.document.documentElement.dataset.theme, window.localStorage.getItem("hedge-theme")]).toEqual(["light", "light"]);
+  });
+
+  test("clicking a shipping-loop step reveals its plain-English detail and clicking it again closes the drawer", () => {
+    const window = visit("index.html");
+    const button = window.document.querySelector('button.beat-name[data-beat="2"]') as unknown as HTMLButtonElement;
+    const panel = window.document.getElementById("beat-panel") as unknown as HTMLElement;
+    const info = (index: number) => !(window.document.querySelector(`[data-beat-panel="${index}"]`) as unknown as HTMLElement).hidden;
+    expect(panel.hidden).toBe(true);
+    button.click();
+    expect([panel.hidden, button.getAttribute("aria-pressed"), info(2), info(0)]).toEqual([false, "true", true, false]);
+    button.click();
+    expect([panel.hidden, button.getAttribute("aria-pressed")]).toEqual([true, "false"]);
+  });
+
+  test("pack filters narrow visible cards and hide empty groups, and tray chips remove packs or clear them", () => {
+    const window = visit("packs/index.html");
+    const visibleCards = () => [...window.document.querySelectorAll("li.pack-card")].filter((card) => !(card as unknown as HTMLElement).hidden).length;
+    const total = visibleCards();
+    (window.document.querySelector('button.filter-btn[data-filter="hub"]') as unknown as HTMLButtonElement).click();
+    const hubOnly = visibleCards();
+    expect(hubOnly).toBeGreaterThan(0);
+    expect(hubOnly).toBeLessThan(total);
+    (window.document.querySelector('button.filter-btn[data-filter="all"]') as unknown as HTMLButtonElement).click();
+    expect(visibleCards()).toBe(total);
+    input(window, "#pick-pull-requests").click();
+    input(window, "#pick-memory").click();
+    expect(window.document.querySelectorAll("#install-chips .tray-chip")).toHaveLength(2);
+    (window.document.querySelector('#install-chips button[aria-label*="Memory"]') as unknown as HTMLButtonElement).click();
+    expect(selected(window)).toEqual(["pull-requests"]);
+    (window.document.getElementById("install-clear") as unknown as HTMLButtonElement).click();
+    expect([selected(window), shown(window, "install-empty")]).toEqual([[], true]);
+  });
+
+  test("collapsible prompts expand and collapse on demand, and the start step rail tracks progress", () => {
+    const detail = visit("packs/pull-requests/index.html");
+    const prompt = detail.document.getElementById("install") as unknown as HTMLElement;
+    const toggle = detail.document.querySelector('button[data-expand="install"]') as unknown as HTMLButtonElement;
+    expect([prompt.dataset.collapsed, toggle.getAttribute("aria-expanded")]).toEqual(["true", "false"]);
+    toggle.click();
+    expect([prompt.dataset.collapsed, toggle.getAttribute("aria-expanded"), toggle.textContent]).toEqual(["false", "true", "Collapse prompt"]);
+    toggle.click();
+    expect([prompt.dataset.collapsed, toggle.getAttribute("aria-expanded"), toggle.textContent]).toEqual(["true", "false", "Show full prompt"]);
+
+    const start = visit("start/index.html", { url: "https://hedge.test/hedge-engine/start/#prompt" });
+    const railStates = [...start.document.querySelectorAll("#step-rail [data-rail]")].map((item) => [(item as unknown as HTMLElement).dataset.rail, (item as unknown as HTMLElement).dataset.state]);
+    expect(railStates).toEqual([["download", "done"], ["prompt", "active"], ["how-it-works", "upcoming"]]);
+  });
+});
