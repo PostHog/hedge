@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, readFileSync } from "node:fs";
-import { copyFile, mkdir, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { AiPlan, PackManifest, Profile, ProfileFile, SettingValue } from "../pack/types.ts";
 import { bothChanged, loadProfile, pullProfile, pushedBehind, pushedFirst, pushFailed, rebaseNonProfileChanges, saveAnswers, type GitRunner } from "../profile/profile.ts";
@@ -31,7 +31,6 @@ export type ProfileContext = {
   draft: Draft;
   defaultPlan: AiPlan;
   current?: string;
-  adopted?: string;
   packs(): PackManifest[];
   answer(fields: Draft): Promise<void>;
   /** Called once hedge.json holds every answer and is pushed: the draft is no longer needed. */
@@ -82,9 +81,8 @@ function github(machine: Machine) {
   const exists = async (repo: string) => (await visibility(repo)) !== undefined;
   const holdsProfile = async (repo: string) => {
     for (const name of [profileFileName, legacyProfileFileName]) {
-      const file = await machine.exec(["gh", "api", `repos/${repo}/contents/${name}`, "--jq", ".type"]);
+      const file = await machine.exec(["gh", "api", `repos/${repo}/contents/${name}`, "--jq", 'if type == "object" then .type else "dir" end']);
       if (file.code === 0) return file.output.trim() === "file";
-      if (file.output.startsWith("expected an object but got: array")) return false;
       if (!/\(HTTP 404\)$/.test(file.output.trim())) throw new Error(`could not look up ${repo}: ${lastLine(file.output)}`);
     }
     return false;
@@ -216,6 +214,7 @@ const same = (a: string | undefined, b: string | undefined) => a !== undefined &
 
 export async function existingProfile(machine: Machine, home: string, packs: PackManifest[], picked: string[]): Promise<Profile | undefined> {
   const { found, dir } = await lookUp(machine, home, packs, picked);
+  if (found) refuseLinks(dir, found);
   return found && existsSync(profileFile(dir)) ? loadProfile(dir) : undefined;
 }
 
@@ -223,7 +222,6 @@ async function makeProfile(context: ProfileContext): Promise<void> {
   const { terminal, machine, home, draft } = context;
   const { gh, login, exists, name, org, team, dir, found, movable } = await lookUp(machine, home, context.packs(), draft.packs ?? [], context.current);
   if (found) refuseLinks(dir, found);
-  if (context.adopted) await keepAnswers(draft, dir);
   const create = (repo: string) => machine.exec(["gh", "repo", "create", repo, "--private", "--description", "My Hedge profile"]);
   const saved = found ? savedSettings(dir) : {};
   const owned = { ...saved, ...draft.settings }[ownerSetting];
@@ -298,36 +296,19 @@ async function makeProfile(context: ProfileContext): Promise<void> {
   await context.saved(dir);
 }
 
-async function adoptProfile(context: ProfileContext, repo: string, dir: string): Promise<void> {
-  const reserved = await reserve(dir);
-  const head = async () => (existsSync(join(dir, ".git")) ? (await context.machine.exec(["git", "-C", dir, "rev-parse", "-q", "--verify", "HEAD"])).output.trim() : "");
-  let cloned = "";
+async function adoptProfile({ terminal, machine, home, saved }: ProfileContext, repo: string, dir: string): Promise<void> {
+  const fresh = !existsSync(dir);
   try {
-    if (reserved) await clone(context.machine, dir, repo);
-    else await checkout(context.machine, context.home, dir, repo);
-    cloned = await head();
-    await makeProfile({ ...context, current: dir, adopted: repo });
+    await checkout(machine, home, dir, repo);
+    refuseLinks(dir, repo);
+    await loadProfile(dir);
   } catch (error) {
-    if (reserved && (await head()) === cloned) await rm(dir, { recursive: true, force: true });
-    throw error;
+    const message = error instanceof Error ? error.message : String(error);
+    throw fresh && existsSync(dir) ? new Error(`${message} Setup left the clone in ${dir}. Move it away before you run hedge setup again.`) : error;
   }
-}
-
-async function reserve(dir: string) {
-  await mkdir(join(dir, ".."), { recursive: true });
-  return mkdir(dir).then(
-    () => true,
-    (error: NodeJS.ErrnoException) => {
-      if (error.code === "EEXIST") return false;
-      throw error;
-    },
-  );
-}
-
-async function keepAnswers(draft: Draft, dir: string) {
-  const kept = await loadProfile(dir);
-  const sources = draft.sources && [...kept.sources, ...draft.sources.filter((ref) => !kept.sources.some((source) => source.name === ref.name))];
-  Object.assign(draft, { packs: kept.packs, workflows: kept.workflows, settings: { ...kept.settings, ...draft.settings }, ...(sources ? { sources } : {}) });
+  await saved(dir);
+  terminal.print(`  ✓ Hedge uses ${repo} from now on, cloned to ${dir}. The next run sets this machine up from its packs, workflows and settings.`);
+  throw new Stopped();
 }
 
 function refuseLinks(dir: string, repo: string) {
@@ -451,7 +432,7 @@ async function confirm({ terminal, nonInteractive }: ProfileContext, proposed: s
   const show = () => {
     const missing = [...(profile ? [profile] : []), ...others].filter((repo, index, all) => all.findIndex((item) => same(item, repo)) === index);
     if (existing) {
-      terminal.print(`  Hedge uses ${profile}, which exists already. It keeps its packs and workflows, and takes your other answers. Change its packs later with hedge packs.`);
+      terminal.print(`  Hedge uses ${profile}, which exists already, with its own packs, workflows and settings. Setup clones it and stops, and the next run goes on from it.`);
       return;
     }
     if (!missing.length && shareOrg) {
@@ -516,10 +497,6 @@ async function checkout(machine: Machine, home: string, dir: string, repo: strin
   }
   if (existsSync(dir)) throw new Error(`${dir} exists and is not your profile. Move it away, then run hedge setup again.`);
   await mkdir(join(dir, ".."), { recursive: true });
-  await clone(machine, dir, repo);
-}
-
-async function clone(machine: Machine, dir: string, repo: string) {
   const cloned = await machine.exec(["git", "clone", "-q", `https://github.com/${repo}.git`, dir]);
   if (cloned.code !== 0) throw new Error(`could not clone ${repo}: ${lastLine(cloned.output)}`);
 }

@@ -105,7 +105,7 @@ export const onBox = (command: string[]) => (command[0] === "ssh" ? command.at(-
  * exists there with a 502; topicFails refuses every topic edit; gh repo list
  * answers the topics that markRepo or a topic edit set; gh api of a repo's
  * contents answers file when its HEAD holds that file or a link to a file in
- * the repo, symlink for any other link, gh's jq error when it is a folder, a 502 in the org named by contentsFails, and GitHub's 404
+ * the repo, symlink for any other link, dir when it is a folder, a 502 in the org named by contentsFails, and GitHub's 404
  * otherwise), and
  * git runs for real with github.com rewritten to them. Its ssh reaches a fake
  * devbox whose sign-ins work the same way, and which, like real ssh, warns
@@ -436,7 +436,7 @@ export function fakeMachine(home: string, polls: Partial<Record<SignInName, numb
       if (line === "gh api meta --jq .ssh_keys[]") return result(true, `${enterpriseHostKeys.join("\n")}\n`);
       if (line.startsWith("gh repo view ") && existsSync(githubRepo(home, command[3]!)) && command[3]!.split("/")[0] === options.lookupFails) return result(false, "HTTP 502: Bad Gateway");
       if (line.startsWith("gh repo view ")) return existsSync(githubRepo(home, command[3]!)) ? result(true, line.endsWith("--json visibility --jq .visibility") ? `${options.publicRepos?.includes(command[3]!) ? "PUBLIC" : "PRIVATE"}\n` : "") : result(false, "Could not resolve to a Repository");
-      const contents = /^gh api repos\/([^/]+\/[^/]+)\/contents\/(\S+) --jq \.type$/.exec(line);
+      const contents = /^gh api repos\/([^/]+\/[^/]+)\/contents\/(\S+) --jq if type == "object" then \.type else "dir" end$/.exec(line);
       if (contents && contents[1]!.split("/")[0] === options.contentsFails) return result(false, "HTTP 502: Bad Gateway\n");
       if (contents) {
         const bare = githubRepo(home, contents[1]!);
@@ -444,10 +444,10 @@ export function fakeMachine(home: string, polls: Partial<Record<SignInName, numb
         const entry = await entryOf(contents[2]!);
         if (entry[0] === "120000") {
           const target = posix.normalize(posix.join(posix.dirname(contents[2]!), (await realGit(home, ["--git-dir", bare, "cat-file", "blob", entry[2]!])).output));
-          return result(true, !target.startsWith("..") && (await entryOf(target))[1] === "blob" ? "file\n" : "symlink\n");
+          return result(true, target.split("/")[0] !== ".." && (await entryOf(target))[1] === "blob" ? "file\n" : "symlink\n");
         }
         if (entry[1] === "blob") return result(true, "file\n");
-        if (entry[1] === "tree") return result(false, `expected an object but got: array ([{"_links":{"git":"https: ...])\n`);
+        if (entry[1] === "tree") return result(true, "dir\n");
         return result(false, `{"message":"Not Found","documentation_url":"https://docs.github.com/rest/repos/contents#get-repository-content","status":"404"}gh: Not Found (HTTP 404)\n`);
       }
       if (line.startsWith("gh repo edit ") && options.topicFails) return result(false, "HTTP 403: Resource not accessible by integration");
