@@ -173,7 +173,7 @@ const templateSection = (template: string) => `
 
 ## PR template of this repository, as hedge read it where this PR branched
 
-${untrusted("PR template", template)}`;
+${untrusted("PR template", capped(template, evidenceCap))}`;
 
 const testOnlyFact = "Hedge checked in code that every file this diff changes is a test file that no production file names: the diff is test-only. A critical path that only these files match does not make the PR critical, so the Tier line need not say critical for it.";
 
