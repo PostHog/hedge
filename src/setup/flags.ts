@@ -36,7 +36,7 @@ export function parseSetupFlags(args: string[]): SetupFlags {
     else if (arg === "--workflows") Object.assign(flags.workflows, parseWorkflows(value()));
     else if (arg === "--set") {
       const [key, raw] = splitPair(value(), "--set takes pack.key=value");
-      if (!/^[a-z0-9-]+\.[A-Za-z0-9.-]+$/.test(key)) throw new FlagError(`--set ${key}: name a setting as pack.key`);
+      if (!/^[a-z0-9-]+\.[\w.-]+$/.test(key)) throw new FlagError(`--set ${key}: name a setting as pack.key`);
       flags.set[key] = raw;
     } else if (arg === "--plan") {
       const plan = value();

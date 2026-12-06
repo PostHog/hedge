@@ -53,7 +53,7 @@ const usage = `Hedge: one setup for T3 Code, agents, and your workflows
   hedge update       Move the engine and your profile forward, then apply
   hedge refresh      Fetch the pack sources that follow a branch, and when one moved,
                      update the files, skills, guides, and instructions of your packs
-  hedge packs [--add <pack>]... [--remove <pack>]... [--workflows <id=on|off,...>] [--set <pack.key=value>]...
+  hedge packs [--source <name>=<repo>[@ref]]... [--add <pack>]... [--remove <pack>]... [--workflows <id=on|off,...>] [--set <pack.key=value>]...
                      List your packs, or turn packs and workflows on and off
   hedge settings     List the settings of your packs
   hedge set [--set] <pack.key=value>...
@@ -251,7 +251,7 @@ async function change(command: keyof typeof changes | "hub", args: string[], opt
     profileDir,
     profile,
     plan,
-    preview: (answers, from = sources) => resolve({ ...profile, dir: profileDir, ...answers }, plan.machine, from),
+    preview: (answers) => resolve({ ...profile, dir: profileDir, ...answers }, plan.machine, sources),
     sources,
     packs: sources.flatMap((source) => ("error" in source ? [] : source.packs)),
     machine: { ...realMachine, ...options.setup?.machine },

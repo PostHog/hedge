@@ -1,18 +1,25 @@
-import type { FetchedSource, HumanStep, Owned, Plan, ProfileFile } from "../pack/types.ts";
+import type { FetchedSource, HumanStep, KnownMachine, LoadedPack, Owned, Plan, ProfileFile } from "../pack/types.ts";
 import { withoutUserinfo } from "../pack/sources.ts";
-import { ResolveError } from "../reconciler/resolve.ts";
+import { contextPathSetting, contextRepoSetting, resolve, ResolveError } from "../reconciler/resolve.ts";
 import { oldNameOnly } from "../pack/aliases.ts";
 import { keptWorkflows, workflowDefaults } from "../profile/profile.ts";
 import { FlagError, parseSetupFlags, type SetupFlags } from "../setup/flags.ts";
 import { memoryRepo, namedMemory, newMemoryRepo, shareableProfileOrigin } from "../setup/profile.ts";
-import { catalogAliases, changedPacks, settingsFrom, title, unmetNeeds } from "../setup/questions.ts";
+import { catalogAliases, changedPacks, filledBySetup, settingsFrom, title, unmetNeeds } from "../setup/questions.ts";
 import { activePacks, type ChangeContext, manifests, saveAndApply } from "./change.ts";
 import { savedSources, stageSources, type StagedSources, takeSourceFlags, withStaged, withStaging, withWanted } from "./sources.ts";
 
 const usage = "hedge packs [--source <name>=<repo>[@ref]]... [--add <pack>]... [--remove <pack>]... [--workflows <id=on|off,...>] [--set <pack.key=value>]...";
 const sourceNote = "--source adds a pack source, such as your team's, and turns on each of its packs that you do not --remove. For a source your profile has, it moves the source to that repo or ref and keeps your packs.";
 
-/** Lists the packs, or turns packs and workflows on and off, and adds or moves pack sources. */
+const otherMachines: KnownMachine[] = [
+  { schema: 1, role: "mac", os: "darwin" },
+  { schema: 1, role: "linux", os: "linux" },
+  { schema: 1, role: "devbox", os: "linux" },
+  { schema: 1, role: "hub", os: "linux" },
+];
+
+/** Lists the packs, or turns packs and workflows on and off. */
 export async function packsCommand(args: string[], context: ChangeContext): Promise<number> {
   const { sources, rest } = takeSourceFlags(args);
   const flags = parseSetupFlags(rest);
@@ -20,11 +27,12 @@ export async function packsCommand(args: string[], context: ChangeContext): Prom
   if (flags.preset !== undefined || flags.plan !== undefined || flags.devbox !== undefined) throw new FlagError(`usage: ${usage}`);
   if (!sources.length && !flags.add.length && !flags.remove.length && !Object.keys(flags.workflows).length && !Object.keys(flags.set).length) return await listPacks(context), 0;
   if (!sources.length) return changePacks(context, flags);
-  return withStaging(async (dir) => changePacks(context, flags, await stageSources(sources, context.profile.sources, dir)));
+  return withStaging(async (dir) => changePacks(context, flags, await stageSources(sources, context.sources, dir)));
 }
 
 async function changePacks(context: ChangeContext, flags: SetupFlags, staged?: StagedSources): Promise<number> {
-  const sources = withStaged(context.sources, staged?.fetched ?? []);
+  const base = withStaged(context.sources, staged?.filled ?? []);
+  const sources = withStaged(base, staged?.fetched ?? []);
   const catalog = { packs: sources.flatMap((source) => ("error" in source ? [] : source.packs)) };
   const known = manifests(catalog);
   const aliases = catalogAliases(catalog);
@@ -43,8 +51,9 @@ async function changePacks(context: ChangeContext, flags: SetupFlags, staged?: S
   const [unmet] = unmetNeeds(packs, catalog);
   if (unmet) throw new FlagError(`${title(unmet.pack, catalog.packs)} needs ${unmet.needs.map((name) => title(name, catalog.packs)).join(", ")}. Add ${unmet.needs.join(", ")}, or remove ${unmet.pack}.`);
   const workflows = keptWorkflows(context.profile.workflows, flags.workflows, known);
-  const answers: Partial<ProfileFile> = { packs, workflows, ...(staged ? { sources: withWanted(await savedSources(context.profileDir), staged.wanted) } : {}) };
-  const stagedKeys = staged ? checkStaged(context, staged, sources, { packs, workflows, sources: withWanted(context.profile.sources, staged.wanted), settings: { ...context.profile.settings, ...settings } }) : [];
+  const saved = staged ? { sources: await savedSources(context.profileDir) } : undefined;
+  const answers: Partial<ProfileFile> = { packs, workflows, ...(staged && saved ? { sources: withWanted(saved.sources, staged.wanted) } : {}) };
+  const checked = staged ? checkStaged(context, staged, base, sources, { ...answers, settings: { ...context.profile.settings, ...settings } }) : undefined;
   for (const manifest of known) {
     for (const workflow of manifest.workflows ?? []) {
       if (!workflow.risk) continue;
@@ -54,7 +63,7 @@ async function changePacks(context: ChangeContext, flags: SetupFlags, staged?: S
     }
   }
   const addsMemory = flags.add.includes("memory") && packs.includes("memory");
-  const readSettings = [...stagedKeys.filter((key) => settings[key] === undefined), ...(addsMemory ? savedMemoryKeysRead(context.profile.settings, settings) : [])];
+  const readSettings = [...new Set([...(checked ? settingsRead(checked, catalog.packs) : []), ...(addsMemory ? savedMemoryKeysRead(context.profile.settings, settings) : [])])].filter((key) => settings[key] === undefined);
   if (addsMemory) {
     const { named, kind } = namedMemory({ ...context.profile.settings, ...settings });
     const existing = await memoryRepo(context.machine, named, undefined, kind);
@@ -73,38 +82,55 @@ async function changePacks(context: ChangeContext, flags: SetupFlags, staged?: S
       }
     }
   }
-  const after = context.preview({ ...answers, settings: { ...context.profile.settings, ...settings } }, sources).workflows;
+  const after = (checked ? resolve({ ...context.profile, dir: context.profileDir, ...answers, settings: { ...context.profile.settings, ...settings } }, context.plan.machine, sources) : context.preview({ packs, workflows, settings: { ...context.profile.settings, ...settings } })).workflows;
   for (const [id, on] of Object.entries(flags.workflows)) {
     const state = after.find((workflow) => workflow.id === id);
     if (on && state && !state.active && state.reason) context.print(`${id} is on in your profile, but stays off: ${state.reason}.`);
   }
-  return saveAndApply(context, { ...answers, settings }, staged ? "your packs and pack sources" : "your packs", readSettings);
+  return saveAndApply(context, { ...answers, settings }, staged ? "your packs and pack sources" : "your packs", { settings: readSettings, ...(saved ? { saved } : {}) });
 }
 
-/**
- * Checks the profile with the staged sources before anything is saved: packs
- * must not clash, each pack the change turns on or keeps must stay available,
- * and each setting a staged pack needs must have a value. Returns the setting
- * keys of the staged packs, which the change decides on.
- */
-function checkStaged(context: ChangeContext, staged: StagedSources, sources: FetchedSource[], answers: Partial<ProfileFile>) {
-  let plan: Plan;
-  try {
-    plan = context.preview(answers, sources);
-  } catch (error) {
-    if (error instanceof ResolveError) throw new FlagError(`${withoutUserinfo(error.message)}. Hedge changed nothing`);
-    throw error;
+function checkStaged(context: ChangeContext, staged: StagedSources, base: FetchedSource[], sources: FetchedSource[], answers: Partial<ProfileFile>): Plan {
+  const plan = (machine: KnownMachine, fields: Partial<ProfileFile>, from: FetchedSource[]) => attempt(() => resolve({ ...context.profile, dir: context.profileDir, ...fields }, machine, from));
+  const here = context.plan.machine;
+  const after = plan(here, answers, sources);
+  if ("error" in after) throw new FlagError(`${withoutUserinfo(after.error)}. Hedge changed nothing`);
+  for (const machine of otherMachines.filter((other) => other.role !== here.role)) {
+    const now = plan(machine, answers, sources);
+    if ("error" in now && !("error" in plan(machine, {}, base))) throw new FlagError(`on a ${machine.role} machine, ${withoutUserinfo(now.error)}. Hedge changed nothing`);
   }
   for (const source of staged.fetched) context.print(`✓ ${source.ref.name} at ${source.ref.ref} has ${source.packs.map((pack) => pack.manifest.name).join(", ")}`);
-  const wasAvailable = new Map(context.plan.packs.map((pack) => [pack.name, pack.available]));
-  const lost = plan.packs.filter((pack) => !pack.available && wasAvailable.get(pack.name) !== false);
+  const before = plan(here, {}, base);
+  const was = "error" in before ? undefined : before;
+  const lost = after.packs.filter((pack) => !pack.available && was?.packs.find((old) => old.name === pack.name)?.available !== false);
   if (lost.length) throw new FlagError(`${lost.map((pack) => `${pack.name} ${pack.reason ?? "is not available"}`).join("; ")}. Remove ${lost.length === 1 ? "it" : "them"} with --remove, or pick a ref that has ${lost.length === 1 ? "it" : "them"}. Hedge changed nothing`);
-  const keys = staged.fetched.flatMap((source) => source.packs.flatMap((pack) => (pack.manifest.settings ?? []).map((setting) => setting.key)));
-  const missing = plan.unanswered.filter((setting) => keys.includes(setting.key));
+  const missing = after.unanswered.filter((setting) => !filledBySetup.has(setting.key) && !was?.unanswered.some((old) => old.key === setting.key));
   if (missing.length) {
     throw new FlagError(`${missing.length === 1 ? "this setting has" : "these settings have"} no default and no value: ${missing.map((setting) => `${setting.key} (${setting.question})`).join(", ")}. Hedge changed nothing. Run the same command again with ${missing.map((setting) => `--set ${setting.key}=<value>`).join(" ")}`);
   }
-  return keys;
+  const stagedPacks = new Set(staged.fetched.flatMap((source) => source.packs.map((pack) => pack.manifest.name)));
+  for (const workflow of after.workflows) {
+    const waited = was?.workflows.find((old) => old.id === workflow.id)?.reason === workflow.reason;
+    if (stagedPacks.has(workflow.pack) && !workflow.active && workflow.reason?.startsWith("waits for setting") && !waited) context.print(`${workflow.id} stays off: it ${workflow.reason}.`);
+  }
+  return after;
+}
+
+function attempt(work: () => Plan): Plan | { error: string } {
+  try {
+    return work();
+  } catch (error) {
+    if (error instanceof ResolveError) return { error: error.message };
+    throw error;
+  }
+}
+
+function settingsRead(plan: Plan, packs: LoadedPack[]) {
+  const on = new Set(plan.packs.filter((pack) => pack.available).map((pack) => pack.name));
+  return packs
+    .filter((pack) => on.has(pack.manifest.name))
+    .flatMap((pack) => pack.manifest.settings ?? [])
+    .flatMap((setting) => [setting.key, ...(setting.fromContext ? [contextRepoSetting, contextPathSetting, ...(setting.fromContext.unlessSet ? [setting.fromContext.unlessSet] : [])] : [])]);
 }
 
 function savedMemoryKeysRead(saved: Record<string, unknown>, given: Record<string, unknown>) {

@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { defaultBranch, fetchSource, sourceName } from "../pack/sources.ts";
+import { defaultBranch, fetchSource, repoUrl, sourceName } from "../pack/sources.ts";
 import type { AvailableSource, FetchedSource, SourceRef } from "../pack/types.ts";
 import { profileFile } from "../legacy.ts";
 import { FlagError } from "../setup/flags.ts";
@@ -11,17 +11,19 @@ export type SourceFlag = { name: string; repo: string; ref?: string };
 export type StagedSources = {
   wanted: SourceRef[];
   fetched: AvailableSource[];
+  filled: AvailableSource[];
   added: string[];
 };
 
 const host = String.raw`\w[\w.-]*`;
+const repoPath = String.raw`[\w.~/][\w.~/-]*`;
 const repoForms = [
   new RegExp(String.raw`^\w[\w.-]*/\w[\w.-]*$`),
-  new RegExp(String.raw`^https://${host}(?::\d+)?/[^\s@]+$`),
-  new RegExp(String.raw`^ssh://(?:${host}@)?${host}(?::\d+)?/[^\s@]+$`),
-  new RegExp(String.raw`^${host}@${host}:[^\s@-][^\s@]*$`),
-  /^file:\/\/\/[^\s@]+$/,
-  /^\/[^\s@]+$/,
+  new RegExp(String.raw`^https://${host}(?::\d+)?/${repoPath}$`),
+  new RegExp(String.raw`^ssh://(?:${host}@)?${host}(?::\d+)?/${repoPath}$`),
+  new RegExp(String.raw`^${host}@${host}:${repoPath}$`),
+  new RegExp(String.raw`^file:///${repoPath}$`),
+  new RegExp(String.raw`^/${repoPath}$`),
 ];
 const gitRef = /^(?!.*\.\.)(?!.*\/\/)\w[\w./-]*(?<![./])$/;
 
@@ -38,14 +40,13 @@ export function parseSourceFlag(text: string): SourceFlag {
   const split = given.lastIndexOf("@");
   const [repo, ref] = split > 0 && isRepo(given.slice(0, split)) ? [given.slice(0, split), given.slice(split + 1)] : [given, undefined];
   if (!isRepo(repo)) {
-    if (/^[a-z][a-z0-9+.-]*:\/\/[^/]*@/i.test(repo)) throw new FlagError(`--source ${name}: put no user name or token in the repo URL. Git asks your credential helper for them`);
+    if (/^[a-z][a-z0-9+.-]*:\/\/[^/]*@/i.test(repo) || /[?#]/.test(repo)) throw new FlagError(`--source ${name}: put no user name, token or query in the repo URL. Git asks your credential helper for them`);
     throw new FlagError(`--source ${name}: name the repo as owner/repo, an https:// or ssh:// URL, user@host:path, or a local path`);
   }
   if (ref !== undefined && !gitRef.test(ref)) throw new FlagError(`--source ${name}: put a branch, tag or commit after @`);
   return ref === undefined ? { name, repo } : { name, repo, ref };
 }
 
-/** Takes each --source out of the arguments and leaves the rest. */
 export function takeSourceFlags(args: string[]): { sources: SourceFlag[]; rest: string[] } {
   const sources: SourceFlag[] = [];
   const rest: string[] = [];
@@ -63,7 +64,6 @@ export function takeSourceFlags(args: string[]): { sources: SourceFlag[]; rest: 
   return { sources, rest };
 }
 
-/** Runs work with a new, empty folder to fetch sources into, and removes the folder after. */
 export async function withStaging<T>(work: (dir: string) => Promise<T>): Promise<T> {
   const dir = await mkdtemp(join(tmpdir(), "hedge-sources-"));
   try {
@@ -73,47 +73,47 @@ export async function withStaging<T>(work: (dir: string) => Promise<T>): Promise
   }
 }
 
-/**
- * Fetches each named source into the staging folder, never into the
- * shared source cache, and stops when any of them cannot be fetched or holds
- * no packs. A source without a ref follows the repository's default branch,
- * or keeps its ref when the profile already lists it with that repository.
- */
-export async function stageSources(flags: SourceFlag[], current: SourceRef[], dir: string): Promise<StagedSources> {
-  const wanted = await Promise.all(flags.map((flag) => wantedRef(flag, current, dir)));
+export async function stageSources(flags: SourceFlag[], current: FetchedSource[], dir: string): Promise<StagedSources> {
+  const saved = current.map((source) => source.ref);
+  const wanted = await Promise.all(flags.map((flag) => wantedRef(flag, saved, dir)));
   const failed = wanted.flatMap((item) => ("error" in item ? [item.error] : []));
   if (failed.length) throw new FlagError(`${failed.map(withoutStop).join("; ")}. Hedge changed nothing`);
   const refs = wanted.flatMap((item) => ("ref" in item ? [item.ref] : []));
-  const fetched = await Promise.all(refs.map((ref) => fetchSource(ref, dir)));
-  const problems = fetched.flatMap((source) => ("error" in source ? [`${source.ref.name}: ${source.error}`] : source.packs.length ? [] : [`${source.ref.name}: ${source.ref.repo} at ${source.ref.ref} holds no packs`]));
+  const unfetched = current.filter((source) => "error" in source && source.ref.name !== "engine" && !refs.some((ref) => ref.name === source.ref.name)).map((source) => source.ref);
+  const [fetched, filled] = await Promise.all([refs, unfetched].map((list) => Promise.all(list.map((ref) => fetchSource(ref, dir)))));
+  const problems = [
+    ...fetched!.flatMap((source) => ("error" in source ? [`${source.ref.name}: ${source.error}`] : source.packs.length ? [] : [`${source.ref.name}: ${source.ref.repo} at ${source.ref.ref} holds no packs`])),
+    ...filled!.flatMap((source) => ("error" in source ? [`${source.ref.name}, which your profile has and this machine has not fetched, so Hedge cannot check the change against it: ${source.error}`] : [])),
+  ];
   if (problems.length) throw new FlagError(`${problems.map(withoutStop).join("; ")}. Hedge changed nothing`);
+  const available = (list: FetchedSource[]) => list.filter((source): source is AvailableSource => !("error" in source));
   return {
     wanted: refs,
-    fetched: fetched.filter((source): source is AvailableSource => !("error" in source)),
-    added: refs.filter((ref) => !current.some((saved) => saved.name === ref.name)).map((ref) => ref.name),
+    fetched: available(fetched!),
+    filled: available(filled!),
+    added: refs.filter((ref) => !saved.some((source) => source.name === ref.name)).map((ref) => ref.name),
   };
 }
 
 async function wantedRef(flag: SourceFlag, current: SourceRef[], dir: string): Promise<{ ref: SourceRef } | { error: string }> {
   if (flag.ref !== undefined) return { ref: { name: flag.name, repo: flag.repo, ref: flag.ref } };
-  const saved = current.find((ref) => ref.name === flag.name && ref.repo === flag.repo);
+  const saved = current.find((ref) => ref.name === flag.name && repoUrl(ref.repo) === repoUrl(flag.repo));
   if (saved) return { ref: saved };
   const found = await defaultBranch(flag.repo, dir);
-  return "error" in found ? { error: `${flag.name}: ${found.error}` } : { ref: { name: flag.name, repo: flag.repo, ref: found.branch } };
+  if ("error" in found) return { error: `${flag.name}: ${found.error}` };
+  if (!gitRef.test(found.branch)) return { error: `${flag.name}: the default branch of ${flag.repo} is not a plain branch name. Name the ref after @` };
+  return { ref: { name: flag.name, repo: flag.repo, ref: found.branch } };
 }
 
-/** The profile's sources with each wanted one in place of the source of the same name, or added after them. */
 export function withWanted(sources: SourceRef[], wanted: SourceRef[]): SourceRef[] {
   return [...sources.map((source) => wanted.find((ref) => ref.name === source.name) ?? source), ...wanted.filter((ref) => !sources.some((source) => source.name === ref.name))];
 }
 
-/** The sources as the profile file lists them, before Hedge moves a retired default ref to the current one. */
 export async function savedSources(profileDir: string): Promise<SourceRef[]> {
   const file = (await Bun.file(profileFile(profileDir)).json()) as { sources?: SourceRef[] };
   return file.sources ?? [];
 }
 
-/** The sources with each staged one in place of the source of the same name. */
 export function withStaged(sources: FetchedSource[], staged: AvailableSource[]): FetchedSource[] {
   return [...sources.filter((source) => !staged.some((item) => item.ref.name === source.ref.name)), ...staged];
 }

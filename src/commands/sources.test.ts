@@ -1,19 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../cli.ts";
 import { fetchSource, sourceCache } from "../pack/sources.ts";
-import type { KnownMachine, ProfileFile } from "../pack/types.ts";
-import { loadProfile } from "../profile/profile.ts";
-import { resolve } from "../reconciler/resolve.ts";
-import type { Machine } from "../setup/commands.ts";
+import type { ProfileFile, SourceRef } from "../pack/types.ts";
 import { defaultSources } from "../setup/defaults.ts";
-import { FlagError, parseSetupFlags } from "../setup/flags.ts";
-import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
-import { engineSource } from "../testing/packs.ts";
-import type { ChangeContext } from "./change.ts";
-import { packsCommand } from "./packs.ts";
-import { parseSourceFlag, takeSourceFlags, withStaging } from "./sources.ts";
+import { FlagError } from "../setup/flags.ts";
+import { cachedCheckout, isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
+import { parseSourceFlag } from "./sources.ts";
 
 isolateGit();
 const temp = tempDirs();
@@ -21,9 +15,8 @@ afterEach(() => temp.cleanup());
 
 const engineRoot = join(import.meta.dir, "../..");
 
-type Packs = Record<string, Record<string, unknown>>;
+type Packs = Record<string, Record<string, unknown> | string>;
 
-/** A bare repository with one tagged commit per version, main at the last one. */
 async function teamRemote(versions: Array<[tag: string, packs: Packs]>) {
   const root = temp.make("team-");
   const remote = join(root, "team.git");
@@ -34,7 +27,8 @@ async function teamRemote(versions: Array<[tag: string, packs: Packs]>) {
     rmSync(join(work, "packs"), { recursive: true, force: true });
     for (const [name, fields] of Object.entries(packs)) {
       mkdirSync(join(work, "packs", name), { recursive: true });
-      writeFileSync(join(work, "packs", name, "pack.json"), JSON.stringify({ schema: 1, name, summary: `${name}.`, ...fields }));
+      if (typeof fields === "string") writeFileSync(join(work, "packs", name, "pack.ts"), fields);
+      else writeFileSync(join(work, "packs", name, "pack.json"), JSON.stringify({ schema: 1, name, summary: `${name}.`, ...fields }));
     }
     await spawnGit(work, "add", "-A");
     await spawnGit(work, "commit", "-q", "--allow-empty", "-m", tag);
@@ -44,30 +38,38 @@ async function teamRemote(versions: Array<[tag: string, packs: Packs]>) {
   return remote;
 }
 
-async function machineWithProfile({ sources = [], ...fields }: Partial<ProfileFile> = {}) {
+async function machineWithProfile({ sources = [], unfetched = [], ...fields }: Partial<ProfileFile> & { unfetched?: SourceRef[] } = {}) {
   const home = temp.make("home-");
   const remote = join(home, "remote.git");
   const dir = join(home, "profile");
   await spawnGit(home, "init", "-q", "--bare", "-b", "main", remote);
   await spawnGit(home, "clone", "-q", remote, dir);
-  const profile = { schema: 1, engine: { repo: "PostHog/hedge", ref: "main", channel: "track" }, sources: [...defaultSources, ...sources], packs: ["pull-requests"], plan: "both", settings: {}, workflows: {}, ...fields };
+  const profile = { schema: 1, engine: { repo: "PostHog/hedge", ref: "main", channel: "track" }, sources: [...defaultSources, ...sources, ...unfetched], packs: ["pull-requests"], plan: "both", settings: {}, workflows: {}, ...fields };
   writeFileSync(join(dir, "hedge.json"), JSON.stringify(profile, null, 2) + "\n");
   await spawnGit(dir, "add", "hedge.json");
   await spawnGit(dir, "commit", "-q", "-m", "Start");
   await spawnGit(dir, "push", "-q", "-u", "origin", "main");
   mkdirSync(join(home, ".config/hedge"), { recursive: true });
   writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "linux", profileDir: dir }));
+  for (const ref of defaultSources) await cachedCheckout(join(sourceCache(home), ref.name), ref);
   for (const ref of sources) expect("error" in (await fetchSource(ref, sourceCache(home)))).toBe(false);
+  const changed = async (change: (file: ProfileFile) => ProfileFile) => JSON.stringify(change(await pushed()), null, 2) + "\n";
   const elsewhere = async (change: (file: ProfileFile) => ProfileFile) => {
     const other = temp.make("other-");
     await spawnGit(other, "clone", "-q", remote, ".");
-    writeFileSync(join(other, "hedge.json"), JSON.stringify(change(JSON.parse(readFileSync(join(other, "hedge.json"), "utf8"))), null, 2) + "\n");
+    writeFileSync(join(other, "hedge.json"), await changed(change));
     await spawnGit(other, "commit", "-q", "-am", "Elsewhere");
     await spawnGit(other, "push", "-q");
   };
   const pushed = async (): Promise<ProfileFile> => JSON.parse(await spawnGit(home, "--git-dir", remote, "show", "main:hedge.json"));
   const checkout = (name: string) => spawnGit(join(sourceCache(home), name), "rev-parse", "HEAD");
-  return { home, dir, elsewhere, pushed, checkout };
+  const pushWhileLoading = async (change: (file: ProfileFile) => ProfileFile) => {
+    const other = temp.make("loading-");
+    writeFileSync(join(other, "hedge.json"), await changed(change));
+    const script = [`git clone -q ${remote} ${join(other, "clone")}`, `cp ${join(other, "hedge.json")} ${join(other, "clone", "hedge.json")}`, `git -C ${join(other, "clone")} commit -q -am Elsewhere`, `git -C ${join(other, "clone")} push -q`].join(" && ");
+    return `import { existsSync, writeFileSync } from "node:fs";\nif (!existsSync(${JSON.stringify(join(other, "done"))})) {\n  writeFileSync(${JSON.stringify(join(other, "done"))}, "");\n  Bun.spawnSync(["sh", "-c", ${JSON.stringify(script)}]);\n}\nexport default { sdk: 1, name: "acme-hook", summary: "Pushes while it loads.", register() {} };\n`;
+  };
+  return { home, dir, elsewhere, pushed, checkout, pushWhileLoading };
 }
 
 async function hedge(home: string, ...args: string[]) {
@@ -206,7 +208,7 @@ describe("hedge packs --source", () => {
     const { home, pushed } = await machineWithProfile({ sources: [{ name: "acme", repo: remote, ref: "v1" }], packs: ["pull-requests", "acme-review"] });
     const refused = await hedge(home, "--source", `acme=${remote}@v2`);
     expect(refused.code).toBe(2);
-    expect(refused.output).toBe("✓ acme at v2 has acme-other\nhedge packs: acme-review not found; unreachable sources: agent-skills, mattpocock-skills. Remove it with --remove, or pick a ref that has it. Hedge changed nothing");
+    expect(refused.output).toBe("✓ acme at v2 has acme-other\nhedge packs: acme-review not found in any source. Remove it with --remove, or pick a ref that has it. Hedge changed nothing");
 
     const moved = await hedge(home, "--source", `acme=${remote}@v2`, "--remove", "acme-review");
     expect(moved.code).toBe(0);
@@ -219,7 +221,6 @@ describe("hedge packs --source", () => {
     const { home, pushed, checkout } = await machineWithProfile({ sources: [{ name: "acme", repo: remote, ref: "v1" }], packs: ["pull-requests", "acme-review"] });
     const before = await pushed();
     const live = await checkout("acme");
-    const good = readFileSync(join(sourceCache(home), "acme/.git/hedge-source.json"), "utf8");
 
     const missing = await hedge(home, "--source", `acme=${remote}@v2`, "--source", `broken=${join(remote, "..", "missing.git")}@main`);
     expect(missing.code).toBe(2);
@@ -242,48 +243,129 @@ describe("hedge packs --source", () => {
 
     expect(await pushed()).toEqual(before);
     expect(await checkout("acme")).toBe(live);
-    expect(readFileSync(join(sourceCache(home), "acme/.git/hedge-source.json"), "utf8")).toBe(good);
     expect(existsSync(join(sourceCache(home), "broken"))).toBe(false);
+    const listed = await hedge(home);
+    expect(listed.output).toContain("  ✓ acme-review  acme-review.");
+    expect(listed.output).not.toContain("acme-deploy");
   });
 
   test("refuses empty --workflows items instead of listing the packs", async () => {
-    const { home } = await machineWithProfile();
+    const { home, pushed } = await machineWithProfile();
     for (const value of ["", ",pr-care=on", "pr-care=on,", "pr-care=on,,draft-prs=off", " "]) {
       const result = await hedge(home, "--workflows", value);
       expect(result.code).toBe(2);
       expect(result.output).toBe("hedge packs: --workflows takes id=on or id=off, separated by commas, with no empty item");
     }
-    expect(parseSetupFlags(["--workflows", "pr-care=on,draft-prs=off"]).workflows).toEqual({ "pr-care": true, "draft-prs": false });
+    const saved = await hedge(home, "--workflows", "pr-care=on,draft-prs=off");
+    expect(saved.code).toBe(0);
+    expect((await pushed()).workflows).toEqual({ "draft-prs": false });
   });
 
-  test("stops when another machine changed the sources, or a setting the new packs read, while it ran", async () => {
-    const settings = [{ key: "acme-review.team", question: "Which team reviews?", type: "string" }];
-    const remote = await teamRemote([["v1", { "acme-review": { settings } }]]);
-    const run = async (change: (file: ProfileFile) => ProfileFile) => {
-      const { dir, elsewhere, pushed } = await machineWithProfile({ settings: { "acme-review.team": "web" } });
-      const profile = await loadProfile(dir);
-      const engine = await engineSource();
-      const known: KnownMachine = { schema: 1, role: "linux", os: "linux", profileDir: dir };
-      const sources = [engine, ...defaultSources.map((ref) => ({ ref, error: "never fetched; run hedge apply" }))];
-      const context: ChangeContext = {
-        profileDir: dir,
-        profile,
-        plan: resolve(profile, known, sources),
-        preview: (answers, from = sources) => resolve({ ...profile, ...answers }, known, from),
-        sources,
-        packs: engine.packs,
-        machine: {} as Machine,
-        print: () => {},
-        apply: async () => 0,
-      };
-      await elsewhere(change);
-      const after = await pushed();
-      const error = await packsCommand(["--source", `acme=${remote}`], context).then(() => undefined, (error: unknown) => error);
-      expect(await pushed()).toEqual(after);
-      return (error as Error | undefined)?.message;
+  test("stops when another machine changes the sources or a setting the check read while the new source loads", async () => {
+    const retired = "997eb88e03cb322941f387ab577207335d77c414";
+    const current = defaultSources.find((ref) => ref.name === "agent-skills")!.ref;
+    const withAgentSkills = (ref: string) => (file: ProfileFile) => ({ ...file, sources: file.sources.map((source) => (source.name === "agent-skills" ? { ...source, ref } : source)) });
+    const settings = [{ key: "acme-review.repo", question: "Which repo?", type: "string", fromContext: { value: "{repo}" } }];
+    const run = async (change: (file: ProfileFile) => ProfileFile, start?: (file: ProfileFile) => ProfileFile) => {
+      const machine = await machineWithProfile({ settings: { "context.repo": "me/context" } });
+      if (start) await machine.elsewhere(start);
+      const remote = await teamRemote([["v1", { "acme-hook": await machine.pushWhileLoading(change), "acme-review": { settings } }]]);
+      const before = await machine.pushed();
+      const result = await hedge(machine.home, "--source", `acme=${remote}`);
+      expect(await machine.pushed()).toEqual(change(before));
+      return result;
     };
-    expect(await run((file) => ({ ...file, sources: [{ name: "other", repo: "example/other", ref: "main" }] }))).toEndWith("another machine changed sources in your profile while this command ran. Run the command again, so it starts from that change.");
-    expect(await run((file) => ({ ...file, settings: {} }))).toEndWith("another machine changed acme-review.team in your profile while this command ran. Run the command again, so it starts from that change.");
+    const moved = await run((file) => ({ ...file, sources: [...file.sources, { name: "other", repo: "example/other", ref: "main" }] }));
+    expect(moved.output).toEndWith("another machine changed sources in your profile while this command ran. Run the command again, so it starts from that change.");
+    const unretired = await run(withAgentSkills(current), withAgentSkills(retired));
+    expect(unretired.output).toEndWith("another machine changed sources in your profile while this command ran. Run the command again, so it starts from that change.");
+    const unset = await run((file) => ({ ...file, settings: {} }));
+    expect(unset.output).toEndWith("another machine changed context.repo in your profile while this command ran. Run the command again, so it starts from that change.");
+    expect([moved.code, unretired.code, unset.code]).toEqual([1, 1, 1]);
+  });
+
+  test("checks the change against a source the profile has and this machine has not fetched", async () => {
+    const team = await teamRemote([["v1", { shared: {}, "team-x": {} }]]);
+    const clash = await teamRemote([["v1", { shared: {} }]]);
+    const acme = await teamRemote([["v1", { "acme-review": {} }]]);
+    const { home, pushed } = await machineWithProfile({ unfetched: [{ name: "team", repo: team, ref: "v1" }], packs: ["pull-requests", "team-x"] });
+    const before = await pushed();
+    const clashed = await hedge(home, "--source", `dup=${clash}`);
+    expect(clashed.output).toBe("hedge packs: pack shared is in both team and dup. Hedge changed nothing");
+    expect(await pushed()).toEqual(before);
+
+    const added = await hedge(home, "--source", `acme=${acme}`);
+    expect(added.code).toBe(0);
+    expect(sorted((await pushed()).packs)).toEqual(["acme-review", "pull-requests", "team-x"]);
+    expect(existsSync(join(sourceCache(home), "team"))).toBe(false);
+
+    const gone = await machineWithProfile({ unfetched: [{ name: "team", repo: join(team, "..", "gone.git"), ref: "v1" }] });
+    const refused = await hedge(gone.home, "--source", `acme=${acme}`);
+    expect(refused.code).toBe(2);
+    expect(refused.output).toStartWith("hedge packs: team, which your profile has and this machine has not fetched, so Hedge cannot check the change against it: could not fetch v1 from ");
+    expect(refused.output).toEndWith(". Hedge changed nothing");
+  });
+
+  test("refuses a change that another kind of machine cannot resolve", async () => {
+    const flag = { provider: "claude", key: "acme.flag", value: true, on: ["darwin"] };
+    const tools = await teamRemote([["v1", { "tools-mac": { config: [flag] } }]]);
+    const acme = await teamRemote([["v1", { "acme-mac": { config: [flag] } }]]);
+    const { home, pushed } = await machineWithProfile({ sources: [{ name: "tools", repo: tools, ref: "v1" }], packs: ["pull-requests", "tools-mac"] });
+    const before = await pushed();
+    const refused = await hedge(home, "--source", `acme=${acme}`);
+    expect(refused.code).toBe(2);
+    expect(refused.output).toBe("hedge packs: on a mac machine, claude:acme.flag is owned by both tools-mac and acme-mac. Hedge changed nothing");
+    expect(await pushed()).toEqual(before);
+    expect((await hedge(home, "--source", `acme=${acme}`, "--remove", "acme-mac")).code).toBe(0);
+  });
+
+  test("names a setting a pack turned on with --add newly needs, from any source", async () => {
+    const tools = await teamRemote([["v1", { "tools-x": { settings: [{ key: "tools-x.team", question: "Which team?", type: "string" }] } }]]);
+    const acme = await teamRemote([["v1", { "acme-review": { requires: ["tools-x"] } }]]);
+    const { home, pushed } = await machineWithProfile({ sources: [{ name: "tools", repo: tools, ref: "v1" }] });
+    const before = await pushed();
+    const refused = await hedge(home, "--source", `acme=${acme}`, "--add", "tools-x");
+    expect(refused.output).toEndWith("hedge packs: this setting has no default and no value: tools-x.team (Which team?). Hedge changed nothing. Run the same command again with --set tools-x.team=<value>");
+    expect(await pushed()).toEqual(before);
+    expect((await hedge(home, "--source", `acme=${acme}`, "--add", "tools-x", "--set", "tools-x.team=web")).code).toBe(0);
+  });
+
+  test("says which workflow of a new pack stays off until its setting is set", async () => {
+    const acme = await teamRemote([["v1", { "acme-review": { settings: [{ key: "acme-review.repo", question: "Which repo?", type: "string", optional: true }], workflows: [{ id: "acme-flow", name: "Acme flow", sentence: "Reviews.", default: true, settings: ["acme-review.repo"], offUntilSet: ["acme-review.repo"] }] } }]]);
+    const { home } = await machineWithProfile();
+    const result = await hedge(home, "--source", `acme=${acme}`);
+    expect(result.code).toBe(0);
+    expect(result.output).toContain("acme-flow stays off: it waits for setting acme-review.repo.\n");
+  });
+
+  test("refuses a default branch that git would read as an option, and runs nothing", async () => {
+    const remote = await teamRemote([["v1", { "acme-review": {} }]]);
+    await spawnGit(remote, "update-ref", "refs/heads/--upload-pack=touch", "main");
+    await spawnGit(remote, "symbolic-ref", "HEAD", "refs/heads/--upload-pack=touch");
+    const { home, pushed } = await machineWithProfile();
+    const before = await pushed();
+    const result = await hedge(home, "--source", `acme=${remote}`);
+    expect(result.output).toBe(`hedge packs: acme: the default branch of ${remote} is not a plain branch name. Name the ref after @. Hedge changed nothing`);
+    expect(await pushed()).toEqual(before);
+    expect((await hedge(home, "--source", `acme=${remote}@main`)).code).toBe(0);
+  });
+
+  test("takes each source once, needs a value, and leaves no staging folder behind", async () => {
+    const remote = await teamRemote([["v1", { "acme-review": {} }]]);
+    const { home } = await machineWithProfile();
+    const staging = temp.make("tmp-");
+    const tmp = process.env.TMPDIR;
+    process.env.TMPDIR = staging;
+    try {
+      expect((await hedge(home, "--source", `a=${remote}`, "--source", `a=${remote}`)).output).toBe("hedge packs: --source a: name each source once");
+      expect((await hedge(home, "--source")).output).toBe("hedge packs: --source needs a value");
+      expect((await hedge(home, "--source", "--add", "x")).output).toBe("hedge packs: --source needs a value");
+      expect((await hedge(home, "--source", `a=${remote}`, "--add", "nothing")).code).toBe(2);
+      expect((await hedge(home, "--source", `a=${remote}`)).code).toBe(0);
+    } finally {
+      process.env.TMPDIR = tmp;
+    }
+    expect(readdirSync(staging)).toEqual([]);
   });
 });
 
@@ -300,7 +382,7 @@ describe("--source", () => {
   });
 
   test("refuses a token in the URL without repeating it", () => {
-    for (const text of ["acme=https://ghp_secret@github.com/acme/packs.git", "acme=https://user:ghp_secret@github.com/acme/packs@v1", "acme=ssh://git:ghp_secret@example.com/acme/packs.git"]) {
+    for (const text of ["acme=https://ghp_secret@github.com/acme/packs.git", "acme=https://user:ghp_secret@github.com/acme/packs@v1", "acme=ssh://git:ghp_secret@example.com/acme/packs.git", "acme=https://example.com/acme/packs.git?private_token=glpat_secret", "acme=https://example.com/acme/packs.git#ghp_secret@v1"]) {
       const error = (() => {
         try {
           parseSourceFlag(text);
@@ -309,7 +391,7 @@ describe("--source", () => {
         }
       })();
       expect(error).toBeInstanceOf(FlagError);
-      expect(error!.message).toBe("--source acme: put no user name or token in the repo URL. Git asks your credential helper for them");
+      expect(error!.message).toBe("--source acme: put no user name, token or query in the repo URL. Git asks your credential helper for them");
     }
   });
 
@@ -321,6 +403,7 @@ describe("--source", () => {
       ["acme=-upload-pack=x/y", "--source acme: name the repo as owner/repo, an https:// or ssh:// URL, user@host:path, or a local path"],
       ["acme=../acme/packs", "--source acme: name the repo as owner/repo, an https:// or ssh:// URL, user@host:path, or a local path"],
       ["acme=ssh://-oProxyCommand=x/acme", "--source acme: name the repo as owner/repo, an https:// or ssh:// URL, user@host:path, or a local path"],
+      ["acme=https://example.com/acme/%2e%2e/packs", "--source acme: name the repo as owner/repo, an https:// or ssh:// URL, user@host:path, or a local path"],
       ["acme=git@host:-x", "--source acme: name the repo as owner/repo, an https:// or ssh:// URL, user@host:path, or a local path"],
       ["acme=acme/packs@-x", "--source acme: put a branch, tag or commit after @"],
       ["acme=acme/packs@", "--source acme: put a branch, tag or commit after @"],
@@ -334,21 +417,4 @@ describe("--source", () => {
     for (const [text, message] of refusals) expect(() => parseSourceFlag(text)).toThrow(message);
   });
 
-  test("takes each --source out of the arguments once per name", () => {
-    expect(takeSourceFlags(["--add", "x", "--source", "a=o/r", "--source", "b=o/s@v1"])).toEqual({ sources: [{ name: "a", repo: "o/r" }, { name: "b", repo: "o/s", ref: "v1" }], rest: ["--add", "x"] });
-    expect(() => takeSourceFlags(["--source", "a=o/r", "--source", "a=o/s"])).toThrow("--source a: name each source once");
-    expect(() => takeSourceFlags(["--source"])).toThrow("--source needs a value");
-    expect(() => takeSourceFlags(["--source", "--add"])).toThrow("--source needs a value");
-  });
-
-  test("removes the staging folder after the work, also when it fails", async () => {
-    let kept = "";
-    await withStaging(async (dir) => void writeFileSync(join((kept = dir), "file"), "x"));
-    expect(existsSync(kept)).toBe(false);
-    await expect(withStaging(async (dir) => {
-      kept = dir;
-      throw new Error("failed");
-    })).rejects.toThrow("failed");
-    expect(existsSync(kept)).toBe(false);
-  });
 });

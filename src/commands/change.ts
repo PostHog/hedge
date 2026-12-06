@@ -1,6 +1,6 @@
 import type { FetchedSource, LoadedPack, Plan, ProfileFile } from "../pack/types.ts";
 import type { HumanStepsResult } from "../reconciler/apply.ts";
-import { saveAnswers } from "../profile/profile.ts";
+import { type DecidedOn, saveAnswers } from "../profile/profile.ts";
 import type { Machine } from "../setup/commands.ts";
 
 /** What hedge packs, hedge settings and hedge set work on: the profile on this machine and every pack its sources offer. */
@@ -8,9 +8,8 @@ export type ChangeContext = {
   profileDir: string;
   profile: ProfileFile;
   plan: Plan;
-  /** The plan this machine would get from the profile with these answers, from these sources or the cached ones. */
-  preview(answers: Partial<ProfileFile>, sources?: FetchedSource[]): Plan;
-  /** The engine, then each source of the profile as this machine last fetched it. */
+  /** The plan this machine would get from the profile with these answers. */
+  preview(answers: Partial<ProfileFile>): Plan;
   sources: FetchedSource[];
   packs: LoadedPack[];
   machine: Machine;
@@ -20,8 +19,8 @@ export type ChangeContext = {
 };
 
 /** Commits and pushes the change, then applies it here; other machines take it at their next update. */
-export async function saveAndApply(context: ChangeContext, answers: Partial<ProfileFile>, what: string, readSettings: string[] = []) {
-  await saveAnswers(context.profileDir, answers, { push: true, decidedOn: { profile: context.profile, settings: readSettings } });
+export async function saveAndApply(context: ChangeContext, answers: Partial<ProfileFile>, what: string, decidedOn: Omit<DecidedOn, "profile"> = {}) {
+  await saveAnswers(context.profileDir, answers, { push: true, decidedOn: { ...decidedOn, profile: context.profile } });
   context.print(`✓ Saved ${what} in your profile and pushed it.`);
   const code = await context.apply();
   if (code !== 0) return context.print("The change is saved. Fix what it says above, then run hedge apply."), code;

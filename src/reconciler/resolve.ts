@@ -48,7 +48,7 @@ export const hublessReason = "your profile names no hub. Run hedge hub here on t
 /** Guide names the engine writes itself. */
 const engineGuides = ["skill-settings"];
 export const contextRepoSetting = "context.repo";
-const contextPathSetting = "context.path";
+export const contextPathSetting = "context.path";
 
 type Candidate = LoadedPack & { source: AvailableSource };
 
