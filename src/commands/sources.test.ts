@@ -309,6 +309,8 @@ describe("hedge packs --source", () => {
     expect(refused.code).toBe(2);
     expect(refused.output).toStartWith("hedge packs: team, which your profile has and this machine has not fetched, so Hedge cannot check the change against it: could not fetch v1 from ");
     expect(refused.output).toEndWith(". Hedge changed nothing");
+    expect((await hedge(gone.home, "--source", `team=${team}@v1`)).code).toBe(0);
+    expect((await gone.pushed()).sources.at(-1)).toEqual({ name: "team", repo: team, ref: "v1" });
   });
 
   test("refuses a change that another kind of machine cannot resolve", async () => {
