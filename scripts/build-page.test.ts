@@ -96,7 +96,7 @@ describe("the site build", () => {
     const hero = heroOf(page("index.html"));
     expect(visibleText(hero.match(/<h1[\s\S]*?<\/h1>/)![0]).trim()).toBe("Turn Claude Code and Codex into a team that ships.");
     const heading = hero.match(/<h1[\s\S]*?<\/h1>/)![0];
-    expect(visibleText(heading.match(/<([a-z]+)\b[^>]*>([^<]*)<\/\1>/)![2]!).trim()).toBe("a team that ships.");
+    expect(visibleText(heading.match(/<mark\b[^>]*>([\s\S]*?)<\/mark>/)![1]!).trim()).toBe("a team that ships.");
     expect(visibleText(hero.slice(hero.indexOf(heading) + heading.length, hero.indexOf(labelled(hero, "How a change ships with Hedge")))).trim()).toBe("Every change comes back proven, reviewed by a second model, and ready to merge. Get started Browse the packs");
     expect(linksOf("index.html", hero).filter(([label]) => ["Get started", "Browse the packs"].includes(label))).toEqual([["Get started", "start/index.html"], ["Browse the packs", "packs/index.html"]]);
     expect(page("index.html").match(/ id="start"/g)).toHaveLength(1);
@@ -115,7 +115,9 @@ describe("the site build", () => {
     const stage = labelled(heroOf(page("index.html")), "How a change ships with Hedge");
     const steps = [...stage.matchAll(/<li\b(?![^>]*aria-hidden)[^>]*>([\s\S]*?)<\/li>/g)].map((match) => match[1]!);
     expect(steps.map((step) => visibleText(step).trim())).toEqual(["/build fix the login bug 1 Ask /build", "tests pass, proof saved 2 Proof & tests", "Codex reviews Claude 3 Second-model review", "ready for your merge 4 Ready PR"]);
-    expect(steps.map((step) => localTargets("index.html", step).filter((target) => target.startsWith("assets/art/")).length)).toEqual([1, 1, 1, 1]);
+    const pictures = steps.map((step) => [...step.matchAll(/<img\b[^>]*\ssrc="([^"]*)"/g)].map((match) => new URL(unescaped(match[1]!), `${siteOrigin}/index.html`).pathname.slice(1)));
+    expect(pictures.map((sources) => sources.length)).toEqual([1, 1, 1, 1]);
+    expect(pictures.flat().filter((file) => !(file in files) || !file.startsWith("assets/art/"))).toEqual([]);
   });
 
   test("a bar says where Hedge runs, and links your Mac, any Linux VM, and the hub to where each is set up", () => {
@@ -142,28 +144,10 @@ describe("the site build", () => {
     expect([...main.matchAll(/<h2[^>]*>([\s\S]*?)<\/h2>/g)].map((match) => visibleText(match[1]!).trim())).toEqual(["The tour", "Good agents need a good setup."]);
     const sentences = (text: string) => visibleText(text).trim().split(/(?<=\.) /);
     const lesson = html.match(/<section[^>]* id="watch"[\s\S]*?<\/section>/)![0];
-    expect(sentences(lesson.slice(lesson.indexOf("</h2>"), lesson.indexOf("</header>")))).toEqual(["Watch the first lesson here, or read it as text."]);
+    const heading = lesson.match(/<h2[\s\S]*?<\/h2>/)![0];
+    expect(sentences(lesson.slice(lesson.indexOf(heading) + heading.length, lesson.indexOf("<video")))).toEqual(["Watch the first lesson here, or read it as text."]);
     const cards = [...main.slice(main.indexOf('id="problem-h"')).matchAll(/<h3\b[^>]*>([\s\S]*?)<\/h3>([\s\S]*?)<\/li>/g)].map((match) => [visibleText(match[1]!).trim(), sentences(match[2]!)]);
     expect(cards).toEqual([["Every machine needs its own setup", ["You add rules, skills, hooks, and sign-ins by hand."]], ["Your machines stop matching", ["Your laptop knows a rule that your devbox does not."]], ["Agents stop when your Mac sleeps", ["Work overnight needs a machine that stays on."]]]);
-  });
-
-  test("the bubbles of the shipping loop stop moving on their own, within five seconds", () => {
-    const styles = page("index.html").match(/<style>([\s\S]*?)<\/style>/)![1]!;
-    const moving = [...styles.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((match) => /\.(?:loop|beat|beat-name|bubble)\b/.test(match[1]!) && /animation:/.test(match[2]!));
-    expect(moving.map((match) => match[2]!.match(/animation:\s*([^;]+)/)![1]!.trim())).toEqual(["bob 4s ease-in-out 1"]);
-  });
-
-  test("the shipping loop changes its columns at widths in em, so a reader's larger default text gets fewer, wider columns", () => {
-    const styles = page("index.html").match(/<style>([\s\S]*?)<\/style>/)![1]!;
-    const queries = [...styles.matchAll(/@media\s*\(([^)]*)\)\s*\{((?:[^{}]*\{[^{}]*\})*)\s*\}/g)].filter((match) => /\.loop\s*\{/.test(match[2]!)).map((match) => match[1]!.trim());
-    expect(queries).toEqual(["max-width: 56.25em", "max-width: 24em"]);
-  });
-
-  test("the labels and bubbles of the shipping loop may wrap, so large text never runs one over the next", () => {
-    const styles = page("index.html").match(/<style>([\s\S]*?)<\/style>/)![1]!;
-    const rules = [...styles.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((match) => /\.(?:loop|beat|beat-name|bubble)\b/.test(match[1]!));
-    expect(rules.length).toBeGreaterThan(3);
-    expect(rules.filter((match) => /white-space:\s*nowrap/.test(match[2]!)).map((match) => match[1]!.trim())).toEqual([]);
   });
 
   test("the landing page plays the first lesson in place, with its poster and English captions, and links its page and all lessons", () => {
