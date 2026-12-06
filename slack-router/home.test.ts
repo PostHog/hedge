@@ -220,7 +220,10 @@ describe("the visible-replies button", () => {
     expect((await one.slack.interact(homeClick(team, other.user, "on", "1700000001.000001"))).status).toBe(200);
     await one.slack.send(reactionAdded(team, other.user));
     expect((await legacy.hub.next()).type).toBe("event");
-    const forbidding = await setup({ databaseUrl: `sqlite://${join(folder, `${databases}.db`)}`, start: one.clock.now() });
+    const sameDatabase = `sqlite://${join(folder, `${databases}.db`)}`;
+    const restarted = await setup({ databaseUrl: sameDatabase, start: one.clock.now(), allowVisibleReplies: true });
+    expect((await connectPairedHub(restarted.one, { ...person, writes: true })).permissions).toEqual({ visibleReplies: true });
+    const forbidding = await setup({ databaseUrl: sameDatabase, start: one.clock.now() });
     expect((await connectPairedHub(forbidding.one, { ...person, writes: true })).permissions).toEqual({ visibleReplies: false });
   });
 });
