@@ -168,7 +168,6 @@ ${shelves
     const place = ({ title, line, href, art }: Place) => `<a class="place" href="${root}${href}"><span class="place-art">${image(root, art, true)}</span><span><b>${title}</b>${line}</span></a>`;
     const body = `<section class="hero hero-ship" id="start"><div class="wrap">
   <div class="ship-head">
-    <p class="eyebrow">The harness for Claude Code, Codex, and T3 Code</p>
     <h1>Turn Claude Code and Codex into <mark>a team that ships.</mark></h1>
     <p class="lead">Every change comes back proven, reviewed by a second model, and ready to merge.</p>
     <p class="cta"><a class="btn btn-yellow big" href="start/" data-event="get_started_clicked" data-place="hero">Get started</a><a class="btn btn-line big" href="packs/">Browse the packs</a></p>
@@ -182,6 +181,11 @@ ${videoBand(root)}
 <section class="band" aria-labelledby="problem-h"><div class="wrap">
   <header class="band-head"><p class="eyebrow">The problem</p><h2 id="problem-h">Good agents need a good setup.</h2></header>
   <ul class="problems">${problems}</ul>
+</div></section>
+<section class="band band-ink finale" aria-labelledby="finale-h"><div class="wrap">
+  <h2 id="finale-h">Start your Hedge with one prompt.</h2>
+  <p class="lead">Download T3 Code, paste one prompt, and your agent sets up the rest.</p>
+  <p class="cta"><a class="btn btn-yellow big" href="start/">Get started</a></p>
 </div></section>`;
     return frame({
       root,

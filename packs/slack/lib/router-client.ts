@@ -1,13 +1,24 @@
 import { fingerprintOf } from "../../../slack-router/credential.ts";
 import { openToken } from "../../../slack-router/seal.ts";
-import { fromBase64Url, toBase64Url, type HubToRouter, type RouterToHub, type SealedToken } from "../../../slack-router/wire.ts";
+import { fromBase64Url, toBase64Url, type HubToRouter, type RouterToHub, type SealedToken, codeTries, failureRefusal, isSignInFailure } from "../../../slack-router/wire.ts";
 import { couldBeCode, typedCode } from "../../../slack-router/words.ts";
 import { isSharedUserScopeSet } from "../../../slack-router/scopes.ts";
 
 export type Pairing = { team: string; user: string; userToken: string; credential: string; signingKey: string; signingPrivateKey: string };
-export type PairDeps = { router: URL; label: string; say: (line: string) => void; readCode: (prompt: string) => Promise<string> };
+export type Refusal = { cause: string; next: string };
+export type PairingEvent = { step: "sign-in"; signInUrl: string; expiresAt: string; hub: string } | { step: "retry"; reason: string; triesLeft?: number; signInUrl?: string };
+export type PairDeps = { router: URL; label: string; report: (event: PairingEvent) => void; readCode: () => Promise<string> };
 
-export class PairingEnded extends Error {}
+export const pairAgain = "Run hedge slack-trigger pair again.";
+
+export class PairingEnded extends Error {
+  readonly next: string;
+  constructor(cause: string, next = pairAgain) {
+    super(cause);
+    this.next = next;
+  }
+}
+
 
 export function routerAddress(router: string): URL | undefined {
   const url = URL.parse(router);
@@ -54,13 +65,21 @@ function readFrame(text: string): RouterToHub | PairingEnded {
 }
 
 const outOfOrder = "The router answered out of order.";
+const endedWithoutCause = () => new PairingEnded("The router ended the pairing before the six words came back. The Slack sign-in page says why.");
+const endedAfterWords = () => new PairingEnded("The router ended the pairing: five tries did not match the words on the page, or the sign-in's 10 minutes ran out.", "Run hedge slack-trigger pair again, and send the words from the newest sign-in page within 10 minutes.");
+const timeRanOutError = () => new PairingEnded("The sign-in's 10 minutes ran out before the six words came back.", "Run hedge slack-trigger pair again, and sign in within 10 minutes.");
+const routerEnded = (frame: RouterToHub | PairingEnded) => {
+  if (frame instanceof PairingEnded || frame.type !== "code-refused") return new PairingEnded(outOfOrder);
+  if (!isSignInFailure(frame.ended)) return endedWithoutCause();
+  const ended = failureRefusal(frame.ended, pairAgain);
+  return new PairingEnded(ended.cause, ended.next);
+};
 const answerMs = 30_000;
 const signInMs = 10 * 60_000;
 const longestSignInMs = 60 * 60_000;
 const silence = () => new Promise<void>((resolve) => setTimeout(resolve, answerMs).unref());
 const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
 const connectionClosed = "The connection to the router closed before the pairing finished.";
-const endedBeforeTheWords = "The router ended the pairing before you typed the words.";
 const endsThePairing = (frame: RouterToHub | PairingEnded) => !(frame instanceof PairingEnded) && frame.type === "code-refused" && frame.triesLeft <= 0;
 
 function slackSignIn(link: string): URL | undefined {
@@ -87,7 +106,7 @@ async function openSocket(router: URL) {
   socket.onmessage = (message) => {
     const frame = readFrame(String(message.data));
     if (frame instanceof PairingEnded) endPairing(frame);
-    if (quiet) endPairing(new PairingEnded(endsThePairing(frame) ? endedBeforeTheWords : outOfOrder));
+    if (quiet) endPairing(endsThePairing(frame) ? routerEnded(frame) : new PairingEnded(outOfOrder));
     frames.push(frame);
     wake?.();
   };
@@ -97,22 +116,22 @@ async function openSocket(router: URL) {
     wake?.();
   };
   await new Promise<void>((resolve, refuse) => {
-    const unreachable = () => refuse(new PairingEnded(`Hedge could not connect to the router at ${router.origin}. Check slack.router, or wait a few minutes if the router is busy.`));
+    const unreachable = () => refuse(new PairingEnded(`Hedge could not connect to the router at ${router.origin}.`, "Check slack.router in hedge settings, or wait a few minutes if the router is busy. Then run hedge slack-trigger pair again."));
     const deadline = setTimeout(() => (unreachable(), socket.close()), answerMs);
     socket.onopen = () => (clearTimeout(deadline), resolve());
     socket.onerror = () => (clearTimeout(deadline), unreachable());
   });
-  const queuedFrame = () => frames.length > 0 && endPairing(new PairingEnded(endsThePairing(frames[0]!) ? endedBeforeTheWords : outOfOrder));
+  const queuedFrame = () => frames.length > 0 && endPairing(endsThePairing(frames[0]!) ? routerEnded(frames[0]!) : new PairingEnded(outOfOrder));
   return {
     quietly: async <T>(work: () => Promise<T>, deadline: number): Promise<T> => {
       const timeRanOut = () => {
-        if (Date.now() >= deadline) throw new PairingEnded("The sign-in's time ran out.");
+        if (Date.now() >= deadline) throw timeRanOutError();
       };
       queuedFrame();
       if (failure) throw failure;
       quiet = true;
       let expiry: Timer | undefined;
-      const expired = new Promise<never>((_, reject) => (expiry = setTimeout(() => reject(new PairingEnded("The sign-in's time ran out.")), Math.max(0, deadline - Date.now()))));
+      const expired = new Promise<never>((_, reject) => (expiry = setTimeout(() => reject(timeRanOutError()), Math.max(0, deadline - Date.now()))));
       try {
         const result = await Promise.race([work(), ended, expired]);
         await nextTurn();
@@ -128,7 +147,7 @@ async function openSocket(router: URL) {
     send: (frame: HubToRouter) => socket.send(JSON.stringify(frame)),
     next: async (): Promise<RouterToHub> => {
       const silent = silence().then(() => {
-        throw new PairingEnded("The router stopped answering.");
+        throw new PairingEnded("The router stopped answering.", "Wait a few minutes, then run hedge slack-trigger pair again.");
       });
       silent.catch(() => {});
       while (!frames.length && !closed) await Promise.race([new Promise<void>((resolve) => (wake = resolve)), silent]);
@@ -142,7 +161,7 @@ async function openSocket(router: URL) {
   };
 }
 
-export async function pairWithRouter({ router, label, say, readCode }: PairDeps): Promise<Pairing> {
+export async function pairWithRouter({ router, label, report, readCode }: PairDeps): Promise<Pairing> {
   const signing = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
   const encryption = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"]);
   const signingKey = toBase64Url(await crypto.subtle.exportKey("spki", signing.publicKey));
@@ -153,20 +172,20 @@ export async function pairWithRouter({ router, label, say, readCode }: PairDeps)
     if (challenge.type !== "challenge" || !isText(challenge.nonce)) throw new PairingEnded(outOfOrder);
     socket.send({ type: "proof", signature: toBase64Url(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, signing.privateKey, fromBase64Url(challenge.nonce))) });
     const registered = await socket.next();
-    if (endsThePairing(registered)) throw new PairingEnded("The router has too many pairings under way: wait a few minutes.");
+    if (endsThePairing(registered)) throw new PairingEnded("The router has too many pairings under way.", "Wait a few minutes, then run hedge slack-trigger pair again.");
     if (registered.type !== "registered") throw new PairingEnded(outOfOrder);
     const link = slackSignIn(registered.signInUrl);
     const expires = new Date(registered.expiresAt);
-    if (!link || Number.isNaN(expires.getTime())) throw new PairingEnded("The router sent a sign-in link that is not Slack's.");
+    if (!link || Number.isNaN(expires.getTime())) throw new PairingEnded("The router sent a sign-in link that is not Slack's.", "Check slack.router in hedge settings, then run hedge slack-trigger pair again.");
     const asked = link.searchParams.getAll("user_scope");
-    if (link.searchParams.has("scope") || asked.length !== 1 || !isSharedUserScopeSet(asked[0]!.split(",").map((scope) => scope.trim()))) throw new PairingEnded("The router's sign-in link asks Slack for more than reading your reactions. Hedge pairs only with a shared app that just reads them: have the router updated first.");
+    if (link.searchParams.has("scope") || asked.length !== 1 || !isSharedUserScopeSet(asked[0]!.split(",").map((scope) => scope.trim()))) throw new PairingEnded("The router's sign-in link asks Slack for more than reading your reactions. Hedge pairs only with a shared app that just reads them.", "Ask the router's operator to update the router, then run hedge slack-trigger pair again.");
     const deadline = Date.now() + Math.min(longestSignInMs, Math.max(signInMs, expires.getTime() - Date.now()));
-    say(`1. Open this link and sign in to Slack as yourself before ${expires.toISOString()}: ${link.href}`);
-    say(`2. The page shows ${label} and six words. Type the words here.`);
+    report({ step: "sign-in", signInUrl: link.href, expiresAt: expires.toISOString(), hub: label });
+    let counted = codeTries;
     for (;;) {
-      const code = typedCode(await socket.quietly(() => readCode("   The six words: "), deadline));
+      const code = typedCode(await socket.quietly(readCode, deadline));
       if (!couldBeCode(code)) {
-        say("   Type the six words from the page, with a space between each.");
+        report({ step: "retry", reason: "That was not the six words from the page, with a space between each." });
         continue;
       }
       socket.send({ type: "code", code });
@@ -180,8 +199,11 @@ export async function pairWithRouter({ router, label, say, readCode }: PairDeps)
         return { team: answer.team, user: answer.user, userToken, credential: answer.credential, signingKey, signingPrivateKey };
       }
       if (answer.type !== "code-refused") throw new PairingEnded(outOfOrder);
-      if (answer.triesLeft <= 0) throw new PairingEnded("The router ended the pairing.");
-      say(`   Those words do not match, or the sign-in has not finished. ${answer.triesLeft} ${answer.triesLeft === 1 ? "try" : "tries"} left.`);
+      if (answer.triesLeft <= 0) throw isSignInFailure(answer.ended) ? routerEnded(answer) : endedAfterWords();
+      const tries = `${answer.triesLeft} ${answer.triesLeft === 1 ? "try" : "tries"} left.`;
+      if (answer.pending === true) report({ step: "retry", reason: "The Slack sign-in has not finished. Finish it on Slack's page, then send the words from the page that follows.", signInUrl: link.href });
+      else if (answer.triesLeft < counted) report({ step: "retry", reason: `Those words do not match the page. ${tries}`, triesLeft: (counted = answer.triesLeft) });
+      else report({ step: "retry", reason: `Those words do not match the page, or the Slack sign-in has not finished. ${tries}`, signInUrl: link.href });
     }
   } finally {
     socket.close();

@@ -55,7 +55,7 @@ function listenDeps(home: string, router: ReturnType<typeof rig>["router"], slac
   const deps: SlackCommandDeps & { sharedSource: unknown } = {
     env: { HEDGE_SETTINGS: JSON.stringify({ "slack.userId": person.user, "slack.sharedBotId": sharedBot, "base.startFloorGigabytes": 0 }), HEDGE_ENGINE_DIR: "/opt/fleet-engine" },
     home, freeBytes: () => 100 * 1024 ** 3, slackUserId: () => person.user, slackEmoji: () => "t3code", secrets: secretStore(home, "slack"), stateDir: join(home, ".local/state/hedge/slack"),
-    threads: { start: async (request) => (launched.push(request), { id: "never" }), send: async () => true },
+    threads: { start: async (request) => (launched.push(request), { id: "never" }), send: async () => true, title: async () => "never" },
     run: async (argv) => (argv.join(" ") === "git config --get user.name" ? { code: 0, stdout: "Nora Example\n", stderr: "" } : (launched.push(argv), { code: 1, stdout: "", stderr: "no program runs" })),
     print: log.print, readStdin: async () => "", every: () => () => {}, sleep: async () => {}, onHub: true, now: router.clock.now, slackBase, stop: stop.signal, sharedSource: "shadow", ...extra,
   };
@@ -556,7 +556,7 @@ describe("the hub's connection to the router, on", () => {
 
   async function failedLaunch(home: string, router: ReturnType<typeof rig>["router"], slackBase: string) {
     const log = watchedLog();
-    const { deps, stop } = onDeps(home, router, slackBase, log, { threads: { start: async () => Promise.reject(new Error("T3 does not answer")), send: async () => true } });
+    const { deps, stop } = onDeps(home, router, slackBase, log, { threads: { start: async () => Promise.reject(new Error("T3 does not answer")), send: async () => true, title: async () => Promise.reject(new Error("T3 does not answer")) } });
     const running = listen(deps);
     await log.until(ready);
     await router.slack.send(reaction("100.1"));

@@ -29,6 +29,7 @@ export default {
   day: "A teammate reports a bug in a Slack thread. You react with your trigger emoji (default :t3code:), and a thread starts to find the cause, with the whole Slack thread as its context.",
   cost: "You need your own Slack app, which you make from a manifest in a few minutes. One small process stays connected to Slack.",
   risk: "Your Slack messages and the threads they belong to become agent prompts. Only your own messages, reactions, and mentions start a thread, and the prompt treats the rest of the Slack thread as data.",
+  skills: ["skills/slack-pair"],
   register(hedge) {
     const userId = hedge.setting({
       key: "slack.userId",
@@ -149,7 +150,7 @@ export default {
     });
     hedge.command("slack-trigger", {
       summary: "Set up or check your Slack app",
-      subcommands: ["manifest", "setup", "pair", "check", "launch"],
+      subcommands: ["manifest", "setup", "pair", "check", "launch", "title"],
       run: async (args, ctx) => (await import("./lib/command.ts")).slackTrigger(args, await commandDeps(ctx, userId, emoji, captureEmoji)),
     });
     hedge.service({

@@ -102,6 +102,12 @@ describe("the site build", () => {
     const wordsOf = (element: Element) => element.textContent.replace(/\s+/g, " ").trim();
     expect(wordsOf(heading)).toBe("Turn Claude Code and Codex into a team that ships.");
     expect(wordsOf(heading.querySelector("mark")!)).toBe("a team that ships.");
+    const window = rendered("index.html");
+    const shownHero = window.document.getElementById("start")!;
+    const shownHeading = shownHero.querySelector("h1")!;
+    const before = [...shownHero.querySelectorAll("*")].filter((element) => !element.contains(shownHeading) && shownHeading.compareDocumentPosition(element) & element.DOCUMENT_POSITION_PRECEDING && isShown(window, element) && readText(element) !== "");
+    expect(before.map(readText)).toEqual([]);
+    expect(visibleText(page("index.html"))).not.toMatch(/the harness for/i);
     const highlight = (colorScheme: "light" | "dark") => {
       const window = rendered("index.html", colorScheme);
       const style = window.getComputedStyle(window.document.querySelector("#start h1 mark")!);
@@ -154,14 +160,25 @@ describe("the site build", () => {
     expect(visibleText(page("packs/hub/index.html"))).toContain("A Mac cannot be the hub yet, and you cannot move the hub to another machine yet.");
   });
 
-  test("below the first screen the landing page has only the first lesson, with one line, and the three problem cards, with one line each", () => {
+  test("below the first screen the landing page has only the first lesson, with one line, the three problem cards, with one line each, and the closing call to action", () => {
     const landing = rendered("index.html").document;
-    expect([...landing.querySelectorAll("main h2")].map(readText)).toEqual(["The tour", "Good agents need a good setup."]);
+    expect([...landing.querySelectorAll("main h2")].map(readText)).toEqual(["The tour", "Good agents need a good setup.", "Start your Hedge with one prompt."]);
     const sentences = (text: string) => text.split(/(?<=\.) /);
     const lesson = landing.getElementById("watch")!;
     expect(sentences(textBetween(lesson, lesson.querySelector("h2")!, lesson.querySelector("video")!))).toEqual(["Watch the first lesson here, or read it as text."]);
     const cards = [...landing.querySelectorAll("[aria-labelledby=problem-h] li")].map((card) => [readText(card.querySelector("h3")!), sentences(textBetween(card, card.querySelector("h3")!))]);
     expect(cards).toEqual([["Every machine needs its own setup", ["You add rules, skills, hooks, and sign-ins by hand."]], ["Your machines stop matching", ["Your laptop knows a rule that your devbox does not."]], ["Agents stop when your Mac sleeps", ["Work overnight needs a machine that stays on."]]]);
+  });
+
+  test("the landing page ends with one line and a Get started button to the start route", () => {
+    const window = rendered("index.html");
+    const document = window.document;
+    const heading = [...document.querySelectorAll("main h2")].find((title) => readText(title) === "Start your Hedge with one prompt.")!;
+    const last = heading.closest("section")!;
+    expect(textBetween(document.querySelector("main")!, last)).toBe("");
+    expect([...last.querySelectorAll("a")].map((link) => isShown(window, link))).toEqual([true]);
+    expect(textBetween(last, heading)).toBe("Download T3 Code, paste one prompt, and your agent sets up the rest. Get started");
+    expect(linksOf("index.html", last)).toEqual([["Get started", "start/index.html"]]);
   });
 
   test("the landing page plays the first lesson in place, with its poster and English captions, and links its page and all lessons", () => {
