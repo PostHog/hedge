@@ -15,8 +15,13 @@ const editPathField: Record<string, string> = { Write: "file_path", Edit: "file_
 const patchTools = new Set(["apply_patch", "applypatch"]);
 const patchStart = "*** Begin Patch";
 const patchHeader = /^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/;
+const patchEnvHeader = /^\*\*\* Environment ID: .+$/;
 const patchMarkers = new Set(["*** Begin Patch", "*** End Patch", "*** End of File"]);
 const linkHops = 40;
+const maxPathBytes = 4096;
+const maxResolveProbes = 16_384;
+type ResolveState = { cache: Map<string, string>; probes: number };
+const newResolveState = (): ResolveState => ({ cache: new Map(), probes: 0 });
 
 const machinePerson = "the person who runs this machine";
 const ledgerWriters = "only Hedge's own commands write the decision ledger, the approvals ledger, and this machine's saved mode reads";
@@ -30,16 +35,31 @@ export const uncheckedReason = (error: unknown) => `Hedge blocked this command: 
 const namesLedger = (word: string) => ledgerFiles.has(basename(word)) || word.split("/").includes(modeReadsFolder);
 const mentionsLedger = (text: string) => text.split(/[\s;&|<>'"`()=]+/).some(namesLedger);
 
-function resolvedPath(path: string, hops = 0): string {
+function resolvedPath(path: string, state: ResolveState, hops = 0): string {
+  const cached = state.cache.get(path);
+  if (cached !== undefined) return cached;
+  if (path.includes("\0") || Buffer.byteLength(path) > maxPathBytes) return path;
+  if (++state.probes > maxResolveProbes) throw new Error("too many paths to resolve");
+  let out: string | undefined;
   try {
-    return realpathSync.native(path);
-  } catch {}
-  try {
-    const target = readlinkSync(path);
-    if (hops < linkHops) return resolvedPath(isAbsolute(target) ? target : `${dirname(path)}/${target}`, hops + 1);
-  } catch {}
-  const parent = dirname(path);
-  return parent === path ? path : join(resolvedPath(parent, hops), basename(path));
+    out = realpathSync.native(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENAMETOOLONG") return path;
+  }
+  if (out === undefined) {
+    try {
+      const target = readlinkSync(path);
+      if (hops < linkHops) out = resolvedPath(isAbsolute(target) ? target : `${dirname(path)}/${target}`, state, hops + 1);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENAMETOOLONG") return path;
+    }
+  }
+  if (out === undefined) {
+    const parent = dirname(path);
+    out = parent === path ? path : join(resolvedPath(parent, state, hops), basename(path));
+  }
+  state.cache.set(path, out);
+  return out;
 }
 
 const inside = (root: string, path: string) => {
@@ -48,28 +68,43 @@ const inside = (root: string, path: string) => {
 };
 const isLedgerEntry = (rest: string | undefined) => rest !== undefined && (ledgerFiles.has(rest) || rest === modeReads || rest.startsWith(`${modeReads}/`));
 
-function stateRoots(home: string) {
+function stateRoots(home: string, state: ResolveState) {
   const root = join(home, stateFolder);
-  return [...new Set([root, resolvedPath(root)])];
+  return [...new Set([root, resolvedPath(root, state)])];
 }
 
-const formsOf = (path: string) => [...new Set([path, resolve(path), resolvedPath(path)])];
+const formsOf = (path: string, state: ResolveState) => [...new Set([path, resolve(path), resolvedPath(path, state)])];
 
-function isLedgerPath(path: string, home: string): boolean {
-  return formsOf(path).some((form) => statePattern.test(form) || stateRoots(home).some((root) => isLedgerEntry(inside(root, form))));
+function isLedgerPath(path: string, home: string, state: ResolveState): boolean {
+  return formsOf(path, state).some((form) => statePattern.test(form) || stateRoots(home, state).some((root) => isLedgerEntry(inside(root, form))));
 }
 
-const ledgerPaths = (home: string) => stateRoots(home).flatMap((root) => [...ledgerFiles, modeReads].map((entry) => join(root, entry)));
+const ledgerPaths = (home: string, state: ResolveState) => stateRoots(home, state).flatMap((root) => [...ledgerFiles, modeReads].map((entry) => join(root, entry)));
 
-function holdsLedger(path: string, home: string): boolean {
-  return formsOf(path).some((form) => ledgerPaths(home).some((ledger) => ledger === form || inside(form, ledger) !== undefined));
+function holdsLedger(path: string, home: string, state: ResolveState): boolean {
+  return formsOf(path, state).some((form) => ledgerPaths(home, state).some((ledger) => ledger === form || inside(form, ledger) !== undefined));
 }
 
 const expanded = (word: string, home: string) => word.replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/, home);
 const joined = (base: string, path: string) => (isAbsolute(path) ? path : `${base.replace(/\/+$/, "")}/${path}`);
 const located = (word: string, base: string, home: string) => joined(base, expanded(word, home));
-const operands = (args: string[]) => args.filter((arg) => !arg.startsWith("-"));
-const namesTarget = (args: string[]) => args.some((arg) => /^(?:-t|--target-directory)/.test(arg));
+
+function operands(args: string[]): string[] {
+  const separator = args.indexOf("--");
+  const before = separator < 0 ? args : args.slice(0, separator);
+  const after = separator < 0 ? [] : args.slice(separator + 1);
+  return [...before.filter((arg) => !arg.startsWith("-")), ...after];
+}
+
+function namesTarget(args: string[]): boolean {
+  for (const arg of args) {
+    if (arg === "--") return false;
+    if (arg.startsWith("--t") && "--target-directory".startsWith(arg.split("=")[0]!)) return true;
+    if (arg.startsWith("-") && !arg.startsWith("--") && arg.includes("t")) return true;
+  }
+  return false;
+}
+
 const removed = (name: string, args: string[]) => (name === "mv" && !namesTarget(args) ? operands(args).slice(0, -1) : operands(args));
 const findActions = /^-(?:delete|exec|execdir|ok|okdir|fprint|fprint0|fprintf|fls)$/;
 const reads = ({ name, args }: Command) => readers.has(basename(name)) || (basename(name) === "find" && !args.some((arg) => findActions.test(arg)));
@@ -77,75 +112,115 @@ const changesFolder = new Set(["cd", "pushd", "popd"]);
 const stateWord = /(?:^|[\/=])\.local\/state(?:\/+hedge(?:\/|$)|\/*$)/;
 const namesStateFolder = (word: string, home: string) => stateWord.test(expanded(word, home));
 const stateHolder = /(?:^|[\/=])\.local\/state(?:\/+hedge(?:\/+logs)?)?(?:\/+\.?)?$/;
-const insideState = (folder: string, home: string) => formsOf(folder).some((form) => stateWord.test(form) || stateRoots(home).some((root) => form === root || inside(root, form) !== undefined));
+const insideState = (folder: string, home: string, state: ResolveState) =>
+  formsOf(folder, state).some((form) => stateWord.test(form) || stateRoots(home, state).some((root) => form === root || inside(root, form) !== undefined));
+const pointsIntoState = (word: string, cwd: string, home: string, state: ResolveState) =>
+  namesStateFolder(word, home) || insideState(located(word, cwd, home), home, state);
+
+const nonChdirWrappers = new Set(["doas", "nice", "ionice", "timeout", "time", "exec", "stdbuf", "caffeinate", "nohup", "setsid", "command", "builtin", "hedge", "fleet", "flox"]);
+
+function nonChdirPrefix(command: Command): string[] {
+  if (!reads(command) || !command.chdir) return command.rawPrefix;
+  const kept: string[] = [];
+  let wrapper: "env" | "sudo" | undefined;
+  for (let i = 0; i < command.rawPrefix.length; i++) {
+    const raw = command.rawPrefix[i]!;
+    const word = command.prefix[i] ?? "";
+    if (word === "env" || word === "sudo") {
+      wrapper = word;
+      kept.push(raw);
+      continue;
+    }
+    if (nonChdirWrappers.has(word)) wrapper = undefined;
+    const flag = wrapper === "env" ? "-C" : wrapper === "sudo" ? "-D" : undefined;
+    if (flag && (word === flag || word === "--chdir")) {
+      i++;
+      continue;
+    }
+    if (flag && (raw.startsWith(flag) || raw.startsWith("--chdir="))) continue;
+    kept.push(raw);
+  }
+  return kept;
+}
 
 function baseOf({ chdir }: Command, cwd: string, home: string) {
   return chdir ? located(chdir, cwd, home) : cwd;
 }
 
 export const writesLedger = (command: Command) =>
-  [...command.writes, ...command.rawPrefix].some(mentionsLedger) || (!reads(command) && [...command.args, command.chdir ?? ""].some(mentionsLedger));
+  [...command.writes, ...nonChdirPrefix(command)].some(mentionsLedger) || (!reads(command) && [...command.args, command.chdir ?? ""].some(mentionsLedger));
 
-function writesLedgerAt(command: Command, cwd: string, home: string): boolean {
+function writesLedgerAt(command: Command, cwd: string, home: string, state: ResolveState): boolean {
   const base = baseOf(command, cwd, home);
   const name = basename(command.name);
-  if (command.writes.some((target) => isLedgerPath(located(target, cwd, home), home))) return true;
-  if (removers.has(name) && removed(name, command.args).some((arg) => holdsLedger(located(arg, base, home), home))) return true;
+  if (command.writes.some((target) => isLedgerPath(located(target, cwd, home), home, state))) return true;
+  if (removers.has(name) && removed(name, command.args).some((arg) => holdsLedger(located(arg, base, home), home, state))) return true;
   if (reads(command) || changesFolder.has(name)) return false;
   return [...command.args, command.chdir ?? ""]
     .flatMap((arg) => [arg, arg.slice(arg.indexOf("=") + 1)])
-    .some((arg) => stateHolder.test(arg) || isLedgerPath(located(arg, base, home), home));
+    .some((arg) => stateHolder.test(arg) || isLedgerPath(located(arg, base, home), home, state));
 }
 
-const entersState = (command: Command, cwd: string, home: string) =>
-  [command.chdir ?? "", ...(changesFolder.has(basename(command.name)) ? command.args : [])]
-    .filter(Boolean)
-    .some((word) => namesStateFolder(word, home) || insideState(located(word, cwd, home), home));
+const entersScopeState = (command: Command, cwd: string, home: string, state: ResolveState) =>
+  changesFolder.has(basename(command.name)) && command.args.filter(Boolean).some((word) => pointsIntoState(word, cwd, home, state));
+const writesFile = (command: Command) => command.writes.some((target) => target !== "/dev/null");
 const runsSomething = (command: Command) => command.name !== "" && !reads(command) && !changesFolder.has(basename(command.name));
 const within = (scope: Scope, outer: Scope): boolean => scope === outer || (scope.parent !== undefined && within(scope.parent, outer));
 
 const blank = /[\s\u0085]/u;
 
-function trimmed(line: string): string {
+function trimBounds(line: string): [number, number] {
   let start = 0;
   let end = line.length;
   while (start < end && blank.test(line[start]!)) start++;
   while (end > start && blank.test(line[end - 1]!)) end--;
-  return line.slice(start, end);
+  return [start, end];
 }
 
 function patchTargets(text: string): string[] | undefined {
   const targets: string[] = [];
-  for (const line of text.split("\n")) {
-    const words = trimmed(line);
+  let expectEnv = false;
+  for (const rawLine of text.split("\n")) {
+    const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+    const [start, end] = trimBounds(line);
+    const words = line.slice(start, end);
+    const afterBegin = expectEnv;
+    expectEnv = words === patchStart;
     if (!words.startsWith("***") || patchMarkers.has(words)) continue;
-    const target = patchHeader.exec(words)?.[1]?.trim();
-    if (target) targets.push(target);
-    else if (!line.startsWith(" ")) return undefined;
+    if (afterBegin && patchEnvHeader.test(words)) continue;
+    const target = patchHeader.exec(words)?.[1];
+    if (target) {
+      targets.push(target);
+      const untrimmed = patchHeader.exec(line.slice(start))?.[1];
+      if (untrimmed && untrimmed !== target) targets.push(untrimmed);
+    } else if (!rawLine.startsWith(" ")) return undefined;
   }
   return targets.length > 0 ? targets : undefined;
 }
 
-function patchRisk(patch: string, base: string, home: string): string | undefined {
+function patchRisk(patch: string, base: string, home: string, state: ResolveState): string | undefined {
   const targets = patchTargets(patch);
   if (!targets) return unseenPatchReason;
-  return targets.some((target) => isLedgerPath(joined(base, target), home)) ? editReason : undefined;
+  return targets.some((target) => isLedgerPath(joined(base, target), home, state)) ? editReason : undefined;
 }
 
-function shellPatchRisk(command: Command, cwd: string, home: string): string | undefined {
+function shellPatchRisk(command: Command, cwd: string, home: string, state: ResolveState): string | undefined {
   if (!patchTools.has(basename(command.name))) return undefined;
   const texts = [...command.args, command.stdin?.body ?? ""].filter((text) => text.includes(patchStart));
   if (texts.length === 0) return unseenPatchReason;
-  return texts.map((text) => patchRisk(text, baseOf(command, cwd, home), home)).find(Boolean);
+  return texts.map((text) => patchRisk(text, baseOf(command, cwd, home), home, state)).find(Boolean);
 }
 
 function shellRisk(program: string, cwd: string, home: string): string | undefined {
+  const state = newResolveState();
   const commands = commandsIn(program);
-  if (commands.some((command) => writesLedger(command) || writesLedgerAt(command, cwd, home))) return commandReason;
-  const entered = commands.filter((command) => entersState(command, cwd, home)).map(({ scope }) => scope);
-  const inState = (command: Command) => insideState(cwd, home) || entered.some((scope) => within(command.scope, scope));
-  if (commands.some((command) => runsSomething(command) && inState(command))) return commandReason;
-  return commands.map((command) => shellPatchRisk(command, cwd, home)).find(Boolean);
+  if (commands.some((command) => writesLedger(command) || writesLedgerAt(command, cwd, home, state))) return commandReason;
+  const cwdInState = insideState(cwd, home, state);
+  const entered = commands.filter((command) => entersScopeState(command, cwd, home, state)).map(({ scope }) => scope);
+  const scopeInState = (command: Command) => cwdInState || entered.some((scope) => within(command.scope, scope));
+  const commandInState = (command: Command) => scopeInState(command) || (command.chdir !== undefined && pointsIntoState(command.chdir, cwd, home, state));
+  if (commands.some((command) => (runsSomething(command) && commandInState(command)) || (writesFile(command) && scopeInState(command)))) return commandReason;
+  return commands.map((command) => shellPatchRisk(command, cwd, home, state)).find(Boolean);
 }
 
 const text = (value: unknown) => (typeof value === "string" && value !== "" ? value : undefined);
@@ -163,14 +238,18 @@ export function ledgerCallRisk({ tool_name, tool_input, cwd = "/" }: ToolCall, h
   if (patchTools.has(tool_name)) {
     const patch = text(tool_input.command);
     if (!patch) return unreadableReason;
-    return patchRisk(patch, cwd, home);
+    try {
+      return patchRisk(patch, cwd, home, newResolveState());
+    } catch (error) {
+      return uncheckedReason(error);
+    }
   }
   const field = editPathField[tool_name];
   if (!field) return undefined;
   const path = text(tool_input[field]);
   if (!path) return unreadableReason;
   const full = path.replace(/^~(?=\/|$)/, home);
-  return isLedgerPath(isAbsolute(full) ? full : `${cwd.replace(/\/+$/, "")}/${full}`, home) ? editReason : undefined;
+  return isLedgerPath(isAbsolute(full) ? full : `${cwd.replace(/\/+$/, "")}/${full}`, home, newResolveState()) ? editReason : undefined;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);

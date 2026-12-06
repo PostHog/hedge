@@ -327,6 +327,14 @@ describe("the approvals ledger on a hub", () => {
     await expect(appendRevoke(node, repoKey, { ...options, hub: { host: "hub.example", run: lying } })).rejects.toBeInstanceOf(HubLedgerError);
   });
 
+  test("refuses a hub revoke answer that reuses an earlier revoke followed by an approval", async () => {
+    const { node, options } = setup();
+    const earlier = revokeRow(1);
+    const active = approveRow({ epoch: 1, approvedAt: "2026-12-06T12:05:00.000Z" });
+    const lying = answering(JSON.stringify({ outcome: "appended", row: earlier, ledger: `${JSON.stringify(earlier)}\n${JSON.stringify(active)}\n` }));
+    await expect(appendRevoke(node, repoKey, { ...options, hub: { host: "hub.example", run: lying } })).rejects.toBeInstanceOf(HubLedgerError);
+  });
+
   test.each([
     ["the epoch the approval expected", 0, ""],
     ["an epoch its ledger does not show", 2, `${JSON.stringify(revokeRow(1))}\n`],

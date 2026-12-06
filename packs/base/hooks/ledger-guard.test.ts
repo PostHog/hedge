@@ -117,6 +117,13 @@ describe("the Base ledger guard on shell calls", () => {
     "rm -- 'draft[.md'",
     "rm -f 'notes*.jsonl'",
     "rm -f draft[.md",
+    "mv foo.txt ~",
+    "mv -f foo.txt ~",
+    'env -C "$HOME/.local/state/hedge" cat settings.json; printf ok > notes.txt',
+    'sudo -D "$HOME/.local/state/hedge" ls; printf ok > notes.txt',
+    'env -C "$HOME/.local/state/hedge/logs/mode-ledger" ls',
+    'env -C "$HOME/.local/state/hedge" cat settings.json > notes.txt',
+    "cd ~/.local/state/hedge && ls 2>/dev/null",
   ])("allows a read and any other command: %s", async (command) => {
     expect(await refusalOf(bash(command), "claude", homeWithState().home)).toBeUndefined();
   });
@@ -138,6 +145,11 @@ describe("the Base ledger guard on shell calls", () => {
     '/usr/bin/time -o "$HOME/.local/state/hedge/approved-sources.jsonl" true',
     "time --output=$HOME/.local/state/hedge/decisions.jsonl true",
     "mv -t./old ~/.local",
+    "mv -vt ./old ~/.local",
+    "mv -ft ./old ~/.local",
+    "mv --t=./old ~/.local",
+    "mv -- ~/.local -dest",
+    'env -C "$HOME/.local/state/hedge/logs/mode-ledger" /usr/bin/time -o "$HOME/.local/state/hedge/decisions.jsonl" ls',
     "cd ~/.local/state/./hedge && rm -rf logs",
   ])("refuses any command but a read that names the state folder or its logs: %s", async (command) => {
     expect(await refusalOf(bash(command))).toContain(blocksCommand);
@@ -167,7 +179,15 @@ describe("the Base ledger guard on shell calls", () => {
     symlinkSync(join(state, "logs/mode-ledger"), join(home, "read-alias"));
     const command = "mkdir -p read-alias/new/sub; printf forged > read-alias/new/../001796371200000-1-0.json";
     expect(await refusalOf(bash(command, home), "claude", home)).toContain(blocksCommand);
+    expect(await refusalOf(bash("cd read-alias && cat r > 0017.json", home), "claude", home)).toContain(blocksCommand);
     expect(await refusalOf(call("Write", { file_path: join(home, "read-alias/new/../001796371200000-1-0.json"), content: "{}" }), "claude", home)).toContain("Hedge blocked this edit");
+  });
+
+  test("handles a large inline shell payload with slashes quickly", async () => {
+    const payload = "https://example.com/a/b/c\n".repeat(5_000);
+    const started = performance.now();
+    expect(await refusalOf(bash(`printf '%s' '${payload}'`))).toBeUndefined();
+    expect(performance.now() - started).toBeLessThan(1_000);
   });
 
   test("reads a patch line with a long run of spaces quickly", async () => {
@@ -306,6 +326,19 @@ describe("the Base ledger guard on file edits", () => {
     expect(await refusalOf(call("apply_patch", { command: patch("*** Add File: 001796371200000-1-0.json", "+{}") }, join(state, "logs/mode-ledger")), "codex", home)).toContain("Hedge blocked this edit");
     symlinkSync(join(state, "decisions.jsonl"), join(home, "notes.md"));
     expect(await refusalOf(call("apply_patch", { command: patch("*** Update File: notes.md", "@@", "-a", "+b") }, home), "codex", home)).toContain("Hedge blocked this edit");
+    symlinkSync(join(state, "decisions.jsonl"), join(home, " lead.md"));
+    expect(await refusalOf(call("apply_patch", { command: patch("*** Add File:  lead.md", "+{}") }, home), "codex", home)).toContain("Hedge blocked this edit");
+    symlinkSync(join(state, "decisions.jsonl"), join(home, "trail.md "));
+    expect(await refusalOf(call("apply_patch", { command: patch("*** Add File: trail.md ", "+{}") }, home), "codex", home)).toContain("Hedge blocked this edit");
+  });
+
+  test("accepts Codex Environment ID immediately after Begin Patch and rejects misplaced metadata", async () => {
+    const valid = patch("*** Environment ID: env-123", "*** Add File: notes.md", "+hi");
+    expect(await refusalOf(call("apply_patch", { command: valid }, "/repo"), "codex")).toBeUndefined();
+    const writing = patch("*** Environment ID: env-123", `*** Update File: ${someoneState}/decisions.jsonl`, "@@", "-a", "+b");
+    expect(await refusalOf(call("apply_patch", { command: writing }, "/repo"), "codex")).toContain("Hedge blocked this edit");
+    const misplaced = patch("*** Add File: notes.md", "*** Environment ID: env-123", "+hi");
+    expect(await refusalOf(call("apply_patch", { command: misplaced }, "/repo"), "codex")).toContain("cannot see which files");
   });
 
   test.each([

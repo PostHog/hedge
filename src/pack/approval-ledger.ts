@@ -144,7 +144,6 @@ async function readLedgerFile(home: string): Promise<string> {
   }
 }
 
-
 async function makeStateFolder(home: string) {
   await checkParents(home, approvalLedgerPath);
   await mkdir(join(home, ".local/state/hedge"), { recursive: true, mode: 0o700 });
@@ -244,16 +243,17 @@ async function callHub({ host, run = spawnRunner, timeoutMs = 30_000 }: HubLedge
   return reply.stdout;
 }
 
-const holdsRow = (ledger: string, row: LedgerRow) => parseApprovalLedger(ledger).some((each) => Bun.deepEquals(each, row));
+const endsWithRow = (ledger: string, row: LedgerRow) => Bun.deepEquals(parseApprovalLedger(ledger).at(-1), row);
 
 function answersRequest(request: AppendRequest, row: unknown, ledger: string): boolean {
   if (request.type === "revoke") {
     return isRevokeRow(row) && row.repoKey === request.repoKey && row.reason === request.reason
-      && holdsRow(ledger, row) && epochOf(foldText(ledger), row.repoKey) === row.epoch;
+      && endsWithRow(ledger, row) && epochOf(foldText(ledger), row.repoKey) === row.epoch;
   }
   if (!isApprovalRow(row)) return false;
   const asked = approvalRow(request.input, request.expectedEpoch, row.approvedAt);
-  return Bun.deepEquals(row, asked) && Bun.deepEquals(foldText(ledger).get(row.repoKey)?.approvals.get(row.commitSha), row);
+  return Bun.deepEquals(row, asked) && endsWithRow(ledger, row)
+    && Bun.deepEquals(foldText(ledger).get(row.repoKey)?.approvals.get(row.commitSha), row);
 }
 
 function answersStale(request: AppendRequest, current: unknown, ledger: string): boolean {
