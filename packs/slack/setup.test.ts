@@ -49,7 +49,7 @@ const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true 
 const tokensPath = (home: string) => join(home, ".config/hedge/secrets/slack/app");
 
 function setupDeps(home: string, extra: Partial<SlackCommandDeps>): SlackCommandDeps {
-  const threads = { start: async () => { throw new Error("setup starts no thread"); }, send: async () => { throw new Error("setup sends no message"); } };
+  const threads = { start: async () => { throw new Error("setup starts no thread"); }, send: async () => { throw new Error("setup sends no message"); }, title: async () => { throw new Error("setup reads no title"); } };
   return { env: { HEDGE_SETTINGS: settings }, home, slackUserId: () => ownerId, slackEmoji: () => "t3code", secrets: secretStore(home, "slack"), stateDir: join(home, "state"), threads, print: () => {}, readStdin: async () => "", every: () => () => {}, run: async () => ({ code: 0, stdout: "Nora Example\n", stderr: "" }), onHub: true, ...extra };
 }
 
@@ -58,7 +58,7 @@ function harness(home: string) {
   writeFileSync(script, `import { slackTrigger } from ${JSON.stringify(resolve(import.meta.dir, "lib/command.ts"))};
 import { secretStore } from ${JSON.stringify(resolve(import.meta.dir, "../../src/runner/context.ts"))};
 const run = async (argv: string[]) => argv[0] === "git" ? { code: 0, stdout: "Nora Example\\n", stderr: "" } : { code: 127, stdout: "", stderr: "" };
-const threads = { start: async () => { throw new Error("setup starts no thread"); }, send: async () => { throw new Error("setup sends no message"); } };
+const threads = { start: async () => { throw new Error("setup starts no thread"); }, send: async () => { throw new Error("setup sends no message"); }, title: async () => { throw new Error("setup reads no title"); } };
 process.exit(await slackTrigger(["setup"], { env: Bun.env, home: Bun.env.HOME!, slackUserId: () => JSON.parse(Bun.env.HEDGE_SETTINGS!)["slack.userId"], slackEmoji: () => "t3code", secrets: secretStore(Bun.env.HOME!, "slack"), stateDir: Bun.env.HOME!, threads, every: () => () => {}, print: (line) => console.log(line), readStdin: () => Bun.stdin.text(), run, slackBase: Bun.argv[2] }));
 `);
   return script;

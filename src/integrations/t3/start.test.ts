@@ -151,3 +151,24 @@ test("a send to a thread that T3 no longer has, or has archived, answers false a
   expect(stub.rpcTags).not.toContain("orchestration.dispatchCommand");
   expect(stub.toolCalls).toEqual([]);
 });
+
+test("a start asks T3 to write the thread's title from its first message, and keeps the given title until then", async () => {
+  const stub = await t3();
+  await t3Threads(models, { home: stub.home }).start({ ...request, key: "k" });
+  expect(stub.rpcCalls.find((call) => call.tag === "orchestration.launchThread")!.payload).toMatchObject({ title: request.title, generateTitle: true });
+});
+
+test("title reads the thread's title, and whether T3 still writes it, from T3's answers before and after it wrote it", async () => {
+  const answers = [await Bun.file(join(import.meta.dir, "fixtures/title-generating.json")).json(), await Bun.file(join(import.meta.dir, "fixtures/title-generated.json")).json()];
+  const stub = await t3({ rpc: (tag) => (tag === "orchestration.getThreadProjection" ? answers.shift() : undefined) });
+  const threads = t3Threads(models, { home: stub.home });
+  const id = "thread:project:00000000-0000-4000-8000-00000000000a:00000000-0000-4000-8000-0000000000b1";
+  expect(await threads.title(id)).toEqual({ title: "Slack: what is the capital of Fra", generating: true });
+  expect(await threads.title(id)).toEqual({ title: "Capital of France", generating: false });
+  expect(stub.rpcCalls.filter((call) => call.tag === "orchestration.getThreadProjection").map((call) => call.payload)).toEqual([{ threadId: id }, { threadId: id }]);
+});
+
+test("title fails when T3 does not know the thread", async () => {
+  const stub = await t3();
+  await expect(t3Threads(models, { home: stub.home }).title("thread-gone")).rejects.toThrow();
+});

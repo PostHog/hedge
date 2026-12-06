@@ -26,7 +26,7 @@ export async function savedKeys(saved: { signingKey: string; signingPrivateKey: 
 }
 
 export function pairDeps(home: string, router: TestRouter | string, slackBase: string, extra: Partial<SlackCommandDeps>): SlackCommandDeps {
-  const threads = { start: async () => { throw new Error("pairing starts no thread"); }, send: async () => { throw new Error("pairing sends no message"); } };
+  const threads = { start: async () => { throw new Error("pairing starts no thread"); }, send: async () => { throw new Error("pairing sends no message"); }, title: async () => { throw new Error("pairing reads no title"); } };
   return {
     env: { HEDGE_SETTINGS: JSON.stringify({ "slack.userId": "U0SETTING", "slack.router": typeof router === "string" ? router : router.router.url.href }) },
     home, slackUserId: () => "U0SETTING", slackEmoji: () => "t3code", secrets: secretStore(home, "slack"), stateDir: join(home, "state"), threads,

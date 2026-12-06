@@ -949,6 +949,7 @@ describe("a retry of shared work", () => {
     const answers: string[] = [];
     let turns = 0;
     source.trigger.launch = launchOnNodes(["node-1", "node-2"], async (argv, input) => {
+      if (argv.at(-1)!.endsWith("slack-trigger title")) return { code: 127, stdout: "", stderr: "this test reads no title" };
       nodes.push(argv.find((arg) => /^node-\d$/.test(arg)));
       const ran = await launchOnMachine(t3.home, input);
       answers.push(ran.stdout);

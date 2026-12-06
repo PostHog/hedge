@@ -86,8 +86,11 @@ sends each event within a second, and no address is public.
 
    The prompt quotes the Slack thread as data. Only your message is the task,
    and the thread asks you before anything other people see.
-3. It reacts with `:eyes:` as you and posts an ephemeral reply, which only you
-   see, with the thread's link on `app.t3.codes`.
+3. It reacts with `:eyes:` as you. T3 writes the thread's title from its
+   first message. When that title is set, or after 60 seconds, the trigger
+   posts an ephemeral reply, which only you see, with the thread's link on
+   `app.t3.codes` and its title. On a node or a box, it reads the title there
+   with `hedge slack-trigger title`.
 4. A failed launch retries every minute for a day, with the same command ID,
    so T3 starts one thread even when an answer got lost. On a box, the retries
    go to the same box, and Hedge releases that box when it gives up. On nodes,

@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import type { ModelRow } from "../../pack/types.ts";
-import type { StartedThread, Threads } from "../../sdk/index.ts";
+import type { StartedThread, ThreadTitle, Threads } from "../../sdk/index.ts";
 import { exhaustedRefusal } from "./availability.ts";
 import { launchScratchThread } from "./launch.ts";
 import { findThread, sendMessage } from "./threads.ts";
@@ -18,7 +18,7 @@ export function t3Threads(models: ModelRow[], session: T3SessionOptions = {}): T
       let started: StartedThread | undefined;
       try {
         return await withT3Session(async (client) => {
-          started = { id: await launchScratchThread(client, { title, prompt, row, commandId: key }) };
+          started = { id: await launchScratchThread(client, { title, prompt, row, commandId: key, generateTitle: true }) };
           const environment = await environmentOf(client);
           if (environment) started.url = threadUrl(environment, started.id);
           return started;
@@ -34,7 +34,13 @@ export function t3Threads(models: ModelRow[], session: T3SessionOptions = {}): T
       await sendMessage(client, thread, text);
       return true;
     }, { ...session, scopes: startScopes }),
+    title: (id) => withT3Session((client) => readTitle(client, id), { ...session, scopes: ["orchestration:read"] }),
   };
+}
+
+async function readTitle(client: T3HttpClient, threadId: string): Promise<ThreadTitle> {
+  const { thread } = await client.call<{ thread: { title: string; titleRegeneration?: unknown } }>("orchestration.getThreadProjection", { threadId });
+  return { title: thread.title, generating: Boolean(thread.titleRegeneration) };
 }
 
 export function threadUrl(environmentId: string, threadId: string) {

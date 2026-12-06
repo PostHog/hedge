@@ -4,7 +4,7 @@ import { freeBytes, startRoom } from "../../base/lib/disk.ts";
 import { optionalStringSetting } from "../../base/lib/settings.ts";
 import { isKeptForBoxes, isNodeName } from "../../../src/hub/names.ts";
 import type { Secrets, Threads } from "../../../src/sdk/index.ts";
-import { launchHere, launchOnBox, launchOnNodes, spawnRun, type Launch, type LaunchRequest, type Run } from "./launch.ts";
+import { generatedTitle, launchHere, launchOnBox, launchOnNodes, spawnRun, type Clock, type Launch, type LaunchRequest, type Run } from "./launch.ts";
 import { isSharedUserScopeSet, sharedUserScopes } from "../../../slack-router/scopes.ts";
 import { ackEmoji, capturingEmoji } from "./marker.ts";
 import { authTest, manifest, manifestLink, serve, slackApi, slackApiBase, slackApp, type Sleep } from "./slack.ts";
@@ -45,7 +45,7 @@ export type SlackCommandDeps = {
   onHub: boolean;
 };
 
-export const usage = "Usage: hedge slack-trigger manifest | setup | pair | check | launch";
+export const usage = "Usage: hedge slack-trigger manifest | setup | pair | check | launch | title";
 
 export const appSecret = "app";
 const memberId = /^[UW][A-Z0-9]+$/;
@@ -94,6 +94,7 @@ function emojiName(value: string, key = "slack.emoji"): string {
 const captureEmojiOf = (deps: SlackCommandDeps, capturing: boolean) => (capturing ? emojiName : notReserved)(deps.slackCaptureEmoji?.() ?? "brain", "slack.captureEmoji");
 
 const roomHere = (deps: SlackCommandDeps) => startRoom(deps.home, deps.env, deps.freeBytes ?? freeBytes);
+const clockOf = (deps: SlackCommandDeps): Clock => ({ now: deps.now ?? Date.now, sleep: deps.sleep ?? Bun.sleep });
 
 export function nodesOf(env: Env): string[] {
   const nodes = (optionalStringSetting("slack.nodes", env) ?? "").split(/[\s,]+/).filter(Boolean);
@@ -108,14 +109,15 @@ export function launcher(deps: SlackCommandDeps, run: Run): Launch {
   const nodes = nodesOf(deps.env);
   if (nodes.length) return launchOnNodes(nodes, run, () => takeTurn(triggerState(deps)));
   if (optionalStringSetting("hub.boxTemplate", deps.env) !== undefined) return launchOnBox(join(deps.env.HEDGE_ENGINE_DIR ?? "", "hedge"), run);
-  return launchHere(deps.threads, roomHere(deps));
+  return launchHere(deps.threads, roomHere(deps), clockOf(deps));
 }
 
 export async function slackTrigger(args: string[], deps: SlackCommandDeps): Promise<number> {
   const [mode = "", ...rest] = args;
-  if (rest.length || !["manifest", "setup", "pair", "check", "launch"].includes(mode)) return deps.print(usage), 2;
+  if (rest.length || !["manifest", "setup", "pair", "check", "launch", "title"].includes(mode)) return deps.print(usage), 2;
   const run = deps.run ?? spawnRun;
   if (mode === "launch") return launchFromStdin(deps);
+  if (mode === "title") return titleFromStdin(deps);
   if (mode === "pair") return pairSharedApp(deps);
   if (mode === "check") captureEmojiOf(deps, !!captureHandler(deps.env, run));
   const owner = await ownerOf(deps, run);
@@ -327,5 +329,12 @@ async function launchFromStdin(deps: SlackCommandDeps): Promise<number> {
   const launched = await launchHere(deps.threads, roomHere(deps))({ title: request.title, prompt: request.prompt, commandId: request.commandId, replay: request.replay === true, ...(typeof request.modelRole === "string" ? { modelRole: request.modelRole } : {}) });
   if ("failed" in launched) return deps.print(JSON.stringify({ failed: launched.failed, ...(launched.reachedT3 ? { reachedT3: true } : {}), ...(launched.noRoom ? { noRoom: true } : {}) })), 1;
   deps.print(JSON.stringify({ threadId: launched.threadId, ...(launched.url ? { url: launched.url } : {}) }));
+  return 0;
+}
+
+async function titleFromStdin(deps: SlackCommandDeps): Promise<number> {
+  const { threadId } = JSON.parse(await deps.readStdin()) as { threadId?: unknown };
+  if (typeof threadId !== "string" || !threadId) throw new Error("hedge slack-trigger title reads {\"threadId\"} as JSON on standard input");
+  deps.print(JSON.stringify({ title: await generatedTitle(deps.threads, threadId, clockOf(deps)) }));
   return 0;
 }
