@@ -76,11 +76,8 @@ On another machine, send the file to the hub the same way:
 ssh -T <hub> "cat > '<codeFile>.part' && mv '<codeFile>.part' '<codeFile>'" < "<card file>" && rm -f "<card file>"
 ```
 
-Then wait for the next line, as step 1 says. When the command fails, first
-read any new lines the same way: the words may have arrived before the
-connection broke. When a line came, act on it and delete the card's file.
-When none came, run the command once more. When it fails again, delete the
-card's file and stop the pairing.
+Then wait for the next line, as step 1 says. When the command fails, delete
+the card's file and stop the pairing, as step 1 says.
 
 When the person dismisses the card, or it times out, first read any new
 lines, as step 1 says: the pairing may have ended while the card was open,
