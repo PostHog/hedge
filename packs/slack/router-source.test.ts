@@ -414,7 +414,7 @@ function scripted(onFrame: (frame: Record<string, any>, send: (frame: unknown) =
 async function scriptedPairing(home: string, router: string) {
   const keys = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
   const signingKey = toBase64Url(await crypto.subtle.exportKey("spki", keys.publicKey));
-  await secretStore(home, "slack").write("shared", JSON.stringify({ router, team: person.team, user: person.user, userToken: ["xoxp", "shared", "user"].join("-"), credential: "the-saved-credential", signingKey, signingPrivateKey: toBase64Url(await crypto.subtle.exportKey("pkcs8", keys.privateKey)), scopes: ["reactions:read"] }));
+  await secretStore(home, "slack").write("shared", JSON.stringify({ router, team: person.team, user: person.user, userToken: ["xoxp", "shared", "user"].join("-"), credential: "the-saved-credential", signingKey, signingPrivateKey: toBase64Url(await crypto.subtle.exportKey("pkcs8", keys.privateKey)), scopes: ["identify", "reactions:read"] }));
   return signingKey;
 }
 

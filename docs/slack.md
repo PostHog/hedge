@@ -257,7 +257,8 @@ Before it shows the link, Hedge checks that the link asks Slack only for
 messages they are on. The router seals your Slack user token to a key that
 only this hub holds. Hedge opens it, checks with Slack that it belongs to the
 person and workspace the router named and that `reactions:read` is all it
-may do, and only then saves it. A
+may do, and only then saves it. Slack adds `identify` to every user token. It
+only names who you are, so Hedge accepts it. A
 token that can post or react as you could fake your marks, so Hedge saves
 none: then remove the app from your Slack apps, and ask the router's operator
 to update the router. It saves the token, the scopes Slack named, the hub's

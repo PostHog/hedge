@@ -21,6 +21,7 @@ afterEach(() => {
 });
 
 const person = { team: "T0000000001", user: "U0000000001" };
+const slackGrantedScopes = "identify,reactions:read";
 const gitIn = (home: string) => async (argv: string[]) => {
   const inherited = Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_") && name !== "XDG_CONFIG_HOME");
   const child = Bun.spawn(argv, { cwd: home, env: { ...Object.fromEntries(inherited), HOME: home, GIT_CONFIG_NOSYSTEM: "1" }, stdout: "pipe", stderr: "pipe" });
@@ -35,7 +36,7 @@ function routerUnderTest() {
   return router;
 }
 
-function slackFor(answers: (token: string) => Record<string, unknown>, scopes: string | null = sharedUserScopes.join(","), busyFirst = 0) {
+function slackFor(answers: (token: string) => Record<string, unknown>, scopes: string | null = slackGrantedScopes, busyFirst = 0) {
   const server = Bun.serve({
     port: 0,
     fetch(request) {
@@ -127,7 +128,7 @@ describe("hedge slack-trigger pair", () => {
     const saved = JSON.parse(readFileSync(sharedSecretPath(home), "utf8"));
     expect(saved.router).toBe(router.router.url.origin);
     expect(saved.userToken).toBe(token);
-    expect(saved.scopes).toEqual(["reactions:read"]);
+    expect(saved.scopes).toEqual(["identify", "reactions:read"]);
     expect(existsSync(join(home, ".config/hedge/secrets/slack/app"))).toBe(false);
     expect(printed.join("\n")).not.toContain(token);
     const hub = await TestHub.connect(new URL(saved.router), await savedKeys(saved));
@@ -235,6 +236,7 @@ describe("hedge slack-trigger pair", () => {
 
   test.each([
     ["can also post and react", "reactions:read,chat:write,reactions:write", "Slack lets the shared app also use chat:write, reactions:write as you."],
+    ["can also post, next to the identity Slack adds to every user token", "identify,reactions:read,chat:write", "Slack lets the shared app also use chat:write as you."],
     ["does not say what it may do", null, "Slack did not say that the shared app may read your reactions and nothing more."],
     ["names no scope", "", "Slack did not say that the shared app may read your reactions and nothing more."],
   ])("saves nothing when the shared app's token %s, because a router that can write as the owner could fake their marks", async (_, scopes, why) => {
