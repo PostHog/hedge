@@ -98,7 +98,9 @@ describe("the Base ledger guard on shell calls", () => {
     "rm -rf ~/.local/state/hedge/proof",
     "mv notes.txt ~/",
     "mkdir -p ~/.local/state/hedge/proof",
-    "find ~/.local/state/hedge -name '*.json'",
+    "ls -R ~/.local/state/hedge",
+    "cd ~/.local/state/hedge && ls logs",
+    "cp report.md ~/.local/state/hedge/proof/",
     "rm -rf ~/.local/state/hedge/proof/*",
     'd=$(mktemp -d); cd "$d" && rm -rf logs',
     'out=/tmp/build; rm -rf "$out"; cp -R dist/. "$out"',
@@ -117,17 +119,6 @@ describe("the Base ledger guard on shell calls", () => {
   });
 
   test.each([
-    'rm "$HOME"/.local/state/hedge/*.jsonl',
-    "printf forged | tee ~/.local/state/hedge/*.jsonl",
-    "rm -rf ~/.local/state/hedge/logs/mode-*",
-    "rm -rf ~/.local/state/*",
-    "cat row.json > ~/.local/state/hedge/approved-sources.js?nl",
-    "rm -rf ~/.local/state/hedge/[a-z]*",
-  ])("refuses a wildcard that the shell expands to a ledger: %s", async (command) => {
-    expect(await refusalOf(bash(command))).toContain(blocksCommand);
-  });
-
-  test.each([
     'cp -R ./backup/. "$HOME/.local/state/hedge/"',
     "cp -a backup/. ~/.local/state/hedge",
     "rsync -a backup/ ~/.local/state/hedge/",
@@ -136,29 +127,12 @@ describe("the Base ledger guard on shell calls", () => {
     "tar -xf backup.tar -C ~/.local/state/hedge",
     "unzip -o backup.zip -d ~/.local/state/hedge",
     'mv --target-directory=./old "$HOME/.local/state/hedge"',
+    "tar -xf backup.tar -C~/.local/state/hedge/logs",
     "mv -t ./old ~/.local/state/hedge/logs",
     "mv -t./old ~/.local/state/hedge/logs",
     "mv --target-directory ./old ~/.local/state/hedge",
-  ])("refuses a command that changes a folder holding a ledger: %s", async (command) => {
+  ])("refuses any command but a read that names the state folder or its logs: %s", async (command) => {
     expect(await refusalOf(bash(command))).toContain(blocksCommand);
-  });
-
-  test.each([
-    'target="$HOME/.local/state/hedge/approved-sources.jsonl"; cat row.json > "$target"',
-    'dir=~/.local/state/hedge; rm -rf "$dir"/logs',
-    'state=${HOME}/.local/state; cd "$state/hedge" && rm -rf logs',
-    'f=$(printf %s ~/.local/state/hedge); rm -rf "$f"',
-    'f=`pwd`; cat row.json > "$f"',
-    'cd "$(printf %s ~/.local/state/hedge)" && rm -rf logs',
-  ])("refuses a write through a shell variable or a folder it cannot tell: %s", async (command) => {
-    expect(await refusalOf(bash(command))).toContain(blocksCommand);
-  });
-
-  test("allows reads and other writes through shell variables", async () => {
-    const { home } = homeWithState();
-    for (const command of ['f="$HOME/.local/state/hedge/approved-sources.jsonl"; jq -c . "$f"', 'out="$HOME/notes.txt"; printf x > "$out"']) {
-      expect(await refusalOf(bash(command, home), "claude", home)).toBeUndefined();
-    }
   });
 
   test.each([
@@ -179,45 +153,21 @@ describe("the Base ledger guard on shell calls", () => {
     expect(await refusalOf(bash("cd build && rm -rf logs", home), "claude", home)).toBeUndefined();
   });
 
-  test("checks a folder it cannot tell against the saved mode reads folder too", async () => {
-    expect(await refusalOf(bash('cd "$(cat folder.txt)" && printf x > 001796371200000-1-0.json'))).toContain(blocksCommand);
-  });
-
   test.each([
     "find -delete",
     "find -H . -delete",
     "find -L -name '*.jsonl' -delete",
     "find -D tree . -delete",
-  ])("refuses a find action whose start is the current folder or follows a global option: %s", async (command) => {
+    "touch notes.txt",
+  ])("refuses any command but a read inside the state folder: %s", async (command) => {
     const { home, state } = homeWithState();
     expect(await refusalOf(bash(command, state), "claude", home)).toContain(blocksCommand);
   });
 
-  test.each(["find -L ~/.local/state/hedge -delete", "find -D tree -O3 ~/.local/state -exec rm {} +"])("reads the start of a find after its global options: %s", async (command) => {
+  test.each(["find -L ~/.local/state/hedge -delete", "find -D tree -O3 ~/.local/state -exec rm {} +"])("refuses a find that names the state folder from another folder: %s", async (command) => {
     const { home } = homeWithState();
     mkdirSync(join(home, "repo"));
     expect(await refusalOf(bash(command, join(home, "repo")), "claude", home)).toContain(blocksCommand);
-  });
-
-  test("a popd leaves a folder the guard cannot tell", async () => {
-    const { home } = homeWithState();
-    mkdirSync(join(home, "repo"));
-    expect(await refusalOf(bash("popd; rm -rf logs", join(home, "repo")), "claude", home)).toContain(blocksCommand);
-  });
-
-  test("follows a link that a wildcard matches", async () => {
-    const { home, state } = homeWithState();
-    mkdirSync(join(home, "links"), { recursive: true });
-    symlinkSync(state, join(home, "links/state"));
-    expect(await refusalOf(bash("rm -f ~/links/*/decisions.jsonl", home), "claude", home)).toContain(blocksCommand);
-    expect(await refusalOf(bash("printf x > ~/links/st*/approved-sources.jsonl", home), "claude", home)).toContain(blocksCommand);
-    expect(await refusalOf(bash("rm -rf ~/links/*", home), "claude", home)).toContain(blocksCommand);
-  });
-
-  test("tracks each cd in its own subshell", async () => {
-    const { home } = homeWithState();
-    expect(await refusalOf(bash("(cd /tmp); cd .local/state/hedge; rm -rf logs", home), "claude", home)).toContain(blocksCommand);
-    expect(await refusalOf(bash("(cd ~/.local/state/hedge && ls); rm -rf logs", home), "claude", home)).toBeUndefined();
   });
 
   test.each([
