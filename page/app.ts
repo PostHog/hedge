@@ -378,6 +378,7 @@ function startSteps(list: HTMLElement) {
   let downloaded = false;
   let viaLinux = false;
   let promptActed = false;
+  let focusStepTitle = false;
   const syncMode = () => {
     const isLinux = Boolean(linuxDetails?.open);
     const linuxActive = isLinux || viaLinux;
@@ -464,13 +465,19 @@ function startSteps(list: HTMLElement) {
           if (linuxDetails) linuxDetails.open = false;
         }
       }
-      moveToStep(control.dataset.next ?? control.getAttribute("href")!.slice(1));
+      const targetId = control.dataset.next ?? control.getAttribute("href")!.slice(1);
+      focusStepTitle = control.classList.contains("step-back") && location.hash !== `#${targetId}`;
+      moveToStep(targetId);
     }
   });
   document.getElementById("step-rail")?.addEventListener("click", (event) => {
     const link = (event.target as Element).closest<HTMLAnchorElement>('a[href^="#"]');
     const plain = event.button === 0 && !(event.ctrlKey || event.metaKey || event.shiftKey || event.altKey);
-    if (link && plain) moveToStep(link.getAttribute("href")!.slice(1));
+    if (link && plain) {
+      const targetId = link.getAttribute("href")!.slice(1);
+      focusStepTitle = location.hash !== `#${targetId}`;
+      moveToStep(targetId);
+    }
   });
   document.querySelector(".skip")?.addEventListener("click", (event) => {
     event.preventDefault();
@@ -480,7 +487,9 @@ function startSteps(list: HTMLElement) {
   });
   window.addEventListener("hashchange", () => {
     const step = show();
-    const inside = step.contains(addressedTarget()) && addressedTarget() !== step ? addressedTarget()! : undefined;
+    const toTitle = focusStepTitle;
+    focusStepTitle = false;
+    const inside = !toTitle && step.contains(addressedTarget()) && addressedTarget() !== step ? addressedTarget()! : undefined;
     (inside ?? step).scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
     if (location.hash === movedByPage) (inside?.querySelector<HTMLElement>("summary") ?? step.querySelector<HTMLElement>(".step-title")!).focus({ preventScroll: true });
     movedByPage = undefined;

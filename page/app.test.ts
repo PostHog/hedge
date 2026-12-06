@@ -953,7 +953,10 @@ describe("the progressive disclosure and polish controls", () => {
       expect(linuxStart.location.hash).toBe("#how-it-works");
       (linuxStart.document.querySelector(selector) as unknown as HTMLAnchorElement).click();
       linuxStart.dispatchEvent(new linuxStart.HashChangeEvent("hashchange"));
-      expect(linuxStart.location.hash).toBe("#linux");
+      expect([
+        linuxStart.location.hash,
+        (linuxStart.document.activeElement as unknown as HTMLElement).textContent,
+      ]).toEqual(["#linux", "Install Hedge on your Linux VM"]);
       const reloaded = visit("start/index.html", { url: linuxStart.location.href });
       expect([
         (reloaded.document.querySelector("#prompt .step-title") as unknown as HTMLElement).textContent,
