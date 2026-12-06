@@ -25,11 +25,20 @@ function storeSelection(selected: string[]) {
   } catch {}
 }
 
+function toggleLabel(text: string, collapsed: boolean) {
+  if (!collapsed) return "Collapse prompt";
+  const hidden = Math.max(0, (text ? text.split("\n").length : 0) - 5);
+  return hidden > 0 ? `Show full prompt (+${hidden} lines)` : "Show full prompt";
+}
+
 function showPrompt(id: string, text: string, status: string) {
   const pre = document.getElementById(`${id}-text`)!;
   pre.innerHTML = promptHtml(text, pre.textContent!.split("\n"));
   (document.getElementById(`${id}-t3`) as HTMLAnchorElement).href = t3Link(text);
   document.getElementById(`${id}-status`)!.textContent = status;
+  const card = document.getElementById(id);
+  const toggle = document.querySelector<HTMLButtonElement>(`button[data-expand="${id}"]`);
+  if (card && toggle) toggle.textContent = toggleLabel(text, card.dataset.collapsed === "true");
 }
 
 function themeToggle() {
@@ -62,7 +71,7 @@ function shippingLoop() {
   const panel = document.getElementById("beat-panel");
   const hint = document.getElementById("beat-hint");
   if (!buttons.length || !panel) return;
-  let active = -1;
+  let active = buttons.findIndex((button) => button.getAttribute("aria-expanded") === "true");
   const set = (index: number) => {
     active = index;
     panel.hidden = active < 0;
@@ -73,7 +82,13 @@ function shippingLoop() {
       button.closest<HTMLElement>("[data-beat-item]")?.setAttribute("data-active", String(open));
     });
     for (const info of panel.querySelectorAll<HTMLElement>("[data-beat-panel]")) {
-      info.hidden = Number(info.dataset.beatPanel) !== active;
+      const match = Number(info.dataset.beatPanel) === active;
+      info.hidden = !match;
+      if (match) {
+        info.classList.remove("beat-enter");
+        void info.offsetWidth;
+        info.classList.add("beat-enter");
+      }
     }
   };
   const toggle = (index: number) => set(active === index ? -1 : index);
@@ -116,8 +131,8 @@ function promptToggles() {
     const collapsed = card.dataset.collapsed !== "true";
     card.dataset.collapsed = String(collapsed);
     button.setAttribute("aria-expanded", String(!collapsed));
-    button.textContent = collapsed ? "Show full prompt" : "Collapse prompt";
     const pre = document.getElementById(`${card.id}-text`);
+    button.textContent = toggleLabel(pre?.textContent ?? "", collapsed);
     if (pre) pre.setAttribute("tabindex", collapsed ? "-1" : "0");
   });
 }
@@ -190,6 +205,14 @@ function picker(form: HTMLFormElement, data: PromptData) {
   let trayInView = false;
 
   const titleOf = (name: string) => data.packs.find((pack) => pack.name === name)?.title ?? name;
+  const isCardVisible = (box: HTMLElement | null): box is HTMLInputElement => Boolean(box && !box.closest<HTMLElement>(".pack-card")?.hidden && !box.closest<HTMLElement>(".pack-group")?.hidden);
+  const visibleFallback = (preferred?: string): HTMLElement | null => {
+    const exact = preferred ? document.getElementById(`pick-${preferred}`) : null;
+    if (isCardVisible(exact)) return exact;
+    const activeFilter = document.querySelector<HTMLButtonElement>('#pack-filters button[aria-pressed="true"]');
+    if (preferred && activeFilter && activeFilter.dataset.filter !== "all") return activeFilter;
+    return boxes.find((box) => isCardVisible(box)) ?? activeFilter ?? boxes[0] ?? null;
+  };
   const syncJump = () => {
     jump.hidden = selected.length === 0 || trayInView;
   };
@@ -256,15 +279,14 @@ function picker(form: HTMLFormElement, data: PromptData) {
     selected = toggleSelected(data, selected, removed);
     show();
     const nextChips = [...chips.querySelectorAll<HTMLButtonElement>("button[data-remove-pack]")];
-    const target = nextChips[Math.min(index, nextChips.length - 1)] ?? document.getElementById(`pick-${removed}`) ?? boxes[0];
+    const target = nextChips[Math.min(index, nextChips.length - 1)] ?? visibleFallback(removed);
     target?.focus();
   });
   clear?.addEventListener("click", () => {
     const firstSelected = selected[0];
     selected = [];
     show();
-    const target = (firstSelected ? document.getElementById(`pick-${firstSelected}`) : null) ?? boxes.find((box) => !box.closest<HTMLElement>(".pack-card")?.hidden) ?? boxes[0];
-    target?.focus();
+    visibleFallback(firstSelected)?.focus();
   });
   window.addEventListener("pageshow", (event) => {
     if (!event.persisted) return;
@@ -336,13 +358,22 @@ function linksFromDisk() {
 function startSteps(list: HTMLElement) {
   const steps = [...list.querySelectorAll<HTMLElement>(":scope > li.step")];
   const rail = [...document.querySelectorAll<HTMLAnchorElement>("#step-rail a[data-rail]")];
+  const promptStep = document.getElementById("prompt");
+  const linuxDetails = document.getElementById("linux") as HTMLDetailsElement | null;
   let downloaded = false;
+  let viaLinux = false;
+  let promptActed = false;
+  const syncMode = () => {
+    if (promptStep && linuxDetails) promptStep.dataset.mode = linuxDetails.open ? "linux" : "mac";
+  };
   const show = () => {
     const open = steps.indexOf(addressedStep()!);
     const target = addressedTarget();
     const isLinux = target?.id === "linux";
+    if (isLinux) viaLinux = true;
     if (target instanceof HTMLDetailsElement) target.open = true;
-    const skippedMac = open > 0 && isLinux && !downloaded;
+    syncMode();
+    const skippedMac = open > 0 && viaLinux && !downloaded;
     steps.forEach((step, index) => {
       if (index === open && (step.hidden || step.classList.contains("done"))) stepVisits++;
       step.hidden = index > open;
@@ -351,22 +382,45 @@ function startSteps(list: HTMLElement) {
       if (index !== open) for (const video of step.querySelectorAll("video")) video.pause();
     });
     rail.forEach((item, index) => {
-      const state = index < open ? (index === 0 && skippedMac ? "skipped" : "done") : index === open ? "active" : "upcoming";
+      const state =
+        index < open
+          ? index === 0 && skippedMac
+            ? "skipped"
+            : index === 1 && !promptActed
+              ? "visited"
+              : "done"
+          : index === open
+            ? "active"
+            : "upcoming";
       item.dataset.state = state;
       if (state === "active") item.setAttribute("aria-current", "step");
       else item.removeAttribute("aria-current");
+      const sr = item.querySelector(".rail-sr");
       if (item.dataset.optional !== "true") {
         const badge = item.querySelector(".rail-num");
         if (badge) badge.textContent = state === "done" ? "✓" : state === "skipped" ? "—" : String(index + 1);
+        if (sr) sr.textContent = state === "done" ? " (done)" : state === "skipped" ? " (skipped)" : "";
       }
     });
     return steps[open]!;
   };
+  linuxDetails?.addEventListener("toggle", () => {
+    if (linuxDetails.open) viaLinux = true;
+    syncMode();
+  });
   list.addEventListener("click", (event) => {
+    const copyControl = (event.target as Element).closest<HTMLElement>('[data-copy][data-next="how-it-works"], a[data-next="how-it-works"]');
+    if (copyControl) promptActed = true;
     const control = (event.target as Element).closest<HTMLElement>('[data-next]:not([data-copy]), a[href^="#"]');
     const plain = event.button === 0 && !(event.ctrlKey || event.metaKey || event.shiftKey || event.altKey);
     if (control && plain) {
-      if (control.closest("#download") && control.getAttribute("href") !== "#linux") downloaded = true;
+      if (control.closest("#download")) {
+        if (control.getAttribute("href") === "#linux") viaLinux = true;
+        else {
+          downloaded = true;
+          viaLinux = false;
+        }
+      }
       moveToStep(control.dataset.next ?? control.getAttribute("href")!.slice(1));
     }
   });
@@ -394,6 +448,7 @@ function startSteps(list: HTMLElement) {
 
 function player(dialog: HTMLDialogElement) {
   const video = dialog.querySelector("video")!;
+  const close = dialog.querySelector<HTMLButtonElement>(".player-close")!;
   document.addEventListener("click", (event) => {
     const button = (event.target as Element).closest<HTMLButtonElement>("button[data-video]");
     if (!button) return;
@@ -405,9 +460,10 @@ function player(dialog: HTMLDialogElement) {
     page.setAttribute("href", fromDisk(button.dataset.page!));
     page.textContent = `Read how ${button.dataset.title} works`;
     dialog.showModal();
+    close.focus();
     if (!matchMedia("(prefers-reduced-motion: reduce)").matches) video.play().catch(() => {});
   });
-  dialog.querySelector(".player-close")!.addEventListener("click", () => dialog.close());
+  close.addEventListener("click", () => dialog.close());
   dialog.addEventListener("click", (event) => {
     if (event.target === dialog) dialog.close();
   });
@@ -416,30 +472,56 @@ function player(dialog: HTMLDialogElement) {
 
 function chapters(video: HTMLVideoElement) {
   const buttons = [...document.querySelectorAll<HTMLButtonElement>("button[data-seek]")];
+  let pendingSeek: number | undefined;
   const markCurrent = (active?: HTMLButtonElement) => {
     for (const button of buttons) {
       if (button === active) button.setAttribute("aria-current", "true");
       else button.removeAttribute("aria-current");
     }
   };
+  video.addEventListener("loadedmetadata", () => {
+    if (pendingSeek === undefined) return;
+    const target = pendingSeek;
+    pendingSeek = undefined;
+    video.currentTime = target;
+    video.play().catch(() => {});
+  });
   for (const button of buttons)
     button.addEventListener("click", () => {
       const target = Number(button.dataset.seek);
       markCurrent(button);
-      const jump = () => {
+      const rect = video.getBoundingClientRect();
+      if (rect.bottom < 80 || rect.top > window.innerHeight) {
+        video.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+      }
+      if (video.readyState >= 1) {
+        pendingSeek = undefined;
         video.currentTime = target;
         video.play().catch(() => {});
-      };
-      if (video.readyState >= 1) jump();
-      else {
-        video.addEventListener("loadedmetadata", jump, { once: true });
-        video.load();
+      } else {
+        const needsLoad = pendingSeek === undefined;
+        pendingSeek = target;
+        if (needsLoad) video.load();
       }
     });
   video.addEventListener("timeupdate", () => {
     const current = buttons.filter((button) => Number(button.dataset.seek) <= video.currentTime + 0.05).at(-1);
     markCurrent(current);
   });
+  const headings = [...document.querySelectorAll<HTMLElement>(".lesson-chapter h3[id]")];
+  if (headings.length && "IntersectionObserver" in window) {
+    const spy = new IntersectionObserver(
+      (entries) => {
+        if (!video.paused) return;
+        const visible = entries.find((entry) => entry.isIntersecting);
+        if (!visible) return;
+        const idx = headings.indexOf(visible.target as HTMLElement);
+        if (idx >= 0 && buttons[idx]) markCurrent(buttons[idx]);
+      },
+      { rootMargin: "-15% 0px -65% 0px" },
+    );
+    for (const heading of headings) spy.observe(heading);
+  }
 }
 
 const chooserForm = document.getElementById("chooser") as HTMLFormElement | null;
