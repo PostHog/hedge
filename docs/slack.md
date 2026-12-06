@@ -17,7 +17,8 @@ setting `slack.userId`, counts. A message or reaction from anyone else starts
 nothing. A message, mention or reaction on a message that Slack shows edited
 starts nothing, also when Slack shows the edit only after the trigger read
 the thread; a capture of it still runs. A capture of a thread that another
-person's follow saved starts a new note link and sends the note again.
+person's follow saved takes neither that follow's link nor the threads it sent
+the note to: it asks Slack for the link and sends the note again.
 
 ## Choose the trigger emoji
 
@@ -432,7 +433,8 @@ saved thread through the MCP gateway every 10 minutes, saves it again once it
 was quiet for 30 minutes, and stops 31 days after your mark. The hub keeps
 the newest 1,000 marks it saved, each with the person who put it on and the
 time Slack gives it, so the router can deliver a mark again without a second
-save. When a follow stops, the hub keeps its marks the same way. A mark you
+save. When a follow stops, the hub adds the marks it has no record of, with
+the follow's start time, while it holds fewer than 1,000. A mark you
 put on later saves the thread again, and a mark of another person or an
 earlier pairing holds back none of yours. Before and after each read of a capture
 or a saved thread, the trigger asks Slack, in the same gateway session, who

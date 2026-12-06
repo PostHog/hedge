@@ -132,16 +132,19 @@ const savedBefore = (saved: Saved | undefined, mark: Mark) => !!saved && sameOwn
 function keepSaved(state: State, key: string, { team, user, at }: Saved) {
   const saved = (state.saved ??= {});
   const owned = savedKeyOf({ team, user }, key);
-  const prior = saved[owned];
   delete saved[owned];
-  saved[owned] = { team, user, at: Math.max(at, prior?.at ?? at) };
+  saved[owned] = { team, user, at };
   for (const old of Object.keys(saved).slice(0, Math.max(0, Object.keys(saved).length - savedKept))) delete saved[old];
 }
 
 function retireFollow(state: State, key: string, entry: Followed): true {
   delete state.followed[key];
   const { markedTeam: team, markedBy: user, startedAt: at } = entry;
-  if (team && user && at !== undefined) for (const mark of entry.marks ?? []) keepSaved(state, mark, { team, user, at });
+  if (!team || !user || at === undefined) return true;
+  const missing = (entry.marks ?? []).map((mark) => savedKeyOf({ team, user }, mark)).filter((owned) => !state.saved?.[owned]);
+  const room = Math.max(0, savedKept - Object.keys(state.saved ?? {}).length);
+  const kept = missing.slice(Math.max(0, missing.length - room));
+  if (kept.length) state.saved = { ...Object.fromEntries(kept.map((owned) => [owned, { team, user, at }])), ...state.saved };
   return true;
 }
 
@@ -337,7 +340,10 @@ async function start(trigger: Trigger, key: string, pending: Pending, deps: Trig
     formatThread(deps.slack, messages.some((candidate) => candidate.ts === message.ts) ? messages : [...messages, message]),
     deps.slack("chat.getPermalink", { channel: trigger.channel, message_ts: trigger.ts }).then((result) => String(result.permalink)),
   ]);
-  const latest = await exactMessage(deps.slack, trigger, threadTs);
+  const latest = await exactMessage(deps.slack, trigger, threadTs).catch((error: Error) => {
+    if (goneThread.test(error.message)) return undefined;
+    throw error;
+  });
   if (!latest || latest.edited || latest.text !== message.text || (trigger.kind === "message" && latest.user !== deps.owner.slackUserId)) return { gone: "Slack shows the message changed while Hedge read its thread, so it starts nothing" };
   markSent(key, deps, true);
   return launchWith(key, pending, deps, { name: title(message.text ?? "", deps.owner.emoji), text: prompt(deps.owner, trigger, message.text ?? "", permalink, context), thread, incident: isIncident(message, deps.owner) });

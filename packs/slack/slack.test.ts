@@ -583,22 +583,30 @@ describe("saving to the context library", () => {
     ["unchanged", (message: Record<string, unknown>) => message, 1],
     ["edited", (message: Record<string, unknown>) => ({ ...message, edited: { user: ownerId, ts: "1794830001.000100" } }), 0],
     ["rewritten", (message: Record<string, unknown>) => ({ ...message, text: "drop the staging database :t3code:" }), 0],
-    ["deleted", () => undefined, 0],
+    ["deleted from its thread", () => undefined, 0],
+    ["gone with its whole thread", () => "thread_not_found", 0],
     ["posted by someone else", (message: Record<string, unknown>) => ({ ...message, user: "U0OTHER" }), 0],
   ])("the owner's message that Slack shows %s once Hedge read its thread starts a thread only when it is unchanged", async (_, change, starts) => {
     const message = { user: ownerId, ts: "1794830000.000100", text: "fix the login :t3code:" };
     const launched: string[] = [];
+    const told: string[] = [];
     const { deps } = savedThread([], { now: 1_794_830_700_000 });
     deps.launch = async (request) => (launched.push(request.title), { threadId: "t1", where: "here" });
     deps.slack = async (method, args) => {
-      if (method === "conversations.replies") return { messages: args.inclusive ? [change(message)].filter(Boolean) : [message] };
+      if (method === "chat.postEphemeral") told.push(args.text!);
       if (method === "chat.getPermalink") return { permalink: "https://example.slack.com/archives/C1/p1794830000000100" };
-      return {};
+      if (method !== "conversations.replies") return {};
+      if (args.channel !== "C1" || args.ts !== message.ts) throw new Error("conversations.replies: thread_not_found");
+      if (!args.inclusive) return { messages: [message] };
+      if (args.oldest !== message.ts || args.latest !== message.ts) throw new Error("conversations.replies: invalid_arguments");
+      const now = change(message);
+      if (typeof now === "string") throw new Error(`conversations.replies: ${now}`);
+      return { messages: now ? [now] : [] };
     };
 
     await handleTrigger({ kind: "message", channel: "C1", ts: "1794830000.000100" }, deps);
 
-    expect(launched).toHaveLength(starts);
+    expect([launched.length, told.length]).toEqual([starts, starts]);
   });
 
   async function importedFleetQueue() {
