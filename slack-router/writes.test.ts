@@ -232,10 +232,16 @@ describe("ephemeral replies", () => {
     expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "one" }] })).toEqual({ ok: false, code: "unavailable" });
     one.slackApi.answerBot("reactions.get", { ok: true, type: "message", channel: "C0000000001", message: { type: "message", ts: "1700000000.000100", thread_ts: 5 } });
     expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "two" }] })).toEqual({ ok: false, code: "unavailable" });
-    one.slackApi.answerBot("reactions.get", { ok: true, type: "message", channel: "C0000000001", message: { type: "message", ts: "1700000000.000999", thread_ts: "1700000000.000050" } });
-    expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "three" }] })).toEqual({ ok: false, code: "unavailable" });
+    for (const answer of [
+      { channel: "C0000000001", message: { type: "message", ts: "1700000000.000999", thread_ts: "1700000000.000050" } },
+      { channel: "C0000000009", message: { type: "message", ts: "1700000000.000100", thread_ts: "1700000000.000050" } },
+      { channel: "C0000000001", message: { type: "message", ts: "1700000000.000100", thread_ts: "" } },
+    ]) {
+      one.slackApi.answerBot("reactions.get", { ok: true, type: "message", ...answer });
+      expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "three" }] })).toEqual({ ok: false, code: "unavailable" });
+    }
     expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "four" }] })).toEqual({ ok: true });
-    expect(slackWrites(one).map((call) => call.method)).toEqual(["reactions.get", "reactions.get", "reactions.get", "reactions.get", "chat.postEphemeral"]);
+    expect(slackWrites(one).map((call) => call.method)).toEqual([...Array.from({ length: 6 }, () => "reactions.get"), "chat.postEphemeral"]);
   });
 
   test("links go only to allowed https hosts without credentials, keep their canonical form, and the parts stay within 50 and 2,000 characters", async () => {

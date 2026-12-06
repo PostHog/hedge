@@ -9,10 +9,9 @@ if (!image) {
 const signingSecret = crypto.randomUUID();
 const botToken = ["xoxb", crypto.randomUUID()].join("-");
 const team = "T0000000001";
-const gateway = Bun.spawnSync(["docker", "network", "inspect", "bridge", "--format", "{{(index .IPAM.Config 0).Gateway}}"]).stdout.toString().trim();
 const confirmed: string[] = [];
 const slackApi = Bun.serve({
-  hostname: gateway,
+  hostname: "127.0.0.1",
   port: 0,
   fetch(request) {
     if (new URL(request.url).pathname !== "/api/auth.test") return new Response(null, { status: 404 });
@@ -31,7 +30,9 @@ const settings = {
   HEDGE_ROUTER_ALLOWED_USERS: "U0000000001",
   DATABASE_URL: ":memory:",
   SLACK_BOT_TOKEN: botToken,
-  HEDGE_ROUTER_SLACK_API_URL: `http://${gateway}:${slackApi.port}/api/`,
+  HEDGE_ROUTER_SLACK_API_URL: `http://127.0.0.1:${slackApi.port}/api/`,
+  HOST: "127.0.0.1",
+  PORT: "0",
 };
 const startupMs = 60_000;
 
@@ -58,14 +59,13 @@ async function listeningLine(container: string) {
 const runtimeModules = ["counts.ts", "credential.ts", "events.ts", "hub-connection.ts", "main.ts", "page.ts", "pairing.ts", "router.ts", "routes.ts", "scopes.ts", "seal.ts", "slack-api.ts", "slack-signature.ts", "slack-text.ts", "source-limit.ts", "store.ts", "wire.ts", "words.ts", "writes.ts"];
 
 const environment = Object.keys(settings).flatMap((name) => ["--env", name]);
-const container = await docker("run", "--detach", "--publish", "127.0.0.1::8080", ...environment, image);
+const container = await docker("run", "--detach", "--network", "host", ...environment, image);
 const checks: [string, boolean][] = [];
 try {
   const line = await listeningLine(container);
   checks.push([`the router starts: ${line}`, line !== ""]);
   checks.push([`the router confirmed its bot token's workspace with Slack before it listened: ${confirmed.join(", ")}`, confirmed.length === 1 && confirmed[0] === "bot token"]);
-  const port = (await docker("port", container, "8080")).split("\n")[0]?.split(":").at(-1) ?? "";
-  const slack = fakeSlack(new URL(`http://127.0.0.1:${port}/`), signingSecret, { now: Date.now });
+  const slack = fakeSlack(new URL(`http://${line.split(" ").at(-1)}/`), signingSecret, { now: Date.now });
   const challenge = crypto.randomUUID();
   const verification = JSON.stringify({ type: "url_verification", challenge });
   const verified = await slack.signedPost(verification);

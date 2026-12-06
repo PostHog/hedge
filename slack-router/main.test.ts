@@ -117,9 +117,29 @@ describe("the start command", () => {
     for (const hosts of ["hedge.example,https://evil.example", "hedge.example/path", "user@hedge.example", "hedge_box.example", "-hedge.example", "hedge..example", "hedge.example:443", `${"a".repeat(64)}.example`]) expect(await refusal({ ...settings, HEDGE_ROUTER_ALLOWED_LINK_HOSTS: hosts })).toBe("slack-router: HEDGE_ROUTER_ALLOWED_LINK_HOSTS must list DNS host names, separated by commas\n");
   });
 
-  test("sends the bot token only over https, or over http to a loopback or private address, and keeps the sign-in exchange on Slack", async () => {
-    for (const url of ["http://slack.example/api/", "ftp://127.0.0.1/api/", "http://8.8.8.8/api/"]) expect(await refusal({ ...settings, HEDGE_ROUTER_SLACK_API_URL: url })).toBe("slack-router: HEDGE_ROUTER_SLACK_API_URL must be an https URL, or http to a loopback or private address\n");
+  test("sends the bot token only over https, or over http to a loopback address", async () => {
+    for (const url of ["http://slack.example/api/", "ftp://127.0.0.1/api/", "http://8.8.8.8/api/", "http://10.0.0.5/api/", "http://192.168.1.2/api/", "http://172.17.0.1/api/"]) expect(await refusal({ ...settings, HEDGE_ROUTER_SLACK_API_URL: url })).toBe("slack-router: HEDGE_ROUTER_SLACK_API_URL must be an https URL, or http to a loopback address\n");
     await listening({ ...settings, HEDGE_ROUTER_SLACK_API_URL: slackApi.apiBase.href.replace("127.0.0.1", "localhost") });
+  });
+
+  test("keeps the sign-in exchange on slack.com while the bot calls the configured API URL", async () => {
+    const tunnels: string[] = [];
+    const proxy = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data(socket, data) { tunnels.push(data.toString().split("\r\n")[0] ?? ""); socket.end(); } } });
+    try {
+      const proxyUrl = `http://127.0.0.1:${proxy.port}`;
+      const url = await listening({ ...settings, HTTPS_PROXY: proxyUrl, https_proxy: proxyUrl, NO_PROXY: "127.0.0.1,localhost", no_proxy: "127.0.0.1,localhost" });
+      const hub = await TestHub.connect(url);
+      const registered = await hub.register("laptop");
+      if (registered.type !== "registered") throw new Error(`expected registered, got ${JSON.stringify(registered)}`);
+      const { code } = slackApi.approve("T0000000001", "U0000000001");
+      const callback = new URL("/slack/oauth/callback", url);
+      callback.search = new URLSearchParams({ code, state: new URL(registered.signInUrl).searchParams.get("state") ?? "" }).toString();
+      await (await fetch(callback)).text();
+      expect([tunnels, slackApi.exchanged.filter((exchange) => exchange.code === code)]).toEqual([["CONNECT slack.com:443 HTTP/1.1"], []]);
+      await hub.close();
+    } finally {
+      proxy.stop(true);
+    }
   });
 
   test("serves Slack's events with the configured signing secret", async () => {
