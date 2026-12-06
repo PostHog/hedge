@@ -38,11 +38,8 @@ function resolvedPath(path: string, hops = 0): string {
     const target = readlinkSync(path);
     if (hops < linkHops) return resolvedPath(isAbsolute(target) ? target : `${dirname(path)}/${target}`, hops + 1);
   } catch {}
-  try {
-    return join(realpathSync.native(dirname(path)), basename(path));
-  } catch {
-    return path;
-  }
+  const parent = dirname(path);
+  return parent === path ? path : join(resolvedPath(parent, hops), basename(path));
 }
 
 const inside = (root: string, path: string) => {

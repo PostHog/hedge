@@ -162,6 +162,14 @@ describe("the Base ledger guard on shell calls", () => {
     expect(await refusalOf(bash("dd if=row.txt of=notes.txt", home), "claude", home)).toContain(blocksCommand);
   });
 
+  test("follows a link above a folder that does not exist yet", async () => {
+    const { home, state } = homeWithState();
+    symlinkSync(join(state, "logs/mode-ledger"), join(home, "read-alias"));
+    const command = "mkdir -p read-alias/new/sub; printf forged > read-alias/new/../001796371200000-1-0.json";
+    expect(await refusalOf(bash(command, home), "claude", home)).toContain(blocksCommand);
+    expect(await refusalOf(call("Write", { file_path: join(home, "read-alias/new/../001796371200000-1-0.json"), content: "{}" }), "claude", home)).toContain("Hedge blocked this edit");
+  });
+
   test("reads a patch line with a long run of spaces quickly", async () => {
     const started = performance.now();
     expect(await refusalOf(call("apply_patch", { command: patch("*** Add File: notes.md", `+${" ".repeat(200_000)}x`) }), "codex")).toBeUndefined();
