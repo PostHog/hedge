@@ -14,6 +14,7 @@ import {
   HubLedgerError,
   HubUnreachableError,
   LedgerBusyError,
+  LedgerMirrorError,
   listApprovals,
   lookupApproval,
   parseApprovalLedger,
@@ -56,6 +57,8 @@ const approveRow = (overrides: Record<string, unknown> = {}) => ({ type: "approv
 const revokeRow = (epoch: number) => ({ type: "revoke" as const, repoKey, epoch, revokedAt: "2026-12-06T10:00:02.000Z" });
 
 const ledgerLines = (home: string) => readFileSync(ledgerFile(home), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+const mirrorFile = (home: string) => join(home, ".local/state/hedge/approved-sources.hub-hub.example.jsonl");
+const mirrorLines = (home: string) => readFileSync(mirrorFile(home), "utf8").trim().split("\n").map((line) => JSON.parse(line));
 const writeLedger = (home: string, rows: unknown[]) => {
   mkdirSync(join(home, ".local/state/hedge"), { recursive: true });
   writeFileSync(ledgerFile(home), rows.map((row) => `${JSON.stringify(row)}\n`).join(""));
@@ -154,14 +157,6 @@ describe("the local approvals ledger", () => {
     await expect(appendApproval(linked, input(), 0, local())).rejects.toThrow();
     await expect(lookupApproval(linked, repoKey, sha, local())).rejects.toThrow();
     expect(readFileSync(join(elsewhere, "rows.jsonl"), "utf8")).toBe("");
-  });
-
-  test("records nothing when it cannot drop a hub's name, so a retry never revokes twice", async () => {
-    const home = temp.make("home-");
-    writeLedger(home, [approveRow()]);
-    mkdirSync(join(home, ".local/state/hedge/approved-sources.hub/inside"), { recursive: true });
-    await expect(appendRevoke(home, repoKey, local())).rejects.toThrow();
-    expect(ledgerLines(home)).toEqual([approveRow()]);
   });
 
   test("refuses a linked lock file and never creates the file it points at", async () => {
@@ -269,13 +264,13 @@ describe("the approvals ledger on a hub", () => {
     const row = await appendApproval(node, input(), 0, options);
     expect(row.approvedAt).toBe("2026-12-06T12:00:00.000Z");
     expect(ledgerLines(hub.home)).toEqual([row]);
-    expect(ledgerLines(node)).toEqual([row]);
+    expect(mirrorLines(node)).toEqual([row]);
     expect(await lookupApproval(node, repoKey, sha, options)).toEqual(row);
 
     const revoke = await appendRevoke(node, repoKey, options);
     expect(revoke.epoch).toBe(1);
     expect(ledgerLines(hub.home)).toEqual([row, revoke]);
-    expect(ledgerLines(node)).toEqual([row, revoke]);
+    expect(mirrorLines(node)).toEqual([row, revoke]);
     expect(await lookupApproval(node, repoKey, sha, options)).toBeUndefined();
   });
 
@@ -337,7 +332,7 @@ describe("the approvals ledger on a hub", () => {
     await appendRevoke(node, repoKey, options);
     release();
     expect(await lateRead).toEqual([]);
-    expect(ledgerLines(node).map((row) => row.type)).toEqual(["approve", "revoke"]);
+    expect(mirrorLines(node).map((row) => row.type)).toEqual(["approve", "revoke"]);
     expect((await readLocalApprovalCache(node, options)).get(repoKey)?.epoch).toBe(1);
   });
 
@@ -375,7 +370,7 @@ describe("the approvals ledger on a hub", () => {
     await appendApproval(node, input(), 0, options);
     await appendApproval(node, input({ commitSha: otherSha }), 0, local());
     expect(await listApprovals(node, options)).toEqual(ledgerLines(hub.home));
-    expect(ledgerLines(node)).toEqual(ledgerLines(hub.home));
+    expect(mirrorLines(node)).toEqual(ledgerLines(hub.home));
   });
 
   test("a node that kept approvals alone serves none offline once a hub is set, even while the hub is down", async () => {
@@ -395,7 +390,35 @@ describe("the approvals ledger on a hub", () => {
     const answer = JSON.stringify({ outcome: "appended", row, ledger: `${JSON.stringify(row)}\n` });
     const lying: LedgerRunner = async () => ({ code: 0, stdout: answer, stderr: "" });
     await expect(appendApproval(node, input(), 0, { ...options, hub: { host: "hub.example", run: lying } })).rejects.toBeInstanceOf(HubLedgerError);
-    expect(existsSync(ledgerFile(node))).toBe(false);
+    expect(existsSync(mirrorFile(node))).toBe(false);
+  });
+
+  test("refuses a hub revoke answer whose ledger does not hold the revoke", async () => {
+    const { node, options } = setup();
+    const row = { type: "revoke", repoKey, epoch: 0, revokedAt: "2026-12-06T12:00:00.000Z" };
+    const lying: LedgerRunner = async () => ({ code: 0, stdout: JSON.stringify({ outcome: "appended", row, ledger: "" }), stderr: "" });
+    await expect(appendRevoke(node, repoKey, { ...options, hub: { host: "hub.example", run: lying } })).rejects.toBeInstanceOf(HubLedgerError);
+  });
+
+  test.each([
+    ["the epoch the approval expected", 0, ""],
+    ["an epoch its ledger does not show", 2, `${JSON.stringify(revokeRow(1))}\n`],
+  ])("refuses a stale hub answer that names %s", async (_, current, ledger) => {
+    const { node, options } = setup();
+    const lying: LedgerRunner = async () => ({ code: 0, stdout: JSON.stringify({ outcome: "stale", current, ledger }), stderr: "" });
+    await expect(appendApproval(node, input(), 0, { ...options, hub: { host: "hub.example", run: lying } })).rejects.toBeInstanceOf(HubLedgerError);
+    expect(existsSync(mirrorFile(node))).toBe(false);
+  });
+
+  test("a revoke the hub recorded but the node could not copy says so, so the caller never revokes twice", async () => {
+    const { hub, node, options } = setup();
+    await appendApproval(node, input(), 0, options);
+    const held = tryLock(lockFile(node))!;
+    const error = await appendRevoke(node, repoKey, { ...options, lockWaitMs: 1000 }).catch((caught: unknown) => caught);
+    held.release();
+    expect(error).toBeInstanceOf(LedgerMirrorError);
+    expect((error as LedgerMirrorError).row).toEqual(ledgerLines(hub.home)[1]);
+    expect(ledgerLines(hub.home).map((row) => row.type)).toEqual(["approve", "revoke"]);
   });
 
   test("refuses a hub answer whose ledger lacks the row it reports", async () => {
@@ -433,7 +456,7 @@ describe("the approvals ledger on a hub", () => {
     const error = await appendApproval(node, input(), 0, options).catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(HubLedgerError);
     expect(error).not.toBeInstanceOf(HubUnreachableError);
-    expect(existsSync(ledgerFile(node))).toBe(false);
+    expect(existsSync(mirrorFile(node))).toBe(false);
   });
 
   test("a corrupt hub ledger fails the call as a refusal, not an outage", async () => {
@@ -445,15 +468,15 @@ describe("the approvals ledger on a hub", () => {
       expect(error).toBeInstanceOf(HubLedgerError);
       expect((error as Error).message).toContain("line 2");
     }
-    expect(ledgerLines(node).length).toBe(1);
+    expect(mirrorLines(node).length).toBe(1);
   });
 
   test("the node mirror never writes through a link to its ledger file", async () => {
     const { node, options } = setup();
     await appendApproval(node, input(), 0, options);
-    renameSync(ledgerFile(node), `${ledgerFile(node)}.old`);
-    symlinkSync(`${ledgerFile(node)}.old`, ledgerFile(node));
+    renameSync(mirrorFile(node), `${mirrorFile(node)}.old`);
+    symlinkSync(`${mirrorFile(node)}.old`, mirrorFile(node));
     await expect(appendRevoke(node, repoKey, options)).rejects.toThrow();
-    expect(readFileSync(`${ledgerFile(node)}.old`, "utf8").trim().split("\n").length).toBe(1);
+    expect(readFileSync(`${mirrorFile(node)}.old`, "utf8").trim().split("\n").length).toBe(1);
   });
 });

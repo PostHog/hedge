@@ -5,10 +5,12 @@ import { commandsIn, shellCommand, shellTools, type Command } from "./shell-word
 export type ToolCall = { tool_name: string; tool_input: Record<string, unknown>; cwd?: string };
 
 const stateFolder = ".local/state/hedge";
-const ledgerFiles = new Set(["decisions.jsonl", "approved-sources.jsonl", "approved-sources.lock", "approved-sources.hub"]);
+const ledgerFiles = new Set(["decisions.jsonl", "approved-sources.jsonl", "approved-sources.lock"]);
+const hubCopy = /^approved-sources\.hub-[^/]+\.jsonl$/;
+const isLedgerFile = (name: string) => ledgerFiles.has(name) || hubCopy.test(name);
 const modeReadsFolder = "mode-ledger";
 const modeReads = `logs/${modeReadsFolder}`;
-const statePattern = /(?:^|\/)\.local\/state\/hedge\/(?:decisions\.jsonl|approved-sources\.(?:jsonl|lock|hub)|logs\/mode-ledger(?:\/.*)?)$/;
+const statePattern = /(?:^|\/)\.local\/state\/hedge\/(?:decisions\.jsonl|approved-sources\.(?:jsonl|lock|hub-[^/]+\.jsonl)|logs\/mode-ledger(?:\/.*)?)$/;
 const readers = new Set(["cat", "head", "tail", "grep", "jq", "wc", "diff", "stat", "ls"]);
 const removers = new Set(["rm", "rmdir", "mv", "unlink", "shred"]);
 const editPathField: Record<string, string> = { Write: "file_path", Edit: "file_path", MultiEdit: "file_path", NotebookEdit: "notebook_path" };
@@ -27,7 +29,7 @@ export const unseenPatchReason = `Hedge blocked this patch: the ledger guard can
 export const uncheckedReason = (error: unknown) => `Hedge blocked this command: the ledger guard could not read it (${error instanceof Error ? error.message : String(error)}). `
   + `Stop and report this to ${machinePerson}.`;
 
-const namesLedger = (word: string) => ledgerFiles.has(basename(word)) || word.split("/").includes(modeReadsFolder);
+const namesLedger = (word: string) => isLedgerFile(basename(word)) || word.split("/").includes(modeReadsFolder);
 const mentionsLedger = (text: string) => text.split(/[\s;&|<>'"`()=]+/).some(namesLedger);
 
 function resolvedPath(path: string, hops = 0): string {
@@ -49,7 +51,7 @@ const inside = (root: string, path: string) => {
   const rest = relative(root, path);
   return rest !== "" && rest !== ".." && !rest.startsWith(`..${sep}`) && !isAbsolute(rest) ? rest : undefined;
 };
-const isLedgerEntry = (rest: string | undefined) => rest !== undefined && (ledgerFiles.has(rest) || rest === modeReads || rest.startsWith(`${modeReads}/`));
+const isLedgerEntry = (rest: string | undefined) => rest !== undefined && (isLedgerFile(rest) || rest === modeReads || rest.startsWith(`${modeReads}/`));
 
 function stateRoots(home: string) {
   const root = join(home, stateFolder);
