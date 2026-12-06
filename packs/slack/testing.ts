@@ -264,8 +264,6 @@ export function startSlackGateway(workspace = slackWorkspace()) {
   const faults: Fault[] = [];
   const hooks: Array<(tool: string, args: Record<string, any>) => Promise<string | void> | string | void> = [];
   const sessions = new Set<string>();
-  const afterHooks: Array<(tool: string, args: Record<string, any>) => Promise<void> | void> = [];
-  const paused = new Map<string, Promise<void>>();
   let held: Promise<void> | undefined;
   const reached: Array<() => void> = [];
   const closers: Array<() => void> = [];
@@ -291,7 +289,6 @@ export function startSlackGateway(workspace = slackWorkspace()) {
       if (body.method !== "tools/call") return new Response(null, { status: 202 });
       const tool = body.params!.name.replace(/^slack-/, "");
       const args = body.params!.arguments;
-      await paused.get(session);
       calls.push({ tool, args });
       reached.splice(0).forEach((resolve) => resolve());
       await held;
@@ -307,12 +304,7 @@ export function startSlackGateway(workspace = slackWorkspace()) {
         return sse(body.id, failure(fault.text!));
       }
       if (!body.params!.name.startsWith("slack-")) return sse(body.id, failure(`Tool not found: ${body.params!.name}`));
-      const answer = sse(body.id, workspace.answer(tool, args));
-      for (const hook of afterHooks) {
-        const pause = hook(tool, args);
-        if (pause) paused.set(session, pause);
-      }
-      return answer;
+      return sse(body.id, workspace.answer(tool, args));
     },
   });
   const url = `http://127.0.0.1:${server.port}`;
@@ -324,7 +316,6 @@ export function startSlackGateway(workspace = slackWorkspace()) {
     garble: (raw: string, times = 1) => void faults.push({ tool: "*", raw, times }),
     heal: () => void faults.splice(0),
     during: (hook: (typeof hooks)[number]) => void hooks.push(hook),
-    pauseAfter: (hook: (typeof afterHooks)[number]) => void afterHooks.push(hook),
     searches: () => calls.filter((call) => call.tool === "slack_search_public_and_private").map((call) => call.args),
     polls: () => calls.filter((call) => call.tool === "slack_search_public_and_private" && call.args.channel_types === "public_channel" && call.args.cursor === undefined),
     reached: () => new Promise<void>((resolve) => reached.push(resolve)),

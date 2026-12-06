@@ -14,7 +14,7 @@ export type Page = (args: string[]) => Promise<{ code: number; output: string }>
 export type PagerDeps = { ownerId: string; settings: PagerSettings; stateDir: string; home: string; slackMcp: SlackMcp; now: () => number; log: (line: string) => void; page: Page; claude?: string; gh?: string };
 export type Pager = { check(): Promise<void> };
 
-type Tracked = { channel: string; ts: string; threadTs?: string; user: string; channelName: string; author?: string; permalink?: string; done: number[]; private?: true; ignored?: true; pageTried?: true; paged?: true; checkedAt?: number; answered?: number; resolved?: true; finished?: true };
+type Tracked = { channel: string; ts: string; threadTs?: string; user: string; channelName: string; author?: string; permalink?: string; done: number[]; private?: true; pageTried?: true; paged?: true; checkedAt?: number; answered?: number; resolved?: true; finished?: true };
 type State = { mentions: Record<string, Tracked>; lastPage: Record<string, { at: number; ts: string }> };
 type Step = "next" | "finished" | "retry";
 type Session = ReturnType<typeof sessionOf>;
@@ -144,7 +144,7 @@ export function mentionPager(deps: PagerDeps): Pager {
   };
   const health = healthOf(note);
   const search = mentionSearch({
-    ownerId: deps.ownerId, ignoredUsers: deps.settings.ignoredUsers, keptFor: keepFor, stateDir: deps.stateDir, now: deps.now, update: (found) => track(found, false), track: (found) => track(found, true),
+    ownerId: deps.ownerId, ignoredUsers: deps.settings.ignoredUsers, keptFor: keepFor, stateDir: deps.stateDir, now: deps.now, track: (found) => track(found),
     polling: (now) => inPagingHours(now, deps.settings) || inPagingHours(now + searchLeadIn, deps.settings),
   });
 
@@ -179,20 +179,11 @@ export function mentionPager(deps: PagerDeps): Pager {
   const ignored = (channel: string, name: string) => deps.settings.ignoredChannels.includes(name) || deps.settings.ignoredChannels.includes(channel);
   const dueAt = (mention: Tracked, checkpoint: number) => Number(mention.ts) * 1000 + checkpoint * minute;
 
-  function track(found: Found[], adding: boolean): void {
+  function track(found: Found[]): void {
     const fresh = found.filter((hit) => deps.now() - Number(hit.ts) * 1000 <= keepFor);
     const added = updateState((state) => fresh.flatMap((hit) => {
       const key = `${hit.channel}:${hit.ts}`;
-      const known = state.mentions[key];
-      const skipped = ignored(hit.channel, hit.label);
-      if (known) {
-        if (hit.private) known.private = true;
-        if (hit.label) known.channelName = hit.label;
-        if (skipped) known.ignored = true;
-        if (skipped && !known.pageTried) known.finished = true;
-        return [];
-      }
-      if (skipped || !adding) return [];
+      if (state.mentions[key] || ignored(hit.channel, hit.label)) return [];
       return [(state.mentions[key] = {
         channel: hit.channel, ts: hit.ts, ...(hit.threadTs ? { threadTs: hit.threadTs } : {}), user: hit.author, channelName: hit.label || (hit.channel.startsWith("D") ? "direct message" : hit.channel),
         permalink: hit.permalink, ...(hit.private ? { private: true as const } : {}), done: [],
@@ -265,8 +256,7 @@ export function mentionPager(deps: PagerDeps): Pager {
     const { githubLogin: login, githubRepo: repo } = deps.settings;
     const factsFor = login && repo ? (visible: string) => prFacts({ login, repo, gh: deps.gh, stateDir: deps.stateDir, now: deps.now, log: deps.log }, visible) : undefined;
     const { prompt, excerpt } = await renderMention(slack, mention, checkpoint, names, factsFor);
-    if (stored(mention)?.ignored) return "next";
-    const calls: Call[] = await judge(redactSecrets(prompt), (failure, attempt) => record({ kind: "failure", ...about(mention), checkpoint, attempt, ...failure }), () => !stored(mention)?.ignored);
+    const calls: Call[] = await judge(redactSecrets(prompt), (failure, attempt) => record({ kind: "failure", ...about(mention), checkpoint, attempt, ...failure }));
     const pages = calls.filter((call) => !isFailure(call) && call.page);
     record({ kind: "check", ...about(mention), checkpoint, votes: pages.length, calls });
     const paging = pages.length >= votesToPage;
@@ -278,10 +268,7 @@ export function mentionPager(deps: PagerDeps): Pager {
     }
     const since = await ownerAnswer(slack, mention);
     if (since !== undefined) answered(mention, since);
-    const latest = stored(mention);
-    if (since !== undefined || latest?.answered !== undefined) return "finished";
-    if (latest?.ignored) return "next";
-    if (latest?.private) mention.private = true;
+    if (since !== undefined || stored(mention)?.answered !== undefined) return "finished";
     return paging
       ? sendPage(mention, checkpoint, "needs-you", needsYou(shownOf(mention, redactSecrets(excerpt), (pages[0] as { reason: string }).reason), checkpoint))
       : sendPage(mention, checkpoint, "could-not-judge", couldNotJudge(shownOf(mention), checkpoint));
@@ -310,7 +297,6 @@ export function mentionPager(deps: PagerDeps): Pager {
   async function checkMention(slack: SlackReads, key: string, mention: Tracked): Promise<void> {
     if (awaitsResolve(mention)) return resolve(mention);
     if (mention.pageTried && ((await watchAnswer(slack, mention).catch((error) => failed(mention, error))) || mention.paged)) return;
-    if (mention.ignored) return;
     for (const checkpoint of judgedAt) {
       if (mention.done.includes(checkpoint) || deps.now() < dueAt(mention, checkpoint)) continue;
       const step = await checkAt(slack, mention, checkpoint).then((step) => (health.ok(), step), (error): Step => {

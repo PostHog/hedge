@@ -244,12 +244,8 @@ test.each(["-03", "+0530", "ChST", "CET"])("reads times in a zone Slack writes a
   expect(thread.length).toBeGreaterThan(1);
 });
 
-type Seen = { updated: string[]; tracked: string[] };
-const seen = (): Seen => ({ updated: [], tracked: [] });
-
-function searchAt(now: number, into: Seen = seen(), stateDir = temp.make("search-")) {
-  const stamps = (found: Found[]) => found.map((hit) => hit.ts);
-  return { stateDir, poll: mentionSearch({ ownerId, ignoredUsers: [], stateDir, now: () => now, keptFor: 3 * 86_400_000, polling: () => true, update: (found) => into.updated.push(...stamps(found)), track: (found) => into.tracked.push(...stamps(found)) }) };
+function searchAt(now: number, tracked: string[] = [], stateDir = temp.make("search-")) {
+  return { stateDir, poll: mentionSearch({ ownerId, ignoredUsers: [], stateDir, now: () => now, keptFor: 3 * 86_400_000, polling: () => true, track: (found) => tracked.push(...found.map((hit) => hit.ts)) }) };
 }
 
 const privateSearch = { "private_channel,im,mpim": recordedText("search-private"), public_channel: recordedText("search-empty") };
@@ -261,16 +257,15 @@ test.each([
 ] as const)("a first search that cannot open the gateway %s", async (_, error, expected) => {
   const first = searchAt(1_795_514_700_000);
   expect(await first.poll({ ready: () => Promise.reject(error), call: () => Promise.reject(new Error("no call")) }).catch((failed) => failed)).toBe(error);
-  const later = seen();
-  await searchAt(1_795_515_300_000, later, first.stateDir).poll(answersPrivate);
-  expect(later.tracked).toEqual([...expected]);
+  const tracked: string[] = [];
+  await searchAt(1_795_515_300_000, tracked, first.stateDir).poll(answersPrivate);
+  expect(tracked).toEqual([...expected]);
 });
 
-test("the search adds no hit older than its place, but still hands that hit on as an update to a mention it tracks", async () => {
-  const into = seen();
-  await searchAt(1_795_514_400_000, into).poll(answersPrivate);
-  expect(into.tracked).toEqual(["1795513900.001400", "1795513700.001600"]);
-  expect(into.updated).toEqual(["1795513900.001400", "1795513700.001600", "1795512000.001500"]);
+test("the search tracks no hit older than its place, even when Slack returns one", async () => {
+  const tracked: string[] = [];
+  await searchAt(1_795_514_400_000, tracked).poll(answersPrivate);
+  expect(tracked).toEqual(["1795513900.001400", "1795513700.001600"]);
 });
 
 const pagedPrivate = (failing: Error) => {
@@ -286,17 +281,16 @@ const pagedPrivate = (failing: Error) => {
   };
 };
 
-test("the search hands each page on as an update as it arrives, and adds nothing when a later page fails", async () => {
+test("the search tracks nothing when a later page fails", async () => {
   const failing = new Error("slack slack_search_public_and_private: execution_failed: ratelimited");
-  const into = seen();
-  expect(await searchAt(1_795_514_400_000, into).poll(pagedPrivate(failing)).catch((error) => error)).toBe(failing);
-  expect(into.updated).toEqual(["1795513900.001400", "1795513700.001600", "1795512000.001500"]);
-  expect(into.tracked).toEqual([]);
+  const tracked: string[] = [];
+  expect(await searchAt(1_795_514_400_000, tracked).poll(pagedPrivate(failing)).catch((error) => error)).toBe(failing);
+  expect(tracked).toEqual([]);
 });
 
-test("the search adds no mention from the public search while the private search fails", async () => {
+test("the search tracks no mention from the public search while the private search fails", async () => {
   const failing = new Error("slack slack_search_public_and_private: execution_failed: ratelimited");
-  const into = seen();
+  const tracked: string[] = [];
   const slack = {
     ready: async () => undefined,
     call: async (_: string, args: Record<string, unknown>) => {
@@ -304,7 +298,6 @@ test("the search adds no mention from the public search while the private search
       throw failing;
     },
   };
-  expect(await searchAt(1_795_514_400_000, into).poll(slack).catch((error) => error)).toBe(failing);
-  expect(into.updated).toEqual(["1795513900.001400", "1795513700.001600", "1795512000.001500"]);
-  expect(into.tracked).toEqual([]);
+  expect(await searchAt(1_795_514_400_000, tracked).poll(slack).catch((error) => error)).toBe(failing);
+  expect(tracked).toEqual([]);
 });

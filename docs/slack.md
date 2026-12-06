@@ -140,10 +140,8 @@ Slack trigger.
    in a direct or group message, or when its channel has no name or has an
    ID that does not start with `C`. The pager starts to track a new mention
    only after both searches worked, so it never judges a mention as public
-   while the private search fails. Each page of either search updates the
-   mentions it already tracks, older ones included: a private result makes
-   a mention private, and an ignored channel name stops it, unless it
-   already paged.
+   while the private search fails. It decides whether a mention is private
+   or ignored once, when it starts to track it.
 2. At 5, 15, and 30 minutes after the mention, the pager first looks for a
    post by you since the mention: in its thread, among the channel's newest
    messages, and with a search for your posts in the channel. When you
@@ -158,8 +156,7 @@ Slack trigger.
    the source URL. For a private mention, the title says "a private
    conversation" and the description holds only the minutes and the link, so
    the name, the text, and the reason stay in Slack. It then stops judging
-   that mention. A call that fails is tried once more, unless the
-   mention's channel became ignored in the meantime.
+   that mention. A call that fails is tried once more.
 4. It pages each channel at most once in 3 hours. It pages only Monday to
    Friday, from `slack.pagerFrom` (default 5) to `slack.pagerUntil` (default
    21) o'clock in `slack.pagerTimeZone`. Outside those hours, and inside the
@@ -189,8 +186,7 @@ it. The pager also says when it cannot see:
   `hedge mcp-gateway doctor`. A conversation that Slack no longer shows, such
   as a channel you left, fails only its own mention and does not count, and
   neither does an error outside Slack, which the log names by its kind
-  without its text. While a page is open, it also keeps reading for your
-  answer after its channel becomes ignored, and judges it no more.
+  without its text.
 - When a read works again after either, it logs `recovered`.
 - On a machine without the hub's MCP gateway key, each search fails with
   `search-failed` and says to run `hedge apply`.

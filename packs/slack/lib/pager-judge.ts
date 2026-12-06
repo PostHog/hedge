@@ -6,7 +6,7 @@ export type Verdict = { critical: number; time_sensitive: number; needs_recipien
 export type Failure = { error: string; stderr: string };
 export type Call = Verdict | Failure;
 export type Failed = (failure: Failure, attempt: number) => void;
-export type Judge = (prompt: string, failed: Failed, wanted?: () => boolean) => Promise<Call[]>;
+export type Judge = (prompt: string, failed: Failed) => Promise<Call[]>;
 export type JudgeOptions = { claude?: string; home: string; dir: string };
 
 export const judgeModel = { model: "claude-haiku-5-5", effort: "high" } as const;
@@ -49,15 +49,15 @@ async function askOnce(prompt: string, { claude = "claude", home, dir }: JudgeOp
   }
 }
 
-async function askWithRetry(prompt: string, options: JudgeOptions, failed: Failed, wanted: () => boolean): Promise<Call> {
+async function askWithRetry(prompt: string, options: JudgeOptions, failed: Failed): Promise<Call> {
   for (let attempt = 1; ; attempt++) {
     const call = await askOnce(prompt, options);
     if (!isFailure(call)) return call;
     failed(call, attempt);
-    if (attempt === 2 || !wanted()) return call;
+    if (attempt === 2) return call;
   }
 }
 
 export function haikuJudge(options: JudgeOptions): Judge {
-  return (prompt, failed, wanted = () => true) => Promise.all(Array.from({ length: callsPerCheck }, () => askWithRetry(prompt, options, failed, wanted)));
+  return (prompt, failed) => Promise.all(Array.from({ length: callsPerCheck }, () => askWithRetry(prompt, options, failed)));
 }
