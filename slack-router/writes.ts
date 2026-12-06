@@ -41,7 +41,7 @@ const notAfter = (earlier: string, later: string) => earlier.padStart(20, "0") <
 function parentOf(answer: Extract<SlackAnswer, { ok: true }>, mark: WriteMark) {
   const message = answer.body.message;
   if (answer.body.channel !== mark.channel || !isRecord(message) || message.ts !== mark.ts) return undefined;
-  if (message.thread_ts === undefined) return "";
+  if (message.thread_ts === undefined || (message.thread_ts === mark.ts && !(Number(message.reply_count) > 0))) return "";
   return isSlackTs(message.thread_ts) && notAfter(message.thread_ts, mark.ts) ? message.thread_ts : undefined;
 }
 
