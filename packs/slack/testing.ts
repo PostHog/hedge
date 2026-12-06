@@ -206,6 +206,7 @@ export function startThreadGateway(threads: Record<string, Message[]>) {
   const key = "gateway-key";
   const reads: Array<Record<string, unknown>> = [];
   const failing = new Map<string, string>();
+  const paged = new Set<string>();
   const sessions = new Set<string>();
   const closes = { count: 0, waiters: [] as Array<() => void> };
   const sse = (id: number | undefined, result: unknown) => new Response(`event: message\ndata: ${JSON.stringify({ result, jsonrpc: "2.0", id })}\n\n`, { headers: { "content-type": "text/event-stream" } });
@@ -235,12 +236,14 @@ export function startThreadGateway(threads: Record<string, Message[]>) {
       const thread = threads[`${args.channel_id}:${args.message_ts}`];
       const refused = name !== "slack-slack_read_thread" ? `Tool not found: ${name}` : misfit ? `Invalid arguments: ${misfit[0]}` : failing.get(String(args.channel_id)) ?? (thread ? undefined : "thread_not_found");
       if (refused) return sse(body.id, { content: [{ type: "text", text: refused }], isError: true });
-      return sse(body.id, { content: [{ type: "text", text: threadAnswer(thread!) }], isError: false });
+      const answer = threadAnswer(thread!);
+      const text = paged.has(String(args.channel_id)) ? JSON.stringify({ ...JSON.parse(answer), pagination_info: "There are more messages in this thread. To view the next page, use cursor: `cursor-1`\n" }) : answer;
+      return sse(body.id, { content: [{ type: "text", text }], isError: false });
     },
   });
   const url = `http://127.0.0.1:${server.port}`;
   return {
-    url, key, reads, failing,
+    url, key, reads, failing, paged,
     closed: (count: number) => new Promise<void>(function wait(resolve) { if (closes.count >= count) resolve(); else closes.waiters.push(() => wait(resolve)); }),
     open: () => openRoute({ gateway: { url, credential: key }, fetch: (input, init) => fetch(input, init) }, "slack", "hedge-slack-trigger"),
     fetch: (input: string | URL | Request, init?: RequestInit) => fetch(String(input instanceof Request ? input.url : input).replace("http://127.0.0.1:3317", url), init),

@@ -207,7 +207,7 @@ export async function listen(deps: SlackCommandDeps & { sharedSource: unknown })
   if (!ownAppTriggers) log("slack.sharedSource is on: the shared Slack app starts your threads, and this app only feeds the mention pager");
   const frozen = !ownAppTriggers && owner.captureEmoji ? unownedFollows(trigger.statePath) : [];
   const ownApps = !ownAppTriggers && owner.captureEmoji ? ownAppFollows(trigger.statePath) : [];
-  if (ownApps.length) log(`${ownApps.length === 1 ? "1 saved thread was" : `${ownApps.length} saved threads were`} saved last by your own Slack app, so ${ownApps.length === 1 ? "it stops" : "they stop"} updating while slack.sharedSource is on: react with :${owner.captureEmoji}: on ${ownApps.length === 1 ? "it" : "each"} again to follow ${ownApps.length === 1 ? "it" : "them"} through the shared app: ${ownApps.join(", ")}`);
+  if (ownApps.length) log(`${ownApps.length === 1 ? "1 saved thread was" : `${ownApps.length} saved threads were`} saved last by your own Slack app, so ${ownApps.length === 1 ? "it stops" : "they stop"} updating while slack.sharedSource is on, and ${ownApps.length === 1 ? "updates" : "update"} again with slack.sharedSource off: ${ownApps.join(", ")}`);
   if (frozen.length) log(`${frozen.length === 1 ? "1 saved thread was" : `${frozen.length} saved threads were`} saved before saved threads named their owner, so ${frozen.length === 1 ? "it stops" : "they stop"} updating: react with :${owner.captureEmoji}: on ${frozen.length === 1 ? "it" : "each"} again to resume ${frozen.length === 1 ? "it" : "them"}: ${frozen.join(", ")}`);
   const pager = await pagerFor(deps, trigger, run, stop);
   const active = new Set<Promise<void>>();

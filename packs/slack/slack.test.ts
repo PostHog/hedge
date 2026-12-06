@@ -1602,7 +1602,7 @@ describe("the switch from the own app to the shared source", () => {
     expect(other.logged).toEqual([expect.stringMatching(/^C1:600\.1: stopped following the saved thread: the hub paired with another Slack person since$/)]);
   });
 
-  test("names, when the shared source starts, each saved thread the own app saved last, which it leaves to the own app until the owner marks it again", async () => {
+  test("names, when the shared source starts, each saved thread the own app saved last, which it leaves to the own app", async () => {
     const thread: Message[] = [{ user: "U0OTHER", ts: "600.1", text: "postmortem notes", reactions: [{ name: "brain", users: [ownerId] }] }];
     const { home, listenIn } = await cutover(thread);
     mkdirSync(dirname(statePath(home)), { recursive: true });
@@ -1610,7 +1610,7 @@ describe("the switch from the own app to the shared source", () => {
 
     const printed = await listenIn("on", 100, () => {}, () => true);
 
-    expect(printed).toContainEqual(expect.stringMatching(/ 1 saved thread was saved last by your own Slack app, so it stops updating while slack\.sharedSource is on: react with :brain: on it again to follow it through the shared app: C1:600\.1$/));
+    expect(printed).toContainEqual(expect.stringMatching(/ 1 saved thread was saved last by your own Slack app, so it stops updating while slack\.sharedSource is on, and updates again with slack\.sharedSource off: C1:600\.1$/));
   });
 
   test("a thread saved before follows named their owner stops updating with the shared source on, until the owner marks it again", async () => {

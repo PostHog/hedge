@@ -424,8 +424,8 @@ and the replies only you see, and only on a mark the router handed over in the
 last 25 hours. It retries a failed start every minute for a day. It reads a
 saved thread through the MCP gateway every 10 minutes, saves it again once it
 was quiet for 30 minutes, and stops 31 days after your mark. A thread your
-own app saved last does not update in `on`, and the hub names it when it
-starts: mark it again to follow it through the shared app. It goes on with these after another pairing took
+own app saved last does not update in `on`: the hub names it when it starts,
+and it updates again with `slack.sharedSource=off`. It goes on with these after another pairing took
 over, because the router passed those marks to no other hub. In `shadow` it
 still retries the marks it claimed in `on`; in `off` it does not.
 After a switch to `off`, your own app starts nothing from a message whose

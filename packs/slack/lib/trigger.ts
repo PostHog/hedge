@@ -113,7 +113,7 @@ export function admitTrigger(trigger: Marked & Confirmed, deps: TriggerDeps): bo
   return updateState(deps.statePath, (state) => {
     const held = state.pending[key];
     if (held?.trigger.mark && sameOwner(held.trigger.mark, trigger.mark)) pin(held, trigger, now);
-    if (held || recent(state.handled[key], now) || Object.values(state.followed).some((entry) => entry.marks?.includes(key) && (!deps.router || routerFollows(entry)))) return false;
+    if (held || recent(state.handled[key], now) || Object.values(state.followed).some((entry) => entry.marks?.includes(key))) return false;
     if (ownAppHolds(state, trigger, now)) return false;
     delete state.handled[key];
     state.pending[key] = { trigger, since: now, commandId: randomUUID() };
