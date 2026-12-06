@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { threadRead, ThreadTooLong } from "./lib/thread-read.ts";
-import { recordedThread } from "./testing.ts";
+import { mcpThreads, threadRead, ThreadTooLong } from "./lib/thread-read.ts";
+import { profileAnswer, recordedThread } from "./testing.ts";
 
 const recorded = () => JSON.parse(recordedThread()) as { messages: string; pagination_info: string };
 const answer = (messages: string) => JSON.stringify({ ...recorded(), messages });
@@ -33,6 +33,12 @@ test("refuses an answer that does not say the thread ends there, such as one wit
   }
 });
 
+test("keeps the hash when Slack adds a line it does not quote as message text, such as a reaction summary", () => {
+  const summarized = recorded().messages.replace("> Message 2 line 1 about the launch plan", "> Message 2 line 1 about the launch plan\nReactions: :+1: (3)\nEdited: yes");
+
+  expect(threadRead(answer(summarized)).hash).toBe(threadRead(recordedThread()).hash);
+});
+
 test("changes the hash when a message's text, author or time stamp changes, or a reply arrives", () => {
   const base = recorded().messages;
   const changed = [
@@ -59,4 +65,16 @@ test("refuses an answer it cannot read instead of hashing it", () => {
   for (const text of ["not json", JSON.stringify({ messages: 3 }), answer("=== THREAD PARENT MESSAGE ===\n> no author or time stamp"), answer("")]) {
     expect(() => threadRead(text)).toThrow("Slack answered the thread read in a form Hedge cannot read");
   }
+});
+
+test("reads no thread when Slack's answer to the gateway's own profile read names nobody it can read", async () => {
+  const reads: string[] = [];
+  const gatewayAnswering = (profile: string) => async () => ({ close: async () => {}, call: async (tool: string) => (reads.push(tool), { text: tool === "slack_read_user_profile" ? profile : recordedThread() }) });
+  const unreadable = ["not json", JSON.stringify({ result: 3 }), JSON.stringify({ result: "Username: nora" }), profileAnswer("U0OWNER").replace("User ID: U0OWNER", "Username: nora\\nUser ID: U0OWNER")];
+
+  for (const profile of unreadable) await expect(mcpThreads(gatewayAnswering(profile), "U0OWNER")("C0LAUNCHPLAN", "1795513660.000100")).rejects.toThrow("Slack answered the gateway's profile read in a form Hedge cannot read");
+  const read = await mcpThreads(gatewayAnswering(profileAnswer("U0OWNER")), "U0OWNER")("C0LAUNCHPLAN", "1795513660.000100");
+
+  expect(reads.filter((tool) => tool === "slack_read_thread")).toHaveLength(1);
+  expect(read.latestTs).toBe("1795513900.000500");
 });

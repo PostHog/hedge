@@ -33,7 +33,7 @@ function saidIn(messages: string): Said[] {
     else if (!current || line === "" || line.startsWith("Time: ")) continue;
     else if (line.startsWith("From: ")) current.author = author.exec(line)?.[1] ?? "";
     else if (stamp.test(line)) current.ts = stamp.exec(line)![1]!;
-    else current.text.push(line.replace(/^> ?/, ""));
+    else if (line.startsWith(">")) current.text.push(line.replace(/^> ?/, ""));
   }
   const complete = said.length === replies.length + 1 && replies.length === total && replies.every(([at, of], index) => at === index + 1 && of === total);
   if (!complete || new Set(said.map((message) => message.ts)).size !== said.length || said.some((message) => !message.ts || !message.author)) throw new UnreadableThread();
@@ -63,10 +63,33 @@ export function threadRead(answer: string): ThreadRead {
   return { material: messages, hash, latestTs };
 }
 
-export function mcpThreads(open: OpenSlack): ReadThread {
+export class OtherSlackPerson extends Error {
+  constructor() {
+    super("the MCP gateway reads Slack as another person than the one this hub is paired as, so Hedge reads nothing with it");
+  }
+}
+
+const caller = /^User ID: ([A-Z0-9]{2,})\n/;
+const unreadableProfile = () => new Error("Slack answered the gateway's profile read in a form Hedge cannot read, so Hedge reads nothing with it");
+
+function callerOf(answer: string): string {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(answer);
+  } catch {
+    throw unreadableProfile();
+  }
+  const result = (parsed as { result?: unknown } | null)?.result;
+  const id = typeof result === "string" ? caller.exec(result)?.[1] : undefined;
+  if (!id) throw unreadableProfile();
+  return id;
+}
+
+export function mcpThreads(open: OpenSlack, pairedUser: string): ReadThread {
   return async (channel, threadTs) => {
     const slack = await open();
     try {
+      if (callerOf((await slack.call("slack_read_user_profile", {})).text) !== pairedUser) throw new OtherSlackPerson();
       return threadRead((await slack.call("slack_read_thread", { channel_id: channel, message_ts: threadTs, limit: threadLimit })).text);
     } finally {
       await slack.close();

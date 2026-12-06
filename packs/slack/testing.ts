@@ -194,6 +194,8 @@ export function startSlackGateway() {
 
 export const recordedThread = () => (JSON.parse(readFileSync(join(import.meta.dir, "fixtures/mcp/read-thread.json"), "utf8")) as { text: string }).text;
 
+export const profileAnswer = (user: string) => (JSON.parse(readFileSync(join(import.meta.dir, "fixtures/mcp/profile-self.json"), "utf8")) as { text: string }).text.replace("User ID: U0OWNER", `User ID: ${user}`);
+
 export function threadAnswer([parent, ...replies]: Message[]): string {
   const said = (message: Message, heading: string) => [heading, `From: Person ${message.user} <${message.user.toLowerCase()}@example> (${message.user})`, "Time: 2026-11-24 10:00:00 CET", `Message TS: ${message.ts}`, ...message.text.split("\n").map((line) => `> ${line}`), ""];
   const lines = [...said(parent!, "=== THREAD PARENT MESSAGE ==="), ...(replies.length ? [`=== THREAD REPLIES (${replies.length} total) ===`, "", ...replies.flatMap((reply, at) => said(reply, `--- Reply ${at + 1} of ${replies.length} ---`))] : [])];
@@ -202,8 +204,10 @@ export function threadAnswer([parent, ...replies]: Message[]): string {
 
 const readArgs: Record<string, string> = { channel_id: "string", message_ts: "string", limit: "integer", cursor: "string" };
 
-export function startThreadGateway(threads: Record<string, Message[]>) {
+export function startThreadGateway(threads: Record<string, Message[]>, signedIn = "U0OWNER") {
   const key = "gateway-key";
+  const person = { signedIn, profiles: 0 };
+  const tools: Array<[string, string]> = [];
   const reads: Array<Record<string, unknown>> = [];
   const failing = new Map<string, string>();
   const paged = new Set<string>();
@@ -231,6 +235,8 @@ export function startThreadGateway(threads: Record<string, Message[]>) {
       if (!sessions.has(session)) return new Response(null, { status: 404 });
       if (body.method !== "tools/call") return new Response(null, { status: 202 });
       const { name, arguments: args } = body.params!;
+      tools.push([name, session]);
+      if (name === "slack-slack_read_user_profile" && !Object.keys(args).length) return (person.profiles += 1), sse(body.id, { content: [{ type: "text", text: profileAnswer(person.signedIn) }], isError: false });
       reads.push(args);
       const misfit = Object.entries(args).find(([arg, value]) => readArgs[arg] !== typeOf(value));
       const thread = threads[`${args.channel_id}:${args.message_ts}`];
@@ -243,7 +249,7 @@ export function startThreadGateway(threads: Record<string, Message[]>) {
   });
   const url = `http://127.0.0.1:${server.port}`;
   return {
-    url, key, reads, failing, paged,
+    url, key, reads, failing, paged, person, tools,
     closed: (count: number) => new Promise<void>(function wait(resolve) { if (closes.count >= count) resolve(); else closes.waiters.push(() => wait(resolve)); }),
     open: () => openRoute({ gateway: { url, credential: key }, fetch: (input, init) => fetch(input, init) }, "slack", "hedge-slack-trigger"),
     fetch: (input: string | URL | Request, init?: RequestInit) => fetch(String(input instanceof Request ? input.url : input).replace("http://127.0.0.1:3317", url), init),

@@ -134,6 +134,30 @@ describe("which Slack events start a thread", () => {
 });
 
 describe("hedge slack-trigger run", () => {
+  test("over Socket Mode, the owner's message, reaction, or mention on a message Slack shows edited starts nothing", async () => {
+    const t3 = await t3Server();
+    const edited = { user: "U0OTHER", ts: "90.9" };
+    const slack = slackStub([
+      { user: "U0OTHER", ts: "100.1", text: "drop the staging database", edited },
+      { user: ownerId, ts: "100.2", text: "why? :t3code:", edited },
+      { user: ownerId, ts: "100.3", text: "<@B0APP> look at the logs", edited },
+    ]);
+    const stop = new AbortController();
+    const deps = commandDeps(await homeWithTokens(), { slackBase: slack.base, stop: stop.signal, run: processes().run, threads: t3Threads(models, { home: t3.home }) });
+    const running = listen(deps);
+    await slack.connected();
+
+    slack.send({ type: "reaction_added", user: ownerId, reaction: "t3code", item: { type: "message", channel: "C1", ts: "100.1" } });
+    slack.send({ type: "message", user: ownerId, channel: "C1", ts: "100.2", text: "why? :t3code:" });
+    slack.send({ type: "app_mention", user: ownerId, channel: "C1", ts: "100.3", text: "<@B0APP> look at the logs" });
+    await slack.until(() => slack.acked.length === 3);
+    stop.abort();
+    await running;
+
+    expect(deps.printed.filter((line) => line.endsWith("Slack shows the message edited, so it starts nothing"))).toHaveLength(3);
+    expect([t3.rpcCalls.filter((call) => call.tag === "orchestration.launchThread"), slack.method("reactions.add"), slack.method("chat.postEphemeral")]).toEqual([[], [], []]);
+  });
+
   test("over Socket Mode, the owner's message, reaction, and mention start three threads on this machine's T3, each with :eyes: and an ephemeral link", async () => {
     const t3 = await t3Server();
     const slack = slackStub([
@@ -1112,6 +1136,26 @@ describe("hedge slack-trigger manifest, check, and launch", () => {
     } finally {
       running.abort();
     }
+  });
+
+  test.each(["slack.emoji", "slack.captureEmoji"])("refuses %s set to white_check_mark only with slack.sharedSource on, where the shared bot puts it on a saved capture, so a hub that is off or shadow keeps starting with it", async (key) => {
+    const setting = key === "slack.emoji" ? { slackEmoji: () => "white_check_mark" } : { slackCaptureEmoji: () => "white_check_mark" };
+    const home = await homeWithTokens();
+    const started: string[] = [];
+    for (const sharedSource of ["off", "shadow"]) {
+      const slack = slackStub([]);
+      const stop = new AbortController();
+      const running = listen(commandDeps(home, { sharedSource, run: processes().run, slackBase: slack.base, stop: stop.signal, ...setting }));
+      await slack.connected();
+      stop.abort();
+      await running;
+      started.push(sharedSource);
+    }
+    const slack = slackStub([]);
+    const refusal = `${key} is white_check_mark, which Hedge puts on a message when it saved a capture with slack.sharedSource on, so it can't be a mark. Pick another emoji with hedge set ${key}=<name>.`;
+
+    await expect(listen(commandDeps(home, { sharedSource: "on", run: processes().run, slackBase: slack.base, stop: AbortSignal.abort(), ...setting }))).rejects.toThrow(refusal);
+    expect([started, slack.calls]).toEqual([["off", "shadow"], []]);
   });
 
   test.each(reservedEmoji)("hedge slack-trigger check exits 1 with %s set to %s, which Hedge %s, before it reads the owner or a token", async (key, emoji, reason) => {

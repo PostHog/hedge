@@ -1,0 +1,7 @@
+{
+  "request": {
+    "tool": "slack_read_user_profile",
+    "args": {}
+  },
+  "text": "{\"result\":\"User ID: U0OWNER\\nUsername: nora\\nDisplay Name: Nora\\nReal Name: Nora Example\\nPronouns: \\nTitle: Product Engineer\\nEmail: nora@example\\nOrganization Name: Example Co\\nPhone: \\nStatus:  \\nTimezone: Europe/Berlin\\nAdmin: No\\nOwner: No\\nBot: No\\nRestricted: No\\n\"}"
+}
