@@ -62,18 +62,19 @@ Put neither the link nor the words in the chat.
 
 ## 3. Hand the words over
 
-When the card gives you its file, move it into place in one rename. Delete
-the card's file only after the move worked. Hedge reads `codeFile` and
+When the card gives you its file, move it into place in one rename, and
+only when nothing sits at `codeFile` yet. Delete the card's file only after
+the move worked. Hedge reads `codeFile` and
 deletes it.
 
 ```sh
-cat "<card file>" > "<codeFile>.part" && mv "<codeFile>.part" "<codeFile>" && rm -f "<card file>"
+test ! -e "<codeFile>" && cat "<card file>" > "<codeFile>.part" && mv "<codeFile>.part" "<codeFile>" && rm -f "<card file>"
 ```
 
 On another machine, send the file to the hub the same way:
 
 ```sh
-ssh -T <hub> "cat > '<codeFile>.part' && mv '<codeFile>.part' '<codeFile>'" < "<card file>" && rm -f "<card file>"
+ssh -T <hub> "test ! -e '<codeFile>' && cat > '<codeFile>.part' && mv '<codeFile>.part' '<codeFile>'" < "<card file>" && rm -f "<card file>"
 ```
 
 Then wait for the next line, as step 1 says. When the command fails, delete

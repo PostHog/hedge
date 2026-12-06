@@ -8,16 +8,17 @@ export type CodeFiles = { next(): string; read(): Promise<string>; close(): void
 const pollMs = 1_000;
 const largestFile = 4096;
 const attemptPrefix = "pair-";
+const attemptName = /^pair-[A-Za-z0-9]{6}$/;
 const refusedShape = Symbol("refused shape");
 const shapeErrors = new Set(["ELOOP", "EACCES", "EPERM", "ENXIO", "EISDIR", "EMLINK", "EFTYPE"]);
 
 export function sweepAttempts(stateDir: string) {
   mkdirSync(stateDir, { recursive: true, mode: 0o700 });
-  for (const entry of readdirSync(stateDir)) if (entry.startsWith(attemptPrefix)) clearAttempt(join(stateDir, entry));
+  for (const entry of readdirSync(stateDir)) if (attemptName.test(entry)) clearAttempt(join(stateDir, entry));
 }
 
 function clearAttempt(dir: string) {
-  if (!isFolder(dir)) return;
+  if (!isOwnAttempt(dir)) return;
   for (const entry of readdirSync(dir)) removeUnlessFolder(join(dir, entry));
   try {
     rmdirSync(dir);
@@ -28,6 +29,15 @@ function removeUnlessFolder(path: string) {
   try {
     if (!isFolder(path)) unlinkSync(path);
   } catch {}
+}
+
+function isOwnAttempt(path: string) {
+  try {
+    const shown = lstatSync(path);
+    return shown.isDirectory() && shown.uid === process.getuid?.() && (shown.mode & 0o777) === 0o700;
+  } catch {
+    return false;
+  }
 }
 
 function isFolder(path: string) {

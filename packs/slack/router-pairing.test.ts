@@ -1137,6 +1137,20 @@ describe("hedge slack-trigger pair --agent", () => {
     }
   });
 
+  test("leaves alone a pair- folder that Hedge did not make", async () => {
+    const home = temp.make("home-");
+    const stateDir = join(home, "state");
+    const named = join(stateDir, "pair-notes");
+    const opened = join(stateDir, "pair-ABCdef");
+    for (const folder of [named, opened]) mkdirSync(folder, { recursive: true });
+    chmodSync(named, 0o700);
+    chmodSync(opened, 0o755);
+    for (const folder of [named, opened]) writeFileSync(join(folder, "code-1"), "mine");
+    await slackTrigger(["pair", "--agent"], pairDeps(home, "http://127.0.0.1:9/", "http://127.0.0.1:9/api", { print: () => {} }));
+
+    expect([readFileSync(join(named, "code-1"), "utf8"), readFileSync(join(opened, "code-1"), "utf8")]).toEqual(["mine", "mine"]);
+  });
+
   test("removes the words a killed pairing left behind, but keeps a folder someone put in its attempt folder", async () => {
     const home = temp.make("home-");
     const stateDir = join(home, "state");

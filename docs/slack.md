@@ -288,7 +288,7 @@ standard output, and nothing else:
   It exits 1, or 130 when it was stopped.
 
 Put the words in `codeFile` with one rename in its folder, such as with
-`cat <file> > <codeFile>.part && mv <codeFile>.part <codeFile>`, so Hedge
+`test ! -e <codeFile> && cat <file> > <codeFile>.part && mv <codeFile>.part <codeFile>`, so Hedge
 never reads half a file. Hedge makes the folder for each pairing, readable
 only by you, under `~/.local/state/hedge/slack/`. It reads only a plain file of
 yours that you may read, with one link and at most 4 KiB, never a symbolic
