@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { createServer, type AddressInfo } from "node:net";
 import { openRoute } from "./route.ts";
 
 const stops: Array<() => void> = [];
@@ -34,11 +35,23 @@ test("a route stopped while it reads the gateway's first answer still ends its s
 });
 
 test("a session close whose answer breaks off still ends quietly", async () => {
-  const fetch = async (_: unknown, init?: RequestInit) => {
-    if (init?.method === "DELETE") return new Response(new ReadableStream({ start: (stream) => stream.error(new Error("connection reset")) }));
-    const body = JSON.parse(String(init?.body)) as { id?: number };
-    return body.id === undefined ? new Response(null, { status: 202 }) : Response.json({ jsonrpc: "2.0", id: body.id, result: {} }, { headers: { "mcp-session-id": "session-1" } });
-  };
-  const route = await openRoute({ gateway: { url: "http://gateway.invalid", credential: "key" }, fetch }, "slack", "hedge-test");
+  const server = createServer((socket) => {
+    let request = "";
+    socket.on("data", (chunk) => {
+      request += chunk.toString();
+      if (!request.includes("\r\n\r\n")) return;
+      const [head = "", body = ""] = request.split("\r\n\r\n");
+      if (body.length < Number(/content-length: (\d+)/i.exec(head)?.[1] ?? 0)) return;
+      request = "";
+      if (head.startsWith("DELETE")) return void socket.end("HTTP/1.1 200 OK\r\ncontent-length: 100\r\n\r\npartial", () => socket.destroy());
+      const id = (JSON.parse(body) as { id?: number }).id;
+      const answer = id === undefined ? "" : JSON.stringify({ jsonrpc: "2.0", id, result: {} });
+      socket.write(`HTTP/1.1 ${id === undefined ? 202 : 200} OK\r\ncontent-type: application/json\r\nmcp-session-id: session-1\r\ncontent-length: ${Buffer.byteLength(answer)}\r\n\r\n${answer}`);
+    });
+  });
+  await new Promise<void>((listening) => server.listen(0, "127.0.0.1", listening));
+  stops.push(() => void server.close());
+  const { port } = server.address() as AddressInfo;
+  const route = await openRoute({ gateway: { url: `http://127.0.0.1:${port}`, credential: "key" }, fetch }, "slack", "hedge-test");
   expect(await route.close().then(() => "closed", () => "threw")).toBe("closed");
 });
