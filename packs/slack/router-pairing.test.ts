@@ -1249,7 +1249,7 @@ describe("hedge slack-trigger pair --agent", () => {
   });
 
   test("asks again at most once a second while the owner keeps handing over a link", async () => {
-    const router = routerUnderTest();
+    const router = await routerUnderTest();
     let token = "";
     const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }));
     let clock = 0;
