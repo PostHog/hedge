@@ -1261,8 +1261,10 @@ card as `title`, and the `contentHeight` that `html_preview` returned as
 have no such tools, or a call fails, run the same `hedge explain` command
 without `--card`, and send its text in a code block with `send_to_user`,
 or in the final message of your turn, as "While something runs" says for
-the video. When `hedge explain` fails in both forms, such as with an engine
-older than this guide, skip that explainer and go on with setup.
+the video. When `hedge explain` fails in both forms, tell the person in
+one line which explainer failed, with the last line of its error, show no
+more explainers, and go on with setup. An engine older than this guide
+fails this way, and so does a bug in the engine.
 
 #### Hedge: the setup around your agents
 

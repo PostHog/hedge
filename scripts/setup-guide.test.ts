@@ -1040,7 +1040,9 @@ describe("the Mac path of the agent setup guide", () => {
   test("writes each explainer card to a new file that html_preview takes, here and from a Linux machine over SSH, and prints its full path", async () => {
     const show = macStep("Mac: while something runs");
     const here = blockWith(show, `export PATH="${guidePath}"; `, "hedge explain");
-    const overSsh = blockWith(linuxPath(), "", "hedge explain pack memory --card'");
+    const explainBlocks = blocksIn(linuxPath()).filter((block) => block.includes("hedge explain"));
+    expect(explainBlocks).toHaveLength(1);
+    const overSsh = explainBlocks[0]!.trim();
     const hedgeIn = (home: string) => {
       mkdirSync(join(home, ".local/bin"), { recursive: true });
       writeFileSync(join(home, ".local/bin/hedge"), `#!/bin/sh\nexec "${process.execPath}" "${join(root, "src/cli.ts")}" "$@"\n`);
@@ -1067,7 +1069,7 @@ describe("the Mac path of the agent setup guide", () => {
     expect(words(linuxPath())).toContain("On this Linux machine, run its command as it is written there.");
     expect(words(show)).toContain("Then call T3's `html_preview` tool with that path. Then call `html_render` with the same path, the headline of the card as `title`, and the `contentHeight` that `html_preview` returned as `height`.");
     expect(words(show)).toContain("When you have no such tools, or a call fails, run the same `hedge explain` command without `--card`");
-    expect(words(show)).toContain("When `hedge explain` fails in both forms, such as with an engine older than this guide, skip that explainer and go on with setup.");
+    expect(words(show)).toContain("When `hedge explain` fails in both forms, tell the person in one line which explainer failed, with the last line of its error, show no more explainers, and go on with setup.");
   });
 
   test("ends the setup note of every pack setup can turn on with the short explainer that the Mac path's waits name", async () => {
