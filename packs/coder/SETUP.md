@@ -23,8 +23,8 @@ Coder pack; setup then ticks both.
    a week. The hub signs in to Coder once, in step 7. On a hub that runs
    already, run `hedge box session` on it: when it says the hub has no
    Coder session, run `coder login <coder address>` there, and run
-   `hedge box session` once more. When it still fails, report what it
-   prints to the person. When `hedge doctor` on the
+   `hedge box session` once more. When it does not say how long the
+   session lasts, report what it prints to the person. When `hedge doctor` on the
    hub names the Coder session later, do the fix it prints. To turn it
    off, add `--workflows devbox-tokens=off`.
 4. **Box template.** Boxes in the Hub pack starts off. When the person
