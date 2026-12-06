@@ -126,7 +126,7 @@ export function createHome({ signingSecret, allow, allowVisibleReplies, store, s
       publish(person);
     },
     mentioned(person: Person, channel: string, threadTs: string | undefined) {
-      if (!isAllowed(allow, person) || routes.takesEventsFor(person)) return;
+      if (!isAllowed(allow, person) || routes.takesEventsFor(person) || monotonic() < introsPausedUntil) return;
       const key = eventKey(person, "");
       const last = introduced.get(key);
       if (last !== undefined && monotonic() - last < introGapMs) return;

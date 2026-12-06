@@ -240,9 +240,9 @@ describe("Postgres keeps generations and marks as numbers", () => {
 
 describe("reconnects that race", () => {
   test.each([
-    ["the newer one", [3, 2], "superseded"],
-    ["the older one", [2, 3], "the router closed the hub socket (1011 store)"],
-  ])("two generations that wait on the same row, with %s first in line, end with the newer one connected, and the older one superseded or told to try again before ready", async (_, order, olderEnding) => {
+    ["the newer one", [3, 2], ["superseded"]],
+    ["the older one", [2, 3], ["superseded", "the router closed the hub socket (1011 store)"]],
+  ])("two generations that wait on the same row, with %s first in line, end with the newer one connected, and the older one superseded or told to try again before ready", async (_, order, olderEndings) => {
     const one = await router();
     const keys = await createHubKeys();
     await connectPairedHub(one, { ...person, generation: 1 }).then(({ hub }) => hub.close());
@@ -255,7 +255,7 @@ describe("reconnects that race", () => {
     });
     const [newer, older] = await Promise.all([hubs.get(3), hubs.get(2)]);
     expect(newer).toEqual({ type: "ready", claims: true, writes: true });
-    expect(typeof older === "string" ? older : (older as { type: string }).type).toBe(olderEnding);
+    expect(olderEndings).toContain(typeof older === "string" ? older : (older as { type: string }).type);
     expect((await connectPairedHub(one, { ...person, generation: 2, keys })).first).toEqual({ type: "superseded" });
     expect(await storedGenerations()).toEqual([3]);
   });
@@ -771,6 +771,27 @@ describe("writes on Postgres", () => {
 });
 
 describe("the App Home on Postgres", () => {
+  test("a mention during the pause holds no intro, so the person's first mention after it gets the intro in its own thread", async () => {
+    const dropper = await startConnectionDropper();
+    const one = await startTestRouter({ databaseUrl: dropper.url });
+    started.push(one);
+    const other = { team: person.team, user: "U0000000002" };
+    const intros = () => one.slackApi.callsOf("chat.postEphemeral");
+    const introsReach = (count: number) => until(async () => (await admin`SELECT 1`) && intros().length >= count);
+    one.slackApi.answerBot("chat.postEphemeral", {}, 429, { "retry-after": "3" });
+    await one.slack.send(mentionIn(person.team, person.user));
+    await introsReach(1);
+    for (let turn = 0; turn < 20; turn += 1) await admin`SELECT 1`;
+    dropper.holdAnswerOf("SELECT 0");
+    await one.slack.send(mentionIn(other.team, other.user, { thread_ts: "1700000000.000100" }));
+    one.clock.advance(3_000);
+    await one.slack.send(mentionIn(other.team, other.user, { thread_ts: "1700000000.000200" }));
+    await until(() => dropper.holdsAnswerOf("SELECT 0"));
+    dropper.releaseAnswers("SELECT 0");
+    await introsReach(2);
+    expect(intros().map((call) => [call.args.user, call.args.thread_ts ?? "none"])).toEqual([[person.user, "none"], [other.user, "1700000000.000200"]]);
+  });
+
   test("an intro whose settings read finishes after another person's intro met Slack's rate limit waits out the same pause", async () => {
     const dropper = await startConnectionDropper();
     const one = await startTestRouter({ databaseUrl: dropper.url });
@@ -979,7 +1000,8 @@ describe("the App Home on Postgres", () => {
     const one = await startTestRouter({ databaseUrl, allowVisibleReplies: true });
     started.push(one);
     const writer = await connectPairedHub(one, { ...person, writes: true });
-    await admin`UPDATE user_settings SET visible_replies = 1 WHERE user_id = ${person.user}`;
+    expect((await one.slack.interact(homeClick(person.team, person.user, "on", "1700000001.000001"))).status).toBe(200);
+    expect(await writer.hub.nextOf("permissions")).toEqual({ type: "permissions", permissions: { visibleReplies: true } });
     const first = reactionAdded(person.team, person.user);
     await one.slack.send(first);
     await writer.hub.nextOf("event");

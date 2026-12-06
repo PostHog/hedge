@@ -285,8 +285,9 @@ describe("ephemeral replies", () => {
   });
 
   test("a person no longer in the channel ends the mark at once: no direct message, later writes on it are denied, and its id cannot be claimed again, also after the next mark sweep", async () => {
-    const { one, hub, database } = await setup({ allowVisibleReplies: true });
-    await allowPosts(database);
+    const { one, hub } = await setup({ allowVisibleReplies: true });
+    expect((await one.slack.interact(homeClick(person.team, person.user, "on", "1700000001.000001"))).status).toBe(200);
+    expect(await hub.nextOf("permissions")).toEqual({ type: "permissions", permissions: { visibleReplies: true } });
     one.clock.advance(markSweepIntervalMs - 60_000);
     const event = appMention(person.team, person.user);
     const id = await marked(one, hub, event);
@@ -301,7 +302,7 @@ describe("ephemeral replies", () => {
     newer.hub.claim(id);
     expect(await newer.hub.nextOf("claimed")).toMatchObject({ granted: false });
     for (const action of actions) expect(await write(newer.hub, id, action)).toEqual({ ok: false, code: "denied" });
-    expect(slackWrites(one).map((call) => call.method)).toEqual(["chat.postEphemeral"]);
+    expect(slackWrites(one).map((call) => call.method).filter((method) => method !== "views.publish")).toEqual(["chat.postEphemeral"]);
   });
 
   test("a mark ended because the person left the channel stays ended after a restart whose clock stands an hour earlier", async () => {
