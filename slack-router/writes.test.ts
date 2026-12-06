@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SQL } from "bun";
 import { appMention, reactionAdded } from "./fake-slack.ts";
+import { markSweepIntervalMs } from "./router.ts";
 import { connectPairedHub, startTestRouter, TestHub, testBotToken, type TestRouter } from "./test-hub.ts";
 
 const folder = mkdtempSync(join(existsSync("/dev/shm") ? "/dev/shm" : tmpdir(), "slack-router-writes-"));
@@ -283,19 +284,35 @@ describe("ephemeral replies", () => {
     ]);
   });
 
-  test("a person no longer in the channel ends the mark at once: no direct message, later writes on it are denied, and its id cannot be claimed again", async () => {
+  test("a person no longer in the channel ends the mark at once: no direct message, later writes on it are denied, and its id cannot be claimed again, also after the next mark sweep", async () => {
     const { one, hub, database } = await setup({ allowVisibleReplies: true });
     await allowPosts(database);
+    one.clock.advance(markSweepIntervalMs - 60_000);
     const event = appMention(person.team, person.user);
     const id = await marked(one, hub, event);
     one.slackApi.answerBot("chat.postEphemeral", { ok: false, error: "user_not_in_channel" });
     expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "hi" }] })).toEqual({ ok: false, code: "unavailable" });
     for (const action of actions) expect(await write(hub, id, action)).toEqual({ ok: false, code: "denied" });
-    await one.slack.retry(event);
+    one.clock.advance(60_000);
     hub.claim(id);
     expect(await hub.nextOf("claimed")).toMatchObject({ granted: false });
+    const newer = await connectPairedHub(one, { ...person, generation: 2, writes: true });
+    expect(await newer.hub.nextOf("event")).toMatchObject({ id });
+    newer.hub.claim(id);
+    expect(await newer.hub.nextOf("claimed")).toMatchObject({ granted: false });
+    for (const action of actions) expect(await write(newer.hub, id, action)).toEqual({ ok: false, code: "denied" });
     expect(slackWrites(one).map((call) => call.method)).toEqual(["chat.postEphemeral"]);
-    expect(await database`SELECT COUNT(*) AS count FROM marks WHERE id = ${id}`).toEqual([{ count: 1 }]);
+  });
+
+  test("a person no longer in the channel ends the mark even when the database cannot store that, so no later write on it reaches Slack", async () => {
+    const { one, hub, database } = await setup({ allowVisibleReplies: true });
+    await allowPosts(database);
+    const id = await marked(one, hub, appMention(person.team, person.user));
+    await database`CREATE TRIGGER marks_frozen BEFORE UPDATE ON marks BEGIN SELECT RAISE(ABORT, 'frozen'); END`;
+    one.slackApi.answerBot("chat.postEphemeral", { ok: false, error: "user_not_in_channel" });
+    expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "hi" }] })).toEqual({ ok: false, code: "unavailable" });
+    for (const action of actions) expect(await write(hub, id, action)).toEqual({ ok: false, code: "denied" });
+    expect(slackWrites(one).map((call) => call.method)).toEqual(["chat.postEphemeral"]);
   });
 
   test("an ephemeral reply that Slack refuses for another reason is reported, and no direct message goes out", async () => {

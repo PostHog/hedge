@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { SQL, type Socket } from "bun";
 import { appMention, homeClick, homeOpened, reactionAdded } from "./fake-slack.ts";
-import { homeText } from "./home.ts";
+import { markSweepIntervalMs } from "./router.ts";
 import { createCounts } from "./counts.ts";
 import { openStore } from "./store.ts";
 import { connectPairedHub, createHubKeys, credentialFor as credentialOf, pairThroughSlack, startTestRouter, TestHub, type TestRouter } from "./test-hub.ts";
@@ -775,27 +775,73 @@ describe("the App Home on Postgres", () => {
     await held.callArrived;
     held.release();
     const view = JSON.parse(one.slackApi.callsOf("views.publish").at(-1)?.args.view ?? "{}");
-    expect(view.blocks.map((block: { text: { text: string } }) => block.text.text)).toEqual([homeText.connected, `${homeText.visibleReplies}\nVisible replies are off.`]);
+    expect(view.blocks.map((block: { text: { text: string } }) => block.text.text)).toEqual(["Your hub is connected.", "Allow Hedge to post visible replies in threads you react to or mention @Hedge in.\nVisible replies are off."]);
   });
 
-  test("a click whose update waits past 5 seconds on a locked row answers 500 and is not reported as stored", async () => {
+  test("a click whose update waits 2.5 seconds on a locked row answers 500 within Slack's 3 seconds, and once it commits the hub and the Home tab learn the stored choice", async () => {
     const one = await startTestRouter({ databaseUrl, allowVisibleReplies: true });
     started.push(one);
     const { hub } = await connectPairedHub(one, { ...person, writes: true });
+    const published = one.slackApi.holdBot("views.publish");
     await lockedRow(lockSettings, async () => {
       const answer = click(one, "on", "1700000001.000001");
       await waitForLock();
-      one.clock.advance(5_000);
+      one.clock.advance(2_500);
       expect((await answer).status).toBe(500);
     });
-    await one.slack.send(reactionAdded(person.team, person.user));
-    expect((await hub.next()).type).toBe("event");
+    expect(await hub.nextOf("permissions")).toEqual({ type: "permissions", permissions: { visibleReplies: true } });
+    await published.callArrived;
+    published.release();
+    const view = JSON.parse(one.slackApi.callsOf("views.publish").at(-1)?.args.view ?? "{}");
+    expect(view.blocks.at(-1).text.text).toEndWith("Visible replies are on.");
+    expect(await stored()).toEqual([[1, 1_700_000_001_000_001]]);
   });
 
-  test("a reply to a person no longer in the channel ends the mark in place, so the mark's id stays taken and later writes are denied", async () => {
+  test("a click whose committed answer reaches the router after a newer click's never turns the hub back to the older choice", async () => {
+    const dropper = await startConnectionDropper();
+    const one = await startTestRouter({ databaseUrl: dropper.url, allowVisibleReplies: true });
+    started.push(one);
+    const { hub } = await connectPairedHub(one, { ...person, writes: true });
+    dropper.holdAnswerOf("UPDATE 1");
+    const older = click(one, "on", "1700000001.000001");
+    await until(dropper.holdsAnAnswer);
+    one.clock.advance(2_500);
+    expect((await older).status).toBe(500);
+    const published = one.slackApi.holdBot("views.publish");
+    expect((await click(one, "off", "1700000002.000001")).status).toBe(200);
+    await published.callArrived;
+    dropper.releaseAnswers();
+    published.release();
+    const next = one.slackApi.holdBot("views.publish");
+    await next.callArrived;
+    next.release();
+    await one.slack.send(reactionAdded(person.team, person.user));
+    expect((await hub.next()).type).toBe("event");
+    expect(await stored()).toEqual([[0, 1_700_000_002_000_001]]);
+  });
+
+  test("a click while a newer pairing's reconnect waits on the database tells the hub it replaces nothing, and the newer hub hears the click once it attaches", async () => {
+    const dropper = await startConnectionDropper();
+    const one = await startTestRouter({ databaseUrl: dropper.url, allowVisibleReplies: true });
+    started.push(one);
+    const older = await connectPairedHub(one, { ...person, generation: 1, writes: true });
+    dropper.holdAnswerOf("INSERT 0 1");
+    const newerKeys = await createHubKeys();
+    const newer = await TestHub.connect(one.router.url, newerKeys);
+    const ready = newer.reconnect(credentialFor(one, newerKeys, 2), { writes: true });
+    await until(dropper.holdsAnAnswer);
+    expect((await click(one, "on", "1700000001.000001")).status).toBe(200);
+    dropper.releaseAnswers();
+    expect(await ready).toEqual({ type: "ready", claims: true, writes: true });
+    expect(await newer.nextOf("permissions")).toEqual({ type: "permissions", permissions: { visibleReplies: true } });
+    expect(await older.hub.next().then((frame) => frame.type, () => "closed")).toBe("superseded");
+  });
+
+  test("a reply to a person no longer in the channel ends the mark, so later writes are denied and its id stays taken through the next mark sweep", async () => {
     const one = await startTestRouter({ databaseUrl, allowVisibleReplies: true });
     started.push(one);
     const writer = await connectPairedHub(one, { ...person, writes: true });
+    one.clock.advance(markSweepIntervalMs - 60_000);
     await admin`UPDATE user_settings SET visible_replies = 1 WHERE user_id = ${person.user}`;
     const event = appMention(person.team, person.user);
     await one.slack.send(event);
@@ -805,7 +851,10 @@ describe("the App Home on Postgres", () => {
     one.slackApi.answerBot("chat.postEphemeral", { ok: false, error: "user_not_in_channel" });
     writer.hub.send({ type: "write", requestId: "gone", id: event.event_id, action: "ephemeral", parts: [{ text: "hi" }] });
     expect(await writer.hub.nextOf("written")).toEqual({ type: "written", requestId: "gone", ok: false, code: "unavailable" });
-    expect((await admin`SELECT expires_at FROM marks WHERE id = ${event.event_id}`).map((row: { expires_at: unknown }) => Number(row.expires_at))).toEqual([one.clock.now()]);
+    one.clock.advance(60_000);
+    const sweeper = await openStore(databaseUrl, { now: () => one.clock.now(), after: () => () => undefined, counts: createCounts(one.clock.now, () => undefined) });
+    await sweeper.sweep();
+    await sweeper.close();
     writer.hub.send({ type: "write", requestId: "after", id: event.event_id, action: "post", text: "hi" });
     expect(await writer.hub.nextOf("written")).toEqual({ type: "written", requestId: "after", ok: false, code: "denied" });
     writer.hub.claim(event.event_id);

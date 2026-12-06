@@ -4,9 +4,20 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SQL } from "bun";
 import { homeClick, homeOpened, mentionIn, reactionAdded } from "./fake-slack.ts";
-import { actionTsOf, homeText, introText } from "./home.ts";
 import { graceMs } from "./routes.ts";
-import { connectPairedHub, startTestRouter, type TestRouter } from "./test-hub.ts";
+import { connectPairedHub, pairThroughSlack, startTestRouter, type TestRouter } from "./test-hub.ts";
+
+const homeText = {
+  notEnabled: "Hedge is not enabled for your account yet.",
+  unpaired: "Your hub is not paired yet. Run `hedge slack-trigger pair` on your Hedge hub to pair it.",
+  offline: "Your hub is paired, but it is not connected right now.",
+  connected: "Your hub is connected.",
+  visibleReplies: "Allow Hedge to post visible replies in threads you react to or mention @Hedge in.",
+};
+const introText = {
+  unpaired: "Hedge is not set up for you yet. Open the Home tab of the Hedge app to see how to pair your hub.",
+  offline: "Your Hedge hub is not connected, so it did not get this mention. Check that your hub is running.",
+};
 
 const folder = mkdtempSync(join(existsSync("/dev/shm") ? "/dev/shm" : tmpdir(), "slack-router-home-"));
 let databases = 0;
@@ -77,7 +88,7 @@ describe("the App Home tab", () => {
     await connectPairedHub(allowing.one, { ...person, writes: true });
     const off = await openHome(allowing.one, person);
     expect([textsOf(off?.view ?? { blocks: [] }), buttonOf(off?.view ?? { blocks: [] })]).toEqual([[homeText.connected, `${homeText.visibleReplies}\nVisible replies are off.`], { type: "button", action_id: "hedge_visible_replies", value: "on", text: { type: "plain_text", text: "Turn on" } } as never]);
-    await allowing.database`UPDATE user_settings SET visible_replies = 1`;
+    await slackCall(allowing.one, "views.publish", () => allowing.one.slack.interact(homeClick(team, person.user, "on", "1700000001.000001")));
     expect(buttonOf((await openHome(allowing.one, person))?.view ?? { blocks: [] })).toMatchObject({ value: "off", text: { text: "Turn off" } });
     expect(textsOf((await openHome(allowing.one, other))?.view ?? { blocks: [] })).toEqual([homeText.unpaired]);
   });
@@ -100,7 +111,7 @@ describe("the visible-replies button", () => {
     return { ...ready, hub };
   };
 
-  test("takes the newest click by Slack's action time, so on, off and a late on stays off, and tells the hub each change", async () => {
+  test("takes the newest click by Slack's action time, so on, off and a late on stays off, and tells the hub each change once", async () => {
     const { one, database, hub } = await allowed();
     expect((await one.slack.interact(homeClick(team, person.user, "on", "1700000001.000001"))).status).toBe(200);
     expect(await hub.nextOf("permissions")).toEqual({ type: "permissions", permissions: { visibleReplies: true } });
@@ -108,6 +119,8 @@ describe("the visible-replies button", () => {
     expect(await hub.nextOf("permissions")).toEqual({ type: "permissions", permissions: { visibleReplies: false } });
     expect((await one.slack.interact(homeClick(team, person.user, "on", "1700000002.000001"))).status).toBe(200);
     expect(await settingsOf(database, person)).toEqual([[0, 1_700_000_003_000_001]]);
+    expect((await one.slack.interact(homeClick(team, person.user, "off", "1700000004.000001"))).status).toBe(200);
+    expect(await settingsOf(database, person)).toEqual([[0, 1_700_000_004_000_001]]);
     await one.slack.send(reactionAdded(team, person.user));
     expect((await hub.next()).type).toBe("event");
   });
@@ -131,10 +144,11 @@ describe("the visible-replies button", () => {
     ];
     for (const payload of foreign) expect((await one.slack.interact(payload)).status).toBe(400);
     expect((await one.slack.interact(homeClick(team, stranger.user, "on", "1700000001.000001"))).status).toBe(403);
-    await database`INSERT INTO user_settings (team, user_id, issued_generation, updated_at) VALUES (${team}, ${other.user}, 7, 0)`;
+    await pairThroughSlack(one, other);
     await slackCall(one, "views.publish", () => one.slack.interact(homeClick(team, other.user, "on", "1700000001.000001")));
     expect(await database`SELECT user_id, visible_replies FROM user_settings ORDER BY user_id`).toEqual([{ user_id: person.user, visible_replies: 0 }, { user_id: other.user, visible_replies: 0 }]);
-    expect(textsOf(viewsOf(one).at(-1)?.view ?? { blocks: [] })).toEqual([homeText.unpaired]);
+    const issued = viewsOf(one).at(-1)?.view ?? { blocks: [] };
+    expect([textsOf(issued), buttonOf(issued)]).toEqual([[homeText.offline], undefined]);
   });
 
   test("checks Slack's signature on the raw body before it reads the payload, and refuses anything but this one home-tab button with an explicit state", async () => {
@@ -172,6 +186,28 @@ describe("the visible-replies button", () => {
     expect((await one.slack.interact(homeClick(team, person.user, "off", "1700000001.000001"))).status).toBe(500);
   });
 
+  test("publishes one person's views one at a time, each with the settings read when it starts, so an older view never lands after a newer one", async () => {
+    const { one, hub } = await allowed();
+    const first = one.slackApi.holdBot("views.publish");
+    await one.slack.send(homeOpened(team, person.user));
+    await first.callArrived;
+    for (const [value, second] of [["on", 1], ["off", 2], ["on", 3]] as const) {
+      expect((await one.slack.interact(homeClick(team, person.user, value, `170000000${second}.000001`))).status).toBe(200);
+      expect(await hub.nextOf("permissions")).toEqual({ type: "permissions", permissions: { visibleReplies: value === "on" } });
+    }
+    first.release();
+    const next = one.slackApi.holdBot("views.publish");
+    await next.callArrived;
+    await one.slack.send(homeOpened(team, stranger.user));
+    await next.arrived(2);
+    next.release();
+    expect(viewsOf(one).map(({ user, view }) => [user, textsOf(view).at(-1)])).toEqual([
+      [person.user, `${homeText.visibleReplies}\nVisible replies are off.`],
+      [person.user, `${homeText.visibleReplies}\nVisible replies are on.`],
+      [stranger.user, homeText.notEnabled],
+    ]);
+  });
+
   test("tells a hub its setting right after ready and before the events it missed, says off while the workspace forbids visible replies, and never tells a hub that did not offer writes", async () => {
     const { one, hub } = await allowed();
     expect((await one.slack.interact(homeClick(team, person.user, "on", "1700000001.000001"))).status).toBe(200);
@@ -203,6 +239,17 @@ describe("the intro for a mention that reaches no hub", () => {
     expect([later?.thread_ts, one.slackApi.callsOf("chat.postEphemeral").length]).toEqual([undefined, 2]);
   });
 
+  test("tries again on the next mention when Slack refused the intro outright, but not when Slack may have shown it", async () => {
+    const { one } = await setup();
+    one.slackApi.answerBot("chat.postEphemeral", { ok: false, error: "ratelimited" });
+    one.slackApi.answerBot("chat.postEphemeral", {}, 500);
+    await introOf(one, mentionIn(team, person.user));
+    for (let tries = 0; tries < 1_000 && one.slackApi.callsOf("chat.postEphemeral").length < 2; tries += 1) await one.slack.send(mentionIn(team, person.user));
+    await one.slack.send(mentionIn(team, person.user));
+    await openHome(one, stranger);
+    expect(one.slackApi.callsOf("chat.postEphemeral")).toHaveLength(2);
+  });
+
   test("tells a paired person whose hub is gone past its grace that the hub is not connected, and says nothing while a hub or its grace takes the mention", async () => {
     const { one } = await setup();
     const { hub } = await connectPairedHub(one, { ...person, writes: true });
@@ -213,6 +260,12 @@ describe("the intro for a mention that reaches no hub", () => {
     one.clock.advance(graceMs);
     expect((await introOf(one, mentionIn(team, person.user)))?.text).toBe(introText.offline);
     expect(one.slackApi.callsOf("chat.postEphemeral")).toHaveLength(1);
+  });
+
+  test("tells a person whose pairing finished but whose hub has not connected yet that the hub is not connected", async () => {
+    const { one } = await setup();
+    await pairThroughSlack(one, person);
+    expect((await introOf(one, mentionIn(team, person.user)))?.text).toBe(introText.offline);
   });
 
   test("stays silent for a person not allowed, an outside Slack Connect member, a bot, or when the database cannot read the person's settings", async () => {
@@ -229,9 +282,23 @@ describe("the intro for a mention that reaches no hub", () => {
 });
 
 describe("Slack's action time", () => {
-  test("becomes whole microseconds, and anything else is refused", () => {
-    expect(["1700000001.000001", "1700000001.5", "1.000001", "1700000001.123456"].map(actionTsOf)).toEqual([1_700_000_001_000_001, 1_700_000_001_500_000, 1_000_001, 1_700_000_001_123_456]);
-    expect(actionTsOf("9007199254.740991")).toBe(Number.MAX_SAFE_INTEGER);
-    expect(["1700000001", "0.000000", "1700000001.1234567", "99999999999.000001", "9007199254.740992", "-1.000001", " 1700000001.000001", 1_700_000_001].map(actionTsOf)).toEqual(Array.from({ length: 8 }, () => undefined));
+  test("orders clicks to the microsecond, so a shorter fraction is read as its full value, and the largest safe time is taken", async () => {
+    const ready = await setup({ allowVisibleReplies: true });
+    const { hub } = await connectPairedHub(ready.one, { ...person, writes: true });
+    expect((await ready.one.slack.interact(homeClick(team, person.user, "on", "1700000001.5"))).status).toBe(200);
+    expect(await hub.nextOf("permissions")).toEqual({ type: "permissions", permissions: { visibleReplies: true } });
+    expect((await ready.one.slack.interact(homeClick(team, person.user, "off", "1700000001.400000"))).status).toBe(200);
+    expect((await ready.one.slack.interact(homeClick(team, person.user, "off", "1700000001.500001"))).status).toBe(200);
+    expect(await hub.nextOf("permissions")).toEqual({ type: "permissions", permissions: { visibleReplies: false } });
+    expect((await ready.one.slack.interact(homeClick(team, person.user, "on", "9007199254.740991"))).status).toBe(200);
+    expect(await hub.nextOf("permissions")).toEqual({ type: "permissions", permissions: { visibleReplies: true } });
+  });
+
+  test("refuses a time without its fraction, past 6 fraction digits, past the largest safe microsecond, zero, signed, padded or not text", async () => {
+    const { one } = await setup({ allowVisibleReplies: true });
+    await connectPairedHub(one, { ...person, writes: true });
+    const refused = ["1700000001", "0.000000", "1700000001.1234567", "99999999999.000001", "9007199254.740992", "-1.000001", " 1700000001.000001", 1_700_000_001];
+    for (const actionTs of refused) expect((await one.slack.interact(homeClick(team, person.user, "on", "1700000001.000001", { actions: [{ action_id: "hedge_visible_replies", value: "on", action_ts: actionTs }] }))).status).toBe(400);
+    expect((await one.slack.interact(homeClick(team, person.user, "on", "1.000001"))).status).toBe(200);
   });
 });

@@ -17,6 +17,7 @@ const unavailable: Failure = { ok: false, code: "unavailable" };
 const rateLimited: Failure = { ok: false, code: "rate_limited" };
 export const quiet = { unfurl_links: false, unfurl_media: false, link_names: false, parse: "none" };
 const maybeSent = new Set(["ambiguous", "internal_error", "fatal_error"]);
+export const mayHaveSent = (answer: SlackAnswer) => answer.ok || maybeSent.has(answer.error);
 
 type Writer = Person & { generation: number };
 type WriteOptions = { store: Store; slack: SlackCall; counts: Counts; routes: ReturnType<typeof createRoutes>; now: () => number; monotonic: () => number; after: After; allowVisibleReplies: boolean; linkHosts: readonly string[] };
@@ -59,7 +60,7 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
   const running = new Map<FrameSocket, number>();
   let runningInApp = 0;
   const recent = new Map<string, number[]>();
-  const perMark = new Map<string, { feedback: number; posts: number; expiresAt: number }>();
+  const perMark = new Map<string, { feedback: number; posts: number; expiresAt: number; ended: boolean }>();
   const resolving = new Map<string, Promise<Thread>>();
 
   const isLive = (socket: FrameSocket, writer: Writer) => routes.isActive(writer, socket) && !routes.isFenced(writer);
@@ -87,10 +88,16 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
 
   const charge = (writer: Writer, id: string, mark: WriteMark, isPost: boolean) => {
     const key = eventKey(writer, id);
-    const used = perMark.get(key) ?? { feedback: 0, posts: 0, expiresAt: mark.expiresAt };
+    const used = perMark.get(key) ?? { feedback: 0, posts: 0, expiresAt: mark.expiresAt, ended: false };
     if (isPost ? used.posts >= writeLimits.postsPerMark : used.feedback >= writeLimits.feedbackPerMark) return false;
     perMark.set(key, isPost ? { ...used, posts: used.posts + 1 } : { ...used, feedback: used.feedback + 1 });
     return true;
+  };
+
+  const end = async (writer: Writer, id: string, mark: WriteMark, signal: AbortSignal) => {
+    const key = eventKey(writer, id);
+    perMark.set(key, { ...(perMark.get(key) ?? { feedback: 0, posts: 0, expiresAt: mark.expiresAt }), ended: true });
+    await within(signal, store.answered(store.endMark(writer, id))).catch(() => undefined);
   };
 
   const lookUpThread = async (writer: Writer, id: string, mark: WriteMark, signal: AbortSignal): Promise<Thread> => {
@@ -115,7 +122,7 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     if (typeof thread === "string") {
       const answer = await slack("chat.postEphemeral", { channel: mark.channel, user: writer.user, text, ...(thread ? { thread_ts: thread } : {}), ...quiet }, signal);
       if (answer.ok) return ok;
-      if (answer.error === "user_not_in_channel") await within(signal, store.answered(store.expireMark(writer, id))).catch(() => undefined);
+      if (answer.error === "user_not_in_channel") await end(writer, id, mark, signal);
       if (!isNotInChannel(answer)) return failureOf(answer);
     }
     if (!live(mark)) return denied;
@@ -137,7 +144,7 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
   };
 
   const perform = async (socket: FrameSocket, writer: Writer, id: string, prepared: Prepared, signal: AbortSignal): Promise<Written> => {
-    const live: Live = (mark) => isLive(socket, writer) && now() < mark.expiresAt;
+    const live: Live = (mark) => isLive(socket, writer) && now() < mark.expiresAt && !perMark.get(eventKey(writer, id))?.ended;
     const mark = await within(signal, store.answered(store.writeMark(writer, writer.generation, id)));
     if (!mark || !live(mark)) return denied;
     if (!charge(writer, id, mark, prepared.action === "post")) return rateLimited;

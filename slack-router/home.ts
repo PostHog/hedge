@@ -4,9 +4,10 @@ import { eventKey, type createRoutes, type Person } from "./routes.ts";
 import type { SlackCall } from "./slack-api.ts";
 import { isSignedBySlack } from "./slack-signature.ts";
 import type { After, Choice, Store } from "./store.ts";
-import { quiet, writeBudgetMs } from "./writes.ts";
+import { mayHaveSent, quiet, writeBudgetMs } from "./writes.ts";
 
 export const introGapMs = 24 * 60 * 60_000;
+export const clickDeadlineMs = 2_500;
 export const visibleRepliesAction = "hedge_visible_replies";
 export const homeText = {
   notEnabled: "Hedge is not enabled for your account yet.",
@@ -36,7 +37,7 @@ function parseJson(text: string): unknown {
   }
 }
 
-export function actionTsOf(value: unknown) {
+function actionTsOf(value: unknown) {
   const match = typeof value === "string" ? /^(\d{1,10})\.(\d{1,6})$/.exec(value) : null;
   if (!match?.[1] || !match[2]) return undefined;
   const micros = Number(match[1]) * 1_000_000 + Number(match[2].padEnd(6, "0"));
@@ -55,6 +56,7 @@ function clickOf(payload: unknown, team: string): Click | undefined {
 
 export function createHome({ signingSecret, allow, allowVisibleReplies, store, slack, counts, routes, now, monotonic, after, permit }: HomeOptions) {
   const introduced = new Map<string, number>();
+  const publishing = new Map<string, { again: boolean }>();
 
   const withBudget = async <T>(work: (signal: AbortSignal) => Promise<T>) => {
     const budget = new AbortController();
@@ -69,32 +71,54 @@ export function createHome({ signingSecret, allow, allowVisibleReplies, store, s
   const viewFor = async (person: Person) => {
     if (!isAllowed(allow, person)) return [section(homeText.notEnabled)];
     const settings = await store.answered(store.settingsOf(person));
-    if (!settings.paired) return [section(homeText.unpaired)];
+    if (!settings.paired && !settings.issued) return [section(homeText.unpaired)];
     const blocks = [section(routes.isConnected(person) ? homeText.connected : homeText.offline)];
-    if (!allowVisibleReplies) return blocks;
+    if (!allowVisibleReplies || !settings.paired) return blocks;
     const on = settings.visibleReplies;
     const button = { type: "button", action_id: visibleRepliesAction, value: on ? "off" : "on", text: { type: "plain_text", text: on ? "Turn off" : "Turn on" } };
     return [...blocks, { ...section(`${homeText.visibleReplies}\nVisible replies are ${on ? "on" : "off"}.`), accessory: button }];
   };
 
-  const publish = async (person: Person) => {
+  const publishOnce = async (person: Person) => {
     const blocks = await viewFor(person).catch(() => undefined);
     if (!blocks) return;
-    const published = await withBudget((signal) => slack("views.publish", { user_id: person.user, view: { type: "home", blocks } }, signal));
-    counts.wrote("home", published.ok ? "ok" : "failed");
+    const published = await withBudget((signal) => slack("views.publish", { user_id: person.user, view: { type: "home", blocks } }, signal)).catch(() => undefined);
+    counts.wrote("home", published?.ok ? "ok" : "failed");
+  };
+
+  const publish = (person: Person) => {
+    const key = eventKey(person, "");
+    const running = publishing.get(key);
+    if (running) return void (running.again = true);
+    const state = { again: true };
+    publishing.set(key, state);
+    void (async () => {
+      while (state.again) {
+        state.again = false;
+        await publishOnce(person);
+      }
+      publishing.delete(key);
+    })();
+  };
+
+  const applied = (person: Person, click: Click, choice: Choice | undefined) => {
+    if (choice) permit(person, choice);
+    counts.wrote("visibleReplies", choice ? (click.on ? "on" : "off") : "unchanged");
+    publish(person);
   };
 
   const introduce = async (person: Person, channel: string, threadTs: string | undefined) => {
     const settings = await store.answered(store.settingsOf(person)).catch(() => undefined);
     if (!settings) return introduced.delete(eventKey(person, ""));
-    const text = settings.paired ? introText.offline : introText.unpaired;
+    const text = settings.paired || settings.issued ? introText.offline : introText.unpaired;
     const sent = await withBudget((signal) => slack("chat.postEphemeral", { channel, user: person.user, text, ...(threadTs ? { thread_ts: threadTs } : {}), ...quiet }, signal));
+    if (!mayHaveSent(sent)) introduced.delete(eventKey(person, ""));
     counts.wrote("intro", sent.ok ? "ok" : "failed");
   };
 
   return {
     opened(person: Person) {
-      void publish(person);
+      publish(person);
     },
     mentioned(person: Person, channel: string, threadTs: string | undefined) {
       if (!isAllowed(allow, person) || routes.takesEventsFor(person)) return;
@@ -111,15 +135,20 @@ export function createHome({ signingSecret, allow, allowVisibleReplies, store, s
       if (!click) return answer(400);
       if (!isAllowed(allow, click) || !allowVisibleReplies) return answer(403);
       const person = { team: click.team, user: click.user };
-      const stored = await store.answered(store.chooseVisibleReplies(person, click.on, click.actionTs)).then(
+      const update = store.chooseVisibleReplies(person, click.on, click.actionTs);
+      const stored = await store.answered(update, clickDeadlineMs).then(
         (choice) => ({ choice }),
         () => undefined,
       );
-      if (!stored) return answer(500);
-      if (stored.choice) permit(person, stored.choice);
-      counts.wrote("visibleReplies", stored.choice ? (click.on ? "on" : "off") : "unchanged");
-      void publish(person);
-      return answer(200);
+      if (stored) {
+        applied(person, click, stored.choice);
+        return answer(200);
+      }
+      update.then(
+        (choice) => applied(person, click, choice),
+        () => publish(person),
+      );
+      return answer(500);
     },
     sweep() {
       for (const [key, at] of introduced) if (monotonic() - at >= introGapMs) introduced.delete(key);
