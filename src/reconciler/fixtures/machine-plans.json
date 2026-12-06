@@ -203,6 +203,7 @@
   "files .config/hedge/hooks/PostToolUse/secret-guard.ts",
   "files .config/hedge/hooks/PreToolUse/ask-guard.ts",
   "files .config/hedge/hooks/PreToolUse/guards.ts",
+  "files .config/hedge/hooks/PreToolUse/ledger-guard.ts",
   "files .config/hedge/hooks/PreToolUse/loop-pause.ts",
   "files .config/hedge/hooks/PreToolUse/merge-gate.ts",
   "files .config/hedge/hooks/PreToolUse/name-a-model.ts",
