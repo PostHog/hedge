@@ -121,6 +121,7 @@ test("hedge devbox remove keeps a host in the profile when another machine names
   const box = await unlinkingWhileElsewhere(home, (text) => JSON.stringify({ ...JSON.parse(text), hub: "coder.old-hub" }, null, 2) + "\n");
   expect(await hedge(["devbox", "remove", "coder.old-hub"], box)).toBe(1);
   expect(io.output()).toContain("another machine changed hub in your profile while this command ran. Run the command again, so it starts from that change. T3 Code here unlinked coder.old-hub before the save stopped. Link it again in T3 Code here if it should stay linked.");
+  expect(box.hereLinks().map((link) => link.environmentId)).toEqual(["env-coder.hedge-hub-2", "env-coder.hedge-node-1"]);
   expect(await pushedAnswers(home)).toMatchObject({ hub: "coder.old-hub", devboxes: ["coder.old-hub", "coder.hedge-hub-2", "coder.hedge-node-1"] });
   expect(machineFile(home).devboxes).toContain("coder.old-hub");
 });
@@ -130,5 +131,6 @@ test("hedge devbox remove says T3 Code here unlinked the host when another machi
   const box = await unlinkingWhileElsewhere(home, () => "{ not json\n");
   expect(await hedge(["devbox", "remove", "coder.old-hub"], box)).toBe(1);
   expect(io.output()).toContain("T3 Code here unlinked coder.old-hub before the save stopped. Link it again in T3 Code here if it should stay linked.");
+  expect(box.hereLinks().map((link) => link.environmentId)).toEqual(["env-coder.hedge-hub-2", "env-coder.hedge-node-1"]);
   expect(machineFile(home).devboxes).toContain("coder.old-hub");
 });
