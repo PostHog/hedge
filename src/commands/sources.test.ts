@@ -79,6 +79,7 @@ async function hedge(home: string, ...args: string[]) {
   return { code, output: lines.join("\n"), applied };
 }
 
+const retired = "997eb88e03cb322941f387ab577207335d77c414";
 const sorted = (list: string[] | undefined) => [...(list ?? [])].sort();
 
 describe("hedge packs --source", () => {
@@ -99,7 +100,6 @@ describe("hedge packs --source", () => {
   test("keeps every other source as the profile file lists it, a retired default ref too", async () => {
     const remote = await teamRemote([["v1", { "acme-review": {} }]]);
     const { home, elsewhere, pushed } = await machineWithProfile();
-    const retired = "997eb88e03cb322941f387ab577207335d77c414";
     await elsewhere((file) => ({ ...file, sources: file.sources.map((source) => (source.name === "agent-skills" ? { ...source, ref: retired } : source)) }));
     const before = (await pushed()).sources;
     expect(before[0]).toEqual({ name: "agent-skills", repo: "Silthus/agent-skills", ref: retired });
@@ -261,27 +261,29 @@ describe("hedge packs --source", () => {
     expect((await pushed()).workflows).toEqual({ "draft-prs": false });
   });
 
-  test("stops when another machine changes the sources or a setting the check read while the new source loads", async () => {
-    const retired = "997eb88e03cb322941f387ab577207335d77c414";
-    const current = defaultSources.find((ref) => ref.name === "agent-skills")!.ref;
-    const withAgentSkills = (ref: string) => (file: ProfileFile) => ({ ...file, sources: file.sources.map((source) => (source.name === "agent-skills" ? { ...source, ref } : source)) });
+  const withAgentSkills = (ref: string) => (file: ProfileFile) => ({ ...file, sources: file.sources.map((source) => (source.name === "agent-skills" ? { ...source, ref } : source)) });
+  const whileLoading = async (change: (file: ProfileFile) => ProfileFile, start?: (file: ProfileFile) => ProfileFile) => {
     const settings = [{ key: "acme-review.repo", question: "Which repo?", type: "string", fromContext: { value: "{repo}", unlessSet: "acme-review.local" } }];
-    const run = async (change: (file: ProfileFile) => ProfileFile, start?: (file: ProfileFile) => ProfileFile) => {
-      const machine = await machineWithProfile({ settings: { "context.repo": "me/context" } });
-      if (start) await machine.elsewhere(start);
-      const remote = await teamRemote([["v1", { "acme-hook": await machine.pushWhileLoading(change), "acme-review": { settings } }]]);
-      const before = await machine.pushed();
-      const result = await hedge(machine.home, "--source", `acme=${remote}`);
-      expect(await machine.pushed()).toEqual(change(before));
-      return result;
-    };
-    const moved = await run((file) => ({ ...file, sources: [...file.sources, { name: "other", repo: "example/other", ref: "main" }] }));
-    expect(moved.output).toEndWith("another machine changed sources in your profile while this command ran. Run the command again, so it starts from that change.");
-    const unretired = await run(withAgentSkills(current), withAgentSkills(retired));
-    expect(unretired.output).toEndWith("another machine changed sources in your profile while this command ran. Run the command again, so it starts from that change.");
-    const unset = await run((file) => ({ ...file, settings: { ...file.settings, "acme-review.local": "yes" } }));
-    expect(unset.output).toEndWith("another machine changed acme-review.local in your profile while this command ran. Run the command again, so it starts from that change.");
-    expect([moved.code, unretired.code, unset.code]).toEqual([1, 1, 1]);
+    const machine = await machineWithProfile({ settings: { "context.repo": "me/context" } });
+    if (start) await machine.elsewhere(start);
+    const remote = await teamRemote([["v1", { "acme-hook": await machine.pushWhileLoading(change), "acme-review": { settings } }]]);
+    const before = await machine.pushed();
+    const result = await hedge(machine.home, "--source", `acme=${remote}`);
+    expect(result.code).toBe(1);
+    expect(await machine.pushed()).toEqual(change(before));
+    return result.output;
+  };
+
+  test("stops when another machine adds a source while the new source loads", async () => {
+    expect(await whileLoading((file) => ({ ...file, sources: [...file.sources, { name: "other", repo: "example/other", ref: "main" }] }))).toEndWith("another machine changed sources in your profile while this command ran. Run the command again, so it starts from that change.");
+  });
+
+  test("stops when another machine moves a retired default ref to the current one while the new source loads", async () => {
+    expect(await whileLoading(withAgentSkills(defaultSources.find((ref) => ref.name === "agent-skills")!.ref), withAgentSkills(retired))).toEndWith("another machine changed sources in your profile while this command ran. Run the command again, so it starts from that change.");
+  });
+
+  test("stops when another machine changes a setting a new pack's value comes from while the new source loads", async () => {
+    expect(await whileLoading((file) => ({ ...file, settings: { ...file.settings, "acme-review.local": "yes" } }))).toEndWith("another machine changed acme-review.local in your profile while this command ran. Run the command again, so it starts from that change.");
   });
 
   test("checks the change against a source the profile has and this machine has not fetched", async () => {
