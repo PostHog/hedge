@@ -130,15 +130,16 @@ describe("the Coder pack", () => {
     const asked: string[] = [];
     using coder = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (request) => (asked.push(new URL(request.url).pathname), Response.json({ message: "API key expired." }, { status: 401 })) });
     const plan = resolveEngine(sources, { settings: { ...answers, "hub.coderUrl": coder.url.origin }, packs: ["hub", "coder"], workflows: { "linked-hub": false } }, hub);
+    const engineRoot = plan.engineRoot!;
     const env = Object.fromEntries(Object.entries(Bun.env).filter(([key]) => !key.startsWith("CODER_")));
     const printed: string[] = [];
     const hedge = async ([name = "", ...args]: string[]) => {
       if (name !== "box") return 0;
-      const child = Bun.spawn(bunScript(plan.commands.box!.path, ...args), { env: { ...env, ...packEnvironment(plan, { home, engineRoot: plan.engineRoot, env }) }, stdout: "pipe", stderr: "pipe" });
+      const child = Bun.spawn(bunScript(plan.commands.box!.path, ...args), { env: { ...env, ...packEnvironment(plan, { home, engineRoot, env }) }, stdout: "pipe", stderr: "pipe" });
       printed.push(await new Response(child.stdout).text());
       return child.exited;
     };
-    const report = await check(plan, { home, adapters: [], run: engineSteps(plan.engineRoot!, hedge) });
+    const report = await check(plan, { home, adapters: [], run: engineSteps(engineRoot, hedge) });
     expect(asked).toEqual(["/api/v2/users/me/keys/Ab3dE6gH9k"]);
     expect(printed).toEqual([`Coder rejects the hub's Coder session: it expired or was removed. Run coder login ${coder.url.origin} on the hub to sign in again.\n`]);
     expect(report.findings.find((item) => item.id === "check:coder-session")?.say).toContain("coder login");

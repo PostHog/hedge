@@ -268,7 +268,7 @@ function answersOf(profile: Profile, settings: PackSetting[]) {
   return profile.hub && settings.some((setting) => setting.key === hubAlias) ? { ...answers, [hubAlias]: profile.hub } : answers;
 }
 
-function choosePacks(profile: Profile, sources: FetchedSource[]) {
+function choosePacks(profile: Profile, sources: FetchedSource[], orphans: string[] = []): ChosenPacks {
   const byName = new Map<string, Candidate>();
   for (const source of sources) {
     if ("error" in source) continue;
@@ -282,7 +282,7 @@ function choosePacks(profile: Profile, sources: FetchedSource[]) {
   const aliases = namedAliases([...byName.values()].map((candidate) => candidate.manifest));
   const listed = packsNamed(aliases, profile.packs);
   const unreachable = sources.filter((source) => "error" in source).map((source) => source.ref.name);
-  const kept = keptPacks(profile);
+  const kept = keptPacks(profile).filter((move) => !orphans.includes(move.pack));
   const carried = kept.filter((move) => !listed.includes(move.pack));
   const ahead = kept.filter((move) => move.ahead);
   const chosen = [...profile.packs, ...carried.map((item) => item.pack)];
@@ -317,8 +317,12 @@ function choosePacks(profile: Profile, sources: FetchedSource[]) {
   for (const name of ["base", ...listed.filter((name) => name !== "base"), ...carried.map((item) => item.pack)]) visit(name);
   const base = packs.find((pack) => pack.name === "base");
   if (!base?.available) throw new ResolveError(`the base pack is not available: ${base?.reason ?? "missing"}`);
+  const orphaned = carried.filter((move) => move.ahead && !packs.some((pack) => pack.name === move.by && pack.available)).map((move) => move.pack);
+  if (orphaned.length) return choosePacks(profile, sources, [...orphans, ...orphaned]);
   return { order, packs, aliases, byOldName: oldNameOnly(aliases, profile.packs) };
 }
+
+type ChosenPacks = { order: Candidate[]; packs: ResolvedPack[]; aliases: PackAliases; byOldName: ByOldName };
 
 function namedAliases(manifests: PackManifest[]): PackAliases {
   try {

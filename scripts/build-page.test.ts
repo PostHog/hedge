@@ -534,6 +534,9 @@ describe("the site build", () => {
     expect(startPacksOn(teamData, allOff)).toEqual(["pull-requests", "orchestration"]);
     expect(startPacksOn(teamData, { off: teamData.startPacks })).toEqual(["pull-requests", "orchestration"]);
     expect(startPrompt(teamData, allOff)).toContain("- Packs on the first setup: pull-requests, orchestration, posthog\n");
+    const site = await buildSite({ ...withLessons(), audience: "posthog", team: [teamPack({ title: "PostHog", requires: ["orchestration"] })] });
+    const switches = [...page("start/index.html", site).matchAll(/<input type="checkbox" role="switch"[^>]*name="start:([^"]+)"[^>]*>/g)].map(([tag, name]) => [name, tag.includes(" disabled")]);
+    expect(switches).toEqual([["pull-requests", true], ["orchestration", true], ["communication", false], ["memory", false]]);
   });
 
   test("a team pack that requires the Hub pack waits with the packs it requires until the hub runs", async () => {

@@ -142,15 +142,17 @@ export function refuseKeptRemoval(listed: string[], workflows: Record<string, bo
 
 export function teamPicks(names: string[], catalog: Pick<Catalog, "packs">, removed: string[]): string[] {
   const aliases = catalogAliases(catalog);
+  const picked = names.filter((name) => !removed.includes(name));
+  const carried = keptPacks({ packs: picked, workflows: {} }).map((move) => move.pack);
   const found = new Set<string>();
-  const seen = new Set<string>();
+  const seen = new Set<string>(carried);
   const add = (name: string) => {
     if (name === "base" || seen.has(name)) return;
     seen.add(name);
     for (const required of catalog.packs.find((pack) => pack.manifest.name === packNamed(aliases, name))?.manifest.requires ?? []) add(required);
     found.add(name);
   };
-  names.filter((name) => !removed.includes(name)).forEach(add);
+  picked.forEach(add);
   return [...found].filter((name) => !removed.includes(name));
 }
 

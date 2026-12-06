@@ -3,7 +3,7 @@ import { packFlows } from "./flows.ts";
 import { brandIcons, packIcon, uiIcons } from "./icons.ts";
 import { clock, minutes, shelves, type BuiltLesson } from "./lessons.ts";
 import { logoMark } from "./logo.ts";
-import { firstStart, installLine, installPrompt, promptData, startPacksOn, startPrompt, type PageData, type PagePack } from "./model.ts";
+import { firstStart, heldOnStart, installLine, installPrompt, promptData, startPacksOn, startPrompt, type PageData, type PagePack } from "./model.ts";
 import { esc, fmt, promptHtml, promptToggleLabel, t3Link } from "./prompt.ts";
 
 export type ArtSizes = Record<string, { width: number; height: number }>;
@@ -111,8 +111,9 @@ ${pageJson ? `<script id="hedge-data" type="application/json">${JSON.stringify(p
 
   const box = (root: string) => {
     const on = startPacksOn(data, firstStart);
+    const held = heldOnStart(data);
     const switches = data.startPacks.map((pack) =>
-      packRow(packOf(pack), `<input type="checkbox" role="switch" class="switch" name="start:${pack}" aria-label="${esc(packOf(pack).title)} on the first setup"${on.includes(pack) ? " checked" : ""}>`, true),
+      packRow(packOf(pack), `<input type="checkbox" role="switch" class="switch" name="start:${pack}" aria-label="${esc(packOf(pack).title)} on the first setup"${on.includes(pack) ? " checked" : ""}${held.includes(pack) ? " disabled" : ""}>`, true),
     );
     const fixed = data.teamPacks.map((pack) => packRow(packOf(pack), `<span class="tag">Your team's pack</span>`));
     return `<section class="box">
