@@ -7,8 +7,9 @@ export type ReadThread = (channel: string, threadTs: string) => Promise<ThreadRe
 type Said = { ts: string; author: string; text: string[] };
 
 const threadLimit = 1000;
-const opensMessage = /^(?:=== THREAD PARENT MESSAGE ===|--- Reply \d+ of \d+ ---)$/;
-const opensReplies = /^=== THREAD REPLIES \(\d+ total\) ===$/;
+const opensParent = "=== THREAD PARENT MESSAGE ===";
+const opensReply = /^--- Reply (\d+) of (\d+) ---$/;
+const opensReplies = /^=== THREAD REPLIES \((\d+) total\) ===$/;
 const author = /\(([A-Z0-9]{2,})\)[^()]*$/;
 const stamp = /^Message TS: (\d+\.\d+)$/;
 
@@ -20,15 +21,22 @@ export class UnreadableThread extends Error {
 
 function saidIn(messages: string): Said[] {
   const said: Said[] = [];
+  const replies: Array<[number, number]> = [];
+  let total = 0;
   for (const line of messages.split("\n")) {
     const current = said.at(-1);
-    if (opensMessage.test(line)) said.push({ ts: "", author: "", text: [] });
-    else if (!current || line === "" || opensReplies.test(line) || line.startsWith("Time: ")) continue;
+    const reply = opensReply.exec(line);
+    const declared = opensReplies.exec(line);
+    if (reply) replies.push([Number(reply[1]), Number(reply[2])]);
+    if (line === opensParent || reply) said.push({ ts: "", author: "", text: [] });
+    else if (declared) total = Number(declared[1]);
+    else if (!current || line === "" || line.startsWith("Time: ")) continue;
     else if (line.startsWith("From: ")) current.author = author.exec(line)?.[1] ?? "";
     else if (stamp.test(line)) current.ts = stamp.exec(line)![1]!;
     else current.text.push(line.replace(/^> ?/, ""));
   }
-  if (!said.length || said.some((message) => !message.ts || !message.author)) throw new UnreadableThread();
+  const complete = said.length === replies.length + 1 && replies.length === total && replies.every(([at, of], index) => at === index + 1 && of === total);
+  if (!complete || said.some((message) => !message.ts || !message.author)) throw new UnreadableThread();
   return said;
 }
 
@@ -45,9 +53,9 @@ export function threadRead(answer: string): ThreadRead {
   } catch {
     throw new UnreadableThread();
   }
-  const { messages, pagination_info: paging, has_more: more } = (parsed ?? {}) as { messages?: unknown; pagination_info?: unknown; has_more?: unknown };
+  const { messages, pagination_info: paging, has_more: more, response_metadata: metadata } = (parsed ?? {}) as { messages?: unknown; pagination_info?: unknown; has_more?: unknown; response_metadata?: { next_cursor?: unknown } };
   if (typeof messages !== "string") throw new UnreadableThread();
-  if (more === true || (typeof paging === "string" && paging.startsWith("There are more messages"))) throw new ThreadTooLong();
+  if (more === true || !!metadata?.next_cursor || (typeof paging === "string" && paging.startsWith("There are more messages"))) throw new ThreadTooLong();
   if (typeof paging !== "string" || paging.trim() !== "There are no more messages in this thread.") throw new UnreadableThread();
   const said = saidIn(messages);
   const hash = createHash("sha256").update(JSON.stringify(said.map(({ ts, author, text }) => [ts, author, text.join("\n")]))).digest("hex");

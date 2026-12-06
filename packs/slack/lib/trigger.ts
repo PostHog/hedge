@@ -432,9 +432,8 @@ async function readMaterial(channel: string, threadTs: string, deps: TriggerDeps
 }
 
 function followedBy(deps: TriggerDeps, was: Followed | undefined, from: Trigger | undefined, hash: string | undefined, permalink: string): Partial<Followed> {
-  const marked = deps.router && from;
-  const [markedTeam, eventId, startedAt] = marked ? [from.mark?.team, from.eventId, from.mark ? Number(from.mark.at) * 1000 : deps.now()] : [was?.markedTeam, was?.eventId, was?.startedAt];
-  const source = deps.router ? permalink : was?.source;
+  const [markedTeam, eventId, startedAt] = !from ? [was?.markedTeam, was?.eventId, was?.startedAt] : deps.router ? [from.mark?.team, from.eventId, from.mark ? Number(from.mark.at) * 1000 : deps.now()] : [was?.markedTeam, undefined, deps.now()];
+  const source = URL.parse(permalink)?.protocol === "https:" ? permalink : was?.source;
   if (!deps.router) hash = undefined;
   return { ...(markedTeam ? { markedTeam } : {}), ...(eventId ? { eventId } : {}), ...(startedAt ? { startedAt } : {}), ...(source ? { source } : {}), ...(hash ? { capturedHash: hash } : {}) };
 }
@@ -608,6 +607,7 @@ async function lookAgainForWispr(entry: Followed, capture: Capture, deps: Trigge
     else deps.log(`${key}: still no Wispr notes`);
   } catch (error) {
     if (deps.stop?.aborted) return void deps.log(`${key}: the hub stopped during the Wispr look, so it looks again once it starts again`);
+    if (error instanceof NoLink) return void deps.log(`${key}: the Wispr look waits: ${error.message}`);
     deps.log(`${key}: the Wispr look failed: ${(error as Error).message}`);
     updateState(deps.statePath, (state) => void delete state.followed[key]?.wisprLookAt);
   }

@@ -21,8 +21,9 @@ test("keeps the hash when only names, emails or times change, as when someone re
 test("refuses a thread that has more messages than one read returns, instead of saving part of it", () => {
   const paged = JSON.stringify({ ...recorded(), pagination_info: "There are more messages in this thread. To view the next page, use cursor: `cursor-1`\n" });
   const flagged = JSON.stringify({ ...recorded(), has_more: true });
+  const cursored = JSON.stringify({ ...recorded(), response_metadata: { next_cursor: "cursor-1" } });
 
-  for (const text of [paged, flagged]) expect(() => threadRead(text)).toThrow(ThreadTooLong);
+  for (const text of [paged, flagged, cursored]) expect(() => threadRead(text)).toThrow(ThreadTooLong);
 });
 
 test("refuses an answer that does not say the thread ends there, such as one without a paging note or with another one", () => {
@@ -38,10 +39,18 @@ test("changes the hash when a message's text, author or time stamp changes, or a
     base.replace("> Message 2 line 1 about the launch plan", "> Message 2 line 1 about the launch plan, moved to Friday"),
     base.replace("(U0PERSON2)", "(U0PERSON9)"),
     base.replace("Message TS: 1795513720.000200", "Message TS: 1795513720.000201"),
-    `${base}\n\n--- Reply 5 of 5 ---\nFrom: Person One <person1@example> (U0PERSON1)\nTime: 2026-11-24 10:16:00 CET\nMessage TS: 1795513960.000600\n> one more thing`,
+    `${base.replace("(4 total)", "(5 total)").replace(/ of 4 ---/g, " of 5 ---")}\n\n--- Reply 5 of 5 ---\nFrom: Person One <person1@example> (U0PERSON1)\nTime: 2026-11-24 10:16:00 CET\nMessage TS: 1795513960.000600\n> one more thing`,
   ];
 
   for (const messages of changed) expect(threadRead(answer(messages)).hash).not.toBe(threadRead(recordedThread()).hash);
+});
+
+test("refuses an answer whose replies fall short of the total it declares, instead of saving part of the thread", () => {
+  const base = recorded().messages;
+  const lastReply = base.lastIndexOf("--- Reply 4 of 4 ---");
+
+  expect(() => threadRead(answer(base.slice(0, lastReply)))).toThrow("Slack answered the thread read in a form Hedge cannot read");
+  expect(() => threadRead(answer(base.replace("--- Reply 2 of 4 ---", "--- Reply 3 of 4 ---")))).toThrow("Slack answered the thread read in a form Hedge cannot read");
 });
 
 test("refuses an answer it cannot read instead of hashing it", () => {
