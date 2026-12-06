@@ -1363,6 +1363,65 @@ test("a minute that a later minute's lost sign-in stops leaves the next answer r
   expect(run.pages().map((event) => event.status)).toEqual(["firing", "firing", "resolved", "resolved"]);
 });
 
+test("an account check that ends after another minute lost the sign-in leaves the search due for the next minute", async () => {
+  const run = await pagerAt(tuesday);
+  await run.every(2, 1);
+  let held = false;
+  run.slack.during(async (tool, args) => {
+    if (tool !== "slack_read_user_profile" || args.user_id !== undefined || held) return;
+    held = true;
+    run.clock.now += minute;
+    run.slack.gateway.fail("slack_read_user_profile", "execution_failed: invalid_auth", 1);
+    await run.pager.check();
+  });
+  await run.pager.check();
+  run.clock.now += minute;
+  const before = run.slack.gateway.polls().length;
+  await run.pager.check();
+  expect([run.kinds().includes("account-check-failed"), run.slack.gateway.polls().length - before]).toEqual([true, 1]);
+});
+
+test("a check whose Haiku calls still run after a later minute lost the sign-in keeps its channel until they end", async () => {
+  const first = holdPoint();
+  const rest = holdPoint();
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1");
+  await run.checkAt(message, 1);
+  run.haiku.holds(first.wait, 1);
+  run.haiku.holds(rest.wait, 2);
+  run.haiku.holds(rest.wait, 3);
+  run.haiku.answers("fail", "wait", "wait", "wait", "wait", "wait");
+  run.clock.now = Math.ceil(Number(message.ts) * 1000) + 5 * minute;
+  const older = run.pager.check();
+  await first.entered;
+  run.clock.now += 2 * minute;
+  run.slack.gateway.fail("slack_search_public_and_private", "execution_failed: invalid_auth", 1);
+  await run.pager.check();
+  first.release();
+  while (!run.kinds().includes("failure")) await Bun.sleep(1);
+  run.clock.now += minute;
+  await run.pager.check();
+  const calls = run.haiku.calls();
+  rest.release();
+  await older;
+  expect([calls, run.haiku.calls(), run.pages()]).toEqual([3, 3, []]);
+});
+
+test("a page whose last answer read returns after a later minute found another account is not sent", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1");
+  run.haiku.answers("page", "page", "page");
+  let threads = 0;
+  run.slack.during(async (tool) => {
+    if (tool !== "slack_read_thread" || ++threads !== 3) return;
+    run.slack.gateway.workspace.signIn(sam);
+    run.clock.now += 2 * minute;
+    await run.pager.check();
+  });
+  await run.checkAt(message, 5);
+  expect([run.kinds().filter((kind) => kind !== "error"), run.pages()]).toEqual([["mention", "check", "other-account"], []]);
+});
+
 test("a check that waits on its pull request facts asks Haiku nothing once a later minute loses the sign-in", async () => {
   const hold = holdPoint();
   const gh = heldGh(fakeGh([{ repo: "octo-repo", number: 12345, title: "Speed up checkout", author: "nora-example", mergedAt: new Date(tuesday - 86_400_000).toISOString() }]), hold.wait);

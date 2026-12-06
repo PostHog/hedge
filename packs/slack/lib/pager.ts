@@ -273,8 +273,9 @@ export function mentionPager(deps: PagerDeps): Pager {
     if (!slack.intact()) throw new AccountUnchecked(lostThisMinute);
     const calls: Call[] = await judge(redactSecrets(prompt), (failure, attempt) => {
       record({ kind: "failure", ...about(mention), checkpoint, attempt, ...failure });
-      if (!slack.intact()) throw new AccountUnchecked(lostThisMinute);
+      return slack.intact();
     });
+    if (!slack.intact()) throw new AccountUnchecked(lostThisMinute);
     const pages = calls.filter((call) => !isFailure(call) && call.page);
     record({ kind: "check", ...about(mention), checkpoint, votes: pages.length, calls });
     const paging = pages.length >= votesToPage;
@@ -287,6 +288,7 @@ export function mentionPager(deps: PagerDeps): Pager {
     const since = await ownerAnswer(slack, mention);
     if (since !== undefined) answered(mention, since);
     if (since !== undefined || stored(mention)?.answered !== undefined) return "finished";
+    if (!slack.intact()) throw new AccountUnchecked(lostThisMinute);
     return paging
       ? sendPage(mention, checkpoint, "needs-you", needsYou(shownOf(mention, redactSecrets(excerpt), (pages[0] as { reason: string }).reason), checkpoint))
       : sendPage(mention, checkpoint, "could-not-judge", couldNotJudge(shownOf(mention), checkpoint));
@@ -414,7 +416,7 @@ export function mentionPager(deps: PagerDeps): Pager {
       if (generation !== mine || (!search.due() && !Object.values(readState().mentions).some(readsNow))) return;
       const session = sessionOf(deps.slackMcp);
       try {
-        if (!(await checkedAccount(slackReads(session)))) return;
+        if (!(await checkedAccount(slackReads(session))) || generation !== mine) return;
         const reads = guarded(session, mine);
         const slack = { ...slackReads(reads), intact: reads.intact };
         await searched(reads);

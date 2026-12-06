@@ -5,7 +5,7 @@ import { leanClaude, modelSessionEnv } from "../../base/lib/models.ts";
 export type Verdict = { critical: number; time_sensitive: number; needs_recipient: number; page: boolean; reason: string };
 export type Failure = { error: string; stderr: string };
 export type Call = Verdict | Failure;
-export type Failed = (failure: Failure, attempt: number) => void;
+export type Failed = (failure: Failure, attempt: number) => boolean;
 export type Judge = (prompt: string, failed: Failed) => Promise<Call[]>;
 export type JudgeOptions = { claude?: string; home: string; dir: string };
 
@@ -53,8 +53,7 @@ async function askWithRetry(prompt: string, options: JudgeOptions, failed: Faile
   for (let attempt = 1; ; attempt++) {
     const call = await askOnce(prompt, options);
     if (!isFailure(call)) return call;
-    failed(call, attempt);
-    if (attempt === 2) return call;
+    if (!failed(call, attempt) || attempt === 2) return call;
   }
 }
 
