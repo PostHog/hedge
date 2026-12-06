@@ -10,6 +10,7 @@ export type PollDeps = {
 };
 
 const pollEvery = 2 * 60_000;
+const tickJitter = 30_000;
 const overlap = 300;
 const coldStart = 900;
 
@@ -38,7 +39,7 @@ export function mentionSearch(deps: PollDeps) {
 
   const stopped = () => running !== undefined && !running.intact();
   const lastStart = () => (stopped() ? running!.before : startedAt);
-  const due = (now = deps.now()) => (running === undefined || stopped()) && now - lastStart() >= pollEvery && deps.polling(now);
+  const due = (now = deps.now()) => (running === undefined || stopped()) && now - lastStart() >= pollEvery - tickJitter && deps.polling(now);
 
   const poll = async (slack: SlackCall & { ready(): Promise<unknown>; intact(): boolean }, now = deps.now()): Promise<boolean> => {
     if (!due(now)) return false;

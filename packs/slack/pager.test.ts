@@ -1360,17 +1360,24 @@ test("a search that a later minute's lost sign-in stops leaves the search to the
   expect([run.kinds().includes("account-check-failed"), during, run.slack.gateway.polls().length - after]).toEqual([true, 1, 0]);
 });
 
-test("a search every 2 minutes keeps its cadence when the gateway session and the account check take time", async () => {
+test.each([
+  ["the gateway session and the account check take 40 seconds", 0, 40_000],
+  ["the earlier tick came half a second late", 500, 0],
+])("a search every 2 minutes keeps its cadence when %s", async (_, late, setup) => {
   const run = await pagerAt(tuesday);
   run.slack.gateway.delivering(async (tool, args) => {
-    if (tool === "slack_read_user_profile" && args.user_id === undefined) run.clock.now += 2_000;
+    if (tool === "slack_read_user_profile" && args.user_id === undefined) run.clock.now += setup;
   });
   const tick = run.clock.now;
+  run.clock.now += late;
   await run.pager.check();
   const before = run.slack.gateway.polls().length;
+  run.clock.now = tick + minute;
+  await run.pager.check();
+  const early = run.slack.gateway.polls().length - before;
   run.clock.now = tick + 2 * minute;
   await run.pager.check();
-  expect([before, run.slack.gateway.polls().length - before]).toEqual([1, 1]);
+  expect([before, early, run.slack.gateway.polls().length - before]).toEqual([1, 0, 1]);
 });
 
 test("a stopped search whose last answer comes after the loss keeps nothing it found and leaves the search to the next healthy minute", async () => {
