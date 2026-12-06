@@ -1335,6 +1335,26 @@ test("a minute that waits on a withdrawal before it opens a session opens none o
   expect([run.slack.gateway.calls.slice(before), run.haiku.calls(), run.pages().map((event) => event.status)]).toEqual([[], 3, ["firing", "resolved"]]);
 });
 
+test("a search that a later minute's lost sign-in stops between its two requests leaves the search due for the next minute", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1");
+  await run.checkAt(message, 1);
+  run.haiku.answers("wait", "wait", "wait");
+  let held = false;
+  run.slack.gateway.delivering(async (tool, args) => {
+    if (tool !== "slack_search_public_and_private" || args.channel_types !== "public_channel" || held) return;
+    held = true;
+    run.clock.now += minute;
+    run.slack.gateway.fail("slack_read_user_profile", "execution_failed: invalid_auth", 1);
+    await run.pager.check();
+  });
+  run.clock.now = Math.ceil(Number(message.ts) * 1000) + 5 * minute;
+  await run.pager.check();
+  const before = run.slack.gateway.polls().length;
+  await run.pager.check();
+  expect([run.kinds().includes("account-check-failed"), run.slack.gateway.polls().length - before]).toEqual([true, 1]);
+});
+
 test("a check whose Haiku calls still run after a later minute lost the sign-in keeps its channel until they end", async () => {
   const [first, second, third] = [holdPoint(), holdPoint(), holdPoint()];
   const run = await pagerAt(tuesday);

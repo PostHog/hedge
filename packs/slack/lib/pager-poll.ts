@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { writePrivateFile } from "../../../src/files/private.ts";
 import { NoGatewayKey, StateNotSaved, searchMentions, type Found } from "./pager-search.ts";
-import type { SlackCall } from "./slack-read.ts";
+import { AccountUnchecked, type SlackCall } from "./slack-read.ts";
 
 export type PollDeps = {
   ownerId: string; ignoredUsers: string[]; stateDir: string; now: () => number; keptFor: number;
@@ -40,6 +40,7 @@ export function mentionSearch(deps: PollDeps) {
   const poll = async (slack: SlackCall & { ready(): Promise<unknown> }): Promise<boolean> => {
     const now = deps.now();
     if (!due(now)) return false;
+    const before = startedAt;
     running = true;
     startedAt = now;
     try {
@@ -55,6 +56,9 @@ export function mentionSearch(deps: PollDeps) {
       deps.track([...found.values()].filter((hit) => Number(hit.ts) > after));
       await keep(nowSeconds - overlap);
       return true;
+    } catch (error) {
+      if (error instanceof AccountUnchecked) startedAt = before;
+      throw error;
     } finally {
       running = false;
     }
