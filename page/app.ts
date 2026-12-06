@@ -74,6 +74,7 @@ function placeNotes() {
     const peek = (open: boolean) => {
       if (!pinned) show(open);
     };
+    show(false);
     button.addEventListener("click", () => {
       const pin = !pinned;
       show(pin);
@@ -82,14 +83,17 @@ function placeNotes() {
     note.addEventListener("pointerenter", (event) => {
       if (event.pointerType === "mouse") peek(true);
     });
+    const holders = [link, button];
     note.addEventListener("pointerleave", (event) => {
-      if (event.pointerType === "mouse" && !pinned) closing = setTimeout(() => show(false), 300);
+      if (event.pointerType === "mouse") closing = setTimeout(() => holders.some((holder) => holder.matches(":focus-visible")) || peek(false), 300);
     });
-    for (const target of [link, button]) {
-      target.addEventListener("focus", () => {
-        if (target.matches(":focus-visible")) peek(true);
+    for (const holder of holders) {
+      holder.addEventListener("focus", () => {
+        if (holder.matches(":focus-visible")) peek(true);
       });
-      target.addEventListener("blur", () => peek(false));
+      holder.addEventListener("blur", (event) => {
+        if (!holders.includes(event.relatedTarget as HTMLElement)) show(false);
+      });
     }
     document.addEventListener("click", (event) => {
       if (!note.contains(event.target as Node)) show(false);
