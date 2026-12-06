@@ -4,7 +4,6 @@ import { fromBase64Url } from "../../../slack-router/wire.ts";
 import type { Secrets } from "../../../src/sdk/index.ts";
 import { isReadOnlyUserGrant } from "../../../slack-router/scopes.ts";
 import { isCredentialFor, routerAddress } from "./router-client.ts";
-import type { Timer } from "./launch.ts";
 import { followRouter, routerLink, type RouterPairing } from "./router-source.ts";
 import { shadowSource, sharedSource } from "./shared.ts";
 import { slackApi, type Sleep } from "./slack.ts";
@@ -27,7 +26,6 @@ export type SharedLinkDeps = {
   track: (work: Promise<void>, failed: (error: unknown) => void) => void;
   stop: AbortSignal;
   slackMcp: OpenSlack;
-  timer?: Timer;
 };
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -63,8 +61,8 @@ export async function sharedLink(deps: SharedLinkDeps) {
   const { log } = trigger;
   const saved = await readSaved(deps.secrets);
   const changed = async () => (await readSaved(deps.secrets)) !== saved;
-  const link = routerLink(deps.timer);
-  const off = (why: string) => (log(`slack.sharedSource is ${mode}, but ${why}, so the shared Slack app passes no marks to this hub`), { changed, minute: () => {}, done: Promise.resolve(), permissions: link.permissions });
+  const link = routerLink();
+  const off = (why: string) => (log(`slack.sharedSource is ${mode}, but ${why}, so the shared Slack app passes no marks to this hub`), { changed, minute: () => {}, done: Promise.resolve() });
   if (saved === undefined) return off("this hub is not paired with it: run hedge slack-trigger pair on this hub");
   const pairing = await usablePairing(saved);
   if (!pairing) return off("the saved pairing cannot be read: run hedge slack-trigger pair on this hub");
@@ -103,6 +101,5 @@ export async function sharedLink(deps: SharedLinkDeps) {
       if (mode === "on" && count % followMinutes === 0) track(live.sync(), (error) => log(`shared Slack app: saved thread sync failed: ${error}`));
     },
     done,
-    permissions: link.permissions,
   };
 }

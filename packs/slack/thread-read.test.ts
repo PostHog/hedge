@@ -12,11 +12,16 @@ test("reads Slack's recorded thread answer whole as the capture's material, and 
   expect(read.latestTs).toBe("1795513900.000500");
 });
 
-test("keeps the hash when only names, emails, times or the page note change, as when someone renames themselves or reacts", () => {
+test("keeps the hash when only names, emails or times change, as when someone renames themselves", () => {
   const renamed = recorded().messages.replaceAll("Person Two <person2@example>", "Sam Renamed <sam@example>").replace(/Time: .*/g, "Time: 2026-12-01 08:00:00 UTC");
 
   expect(threadRead(answer(renamed)).hash).toBe(threadRead(recordedThread()).hash);
-  expect(threadRead(JSON.stringify({ ...recorded(), pagination_info: "There are more messages." })).hash).toBe(threadRead(recordedThread()).hash);
+});
+
+test("refuses a thread that has more messages than one read returns, instead of saving part of it", () => {
+  const paged = JSON.stringify({ ...recorded(), pagination_info: "There are more messages in this thread. To view the next page, use cursor: `cursor-1`\n" });
+
+  expect(() => threadRead(paged)).toThrow("the thread has more than 1000 messages, more than Hedge saves");
 });
 
 test("changes the hash when a message's text, author or time stamp changes, or a reply arrives", () => {

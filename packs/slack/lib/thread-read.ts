@@ -6,6 +6,7 @@ export type ThreadRead = { material: string; hash: string; latestTs: string };
 export type ReadThread = (channel: string, threadTs: string) => Promise<ThreadRead>;
 type Said = { ts: string; author: string; text: string[] };
 
+const threadLimit = 1000;
 const opensMessage = /^(?:=== THREAD PARENT MESSAGE ===|--- Reply \d+ of \d+ ---)$/;
 const opensReplies = /^=== THREAD REPLIES \(\d+ total\) ===$/;
 const author = /\(([A-Z0-9]{2,})\)[^()]*$/;
@@ -32,13 +33,15 @@ function saidIn(messages: string): Said[] {
 }
 
 export function threadRead(answer: string): ThreadRead {
-  let messages: unknown;
+  let parsed: { messages?: unknown; pagination_info?: unknown };
   try {
-    messages = (JSON.parse(answer) as { messages?: unknown }).messages;
+    parsed = JSON.parse(answer);
   } catch {
     throw new UnreadableThread();
   }
+  const { messages, pagination_info: paging } = parsed ?? {};
   if (typeof messages !== "string") throw new UnreadableThread();
+  if (typeof paging === "string" && paging.startsWith("There are more messages")) throw new Error(`the thread has more than ${threadLimit} messages, more than Hedge saves`);
   const said = saidIn(messages);
   const hash = createHash("sha256").update(JSON.stringify(said.map(({ ts, author, text }) => [ts, author, text.join("\n")]))).digest("hex");
   const latestTs = said.reduce((latest, message) => (Number(message.ts) > Number(latest) ? message.ts : latest), said[0]!.ts);
@@ -49,7 +52,7 @@ export function mcpThreads(open: OpenSlack): ReadThread {
   return async (channel, threadTs) => {
     const slack = await open();
     try {
-      return threadRead((await slack.call("slack_read_thread", { channel_id: channel, message_ts: threadTs, limit: 1000 })).text);
+      return threadRead((await slack.call("slack_read_thread", { channel_id: channel, message_ts: threadTs, limit: threadLimit })).text);
     } finally {
       await slack.close();
     }

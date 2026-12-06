@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { fromBase64Url, toBase64Url, type HubToRouter, type UserPermissions, type WriteAction, type WriteErrorCode, type Written } from "../../../slack-router/wire.ts";
-import { realTimer, type Timer } from "./launch.ts";
+import { fromBase64Url, toBase64Url, type HubToRouter, type WriteAction, type WriteErrorCode, type Written } from "../../../slack-router/wire.ts";
 
 export type RouterPairing = { router: string; team: string; credential: string; signingKey: string; signingPrivateKey: string };
 export type RouterFollow = {
@@ -24,17 +23,16 @@ const unknownOutcome: Written = { ok: false, code: "unavailable", unknown: true 
 const notConnected: Written = { ok: false, code: "unavailable", message: "the hub is not connected to the router" };
 const writeErrors: WriteErrorCode[] = ["denied", "not_in_channel", "rate_limited", "invalid", "unavailable"];
 
-export function routerLink(timer: Timer = realTimer) {
+export function routerLink() {
   let send: ((frame: string) => boolean) | undefined;
   let takesWrites = false;
   let toldOld = false;
-  let permissions: UserPermissions | undefined;
-  const waiting = new Map<string, { resolve: (written: Written) => void; limit: { cancel(): void } }>();
+  const waiting = new Map<string, { resolve: (written: Written) => void; limit: ReturnType<typeof setTimeout> }>();
   const settle = (requestId: string, written: Written) => {
     const waiter = waiting.get(requestId);
     if (!waiter) return;
     waiting.delete(requestId);
-    waiter.limit.cancel();
+    clearTimeout(waiter.limit);
     waiter.resolve(written);
   };
   const write: RouterWrite = (eventId, action) => {
@@ -43,13 +41,12 @@ export function routerLink(timer: Timer = realTimer) {
     if (!sending) return Promise.resolve(notConnected);
     const requestId = randomUUID();
     return new Promise((resolve) => {
-      waiting.set(requestId, { resolve, limit: timer(() => settle(requestId, unknownOutcome), writeWaitMs) });
+      waiting.set(requestId, { resolve, limit: setTimeout(() => settle(requestId, unknownOutcome), writeWaitMs) });
       if (!sending(JSON.stringify({ type: "write", requestId, id: eventId, ...action }))) settle(requestId, notConnected);
     });
   };
   return {
     write,
-    permissions: () => permissions,
     opened(sender: (frame: string) => boolean, writes: boolean) {
       [send, takesWrites] = [sender, writes];
       const tell = !writes && !toldOld;
@@ -57,10 +54,9 @@ export function routerLink(timer: Timer = realTimer) {
       return tell;
     },
     closed() {
-      [send, takesWrites, permissions] = [undefined, false, undefined];
+      [send, takesWrites] = [undefined, false];
       for (const requestId of [...waiting.keys()]) settle(requestId, unknownOutcome);
     },
-    permitted: (granted: UserPermissions) => void (permissions = granted),
     answered: (requestId: string, written: Written) => settle(requestId, written),
   };
 }
@@ -71,8 +67,6 @@ function writtenOf(frame: Record<string, unknown>): Written {
   if (frame.ok !== false || !code) return unknownOutcome;
   return { ok: false, code, ...(typeof frame.message === "string" ? { message: frame.message } : {}), ...(frame.unknown === true ? { unknown: true } : {}) };
 }
-
-const permissionsOf = (value: unknown): UserPermissions | undefined => (isRecord(value) && typeof value.visibleReplies === "boolean" ? { visibleReplies: value.visibleReplies } : undefined);
 
 const quietLimitMs = 120_000;
 const queueLimit = 1_000;
@@ -202,7 +196,7 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
     if (frame.type === "claimed" && session.ready && frame.id === claiming?.id && frame.granted === false && frame.retryable === true) return answerClaim(new Error("the router could not record the mark's claim, so it hands the mark over again"));
     if (frame.type === "claimed" && session.ready && frame.id === claiming?.id && typeof frame.granted === "boolean") return answerClaim(frame.granted);
     if (frame.type === "written" && session.ready && isText(frame.requestId)) return deps.link?.answered(frame.requestId, writtenOf(frame));
-    if (frame.type === "permissions" && session.ready && permissionsOf(frame.permissions)) return deps.link?.permitted(permissionsOf(frame.permissions)!);
+    if (frame.type === "permissions" && session.ready) return;
     if (frame.type === "event" && session.ready) return inOrder(() => onEvent(frame), bytes);
     if (frame.type === "renewed" && session.ready) return inOrder(() => onRenewed(frame), bytes);
     drop("the router answered out of order");
