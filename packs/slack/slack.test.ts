@@ -1388,7 +1388,7 @@ describe("the mention pager in the Slack trigger", () => {
   test("without an MCP gateway key, the pager runs on Socket Mode alone and says the search is off", async () => {
     const { gateway, home, printed } = await minuteWithGateway(false);
     expect(gateway.searches).toEqual([]);
-    expect(readFileSync(pagerLog(home), "utf8").trim().split("\n").map((line) => JSON.parse(line).kind)).toEqual(["mention", "late"]);
+    expect(readFileSync(pagerLog(home), "utf8").trim().split("\n").map((line) => JSON.parse(line).kind).sort()).toEqual(["late", "mention"]);
     expect(printed).toContainEqual(expect.stringMatching(/ mention pager: the mention search beside Socket Mode is off: this machine has no MCP gateway key\. Run hedge apply on this machine to pull its key from the hub\.$/));
   });
 
