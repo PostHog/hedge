@@ -737,7 +737,7 @@ describe("writes on Postgres", () => {
       await lockedRow((sql) => sql`LOCK TABLE marks IN ACCESS EXCLUSIVE MODE`, async () => {
         writer.hub.send({ type: "write", requestId: "late", id, action: "react", emoji: "eyes" });
         await waitForLock();
-        void connectPairedHub(one, { ...person, generation: 2, writes: true });
+        void connectPairedHub(one, { ...person, generation: 2, writes: true }).catch(() => undefined);
         await waitForLock(2);
       });
       expect(await writer.hub.nextOf("written")).toEqual({ type: "written", requestId: "late", ok: false, code: "denied" });
