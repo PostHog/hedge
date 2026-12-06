@@ -92,7 +92,9 @@ function placeNotes() {
         if (holder.matches(":focus-visible")) peek(true);
       });
       holder.addEventListener("blur", (event) => {
-        if (!holders.includes(event.relatedTarget as HTMLElement)) show(false);
+        if (holders.includes(event.relatedTarget as HTMLElement)) return;
+        pinned = false;
+        if (!note.matches(":hover")) show(false);
       });
     }
     document.addEventListener("click", (event) => {
