@@ -1,4 +1,5 @@
 import { gatewayGroup, type Fetch } from "./client.ts";
+import { signInCode } from "./sign-in-lost.ts";
 
 const protocolVersion = "2025-06-18";
 
@@ -33,13 +34,18 @@ export async function openRoute({ gateway, fetch, signal }: RouteReach, route: s
       const body = (await jsonOf(await send("POST", { id: next++, method: "tools/call", params: { name: `${route}-${tool}`, arguments: args } }))) as {
         result?: { content?: { text?: string }[]; isError?: boolean; structuredContent?: unknown }; error?: { message: string };
       };
-      if (body.error) throw new Error(`${route} ${tool}: ${body.error.message}`);
+      if (body.error) throw failure(`${route} ${tool}: ${body.error.message}`, body.error.message);
       const text = body.result?.content?.map((part) => part.text ?? "").join("") ?? "";
-      if (body.result?.isError) throw new Error(`${route} ${tool}: ${text.slice(0, 300)}`);
+      if (body.result?.isError) throw failure(`${route} ${tool}: ${text.slice(0, 300)}`, [text, body.result.structuredContent]);
       return { text, structured: body.result?.structuredContent };
     },
     close,
   };
+}
+
+function failure(message: string, said: unknown): Error {
+  const signIn = signInCode(said);
+  return Object.assign(new Error(message), signIn ? { signIn } : {});
 }
 
 async function jsonOf(response: Response): Promise<unknown> {

@@ -256,7 +256,7 @@ export function slackWorkspace() {
 
 export type SlackWorkspace = ReturnType<typeof slackWorkspace>;
 export type SlackGateway = ReturnType<typeof startSlackGateway>;
-type Fault = { tool: string; text?: string; status?: number; times: number };
+type Fault = { tool: string; text?: string; status?: number; raw?: string; times: number };
 
 export function startSlackGateway(workspace = slackWorkspace()) {
   const key = "gateway-key";
@@ -300,6 +300,7 @@ export function startSlackGateway(workspace = slackWorkspace()) {
       if (fault) {
         fault.times--;
         if (fault.status) return new Response(null, { status: fault.status });
+        if (fault.raw !== undefined) return new Response(fault.raw, { headers: { "content-type": "application/json" } });
         return sse(body.id, failure(fault.text!));
       }
       if (!body.params!.name.startsWith("slack-")) return sse(body.id, failure(`Tool not found: ${body.params!.name}`));
@@ -312,6 +313,7 @@ export function startSlackGateway(workspace = slackWorkspace()) {
     open: () => openRoute({ gateway: { url, credential: key }, fetch: (input, init) => fetch(input, init) }, "slack", "hedge-mention-pager"),
     fail: (tool: string, text: string, times = 1) => void faults.push({ tool, text, times }),
     failHttp: (status: number, times = 1) => void faults.push({ tool: "*", status, times }),
+    garble: (raw: string, times = 1) => void faults.push({ tool: "*", raw, times }),
     heal: () => void faults.splice(0),
     during: (hook: (typeof hooks)[number]) => void hooks.push(hook),
     searches: () => calls.filter((call) => call.tool === "slack_search_public_and_private").map((call) => call.args),

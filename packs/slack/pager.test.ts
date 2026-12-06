@@ -996,3 +996,66 @@ test("a mention that says someone has left the channel still reaches Haiku and t
   await run.checkAt(message, 5);
   expect(run.pages()).toMatchObject([{ description: expect.stringContaining("the on-call has left the channel, can you take over?") }]);
 });
+
+test.each([
+  ["private", { kind: "private", name: "team-checkout" }, [{ title: "Sam Example needs you in a private conversation" }]],
+  ["ignored", { kind: "public", name: "github" }, []],
+] as const)("a search that finds a mention %s while its checkpoint runs decides its page", async (_, changed, expected) => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1");
+  await run.checkAt(message, 1);
+  run.haiku.answers("page", "page", "page");
+  let overlapping: Promise<void> | undefined;
+  run.slack.during(async (tool) => {
+    if (overlapping || tool !== "slack_read_thread" || run.haiku.calls() === 0) return;
+    run.slack.gateway.workspace.channel("C1", { ...changed });
+    run.clock.now += 2 * minute;
+    await (overlapping = run.pager.check());
+  });
+  await run.checkAt(message, 5);
+  expect(run.pages()).toMatchObject(expected);
+  expect(run.pages()).toHaveLength(expected.length);
+});
+
+test("a mention whose page failed and whose channel is now ignored is judged no more, but its answer still withdraws the page", async () => {
+  const run = await pagerAt(tuesday, { channels: named({ C7: "team-new" }) });
+  const message = await run.mention("C7");
+  run.haiku.answers("page", "page", "page", "page", "page", "page");
+  run.failPages(1);
+  await run.checkAt(message, 5);
+  run.slack.gateway.workspace.channel("C7", { kind: "public", name: "github" });
+  await run.checkAt(message, 15);
+  await run.ownerPosts("C7", { thread_ts: message.ts });
+  await run.checkAt(message, 18);
+  expect([run.haiku.calls(), run.pages().map((event) => event.status), run.kinds().filter((kind) => ["check", "paged", "answered", "resolved"].includes(kind))]).toEqual([3, ["resolved"], ["check", "paged", "answered", "resolved"]]);
+});
+
+test("a gateway answer the pager cannot parse is logged by its kind, without its text", async () => {
+  const run = await pagerAt(tuesday);
+  run.slack.gateway.garble("{secretword", 1);
+  await run.every(2, 1);
+  expect(run.logs.some((line) => line.includes("secretword"))).toBe(false);
+  expect(run.log()).toMatchObject([{ kind: "search-failed", error: "the pager failed with SyntaxError" }]);
+});
+
+test.each([
+  ["an error the pager does not know counts toward the outage", "Something broke upstream", "outage"],
+  ["the bridge without its Slack app counts as a lost sign-in", "The Slack app is not connected to the bridge's ChatGPT sign-in. On the hub, run: hedge mcp-gateway sign-in slack", "sign-in-lost"],
+  ["a long error keeps its re-auth line", `execution_failed: request failed ${"x".repeat(400)}${reAuthLine({ name: "slack", title: "Slack" })}`, "sign-in-lost"],
+])("%s", async (_, text, kind) => {
+  const run = await pagerAt(tuesday);
+  run.slack.gateway.fail("*", text, 12);
+  await run.every(2, 12);
+  expect(run.kinds()).toContain(kind);
+});
+
+test("a lost sign-in behind a conversation Slack no longer shows is still said", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1");
+  run.haiku.answers("page", "page", "page");
+  await run.checkAt(message, 5);
+  run.slack.during((tool) => (tool === "slack_read_thread" ? "execution_failed: channel_not_found" : "execution_failed: invalid_auth"));
+  run.clock.now = tuesday + 12 * 60 * minute;
+  await run.every(2, 1);
+  expect(run.kinds()).toContain("sign-in-lost");
+});

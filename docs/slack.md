@@ -183,7 +183,9 @@ it. The pager also says when it cannot see:
 - When 10 reads in a row fail for another reason, it logs `outage` once, with
   `hedge mcp-gateway doctor`. A conversation that Slack no longer shows, such
   as a channel you left, fails only its own mention and does not count, and
-  neither does an error outside Slack, which the log names as it is.
+  neither does an error outside Slack, which the log names by its kind
+  without its text. While a page is open, it also keeps reading for your
+  answer after its channel becomes ignored, and judges it no more.
 - When a read works again after either, it logs `recovered`.
 - On a machine without the hub's MCP gateway key, each search fails with
   `search-failed` and says to run `hedge apply`.

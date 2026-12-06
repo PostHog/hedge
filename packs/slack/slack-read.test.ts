@@ -1,6 +1,4 @@
 import { expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { tempDirs } from "../../src/testing/git.ts";
 import { mentionSearch } from "./lib/pager-poll.ts";
 import { NoGatewayKey, SearchFailure, searchMentions, type Found } from "./lib/pager-search.ts";
@@ -148,20 +146,18 @@ test.each<[string, string, Change]>([
 
 test("follows the search's pages to the end, past 10 pages, and fails on a page it read", async () => {
   const pages = recorded(allSearches);
-  let page = 1;
   const long = {
-    calls: [] as unknown[],
     async call(tool: string, args: Record<string, unknown>) {
       if (args.channel_types !== "public_channel") return pages.call(tool, args);
-      long.calls.push(args.cursor);
-      const text = (await pages.call(tool, { ...args, cursor: page >= 12 ? "Q1VSUkVOVF9QQUdFOjI=" : undefined })).text;
-      page += 1;
-      return { text: page > 12 ? text : text.replaceAll("Q1VSUkVOVF9QQUdFOjI=", btoa(`CURRENT_PAGE:${page}`)) };
+      const at = args.cursor === undefined ? 1 : Number(/^CURRENT_PAGE:(\d+)$/.exec(atob(String(args.cursor)))?.[1]);
+      if (!(at >= 1 && at <= 12)) throw new Error(`no page for cursor ${String(args.cursor)}`);
+      const text = (await pages.call(tool, { ...args, cursor: at === 12 ? "Q1VSUkVOVF9QQUdFOjI=" : undefined })).text;
+      return { text: at === 12 ? text : text.replaceAll("Q1VSUkVOVF9QQUdFOjI=", btoa(`CURRENT_PAGE:${at + 1}`)) };
     },
   };
   const found = [...(await searchMentions(long, ownerId, 1795513500, [])).values()].map((hit) => hit.ts);
   const lastPage = [...recordedText("search-public-page-2").content[0]!.text.matchAll(/Message_ts: ([\d.]+)/g)].map((match) => match[1]!);
-  expect([long.calls.length, found.some((ts) => lastPage.includes(ts))]).toEqual([12, true]);
+  expect(found.some((ts) => lastPage.includes(ts))).toBe(true);
   const looping = { call: (tool: string, args: Record<string, unknown>) => pages.call(tool, { ...args, cursor: undefined }) };
   expect(await searchMentions(looping, ownerId, 1795513500, []).catch((error) => error)).toEqual(new SearchFailure("Slack repeated a page of the mention search."));
 });
@@ -248,26 +244,26 @@ test.each(["-03", "+0530", "ChST", "CET"])("reads times in a zone Slack writes a
   expect(thread.length).toBeGreaterThan(1);
 });
 
-function searchAt(now: number, track: (found: Found[]) => void = () => {}) {
-  const stateDir = temp.make("search-");
-  const poll = mentionSearch({ ownerId, ignoredUsers: [], stateDir, now: () => now, keptFor: 3 * 86_400_000, polling: () => true, track });
-  const place = () => (existsSync(join(stateDir, "mention-pager-search.json")) ? JSON.parse(readFileSync(join(stateDir, "mention-pager-search.json"), "utf8")).nextFrom : undefined);
-  return { poll, place };
+function searchAt(now: number, track: (found: Found[]) => void = () => {}, stateDir = temp.make("search-")) {
+  return { stateDir, poll: mentionSearch({ ownerId, ignoredUsers: [], stateDir, now: () => now, keptFor: 3 * 86_400_000, polling: () => true, track }) };
 }
 
+const privateSearch = { "private_channel,im,mpim": recordedText("search-private"), public_channel: recordedText("search-empty") };
+const answersPrivate = { ready: async () => undefined, call: async (_: string, args: Record<string, unknown>) => ({ text: privateSearch[args.channel_types as keyof typeof privateSearch].content.map((part) => part.text).join("") }) };
+
 test.each([
-  ["keeps its first place when the gateway fails", new Error("Cannot reach the MCP gateway at http://127.0.0.1:9: refused"), 1_795_513_800 - 900],
-  ["keeps no place while the machine has no gateway key", new NoGatewayKey("This machine has no MCP gateway key."), undefined],
-] as const)("a first search that cannot open the gateway %s", async (_, error, place) => {
-  const search = searchAt(1_795_513_800_000);
-  expect(await search.poll({ ready: () => Promise.reject(error), call: () => Promise.reject(new Error("no call")) }).catch((failed) => failed)).toBe(error);
-  expect(search.place()).toBe(place);
+  ["resumes from its first minute once the gateway works", new Error("Cannot reach the MCP gateway at http://127.0.0.1:9: refused"), ["1795513900.001400"]],
+  ["starts from its own minute once a missing gateway key arrives", new NoGatewayKey("This machine has no MCP gateway key."), []],
+] as const)("a first search that cannot open the gateway %s", async (_, error, expected) => {
+  const first = searchAt(1_795_514_700_000);
+  expect(await first.poll({ ready: () => Promise.reject(error), call: () => Promise.reject(new Error("no call")) }).catch((failed) => failed)).toBe(error);
+  const tracked: string[] = [];
+  await searchAt(1_795_515_300_000, (found) => tracked.push(...found.map((hit) => hit.ts)), first.stateDir).poll(answersPrivate);
+  expect(tracked).toEqual([...expected]);
 });
 
 test("the search tracks no hit older than its place, even when Slack returns one", async () => {
   const tracked: string[] = [];
-  const search = searchAt(1_795_514_400_000, (found) => tracked.push(...found.map((hit) => hit.ts)));
-  const answers = { "private_channel,im,mpim": recordedText("search-private"), public_channel: recordedText("search-empty") };
-  await search.poll({ ready: async () => undefined, call: async (_, args) => ({ text: answers[args.channel_types as keyof typeof answers].content.map((part) => part.text).join("") }) });
+  await searchAt(1_795_514_400_000, (found) => tracked.push(...found.map((hit) => hit.ts))).poll(answersPrivate);
   expect(tracked).toEqual(["1795513900.001400", "1795513700.001600"]);
 });

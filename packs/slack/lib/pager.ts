@@ -1,6 +1,6 @@
 import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { lostCode } from "../../mcp-gateway/lib/sign-in-lost.ts";
+import { signInCode } from "../../mcp-gateway/lib/sign-in-lost.ts";
 import { prFacts } from "./pager-facts.ts";
 import { haikuJudge, isFailure, type Call, type Judge } from "./pager-judge.ts";
 import { redactSecrets } from "../../base/hooks/secret-guard.ts";
@@ -14,7 +14,7 @@ export type Page = (args: string[]) => Promise<{ code: number; output: string }>
 export type PagerDeps = { ownerId: string; settings: PagerSettings; stateDir: string; home: string; slackMcp: SlackMcp; now: () => number; log: (line: string) => void; page: Page; claude?: string; gh?: string };
 export type Pager = { check(): Promise<void> };
 
-type Tracked = { channel: string; ts: string; threadTs?: string; user: string; channelName: string; author?: string; permalink?: string; done: number[]; private?: true; pageTried?: true; paged?: true; checkedAt?: number; answered?: number; resolved?: true; finished?: true };
+type Tracked = { channel: string; ts: string; threadTs?: string; user: string; channelName: string; author?: string; permalink?: string; done: number[]; private?: true; ignored?: true; pageTried?: true; paged?: true; checkedAt?: number; answered?: number; resolved?: true; finished?: true };
 type State = { mentions: Record<string, Tracked>; lastPage: Record<string, { at: number; ts: string }> };
 type Step = "next" | "finished" | "retry";
 type Session = ReturnType<typeof sessionOf>;
@@ -84,13 +84,17 @@ const permalinkOf = (mention: Tracked) => `https://slack.com/archives/${mention.
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const slackCode = (error: unknown) => /^slack (\w+): (?:execution_failed: )?([a-z_]+)/.exec(messageOf(error));
 const gone = new Set(["channel_not_found", "not_in_channel", "thread_not_found", "message_not_found", "is_archived"]);
-const fromSlack = (error: unknown) => error instanceof SearchFailure || (error as Error)?.name === "TimeoutError" || /^(Cannot reach the MCP gateway|The MCP gateway) /.test(messageOf(error)) || !!slackCode(error);
+const signInOf = (error: unknown) => (error as { signIn?: string } | undefined)?.signIn ?? signInCode(messageOf(error));
+const fromSlack = (error: unknown) => error instanceof SearchFailure || (error as Error)?.name === "TimeoutError" || /^(Cannot reach the MCP gateway|The MCP gateway|slack \w+:) /.test(messageOf(error));
 const countsAsOutage = (error: unknown) => fromSlack(error) && !gone.has(slackCode(error)?.[2] ?? "");
+const worstOf = (errors: unknown[]) => errors.find(signInOf) ?? errors.find(countsAsOutage) ?? errors[0];
 
 function reasonOf(error: unknown): string {
   const code = slackCode(error);
   if (code) return `Slack answered ${code[1]} with ${code[2]}`;
-  return fromSlack(error) ? messageOf(error) : `the pager failed: ${messageOf(error)}`;
+  if (/^slack \w+:/.test(messageOf(error))) return `Slack answered ${/^slack (\w+):/.exec(messageOf(error))![1]} with an error the pager does not know`;
+  if (fromSlack(error)) return messageOf(error);
+  return `the pager failed with ${(error as Error)?.name ?? "an error"}`;
 }
 
 function sessionOf(open: SlackMcp) {
@@ -115,7 +119,7 @@ function healthOf(note: Note) {
       lost = false;
     },
     failed(error: unknown) {
-      const code = lostCode(messageOf(error)) ?? (/ needs re-auth: /.test(messageOf(error)) ? "re-auth" : undefined);
+      const code = signInOf(error);
       failures += 1;
       if (code && !lost) note({ kind: "sign-in-lost", code }, `mention pager: the Slack bridge lost its sign-in (${code}), so the pager cannot read Slack and pages nothing. On the hub, run: hedge mcp-gateway slack-bridge sign-in`);
       if (!code && failures === outageAfter) note({ kind: "outage", failures, error: reasonOf(error) }, `mention pager: ${failures} reads of Slack through the MCP gateway failed in a row, so the pager cannot see mentions or answers and pages nothing: ${reasonOf(error)}. On the hub, run: hedge mcp-gateway doctor`);
@@ -169,6 +173,7 @@ export function mentionPager(deps: PagerDeps): Pager {
 
   const about = (mention: Tracked) => ({ channel: mention.channel, channelName: mention.channelName, ts: mention.ts, ...(mention.permalink ? { permalink: mention.permalink } : {}), ...(mention.author ? { author: mention.author } : {}) });
   const keyOf = (mention: Tracked) => `${mention.channel}:${mention.ts}`;
+  const stored = (mention: Tracked): Tracked | undefined => readState().mentions[keyOf(mention)];
   const change = (mention: Tracked, fields: Partial<Tracked>) => updateState((state) => void Object.assign(state.mentions[keyOf(mention)] ?? {}, fields));
   const awaitsResolve = (mention: Tracked) => !!mention.pageTried && mention.answered !== undefined && !mention.resolved;
   const ignored = (channel: string, name: string) => deps.settings.ignoredChannels.includes(name) || deps.settings.ignoredChannels.includes(channel);
@@ -183,6 +188,7 @@ export function mentionPager(deps: PagerDeps): Pager {
       if (known) {
         if (hit.private) known.private = true;
         if (hit.label) known.channelName = hit.label;
+        if (skipped) known.ignored = true;
         if (skipped && !known.pageTried) known.finished = true;
         return [];
       }
@@ -224,8 +230,8 @@ export function mentionPager(deps: PagerDeps): Pager {
     const until = deps.now() / 1000;
     const times = settled.flatMap((read) => ("ok" in read ? read.ok : [])).map(Number).filter((ts) => ts > Number(mention.ts) && ts <= until);
     if (times.length) return Math.min(...times);
-    const failure = settled.find((read) => "error" in read);
-    if (failure && "error" in failure) throw failure.error;
+    const errors = settled.flatMap((read) => ("error" in read ? [read.error] : []));
+    if (errors.length) throw worstOf(errors);
     return undefined;
   }
 
@@ -254,6 +260,7 @@ export function mentionPager(deps: PagerDeps): Pager {
     if (posted !== undefined) answered(mention, posted);
     if (mention.paged || posted !== undefined) return posted === undefined ? "next" : "finished";
     if (deps.now() > dueAt(mention, checkpoint) + lateBy) return record({ kind: "late", ...about(mention), checkpoint }), "next";
+    if (stored(mention)?.ignored) return "next";
     const { githubLogin: login, githubRepo: repo } = deps.settings;
     const factsFor = login && repo ? (visible: string) => prFacts({ login, repo, gh: deps.gh, stateDir: deps.stateDir, now: deps.now, log: deps.log }, visible) : undefined;
     const { prompt, excerpt } = await renderMention(slack, mention, checkpoint, names, factsFor);
@@ -269,7 +276,10 @@ export function mentionPager(deps: PagerDeps): Pager {
     }
     const since = await ownerAnswer(slack, mention);
     if (since !== undefined) answered(mention, since);
-    if (since !== undefined || readState().mentions[keyOf(mention)]?.answered !== undefined) return "finished";
+    const latest = stored(mention);
+    if (since !== undefined || latest?.answered !== undefined) return "finished";
+    if (latest?.ignored) return "next";
+    if (latest?.private) mention.private = true;
     return paging
       ? sendPage(mention, checkpoint, "needs-you", needsYou(shownOf(mention, redactSecrets(excerpt), (pages[0] as { reason: string }).reason), checkpoint))
       : sendPage(mention, checkpoint, "could-not-judge", couldNotJudge(shownOf(mention), checkpoint));
@@ -294,6 +304,7 @@ export function mentionPager(deps: PagerDeps): Pager {
   async function checkMention(slack: SlackReads, key: string, mention: Tracked): Promise<void> {
     if (awaitsResolve(mention)) return resolve(mention);
     if (mention.pageTried && ((await watchAnswer(slack, mention).catch((error) => failed(mention, error))) || mention.paged)) return;
+    if (mention.ignored) return;
     for (const checkpoint of judgedAt) {
       if (mention.done.includes(checkpoint) || deps.now() < dueAt(mention, checkpoint)) continue;
       const step = await checkAt(slack, mention, checkpoint).then((step) => (health.ok(), step), (error): Step => {
