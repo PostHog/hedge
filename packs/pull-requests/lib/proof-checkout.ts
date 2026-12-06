@@ -53,10 +53,9 @@ export function baseTip(identity: ProofIdentity, run: Run) {
 const templateEntry = /^100(?:644|755) blob ([0-9a-f]+) +(\d+)\t(?:\.github\/|docs\/)?pull_request_template\.md$/i;
 const templateCap = 20_000;
 
-export function pullRequestTemplate(identity: ProofIdentity, mergeBase: string, run: Run) {
-  const base = [...baseRefs(identity, run), mergeBase].find((ref) => run(["git", "rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).code === 0);
-  const listed = base ? run(["git", "ls-tree", "-l", "--full-tree", base, "--", ".", ".github/", "docs/"]) : undefined;
-  const entry = listed?.code === 0 ? listed.stdout.split("\n").map((line) => templateEntry.exec(line)).find(Boolean) : undefined;
+export function pullRequestTemplate(mergeBase: string, run: Run) {
+  const listed = run(["git", "ls-tree", "-l", "--full-tree", mergeBase, "--", ".", ".github/", "docs/"]);
+  const entry = listed.code === 0 ? listed.stdout.split("\n").map((line) => templateEntry.exec(line)).find(Boolean) : undefined;
   const shown = entry && Number(entry[2]) <= templateCap ? run(["git", "cat-file", "blob", entry[1]!]) : undefined;
   return shown?.code === 0 && shown.stdout.trim() ? shown.stdout : undefined;
 }
