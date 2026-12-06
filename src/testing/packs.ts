@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadPacks } from "../pack/manifest.ts";
-import type { AiPlan, AvailableSource, KnownMachine, Plan, Profile } from "../pack/types.ts";
+import type { AiPlan, AvailableSource, FetchedSource, KnownMachine, Plan, Profile } from "../pack/types.ts";
 import type { Runner } from "../reconciler/apply.ts";
 import { resolve } from "../reconciler/resolve.ts";
 
@@ -33,7 +33,7 @@ export function skillSources(dir: string, engine: AvailableSource): AvailableSou
   return [...names].map((name) => ({ ref: { name, repo: skillRepos[name] ?? name, ref: "main" }, dir: join(dir, name), packs: [] }));
 }
 
-export function resolveEngine(sources: AvailableSource[], fields: Partial<Profile> & { plan?: AiPlan } = {}, machine = mac): Plan {
+export function resolveEngine(sources: FetchedSource[], fields: Partial<Profile> & { plan?: AiPlan } = {}, machine = mac): Plan {
   const profile: Profile = {
     schema: 1,
     dir: "/profile",
