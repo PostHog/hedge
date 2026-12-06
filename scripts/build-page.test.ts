@@ -99,8 +99,9 @@ describe("the site build", () => {
   test("the first screen says Turn Claude Code and Codex into a team that ships., with one line, Get started to the start route and Browse the packs, and the #start anchor of the landing page lands on it", () => {
     const hero = heroOf("index.html");
     const heading = hero.querySelector("h1")!;
-    expect(readText(heading)).toBe("Turn Claude Code and Codex into a team that ships.");
-    expect(readText(heading.querySelector("mark")!)).toBe("a team that ships.");
+    const wordsOf = (element: Element) => element.textContent.replace(/\s+/g, " ").trim();
+    expect(wordsOf(heading)).toBe("Turn Claude Code and Codex into a team that ships.");
+    expect(wordsOf(heading.querySelector("mark")!)).toBe("a team that ships.");
     const highlight = (colorScheme: "light" | "dark") => {
       const window = rendered("index.html", colorScheme);
       const style = window.getComputedStyle(window.document.querySelector("#start h1 mark")!);
@@ -129,7 +130,8 @@ describe("the site build", () => {
     expect(steps.map(readText)).toEqual(["/build fix the login bug 1 Ask /build", "tests pass, proof saved 2 Proof & tests", "Codex reviews Claude 3 Second-model review", "ready for your merge 4 Ready PR"]);
     const pictures = steps.map((step) => [...step.querySelectorAll("img")]);
     expect(pictures.map((images) => images.length)).toEqual([1, 1, 1, 1]);
-    expect(pictures.flat().filter((image) => !isShown(window, image)).map((image) => image.getAttribute("src"))).toEqual([]);
+    const transparent = (element: Element): boolean => Number(window.getComputedStyle(element).opacity || "1") === 0 || (element.parentElement !== null && transparent(element.parentElement));
+    expect(pictures.flat().filter((image) => !isShown(window, image) || transparent(image)).map((image) => image.getAttribute("src"))).toEqual([]);
     const sources = pictures.flat().map((image) => new URL(image.getAttribute("src")!, `${siteOrigin}/index.html`));
     expect(sources.filter((url) => url.origin !== siteOrigin || !url.pathname.startsWith("/assets/art/") || !(url.pathname.slice(1) in files)).map(String)).toEqual([]);
   });

@@ -142,7 +142,7 @@ describe("the lessons on the site", () => {
     expect([...band.querySelectorAll("a[href]")].map((link) => [readText(link), new URL(link.getAttribute("href")!, base).href])).toEqual([["Read it as text", "https://site.test/learn/tour/"], ["All lessons", "https://site.test/learn/"]]);
     const targetsInMain = [...document.querySelectorAll("main [href], main [src], main [poster]")].flatMap((element) => ["href", "src", "poster"].flatMap((name) => (element.hasAttribute(name) ? [new URL(element.getAttribute(name)!, base).pathname] : [])));
     expect(targetsInMain).toContain("/assets/lessons/tour.mp4");
-    expect(targetsInMain.filter((path) => path.startsWith("/learn/second/") || path.startsWith("/assets/lessons/second."))).toEqual([]);
+    expect(targetsInMain.filter((path) => /\/learn\/second\/|\/assets\/lessons\/second\./.test(path))).toEqual([]);
     const howItWorks = page("start/index.html").match(/<li class="step" id="how-it-works">[\s\S]*?<\/li>\s*<\/ol>/)![0];
     expect(howItWorks).toContain('<video class="clip" src="../assets/lessons/tour.mp4" poster="../assets/lessons/tour.jpg"');
   });
