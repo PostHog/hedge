@@ -79,18 +79,20 @@ export async function stageSources(flags: SourceFlag[], current: FetchedSource[]
   const failed = wanted.flatMap((item) => ("error" in item ? [item.error] : []));
   if (failed.length) throw new FlagError(`${failed.map(withoutStop).join("; ")}. Hedge changed nothing`);
   const refs = wanted.flatMap((item) => ("ref" in item ? [item.ref] : []));
-  const unfetched = current.filter((source) => "error" in source && source.ref.name !== "engine" && !refs.some((ref) => ref.name === source.ref.name)).map((source) => source.ref);
-  const [fetched, filled] = await Promise.all([refs, unfetched].map((list) => Promise.all(list.map((ref) => fetchSource(ref, dir)))));
+  const unfetched = current.filter((source) => "error" in source && source.ref.name !== "engine").map((source) => source.ref);
+  const named = (name: string) => refs.some((ref) => ref.name === name);
+  const fetchAll = (list: SourceRef[], into: string) => Promise.all(list.map((ref) => fetchSource(ref, join(dir, into))));
+  const [fetched, filled] = await Promise.all([fetchAll(refs, "wanted"), fetchAll(unfetched, "saved")]);
   const problems = [
-    ...fetched!.flatMap((source) => ("error" in source ? [`${source.ref.name}: ${source.error}`] : source.packs.length ? [] : [`${source.ref.name}: ${source.ref.repo} at ${source.ref.ref} holds no packs`])),
-    ...filled!.flatMap((source) => ("error" in source ? [`${source.ref.name}, which your profile has and this machine has not fetched, so Hedge cannot check the change against it: ${source.error}`] : [])),
+    ...fetched.flatMap((source) => ("error" in source ? [`${source.ref.name}: ${source.error}`] : source.packs.length ? [] : [`${source.ref.name}: ${source.ref.repo} at ${source.ref.ref} holds no packs`])),
+    ...filled.flatMap((source) => ("error" in source && !named(source.ref.name) ? [`${source.ref.name}, which your profile has and this machine has not fetched, so Hedge cannot check the change against it: ${source.error}`] : [])),
   ];
   if (problems.length) throw new FlagError(`${problems.map(withoutStop).join("; ")}. Hedge changed nothing`);
   const available = (list: FetchedSource[]) => list.filter((source): source is AvailableSource => !("error" in source));
   return {
     wanted: refs,
-    fetched: available(fetched!),
-    filled: available(filled!),
+    fetched: available(fetched),
+    filled: available(filled),
     added: refs.filter((ref) => !saved.some((source) => source.name === ref.name)).map((ref) => ref.name),
   };
 }

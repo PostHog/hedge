@@ -147,7 +147,7 @@ describe("hedge packs --source", () => {
 
   test("names every setting without a default that a new pack needs, and saves once --set gives them", async () => {
     const settings = [
-      { key: "acme-review.team", question: "Which team reviews?", type: "string" },
+      { key: "acme-review.team_id", question: "Which team reviews?", type: "string" },
       { key: "acme-review.size", question: "How many reviewers?", type: "number", default: 2 },
       { key: "acme-review.note", question: "A note?", type: "string", optional: true },
       { key: "acme-review.channel", question: "Which channel?", type: "string" },
@@ -159,15 +159,15 @@ describe("hedge packs --source", () => {
     const refused = await hedge(home, "--source", `acme=${remote}`);
     expect(refused.code).toBe(2);
     expect(refused.output).toEndWith(
-      "hedge packs: these settings have no default and no value: acme-review.team (Which team reviews?), acme-review.channel (Which channel?). Hedge changed nothing. Run the same command again with --set acme-review.team=<value> --set acme-review.channel=<value>",
+      "hedge packs: these settings have no default and no value: acme-review.team_id (Which team reviews?), acme-review.channel (Which channel?). Hedge changed nothing. Run the same command again with --set acme-review.team_id=<value> --set acme-review.channel=<value>",
     );
-    const one = await hedge(home, "--source", `acme=${remote}`, "--set", "acme-review.team=web");
+    const one = await hedge(home, "--source", `acme=${remote}`, "--set", "acme-review.team_id=web");
     expect(one.output).toEndWith("hedge packs: this setting has no default and no value: acme-review.channel (Which channel?). Hedge changed nothing. Run the same command again with --set acme-review.channel=<value>");
     expect(await pushed()).toEqual(before);
 
-    const saved = await hedge(home, "--source", `acme=${remote}`, "--set", "acme-review.team=web", "--set", "acme-review.channel=reviews");
+    const saved = await hedge(home, "--source", `acme=${remote}`, "--set", "acme-review.team_id=web", "--set", "acme-review.channel=reviews");
     expect(saved.code).toBe(0);
-    expect((await pushed()).settings).toEqual({ "acme-review.team": "web", "acme-review.channel": "reviews" });
+    expect((await pushed()).settings).toEqual({ "acme-review.team_id": "web", "acme-review.channel": "reviews" });
   });
 
   test("takes no --chat or --non-interactive, since it asks nothing", async () => {
@@ -265,7 +265,7 @@ describe("hedge packs --source", () => {
     const retired = "997eb88e03cb322941f387ab577207335d77c414";
     const current = defaultSources.find((ref) => ref.name === "agent-skills")!.ref;
     const withAgentSkills = (ref: string) => (file: ProfileFile) => ({ ...file, sources: file.sources.map((source) => (source.name === "agent-skills" ? { ...source, ref } : source)) });
-    const settings = [{ key: "acme-review.repo", question: "Which repo?", type: "string", fromContext: { value: "{repo}" } }];
+    const settings = [{ key: "acme-review.repo", question: "Which repo?", type: "string", fromContext: { value: "{repo}", unlessSet: "acme-review.local" } }];
     const run = async (change: (file: ProfileFile) => ProfileFile, start?: (file: ProfileFile) => ProfileFile) => {
       const machine = await machineWithProfile({ settings: { "context.repo": "me/context" } });
       if (start) await machine.elsewhere(start);
@@ -279,8 +279,8 @@ describe("hedge packs --source", () => {
     expect(moved.output).toEndWith("another machine changed sources in your profile while this command ran. Run the command again, so it starts from that change.");
     const unretired = await run(withAgentSkills(current), withAgentSkills(retired));
     expect(unretired.output).toEndWith("another machine changed sources in your profile while this command ran. Run the command again, so it starts from that change.");
-    const unset = await run((file) => ({ ...file, settings: {} }));
-    expect(unset.output).toEndWith("another machine changed context.repo in your profile while this command ran. Run the command again, so it starts from that change.");
+    const unset = await run((file) => ({ ...file, settings: { ...file.settings, "acme-review.local": "yes" } }));
+    expect(unset.output).toEndWith("another machine changed acme-review.local in your profile while this command ran. Run the command again, so it starts from that change.");
     expect([moved.code, unretired.code, unset.code]).toEqual([1, 1, 1]);
   });
 
@@ -298,6 +298,11 @@ describe("hedge packs --source", () => {
     expect(added.code).toBe(0);
     expect(sorted((await pushed()).packs)).toEqual(["acme-review", "pull-requests", "team-x"]);
     expect(existsSync(join(sourceCache(home), "team"))).toBe(false);
+
+    const moved = await machineWithProfile({ unfetched: [{ name: "team", repo: team, ref: "v1" }], packs: ["pull-requests", "team-x"] });
+    const later = await teamRemote([["v2", { shared: {} }]]);
+    const dropped = await hedge(moved.home, "--source", `team=${later}`);
+    expect(dropped.output).toBe("✓ team at main has shared\nhedge packs: team-x not found in any source. Remove it with --remove, or pick a ref that has it. Hedge changed nothing");
 
     const gone = await machineWithProfile({ unfetched: [{ name: "team", repo: join(team, "..", "gone.git"), ref: "v1" }] });
     const refused = await hedge(gone.home, "--source", `acme=${acme}`);
@@ -319,10 +324,10 @@ describe("hedge packs --source", () => {
     expect((await hedge(home, "--source", `acme=${acme}`, "--remove", "acme-mac")).code).toBe(0);
   });
 
-  test("names a setting a pack turned on with --add newly needs, from any source", async () => {
-    const tools = await teamRemote([["v1", { "tools-x": { settings: [{ key: "tools-x.team", question: "Which team?", type: "string" }] } }]]);
+  test("names a setting a pack turned on with --add newly needs, from any source, and not one the profile already lacked", async () => {
+    const tools = await teamRemote([["v1", { "tools-x": { settings: [{ key: "tools-x.team", question: "Which team?", type: "string" }] }, "tools-y": { settings: [{ key: "tools-y.team", question: "Which other team?", type: "string" }] } }]]);
     const acme = await teamRemote([["v1", { "acme-review": { requires: ["tools-x"] } }]]);
-    const { home, pushed } = await machineWithProfile({ sources: [{ name: "tools", repo: tools, ref: "v1" }] });
+    const { home, pushed } = await machineWithProfile({ sources: [{ name: "tools", repo: tools, ref: "v1" }], packs: ["pull-requests", "tools-y"] });
     const before = await pushed();
     const refused = await hedge(home, "--source", `acme=${acme}`, "--add", "tools-x");
     expect(refused.output).toEndWith("hedge packs: this setting has no default and no value: tools-x.team (Which team?). Hedge changed nothing. Run the same command again with --set tools-x.team=<value>");
