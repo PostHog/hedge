@@ -6,7 +6,7 @@ import { isKeptForBoxes, isNodeName } from "../../../src/hub/names.ts";
 import type { Secrets, Threads } from "../../../src/sdk/index.ts";
 import { launchHere, launchOnBox, launchOnNodes, spawnRun, type Launch, type LaunchRequest, type Run } from "./launch.ts";
 import { isSharedUserScopeSet, sharedUserScopes } from "../../../slack-router/scopes.ts";
-import { capturingEmoji } from "./marker.ts";
+import { ackEmoji, capturingEmoji } from "./marker.ts";
 import { authTest, manifest, manifestLink, serve, slackApi, slackApiBase, slackApp, type Sleep } from "./slack.ts";
 import { Interrupted, secretReader, type ReadSecret, type SecretReader } from "./secret.ts";
 import { mentionPager, pagerSettingsProblem, type Page, type Pager, type PagerSettings } from "./pager.ts";
@@ -73,9 +73,15 @@ export async function ownerOf(deps: Pick<SlackCommandDeps, "slackUserId" | "slac
   return { name, slackUserId, emoji };
 }
 
+const reservedEmoji = new Map([
+  [capturingEmoji, "shows on a message while it saves a capture"],
+  [ackEmoji, "puts on a message when it starts a thread there"],
+]);
+
 function notReserved(value: string, key: string): string {
   const name = value.trim().replace(/^:(.*):$/, "$1");
-  if (name === capturingEmoji) throw new Error(`${key} is ${name}, which Hedge shows on a message while it saves a capture, so it can't be a mark. Pick another emoji with hedge set ${key}=<name>.`);
+  const reserved = reservedEmoji.get(name);
+  if (reserved) throw new Error(`${key} is ${name}, which Hedge ${reserved}, so it can't be a mark. Pick another emoji with hedge set ${key}=<name>.`);
   return name;
 }
 

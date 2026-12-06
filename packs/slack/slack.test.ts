@@ -1082,27 +1082,37 @@ describe("hedge slack-trigger manifest, check, and launch", () => {
     }
   });
 
-  test.each(["slack.emoji", "slack.captureEmoji"])("refuses %s set to the capture's progress reaction, so Hedge never ignores a mark the owner picked", async (key) => {
+  const reservedEmoji = [
+    ["slack.emoji", "hourglass_flowing_sand", "shows on a message while it saves a capture"],
+    ["slack.captureEmoji", "hourglass_flowing_sand", "shows on a message while it saves a capture"],
+    ["slack.emoji", "eyes", "puts on a message when it starts a thread there"],
+    ["slack.captureEmoji", "eyes", "puts on a message when it starts a thread there"],
+  ] as const;
+
+  test.each(reservedEmoji)("refuses %s set to %s, which Hedge %s, so Hedge never ignores a mark the owner picked", async (key, emoji, reason) => {
     const slack = slackStub([]);
-    const stopped = new AbortController();
-    stopped.abort();
-    const setting = key === "slack.emoji" ? { slackEmoji: () => ":hourglass_flowing_sand:" } : { slackCaptureEmoji: () => "hourglass_flowing_sand" };
-    const deps = commandDeps(await homeWithTokens(), { run: processes().run, slackBase: slack.base, stop: stopped.signal, ...setting });
-    const refusal = `${key} is hourglass_flowing_sand, which Hedge shows on a message while it saves a capture, so it can't be a mark. Pick another emoji with hedge set ${key}=<name>.`;
-    await expect(slackTrigger(["check"], deps)).rejects.toThrow(refusal);
-    await expect(listen(deps)).rejects.toThrow(refusal);
-    expect(slack.calls).toEqual([]);
+    const running = new AbortController();
+    const setting = key === "slack.emoji" ? { slackEmoji: () => `:${emoji}:` } : { slackCaptureEmoji: () => emoji };
+    const deps = commandDeps(await homeWithTokens(), { run: processes().run, slackBase: slack.base, stop: running.signal, ...setting });
+    const refusal = `${key} is ${emoji}, which Hedge ${reason}, so it can't be a mark. Pick another emoji with hedge set ${key}=<name>.`;
+    try {
+      await expect(slackTrigger(["check"], deps)).rejects.toThrow(refusal);
+      await expect(listen(deps)).rejects.toThrow(refusal);
+      expect(slack.calls).toEqual([]);
+    } finally {
+      running.abort();
+    }
   });
 
-  test.each(["slack.emoji", "slack.captureEmoji"])("hedge slack-trigger check exits 1 with %s set to the capture's progress reaction, before it reads the owner or a token", async (key) => {
+  test.each(reservedEmoji)("hedge slack-trigger check exits 1 with %s set to %s, which Hedge %s, before it reads the owner or a token", async (key, emoji, reason) => {
     const home = temp.make("home-");
     const profile = temp.make("profile-");
     mkdirSync(join(home, ".config/hedge"), { recursive: true });
     writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "linux", profileDir: profile }));
-    writeFileSync(join(profile, "hedge.json"), JSON.stringify({ schema: 1, engine: { repo: "example/engine", ref: "main", channel: "track" }, sources: [], packs: ["slack"], plan: "claude", settings: { "slack.userId": ownerId, [key]: "hourglass_flowing_sand" }, workflows: { "slack-thread": true } }));
+    writeFileSync(join(profile, "hedge.json"), JSON.stringify({ schema: 1, engine: { repo: "example/engine", ref: "main", channel: "track" }, sources: [], packs: ["slack"], plan: "claude", settings: { "slack.userId": ownerId, [key]: emoji }, workflows: { "slack-thread": true } }));
     const failed: string[] = [];
     const code = await main(["slack-trigger", "check"], { home, engineRoot: repoRoot, platform: "linux", env: {}, print: () => {}, fail: (line) => failed.push(line), run: async () => 0 });
-    expect({ code, failed }).toEqual({ code: 1, failed: [`hedge: ${key} is hourglass_flowing_sand, which Hedge shows on a message while it saves a capture, so it can't be a mark. Pick another emoji with hedge set ${key}=<name>.`] });
+    expect({ code, failed }).toEqual({ code: 1, failed: [`hedge: ${key} is ${emoji}, which Hedge ${reason}, so it can't be a mark. Pick another emoji with hedge set ${key}=<name>.`] });
   });
 
   test("without a capture handler, a slack.captureEmoji that is not an emoji name passes check and lets a mark start a thread; with one, check refuses it", async () => {
