@@ -353,7 +353,7 @@ details > summary::-webkit-details-marker { display: none; }
 .loop { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr) 40px) minmax(0, 1fr); align-items: end; }
 .beat { display: grid; justify-items: center; gap: 10px; color: var(--ink); }
 .beat img { height: 128px; width: auto; max-width: 100%; object-fit: contain; }
-.bubble { position: relative; z-index: 1; max-width: 100%; background: var(--paper); color: var(--ink); border: 2px solid var(--ink); border-radius: 12px; padding: 7px 11px; font: 600 0.74rem/1.25 var(--f-mono); text-align: center; box-shadow: 0 3px 0 var(--ink); animation: bob 4s ease-in-out infinite; }
+.bubble { position: relative; z-index: 1; max-width: 100%; background: var(--paper); color: var(--ink); border: 2px solid var(--ink); border-radius: 12px; padding: 7px 11px; font: 600 0.74rem/1.25 var(--f-mono); text-align: center; box-shadow: 0 3px 0 var(--ink); animation: bob 4s ease-in-out 1; }
 .bubble::after { content: ""; position: absolute; left: 50%; bottom: -8px; width: 12px; height: 12px; background: var(--paper); border-right: 2px solid var(--ink); border-bottom: 2px solid var(--ink); transform: translateX(-50%) rotate(45deg); }
 .beat:nth-child(3) .bubble { animation-delay: -1.3s; }
 .beat:nth-child(5) .bubble { animation-delay: -2.6s; }
