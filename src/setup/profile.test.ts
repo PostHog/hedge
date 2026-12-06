@@ -976,6 +976,9 @@ describe("hedge setup with a profile repo typed as owner/name", () => {
     writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "devbox" }) + "\n");
     await seededRepo(home, "team-org/hedge-profile", { workflows: { "pr-digest": true } });
     await adopt(home, "team-org/hedge-profile");
+    const stopped = await hedgeSetup(home, [], ["", ""]);
+    expect(stopped.code).toBe(130);
+    expect(stopped.output).toContain("Stopped. Run hedge setup again to pick up at Pick your packs.");
     const refusing = join(githubRepo(home, "team-org/hedge-profile"), "hooks/pre-receive");
     writeFileSync(refusing, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
 
