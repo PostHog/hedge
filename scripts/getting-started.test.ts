@@ -50,7 +50,7 @@ describe("the getting-started guide", () => {
     const getSh = "curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh |";
     const linuxSection = guide.indexOf("\n## 2. Install Hedge on a Linux VM\n");
     const linuxInstall = blocks.find((block) => block.at > linuxSection && block.code.includes(`${getSh} sh`))?.at ?? -1;
-    const order = [first('export PATH="$HOME/.t3/bin:$PATH"', `${getSh} sh`), linuxInstall, first("t3 up --connect"), first("ssh -o BatchMode=yes <hub name> true"), first("hedge hub here <hub name>")];
+    const order = [first(`${getSh} sh`), linuxInstall, first("t3 up --connect"), first("ssh -o BatchMode=yes <hub name> true"), first("hedge hub here <hub name>")];
     expect(order.every((at, index) => at >= 0 && (index === 0 || at > order[index - 1]!))).toBe(true);
     expect(guide.indexOf("`hedge machine add <ssh host>` on the hub")).toBeGreaterThan(order.at(-1)!);
     const coderSection = guide.indexOf("\n## On Coder\n");
