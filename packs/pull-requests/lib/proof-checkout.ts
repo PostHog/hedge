@@ -51,12 +51,14 @@ export function baseTip(identity: ProofIdentity, run: Run) {
 }
 
 const templatePath = /^(?:\.github\/|docs\/)?pull_request_template\.md$/i;
+const templateCap = 20_000;
 
-export function pullRequestTemplate(commit: string, run: Run) {
-  const listed = run(["git", "ls-tree", "--name-only", commit, "--", ".", ".github/", "docs/"]);
-  const path = listed.code === 0 ? listed.stdout.split("\n").find((name) => templatePath.test(name)) : undefined;
-  const shown = path ? run(["git", "show", `${commit}:${path}`]) : undefined;
-  return shown?.code === 0 && shown.stdout.trim() ? shown.stdout : undefined;
+export function pullRequestTemplate(identity: ProofIdentity, mergeBase: string, run: Run) {
+  const base = [...baseRefs(identity, run), mergeBase].find((ref) => run(["git", "rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).code === 0);
+  const listed = base ? run(["git", "ls-tree", "--full-tree", "--name-only", base, "--", ".", ".github/", "docs/"]) : undefined;
+  const path = listed?.code === 0 ? listed.stdout.split("\n").find((name) => templatePath.test(name)) : undefined;
+  const shown = path ? run(["git", "show", `${base}:${path}`]) : undefined;
+  return shown?.code === 0 && shown.stdout.trim() && shown.stdout.length <= templateCap ? shown.stdout : undefined;
 }
 
 export function diffOf(from: string, to: string, run: Run) {
