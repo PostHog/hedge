@@ -265,7 +265,7 @@ export function mentionPager(deps: PagerDeps): Pager {
       });
       const open = Object.entries(readState().mentions).filter(([, mention]) => !mention.finished || awaitsResolve(mention));
       const channels = [...new Set(open.map(([, mention]) => mention.channel))].filter((channel) => !busy.has(channel));
-      const shadow = searchInShadow?.(() => Object.values(readState().mentions));
+      const shadow = searchInShadow?.(() => Object.values(readState().mentions).filter((mention) => !ignored(mention.channel, mention.channelName)));
       await Promise.all([shadow, ...channels.map(async (channel) => {
         busy.add(channel);
         try {

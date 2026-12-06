@@ -35,7 +35,7 @@ function pageOf(text: string, fromPrivateSearch: boolean): Page {
   const blocks = answer.results.split(/^### Result \d+ of \d+$/m).slice(1);
   const headings = [...answer.results.matchAll(/^### (.*)$/gm)].map(([, heading]) => heading);
   const declared = Number(/^## Messages \((\d+) results?\)$/m.exec(answer.results)?.[1] ?? 0);
-  if (!blocks.length && !/^No results found\.$/m.test(answer.results)) unreadable();
+  if (!blocks.length && answer.results.replace(/^# Search Results for:.*\n/, "").trim() !== "No results found.") unreadable();
   if (headings.length !== declared || headings.some((heading, at) => heading !== `Result ${at + 1} of ${declared}`)) unreadable();
   const cursor = /cursor `([^`]+)`/.exec(answer.pagination_info)?.[1];
   if (!cursor && !answer.pagination_info.startsWith("End of results")) unreadable();

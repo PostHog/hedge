@@ -901,6 +901,48 @@ test.each([
   expect(run.log().filter((entry) => entry.kind === "shadow-failed").map((entry) => entry.error)).toEqual([unreadable, unreadable]);
 });
 
+test("a mention Socket Mode drops while a search runs is left out of both sides", async () => {
+  const gateway = fakeSlackGateway();
+  const kept = Math.ceil(1795513920.0011 * 1000) + 3 * 86_400_000 - minute;
+  const run = await pagerAt(kept, { gateway, channels: searchChannels });
+  mkdirSync(run.stateDir, { recursive: true });
+  writeFileSync(join(run.stateDir, "mention-pager-search.json"), JSON.stringify({ nextFrom: 1795513910 }));
+  await socketSaw(run, "C0CHECKOUT", "1795513920.001100");
+  const release = gateway.hold();
+  const searching = run.pager.check();
+  await gateway.reached();
+  run.clock.now += 2 * minute;
+  await run.pager.check();
+  release();
+  await searching;
+  expect(shadows(run)).toMatchObject([{ socket: 0, search: 0, missedBySearch: 0, extraInSearch: 0 }]);
+});
+
+test("a Socket Mode mention in a channel the pager has since named as ignored is left out, also when the search misses it", async () => {
+  const gateway = fakeSlackGateway();
+  gateway.failing.add(privateTypes);
+  const run = await pagerAt(tuesday, { gateway, channels: searchChannels, changed: { ignoredChannels: ["team-checkout"] } });
+  run.slack.infoFailsOnce("C0CHECKOUT");
+  await run.pager.onEvent({ type: "message", channel: "C0CHECKOUT", channel_type: "channel", user: sam, ts: "1795513850.000100", text: `<@${ownerId}> can you look?` });
+  run.clock.now += minute;
+  await run.pager.check();
+  gateway.failing.clear();
+  gateway.answers[publicTypes] = [recorded("search-empty")];
+  gateway.answers[privateTypes] = [recorded("search-empty")];
+  run.clock.now += 2 * minute;
+  await run.pager.check();
+  expect([run.kinds().includes("ignored"), shadows(run)]).toMatchObject([true, [{ socket: 0, missedBySearch: 0 }]]);
+});
+
+test("a Socket Mode mention in a channel where the search names another mention as ignored is left out", async () => {
+  const gateway = fakeSlackGateway();
+  const run = await pagerAt(tuesday, { gateway, channels: searchChannels, changed: { ignoredChannels: ["team-checkout"] } });
+  run.slack.infoFailsOnce("C0CHECKOUT");
+  await socketSaw(run, "C0CHECKOUT", "1795513850.000100");
+  await run.pager.check();
+  expect(shadows(run)).toMatchObject([{ socket: 0, missedBySearch: 0 }]);
+});
+
 test("after a gap longer than Socket Mode keeps its mentions, the search starts where Socket Mode's mentions start", async () => {
   const gateway = fakeSlackGateway();
   const run = await pagerAt(tuesday, { gateway });
@@ -981,6 +1023,7 @@ const unreadable = "Slack answered the mention search in a form the pager cannot
 test.each([
   ["results under headings it does not know", () => recorded("search-public-page-1").replaceAll("### Result", "## Hit")],
   ["no next page and no end of the results", () => recorded("search-public-page-2").replace("End of results - No more pages available.", "More results may exist.")],
+  ["no results said beside a result it cannot read", () => recorded("search-empty").replace("No results found.", "No results found.\\\\n## Hits\\\\n#### Hit 1\\\\nMessage_ts: 1795513920.001100")],
 ])("an answer with %s fails and keeps its place", async (_, answer) => {
   const gateway = fakeSlackGateway();
   gateway.answers[publicTypes] = [answer()];

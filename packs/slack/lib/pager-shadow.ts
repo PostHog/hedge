@@ -32,11 +32,12 @@ export function mentionShadow(deps: ShadowDeps) {
   };
 
   function compare(after: number, until: number, searched: Found[], socket: SocketMention[]) {
-    const within = (ts: string) => Number(ts) >= after && Number(ts) < until;
+    const kept = Math.max(after, (deps.now() - deps.keptFor) / 1000);
+    const within = (ts: string) => Number(ts) >= kept && Number(ts) < until;
     const keyOf = (mention: { channel: string; ts: string }) => `${mention.channel}:${mention.ts}`;
-    const left = new Set(searched.filter(deps.ignored).map(keyOf));
-    const fromSearch = new Map(searched.filter((found) => within(found.ts) && !left.has(keyOf(found))).map((found) => [keyOf(found), found.private]));
-    const fromSocket = new Map(socket.filter((mention) => within(mention.ts) && !left.has(keyOf(mention))).map((mention) => [keyOf(mention), !!mention.private]));
+    const left = new Set(searched.filter(deps.ignored).map((found) => found.channel));
+    const fromSearch = new Map(searched.filter((found) => within(found.ts) && !left.has(found.channel)).map((found) => [keyOf(found), found.private]));
+    const fromSocket = new Map(socket.filter((mention) => within(mention.ts) && !left.has(mention.channel)).map((mention) => [keyOf(mention), !!mention.private]));
     const counts = {
       socket: fromSocket.size,
       search: fromSearch.size,
@@ -55,7 +56,7 @@ export function mentionShadow(deps: ShadowDeps) {
     startedAt = now;
     const nowSeconds = Math.floor(now / 1000);
     const saved = nextFrom();
-    const after = Math.max(saved ?? nowSeconds - coldStart, Math.ceil((now - deps.keptFor) / 1000));
+    const after = Math.max(saved ?? nowSeconds - coldStart, Math.floor((now - deps.keptFor) / 1000));
     try {
       if (saved === undefined) await keep(after);
       const searched = await searchMentions(deps.slackMcp, deps.ownerId, after, deps.ignoredUsers).catch((error: unknown) => {

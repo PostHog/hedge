@@ -1369,7 +1369,7 @@ describe("the mention pager in the Slack trigger", () => {
   test("with the hub's MCP gateway key, each minute's check also runs the mention search beside Socket Mode", async () => {
     const { gateway, home } = await minuteWithGateway(true);
     expect(gateway.searches.map((args) => [args.channel_types, args.filters])).toEqual([["public_channel", `mentions:<@${ownerId}>`], ["public_channel", `mentions:<@${ownerId}>`], ["private_channel,im,mpim", `mentions:<@${ownerId}>`]]);
-    expect(readFileSync(pagerLog(home), "utf8").trim().split("\n").map((line) => JSON.parse(line).kind)).toEqual(["mention", "shadow"]);
+    expect(readFileSync(pagerLog(home), "utf8").trim().split("\n").map((line) => JSON.parse(line).kind).sort()).toEqual(["mention", "shadow"]);
   });
 
   test("a stalled mention search ends with the trigger, closes its gateway session, and keeps its place", async () => {
