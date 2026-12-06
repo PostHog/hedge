@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { realTimer, titleWaitMs, type Claim, type Launch, type Timer } from "./launch.ts";
+import { realTimer, replyWaitMs, type Claim, type Launch, type Timer } from "./launch.ts";
 import { ackEmoji, capturingEmoji, confirmed, seenOf, withoutSkinTone, type Confirmed, type Mark, type Marked, type Paired } from "./marker.ts";
 import type { SlackApi } from "./slack.ts";
 
@@ -186,20 +186,17 @@ async function announce(key: string, { trigger, started, name, thread, incident 
   }
 }
 
-const titleGraceMs = 5_000;
-
 async function shownTitle(started: Started, key: string, deps: TriggerDeps): Promise<string | undefined> {
-  const read = deps.launch.title?.(started);
-  if (!read) return undefined;
+  if (!deps.launch.title) return undefined;
   let limit: { cancel(): void } | undefined;
   const late = new Promise<undefined>((resolve) => {
     limit = (deps.timer ?? realTimer)(() => {
-      deps.log(`${key}: T3 gave no title of ${started.threadId} within ${(titleWaitMs + titleGraceMs) / 1000} s, so the reply names the first one`);
+      deps.log(`${key}: T3 gave no title of ${started.threadId} within ${replyWaitMs / 1000} s, so the reply names the first one`);
       resolve(undefined);
-    }, titleWaitMs + titleGraceMs);
+    }, replyWaitMs);
   });
   try {
-    return await Promise.race([read, late]);
+    return await Promise.race([Promise.resolve().then(() => deps.launch.title?.(started)), late]);
   } catch (error) {
     deps.log(`${key}: could not read the title of ${started.threadId}, so the reply names the first one: ${(error as Error).message}`);
     return undefined;
@@ -230,8 +227,12 @@ export async function retryPending(deps: TriggerDeps): Promise<void> {
   };
   for (const [key, entry] of Object.entries(readState(deps.statePath).announcing)) {
     if (inFlight.has(announceKey(key))) continue;
+    const mark = entry.trigger.mark;
+    const mine = mark ? !!deps.paired : !deps.paired;
     const dropped = deps.now() - entry.since > retryFor ? "after a day"
-      : entry.to !== deps.owner.slackUserId || (entry.trigger.mark && deps.paired && !sameOwner(entry.trigger.mark, deps.paired)) ? "because the Slack owner changed since" : undefined;
+      : !mine ? undefined
+      : (mark && deps.paired ? !sameOwner(mark, deps.paired) : entry.to !== deps.owner.slackUserId) ? "because the Slack owner changed since" : undefined;
+    if (!dropped && !mine) continue;
     if (dropped) {
       updateState(deps.statePath, (state) => void delete state.announcing[key]);
       deps.log(`${key}: gave up on the reply about ${entry.started.threadId} ${dropped}`);
