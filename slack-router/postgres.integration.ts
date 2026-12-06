@@ -65,6 +65,7 @@ type Leg = { upstream?: Socket<Leg>; queued: Uint8Array[]; replies: Buffer; cut?
 type Cut = { tag: string; how: "drop" | "hold" };
 async function startConnectionDropper() {
   const target = new URL(databaseUrl);
+  if (!["127.0.0.1", "localhost", "[::1]"].includes(target.hostname)) throw new Error("the connection-loss tests need TEST_DATABASE_URL on this machine, since their proxy speaks plain text");
   const legs = new Set<Socket<Leg>>();
   const upstreams = new Set<Socket<Leg>>();
   let armed: Cut | undefined;
@@ -146,6 +147,30 @@ async function startConnectionDropper() {
 }
 
 describe("Postgres keeps generations and marks as numbers", () => {
+  test("a mark is held, and expires, 25 hours after its claim by the clock, even after the clock stepped back behind an earlier claim", async () => {
+    const first = await router();
+    const { hub } = await connectPairedHub(first, person);
+    const event = reactionAdded(person.team, person.user);
+    await first.slack.send(event);
+    await hub.nextOf("event");
+    hub.claim(event.event_id);
+    expect(await hub.next()).toEqual({ type: "claimed", id: event.event_id, granted: true });
+    await hub.close();
+    first.stop();
+    const one = await router(first.clock.now() - 2 * day);
+    const { hub: back } = await connectPairedHub(one, person);
+    const later = reactionAdded(person.team, person.user);
+    await one.slack.send(later);
+    await back.nextOf("event");
+    back.claim(later.event_id);
+    expect(await back.next()).toEqual({ type: "claimed", id: later.event_id, granted: true });
+    back.claim(later.event_id);
+    expect(await back.next()).toEqual({ type: "claimed", id: later.event_id, granted: true });
+    one.clock.advance(day + 2 * 60 * 60_000);
+    await until(async () => (await admin`SELECT id FROM marks`).length === 1);
+    expect(await admin`SELECT id FROM marks`).toEqual([{ id: event.event_id }]);
+  });
+
   test("an epoch-millisecond generation survives a restart: its claim is granted again, and an older one is superseded", async () => {
     const first = await router();
     const generation = first.clock.now();
@@ -386,7 +411,7 @@ describe("reconnects that race", () => {
     expect(await storedGenerations()).toEqual([2]);
   });
 
-  test("a claim whose connection fails while its insert still runs keeps its cleanup for 5 seconds, until the insert can no longer commit, and the newer hub's claim is retryable until then", async () => {
+  test("a claim that runs out of its 5 seconds and then loses its connection while its insert still runs counts one store failure, keeps its cleanup for 5 more seconds, until the insert can no longer commit, and the newer hub's claim is retryable until then", async () => {
     const dropper = await startConnectionDropper();
     const one = await router(undefined, dropper.url);
     const older = await connectPairedHub(one, { ...person, generation: 1 });
@@ -397,8 +422,9 @@ describe("reconnects that race", () => {
     const newer = await holdingMarkInserts(async () => {
       older.hub.claim(event.event_id);
       await waitForLock();
-      dropper.dropEveryConnection();
+      one.clock.advance(5_000);
       expect((await older.hub.closed).code).toBe(1011);
+      dropper.dropEveryConnection();
       const { hub, first } = await connectPairedHub(one, { ...person, generation: 2, writes: true });
       expect(first).toEqual({ type: "ready", claims: true });
       expect(await hub.next()).toMatchObject({ type: "event", id: event.event_id });
@@ -410,6 +436,8 @@ describe("reconnects that race", () => {
     one.clock.advance(5_000);
     newer.claim(event.event_id);
     expect(await newer.next()).toEqual({ type: "claimed", id: event.event_id, granted: true });
+    one.clock.advance(60 * 60_000);
+    expect(storeFailures(one)).toBe(1);
   });
 
   test("a claim that loses its answer after a restart at the same millisecond as the pairing's granted claim leaves that grant in place", async () => {
@@ -467,7 +495,7 @@ describe("reconnects that race", () => {
     expect(await hub.nextOf("claimed")).toEqual({ type: "claimed", id: event.event_id, granted: false });
   });
 
-  test("an older hub that a failed newer write closed connects again once 5 seconds pass, when the newer write never committed", async () => {
+  test("an older hub that failed newer writes closed connects again once 5 seconds pass after the last of them, when no newer write committed", async () => {
     const one = await router();
     const older = await connectPairedHub(one, { ...person, generation: 1 });
     await admin.unsafe("CREATE FUNCTION refuse_generation_two() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.min_generation = 2 THEN RAISE EXCEPTION 'no'; END IF; RETURN NEW; END $$");
@@ -476,9 +504,13 @@ describe("reconnects that race", () => {
     const newer = await TestHub.connect(one.router.url, newerKeys);
     await expect(newer.reconnect(credentialFor(one, newerKeys, 2))).rejects.toThrow("1011");
     expect((await older.hub.closed).code).toBe(1011);
+    one.clock.advance(3_000);
+    const newerAgain = await TestHub.connect(one.router.url, newerKeys);
+    await expect(newerAgain.reconnect(credentialFor(one, newerKeys, 2))).rejects.toThrow("1011");
+    one.clock.advance(2_000);
     const again = await TestHub.connect(one.router.url, older.hub.keys);
     await expect(again.reconnect(older.credential)).rejects.toThrow("1011");
-    one.clock.advance(5_000);
+    one.clock.advance(3_000);
     const back = await TestHub.connect(one.router.url, older.hub.keys);
     expect(await back.reconnect(older.credential)).toEqual({ type: "ready", claims: true });
   });

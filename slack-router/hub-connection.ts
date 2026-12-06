@@ -100,10 +100,7 @@ export function createHubConnections({ credentialKey, allow, now, after, routes,
   const resume = async (socket: HubSocket, claims: CredentialClaims) => {
     if (claims.expiresAt <= now() || !isAllowed(allow, claims)) return end(socket, "re-pair");
     socket.data.stage = { name: "resuming" };
-    const doubt = () => {
-      routes.doubt(claims, claims.generation);
-      after(storeDeadlineMs, () => routes.trust(claims, claims.generation));
-    };
+    const doubt = () => after(storeDeadlineMs, routes.doubt(claims, claims.generation));
     let settled = false;
     const stored = store.resume(claims, claims.generation);
     stored.then(
@@ -158,13 +155,13 @@ export function createHubConnections({ credentialKey, allow, now, after, routes,
       const earlier = unreleased.get(key);
       if (earlier && !(earlier.settled && (await release(claims, earlier, id)))) return "failed";
       lastClaimedAt = Math.max(now(), lastClaimedAt + 1);
-      const attempt = { generation: claims.generation, claimedAt: lastClaimedAt };
+      const attempt = { generation: claims.generation, claimedAt: lastClaimedAt, expiresAt: now() + markLifetimeMs };
       const claimed = await store.claim(claims, attempt, id, placeDeliveredTo(claims, id));
       if (claimed === "unknown") {
         const unsettled = { ...attempt, settled: false };
         unreleased.set(key, unsettled);
         after(storeDeadlineMs, () => void (unsettled.settled = true));
-        return "failed";
+        throw new Error("the database's answer to the claim was lost");
       }
       const granted = claimed !== "refused" && !replied && !socket.data.closed && routes.isActive(claims, socket);
       if (claimed === "inserted" && !granted) await release(claims, attempt, id);
@@ -214,7 +211,7 @@ export function createHubConnections({ credentialKey, allow, now, after, routes,
     },
     sweep() {
       refuseLateHandshakes();
-      for (const [key, attempt] of unreleased) if (attempt.claimedAt + markLifetimeMs <= now()) unreleased.delete(key);
+      for (const [key, attempt] of unreleased) if (attempt.expiresAt <= now()) unreleased.delete(key);
       for (const socket of open) renewIfDue(socket);
     },
     ping() {

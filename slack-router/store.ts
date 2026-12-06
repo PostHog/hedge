@@ -9,7 +9,7 @@ export type MarkPlace = { channel: string; ts: string; threadTs: string | null }
 export type After = (ms: number, run: () => void) => () => void;
 type StoreOptions = { now: () => number; after: After; counts: Counts };
 type Claim = "inserted" | "held" | "refused" | "unknown";
-export type Attempt = { generation: number; claimedAt: number };
+export type Attempt = { generation: number; claimedAt: number; expiresAt: number };
 
 const schema = [
   `CREATE TABLE IF NOT EXISTS user_settings (
@@ -96,28 +96,25 @@ export async function openStore(url: string, { now, after, counts }: StoreOption
         RETURNING min_generation`;
       return rows.length === 1;
     },
-    async claim({ team, user }: Person, { generation, claimedAt }: Attempt, id: string, place: MarkPlace | undefined): Promise<Claim> {
+    async claim({ team, user }: Person, { generation, claimedAt, expiresAt }: Attempt, id: string, place: MarkPlace | undefined): Promise<Claim> {
       if (place) {
         const inserted = await sql<{ id: string }[]>`
           INSERT INTO marks (id, team, user_id, channel, ts, thread_ts, generation, claimed_at, expires_at)
-          SELECT ${id}, ${team}, ${user}, ${place.channel}, ${place.ts}, ${place.threadTs}, CAST(${generation} AS BIGINT), CAST(${claimedAt} AS BIGINT), CAST(${claimedAt + markLifetimeMs} AS BIGINT)
+          SELECT ${id}, ${team}, ${user}, ${place.channel}, ${place.ts}, ${place.threadTs}, CAST(${generation} AS BIGINT), CAST(${claimedAt} AS BIGINT), CAST(${expiresAt} AS BIGINT)
           WHERE EXISTS (SELECT 1 FROM user_settings WHERE team = ${team} AND user_id = ${user} AND min_generation <= CAST(${generation} AS BIGINT))
           ON CONFLICT (id) DO NOTHING
           RETURNING id`.catch((error: unknown) => {
           if (isRefusal(error)) throw error;
           return undefined;
         });
-        if (!inserted) {
-          counts.add("storeFailed");
-          return "unknown";
-        }
+        if (!inserted) return "unknown";
         if (inserted.length === 1) return "inserted";
       }
       const [mark] = await sql<{ generation: unknown }[]>`
         SELECT marks.generation FROM marks
         JOIN user_settings ON user_settings.team = marks.team AND user_settings.user_id = marks.user_id
         WHERE marks.id = ${id} AND marks.team = ${team} AND marks.user_id = ${user}
-          AND marks.expires_at > CAST(${claimedAt} AS BIGINT)
+          AND marks.expires_at > CAST(${now()} AS BIGINT)
           AND user_settings.min_generation <= CAST(${generation} AS BIGINT)`;
       return mark !== undefined && Number(mark.generation) === generation ? "held" : "refused";
     },
