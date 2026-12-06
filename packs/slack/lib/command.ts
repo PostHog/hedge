@@ -246,7 +246,7 @@ const agentOutput = (say: (line: string) => void, files?: CodeFiles): PairingOut
 
 const unprepared = (error: NodeJS.ErrnoException): Refusal => ({ cause: `Hedge could not prepare the pairing's folder${error.code ? ` (${error.code})` : ""}.`, next: "Check that you can write to ~/.local/state/hedge/slack, then run hedge slack-trigger pair again." });
 const unreadHandOver = "Hedge could not read the words that were handed over. Paste them again.";
-const handOverRule = "Hedge reads only a regular file of your own user, with one link and at most 4 KiB, moved into place with one rename.";
+const handOverRule = "Hedge reads only a regular file of your own user that you may read, with one link and at most 4 KiB, moved into place with one rename.";
 const stopped: Refusal = { cause: "Stopped before the pairing finished.", next: pairAgain };
 
 async function pairSharedApp(deps: SlackCommandDeps, agent: boolean): Promise<number> {

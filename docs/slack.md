@@ -291,7 +291,8 @@ Put the words in `codeFile` with one rename in its folder, such as with
 `cat <file> > <codeFile>.part && mv <codeFile>.part <codeFile>`, so Hedge
 never reads half a file. Hedge makes the folder for each pairing, readable
 only by you, under `~/.local/state/hedge/slack/`. It reads only a plain file of
-yours with one link and at most 4 KiB, never a symbolic link, deletes it,
+yours that you may read, with one link and at most 4 KiB, never a symbolic
+link, deletes it,
 and removes the folder when the pairing ends. A pairing that was killed
 leaves its folder, and the next pairing removes it. SIGTERM and SIGINT stop
 the pairing and save nothing, unless they come while Hedge saves the

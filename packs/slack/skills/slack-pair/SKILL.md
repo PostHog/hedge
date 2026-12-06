@@ -37,8 +37,10 @@ and the pairing still runs, as while Hedge checks the token with Slack, wait
 again. When the pairing stopped without a line, read `<dir>/err`, tell the
 person what it says, and remove the folder.
 
-To stop the pairing, run `kill -TERM "-$(cat '<dir>/pid')"`, then wait
-for its `failed` line. A stopped pairing saves nothing.
+To stop the pairing, run `kill -TERM "-$(cat '<dir>/pid')"`, then read
+lines until it ends, and report the last one as step 5 says. A stop before
+the save saves nothing and ends with `failed`. A stop during the save lets
+the save finish and ends with `paired`.
 
 ## 2. `sign-in`: ask for the six words
 
@@ -78,7 +80,7 @@ Then wait for the next line, as step 1 says. When the command fails, first
 read any new lines the same way: the words may have arrived before the
 connection broke. When a line came, act on it and delete the card's file.
 When none came, run the command once more. When it fails again, delete the
-card's file, stop the pairing, and tell the person.
+card's file and stop the pairing.
 
 When the person dismisses the card, or it times out, first read any new
 lines, as step 1 says: the pairing may have ended while the card was open,

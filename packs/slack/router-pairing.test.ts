@@ -12,7 +12,6 @@ import { tempDirs } from "../../src/testing/git.ts";
 import { slackTrigger } from "./lib/command.ts";
 import { pairDeps, savedKeys, signIn as signInAs } from "./router-testing.ts";
 import { secretReader } from "./lib/secret.ts";
-import { tryLock } from "../../src/lock.ts";
 import { logoMark as siteMark } from "../../page/logo.ts";
 import { codeFiles } from "./lib/code-file.ts";
 import { secretStore } from "../../src/runner/context.ts";
@@ -951,7 +950,7 @@ describe("hedge slack-trigger pair --agent", () => {
     expect(run.steps[1]!.codeFile).not.toBe(run.steps[0]!.codeFile);
   });
 
-  const unreadHandOver = { reason: "Hedge could not read the words that were handed over. Paste them again.", handOver: "Hedge reads only a regular file of your own user, with one link and at most 4 KiB, moved into place with one rename." };
+  const unreadHandOver = { reason: "Hedge could not read the words that were handed over. Paste them again.", handOver: "Hedge reads only a regular file of your own user that you may read, with one link and at most 4 KiB, moved into place with one rename." };
 
   test("never follows a link at the code file, says the hand-over broke a rule, asks again at a new file, and leaves the linked file alone", async () => {
     const router = routerUnderTest();
@@ -1202,11 +1201,15 @@ describe("hedge slack-trigger pair --agent", () => {
     }));
     chmodSync(join(home, "state"), 0o700);
 
+    const again: string[] = [];
+    await slackTrigger(["pair", "--agent"], pairDeps(home, "http://127.0.0.1:9/", "http://127.0.0.1:9/api", { print: (line) => again.push(line) }));
+
     expect([code, steps.map((step) => step.step)]).toEqual([0, ["sign-in", "paired"]]);
-    expect(tryLock(join(home, "state", "pair.lock"))).toBeDefined();
+    expect(again.map((line) => (JSON.parse(line) as Step).reason)).not.toContain("Another hedge slack-trigger pair runs on this hub.");
+    expect(again.length).toBeGreaterThan(0);
   });
 
-  test("stops at the open, with a failed line and no delete, when the code file cannot be opened for a reason other than its shape", async () => {
+  test("ends with a failed line naming the error, not a hand-over retry, when the code file cannot be opened for a reason other than its shape", async () => {
     const router = routerUnderTest();
     const home = temp.make("home-");
     const run = agentRun(home, router, "http://127.0.0.1:9/api", (step) => {
