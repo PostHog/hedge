@@ -637,10 +637,49 @@ function requiredSkillNames(text: string): string[] {
 
 const hiddenCharacters = /[؜​-‏‪-‮⁠-⁤⁦-⁩﻿]/g;
 
+const codepointOf = (char: string) => `U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}`;
+
 function characterFindings(file: TextFile): CharacterFinding[] {
   return file.text.split("\n").flatMap((line, index) =>
-    [...line.matchAll(hiddenCharacters)].map((match) => ({ path: file.path, line: index + 1, codepoint: `U+${match[0].codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}` })),
+    [...line.matchAll(hiddenCharacters)].map((match) => ({ path: file.path, line: index + 1, codepoint: codepointOf(match[0]) })),
   );
+}
+
+function decodedStrings(root: unknown): string[] {
+  const out: string[] = [];
+  const stack: unknown[] = [root];
+  while (stack.length) {
+    const value = stack.pop();
+    if (typeof value === "string") out.push(value);
+    else if (Array.isArray(value)) {
+      for (let i = value.length - 1; i >= 0; i -= 1) stack.push(value[i]);
+    } else if (isPlainObject(value)) {
+      const entries = Object.entries(value);
+      for (let i = entries.length - 1; i >= 0; i -= 1) {
+        const [key, item] = entries[i]!;
+        stack.push(item, key);
+      }
+    }
+  }
+  return out;
+}
+
+function decodedCharacterFindings(path: string, raw: string, strings: ReadonlyArray<string>): CharacterFinding[] {
+  const literal = new Map<string, number>();
+  for (const match of raw.matchAll(hiddenCharacters)) {
+    const codepoint = codepointOf(match[0]);
+    literal.set(codepoint, (literal.get(codepoint) ?? 0) + 1);
+  }
+  const findings: CharacterFinding[] = [];
+  for (const value of strings) {
+    for (const match of value.matchAll(hiddenCharacters)) {
+      const codepoint = codepointOf(match[0]);
+      const left = literal.get(codepoint) ?? 0;
+      if (left > 0) literal.set(codepoint, left - 1);
+      else findings.push({ path, line: 0, codepoint });
+    }
+  }
+  return findings;
 }
 
 const urlPattern = /\bhttps?:\/\/[^\s"'`<>()[\]{}\\]+/gi;
@@ -742,6 +781,23 @@ function capabilityCard(files: SourceFile[], texts: TextFile[], packs: PackManif
   const installedSkills = [...new Set([...offeredSkills, ...linkedDestinations])].sort();
   const existing = new Set([...(options.existingSkills ?? [])].map((name) => name.toLowerCase()));
   const contentOnly = files.every((file) => file.mode === "100644" && isContentFile(file.path)) && packs.every((manifest) => Object.keys(manifest).every((field) => contentOnlyFields.has(field)));
+  const manifestsByPath = new Map(packs.map((manifest) => [`packs/${manifest.name}/pack.json`, manifest]));
+  const skillFrontmatter = (file: TextFile) => {
+    const lines = file.text.replace(/^\ufeff/, "").split(/\r?\n/);
+    if (lines[0]?.trimEnd() !== "---") return undefined;
+    const end = lines.findIndex((line, index) => index > 0 && line.trimEnd() === "---");
+    return end < 0 ? undefined : lines.slice(1, end).join("\n");
+  };
+  const bidiOrZeroWidthFindings = texts.flatMap((file) => {
+    const findings = characterFindings(file);
+    const manifest = manifestsByPath.get(file.path);
+    if (manifest) findings.push(...decodedCharacterFindings(file.path, file.text.replace(/^\ufeff/, ""), decodedStrings(manifest)));
+    if (basename(file.path) === "SKILL.md") {
+      const header = skillFrontmatter(file);
+      if (header !== undefined) findings.push(...decodedCharacterFindings(file.path, header, requiredSkillNames(file.text)));
+    }
+    return findings;
+  });
   return {
     capability: contentOnly ? "content-only" : "executable",
     filesTargets,
@@ -758,7 +814,7 @@ function capabilityCard(files: SourceFile[], texts: TextFile[], packs: PackManif
     skillCollisions: installedSkills.filter((name) => existing.has(name)),
     requiredSkills: [...new Set(skillTexts.flatMap((file) => requiredSkillNames(file.text)))].sort(),
     ...externalUrls(texts, packs),
-    bidiOrZeroWidthFindings: texts.flatMap(characterFindings),
+    bidiOrZeroWidthFindings,
     warnings: filesTargets.some((item) => item.target.toLowerCase().startsWith(".config/hedge/hooks/pretooluse/")) ? [preToolUseWarning] : [],
   };
 }
@@ -823,13 +879,14 @@ async function walk(root: string, relative: string, depth: number, found: Walked
   }
 }
 
-export async function readNoFollow(path: string, size?: number) {
+export async function readNoFollow(path: string, size?: number, maxBytes?: number) {
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const info = await handle.stat();
     if (!info.isFile()) throw new Error(`${path} is not a regular file`);
     if (size === undefined) size = info.size;
     if (info.size !== size) throw new Error(`${path} changed while Hedge read it`);
+    if (maxBytes !== undefined && size > maxBytes) throw new Error(`${path} is over the ${Math.round(maxBytes / 1024)} KB limit`);
     const bytes = new Uint8Array(size);
     const { bytesRead } = await handle.read(bytes, 0, size, 0);
     if (bytesRead !== size) throw new Error(`${path} changed while Hedge read it`);

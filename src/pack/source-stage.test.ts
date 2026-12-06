@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { git, tempDirs } from "../testing/git.ts";
 import { inspectStaticSource, repoHash, type SourceFile } from "./source-policy.ts";
@@ -368,6 +368,13 @@ describe("verified commit directories", () => {
       rmSync(verifiedManifestPath(cache, repoKey, sha));
       Bun.spawnSync(["mkfifo", verifiedManifestPath(cache, repoKey, sha)]);
       expect(await verifyMaterializedSource(home, cache, repoKey, sha)).toEqual({ ok: false, reason: expect.stringContaining("not a regular file") });
+    });
+
+    test("an oversized sparse manifest", async () => {
+      const { home, cache } = setup();
+      await materializeVerifiedSource(home, cache, repoKey, sha, tree);
+      truncateSync(verifiedManifestPath(cache, repoKey, sha), 64 * 1024 * 1024);
+      expect(await verifyMaterializedSource(home, cache, repoKey, sha)).toEqual({ ok: false, reason: expect.stringContaining("256 KB limit") });
     });
 
     test("a missing commit directory", async () => {

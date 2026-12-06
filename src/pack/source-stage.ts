@@ -525,7 +525,7 @@ export async function verifyMaterializedSource(home: string, cacheRoot: string, 
     const info = await lstat(dir).catch(() => undefined);
     if (!info) throw new Error(`${dir} is missing`);
     if (!info.isDirectory()) throw new Error(`${dir} is not a real directory`);
-    const manifest = readManifest(JSON.parse(text(await readNoFollow(verifiedManifestPath(cacheRoot, repoKey, commitSha)))), repoKey, commitSha.toLowerCase());
+    const manifest = readManifest(JSON.parse(text(await readNoFollow(verifiedManifestPath(cacheRoot, repoKey, commitSha), undefined, maxListingBytes))), repoKey, commitSha.toLowerCase());
     const expected = new Set(manifest.files.map((file) => file.path));
     const found = await listTree(dir, expected, expectedParents(manifest.files));
     for (const file of manifest.files) {

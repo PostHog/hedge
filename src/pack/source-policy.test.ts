@@ -357,6 +357,14 @@ describe("static inspection", () => {
     const marked = ok(await inspectStaticSource([skill("skills/jot/SKILL.md"), text("skills/jot/bom.md", "\ufeffhello")]));
     expect(marked.card.bidiOrZeroWidthFindings).toEqual([{ path: "skills/jot/bom.md", line: 1, codepoint: "U+FEFF" }]);
     expect(marked.textFiles.find((file) => file.path === "skills/jot/bom.md")?.text).toBe("\ufeffhello");
+    const rawPack = `\ufeff{"schema":1,"name":"notes","summary":"ok \\uFEFF \\\\u202E","jobs":[{"id":"sync\\u202E","command":["true"],"schedule":{"every":"1h"}}]}`;
+    const escaped = ok(await inspectStaticSource([text("packs/notes/pack.json", rawPack), skill("skills/jot/SKILL.md", 'metadata:\n  requires: "review\\u200B"\n')]));
+    expect(escaped.card.bidiOrZeroWidthFindings).toEqual([
+      { path: "packs/notes/pack.json", line: 1, codepoint: "U+FEFF" },
+      { path: "packs/notes/pack.json", line: 0, codepoint: "U+FEFF" },
+      { path: "packs/notes/pack.json", line: 0, codepoint: "U+202E" },
+      { path: "skills/jot/SKILL.md", line: 0, codepoint: "U+200B" },
+    ]);
   });
 
   test("checkout attributes are refused and harmless ones pass", async () => {
