@@ -384,6 +384,18 @@ async function requirePrivate(machine: Machine, repo: string) {
   if (!isPrivate(await github(machine).visibility(repo))) throw new Error(`${repo} is not private. Make it private, then run hedge setup again.`);
 }
 
+/** The private GitHub repo of the clone's origin, once every URL Git pushes origin to, after its URL rewrites, is that repo or the address it fetches from. */
+export async function privateOrigin(machine: Machine, dir: string) {
+  const repo = await githubOrigin(machine, dir);
+  if (!repo) throw new Error(`${dir} has no GitHub origin, so setup does not know which repo holds your profile. Point its origin at your profile repo on GitHub, then run hedge setup again.`);
+  const fetchUrl = (await machine.exec(["git", "-C", dir, "remote", "get-url", "origin"])).output.trim();
+  const pushUrls = (await machine.exec(["git", "-C", dir, "remote", "get-url", "--push", "--all", "origin"])).output.trim().split("\n");
+  const other = pushUrls.find((url) => url !== fetchUrl && githubRepoOf(url)?.toLowerCase() !== repo.toLowerCase());
+  if (other !== undefined) throw new Error(`${dir} fetches from ${repo} but pushes to ${githubRepoOf(other) ?? "another remote"}. Point its push URL at ${repo}, then run hedge setup again.`);
+  await requirePrivate(machine, repo);
+  return repo;
+}
+
 /** The GitHub org where the first picked pack that names one keeps its members' profiles. */
 function profileOrg(packs: PackManifest[], picked: string[]) {
   return packs.find((pack) => pack.profileOrg && picked.includes(pack.name))?.profileOrg;

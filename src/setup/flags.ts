@@ -1,4 +1,5 @@
 import { isKeptForBoxes, isNodeName } from "../hub/names.ts";
+import { validHost } from "../profile/profile.ts";
 import { entriesProblem, trimmedEntries } from "../pack/entries.ts";
 import type { AiPlan, PackSetting, SettingEntry, SettingValue } from "../pack/types.ts";
 
@@ -11,6 +12,7 @@ export type SetupFlags = {
   plan?: AiPlan;
   /** An SSH host for the devbox, or "skip". */
   devbox?: string;
+  name?: string;
   nonInteractive: boolean;
   /** Run by an agent in a chat: ask nothing, as --non-interactive, but wait for each sign-in that the browser finishes. */
   chat: boolean;
@@ -46,6 +48,10 @@ export function parseSetupFlags(args: string[]): SetupFlags {
       flags.devbox = value();
       if (!/^[\w][\w.@-]*$/.test(flags.devbox)) throw new FlagError(`--devbox takes an SSH host from ~/.ssh/config, or skip`);
       if (flags.devbox !== "skip") refuseUnusableDevbox(flags.devbox);
+    }
+    else if (arg === "--name") {
+      flags.name = value();
+      if (!validHost(flags.name)) throw new FlagError("--name takes a machine name: letters, digits, and . _ - @, starting with a letter, digit or _, such as your-name-mac");
     }
     else if (arg === "--non-interactive") flags.nonInteractive = quiet = true;
     else if (arg === "--chat") flags.nonInteractive = flags.chat = true;

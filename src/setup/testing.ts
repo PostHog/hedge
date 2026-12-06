@@ -10,6 +10,9 @@ import { profilePath } from "./profile.ts";
 import { Stopped, type Terminal } from "./terminal.ts";
 import { remoteLauncher } from "../hub/ssh.ts";
 import { neededTools, preflightScript } from "./preflight.ts";
+import { cliProxy, keyPath, type ProxyMachine } from "../../packs/hub/lib/cli-proxy.ts";
+import { clientKey, fakeProxy, release } from "../../packs/hub/lib/cli-proxy-testing.ts";
+import { fakeRun } from "../../packs/hub/lib/run-testing.ts";
 
 export const engineRoot = join(import.meta.dir, "../..");
 
@@ -125,7 +128,7 @@ export const onBox = (command: string[]) => (command[0] === "ssh" ? command.at(-
  * This machine is signed in to Coder at coderAt, https://coder.example.com unless set. A box answers Coder's build info, and serves the Coder CLI, only at boxReachesCoderAt, this machine's address unless set; coderRedirects makes the build info or the CLI answer with a redirect instead, which its curl follows when told to on the command line or in ~/.curlrc, unless -q comes first or --max-redirs is 0. Its curl refuses any other protocol than HTTPS when told --proto =https. coderCli makes the CLI download answer with another status than 200, with no body, or with a CLI whose version fails. Every shell command on the box runs with boxEnv, and one that dies of a signal exits 255, as ssh does when the remote command dies of one, since it ignores exit-signal. Its Coder sign-in runs in bash -c, as sshd runs it in a bash login shell, which runs the last command in place of itself. Its Coder CLI signs in with CODER_SESSION_TOKEN and CODER_URL from boxEnv, or else the session and url files in ~/.config/coderv2, when they hold a token this machine made and has not removed, and an address it reaches, or personCoderToken at any address, as another Coder user unless boxCoderSameUser. Without them a box is signed in as this machine's user while its box:coder sign-in passes. It waits for ever on a url or session FIFO, so it fails there. The Coder CLI it downloads runs coder login as the real one does: it takes CODER_SESSION_TOKEN as the session only with --use-token-as-session, else it makes a new one, and without the variable the person pastes one; it signs in only at an address the box reaches, with a token the server knows, and writes session, then url, for only their owner to read; like the real one, it keeps the mode of a session file that is there and logs the mode each session file has as it writes the token, which sessionModes returns. With coderLoginKilled, its coder login is killed with SIGKILL as it starts. Its coder config-ssh needs a known token too, fails with coderConfigSshFails, and writes ~/.ssh/config for CODER_URL, or else for the address in the url file, as the coder config-ssh of a signed-in box does. Here, coder tokens create and remove keep the list coderTokens returns; coderTokenRemoveFails makes a removal fail, and coderTokenRemoveHangs makes it write each TERM it gets to removalTerms and stay alive until it is killed. One fake timeout runs here and on the box: it takes only -s KILL, -k and a limit, arms its deadline on this machine's fake clock, and at the deadline signals the command's process group as GNU timeout does. With signInTimesOut, coder login on the box ignores TERM and stays alive with a child that holds the output. stuckSignIn and stuckRemoval wait for the pids of what hangs. With signInConnectionStalls, SSH setup takes 5 seconds of the fake clock, coder login on the box prints a line as it starts, signInAnnounced resolves with the time the SSH call started once that line comes through, and the connection stays open after the sign-in. passTime moves the clock on, fires the deadlines that have passed, waits until each signal is sent and each group it kills has ended, and ends a connection by its process group when the exec's timeoutMs has passed. openConnections counts the connections still open, and stopFakeProcesses kills what is left. hedge peers link on the hub renews the node's link in the list T3 on the hub returns.
  * With node set, every other command on a box runs on a Node.
  */
-export function fakeMachine(home: string, polls: Partial<Record<SignInName, number>> = {}, options: { org?: boolean; createFails?: string; createFailsAfterMaking?: string; topicFails?: boolean; lookupFails?: string; publicRepos?: string[]; scopes?: string; failRun?: boolean; exits?: Partial<Record<SignInName, number>>; connectHere?: boolean; boxFiles?: Record<string, string>; hubDown?: boolean; hubUpdateFails?: string; boxCoderSameUser?: boolean; boxEnv?: Record<string, string>; coderRedirects?: Array<"probe" | "binary">; coderCli?: "non-200" | "empty" | "broken"; claude?: Partial<Record<"claude" | "box:claude", ClaudeSignedIn>>; startedAt?: number; cliPrintsTunnel?: boolean; serverWithoutLinkState?: Array<"box" | "here">; runtimeOrigin?: string; runtimePid?: unknown; serverGone?: boolean; boxConnect?: { authenticated: unknown; linked: unknown }; hereConnect?: { desired?: unknown; authenticated?: unknown; linked?: unknown }; t3Home?: string; devServerUrl?: string; tunnelStartsAfter?: number; hereTunnelStartsAfter?: number; withoutT3?: string[]; hereLinks?: HereLink[]; unreachable?: string[]; unlinkFails?: string; hereStatusFailures?: number; installers?: Record<string, string>; installerEnv?: Record<string, string>; hubLinks?: HereLink[]; boxReachesCoderAt?: string; coderAt?: string; coderTokenRemoveFails?: boolean; coderConfigSshFails?: boolean; coderLoginKilled?: boolean; signInTimesOut?: boolean; signInConnectionStalls?: boolean; coderTokenRemoveHangs?: boolean; node?: Node; codexProbe?: { output: string; loggedIn: boolean; statusError?: string; afterSignIn?: string }; codexConfig?: string; boxCodexAfterSignIn?: string; target?: Target; missing?: string[] } = {}) {
+export function fakeMachine(home: string, polls: Partial<Record<SignInName, number>> = {}, options: { org?: boolean; createFails?: string; createFailsAfterMaking?: string; topicFails?: boolean; lookupFails?: string; publicRepos?: string[]; scopes?: string; failRun?: boolean; exits?: Partial<Record<SignInName, number>>; connectHere?: boolean; boxFiles?: Record<string, string>; hubDown?: boolean; hubUpdateFails?: string; boxCoderSameUser?: boolean; boxEnv?: Record<string, string>; coderRedirects?: Array<"probe" | "binary">; coderCli?: "non-200" | "empty" | "broken"; claude?: Partial<Record<"claude" | "box:claude", ClaudeSignedIn>>; startedAt?: number; cliPrintsTunnel?: boolean; serverWithoutLinkState?: Array<"box" | "here">; runtimeOrigin?: string; runtimePid?: unknown; serverGone?: boolean; boxConnect?: { authenticated: unknown; linked: unknown }; hereConnect?: { desired?: unknown; authenticated?: unknown; linked?: unknown }; t3Home?: string; devServerUrl?: string; tunnelStartsAfter?: number; hereTunnelStartsAfter?: number; withoutT3?: string[]; hereLinks?: HereLink[]; unreachable?: string[]; unlinkFails?: string; hereStatusFailures?: number; installers?: Record<string, string>; installerEnv?: Record<string, string>; hubLinks?: HereLink[]; boxReachesCoderAt?: string; coderAt?: string; coderTokenRemoveFails?: boolean; coderConfigSshFails?: boolean; coderLoginKilled?: boolean; signInTimesOut?: boolean; signInConnectionStalls?: boolean; coderTokenRemoveHangs?: boolean; node?: Node; codexProbe?: { output: string; loggedIn: boolean; statusError?: string; afterSignIn?: string }; codexConfig?: string; boxCodexAfterSignIn?: string; target?: Target; missing?: string[]; hubStatus?: string; onHubStatus?: () => Promise<void>; proxyKeyUnread?: boolean; proxyRefuses?: boolean; tunnelDown?: boolean; proxyUnserved?: "claude" | "codex"; proxyKeyAfterUpdate?: boolean } = {}) {
   const left: Record<SignInName, number> = { github: 0, claude: 0, chatgpt: 0, coder: 0, "box:github": 0, "box:claude": 0, "box:chatgpt": 0, "box:t3": 0, "box:coder": 0, ...polls };
   const started = new Set<SignInName>();
   const calls: Array<{ command: string[]; cwd?: string; timeoutMs?: number; input?: string }> = [];
@@ -254,9 +257,12 @@ export function fakeMachine(home: string, polls: Partial<Record<SignInName, numb
     }
   };
   const onTheHub = async (line: string, host: string): Promise<ExecResult | undefined> => {
+    if (line === `cat ${hubProxyKeyPath}`) return options.hubDown || options.proxyKeyUnread || (options.proxyKeyAfterUpdate && !hubUpdates.length) ? { code: options.hubDown ? 255 : 1, output: "cat: cli-proxy.key: No such file or directory", stdout: "" } : result(true, `${fakeProxyKey}\n`);
     const hedge = line.includes(`${remoteLauncher} `) ? line.slice(line.indexOf(`${remoteLauncher} `) + remoteLauncher.length + 1) : undefined;
     if (hedge === undefined) return undefined;
     if (options.hubDown) return { code: 255, output: "ssh: connect to host: Connection refused", stdout: "" };
+    if (hedge === "hub status") await options.onHubStatus?.();
+    if (hedge === "hub status") return result(true, options.hubStatus ?? `This machine: ${host}, the hub.\nThe hub: ${host}.\n`);
     if (hedge === "update" && options.hubUpdateFails) return result(false, `${options.hubUpdateFails}\n`);
     if (hedge === "update") {
       hubUpdates.push(host);
@@ -445,6 +451,14 @@ export function fakeMachine(home: string, polls: Partial<Record<SignInName, numb
         return owner === options.createFailsAfterMaking ? result(false, "HTTP 502: Bad Gateway") : made;
       }
       if (command[0] === "git") return realGit(home, command.slice(1), run.cwd);
+      const local = command.slice(1).join(" ");
+      if (local === "hub-tunnel doctor") return options.tunnelDown ? result(false, "The tunnel to the hub is not running.") : result(true, "The tunnel to the hub runs.");
+      if (local === "cli-proxy connect") return proxyConnect(home, run.input ?? "", Boolean(options.proxyRefuses));
+      if (local === "cli-proxy check" || local === "cli-proxy check codex") {
+        const agent = local.endsWith("codex") ? "codex" : "claude";
+        if (!existsSync(keyPath(home))) return result(false, "This Mac has no proxy key from the hub yet.");
+        return options.proxyUnserved === agent ? result(false, `The hub's model proxy lists no ${agent === "codex" ? "Codex" : "Claude"} model yet.`) : result(true, "It reaches the hub's model proxy.");
+      }
       return t3(command.map(quote).join(" "), pairingCodes.here, run.input, { name: "here", home, linked: Boolean(options.connectHere), tunnel: tunnels.here, sessions: hereSessions }) ?? result(false, `unexpected ${line}`);
     },
     start(command) {
@@ -486,7 +500,7 @@ export function fakeMachine(home: string, polls: Partial<Record<SignInName, numb
     },
     has: (tool) => !options.missing?.includes(tool),
   };
-  return { machine, clock, codexCredential: () => codexCredential, calls, starts, runs, sleeps, opened, coderTokens: () => [...tokenNames.keys()], coderArgv: () => (existsSync(coderArgv) ? readFileSync(coderArgv, "utf8") : ""), sessionModes: () => readLines(sessionModes), stuckSignIn: () => linesOnceThere(stuckSignIn, 2), stuckRemoval: () => linesOnceThere(stuckRemoval, 1), removalTerms: () => readLines(removalTerms), signInAnnounced, passTime, openConnections: () => connections.filter((connection) => !connection.ended).length, hubUpdates, credentials, hubLinked, sessions: () => [...hereSessions, ...boxSessions], hereLinks: () => hereLinks, peerLinks };
+  return { machine, clock, codexCredential: () => codexCredential, calls, starts, runs, sleeps, opened, coderTokens: () => [...tokenNames.keys()], coderArgv: () => (existsSync(coderArgv) ? readFileSync(coderArgv, "utf8") : ""), sessionModes: () => readLines(sessionModes), stuckSignIn: () => linesOnceThere(stuckSignIn, 2), stuckRemoval: () => linesOnceThere(stuckRemoval, 1), removalTerms: () => readLines(removalTerms), signInAnnounced, passTime, openConnections: () => connections.filter((connection) => !connection.ended).length, hubUpdates, proxyKey: () => (existsSync(keyPath(home)) ? readFileSync(keyPath(home), "utf8") : undefined), credentials, hubLinked, sessions: () => [...hereSessions, ...boxSessions], hereLinks: () => hereLinks, peerLinks };
 }
 
 const renewedUntil = "2099-01-01T00:00:00.000Z";
@@ -779,4 +793,56 @@ export async function changeOnFirstCommit(home: string, elsewhere: string, chang
   const marker = join(elsewhere, "..", "published");
   const hook = `#!/bin/sh\n[ -e '${marker}' ] && exit 0\ntouch '${marker}'\nunset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_PREFIX\ncd '${elsewhere}' && git pull -q && ${changeElsewhere("after")} && git commit -q -am 'Change the profile on another machine' && git push -q\n`;
   writeFileSync(join(profilePath(home), ".git/hooks/post-commit"), hook, { mode: 0o755 });
+}
+
+export const existingHub = "coder.hedge-hub";
+
+export const clientSettings = (home: string) => join(home, ".t3/userdata/client-settings.json");
+
+export const t3Weights = `{\n  "chatWidth": "wide",\n  "loadBalancingEnabled": true,\n  "loadBalancingWeights": { "env-mac": 50, "env-node-1": 0 }\n}\n`;
+
+export type Existing = { members?: { hub?: string; devboxes?: string[]; systems?: Record<string, "darwin" | "linux"> }; balancing?: boolean; without?: string[]; name?: string; legacyFile?: boolean };
+
+export async function profileWithHub(home: string, { members = { hub: existingHub, devboxes: ["coder.hedge-node-1"] }, balancing = true, without = [], name = "nora-mac", legacyFile = false }: Existing = {}) {
+  const first = await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--add", "hub", "--workflows", `own-account-balancing=${balancing ? "on" : "off"}`, "--set", `hub.alias=${existingHub}`, "--plan", "claude", "--devbox", "skip"]);
+  if (!first.output.includes("Saved your answers in nora/nora-hedge")) throw new Error(first.output);
+  const profile = profilePath(home);
+  const answers = JSON.parse(readFileSync(join(profile, "hedge.json"), "utf8"));
+  const settings = Object.fromEntries(Object.entries(answers.settings).filter(([key]) => !without.includes(key)));
+  writeFileSync(join(profile, "hedge.json"), JSON.stringify({ ...answers, settings, ...members }, null, 2) + "\n");
+  await spawnGit(profile, "commit", "-q", "--allow-empty", "-am", "The profile as another machine left it");
+  if (legacyFile) await spawnGit(profile, "mv", "hedge.json", "fleet.json").then(() => spawnGit(profile, "commit", "-q", "-m", "The profile under its name from before the rename"));
+  await spawnGit(profile, "push", "-q");
+  rmSync(join(home, ".config/hedge"), { recursive: true });
+  rmSync(profile, { recursive: true });
+  newMac(home, name);
+  return home;
+}
+
+export const fakeProxyKey = clientKey;
+
+/** The real hedge cli-proxy connect on this Mac, against a stand-in for the hub's proxy at its loopback address that takes fakeProxyKey, or refuses every key. */
+async function proxyConnect(home: string, input: string, refuses: boolean): Promise<ExecResult> {
+  const printed: string[] = [];
+  const machine: ProxyMachine = { home, uid: 501, user: "nora", devboxes: [], release, run: fakeRun().run, fetch: fakeProxy({ refuses }).fetch, now: Date.now, sleep: async () => {}, readStdin: async () => input, randomKey: () => "", print: (line) => printed.push(line), macHub: existingHub };
+  return cliProxy("connect", machine).then(
+    () => ({ code: 0, output: printed.join("\n"), stdout: printed.join("\n") }),
+    (error: Error) => ({ code: 1, output: error.message, stdout: "" }),
+  );
+}
+const hubProxyKeyPath = '"$HOME/.config/hedge/cli-proxy.key"';
+
+export function newMac(home: string, name?: string) {
+  mkdirSync(join(home, ".config/hedge"), { recursive: true });
+  writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "mac", ...(name ? { name } : {}) }));
+  mkdirSync(join(home, ".t3/userdata"), { recursive: true });
+  writeFileSync(clientSettings(home), t3Weights);
+}
+
+export async function setupOnMac(home: string, args: string[] = [], replies: string[] = [], options: Parameters<typeof fakeMachine>[2] = {}, platform: NodeJS.Platform = "darwin") {
+  const fake = fakeMachine(home, {}, options);
+  const passes = (command: string[]) => /hub-https trusted|mcp-gateway/.test(command.join(" "));
+  const box = { ...fake, machine: { ...fake.machine, exec: (command: string[], run?: Parameters<typeof fake.machine.exec>[1]) => (passes(command) ? Promise.resolve({ code: 0, output: "", stdout: "" }) : fake.machine.exec(command, run)) } };
+  const result = await hedgeSetup(home, args, replies, box, undefined, 0, platform);
+  return { ...result, hubUpdates: remote(fake).filter((line) => line.endsWith(" update")).length, hubUpdated: fake.hubUpdates, proxyKey: fake.proxyKey, sshCalls: fake.calls.map((call) => call.command).filter((command) => command[0] === "ssh") };
 }

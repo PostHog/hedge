@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { constants, existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -65,7 +65,7 @@ export async function saveAnswers(dir: string, answers: Partial<ProfileFile>, op
   const current = withPicksOn((await readJson(path)) ?? { schema: 1, migrations: [picksTurnOn] });
   if (current.schema !== 1) throw new ProfileError(`${path}: unknown schema ${String(current.schema)}`);
   const settings = { ...(current.settings as Record<string, unknown> | undefined), ...answers.settings };
-  await writeFile(path, JSON.stringify(withNewPicksOn({ ...current, ...answers, settings, schema: 1 }, current.packs), null, 2) + "\n");
+  await writeOwnFile(path, JSON.stringify(withNewPicksOn({ ...current, ...answers, settings, schema: 1 }, current.packs), null, 2) + "\n");
   const added = await run(dir, "git", "add", "--", name);
   if (!added.ok) throw new ProfileError(`${dir}: could not stage ${name}: ${added.stderr}`);
   const changed = await run(dir, "git", "diff", "--cached", "--quiet", "--", name);
@@ -76,6 +76,13 @@ export async function saveAnswers(dir: string, answers: Partial<ProfileFile>, op
   }
   if (options.push) await pushProfile(dir);
   return changed.code === 1;
+}
+
+/** Writes the profile file itself, never what a symbolic link in its place points at. */
+async function writeOwnFile(path: string, content: string) {
+  await writeFile(path, content, { flag: constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW }).catch((error: NodeJS.ErrnoException) => {
+    throw error.code === "ELOOP" ? new ProfileError(`${path} is a symbolic link, so Hedge does not write your answers into it. Make it a file of its own, then try again.`) : error;
+  });
 }
 
 export function hubHolder(profile: Pick<ProfileFile, "hub" | "packs" | "settings">) {

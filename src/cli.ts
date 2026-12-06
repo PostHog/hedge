@@ -44,7 +44,8 @@ const usage = `Hedge: one setup for T3 Code, agents, and your workflows
 
   hedge setup [--preset <id>] [--add <pack>]... [--remove <pack>]...
               [--workflows <id=on|off,...>] [--set <pack.key=value>]...
-              [--plan <claude|codex|both>] [--non-interactive | --chat]
+              [--plan <claude|codex|both>] [--name <name of this Mac>]
+              [--non-interactive | --chat]
                      Answer a few questions and set up this machine
   hedge apply [--profile <dir>] [--adopt <path>]... [--adopt-from <name>]... [--skip <pack>/<step>]... [--dry-run]
                      Put your profile's packs onto this machine

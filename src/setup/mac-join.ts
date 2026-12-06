@@ -1,0 +1,143 @@
+import { basename, join } from "node:path";
+import { fetchKeyCommand, keyHelper } from "../adapters/provider-config/proxy-route.ts";
+import { noForwards, onHost } from "../hub/ssh.ts";
+import { profileFile } from "../legacy.ts";
+import type { AiPlan, KnownMachine, ProfileFile } from "../pack/types.ts";
+import { isMacMember, loadProfile, saveAnswers } from "../profile/profile.ts";
+import type { Machine } from "./commands.ts";
+import { tellHub } from "./devbox.ts";
+import { privateOrigin, pushAnswers, saveTarget } from "./profile.ts";
+import type { Step } from "./runner.ts";
+import type { Terminal } from "./terminal.ts";
+
+export type Members = Pick<ProfileFile, "hub" | "devboxes" | "systems">;
+
+export type Joiner = Pick<KnownMachine, "os" | "role" | "name">;
+
+export type JoinContext = {
+  terminal: Terminal;
+  machine: Machine;
+  hub: string;
+  verified(): Promise<void>;
+  self(): Joiner;
+  named(name: string): Promise<void>;
+  profileDir(): string | undefined;
+  servesModels(): boolean;
+};
+
+export const joinId = "join-hub";
+export const keyId = "hub-proxy-key";
+export const tookId = "hub-took";
+
+/** The step id of joining this hub, so a profile that moves to another hub joins that one again. */
+export const joinedId = (hub: string) => `${joinId}:${hub}`;
+
+const hubAnswerLimitMs = 2 * 60_000;
+const keyLimitMs = 2 * 60_000;
+const ownName = "Give this Mac its own name with hedge setup --name <name>, such as your-name-mac, then run it again.";
+
+/** The hub this Mac joins: the profile's hub, unless this machine is not a Mac or is that hub, as hedge hub here saved. */
+export function hubToJoin(members: Members | undefined, self: Joiner): string | undefined {
+  const hub = members?.hub;
+  if (!hub || self.os !== "darwin" || (self.role === "hub" && self.name === hub)) return undefined;
+  return hub;
+}
+
+export function nameProblem(members: Members, name: string | undefined): string | undefined {
+  if (!name) return `Hedge cannot tell this Mac's name from its host name. ${ownName}`;
+  if (name === members.hub) return `${name} is the name of your hub, so this Mac cannot join under it. When this Mac is your hub, run hedge apply here, which saves its hub role, then run hedge setup again. Otherwise: ${ownName}`;
+  const linux = members.systems?.[name] === "linux" || (Boolean(members.devboxes?.includes(name)) && members.systems?.[name] !== "darwin");
+  if (linux) return `${name} is a Linux machine in your profile, and Hedge leaves it as it is. ${ownName}`;
+  return undefined;
+}
+
+export function joinStep(context: JoinContext): Step {
+  const { terminal, machine, hub } = context;
+  return {
+    id: joinedId(hub),
+    title: "Join your hub",
+    minutes: 1,
+    kind: "auto",
+    async run() {
+      const dir = context.profileDir();
+      if (!dir) throw new Error("no profile to join the hub with yet");
+      const profile = await loadProfile(dir);
+      const name = context.self().name;
+      const problem = nameProblem(profile, name);
+      if (problem || !name) throw new Error(problem);
+      await context.verified();
+      await privateOrigin(machine, dir);
+      const target = await saveTarget(machine, dir);
+      if (!isMacMember((await published(machine, dir)) ?? {}, name)) {
+        const committed = await saveAnswers(dir, { devboxes: [...(profile.devboxes ?? []).filter((member) => member !== name), name], systems: { ...profile.systems, [name]: "darwin" } });
+        await pushAnswers(machine, dir, target, committed);
+      }
+      await context.named(name);
+      terminal.print(`  ✓ This Mac, ${name}, is a member beside your hub, ${hub}, in your profile`);
+      if (context.servesModels()) terminal.print("  ✓ Claude Code and Codex here use the hub's model proxy, so setup gets the hub's key for them after hedge apply, and asks for no Claude or ChatGPT sign-in on this Mac");
+    },
+  };
+}
+
+/** The profile on origin's branch, which every other machine reads; undefined before its first push. */
+async function published(machine: Machine, dir: string): Promise<Members | undefined> {
+  const shown = await machine.exec(["git", "-C", dir, "show", `@{upstream}:${basename(profileFile(dir))}`]);
+  if (shown.code !== 0) return undefined;
+  try {
+    return JSON.parse(shown.stdout) as Members;
+  } catch {
+    return undefined;
+  }
+}
+
+export function tookStep(context: Pick<JoinContext, "terminal" | "machine" | "hub"> & { name: string; later: boolean }): Step {
+  const { terminal, machine, hub, name } = context;
+  return {
+    id: tookId,
+    title: "Have the hub take this Mac",
+    minutes: 2,
+    kind: "auto",
+    ...(context.later ? { later: true as const } : {}),
+    async run() {
+      if (await tellHub({ machine, terminal }, hub, name, "it lists this Mac beside it now")) return;
+      throw new Error(`the hub, ${hub}, has not taken this Mac yet. Run hedge setup again to ask it once more.`);
+    },
+  };
+}
+
+export async function reachHub(machine: Machine, hub: string) {
+  const answer = await machine.exec(onHost(hub, ["hub", "status"], noForwards), { timeoutMs: hubAnswerLimitMs });
+  if (answer.code === 255) throw new Error(`this Mac cannot reach your hub, ${hub}, over SSH, so setup stops here. Make ssh ${hub} work here, such as with a Host ${hub} entry in ~/.ssh/config, then run hedge setup again.`);
+  const lines = answer.output.split("\n").map((line) => line.trim());
+  if (answer.code !== 0 || !lines.some((line) => /^This machine: .+, the hub\.$/.test(line)) || !lines.includes(`The hub: ${hub}.`)) throw new Error(`ssh ${hub} does not reach the hub of your profile: hedge hub status there does not say it is ${hub}, the hub. Point ssh ${hub} at your hub, then run hedge setup again.`);
+}
+
+const checksOf: Record<AiPlan, string[][]> = { claude: [[]], codex: [["codex"]], both: [[], ["codex"]] };
+
+/** Takes the hub's proxy key over SSH once the tunnel to the hub is up, so the key goes only to the hub's proxy, then checks each agent of the plan reaches it. */
+export function keyStep(context: Pick<JoinContext, "terminal" | "machine" | "hub"> & { engineRoot: string; plan: AiPlan; linked: boolean }): Step {
+  const { terminal, machine, hub } = context;
+  const hedge = (args: string[], input?: string) => machine.exec([join(context.engineRoot, "hedge"), ...args], { timeoutMs: keyLimitMs, ...(input === undefined ? {} : { input }) });
+  const lastLine = (output: string) => output.trim().split("\n").at(-1) || "it gave no reason";
+  return {
+    id: context.linked ? keyId : `${keyId}:unlinked`,
+    title: "Get the hub's model proxy key",
+    minutes: 1,
+    kind: "auto",
+    async run() {
+      if (!context.linked) throw new Error("Hub links is off, so this Mac keeps no tunnel to the hub, and Claude Code and Codex here, which use only the hub's model proxy, stop. Turn Hub links on with hedge packs --workflows linked-hub=on, then run hedge setup again.");
+      const tunnel = await hedge(["hub-tunnel", "doctor"]);
+      if (tunnel.code !== 0) throw new Error(`the tunnel to your hub, ${hub}, is not up, so this Mac does not send for the hub's model proxy key yet: ${lastLine(tunnel.output)}. Run hedge hub-tunnel doctor here to see why, then run hedge setup again.`);
+      const fetched = await machine.exec(["ssh", ...noForwards, "-o", "BatchMode=yes", "-o", "ForwardAgent=no", hub, keyHelper], { timeoutMs: keyLimitMs });
+      if (fetched.code !== 0) throw new Error(`this Mac could not read the model proxy key from your hub, ${hub}, over SSH. Run ${fetchKeyCommand(hub)} here, then run hedge setup again.`);
+      const connected = await hedge(["cli-proxy", "connect"], fetched.stdout);
+      if (connected.code !== 0) throw new Error(`hedge cli-proxy connect did not take the hub's key: ${lastLine(connected.output)}. Run ${fetchKeyCommand(hub)} here, then run hedge setup again.`);
+      for (const agent of checksOf[context.plan]) {
+        const reached = await hedge(["cli-proxy", "check", ...agent]);
+        if (reached.code !== 0) throw new Error(`${lastLine(reached.output)} Then run hedge setup again.`);
+      }
+      const agents = { claude: "Claude Code here reaches", codex: "Codex here reaches", both: "Claude Code and Codex here reach" }[context.plan];
+      terminal.print(`  ✓ This Mac holds the model proxy key of your hub, ${hub}, and ${agents} the hub's model proxy`);
+    },
+  };
+}

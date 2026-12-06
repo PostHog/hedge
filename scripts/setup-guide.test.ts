@@ -10,7 +10,7 @@ import { profilePath } from "../src/setup/profile.ts";
 import { devboxesOf } from "../packs/hub/lib/machine.ts";
 import { legacyPaths } from "../src/legacy.ts";
 import { cliFixtures } from "../src/testing/cli.ts";
-import { fakeMachine, hedgeSetup, pushedAnswers, repoTopics, savedAnswers, scripted } from "../src/setup/testing.ts";
+import { clientSettings, existingHub, fakeMachine, hedgeSetup, profileWithHub, pushedAnswers, repoTopics, savedAnswers, scripted, setupOnMac, t3Weights } from "../src/setup/testing.ts";
 import { isolateGit, spawnGit, tempDirs } from "../src/testing/git.ts";
 import { fakeCoder } from "../src/testing/coder.ts";
 import { needsHubPacks } from "../src/setup/defaults.ts";
@@ -950,6 +950,21 @@ describe("the Mac path of the agent setup guide", () => {
     const asked = macSetupArgs().replace("<id>", "everyday").replace("<claude|codex|both>", "claude").split(" ");
     const rerun = await hedgeSetup(home, asked.filter((arg, index) => !leftOut.includes(arg) && !leftOut.includes(asked[index - 1]!)), [], fakeMachine(home), undefined, 0, "darwin");
     expect({ code: rerun.code, prompts: rerun.prompts, packs: savedAnswers(home).packs, plan: savedAnswers(home).plan }).toEqual({ code: 0, prompts: [], packs: ["pull-requests"], plan: "codex" });
+  });
+
+  test("on a Mac whose profile names a hub, Mac 5's command without what Mac 1 leaves out asks nothing, lists the Mac beside the hub, and leaves T3 Code's thread weights alone", async () => {
+    const check = words(macStep("Mac 1. Check this Mac"));
+    const section = words(macStep("Mac beside the hub"));
+    expect(check).toContain("When the profile names a hub, they use Hedge today, and this Mac joins that hub: follow [Mac beside the hub](#mac-beside-the-hub) in Mac 5.");
+    expect(section).toContain("Run the same command again with `--name <name>` added.");
+    expect(section).toContain("When setup is done, run `hedge doctor` here");
+    const leftOut = [...(check.match(/in Mac 5 leave out ([^.:]+)/)?.[1] ?? "").matchAll(/`(--[a-z-]+)`/g)].map((match) => match[1]!);
+    const asked = macSetupArgs().replace("<id>", "everyday").replace("<claude|codex|both>", "claude").split(" ");
+    const home = await profileWithHub(temp.make("home-"));
+
+    const result = await setupOnMac(home, asked.filter((arg, index) => !leftOut.includes(arg) && !leftOut.includes(asked[index - 1]!)));
+
+    expect({ code: result.code, prompts: result.prompts, hubUpdated: result.hubUpdated, systems: (await pushedAnswers(home)).systems, weights: readFileSync(clientSettings(home), "utf8") }).toEqual({ code: 0, prompts: [], hubUpdated: [existingHub], systems: { "nora-mac": "darwin" }, weights: t3Weights });
   });
 
   test("follows Mac 1's profile lookup into Mac 4 on a new Mac: a found profile gets setup without what Mac 1 leaves out and keeps its packs and AI plan, and none found gets the picks", async () => {
