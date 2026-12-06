@@ -822,8 +822,10 @@ step 1).
      read-only. `packs/security/SETUP.md`
 
    Start from this command, add `--add <pack>` for each other pack they
-   picked, and change or add the flags their notes name. With picks from the
-   page, leave out `--add hub` when the line does not name `hub`:
+   picked, and change or add the flags their notes name. When the Coder pack
+   is on, also add `--set hub.coderUrl=<coder address>`, with the address
+   from step 1. With picks from the page, leave out `--add hub` when the line
+   does not name `hub`:
 
    ```sh
    ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge packs --add hub --workflows mcp-gateway=off'

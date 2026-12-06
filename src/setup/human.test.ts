@@ -215,6 +215,19 @@ describe("hedge setup sign-ins", () => {
     expect((await hedgeSetup(laterHome, args, [], fakeMachine(laterHome, { github: 1 }, { org: true }), teamSource({}, requiring))).code).toBe(2);
     await hedgeSetup(laterHome, args, [], fakeMachine(laterHome, { coder: 1 }, { org: true }), teamSource({}, requiring));
     expect(savedAnswers(laterHome).packs).toEqual(["pull-requests", "coder", "posthog"]);
+
+    const optedOut = temp.make("home-");
+    const without = [...args, "--remove", "posthog"];
+    await hedgeSetup(optedOut, without, [], fakeMachine(optedOut, { github: 1 }, { org: true }), teamSource({}, requiring));
+    await hedgeSetup(optedOut, without, [], fakeMachine(optedOut, { coder: 1 }, { org: true }), teamSource({}, requiring));
+    expect(savedAnswers(optedOut).packs).toEqual(["pull-requests"]);
+  });
+
+  test("a team pack that requires itself stops setup with the cycle named", async () => {
+    const home = temp.make("home-");
+    const result = await hedgeSetup(home, ["--plan", "claude"], ["", "", ""], fakeMachine(home, { coder: 1 }, { org: true }), teamSource({}, { ...teamPack, requires: ["posthog"] }));
+    expect(result.output).not.toContain("Maximum call stack");
+    expect(result.output).toContain("cycle through posthog");
   });
 
   test("a run without a person that picked packs before the GitHub sign-in still ticks the team pack the sign-in finds", async () => {

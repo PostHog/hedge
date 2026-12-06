@@ -1,6 +1,7 @@
 import { packAliases, packNamed, packsNamed } from "../pack/aliases.ts";
 import type { AiPlan, AvailableSource, LoadedPack, PackManifest, PackSetting, Preset, ProfileFile, SettingValue } from "../pack/types.ts";
 import { keptWorkflows, workflowDefaults } from "../profile/profile.ts";
+import { carriedPacks } from "../reconciler/resolve.ts";
 import { settingText } from "../pack/entries.ts";
 import { FlagError, hasPicks, parseSettingValue, type SetupFlags } from "./flags.ts";
 import type { Step, StepOutcome } from "./runner.ts";
@@ -89,8 +90,8 @@ export function settingSteps(context: QuestionContext, asked: PackSetting[]): St
 
 const presetWorkflows = (preset: Preset | undefined, saved: Draft) => ({ ...preset?.workflows, ...saved.workflows });
 
-function presetPacks(preset: Preset, catalog: Catalog) {
-  return [...new Set([...preset.packs, ...catalog.teamPacks])];
+function presetPacks(preset: Preset, catalog: Catalog, removed: string[]) {
+  return [...new Set([...preset.packs, ...teamPicks(catalog.teamPacks, catalog, removed)])];
 }
 
 export const catalogAliases = (catalog: Pick<Catalog, "packs">) => packAliases(catalog.packs.map((pack) => pack.manifest));
@@ -120,32 +121,36 @@ export function picksFrom(flags: SetupFlags, catalog: Catalog, saved: Draft = {}
     if (name === "base") throw new FlagError("the base pack is always on");
     if (!names.has(name)) throw new FlagError(`no pack named ${name}. Packs: ${[...names].join(", ")}`);
   }
-  const packs = changedPacks(kept ? saved.packs! : presetPacks(preset, catalog), flags.add, flags.remove);
-  const [unmet] = unmetNeeds(packs, catalog);
-  if (unmet) throw new FlagError(`${title(unmet.pack, catalog.packs)} needs ${unmet.needs.map((name) => title(name, catalog.packs)).join(", ")}. Add ${unmet.needs.join(", ")}, or remove ${unmet.pack}.`);
+  const packs = changedPacks(kept ? saved.packs! : presetPacks(preset, catalog, flags.remove), flags.add, flags.remove);
   const manifests = catalog.packs.map((pack) => pack.manifest);
   const known = workflowDefaults(manifests);
   for (const id of Object.keys(flags.workflows)) if (!Object.hasOwn(known, id) && !laterWorkflow(catalog)) throw new FlagError(`--workflows: no workflow named ${id}`);
-  return { packs, workflows: keptWorkflows(saved.workflows ?? {}, { ...presetWorkflows(kept ? undefined : preset, saved), ...flags.workflows }, manifests) };
+  const workflows = keptWorkflows(saved.workflows ?? {}, { ...presetWorkflows(kept ? undefined : preset, saved), ...flags.workflows }, manifests);
+  const [unmet] = unmetNeeds(packs, workflows, catalog);
+  if (unmet) throw new FlagError(`${title(unmet.pack, catalog.packs)} needs ${unmet.needs.map((name) => title(name, catalog.packs)).join(", ")}. Add ${unmet.needs.join(", ")}, or remove ${unmet.pack}.`);
+  return { packs, workflows };
 }
 
-export function withRequired(names: string[], catalog: Pick<Catalog, "packs">): string[] {
+export function teamPicks(names: string[], catalog: Pick<Catalog, "packs">, removed: string[]): string[] {
   const aliases = catalogAliases(catalog);
   const found = new Set<string>();
+  const seen = new Set<string>();
   const add = (name: string) => {
-    if (name === "base" || found.has(name)) return;
+    if (name === "base" || seen.has(name)) return;
+    seen.add(name);
     for (const required of catalog.packs.find((pack) => pack.manifest.name === packNamed(aliases, name))?.manifest.requires ?? []) add(required);
     found.add(name);
   };
-  names.forEach(add);
-  return [...found];
+  names.filter((name) => !removed.includes(name)).forEach(add);
+  return [...found].filter((name) => !removed.includes(name));
 }
 
 /** Picked packs whose required packs are not picked. */
-export function unmetNeeds(listed: string[], catalog: Pick<Catalog, "packs">) {
+export function unmetNeeds(listed: string[], workflows: Record<string, boolean>, catalog: Pick<Catalog, "packs">) {
   const aliases = catalogAliases(catalog);
   const packs = packsNamed(aliases, listed);
-  const has = (name: string) => listed.includes(name) || listed.includes(packNamed(aliases, name));
+  const carried = carriedPacks({ packs: listed, workflows }, packs).map((item) => item.pack);
+  const has = (name: string) => [...listed, ...carried].some((item) => item === name || item === packNamed(aliases, name));
   return catalog.packs
     .map((pack) => pack.manifest)
     .filter((manifest) => packs.includes(manifest.name))
@@ -183,10 +188,10 @@ async function askPacks(context: QuestionContext): Promise<StepOutcome> {
     if (reply === "keep") return context.answer(picked).then(() => show(picked));
   }
   const presets = [...catalog.presets].sort((left, right) => Number(right.id === defaultPreset) - Number(left.id === defaultPreset));
-  const lines = [...presets.map((preset) => `${preset.name}  ${packList(presetPacks(preset, catalog), catalog)}`), "One by one"];
+  const lines = [...presets.map((preset) => `${preset.name}  ${packList(presetPacks(preset, catalog, []), catalog)}`), "One by one"];
   const fallback = presets.findIndex((preset) => preset.id === defaultPreset);
   const index = await chooseFrom(terminal, lines, fallback, presets[fallback]!.name);
-  const chosen = index < presets.length ? { packs: presetPacks(presets[index]!, catalog), workflows: keptWorkflows(draft.workflows ?? {}, presetWorkflows(presets[index], draft), catalog.packs.map((pack) => pack.manifest)) } : { packs: await oneByOne(terminal, catalog, picked.packs), workflows: picked.workflows };
+  const chosen = index < presets.length ? { packs: presetPacks(presets[index]!, catalog, []), workflows: keptWorkflows(draft.workflows ?? {}, presetWorkflows(presets[index], draft), catalog.packs.map((pack) => pack.manifest)) } : { packs: await oneByOne(terminal, catalog, picked.packs), workflows: picked.workflows };
   await context.answer(chosen);
   show(chosen);
 }
@@ -199,7 +204,7 @@ async function oneByOne(terminal: Terminal, catalog: Catalog, current: string[])
     terminal.print(`  ${packTitle(manifest)}: ${manifest.summary}`);
     if (await yesNo(terminal, "  Turn it on?", listed.length > 0)) packs.push(...(listed.length ? listed : [manifest.name]));
   }
-  for (const unmet of unmetNeeds(packs, catalog)) {
+  for (const unmet of unmetNeeds(packs, {}, catalog)) {
     terminal.print(`  ${title(unmet.pack, catalog.packs)} needs ${unmet.needs.map((name) => title(name, catalog.packs)).join(", ")}, so ${unmet.needs.length === 1 ? "it is" : "they are"} on too.`);
     packs.push(...unmet.needs.filter((name) => !packs.includes(name)));
   }

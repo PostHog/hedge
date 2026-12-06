@@ -79,7 +79,8 @@ export function toggleStart(data: PromptData, start: Start, name: string): Start
 const requiredBy = (data: PromptData, names: string[]) => names.flatMap((name) => [...(data.packs.find((pack) => pack.name === name)?.requires ?? []), name]);
 
 export function setupSplit(data: PromptData, start: Start) {
-  return { first: inPageOrder(data, [...startPacksOn(data, start), ...requiredBy(data, data.teamPacks)]), later: inPageOrder(data, data.hubStartPacks) };
+  const later = inPageOrder(data, data.hubStartPacks);
+  return { first: inPageOrder(data, [...startPacksOn(data, start), ...requiredBy(data, data.teamPacks)]).filter((name) => !later.includes(name)), later };
 }
 
 export function startPrompt(data: PromptData, start: Start) {

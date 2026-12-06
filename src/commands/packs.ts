@@ -27,9 +27,9 @@ export async function packsCommand(args: string[], context: ChangeContext): Prom
 
   const packs = changedPacks(context.profile.packs, flags.add, flags.remove);
   const listed = (list: string[], name: string) => list.some((item) => (aliases.get(item)?.pack ?? item) === name);
-  const [unmet] = unmetNeeds(packs, { packs: context.packs });
-  if (unmet) throw new FlagError(`${title(unmet.pack, context.packs)} needs ${unmet.needs.map((name) => title(name, context.packs)).join(", ")}. Add ${unmet.needs.join(", ")}, or remove ${unmet.pack}.`);
   const workflows = keptWorkflows(context.profile.workflows, flags.workflows, known);
+  const [unmet] = unmetNeeds(packs, workflows, { packs: context.packs });
+  if (unmet) throw new FlagError(`${title(unmet.pack, context.packs)} needs ${unmet.needs.map((name) => title(name, context.packs)).join(", ")}. Add ${unmet.needs.join(", ")}, or remove ${unmet.pack}.`);
   for (const manifest of known) {
     for (const workflow of manifest.workflows ?? []) {
       if (!workflow.risk) continue;

@@ -154,6 +154,22 @@ describe("hedge packs", () => {
     expect((await pushed()).packs).toEqual(["pull-requests", "orchestration"]);
   });
 
+  test("changes a stored profile that lists the posthog team pack without the Coder pack its new version requires", async () => {
+    const { home, pushed } = await machineWithProfile();
+    const source = join(home, ".local/share/hedge/sources/team");
+    await cachedCheckout(source, { name: "team", repo: "team/packs", ref: "main" });
+    mkdirSync(join(source, "packs/posthog"), { recursive: true });
+    writeFileSync(join(source, "packs/posthog/pack.json"), JSON.stringify({ schema: 1, name: "posthog", summary: "Team tools.", requires: ["coder"] }));
+    const dir = join(home, "profile");
+    const file = JSON.parse(readFileSync(join(dir, "hedge.json"), "utf8")) as ProfileFile;
+    writeFileSync(join(dir, "hedge.json"), JSON.stringify({ ...file, sources: [...file.sources, { name: "team", repo: "team/packs", ref: "main" }], packs: [...file.packs, "posthog"] }, null, 2) + "\n");
+    await spawnGit(dir, "commit", "-q", "-am", "Team");
+    await spawnGit(dir, "push", "-q");
+    const result = await hedge(home, ["packs", "--add", "communication"]);
+    expect([result.code, result.output.split("\n")[0]]).toEqual([0, expect.not.stringContaining("needs")]);
+    expect((await pushed()).packs).toEqual(["pull-requests", "posthog", "communication"]);
+  });
+
   test("a change that does not apply here stays saved, and says how to finish", async () => {
     const { home, pushed } = await machineWithProfile();
     const result = await hedge(home, ["packs", "--add", "communication"], 1);

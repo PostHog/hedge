@@ -46,7 +46,7 @@ export function panelDays(env: Env): number | undefined {
 }
 
 export function readBoxSettings(env: Env): BoxSettings {
-  if (optionalStringSetting("hub.boxTemplate", env) === undefined) throw new Error(boxesTurnedOn(env) ? "Boxes is on, but not ready here. It needs a team pack that brings Coder, and its settings answered: hedge apply names each unanswered setting." : "Boxes is off. To use boxes, or to release boxes that still run, turn it on with hedge packs --workflows boxes=on, then run hedge apply.");
+  if (optionalStringSetting("hub.boxTemplate", env) === undefined) throw new Error(boxesTurnedOn(env) ? "Boxes is on, but not ready here. It needs the Coder pack, and its settings answered: hedge apply names each unanswered setting." : "Boxes is off. To use boxes, or to release boxes that still run, turn it on with hedge packs --workflows boxes=on, then run hedge apply.");
   const warmCommand = optionalStringSetting("hub.boxWarmCommand", env);
   const httpsHost = optionalStringSetting("hub.httpsHost", env);
   return {

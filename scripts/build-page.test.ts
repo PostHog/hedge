@@ -526,6 +526,8 @@ describe("the site build", () => {
     const teamData = await pageData({ audience: "posthog", team: [teamPack({ title: "PostHog", requires: ["coder"] })] });
     expect(startPrompt(teamData, firstStart)).toContain("- Packs on the first setup: pull-requests, orchestration, communication, memory, coder, posthog\n");
     expect(startPrompt(teamData, { off: teamData.startPacks })).toContain("- Packs on the first setup: coder, posthog\n");
+    const withHub = await pageData({ audience: "posthog", team: [teamPack({ title: "PostHog", requires: ["coder", "hub"] })] });
+    expect(startPrompt(withHub, { off: withHub.startPacks })).toContain("- Packs on the first setup: coder, posthog\n- Packs once the hub runs: hub");
   });
 
   test("a team pack that requires recovery, the Hub pack's old name, is left out with recovery when no hub is named", async () => {
@@ -562,11 +564,13 @@ describe("the site build", () => {
   });
 
   test("the public build shows Boxes on the Hub pack's page as needing the Coder pack, and the Coder settings on the Coder pack's page", () => {
-    const pack = (name: string) => data.packs.find((item) => item.name === name)!;
-    expect(pack("hub").workflows.map((workflow) => `${workflow.id}: ${workflow.needs.join(", ")}`)).toEqual(["boxes: coder", "disk-watch: ", "linked-hub: ", "own-account-balancing: ", "proxy-panel: ", "provider-recovery: "]);
-    expect(pack("coder").workflows.map((workflow) => `${workflow.id}: ${workflow.needs.join(", ")}`)).toEqual(["devbox-tokens: hub"]);
-    expect(pack("coder").settings.map((setting) => setting.key)).toEqual(["hub.coderUrl", "hub.boxTemplate"]);
-    expect(data.needLabels.coder).toBe("Coder");
+    const hubPage = visibleText(page("packs/hub/index.html"));
+    const coderPage = visibleText(page("packs/coder/index.html"));
+    expect(hubPage).toContain("Boxes Off until you turn it on Needs Coder");
+    expect(hubPage).not.toContain("hub.coderUrl");
+    expect(coderPage).toContain("Devbox Coder tokens On with the pack Needs the Hub pack");
+    expect(coderPage).toContain("2 settings that your agent asks about hub.coderUrl What is the address of your Coder deployment");
+    expect(coderPage).toContain("hub.boxTemplate Which Coder template do new boxes start from?");
   });
 
   test("the README's overview picture says in its alt text what the picture's own description says", () => {

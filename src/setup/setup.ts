@@ -6,7 +6,7 @@ import { asDevbox, divergedFromOrigin, loadMachine, loadProfile, saveMachine, th
 import { resolve } from "../reconciler/resolve.ts";
 import { defaultPlan, defaultSources, engineRepo, makesOwnDevbox } from "./defaults.ts";
 import { FlagError, hasPicks, parseSetupFlags, type SetupFlags } from "./flags.ts";
-import { answered, packList, packsStep, picksFrom, title, plansStep, settingSteps, settingsFrom, skippable, waitsForTeams, withRequired, type Catalog, type Draft, type QuestionContext } from "./questions.ts";
+import { answered, packList, packsStep, picksFrom, title, plansStep, settingSteps, settingsFrom, skippable, waitsForTeams, teamPicks, type Catalog, type Draft, type QuestionContext } from "./questions.ts";
 import { realMachine, type Machine } from "./commands.ts";
 import { humanStep, optionalStep, packSignIn, type HumanContext, type SignIn } from "./human.ts";
 import { devboxQuestion, devboxSteps, hubSteps, overSsh, profileForBox, type DevboxContext } from "./devbox.ts";
@@ -111,7 +111,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
         continue;
       }
       catalog.add(fetched);
-      const ticked = withRequired(fetched.packs.map((pack) => pack.manifest.name), catalog).filter((name) => !flags.remove.includes(name));
+      const ticked = teamPicks(fetched.packs.map((pack) => pack.manifest.name), catalog, flags.remove);
       const picked = progress.draft.packs ? { packs: [...new Set([...progress.draft.packs, ...ticked])] } : {};
       await context.answer({ sources: [...(progress.draft.sources ?? defaultSources), ref], ...picked });
       terminal.print(`  ✓ You are in the ${ref.repo.split("/")[0]} org, so the ${packList(fetched.packs.map((pack) => pack.manifest.name), catalog)} pack is ticked`);
@@ -380,7 +380,7 @@ export async function loadCatalog(engineRoot: string, team: SourceRef[], home: s
     add(source) {
       catalog.sources.push(source);
       catalog.packs.push(...source.packs);
-      catalog.teamPacks.push(...withRequired(source.packs.map((pack) => pack.manifest.name), catalog));
+      catalog.teamPacks.push(...source.packs.map((pack) => pack.manifest.name));
     },
   };
   for (const ref of team) {

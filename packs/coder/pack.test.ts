@@ -80,13 +80,15 @@ describe("the Coder pack", () => {
     }
   });
 
-  test("takes the box template default of a team pack that requires it, until the profile sets one", () => {
-    const team = teamSource({ requires: ["coder"], settingPrefixes: ["hub"], settings: [{ key: "hub.boxTemplate", question: "Which Coder template do new boxes start from?", type: "string", default: "team-linux" }] });
-    const template = (settings: Record<string, string>) => resolveEngine([...sources, team], { packs: ["hub", "posthog"], workflows: { boxes: true }, settings }, hub).settings["hub.boxTemplate"];
+  test("takes the box template default of the posthog team pack, before and after it requires Coder, until the profile sets one", () => {
+    const template = { key: "hub.boxTemplate", question: "Which Coder template do new boxes start from?", type: "string" as const, default: "team-linux" };
     const { "hub.boxTemplate": _, ...unset } = answers;
-    expect(template(unset)).toBe("team-linux");
-    expect(template(answers)).toBe("linux");
-    expect(resolveEngine([...sources, team], { packs: ["hub", "posthog"], workflows: { boxes: true }, settings: unset }, hub).unanswered).toEqual([]);
+    for (const team of [teamSource({ settingPrefixes: ["hub"], settings: [template] }), teamSource({ requires: ["coder"], settingPrefixes: ["hub"], settings: [template] })]) {
+      const resolved = (settings: Record<string, string>) => resolveEngine([...sources, team], { packs: ["hub", "posthog"], workflows: { boxes: true }, settings }, hub);
+      expect(resolved(unset).settings["hub.boxTemplate"]).toBe("team-linux");
+      expect(resolved(unset).unanswered).toEqual([]);
+      expect(resolved(answers).settings["hub.boxTemplate"]).toBe("linux");
+    }
   });
 
   test("hedge doctor on the hub names the fix when Coder rejects the hub's Coder session", async () => {
