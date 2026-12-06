@@ -47,12 +47,17 @@ const boxOf = (html: string) => html.match(/<section class="box">[\s\S]*?<\/sect
 const stepOf = (html: string, id: string) => html.match(new RegExp(`<li class="step" id="${id}">[\\s\\S]*?</li>\\s*(?=<li class="step"|</ol>)`))![0];
 const heroOf = (html: string) => html.match(/<section\b[^>]* id="start"[^>]*>[\s\S]*?<\/section>/)![0];
 const labelled = (html: string, tag: string, label: string) => html.match(new RegExp(`<${tag}\\b[^>]*aria-label="${label}"[^>]*>[\\s\\S]*?</${tag}>`))![0];
+const siteOrigin = "https://site.test";
 const linksOf = (path: string, html: string) =>
   [...html.matchAll(/<a\b[^>]*\shref="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g)].map((match) => {
-    const [link, hash = ""] = unescaped(match[1]!).split("#");
-    const target = posix.join(posix.dirname(path), link!).replace(/^\.\/?$|^\.\//, "");
-    return [visibleText(match[2]!).trim(), `${target === "" || target.endsWith("/") ? `${target}index.html` : target}${hash ? `#${hash}` : ""}`];
+    const url = new URL(unescaped(match[1]!), `${siteOrigin}/${path}`);
+    const file = url.pathname.slice(1);
+    return [visibleText(match[2]!).trim(), url.origin === siteOrigin ? `${file === "" || file.endsWith("/") ? `${file}index.html` : file}${url.hash}` : url.href];
   });
+const opensDetails = (target: string) => {
+  const at = target.indexOf("#");
+  return new RegExp(`<details\\b[^>]*\\sid="${target.slice(at + 1)}"`).test(page(target.slice(0, at)));
+};
 
 function localTargets(path: string, html: string) {
   const links = [...html.matchAll(/\s(?:href|src|srcset)="([^"]*)"/g)].map((match) => unescaped(match[1]!));
@@ -90,8 +95,9 @@ describe("the site build", () => {
   test("the first screen says Turn Claude Code and Codex into a team that ships., with one line, Get started to the start route and Browse the packs, and the #start anchor of the landing page lands on it", () => {
     const hero = heroOf(page("index.html"));
     expect(visibleText(hero.match(/<h1[\s\S]*?<\/h1>/)![0]).trim()).toBe("Turn Claude Code and Codex into a team that ships.");
-    expect(visibleText(hero.match(/<h1[\s\S]*?<\/h1>/)![0].match(/<mark>([\s\S]*?)<\/mark>/)![1]!).trim()).toBe("a team that ships.");
-    expect(visibleText(hero.slice(hero.indexOf("</h1>"), hero.indexOf("<figure"))).trim()).toBe("Every change comes back proven, reviewed by a second model, and ready to merge. Get started Browse the packs");
+    const heading = hero.match(/<h1[\s\S]*?<\/h1>/)![0];
+    expect(visibleText(heading.match(/<mark\b[^>]*>([\s\S]*?)<\/mark>/)![1]!).trim()).toBe("a team that ships.");
+    expect(visibleText(hero.slice(hero.indexOf(heading) + heading.length, hero.indexOf(labelled(hero, "figure", "How a change ships with Hedge")))).trim()).toBe("Every change comes back proven, reviewed by a second model, and ready to merge. Get started Browse the packs");
     expect(linksOf("index.html", hero).filter(([label]) => ["Get started", "Browse the packs"].includes(label))).toEqual([["Get started", "start/index.html"], ["Browse the packs", "packs/index.html"]]);
     expect(page("index.html").match(/ id="start"/g)).toHaveLength(1);
   });
@@ -115,7 +121,7 @@ describe("the site build", () => {
   test("a bar says where Hedge runs, and links your Mac, any Linux VM, and the hub to where each is set up", () => {
     const bar = labelled(heroOf(page("index.html")), "nav", "Runs where you want");
     expect(linksOf("index.html", bar)).toEqual([["Your Mac Start here with one prompt.", "start/index.html"], ["Any Linux VM Agents work while you sleep.", "start/index.html#linux"], ["Always-on hub Links machines, keeps secrets.", "packs/hub/index.html"]]);
-    expect(page("start/index.html")).toContain('<details class="by-hand" id="linux">');
+    expect(opensDetails("start/index.html#linux")).toBe(true);
   });
 
   test("the start route links back to the bar, and an old link to how Hedge grows still lands on it", () => {
@@ -137,8 +143,15 @@ describe("the site build", () => {
     const sentences = (text: string) => visibleText(text).trim().split(/(?<=\.) /);
     const lesson = html.match(/<section[^>]* id="watch"[\s\S]*?<\/section>/)![0];
     expect(sentences(lesson.slice(lesson.indexOf("</h2>"), lesson.indexOf("</header>")))).toEqual(["Watch the first lesson here, or read it as text."]);
-    const cards = [...main.slice(main.indexOf('id="problem-h"')).matchAll(/<h3>([^<]+)<\/h3>([\s\S]*?)<\/li>/g)].map((match) => [match[1], sentences(match[2]!).length]);
-    expect(cards).toEqual([["Every machine needs its own setup", 1], ["Your machines stop matching", 1], ["Agents stop when your Mac sleeps", 1]]);
+    const cards = [...main.slice(main.indexOf('id="problem-h"')).matchAll(/<h3\b[^>]*>([\s\S]*?)<\/h3>([\s\S]*?)<\/li>/g)].map((match) => [visibleText(match[1]!).trim(), sentences(match[2]!)]);
+    expect(cards).toEqual([["Every machine needs its own setup", ["You add rules, skills, hooks, and sign-ins by hand."]], ["Your machines stop matching", ["Your laptop knows a rule that your devbox does not."]], ["Agents stop when your Mac sleeps", ["Work overnight needs a machine that stays on."]]]);
+  });
+
+  test("the labels and bubbles of the shipping loop may wrap, so large text never runs one over the next", () => {
+    const styles = page("index.html").match(/<style>([\s\S]*?)<\/style>/)![1]!;
+    const rules = [...styles.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((match) => /\.(?:loop|beat|beat-name|bubble)\b/.test(match[1]!));
+    expect(rules.length).toBeGreaterThan(3);
+    expect(rules.filter((match) => /white-space:\s*nowrap/.test(match[2]!)).map((match) => match[1]!.trim())).toEqual([]);
   });
 
   test("the landing page plays the first lesson in place, with its poster and English captions, and links its page and all lessons", () => {
@@ -176,7 +189,6 @@ describe("the site build", () => {
     ]);
     expect(stepOf(html, "download")).toContain('href="https://t3.codes"');
     expect(attributesOf(stepOf(html, "how-it-works").match(/<video\b[^>]*>/)![0]).src).toBe("../assets/lessons/tour.mp4");
-    expect(stepOf(html, "how-it-works")).toContain('<a href="../#grow">Where Hedge runs</a>');
     expect(visibleText(stepOf(html, "download"))).toContain("Starting on a Linux VM instead? Install it there with one line");
     expect(stepOf(html, "download")).toContain('<a href="#linux">Install it there with one line</a>');
     expect(visibleText(stepOf(html, "how-it-works"))).toContain("Setup ends with a first prompt: your agent gives it to you in T3 Code, or the terminal of your Linux VM shows it. Start a new thread in a project of yours, and paste it.");
