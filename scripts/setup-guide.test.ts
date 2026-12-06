@@ -1018,22 +1018,65 @@ describe("the Mac path of the agent setup guide", () => {
     expect({ getShInstallsGh: /\bhas gh \|\| mac_gh\b/.test(readFileSync(join(root, "get.sh"), "utf8")), named: /what it adds when missing: [^.]*`gh`/.test(install), byHand: [...install.matchAll(/https?:\/\/[^\s`)]+/g)].some(([url]) => new URL(url).hostname === "cli.github.com") }).toEqual({ getShInstallsGh: true, named: true, byHand: false });
   });
 
-  test("asks what the person wants to learn about, and gives each pick its own titled explainer at a wait", () => {
+  test("asks what the person wants to learn about, and gives each pick an explainer: a titled one while the install runs, and one from hedge explain after it", async () => {
     const question = words(macStep("Mac 2. Ask what they want to learn"));
     const options = question.match(/"What parts of Hedge do you want to learn about\?" with the options (.+?)\. /)![1]!.split(/, and |, /);
     const waits = macStep("Mac: while something runs");
-    const titles = [...waits.matchAll(/^#### ([^:]+): /gm)].map((match) => match[1]!);
-    const order = words(waits).match(/one or two at each wait, in this order: (.+?)\. /)![1]!;
-    expect({ options, order: [...order.matchAll(/\*\*([^*]+)\*\*/g)].map((match) => match[1]) }).toEqual({ options: ["T3 Code", "Hedge", "Your profile", "Packs"], order: ["Hedge", "Packs", "Your profile", "T3 Code"] });
-    expect(titles.toSorted()).toEqual(["Hedge", "Packs", "T3 Code", "Your profile"]);
+    const titled = [...waits.matchAll(/^#### ([^:\n]+): /gm)].map((match) => match[1]!);
+    const formed = [...words(waits).matchAll(/- \*\*([^*]+)\*\*: `(hedge explain [^`]+)`/g)].map((match) => ({ title: match[1]!, command: match[2]! }));
+    expect({ options, titled, formed: formed.map(({ title }) => title) }).toEqual({ options: ["T3 Code", "Hedge", "Your profile", "Packs"], titled: ["Hedge", "T3 Code"], formed: ["Packs", "Your profile", "A pack"] });
+    expect(formed[0]!.command.split(" ").slice(3)).toEqual(macPacks);
+    for (const { command } of formed) {
+      const args = command.replace("<owner>/<repo>", "ada/ada-hedge").replace("<pack>", "memory").split(" ").slice(1);
+      for (const card of [[], ["--card"]]) {
+        const lines: string[] = [];
+        const code = await main([...args, ...card], { home: temp.make("home-"), engineRoot: root, platform: "darwin", env: {}, print: (line) => lines.push(line) });
+        expect([command, card, code, lines.join("\n").startsWith("<!doctype html>")]).toEqual([command, card, 0, card.length > 0]);
+      }
+    }
     for (const number of [3, 5]) expect(words(macStep(macPath().match(new RegExp(`### (Mac ${number}\\. [^\\n]+)`))![1]!))).toContain('"Mac: while something runs"');
   });
 
+  test("writes each explainer card to a new file that html_preview takes, here and from a Linux machine over SSH, and prints its full path", async () => {
+    const show = macStep("Mac: while something runs");
+    const here = blockWith(show, `export PATH="${guidePath}"; `, "hedge explain");
+    const explainBlocks = blocksIn(linuxPath()).filter((block) => block.includes("hedge explain"));
+    expect(explainBlocks).toHaveLength(1);
+    const overSsh = explainBlocks[0]!.trim();
+    const hedgeIn = (home: string) => {
+      mkdirSync(join(home, ".local/bin"), { recursive: true });
+      writeFileSync(join(home, ".local/bin/hedge"), `#!/bin/sh\nexec "${process.execPath}" "${join(root, "src/cli.ts")}" "$@"\n`);
+      chmodSync(join(home, ".local/bin/hedge"), 0o755);
+    };
+    const remote = temp.make("remote-");
+    hedgeIn(remote);
+    const bin = fakeTools({ ssh: `shift; HOME="${remote}" exec sh -c "$*"` });
+    for (const [block, hedgeHere] of [[here, true], [overSsh, false]] as const) {
+      const home = temp.make("home-");
+      if (hedgeHere) hedgeIn(home);
+      const run = async (path = `${bin}:/usr/bin:/bin`) => {
+        const { code, stdout } = await runShell(block.replace("<ssh host>", "box"), { HOME: home, TMPDIR: ".", PATH: path });
+        const file = stdout.trim();
+        return { code, file, card: file.startsWith(`${home}/`) && existsSync(file) ? readFileSync(file, "utf8").slice(0, 15) : "" };
+      };
+      const [first, second] = [await run(), await run()];
+      expect({ first: { ...first, file: "" }, second: { ...second, file: "" }, apart: first.file !== second.file }).toEqual({ first: { code: 0, file: "", card: "<!doctype html>" }, second: { code: 0, file: "", card: "<!doctype html>" }, apart: true });
+      const cards = () => readdirSync(home, { recursive: true }).filter((name) => String(name).endsWith(".html")).length;
+      const before = cards();
+      const failing = await run(`${fakeTools({ mktemp: "exit 1" })}:${bin}:/usr/bin:/bin`);
+      expect({ failed: failing.code !== 0, file: failing.file, written: cards() - before }).toEqual({ failed: true, file: "", written: 0 });
+    }
+    expect(words(linuxPath())).toContain("On this Linux machine, run its command as it is written there.");
+    expect(words(show)).toContain("Then call T3's `html_preview` tool with that path. Then call `html_render` with the same path, the headline of the card as `title`, and the `contentHeight` that `html_preview` returned as `height`.");
+    expect(words(show)).toContain("When you have no such tools, or a call fails, run the same `hedge explain` command without `--card`");
+    expect(words(show)).toContain("When `hedge explain` fails in both forms, tell the person in one line which explainer failed, with the last line of its error, show no more explainers, and go on with setup.");
+  });
+
   test("ends the setup note of every pack setup can turn on with the short explainer that the Mac path's waits name", async () => {
-    const heading = `\n## ${words(macStep("Mac: while something runs")).match(/the section "([^"]+)" at the end of its setup note/)![1]}\n`;
+    const heading = "\n## What this pack does for you\n";
     const explainers = packRows().map(({ name }) => {
       const path = join(root, "packs", name, "SETUP.md");
-      const note = existsSync(path) ? readFileSync(path, "utf8") : "";
+      const note = existsSync(path) ? readFileSync(path, "utf8").replace(/\r\n/g, "\n") : "";
       const text = note.includes(heading) ? note.slice(note.indexOf(heading) + heading.length) : "";
       return { name, sections: note.split(heading).length - 1, last: !text.includes("\n#"), code: text.includes("```"), words: text.split(/\s+/).filter(Boolean).length, design: /\b(modes?|autonomy|standing orders?|brake|arbiter|council|bloat judge)\b/i.test(text) };
     });
@@ -1043,8 +1086,8 @@ describe("the Mac path of the agent setup guide", () => {
   });
 
   test("an explainer promises only what its pack does: a private preview link, a refusal for a risky command only, and the nightly loop only with what its workflow needs", () => {
-    const heading = `\n## ${words(macStep("Mac: while something runs")).match(/the section "([^"]+)" at the end of its setup note/)![1]}\n`;
-    const explainer = (name: string) => words(readFileSync(join(root, "packs", name, "SETUP.md"), "utf8").split(heading)[1]!);
+    const heading = "\n## What this pack does for you\n";
+    const explainer = (name: string) => words(readFileSync(join(root, "packs", name, "SETUP.md"), "utf8").replace(/\r\n/g, "\n").split(heading)[1]!);
     const sentences = (text: string, word: RegExp) => text.split(/(?<=\.) /).filter((line) => word.test(line));
     const each = (lines: string[], claim: RegExp) => lines.length > 0 && lines.every((line) => claim.test(line));
     const loop = JSON.parse(readFileSync(join(root, "packs/pull-requests/pack.json"), "utf8")).workflows.find((workflow: { id: string }) => workflow.id === "quality-loop");
