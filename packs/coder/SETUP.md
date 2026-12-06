@@ -15,8 +15,9 @@ Coder pack; setup then ticks both.
    asks nothing and adds no job.
 2. **Coder address.** With the Hub pack on, setup asks for
    `hub.coderUrl`: the address of their Coder deployment, such as
-   `https://coder.example.com`. Use the address that step 1 read from
-   Coder's `url` file, and pass it with `--set hub.coderUrl=<coder address>`.
+   `https://coder.example.com`. Use the address that `coder whoami` on the
+   hub names, so Hedge on the hub calls the Coder its own sign-in is for,
+   and pass it with `--set hub.coderUrl=<coder address>`.
 3. **Devbox Coder tokens.** This workflow starts on, and runs only on the
    hub. Each night the hub checks its own Coder session, and gives each
    Coder devbox a fresh Coder token when the devbox's token expires within
@@ -41,7 +42,9 @@ Git signs commits with the Coder account's Git key through
 ## What this pack does for you
 
 Your devboxes are Coder workspaces, and Hedge treats them as such. Each
-night the hub gives every devbox a fresh Coder token for Hedge before its
-old one runs out, so Hedge on a devbox you set up a month ago still
-reaches Coder. The `coder` command on the devbox keeps its own sign-in.
+night the hub checks the Coder token Hedge keeps on each Coder devbox, and
+gives the devbox a fresh one when it expires within a week, so Hedge on a
+devbox you set up a month ago still reaches Coder. The `coder` command on
+the devbox keeps its own sign-in, and a node that is not a Coder workspace
+gets no token.
 Other packs turn on what needs Coder, such as previews and boxes.
