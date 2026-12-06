@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { threadRead } from "./lib/thread-read.ts";
+import { threadRead, ThreadTooLong } from "./lib/thread-read.ts";
 import { recordedThread } from "./testing.ts";
 
 const recorded = () => JSON.parse(recordedThread()) as { messages: string; pagination_info: string };
@@ -20,13 +20,14 @@ test("keeps the hash when only names, emails or times change, as when someone re
 
 test("refuses a thread that has more messages than one read returns, instead of saving part of it", () => {
   const paged = JSON.stringify({ ...recorded(), pagination_info: "There are more messages in this thread. To view the next page, use cursor: `cursor-1`\n" });
+  const flagged = JSON.stringify({ ...recorded(), has_more: true });
 
-  expect(() => threadRead(paged)).toThrow("the thread has more than 1000 messages, more than Hedge saves");
+  for (const text of [paged, flagged]) expect(() => threadRead(text)).toThrow(ThreadTooLong);
 });
 
 test("refuses an answer that does not say the thread ends there, such as one without a paging note or with another one", () => {
   const { pagination_info: _, ...unpaged } = recorded();
-  for (const text of [JSON.stringify(unpaged), JSON.stringify({ ...recorded(), pagination_info: "next_cursor: cursor-1", has_more: true })]) {
+  for (const text of [JSON.stringify(unpaged), JSON.stringify({ ...recorded(), pagination_info: "next_cursor: cursor-1" }), JSON.stringify({ ...recorded(), pagination_info: "There are no more messages in this thread, except the next page." })]) {
     expect(() => threadRead(text)).toThrow("Slack answered the thread read in a form Hedge cannot read");
   }
 });

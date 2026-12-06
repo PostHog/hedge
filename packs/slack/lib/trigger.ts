@@ -7,7 +7,7 @@ import { feedbackFor, type Parts } from "./feedback.ts";
 import { ackEmoji, capturedEmoji, capturingEmoji, confirmed, seenOf, withoutSkinTone, type Confirmed, type Mark, type Marked, type MarkedMessage, type Paired } from "./marker.ts";
 import type { RouterWrite } from "./router-source.ts";
 import type { SlackApi } from "./slack.ts";
-import type { ReadThread, ThreadRead } from "./thread-read.ts";
+import { ThreadTooLong, type ReadThread, type ThreadRead } from "./thread-read.ts";
 import { markLifetimeMs } from "../../../slack-router/store.ts";
 
 const day = 86_400_000;
@@ -46,6 +46,7 @@ export type TriggerDeps = {
   paired?: Paired;
   timer?: Timer;
   router?: { write: RouterWrite; readThread: ReadThread };
+  stop?: AbortSignal;
 };
 
 export function triggerOf(event: Record<string, any>, owner: Owner): Trigger | undefined {
@@ -370,6 +371,7 @@ async function saveToContext(trigger: Trigger, key: string, capture: Capture, de
       await feedback.unreact(capturingEmoji);
       return void deps.log(`${key}: ${error.message}, so ${error.gone ? "it saves nothing" : "it waits for the next check of the mark"}`);
     }
+    if (deps.stop?.aborted) return void deps.log(`${key}: the hub stopped while it saved the thread, so it saves it once it starts again`);
     deps.log(`${key}: capture failed: ${(error as Error).message}`);
     updateState(deps.statePath, (state) => void (state.pending[key]?.trigger.mark?.at === trigger.mark?.at && delete state.pending[key]));
     await feedback.unreact(capturingEmoji);
@@ -408,9 +410,9 @@ function shareLine(shared: Shared): Parts {
 
 type Material = { permalink: string; material: string; canvases: string[]; latestTs: string; hash?: string };
 
-async function ownMaterial(channel: string, threadTs: string, deps: TriggerDeps): Promise<Material> {
+async function ownMaterial(channel: string, threadTs: string, deps: TriggerDeps, source?: string): Promise<Material> {
   const messages = await readMessages(deps.slack, channel, threadTs);
-  const permalink = String((await deps.slack("chat.getPermalink", { channel, message_ts: threadTs })).permalink);
+  const permalink = source ?? String((await deps.slack("chat.getPermalink", { channel, message_ts: threadTs })).permalink);
   const files = messages.flatMap((message) => message.files ?? []).filter((file) => file.id);
   const material = [
     await formatThread(deps.slack, messages),
@@ -422,10 +424,10 @@ async function ownMaterial(channel: string, threadTs: string, deps: TriggerDeps)
 }
 
 async function readMaterial(channel: string, threadTs: string, deps: TriggerDeps, read?: ThreadRead, source?: string): Promise<Material> {
-  if (!deps.router) return ownMaterial(channel, threadTs, deps);
+  if (!deps.router) return ownMaterial(channel, threadTs, deps, source);
   const thread = read ?? (await deps.router.readThread(channel, threadTs));
   const permalink = source ?? (await slackPermalink(channel, threadTs, deps));
-  if (!permalink) throw new Error("Slack gave no link to the thread, which names its note");
+  if (!permalink) throw new NoLink();
   return { permalink, material: thread.material, canvases: [], latestTs: thread.latestTs, hash: thread.hash };
 }
 
@@ -445,6 +447,11 @@ async function captureThread(channel: string, threadTs: string, capture: Capture
     const { permalink, material, canvases, latestTs, hash } = await readMaterial(channel, threadTs, deps, read, readState(deps.statePath).followed[key]?.source);
     const gone = from?.mark ? await markGone(from, deps) : undefined;
     if (gone) throw new MarkUnconfirmed(gone, !gone.startsWith(uncheckedMark));
+    const following = deps.router && !from && readState(deps.statePath).followed[key];
+    if (following && expired(following, latestTs, deps.now())) {
+      updateState(deps.statePath, (state) => void delete state.followed[key]);
+      throw new FollowEnded();
+    }
     const saved = await capture({ source: permalink, material, canvases, startedAt: new Date(Number(threadTs) * 1000).toISOString() });
     deps.log(`${key}: ${saved.updated ? "updated" : "saved"} ${saved.path}`);
     updateState(deps.statePath, (state) => {
@@ -464,6 +471,18 @@ async function captureThread(channel: string, threadTs: string, capture: Capture
   }
 }
 
+class NoLink extends Error {
+  constructor() {
+    super("Slack gave no link to the thread, which names its note");
+  }
+}
+
+class FollowEnded extends Error {
+  constructor() {
+    super("its 31 days of following ended");
+  }
+}
+
 class MarkUnconfirmed extends Error {
   constructor(message: string, readonly gone: boolean) {
     super(message);
@@ -477,9 +496,8 @@ export function unownedFollows(statePath: string): string[] {
 }
 
 const goneThread = /thread_not_found|channel_not_found|not_in_channel|is_archived/;
-type Due = "stop" | false | true | ThreadRead;
 
-async function ownDue(key: string, { channel, threadTs, latestTs }: Followed, deps: TriggerDeps): Promise<Due> {
+async function ownDue(key: string, { channel, threadTs, latestTs }: Followed, deps: TriggerDeps): Promise<"stop" | boolean> {
   const page: Record<string, any> | undefined = await deps.slack("conversations.replies", { channel, ts: threadTs, oldest: latestTs, limit: "200" }).catch((error: Error) => {
     deps.log(`${key}: could not read the saved thread: ${error.message}`);
     return goneThread.test(error.message) ? { gone: true, messages: [] } : undefined;
@@ -490,17 +508,20 @@ async function ownDue(key: string, { channel, threadTs, latestTs }: Followed, de
   return newest > Number(latestTs) && deps.now() - newest * 1000 >= quietFor;
 }
 
-const lastActive = (entry: Followed, read: ThreadRead) => Math.max(Number(entry.latestTs), Number(read.latestTs)) * 1000;
+const expired = (entry: Followed, latestTs: string, now: number) => now - (entry.startedAt ?? Math.max(Number(entry.latestTs), Number(latestTs)) * 1000) > keepFor;
 
-async function routerDue(key: string, inspected: Followed, readThread: ReadThread, deps: TriggerDeps): Promise<Due> {
+async function routerRead(key: string, inspected: Followed, readThread: ReadThread, deps: TriggerDeps): Promise<"stop" | false | ThreadRead> {
   const read = await readThread(inspected.channel, inspected.threadTs).catch((error: Error) => {
     deps.log(`${key}: could not read the saved thread: ${error.message}`);
-    return goneThread.test(error.message) ? ("stop" as const) : false;
+    return goneThread.test(error.message) || error instanceof ThreadTooLong ? ("stop" as const) : false;
   });
   if (!read || read === "stop") return read;
+  return expired(inspected, read.latestTs, deps.now()) ? "stop" : read;
+}
+
+function routerQuiet(key: string, inspected: Followed, read: ThreadRead, deps: TriggerDeps): boolean {
   const now = deps.now();
-  if (!inspected.startedAt && now - lastActive(inspected, read) > keepFor) return "stop";
-  const quiet = updateState(deps.statePath, (state) => {
+  return updateState(deps.statePath, (state) => {
     const entry = state.followed[key];
     if (!entry || !isDeepStrictEqual(entry, inspected)) return false;
     const learning = !entry.capturedHash && Number(read.latestTs) <= Number(entry.latestTs);
@@ -513,7 +534,6 @@ async function routerDue(key: string, inspected: Followed, readThread: ReadThrea
     if (read.hash !== entry.lastHash) [entry.lastHash, entry.changedAt] = [read.hash, now];
     return now - (entry.changedAt ?? now) >= quietFor;
   });
-  return quiet && read;
 }
 
 function followFeedback(key: string, entry: Followed, deps: TriggerDeps) {
@@ -536,7 +556,7 @@ export async function syncFollowed(deps: TriggerDeps): Promise<void> {
       }
       const stillMine = () => {
         const current = readState(deps.statePath).followed[key];
-        return !!current && current.markedBy === markedBy && current.wisprLookAt === wisprLookAt && current.latestTs === inspected.latestTs && current.capturedHash === inspected.capturedHash && !inFlight.has(`note:${key}`);
+        return !!current && current.markedBy === markedBy && current.wisprLookAt === wisprLookAt && !inFlight.has(`note:${key}`);
       };
       if (deps.router && inspected.startedAt && deps.now() - inspected.startedAt > keepFor) {
         if (updateState(deps.statePath, (state) => isDeepStrictEqual(state.followed[key], inspected) && delete state.followed[key])) deps.log(`${key}: stopped following the saved thread`);
@@ -547,17 +567,22 @@ export async function syncFollowed(deps: TriggerDeps): Promise<void> {
         await lookAgainForWispr(inspected, capture, deps);
         continue;
       }
-      const due = deps.router ? await routerDue(key, inspected, deps.router.readThread, deps) : await ownDue(key, inspected, deps);
+      const due = deps.router ? await routerRead(key, inspected, deps.router.readThread, deps) : await ownDue(key, inspected, deps);
       if (due === "stop") {
         if (updateState(deps.statePath, (state) => isDeepStrictEqual(state.followed[key], inspected) && delete state.followed[key])) deps.log(`${key}: stopped following the saved thread`);
         continue;
       }
-      if (!due || !stillMine()) continue;
+      if (!due || (due !== true && !routerQuiet(key, inspected, due, deps)) || !stillMine()) continue;
       try {
         const saved = await captureThread(channel, threadTs, capture, deps, "keep", undefined, due === true ? undefined : due);
         if (wisprLookAt && hasWispr(saved)) await tellWispr(inspected, saved, deps);
       } catch (error) {
+        if (error instanceof FollowEnded) {
+          deps.log(`${key}: stopped following the saved thread`);
+          continue;
+        }
         deps.log(`${key}: note update failed: ${(error as Error).message}`);
+        if (error instanceof NoLink) continue;
         const failures = updateState(deps.statePath, (state) => {
           const entry = state.followed[key];
           if (!entry || entry.markedBy !== markedBy) return 0;
@@ -582,6 +607,7 @@ async function lookAgainForWispr(entry: Followed, capture: Capture, deps: Trigge
     if (hasWispr(saved)) await tellWispr(entry, saved, deps);
     else deps.log(`${key}: still no Wispr notes`);
   } catch (error) {
+    if (deps.stop?.aborted) return void deps.log(`${key}: the hub stopped during the Wispr look, so it looks again once it starts again`);
     deps.log(`${key}: the Wispr look failed: ${(error as Error).message}`);
     updateState(deps.statePath, (state) => void delete state.followed[key]?.wisprLookAt);
   }

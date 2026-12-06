@@ -32,17 +32,23 @@ function saidIn(messages: string): Said[] {
   return said;
 }
 
+export class ThreadTooLong extends Error {
+  constructor() {
+    super(`the thread has more than ${threadLimit} messages, more than Hedge saves`);
+  }
+}
+
 export function threadRead(answer: string): ThreadRead {
-  let parsed: { messages?: unknown; pagination_info?: unknown };
+  let parsed: unknown;
   try {
     parsed = JSON.parse(answer);
   } catch {
     throw new UnreadableThread();
   }
-  const { messages, pagination_info: paging } = parsed ?? {};
+  const { messages, pagination_info: paging, has_more: more } = (parsed ?? {}) as { messages?: unknown; pagination_info?: unknown; has_more?: unknown };
   if (typeof messages !== "string") throw new UnreadableThread();
-  if (typeof paging === "string" && paging.startsWith("There are more messages")) throw new Error(`the thread has more than ${threadLimit} messages, more than Hedge saves`);
-  if (typeof paging !== "string" || !paging.startsWith("There are no more messages")) throw new UnreadableThread();
+  if (more === true || (typeof paging === "string" && paging.startsWith("There are more messages"))) throw new ThreadTooLong();
+  if (typeof paging !== "string" || paging.trim() !== "There are no more messages in this thread.") throw new UnreadableThread();
   const said = saidIn(messages);
   const hash = createHash("sha256").update(JSON.stringify(said.map(({ ts, author, text }) => [ts, author, text.join("\n")]))).digest("hex");
   const latestTs = said.reduce((latest, message) => (Number(message.ts) > Number(latest) ? message.ts : latest), said[0]!.ts);

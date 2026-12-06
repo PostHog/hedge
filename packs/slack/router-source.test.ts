@@ -1038,6 +1038,20 @@ describe("the hub's connection to a router that misbehaves", () => {
     expect(log.lines.filter((line) => !connectedLine(line))).toEqual(["shared Slack app: a mark's check took more than 2 minutes; connecting again"]);
   });
 
+  test("drops a router whose permissions frame Hedge cannot read", async () => {
+    const router = scripted((frame, send) => {
+      challenge(frame, send);
+      if (frame.type === "proof" && router.opened() === 1) [{ type: "ready" }, { type: "permissions", permissions: { visibleReplies: "yes" } }].forEach(send);
+    });
+    const { deps, stop, log } = await followDeps(router.router);
+    const following = followRouter(deps);
+    await router.until(() => router.opened() === 2);
+    stop.abort();
+    await following;
+
+    expect(log.lines.filter((line) => !connectedLine(line))[0]).toBe("shared Slack app: the router answered out of order; connecting again");
+  });
+
   test("drops a router that sends ready together with its challenge, before the hub sent its proof", async () => {
     const router = scripted((frame, send) => {
       if (frame.type === "hello" && router.opened() === 1) [{ type: "challenge", nonce: toBase64Url(crypto.getRandomValues(new Uint8Array(32))) }, { type: "ready" }, event("Ev1")].forEach(send);
