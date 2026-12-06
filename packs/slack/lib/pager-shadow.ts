@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { writePrivateFile } from "../../../src/files/private.ts";
 import { SearchFailure, searchMentions, type Found, type SlackMcp } from "./pager-search.ts";
 
-export type SocketMention = { channel: string; ts: string; private?: true };
+export type SocketMention = { channel: string; channelName: string; ts: string; private?: true };
 export type ShadowDeps = {
   ownerId: string; ignoredUsers: string[]; stateDir: string; slackMcp: SlackMcp; now: () => number; log: (line: string) => void; keptFor: number;
   polling: (now: number) => boolean; ignored: (found: Found) => boolean; record: (entry: Record<string, unknown>) => void;
@@ -36,8 +36,10 @@ export function mentionShadow(deps: ShadowDeps) {
     const within = (ts: string) => Number(ts) >= kept && Number(ts) < until;
     const keyOf = (mention: { channel: string; ts: string }) => `${mention.channel}:${mention.ts}`;
     const left = new Set(searched.filter(deps.ignored).map((found) => found.channel));
+    const named = new Set(searched.filter((found) => found.label).map((found) => found.channel));
+    const comparable = (mention: SocketMention) => mention.channelName !== mention.channel || named.has(mention.channel);
     const fromSearch = new Map(searched.filter((found) => within(found.ts) && !left.has(found.channel)).map((found) => [keyOf(found), found.private]));
-    const fromSocket = new Map(socket.filter((mention) => within(mention.ts) && !left.has(mention.channel)).map((mention) => [keyOf(mention), !!mention.private]));
+    const fromSocket = new Map(socket.filter((mention) => within(mention.ts) && !left.has(mention.channel) && comparable(mention)).map((mention) => [keyOf(mention), !!mention.private]));
     const counts = {
       socket: fromSocket.size,
       search: fromSearch.size,
@@ -45,8 +47,8 @@ export function mentionShadow(deps: ShadowDeps) {
       extraInSearch: [...fromSearch.keys()].filter((key) => !fromSocket.has(key)).length,
       visibilityMismatch: [...fromSocket].filter(([key, hidden]) => fromSearch.has(key) && fromSearch.get(key) !== hidden).length,
     };
-    deps.record({ kind: "shadow", after, until, ...counts });
-    deps.log(`mention pager: search shadow from ${after} to ${until}: Socket Mode ${counts.socket}, search ${counts.search}, missed by search ${counts.missedBySearch}, extra in search ${counts.extraInSearch}, visibility mismatch ${counts.visibilityMismatch}`);
+    deps.record({ kind: "shadow", after: kept, until, ...counts });
+    deps.log(`mention pager: search shadow from ${kept} to ${until}: Socket Mode ${counts.socket}, search ${counts.search}, missed by search ${counts.missedBySearch}, extra in search ${counts.extraInSearch}, visibility mismatch ${counts.visibilityMismatch}`);
   }
 
   return async function poll(socket: () => SocketMention[]): Promise<void> {

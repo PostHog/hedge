@@ -1,27 +1,34 @@
-import { expect, test } from "bun:test";
-import type { Fetch } from "./client.ts";
+import { afterEach, expect, test } from "bun:test";
 import { openRoute } from "./route.ts";
 
+const stops: Array<() => void> = [];
+afterEach(() => stops.splice(0).forEach((stop) => stop()));
+
 test("a route stopped while it reads the gateway's first answer still ends its session", async () => {
-  const sent: Array<{ method: string; session: string | null }> = [];
-  const reading = Promise.withResolvers<void>();
+  const received: Array<{ method: string; session: string | null }> = [];
+  const server = Bun.serve({
+    port: 0,
+    fetch(request) {
+      received.push({ method: request.method, session: request.headers.get("mcp-session-id") });
+      if (request.method === "DELETE") return new Response(null, { status: 200 });
+      const body = new ReadableStream({ start: (stream) => stream.enqueue(new TextEncoder().encode("{")) });
+      return new Response(body, { headers: { "content-type": "application/json", "mcp-session-id": "session-1" } });
+    },
+  });
+  stops.push(() => void server.stop(true));
+  const answered = Promise.withResolvers<void>();
   const stop = new AbortController();
-  const fetch: Fetch = async (_, init) => {
-    sent.push({ method: init!.method!, session: new Headers(init!.headers).get("mcp-session-id") });
-    if (init!.method === "DELETE") return new Response(null, { status: 200 });
-    const signal = init!.signal!;
-    const body = new ReadableStream({
-      pull(stream) {
-        signal.addEventListener("abort", () => stream.error(signal.reason));
-        reading.resolve();
-        return new Promise(() => {});
-      },
-    });
-    return new Response(body, { headers: { "content-type": "application/json", "mcp-session-id": "session-1" } });
-  };
-  const opening = openRoute({ gateway: { url: "http://gateway.invalid", credential: "key" }, fetch, signal: stop.signal }, "slack", "hedge-test");
-  await reading.promise;
+  const opening = openRoute({
+    gateway: { url: `http://127.0.0.1:${server.port}`, credential: "key" },
+    fetch: async (input, init) => {
+      const response = await fetch(input, init);
+      if (init?.method === "POST") answered.resolve();
+      return response;
+    },
+    signal: stop.signal,
+  }, "slack", "hedge-test");
+  await answered.promise;
   stop.abort();
   expect(await opening.then(() => "opened", () => "stopped")).toBe("stopped");
-  expect(sent).toEqual([{ method: "POST", session: null }, { method: "DELETE", session: "session-1" }]);
+  expect(received).toEqual([{ method: "POST", session: null }, { method: "DELETE", session: "session-1" }]);
 });

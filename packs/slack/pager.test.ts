@@ -915,7 +915,18 @@ test("a mention Socket Mode drops while a search runs is left out of both sides"
   await run.pager.check();
   release();
   await searching;
-  expect(shadows(run)).toMatchObject([{ socket: 0, search: 0, missedBySearch: 0, extraInSearch: 0 }]);
+  expect(shadows(run)).toMatchObject([{ after: (kept + 2 * minute - 3 * 86_400_000) / 1000, socket: 0, search: 0, missedBySearch: 0, extraInSearch: 0 }]);
+});
+
+test("a Socket Mode mention in a channel neither Slack nor the search can name is left out as uncomparable", async () => {
+  const gateway = fakeSlackGateway();
+  gateway.answers[publicTypes] = [recorded("search-empty")];
+  gateway.answers[privateTypes] = [recorded("search-empty")];
+  const run = await pagerAt(tuesday, { gateway, channels: searchChannels, changed: { ignoredChannels: ["team-unnamed"] } });
+  await socketSaw(run, "C0UNNAMED", "1795513850.000100");
+  await socketSaw(run, "D0DASHDM", "1795513860.000100", "im");
+  await run.pager.check();
+  expect(shadows(run)).toMatchObject([{ socket: 1, missedBySearch: 1 }]);
 });
 
 test("a catch-up search reaches into the second where Socket Mode's mentions start", async () => {
