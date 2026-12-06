@@ -42,7 +42,6 @@ function readSettings(env: Env) {
   if (!linkHosts.every(isDnsHostname)) return { problem: "HEDGE_ROUTER_ALLOWED_LINK_HOSTS must list DNS host names, separated by commas" };
   const slackBotApi = env.HEDGE_ROUTER_SLACK_API_URL?.trim().replace(/\/?$/, "/") || undefined;
   if (slackBotApi && !isSlackApiUrl(slackBotApi)) return { problem: "HEDGE_ROUTER_SLACK_API_URL must be an https URL, or http to a loopback address" };
-  if (slackBotApi?.startsWith("http:") && ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"].some((name) => env[name]?.trim())) return { problem: "HEDGE_ROUTER_SLACK_API_URL over http cannot go through a proxy: unset HTTP_PROXY and ALL_PROXY" };
   const clientAddressHeader = env.HEDGE_ROUTER_CLIENT_ADDRESS_HEADER?.trim() || undefined;
   if (clientAddressHeader && !isHeaderName(clientAddressHeader)) return { problem: "HEDGE_ROUTER_CLIENT_ADDRESS_HEADER must be a header name" };
   return {

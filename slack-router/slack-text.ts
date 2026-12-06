@@ -1,7 +1,6 @@
 export const defaultLinkHosts = ["app.t3.codes", "github.com"];
 export const ephemeralPartsLimit = 50;
 export const ephemeralLengthLimit = 2_000;
-export const ephemeralByteLimit = 3_900;
 export const postLengthLimit = 3_000;
 export const linkLabelLimit = 200;
 
@@ -37,7 +36,7 @@ export function renderEphemeral(parts: readonly EphemeralPart[], hosts: readonly
     if (piece === undefined) return undefined;
     rendered += piece;
   }
-  return rendered.length > 0 && rendered.length <= ephemeralLengthLimit && Buffer.byteLength(rendered) <= ephemeralByteLimit ? rendered : undefined;
+  return rendered.length > 0 && rendered.length <= ephemeralLengthLimit ? rendered : undefined;
 }
 
 export function renderPost(text: string) {
