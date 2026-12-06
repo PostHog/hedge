@@ -14,7 +14,7 @@ import { followMinutes, handleTrigger, retryPending, syncFollowed, takeTurn, tri
 import { sharedSourceMode } from "./source-mode.ts";
 import { sharedLink, sharedSecret } from "./shared-link.ts";
 import { pairAgain, pairWithRouter, PairingEnded, routerAddress, type Pairing, type PairingEvent, type Refusal } from "./router-client.ts";
-import { codeFiles, sweepAttempts, type CodeFiles } from "./code-file.ts";
+import { codeFiles, type CodeFiles } from "./code-file.ts";
 import { tryLock } from "../../../src/lock.ts";
 import { bunScript } from "../../../src/runner/bun.ts";
 
@@ -266,7 +266,6 @@ async function pairSharedApp(deps: SlackCommandDeps, agent: boolean): Promise<nu
   if (!lock) return refuse({ cause: "Another hedge slack-trigger pair runs on this hub.", next: "Let it finish, or stop it, then run hedge slack-trigger pair again." });
   let files: CodeFiles | undefined;
   try {
-    sweepAttempts(deps.stateDir);
     files = agent ? codeFiles(deps.stateDir, deps.sleep ?? Bun.sleep, (codeFile) => deps.print(JSON.stringify({ step: "retry", reason: unreadHandOver, handOver: handOverRule, codeFile }))) : undefined;
   } catch (error) {
     lock.release();

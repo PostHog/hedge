@@ -1,4 +1,4 @@
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readSync, rmdirSync, unlinkSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, mkdtempSync, openSync, readdirSync, readSync, rmdirSync, type Stats, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { Interrupted } from "./secret.ts";
 import type { Sleep } from "./slack.ts";
@@ -8,17 +8,11 @@ export type CodeFiles = { next(): string; read(): Promise<string>; close(): void
 const pollMs = 1_000;
 const largestFile = 4096;
 const attemptPrefix = "pair-";
-const attemptName = /^pair-[A-Za-z0-9]{6}$/;
 const refusedShape = Symbol("refused shape");
 const shapeErrors = new Set(["ELOOP", "EACCES", "EPERM", "ENXIO", "EISDIR", "EMLINK", "EFTYPE"]);
 
-export function sweepAttempts(stateDir: string) {
-  mkdirSync(stateDir, { recursive: true, mode: 0o700 });
-  for (const entry of readdirSync(stateDir)) if (attemptName.test(entry)) clearAttempt(join(stateDir, entry));
-}
-
-function clearAttempt(dir: string) {
-  if (!isOwnAttempt(dir)) return;
+function clearAttempt(dir: string, made: Stats) {
+  if (!isSameFolder(dir, made)) return;
   for (const entry of readdirSync(dir)) removeUnlessFolder(join(dir, entry));
   try {
     rmdirSync(dir);
@@ -31,10 +25,10 @@ function removeUnlessFolder(path: string) {
   } catch {}
 }
 
-function isOwnAttempt(path: string) {
+function isSameFolder(path: string, made: Stats) {
   try {
     const shown = lstatSync(path);
-    return shown.isDirectory() && shown.uid === process.getuid?.() && (shown.mode & 0o777) === 0o700;
+    return shown.isDirectory() && shown.dev === made.dev && shown.ino === made.ino;
   } catch {
     return false;
   }
@@ -50,6 +44,7 @@ function isFolder(path: string) {
 
 export function codeFiles(stateDir: string, sleep: Sleep, refused: (codeFile: string) => void): CodeFiles {
   const dir = mkdtempSync(join(stateDir, attemptPrefix));
+  const made = lstatSync(dir);
   let asked = 0;
   let closed = false;
   const path = () => join(dir, `code-${asked}`);
@@ -67,7 +62,7 @@ export function codeFiles(stateDir: string, sleep: Sleep, refused: (codeFile: st
     },
     close() {
       closed = true;
-      clearAttempt(dir);
+      clearAttempt(dir, made);
     },
   };
 }

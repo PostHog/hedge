@@ -13,7 +13,6 @@ import { slackTrigger } from "./lib/command.ts";
 import { pairDeps, savedKeys, signIn as signInAs } from "./router-testing.ts";
 import { secretReader } from "./lib/secret.ts";
 import { logoMark as siteMark } from "../../page/logo.ts";
-import { codeFiles } from "./lib/code-file.ts";
 import { secretStore } from "../../src/runner/context.ts";
 
 const temp = tempDirs();
@@ -1122,47 +1121,17 @@ describe("hedge slack-trigger pair --agent", () => {
     expect(await run.done).toBe(0);
   });
 
-  test("removes the code folder that a killed pairing left behind, on the next pairing in either mode", async () => {
-    for (const mode of [["pair"], ["pair", "--agent"]]) {
-      const home = temp.make("home-");
-      const stateDir = join(home, "state");
-      mkdirSync(stateDir, { recursive: true });
-      const killed = codeFiles(stateDir, nextTurn, () => {});
-      const left = killed.next();
-      writeFileSync(left, "acid acid acid acid acid acid");
-      const code = await slackTrigger(mode, pairDeps(home, "http://127.0.0.1:9/", "http://127.0.0.1:9/api", { print: () => {}, readSecret: async () => "" }));
-
-      expect(code).toBe(1);
-      expect(existsSync(dirname(left))).toBe(false);
-    }
-  });
-
-  test("leaves alone a pair- folder that Hedge did not make", async () => {
+  test("leaves alone a pair- folder that it did not make in this run", async () => {
     const home = temp.make("home-");
     const stateDir = join(home, "state");
     const named = join(stateDir, "pair-notes");
     const opened = join(stateDir, "pair-ABCdef");
     for (const folder of [named, opened]) mkdirSync(folder, { recursive: true });
-    chmodSync(named, 0o700);
-    chmodSync(opened, 0o755);
+    for (const folder of [named, opened]) chmodSync(folder, 0o700);
     for (const folder of [named, opened]) writeFileSync(join(folder, "code-1"), "mine");
     await slackTrigger(["pair", "--agent"], pairDeps(home, "http://127.0.0.1:9/", "http://127.0.0.1:9/api", { print: () => {} }));
 
     expect([readFileSync(join(named, "code-1"), "utf8"), readFileSync(join(opened, "code-1"), "utf8")]).toEqual(["mine", "mine"]);
-  });
-
-  test("removes the words a killed pairing left behind, but keeps a folder someone put in its attempt folder", async () => {
-    const home = temp.make("home-");
-    const stateDir = join(home, "state");
-    mkdirSync(stateDir, { recursive: true });
-    const killed = codeFiles(stateDir, nextTurn, () => {});
-    const left = killed.next();
-    writeFileSync(left, "acid acid acid acid acid acid");
-    mkdirSync(join(dirname(left), "kept"));
-    writeFileSync(join(dirname(left), "kept", "notes"), "mine");
-    await slackTrigger(["pair", "--agent"], pairDeps(home, "http://127.0.0.1:9/", "http://127.0.0.1:9/api", { print: () => {} }));
-
-    expect([existsSync(left), readFileSync(join(dirname(left), "kept", "notes"), "utf8")]).toEqual([false, "mine"]);
   });
 
   test("refuses as a JSON line when it cannot make its folder", async () => {
@@ -1252,6 +1221,26 @@ describe("hedge slack-trigger pair --agent", () => {
     expect(run.steps.map((step) => step.step)).toEqual(["sign-in", "failed"]);
     expect(run.steps[1]!.reason).toStartWith("Hedge stopped on an unexpected error: ENOTDIR: not a directory, open ");
     expect(readFileSync(folder, "utf8")).toBe("acid acid acid acid acid acid");
+  });
+
+  test("leaves alone a folder that took the place of its attempt folder", async () => {
+    const router = routerUnderTest();
+    let token = "";
+    const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }));
+    let folder = "";
+    const run = agentRun(temp.make("home-"), router, slack.base, async (step) => {
+      if (step.step !== "sign-in") return;
+      folder = dirname(step.codeFile ?? "");
+      renameSync(folder, `${folder}-moved`);
+      mkdirSync(folder, { mode: 0o700 });
+      writeFileSync(join(folder, "notes"), "mine");
+      const signedIn = await signIn(router, [step.signInUrl ?? ""]);
+      token = signedIn.token;
+      handOver(step.codeFile ?? "", signedIn.code);
+    });
+
+    expect(await run.done).toBe(0);
+    expect(readFileSync(join(folder, "notes"), "utf8")).toBe("mine");
   });
 
   test("takes no other word after pair", async () => {
