@@ -315,6 +315,9 @@ the report removes them. Your note and the other records get none of them.
 - The Codex token endpoint, in the token refresh error that starts setup's
   own line about the failed Codex test request.
 
+Your profile's `context.repo` setting may also be that same profile repo,
+which setup writes when your memory and context live in the profile.
+
 When Hedge saves a report that it cannot prove is safe, do not post it in a
 public issue. Send the file in a private message to the person who set up
 Hedge for your team. If you set up Hedge alone, or your team lets you share

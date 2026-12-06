@@ -76,7 +76,7 @@ export async function triageReport(context: TriageContext, snapshot: Snapshot, n
     context.doctor().catch((error: Error) => [`hedge doctor could not run: ${error.message}`]),
     firstLine(context, ["git", "config", "--global", "user.name"]),
     machine?.profileDir ? firstLine(context, ["git", "-C", machine.profileDir, "remote", "get-url", "origin"]) : Promise.resolve(undefined),
-    machine?.profileDir ? firstLine(context, ["git", "-C", machine.profileDir, "--git-dir", ".git", "remote", "get-url", "origin"]) : Promise.resolve(undefined),
+    machine?.profileDir ? firstLine(context, ["git", "-C", machine.profileDir, "--git-dir", ".git", "config", "--local", "--get", "remote.origin.url"]) : Promise.resolve(undefined),
   ]);
   const ownRepo = defaultProfileRepo(ownOrigin);
   const known = knownNames(context.hostname, snapshot, gitName, origin, ownRepo);
@@ -97,7 +97,7 @@ export async function triageReport(context: TriageContext, snapshot: Snapshot, n
   const tail = [`## Setup transcript${cut ? ` (newest ${shown.length} lines)` : ""}`, "", shown.length ? fence(shown) : lines.length ? "The setup transcript is too long to include." : "No setup transcript on this machine."].join("\n");
   const title = shortenTo(clean(`hedge triage: ${note?.trim() || (failure ? `setup failed: ${failure.error}` : "setup report")}`).split("\n")[0]!, 120);
   const unchanged = (await readSnapshot(context.home, context.engineRoot, context.env)).fingerprint === snapshot.fingerprint;
-  return { title, body: `${head}${tail}${ending}`, clean, teamFree: snapshot.teamFree && unchanged && transcriptNamesOnlyPublicRepos(snapshot.transcript, ownRepo) && [...snapshot.records, note ?? "", versions[0] ?? ""].every(namesOnlyPublicRepos) };
+  return { title, body: `${head}${tail}${ending}`, clean, teamFree: snapshot.teamFree && unchanged && transcriptNamesOnlyPublicRepos(snapshot.transcript, ownRepo) && [...snapshot.records, ownContextRepo(snapshot.contextRepo, ownRepo) ? "" : (snapshot.contextRepo ?? ""), note ?? "", versions[0] ?? ""].every(namesOnlyPublicRepos) };
 }
 
 function setupLines(machine: MachineFile | undefined, failure: SetupFailure | undefined, timings: SetupTimings | undefined) {
@@ -151,6 +151,8 @@ async function engineVersion(context: TriageContext) {
   const commit = await firstLine(context, ["git", "-C", context.engineRoot, "describe", "--always", "--dirty", "--exclude=*"]);
   return commit?.endsWith("-dirty") ? `${release}-dirty` : release;
 }
+
+const ownContextRepo = (contextRepo: string | undefined, ownRepo: string | undefined) => contextRepo !== undefined && ownRepo !== undefined && contextRepo.toLowerCase() === ownRepo.toLowerCase();
 
 async function firstLine(context: TriageContext, command: string[]) {
   const answer = await context.capture(command, { signal: AbortSignal.timeout(10_000) }).catch(() => undefined);

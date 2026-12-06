@@ -8,10 +8,11 @@ import { checkParents } from "../files/install.ts";
 import { defaultSources, engineRepo } from "../setup/defaults.ts";
 import { parseManifest } from "../pack/manifest.ts";
 import { profileRepoName } from "../setup/profile.ts";
+import { contextRepoSetting } from "../reconciler/resolve.ts";
 import { escape } from "./triage-redact.ts";
 import { failurePath, timingsPath, transcriptPath, type SetupFailure, type SetupTimings, type TimedStep } from "./triage-record.ts";
 
-export type Snapshot = { machine?: MachineFile; profile?: Profile; failure?: SetupFailure; timings?: SetupTimings; sources: Source[]; transcript: string[]; records: string[]; teamFree: boolean; fingerprint: string };
+export type Snapshot = { machine?: MachineFile; profile?: Profile; failure?: SetupFailure; timings?: SetupTimings; sources: Source[]; transcript: string[]; records: string[]; contextRepo?: string; teamFree: boolean; fingerprint: string };
 
 type Source = { name: string; repo: string };
 
@@ -67,7 +68,9 @@ export async function readSnapshot(home: string, engineRoot: string, env: Record
   const packFiles = await strictly(() => enginePackFolders(engineRoot).map((pack) => [pack, readText(join(engineRoot, "packs", pack, "pack.json"), linked), kindAt(join(engineRoot, "packs", pack, "pack.ts"), linked)] as const));
   const enginePacks = await strictly(() => (packFiles ?? []).flatMap(([pack, json, code]) => (json !== undefined && code !== undefined ? fail(`pack ${pack} has both pack.json and pack.ts`) : json !== undefined ? namesIn(pack, parseManifest(JSON.parse(json), join(engineRoot, "packs", pack, "pack.json"))) : [])));
   const ledgerStrings = await strictly(() => [...(ledger?.steps ?? []), ...(ledger?.human ?? [])].flatMap((step) => [step.id, waitsOn(step)]).concat((ledger?.human ?? []).map((step) => step.undo)).join("\n"));
-  const profileStrings = await strictly(() => (profile ? textsIn({ ...profile, dir: "", aboutMe: "" }).map((text) => text.replace(/^refs\/(?:heads|tags)\//, "")).join("\n") : ""));
+  const contextSetting = profile?.settings[contextRepoSetting];
+  const contextRepo = isText(contextSetting) ? contextSetting : undefined;
+  const profileStrings = await strictly(() => (profile ? textsIn({ ...profile, dir: "", aboutMe: "", settings: { ...profile.settings, ...(contextRepo === undefined ? {} : { [contextRepoSetting]: "" }) } }).map((text) => text.replace(/^refs\/(?:heads|tags)\//, "")).join("\n") : ""));
   const secrets = await strictly(() => folders(join(home, ".config/hedge/secrets")));
   const teams = await strictly(() => readText(join(home, ".config/hedge/teams.json"), linked));
   const noTeams = await strictly(() => teams === undefined || isEmptyList(JSON.parse(teams)));
@@ -84,7 +87,7 @@ export async function readSnapshot(home: string, engineRoot: string, env: Record
     (!given || (machine?.profileDir !== undefined && resolve(given) === resolve(machine.profileDir)));
   const records = [failure?.text ?? "", timings?.text ?? "", ledgerStrings ?? "", profileStrings ?? "", (machine?.setup?.done ?? []).join("\n")];
   const fingerprint = JSON.stringify([machineText, profileText, profileSeen, failure, timings, log, ledgerText, enginePacks, packFiles, secrets, teams, given, unreadable]);
-  return { ...(machine ? { machine } : {}), ...(profile ? { profile } : {}), ...(failure ? { failure: failure.value } : {}), ...(timings ? { timings: timings.value } : {}), sources, transcript: log ? log.replace(/\n$/, "").split("\n") : [], records, teamFree, fingerprint };
+  return { ...(machine ? { machine } : {}), ...(profile ? { profile } : {}), ...(failure ? { failure: failure.value } : {}), ...(timings ? { timings: timings.value } : {}), sources, transcript: log ? log.replace(/\n$/, "").split("\n") : [], records, ...(contextRepo === undefined ? {} : { contextRepo }), teamFree, fingerprint };
 }
 
 export function defaultProfileRepo(origin: string | undefined) {
