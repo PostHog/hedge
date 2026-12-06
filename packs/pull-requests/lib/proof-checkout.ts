@@ -57,8 +57,9 @@ export function pullRequestTemplate(identity: ProofIdentity, mergeBase: string, 
   const base = [...baseRefs(identity, run), mergeBase].find((ref) => run(["git", "rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).code === 0);
   const listed = base ? run(["git", "ls-tree", "--full-tree", "--name-only", base, "--", ".", ".github/", "docs/"]) : undefined;
   const path = listed?.code === 0 ? listed.stdout.split("\n").find((name) => templatePath.test(name)) : undefined;
-  const shown = path ? run(["git", "show", `${base}:${path}`]) : undefined;
-  return shown?.code === 0 && shown.stdout.trim() && shown.stdout.length <= templateCap ? shown.stdout : undefined;
+  const size = path ? run(["git", "cat-file", "-s", `${base}:${path}`]) : undefined;
+  const shown = size?.code === 0 && Number(size.stdout) <= templateCap ? run(["git", "show", `${base}:${path}`]) : undefined;
+  return shown?.code === 0 && shown.stdout.trim() ? shown.stdout : undefined;
 }
 
 export function diffOf(from: string, to: string, run: Run) {
