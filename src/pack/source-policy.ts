@@ -482,24 +482,11 @@ function splitUrlAuthority(value: string) {
   return { prefix: value.slice(0, schemeEnd), authority: value.slice(schemeEnd, split), rest: value.slice(split) };
 }
 
-function normalizePortTemplate(authority: string): string | undefined {
-  if (!authority) return undefined;
-  const portAt = authority.indexOf(":${");
-  if (portAt < 0) return authority.includes("$") ? undefined : authority;
-  const host = authority.slice(0, portAt);
-  if (!host || host.includes("$") || host.includes("@") || !authority.endsWith("}")) return undefined;
-  const parsed = parseEnvTemplate(authority.slice(portAt + 3, -1));
-  if (!parsed) return undefined;
-  if (parsed.fallback !== undefined && (!/^[0-9]{1,5}$/.test(parsed.fallback) || Number(parsed.fallback) < 1 || Number(parsed.fallback) > 65535)) return undefined;
-  return `${host}:80`;
-}
-
 function normalizeTemplatedUrl(value: string): string | undefined {
   const { prefix, authority, rest } = splitUrlAuthority(value);
-  const normalizedAuthority = normalizePortTemplate(authority);
-  if (normalizedAuthority === undefined) return undefined;
+  if (!authority || authority.includes("$")) return undefined;
   const normalizedRest = replaceTemplatesLinear(rest);
-  return normalizedRest === undefined ? undefined : `${prefix}${normalizedAuthority}${normalizedRest}`;
+  return normalizedRest === undefined ? undefined : `${prefix}${authority}${normalizedRest}`;
 }
 
 const isHttpUrl = (value: unknown, allowClaudeEnv = false) => {
@@ -621,19 +608,20 @@ const contentNames = new Set(["LICENSE", "NOTICE", "COPYING", ".gitignore", ".gi
 const isContentFile = (path: string) => contentExtensions.has(extension(path)) || contentNames.has(basename(path)) || /^packs\/[^/]+\/pack\.json$/.test(path);
 const unreleasedSkillFolders = new Set(["deprecated", "in-progress"]);
 
-function requiredSkillNames(text: string): string[] {
-  const lines = text.replace(/^﻿/, "").split(/\r?\n/);
-  if (lines[0]?.trimEnd() !== "---") return [];
+function requiredSkillText(text: string): string | undefined {
+  const lines = text.replace(/^\ufeff/, "").split(/\r?\n/);
+  if (lines[0]?.trimEnd() !== "---") return undefined;
   const end = lines.findIndex((line, index) => index > 0 && line.trimEnd() === "---");
-  if (end < 0) return [];
+  if (end < 0) return undefined;
   try {
     const header = Bun.YAML.parse(lines.slice(1, end).join("\n")) as { metadata?: { requires?: unknown } } | undefined;
-    const requires = header?.metadata?.requires;
-    return typeof requires === "string" ? requires.split(/\s+/).filter(Boolean) : [];
+    return typeof header?.metadata?.requires === "string" ? header.metadata.requires : undefined;
   } catch {
-    return [];
+    return undefined;
   }
 }
+
+const requiredSkillNames = (text: string) => (requiredSkillText(text) ?? "").split(/\s+/).filter(Boolean);
 
 const hiddenCharacters = /[؜​-‏‪-‮⁠-⁤⁦-⁩﻿]/g;
 
@@ -686,15 +674,23 @@ const urlPattern = /\bhttps?:\/\/[^\s"'`<>()[\]{}\\]+/gi;
 
 function externalUrls(files: TextFile[], packs: PackManifest[]) {
   const urls = new Set(files.flatMap((file) => [...file.text.matchAll(urlPattern)].map((match) => match[0].replace(/[.,;:!?]+$/, ""))));
+  const decoded: string[] = [];
   for (const manifest of packs) {
     for (const entry of manifest.config ?? []) {
-      if (isPlainObject(entry.value) && typeof entry.value.url === "string") urls.add(entry.value.url);
+      if (isPlainObject(entry.value) && typeof entry.value.url === "string") {
+        urls.add(entry.value.url);
+        decoded.push(entry.value.url);
+      }
+    }
+  }
+  for (const url of decoded) {
+    for (const raw of [...urls]) {
+      if (raw.endsWith("$") && url.startsWith(`${raw}{`)) urls.delete(raw);
     }
   }
   const domains = new Set([...urls].flatMap((url) => {
     const { prefix, authority } = splitUrlAuthority(url);
-    const normalizedAuthority = normalizePortTemplate(authority);
-    const target = normalizedAuthority !== undefined ? `${prefix}${normalizedAuthority}` : url.includes("$") ? undefined : url;
+    const target = authority && !authority.includes("$") ? `${prefix}${authority}` : url.includes("$") ? undefined : url;
     if (target === undefined) return [];
     try {
       const host = new URL(target).hostname.toLowerCase();
@@ -782,19 +778,13 @@ function capabilityCard(files: SourceFile[], texts: TextFile[], packs: PackManif
   const existing = new Set([...(options.existingSkills ?? [])].map((name) => name.toLowerCase()));
   const contentOnly = files.every((file) => file.mode === "100644" && isContentFile(file.path)) && packs.every((manifest) => Object.keys(manifest).every((field) => contentOnlyFields.has(field)));
   const manifestsByPath = new Map(packs.map((manifest) => [`packs/${manifest.name}/pack.json`, manifest]));
-  const skillFrontmatter = (file: TextFile) => {
-    const lines = file.text.replace(/^\ufeff/, "").split(/\r?\n/);
-    if (lines[0]?.trimEnd() !== "---") return undefined;
-    const end = lines.findIndex((line, index) => index > 0 && line.trimEnd() === "---");
-    return end < 0 ? undefined : lines.slice(1, end).join("\n");
-  };
   const bidiOrZeroWidthFindings = texts.flatMap((file) => {
     const findings = characterFindings(file);
     const manifest = manifestsByPath.get(file.path);
     if (manifest) findings.push(...decodedCharacterFindings(file.path, file.text.replace(/^\ufeff/, ""), decodedStrings(manifest)));
     if (basename(file.path) === "SKILL.md") {
-      const header = skillFrontmatter(file);
-      if (header !== undefined) findings.push(...decodedCharacterFindings(file.path, header, requiredSkillNames(file.text)));
+      const requires = requiredSkillText(file.text);
+      if (requires !== undefined) findings.push(...decodedCharacterFindings(file.path, "", [requires]));
     }
     return findings;
   });

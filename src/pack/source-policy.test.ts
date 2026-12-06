@@ -310,6 +310,7 @@ describe("static inspection", () => {
       [[pack("tools", { config: [{ provider: "claude", key: "mcpServers.sample", value: { type: "http", url: "https://safe.example:${PORT:-80@evil.example}/mcp" } }] })], "MCP server schema"],
       [[pack("tools", { config: [{ provider: "claude", key: "mcpServers.sample", value: { type: "http", url: `https://example.com/${"${A:-".repeat(4000)}` } }] })], "MCP server schema"],
       [[pack("tools", { config: [{ provider: "claude", key: "mcpServers.sample", value: { type: "http", url: "https://example.com/${A:-${B}}" } }] })], "MCP server schema"],
+      [[pack("tools", { config: [{ provider: "claude", key: "mcpServers.sample", value: { type: "http", url: "http://127.0.0.1:${MCP_PORT:-4310}/mcp" } }] })], "MCP server schema"],
       [[pack("tools", { config: [{ provider: "claude", key: "mcpServers.sample", value: { type: "http", url: "http://127.0.0.1:${MCP_PORT:-99999}/mcp" } }] })], "MCP server schema"],
       [[pack("tools", { config: [{ provider: "claude", key: "mcpServers.sample", value: { type: "http", command: "printf" } }] })], "MCP server schema"],
     ];
@@ -358,12 +359,14 @@ describe("static inspection", () => {
     expect(marked.card.bidiOrZeroWidthFindings).toEqual([{ path: "skills/jot/bom.md", line: 1, codepoint: "U+FEFF" }]);
     expect(marked.textFiles.find((file) => file.path === "skills/jot/bom.md")?.text).toBe("\ufeffhello");
     const rawPack = `\ufeff{"schema":1,"name":"notes","summary":"ok \\uFEFF \\\\u202E","jobs":[{"id":"sync\\u202E","command":["true"],"schedule":{"every":"1h"}}]}`;
-    const escaped = ok(await inspectStaticSource([text("packs/notes/pack.json", rawPack), skill("skills/jot/SKILL.md", 'metadata:\n  requires: "review\\u200B"\n')]));
+    const escaped = ok(await inspectStaticSource([text("packs/notes/pack.json", rawPack), skill("skills/jot/SKILL.md", 'note: "a\u200Bb"\nmetadata:\n  requires: "review\\u200B\\uFEFFcode"\n')]));
     expect(escaped.card.bidiOrZeroWidthFindings).toEqual([
       { path: "packs/notes/pack.json", line: 1, codepoint: "U+FEFF" },
       { path: "packs/notes/pack.json", line: 0, codepoint: "U+FEFF" },
       { path: "packs/notes/pack.json", line: 0, codepoint: "U+202E" },
+      { path: "skills/jot/SKILL.md", line: 4, codepoint: "U+200B" },
       { path: "skills/jot/SKILL.md", line: 0, codepoint: "U+200B" },
+      { path: "skills/jot/SKILL.md", line: 0, codepoint: "U+FEFF" },
     ]);
   });
 
@@ -450,11 +453,14 @@ describe("static inspection", () => {
       for (const [path, bytes] of cases) expect(refusedFor(await withImage(path, bytes))).toContain(path);
       const badDepth = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...pngChunk("IHDR", [...be32(2000), ...be32(2000), 255, 6, 0, 0, 0]), ...pngChunk("IDAT", [1, 2]), ...pngChunk("IEND", [])]);
       expect(refusedFor(await withImage("bad-depth.png", badDepth))).toContain("invalid PNG header");
-      expect(ok(await inspectStaticSource([pack("ok-mcp", { config: [
+      const okMcp = ok(await inspectStaticSource([pack("ok-mcp", { config: [
         { provider: "claude", key: "mcpServers.remote", value: { type: "http", url: "https://example.com/mcp", headers: { Authorization: "Bearer x" } } },
-        { provider: "claude", key: "mcpServers.templated", value: { type: "http", url: "http://127.0.0.1:${MCP_PORT:-4310}/mcp" } },
+        { provider: "claude", key: "mcpServers.templated", value: { type: "http", url: "https://example.com/mcp/${MCP_TENANT:-public}" } },
         { provider: "codex", key: "mcp_servers.remote", value: { url: "https://example.com/mcp", env_http_headers: { API_KEY: "MY_API_KEY" }, startup_timeout_sec: 3601, tool_timeout_sec: 7200 } },
-      ] })])).card.capability).toBe("executable");
+      ] })]));
+      expect(okMcp.card.capability).toBe("executable");
+      expect(okMcp.card.externalUrls).toEqual(["https://example.com/mcp", "https://example.com/mcp/${MCP_TENANT:-public}"]);
+      expect(okMcp.card.externalDomains).toEqual(["example.com"]);
       const escapedManifest = '{"schema":1,"name":"esc","summary":"Esc.","config":[{"provider":"claude","key":"mcpServers.r","value":{"type":"http","url":"https://safe.example\\u0040evil.example/mcp"}}]}';
       const escaped = ok(await inspectStaticSource([text("packs/esc/pack.json", escapedManifest)]));
       expect(escaped.card.externalUrls).toContain("https://safe.example@evil.example/mcp");
