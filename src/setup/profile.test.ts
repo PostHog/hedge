@@ -736,7 +736,7 @@ describe("hedge setup with a profile repo typed as owner/name", () => {
 
   async function adopt(home: string, repo: string, run: (replies: string[]) => Promise<{ code: number; output: string; prompts: string[] }> = (replies) => hedgeSetup(home, starter, replies)) {
     const result = await run(["", repo, ""]);
-    expect({ code: result.code, adopted: result.output.includes(`  ✓ Hedge uses ${repo} from now on, cloned to ${profilePath(home)}. The next run sets this machine up from its packs, workflows and settings.`) }).toEqual({ code: 130, adopted: true });
+    expect({ code: result.code, adopted: result.output.includes(`  ✓ Hedge uses ${repo} from now on, cloned to ${profilePath(home)}. The next run asks your questions again with its answers and sets this machine up from it.`) }).toEqual({ code: 130, adopted: true });
     expect(machineFile(home).profileDir).toBe(profilePath(home));
     return result;
   }
@@ -749,7 +749,7 @@ describe("hedge setup with a profile repo typed as owner/name", () => {
 
     expect(first.prompts.filter((prompt) => prompt.startsWith("  Go ahead?"))).toEqual([goAhead, goAhead]);
     expect(first.output).toContain("  Hedge uses team-org/hedge-profile, which exists already, with its own packs, workflows and settings. Setup clones it and stops, and the next run goes on from it.");
-    expect(first.output).toContain("Stopped. Run hedge setup again to pick up at Make your profile.");
+    expect(first.output).toContain("Stopped. Run hedge setup again to pick up at Pick your packs.");
     expect(git(profilePath(home), "config", "--get", "remote.origin.url")).toBe("https://github.com/team-org/hedge-profile.git");
     expect(await remoteLog(home, "team-org/hedge-profile")).toBe("My profile");
 
@@ -772,10 +772,29 @@ describe("hedge setup with a profile repo typed as owner/name", () => {
     await seededRepo(home, "team-org/hedge-profile", { workflows: { "pr-digest": true } });
     await adopt(home, "team-org/hedge-profile", (replies) => hedgeSetup(home, [...starter, "--devbox", "node-1"], replies, fakeMachine(home)));
 
-    const next = await hedgeSetup(home, ["--devbox", "node-1"], ["~/code/app", "", ""], fakeMachine(home));
+    const next = await hedgeSetup(home, ["--devbox", "node-1"], ["", "", "~/code/app", "", ""], fakeMachine(home));
 
     expect(next.code).toBe(0);
     expect(next.output).toContain("? Which T3 project does the PR digest run in?");
+    expect((await pushedAnswers(home, "team-org/hedge-profile")).settings).toEqual({ "orchestration.digestProject": "~/code/app" });
+  });
+
+  test("on a devbox, the next run asks again a setting the first run answered before it picked the profile", async () => {
+    const home = temp.make("home-");
+    mkdirSync(join(home, ".config/hedge"), { recursive: true });
+    writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "devbox" }) + "\n");
+    await seededRepo(home, "team-org/hedge-profile", { workflows: { "pr-digest": true } });
+    const first = await hedgeSetup(home, ["--preset", "everyday", "--plan", "claude", "--workflows", "pr-digest=on"], ["", "~/code/first", "team-org/hedge-profile", ""]);
+    expect(first.output).toContain("? Which T3 project does the PR digest run in?");
+    expect(first.code).toBe(130);
+
+    const waiting = await hedgeSetup(home, ["--non-interactive"]);
+    expect(waiting.code).toBe(2);
+    expect(waiting.output).toContain("--set orchestration.digestProject=<value>");
+
+    const next = await hedgeSetup(home, [], ["", "", "~/code/app"]);
+
+    expect(next.code).toBe(0);
     expect((await pushedAnswers(home, "team-org/hedge-profile")).settings).toEqual({ "orchestration.digestProject": "~/code/app" });
   });
 
@@ -869,7 +888,7 @@ describe("hedge setup with a profile repo typed as owner/name", () => {
     await spawnGit(home, "init", "-q", "--bare", "-b", "main", githubRepo(home, "team-org/notes"));
     await adopt(home, repo);
 
-    const next = await hedgeSetup(home, [...args], [...replies]);
+    const next = await hedgeSetup(home, [...args], ["", "", ...replies]);
 
     expect(next.code).toBe(0);
     expect(next.output.split("\n")).toContain(says);
@@ -884,7 +903,7 @@ describe("hedge setup with a profile repo typed as owner/name", () => {
     const machine = fakeMachine(home, {}, { publicRepos: ["team-org/open-notes"] });
     await adopt(home, "team-org/hedge-profile", (replies) => hedgeSetup(home, starter, replies, machine));
 
-    const next = await hedgeSetup(home, [], [""], machine);
+    const next = await hedgeSetup(home, [], ["", "", ""], machine);
 
     expect(next.code).toBe(1);
     expect(next.output).toContain("hedge: team-org/open-notes is not private, and agents write notes about you there.");

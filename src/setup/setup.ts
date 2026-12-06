@@ -40,6 +40,8 @@ export type SetupOptions = {
 /** Steps that run again when the command changes an answer: the profile saves it, apply puts it on this machine, and the check confirms it. */
 const answersChanged = ["profile", "apply", "apply-codex", "check"];
 
+const askedAgain = ["packs", "plans", "setting"];
+
 const checked = (done: string[] = []) => done.some((id) => id === "check" || id.startsWith("check:"));
 
 export const sourceCache = (home: string) => join(home, ".local", "share", "hedge", "sources");
@@ -142,6 +144,11 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     answer: context.answer,
     async saved(dir) {
       machine.profileDir = dir;
+      await remember();
+    },
+    async adopted(dir) {
+      machine.profileDir = dir;
+      progress.done = progress.done.filter((id) => !askedAgain.some((step) => id === step || id.startsWith(`${step}:`)));
       await remember();
     },
   });
