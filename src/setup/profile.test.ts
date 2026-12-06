@@ -706,14 +706,14 @@ describe("hedge setup finds the profile before it makes one", () => {
 describe("hedge setup with a profile repo typed as owner/name", () => {
   const goAhead = "  Go ahead? (Y/n, or type another name, or owner/name of a profile repo that exists) ";
 
-  type Seed = { settings?: Record<string, unknown>; workflows?: Record<string, boolean>; packs?: string[]; answers?: string | null; branch?: string; also?: (clone: string) => void };
+  type Seed = { settings?: Record<string, unknown>; workflows?: Record<string, boolean>; packs?: string[]; sources?: SourceRef[]; answers?: string | null; branch?: string; also?: (clone: string) => void };
 
-  async function seededRepo(home: string, repo: string, { settings = {}, workflows = {}, packs = ["pull-requests"], answers = "hedge.json", branch = "main", also = () => {} }: Seed = {}) {
+  async function seededRepo(home: string, repo: string, { settings = {}, workflows = {}, packs = ["pull-requests"], sources = defaultSources, answers = "hedge.json", branch = "main", also = () => {} }: Seed = {}) {
     await spawnGit(home, "init", "-q", "--bare", "-b", branch, githubRepo(home, repo));
     const work = temp.make("seed-");
     await spawnGit(work, "clone", "-q", githubRepo(home, repo), "clone");
     await spawnGit(join(work, "clone"), "checkout", "-q", "-b", branch);
-    if (answers) writeFileSync(join(work, "clone", answers), JSON.stringify({ schema: 1, engine: { repo: "PostHog/hedge", ref: "main", channel: "track" }, sources: defaultSources, plan: "both", packs, settings, workflows, migrations: ["picks-turn-on"] }, null, 2) + "\n");
+    if (answers) writeFileSync(join(work, "clone", answers), JSON.stringify({ schema: 1, engine: { repo: "PostHog/hedge", ref: "main", channel: "track" }, sources, plan: "both", packs, settings, workflows, migrations: ["picks-turn-on"] }, null, 2) + "\n");
     writeFileSync(join(work, "clone/about-me.md"), "# About me\n\nI keep my profile with my team.\n");
     also(join(work, "clone"));
     await spawnGit(join(work, "clone"), "add", "-A");
@@ -852,6 +852,17 @@ describe("hedge setup with a profile repo typed as owner/name", () => {
     expect(result.code).toBe(1);
     expect(result.output).toContain("hedge: team-org/open-notes is not private, and agents write notes about you there.");
     expect(await spawnGit(githubRepo(home, "team-org/hedge-profile"), "log", "--format=%s", "main")).toBe("My profile");
+  });
+
+  test("keeps the sources of a typed profile when a team pack adds its own", async () => {
+    const home = temp.make("home-");
+    const extra = { name: "extra", repo: "extra-org/hedge-packs", ref: "main" };
+    await seededRepo(home, "nora/old-profile", { sources: [...defaultSources, extra] });
+
+    const result = await teamSetup(home, [...starter, "--set", "base.profileOwner=own"], ["", "nora/old-profile", ""]);
+
+    expect(result.code).toBe(0);
+    expect((await pushedAnswers(home, "nora/old-profile")).sources.map((source: SourceRef) => source.name)).toEqual([...defaultSources.map((source) => source.name), "extra", "posthog"]);
   });
 
   test("with base.profileOwner=own, refuses an org repo and asks again", async () => {
