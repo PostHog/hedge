@@ -294,7 +294,9 @@ test("a public mention waits while the private search fails, and is tracked once
   const slack = {
     ready: async () => undefined,
     call: async (_: string, args: Record<string, unknown>) => {
-      if (args.channel_types === "public_channel") return { text: recordedText(args.cursor ? "search-public-page-2" : "search-public-page-1").content[0]!.text };
+      if (args.channel_types === "public_channel" && args.cursor === undefined) return { text: recordedText("search-public-page-1").content[0]!.text };
+      if (args.channel_types === "public_channel" && args.cursor === recordedAnswer("search-public-page-2").request.args.cursor) return { text: recordedText("search-public-page-2").content[0]!.text };
+      if (args.channel_types === "public_channel") throw new Error(`unexpected cursor ${String(args.cursor)}`);
       if (!privateWorks) throw failing;
       return { text: recordedText("search-empty").content[0]!.text };
     },
