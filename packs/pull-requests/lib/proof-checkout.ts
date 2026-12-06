@@ -50,15 +50,14 @@ export function baseTip(identity: ProofIdentity, run: Run) {
   throw new Error(`Cannot find the base branch of ${identity.repository}#${identity.pr} here. Fetch it from a remote of ${identity.repository}`);
 }
 
-const templatePath = /^(?:\.github\/|docs\/)?pull_request_template\.md$/i;
+const templateEntry = /^100(?:644|755) blob ([0-9a-f]+) +(\d+)\t(?:\.github\/|docs\/)?pull_request_template\.md$/i;
 const templateCap = 20_000;
 
 export function pullRequestTemplate(identity: ProofIdentity, mergeBase: string, run: Run) {
   const base = [...baseRefs(identity, run), mergeBase].find((ref) => run(["git", "rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).code === 0);
-  const listed = base ? run(["git", "ls-tree", "--full-tree", "--name-only", base, "--", ".", ".github/", "docs/"]) : undefined;
-  const path = listed?.code === 0 ? listed.stdout.split("\n").find((name) => templatePath.test(name)) : undefined;
-  const size = path ? run(["git", "cat-file", "-s", `${base}:${path}`]) : undefined;
-  const shown = size?.code === 0 && Number(size.stdout) <= templateCap ? run(["git", "show", `${base}:${path}`]) : undefined;
+  const listed = base ? run(["git", "ls-tree", "-l", "--full-tree", base, "--", ".", ".github/", "docs/"]) : undefined;
+  const entry = listed?.code === 0 ? listed.stdout.split("\n").map((line) => templateEntry.exec(line)).find(Boolean) : undefined;
+  const shown = entry && Number(entry[2]) <= templateCap ? run(["git", "cat-file", "blob", entry[1]!]) : undefined;
   return shown?.code === 0 && shown.stdout.trim() ? shown.stdout : undefined;
 }
 
