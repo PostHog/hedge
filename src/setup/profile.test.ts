@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, w
 import { join } from "node:path";
 import { loadPacks } from "../pack/manifest.ts";
 import type { FetchedSource, SourceRef } from "../pack/types.ts";
-import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
+import { git, isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
 import { defaultSources } from "./defaults.ts";
 import { profileGuide, profilePath } from "./profile.ts";
 import { fakeMachine, hedgeSetup, fakeGitHubHostKeys, githubRepo, machineFile, markRepo, ownedRepos, pushedAnswers, repoTopics } from "./testing.ts";
@@ -592,7 +592,7 @@ describe("hedge setup finds the profile before it makes one", () => {
     const home = temp.make("home-");
     const first = await hedgeSetup(home, starter, ["", "my-setup", ""]);
     expect(first.code).toBe(0);
-    expect(first.prompts.slice(-2)).toEqual(["  Go ahead? (Y/n, or type another name for your profile repo) ", "  Go ahead? (Y/n, or type another name for your profile repo) "]);
+    expect(first.prompts.slice(-2)).toEqual(["  Go ahead? (Y/n, or type another name, or owner/name of a profile repo that exists) ", "  Go ahead? (Y/n, or type another name, or owner/name of a profile repo that exists) "]);
     expect(first.output).toContain("  Hedge creates the private repo nora/nora-hedge in your GitHub account and pushes your answers there.");
     expect(first.output).toContain("  Hedge creates the private repo nora/my-setup in your GitHub account and pushes your answers there.");
     expect(first.output).toContain("  ✓ Created the private repo nora/my-setup");
@@ -700,5 +700,125 @@ describe("hedge setup finds the profile before it makes one", () => {
     const result = await teamSetup(home, ["--non-interactive", ...starter, "--set", "base.profileOwner=org"], [], { createFails: "acme" });
     expect(result.code).toBe(1);
     expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
+  });
+});
+
+describe("hedge setup with a profile repo typed as owner/name", () => {
+  const goAhead = "  Go ahead? (Y/n, or type another name, or owner/name of a profile repo that exists) ";
+
+  async function seededRepo(home: string, repo: string, settings: Record<string, unknown> = {}, answers: string | null = "hedge.json") {
+    await spawnGit(home, "init", "-q", "--bare", "-b", "main", githubRepo(home, repo));
+    const work = temp.make("seed-");
+    await spawnGit(work, "clone", "-q", githubRepo(home, repo), "clone");
+    if (answers) writeFileSync(join(work, "clone", answers), JSON.stringify({ schema: 1, engine: { repo: "PostHog/hedge", ref: "main", channel: "track" }, sources: defaultSources, plan: "both", packs: ["pull-requests"], settings, workflows: {} }, null, 2) + "\n");
+    writeFileSync(join(work, "clone/about-me.md"), "# About me\n\nI keep my profile with my team.\n");
+    await spawnGit(join(work, "clone"), "add", "-A");
+    await spawnGit(join(work, "clone"), "commit", "-q", "-m", "My profile");
+    await spawnGit(join(work, "clone"), "push", "-q", "origin", "main");
+  }
+
+  test("on a new machine with no profile of its own, clones a team org profile that exists, keeps it in machine.json, and makes no personal repo", async () => {
+    const home = temp.make("home-");
+    await seededRepo(home, "team-org/hedge-profile", { "pull-requests.reviewCeiling": 3 });
+
+    const result = await hedgeSetup(home, starter, ["", "team-org/hedge-profile", ""]);
+
+    expect(result.code).toBe(0);
+    expect(result.prompts.filter((prompt) => prompt.startsWith("  Go ahead?"))).toEqual([goAhead, goAhead]);
+    expect(result.output).toContain("  Hedge uses team-org/hedge-profile, which exists already, and pushes your answers there.");
+    expect(result.output).toContain("  ✓ Reusing your repo team-org/hedge-profile");
+    expect(result.output).not.toContain("Created the private repo");
+    expect(ownedRepos(home, "nora")).toEqual([]);
+    expect(ownedRepos(home, "team-org")).toEqual(["team-org/hedge-profile"]);
+    expect(repoTopics(home, "team-org/hedge-profile")).toEqual([]);
+    expect(machineFile(home).profileDir).toBe(profilePath(home));
+    expect(git(profilePath(home), "config", "--get", "remote.origin.url")).toBe("https://github.com/team-org/hedge-profile.git");
+    const pushed = await pushedAnswers(home, "team-org/hedge-profile");
+    expect(pushed.plan).toBe("claude");
+    expect(pushed.settings).toEqual({ "pull-requests.reviewCeiling": 3 });
+    expect(await spawnGit(githubRepo(home, "team-org/hedge-profile"), "show", "main:about-me.md")).toContain("I keep my profile with my team.");
+
+    const rerun = await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--plan", "both"]);
+    expect(rerun.code).toBe(0);
+    expect(rerun.output).toContain("  ✓ Reusing your repo team-org/hedge-profile");
+    expect((await pushedAnswers(home, "team-org/hedge-profile")).plan).toBe("both");
+    expect(ownedRepos(home, "nora")).toEqual([]);
+  });
+
+  test("refuses an owner/name that is not one, does not exist, is public, or is not a Hedge profile, and asks again", async () => {
+    const home = temp.make("home-");
+    await spawnGit(home, "init", "-q", "--bare", "-b", "main", githubRepo(home, "team-org/open"));
+    await spawnGit(home, "init", "-q", "--bare", "-b", "main", githubRepo(home, "team-org/empty"));
+    await seededRepo(home, "team-org/website", {}, null);
+    const malformed = ["../bad", "a/b/c", "-flag/repo", "owner/", "/repo", "team-org/..", "bad owner/x", "a--b/x", "a-/x", "https://github.com/team-org/open", `${"a".repeat(40)}/x`, `team-org/${"r".repeat(101)}`];
+
+    const result = await hedgeSetup(home, starter, ["", ...malformed, "team-org/missing", "team-org/open", "team-org/empty", "team-org/website", ""], fakeMachine(home, {}, { publicRepos: ["team-org/open"] }));
+
+    expect(result.code).toBe(0);
+    const lines = result.output.split("\n");
+    expect(lines.filter((line) => line === "  Type owner/name: a GitHub owner of letters, digits and single dashes, then a repo name of letters, digits, -, _ and dots.")).toHaveLength(malformed.length);
+    expect(lines.filter((line) => line.includes("does not exist"))).toEqual(["  team-org/missing does not exist, or you cannot read it. Type the owner/name of a profile repo that exists, or a name for a new repo, or press ↵ for nora/nora-hedge."]);
+    expect(result.output).toContain("  team-org/open is not private. Make it private, or type another name, or press ↵ for nora/nora-hedge.");
+    expect(lines.filter((line) => line.includes("holds no hedge.json"))).toEqual(["team-org/empty", "team-org/website"].map((repo) => `  ${repo} holds no hedge.json, so it is not a Hedge profile. Type the owner/name of a profile repo, or a name for a new repo, or press ↵ for nora/nora-hedge.`));
+    expect(await spawnGit(githubRepo(home, "team-org/website"), "log", "--format=%s", "main")).toBe("My profile");
+    expect(result.output).toContain("  ✓ Created the private repo nora/nora-hedge");
+    expect(ownedRepos(home, "nora")).toEqual(["nora/nora-hedge"]);
+    expect(ownedRepos(home, "team-org")).toEqual(["team-org/empty", "team-org/open", "team-org/website"]);
+    expect(git(profilePath(home), "config", "--get", "remote.origin.url")).toBe("https://github.com/nora/nora-hedge.git");
+  });
+
+  test("takes a profile that still keeps its answers in fleet.json", async () => {
+    const home = temp.make("home-");
+    await seededRepo(home, "team-org/old-profile", { "pull-requests.reviewCeiling": 3 }, "fleet.json");
+
+    const result = await hedgeSetup(home, starter, ["", "team-org/old-profile", ""]);
+
+    expect(result.code).toBe(0);
+    expect(result.output).toContain("  ✓ Reusing your repo team-org/old-profile");
+    expect(ownedRepos(home, "nora")).toEqual([]);
+    expect(git(profilePath(home), "config", "--get", "remote.origin.url")).toBe("https://github.com/team-org/old-profile.git");
+  });
+
+  test("a bare name typed after an owner/name still makes a new repo in the account", async () => {
+    const home = temp.make("home-");
+    await seededRepo(home, "team-org/hedge-profile");
+
+    const result = await hedgeSetup(home, starter, ["", "team-org/hedge-profile", "mine", ""]);
+
+    expect(result.code).toBe(0);
+    expect(result.output).toContain("  Hedge creates the private repo nora/mine in your GitHub account and pushes your answers there.");
+    expect(result.output).toContain("  ✓ Created the private repo nora/mine");
+    expect(repoTopics(home, "nora/mine")).toEqual(["hedge-for-nora"]);
+    expect(ownedRepos(home, "nora")).toEqual(["nora/mine"]);
+  });
+
+  test.each([
+    { name: "an org profile shares memory and says teammates can read it", repo: "team-org/hedge-profile", args: ["--add", "memory"], says: "  Hedge uses team-org/hedge-profile, which exists already, and pushes your answers, memory, and context there, where teammates in team-org can read them.", settings: { "context.repo": "team-org/hedge-profile" }, repos: [] as string[] },
+    { name: "a profile in the account shares memory without the teammates note", repo: "nora/old-profile", args: ["--add", "memory"], says: "  Hedge uses nora/old-profile, which exists already, and pushes your answers, memory, and context there.", settings: { "context.repo": "nora/old-profile" }, repos: ["nora/old-profile"] as string[] },
+    { name: "a missing memory repo named like the proposed profile keeps memory out of the org profile", repo: "team-org/hedge-profile", args: ["--add", "memory", "--set", "memory.repo=nora/nora-hedge"], says: "  Hedge uses team-org/hedge-profile, which exists already, and pushes your answers there.", settings: { "memory.repo": "nora/nora-hedge" }, repos: ["nora/nora-hedge"] as string[] },
+    { name: "a named memory repo that is missing is created next to the org profile", repo: "team-org/hedge-profile", args: ["--add", "memory", "--set", "memory.repo=nora/custom-notes"], says: "  Hedge creates the private repo nora/custom-notes in your GitHub account for your memory and context.", settings: { "memory.repo": "nora/custom-notes" }, repos: ["nora/custom-notes"] as string[] },
+  ])("$name", async ({ repo, args, says, settings, repos }) => {
+    const home = temp.make("home-");
+    await seededRepo(home, repo);
+
+    const result = await hedgeSetup(home, ["--preset", "starter", "--plan", "claude", ...args], ["", repo, ""]);
+
+    expect(result.code).toBe(0);
+    expect(result.output.split("\n")).toContain(says);
+    expect((await pushedAnswers(home, repo)).settings).toEqual(settings);
+    expect(ownedRepos(home, "nora")).toEqual(repos);
+  });
+
+  test("with base.profileOwner=own, refuses an org repo before it clones or saves anything", async () => {
+    const home = temp.make("home-");
+    await seededRepo(home, "acme/shared");
+
+    const result = await teamSetup(home, [...starter, "--set", "base.profileOwner=own"], ["", "acme/shared", ""]);
+
+    expect(result.code).toBe(1);
+    expect(result.output).toContain("hedge: acme/shared is not in your own account, where base.profileOwner=own puts your profile.");
+    expect(existsSync(profilePath(home))).toBe(false);
+    expect(ownedRepos(home, "nora")).toEqual([]);
+    expect(await spawnGit(githubRepo(home, "acme/shared"), "log", "--format=%s", "main")).toBe("My profile");
   });
 });

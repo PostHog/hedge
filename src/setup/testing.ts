@@ -103,7 +103,9 @@ export const onBox = (command: string[]) => (command[0] === "ssh" ? command.at(-
  * except in the org named by createFails (createFailsAfterMaking makes the
  * repo, then reports a 502; lookupFails answers a lookup of a repo that
  * exists there with a 502; topicFails refuses every topic edit; gh repo list
- * answers the topics that markRepo or a topic edit set), and
+ * answers the topics that markRepo or a topic edit set; gh api of a repo's
+ * contents answers file when its HEAD holds that file, and GitHub's 404
+ * otherwise), and
  * git runs for real with github.com rewritten to them. Its ssh reaches a fake
  * devbox whose sign-ins work the same way, and which, like real ssh, warns
  * on stderr that it added the host key the first time it reaches a host
@@ -433,6 +435,8 @@ export function fakeMachine(home: string, polls: Partial<Record<SignInName, numb
       if (line === "gh api meta --jq .ssh_keys[]") return result(true, `${enterpriseHostKeys.join("\n")}\n`);
       if (line.startsWith("gh repo view ") && existsSync(githubRepo(home, command[3]!)) && command[3]!.split("/")[0] === options.lookupFails) return result(false, "HTTP 502: Bad Gateway");
       if (line.startsWith("gh repo view ")) return existsSync(githubRepo(home, command[3]!)) ? result(true, line.endsWith("--json visibility --jq .visibility") ? `${options.publicRepos?.includes(command[3]!) ? "PUBLIC" : "PRIVATE"}\n` : "") : result(false, "Could not resolve to a Repository");
+      const contents = /^gh api repos\/([^/]+\/[^/]+)\/contents\/(\S+) --jq \.type$/.exec(line);
+      if (contents) return existsSync(githubRepo(home, contents[1]!)) && (await realGit(home, ["--git-dir", githubRepo(home, contents[1]!), "cat-file", "-e", `HEAD:${contents[2]}`])).code === 0 ? result(true, "file\n") : result(false, `{"message":"Not Found","documentation_url":"https://docs.github.com/rest/repos/contents#get-repository-content","status":"404"}gh: Not Found (HTTP 404)\n`);
       if (line.startsWith("gh repo edit ") && options.topicFails) return result(false, "HTTP 403: Resource not accessible by integration");
       if (line.startsWith("gh repo edit ") && command[4] === "--add-topic") return existsSync(githubRepo(home, command[3]!)) ? (markRepo(home, command[3]!, command[5]!), result(true)) : result(false, "Could not resolve to a Repository");
       if (line.startsWith("gh repo list ")) return result(true, JSON.stringify(ownedRepos(home, command[3]!).map((repo) => ({ nameWithOwner: repo, repositoryTopics: repoTopics(home, repo).length ? repoTopics(home, repo).map((name) => ({ name })) : null }))));

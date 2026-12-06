@@ -5,7 +5,7 @@ import type { AiPlan, PackManifest, Profile, ProfileFile, SettingValue } from ".
 import { bothChanged, loadProfile, pullProfile, pushedBehind, pushedFirst, pushFailed, rebaseNonProfileChanges, saveAnswers, type GitRunner } from "../profile/profile.ts";
 import type { Machine } from "./commands.ts";
 import { defaultSources, engineRepo } from "./defaults.ts";
-import { profileFile } from "../legacy.ts";
+import { legacyProfileFileName, profileFile, profileFileName } from "../legacy.ts";
 import { knowGitHub } from "./known-hosts.ts";
 import { withoutCredentials } from "../credentials.ts";
 import { releaseIn, releaseRefsAtHead } from "../update.ts";
@@ -79,7 +79,11 @@ function github(machine: Machine) {
     throw new Error(`could not look up ${repo}: ${lastLine(view.output)}`);
   };
   const exists = async (repo: string) => (await visibility(repo)) !== undefined;
-  return { gh, exists, visibility, login: () => gh("api", "user", "--jq", ".login") };
+  const holdsProfile = async (repo: string) => {
+    for (const name of [profileFileName, legacyProfileFileName]) if ((await machine.exec(["gh", "api", `repos/${repo}/contents/${name}`, "--jq", ".type"])).code === 0) return true;
+    return false;
+  };
+  return { gh, exists, visibility, holdsProfile, login: () => gh("api", "user", "--jq", ".login") };
 }
 
 const kinds = {
@@ -228,9 +232,11 @@ async function makeProfile(context: ProfileContext) {
   const others = [...(found || !inOrg ? [] : [inOrg]), ...(memory?.missing ? [memory.slug ?? memory.repo] : [])];
   const sharesAtConfirm = shareProfile || Boolean(memory && same(memory.slug, proposed ?? inOrg));
   const shareOrg = shareProfile && found && !same(owner(found), login) ? found : undefined;
-  const typed = await confirm(context, proposed, others, inOrg && !found ? org : undefined, exists, sharesAtConfirm, shareOrg);
-  let profileRepo = found ?? inOrg ?? typed ?? own;
-  if (!found) {
+  const choice = await confirm(context, proposed, others, inOrg && !found ? org : undefined, github(machine), sharesAtConfirm, shareOrg);
+  let profileRepo = found ?? inOrg ?? choice.profile ?? own;
+  if (choice.existing) refuseOtherOwner(profileRepo, true, owned, login, org, dir);
+  const reused = found ?? (choice.existing ? profileRepo : undefined);
+  if (!reused) {
     await refuseOtherClone(machine, dir, profileRepo);
     const made = await create(profileRepo);
     if (made.code !== 0 && same(profileRepo, team) && !(await exists(profileRepo))) {
@@ -247,7 +253,7 @@ async function makeProfile(context: ProfileContext) {
       if (marked.code !== 0) throw new Error(`Hedge made ${profileRepo} but could not mark it as your profile (${lastLine(marked.output)}). Run gh repo edit ${profileRepo} --add-topic ${profileTopic(login)}, then run hedge setup again.`);
     }
     terminal.print(`  ✓ Created the private repo ${profileRepo}${same(profileRepo, team) ? ` in the ${org} org` : ""}`);
-  } else terminal.print(`  ✓ Reusing your repo ${found}`);
+  } else terminal.print(`  ✓ Reusing your repo ${reused}`);
   if (shareProfile || (memory && same(memory.slug, profileRepo))) terminal.print(`  ✓ Using ${profileRepo} for memory and context`);
   else await memory?.make((line) => terminal.print(`  ${line}`));
   if (team && movable && owned !== "own") {
@@ -389,12 +395,24 @@ function profileOrg(packs: PackManifest[], picked: string[]) {
   return packs.find((pack) => pack.profileOrg && picked.includes(pack.name))?.profileOrg;
 }
 
-async function confirm({ terminal, nonInteractive }: ProfileContext, proposed: string | undefined, others: string[], org: string | undefined, exists: (repo: string) => Promise<boolean>, sharesMemory: boolean, shareOrg?: string) {
-  if ((!proposed && !others.length && !shareOrg) || nonInteractive) return proposed;
+const isOwnerAndName = (text: string) => /^(?=[^/]{1,39}\/)[A-Za-z0-9](?:-?[A-Za-z0-9])*\/[\w.-]{1,100}$/.test(text) && !/\/\.+$/.test(text);
+
+type PickedProfile = { profile: string | undefined; existing: boolean };
+
+async function confirm({ terminal, nonInteractive }: ProfileContext, proposed: string | undefined, others: string[], org: string | undefined, { visibility, holdsProfile }: Pick<ReturnType<typeof github>, "visibility" | "holdsProfile">, sharesMemory: boolean, shareOrg?: string): Promise<PickedProfile> {
+  if ((!proposed && !others.length && !shareOrg) || nonInteractive) return { profile: proposed, existing: false };
   let profile = proposed;
+  let existing = false;
   const where = org ? `in the ${org} GitHub org, private to the org,` : "in your GitHub account";
   const show = () => {
-    const missing = [...(profile ? [profile] : []), ...others].filter((repo, index, all) => all.findIndex((item) => same(item, repo)) === index);
+    const missing = [...(profile && !existing ? [profile] : []), ...others].filter((repo, index, all) => all.findIndex((item) => same(item, repo)) === index);
+    if (existing && profile) {
+      const shared = sharesMemory && !others.length;
+      const readers = shared && !same(owner(profile), owner(proposed!)) ? `, where teammates in ${owner(profile)} can read them` : "";
+      terminal.print(`  Hedge uses ${profile}, which exists already, and pushes ${shared ? "your answers, memory, and context" : "your answers"} there${readers}.`);
+      if (missing.length) terminal.print(`  Hedge creates the private repo ${missing.join(" and ")} ${where} for your memory and context.`);
+      return;
+    }
     if (!missing.length && shareOrg) {
       terminal.print(`  Hedge stores your memory and context in ${shareOrg}, where teammates in ${owner(shareOrg)} can read them.`);
       return;
@@ -404,19 +422,28 @@ async function confirm({ terminal, nonInteractive }: ProfileContext, proposed: s
   };
   show();
   for (;;) {
-    const reply = (await terminal.ask(proposed ? "  Go ahead? (Y/n, or type another name for your profile repo) " : "  Go ahead? (Y/n) ")).trim();
-    if (["", "y", "yes"].includes(reply.toLowerCase())) return profile;
+    const reply = (await terminal.ask(proposed ? "  Go ahead? (Y/n, or type another name, or owner/name of a profile repo that exists) " : "  Go ahead? (Y/n) ")).trim();
+    if (["", "y", "yes"].includes(reply.toLowerCase())) return { profile, existing };
     if (["n", "no"].includes(reply.toLowerCase())) {
       terminal.print(shareOrg && !proposed && !others.length ? "  Nothing was changed." : "  Nothing was created.");
       throw new Stopped();
     }
     if (!proposed) continue;
+    if (reply.includes("/")) {
+      const seen = isOwnerAndName(reply) ? await visibility(reply) : undefined;
+      if (!isOwnerAndName(reply)) terminal.print("  Type owner/name: a GitHub owner of letters, digits and single dashes, then a repo name of letters, digits, -, _ and dots.");
+      else if (seen === undefined) terminal.print(`  ${reply} does not exist, or you cannot read it. Type the owner/name of a profile repo that exists, or a name for a new repo, or press ↵ for ${profile}.`);
+      else if (!isPrivate(seen)) terminal.print(`  ${reply} is not private. Make it private, or type another name, or press ↵ for ${profile}.`);
+      else if (!(await holdsProfile(reply))) terminal.print(`  ${reply} holds no hedge.json, so it is not a Hedge profile. Type the owner/name of a profile repo, or a name for a new repo, or press ↵ for ${profile}.`);
+      else (profile = reply), (existing = true), show();
+      continue;
+    }
     const typed = `${owner(proposed)}/${reply}`;
     const clash = others.find((other) => !same(other, proposed) && same(other.split("/")[1], reply));
     if (!/^[\w.-]+$/.test(reply) || /^\.+$/.test(reply)) terminal.print("  A repo name has only letters, digits, -, _ and dots.");
     else if (clash) terminal.print(`  ${clash} is the memory repo. Type another name, or press ↵ for ${profile}.`);
-    else if (await exists(typed)) terminal.print(`  ${typed} exists already. Type another name, or press ↵ for ${profile}.`);
-    else (profile = typed), show();
+    else if ((await visibility(typed)) !== undefined) terminal.print(`  ${typed} exists already. Type another name, or press ↵ for ${profile}.`);
+    else (profile = typed), (existing = false), show();
   }
 }
 
