@@ -29,6 +29,7 @@ export type Pack = {
   risk?: string;
   requires?: string[];
   instructions?: string;
+  skills?: string[];
   register(hedge: Hedge): void;
 };
 
