@@ -279,11 +279,13 @@ async function pairSharedApp(deps: SlackCommandDeps, agent: boolean): Promise<nu
   const stop = () => {
     if (saving || signalled) return;
     signalled = true;
-    reader.close();
+    try {
+      reader.close();
+    } catch {}
     output.failed(stopped);
     (deps.exit ?? process.exit)(130);
   };
-  if (files) process.once("SIGTERM", stop).once("SIGINT", stop);
+  if (files) process.on("SIGTERM", stop).on("SIGINT", stop);
   output.intro(`Hedge pairs this hub with the shared Slack app at ${router.origin}, so the app passes your Slack marks to it.`);
   try {
     const paired = await pairWithRouter({ router, label: hostname(), report: output.report, readCode: () => reader.read("   The six words: ") });

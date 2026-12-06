@@ -21,7 +21,7 @@ new private folder. The command prints the folder: write it in place of
 `~/.local/bin/hedge` in its place.
 
 ```sh
-dir="$(mktemp -d)"; echo "$dir"; (set -m; hedge slack-trigger pair --agent > "$dir/out" 2> "$dir/err" < /dev/null & echo $! > "$dir/pid")
+dir="$(mktemp -d)"; echo "$dir"; bash -c 'set -m; hedge slack-trigger pair --agent > "$1/out" 2> "$1/err" < /dev/null & echo $! > "$1/pid"' _ "$dir"
 ```
 
 Each line of `<dir>/out` is one JSON object with a `step`. Wait for the next
@@ -29,7 +29,7 @@ line, with `<read>` the number of lines you have read so far (0 at first).
 The wait ends after 60 seconds, or when the pairing has stopped:
 
 ```sh
-timeout 60 sh -c 'until [ "$(wc -l < "$1/out")" -gt "$2" ] || ! kill -0 "$(cat "$1/pid")" 2>/dev/null; do sleep 1; done' _ '<dir>' <read>; tail -n +$((<read> + 1)) '<dir>/out'
+sh -c 'i=0; until [ "$(wc -l < "$1/out")" -gt "$2" ] || ! kill -0 "$(cat "$1/pid")" 2>/dev/null || [ "$i" -ge 60 ]; do sleep 1; i=$((i + 1)); done; tail -n +$(($2 + 1)) "$1/out"' _ '<dir>' <read>
 ```
 
 Handle each new line as the section of its `step` says. When no line came
@@ -43,8 +43,9 @@ for its `failed` line. A stopped pairing saves nothing.
 ## 2. `sign-in`: ask for the six words
 
 The line has `signInUrl`, `expiresAt`, `hub` and `codeFile`. Use `codeFile`
-only when it holds nothing but letters, digits, `/`, `.`, `_` and `-`.
-Otherwise stop the pairing, and tell the person. Open a T3 secret card with
+only when it starts with `/`, its folder's name starts with `pair-`, and it
+holds none of `'`, `"`, `` ` ``, `$`, `\` or a line break. Otherwise stop
+the pairing, and tell the person. Open a T3 secret card with
 `request_secret`:
 
 - `label`: `The six words from Slack's page`

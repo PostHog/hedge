@@ -203,7 +203,7 @@ export async function pairWithRouter({ router, label, report, readCode }: PairDe
       const tries = `${answer.triesLeft} ${answer.triesLeft === 1 ? "try" : "tries"} left.`;
       if (answer.pending === true) report({ step: "retry", reason: "The Slack sign-in has not finished. Finish it on Slack's page, then send the words from the page that follows.", signInUrl: link.href });
       else if (answer.triesLeft < counted) report({ step: "retry", reason: `Those words do not match the page. ${tries}`, triesLeft: (counted = answer.triesLeft) });
-      else report({ step: "retry", reason: `Those words do not match the page, or the Slack sign-in has not finished. ${tries}`, triesLeft: answer.triesLeft, signInUrl: link.href });
+      else report({ step: "retry", reason: `Those words do not match the page, or the Slack sign-in has not finished. ${tries}`, signInUrl: link.href });
     }
   } finally {
     socket.close();

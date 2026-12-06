@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, jest, setSystemTime, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { PassThrough } from "node:stream";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
@@ -1028,7 +1028,7 @@ describe("hedge slack-trigger pair --agent", () => {
 
     expect(await run.done).toBe(1);
     expect(run.steps.slice(1, 3)).toEqual([
-      { step: "retry", reason: "Those words do not match the page, or the Slack sign-in has not finished. 5 tries left.", triesLeft: 5, signInUrl: slackLink, codeFile: expect.any(String) },
+      { step: "retry", reason: "Those words do not match the page, or the Slack sign-in has not finished. 5 tries left.", signInUrl: slackLink, codeFile: expect.any(String) },
       { step: "retry", reason: "Those words do not match the page. 4 tries left.", triesLeft: 4, codeFile: expect.any(String) },
     ]);
   });
@@ -1040,11 +1040,12 @@ describe("hedge slack-trigger pair --agent", () => {
     const home = temp.make("home-");
     const store = secretStore(home, "slack");
     const exits: number[] = [];
+    const listening: number[] = [];
     const steps: Step[] = [];
     const code = await slackTrigger(["pair", "--agent"], pairDeps(home, router, slack.base, {
       sleep: nextTurn,
       exit: (code) => void exits.push(code),
-      secrets: { ...store, write: async (name: string, value: string) => (process.emit("SIGTERM"), store.write(name, value)) },
+      secrets: { ...store, write: async (name: string, value: string) => (process.emit("SIGTERM"), listening.push(process.listenerCount("SIGTERM")), process.emit("SIGTERM"), store.write(name, value)) },
       print: (line) => {
         const step = JSON.parse(line) as Step;
         steps.push(step);
@@ -1053,10 +1054,11 @@ describe("hedge slack-trigger pair --agent", () => {
     }));
 
     expect([code, exits, steps.map((step) => step.step)]).toEqual([0, [], ["sign-in", "paired"]]);
+    expect(listening[0]).toBeGreaterThan(0);
     expect(JSON.parse(readFileSync(sharedSecretPath(home), "utf8")).userToken).toBe(token);
   });
 
-  test("stops on SIGTERM while it waits for the words, says so as a JSON line, and exits 130", async () => {
+  test("stops on SIGTERM while it waits for the words, says so as one JSON line, and exits 130, even when it cannot remove its folder", async () => {
     const router = routerUnderTest();
     const home = temp.make("home-");
     const exits: number[] = [];
@@ -1067,13 +1069,15 @@ describe("hedge slack-trigger pair --agent", () => {
       print: (line) => {
         const step = JSON.parse(line) as Step;
         steps.push(step);
-        if (step.step === "sign-in") process.emit("SIGTERM");
+        if (step.step !== "sign-in") return;
+        chmodSync(join(home, "state"), 0o500);
+        process.emit("SIGTERM");
+        chmodSync(join(home, "state"), 0o700);
       },
     }));
 
     expect(exits).toEqual([130]);
     expect(steps.slice(0, 2)).toEqual([expect.objectContaining({ step: "sign-in" }), { step: "failed", reason: "Stopped before the pairing finished.", next: "Run hedge slack-trigger pair again." }]);
-    expect(readdirSync(join(home, "state")).filter((entry) => entry.startsWith("pair-"))).toEqual([]);
   });
 
   test("names the router's cause and the next step as a JSON line when the Slack account may not use the app", async () => {
