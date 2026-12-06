@@ -375,7 +375,8 @@ function codexAsk(model: AuditModel, isolation: CodexIsolation, options: AuditOp
     try {
       const ran = Promise.resolve().then(() => isolation.run({ model: model.model, effort: model.effort, systemPrompt: system, prompt: user, schema: auditSchema, images, signal }))
         .catch((error: unknown): RawModelOutput => ({ ok: false, reason: `the confined Codex runner failed: ${errorText(error)}` }));
-      output = await Promise.race([ran, stopped]);
+      const raced = await Promise.race([ran, stopped]);
+      output = signal.aborted ? { incomplete: stopReason(signal, timeoutMs) } : raced;
     } finally {
       signal.removeEventListener("abort", stop);
       dispose();
