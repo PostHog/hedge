@@ -142,7 +142,8 @@ export function keyStep(context: Pick<JoinContext, "terminal" | "machine" | "hub
         const reached = await hedge(["cli-proxy", "check", ...agent]);
         if (reached.code !== 0) throw new Error(`${lastLine(reached.output)} Then run hedge setup again.`);
       }
-      terminal.print(`  ✓ This Mac holds the model proxy key of your hub, ${hub}, and ${context.plan === "both" ? "Claude Code and Codex" : context.plan === "codex" ? "Codex" : "Claude Code"} here reach the hub's model proxy`);
+      const agents = { claude: "Claude Code here reaches", codex: "Codex here reaches", both: "Claude Code and Codex here reach" }[context.plan];
+      terminal.print(`  ✓ This Mac holds the model proxy key of your hub, ${hub}, and ${agents} the hub's model proxy`);
     },
   };
 }

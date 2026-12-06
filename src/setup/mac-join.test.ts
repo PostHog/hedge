@@ -72,7 +72,7 @@ describe("hedge setup on a Mac with an existing profile", () => {
     expect(result.output).toContain("  ✓ This Mac, nora-mac, is a member beside your hub, coder.hedge-hub, in your profile");
     expect(result.output).toContain("and asks for no Claude or ChatGPT sign-in on this Mac");
     const took = result.output.indexOf("✓ The hub, coder.hedge-hub, took nora-mac: it lists this Mac beside it now.");
-    const keyed = result.output.indexOf("  ✓ This Mac holds the model proxy key of your hub, coder.hedge-hub, and Claude Code here reach the hub's model proxy");
+    const keyed = result.output.indexOf("  ✓ This Mac holds the model proxy key of your hub, coder.hedge-hub, and Claude Code here reaches the hub's model proxy");
     expect(took).toBeGreaterThan(-1);
     expect(keyed).toBeGreaterThan(took);
     expect(result.proxyKey()).toBe(`${fakeProxyKey}\n`);
