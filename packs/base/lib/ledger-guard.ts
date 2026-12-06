@@ -5,16 +5,17 @@ import { commandsIn, shellCommand, shellTools, type Command } from "./shell-word
 export type ToolCall = { tool_name: string; tool_input: Record<string, unknown>; cwd?: string };
 
 const stateFolder = ".local/state/hedge";
-const ledgerFiles = new Set(["decisions.jsonl", "approved-sources.jsonl", "approved-sources.lock"]);
+const ledgerFiles = new Set(["decisions.jsonl", "approved-sources.jsonl", "approved-sources.lock", "approved-sources.hub"]);
 const modeReadsFolder = "mode-ledger";
 const modeReads = `logs/${modeReadsFolder}`;
-const statePattern = /(?:^|\/)\.local\/state\/hedge\/(?:decisions\.jsonl|approved-sources\.(?:jsonl|lock)|logs\/mode-ledger(?:\/.*)?)$/;
+const statePattern = /(?:^|\/)\.local\/state\/hedge\/(?:decisions\.jsonl|approved-sources\.(?:jsonl|lock|hub)|logs\/mode-ledger(?:\/.*)?)$/;
 const readers = new Set(["cat", "head", "tail", "grep", "jq", "wc", "diff", "stat", "ls"]);
 const removers = new Set(["rm", "rmdir", "mv", "unlink", "shred"]);
 const editPathField: Record<string, string> = { Write: "file_path", Edit: "file_path", MultiEdit: "file_path", NotebookEdit: "notebook_path" };
 const patchTools = new Set(["apply_patch", "applypatch"]);
 const patchStart = "*** Begin Patch";
-const patchHeader = /^\s*\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/gm;
+const patchHeader = /^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/;
+const patchMarkers = new Set(["*** Begin Patch", "*** End Patch", "*** End of File"]);
 const linkHops = 40;
 
 const machinePerson = "the person who runs this machine";
@@ -34,7 +35,8 @@ function resolvedPath(path: string, hops = 0): string {
     return realpathSync.native(path);
   } catch {}
   try {
-    if (hops < linkHops) return resolvedPath(resolve(dirname(path), readlinkSync(path)), hops + 1);
+    const target = readlinkSync(path);
+    if (hops < linkHops) return resolvedPath(isAbsolute(target) ? target : `${dirname(path)}/${target}`, hops + 1);
   } catch {}
   try {
     return join(realpathSync.native(dirname(path)), basename(path));
@@ -92,10 +94,20 @@ function writesLedgerAt(command: Command, cwd: string, home: string): boolean {
 export const writesLedger = ({ name, args, writes, chdir }: Command) =>
   writes.some(mentionsLedger) || (!readers.has(basename(name)) && [...args, chdir ?? ""].some(mentionsLedger));
 
-const patchTargets = (text: string) => [...text.matchAll(patchHeader)].map((match) => match[1]!.trim());
+function patchTargets(text: string): string[] | undefined {
+  const targets: string[] = [];
+  for (const line of text.split("\n")) {
+    const words = line.replace(/^[\s\u0085]+/u, "").replace(/[\s\u0085]+$/u, "");
+    if (!words.startsWith("***") || patchMarkers.has(words)) continue;
+    const target = patchHeader.exec(words)?.[1]?.trim();
+    if (target) targets.push(target);
+    else if (!line.startsWith(" ")) return undefined;
+  }
+  return targets.length > 0 ? targets : undefined;
+}
 function patchRisk(patch: string, base: string, home: string): string | undefined {
   const targets = patchTargets(patch);
-  if (targets.length === 0) return unseenPatchReason;
+  if (!targets) return unseenPatchReason;
   return targets.some((target) => isLedgerPath(located(target, base, home), home)) ? editReason : undefined;
 }
 

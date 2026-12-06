@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDirs } from "../../../src/testing/git.ts";
 import { hook } from "./ledger-guard.ts";
@@ -121,6 +121,7 @@ describe("the Base ledger guard on file edits", () => {
     ["Edit", { file_path: `${someoneState}/decisions.jsonl`, old_string: "a", new_string: "b" }],
     ["MultiEdit", { file_path: `${someoneState}/approved-sources.jsonl`, edits: [] }],
     ["Write", { file_path: `${someoneState}/approved-sources.lock`, content: "" }],
+    ["Write", { file_path: `${someoneState}/approved-sources.hub`, content: "hub\n" }],
     ["Write", { file_path: `${someoneState}/logs/mode-ledger/001796371200000-1-0.json`, content: "{}" }],
     ["NotebookEdit", { notebook_path: `${someoneState}/decisions.jsonl`, new_source: "" }],
   ])("refuses a %s of a ledger file", async (tool, input) => {
@@ -131,6 +132,9 @@ describe("the Base ledger guard on file edits", () => {
     const { home, state } = homeWithState();
     symlinkSync(join(state, "logs/mode-ledger"), join(home, "notes"));
     expect(await refusalOf(call("Write", { file_path: join(home, "notes/new.json"), content: "{}" }), "claude", home)).toContain("Hedge blocked this edit");
+    symlinkSync("notes/../../approved-sources.jsonl", join(home, "dangling.txt"));
+    rmSync(join(state, "approved-sources.jsonl"), { force: true });
+    expect(await refusalOf(call("Write", { file_path: join(home, "dangling.txt"), content: "{}" }), "claude", home)).toContain("Hedge blocked this edit");
     symlinkSync(join(state, "approved-sources.jsonl"), join(home, "plain.txt"));
     expect(await refusalOf(call("Edit", { file_path: join(home, "plain.txt"), old_string: "a", new_string: "b" }), "claude", home)).toContain("Hedge blocked this edit");
     expect(await refusalOf(call("Write", { file_path: "decisions.jsonl", content: "{}" }, state), "claude", home)).toContain("Hedge blocked this edit");
@@ -158,8 +162,21 @@ describe("the Base ledger guard on file edits", () => {
     expect(await refusalOf(call("apply_patch", { command: text }), "codex")).toContain("Hedge blocked this edit");
   });
 
-  test("refuses a Codex patch whose files it cannot see", async () => {
-    expect(await refusalOf(call("apply_patch", { command: patch("@@", "-a", "+b") }), "codex")).toContain("cannot see which files");
+  test.each([
+    patch("@@", "-a", "+b"),
+    patch("*** Update File: notes.md", "@@", "-a", "+b", `\u0085*** Rename File: ${someoneState}/decisions.jsonl`),
+    patch("*** Update File: notes.md", "@@", "-a", "+b", "*** Copy File: elsewhere"),
+  ])("refuses a Codex patch with a file line it cannot read", async (text) => {
+    expect(await refusalOf(call("apply_patch", { command: text }), "codex")).toContain("cannot see which files");
+  });
+
+  test("refuses a Codex patch whose header is indented with any white space Codex trims", async () => {
+    expect(await refusalOf(call("apply_patch", { command: patch(`\u0085*** Add File: ${someoneState}/approved-sources.jsonl`, "+{}") }), "codex")).toContain("Hedge blocked this edit");
+  });
+
+  test("allows a Codex patch to a document whose lines start with stars", async () => {
+    const text = patch("*** Update File: docs/notes.md", "@@", " ***", " *** Move to: the next section", "-old", "+*** new ***");
+    expect(await refusalOf(call("apply_patch", { command: text }), "codex")).toBeUndefined();
   });
 
   test("follows a link before a parent step, as the file system does", async () => {

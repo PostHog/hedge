@@ -156,6 +156,16 @@ describe("the local approvals ledger", () => {
     expect(readFileSync(join(elsewhere, "rows.jsonl"), "utf8")).toBe("");
   });
 
+  test("refuses a linked lock file and never creates the file it points at", async () => {
+    const home = temp.make("home-");
+    const elsewhere = temp.make("elsewhere-");
+    mkdirSync(join(home, ".local/state/hedge"), { recursive: true });
+    symlinkSync(join(elsewhere, "made.lock"), lockFile(home));
+    await expect(lookupApproval(home, repoKey, sha, local())).rejects.toThrow();
+    await expect(readLocalApprovalCache(home)).rejects.toThrow();
+    expect(existsSync(join(elsewhere, "made.lock"))).toBe(false);
+  });
+
   test("fails closed on a corrupt line: no read answers and no write lands", async () => {
     const home = temp.make("home-");
     await appendApproval(home, input(), 0, local());
@@ -224,12 +234,8 @@ function makeHub(): Hub {
 }
 
 function sshWouldRun(argv: string[], host: string) {
-  const [ssh, ...rest] = argv;
-  const options = rest.slice(0, -2);
-  const pairs = options.slice(1);
-  return ssh === "ssh" && options[0] === "-T" && pairs.length % 2 === 0
-    && pairs.every((word, index) => (index % 2 === 0 ? word === "-o" : /^[A-Za-z]+=\S+$/.test(word)))
-    && rest.at(-2) === host && typeof rest.at(-1) === "string" && rest.at(-1)!.length > 0;
+  if (argv[0] !== "ssh" || argv.at(-2) !== host || !argv.at(-1)) return false;
+  return Bun.spawnSync(["ssh", "-G", ...argv.slice(1, -1)], { stdout: "ignore", stderr: "ignore" }).exitCode === 0;
 }
 
 function sshTo(hub: Hub, host = "hub.example"): LedgerRunner {
@@ -346,6 +352,29 @@ describe("the approvals ledger on a hub", () => {
     const error = await lookupApproval(node, repoKey, sha, options).catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(HubLedgerError);
     expect(error).not.toBeInstanceOf(HubUnreachableError);
+  });
+
+  test("a node that joins a hub drops the approvals it kept alone, also offline", async () => {
+    const { node, options } = setup();
+    await appendApproval(node, input(), 0, local());
+    expect(await listApprovals(node, options)).toEqual([]);
+    expect((await readLocalApprovalCache(node)).get(repoKey)).toBeUndefined();
+  });
+
+  test("a node that wrote alone and rejoins its hub mirrors the hub's ledger again", async () => {
+    const { hub, node, options } = setup();
+    await appendApproval(node, input(), 0, options);
+    await appendApproval(node, input({ commitSha: otherSha }), 0, local());
+    expect(await listApprovals(node, options)).toEqual(ledgerLines(hub.home));
+    expect(ledgerLines(node)).toEqual(ledgerLines(hub.home));
+  });
+
+  test("a node that cannot start ssh has an outage, so its mirror still serves", async () => {
+    const { node, options } = setup();
+    const row = await appendApproval(node, input(), 0, options);
+    const noSsh: LedgerRunner = (argv, runOptions) => spawnRunner(["/nonexistent/ssh", ...argv.slice(1)], runOptions);
+    await expect(lookupApproval(node, repoKey, sha, { ...options, hub: { host: "hub.example", run: noSsh } })).rejects.toBeInstanceOf(HubUnreachableError);
+    expect((await readLocalApprovalCache(node)).get(repoKey)?.approvals.get(sha)).toEqual(row);
   });
 
   test("a hub outage fails reads and writes closed, and the node's mirror still serves an approved commit", async () => {

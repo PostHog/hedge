@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { mkdir, open } from "node:fs/promises";
+import { mkdir, open, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { spawnRunner, type CommandRunner } from "../adapters/run.ts";
 import { checkParents } from "../files/install.ts";
@@ -10,6 +10,7 @@ import { isCommitPin } from "./sources.ts";
 
 export const approvalLedgerPath = ".local/state/hedge/approved-sources.jsonl";
 export const approvalLockPath = ".local/state/hedge/approved-sources.lock";
+export const approvalHubPath = ".local/state/hedge/approved-sources.hub";
 export const hubLedgerArgs = { read: ["source", "--ledger-read"], append: ["source", "--ledger-append"] } as const;
 
 export const capabilities = ["content-only", "executable"] as const;
@@ -129,11 +130,11 @@ function foldText(text: string): FoldedApprovals {
   return foldApprovalLedger(lines.map(({ row }) => row), (index) => `line ${lines[index]!.line}`);
 }
 
-async function readLedgerFile(home: string): Promise<string> {
-  await checkParents(home, approvalLedgerPath);
+async function readStateFile(home: string, path: string): Promise<string> {
+  await checkParents(home, path);
   let file;
   try {
-    file = await open(join(home, approvalLedgerPath), constants.O_RDONLY | constants.O_NOFOLLOW);
+    file = await open(join(home, path), constants.O_RDONLY | constants.O_NOFOLLOW);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return "";
     throw error;
@@ -143,6 +144,13 @@ async function readLedgerFile(home: string): Promise<string> {
   } finally {
     await file.close();
   }
+}
+
+const readLedgerFile = (home: string) => readStateFile(home, approvalLedgerPath);
+
+async function makeLockFile(home: string) {
+  const file = await open(join(home, approvalLockPath), constants.O_RDONLY | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
+  await file.close();
 }
 
 async function makeStateFolder(home: string) {
@@ -167,6 +175,7 @@ async function appendLedgerFile(home: string, existing: string, row: LedgerRow) 
 
 async function underLedgerLock<T>(home: string, options: LedgerOptions, work: (text: string) => Promise<T>): Promise<T> {
   await makeStateFolder(home);
+  await makeLockFile(home);
   const held = await waitLock(join(home, approvalLockPath), options.sleep ?? Bun.sleep, options.lockWaitMs ?? 10_000);
   if (!held) throw new LedgerBusyError();
   try {
@@ -178,11 +187,13 @@ async function underLedgerLock<T>(home: string, options: LedgerOptions, work: (t
 
 const lockedRead = (home: string, options: LedgerOptions) => underLedgerLock(home, options, async (text) => text);
 
-async function mirrorLedger(home: string, text: string, options: LedgerOptions) {
+async function mirrorLedger(home: string, host: string, text: string, options: LedgerOptions) {
   foldText(text);
   await underLedgerLock(home, options, async (current) => {
-    if (current !== text && current.startsWith(text)) return;
+    const sameHub = (await readStateFile(home, approvalHubPath)).trim() === host;
+    if (sameHub && current !== text && current.startsWith(text)) return;
     await writePrivateFile(join(home, approvalLedgerPath), text);
+    if (!sameHub) await writePrivateFile(join(home, approvalHubPath), `${host}\n`);
   });
 }
 
@@ -213,16 +224,30 @@ function checkRequest(request: AppendRequest) {
   else revokeRow(request.repoKey, request.reason, 1, checkedBeforeTime);
 }
 
-async function appendHere(home: string, request: AppendRequest, options: LedgerOptions): Promise<LedgerRow> {
+type AppendAnswer = { outcome: "appended"; row: LedgerRow; ledger: string } | { outcome: "stale"; current: number; ledger: string };
+
+async function commit(home: string, request: AppendRequest, options: LedgerOptions): Promise<AppendAnswer> {
   const now = options.now ?? (() => new Date());
   return underLedgerLock(home, options, async (text) => {
     const current = epochOf(foldText(text), request.type === "approve" ? request.input.repoKey : request.repoKey);
-    if (request.type === "approve" && current !== request.expectedEpoch) throw new StaleEpochError(request.input.repoKey, request.expectedEpoch, current);
+    if (request.type === "approve" && current !== request.expectedEpoch) return { outcome: "stale", current, ledger: text };
     const at = now().toISOString();
     const row = request.type === "approve" ? approvalRow(request.input, current, at) : revokeRow(request.repoKey, request.reason, current + 1, at);
     await appendLedgerFile(home, text, row);
-    return row;
+    await rm(join(home, approvalHubPath), { force: true });
+    return { outcome: "appended", row, ledger: await readLedgerFile(home) };
   });
+}
+
+function staleError(request: AppendRequest, current: number) {
+  const { input, expectedEpoch } = request as ApproveRequest;
+  return new StaleEpochError(input.repoKey, expectedEpoch, current);
+}
+
+async function appendHere(home: string, request: AppendRequest, options: LedgerOptions): Promise<LedgerRow> {
+  const answer = await commit(home, request, options);
+  if (answer.outcome === "stale") throw staleError(request, answer.current);
+  return answer.row;
 }
 
 const sshCouldNotConnect = 255;
@@ -232,12 +257,11 @@ async function callHub({ host, run = spawnRunner, timeoutMs = 30_000 }: HubLedge
   const reply = await run(onHub(host, [...hubLedgerArgs[call]]), { input, signal });
   const said = (reply.stderr ?? "").trim().split("\n").at(-1);
   const detail = `exit ${reply.code}${said ? `: ${said}` : ""}`;
-  if (signal.aborted || reply.code === sshCouldNotConnect) throw new HubUnreachableError(`The hub ${host} could not be reached for the approvals ledger ${call} (${detail}).`);
+  const notStarted = reply.code === 127 && /^\S*ssh could not start:/.test(reply.stderr ?? "");
+  if (signal.aborted || notStarted || reply.code === sshCouldNotConnect) throw new HubUnreachableError(`The hub ${host} could not be reached for the approvals ledger ${call} (${detail}).`);
   if (reply.code !== 0) throw new HubLedgerError(`The hub ${host} refused the approvals ledger ${call} (${detail}).`);
   return reply.stdout;
 }
-
-type AppendAnswer = { outcome: "appended"; row: LedgerRow; ledger: string } | { outcome: "stale"; current: number; ledger: string };
 
 function readAnswer(host: string, request: AppendRequest, stdout: string): AppendAnswer {
   let answer: unknown;
@@ -256,8 +280,8 @@ function readAnswer(host: string, request: AppendRequest, stdout: string): Appen
 
 async function appendOnHub(home: string, hub: HubLedgerOptions, request: AppendRequest, options: LedgerOptions): Promise<LedgerRow> {
   const answer = readAnswer(hub.host, request, await callHub(hub, "append", JSON.stringify(request)));
-  await mirrorLedger(home, answer.ledger, options);
-  if (answer.outcome === "stale") throw new StaleEpochError((request as ApproveRequest).input.repoKey, (request as ApproveRequest).expectedEpoch, answer.current);
+  await mirrorLedger(home, hub.host, answer.ledger, options);
+  if (answer.outcome === "stale") throw staleError(request, answer.current);
   return answer.row;
 }
 
@@ -270,7 +294,7 @@ async function readAuthoritative(home: string, options: LedgerOptions): Promise<
   if (!options.hub) return foldText(await lockedRead(home, options));
   const text = await callHub(options.hub, "read");
   const folded = foldText(text);
-  await mirrorLedger(home, text, options);
+  await mirrorLedger(home, options.hub.host, text, options);
   return folded;
 }
 
@@ -308,14 +332,7 @@ function readRequest(stdin: string): AppendRequest {
 
 async function answerAppend(home: string, request: AppendRequest, options: LedgerOptions): Promise<AppendAnswer> {
   checkRequest(request);
-  const local = { ...options, hub: undefined };
-  try {
-    const row = await appendHere(home, request, local);
-    return { outcome: "appended", row, ledger: await lockedRead(home, local) };
-  } catch (error) {
-    if (error instanceof StaleEpochError) return { outcome: "stale", current: error.current, ledger: await lockedRead(home, local) };
-    throw error;
-  }
+  return commit(home, request, { ...options, hub: undefined });
 }
 
 export async function answerHubLedgerCall(home: string, call: keyof typeof hubLedgerArgs, stdin: string, options: LedgerOptions = {}): Promise<LedgerReply> {
