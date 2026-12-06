@@ -621,8 +621,8 @@ async function overridden(machine: ProxyMachine, agent: Agent): Promise<string |
   return switches.length ? pastTheProxy(switches) : credentials.length ? ownCredential(credentials) : proxies.length ? throughProxy("Claude Code", proxies) : undefined;
 }
 
-const callsKeyCommand = (command: unknown) => /\bcli-proxy\s+key\b/.test(String(command ?? "").replace(/\\\n/g, "").replace(/['"\\]/g, ""));
-const authCommand = (table: unknown) => (isObject(table) && isObject(table.auth) ? [table.auth.command, ...(Array.isArray(table.auth.args) ? table.auth.args : [])].map(String).join(" ") : "");
+const copiesHelper = (value: unknown) => Object.values(macKeyHelpers).includes(String(value));
+const authCopiesHelper = (table: unknown) => isObject(table) && isObject(table.auth) && Array.isArray(table.auth.args) && table.auth.args.some(copiesHelper);
 const pastProxy = (file: string) => `its settings in ${file} send the hub's key past the hub's model proxy. Remove that override from your profile, or run hedge apply --adopt ${file.slice(2)} to let Hedge set the route.`;
 
 async function keyRefusal(home: string, env: Env, agent: Agent): Promise<string | undefined> {
@@ -631,8 +631,8 @@ async function keyRefusal(home: string, env: Env, agent: Agent): Promise<string 
   const codex = await readCodex(home).catch(() => undefined);
   if (!(agent === "claude" ? claude : codex)) return `Hedge cannot read ${settingsFile[agent]}. Fix it, then run hedge apply.`;
   const claudeBases = [...(agent === "claude" ? [env.ANTHROPIC_BASE_URL] : []), claude?.settings.env?.ANTHROPIC_BASE_URL].filter((base) => base !== undefined);
-  if ((agent === "claude" || callsKeyCommand(claude?.settings.apiKeyHelper)) && (!claudeBases.length || claudeBases.some((base) => base !== proxyUrl))) return pastProxy(settingsFile.claude);
-  if (Object.values(codex?.providers ?? {}).some((table) => callsKeyCommand(authCommand(table)) && isObject(table) && table.base_url !== `${proxyUrl}/v1`)) return pastProxy(settingsFile.codex);
+  if ((agent === "claude" || copiesHelper(claude?.settings.apiKeyHelper)) && (!claudeBases.length || claudeBases.some((base) => base !== proxyUrl))) return pastProxy(settingsFile.claude);
+  if (Object.values(codex?.providers ?? {}).some((table) => authCopiesHelper(table) && isObject(table) && table.base_url !== `${proxyUrl}/v1`)) return pastProxy(settingsFile.codex);
   if (agent === "claude" && given(env.ANTHROPIC_UNIX_SOCKET)) return "ANTHROPIC_UNIX_SOCKET in the agent's environment sends the hub's key past the hub's model proxy. Unset it.";
   const proxies = proxiedLoopback(env, "the agent's environment", agent);
   if (proxies.length) return `${listed(proxies)} ${proxies.length > 1 ? "send" : "sends"} the hub's key through another proxy. Add 127.0.0.1 to NO_PROXY and no_proxy.`;

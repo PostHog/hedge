@@ -402,11 +402,12 @@ and Hedge does not wrap it in a unit.
     settings, the base URL in Claude's user settings and the one that
     Claude Code hands it, which must both be the proxy, and the agent's
     environment. It also refuses while any Claude setting or Codex provider
-    calls it with another base URL. The proxy checks read the caller's own
+    holds a copy of Hedge's key command with another base URL. The proxy checks read the caller's own
     `NO_PROXY` and `no_proxy`, which `packEnvironment` passes as
     `HEDGE_CALLER_NO_PROXY`, since it widens both for Hedge's own commands.
     The key file stays readable to the person, so the key command guards
-    against a copied route, not against a program that reads the file.
+    against a copied route, not against a rewritten command or a program
+    that reads the file.
   - *An outage does not hold a route that left:* while a pack source cannot
     be fetched, apply keeps the settings that left the plan, since the
     missing pack may own them. Only the Hub pack may bring the proxy route,
