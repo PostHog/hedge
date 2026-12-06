@@ -802,7 +802,9 @@ describe("a saved thread the hub follows through the router", () => {
     const ownFollow = { channel: "C1", threadTs: "1700000000.000100", latestTs: "1700000000.000200", failures: 0, markedBy: ownerId, marks: ["C1:1700000000.000100:capture"], startedAt: 1_700_000_050_000, source: "https://example.slack.com/archives/C1/p1700000000000100" };
     writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: { "C1:1700000000.000100": ownFollow } }));
     const thread = [...replies(), { user: "U0OTHER", ts: "1700000060.000300", text: "fixed" }];
-    const { source, admit, captured, reads, written, mark, slack, later } = await rig(thread, { statePath });
+    const gateway = startThreadGateway({ "C1:1700000000.000100": thread });
+    stops.push(gateway.stop);
+    const { source, admit, captured, written, mark, slack, later } = await rig(thread, { statePath, readThread: mcpThreads(gateway.open) });
     const ownSaves: string[] = [];
     const ownApp: TriggerDeps = {
       owner: { ...owner, slackUserId: ownerId }, statePath, now: () => 1_700_000_100_000 + 31 * 60_000, log: () => {}, launch: async () => ({ failed: "no" }),
@@ -821,7 +823,7 @@ describe("a saved thread the hub follows through the router", () => {
     await syncFollowed(ownApp);
 
     expect([copy, fresh]).toEqual(["duplicate", "duplicate"]);
-    expect([captured.length, reads.count(), written.length, ownSaves.length]).toEqual([0, 0, 0, 1]);
+    expect([captured.length, gateway.reads.length, written.length, ownSaves.length]).toEqual([0, 0, 0, 1]);
   });
 
   test("makes no Wispr look on a thread 31 days after its mark", async () => {
