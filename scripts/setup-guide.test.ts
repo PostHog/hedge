@@ -1040,7 +1040,7 @@ describe("the Mac path of the agent setup guide", () => {
   test("writes each explainer card to a new file that html_preview takes, here and from a Linux machine over SSH, and prints its full path", async () => {
     const show = macStep("Mac: while something runs");
     const here = blockWith(show, `export PATH="${guidePath}"; `, "hedge explain");
-    const overSsh = blockWith(linuxPath(), "dir=", "ssh <ssh host> '");
+    const overSsh = blockWith(linuxPath(), "", "hedge explain pack memory --card'");
     const hedgeIn = (home: string) => {
       mkdirSync(join(home, ".local/bin"), { recursive: true });
       writeFileSync(join(home, ".local/bin/hedge"), `#!/bin/sh\nexec "${process.execPath}" "${join(root, "src/cli.ts")}" "$@"\n`);
@@ -1048,7 +1048,7 @@ describe("the Mac path of the agent setup guide", () => {
     };
     const remote = temp.make("remote-");
     hedgeIn(remote);
-    const bin = fakeTools({ ssh: `shift; HOME="${remote}" exec sh -c "$1"` });
+    const bin = fakeTools({ ssh: `shift; HOME="${remote}" exec sh -c "$*"` });
     for (const [block, hedgeHere] of [[here, true], [overSsh, false]] as const) {
       const home = temp.make("home-");
       if (hedgeHere) hedgeIn(home);
@@ -1073,7 +1073,7 @@ describe("the Mac path of the agent setup guide", () => {
     const heading = "\n## What this pack does for you\n";
     const explainers = packRows().map(({ name }) => {
       const path = join(root, "packs", name, "SETUP.md");
-      const note = existsSync(path) ? readFileSync(path, "utf8") : "";
+      const note = existsSync(path) ? readFileSync(path, "utf8").replace(/\r\n/g, "\n") : "";
       const text = note.includes(heading) ? note.slice(note.indexOf(heading) + heading.length) : "";
       return { name, sections: note.split(heading).length - 1, last: !text.includes("\n#"), code: text.includes("```"), words: text.split(/\s+/).filter(Boolean).length, design: /\b(modes?|autonomy|standing orders?|brake|arbiter|council|bloat judge)\b/i.test(text) };
     });
@@ -1084,7 +1084,7 @@ describe("the Mac path of the agent setup guide", () => {
 
   test("an explainer promises only what its pack does: a private preview link, a refusal for a risky command only, and the nightly loop only with what its workflow needs", () => {
     const heading = "\n## What this pack does for you\n";
-    const explainer = (name: string) => words(readFileSync(join(root, "packs", name, "SETUP.md"), "utf8").split(heading)[1]!);
+    const explainer = (name: string) => words(readFileSync(join(root, "packs", name, "SETUP.md"), "utf8").replace(/\r\n/g, "\n").split(heading)[1]!);
     const sentences = (text: string, word: RegExp) => text.split(/(?<=\.) /).filter((line) => word.test(line));
     const each = (lines: string[], claim: RegExp) => lines.length > 0 && lines.every((line) => claim.test(line));
     const loop = JSON.parse(readFileSync(join(root, "packs/pull-requests/pack.json"), "utf8")).workflows.find((workflow: { id: string }) => workflow.id === "quality-loop");
