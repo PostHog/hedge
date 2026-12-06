@@ -113,7 +113,7 @@ export function createHome({ signingSecret, allow, allowVisibleReplies, store, s
 
   const introduce = async (person: Person, channel: string, threadTs: string | undefined) => {
     const settings = await store.answered(store.settingsOf(person)).catch(() => undefined);
-    if (!settings) return introduced.delete(eventKey(person, ""));
+    if (!settings || monotonic() < introsPausedUntil) return introduced.delete(eventKey(person, ""));
     const text = settings.paired || settings.issued ? introText.offline : introText.unpaired;
     const sent = await withBudget((signal) => slack("chat.postEphemeral", { channel, user: person.user, text, ...(threadTs ? { thread_ts: threadTs } : {}), ...quiet }, signal));
     if (!sent.ok && sent.error === "ratelimited") introsPausedUntil = Math.max(introsPausedUntil, monotonic() + retryAfterMs(sent.retryAfter));
@@ -126,7 +126,7 @@ export function createHome({ signingSecret, allow, allowVisibleReplies, store, s
       publish(person);
     },
     mentioned(person: Person, channel: string, threadTs: string | undefined) {
-      if (!isAllowed(allow, person) || routes.takesEventsFor(person) || monotonic() < introsPausedUntil) return;
+      if (!isAllowed(allow, person) || routes.takesEventsFor(person)) return;
       const key = eventKey(person, "");
       const last = introduced.get(key);
       if (last !== undefined && monotonic() - last < introGapMs) return;

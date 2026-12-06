@@ -145,6 +145,7 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
 
   const perform = async (socket: FrameSocket, writer: Writer, id: string, prepared: Prepared, signal: AbortSignal): Promise<Written> => {
     const live: Live = (mark) => isLive(socket, writer) && now() < mark.expiresAt && !perMark.get(eventKey(writer, id))?.ended;
+    if (perMark.get(eventKey(writer, id))?.ended) return denied;
     const mark = await within(signal, store.answered(store.writeMark(writer, writer.generation, id)));
     if (!mark || !live(mark)) return denied;
     if (!charge(writer, id, mark, prepared.action === "post")) return rateLimited;
