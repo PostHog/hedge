@@ -14,8 +14,8 @@ const removers = new Set(["rm", "rmdir", "mv", "unlink", "shred"]);
 const editPathField: Record<string, string> = { Write: "file_path", Edit: "file_path", MultiEdit: "file_path", NotebookEdit: "notebook_path" };
 const patchTools = new Set(["apply_patch", "applypatch"]);
 const patchStart = "*** Begin Patch";
-const patchHeader = /^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/;
-const patchEnvHeader = /^\*\*\* Environment ID: .+$/;
+const patchHeader = /^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/s;
+const patchEnvHeader = /^\*\*\* Environment ID: .+$/s;
 const patchMarkers = new Set(["*** Begin Patch", "*** End Patch", "*** End of File"]);
 const linkHops = 40;
 const maxPathBytes = 4096;
@@ -222,9 +222,9 @@ function patchTargets(text: string): string[] | undefined {
     if (!words.startsWith("***") || patchMarkers.has(words)) continue;
     if (afterBegin && patchEnvHeader.test(words)) continue;
     const target = patchHeader.exec(words)?.[1];
-    if (target) {
-      targets.push(target);
-      const untrimmed = patchHeader.exec(line.slice(start))?.[1];
+    const untrimmed = patchHeader.exec(line.slice(start))?.[1];
+    if (target || untrimmed) {
+      if (target) targets.push(target);
       if (untrimmed && untrimmed !== target) targets.push(untrimmed);
     } else if (!rawLine.startsWith(" ")) return undefined;
   }
@@ -249,10 +249,12 @@ function shellRisk(program: string, cwd: string, home: string): string | undefin
   const commands = commandsIn(program);
   if (commands.some((command) => writesLedger(command) || writesLedgerAt(command, cwd, home, state))) return commandReason;
   const cwdInState = insideState(cwd, home, state);
-  const entered = commands.filter((command) => entersScopeState(command, cwd, home, state)).map(({ scope }) => scope);
-  const scopeInState = (command: Command) => cwdInState || entered.some((scope) => within(command.scope, scope));
-  const commandInState = (command: Command) => scopeInState(command) || (command.chdir !== undefined && pointsIntoState(command.chdir, cwd, home, state));
-  if (commands.some((command) => (runsSomething(command) && commandInState(command)) || (writesRelativeFile(command) && scopeInState(command)))) return commandReason;
+  const entered = commands.flatMap((command, index) => (entersScopeState(command, cwd, home, state) ? [{ index, scope: command.scope }] : []));
+  const scopeInState = (command: Command, index: number) =>
+    cwdInState || entered.some((entry) => (entry.index < index || command.inLoop) && within(command.scope, entry.scope));
+  const commandInState = (command: Command, index: number) =>
+    scopeInState(command, index) || (command.chdir !== undefined && pointsIntoState(command.chdir, cwd, home, state));
+  if (commands.some((command, index) => (runsSomething(command) && commandInState(command, index)) || (writesRelativeFile(command) && scopeInState(command, index)))) return commandReason;
   return commands.map((command) => shellPatchRisk(command, cwd, home, state)).find(Boolean);
 }
 

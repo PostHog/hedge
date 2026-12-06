@@ -61,6 +61,10 @@ export function shellRefusal(program: string): string | undefined {
 
 export const shells = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish"]);
 const maxDepth = 8;
+const maxExpansionDepth = 64;
+const checkExpansionDepth = (level: number) => {
+  if (level > maxExpansionDepth) throw new Error("too many nested shell expansions");
+};
 const operators = ["&&", "||", ";;", "|&", ";", "|", "&", "(", ")", "\n"];
 const keywords = new Set(["then", "do", "else", "elif", "if", "!", "{", "while", "until"]);
 const declarations = new Set(["export", "declare", "typeset", "readonly", "local"]);
@@ -114,7 +118,8 @@ function arithmeticEnd(text: string, open: number): number {
 
 const reservedWords = ["then", "do", "else", "elif", "if", "while", "until", "{", "!", "time"];
 
-function parenEnd(text: string, open: number): number {
+function parenEnd(text: string, open: number, level = 0): number {
+  checkExpansionDepth(level);
   if (text[open + 1] === "(") return arithmeticEnd(text, open);
   let depth = 0;
   let cases = 0;
@@ -132,11 +137,11 @@ function parenEnd(text: string, open: number): number {
     }
     if (char === "\\") index++;
     else if (char === "'") index = quoteEnd(text, index + 1, "'");
-    else if (char === '"') index = doubleQuoted(text, index + 1, true).end;
+    else if (char === '"') index = doubleQuoted(text, index + 1, true, level + 1).end;
     else if (char === "`") index = quoteEnd(text, index + 1, "`");
     else if (pairedDollar(text, index) >= 0) index = pairedDollar(text, index);
     else if (char === "$" && text[quoteAfterDollar(text, index)] === "'") index = ansiQuoteEnd(text, quoteAfterDollar(text, index) + 1);
-    else if (char === "$" && text[index + 1] === "{") index = braceEnd(text, index + 2, false);
+    else if (char === "$" && text[index + 1] === "{") index = braceEnd(text, index + 2, false, level + 1).end;
     else if (char === "#" && atWordStart) {
       const newline = text.indexOf("\n", index);
       index = (newline < 0 ? text.length : newline) - 1;
@@ -240,16 +245,27 @@ function ansiQuoteEnd(text: string, start: number): number {
 
 const backtickProgram = (inner: string) => inner.replace(/\\([`\\$])/g, "$1");
 
-function braceEnd(text: string, start: number, inDoubleQuotes: boolean): number {
+function braceEnd(text: string, start: number, inDoubleQuotes: boolean, level = 0): { end: number; programs: string[] } {
+  checkExpansionDepth(level);
+  const programs: string[] = [];
   for (let index = start; index < text.length; index++) {
     if (text[index] === "\\") index++;
-    else if (text[index] === "}") return index;
-    else if (text[index] === '"') index = doubleQuoted(text, index + 1, true).end;
-    else if (pairedDollar(text, index) >= 0) index = pairedDollar(text, index);
+    else if (text[index] === "}") return { end: index, programs };
+    else if (text[index] === '"') {
+      const quoted = doubleQuoted(text, index + 1, true, level + 1);
+      programs.push(...quoted.substitutions);
+      index = quoted.end;
+    } else if (pairedDollar(text, index) >= 0) index = pairedDollar(text, index);
     else if (!inDoubleQuotes && quoteAfterDollar(text, index) >= 0) index = dollarQuoteEnd(text, index).end;
     else if (text[index] === "'" && inDoubleQuotes) throw new Error("a single quote inside ${…} inside double quotes, which shells read differently");
     else if (text[index] === "'") index = quoteEnd(text, index + 1, "'");
-    else index = expansion(text, index, inDoubleQuotes)?.end ?? index;
+    else {
+      const found = expansion(text, index, inDoubleQuotes, level + 1);
+      if (found) {
+        programs.push(...found.programs);
+        index = found.end;
+      }
+    }
   }
   throw unclosed("a ${");
 }
@@ -261,30 +277,29 @@ const startsParameter = (text: string, index: number) => {
   while (text.startsWith("\\\n", at)) at += 2;
   return text[index] === "$" && parameterStart.test(text[at] ?? "");
 };
-const programsInside = (inner: string) => doubleQuoted(inner, 0, false).substitutions;
+const programsInside = (inner: string, level = 0) => doubleQuoted(inner, 0, false, level).substitutions;
 
-function expansion(text: string, index: number, inDoubleQuotes: boolean): { end: number; programs: string[] } | undefined {
+function expansion(text: string, index: number, inDoubleQuotes: boolean, level = 0): { end: number; programs: string[] } | undefined {
   if (text[index] === "`") {
     const end = quoteEnd(text, index + 1, "`");
     return { end, programs: [backtickProgram(text.slice(index + 1, end))] };
   }
   if (text[index] !== "$") return undefined;
+  checkExpansionDepth(level);
   if (text.startsWith("$((", index)) {
-    const end = parenEnd(text, index + 1);
-    return { end, programs: programsInside(text.slice(index + 3, end - 1)) };
+    const end = parenEnd(text, index + 1, level + 1);
+    return { end, programs: programsInside(text.slice(index + 3, end - 1), level + 1) };
   }
   if (text[index + 1] === "(") {
-    const end = parenEnd(text, index + 1);
+    const end = parenEnd(text, index + 1, level + 1);
     return { end, programs: [text.slice(index + 2, end)] };
   }
-  if (text[index + 1] === "{") {
-    const end = braceEnd(text, index + 2, inDoubleQuotes);
-    return { end, programs: programsInside(text.slice(index + 2, end)) };
-  }
+  if (text[index + 1] === "{") return braceEnd(text, index + 2, inDoubleQuotes, level + 1);
   return undefined;
 }
 
-function doubleQuoted(text: string, start: number, stopAtQuote: boolean) {
+function doubleQuoted(text: string, start: number, stopAtQuote: boolean, level = 0) {
+  checkExpansionDepth(level);
   let value = "";
   const substitutions: string[] = [];
   let expands = false;
@@ -297,7 +312,7 @@ function doubleQuoted(text: string, start: number, stopAtQuote: boolean) {
       index++;
       continue;
     }
-    const found = expansion(text, index, true);
+    const found = expansion(text, index, true, level + 1);
     if (found || startsParameter(text, index)) expands = true;
     if (found) {
       substitutions.push(...found.programs);

@@ -127,6 +127,7 @@ describe("the Base ledger guard on shell calls", () => {
     "cd ~/.local/state/hedge && cat decisions.jsonl > /tmp/out.txt",
     "time -f '%e' cat /tmp/foo.txt",
     'env -C /tmp/time cat "$HOME/.local/state/hedge/decisions.jsonl"',
+    'printf ok > notes.txt; cd "$HOME/.local/state/hedge"; ls',
   ])("allows a read and any other command: %s", async (command) => {
     expect(await refusalOf(bash(command), "claude", homeWithState().home)).toBeUndefined();
   });
@@ -155,6 +156,7 @@ describe("the Base ledger guard on shell calls", () => {
     'env -C "$HOME/.local/state/hedge/logs/mode-ledger" /usr/bin/time -o "$HOME/.local/state/hedge/decisions.jsonl" ls',
     'env -C "$HOME/.local/state/hedge/logs/mode-ledger" /usr/bin/time -o 0017.json ls',
     'env -C "$HOME/.local/state/hedge/logs/mode-ledger" nohup ls',
+    'for i in 1 2; do rm x; cd "$HOME/.local/state/hedge"; done',
     "cd ~/.local/state/./hedge && rm -rf logs",
   ])("refuses any command but a read that names the state folder or its logs: %s", async (command) => {
     expect(await refusalOf(bash(command))).toContain(blocksCommand);
@@ -206,6 +208,17 @@ describe("the Base ledger guard on shell calls", () => {
     const started = performance.now();
     expect(await refusalOf(bash(`printf '%s' '${payload}'`))).toBeUndefined();
     expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
+  test("handles nested parameter defaults quickly and fails closed past the expansion depth limit", async () => {
+    const nested28 = `${"${a:-".repeat(28)}x${"}".repeat(28)}`;
+    const t0 = performance.now();
+    expect(await refusalOf(bash(`printf '%s' "${nested28}"`))).toBeUndefined();
+    expect(performance.now() - t0).toBeLessThan(500);
+    const nested80 = `${"${a:-".repeat(80)}x${"}".repeat(80)}`;
+    const t1 = performance.now();
+    expect(await refusalOf(bash(`printf '%s' "${nested80}"`))).toContain("could not read it");
+    expect(performance.now() - t1).toBeLessThan(500);
   });
 
   test("reads a patch line with a long run of spaces quickly", async () => {
@@ -348,6 +361,10 @@ describe("the Base ledger guard on file edits", () => {
     expect(await refusalOf(call("apply_patch", { command: patch("*** Add File:  lead.md", "+{}") }, home), "codex", home)).toContain("Hedge blocked this edit");
     symlinkSync(join(state, "decisions.jsonl"), join(home, "trail.md "));
     expect(await refusalOf(call("apply_patch", { command: patch("*** Add File: trail.md ", "+{}") }, home), "codex", home)).toContain("Hedge blocked this edit");
+    for (const name of ["a\u2028b", "a\u2029b", "\u2028"]) {
+      symlinkSync(join(state, "decisions.jsonl"), join(home, name));
+      expect(await refusalOf(call("apply_patch", { command: patch("*** Add File: ok.md", "+x", ` *** Add File: ${name}`, "+{}") }, home), "codex", home)).toContain("Hedge blocked this edit");
+    }
   });
 
   test("accepts Codex Environment ID immediately after Begin Patch and rejects misplaced metadata", async () => {
