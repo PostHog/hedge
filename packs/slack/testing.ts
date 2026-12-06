@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { openRoute } from "../mcp-gateway/lib/route.ts";
 export type Message = { user: string; ts: string; text: string; edited?: { user: string; ts: string }; files?: Array<{ id: string; title?: string; filetype?: string; permalink?: string }>; reactions?: Array<{ name: string; users: string[] }> };
 type Envelope = Record<string, unknown>;
 
@@ -114,6 +117,76 @@ export function startSlackStub(thread: Message[], ownerId: string, appTokens?: S
     notReads: () => calls.map((call) => call.method).filter((method) => !modeledReads.has(method)),
     connected(count = 1) {
       return this.until(() => sockets.length >= count);
+    },
+    stop: () => void server.stop(true),
+  };
+}
+
+const searchArgs: Record<string, string | string[]> = {
+  channel_types: "string", content_types: "string", context_channel_id: "string", cursor: "string", limit: "integer", after: "string", before: "string", include_bots: "boolean",
+  sort: ["score", "timestamp"], sort_dir: ["asc", "desc"], response_format: ["detailed", "concise"], include_context: "boolean", max_context_length: "integer", only_my_channels: "boolean",
+  keywords: "array", filters: "string", natural_language_query: "string",
+};
+const typeOf = (value: unknown) => (Array.isArray(value) ? "array" : Number.isInteger(value) ? "integer" : typeof value);
+const fitsSearch = ([name, value]: [string, unknown]) => {
+  const wanted = searchArgs[name];
+  return Array.isArray(wanted) ? wanted.includes(value as string) : wanted === typeOf(value);
+};
+export const searchTypes = { publicTypes: "public_channel", privateTypes: "private_channel,im,mpim", nextPage: "Q1VSUkVOVF9QQUdFOjI=" };
+export const recordedAnswer = (name: string) => (JSON.parse(readFileSync(join(import.meta.dir, "fixtures/mcp", `${name}.json`), "utf8")) as { body: string }).body;
+
+export type SlackGateway = ReturnType<typeof startSlackGateway>;
+
+export function startSlackGateway() {
+  const { publicTypes, privateTypes } = searchTypes;
+  const key = "gateway-key";
+  const searches: Array<Record<string, any>> = [];
+  const answers: Record<string, string[]> = { [publicTypes]: [recordedAnswer("search-public-page-1"), recordedAnswer("search-public-page-2")], [privateTypes]: [recordedAnswer("search-private")] };
+  const failing = new Set<string>();
+  const sessions = new Set<string>();
+  let held: Promise<void> | undefined;
+  const reached: Array<() => void> = [];
+  const sse = (id: number | undefined, result: unknown) => new Response(`event: message\ndata: ${JSON.stringify({ result, jsonrpc: "2.0", id })}\n\n`, { headers: { "content-type": "text/event-stream" } });
+  const server = Bun.serve({
+    port: 0,
+    async fetch(request) {
+      if (new URL(request.url).pathname !== "/mcphub/mcp/hedge") return new Response(null, { status: 404 });
+      if (request.headers.get("authorization") !== `Bearer ${key}`) return new Response(null, { status: 401 });
+      const session = request.headers.get("mcp-session-id") ?? "";
+      if (request.method === "DELETE") return new Response(null, { status: sessions.delete(session) ? 200 : 404 });
+      const body = (await request.json()) as { id?: number; method: string; params?: { name: string; arguments: Record<string, any> } };
+      if (body.method === "initialize") {
+        const id = crypto.randomUUID();
+        sessions.add(id);
+        return Response.json({ jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} } } }, { headers: { "mcp-session-id": id } });
+      }
+      if (!sessions.has(session)) return new Response(null, { status: 404 });
+      if (body.method !== "tools/call") return new Response(null, { status: 202 });
+      const { name, arguments: args } = body.params!;
+      searches.push(args);
+      reached.splice(0).forEach((resolve) => resolve());
+      await held;
+      const misfit = Object.entries(args).find((arg) => !fitsSearch(arg));
+      const unasked = !["filters", "keywords", "natural_language_query"].some((arg) => arg in args);
+      const refused = name !== "slack-slack_search_public_and_private" ? `Tool not found: ${name}` : misfit ? `Invalid arguments: ${misfit[0]}` : unasked ? "Give filters, keywords or a natural language query." : undefined;
+      const pages = answers[args.channel_types];
+      const page = args.cursor === undefined ? 0 : (pages ?? []).findIndex((body) => body.includes(`cursor \`${args.cursor}\``)) + 1 || -1;
+      const text = refused ?? (failing.has(args.channel_types) ? "channel_not_found: #team-secret-plans" : !pages?.[page] ? `no recorded answer for ${args.channel_types} page ${page}` : undefined);
+      if (text) return sse(body.id, { content: [{ type: "text", text }], isError: true });
+      return new Response(pages[page]!.replace(/"id":\d+}/, `"id":${body.id}}`), { headers: { "content-type": "text/event-stream" } });
+    },
+  });
+  const url = `http://127.0.0.1:${server.port}`;
+  return {
+    url, key, answers, failing, searches,
+    open: () => openRoute({ gateway: { url, credential: key }, fetch: (input, init) => fetch(input, init) }, "slack", "hedge-mention-pager"),
+    polls: () => searches.filter((args) => args.channel_types === publicTypes && args.cursor === undefined),
+    reached: () => new Promise<void>((resolve) => reached.push(resolve)),
+    openSessions: () => sessions.size,
+    hold() {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      held = promise;
+      return () => ((held = undefined), resolve());
     },
     stop: () => void server.stop(true),
   };
