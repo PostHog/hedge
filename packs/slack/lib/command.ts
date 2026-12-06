@@ -5,7 +5,8 @@ import { optionalStringSetting } from "../../base/lib/settings.ts";
 import { isKeptForBoxes, isNodeName } from "../../../src/hub/names.ts";
 import type { Secrets, Threads } from "../../../src/sdk/index.ts";
 import { launchHere, launchOnBox, launchOnNodes, spawnRun, type Launch, type LaunchRequest, type Run } from "./launch.ts";
-import { manifest, manifestLink, serve, slackApi, slackApiBase, slackApp, type Sleep } from "./slack.ts";
+import { sharedUserScopes } from "../../../slack-router/scopes.ts";
+import { authTest, manifest, manifestLink, serve, slackApi, slackApiBase, slackApp, type Sleep } from "./slack.ts";
 import { Interrupted, secretReader, type ReadSecret, type SecretReader } from "./secret.ts";
 import { mentionPager, pagerSettingsProblem, type Page, type Pager, type PagerSettings } from "./pager.ts";
 import { followMinutes, handleTrigger, retryPending, syncFollowed, takeTurn, triggerOf, unownedFollows, type Capture, type Owner, type Share, type Shared, type TriggerDeps } from "./trigger.ts";
@@ -213,9 +214,11 @@ async function pairSharedApp(deps: SlackCommandDeps): Promise<number> {
   say(`Hedge pairs this hub with the shared Slack app at ${router.origin}, so the app passes your Slack marks to it.`);
   try {
     const paired = await pairWithRouter({ router, label: hostname(), say, readCode: reader.read });
-    const shown = await slackApi(paired.userToken, deps.slackBase ?? slackApiBase, deps.sleep)("auth.test", {}).catch((error: Error) => error);
-    if (shown instanceof Error || shown.ok !== true) return say(`Slack did not confirm the token from the sign-in. ${notSaved}`), 1;
-    if (shown.team_id !== paired.team || shown.user_id !== paired.user) return say(`Slack did not confirm that the token belongs to ${paired.user} in ${paired.team}. ${notSaved}`), 1;
+    const shown = await authTest(paired.userToken, deps.slackBase ?? slackApiBase).catch((error: Error) => error);
+    if (shown instanceof Error || shown.answer.ok !== true) return say(`Slack did not confirm the token from the sign-in. ${notSaved}`), 1;
+    if (shown.answer.team_id !== paired.team || shown.answer.user_id !== paired.user) return say(`Slack did not confirm that the token belongs to ${paired.user} in ${paired.team}. ${notSaved}`), 1;
+    const writes = shown.scopes?.filter((scope) => !sharedUserScopes.includes(scope));
+    if (!writes || writes.length) return say(`${writes ? `Slack lets the shared app also use ${writes.join(", ")} as you` : "Slack did not say what the shared app may do as you"}. Hedge pairs only with a shared app that just reads, because one that can post or react as you could fake your marks. Remove the app from your Slack apps and have the router updated first. ${notSaved}`), 1;
     await deps.secrets.write(sharedSecret, `${JSON.stringify({ router: router.origin, ...paired }, null, 2)}\n`);
     say(`Paired with ${paired.user} in ${paired.team}. Saved the shared app's token where only you can read it.`);
     return 0;

@@ -1,11 +1,11 @@
 import { minimumCredentialKeyLength, realEvery, startRouter } from "./router.ts";
+import { sharedUserScopes } from "./scopes.ts";
 
 const names = {
   signingSecret: "SLACK_SIGNING_SECRET",
   clientId: "SLACK_CLIENT_ID",
   clientSecret: "SLACK_CLIENT_SECRET",
   redirectUri: "SLACK_REDIRECT_URI",
-  userScopes: "SLACK_USER_SCOPES",
   credentialKey: "HEDGE_ROUTER_CREDENTIAL_KEY",
   allowedTeam: "HEDGE_ROUTER_ALLOWED_TEAM",
   allowedUsers: "HEDGE_ROUTER_ALLOWED_USERS",
@@ -20,8 +20,8 @@ function readSettings(env: Env) {
   const missing = Object.values(names).filter((name) => !env[name]?.trim());
   if (missing.length > 0) return { problem: `missing: ${missing.join(", ")}` };
   const value = (key: keyof typeof names) => (env[names[key]] ?? "").trim();
-  const list = (key: "userScopes" | "allowedUsers") => value(key).split(",").map((entry) => entry.trim());
-  const emptyList = (["userScopes", "allowedUsers"] as const).find((key) => list(key).includes(""));
+  const list = (key: "allowedUsers") => value(key).split(",").map((entry) => entry.trim());
+  const emptyList = (["allowedUsers"] as const).find((key) => list(key).includes(""));
   if (emptyList) return { problem: `${names[emptyList]} has an empty entry` };
   if (value("credentialKey").length < minimumCredentialKeyLength) return { problem: `${names.credentialKey} needs at least ${minimumCredentialKeyLength} characters` };
   if (!isHttpsUrl(value("redirectUri"))) return { problem: `${names.redirectUri} must be an https URL` };
@@ -33,7 +33,7 @@ function readSettings(env: Env) {
     settings: {
       signingSecret: value("signingSecret"),
       credentialKey: value("credentialKey"),
-      slackApp: { clientId: value("clientId"), clientSecret: value("clientSecret"), redirectUri: value("redirectUri"), userScopes: list("userScopes") },
+      slackApp: { clientId: value("clientId"), clientSecret: value("clientSecret"), redirectUri: value("redirectUri"), userScopes: sharedUserScopes },
       allow: { team: value("allowedTeam"), users: list("allowedUsers") },
       hostname: env.HOST?.trim() || "0.0.0.0",
       clientAddressHeader,

@@ -7,6 +7,7 @@ import { startTestRouter, TestHub, type TestRouter } from "../../slack-router/te
 import { credentialClaims, fingerprintOf, issueCredential } from "../../slack-router/credential.ts";
 import { sealToken } from "../../slack-router/seal.ts";
 import { toBase64Url, type HubToRouter } from "../../slack-router/wire.ts";
+import { sharedUserScopes } from "../../slack-router/scopes.ts";
 import { tempDirs } from "../../src/testing/git.ts";
 import { slackTrigger } from "./lib/command.ts";
 import { pairDeps, savedKeys, signIn as signInAs } from "./router-testing.ts";
@@ -34,13 +35,13 @@ function routerUnderTest() {
   return router;
 }
 
-function slackFor(answers: (token: string) => Record<string, unknown>) {
+function slackFor(answers: (token: string) => Record<string, unknown>, scopes: string | null = sharedUserScopes.join(",")) {
   const server = Bun.serve({
     port: 0,
     fetch(request) {
       const method = new URL(request.url).pathname.replace(/^\/api\//, "");
       const token = request.headers.get("authorization")?.replace(/^Bearer /, "") ?? "";
-      return Response.json(method === "auth.test" ? answers(token) : { ok: false, error: "unknown_method" });
+      return Response.json(method === "auth.test" ? answers(token) : { ok: false, error: "unknown_method" }, { headers: scopes === null ? {} : { "x-oauth-scopes": scopes } });
     },
   });
   stops.push(() => server.stop(true));
@@ -226,6 +227,29 @@ describe("hedge slack-trigger pair", () => {
 
     expect(code).toBe(1);
     expect(printed.at(-1)).toBe(`Slack did not confirm that the token belongs to ${person.user} in ${person.team}. Nothing was saved. Run hedge slack-trigger pair again.`);
+    expect(existsSync(sharedSecretPath(home))).toBe(false);
+  });
+
+  test.each([
+    ["can also post and react", `${sharedUserScopes.join(",")},chat:write,reactions:write`, "Slack lets the shared app also use chat:write, reactions:write as you."],
+    ["does not say what it may do", null, "Slack did not say what the shared app may do as you."],
+  ])("saves nothing when the shared app's token %s, because a router that can write as the owner could fake their marks", async (_, scopes, why) => {
+    const router = routerUnderTest();
+    let token = "";
+    const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }), scopes);
+    const home = temp.make("home-");
+    const printed: string[] = [];
+    const code = await slackTrigger(["pair"], pairDeps(home, router, slack.base, {
+      print: (line) => printed.push(line),
+      readSecret: async () => {
+        const signedIn = await signIn(router, printed);
+        token = signedIn.token;
+        return signedIn.code;
+      },
+    }));
+
+    expect(code).toBe(1);
+    expect(printed.at(-1)).toBe(`${why} Hedge pairs only with a shared app that just reads, because one that can post or react as you could fake your marks. Remove the app from your Slack apps and have the router updated first. Nothing was saved. Run hedge slack-trigger pair again.`);
     expect(existsSync(sharedSecretPath(home))).toBe(false);
   });
 

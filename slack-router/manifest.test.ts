@@ -19,7 +19,7 @@ describe("the Slack app manifest", () => {
     const { settings, oauth_config } = JSON.parse((await run("https://router.example")).stdout);
     expect([settings.event_subscriptions.bot_events, settings.event_subscriptions.user_events]).toEqual([["app_mention"], ["reaction_added"]]);
     expect(oauth_config.scopes.bot).toEqual(["app_mentions:read"]);
-    expect(oauth_config.scopes.user.toSorted()).toEqual(["channels:history", "channels:read", "chat:write", "groups:history", "groups:read", "im:history", "mpim:history", "reactions:read", "reactions:write", "users:read"]);
+    expect(oauth_config.scopes.user.toSorted()).toEqual(["channels:history", "channels:read", "groups:history", "groups:read", "im:history", "mpim:history", "reactions:read", "users:read"]);
     expect(settings.socket_mode_enabled).toBe(false);
   });
 

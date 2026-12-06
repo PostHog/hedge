@@ -28,6 +28,12 @@ export function slackApi(token: string, base = slackApiBase, sleep: Sleep = Bun.
   };
 }
 
+export async function authTest(token: string, base = slackApiBase) {
+  const response = await fetch(`${base}/auth.test`, { method: "POST", headers: { Authorization: `Bearer ${token}` } });
+  const header = response.headers.get("x-oauth-scopes");
+  return { answer: (await response.json()) as Record<string, any>, scopes: header === null ? undefined : header.split(",").map((scope) => scope.trim()).filter(Boolean) };
+}
+
 export type ServeOptions = { appToken: string; onEvent: (event: Record<string, any>) => void; log: (line: string) => void; base?: string; sleep?: Sleep; stop?: AbortSignal };
 
 export async function serve({ appToken, onEvent, log, base = slackApiBase, sleep = Bun.sleep, stop }: ServeOptions): Promise<void> {

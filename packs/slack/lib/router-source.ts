@@ -53,15 +53,16 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
   let waiting = 0;
   let waitingBytes = 0;
   let queue = Promise.resolve();
-  const claims = new Map<string, (granted: boolean) => void>();
-  ended.signal.addEventListener("abort", () => {
-    for (const answer of claims.values()) answer(false);
-    claims.clear();
-  });
+  let claiming: { id: string; answer: (granted: boolean) => void } | undefined;
+  const answerClaim = (granted: boolean) => {
+    claiming?.answer(granted);
+    claiming = undefined;
+  };
+  ended.signal.addEventListener("abort", () => answerClaim(false));
   const claim = (id: string) => () =>
     new Promise<boolean>((resolve) => {
-      if (ended.signal.aborted || claims.has(id)) return resolve(false);
-      claims.set(id, resolve);
+      if (ended.signal.aborted || claiming) return resolve(false);
+      claiming = { id, answer: resolve };
       send({ type: "claim", id });
     });
   const send = (frame: HubToRouter) => socket.readyState === WebSocket.OPEN && socket.send(JSON.stringify(frame));
@@ -133,10 +134,7 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
     }
     if (frame.type === "ready" && proved && !session.ready && deps.claims && frame.claims !== true) return void ((session.end = "no-claims"), end());
     if (frame.type === "ready" && proved && !session.ready) return void ((session.ready = true), (readyAt = now()), log(`shared Slack app: connected to the shared Slack app at ${new URL(pairing.router).origin}`));
-    if (frame.type === "claimed" && session.ready && isText(frame.id) && claims.has(frame.id) && typeof frame.granted === "boolean") {
-      claims.get(frame.id)!(frame.granted);
-      return void claims.delete(frame.id);
-    }
+    if (frame.type === "claimed" && session.ready && frame.id === claiming?.id && typeof frame.granted === "boolean") return answerClaim(frame.granted);
     if (frame.type === "event" && session.ready) return inOrder(() => onEvent(frame), bytes);
     if (frame.type === "renewed" && session.ready) return inOrder(() => onRenewed(frame), bytes);
     drop("the router answered out of order");

@@ -53,7 +53,7 @@ export function appMention(team: string, user: string) {
 export type SlackApp = { clientId: string; clientSecret: string; redirectUri: string };
 type Grant = { team: string; user: string; scopes: string[]; tokenParts: [string, string] };
 
-export const grantedScopes = ["reactions:read", "chat:write"];
+export const grantedScopes = ["reactions:read", "users:read"];
 
 export function startFakeSlackApi(app: SlackApp) {
   const grants = new Map<string, Grant>();

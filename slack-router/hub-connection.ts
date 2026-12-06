@@ -115,8 +115,8 @@ export function createHubConnections({ credentialKey, allow, now, routes, pairin
         if (frame?.type === "hello" && stage.name === "hello") return "credential" in frame ? hello(socket, frame.credential, frame.signingKey) : register(socket, frame.register);
         if (frame?.type === "proof" && stage.name === "challenged") return proof(socket, stage, frame.signature);
         if (frame?.type === "code" && stage.name === "registered") return pairing.code(stage.state, frame.code);
-        if (frame?.type === "ack" && stage.name === "ready") return routes.ack(stage.claims, socket, frame.id);
-        if (frame?.type === "claim" && stage.name === "ready") return sendFrame(socket, { type: "claimed", id: frame.id, granted: routes.claim(stage.claims, socket, frame.id) });
+        if (frame?.type === "ack" && stage.name === "ready") return void routes.ack(stage.claims, socket, frame.id);
+        if (frame?.type === "claim" && stage.name === "ready") return sendFrame(socket, { type: "claimed", id: frame.id, granted: routes.ack(stage.claims, socket, frame.id) });
         refuse(socket);
       },
       close(socket: HubSocket) {

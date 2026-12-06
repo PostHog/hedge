@@ -42,6 +42,7 @@ async function homeWithTokens(tokens: Record<string, string> = { appToken, userT
 
 const saveApp = (home: string, tokens: Record<string, string>) => secretStore(home, "slack").write("app", JSON.stringify(tokens));
 const statePath = (home: string) => join(home, ".local/state/hedge/slack/slack-trigger.json");
+const granted = async () => true;
 
 function processes(answers: (argv: string[], input?: string) => { code: number; stdout: string; stderr?: string } | undefined = () => undefined) {
   const calls: Array<{ argv: string[]; input?: string; timeoutMs?: number }> = [];
@@ -1048,7 +1049,7 @@ describe("hedge slack-trigger manifest, check, and launch", () => {
     expect(manifest("Nora Example").settings.socket_mode_enabled).toBe(true);
   });
 
-  test("the shared router's Slack app is a person's own app but for its name, its events over HTTP, and reactions alone as user events", async () => {
+  test("the shared router's Slack app is a person's own app but for its name, its events over HTTP, reactions alone as user events, and user scopes that only read", async () => {
     const child = Bun.spawn([process.execPath, join(repoRoot, "slack-router", "manifest.ts"), "https://router.example"], { stdout: "pipe", stderr: "pipe" });
     const [exit, stdout] = await Promise.all([child.exited, new Response(child.stdout).text()]);
     expect(exit).toBe(0);
@@ -1058,7 +1059,7 @@ describe("hedge slack-trigger manifest, check, and launch", () => {
       ...own,
       display_information: { name: "Hedge", description: "Passes your Slack reactions and mentions to your own Hedge hub." },
       features: { bot_user: { display_name: "Hedge", always_online: false } },
-      oauth_config: { ...own.oauth_config, redirect_urls: ["https://router.example/slack/oauth/callback"] },
+      oauth_config: { ...own.oauth_config, scopes: { ...own.oauth_config.scopes, user: own.oauth_config.scopes.user.filter((scope) => !["chat:write", "reactions:write"].includes(scope)) }, redirect_urls: ["https://router.example/slack/oauth/callback"] },
       settings: {
         ...own.settings,
         event_subscriptions: { request_url: "https://router.example/slack/events", bot_events: own.settings.event_subscriptions.bot_events, user_events: ["reaction_added"] },
@@ -1340,14 +1341,14 @@ describe("the switch from the own app to the shared source", () => {
       return deps.printed;
     };
     const captured: string[] = [];
-    const source = await sharedSource({
-      owner: { ...owner, captureEmoji: "brain" }, botId, statePath: statePath(home), now: () => now, log: () => {},
+    const source = sharedSource({
+      owner: { ...owner, captureEmoji: "brain" }, paired: { team: "T0TEAM", user: owner.slackUserId, botId }, statePath: statePath(home), now: () => now, log: () => {},
       slack: slackApi(userToken, slack.base, async () => {}),
       launch: launchHere(t3Threads(models, { home: t3.home }), () => ({ critical: false, message: "" })),
       capture: async (input) => (captured.push(input.source), note),
     });
     const admit = async (event: Record<string, unknown>) => {
-      const admitted = await source.admit(event);
+      const admitted = await source.admit(event, granted);
       if (admitted.outcome === "accepted") await admitted.work;
       return admitted.outcome;
     };
@@ -1356,8 +1357,8 @@ describe("the switch from the own app to the shared source", () => {
       const other = startSlackStub(thread, auth);
       stops.push(other.stop);
       const logged: string[] = [];
-      const repaired = await sharedSource({
-        owner: { ...owner, captureEmoji: "brain" }, botId, statePath: statePath(home), now: () => now, log: (line) => logged.push(line),
+      const repaired = sharedSource({
+        owner: { ...owner, captureEmoji: "brain" }, paired: { team: "T0TEAM", user: auth, botId }, statePath: statePath(home), now: () => now, log: (line) => logged.push(line),
         slack: slackApi(userToken, other.base, async () => {}),
         launch: launchHere(t3Threads(models, { home: t3.home }), () => ({ critical: false, message: "" })),
         capture: async (input) => (captured.push(input.source), note),
@@ -1373,6 +1374,7 @@ describe("the switch from the own app to the shared source", () => {
 
     const whileQueued = await admit(reaction("t3code", "400.2"));
     await listenIn("on", 100, (minute) => minute(), () => slack.method("reactions.add").length === 1);
+    await slackApi(userToken, slack.base, async () => {})("reactions.remove", { channel: "C1", timestamp: "400.2", name: "eyes" });
     const afterStart = await admit(reaction("t3code", "400.2"));
 
     expect([whileQueued, afterStart]).toEqual(["duplicate", "duplicate"]);
@@ -1503,17 +1505,20 @@ describe("the switch from the own app to the shared source", () => {
     await rig.listenIn("off", 100, () => rig.slack.send(asked("400.2")), () => rig.slack.method("chat.postEphemeral").length === 1);
     writeFileSync(statePath(home), stopped);
     rig.later(86_400_000 + 60_000);
+    await slackApi(userToken, rig.slack.base, async () => {})("reactions.remove", { channel: "C1", timestamp: "400.2", name: "eyes" });
 
     expect(await rig.admit(reaction("t3code", "400.2"))).toBe("duplicate");
     expect(rig.t3.threads).toHaveLength(1);
   });
 
-  test("starts a fresh mark on a message the own app started more than 31 days ago", async () => {
+  test("starts a fresh mark on a message the own app started more than 31 days ago, once the owner removed the :eyes: from that start", async () => {
     const { t3, slack, listenIn, admit, later } = await cutover([{ user: ownerId, ts: "400.2", text: "why? :t3code:", reactions: [{ name: "t3code", users: [ownerId] }] }]);
     await listenIn("off", 100, () => slack.send(asked("400.2")), () => slack.method("chat.postEphemeral").length === 1);
     later(32 * 86_400_000);
+    const whileEyes = await admit(reaction("t3code", "400.2"));
+    await slackApi(userToken, slack.base, async () => {})("reactions.remove", { channel: "C1", timestamp: "400.2", name: "eyes" });
 
-    expect(await admit(reaction("t3code", "400.2"))).toBe("accepted");
+    expect([whileEyes, await admit(reaction("t3code", "400.2"))]).toEqual(["rejected", "accepted"]);
     expect(t3.threads).toHaveLength(2);
   });
 });

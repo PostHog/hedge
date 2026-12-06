@@ -12,7 +12,6 @@ const settings = {
   SLACK_CLIENT_ID: "1234.5678",
   SLACK_CLIENT_SECRET: crypto.randomUUID(),
   SLACK_REDIRECT_URI: "https://router.example/slack/oauth/callback",
-  SLACK_USER_SCOPES: "reactions:read",
   HEDGE_ROUTER_CREDENTIAL_KEY: `${crypto.randomUUID()}${crypto.randomUUID()}`,
   HEDGE_ROUTER_ALLOWED_TEAM: "T0000000001",
   HEDGE_ROUTER_ALLOWED_USERS: "U0000000001",

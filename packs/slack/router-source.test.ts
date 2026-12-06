@@ -432,24 +432,28 @@ describe("the hub's connection to the router, on", () => {
     return { router, slack, home, saved };
   }
 
-  test("a reaction Slack confirms is claimed and starts a thread through the shared app's token, and the own app's copy of it starts nothing", async () => {
+  test("a reaction Slack confirms is claimed and starts a thread, every Slack call uses the own app's token and none the shared app's, and the own app's copy of it starts nothing", async () => {
     const { router, slack, home, saved } = await paired([{ user: person.user, ts: "100.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [person.user] }] }]);
+    const pairingCalls = slack.calls.length;
     const log = watchedLog();
     const { deps, stop, launched } = onDeps(home, router, slack.base, log);
     const running = listen(deps);
     await log.until(ready);
 
-    slack.send({ type: "reaction_added", user: person.user, reaction: "t3code", item: { type: "message", channel: "C1", ts: "100.1" }, event_ts: "1700000000.000200" });
+    const ownCopy = slack.send({ type: "reaction_added", user: person.user, reaction: "t3code", item: { type: "message", channel: "C1", ts: "100.1" }, event_ts: "1700000000.000200" });
+    await slack.until(() => slack.acked.includes(ownCopy));
     await router.slack.send(reaction("100.1"));
     await log.until(started);
     await slack.until(() => slack.method("chat.postEphemeral").length === 1);
     stop.abort();
     await running;
 
+    const listening = slack.calls.slice(pairingCalls);
     expect(launched).toHaveLength(1);
     expect(launched[0]).toMatchObject({ title: "Slack: checkout is broken" });
-    expect(slack.method("chat.postEphemeral")[0]!.token).toBe(`Bearer ${saved.userToken}`);
-    expect(slack.method("reactions.get").every((call) => call.token === `Bearer ${saved.userToken}`)).toBe(true);
+    expect(listening.filter((call) => call.token === `Bearer ${saved.userToken}`)).toEqual([]);
+    expect([...new Set(listening.filter((call) => call.method !== "apps.connections.open").map((call) => call.token))]).toEqual([`Bearer ${ownApp.userToken}`]);
+    expect(listening.map((call) => call.method)).toEqual(expect.arrayContaining(["reactions.get", "reactions.add", "chat.postEphemeral"]));
   });
 
   test("when another pairing takes over while the hub checks a mark with Slack, only the new hub starts it", async () => {
@@ -490,7 +494,7 @@ describe("the hub's connection to the router, on", () => {
     await running;
   }
 
-  test("a claimed mark whose launch failed stays this hub's: after another pairing took over, the restarted hub's minute tick starts it, and the new hub never gets it", async () => {
+  test.each(["on", "shadow"])("a claimed mark whose launch failed stays this hub's: after another pairing took over, the hub restarted in %s starts it at its minute tick, and the new hub never gets it", async (mode) => {
     const { router, slack, home } = await paired([{ user: person.user, ts: "100.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [person.user] }] }]);
     await failedLaunch(home, router, slack.base);
     const other = await pairHome(temp.make("home-"), router, slack.base, person);
@@ -499,7 +503,7 @@ describe("the hub's connection to the router, on", () => {
 
     const log = watchedLog();
     const minutes: Array<() => void> = [];
-    const again = onDeps(home, router, slack.base, log, { every: (work, ms) => (ms === 60_000 && minutes.push(work), () => {}) });
+    const again = onDeps(home, router, slack.base, log, { sharedSource: mode, every: (work, ms) => (ms === 60_000 && minutes.push(work), () => {}) } as Partial<SlackCommandDeps>);
     const running = listen(again.deps);
     await log.until((lines) => lines.some((line) => line.includes("another pairing")));
     minutes[0]!();
@@ -514,35 +518,44 @@ describe("the hub's connection to the router, on", () => {
     expect(next.event).toMatchObject({ item: { ts: "100.2" } });
   });
 
-  test("a claimed capture is saved, and the minute tick follows its thread every 10 minutes", async () => {
+  test("a claimed capture is saved, nine minute ticks follow nothing, and the tenth follows its thread once with the new reply", async () => {
     const base = Math.floor(Date.now() / 1000) - 2 * 60 * 60;
     const thread: Message[] = [{ user: "U0OTHER", ts: `${base}.000100`, text: "the launch plan", reactions: [{ name: "brain", users: [person.user] }] }];
     const { router, slack, home } = await paired(thread);
     const captureScript = join(home, "capture.ts");
-    const captured: string[] = [];
+    const notes: string[] = [];
     const run = async (argv: string[], input?: string) => {
       if (argv.join(" ") === "git config --get user.name") return { code: 0, stdout: "Nora Example\n", stderr: "" };
       if (argv.at(-1) !== captureScript || !input?.includes('"source"')) return { code: 1, stdout: "", stderr: "no program runs" };
-      captured.push(JSON.parse(input).source);
-      return { code: 0, stdout: JSON.stringify({ path: "notes/launch.md", title: "Launch plan", url: "https://notes.example.com/launch.md", updated: captured.length > 1 }), stderr: "" };
+      notes.push(JSON.parse(input).material);
+      return { code: 0, stdout: JSON.stringify({ path: "notes/launch.md", title: "Launch plan", url: "https://notes.example.com/launch.md", updated: notes.length > 1 }), stderr: "" };
     };
-    const log = watchedLog();
-    const minutes: Array<() => void> = [];
     const env = { HEDGE_SETTINGS: JSON.stringify({ "slack.userId": person.user, "slack.sharedBotId": sharedBot, "base.startFloorGigabytes": 0 }), HEDGE_ENGINE_DIR: "/opt/fleet-engine", HEDGE_HANDLERS: JSON.stringify({ "slack-capture": captureScript }) };
-    const { deps, stop } = onDeps(home, router, slack.base, log, { env, run, every: (work, ms) => (ms === 60_000 && minutes.push(work), () => {}) });
-    const running = listen(deps);
-    await log.until(ready);
-    await router.slack.send(reaction(`${base}.000100`, "brain"));
-    await log.until((lines) => lines.some((line) => line.includes("saved notes/launch.md")));
-    thread.push({ user: "U0OTHER", ts: `${base + 60}.000200`, text: "moved to Friday" });
+    const serve = async (ticks: number, first?: (log: ReturnType<typeof watchedLog>) => Promise<void>) => {
+      const log = watchedLog();
+      const minutes: Array<() => void> = [];
+      const { deps, stop } = onDeps(home, router, slack.base, log, { env, run, every: (work, ms) => (ms === 60_000 && minutes.push(work), () => {}) });
+      const running = listen(deps);
+      await log.until(ready);
+      await first?.(log);
+      for (let minute = 1; minute <= ticks; minute++) minutes[0]!();
+      stop.abort();
+      await running;
+      return log;
+    };
     const followReads = () => slack.method("conversations.replies").filter((call) => call.args.oldest !== undefined).length;
-    for (let minute = 1; minute <= 10; minute++) minutes[0]!();
-    await log.until((lines) => lines.some((line) => line.includes("updated notes/launch.md")));
-    minutes[0]!();
-    stop.abort();
-    await running;
+    await serve(9, async (log) => {
+      await router.slack.send(reaction(`${base}.000100`, "brain"));
+      await log.until((lines) => lines.some((line) => line.includes("saved notes/launch.md")));
+    });
+    thread.push({ user: "U0OTHER", ts: `${base + 60}.000200`, text: "moved to Friday" });
+    const afterNine = [notes.length, followReads()];
+    const eleven = await serve(11);
 
-    expect([captured.length, followReads()]).toEqual([2, 1]);
+    expect(afterNine).toEqual([1, 0]);
+    expect([notes.length, followReads()]).toEqual([2, 1]);
+    expect(notes[1]).toContain("moved to Friday");
+    expect(eleven.lines.filter((line) => line.includes("updated notes/launch.md"))).toHaveLength(1);
   });
 
   test("a mark the router does not grant starts nothing and is acked; one Slack does not confirm is acked without a claim", async () => {
@@ -569,6 +582,10 @@ describe("the hub's connection to the router, on", () => {
 
     expect(router.heard.filter((frame) => frame.type === "claim" || frame.type === "ack").map((frame) => `${frame.type} ${frame.id}`)).toEqual(["claim Ev1", "ack Ev1", "ack Ev2"]);
     expect(launched).toEqual([]);
+    expect(log.lines.map((line) => line.replace(/^\S+ /, "")).filter((line) => line.includes("starts nothing"))).toEqual([
+      "C1:100.1: starts nothing: the router handed this mark to another connection",
+      "C1:100.2: starts nothing: Slack does not show the owner's :t3code: there, or shows the owner's :eyes: from an earlier start",
+    ]);
   });
 
   test("a mark whose claim is still unanswered when the connection closes starts nothing", async () => {

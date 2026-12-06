@@ -93,6 +93,10 @@ function ownAppHolds(state: State, { channel, ts, kind }: Trigger, now: number):
   return kind !== "capture" && recent(state.handled[`${channel}:${ts}`], now);
 }
 
+function sharedHolds(state: State, { channel, ts }: Trigger, now: number): boolean {
+  return (["message", "reaction"] as const).some((kind) => state.pending[`${channel}:${ts}:${kind}`] || recent(state.handled[`${channel}:${ts}:${kind}`], now));
+}
+
 export function admitTrigger(trigger: Marked & Confirmed, deps: TriggerDeps): boolean {
   const key = markKeyOf(trigger);
   const now = deps.now();
@@ -122,7 +126,7 @@ export async function handleTrigger(trigger: Trigger, deps: TriggerDeps): Promis
     if (answer) await reply(trigger, key, answer.thread, deps, answer.text);
     return;
   }
-  if (recent(readState(deps.statePath).handled[key], deps.now()) || inFlight.has(key)) return;
+  if (recent(readState(deps.statePath).handled[key], deps.now()) || inFlight.has(key) || (!trigger.mark && sharedHolds(readState(deps.statePath), trigger, deps.now()))) return;
   inFlight.add(key);
   try {
     const pending = updateState(deps.statePath, (state) => (state.pending[key] ??= { trigger, since: deps.now(), commandId: randomUUID() }));

@@ -52,7 +52,7 @@ describe("setup registers a hub", () => {
     const link = new URL(registered.signInUrl);
     expect(`${link.origin}${link.pathname}`).toBe("https://slack.com/oauth/v2/authorize");
     expect(link.searchParams.get("client_id")).toBe("1234.5678");
-    expect(link.searchParams.get("user_scope")).toBe("reactions:read,chat:write");
+    expect(link.searchParams.get("user_scope")).toBe("reactions:read,users:read");
     expect(link.searchParams.get("redirect_uri")).toBe("https://router.example/slack/oauth/callback");
     expect(link.searchParams.get("team")).toBe(person.team);
     expect(registered.expiresAt).toBe("2026-12-05T10:10:00.000Z");
@@ -97,7 +97,7 @@ describe("the Slack callback", () => {
       app_id: "A0000000001",
       team: { name: "Test team", id: person.team },
       enterprise: { name: "Test grid", id: "E0000000001" },
-      authed_user: { id: person.user, scope: "reactions:read,chat:write", access_token: userToken, token_type: "user" },
+      authed_user: { id: person.user, scope: "reactions:read,users:read", access_token: userToken, token_type: "user" },
     };
     const { hub, state } = await registeredHub(one);
     one.slackApi.answerNext(200, documented);
@@ -235,7 +235,7 @@ describe("the Slack callback", () => {
   test("a person outside the allowlist hears so, whatever scopes Slack granted", async () => {
     const one = router();
     const { state } = await registeredHub(one);
-    const approval = one.slackApi.approve(person.team, "U0000000077", ["reactions:read", "chat:write", "files:read"]);
+    const approval = one.slackApi.approve(person.team, "U0000000077", ["reactions:read", "users:read", "files:read"]);
     const page = await callback(one, { code: approval.code, state });
     expect(page.status).toBe(403);
     expect((await readPage(await page.text())).text).toContain("This Slack account may not use this app yet.");
@@ -401,7 +401,7 @@ describe("the exchange with Slack", () => {
   const outcomes: [string, string, number, (one: TestRouter) => Promise<Response>][] = [
     ["a declined sign-in", "declined", 400, async (one) => callback(one, { error: "access_denied", state: (await registeredHub(one)).state })],
     ["a code Slack did not confirm", "slackUnconfirmed", 502, async (one) => callback(one, { code: "a-code-slack-never-issued", state: (await registeredHub(one)).state })],
-    ["a grant of other scopes", "otherScopes", 403, async (one) => callback(one, { code: one.slackApi.approve(person.team, person.user, ["reactions:read", "chat:write", "files:read"]).code, state: (await registeredHub(one)).state })],
+    ["a grant of other scopes", "otherScopes", 403, async (one) => callback(one, { code: one.slackApi.approve(person.team, person.user, ["reactions:read", "users:read", "files:read"]).code, state: (await registeredHub(one)).state })],
     ["Slack's 429", "slackBusy", 503, busySlack],
     ["a Slack that answers too late", "slackSlow", 504, slowSlack],
     ["an account the router does not allow", "notAllowed", 403, async (one) => (await signIn(one, (await registeredHub(one)).state, { team: person.team, user: "U0000000099" })).page],
@@ -540,7 +540,7 @@ describe("the exchange with Slack", () => {
   });
 
   for (const [name, scopes] of [
-    ["an extra scope", ["reactions:read", "chat:write", "files:read"]],
+    ["an extra scope", ["reactions:read", "users:read", "files:read"]],
     ["a scope swapped for another", ["reactions:read", "files:read"]],
     ["a missing scope", ["reactions:read"]],
   ] as const) {

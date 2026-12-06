@@ -71,10 +71,10 @@ export async function sharedLink(deps: SharedLinkDeps) {
     return () => (started ??= start().catch((error) => ((started = undefined), Promise.reject(error))));
   };
   const shadow = once(() => shadowSource({ botId, owner: trigger.owner, slack, log, now: trigger.now, statePath: join(deps.stateDir, "slack-shadow.json"), captures: false }));
-  const live = once(() => sharedSource({ ...trigger, slack, botId }));
+  const live = sharedSource({ ...trigger, paired: { team: pairing.team, user: pairing.user, botId } });
   const admit = async (event: Record<string, unknown>, signal: AbortSignal, claim: () => Promise<boolean>) => {
     if (mode === "shadow") return void (await (await shadow()).admit(event, signal));
-    const admitted = await (await live()).admit(event, claim);
+    const admitted = await live.admit(event, claim);
     if (admitted.outcome === "accepted") track(admitted.work, (error) => log(`shared Slack app: failed: ${error}`));
   };
   const renew = async (credential: string) => {
@@ -90,9 +90,8 @@ export async function sharedLink(deps: SharedLinkDeps) {
   return {
     changed,
     minute(count: number) {
-      if (mode !== "on") return;
-      track(live().then((source) => source.retry()), (error) => log(`shared Slack app: retry failed: ${error}`));
-      if (count % followMinutes === 0) track(live().then((source) => source.sync()), (error) => log(`shared Slack app: saved thread sync failed: ${error}`));
+      track(live.retry(), (error) => log(`shared Slack app: retry failed: ${error}`));
+      if (mode === "on" && count % followMinutes === 0) track(live.sync(), (error) => log(`shared Slack app: saved thread sync failed: ${error}`));
     },
     done,
   };
