@@ -292,6 +292,11 @@ html:not(.js) .beat-info { display: flex !important; }
 .place-go { margin-left: auto; color: var(--muted); opacity: 0.7; transition: transform 0.14s, opacity 0.14s, color 0.14s; }
 .place-go svg { width: 15px; height: 15px; }
 .place:hover .place-go { opacity: 1; color: var(--fg); transform: translateX(3px); }
+.info { position: relative; display: inline-flex; vertical-align: -2px; margin-left: 5px; color: var(--muted); cursor: help; }
+.info svg { width: 15px; height: 15px; }
+.info:hover { color: var(--fg); }
+.tip { position: absolute; z-index: 5; left: 50%; bottom: calc(100% + 8px); width: min(270px, 78vw); padding: 9px 12px; border: 2px solid var(--ink); border-radius: 12px; background: var(--paper); box-shadow: 0 3px 0 var(--ink); color: var(--ink); font: 400 0.82rem/1.4 var(--f-body); text-align: left; transform: translate(-50%, 4px); opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 0.14s, transform 0.14s, visibility 0.14s; }
+.info:hover .tip, .place:focus-visible .tip { opacity: 1; visibility: visible; transform: translate(-50%, 0); }
 .place-art { flex: none; width: 44px; height: 44px; border-radius: 12px; background: var(--tone, #b8d3ff); border: 1.5px solid var(--ink); overflow: hidden; display: grid; place-items: end center; }
 .place-art img { width: 40px; height: 40px; object-fit: contain; object-position: center bottom; }
 

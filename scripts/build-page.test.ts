@@ -142,10 +142,20 @@ describe("the site build", () => {
     expect(sources.filter((url) => url.origin !== siteOrigin || !url.pathname.startsWith("/assets/art/") || !(url.pathname.slice(1) in files)).map(String)).toEqual([]);
   });
 
-  test("a bar says where Hedge runs, and links your Mac, any Linux VM, and the hub to where each is set up", () => {
+  test("a bar says where Hedge runs, and links your Mac, multiple machines, and the hub to where each is set up", () => {
     const bar = labelled(heroOf("index.html"), "Runs where you want");
-    expect(linksOf("index.html", bar)).toEqual([["Your Mac Start here with one prompt.", "start/index.html"], ["Any Linux VM Agents work while you sleep.", "start/index.html#linux"], ["Always-on hub Links machines, keeps secrets.", "packs/hub/index.html"]]);
+    for (const tip of bar.querySelectorAll('[role="tooltip"]')) tip.remove();
+    expect(linksOf("index.html", bar)).toEqual([["Your Mac Start here with one prompt.", "start/index.html"], ["Multiple machines Agents work while you sleep.", "start/index.html#linux"], ["Always-on hub Links machines, keeps secrets.", "packs/hub/index.html"]]);
     expect(opensDetails("start/index.html#linux")).toBe(true);
+  });
+
+  test("an info icon on multiple machines explains, hidden until hover, that Hedge grows to any computer while your Mac sleeps", () => {
+    const window = rendered("index.html");
+    const links = [...labelled(window.document.getElementById("start")!, "Runs where you want").querySelectorAll("a[aria-describedby]")];
+    expect(links.map((link) => readText(link.querySelector("b")!.firstChild!))).toEqual(["Multiple machines"]);
+    const tip = window.document.getElementById(links[0]!.getAttribute("aria-describedby")!)!;
+    expect([tip.getAttribute("role"), tip.parentElement!.className, links[0]!.contains(tip), isShown(window, tip)]).toEqual(["tooltip", "info", true, false]);
+    expect(readText(tip)).toBe("Hedge grows to any computer that you reach over SSH, such as a cloud VM, a dev server, or a box at home. Your agents keep working there while your Mac sleeps. Linux machines work today, and Macs come next.");
   });
 
   test("the start route links back to the bar, and an old link to how Hedge grows still lands on it", () => {
