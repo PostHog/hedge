@@ -7,9 +7,7 @@ import { devbox, engineSource, mac, resolveEngine, skillSources } from "../../sr
 import { t3CliRunner, t3Threads } from "../../src/integrations/t3/index.ts";
 import { startT3Stub, type T3Stub } from "../../src/integrations/t3/testing.ts";
 import type { ModelRow } from "../../src/pack/types.ts";
-import type { Command, Context, Hedge } from "../../src/sdk/index.ts";
-import slackPack from "./pack.ts";
-import { secretStore } from "../../src/runner/context.ts";
+import { packContext, secretStore } from "../../src/runner/context.ts";
 import { launcher, listen, ownerOf, slackTrigger, type SlackCommandDeps } from "./lib/command.ts";
 import { launchHere, launchOnBox, launchOnNodes, spawnRunner, type Run } from "./lib/launch.ts";
 import { manifest, serve } from "./lib/slack.ts";
@@ -1096,19 +1094,21 @@ describe("hedge slack-trigger manifest, check, and launch", () => {
     expect(slack.calls).toEqual([]);
   });
 
-  test("the registered hedge slack-trigger check reads slack.captureEmoji and refuses the capture's progress reaction before it reads a token", async () => {
-    const commands = new Map<string, Command>();
-    const handle = <T,>(def: T) => def;
-    slackPack.register({ setting: handle, workflow: handle, check: handle, service: handle, command: (name: string, def: Command) => void commands.set(name, def) } as unknown as Hedge);
-    const values: Record<string, string> = { "slack.userId": ownerId, "slack.emoji": "t3code", "slack.captureEmoji": "hourglass_flowing_sand" };
-    const ctx = { get: (setting: { key: string; default?: unknown }) => values[setting.key] ?? setting.default, secrets: { read: () => { throw new Error("read a token"); } }, sleep: async () => {}, isOn: () => false } as unknown as Context;
-    const before = process.env.HEDGE_HANDLERS;
-    process.env.HEDGE_HANDLERS = JSON.stringify({ "slack-capture": "/opt/context/slack-capture.ts" });
+  test("hedge slack-trigger check, with the plan's settings and handlers, refuses slack.captureEmoji set to the capture's progress reaction before it reads a token", async () => {
+    const home = temp.make("home-");
+    const engine = await engineSource();
+    const plan = resolveEngine([engine, ...skillSources(temp.make("skills-"), engine)], { packs: ["memory", "slack"], settings: { "slack.userId": ownerId, "slack.captureEmoji": "hourglass_flowing_sand", "memory.repo": "me/memory", "context-library.repo": "me/library", "context-library.path": "~/dev/library", "context-library.owner": "Nora" } }, devbox);
+    const slack = engine.packs.find((pack) => pack.manifest.name === "slack")!;
+    const ctx = await packContext({ home, plan, pack: "slack", code: slack.code!, workflows: slack.manifest.workflows ?? [], print: () => {}, clock: { now: Date.now, sleep: async () => {} } });
+    const environment = packEnvironment(plan, { home, engineRoot: repoRoot, env: {} });
+    expect(JSON.parse(environment.HEDGE_HANDLERS!)).toHaveProperty("slack-capture");
+    const saved = Object.fromEntries(Object.keys(environment).map((key) => [key, process.env[key]]));
+    const assign = (values: Record<string, string | undefined>) => Object.entries(values).forEach(([key, value]) => (value === undefined ? delete process.env[key] : (process.env[key] = value)));
+    assign(environment);
     try {
-      await expect(commands.get("slack-trigger")!.run(["check"], ctx)).rejects.toThrow("slack.captureEmoji is hourglass_flowing_sand, which Hedge shows on a message while it saves a capture, so it can't be a mark.");
+      await expect(slack.code!.commands["slack-trigger"]!.run(["check"], ctx)).rejects.toThrow("slack.captureEmoji is hourglass_flowing_sand, which Hedge shows on a message while it saves a capture, so it can't be a mark.");
     } finally {
-      if (before === undefined) delete process.env.HEDGE_HANDLERS;
-      else process.env.HEDGE_HANDLERS = before;
+      assign(saved);
     }
   });
 
