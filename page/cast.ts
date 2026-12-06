@@ -89,6 +89,7 @@ export const scenes = {
   packs: hog("explorer-hog"),
   empty: hog("detective-hog"),
   lessons: hog("laptop-hog-02"),
+  finale: hog("phone-pair-hogs"),
 };
 
 export const logos = { light: "posthog-logo-light.svg", dark: "posthog-logo-dark.svg" };
@@ -99,7 +100,7 @@ export const artFiles = () => [
     teamRole("").art.file,
     ...scenes.problems.map((problem) => problem.art.file),
     ...scenes.loop.map((beat) => beat.art.file),
-    ...[scenes.mac, scenes.vm, scenes.hub, scenes.packs, scenes.empty, scenes.lessons].map((art) => art.file),
+    ...[scenes.mac, scenes.vm, scenes.hub, scenes.packs, scenes.empty, scenes.lessons, scenes.finale].map((art) => art.file),
     logos.light,
     logos.dark,
   ]),

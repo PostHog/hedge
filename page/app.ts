@@ -25,9 +25,10 @@ function storeSelection(selected: string[]) {
   } catch {}
 }
 
-function toggleLabel(text: string, collapsed: boolean) {
-  if (!collapsed) return "Collapse prompt";
+function toggleLabel(text: string, collapsed: boolean, compact = false) {
+  if (!collapsed) return compact ? "Collapse" : "Collapse prompt";
   const hidden = Math.max(0, (text ? text.split("\n").length : 0) - 5);
+  if (compact) return hidden > 0 ? `Show all (+${hidden})` : "Show all";
   return hidden > 0 ? `Show full prompt (+${hidden} lines)` : "Show full prompt";
 }
 
@@ -38,7 +39,7 @@ function showPrompt(id: string, text: string, status: string) {
   document.getElementById(`${id}-status`)!.textContent = status;
   const card = document.getElementById(id);
   const toggle = document.querySelector<HTMLButtonElement>(`button[data-expand="${id}"]`);
-  if (card && toggle) toggle.textContent = toggleLabel(text, card.dataset.collapsed === "true");
+  if (card && toggle) toggle.textContent = toggleLabel(text, card.dataset.collapsed === "true", toggle.dataset.compact === "true");
 }
 
 function themeToggle() {
@@ -112,6 +113,7 @@ function shippingLoop() {
     item.addEventListener("click", (event) => {
       if ((event.target as Element).closest("button, a")) return;
       toggle(Number(item.dataset.beatItem));
+      item.querySelector<HTMLButtonElement>("button[data-beat]")?.focus({ preventScroll: true });
     });
   }
   document.addEventListener("keydown", (event) => {
@@ -132,7 +134,7 @@ function promptToggles() {
     card.dataset.collapsed = String(collapsed);
     button.setAttribute("aria-expanded", String(!collapsed));
     const pre = document.getElementById(`${card.id}-text`);
-    button.textContent = toggleLabel(pre?.textContent ?? "", collapsed);
+    button.textContent = toggleLabel(pre?.textContent ?? "", collapsed, button.dataset.compact === "true");
     if (pre) pre.setAttribute("tabindex", collapsed ? "-1" : "0");
   });
 }
@@ -327,6 +329,7 @@ function copyButtons() {
       button.textContent = "Copied";
       button.classList.add("copied");
       if (status) status.textContent = "Copied to clipboard";
+      button.dispatchEvent(new CustomEvent("hedge:copied", { bubbles: true }));
       if (button.dataset.next && visit === stepVisits && addressedStep() === button.closest("li.step")) moveToStep(button.dataset.next);
     } catch {
       button.textContent = "Select the text and copy it";
@@ -359,12 +362,27 @@ function startSteps(list: HTMLElement) {
   const steps = [...list.querySelectorAll<HTMLElement>(":scope > li.step")];
   const rail = [...document.querySelectorAll<HTMLAnchorElement>("#step-rail a[data-rail]")];
   const promptStep = document.getElementById("prompt");
+  const promptTitle = promptStep?.querySelector<HTMLElement>(".step-title") ?? null;
+  const macPath = document.getElementById("mac-path");
   const linuxDetails = document.getElementById("linux") as HTMLDetailsElement | null;
+  const linuxSwitch = document.getElementById("linux-switch");
+  const useMac = document.getElementById("use-mac") as HTMLButtonElement | null;
   let downloaded = false;
   let viaLinux = false;
   let promptActed = false;
   const syncMode = () => {
-    if (promptStep && linuxDetails) promptStep.dataset.mode = linuxDetails.open ? "linux" : "mac";
+    const isLinux = Boolean(linuxDetails?.open);
+    if (promptStep) promptStep.dataset.mode = isLinux ? "linux" : "mac";
+    if (macPath) macPath.hidden = isLinux;
+    if (linuxSwitch) linuxSwitch.hidden = !isLinux;
+    if (promptTitle) promptTitle.textContent = isLinux ? (promptTitle.dataset.linuxTitle ?? promptTitle.textContent) : (promptTitle.dataset.macTitle ?? promptTitle.textContent);
+  };
+  const stepState = (index: number, open: number) => {
+    if (index === open) return "active";
+    if (index > open) return "upcoming";
+    if (index === 0) return downloaded ? "done" : viaLinux ? "skipped" : "visited";
+    if (index === 1) return promptActed ? "done" : "visited";
+    return "done";
   };
   const show = () => {
     const open = steps.indexOf(addressedStep()!);
@@ -373,25 +391,17 @@ function startSteps(list: HTMLElement) {
     if (isLinux) viaLinux = true;
     if (target instanceof HTMLDetailsElement) target.open = true;
     syncMode();
-    const skippedMac = open > 0 && viaLinux && !downloaded;
     steps.forEach((step, index) => {
+      const state = stepState(index, open);
       if (index === open && (step.hidden || step.classList.contains("done"))) stepVisits++;
       step.hidden = index > open;
       step.classList.toggle("done", index < open);
-      if (index === 0) step.dataset.skipped = String(skippedMac);
+      step.dataset.state = state;
+      if (index === 0) step.dataset.skipped = String(state === "skipped");
       if (index !== open) for (const video of step.querySelectorAll("video")) video.pause();
     });
     rail.forEach((item, index) => {
-      const state =
-        index < open
-          ? index === 0 && skippedMac
-            ? "skipped"
-            : index === 1 && !promptActed
-              ? "visited"
-              : "done"
-          : index === open
-            ? "active"
-            : "upcoming";
+      const state = stepState(index, open);
       item.dataset.state = state;
       if (state === "active") item.setAttribute("aria-current", "step");
       else item.removeAttribute("aria-current");
@@ -399,7 +409,7 @@ function startSteps(list: HTMLElement) {
       if (item.dataset.optional !== "true") {
         const badge = item.querySelector(".rail-num");
         if (badge) badge.textContent = state === "done" ? "✓" : state === "skipped" ? "—" : String(index + 1);
-        if (sr) sr.textContent = state === "done" ? " (done)" : state === "skipped" ? " (skipped)" : "";
+        if (sr) sr.textContent = state === "done" ? " (done)" : state === "skipped" ? " (skipped)" : state === "visited" ? " (not completed)" : "";
       }
     });
     return steps[open]!;
@@ -407,10 +417,20 @@ function startSteps(list: HTMLElement) {
   linuxDetails?.addEventListener("toggle", () => {
     if (linuxDetails.open) viaLinux = true;
     syncMode();
+    if (linuxDetails.open && promptStep) promptStep.scrollIntoView({ block: "start", behavior: "auto" });
+  });
+  useMac?.addEventListener("click", () => {
+    if (linuxDetails) linuxDetails.open = false;
+    viaLinux = false;
+    syncMode();
+    if (location.hash === "#linux") history.replaceState(null, "", "#prompt");
+    promptTitle?.focus({ preventScroll: true });
+  });
+  list.addEventListener("hedge:copied", (event) => {
+    if ((event.target as Element).closest('[data-copy][data-next="how-it-works"]')) promptActed = true;
   });
   list.addEventListener("click", (event) => {
-    const copyControl = (event.target as Element).closest<HTMLElement>('[data-copy][data-next="how-it-works"], a[data-next="how-it-works"]');
-    if (copyControl) promptActed = true;
+    if ((event.target as Element).closest('a[data-next="how-it-works"]')) promptActed = true;
     const control = (event.target as Element).closest<HTMLElement>('[data-next]:not([data-copy]), a[href^="#"]');
     const plain = event.button === 0 && !(event.ctrlKey || event.metaKey || event.shiftKey || event.altKey);
     if (control && plain) {
@@ -449,9 +469,11 @@ function startSteps(list: HTMLElement) {
 function player(dialog: HTMLDialogElement) {
   const video = dialog.querySelector("video")!;
   const close = dialog.querySelector<HTMLButtonElement>(".player-close")!;
+  let opener: HTMLButtonElement | undefined;
   document.addEventListener("click", (event) => {
     const button = (event.target as Element).closest<HTMLButtonElement>("button[data-video]");
     if (!button) return;
+    opener = button;
     video.poster = button.dataset.poster!;
     video.src = button.dataset.video!;
     document.getElementById(dialog.getAttribute("aria-labelledby")!)!.textContent = button.dataset.title!;
@@ -467,16 +489,49 @@ function player(dialog: HTMLDialogElement) {
   dialog.addEventListener("click", (event) => {
     if (event.target === dialog) dialog.close();
   });
-  dialog.addEventListener("close", () => video.pause());
+  dialog.addEventListener("close", () => {
+    video.pause();
+    opener?.focus();
+    opener = undefined;
+  });
+}
+
+function clipPlayers() {
+  for (const box of document.querySelectorAll<HTMLElement>(".clip-box")) {
+    const video = box.querySelector<HTMLVideoElement>("video");
+    const play = box.querySelector<HTMLButtonElement>(".clip-play");
+    if (!video || !play) continue;
+    play.addEventListener("click", () => {
+      box.dataset.playing = "true";
+      video.play().catch(() => {});
+      video.focus({ preventScroll: true });
+    });
+    video.addEventListener("play", () => {
+      box.dataset.playing = "true";
+    });
+    video.addEventListener("ended", () => {
+      delete box.dataset.playing;
+    });
+  }
 }
 
 function chapters(video: HTMLVideoElement) {
   const buttons = [...document.querySelectorAll<HTMLButtonElement>("button[data-seek]")];
+  const jumps = [...document.querySelectorAll<HTMLAnchorElement>(".chapters a.chapter-jump")];
+  const list = document.querySelector<HTMLElement>(".chapters ol");
   let pendingSeek: number | undefined;
-  const markCurrent = (active?: HTMLButtonElement) => {
+  let currentActive: HTMLButtonElement | undefined = buttons.find((button) => button.getAttribute("aria-current") === "true");
+  let spyPausedUntil = 0;
+  const markCurrent = (active?: HTMLButtonElement, scrollStrip = true) => {
+    const changed = active !== currentActive;
+    currentActive = active;
     for (const button of buttons) {
       if (button === active) button.setAttribute("aria-current", "true");
       else button.removeAttribute("aria-current");
+    }
+    if (scrollStrip && changed && active && list && list.scrollWidth > list.clientWidth + 2) {
+      const targetLeft = Math.max(0, active.offsetLeft - 16);
+      list.scrollTo({ left: targetLeft, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
     }
   };
   video.addEventListener("loadedmetadata", () => {
@@ -489,6 +544,7 @@ function chapters(video: HTMLVideoElement) {
   for (const button of buttons)
     button.addEventListener("click", () => {
       const target = Number(button.dataset.seek);
+      spyPausedUntil = Date.now() + 900;
       markCurrent(button);
       const rect = video.getBoundingClientRect();
       if (rect.bottom < 80 || rect.top > window.innerHeight) {
@@ -504,6 +560,12 @@ function chapters(video: HTMLVideoElement) {
         if (needsLoad) video.load();
       }
     });
+  jumps.forEach((jump, idx) => {
+    jump.addEventListener("click", () => {
+      spyPausedUntil = Date.now() + 600;
+      if (buttons[idx]) markCurrent(buttons[idx]);
+    });
+  });
   video.addEventListener("timeupdate", () => {
     const current = buttons.filter((button) => Number(button.dataset.seek) <= video.currentTime + 0.05).at(-1);
     markCurrent(current);
@@ -512,13 +574,15 @@ function chapters(video: HTMLVideoElement) {
   if (headings.length && "IntersectionObserver" in window) {
     const spy = new IntersectionObserver(
       (entries) => {
-        if (!video.paused) return;
+        if (!video.paused || Date.now() < spyPausedUntil) return;
+        const videoBottom = video.getBoundingClientRect().bottom;
+        if (videoBottom > 140) return;
         const visible = entries.find((entry) => entry.isIntersecting);
         if (!visible) return;
         const idx = headings.indexOf(visible.target as HTMLElement);
         if (idx >= 0 && buttons[idx]) markCurrent(buttons[idx]);
       },
-      { rootMargin: "-15% 0px -65% 0px" },
+      { rootMargin: "-80px 0px -65% 0px" },
     );
     for (const heading of headings) spy.observe(heading);
   }
@@ -534,6 +598,7 @@ const playerDialog = document.querySelector<HTMLDialogElement>("dialog.player");
 if (playerDialog) player(playerDialog);
 const lessonVideo = document.getElementById("lesson-video") as HTMLVideoElement | null;
 if (lessonVideo) chapters(lessonVideo);
+clipPlayers();
 themeToggle();
 shippingLoop();
 promptToggles();

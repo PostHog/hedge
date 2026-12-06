@@ -36,13 +36,17 @@ const paragraphs = (text: string) => {
 
 const splitSummary = (text: string): [string, string] => {
   const sentences = text.split(/(?<=[.!?]) +/).filter(Boolean);
-  if (sentences.length < 2 || text.length <= 145) return [text, ""];
-  return [sentences[0]!, sentences.slice(1).join(" ")];
+  if (text.length <= 145) return [text, ""];
+  if (sentences.length >= 2) return [sentences[0]!, sentences.slice(1).join(" ")];
+  const colon = text.indexOf(": ");
+  if (colon > 24 && colon < text.length - 24) return [text.slice(0, colon + 1), text.slice(colon + 2)];
+  return [text, ""];
 };
 
-const hiddenLinesLabel = (text: string) => {
+const hiddenLinesLabel = (text: string, compact = false) => {
   const lines = text ? text.split("\n").length : 0;
   const hidden = Math.max(0, lines - 5);
+  if (compact) return hidden > 0 ? `Show all (+${hidden})` : "Show all";
   return hidden > 0 ? `Show full prompt (+${hidden} lines)` : "Show full prompt";
 };
 
@@ -74,8 +78,7 @@ export function site(data: PageData, sizes: ArtSizes, assets: Assets, lessons: B
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,${encodeURIComponent(logoMark)}">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://brand.posthog.com" crossorigin>
-<link rel="stylesheet" href="https://brand.posthog.com/fonts/roundhog.css" media="print" onload="this.media='all'">
-<noscript><link rel="stylesheet" href="https://brand.posthog.com/fonts/roundhog.css"></noscript>
+<link rel="stylesheet" href="https://brand.posthog.com/fonts/roundhog.css">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
 <script>${themeInit}</script>
 <style>${assets.styles.replace(/<\/style/gi, "<\\/style")}</style>
@@ -102,19 +105,21 @@ ${pageJson ? `<script id="hedge-data" type="application/json">${JSON.stringify(p
 
   const nextStep = (step?: string) => (step ? ` data-next="${step}"` : "");
 
-  const promptCard = (id: string, title: string, text: string, next?: string, collapsible = false) => `<div class="prompt" id="${id}"${collapsible ? ' data-collapsed="true"' : ""}>
-    <div class="prompt-head"><span class="prompt-dots" aria-hidden="true"><i></i><i></i><i></i></span><h3 id="${id}-title">${title}</h3>${collapsible ? `<button type="button" class="prompt-toggle" data-expand="${id}" aria-controls="${id}-text" aria-expanded="false">${esc(hiddenLinesLabel(text))}</button>` : ""}</div>
+  const promptCard = (id: string, title: string, text: string, next?: string, collapsible = false, compact = false) => `<div class="prompt" id="${id}"${collapsible ? ' data-collapsed="true"' : ""}>
+    <div class="prompt-head"><span class="prompt-dots" aria-hidden="true"><i></i><i></i><i></i></span><h3 id="${id}-title">${title}</h3>${collapsible ? `<button type="button" class="prompt-toggle" data-expand="${id}"${compact ? ' data-compact="true"' : ""} aria-controls="${id}-text" aria-expanded="false">${esc(hiddenLinesLabel(text, compact))}</button>` : ""}</div>
     <div class="prompt-body"><pre id="${id}-text" tabindex="${collapsible ? "-1" : "0"}" aria-labelledby="${id}-title">${promptHtml(text)}</pre></div>
     <div class="prompt-foot"><button type="button" class="btn btn-yellow" data-copy="${id}-text"${nextStep(next)}>Copy prompt</button><a class="btn btn-ghost" id="${id}-t3" href="${t3Link(text)}" target="_blank" rel="noopener"${nextStep(next)}>Open in T3 Code${uiIcons.arrow}</a><span class="sr" role="status" id="${id}-status"></span></div>
   </div>`;
 
-  const packRow = (pack: PagePack, control: string) =>
-    `<li class="row">${icon(pack.name, "mini")}<span class="row-text"><b>${esc(pack.title)}</b><span>${esc(roleOf(pack).line)}</span></span>${control}</li>`;
+  const packRow = (pack: PagePack, control: string, interactive = false) =>
+    interactive
+      ? `<li class="row row-switch"><label class="row-toggle">${icon(pack.name, "mini")}<span class="row-text"><b>${esc(pack.title)}</b><span>${esc(roleOf(pack).line)}</span></span>${control}</label></li>`
+      : `<li class="row">${icon(pack.name, "mini")}<span class="row-text"><b>${esc(pack.title)}</b><span>${esc(roleOf(pack).line)}</span></span>${control}</li>`;
 
   const box = (root: string) => {
     const on = startPacksOn(data, firstStart);
     const switches = data.startPacks.map((pack) =>
-      packRow(packOf(pack), `<input type="checkbox" role="switch" class="switch" name="start:${pack}" aria-label="${esc(packOf(pack).title)} on the first setup"${on.includes(pack) ? " checked" : ""}>`),
+      packRow(packOf(pack), `<input type="checkbox" role="switch" class="switch" name="start:${pack}" aria-label="${esc(packOf(pack).title)} on the first setup"${on.includes(pack) ? " checked" : ""}>`, true),
     );
     const fixed = data.teamPacks.map((pack) => packRow(packOf(pack), `<span class="tag">Your team's pack</span>`));
     return `<section class="box">
@@ -129,13 +134,16 @@ ${pageJson ? `<script id="hedge-data" type="application/json">${JSON.stringify(p
   const firstLesson = lessons.find((lesson) => lesson.shelf === "start");
   const secondLesson = firstLesson?.next ? lessonOf(firstLesson.next) : lessons[1];
 
-  const lessonCard = (root: string, lesson: BuiltLesson, index: number, solo = false) => `<li class="lesson-card"><a href="${root}learn/${lesson.id}/">
+  const lessonCard = (root: string, lesson: BuiltLesson, index: number) => `<li class="lesson-card"><a href="${root}learn/${lesson.id}/">
       <span class="poster"><img src="${lessonPath(root, `${lesson.id}.jpg`)}" width="1280" height="720" alt="" loading="lazy" decoding="async"><span class="watch">${uiIcons.play}${minutes(lesson.cut.seconds)}</span></span>
-      <span class="lesson-copy"><span class="eyebrow">Lesson ${index + 1} · ${minutes(lesson.cut.seconds)}</span><span class="lesson-name">${esc(lesson.title)}</span><span class="lesson-for">${esc(lesson.for)}</span>${solo ? `<span class="lesson-after"><b>After it:</b> ${esc(lesson.after)}</span>` : ""}</span>
+      <span class="lesson-copy"><span class="eyebrow">Lesson ${index + 1} · ${minutes(lesson.cut.seconds)}</span><span class="lesson-name">${esc(lesson.title)}</span><span class="lesson-for">${esc(lesson.for)}</span><span class="lesson-after"><b>After it:</b> ${esc(lesson.after)}</span></span>
     </a></li>`;
 
+  const clipBox = (videoHtml: string, label: string) =>
+    `<div class="clip-box">${videoHtml}<button type="button" class="clip-play" aria-label="Play ${esc(label)}">${uiIcons.play}</button></div>`;
+
   const lessonInPlace = (root: string, lesson: BuiltLesson) =>
-    `<video class="clip" src="${lessonPath(root, `${lesson.id}.mp4`)}" poster="${lessonPath(root, `${lesson.id}.jpg`)}" width="1280" height="720" controls playsinline preload="metadata"><track kind="captions" srclang="en" label="English" src="${lessonPath(root, `${lesson.id}.vtt`)}" default></video>`;
+    clipBox(`<video class="clip" src="${lessonPath(root, `${lesson.id}.mp4`)}" poster="${lessonPath(root, `${lesson.id}.jpg`)}" width="1280" height="720" controls playsinline preload="metadata"><track kind="captions" srclang="en" label="English" src="${lessonPath(root, `${lesson.id}.vtt`)}" default></video>`, lesson.title);
 
   const videoBand = (root: string) => {
     if (!firstLesson) return "";
@@ -158,7 +166,7 @@ ${pageJson ? `<script id="hedge-data" type="application/json">${JSON.stringify(p
 ${shelves
   .map((shelf) => ({ ...shelf, lessons: lessons.filter((lesson) => lesson.shelf === shelf.id) }))
   .filter((shelf) => shelf.lessons.length)
-  .map((shelf) => `<section class="band band-tight" aria-labelledby="shelf-${shelf.id}"><div class="wrap"><h2 class="group-head" id="shelf-${shelf.id}">${shelf.title}</h2><ul class="lesson-grid">${shelf.lessons.map((lesson) => lessonCard(root, lesson, lessons.indexOf(lesson), shelf.lessons.length === 1)).join("")}</ul></div></section>`)
+  .map((shelf) => `<section class="band band-tight" aria-labelledby="shelf-${shelf.id}"><div class="wrap"><h2 class="group-head" id="shelf-${shelf.id}">${shelf.title}</h2><ul class="lesson-grid">${shelf.lessons.map((lesson) => lessonCard(root, lesson, lessons.indexOf(lesson))).join("")}</ul></div></section>`)
   .join("\n")}
 <section class="band band-ink finale" aria-labelledby="learn-start-h"><div class="wrap">
   <div class="stage tone-mint finale-stage">${image(root, packCast.memory!.art, true)}</div>
@@ -178,24 +186,23 @@ ${shelves
       ? `<div class="next-card"><span class="poster"><img src="${lessonPath(root, `${next.id}.jpg`)}" width="1280" height="720" alt="" loading="lazy" decoding="async"><span class="watch">${uiIcons.play}${minutes(next.cut.seconds)}</span></span><div class="next-copy"><a class="next-link" href="../${next.id}/">Next lesson: ${esc(next.title)}${uiIcons.arrow}</a><span>${esc(next.for)}</span></div></div>`
       : `<a class="link-arrow" href="../">All lessons${uiIcons.arrow}</a>`;
     const railAside = `<div class="rail-cards">
-      ${next ? `<a class="rail-next" href="../${next.id}/"><span class="eyebrow">Up next · ${minutes(next.cut.seconds)}</span><strong>${esc(next.title)}</strong><span>${esc(next.for)}</span></a>` : ""}
       <div class="rail-start"><p class="eyebrow">Try it yourself</p><p>Set up Hedge on your Mac or a Linux VM in two steps.</p><a class="btn btn-yellow small" href="${root}start/">Get started</a></div>
     </div>`;
-    const body = `<section class="hero hero-small"><div class="wrap">
+    const body = `<section class="hero hero-small lesson-hero"><div class="wrap">
   <a class="back" href="../">${uiIcons.arrow}All lessons</a>
   <p class="eyebrow lesson-eyebrow">Lesson ${index + 1} · ${minutes(lesson.cut.seconds)}</p>
   <h1>${esc(lesson.title)}</h1>
   <dl class="lesson-facts"><div><dt>For</dt><dd>${esc(lesson.for)}</dd></div><div><dt>After it</dt><dd>${esc(lesson.after)}</dd></div></dl>
 </div></section>
 <section class="band band-tight" aria-label="Lesson"><div class="wrap lesson-watch">
-  <video id="lesson-video" class="clip" src="${lessonPath(root, `${lesson.id}.mp4`)}" poster="${lessonPath(root, `${lesson.id}.jpg`)}" width="1280" height="720" controls playsinline preload="metadata"><track kind="captions" srclang="en" label="English" src="${lessonPath(root, `${lesson.id}.vtt`)}"></video>
+  ${clipBox(`<video id="lesson-video" class="clip" src="${lessonPath(root, `${lesson.id}.mp4`)}" poster="${lessonPath(root, `${lesson.id}.jpg`)}" width="1280" height="720" controls playsinline preload="metadata"><track kind="captions" srclang="en" label="English" src="${lessonPath(root, `${lesson.id}.vtt`)}"></video>`, lesson.title)}
   <aside class="lesson-rail" aria-label="Lesson navigation">
     <nav class="chapters" aria-label="Chapters"><h2>Chapters</h2><ol>${chapters.map((chapter, idx) => `<li><button type="button"${idx === 0 ? ' aria-current="true"' : ""} data-seek="${chapter.at}"><span class="at">${clock(chapter.at)}</span>${esc(chapter.headline)}</button><a class="chapter-jump" href="#${chapter.anchor}" aria-label="Read ${esc(chapter.headline)}">Text</a></li>`).join("")}</ol></nav>
     ${railAside}
   </aside>
   <article class="lesson-text" aria-labelledby="text-h">
     <h2 id="text-h">The lesson as text</h2>
-    ${chapters.map((chapter) => `<section class="lesson-chapter"><h3 id="${chapter.anchor}">${esc(chapter.headline)}</h3>${paragraphs(chapter.text)}</section>`).join("\n    ")}
+    ${chapters.map((chapter) => `<section class="lesson-chapter"><span class="chapter-meta" aria-hidden="true">${clock(chapter.at)}</span><h3 id="${chapter.anchor}">${esc(chapter.headline)}</h3>${paragraphs(chapter.text)}</section>`).join("\n    ")}
     <div class="lesson-end">${nextBlock}<div class="lesson-end-cta"><span class="lesson-end-hog">${image(root, packCast["pull-requests"]!.art, true)}</span><div><p>Ready to try it yourself?</p><span class="muted">Download T3 Code, paste one prompt, and let your agent set up the rest.</span></div><a class="btn btn-yellow" href="${root}start/">Get started</a></div></div>
   </article>
 </div></section>`;
@@ -223,7 +230,7 @@ ${shelves
       <div class="beat-panel" id="beat-panel" role="region" aria-label="Step detail">${scenes.loop.map(beatInfo).join("")}</div>
     </div>
   </figure>
-  <p class="hero-summary">Packs of rules, skills, and hooks for <a href="https://t3.codes" target="_blank" rel="noopener">T3 Code</a> (the desktop app your agents run in) · Needs GitHub and a Claude or ChatGPT plan.</p>
+  <p class="hero-summary">Workflow packs of rules, skills, and hooks for <a href="https://t3.codes" target="_blank" rel="noopener">T3 Code</a> · Needs GitHub and a Claude or ChatGPT plan.</p>
   <nav class="runs" id="grow" aria-label="Runs where you want"><span class="eyebrow">Runs where you want</span>${places.map(place).join("")}</nav>
 </div></section>
 ${videoBand(root)}
@@ -232,7 +239,7 @@ ${videoBand(root)}
   <ul class="problems">${problems}</ul>
 </div></section>
 <section class="band band-ink finale" aria-labelledby="finale-h"><div class="wrap">
-  <div class="stage tone-yellow finale-stage">${image(root, packCast["pull-requests"]!.art, true)}</div>
+  <div class="stage tone-yellow finale-stage finale-pair">${image(root, scenes.finale, true)}</div>
   <h2 id="finale-h">Start your Hedge with one prompt.</h2>
   <p class="lead">Download T3 Code, paste one prompt, and your agent sets up the rest.</p>
   <p class="cta"><a class="btn btn-yellow big" href="start/">Get started</a></p>
@@ -245,8 +252,8 @@ ${videoBand(root)}
     });
   };
 
-  const startStep = (id: string, title: string, body: string) => `<li class="step" id="${id}">
-      <h2 class="step-title" tabindex="-1">${title}</h2>
+  const startStep = (id: string, title: string, body: string, titleAttrs = "") => `<li class="step" id="${id}">
+      <h2 class="step-title" tabindex="-1"${titleAttrs}>${title}</h2>
       <a class="step-back" href="#${id}">Back to this step</a>
       <div class="step-body">${body}</div>
     </li>`;
@@ -267,7 +274,7 @@ ${videoBand(root)}
         <li><span><b>Packs.</b> Sets of workflows, such as a draft pull request for every fix. You turn a pack on as a whole.</span></li>
         <li><span><b>Then your first prompt.</b> Setup ends with a first prompt: your agent gives it to you in T3 Code, or the terminal of your Linux VM shows it. Start a new thread in a project of yours, and paste it.</span></li>
       </ul>`;
-    const body = `<section class="hero hero-small"><div class="wrap hero-in">
+    const body = `<section class="hero hero-small hero-start"><div class="wrap hero-in">
   <div class="hero-text">
     <h1>Get <mark>started</mark>.</h1>
     <p class="lead">Two steps, then your agent leads. You need a GitHub account and a Claude or ChatGPT plan.</p>
@@ -296,18 +303,19 @@ ${videoBand(root)}
         </ul>
       </aside>
     </div>`)}
-    ${startStep("prompt", "Pick your packs, and paste the prompt", `<p class="step2-intro">Switch packs on or off, and the prompt changes. Start a new thread in T3 Code on your Mac, and paste it. Your agent installs Hedge on your Mac, asks its questions as cards, and opens each sign-in in your browser.</p>
-      <div class="step2-stack">
+    ${startStep("prompt", "Pick your packs, and paste the prompt", `<div class="mac-path" id="mac-path">
+        <p class="step2-intro">Switch packs on or off, and the prompt changes. Start a new thread in T3 Code on your Mac, and paste it. Your agent installs Hedge on your Mac, asks its questions as cards, and opens each sign-in in your browser.</p>
         <form id="chooser" class="chooser" autocomplete="off">
           ${box(root)}
           ${promptCard("start", "Your start prompt", startPrompt(data, firstStart), "how-it-works")}
         </form>
-        <details class="by-hand" id="linux"><summary>Start on a Linux VM instead</summary>
-          <p>Any Linux machine you reach over SSH works: AWS, Hetzner, a cloud workspace, or a box at home. It needs x86_64 or arm64, systemd with lingering on, a user that is not root, and curl, git, tar, sha256sum, and python3. Log in to it over SSH as that user, and paste this line. Setup asks its questions there.</p>
-          <div class="line"><pre id="by-hand-text" tabindex="0">${esc(installLine(data.engineRepo))}</pre><button type="button" class="btn btn-yellow" data-copy="by-hand-text" data-next="how-it-works">Copy</button></div>
-        </details>
       </div>
-      <p><a href="#how-it-works">${firstLesson ? "Watch" : "Read"} how Hedge works</a> while setup runs.</p>`)}
+      <details class="by-hand" id="linux"><summary>Start on a Linux VM instead</summary>
+        <p>Any Linux machine you reach over SSH works: AWS, Hetzner, a cloud workspace, or a box at home. It needs x86_64 or arm64, systemd with lingering on, a user that is not root, and curl, git, tar, sha256sum, and python3. Log in to it over SSH as that user, and paste this line. Setup asks its questions there.</p>
+        <div class="line"><pre id="by-hand-text" tabindex="0">${esc(installLine(data.engineRepo))}</pre><button type="button" class="btn btn-yellow" data-copy="by-hand-text" data-next="how-it-works">Copy</button></div>
+      </details>
+      <p class="linux-switch" id="linux-switch" hidden>Using a Mac instead? <button type="button" class="link-btn" id="use-mac">Show the Mac prompt</button></p>
+      <p><a href="#how-it-works">${firstLesson ? "Watch" : "Read"} how Hedge works</a> while setup runs.</p>`, ' data-mac-title="Pick your packs, and paste the prompt" data-linux-title="Install Hedge on your Linux VM"')}
     ${startStep("how-it-works", "How Hedge works", `<p>Setup starts once you send the prompt in T3 Code, or run the line on your Linux VM. ${firstLesson ? "Watch" : "Read"} this while it runs, and answer its questions when they come.</p>
       ${step3Media}
       <p>When you want more, ask your agent to add a Linux VM or a hub. Adding a Mac over SSH is not live yet. <a href="../#grow">Where Hedge runs</a></p>
@@ -349,7 +357,7 @@ ${videoBand(root)}
   const videoSection = (root: string, pack: PagePack) => {
     const video = packVideos[pack.name];
     if (!video) return "";
-    return `<section class="band band-tight" aria-labelledby="video-h"><div class="wrap"><h2 id="video-h">Watch it work</h2><video class="clip" src="${videoPath(root, video.file)}" poster="${videoPath(root, video.poster)}" width="1280" height="720" muted loop playsinline controls preload="none" aria-label="${esc(pack.title)} explainer, a silent loop" aria-describedby="pack-summary${packFlows[pack.name] ? " flow-steps" : ""}"></video></div></section>`;
+    return `<section class="band band-tight" aria-labelledby="video-h"><div class="wrap"><h2 id="video-h">Watch it work</h2>${clipBox(`<video class="clip" src="${videoPath(root, video.file)}" poster="${videoPath(root, video.poster)}" width="1280" height="720" muted loop playsinline controls preload="none" aria-label="${esc(pack.title)} explainer, a silent loop" aria-describedby="pack-summary${packFlows[pack.name] ? " flow-steps" : ""}"></video>`, `${pack.title} video`)}</div></section>`;
   };
 
   const packCard = (root: string, pack: PagePack) => {
@@ -390,7 +398,7 @@ ${videoBand(root)}
   <div class="hero-text">
     <h1>Extend your <mark>Hedge</mark>.</h1>
     <p class="lead">Select packs and copy one prompt. Your agent adds them to the Hedge you already run.</p>
-    <p class="cta"><a class="link-arrow" href="${root}start/">No Hedge yet? Get started${uiIcons.arrow}</a></p>
+    <p class="cta packs-hero-start"><a class="link-arrow" href="${root}start/">No Hedge yet? Get started${uiIcons.arrow}</a></p>
   </div>
   ${stage(root, scenes.packs, "yellow", true)}
 </div></section>
@@ -409,7 +417,7 @@ ${videoBand(root)}
       <div id="install-full" hidden>
         <div class="tray-bar"><p class="tray-count" id="install-count"></p><button type="button" class="tray-clear" id="install-clear">Clear</button></div>
         <ul class="tray-chips" id="install-chips" aria-label="Selected packs"></ul>
-        ${promptCard("install", "Your install prompt", "", undefined, true)}
+        ${promptCard("install", "Install prompt", "", undefined, true, true)}
       </div>
     </aside>
     <a class="btn btn-yellow jump" id="install-jump" href="#install" hidden></a>
@@ -475,7 +483,6 @@ ${player}`;
       ${pack.always ? "" : `<p class="after"><a class="link-arrow" href="../" data-select="${esc(pack.name)}">Add more packs in one prompt${uiIcons.arrow}</a></p>`}
     </div>
     <aside class="add-aside" aria-label="What happens next">
-      <div class="stage tone-${role.tone} add-art">${image(root, role.art, true)}</div>
       <p class="eyebrow">What happens next</p>
       <ol class="add-steps">
         <li>Paste the prompt into a T3 Code thread.</li>

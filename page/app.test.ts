@@ -733,4 +733,61 @@ describe("the progressive disclosure and polish controls", () => {
       expect(buttons.map((button) => button.getAttribute("aria-current"))).toEqual([null, "true", ...buttons.slice(2).map(() => null)]);
     }
   });
+
+  test("Linux mode hides the Mac path with a clean switch back, setup progress stays unified and honest, player restores opener focus, and tray uses compact labels", async () => {
+    const linuxStart = visit("start/index.html", { url: "https://hedge.test/hedge-engine/start/#linux" });
+    const title = linuxStart.document.querySelector("#prompt .step-title") as unknown as HTMLElement;
+    const macPath = linuxStart.document.getElementById("mac-path") as unknown as HTMLElement;
+    const linuxSwitch = linuxStart.document.getElementById("linux-switch") as unknown as HTMLElement;
+    expect([title.textContent, macPath.hidden, linuxSwitch.hidden]).toEqual(["Install Hedge on your Linux VM", true, false]);
+    (linuxStart.document.getElementById("use-mac") as unknown as HTMLButtonElement).click();
+    expect([title.textContent, macPath.hidden, linuxSwitch.hidden, (linuxStart.document.getElementById("prompt") as unknown as HTMLElement).dataset.mode]).toEqual([
+      "Pick your packs, and paste the prompt",
+      false,
+      true,
+      "mac",
+    ]);
+
+    const direct = visit("start/index.html");
+    (direct.document.querySelector('#step-rail a[data-rail="how-it-works"]') as unknown as HTMLAnchorElement).click();
+    direct.dispatchEvent(new direct.HashChangeEvent("hashchange"));
+    const stepStates = (win: Window) =>
+      ["download", "prompt", "how-it-works"].map((id) => [
+        (win.document.getElementById(id) as unknown as HTMLElement).dataset.state,
+        (win.document.querySelector(`#step-rail [data-rail="${id}"]`) as unknown as HTMLElement).dataset.state,
+      ]);
+    expect(stepStates(direct)).toEqual([["visited", "visited"], ["visited", "visited"], ["active", "active"]]);
+
+    const failed = visit("start/index.html", { url: "https://hedge.test/hedge-engine/start/#prompt" });
+    failed.navigator.clipboard.writeText = () => Promise.reject(new Error("denied"));
+    (failed.document.querySelector('[data-copy="start-text"]') as unknown as HTMLButtonElement).click();
+    for (let turn = 0; turn < 5; turn++) await Promise.resolve();
+    (failed.document.querySelector('#step-rail a[data-rail="how-it-works"]') as unknown as HTMLAnchorElement).click();
+    failed.dispatchEvent(new failed.HashChangeEvent("hashchange"));
+    expect(stepStates(failed)[1]).toEqual(["visited", "visited"]);
+
+    const succeeded = visit("start/index.html", { url: "https://hedge.test/hedge-engine/start/#prompt" });
+    (succeeded.document.querySelector('[data-copy="start-text"]') as unknown as HTMLButtonElement).click();
+    for (let turn = 0; turn < 5; turn++) await Promise.resolve();
+    succeeded.dispatchEvent(new succeeded.HashChangeEvent("hashchange"));
+    expect(stepStates(succeeded)[1]).toEqual(["done", "done"]);
+
+    const packs = visit("packs/index.html");
+    const opener = watchButton(packs, "Memory");
+    opener.click();
+    (packs.document.querySelector("dialog button.player-close") as unknown as HTMLButtonElement).click();
+    expect(packs.document.activeElement as unknown).toBe(opener);
+
+    input(packs, "#pick-pull-requests").click();
+    const trayToggle = packs.document.querySelector('button[data-expand="install"]') as unknown as HTMLButtonElement;
+    expect(trayToggle.textContent).toMatch(/^Show all \(\+\d+\)$/);
+    trayToggle.click();
+    expect(trayToggle.textContent).toBe("Collapse");
+
+    const lesson = visit("learn/tour/index.html");
+    const clipPlay = lesson.document.querySelector(".clip-play") as unknown as HTMLButtonElement;
+    const clipBox = clipPlay.closest(".clip-box") as unknown as HTMLElement;
+    clipPlay.click();
+    expect([clipBox.dataset.playing, video(lesson, "#lesson-video").paused]).toEqual(["true", false]);
+  });
 });
