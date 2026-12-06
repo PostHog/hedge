@@ -6,7 +6,7 @@ import { redactSecrets } from "../../base/hooks/secret-guard.ts";
 import { mentionSearch } from "./pager-poll.ts";
 import { Names, renderMention } from "./pager-render.ts";
 import { SearchFailure, StateNotSaved, saving, type Found, type SlackMcp } from "./pager-search.ts";
-import { AccountUnchecked, signInOf, slackReads, type Said, type SlackReads } from "./slack-read.ts";
+import { AccountUnchecked, lostThisMinute, signInOf, slackReads, type Said, type SlackReads } from "./slack-read.ts";
 
 export type PagerSettings = { timeZone: string; from: number; until: number; ignoredUsers: string[]; ignoredChannels: string[]; githubLogin: string; githubRepo: string };
 export type Page = (args: string[]) => Promise<{ code: number; output: string }>;
@@ -110,7 +110,6 @@ type Note = (entry: Record<string, unknown>, line: string) => void;
 
 class OtherAccount extends Error {}
 
-const lostThisMinute = "The Slack bridge lost its sign-in or changed its account during this check, so the pager reads nothing more until it checks the Slack account again.";
 
 function healthOf(note: Note) {
   let failures = 0;
@@ -384,8 +383,8 @@ export function mentionPager(deps: PagerDeps): Pager {
     return { ...session, call, intact };
   }
 
-  async function searched(session: ReturnType<typeof guarded>): Promise<void> {
-    const ran = await search(session).catch((error: unknown) => {
+  async function searched(session: ReturnType<typeof guarded>, at: number): Promise<void> {
+    const ran = await search(session, at).catch((error: unknown) => {
       if (countsAsOutage(error)) health.failed(error);
       note({ kind: "search-failed", error: reasonOf(error) }, `mention pager: the mention search failed: ${reasonOf(error)}`);
       return false;
@@ -408,17 +407,18 @@ export function mentionPager(deps: PagerDeps): Pager {
   return {
     async check() {
       const mine = generation;
+      const at = deps.now();
       updateState((state) => {
         for (const [key, mention] of Object.entries(state.mentions)) if (deps.now() - Number(mention.ts) * 1000 > keepFor) delete state.mentions[key];
       });
       await eachChannel(Object.entries(readState().mentions).filter(([, mention]) => awaitsResolve(mention)), (_, mention) => resolve(mention));
-      if (generation !== mine || (!search.due() && !Object.values(readState().mentions).some(readsNow))) return;
+      if (generation !== mine || (!search.due(at) && !Object.values(readState().mentions).some(readsNow))) return;
       const session = sessionOf(deps.slackMcp);
       try {
         if (!(await checkedAccount(slackReads(session)))) return;
         const reads = guarded(session, mine);
         const slack = { ...slackReads(reads), intact: reads.intact };
-        await searched(reads);
+        await searched(reads, at);
         await eachChannel(Object.entries(readState().mentions).filter(([, mention]) => unfinished(mention)), (key, mention) => checkMention(slack, key, mention));
       } finally {
         await session.close();

@@ -3,6 +3,7 @@ import { signInCode } from "../../mcp-gateway/lib/sign-in-lost.ts";
 import { SearchFailure, searchPages } from "./pager-search.ts";
 
 export class AccountUnchecked extends Error {}
+export const lostThisMinute = "The Slack bridge lost its sign-in or changed its account during this check, so the pager reads nothing more until it checks the Slack account again.";
 export const signInOf = (error: unknown) => (error as { signIn?: string } | undefined)?.signIn ?? signInCode(error instanceof Error ? error.message : String(error));
 export const stopsReads = (error: unknown) => error instanceof AccountUnchecked || !!signInOf(error);
 

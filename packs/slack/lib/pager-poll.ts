@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { writePrivateFile } from "../../../src/files/private.ts";
 import { NoGatewayKey, StateNotSaved, searchMentions, type Found } from "./pager-search.ts";
-import { AccountUnchecked, type SlackCall } from "./slack-read.ts";
+import { AccountUnchecked, lostThisMinute, type SlackCall } from "./slack-read.ts";
 
 export type PollDeps = {
   ownerId: string; ignoredUsers: string[]; stateDir: string; now: () => number; keptFor: number;
@@ -17,6 +17,7 @@ export function mentionSearch(deps: PollDeps) {
   const checkpointPath = join(deps.stateDir, "mention-pager-search.json");
   let startedAt = -Infinity;
   let running: { intact: () => boolean; before: number } | undefined;
+  let latest: typeof running;
 
   const nextFrom = (): number | undefined => {
     try {
@@ -39,11 +40,11 @@ export function mentionSearch(deps: PollDeps) {
   const lastStart = () => (stopped() ? running!.before : startedAt);
   const due = (now = deps.now()) => (running === undefined || stopped()) && now - lastStart() >= pollEvery && deps.polling(now);
 
-  const poll = async (slack: SlackCall & { ready(): Promise<unknown>; intact(): boolean }): Promise<boolean> => {
-    const now = deps.now();
+  const poll = async (slack: SlackCall & { ready(): Promise<unknown>; intact(): boolean }, now = deps.now()): Promise<boolean> => {
     if (!due(now)) return false;
     const mine = { intact: slack.intact, before: lastStart() };
     running = mine;
+    latest = mine;
     startedAt = now;
     try {
       const nowSeconds = Math.floor(now / 1000);
@@ -55,11 +56,12 @@ export function mentionSearch(deps: PollDeps) {
       });
       if (saved === undefined) await keep(after);
       const found = await searchMentions(slack, deps.ownerId, after, deps.ignoredUsers);
+      if (!slack.intact()) throw new AccountUnchecked(lostThisMinute);
       deps.track([...found.values()].filter((hit) => Number(hit.ts) > after));
       await keep(nowSeconds - overlap);
       return true;
     } catch (error) {
-      if (error instanceof AccountUnchecked && startedAt === now) startedAt = mine.before;
+      if (error instanceof AccountUnchecked && latest === mine) startedAt = mine.before;
       throw error;
     } finally {
       if (running === mine) running = undefined;

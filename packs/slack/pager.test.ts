@@ -1360,6 +1360,59 @@ test("a search that a later minute's lost sign-in stops leaves the search to the
   expect([run.kinds().includes("account-check-failed"), during, run.slack.gateway.polls().length - after]).toEqual([true, 1, 0]);
 });
 
+test("a search every 2 minutes keeps its cadence when the gateway session and the account check take time", async () => {
+  const run = await pagerAt(tuesday);
+  run.slack.gateway.delivering(async (tool, args) => {
+    if (tool === "slack_read_user_profile" && args.user_id === undefined) run.clock.now += 2_000;
+  });
+  const tick = run.clock.now;
+  await run.pager.check();
+  const before = run.slack.gateway.polls().length;
+  run.clock.now = tick + 2 * minute;
+  await run.pager.check();
+  expect([before, run.slack.gateway.polls().length - before]).toEqual([1, 1]);
+});
+
+test("a stopped search whose last answer comes after the loss keeps nothing it found and leaves the search to the next healthy minute", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1");
+  await run.checkAt(message, 1);
+  run.haiku.answers(...Array<"wait">(9).fill("wait"));
+  let searches = 0;
+  run.slack.gateway.delivering(async (tool) => {
+    if (tool !== "slack_search_public_and_private" || ++searches !== 2) return;
+    run.clock.now += minute;
+    run.slack.gateway.fail("slack_read_user_profile", "execution_failed: invalid_auth", 1);
+    await run.pager.check();
+  });
+  run.clock.now = Math.ceil(Number(message.ts) * 1000) + 5 * minute;
+  await run.pager.check();
+  run.clock.now += minute / 2;
+  const before = run.slack.gateway.polls().length;
+  await run.pager.check();
+  expect([run.kinds().includes("account-check-failed"), run.slack.gateway.polls().length - before]).toEqual([true, 1]);
+});
+
+test("a stopped search that ends after a replacement started at the same moment leaves the replacement's slot alone", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1");
+  await run.checkAt(message, 1);
+  run.haiku.answers(...Array<"wait">(9).fill("wait"));
+  let held = false;
+  run.slack.gateway.delivering(async (tool, args) => {
+    if (tool !== "slack_search_public_and_private" || args.channel_types !== "public_channel" || held) return;
+    held = true;
+    run.slack.gateway.fail("slack_read_user_profile", "execution_failed: invalid_auth", 1);
+    await run.pager.check();
+    await run.pager.check();
+  });
+  run.clock.now = Math.ceil(Number(message.ts) * 1000) + 5 * minute;
+  await run.pager.check();
+  const before = run.slack.gateway.polls().length;
+  await run.pager.check();
+  expect([before, run.slack.gateway.polls().length - before]).toEqual([3, 0]);
+});
+
 test("a stopped search that ends while the next healthy minute still searches leaves no room for a third search beside it", async () => {
   const run = await pagerAt(tuesday);
   const message = await run.mention("C1");

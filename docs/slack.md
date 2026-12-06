@@ -208,9 +208,9 @@ checkpoint, the pager tries the checkpoint again each minute until 5 minutes
 after it was due, and then logs it and moves on to the next one. Each read
 through the gateway waits at most 120 seconds. One search runs at a time, and
 one check per channel, so a slow read delays the next check and never doubles
-it. A search that a lost sign-in stopped is the one exception: the next minute
-that finds the account signed in searches again, also while the stopped
-search still waits for an answer. The pager also says when it cannot see:
+it. A search that a lost sign-in stopped is the one exception: it keeps
+nothing it found, and the next minute that finds the account signed in
+searches again, also while the stopped search still waits for an answer. The pager also says when it cannot see:
 
 - When the Slack bridge loses its sign-in, it logs `sign-in-lost` once, with
   the fix: on the hub, run `hedge mcp-gateway slack-bridge sign-in`.
