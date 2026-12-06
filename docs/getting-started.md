@@ -305,8 +305,8 @@ one of these files or cannot prove this, it saves the report to a file, and
 `--send` saves it too. When your profile lists a pack that ships as
 TypeScript, such as Slack, Hedge always saves the report to a file.
 
-The setup records may still name these things, because Hedge wrote them or the
-report removes them. Your note gets none of them.
+The setup transcript may still name these things, because Hedge wrote them or
+the report removes them. Your note and the other records get none of them.
 
 - Your profile repo, when your profile checkout's GitHub origin is Hedge's
   default name for it, `<login>/<login>-hedge`. The report shows it as

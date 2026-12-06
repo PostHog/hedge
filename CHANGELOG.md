@@ -419,13 +419,13 @@
   the report to a file. `--send` then exits 1.
 - A newcomer on Hedge's defaults whose setup made the profile, answered
   Hedge's yes/no prompts and hit a Codex token refresh timeout still gets the
-  public issue. The setup records may name the profile repo of the profile
+  public issue. The setup transcript may name the profile repo of the profile
   checkout's GitHub origin when it has Hedge's default name,
   `<login>/<login>-hedge`, as a whole word; the report shows it as
   `<profile repo>`. They may hold Hedge's own prompts with an empty, yes or
   no answer, and the Codex token endpoint in the error of a token refresh.
-  The note gets none of these, and the same names in any other place still
-  save the report.
+  The note and the other records get none of these, and the same names in
+  any other place still save the report.
 - After a refusal, the saved message says to send the file in a private
   message, not in a public issue.
 - Each report file is written for its owner only. A report that triage

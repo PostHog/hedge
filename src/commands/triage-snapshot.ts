@@ -24,7 +24,7 @@ const onGitHub = (host: string, slug: string, also: string) => githubHosts.has(h
 const hedgePrompts = ["  Turn it on? (Y/n) ", "  Turn it on? (y/N) ", "  Go ahead? (Y/n) ", "  Go ahead? (Y/n, or type another name for your profile repo) "];
 const answeredHedgePrompt = (line: string) => hedgePrompts.some((prompt) => line.startsWith(prompt) && /^(?:y|yes|n|no)?$/i.test(line.slice(prompt.length)));
 const withoutHedgePrompts = (log: string) => log.split("\n").map((line) => (answeredHedgePrompt(line) ? "" : line)).join("\n");
-const codexRefreshEndpoint = /(?<=(?:^|\s)Failed to refresh token: error sending request for url \()https:\/\/auth\.openai\.com\/oauth\/token(?=\):(?:\s|$))/g;
+const codexRefreshEndpoint = /(?<=(?:^|\s)Failed to refresh token: error sending request for url \()https:\/\/auth\.openai\.com\/oauth\/token(?=\)[.:]?(?:\s|$))/g;
 const wholeWord = (repo: string) => new RegExp(`(?<=^|\\s)${escape(repo)}(?=[.,;:!?'"\`)\\]}>]*(?:\\s|$))`, "gi");
 const githubOrigin = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+)\/([\w.-]+?)(?:\.git)?$/;
 
@@ -82,20 +82,19 @@ export async function readSnapshot(home: string, engineRoot: string, env: Record
     engines.every((repo) => repo === engineRepo) &&
     noTeams === true &&
     (!given || (machine?.profileDir !== undefined && resolve(given) === resolve(machine.profileDir)));
-  const records = [withoutHedgePrompts(log), failure?.text ?? "", timings?.text ?? "", ledgerStrings ?? "", profileStrings ?? "", (machine?.setup?.done ?? []).join("\n")];
+  const records = [failure?.text ?? "", timings?.text ?? "", ledgerStrings ?? "", profileStrings ?? "", (machine?.setup?.done ?? []).join("\n")];
   const fingerprint = JSON.stringify([machineText, profileText, profileSeen, failure, timings, log, ledgerText, enginePacks, packFiles, secrets, teams, given, unreadable]);
   return { ...(machine ? { machine } : {}), ...(profile ? { profile } : {}), ...(failure ? { failure: failure.value } : {}), ...(timings ? { timings: timings.value } : {}), sources, transcript: log ? log.replace(/\n$/, "").split("\n") : [], records, teamFree, fingerprint };
 }
 
-/** The profile repo of a GitHub origin when it has Hedge's default name, `<login>/<login>-hedge`. */
 export function defaultProfileRepo(origin: string | undefined) {
   const [, owner, name] = origin?.match(githubOrigin) ?? [];
   return owner && name?.toLowerCase() === profileRepoName(owner) ? `${owner}/${name}` : undefined;
 }
 
-/** A setup record may also name the default profile repo, which the report redacts, and the Codex token endpoint in a token refresh error. */
-export function setupRecordNamesOnlyPublicRepos(text: string, profileRepo: string | undefined) {
-  return !/--team/i.test(text) && namesOnlyPublicRepos((profileRepo ? text.replace(wholeWord(profileRepo), "") : text).replace(codexRefreshEndpoint, ""));
+export function transcriptNamesOnlyPublicRepos(transcript: string[], profileRepo: string | undefined) {
+  const log = withoutHedgePrompts(transcript.join("\n"));
+  return !/--team/i.test(log) && namesOnlyPublicRepos((profileRepo ? log.replace(wholeWord(profileRepo), "") : log).replace(codexRefreshEndpoint, ""));
 }
 
 export function namesOnlyPublicRepos(text: string) {

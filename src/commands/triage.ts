@@ -10,7 +10,7 @@ import { Stopped, type Terminal } from "../setup/terminal.ts";
 import { recordedReleasesAtHead, releaseIn } from "../update.ts";
 import { duration, usableSeconds, type SetupFailure, type SetupTimings } from "./triage-record.ts";
 import { redact, type KnownName } from "./triage-redact.ts";
-import { defaultProfileRepo, namesOnlyPublicRepos, readSnapshot, setupRecordNamesOnlyPublicRepos, type Snapshot } from "./triage-snapshot.ts";
+import { defaultProfileRepo, namesOnlyPublicRepos, readSnapshot, transcriptNamesOnlyPublicRepos, type Snapshot } from "./triage-snapshot.ts";
 
 export type TriageContext = {
   home: string;
@@ -71,13 +71,14 @@ const refusal = "Hedge cannot prove this report holds no private names, so it sa
 /** Everything a maintainer needs to fix a setup problem, with secrets and names removed. */
 export async function triageReport(context: TriageContext, snapshot: Snapshot, note?: string): Promise<TriageReport> {
   const { machine, profile, failure, timings } = snapshot;
-  const [versions, doctor, gitName, origin] = await Promise.all([
+  const [versions, doctor, gitName, origin, ownOrigin] = await Promise.all([
     versionLines(context, profile),
     context.doctor().catch((error: Error) => [`hedge doctor could not run: ${error.message}`]),
     firstLine(context, ["git", "config", "--global", "user.name"]),
     machine?.profileDir ? firstLine(context, ["git", "-C", machine.profileDir, "remote", "get-url", "origin"]) : Promise.resolve(undefined),
+    machine?.profileDir ? firstLine(context, ["git", "--git-dir", join(machine.profileDir, ".git"), "remote", "get-url", "origin"]) : Promise.resolve(undefined),
   ]);
-  const ownRepo = defaultProfileRepo(origin);
+  const ownRepo = defaultProfileRepo(ownOrigin);
   const known = knownNames(context.hostname, snapshot, gitName, origin, ownRepo);
   const clean = (text: string) => redact(text, context.home, known);
   const described = note?.trim() ? clean(note.trim()) : "Not described.";
@@ -96,7 +97,7 @@ export async function triageReport(context: TriageContext, snapshot: Snapshot, n
   const tail = [`## Setup transcript${cut ? ` (newest ${shown.length} lines)` : ""}`, "", shown.length ? fence(shown) : lines.length ? "The setup transcript is too long to include." : "No setup transcript on this machine."].join("\n");
   const title = shortenTo(clean(`hedge triage: ${note?.trim() || (failure ? `setup failed: ${failure.error}` : "setup report")}`).split("\n")[0]!, 120);
   const unchanged = (await readSnapshot(context.home, context.engineRoot, context.env)).fingerprint === snapshot.fingerprint;
-  return { title, body: `${head}${tail}${ending}`, clean, teamFree: snapshot.teamFree && unchanged && snapshot.records.every((text) => setupRecordNamesOnlyPublicRepos(text, ownRepo)) && namesOnlyPublicRepos(note ?? "") && namesOnlyPublicRepos(versions[0] ?? "") };
+  return { title, body: `${head}${tail}${ending}`, clean, teamFree: snapshot.teamFree && unchanged && transcriptNamesOnlyPublicRepos(snapshot.transcript, ownRepo) && [...snapshot.records, note ?? "", versions[0] ?? ""].every(namesOnlyPublicRepos) };
 }
 
 function setupLines(machine: MachineFile | undefined, failure: SetupFailure | undefined, timings: SetupTimings | undefined) {
