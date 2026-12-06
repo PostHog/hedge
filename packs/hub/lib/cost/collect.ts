@@ -6,6 +6,7 @@ import { management, readManagementKey, shortId } from "../cli-proxy-balance.ts"
 import type { Env } from "../coder.ts";
 import { requireHubRole, underLock } from "../hub-job.ts";
 import { append, costDir, pruneDays, stateHome, utcDay } from "../../../base/lib/cost-log.ts";
+import { prs, prsUsage } from "./prs.ts";
 import { report, reportUsage, type ReportDeps } from "./report.ts";
 import { sessions, sessionsUsage, type SessionsDeps } from "./sessions.ts";
 
@@ -103,6 +104,7 @@ async function collect(deps: CostDeps): Promise<number> {
 export async function costCommand(args: string[], deps: CostDeps & SessionsDeps & ReportDeps): Promise<number> {
   if (args[0] === "sessions") return sessions(args, deps);
   if (args[0] === "report") return report(args.slice(1), deps);
-  if (args.length !== 1 || args[0] !== "collect") throw new Error(`Usage: hedge cost collect\n${sessionsUsage}\n${reportUsage}`);
+  if (args[0] === "prs") return prs(args.slice(1), deps);
+  if (args.length !== 1 || args[0] !== "collect") throw new Error(`Usage: hedge cost collect\n${sessionsUsage}\n${reportUsage}\n${prsUsage}`);
   return collect(deps);
 }
