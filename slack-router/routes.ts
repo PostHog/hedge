@@ -9,7 +9,7 @@ export type Person = { team: string; user: string };
 export type EventFrame = Extract<RouterToHub, { type: "event" }>;
 
 type Outstanding = { id: string; text: string; bytes: number; receivedAt: number };
-type Route = { generation: number; doubts: Set<{ generation: number }>; socket?: FrameSocket; disconnectedAt: number; buffer: Outstanding[] };
+type Route = { generation: number; doubts: Set<{ generation: number }>; fences: Set<{ generation: number }>; withheld: Outstanding[]; socket?: FrameSocket; disconnectedAt: number; buffer: Outstanding[] };
 
 const keyOf = ({ team, user }: Person) => JSON.stringify([team, user]);
 export const eventKey = ({ team, user }: Person, id: string) => JSON.stringify([team, user, id]);
@@ -29,14 +29,16 @@ export function createRoutes(now: () => number, counts: Counts, highestStoredGen
 
   const routeOf = (person: Person) => {
     const key = keyOf(person);
-    const route = routes.get(key) ?? { generation: 0, doubts: new Set(), disconnectedAt: Number.NEGATIVE_INFINITY, buffer: [] };
+    const route = routes.get(key) ?? { generation: 0, doubts: new Set(), fences: new Set(), withheld: [], disconnectedAt: Number.NEGATIVE_INFINITY, buffer: [] };
     routes.set(key, route);
     return route;
   };
 
+  const isFenced = (route: Route) => [...route.fences].some((fence) => route.generation < fence.generation);
   const detach = (route: Route) => {
     const previous = route.socket;
     route.socket = undefined;
+    route.withheld = [];
     route.disconnectedAt = now();
     return previous;
   };
@@ -59,11 +61,16 @@ export function createRoutes(now: () => number, counts: Counts, highestStoredGen
       raise(route, generation);
       const previous = route.socket;
       route.socket = socket;
+      route.withheld = [];
       if (previous && previous !== socket) previous.close(4000, "replaced");
       greet();
       dropExpired(route);
       for (const outstanding of route.buffer) {
         if (!isFresh(outstanding)) continue;
+        if (isFenced(route)) {
+          route.withheld.push(outstanding);
+          continue;
+        }
         socket.send(outstanding.text);
         counts.add("replayed");
       }
@@ -72,6 +79,16 @@ export function createRoutes(now: () => number, counts: Counts, highestStoredGen
     raise(person: Person, generation: number) {
       raise(routeOf(person), generation);
     },
+    fence(person: Person, generation: number) {
+      const route = routeOf(person);
+      const fence = { generation };
+      route.fences.add(fence);
+      return () => {
+        if (!route.fences.delete(fence) || isFenced(route)) return;
+        for (const outstanding of route.withheld.splice(0)) if (route.buffer.includes(outstanding)) route.socket?.send(outstanding.text);
+      };
+    },
+    isFenced: (person: Person) => isFenced(routeOf(person)),
     doubt(person: Person, generation: number) {
       const route = routeOf(person);
       if (generation <= route.generation) return () => undefined;
@@ -104,13 +121,14 @@ export function createRoutes(now: () => number, counts: Counts, highestStoredGen
       }
       if (route.buffer.at(-1) !== outstanding) return false;
       counts.add("routed");
-      route.socket?.send(outstanding.text);
+      if (isFenced(route)) route.withheld.push(outstanding);
+      else route.socket?.send(outstanding.text);
       return true;
     },
     isActive: (person: Person, socket: FrameSocket) => routes.get(keyOf(person))?.socket === socket,
     ack(person: Person, socket: FrameSocket, id: string) {
       const route = routes.get(keyOf(person));
-      if (route?.socket !== socket) return;
+      if (route?.socket !== socket || isFenced(route)) return;
       route.buffer = route.buffer.filter((outstanding) => outstanding.id !== id);
     },
     sweep() {

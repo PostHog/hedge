@@ -155,8 +155,11 @@ describe("Postgres keeps generations and marks as numbers", () => {
     expect(await back.next()).toEqual({ type: "claimed", id: later.event_id, granted: true });
     back.claim(later.event_id);
     expect(await back.next()).toEqual({ type: "claimed", id: later.event_id, granted: true });
-    one.clock.advance(day + 2 * 60 * 60_000);
-    await until(async () => (await admin`SELECT id FROM marks`).length === 1);
+    one.clock.advance(day + 60 * 60_000);
+    await until(async () => {
+      one.clock.advance(60 * 60_000);
+      return (await admin`SELECT id FROM marks`).length === 1;
+    });
     expect(await admin`SELECT id FROM marks`).toEqual([{ id: event.event_id }]);
   });
 
@@ -290,6 +293,106 @@ describe("reconnects that race", () => {
     expect(await back.reconnect(credentialFor(one, keys, ahead))).toEqual({ type: "superseded" });
   });
 
+  test("an older hub is fenced while a newer generation's reconnect waits on the database: its acks are ignored and its claims are retryable, so the newer hub gets the event", async () => {
+    const one = await router();
+    const older = await connectPairedHub(one, { ...person, generation: 1, writes: true });
+    const newerKeys = await createHubKeys();
+    const event = reactionAdded(person.team, person.user);
+    const newer = await lockedRow(lockSettings, async () => {
+      const hub = await TestHub.connect(one.router.url, newerKeys);
+      const ready = hub.reconnect(credentialFor(one, newerKeys, 2));
+      await waitForLock();
+      await one.slack.send(event);
+      older.hub.ack(event.event_id);
+      older.hub.claim(event.event_id);
+      expect(await older.hub.nextOf("claimed")).toEqual({ type: "claimed", id: event.event_id, granted: false, retryable: true });
+      return { hub, ready };
+    });
+    expect(await newer.ready).toEqual({ type: "ready", claims: true });
+    expect(await newer.hub.next()).toMatchObject({ type: "event", id: event.event_id });
+    expect(await older.hub.nextOf("superseded")).toEqual({ type: "superseded" });
+  });
+
+  test("a reconnect of the same generation that waits on the database leaves the connected hub its events", async () => {
+    const one = await router();
+    const connected = await connectPairedHub(one, { ...person, generation: 1 });
+    const event = reactionAdded(person.team, person.user);
+    await lockedRow(lockSettings, async () => {
+      const again = await TestHub.connect(one.router.url, connected.hub.keys);
+      void again.reconnect(connected.credential).catch(() => undefined);
+      await waitForLock();
+      await one.slack.send(event);
+      expect(await connected.hub.next()).toMatchObject({ type: "event", id: event.event_id });
+    });
+  });
+
+  test("events an older hub missed while a newer reconnect waited reach it once the database supersedes that reconnect", async () => {
+    const one = await router();
+    const older = await connectPairedHub(one, { ...person, generation: 1, writes: true });
+    await admin`UPDATE user_settings SET min_generation = 5`;
+    const newerKeys = await createHubKeys();
+    const event = reactionAdded(person.team, person.user);
+    const answer = await lockedRow(lockSettings, async () => {
+      const hub = await TestHub.connect(one.router.url, newerKeys);
+      const reply = hub.reconnect(credentialFor(one, newerKeys, 2));
+      await waitForLock();
+      await one.slack.send(event);
+      return { reply };
+    });
+    expect(await answer.reply).toEqual({ type: "superseded" });
+    expect(await older.hub.next()).toMatchObject({ type: "event", id: event.event_id });
+  });
+
+  test("a pairing whose generation the database cannot store closes with 1011 and sends no credential", async () => {
+    const one = await router();
+    await admin.unsafe("CREATE FUNCTION refuse_generation_two() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no'; END $$");
+    await admin.unsafe("CREATE TRIGGER refuse_generation_two BEFORE INSERT OR UPDATE ON user_settings FOR EACH ROW EXECUTE FUNCTION refuse_generation_two()");
+    await expect(pairThroughSlack(one, person)).rejects.toThrow("1011");
+  });
+
+  test("a pairing that never connected keeps a lower generation than a replacement issued after a restart with the clock set back", async () => {
+    const first = await router();
+    const earlier = await pairThroughSlack(first, person);
+    first.stop();
+    const one = await router(first.clock.now() - 2 * day);
+    const later = await pairThroughSlack(one, person);
+    const hub = await TestHub.connect(one.router.url, later.keys);
+    expect(await hub.reconnect(later.credential)).toEqual({ type: "ready", claims: true });
+    const abandoned = await TestHub.connect(one.router.url, earlier.keys);
+    expect(await abandoned.reconnect(earlier.credential)).toEqual({ type: "superseded" });
+  });
+
+  test("a hub's next claim is retryable at once while its last claim's insert still runs after the 5 seconds", async () => {
+    const one = await router();
+    const { hub } = await connectPairedHub(one, { ...person, writes: true });
+    const event = reactionAdded(person.team, person.user);
+    await one.slack.send(event);
+    await hub.nextOf("event");
+    await holdMarkInserts();
+    await holdingMarkInserts(async () => {
+      hub.claim(event.event_id);
+      await waitForLock();
+      one.clock.advance(5_000);
+      expect(await hub.next()).toEqual({ type: "claimed", id: event.event_id, granted: false, retryable: true });
+      hub.claim(event.event_id);
+      expect(await hub.next()).toEqual({ type: "claimed", id: event.event_id, granted: false, retryable: true });
+    });
+  });
+
+  test("a mark sweep waits for the last one to end, so a blocked delete never piles up", async () => {
+    const one = await router();
+    const { hub } = await connectPairedHub(one, person);
+    await lockedRow((sql) => sql`LOCK TABLE marks IN SHARE MODE`, async () => {
+      one.clock.advance(60 * 60_000);
+      await waitForLock();
+      one.clock.advance(60 * 60_000);
+      hub.claim("Ev999999999");
+      expect(await hub.next()).toEqual({ type: "claimed", id: "Ev999999999", granted: false });
+      const [waiting] = await admin`SELECT COUNT(*) AS count FROM pg_stat_activity WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0`;
+      expect(Number(waiting?.count)).toBe(1);
+    });
+  });
+
   test("a claim the database grants after a newer pairing took over is granted to neither hub, so no hub starts the event twice", async () => {
     const one = await router();
     const older = await connectPairedHub(one, { ...person, generation: 1 });
@@ -400,6 +503,9 @@ describe("reconnects that race", () => {
     one.clock.advance(3_000);
     const back = await TestHub.connect(one.router.url, older.hub.keys);
     expect(await back.reconnect(older.credential)).toEqual({ type: "ready", claims: true });
+    const event = reactionAdded(person.team, person.user);
+    await one.slack.send(event);
+    expect(await back.next()).toMatchObject({ type: "event", id: event.event_id });
   });
 
   test("a newer generation whose write commits but whose answer the connection loses closes the older hub with 1011, so events wait for the hub that proves itself again", async () => {

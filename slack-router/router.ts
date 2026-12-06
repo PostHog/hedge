@@ -36,7 +36,7 @@ export async function startRouter(options: RouterOptions & { hostname?: string; 
   const store = await openStore(options.databaseUrl, { now: options.now, after: once(options.every), counts });
   const routes = createRoutes(options.now, counts, store.highestGeneration);
   const events = createSlackEvents({ signingSecret: options.signingSecret, team: options.allow.team, now: options.now, counts, routes });
-  const pairing = createPairing({ slackApp: options.slackApp, allow: options.allow, credentialKey: options.credentialKey, now: options.now, after: once(options.every), counts, nextGeneration: routes.nextGeneration });
+  const pairing = createPairing({ slackApp: options.slackApp, allow: options.allow, credentialKey: options.credentialKey, now: options.now, after: once(options.every), counts, issueGeneration: (person) => store.answered(store.issueGeneration(person, routes.nextGeneration())) });
   const limit = createSourceLimit(options.monotonic, options.limitPerMinute ?? defaultLimitPerMinute);
   const hubs = createHubConnections({ credentialKey: options.credentialKey, allow: options.allow, now: options.now, after: once(options.every), routes, pairing, store, placeDeliveredTo: events.placeDeliveredTo });
   const server = Bun.serve<HubSocketData>({

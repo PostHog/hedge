@@ -17,6 +17,7 @@ const schema = [
     visible_replies INTEGER NOT NULL DEFAULT 0,
     visible_replies_action_ts BIGINT NOT NULL DEFAULT 0,
     min_generation BIGINT NOT NULL DEFAULT 0,
+    issued_generation BIGINT NOT NULL DEFAULT 0,
     updated_at BIGINT NOT NULL,
     PRIMARY KEY (team, user_id)
   )`,
@@ -79,6 +80,8 @@ export async function openStore(url: string, { now, after, counts }: StoreOption
     throw unanswered();
   });
 
+  let sweeping = false;
+
   return {
     highestGeneration,
     answered,
@@ -91,6 +94,16 @@ export async function openStore(url: string, { now, after, counts }: StoreOption
           WHERE user_settings.min_generation <= EXCLUDED.min_generation
         RETURNING min_generation`;
       return rows.length === 1;
+    },
+    async issueGeneration({ team, user }: Person, candidate: number) {
+      const [row] = await sql<{ issued_generation: unknown }[]>`
+        INSERT INTO user_settings (team, user_id, issued_generation, updated_at)
+        VALUES (${team}, ${user}, CAST(${candidate} AS BIGINT), CAST(${now()} AS BIGINT))
+        ON CONFLICT (team, user_id) DO UPDATE
+          SET issued_generation = CASE WHEN user_settings.issued_generation >= EXCLUDED.issued_generation THEN user_settings.issued_generation + 1 ELSE EXCLUDED.issued_generation END,
+            updated_at = EXCLUDED.updated_at
+        RETURNING issued_generation`;
+      return Number(row?.issued_generation);
     },
     async claim({ team, user }: Person, generation: number, id: string, place: MarkPlace | undefined): Promise<Claim> {
       if (place) {
@@ -110,10 +123,16 @@ export async function openStore(url: string, { now, after, counts }: StoreOption
           AND user_settings.min_generation <= CAST(${generation} AS BIGINT)`;
       return mark !== undefined && Number(mark.generation) === generation ? "held" : "refused";
     },
-    sweep: () => sql`DELETE FROM marks WHERE expires_at <= CAST(${now()} AS BIGINT)`.then(
-      () => undefined,
-      () => counts.add("storeFailed"),
-    ),
+    sweep() {
+      if (sweeping) return;
+      sweeping = true;
+      void sql`DELETE FROM marks WHERE expires_at <= CAST(${now()} AS BIGINT)`
+        .then(
+          () => undefined,
+          () => counts.add("storeFailed"),
+        )
+        .finally(() => (sweeping = false));
+    },
     close: () => sql.close({ timeout: 0 }).catch(() => undefined),
   };
 }

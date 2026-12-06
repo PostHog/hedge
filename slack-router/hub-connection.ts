@@ -18,7 +18,7 @@ type Stage =
   | { name: "ready"; claims: CredentialClaims }
   | { name: "registered"; state: string };
 
-export type HubSocketData = { stage: Stage; openedAt: number; closed: boolean; writes: boolean; claiming: boolean };
+export type HubSocketData = { stage: Stage; openedAt: number; closed: boolean; writes: boolean; claiming: boolean; querying: boolean };
 type HubSocket = ServerWebSocket<HubSocketData>;
 type HubOptions = {
   credentialKey: string;
@@ -97,13 +97,18 @@ export function createHubConnections({ credentialKey, allow, now, after, routes,
   const resume = async (socket: HubSocket, claims: CredentialClaims) => {
     if (claims.expiresAt <= now() || !isAllowed(allow, claims)) return end(socket, "re-pair");
     socket.data.stage = { name: "resuming" };
-    const doubt = () => after(storeDeadlineMs, routes.doubt(claims, claims.generation));
+    const lift = routes.fence(claims, claims.generation);
+    const doubt = () => {
+      after(storeDeadlineMs, routes.doubt(claims, claims.generation));
+      lift();
+    };
     let settled = false;
     const stored = store.resume(claims, claims.generation);
     stored.then(
       (raised) => {
         settled = true;
         if (raised) routes.raise(claims, claims.generation);
+        lift();
       },
       () => {
         settled = true;
@@ -128,7 +133,6 @@ export function createHubConnections({ credentialKey, allow, now, after, routes,
 
   const claim = (socket: HubSocket, claims: CredentialClaims, id: string) => {
     if (socket.data.claiming || !routes.isActive(claims, socket)) return sendFrame(socket, { type: "claimed", id, granted: false });
-    socket.data.claiming = true;
     const reply = (result: "granted" | "refused" | "failed") => {
       socket.data.claiming = false;
       if (socket.data.closed) return;
@@ -136,9 +140,13 @@ export function createHubConnections({ credentialKey, allow, now, after, routes,
       if (socket.data.writes) return sendFrame(socket, { type: "claimed", id, granted: false, retryable: true });
       failedStore(socket);
     };
+    if (socket.data.querying || routes.isFenced(claims)) return reply("failed");
+    socket.data.claiming = true;
+    socket.data.querying = true;
     const outcome = store.claim(claims, claims.generation, id, placeDeliveredTo(claims, id)).then((claimed) =>
       claimed !== "refused" && routes.isActive(claims, socket) ? ("granted" as const) : ("refused" as const),
     );
+    void outcome.catch(() => undefined).finally(() => (socket.data.querying = false));
     store.answered(outcome).then(reply, () => reply("failed"));
   };
 
@@ -150,7 +158,7 @@ export function createHubConnections({ credentialKey, allow, now, after, routes,
   };
 
   return {
-    socketData: (): HubSocketData => ({ stage: { name: "hello" }, openedAt: now(), closed: false, writes: false, claiming: false }),
+    socketData: (): HubSocketData => ({ stage: { name: "hello" }, openedAt: now(), closed: false, writes: false, claiming: false, querying: false }),
     hasRoomForAnother() {
       refuseLateHandshakes();
       return [...open].filter(isProving).length < pendingSocketLimit;
@@ -165,7 +173,7 @@ export function createHubConnections({ credentialKey, allow, now, after, routes,
         const { stage } = socket.data;
         if (frame?.type === "hello" && stage.name === "hello") return "credential" in frame ? hello(socket, frame.credential, frame.signingKey, frame.writes === true) : register(socket, frame.register);
         if (frame?.type === "proof" && stage.name === "challenged") return proof(socket, stage, frame.signature);
-        if (frame?.type === "code" && stage.name === "registered") return pairing.code(stage.state, frame.code);
+        if (frame?.type === "code" && stage.name === "registered") return void pairing.code(stage.state, frame.code);
         if (frame?.type === "ack" && stage.name === "ready") return void routes.ack(stage.claims, socket, frame.id);
         if (frame?.type === "claim" && stage.name === "ready") return claim(socket, stage.claims, frame.id);
         refuse(socket);
