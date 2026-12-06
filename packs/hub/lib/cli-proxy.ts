@@ -12,7 +12,7 @@ import { refuseLinks, writePrivateFile, type Fetch } from "../../mcp-gateway/lib
 import type { Run } from "../../mcp-gateway/lib/hub.ts";
 import { isKeptForBoxes } from "../../../src/hub/names.ts";
 import { waitsForPerson } from "../../../src/pack/types.ts";
-import { callerExceptions, codexProvider, codexProviderTable, keyHelper, macCodexProviderTable, macKeyHelpers } from "../../../src/adapters/provider-config/proxy-route.ts";
+import { callerExceptions, codexProvider, codexProviderTable, fetchKeyCommand, keyHelper, macCodexProviderTable, macKeyHelpers } from "../../../src/adapters/provider-config/proxy-route.ts";
 import { refreshCodexCatalog } from "./codex-catalog.ts";
 import { must, proxyPort } from "./run.ts";
 
@@ -353,7 +353,7 @@ async function doctor(machine: ProxyMachine, paths: Layout): Promise<void> {
   if (!existsSync(paths.registry)) machine.print(`CLI proxy: Warning: ${paths.registry} is missing, so the proxy does not route the models upstream does not list yet. Run hedge cli-proxy catalog.`);
   if (machine.panel) machine.print(`Open the management panel at ${panelUrl} on the hub, or on a devbox through its tunnel, and sign in with the MANAGEMENT_PASSWORD in ${paths.management}.`);
   for (const devbox of machine.devboxes.filter((name) => !isKeptForBoxes(name))) machine.print(`Connect ${devbox}: ssh ${devbox} ${quote('sh "$HOME/.local/share/hedge/engine/hedge" cli-proxy connect && sh "$HOME/.local/share/hedge/engine/hedge" apply')} < ~/.config/hedge/cli-proxy.key`);
-  for (const mac of machine.macMembers?.names ?? []) machine.print(`Connect ${mac}: on that Mac, run ${fetchKey(machine.macMembers!.hub)}`);
+  for (const mac of machine.macMembers?.names ?? []) machine.print(`Connect ${mac}: on that Mac, run ${fetchKeyCommand(machine.macMembers!.hub)}`);
 }
 
 async function pool(machine: ProxyMachine, paths: Layout, managementKey: string) {
@@ -537,11 +537,10 @@ export const wholeRoute = {
   codex: async (home: string) => readableCodex(home).then((read) => (read?.config.model_provider === codexProvider && read.untouched ? read.providers![codexProvider] : undefined)),
 };
 
-const fetchKey = (hub: string) => `ssh -x -o ForwardAgent=no -o ClearAllForwardings=yes ${hub} ${quote('cat "$HOME/.config/hedge/cli-proxy.key"')} | hedge cli-proxy connect`;
-const macNoKey = (hub: string) => `This Mac has no proxy key from the hub yet. Fetch it over SSH with: ${fetchKey(hub)}`;
+const macNoKey = (hub: string) => `This Mac has no proxy key from the hub yet. Fetch it over SSH with: ${fetchKeyCommand(hub)}`;
 const macSilent = (hub: string) => `Nothing answers at ${proxyUrl}, where this Mac's hub tunnel forwards the hub's model proxy. Run hedge hub-tunnel doctor here, and hedge cli-proxy doctor on ${hub}.`;
 const macOnly = (name: string, reason: string) => `${name} on this Mac uses only the hub's model proxy and stops: ${reason}`;
-const macRefused = (hub: string, refusal: string) => `${refusal} Fetch the hub's current key over SSH with: ${fetchKey(hub)}`;
+const macRefused = (hub: string, refusal: string) => `${refusal} Fetch the hub's current key over SSH with: ${fetchKeyCommand(hub)}`;
 const macReason = (hub: string, reason: string) => (reason === silent ? macSilent(hub) : /refuses this machine's key \(HTTP 40[13]\)/.test(reason) ? macRefused(hub, reason) : /\(HTTP \d+\)\.$| without a model list\.$/.test(reason) ? `${reason} Run hedge cli-proxy doctor on ${hub}.` : reason);
 const keyWaitMs = 3000;
 type Routed = "routed" | "missing" | "elsewhere" | "unreadable";
@@ -717,7 +716,7 @@ async function disconnect(machine: ProxyMachine): Promise<void> {
 async function plan(machine: ProxyMachine, paths: Layout): Promise<void> {
   if (machine.macHub) {
     const agents = agentNames[machine.plan ?? "claude"];
-    const held = (await savedKey(machine.home)) ? "This Mac has a proxy key." : `This Mac has no proxy key yet. Fetch it over SSH with: ${fetchKey(machine.macHub)}`;
+    const held = (await savedKey(machine.home)) ? "This Mac has a proxy key." : `This Mac has no proxy key yet. Fetch it over SSH with: ${fetchKeyCommand(machine.macHub)}`;
     return machine.print(`CLI proxy plan (no changes): this Mac sends ${agents} only to the hub's model proxy at ${proxyUrl}, through the hub tunnel to ${machine.macHub}, with no fallback while it does not answer. ${held}`);
   }
   if (readRole(machine.home) !== "hub") {

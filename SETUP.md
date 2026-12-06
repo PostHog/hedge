@@ -1221,10 +1221,11 @@ Run the command of Mac 5 without `--preset` and `--plan`. When setup stops
 because the hub or a Linux machine of the profile has this Mac's name, or
 because it cannot tell the name, ask for a name for this Mac with your
 question tool. Recommend their GitHub login with `-mac` after it. Run the
-same command again with `--name <name>` added. When setup stops because
-this Mac cannot reach the hub over SSH, help the person add the hub to
-their SSH config here, then run the command again. When it stops at the
-hub's model proxy key, run the command it prints, then run setup again.
+same command again with `--name <name>` added. When this Mac is the hub
+itself, run `hedge hub here` instead. When setup stops because this Mac
+cannot reach the hub over SSH, help the person add the hub to their SSH
+config here, then run the command again. When it stops at the hub's
+model proxy key, do what its message says, then run setup again.
 
 When setup is done, run `hedge doctor` here, and explain each line as
 step 8 says. `hedge hub-tunnel doctor` says whether this Mac reaches the

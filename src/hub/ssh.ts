@@ -5,6 +5,8 @@ import { forwardedMark, legacyForwardedMark } from "../usage/usage.ts";
 export const forwardId = "hub-forward";
 
 const batch = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=30", "-o", "ForwardAgent=no"];
+/** For a call that only runs a command: no X11, agent, or port forward from the SSH config reaches the other machine. */
+export const noForwards = ["-x", "-o", "ClearAllForwardings=yes"];
 const keepAlive = ["-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=3"];
 export const remoteLauncher = '"$(l="$HOME/.local/share/hedge/engine/hedge"; [ -e "$l" ] || l="$HOME/.local/share/fleet/engine/fleet"; printf %s "$l")"';
 const launcher = `${forwardedMark}=1 ${legacyForwardedMark}=1 PATH="$HOME/.local/bin:$HOME/.bun/bin:$PATH" sh ${remoteLauncher}`;

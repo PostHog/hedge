@@ -3,6 +3,8 @@ import { get, keyPath, overlaps, same, samePath, type Document } from "./fields.
 
 export const proxyUrl = "http://127.0.0.1:8317";
 export const keyHelper = 'cat "$HOME/.config/hedge/cli-proxy.key"';
+/** What a Mac runs to take the proxy key from its hub over SSH, with no forward from its SSH config reaching the hub. */
+export const fetchKeyCommand = (hub: string) => `ssh -x -o ForwardAgent=no -o ClearAllForwardings=yes ${hub} '${keyHelper}' | hedge cli-proxy connect`;
 export const codexProvider = "hedge-proxy";
 export const haikuModel = "claude-haiku-5-5";
 export const keyHelperCommand = ["cli-proxy", "key"];

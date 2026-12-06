@@ -1,5 +1,5 @@
 import { constants, existsSync } from "node:fs";
-import { mkdir, open } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { KnownMachine, MachineFile, MachineRole, Os, PackManifest, Profile, ProfileFile, SourceRef } from "../pack/types.ts";
@@ -56,7 +56,7 @@ export type DecidedOn = { profile: ProfileFile; keys?: Array<keyof ProfileFile>;
  * key; every other field, workflows included, replaces the saved one, so a
  * caller removes a workflow override by saving the full override set.
  */
-export async function saveAnswers(dir: string, answers: Partial<ProfileFile>, options: { push?: boolean; pushTo?: string[]; decidedOn?: DecidedOn } = {}) {
+export async function saveAnswers(dir: string, answers: Partial<ProfileFile>, options: { push?: boolean; decidedOn?: DecidedOn } = {}) {
   refuseLegacyPath(dir);
   if (options.push) await pullUnder(dir, answers, options.decidedOn);
   const path = profileFile(dir);
@@ -74,19 +74,15 @@ export async function saveAnswers(dir: string, answers: Partial<ProfileFile>, op
     const committed = await run(dir, "git", "commit", "-q", "-m", "Save Hedge answers", "--", name);
     if (!committed.ok) throw new ProfileError(`${dir}: could not commit answers: ${committed.stderr}`);
   }
-  if (options.push) await pushProfile(dir, options.pushTo);
+  if (options.push) await pushProfile(dir);
   return changed.code === 1;
 }
 
+/** Writes the profile file itself, never what a symbolic link in its place points at. */
 async function writeOwnFile(path: string, content: string) {
-  const file = await open(path, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW).catch((error: NodeJS.ErrnoException) => {
+  await writeFile(path, content, { flag: constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW }).catch((error: NodeJS.ErrnoException) => {
     throw error.code === "ELOOP" ? new ProfileError(`${path} is a symbolic link, so Hedge does not write your answers into it. Make it a file of its own, then try again.`) : error;
   });
-  try {
-    await file.writeFile(content);
-  } finally {
-    await file.close();
-  }
 }
 
 export function hubHolder(profile: Pick<ProfileFile, "hub" | "packs" | "settings">) {
@@ -141,12 +137,12 @@ export async function rebaseNonProfileChanges(dir: string, remoteRef?: string, g
   return false;
 }
 
-export async function pushProfile(dir: string, target: string[] = []) {
-  const pushed = await run(dir, "git", "push", "-q", ...target);
+export async function pushProfile(dir: string) {
+  const pushed = await run(dir, "git", "push", "-q");
   if (pushed.ok) return;
   if (!pushedBehind(pushed.stderr)) throw pushFailed(dir, pushed.stderr);
   if (!(await rebaseNonProfileChanges(dir))) throw pushFailed(dir, pushed.stderr);
-  const retried = await run(dir, "git", "push", "-q", ...target);
+  const retried = await run(dir, "git", "push", "-q");
   if (!retried.ok) throw pushFailed(dir, retried.stderr);
 }
 

@@ -18,7 +18,7 @@ import { runSteps, type Step } from "./runner.ts";
 import { chatgptSignIn, claudeSignIn, githubSignIn, memberSources } from "./signins.ts";
 import { Stopped, type Terminal } from "./terminal.ts";
 import { openTimings } from "./timings.ts";
-import { hubToJoin, joinId, joinStep, keyStep, tookId, tookStep, type Joiner, type Members } from "./mac-join.ts";
+import { hubToJoin, joinedId, joinId, joinStep, keyId, keyStep, tookId, tookStep, type Joiner, type Members } from "./mac-join.ts";
 
 export type SetupOptions = {
   home: string;
@@ -41,7 +41,7 @@ export type SetupOptions = {
 /** Steps that run again when the command changes an answer: the profile saves it, apply puts it on this machine, and the check confirms it. */
 const answersChanged = ["profile", "apply", "apply-codex", "check"];
 
-const afterJoin = [tookId, "apply", "apply-codex", "check"];
+const afterJoin = [tookId, keyId, "apply", "apply-codex", "check"];
 
 const checked = (done: string[] = []) => done.some((id) => id === "check" || id.startsWith("check:"));
 
@@ -60,10 +60,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const current = machine.profileDir ? await loadProfile(machine.profileDir) : undefined;
   let members: Members | undefined = current;
   let proposedName: string | undefined;
-  const joiner = (): Joiner => {
-    const name = proposedName ?? machine.name;
-    return { os: machine.os, role: machine.role, name, established: name !== undefined && name === savedMachine?.name };
-  };
+  const joiner = (): Joiner => ({ os: machine.os, role: machine.role, name: proposedName ?? machine.name });
   const joining = () => hubToJoin(members, joiner());
   const progress = { done: machine.setup?.done ?? [], draft: current ? profileDraft(current) : withInferred(machine.setup ?? { done: [] }) };
   const catalog = await loadCatalog(options.engineRoot, teamRefs(progress.draft), options.home);
@@ -81,7 +78,8 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   try {
     flags = parseSetupFlags(args);
     if (flags.name !== undefined) proposedName = nameThisMac(flags.name, machine, members, options.platform, progress);
-    if (joining() && !progress.done.includes(joinId)) progress.done = progress.done.filter((id) => !afterJoin.some((step) => id === step || id.startsWith(`${step}:`)));
+    const hub = joining();
+    if (hub && !progress.done.includes(joinedId(hub))) progress.done = progress.done.filter((id) => !afterJoin.some((step) => id === step || id.startsWith(`${step}:`)));
     const saved = progress.draft;
     const picked = picksFrom(flags, catalog, saved);
     const fromFlags = settingsFrom(flags, catalog);
@@ -228,28 +226,22 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       devboxes: machine.devboxes ?? [],
       doctor: () => (machine.profileDir && options.doctor ? options.doctor(machine.profileDir) : Promise.resolve(1)),
     });
-  const servesModels = () => hubServesModels(planFor(context, machine).plan);
-  const join = joinStep({
-    terminal,
-    machine: box,
-    self: joiner,
-    async named(name) {
-      machine.name = name;
-      proposedName = undefined;
-      await remember();
-    },
-    profileDir: () => machine.profileDir,
-    servesModels,
-  });
+  const servesModels = () => proxyOnly(planFor(context, machine).plan);
+  const named = async (name: string) => {
+    machine.name = name;
+    proposedName = undefined;
+    await remember();
+  };
   const joinSteps = (): Step[] => {
     const hub = joining();
-    return hub ? [join] : [];
+    return hub ? [joinStep({ terminal, machine: box, hub, self: joiner, named, profileDir: () => machine.profileDir, servesModels })] : [];
   };
   const keySteps = (): Step[] => {
     const hub = joining();
-    if (!hub) return [];
-    const took = machine.name ? [tookStep({ terminal, machine: box, hub, name: machine.name })] : [];
-    return [...(servesModels() ? [keyStep({ terminal, machine: box, hub, engineRoot: options.engineRoot })] : []), ...took];
+    if (!hub || !machine.name) return [];
+    const plan = planFor(context, machine).plan;
+    const key = proxyOnly(plan) ? [keyStep({ terminal, machine: box, hub, engineRoot: options.engineRoot, plan: plan.ai })] : [];
+    return [tookStep({ terminal, machine: box, hub, name: machine.name, later: !key.length }), ...key];
   };
   const steps = () => [...setupSteps(context, machine, options, human, addTeamSources, (codexOnly) => [...profile(), ...joinSteps(), ...applySteps(appliedWhole ? [] : codexOnly), ...keySteps()], devbox, joining()), later(check())];
   const timings = openTimings(options.home, clock.now(), unfinished);
@@ -313,7 +305,7 @@ function setupSteps(context: QuestionContext, machine: KnownMachine, options: Se
   const box = human.machine;
   const sshDevbox = !makesOwnDevbox(profile.packs) && (machine.role === "mac" || machine.role === "linux");
   const asksDevbox = sshDevbox && (hub === undefined || context.flags.devbox !== undefined);
-  const fromHub = hub !== undefined && hubServesModels(plan);
+  const fromHub = hub !== undefined && proxyOnly(plan);
   const waitsForSignIns = !human.nonInteractive || human.chat === true;
   const devboxAsked = !asksDevbox || machine.devboxes !== undefined || context.flags.devbox !== undefined;
   const codexOnly = plan.ai === "both" && waitsForSignIns && !fromHub ? plan.steps.filter((step) => step.plans && !step.plans.includes("claude")).map((step) => `${step.pack}/${step.id}`) : [];
@@ -340,6 +332,9 @@ const proxyServesCodex = "With own-account balancing on, Codex goes through the 
 
 const hubServesModels = (plan: Plan) => plan.workflows.some((workflow) => workflow.id === "own-account-balancing" && workflow.active);
 
+/** A Mac beside a balancing hub reaches models only through the hub's proxy, over the tunnel Hub links keeps. */
+const proxyOnly = (plan: Plan) => hubServesModels(plan) && plan.workflows.some((workflow) => workflow.id === "linked-hub" && workflow.active);
+
 function chatgptStep(signIn: SignIn, human: HumanContext, plan: Plan): Step {
   return hubServesModels(plan) ? optionalStep(signIn, human, proxyServesCodex) : humanStep(signIn, human);
 }
@@ -347,8 +342,9 @@ function chatgptStep(signIn: SignIn, human: HumanContext, plan: Plan): Step {
 function nameThisMac(name: string, machine: KnownMachine, members: Members | undefined, platform: NodeJS.Platform, progress: { done: string[] }): string | undefined {
   if (platform !== "darwin") throw new FlagError("--name names a Mac that joins your hub. Run hedge setup without it here.");
   if (name === machine.name) return undefined;
+  if (members && !members.hub) throw new FlagError("your profile names no hub, so this Mac joins none and keeps its name. Run hedge setup without --name.");
   if (members && machine.name && isMacMember(members, machine.name)) throw new FlagError(`this Mac is in your profile as ${machine.name} already, and Hedge does not rename a member. Run hedge setup without --name.`);
-  progress.done = progress.done.filter((id) => id !== joinId);
+  progress.done = progress.done.filter((id) => !id.startsWith(`${joinId}:`));
   return name;
 }
 
