@@ -11,6 +11,7 @@ export type SetupFlags = {
   plan?: AiPlan;
   /** An SSH host for the devbox, or "skip". */
   devbox?: string;
+  name?: string;
   nonInteractive: boolean;
   /** Run by an agent in a chat: ask nothing, as --non-interactive, but wait for each sign-in that the browser finishes. */
   chat: boolean;
@@ -46,6 +47,10 @@ export function parseSetupFlags(args: string[]): SetupFlags {
       flags.devbox = value();
       if (!/^[\w][\w.@-]*$/.test(flags.devbox)) throw new FlagError(`--devbox takes an SSH host from ~/.ssh/config, or skip`);
       if (flags.devbox !== "skip") refuseUnusableDevbox(flags.devbox);
+    }
+    else if (arg === "--name") {
+      flags.name = value();
+      if (!/^[\w][\w.@-]*$/.test(flags.name)) throw new FlagError("--name takes a name of letters, digits, dots, dashes and underscores, such as your-name-mac");
     }
     else if (arg === "--non-interactive") flags.nonInteractive = quiet = true;
     else if (arg === "--chat") flags.nonInteractive = flags.chat = true;

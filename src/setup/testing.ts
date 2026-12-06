@@ -780,3 +780,41 @@ export async function changeOnFirstCommit(home: string, elsewhere: string, chang
   const hook = `#!/bin/sh\n[ -e '${marker}' ] && exit 0\ntouch '${marker}'\nunset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_PREFIX\ncd '${elsewhere}' && git pull -q && ${changeElsewhere("after")} && git commit -q -am 'Change the profile on another machine' && git push -q\n`;
   writeFileSync(join(profilePath(home), ".git/hooks/post-commit"), hook, { mode: 0o755 });
 }
+
+export const existingHub = "coder.hedge-hub";
+
+export const clientSettings = (home: string) => join(home, ".t3/userdata/client-settings.json");
+
+export const t3Weights = `{\n  "chatWidth": "wide",\n  "loadBalancingEnabled": true,\n  "loadBalancingWeights": { "env-mac": 50, "env-node-1": 0 }\n}\n`;
+
+export type Existing = { members?: { hub?: string; devboxes?: string[]; systems?: Record<string, "darwin" | "linux"> }; balancing?: boolean; without?: string[]; name?: string };
+
+export async function profileWithHub(home: string, { members = { hub: existingHub, devboxes: ["coder.hedge-node-1"] }, balancing = true, without = [], name = "nora-mac" }: Existing = {}) {
+  const first = await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--add", "hub", "--workflows", `own-account-balancing=${balancing ? "on" : "off"}`, "--set", `hub.alias=${existingHub}`, "--plan", "claude", "--devbox", "skip"]);
+  if (!first.output.includes("Saved your answers in nora/nora-hedge")) throw new Error(first.output);
+  const profile = profilePath(home);
+  const answers = JSON.parse(readFileSync(join(profile, "hedge.json"), "utf8"));
+  const settings = Object.fromEntries(Object.entries(answers.settings).filter(([key]) => !without.includes(key)));
+  writeFileSync(join(profile, "hedge.json"), JSON.stringify({ ...answers, settings, ...members }, null, 2) + "\n");
+  await spawnGit(profile, "commit", "-q", "--allow-empty", "-am", "The profile as another machine left it");
+  await spawnGit(profile, "push", "-q");
+  rmSync(join(home, ".config/hedge"), { recursive: true });
+  rmSync(profile, { recursive: true });
+  newMac(home, name);
+  return home;
+}
+
+export function newMac(home: string, name?: string) {
+  mkdirSync(join(home, ".config/hedge"), { recursive: true });
+  writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "mac", ...(name ? { name } : {}) }));
+  mkdirSync(join(home, ".t3/userdata"), { recursive: true });
+  writeFileSync(clientSettings(home), t3Weights);
+}
+
+export async function setupOnMac(home: string, args: string[] = [], replies: string[] = [], options: Parameters<typeof fakeMachine>[2] = {}, platform: NodeJS.Platform = "darwin") {
+  const fake = fakeMachine(home, {}, options);
+  const passes = (command: string[]) => /hub-https trusted|mcp-gateway/.test(command.join(" "));
+  const box = { ...fake, machine: { ...fake.machine, exec: (command: string[], run?: Parameters<typeof fake.machine.exec>[1]) => (passes(command) ? Promise.resolve({ code: 0, output: "", stdout: "" }) : fake.machine.exec(command, run)) } };
+  const result = await hedgeSetup(home, args, replies, box, undefined, 0, platform);
+  return { ...result, hubUpdates: remote(fake).filter((line) => line.endsWith(" update")).length };
+}

@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+### `hedge setup` on a Mac joins the hub of an existing profile
+
+- When `hedge setup` on a Mac finds the person's profile on GitHub, it asks
+  no question that the profile answers: not the packs, not the AI plan, and
+  no setting that has a value. It asks a setting only while the profile has
+  no value for it. `--preset`, `--add`, `--remove`, `--plan`, and `--set`
+  still change what they name.
+- When that profile names a hub, setup lists this Mac beside the hub in
+  the profile's `devboxes`, records `darwin` for it in `systems`, pushes
+  the change, and has the hub take it with `hedge update` there. Then
+  `hedge apply` gives the Mac its forward to the hub and, while
+  own-account balancing is on, the route to the hub's model proxy. Setup
+  then asks no devbox question, and, with balancing on, no Claude or
+  ChatGPT sign-in.
+- Setup refuses to list the Mac under the hub's name or the name of a Linux
+  machine in the profile, and when it cannot tell the Mac's name. The new
+  flag `--name <name>` names the Mac. Setup changes no thread weight in T3
+  Code.
+- A Mac that is the hub, and a Mac with a profile without a hub, set up as
+  before.
+
 ### A profile save stops when another machine changed what the command read
 
 - A command that saves the profile pulls first, and stops when the pull

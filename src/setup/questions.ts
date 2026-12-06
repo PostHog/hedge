@@ -55,6 +55,7 @@ export type QuestionContext = {
   /** This machine's IANA time zone, such as Europe/Berlin, when it has one. */
   timeZone: string | undefined;
   draftMayBeBehind?: boolean;
+  fromProfile?: boolean;
 };
 
 /** The value of the longest prefix of the time zone in the setting's defaultByTimeZone. */
@@ -160,7 +161,7 @@ async function askPacks(context: QuestionContext): Promise<StepOutcome> {
   const last = draft.packs && !hasPicks(flags) ? { packs: draft.packs, workflows: draft.workflows ?? {} } : undefined;
   const picked = last ?? picksFrom(flags, catalog, draft);
   const show = (picks: typeof picked) => terminal.print(`  ✓ ${packList(picks.packs, catalog)}`);
-  if (flags.nonInteractive) return context.answer(picked).then(() => show(picked));
+  if (flags.nonInteractive || (context.fromProfile && last)) return context.answer(picked).then(() => show(picked));
   terminal.print("? Which packs do you want?");
   terminal.print("  A pack is a set of workflows. Base is always on. Read what each does on the explainer page.");
   if (last || hasPicks(flags)) {
@@ -198,7 +199,7 @@ async function askPlan(context: QuestionContext): Promise<StepOutcome> {
   const { terminal, flags, draft } = context;
   const show = (plan: AiPlan) => terminal.print(`  ✓ ${planLabels[plan]}`);
   if (flags.plan) return context.answer({ plan: flags.plan }).then(() => show(flags.plan!));
-  if (flags.nonInteractive) return show(draft.plan ?? context.defaultPlan);
+  if (flags.nonInteractive || (context.fromProfile && draft.plan)) return show(draft.plan ?? context.defaultPlan);
   terminal.print("? Which AI plans do you pay for?");
   terminal.print("  You get only the sign-ins and model defaults that match.");
   const order: AiPlan[] = ["both", "claude", "codex"];
@@ -225,6 +226,7 @@ async function askSetting(context: QuestionContext, setting: PackSetting): Promi
   const derived = draft.settings?.[setting.key] === undefined ? (withLoopEntries(draft.settings ?? {}, [setting.key])[setting.key] as SettingValue | undefined) : undefined;
   if (derived !== undefined) return terminal.print(`  ✓ ${acknowledged(setting, derived)}`);
   const saved = draft.settings?.[setting.key];
+  if (context.fromProfile && saved !== undefined) return terminal.print(`  ✓ ${acknowledged(setting, saved)}`);
   const zoned = timeZoneDefault(setting, context.timeZone);
   if (flags.nonInteractive) {
     if (saved === undefined && zoned !== undefined && !context.draftMayBeBehind) return save(zoned, true);
