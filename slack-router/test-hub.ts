@@ -1,3 +1,4 @@
+import { Window } from "happy-dom";
 import { credentialClaims, fingerprintOf, issueCredential } from "./credential.ts";
 import { fakeSlack, startFakeSlackApi } from "./fake-slack.ts";
 import { startRouter } from "./router.ts";
@@ -175,9 +176,12 @@ export async function startTestRouter({ start = Date.parse("2026-12-05T10:00:00Z
 
 export type TestRouter = Awaited<ReturnType<typeof startTestRouter>>;
 
+export const credentialFor = (router: TestRouter, person: { team: string; user: string; generation?: number }, keys: { signingKey: string }) =>
+  issueCredential(router.credentialKey, credentialClaims({ team: person.team, user: person.user, fingerprint: fingerprintOf(keys.signingKey), generation: person.generation ?? 1 }, router.clock.now()));
+
 export async function connectPairedHub(router: TestRouter, person: { team: string; user: string; generation?: number; keys?: HubKeys; writes?: boolean }) {
   const keys = person.keys ?? (await createHubKeys());
-  const credential = issueCredential(router.credentialKey, credentialClaims({ team: person.team, user: person.user, fingerprint: fingerprintOf(keys.signingKey), generation: person.generation ?? 1 }, router.clock.now()));
+  const credential = credentialFor(router, person, keys);
   const hub = await TestHub.connect(router.router.url, keys);
   const first = await hub.reconnect(credential, { writes: person.writes });
   return { hub, credential, first };
@@ -190,9 +194,11 @@ export async function pairThroughSlack(router: TestRouter, person: { team: strin
   const state = new URL(registered.signInUrl).searchParams.get("state") ?? "";
   const approval = router.slackApi.approve(person.team, person.user);
   const page = await (await fetch(new URL(`/slack/oauth/callback?${new URLSearchParams({ code: approval.code, state })}`, router.router.url))).text();
-  const shown = page.match(/<p id="code">(.*?)<\/p>/)?.[1] ?? "";
-  hub.typeCode([...shown.matchAll(/<span>([a-z]+)<\/span>/g)].map((word) => word[1]).join(" "));
+  const window = new Window();
+  window.document.write(page);
+  const code = window.document.getElementById("code")?.textContent ?? "";
+  await window.happyDOM.close();
+  hub.typeCode(code);
   const paired = await hub.nextOf("paired");
-  await hub.close();
   return { keys: hub.keys, credential: paired.credential };
 }

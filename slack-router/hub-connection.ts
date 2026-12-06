@@ -2,7 +2,7 @@ import { createPublicKey, randomBytes, verify, type KeyObject } from "node:crypt
 import type { ServerWebSocket } from "bun";
 import { credentialClaims, fingerprintOf, isRenewalDue, issueCredential, readCredential, type CredentialClaims } from "./credential.ts";
 import { isAllowed, type Allowlist, type createPairing } from "./pairing.ts";
-import type { createRoutes, Person } from "./routes.ts";
+import { eventKey, type createRoutes, type Person } from "./routes.ts";
 import type { MarkPlace, Store } from "./store.ts";
 import { fromBase64Url, parseHubFrame, sendFrame, toBase64Url, type HubRegistration } from "./wire.ts";
 
@@ -49,7 +49,8 @@ function signs(key: KeyObject, nonce: Uint8Array, signature: string) {
 
 export function createHubConnections({ credentialKey, allow, now, routes, pairing, store, placeDeliveredTo }: HubOptions) {
   const open = new Set<HubSocket>();
-  const claimsInFlight = new Map<string, Promise<void>>();
+  const claimsInFlight = new Map<string, Promise<unknown>>();
+  const unreleased = new Map<string, number>();
 
   const end = (socket: HubSocket, type: "re-pair" | "superseded") => {
     sendFrame(socket, { type });
@@ -97,7 +98,12 @@ export function createHubConnections({ credentialKey, allow, now, routes, pairin
   const resume = async (socket: HubSocket, claims: CredentialClaims) => {
     if (claims.expiresAt <= now() || !isAllowed(allow, claims)) return end(socket, "re-pair");
     socket.data.stage = { name: "resuming" };
-    const resumed = await store.resume(claims, claims.generation, () => routes.raise(claims, claims.generation)).catch(() => "failed" as const);
+    const stored = store.resume(claims, claims.generation);
+    stored.then(
+      (raised) => raised && routes.raise(claims, claims.generation),
+      () => undefined,
+    );
+    const resumed = await store.answered(stored).catch(() => "failed" as const);
     if (socket.data.closed) return;
     if (isLate(socket)) return refuse(socket);
     if (resumed === "failed") return failedStore(socket);
@@ -110,29 +116,43 @@ export function createHubConnections({ credentialKey, allow, now, routes, pairin
     if (routes.attach(claims, claims.generation, socket, greet) === "superseded") end(socket, "superseded");
   };
 
-  const settleClaim = async (socket: HubSocket, claims: CredentialClaims, id: string) => {
-    const answer = (granted: boolean) => sendFrame(socket, { type: "claimed", id, granted });
-    if (!routes.isActive(claims, socket)) return answer(false);
-    const claimed = await store.claim(claims, claims.generation, id, placeDeliveredTo(claims, id)).catch(() => "failed" as const);
-    const deliverable = routes.isActive(claims, socket);
-    if (claimed === "inserted" && !deliverable) await store.release(claims, claims.generation, id).catch(() => undefined);
-    if (socket.data.closed) return;
-    if (claimed !== "failed") return answer(claimed !== "refused" && deliverable);
-    if (socket.data.writes) return sendFrame(socket, { type: "claimed", id, granted: false, retryable: true });
-    failedStore(socket);
+  const release = (person: Person, generation: number, id: string) => {
+    const key = eventKey(person, id);
+    return store.release(person, generation, id).then(
+      () => (unreleased.delete(key), true),
+      () => (unreleased.set(key, generation), false),
+    );
   };
 
   const claim = (socket: HubSocket, claims: CredentialClaims, id: string) => {
-    if (socket.data.claiming) return sendFrame(socket, { type: "claimed", id, granted: false });
+    if (socket.data.claiming || !routes.isActive(claims, socket)) return sendFrame(socket, { type: "claimed", id, granted: false });
     socket.data.claiming = true;
-    const key = JSON.stringify([claims.team, claims.user, id]);
-    const settled: Promise<void> = (claimsInFlight.get(key) ?? Promise.resolve())
-      .then(() => settleClaim(socket, claims, id))
-      .finally(() => {
-        socket.data.claiming = false;
-        if (claimsInFlight.get(key) === settled) claimsInFlight.delete(key);
-      });
+    const key = eventKey(claims, id);
+    let replied = false;
+    const reply = (result: "granted" | "refused" | "failed") => {
+      replied = true;
+      socket.data.claiming = false;
+      if (socket.data.closed) return;
+      if (result !== "failed") return sendFrame(socket, { type: "claimed", id, granted: result === "granted" });
+      if (socket.data.writes) return sendFrame(socket, { type: "claimed", id, granted: false, retryable: true });
+      failedStore(socket);
+    };
+    const outcome = (claimsInFlight.get(key) ?? Promise.resolve()).then(async () => {
+      if (replied) return false;
+      const earlier = unreleased.get(key);
+      if (earlier !== undefined && !(await release(claims, earlier, id))) throw new Error("an earlier mark of this event is still stored");
+      const claimed = await store.claim(claims, claims.generation, id, placeDeliveredTo(claims, id));
+      const granted = claimed !== "refused" && !replied && !socket.data.closed && routes.isActive(claims, socket);
+      if (claimed === "inserted" && !granted) await release(claims, claims.generation, id);
+      return granted;
+    });
+    const settled = outcome.catch(() => undefined);
     claimsInFlight.set(key, settled);
+    void settled.then(() => claimsInFlight.get(key) === settled && claimsInFlight.delete(key));
+    store.answered(outcome).then(
+      (granted) => reply(granted ? "granted" : "refused"),
+      () => reply("failed"),
+    );
   };
 
   const proof = (socket: HubSocket, stage: Extract<Stage, { name: "challenged" }>, signature: string) => {

@@ -66,7 +66,7 @@ export async function startRouter(options: RouterOptions & { hostname?: string; 
     events.sweep();
     counts.writeFinishedHours();
   });
-  const stopSweepingMarks = options.every(markSweepIntervalMs, () => void store.sweep().catch(() => undefined));
+  const stopSweepingMarks = options.every(markSweepIntervalMs, () => void store.sweep());
   let stopped = false;
   return {
     url: server.url,

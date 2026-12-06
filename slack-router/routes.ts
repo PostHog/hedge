@@ -12,6 +12,7 @@ type Outstanding = { id: string; text: string; bytes: number; receivedAt: number
 type Route = { generation: number; socket?: FrameSocket; disconnectedAt: number; buffer: Outstanding[] };
 
 const keyOf = ({ team, user }: Person) => JSON.stringify([team, user]);
+export const eventKey = ({ team, user }: Person, id: string) => JSON.stringify([team, user, id]);
 const bytesOf = (buffer: Outstanding[]) => buffer.reduce((sum, outstanding) => sum + outstanding.bytes, 0);
 
 export function createRoutes(now: () => number, counts: Counts, highestStoredGeneration: number) {
@@ -24,6 +25,13 @@ export function createRoutes(now: () => number, counts: Counts, highestStoredGen
     const fresh = route.buffer.filter(isFresh);
     counts.add("expired", route.buffer.length - fresh.length);
     route.buffer = fresh;
+  };
+
+  const routeOf = (person: Person) => {
+    const key = keyOf(person);
+    const route = routes.get(key) ?? { generation: 0, disconnectedAt: Number.NEGATIVE_INFINITY, buffer: [] };
+    routes.set(key, route);
+    return route;
   };
 
   const raise = (route: Route, generation: number) => {
@@ -40,13 +48,11 @@ export function createRoutes(now: () => number, counts: Counts, highestStoredGen
 
   return {
     attach(person: Person, generation: number, socket: FrameSocket, greet: () => void): "attached" | "superseded" {
-      const key = keyOf(person);
-      const route = routes.get(key) ?? { generation, disconnectedAt: now(), buffer: [] };
+      const route = routeOf(person);
       if (generation < route.generation) return "superseded";
       raise(route, generation);
       const previous = route.socket;
       route.socket = socket;
-      routes.set(key, route);
       if (previous && previous !== socket) previous.close(4000, "replaced");
       greet();
       dropExpired(route);
@@ -58,10 +64,7 @@ export function createRoutes(now: () => number, counts: Counts, highestStoredGen
       return "attached";
     },
     raise(person: Person, generation: number) {
-      const key = keyOf(person);
-      const route = routes.get(key) ?? { generation, disconnectedAt: now(), buffer: [] };
-      routes.set(key, route);
-      raise(route, generation);
+      raise(routeOf(person), generation);
     },
     nextGeneration() {
       highestGeneration = Math.max(now(), highestGeneration + 1);

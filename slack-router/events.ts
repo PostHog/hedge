@@ -1,5 +1,5 @@
 import type { Counts } from "./counts.ts";
-import type { createRoutes, Person } from "./routes.ts";
+import { eventKey, type createRoutes, type Person } from "./routes.ts";
 import { isSignedBySlack } from "./slack-signature.ts";
 import type { MarkPlace } from "./store.ts";
 
@@ -12,7 +12,6 @@ type Delivered = MarkPlace & { receivedAt: number };
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const isText = (value: unknown): value is string => typeof value === "string" && value !== "";
-const deliveryKey = (person: Person, id: string) => JSON.stringify([person.team, person.user, id]);
 const isFromWorkspace = (team: string, event: Record<string, unknown>) => [event.team, event.user_team].every((actorTeam) => actorTeam === undefined || actorTeam === team);
 
 function placeOf(event: Record<string, unknown>): MarkPlace | undefined {
@@ -59,7 +58,7 @@ export function createSlackEvents({ signingSecret, team: allowedTeam, now, count
     if (!routedTypes.has(event.type) || !isText(event.user)) return;
     const place = placeOf(event);
     const kept = routes.deliver(event.user, { type: "event", id, team, event });
-    if (kept && place) delivered.set(deliveryKey({ team, user: event.user }, id), { ...place, receivedAt: now() });
+    if (kept && place) delivered.set(eventKey({ team, user: event.user }, id), { ...place, receivedAt: now() });
   };
 
   return {
@@ -75,7 +74,7 @@ export function createSlackEvents({ signingSecret, team: allowedTeam, now, count
     },
     placeDeliveredTo(person: Person, id: string): MarkPlace | undefined {
       forgetOld();
-      const entry = delivered.get(deliveryKey(person, id));
+      const entry = delivered.get(eventKey(person, id));
       return entry && { channel: entry.channel, ts: entry.ts, threadTs: entry.threadTs };
     },
     sweep: forgetOld,
