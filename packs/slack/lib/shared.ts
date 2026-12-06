@@ -2,7 +2,7 @@ import { ackEmoji, confirmed, markOf, type Marked, type Paired } from "./marker.
 import type { SlackApi } from "./slack.ts";
 import { admitTrigger, handleTrigger, keyOf, recordOnce, retryPending, syncFollowed, type Owner, type Trigger, type TriggerDeps } from "./trigger.ts";
 
-export type Admission = { outcome: "accepted"; work: Promise<void> } | { outcome: "ignored" | "rejected" | "duplicate" | "unclaimed" };
+export type Admission = { outcome: "accepted"; work: Promise<void> } | { outcome: "ignored" | "rejected" | "duplicate" };
 export type ShadowAdmission = { outcome: "accepted" | "ignored" | "rejected" | "duplicate" };
 type ShadowDeps = Pick<TriggerDeps, "owner" | "statePath" | "now" | "log" | "slack"> & { botId: string; captures: boolean };
 
@@ -22,10 +22,13 @@ export function sharedSource({ paired, ...deps }: TriggerDeps & { paired: Paired
     async admit(event: Record<string, unknown>, claim: () => Promise<boolean>): Promise<Admission> {
       const found = markOf(event, trigger.owner, paired, trigger.now());
       if (!found) return { outcome: "ignored" };
-      const shown = await confirmed(found, trigger.owner, paired, trigger.slack, true);
-      if (!shown) return trigger.log(`${found.channel}:${found.ts}: starts nothing: Slack does not show the owner's ${markName(found)} there, or shows the owner's :${ackEmoji}: from an earlier start`), { outcome: "rejected" };
-      if (!(await claim())) return trigger.log(`${found.channel}:${found.ts}: starts nothing: the router handed this mark to another connection`), { outcome: "unclaimed" };
-      const marked = { ...shown, ...found };
+      const at = `${found.channel}:${found.ts}`;
+      const shown = await confirmed(found, trigger.owner, paired, trigger.slack);
+      if (!shown) return trigger.log(`${at}: starts nothing: Slack does not show the owner's ${markName(found)} there`), { outcome: "rejected" };
+      const { acked, ...kept } = shown;
+      if (acked && kept.kind !== "capture") return trigger.log(`${at}: starts nothing: Slack shows the owner's :${ackEmoji}: from an earlier start there`), { outcome: "rejected" };
+      if (!(await claim())) return trigger.log(`${at}: starts nothing: the router did not confirm that this connection holds the mark`), { outcome: "rejected" };
+      const marked = { ...kept, ...found };
       if (!admitTrigger(marked, trigger)) return { outcome: "duplicate" };
       return { outcome: "accepted", work: handleTrigger(marked, trigger) };
     },

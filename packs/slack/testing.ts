@@ -1,4 +1,3 @@
-import { sharedUserScopes } from "../../slack-router/scopes.ts";
 export type Message = { user: string; ts: string; text: string; edited?: { user: string; ts: string }; files?: Array<{ id: string; title?: string; filetype?: string; permalink?: string }>; reactions?: Array<{ name: string; users: string[] }> };
 type Envelope = Record<string, unknown>;
 
@@ -10,7 +9,6 @@ export function startSlackStub(thread: Message[], ownerId: string, appTokens?: S
   const stalled = new Map<string, Promise<void>>();
   const held = new Map<string, Promise<void>>();
   const acked: string[] = [];
-  const scopes = [...sharedUserScopes];
   const sockets: Array<{ send(text: string): void; close(): void }> = [];
   const waiters: Array<{ until: () => boolean; resolve: () => void }> = [];
   const settle = () => waiters.splice(0).forEach((waiter) => (waiter.until() ? waiter.resolve() : waiters.push(waiter)));
@@ -34,7 +32,7 @@ export function startSlackStub(thread: Message[], ownerId: string, appTokens?: S
           const token = request.headers.get("authorization")?.replace(/^Bearer /, "") ?? "";
           return Response.json(!appTokens || appTokens.has(token) ? { ok: true, url: `ws://127.0.0.1:${server.port}/socket` } : { ok: false, error: "invalid_auth" });
         }
-        if (method === "auth.test") return Response.json({ ok: true, user_id: ownerId, team_id: team }, { headers: { "x-oauth-scopes": scopes.join(",") } });
+        if (method === "auth.test") return Response.json({ ok: true, user_id: ownerId, team_id: team }, { headers: { "x-oauth-scopes": "reactions:read" } });
         if ((method === "reactions.get" || method === "conversations.replies" || method.startsWith("reactions.")) && args.channel !== "C1") return Response.json({ ok: false, error: "channel_not_found" });
         if (method === "reactions.get") {
           const message = thread.find((candidate) => candidate.ts === args.timestamp);
@@ -87,7 +85,6 @@ export function startSlackStub(thread: Message[], ownerId: string, appTokens?: S
   });
   let id = 0;
   return {
-    scopes,
     base: `http://127.0.0.1:${server.port}/api`,
     calls,
     acked,

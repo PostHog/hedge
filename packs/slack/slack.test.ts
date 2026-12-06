@@ -345,7 +345,7 @@ describe("saving to the context library", () => {
   const sends = (ran: ReturnType<typeof processes>) => ran.calls.filter((call) => call.argv.at(-1) === captureScript).map((call) => JSON.parse(call.input!)).filter((input) => "note" in input);
   const reactionCalls = (slack: ReturnType<typeof slackStub>) => slack.calls.filter((call) => call.method.startsWith("reactions.")).map((call) => `${call.method} ${call.args.timestamp} ${call.args.name}`);
 
-  test("the owner's :brain: hands the whole thread and its canvases to the context library, shows :eyes: while it runs, then clears both and says where the note went", async () => {
+  test("the owner's :brain: hands the whole thread and its canvases to the context library, shows :hourglass_flowing_sand: while it runs, so a launch's :eyes: means only a start, then clears both and says where the note went", async () => {
     const { slack, ran, end } = await listening(() => ({ code: 0, stdout: `${JSON.stringify(captured)}\n` }));
     slack.send({ type: "reaction_added", user: "U0OTHER", reaction: "brain", item: { type: "message", channel: "C1", ts: "200.2" } });
     slack.send({ type: "reaction_added", user: ownerId, reaction: "brain::skin-tone-3", item: { type: "message", channel: "C1", ts: "200.2" } });
@@ -358,7 +358,7 @@ describe("saving to the context library", () => {
       startedAt: "1970-01-01T00:03:20.100Z",
     }]);
     expect(sends(ran)).toEqual([{ note: { title: captured.title, url: captured.url, text: captured.text }, sentBefore: [] }]);
-    expect(reactionCalls(slack)).toEqual(["reactions.add 200.2 eyes", "reactions.remove 200.2 eyes", "reactions.remove 200.2 brain"]);
+    expect(reactionCalls(slack)).toEqual(["reactions.add 200.2 hourglass_flowing_sand", "reactions.remove 200.2 hourglass_flowing_sand", "reactions.remove 200.2 brain"]);
     const told = slack.method("chat.postEphemeral")[0]!.args;
     expect(told).toMatchObject({ channel: "C1", user: ownerId, thread_ts: "200.1" });
     expect(told.text).toBe(`:brain: Added <${captured.url}|Sprint &lt;planning&gt;> in your context library (\`${captured.path}\`). It updates as the thread gets replies.\nNo open thread needed it.`);
@@ -404,7 +404,7 @@ describe("saving to the context library", () => {
     const brain = await brainWith({ packs: ["memory", "slack"] });
     await brain.done(() => brain.slack.method("chat.postEphemeral").length === 1);
     expect(brain.slack.method("chat.postEphemeral")[0]!.args.text).toStartWith(`:brain: Added <${join(brain.home, "dev/library/notes/sprint-planning.md")}|Sprint planning> in your context library`);
-    expect(reactionCalls(brain.slack)).toEqual(["reactions.add 200.1 eyes", "reactions.remove 200.1 eyes", "reactions.remove 200.1 brain"]);
+    expect(reactionCalls(brain.slack)).toEqual(["reactions.add 200.1 hourglass_flowing_sand", "reactions.remove 200.1 hourglass_flowing_sand", "reactions.remove 200.1 brain"]);
     expect(await brain.notes("notes/sprint-planning.md")).toBe(brain.note.trimEnd());
   });
 
@@ -430,7 +430,7 @@ describe("saving to the context library", () => {
       ":brain: Could not save this to your context library: the push to main kept failing; nothing was saved. React again to retry.",
       `:brain: Updated <${captured.url}|Sprint &lt;planning&gt;> in your context library (\`${captured.path}\`). It updates as the thread gets replies.\nNo open thread needed it.`,
     ]);
-    expect(reactionCalls(slack)).toEqual(["reactions.add 200.1 eyes", "reactions.remove 200.1 eyes", "reactions.add 200.1 eyes", "reactions.remove 200.1 eyes", "reactions.remove 200.1 brain"]);
+    expect(reactionCalls(slack)).toEqual(["reactions.add 200.1 hourglass_flowing_sand", "reactions.remove 200.1 hourglass_flowing_sand", "reactions.add 200.1 hourglass_flowing_sand", "reactions.remove 200.1 hourglass_flowing_sand", "reactions.remove 200.1 brain"]);
     expect(ran.calls.some((call) => call.argv.at(-1) !== captureScript && call.argv[0] !== "git")).toBe(false);
   });
 
@@ -1059,7 +1059,7 @@ describe("hedge slack-trigger manifest, check, and launch", () => {
       ...own,
       display_information: { name: "Hedge", description: "Passes your Slack reactions and mentions to your own Hedge hub." },
       features: { bot_user: { display_name: "Hedge", always_online: false } },
-      oauth_config: { ...own.oauth_config, scopes: { ...own.oauth_config.scopes, user: own.oauth_config.scopes.user.filter((scope) => !["chat:write", "reactions:write"].includes(scope)) }, redirect_urls: ["https://router.example/slack/oauth/callback"] },
+      oauth_config: { ...own.oauth_config, scopes: { ...own.oauth_config.scopes, user: ["reactions:read"] }, redirect_urls: ["https://router.example/slack/oauth/callback"] },
       settings: {
         ...own.settings,
         event_subscriptions: { request_url: "https://router.example/slack/events", bot_events: own.settings.event_subscriptions.bot_events, user_events: ["reaction_added"] },
@@ -1379,6 +1379,17 @@ describe("the switch from the own app to the shared source", () => {
 
     expect([whileQueued, afterStart]).toEqual(["duplicate", "duplicate"]);
     expect(t3.threads.map((thread) => thread.title)).toEqual(["Slack: why?"]);
+  });
+
+  test("after the shared source started a mark, the own app's Socket Mode copy of it starts nothing once the hub is back in off", async () => {
+    const { t3, slack, listenIn, admit } = await cutover([{ user: ownerId, ts: "400.2", text: "the deploy is stuck", reactions: [{ name: "t3code", users: [ownerId] }] }]);
+    const shared = await admit(reaction("t3code", "400.2"));
+    let ownCopy = "";
+    const printed = await listenIn("off", 100, () => (ownCopy = slack.send(reaction("t3code", "400.2"))), () => slack.acked.includes(ownCopy));
+
+    expect(shared).toBe("accepted");
+    expect(t3.threads.map((thread) => thread.title)).toEqual(["Slack: the deploy is stuck"]);
+    expect(printed.filter((line) => line.includes(": started "))).toEqual([]);
   });
 
   test("still captures a message whose task the own app queued or started over Socket Mode before the switch", async () => {

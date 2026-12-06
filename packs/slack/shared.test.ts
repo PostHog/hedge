@@ -376,17 +376,6 @@ describe("the shared source takes the kind of work from what Slack shows", () =>
     expect((await source.admit(reaction(ownerId, "t3code", "200.1"), granted)).outcome).toBe("rejected");
   });
 
-  test("after the shared source started a mark, the own app's copy of the same mark, after a switch back to off, starts nothing", async () => {
-    const { source, admit, launched } = await rig(thread());
-    const shared = await admit(reaction(ownerId, "t3code", "200.2"));
-    const own = triggerOf(reaction(ownerId, "t3code", "200.2"), source.trigger.owner)!;
-
-    await handleTrigger(own, { ...source.trigger, paired: undefined });
-
-    expect([shared, own.kind]).toEqual(["accepted", "reaction"]);
-    expect(launched()).toHaveLength(1);
-  });
-
   test("the same mark delivered twice starts nothing new, because Slack shows the owner's :eyes: from the start, while a capture and a task on one message each run once", async () => {
     const { admit, launched, captured } = await rig(thread());
 
@@ -822,7 +811,7 @@ describe("a retry of shared work", () => {
     const again = await admit({ ...reaction(ownerId, "t3code", "300.1"), event_ts: "900.3" });
 
     expect([first, replayed, again]).toEqual(["accepted", "rejected", "accepted"]);
-    expect(logged).toContainEqual("C1:300.1: starts nothing: Slack does not show the owner's :t3code: there, or shows the owner's :eyes: from an earlier start");
+    expect(logged).toContainEqual("C1:300.1: starts nothing: Slack shows the owner's :eyes: from an earlier start there");
     expect([launched().length, t3.threads.length]).toEqual([2, 2]);
   });
 

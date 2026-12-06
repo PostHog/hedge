@@ -38,7 +38,7 @@ async function listeningLine(container: string) {
   return text.split("\n")[0] ?? "";
 }
 
-const runtimeModules = ["counts.ts", "credential.ts", "events.ts", "hub-connection.ts", "main.ts", "pairing.ts", "router.ts", "routes.ts", "seal.ts", "slack-signature.ts", "source-limit.ts", "wire.ts", "words.ts"];
+const runtimeModules = ["counts.ts", "credential.ts", "events.ts", "hub-connection.ts", "main.ts", "pairing.ts", "router.ts", "routes.ts", "scopes.ts", "seal.ts", "slack-signature.ts", "source-limit.ts", "wire.ts", "words.ts"];
 
 const environment = Object.keys(settings).flatMap((name) => ["--env", name]);
 const container = await docker("run", "--detach", "--publish", "127.0.0.1::8080", ...environment, image);

@@ -52,7 +52,7 @@ describe("setup registers a hub", () => {
     const link = new URL(registered.signInUrl);
     expect(`${link.origin}${link.pathname}`).toBe("https://slack.com/oauth/v2/authorize");
     expect(link.searchParams.get("client_id")).toBe("1234.5678");
-    expect(link.searchParams.get("user_scope")).toBe("reactions:read,users:read");
+    expect(link.searchParams.get("user_scope")).toBe("reactions:read");
     expect(link.searchParams.get("redirect_uri")).toBe("https://router.example/slack/oauth/callback");
     expect(link.searchParams.get("team")).toBe(person.team);
     expect(registered.expiresAt).toBe("2026-12-05T10:10:00.000Z");
@@ -97,7 +97,7 @@ describe("the Slack callback", () => {
       app_id: "A0000000001",
       team: { name: "Test team", id: person.team },
       enterprise: { name: "Test grid", id: "E0000000001" },
-      authed_user: { id: person.user, scope: "reactions:read,users:read", access_token: userToken, token_type: "user" },
+      authed_user: { id: person.user, scope: "reactions:read", access_token: userToken, token_type: "user" },
     };
     const { hub, state } = await registeredHub(one);
     one.slackApi.answerNext(200, documented);
@@ -540,9 +540,9 @@ describe("the exchange with Slack", () => {
   });
 
   for (const [name, scopes] of [
-    ["an extra scope", ["reactions:read", "users:read", "files:read"]],
-    ["a scope swapped for another", ["reactions:read", "files:read"]],
-    ["a missing scope", ["reactions:read"]],
+    ["an extra scope", ["reactions:read", "files:read"]],
+    ["a scope swapped for another", ["files:read"]],
+    ["a missing scope", []],
   ] as const) {
     test(`a grant with ${name} is refused, shows no words, and ends the registration`, async () => {
       const one = router();
@@ -556,9 +556,8 @@ describe("the exchange with Slack", () => {
     });
   }
 
-  test("a grant whose scope is missing is refused, even by a router that asks for an empty scope", async () => {
-    const one = startTestRouter({ userScopes: [""] });
-    started.push(one);
+  test("a grant whose scope is missing is refused", async () => {
+    const one = router();
     const { hub, state } = await registeredHub(one);
     one.slackApi.answerNext(200, { ok: true, team: { id: person.team }, authed_user: { id: person.user, access_token: "xoxp-no-scope", token_type: "user" } });
     const page = await callback(one, { code: "any", state });

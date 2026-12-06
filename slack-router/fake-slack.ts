@@ -1,4 +1,5 @@
 import { createHmac } from "node:crypto";
+import { sharedUserScopes } from "./scopes.ts";
 
 export type SlackClock = { now: () => number };
 
@@ -53,7 +54,7 @@ export function appMention(team: string, user: string) {
 export type SlackApp = { clientId: string; clientSecret: string; redirectUri: string };
 type Grant = { team: string; user: string; scopes: string[]; tokenParts: [string, string] };
 
-export const grantedScopes = ["reactions:read", "users:read"];
+export const grantedScopes = sharedUserScopes;
 
 export function startFakeSlackApi(app: SlackApp) {
   const grants = new Map<string, Grant>();

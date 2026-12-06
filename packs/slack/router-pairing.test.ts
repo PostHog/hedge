@@ -35,10 +35,11 @@ function routerUnderTest() {
   return router;
 }
 
-function slackFor(answers: (token: string) => Record<string, unknown>, scopes: string | null = sharedUserScopes.join(",")) {
+function slackFor(answers: (token: string) => Record<string, unknown>, scopes: string | null = sharedUserScopes.join(","), busyFirst = 0) {
   const server = Bun.serve({
     port: 0,
     fetch(request) {
+      if (busyFirst-- > 0) return new Response(null, { status: 429, headers: { "retry-after": "30" } });
       const method = new URL(request.url).pathname.replace(/^\/api\//, "");
       const token = request.headers.get("authorization")?.replace(/^Bearer /, "") ?? "";
       return Response.json(method === "auth.test" ? answers(token) : { ok: false, error: "unknown_method" }, { headers: scopes === null ? {} : { "x-oauth-scopes": scopes } });
@@ -80,7 +81,7 @@ const neverAsked = async (): Promise<string> => {
 
 const challenge = () => JSON.stringify({ type: "challenge", nonce: toBase64Url(crypto.getRandomValues(new Uint8Array(32))) });
 const registered = (signInUrl: string) => JSON.stringify({ type: "registered", signInUrl, expiresAt: "2026-12-05T10:10:00.000Z" });
-const slackLink = "https://slack.com/oauth/v2/authorize?client_id=1234.5678&state=abc";
+const slackLink = "https://slack.com/oauth/v2/authorize?client_id=1234.5678&user_scope=reactions:read&state=abc";
 
 function keyboardAtPrompt(atPrompt: () => void) {
   const rawModes: boolean[] = [];
@@ -125,6 +126,7 @@ describe("hedge slack-trigger pair", () => {
     const saved = JSON.parse(readFileSync(sharedSecretPath(home), "utf8"));
     expect(saved.router).toBe(router.router.url.origin);
     expect(saved.userToken).toBe(token);
+    expect(saved.scopes).toEqual(["reactions:read"]);
     expect(existsSync(join(home, ".config/hedge/secrets/slack/app"))).toBe(false);
     expect(printed.join("\n")).not.toContain(token);
     const hub = await TestHub.connect(new URL(saved.router), await savedKeys(saved));
@@ -231,7 +233,7 @@ describe("hedge slack-trigger pair", () => {
   });
 
   test.each([
-    ["can also post and react", `${sharedUserScopes.join(",")},chat:write,reactions:write`, "Slack lets the shared app also use chat:write, reactions:write as you."],
+    ["can also post and react", "reactions:read,chat:write,reactions:write", "Slack lets the shared app also use chat:write, reactions:write as you."],
     ["does not say what it may do", null, "Slack did not say what the shared app may do as you."],
   ])("saves nothing when the shared app's token %s, because a router that can write as the owner could fake their marks", async (_, scopes, why) => {
     const router = routerUnderTest();
@@ -467,6 +469,40 @@ describe("hedge slack-trigger pair", () => {
     expect(printed.join("\n")).not.toContain("evil.example");
     expect(printed.at(-1)).toBe("The router sent a sign-in link that is not Slack's. Nothing was saved. Run hedge slack-trigger pair again.");
     expect(existsSync(sharedSecretPath(home))).toBe(false);
+  });
+
+  test("refuses a sign-in link that asks Slack for more than reading the owner's reactions before it shows the link, and saves nothing", async () => {
+    const slack = slackFor(() => ({ ok: false, error: "invalid_auth" }));
+    const home = temp.make("home-");
+    const printed: string[] = [];
+    const asking = "https://slack.com/oauth/v2/authorize?client_id=1234.5678&user_scope=reactions:read,chat:write&state=abc";
+    const code = await slackTrigger(["pair"], pairDeps(home, scriptedRouter([challenge(), registered(asking)]), slack.base, { print: (line) => printed.push(line), readSecret: neverAsked }));
+
+    expect(code).toBe(1);
+    expect(printed.join("\n")).not.toContain("https://slack.com/oauth");
+    expect(printed.at(-1)).toBe("The router asks Slack to let the shared app use reactions:read, chat:write as you. Hedge pairs only with a shared app that just reads your reactions: have the router updated first. Nothing was saved. Run hedge slack-trigger pair again.");
+    expect(existsSync(sharedSecretPath(home))).toBe(false);
+  });
+
+  test("waits out Slack's rate limit on the token check and pairs, instead of asking for the sign-in again", async () => {
+    const router = routerUnderTest();
+    let token = "";
+    const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }), sharedUserScopes.join(","), 1);
+    const home = temp.make("home-");
+    const printed: string[] = [];
+    const waited: number[] = [];
+    const code = await slackTrigger(["pair"], pairDeps(home, router, slack.base, {
+      print: (line) => printed.push(line),
+      sleep: async (ms) => void waited.push(ms),
+      readSecret: async () => {
+        const signedIn = await signIn(router, printed);
+        token = signedIn.token;
+        return signedIn.code;
+      },
+    }));
+
+    expect([code, waited]).toEqual([0, [30_000]]);
+    expect(JSON.parse(readFileSync(sharedSecretPath(home), "utf8")).scopes).toEqual(["reactions:read"]);
   });
 
   test("refuses a pairing whose team or person is not a Slack ID, prints none of it, and saves nothing", async () => {

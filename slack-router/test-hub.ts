@@ -1,5 +1,5 @@
 import { credentialClaims, fingerprintOf, issueCredential } from "./credential.ts";
-import { fakeSlack, grantedScopes, startFakeSlackApi } from "./fake-slack.ts";
+import { fakeSlack, startFakeSlackApi } from "./fake-slack.ts";
 import { startRouter } from "./router.ts";
 import { openToken } from "./seal.ts";
 import type { LimitPerMinute } from "./source-limit.ts";
@@ -152,16 +152,16 @@ export function testClock(start: number) {
   return clock;
 }
 
-type TestRouterSettings = { start?: number; signingSecret?: string; log?: (line: string) => unknown; userScopes?: string[]; clientAddressHeader?: string; limitPerMinute?: LimitPerMinute };
+type TestRouterSettings = { start?: number; signingSecret?: string; log?: (line: string) => unknown; clientAddressHeader?: string; limitPerMinute?: LimitPerMinute };
 
-export function startTestRouter({ start = Date.parse("2026-12-05T10:00:00Z"), signingSecret = ["test", "signing", "secret"].join("-"), log, userScopes = grantedScopes, clientAddressHeader, limitPerMinute = { hub: 10_000, callback: 10_000, sources: 10_000 } }: TestRouterSettings = {}) {
+export function startTestRouter({ start = Date.parse("2026-12-05T10:00:00Z"), signingSecret = ["test", "signing", "secret"].join("-"), log, clientAddressHeader, limitPerMinute = { hub: 10_000, callback: 10_000, sources: 10_000 } }: TestRouterSettings = {}) {
   const clock = testClock(start);
   const logs: string[] = [];
   const credentialKey = ["test", "credential", "key", "of", "enough", "length"].join("-");
   const app = { clientId: "1234.5678", clientSecret: ["test", "client", "secret"].join("-"), redirectUri: "https://router.example/slack/oauth/callback" };
   const slackApi = startFakeSlackApi(app);
   const allow = { team: "T0000000001", users: ["U0000000001", "U0000000002"] };
-  const slackApp = { ...app, userScopes, apiBase: slackApi.apiBase.href };
+  const slackApp = { ...app, apiBase: slackApi.apiBase.href };
   const router = startRouter({ signingSecret, credentialKey, slackApp, allow, now: clock.now, monotonic: clock.monotonic, every: clock.every, log: log ?? ((line) => void logs.push(line)), clientAddressHeader, limitPerMinute });
   const stop = () => {
     router.stop();

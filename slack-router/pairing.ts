@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { Counts, SignInOutcome } from "./counts.ts";
 import { credentialClaims, fingerprintOf, issueCredential } from "./credential.ts";
+import { sharedUserScopes } from "./scopes.ts";
 import { sealToken } from "./seal.ts";
 import { sendFrame, toBase64Url, type FrameSocket, type HubRegistration, type SealedToken } from "./wire.ts";
 import { isSameCode, pairingCode } from "./words.ts";
@@ -10,7 +11,7 @@ const pendingLimit = 100;
 const codeTries = 5;
 const exchangeTimeoutMs = 8_000;
 
-export type SlackAppConfig = { clientId: string; clientSecret: string; redirectUri: string; userScopes: string[]; apiBase?: string };
+export type SlackAppConfig = { clientId: string; clientSecret: string; redirectUri: string; apiBase?: string };
 export type Allowlist = { team: string; users: string[] };
 
 type SignedIn = { team: string; user: string; token: SealedToken; code: string[] };
@@ -101,7 +102,7 @@ export function createPairing({ slackApp, allow, credentialKey, now, after, coun
     if (grant === "slow") return refused("slackSlow", 504, "Slack took too long to answer. Run hedge slack-trigger pair again.");
     if (!grant) return refused("slackUnconfirmed", 502, "Slack did not confirm the sign-in. Run hedge slack-trigger pair again.");
     if (!isAllowed(allow, grant)) return refused("notAllowed", 403, "This Slack account may not use this app yet. Sign in with an account that may use it, and run hedge slack-trigger pair again.");
-    if (typeof grant.scopes !== "string" || !isSameScopeSet(grant.scopes, slackApp.userScopes)) return refused("otherScopes", 403, "Slack granted this app other permissions than it asks for. Remove the app from your Slack account's apps, then run hedge slack-trigger pair again.");
+    if (typeof grant.scopes !== "string" || !isSameScopeSet(grant.scopes, sharedUserScopes)) return refused("otherScopes", 403, "Slack granted this app other permissions than it asks for. Remove the app from your Slack account's apps, then run hedge slack-trigger pair again.");
     const token = await sealToken(registration.encryptionKey, grant.token).catch(() => undefined);
     if (!token) return refused("unsealable", 400, "hedge slack-trigger pair sent a key the router cannot seal to. Run hedge slack-trigger pair again.");
     return { team: grant.team, user: grant.user, token, code: pairingCode() };
@@ -118,7 +119,7 @@ export function createPairing({ slackApp, allow, credentialKey, now, after, coun
       const expiresAt = now() + registrationMs;
       registrations.set(state, { ...hub, socket, expiresAt, triesLeft: codeTries });
       const signInUrl = new URL("https://slack.com/oauth/v2/authorize");
-      signInUrl.search = new URLSearchParams({ client_id: slackApp.clientId, user_scope: slackApp.userScopes.join(","), redirect_uri: slackApp.redirectUri, state, team: allow.team }).toString();
+      signInUrl.search = new URLSearchParams({ client_id: slackApp.clientId, user_scope: sharedUserScopes.join(","), redirect_uri: slackApp.redirectUri, state, team: allow.team }).toString();
       sendFrame(socket, { type: "registered", signInUrl: signInUrl.href, expiresAt: new Date(expiresAt).toISOString() });
       return state;
     },

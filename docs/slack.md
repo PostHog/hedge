@@ -249,12 +249,14 @@ own app.
    ends when the sign-in's time runs out, and never before the link's 10
    minutes.
 
-The router seals your Slack user token to a key that only this hub holds.
-Hedge opens it, checks with Slack that it belongs to the person and workspace
-the router named and that it can only read, and only then saves it. A token
-that can post or react as you could fake your marks, so Hedge saves none: then
-remove the app from your Slack apps, and ask the router's operator to update
-the router. It saves the token, the hub's
+Before it shows the link, Hedge checks that the link asks Slack only to let
+the shared app read your reactions (`reactions:read`). The router seals your
+Slack user token to a key that only this hub holds. Hedge opens it, checks
+with Slack that it belongs to the person and workspace the router named and
+that it can do no more than read your reactions, and only then saves it. A
+token that can post or react as you could fake your marks, so Hedge saves
+none: then remove the app from your Slack apps, and ask the router's operator
+to update the router. It saves the token, the scopes Slack named, the hub's
 credential for the router, and the hub's signing key in
 `~/.config/hedge/secrets/slack/shared`, readable only by you, apart from your
 own app's tokens. When a check fails, or you stop, it saves nothing.
@@ -340,12 +342,19 @@ or capture emoji, and your message that mentions the shared app. A message
 with the trigger emoji in its text does not count.
 
 For each mark, the trigger checks in Slack with your own app's token that you
-made it. The shared app can only read: a router that could post or react as
-you could fake your marks, so `hedge slack-trigger pair` refuses a shared app
-that can write. A mark starts nothing when Slack shows your `:eyes:` on the
+made it. The shared app can only read your reactions: a router that could
+post or react as you could fake your marks, so `hedge slack-trigger pair`
+refuses a shared app that can do more. `on` takes no marks from a pairing
+that Hedge saved before it checked this: remove the shared app from your
+Slack apps, then run `hedge slack-trigger pair` again.
+
+A mark of a task starts nothing when Slack shows your `:eyes:` on the
 message: the trigger puts it there when a thread starts, so the router cannot
-start an old task again. To start a thread from that message again, remove
-your `:eyes:` and mark it again.
+start an old task again. A capture shows `:hourglass_flowing_sand:` while it
+runs, not `:eyes:`. To start a thread from that message again, remove your
+`:eyes:` and mark it again. The hub that started it remembers the start for
+31 days, so within that time it starts nothing from the message, also after
+you removed `:eyes:`.
 
 Then the trigger claims the mark from the router. The router grants the claim
 only to the hub that holds your route, and then passes that mark to no other

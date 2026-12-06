@@ -414,7 +414,7 @@ function scripted(onFrame: (frame: Record<string, any>, send: (frame: unknown) =
 async function scriptedPairing(home: string, router: string) {
   const keys = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
   const signingKey = toBase64Url(await crypto.subtle.exportKey("spki", keys.publicKey));
-  await secretStore(home, "slack").write("shared", JSON.stringify({ router, team: person.team, user: person.user, userToken: ["xoxp", "shared", "user"].join("-"), credential: "the-saved-credential", signingKey, signingPrivateKey: toBase64Url(await crypto.subtle.exportKey("pkcs8", keys.privateKey)) }));
+  await secretStore(home, "slack").write("shared", JSON.stringify({ router, team: person.team, user: person.user, userToken: ["xoxp", "shared", "user"].join("-"), credential: "the-saved-credential", signingKey, signingPrivateKey: toBase64Url(await crypto.subtle.exportKey("pkcs8", keys.privateKey)), scopes: ["reactions:read"] }));
   return signingKey;
 }
 
@@ -442,6 +442,8 @@ describe("the hub's connection to the router, on", () => {
 
     const ownCopy = slack.send({ type: "reaction_added", user: person.user, reaction: "t3code", item: { type: "message", channel: "C1", ts: "100.1" }, event_ts: "1700000000.000200" });
     await slack.until(() => slack.acked.includes(ownCopy));
+    await Bun.sleep(0);
+    expect(launched).toEqual([]);
     await router.slack.send(reaction("100.1"));
     await log.until(started);
     await slack.until(() => slack.method("chat.postEphemeral").length === 1);
@@ -454,6 +456,26 @@ describe("the hub's connection to the router, on", () => {
     expect(listening.filter((call) => call.token === `Bearer ${saved.userToken}`)).toEqual([]);
     expect([...new Set(listening.filter((call) => call.method !== "apps.connections.open").map((call) => call.token))]).toEqual([`Bearer ${ownApp.userToken}`]);
     expect(listening.map((call) => call.method)).toEqual(expect.arrayContaining(["reactions.get", "reactions.add", "chat.postEphemeral"]));
+  });
+
+  test.each([
+    ["saved before Hedge checked what the shared app may do", undefined],
+    ["whose token can also post", ["reactions:read", "chat:write"]],
+  ])("in on, a pairing %s connects to no router, says how to pair again, and starts nothing", async (_, scopes) => {
+    const { router, slack, home, saved } = await paired([{ user: person.user, ts: "100.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [person.user] }] }]);
+    await secretStore(home, "slack").write("shared", JSON.stringify({ ...saved, scopes }));
+    const log = watchedLog();
+    const { deps, stop, launched } = onDeps(home, router, slack.base, log);
+    const running = listen(deps);
+    await log.until((lines) => lines.some((line) => line.endsWith(" connected")));
+    stop.abort();
+    await running;
+
+    expect(log.lines.filter((line) => line.includes("shared")).map((line) => line.replace(/^\S+ /, ""))).toEqual([
+      "slack.sharedSource is on: the shared Slack app starts your threads, and this app only feeds the mention pager",
+      "slack.sharedSource is on, but Hedge did not check that the saved pairing's Slack token only reads: remove the shared app from your Slack apps, then run hedge slack-trigger pair on this hub, so the shared Slack app passes no marks to this hub",
+    ]);
+    expect(launched).toEqual([]);
   });
 
   test("when another pairing takes over while the hub checks a mark with Slack, only the new hub starts it", async () => {
@@ -471,16 +493,20 @@ describe("the hub's connection to the router, on", () => {
     await pairHome(newHome, router, slack.base, person);
     const newLog = watchedLog();
     const fresh = onDeps(newHome, router, slack.base, newLog);
+    const holdAck = slack.stall("reactions.add");
     const freshRunning = listen(fresh.deps);
     await newLog.until(started);
     release();
-    await oldLog.until((lines) => lines.some((line) => line.includes("another pairing")));
+    const refused = "C1:100.1: starts nothing: the router did not confirm that this connection holds the mark";
+    await oldLog.until((lines) => lines.some((line) => line.endsWith(refused)) && lines.some((line) => line.includes("another pairing")));
+    holdAck();
     old.stop.abort();
     await oldRunning;
     fresh.stop.abort();
     await freshRunning;
 
     expect([old.launched, fresh.launched.length]).toEqual([[], 1]);
+    expect(slack.method("reactions.add")).toHaveLength(1);
   });
 
   async function failedLaunch(home: string, router: ReturnType<typeof rig>["router"], slackBase: string) {
@@ -550,12 +576,12 @@ describe("the hub's connection to the router, on", () => {
     });
     thread.push({ user: "U0OTHER", ts: `${base + 60}.000200`, text: "moved to Friday" });
     const afterNine = [notes.length, followReads()];
-    const eleven = await serve(11);
+    const ten = await serve(10);
 
     expect(afterNine).toEqual([1, 0]);
     expect([notes.length, followReads()]).toEqual([2, 1]);
     expect(notes[1]).toContain("moved to Friday");
-    expect(eleven.lines.filter((line) => line.includes("updated notes/launch.md"))).toHaveLength(1);
+    expect(ten.lines.filter((line) => line.includes("updated notes/launch.md"))).toHaveLength(1);
   });
 
   test("a mark the router does not grant starts nothing and is acked; one Slack does not confirm is acked without a claim", async () => {
@@ -583,8 +609,8 @@ describe("the hub's connection to the router, on", () => {
     expect(router.heard.filter((frame) => frame.type === "claim" || frame.type === "ack").map((frame) => `${frame.type} ${frame.id}`)).toEqual(["claim Ev1", "ack Ev1", "ack Ev2"]);
     expect(launched).toEqual([]);
     expect(log.lines.map((line) => line.replace(/^\S+ /, "")).filter((line) => line.includes("starts nothing"))).toEqual([
-      "C1:100.1: starts nothing: the router handed this mark to another connection",
-      "C1:100.2: starts nothing: Slack does not show the owner's :t3code: there, or shows the owner's :eyes: from an earlier start",
+      "C1:100.1: starts nothing: the router did not confirm that this connection holds the mark",
+      "C1:100.2: starts nothing: Slack does not show the owner's :t3code: there",
     ]);
   });
 

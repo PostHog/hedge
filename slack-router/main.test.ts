@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { fakeSlack } from "./fake-slack.ts";
-import { sharedUserScopes } from "./scopes.ts";
 import { TestHub } from "./test-hub.ts";
 
 const signingSecret = ["test", "signing", "secret"].join("-");
@@ -114,13 +113,13 @@ describe("the start command", () => {
     expect([fromOne.includes(429), (await open("203.0.113.8")).status]).toEqual([true, 404]);
   });
 
-  test("trims each setting and list entry before the sign-in link uses it, which asks only for the read-only user scopes", async () => {
+  test("trims each setting and list entry before the sign-in link uses it, which asks only for reactions:read as the person", async () => {
     const url = await listening({ ...settings, SLACK_CLIENT_ID: " 1234.5678 ", HEDGE_ROUTER_ALLOWED_TEAM: " T0000000001\n" });
     const hub = await TestHub.connect(url);
     const registered = await hub.register("laptop");
     if (registered.type !== "registered") throw new Error(`expected registered, got ${JSON.stringify(registered)}`);
     const query = new URL(registered.signInUrl).searchParams;
-    expect([query.get("client_id"), query.get("user_scope"), query.get("team"), query.get("redirect_uri")]).toEqual(["1234.5678", sharedUserScopes.join(","), "T0000000001", settings.SLACK_REDIRECT_URI]);
+    expect([query.get("client_id"), query.get("user_scope"), query.get("team"), query.get("redirect_uri")]).toEqual(["1234.5678", "reactions:read", "T0000000001", settings.SLACK_REDIRECT_URI]);
     await hub.close();
   });
 });

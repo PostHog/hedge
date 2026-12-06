@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { optionalStringSetting } from "../../base/lib/settings.ts";
 import { fromBase64Url } from "../../../slack-router/wire.ts";
 import type { Secrets } from "../../../src/sdk/index.ts";
+import { sharedUserScopes } from "../../../slack-router/scopes.ts";
 import { isCredentialFor, routerAddress } from "./router-client.ts";
 import { followRouter, type RouterPairing } from "./router-source.ts";
 import { shadowSource, sharedSource } from "./shared.ts";
@@ -11,7 +12,7 @@ import { followMinutes, type TriggerDeps } from "./trigger.ts";
 export const sharedSecret = "shared";
 const renewalSecret = "shared.renewal";
 
-type Pairing = RouterPairing & { user: string; userToken: string };
+type Pairing = RouterPairing & { user: string; userToken: string; scopes?: unknown };
 export type SharedLinkDeps = {
   mode: "shadow" | "on";
   secrets: Secrets;
@@ -51,6 +52,7 @@ async function renewedCredential(secrets: Secrets, pairing: Pairing) {
   }
 }
 
+const readsOnly = ({ scopes }: Pairing) => Array.isArray(scopes) && scopes.every((scope) => sharedUserScopes.includes(scope));
 const readSaved = (secrets: Secrets) => secrets.read(sharedSecret).catch((error: Error) => `unreadable: ${error.message}`);
 
 export async function sharedLink(deps: SharedLinkDeps) {
@@ -65,6 +67,7 @@ export async function sharedLink(deps: SharedLinkDeps) {
   if (pairing.user !== trigger.owner.slackUserId) return off(`the pairing is for ${pairing.user}, not slack.userId ${trigger.owner.slackUserId}: run hedge slack-trigger pair on this hub as yourself`);
   const botId = optionalStringSetting("slack.sharedBotId", deps.env);
   if (!botId) return off("slack.sharedBotId has no value: set it to the shared app's Slack member ID with hedge set slack.sharedBotId=<member ID>");
+  if (mode === "on" && !readsOnly(pairing)) return off("Hedge did not check that the saved pairing's Slack token only reads: remove the shared app from your Slack apps, then run hedge slack-trigger pair on this hub");
   const slack = slackApi(pairing.userToken, deps.slackBase, deps.sleep);
   const once = <T>(start: () => Promise<T>) => {
     let started: Promise<T> | undefined;
