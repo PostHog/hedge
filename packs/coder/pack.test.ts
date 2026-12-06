@@ -97,9 +97,9 @@ describe("the Coder pack", () => {
   test("leaves a listed MCP gateway after the packs listed before it, as before the Coder pack, so its own mail query default wins", () => {
     const query = { key: "mcp-gateway.mailQuery", question: "Which Gmail search?", type: "string" as const, default: "team-query" };
     const team = teamSource({ settingPrefixes: ["mcp-gateway"], settings: [query] });
-    const resolved = resolveEngine([...sources, team], { settings: answers, packs: ["hub", "posthog", "mcp-gateway"], workflows: { "linked-hub": false } }, hub);
+    const resolved = resolveEngine([...sources, team], { settings: answers, packs: ["hub", "posthog", "mcp-gateway"], workflows: { "linked-hub": false, gmail: true, "mail-watch": true } }, hub);
     expect(order(resolved).filter((name) => ["hub", "posthog", "mcp-gateway"].includes(name))).toEqual(["hub", "posthog", "mcp-gateway"]);
-    expect(resolved.settings["mcp-gateway.mailQuery"]).not.toBe("team-query");
+    expect(resolved.settings["mcp-gateway.mailQuery"]).toBe("in:inbox -from:me -category:promotions -category:social -category:forums");
   });
 
   test("hedge doctor on the hub names the fix when Coder rejects the hub's Coder session", async () => {
