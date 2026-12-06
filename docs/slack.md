@@ -192,8 +192,9 @@ the Slack trigger restarts.
    it tries again each minute.
 
 A checkpoint that passed more than 5 minutes ago, such as after a restart, is
-only logged. Each channel is checked on its own, so a slow check in one
-channel does not hold up another. The pager replaces secret-shaped text, such
+only logged. The pager reads one channel's mentions to the end before the
+next channel, since the Slack bridge runs one call at a time; a channel that a
+slow check from an earlier minute still reads is skipped. The pager replaces secret-shaped text, such
 as tokens, before it sends text to Haiku or incident.io and before it writes
 its log.
 

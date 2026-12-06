@@ -713,6 +713,19 @@ test("withdraws a page whose answer is saved after a restart while the gateway i
   expect([run.pages().map((event) => event.status), run.kinds().at(-1)]).toEqual([["firing", "resolved"], "account-check-failed"]);
 });
 
+test("reads one channel's mentions to the end before the next channel, since the Slack bridge runs one call at a time", async () => {
+  const run = await pagerAt(tuesday);
+  const first = await run.mention("C1");
+  await run.mention("C2");
+  run.haiku.answers("wait", "wait", "wait", "wait", "wait", "wait");
+  await run.checkAt(first, 1);
+  const before = run.slack.gateway.calls.length;
+  await run.checkAt(first, 6);
+  const channelOf = ({ args }: { args: Record<string, any> }) => args.channel_id ?? /in:<#(\w+)>/.exec(String(args.filters ?? ""))?.[1];
+  const order = run.slack.gateway.calls.slice(before).map(channelOf).filter(Boolean);
+  expect([order.length > 2, order.filter((channel, index) => channel !== order[index - 1]).sort()]).toEqual([true, ["C1", "C2"]]);
+});
+
 test("withdraws a page whose send had no answer, once the owner answers", async () => {
   const run = await pagerAt(tuesday);
   const message = await run.mention("C1");
