@@ -1,3 +1,5 @@
+export type SignInFailure = "declined" | "slackBusy" | "slackSlow" | "slackUnconfirmed" | "notAllowed" | "otherScopes" | "unsealable";
+
 export type SealedToken = { epk: string; iv: string; ciphertext: string };
 
 export type HubRegistration = { signingKey: string; encryptionKey: string; label: string };
@@ -13,7 +15,7 @@ export type HubToRouter =
 export type RouterToHub =
   | { type: "challenge"; nonce: string }
   | { type: "registered"; signInUrl: string; expiresAt: string }
-  | { type: "code-refused"; triesLeft: number }
+  | { type: "code-refused"; triesLeft: number; ended?: SignInFailure; pending?: true }
   | { type: "paired"; team: string; user: string; token: SealedToken; credential: string }
   | { type: "ready"; claims?: true }
   | { type: "renewed"; credential: string }

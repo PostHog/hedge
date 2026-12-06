@@ -303,6 +303,12 @@ describe("the Slack app step", () => {
   });
 
 
+  test("ships the slack-pair skill, from its pack.ts, only while the Slack pack is on", () => {
+    const skills = (packs: string[]) => resolveEngine(sources, { packs, settings: { "slack.userId": ownerId } }, mac).files.map((file) => file.target).filter((target) => target.endsWith("skills/slack-pair"));
+    expect(skills(["slack"])).toContain(".agents/skills/slack-pair");
+    expect(skills([])).toEqual([]);
+  });
+
   test("is skipped without running the wizard when setup runs with --non-interactive", async () => {
     const step = plan().human.find((item) => item.pack === "slack")!;
     const ran: string[][] = [];

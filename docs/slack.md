@@ -230,18 +230,29 @@ A shared Hedge Slack app passes your Slack marks to your hub through a
 router. Try it in shadow first, next to your own app, then let it start your
 threads with `on`. The trigger and the mention pager still need your own app.
 
-Set the router's address, then pair on the hub. `pair` runs only on the hub,
-where the trigger runs, and refuses on any other machine. Put your router's address in
-place of `https://router.example.com`:
+Set the router's address on the hub. Put your router's address in place of
+`https://router.example.com`:
 
 ```sh
 hedge set slack.router=https://router.example.com
-hedge slack-trigger pair
 ```
 
 `slack.router` takes the router's `https://` address with no user name,
 password, query or fragment. `hedge slack-trigger setup` still sets up your
 own app.
+
+Then ask an agent on the hub to pair it: the Slack pack's `slack-pair` skill
+tells the agent how. The agent runs `hedge slack-trigger pair --agent` and
+opens a T3 secret card with the Slack sign-in link as its button. You sign in
+to Slack, and the page shows the hub's host name and six words. Paste the
+words into the card. Hedge pairs the hub and the agent tells you the result.
+
+You can also pair in a terminal on the hub. `pair` runs only on the hub,
+where the trigger runs, and refuses on any other machine:
+
+```sh
+hedge slack-trigger pair
+```
 
 1. Open the link it shows, and sign in to Slack as yourself. The link lasts
    10 minutes.
@@ -251,6 +262,37 @@ own app.
    or its time runs out, run `hedge slack-trigger pair` again. The prompt
    ends when the sign-in's time runs out, and never before the link's 10
    minutes.
+
+When the pairing fails, Hedge says why on one line, `Pairing failed:`, and
+the one next step on the next, `Next:`. When the Slack sign-in fails, such
+as for a Slack account that may not use the shared app, the router tells
+the hub why, and the sign-in page shows the same cause.
+
+Only one pairing runs on a hub at a time.
+
+### Pair from an agent
+
+`hedge slack-trigger pair --agent` writes one JSON object per line to
+standard output, and nothing else:
+
+- `{"step":"sign-in","signInUrl":…,"expiresAt":…,"hub":…,"codeFile":…}`: the
+  Slack sign-in link, when it expires, the host name the page shows, and the
+  file to put the six words in.
+- `{"step":"retry","reason":…,"codeFile":…}`: the words did not pair. A new
+  `codeFile` takes the next words. `triesLeft` says how many tries the router
+  has left, when it counted one.
+- `{"step":"paired","team":…,"user":…}`: the hub is paired. It exits 0.
+- `{"step":"failed","reason":…,"next":…}`: the cause and the one next step.
+  It exits 1, or 130 when it was stopped.
+
+Put the words in `codeFile` with one rename in its folder, such as with
+`cat <file> > <codeFile>.part && mv <codeFile>.part <codeFile>`, so Hedge
+never reads half a file. Hedge makes the folder for each pairing, readable
+only by you, under `~/.local/state/hedge/slack/`. It reads only a plain file of
+yours of at most 4 KiB, never a link, deletes it, and removes the folder
+when the pairing ends. A pairing that was killed leaves its folder, and the
+next pairing removes it. SIGTERM and SIGINT stop the pairing, and it saves
+nothing.
 
 Before it shows the link, Hedge checks that the link asks Slack only for
 `reactions:read`, which lets the shared app read your reactions and the

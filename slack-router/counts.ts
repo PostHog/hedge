@@ -1,6 +1,8 @@
+import type { SignInFailure } from "./wire.ts";
+
 const hour = 60 * 60_000;
 
-export type SignInOutcome = "signedIn" | "paired" | "declined" | "slackBusy" | "slackSlow" | "slackUnconfirmed" | "notAllowed" | "otherScopes" | "unsealable";
+export type SignInOutcome = "signedIn" | "paired" | SignInFailure;
 type Tally = { received: Record<string, number>; signIns: Partial<Record<SignInOutcome, number>>; retried: number; duplicates: number; routed: number; replayed: number; dropped: number; expired: number; slackRateLimited: number; sourceLimited: number };
 type Counter = Exclude<keyof Tally, "received" | "signIns">;
 
