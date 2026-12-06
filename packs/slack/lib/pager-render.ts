@@ -11,9 +11,9 @@ type Conversation = { recipient: Recipient; channelName: string; ts: string; thr
 const byTs = (a: Said, b: Said) => Number(a.ts) - Number(b.ts);
 const shown = (messages: Said[]) => messages.filter((message) => !/^<@[UW][A-Z0-9]+(?:\|[^>]*)?> has (?:joined|left) the channel$/.test(message.text));
 
-const unlessReadsStop = (error: unknown): undefined => {
+const unlessReadsStop = <T>(fallback: T) => (error: unknown): T => {
   if (stopsReads(error)) throw error;
-  return undefined;
+  return fallback;
 };
 
 export class Names {
@@ -21,18 +21,18 @@ export class Names {
   private recipient?: Recipient;
   constructor(private readonly ownerId: string) {}
 
-  async of(slack: Pick<SlackReads, "profile">, user: string): Promise<string> {
+  async of(slack: Pick<SlackReads, "profile">, user: string): Promise<string | undefined> {
     if (!this.known.has(user)) {
-      const profile = await slack.profile(user).catch(unlessReadsStop);
-      if (!profile) return user;
+      const profile = await slack.profile(user).catch(unlessReadsStop(undefined));
+      if (!profile) return undefined;
       this.known.set(user, profile.name);
     }
-    return this.known.get(user)!;
+    return this.known.get(user);
   }
 
   async owner(slack: Pick<SlackReads, "profile">): Promise<Recipient> {
     if (this.recipient) return this.recipient;
-    const profile = await slack.profile(this.ownerId).catch(unlessReadsStop);
+    const profile = await slack.profile(this.ownerId).catch(unlessReadsStop(undefined));
     const recipient = { id: this.ownerId, name: profile?.name ?? this.ownerId, title: profile?.title ?? "" };
     if (profile) this.recipient = recipient;
     return recipient;
@@ -73,7 +73,7 @@ async function conversation(slack: SlackReads, mention: Mentioned, checkpoint: n
   const until = Number(mention.ts) + checkpoint * 60;
   const { before, after } = await around(slack, mention, until);
   const later = after.filter((message) => Number(message.ts) <= until).slice(0, 40);
-  const head = await incidentHead(slack, mention).catch((): Said[] => []);
+  const head = await incidentHead(slack, mention).catch(unlessReadsStop<Said[]>([]));
   const line = (message: Said): Line => ({ author: message.author, authorId: message.user, ts: message.ts, text: redactSecrets(message.text) });
   return { recipient: await names.owner(slack), channelName: mention.channelName, ts: mention.ts, threadReply: !!mention.threadTs, head: head.map(line), before: before.map(line), after: later.map(line), mentionText: redactSecrets(before.find((message) => message.ts === mention.ts)?.text ?? "") };
 }

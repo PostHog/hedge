@@ -1,6 +1,6 @@
 import type { Route } from "../../mcp-gateway/lib/route.ts";
 
-export type SlackMcp = () => Promise<Pick<Route, "call" | "close"> & { account?: string }>;
+export type SlackMcp = () => Promise<Pick<Route, "call" | "close">>;
 export type Found = { channel: string; ts: string; threadTs?: string; private: boolean; author: string; label: string; permalink: string };
 type Hit = Found & { bot: boolean };
 type Page = { hits: Hit[]; cursor?: string };

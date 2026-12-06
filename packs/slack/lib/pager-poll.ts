@@ -35,9 +35,11 @@ export function mentionSearch(deps: PollDeps) {
     }
   };
 
-  return async function poll(slack: SlackCall & { ready(): Promise<unknown> }): Promise<boolean> {
+  const due = (now = deps.now()) => !running && now - startedAt >= pollEvery && deps.polling(now);
+
+  const poll = async (slack: SlackCall & { ready(): Promise<unknown> }): Promise<boolean> => {
     const now = deps.now();
-    if (running || now - startedAt < pollEvery || !deps.polling(now)) return false;
+    if (!due(now)) return false;
     running = true;
     startedAt = now;
     try {
@@ -57,4 +59,5 @@ export function mentionSearch(deps: PollDeps) {
       running = false;
     }
   };
+  return Object.assign(poll, { due });
 }

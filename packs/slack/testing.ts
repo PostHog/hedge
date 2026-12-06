@@ -267,6 +267,7 @@ export function startSlackGateway(workspace = slackWorkspace()) {
   const faults: Fault[] = [];
   const hooks: Array<(tool: string, args: Record<string, any>) => Promise<string | void> | string | void> = [];
   const sessions = new Set<string>();
+  let opened = 0;
   let held: Promise<void> | undefined;
   const reached: Array<() => void> = [];
   const closers: Array<() => void> = [];
@@ -286,6 +287,7 @@ export function startSlackGateway(workspace = slackWorkspace()) {
       if (body.method === "initialize") {
         const id = crypto.randomUUID();
         sessions.add(id);
+        opened++;
         return Response.json({ jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} } } }, { headers: { "mcp-session-id": id } });
       }
       if (!sessions.has(session)) return new Response(null, { status: 404 });
@@ -324,6 +326,7 @@ export function startSlackGateway(workspace = slackWorkspace()) {
     reached: () => new Promise<void>((resolve) => reached.push(resolve)),
     closed: () => new Promise<void>((resolve) => closers.push(resolve)),
     openSessions: () => sessions.size,
+    opened: () => opened,
     hold() {
       const { promise, resolve } = Promise.withResolvers<void>();
       held = promise;

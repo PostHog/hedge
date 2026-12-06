@@ -17,6 +17,7 @@ type Tracked = { channel: string; ts: string; threadTs?: string; user: string; c
 type State = { mentions: Record<string, Tracked>; lastPage: Record<string, { at: number; ts: string }> };
 type Step = "next" | "finished" | "retry";
 type Session = ReturnType<typeof sessionOf>;
+type Reads = SlackReads & { intact(): boolean };
 
 const minute = 60_000;
 const judgedAt = [5, 15, 30];
@@ -101,7 +102,6 @@ function sessionOf(open: SlackMcp) {
   return {
     ready,
     call: async (tool: string, args: Record<string, unknown>) => (await ready()).call(tool, args),
-    account: async () => (await ready()).account,
     close: async () => void (await opened?.then((route) => route.close(), () => undefined)),
   };
 }
@@ -110,7 +110,23 @@ type Note = (entry: Record<string, unknown>, line: string) => void;
 
 class OtherAccount extends Error {}
 
-function healthOf(note: Note, forget: () => void) {
+const lostThisMinute = "The Slack bridge lost its sign-in during this check, so the pager reads nothing more until it checks the Slack account again.";
+
+function guarded(session: Session) {
+  let lost = false;
+  const call = async (tool: string, args: Record<string, unknown>) => {
+    if (lost) throw new AccountUnchecked(lostThisMinute);
+    try {
+      return await session.call(tool, args);
+    } catch (error) {
+      lost ||= !!signInOf(error);
+      throw error;
+    }
+  };
+  return { ...session, call, intact: () => !lost };
+}
+
+function healthOf(note: Note) {
   let failures = 0;
   let lost = false;
   return {
@@ -124,7 +140,6 @@ function healthOf(note: Note, forget: () => void) {
       failures += 1;
       if (code && !lost) note({ kind: "sign-in-lost", code }, `mention pager: the Slack bridge lost its sign-in (${code}), so the pager cannot read Slack and pages nothing. On the hub, run: hedge mcp-gateway slack-bridge sign-in`);
       if (!code && failures === outageAfter) note({ kind: "outage", failures, error: reasonOf(error) }, `mention pager: ${failures} reads of Slack through the MCP gateway failed in a row, so the pager cannot see mentions or answers and pages nothing: ${reasonOf(error)}. On the hub, run: hedge mcp-gateway doctor`);
-      if (code) forget();
       lost ||= !!code;
     },
   };
@@ -144,9 +159,8 @@ export function mentionPager(deps: PagerDeps): Pager {
       deps.log(`mention pager: the log could not keep the last line: ${(error as Error).message}`);
     }
   };
-  let confirmed: { account?: string } | undefined;
   let otherAccount = false;
-  const health = healthOf(note, () => (confirmed = undefined));
+  const health = healthOf(note);
   const search = mentionSearch({
     ownerId: deps.ownerId, ignoredUsers: deps.settings.ignoredUsers, keptFor: keepFor, stateDir: deps.stateDir, now: deps.now, track: (found) => track(found),
     polling: (now) => inPagingHours(now, deps.settings) || inPagingHours(now + searchLeadIn, deps.settings),
@@ -186,6 +200,10 @@ export function mentionPager(deps: PagerDeps): Pager {
   const awaitsResolve = (mention: Tracked) => !!mention.pageTried && mention.answered !== undefined && !mention.resolved;
   const ignored = (channel: string, name: string) => deps.settings.ignoredChannels.includes(name) || deps.settings.ignoredChannels.includes(channel);
   const dueAt = (mention: Tracked, checkpoint: number) => Number(mention.ts) * 1000 + checkpoint * minute;
+  const answerDue = (mention: Tracked) => !!mention.pageTried && deps.now() - (mention.checkedAt ?? 0) >= answerEvery;
+  const checkpointDue = (mention: Tracked) => !mention.paged && judgedAt.some((checkpoint) => !mention.done.includes(checkpoint) && deps.now() >= dueAt(mention, checkpoint));
+  const unfinished = (mention: Tracked) => !mention.finished && !awaitsResolve(mention);
+  const readsNow = (mention: Tracked) => unfinished(mention) && (answerDue(mention) || checkpointDue(mention));
 
   function track(found: Found[]): void {
     const fresh = found.filter((hit) => deps.now() - Number(hit.ts) * 1000 <= keepFor);
@@ -253,7 +271,7 @@ export function mentionPager(deps: PagerDeps): Pager {
     return "next";
   }
 
-  async function checkAt(slack: SlackReads, mention: Tracked, checkpoint: number): Promise<Step> {
+  async function checkAt(slack: Reads, mention: Tracked, checkpoint: number): Promise<Step> {
     if (mention.channelName === mention.channel && !mention.private && !mention.pageTried) return record({ kind: "unnamed", ...about(mention) }), "finished";
     mention.author ??= await names.of(slack, mention.user);
     mention.permalink ??= permalinkOf(mention);
@@ -265,6 +283,7 @@ export function mentionPager(deps: PagerDeps): Pager {
     const { githubLogin: login, githubRepo: repo } = deps.settings;
     const factsFor = login && repo ? (visible: string) => prFacts({ login, repo, gh: deps.gh, stateDir: deps.stateDir, now: deps.now, log: deps.log }, visible) : undefined;
     const { prompt, excerpt } = await renderMention(slack, mention, checkpoint, names, factsFor);
+    if (!slack.intact()) throw new AccountUnchecked(lostThisMinute);
     const calls: Call[] = await judge(redactSecrets(prompt), (failure, attempt) => record({ kind: "failure", ...about(mention), checkpoint, attempt, ...failure }));
     const pages = calls.filter((call) => !isFailure(call) && call.page);
     record({ kind: "check", ...about(mention), checkpoint, votes: pages.length, calls });
@@ -284,7 +303,7 @@ export function mentionPager(deps: PagerDeps): Pager {
   }
 
   async function watchAnswer(slack: SlackReads, mention: Tracked): Promise<boolean> {
-    if (deps.now() - (mention.checkedAt ?? 0) < answerEvery) return false;
+    if (!answerDue(mention)) return false;
     change(mention, { checkedAt: deps.now() });
     const posted = await ownerAnswer(slack, mention).catch(async (error: unknown) => {
       const latest = stored(mention);
@@ -303,7 +322,7 @@ export function mentionPager(deps: PagerDeps): Pager {
     note({ kind: "error", ...about(mention), ...(checkpoint ? { checkpoint } : {}), error: reasonOf(error) }, `mention pager: ${keyOf(mention)}${checkpoint ? ` at +${checkpoint}` : ""}: ${reasonOf(error)}`);
   }
 
-  async function checkMention(slack: SlackReads, key: string, mention: Tracked): Promise<void> {
+  async function checkMention(slack: Reads, key: string, mention: Tracked): Promise<void> {
     if (awaitsResolve(mention)) return resolve(mention);
     if (mention.pageTried && ((await watchAnswer(slack, mention).catch((error) => failed(mention, error))) || mention.paged)) return;
     for (const checkpoint of judgedAt) {
@@ -326,10 +345,7 @@ export function mentionPager(deps: PagerDeps): Pager {
     }
   }
 
-  async function sameAccount(session: Session, slack: SlackReads): Promise<void> {
-    const account = await session.account();
-    if (confirmed && confirmed.account === account) return;
-    confirmed = undefined;
+  async function sameAccount(slack: SlackReads): Promise<void> {
     const caller = await slack.caller();
     health.ok();
     if (caller !== deps.ownerId) {
@@ -339,12 +355,11 @@ export function mentionPager(deps: PagerDeps): Pager {
     }
     if (otherAccount) note({ kind: "owner-account" }, "mention pager: the Slack bridge is signed in as the owner again, so the pager reads Slack again");
     otherAccount = false;
-    confirmed = { account };
   }
 
-  async function checkedAccount(session: Session, slack: SlackReads): Promise<boolean> {
+  async function checkedAccount(slack: SlackReads): Promise<boolean> {
     try {
-      await sameAccount(session, slack);
+      await sameAccount(slack);
       return true;
     } catch (error) {
       return refused(error);
@@ -356,19 +371,6 @@ export function mentionPager(deps: PagerDeps): Pager {
     if (countsAsOutage(refusal)) health.failed(refusal);
     note({ kind: "account-check-failed", error: reasonOf(refusal) }, `mention pager: the pager could not check which Slack account the bridge is signed in as, so it reads nothing now: ${reasonOf(refusal)}`);
     return false;
-  }
-
-  function whileConfirmed(session: Session, mine: typeof confirmed): Session {
-    const call = async (tool: string, args: Record<string, unknown>) => {
-      if (!mine || confirmed !== mine) throw new AccountUnchecked("The Slack bridge lost its sign-in during this check, so the pager reads nothing more until it checks the Slack account again.");
-      try {
-        return await session.call(tool, args);
-      } catch (error) {
-        if (signInOf(error) && confirmed === mine) confirmed = undefined;
-        throw error;
-      }
-    };
-    return { ...session, call };
   }
 
   async function searched(session: Session): Promise<void> {
@@ -398,13 +400,14 @@ export function mentionPager(deps: PagerDeps): Pager {
         for (const [key, mention] of Object.entries(state.mentions)) if (deps.now() - Number(mention.ts) * 1000 > keepFor) delete state.mentions[key];
       });
       await eachChannel(Object.entries(readState().mentions).filter(([, mention]) => awaitsResolve(mention)), (_, mention) => resolve(mention));
+      if (!search.due() && !Object.values(readState().mentions).some(readsNow)) return;
       const session = sessionOf(deps.slackMcp);
       try {
-        if (!(await checkedAccount(session, slackReads(session)))) return;
-        const reads = whileConfirmed(session, confirmed);
-        const slack = slackReads(reads);
+        if (!(await checkedAccount(slackReads(session)))) return;
+        const reads = guarded(session);
+        const slack = { ...slackReads(reads), intact: reads.intact };
         await searched(reads);
-        await eachChannel(Object.entries(readState().mentions).filter(([, mention]) => !mention.finished && !awaitsResolve(mention)), (key, mention) => checkMention(slack, key, mention));
+        await eachChannel(Object.entries(readState().mentions).filter(([, mention]) => unfinished(mention)), (key, mention) => checkMention(slack, key, mention));
       } finally {
         await session.close();
       }

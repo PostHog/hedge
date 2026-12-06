@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { freeBytes, startRoom } from "../../base/lib/disk.ts";
@@ -164,8 +163,7 @@ function slackMcpFor(deps: SlackCommandDeps, stop: AbortSignal): SlackMcp {
   return async () => {
     const reach = await readGatewayClient(deps.home, {}).catch(() => undefined);
     if (!reach) throw new NoGatewayKey(`This machine has no MCP gateway key. ${grantHint}`);
-    const route = await openRoute({ gateway: { url: reach.baseUrl.replace(/\/mcphub$/, ""), credential: reach.token }, fetch: deps.fetch ?? fetch, signal: stop }, "slack", "hedge-mention-pager");
-    return { ...route, account: createHash("sha256").update(reach.token).digest("hex") };
+    return openRoute({ gateway: { url: reach.baseUrl.replace(/\/mcphub$/, ""), credential: reach.token }, fetch: deps.fetch ?? fetch, signal: stop }, "slack", "hedge-mention-pager");
   };
 }
 
