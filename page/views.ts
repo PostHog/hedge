@@ -3,7 +3,7 @@ import { packFlows } from "./flows.ts";
 import { brandIcons, packIcon, uiIcons } from "./icons.ts";
 import { clock, minutes, shelves, type BuiltLesson } from "./lessons.ts";
 import { logoMark } from "./logo.ts";
-import { firstStart, heldOnStart, installLine, installPrompt, promptData, startPacksOn, startPrompt, type PageData, type PagePack } from "./model.ts";
+import { firstStart, heldOnStart, installLine, installPrompt, promptData, setupSplit, startPacksOn, startPrompt, type PageData, type PagePack } from "./model.ts";
 import { esc, fmt, promptHtml, promptToggleLabel, t3Link } from "./prompt.ts";
 
 export type ArtSizes = Record<string, { width: number; height: number }>;
@@ -115,7 +115,8 @@ ${pageJson ? `<script id="hedge-data" type="application/json">${JSON.stringify(p
     const switches = data.startPacks.map((pack) =>
       packRow(packOf(pack), `<input type="checkbox" role="switch" class="switch" name="start:${pack}" aria-label="${esc(packOf(pack).title)} on the first setup"${on.includes(pack) ? " checked" : ""}${held.includes(pack) ? " disabled" : ""}>`, true),
     );
-    const fixed = data.teamPacks.map((pack) => packRow(packOf(pack), `<span class="tag">Your team's pack</span>`));
+    const first = setupSplit(data, firstStart).first;
+    const fixed = data.teamPacks.map((pack) => packRow(packOf(pack), `<span class="tag">${first.includes(pack) ? "Your team's pack" : "Once the hub runs"}</span>`));
     return `<section class="box">
       <div class="box-head"><span class="box-name">Your Mac</span><span class="sticker">Packs on the first setup</span></div>
       <p class="box-fact">Hedge sets up these packs on your Mac. Add more at any time on <a href="${root}packs/">the Packs page</a>.</p>

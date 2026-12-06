@@ -543,6 +543,8 @@ describe("the site build", () => {
     const withHub = await pageData({ audience: "posthog", team: [teamPack({ title: "PostHog", requires: ["coder", "hub"] })] });
     expect(startPrompt(withHub, { off: withHub.startPacks })).toContain("- Packs on the first setup: none\n- Packs once the hub runs: hub, coder, posthog");
     expect(startPrompt(withHub, firstStart)).toContain("- Packs on the first setup: pull-requests, orchestration, communication, memory\n- Packs once the hub runs: hub, coder, posthog");
+    const site = await buildSite({ ...withLessons(), audience: "posthog", team: [teamPack({ title: "PostHog", requires: ["coder", "hub"] })] });
+    expect(visibleText(page("start/index.html", site))).toContain("PostHog A team pack. Once the hub runs");
   });
 
   test("a team pack that requires recovery, the Hub pack's old name, is left out with recovery when no hub is named", async () => {
