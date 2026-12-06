@@ -115,9 +115,9 @@ describe("the site build", () => {
     const stage = labelled(heroOf(page("index.html")), "How a change ships with Hedge");
     const steps = [...stage.matchAll(/<li\b(?![^>]*aria-hidden)[^>]*>([\s\S]*?)<\/li>/g)].map((match) => match[1]!);
     expect(steps.map((step) => visibleText(step).trim())).toEqual(["/build fix the login bug 1 Ask /build", "tests pass, proof saved 2 Proof & tests", "Codex reviews Claude 3 Second-model review", "ready for your merge 4 Ready PR"]);
-    const pictures = steps.map((step) => [...step.matchAll(/<img\b[^>]*\ssrc="([^"]*)"/g)].map((match) => new URL(unescaped(match[1]!), `${siteOrigin}/index.html`).pathname.slice(1)));
+    const pictures = steps.map((step) => [...step.matchAll(/<img\b[^>]*\ssrc="([^"]*)"/g)].map((match) => new URL(unescaped(match[1]!), `${siteOrigin}/index.html`)));
     expect(pictures.map((sources) => sources.length)).toEqual([1, 1, 1, 1]);
-    expect(pictures.flat().filter((file) => !(file in files) || !file.startsWith("assets/art/"))).toEqual([]);
+    expect(pictures.flat().filter((url) => url.origin !== siteOrigin || !url.pathname.startsWith("/assets/art/") || !(url.pathname.slice(1) in files)).map(String)).toEqual([]);
   });
 
   test("a bar says where Hedge runs, and links your Mac, any Linux VM, and the hub to where each is set up", () => {

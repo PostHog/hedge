@@ -353,12 +353,8 @@ details > summary::-webkit-details-marker { display: none; }
 .loop { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr) 40px) minmax(0, 1fr); align-items: end; }
 .beat { display: grid; justify-items: center; gap: 10px; color: var(--ink); }
 .beat img { height: 128px; width: auto; max-width: 100%; object-fit: contain; }
-.bubble { position: relative; z-index: 1; max-width: 100%; background: var(--paper); color: var(--ink); border: 2px solid var(--ink); border-radius: 12px; padding: 7px 11px; font: 600 0.74rem/1.25 var(--f-mono); text-align: center; box-shadow: 0 3px 0 var(--ink); animation: bob 4s ease-in-out 1; }
+.bubble { position: relative; z-index: 1; max-width: 100%; background: var(--paper); color: var(--ink); border: 2px solid var(--ink); border-radius: 12px; padding: 7px 11px; font: 600 0.74rem/1.25 var(--f-mono); text-align: center; box-shadow: 0 3px 0 var(--ink); }
 .bubble::after { content: ""; position: absolute; left: 50%; bottom: -8px; width: 12px; height: 12px; background: var(--paper); border-right: 2px solid var(--ink); border-bottom: 2px solid var(--ink); transform: translateX(-50%) rotate(45deg); }
-.beat:nth-child(3) .bubble { animation-delay: -1.3s; }
-.beat:nth-child(5) .bubble { animation-delay: -2.6s; }
-.beat:nth-child(7) .bubble { animation-delay: -3.4s; }
-@keyframes bob { 50% { transform: translateY(-5px); } }
 .beat-name { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px 6px 6px; border: 2px solid var(--ink); border-radius: 999px; background: var(--paper); font-weight: 700; font-size: 0.95rem; line-height: 1.2; max-width: 100%; }
 .beat-num { flex: none; display: grid; place-items: center; width: 1.9em; height: 1.9em; border-radius: 50%; background: var(--ink); color: var(--yellow); font: 700 0.78rem var(--f-mono); }
 .loop-arrow { align-self: center; display: grid; place-items: center; color: var(--ink); margin-top: 40px; }
