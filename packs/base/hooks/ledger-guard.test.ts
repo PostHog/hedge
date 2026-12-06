@@ -124,6 +124,8 @@ describe("the Base ledger guard on shell calls", () => {
     'env -C "$HOME/.local/state/hedge/logs/mode-ledger" ls',
     'env -C "$HOME/.local/state/hedge" cat settings.json > notes.txt',
     "cd ~/.local/state/hedge && ls 2>/dev/null",
+    "cd ~/.local/state/hedge && cat decisions.jsonl > /tmp/out.txt",
+    "time -f '%e' cat /tmp/foo.txt",
   ])("allows a read and any other command: %s", async (command) => {
     expect(await refusalOf(bash(command), "claude", homeWithState().home)).toBeUndefined();
   });
@@ -150,6 +152,8 @@ describe("the Base ledger guard on shell calls", () => {
     "mv --t=./old ~/.local",
     "mv -- ~/.local -dest",
     'env -C "$HOME/.local/state/hedge/logs/mode-ledger" /usr/bin/time -o "$HOME/.local/state/hedge/decisions.jsonl" ls',
+    'env -C "$HOME/.local/state/hedge/logs/mode-ledger" /usr/bin/time -o 0017.json ls',
+    'env -C "$HOME/.local/state/hedge/logs/mode-ledger" nohup ls',
     "cd ~/.local/state/./hedge && rm -rf logs",
   ])("refuses any command but a read that names the state folder or its logs: %s", async (command) => {
     expect(await refusalOf(bash(command))).toContain(blocksCommand);
@@ -172,6 +176,8 @@ describe("the Base ledger guard on shell calls", () => {
     symlinkSync(join(state, "decisions.jsonl"), join(home, "notes.txt"));
     expect(await refusalOf(bash("env -C /tmp cat /tmp/row.json > notes.txt", home), "claude", home)).toContain(blocksCommand);
     expect(await refusalOf(bash("dd if=row.txt of=notes.txt", home), "claude", home)).toContain(blocksCommand);
+    expect(await refusalOf(bash('/usr/bin/time -o "notes.txt" ls', home), "claude", home)).toContain(blocksCommand);
+    expect(await refusalOf(bash("/usr/bin/time -aonotes.txt ls", home), "claude", home)).toContain(blocksCommand);
   });
 
   test("follows a link above a folder that does not exist yet", async () => {
@@ -180,6 +186,8 @@ describe("the Base ledger guard on shell calls", () => {
     const command = "mkdir -p read-alias/new/sub; printf forged > read-alias/new/../001796371200000-1-0.json";
     expect(await refusalOf(bash(command, home), "claude", home)).toContain(blocksCommand);
     expect(await refusalOf(bash("cd read-alias && cat r > 0017.json", home), "claude", home)).toContain(blocksCommand);
+    expect(await refusalOf(bash(`printf x > ${"./".repeat(2030)}read-alias/0017.json`, home), "claude", home)).toContain(blocksCommand);
+    expect(await refusalOf(bash("env -C read-alias /usr/bin/time -o 0017.json env -C /tmp ls", home), "claude", home)).toContain(blocksCommand);
     expect(await refusalOf(call("Write", { file_path: join(home, "read-alias/new/../001796371200000-1-0.json"), content: "{}" }), "claude", home)).toContain("Hedge blocked this edit");
   });
 
