@@ -37,7 +37,8 @@ export function mentionShadow(deps: ShadowDeps) {
     const keyOf = (mention: { channel: string; ts: string }) => `${mention.channel}:${mention.ts}`;
     const left = new Set(searched.filter(deps.ignored).map((found) => found.channel));
     const named = new Set(searched.filter((found) => found.label).map((found) => found.channel));
-    const comparable = (mention: SocketMention) => mention.channelName !== mention.channel || named.has(mention.channel);
+    const searchedKeys = new Set(searched.map(keyOf));
+    const comparable = (mention: SocketMention) => mention.channelName !== mention.channel || named.has(mention.channel) || searchedKeys.has(keyOf(mention));
     const fromSearch = new Map(searched.filter((found) => within(found.ts) && !left.has(found.channel)).map((found) => [keyOf(found), found.private]));
     const fromSocket = new Map(socket.filter((mention) => within(mention.ts) && !left.has(mention.channel) && comparable(mention)).map((mention) => [keyOf(mention), !!mention.private]));
     const counts = {

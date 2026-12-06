@@ -918,6 +918,15 @@ test("a mention Socket Mode drops while a search runs is left out of both sides"
   expect(shadows(run)).toMatchObject([{ after: (kept + 2 * minute - 3 * 86_400_000) / 1000, socket: 0, search: 0, missedBySearch: 0, extraInSearch: 0 }]);
 });
 
+test("a group DM both sources saw matches even when neither can name it", async () => {
+  const gateway = fakeSlackGateway();
+  gateway.answers[privateTypes] = [recorded("search-private").replace("Channel: DM (ID: D0SAMDM)", "Channel: Group DM (ID: C0GROUPX)").replaceAll("1795512000.001500", "1795513750.001500")];
+  const run = await pagerAt(tuesday, { gateway, channels: searchChannels });
+  await socketSaw(run, "C0GROUPX", "1795513750.001500", "mpim");
+  await run.pager.check();
+  expect(shadows(run)).toMatchObject([{ socket: 1, missedBySearch: 0, extraInSearch: 5, visibilityMismatch: 0 }]);
+});
+
 test("a Socket Mode mention in a channel neither Slack nor the search can name is left out as uncomparable", async () => {
   const gateway = fakeSlackGateway();
   gateway.answers[publicTypes] = [recorded("search-empty")];
