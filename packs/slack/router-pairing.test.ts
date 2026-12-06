@@ -1248,7 +1248,7 @@ describe("hedge slack-trigger pair --agent", () => {
     expect(readFileSync(join(folder, "notes"), "utf8")).toBe("mine");
   });
 
-  test("asks again at most once a second while the owner has locked its folder", async () => {
+  test.skipIf(process.getuid?.() === 0)("asks again at most once a second while the owner has locked its folder", async () => {
     const router = routerUnderTest();
     let token = "";
     const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }));
