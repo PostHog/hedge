@@ -50,6 +50,7 @@ export type SetupOptions = {
 const answersChanged = ["profile", "apply", "apply-codex", "check"];
 
 const reopen = (done: string[], steps: string[]) => done.filter((id) => !steps.some((step) => id === step || id.startsWith(`${step}:`)));
+const askedAgain = ["packs", "plans", "setting"];
 
 const checked = (done: string[] = []) => done.some((id) => id === "check" || id.startsWith("check:"));
 
@@ -178,6 +179,11 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     async saved(dir, source) {
       machine.profileDir = dir;
       machine.profileSource = source;
+      await remember();
+    },
+    async adopted(dir) {
+      machine.profileDir = dir;
+      progress.done = reopen(progress.done, askedAgain);
       await remember();
     },
   });
