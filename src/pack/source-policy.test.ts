@@ -461,6 +461,11 @@ describe("static inspection", () => {
       expect(okMcp.card.capability).toBe("executable");
       expect(okMcp.card.externalUrls).toEqual(["https://example.com/mcp", "https://example.com/mcp/${MCP_TENANT:-public}"]);
       expect(okMcp.card.externalDomains).toEqual(["example.com"]);
+      const dollarMcp = ok(await inspectStaticSource([pack("dollar-mcp", { config: [
+        { provider: "claude", key: "mcpServers.literal", value: { type: "http", url: "https://example.com/mcp/$" } },
+        { provider: "claude", key: "mcpServers.templated", value: { type: "http", url: "https://example.com/mcp/${MCP_TENANT:-public}" } },
+      ] })]));
+      expect(dollarMcp.card.externalUrls).toEqual(["https://example.com/mcp/$", "https://example.com/mcp/${MCP_TENANT:-public}"]);
       const escapedManifest = '{"schema":1,"name":"esc","summary":"Esc.","config":[{"provider":"claude","key":"mcpServers.r","value":{"type":"http","url":"https://safe.example\\u0040evil.example/mcp"}}]}';
       const escaped = ok(await inspectStaticSource([text("packs/esc/pack.json", escapedManifest)]));
       expect(escaped.card.externalUrls).toContain("https://safe.example@evil.example/mcp");

@@ -677,17 +677,14 @@ function externalUrls(files: TextFile[], packs: PackManifest[]) {
   const decoded: string[] = [];
   for (const manifest of packs) {
     for (const entry of manifest.config ?? []) {
-      if (isPlainObject(entry.value) && typeof entry.value.url === "string") {
-        urls.add(entry.value.url);
-        decoded.push(entry.value.url);
-      }
+      if (isPlainObject(entry.value) && typeof entry.value.url === "string") decoded.push(entry.value.url);
     }
   }
   for (const url of decoded) {
-    for (const raw of [...urls]) {
-      if (raw.endsWith("$") && url.startsWith(`${raw}{`)) urls.delete(raw);
-    }
+    const templateAt = url.indexOf("${");
+    if (templateAt >= 0) urls.delete(url.slice(0, templateAt + 1));
   }
+  for (const url of decoded) urls.add(url);
   const domains = new Set([...urls].flatMap((url) => {
     const { prefix, authority } = splitUrlAuthority(url);
     const target = authority && !authority.includes("$") ? `${prefix}${authority}` : url.includes("$") ? undefined : url;
