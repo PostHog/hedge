@@ -7,15 +7,31 @@ if (!image) {
 }
 
 const signingSecret = crypto.randomUUID();
+const botToken = ["xoxb", crypto.randomUUID()].join("-");
+const team = "T0000000001";
+const gateway = Bun.spawnSync(["docker", "network", "inspect", "bridge", "--format", "{{(index .IPAM.Config 0).Gateway}}"]).stdout.toString().trim();
+const confirmed: string[] = [];
+const slackApi = Bun.serve({
+  hostname: gateway,
+  port: 0,
+  fetch(request) {
+    if (new URL(request.url).pathname !== "/api/auth.test") return new Response(null, { status: 404 });
+    const known = request.headers.get("authorization") === `Bearer ${botToken}`;
+    confirmed.push(known ? "bot token" : "another token");
+    return Response.json(known ? { ok: true, team_id: team, user_id: "U0000000BOT", bot_id: "B0000000BOT" } : { ok: false, error: "invalid_auth" });
+  },
+});
 const settings = {
   SLACK_SIGNING_SECRET: signingSecret,
   SLACK_CLIENT_ID: "1234.5678",
   SLACK_CLIENT_SECRET: crypto.randomUUID(),
   SLACK_REDIRECT_URI: "https://router.example/slack/oauth/callback",
   HEDGE_ROUTER_CREDENTIAL_KEY: `${crypto.randomUUID()}${crypto.randomUUID()}`,
-  HEDGE_ROUTER_ALLOWED_TEAM: "T0000000001",
+  HEDGE_ROUTER_ALLOWED_TEAM: team,
   HEDGE_ROUTER_ALLOWED_USERS: "U0000000001",
   DATABASE_URL: ":memory:",
+  SLACK_BOT_TOKEN: botToken,
+  HEDGE_ROUTER_SLACK_API_URL: `http://${gateway}:${slackApi.port}/api/`,
 };
 const startupMs = 60_000;
 
@@ -39,7 +55,7 @@ async function listeningLine(container: string) {
   return text.split("\n")[0] ?? "";
 }
 
-const runtimeModules = ["counts.ts", "credential.ts", "events.ts", "hub-connection.ts", "main.ts", "page.ts", "pairing.ts", "router.ts", "routes.ts", "scopes.ts", "seal.ts", "slack-signature.ts", "source-limit.ts", "store.ts", "wire.ts", "words.ts"];
+const runtimeModules = ["counts.ts", "credential.ts", "events.ts", "hub-connection.ts", "main.ts", "page.ts", "pairing.ts", "router.ts", "routes.ts", "scopes.ts", "seal.ts", "slack-api.ts", "slack-signature.ts", "slack-text.ts", "source-limit.ts", "store.ts", "wire.ts", "words.ts", "writes.ts"];
 
 const environment = Object.keys(settings).flatMap((name) => ["--env", name]);
 const container = await docker("run", "--detach", "--publish", "127.0.0.1::8080", ...environment, image);
@@ -47,6 +63,7 @@ const checks: [string, boolean][] = [];
 try {
   const line = await listeningLine(container);
   checks.push([`the router starts: ${line}`, line !== ""]);
+  checks.push([`the router confirmed its bot token's workspace with Slack before it listened: ${confirmed.join(", ")}`, confirmed.length === 1 && confirmed[0] === "bot token"]);
   const port = (await docker("port", container, "8080")).split("\n")[0]?.split(":").at(-1) ?? "";
   const slack = fakeSlack(new URL(`http://127.0.0.1:${port}/`), signingSecret, { now: Date.now });
   const challenge = crypto.randomUUID();
@@ -66,6 +83,7 @@ try {
   checks.push([`SIGTERM stops it with exit 0: ${exit}`, exit === "0"]);
 } finally {
   await docker("rm", "--force", container).catch(() => undefined);
+  slackApi.stop(true);
 }
 for (const [check, passed] of checks) console.log(`${passed ? "ok" : "FAILED"}: ${check}`);
 process.exit(checks.every(([, passed]) => passed) ? 0 : 1);

@@ -140,7 +140,7 @@ describe("starting the router", () => {
   type Overrides = Partial<{ signingSecret: string; credentialKey: string }>;
   const options = (overrides: Overrides) => {
     const clock = testClock(Date.parse("2026-12-05T10:00:00Z"));
-    return { signingSecret: ["test", "signing", "secret"].join("-"), credentialKey: ["test", "credential", "key", "of", "enough", "length"].join("-"), slackApp, allow, databaseUrl: ":memory:", now: clock.now, monotonic: clock.monotonic, every: clock.every, log: () => {}, ...overrides };
+    return { signingSecret: ["test", "signing", "secret"].join("-"), credentialKey: ["test", "credential", "key", "of", "enough", "length"].join("-"), slackApp, botToken: "", allow, databaseUrl: ":memory:", now: clock.now, monotonic: clock.monotonic, every: clock.every, log: () => {}, ...overrides };
   };
 
   test("an empty signing secret stops the start", async () => {

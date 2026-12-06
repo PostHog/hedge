@@ -56,7 +56,7 @@ describe("a restart keeps which pairing is newest", () => {
     const second = await restart(first, databaseUrl);
     const { keys, credential } = await pairThroughSlack(second, person);
     const hub = await TestHub.connect(second.router.url, keys);
-    expect(await hub.reconnect(credential)).toEqual({ type: "ready", claims: true });
+    expect(await hub.reconnect(credential)).toEqual({ type: "ready", claims: true, writes: true });
   });
 
   test("a pairing issues a generation above one a hub stored after the router picked its candidate, so that stored generation is superseded", async () => {
@@ -66,7 +66,7 @@ describe("a restart keeps which pairing is newest", () => {
     await beside(databaseUrl)`INSERT INTO user_settings (team, user_id, min_generation, updated_at) VALUES (${person.team}, ${person.user}, ${ahead}, 0)`;
     const { keys, credential } = await pairThroughSlack(one, person);
     const hub = await TestHub.connect(one.router.url, keys);
-    expect(await hub.reconnect(credential)).toEqual({ type: "ready", claims: true });
+    expect(await hub.reconnect(credential)).toEqual({ type: "ready", claims: true, writes: true });
     const stalerKeys = await createHubKeys();
     const staler = await TestHub.connect(one.router.url, stalerKeys);
     expect(await staler.reconnect(credentialFor(one, { ...person, generation: ahead }, stalerKeys))).toEqual({ type: "superseded" });
@@ -86,7 +86,7 @@ describe("a claim is a mark the router keeps for 25 hours", () => {
     await hub.close();
     const second = await restart(first, databaseUrl);
     const again = await TestHub.connect(second.router.url, hub.keys);
-    expect(await again.reconnect(credential)).toEqual({ type: "ready", claims: true });
+    expect(await again.reconnect(credential)).toEqual({ type: "ready", claims: true, writes: true });
     again.claim(event.event_id);
     expect(await again.next()).toEqual({ type: "claimed", id: event.event_id, granted: true });
     const newer = await connectPairedHub(second, { ...person, generation: 2 });
@@ -134,14 +134,14 @@ describe("a claim is a mark the router keeps for 25 hours", () => {
     await hub.nextOf("claimed");
     await hub.close();
     const again = await TestHub.connect(one.router.url, hub.keys);
-    expect(await again.reconnect(credential)).toEqual({ type: "ready", claims: true });
+    expect(await again.reconnect(credential)).toEqual({ type: "ready", claims: true, writes: true });
     expect(await again.next()).toMatchObject({ type: "event", id: event.event_id });
     again.claim(event.event_id);
     expect(await again.next()).toEqual({ type: "claimed", id: event.event_id, granted: true });
     again.ack(event.event_id);
     await again.close();
     const third = await TestHub.connect(one.router.url, hub.keys);
-    expect(await third.reconnect(credential)).toEqual({ type: "ready", claims: true });
+    expect(await third.reconnect(credential)).toEqual({ type: "ready", claims: true, writes: true });
     const later = reactionAdded(person.team, person.user);
     await one.slack.send(later);
     expect(await third.next()).toMatchObject({ type: "event", id: later.event_id });
@@ -208,7 +208,7 @@ describe("a store that fails", () => {
     expect((await hub.closed).code).toBe(1011);
     await sql`ALTER TABLE marks_away RENAME TO marks`;
     const again = await TestHub.connect(one.router.url, hub.keys);
-    expect(await again.reconnect(credential)).toEqual({ type: "ready", claims: true });
+    expect(await again.reconnect(credential)).toEqual({ type: "ready", claims: true, writes: true });
     expect(await again.next()).toMatchObject({ type: "event", id: event.event_id });
     again.claim(event.event_id);
     expect(await again.next()).toEqual({ type: "claimed", id: event.event_id, granted: true });
@@ -261,7 +261,7 @@ describe("one person never reaches another's events or pairing", () => {
     mine.hub.ack(event.event_id);
     await theirs.hub.close();
     const again = await TestHub.connect(one.router.url, theirs.hub.keys);
-    expect(await again.reconnect(theirs.credential)).toEqual({ type: "ready", claims: true });
+    expect(await again.reconnect(theirs.credential)).toEqual({ type: "ready", claims: true, writes: true });
     expect(await again.next()).toMatchObject({ type: "event", id: event.event_id });
     again.claim(event.event_id);
     expect(await again.next()).toEqual({ type: "claimed", id: event.event_id, granted: true });
@@ -272,11 +272,11 @@ describe("one person never reaches another's events or pairing", () => {
     const first = await router({ databaseUrl });
     await connectPairedHub(first, { ...person, generation: first.clock.now() + day });
     const theirs = await connectPairedHub(first, { ...person, user: "U0000000002", generation: 1 });
-    expect(theirs.first).toEqual({ type: "ready", claims: true });
+    expect(theirs.first).toEqual({ type: "ready", claims: true, writes: true });
     await theirs.hub.close();
     const second = await restart(first, databaseUrl);
     const again = await TestHub.connect(second.router.url, theirs.hub.keys);
-    expect(await again.reconnect(theirs.credential)).toEqual({ type: "ready", claims: true });
+    expect(await again.reconnect(theirs.credential)).toEqual({ type: "ready", claims: true, writes: true });
   });
 
   test("an event from another workspace, by a Slack Connect actor from one, or by a bot, is dropped before the dedupe and the counts, also on a retry, reaches no hub, and cannot be claimed", async () => {

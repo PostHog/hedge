@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { Window } from "happy-dom";
 import { startFakeSlackApi } from "./fake-slack.ts";
-import { connectPairedHub, createHubKeys, openSealedToken, signNonce, startTestRouter, TestHub, type TestRouter } from "./test-hub.ts";
+import { connectPairedHub, createHubKeys, openSealedToken, signNonce, startTestRouter, TestHub, testBotToken, type TestRouter } from "./test-hub.ts";
 import { fromBase64Url, toBase64Url } from "./wire.ts";
 
 const started: TestRouter[] = [];
@@ -125,7 +125,7 @@ describe("the Slack callback", () => {
     expect(await openSealedToken(hub.keys, paired.token)).toBe(`xoxp-${tokenParts[0]}-${tokenParts[1]}`);
     expect((await hub.closed).code).toBe(1000);
     const again = await TestHub.connect(one.router.url, hub.keys);
-    expect(await again.reconnect(paired.credential)).toEqual({ type: "ready", claims: true });
+    expect(await again.reconnect(paired.credential)).toEqual({ type: "ready", claims: true, writes: true });
   });
 
   test("the code may be typed in capitals and with extra spaces", async () => {
@@ -319,7 +319,7 @@ describe("the Slack callback", () => {
 describe("a router in its own process", () => {
   test("pairs a hub with a sealed token that only the hub opens, and writes the token to neither stdout nor stderr", async () => {
     const app = { clientId: "1234.5678", clientSecret: ["test", "client", "secret"].join("-"), redirectUri: "https://router.example/slack/oauth/callback" };
-    const slackApi = startFakeSlackApi(app);
+    const slackApi = startFakeSlackApi(app, { token: testBotToken, team: "T0000000001" });
     const child = Bun.spawn([process.execPath, join(import.meta.dir, "test-router-process.ts"), JSON.stringify({ ...app, apiBase: slackApi.apiBase.href })], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
     const lines = child.stdout.pipeThrough(new TextDecoderStream()).getReader();
     let buffered = "";
@@ -744,12 +744,12 @@ describe("pairing again", () => {
   test("a pairing after a restart beats a credential from a host whose clock ran ahead", async () => {
     const one = await router();
     const ahead = await connectPairedHub(one, { ...person, generation: one.clock.now() + 60_000 });
-    expect(ahead.first).toEqual({ type: "ready", claims: true });
+    expect(ahead.first).toEqual({ type: "ready", claims: true, writes: true });
     const { hub, state } = await registeredHub(one);
     hub.typeCode((await signIn(one, state)).code);
     const { credential } = await hub.nextOf("paired");
     const fresh = await TestHub.connect(one.router.url, hub.keys);
-    expect(await fresh.reconnect(credential)).toEqual({ type: "ready", claims: true });
+    expect(await fresh.reconnect(credential)).toEqual({ type: "ready", claims: true, writes: true });
     expect(await ahead.hub.next()).toEqual({ type: "superseded" });
   });
 
@@ -760,7 +760,7 @@ describe("pairing again", () => {
       hub.typeCode((await signIn(one, state)).code);
       const { credential } = await hub.nextOf("paired");
       const live = await TestHub.connect(one.router.url, hub.keys);
-      expect(await live.reconnect(credential)).toEqual({ type: "ready", claims: true });
+      expect(await live.reconnect(credential)).toEqual({ type: "ready", claims: true, writes: true });
       return { live, credential, keys: hub.keys };
     };
     const first = await pair();
@@ -780,7 +780,7 @@ describe("pairing again", () => {
     const first = await paired();
     const second = await paired();
     const secondLive = await TestHub.connect(one.router.url, second.keys);
-    expect(await secondLive.reconnect(second.credential)).toEqual({ type: "ready", claims: true });
+    expect(await secondLive.reconnect(second.credential)).toEqual({ type: "ready", claims: true, writes: true });
     const firstLive = await TestHub.connect(one.router.url, first.keys);
     expect(await firstLive.reconnect(first.credential)).toEqual({ type: "superseded" });
   });

@@ -150,7 +150,7 @@ describe("the hub's connection to the router, in shadow", () => {
     expect(slack.notReads().filter((method) => method !== "apps.connections.open")).toEqual([]);
     expect(slack.method("reactions.get").map((call) => call.token)).toEqual([`Bearer ${saved.userToken}`, `Bearer ${saved.userToken}`]);
     const hub = await TestHub.connect(new URL(saved.router), await savedKeys(saved));
-    expect(await hub.reconnect(saved.credential)).toEqual({ type: "ready", claims: true });
+    expect(await hub.reconnect(saved.credential)).toEqual({ type: "ready", claims: true, writes: true });
     const fresh = reaction("100.3");
     await router.slack.send(fresh);
     expect(await hub.next()).toMatchObject({ type: "event", id: fresh.event_id });
@@ -222,7 +222,7 @@ describe("the hub's connection to the router, in shadow", () => {
 
     const other = await pairHome(temp.make("home-"), router, slack.base, person);
     const hub = await TestHub.connect(new URL(other.router), await savedKeys(other));
-    expect(await hub.reconnect(other.credential)).toEqual({ type: "ready", claims: true });
+    expect(await hub.reconnect(other.credential)).toEqual({ type: "ready", claims: true, writes: true });
     await log.until((lines) => lines.some((line) => line.includes("another pairing")));
     const fresh = reaction("100.1");
     await router.slack.send(fresh);
@@ -570,7 +570,7 @@ describe("the hub's connection to the router, on", () => {
     await failedLaunch(home, router, slack.base);
     const other = await pairHome(temp.make("home-"), router, slack.base, person);
     const hub = await TestHub.connect(new URL(other.router), await savedKeys(other));
-    expect(await hub.reconnect(other.credential)).toEqual({ type: "ready", claims: true });
+    expect(await hub.reconnect(other.credential)).toEqual({ type: "ready", claims: true, writes: true });
 
     const log = watchedLog();
     const minutes: Array<() => void> = [];

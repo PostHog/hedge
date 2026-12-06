@@ -1,11 +1,13 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { fakeSlack } from "./fake-slack.ts";
-import { TestHub } from "./test-hub.ts";
+import { fakeSlack, startFakeSlackApi } from "./fake-slack.ts";
+import { TestHub, testBotToken } from "./test-hub.ts";
 
 const signingSecret = ["test", "signing", "secret"].join("-");
 const clientSecret = ["test", "client", "secret"].join("-");
 const credentialKey = ["a", "credential", "key", "of", "at", "least", "thirty", "two"].join("-");
+const slackApi = startFakeSlackApi({ clientId: "1234.5678", clientSecret, redirectUri: "https://router.example/slack/oauth/callback" }, { token: testBotToken, team: "T0000000001" });
+afterAll(() => slackApi.stop());
 const settings = {
   SLACK_SIGNING_SECRET: signingSecret,
   SLACK_CLIENT_ID: "1234.5678",
@@ -15,6 +17,8 @@ const settings = {
   HEDGE_ROUTER_ALLOWED_TEAM: "T0000000001",
   HEDGE_ROUTER_ALLOWED_USERS: "U0000000001,U0000000002",
   DATABASE_URL: ":memory:",
+  SLACK_BOT_TOKEN: testBotToken,
+  HEDGE_ROUTER_SLACK_API_URL: slackApi.apiBase.href,
 };
 
 const running: Bun.Subprocess[] = [];
@@ -94,6 +98,23 @@ describe("the start command", () => {
 
   test("refuses a port that is not a number", async () => {
     expect(await refusal({ ...settings, PORT: "http" })).toBe("slack-router: PORT must be a port number\n");
+  });
+
+  test("refuses a bot token that is not a bot token, and prints only the setting's name", async () => {
+    const userToken = ["xoxp", crypto.randomUUID()].join("-");
+    const answer = await refusal({ ...settings, SLACK_BOT_TOKEN: userToken });
+    expect(answer).toBe("slack-router: SLACK_BOT_TOKEN must be a bot token that starts with xoxb-\n");
+  });
+
+  test("refuses a bot token Slack does not confirm, or one of another workspace, before it listens", async () => {
+    const unknown = ["xoxb", crypto.randomUUID()].join("-");
+    expect(await refusal({ ...settings, SLACK_BOT_TOKEN: unknown })).toBe("slack-router: Slack did not confirm SLACK_BOT_TOKEN\n");
+    expect(await refusal({ ...settings, HEDGE_ROUTER_ALLOWED_TEAM: "T0000000002" })).toBe("slack-router: SLACK_BOT_TOKEN belongs to another Slack workspace than HEDGE_ROUTER_ALLOWED_TEAM\n");
+  });
+
+  test("refuses a visible-replies switch other than true or false, and link hosts that are not DNS host names", async () => {
+    expect(await refusal({ ...settings, HEDGE_ROUTER_ALLOW_VISIBLE_REPLIES: "yes" })).toBe("slack-router: HEDGE_ROUTER_ALLOW_VISIBLE_REPLIES must be true or false\n");
+    for (const hosts of ["hedge.example,https://evil.example", "hedge.example/path", "user@hedge.example"]) expect(await refusal({ ...settings, HEDGE_ROUTER_ALLOWED_LINK_HOSTS: hosts })).toBe("slack-router: HEDGE_ROUTER_ALLOWED_LINK_HOSTS must list DNS host names, separated by commas\n");
   });
 
   test("serves Slack's events with the configured signing secret", async () => {

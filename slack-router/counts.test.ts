@@ -15,7 +15,7 @@ afterEach(() => {
 const hour = 60 * 60_000;
 const team = "T0000000001";
 const user = "U0000000001";
-const zero = { received: {}, signIns: {}, retried: 0, duplicates: 0, routed: 0, replayed: 0, dropped: 0, expired: 0, slackRateLimited: 0, sourceLimited: 0, storeFailed: 0 };
+const zero = { received: {}, signIns: {}, writes: {}, retried: 0, duplicates: 0, routed: 0, replayed: 0, dropped: 0, expired: 0, slackRateLimited: 0, sourceLimited: 0, storeFailed: 0, dmFallback: 0 };
 const logged = (one: Awaited<ReturnType<typeof router>>) => one.logs.map((line) => JSON.parse(line));
 const rateLimitNotice = { type: "app_rate_limited", token: "unused", team_id: team, minute_rate_limited: 1764932400, api_app_id: "A0000000001" };
 
@@ -79,7 +79,7 @@ describe("the hourly counts log", () => {
     await hub.nextOf("event");
     await hub.close();
     const again = await TestHub.connect(one.router.url, hub.keys);
-    expect(await again.reconnect(credential)).toEqual({ type: "ready", claims: true });
+    expect(await again.reconnect(credential)).toEqual({ type: "ready", claims: true, writes: true });
     const replayed = await again.nextOf("event");
     again.ack(replayed.id);
     await again.close();

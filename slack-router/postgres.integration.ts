@@ -208,7 +208,7 @@ describe("Postgres keeps generations and marks as numbers", () => {
     await hub.close();
     const second = await restart(first);
     const again = await TestHub.connect(second.router.url, hub.keys);
-    expect(await again.reconnect(credential)).toEqual({ type: "ready", claims: true });
+    expect(await again.reconnect(credential)).toEqual({ type: "ready", claims: true, writes: true });
     again.claim(event.event_id);
     expect(await again.next()).toEqual({ type: "claimed", id: event.event_id, granted: true });
     const older = await connectPairedHub(second, { ...person, generation: generation - 1 });
@@ -232,7 +232,7 @@ describe("reconnects that race", () => {
       }
     });
     const [newer, older] = await Promise.all([hubs.get(3), hubs.get(2)]);
-    expect(newer?.first).toEqual({ type: "ready", claims: true });
+    expect(newer?.first).toEqual({ type: "ready", claims: true, writes: true });
     expect(older?.first.type === "superseded" ? older.first : await older?.hub.next()).toEqual({ type: "superseded" });
     expect(await storedGenerations()).toEqual([3]);
   });
@@ -261,7 +261,7 @@ describe("reconnects that race", () => {
     const event = reactionAdded(person.team, person.user);
     await one.slack.send(event);
     const back = await TestHub.connect(one.router.url, newerKeys);
-    expect(await back.reconnect(newerCredential)).toEqual({ type: "ready", claims: true });
+    expect(await back.reconnect(newerCredential)).toEqual({ type: "ready", claims: true, writes: true });
     expect(await back.next()).toMatchObject({ type: "event", id: event.event_id });
     const olderAgain = await TestHub.connect(one.router.url, older.hub.keys);
     expect(await olderAgain.reconnect(older.credential)).toEqual({ type: "superseded" });
@@ -284,7 +284,7 @@ describe("reconnects that race", () => {
     await one.slack.send(early);
     const paired = await pairThroughSlack(one, person);
     const hub = await TestHub.connect(one.router.url, paired.keys);
-    expect(await hub.reconnect(paired.credential)).toEqual({ type: "ready", claims: true });
+    expect(await hub.reconnect(paired.credential)).toEqual({ type: "ready", claims: true, writes: true });
     expect((await storedGenerations())[0]).toBeGreaterThan(ahead);
     const later = reactionAdded(person.team, person.user);
     await one.slack.send(later);
@@ -308,7 +308,7 @@ describe("reconnects that race", () => {
       expect(await older.hub.nextOf("claimed")).toEqual({ type: "claimed", id: event.event_id, granted: false, retryable: true });
       return { hub, ready };
     });
-    expect(await newer.ready).toEqual({ type: "ready", claims: true });
+    expect(await newer.ready).toEqual({ type: "ready", claims: true, writes: true });
     expect(await newer.hub.next()).toMatchObject({ type: "event", id: event.event_id });
     expect(await older.hub.nextOf("superseded")).toEqual({ type: "superseded" });
   });
@@ -342,7 +342,7 @@ describe("reconnects that race", () => {
     expect(await answer.reply).toEqual({ type: "superseded" });
     const ownerKeys = await createHubKeys();
     const owner = await TestHub.connect(one.router.url, ownerKeys);
-    expect(await owner.reconnect(credentialFor(one, ownerKeys, 5))).toEqual({ type: "ready", claims: true });
+    expect(await owner.reconnect(credentialFor(one, ownerKeys, 5))).toEqual({ type: "ready", claims: true, writes: true });
     expect(await owner.nextOf("event")).toMatchObject({ type: "event", id: event.event_id });
     expect(await older.hub.nextOf("superseded")).toEqual({ type: "superseded" });
   });
@@ -360,7 +360,7 @@ describe("reconnects that race", () => {
     await admin`INSERT INTO user_settings (team, user_id, min_generation, updated_at) VALUES (${person.team}, ${person.user}, ${ahead}, 0)`;
     const paired = await pairThroughSlack(one, person);
     const hub = await TestHub.connect(one.router.url, paired.keys);
-    expect(await hub.reconnect(paired.credential)).toEqual({ type: "ready", claims: true });
+    expect(await hub.reconnect(paired.credential)).toEqual({ type: "ready", claims: true, writes: true });
   });
 
   test("an older hub's claim whose answer comes while a newer reconnect waits is retryable, not granted", async () => {
@@ -400,7 +400,7 @@ describe("reconnects that race", () => {
     const one = await router(first.clock.now() - 2 * day);
     const later = await pairThroughSlack(one, person);
     const hub = await TestHub.connect(one.router.url, later.keys);
-    expect(await hub.reconnect(later.credential)).toEqual({ type: "ready", claims: true });
+    expect(await hub.reconnect(later.credential)).toEqual({ type: "ready", claims: true, writes: true });
     const abandoned = await TestHub.connect(one.router.url, earlier.keys);
     expect(await abandoned.reconnect(earlier.credential)).toEqual({ type: "superseded" });
   });
@@ -448,7 +448,7 @@ describe("reconnects that race", () => {
       older.hub.claim(event.event_id);
       await waitForLock();
       const hub = await TestHub.connect(one.router.url, newerKeys);
-      expect(await hub.reconnect(credentialFor(one, newerKeys, 2))).toEqual({ type: "ready", claims: true });
+      expect(await hub.reconnect(credentialFor(one, newerKeys, 2))).toEqual({ type: "ready", claims: true, writes: true });
       expect(await older.hub.next()).toEqual({ type: "superseded" });
       expect(await hub.next()).toMatchObject({ type: "event", id: event.event_id });
       return hub;
@@ -545,7 +545,7 @@ describe("reconnects that race", () => {
     await expect(again.reconnect(older.credential)).rejects.toThrow("1011");
     one.clock.advance(3_000);
     const back = await TestHub.connect(one.router.url, older.hub.keys);
-    expect(await back.reconnect(older.credential)).toEqual({ type: "ready", claims: true });
+    expect(await back.reconnect(older.credential)).toEqual({ type: "ready", claims: true, writes: true });
     const event = reactionAdded(person.team, person.user);
     await one.slack.send(event);
     expect(await back.next()).toMatchObject({ type: "event", id: event.event_id });
@@ -565,7 +565,7 @@ describe("reconnects that race", () => {
     const event = reactionAdded(person.team, person.user);
     await one.slack.send(event);
     const back = await TestHub.connect(one.router.url, newerKeys);
-    expect(await back.reconnect(newerCredential)).toEqual({ type: "ready", claims: true });
+    expect(await back.reconnect(newerCredential)).toEqual({ type: "ready", claims: true, writes: true });
     expect(await back.next()).toMatchObject({ type: "event", id: event.event_id });
     const again = await TestHub.connect(one.router.url, older.hub.keys);
     expect(await again.reconnect(older.credential)).toEqual({ type: "superseded" });
@@ -685,7 +685,7 @@ describe("a database that does not answer within 5 seconds", () => {
     });
     await writer.hub.close();
     const older = await TestHub.connect(one.router.url, writer.hub.keys);
-    expect(await older.reconnect(writer.credential)).toEqual({ type: "ready", claims: true });
+    expect(await older.reconnect(writer.credential)).toEqual({ type: "ready", claims: true, writes: true });
     expect(await older.next()).toMatchObject({ type: "event", id: event.event_id });
     await lockedRow(lockMarks, async () => {
       older.claim(event.event_id);
@@ -693,6 +693,57 @@ describe("a database that does not answer within 5 seconds", () => {
       one.clock.advance(5_000);
       expect((await older.closed).code).toBe(1011);
     });
+  });
+});
+
+describe("writes on Postgres", () => {
+  const marked = async (one: TestRouter, hub: TestHub) => {
+    const event = reactionAdded(person.team, person.user);
+    await one.slack.send(event);
+    await hub.nextOf("event");
+    hub.claim(event.event_id);
+    expect(await hub.nextOf("claimed")).toMatchObject({ granted: true });
+    return event.event_id;
+  };
+
+  test("a write finds its own mark, stores the thread once, rechecks consent, and refuses another person's mark", async () => {
+    const one = await startTestRouter({ databaseUrl, allowVisibleReplies: true });
+    started.push(one);
+    const writer = await connectPairedHub(one, { ...person, writes: true });
+    const other = await connectPairedHub(one, { team: person.team, user: "U0000000002", writes: true });
+    one.slackApi.threadReply("1700000000.000100", "1700000000.000050");
+    const id = await marked(one, writer.hub);
+    other.hub.send({ type: "write", requestId: "theirs", id, action: "react", emoji: "eyes" });
+    expect(await other.hub.nextOf("written")).toEqual({ type: "written", requestId: "theirs", ok: false, code: "denied" });
+    writer.hub.send({ type: "write", requestId: "first", id, action: "ephemeral", parts: [{ text: "hi" }] });
+    expect(await writer.hub.nextOf("written")).toEqual({ type: "written", requestId: "first", ok: true });
+    expect(await admin`SELECT thread_ts FROM marks`).toEqual([{ thread_ts: "1700000000.000050" }]);
+    writer.hub.send({ type: "write", requestId: "denied", id, action: "post", text: "hi" });
+    expect(await writer.hub.nextOf("written")).toEqual({ type: "written", requestId: "denied", ok: false, code: "denied" });
+    await admin`UPDATE user_settings SET visible_replies = 1 WHERE user_id = ${person.user}`;
+    writer.hub.send({ type: "write", requestId: "posted", id, action: "post", text: "hi" });
+    expect(await writer.hub.nextOf("written")).toEqual({ type: "written", requestId: "posted", ok: true });
+    expect(one.slackApi.callsOf("reactions.get")).toHaveLength(1);
+    expect(one.slackApi.callsOf("chat.postMessage").map((call) => call.args.thread_ts)).toEqual(["1700000000.000050"]);
+  });
+
+  test("a write whose mark lookup answers while a newer hub's reconnect fences the route is denied, and so is one sent during the fence", async () => {
+    const one = await startTestRouter({ databaseUrl });
+    started.push(one);
+    const writer = await connectPairedHub(one, { ...person, writes: true });
+    const id = await marked(one, writer.hub);
+    await lockedRow(lockSettings, async () => {
+      await lockedRow((sql) => sql`LOCK TABLE marks IN ACCESS EXCLUSIVE MODE`, async () => {
+        writer.hub.send({ type: "write", requestId: "late", id, action: "react", emoji: "eyes" });
+        await waitForLock();
+        void connectPairedHub(one, { ...person, generation: 2, writes: true });
+        await waitForLock(2);
+      });
+      expect(await writer.hub.nextOf("written")).toEqual({ type: "written", requestId: "late", ok: false, code: "denied" });
+      writer.hub.send({ type: "write", requestId: "fenced", id, action: "react", emoji: "eyes" });
+      expect(await writer.hub.nextOf("written")).toEqual({ type: "written", requestId: "fenced", ok: false, code: "denied" });
+    });
+    expect(one.slackApi.callsOf("reactions.add")).toEqual([]);
   });
 });
 

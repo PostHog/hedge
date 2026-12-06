@@ -6,6 +6,7 @@ const router = await startRouter({
   signingSecret: ["test", "signing", "secret"].join("-"),
   credentialKey: ["test", "credential", "key", "of", "enough", "length"].join("-"),
   slackApp: app,
+  botToken: ["xoxb", "0000000000", "test", "bot"].join("-"),
   allow: { team: "T0000000001", users: ["U0000000001"] },
   now: Date.now,
   monotonic: () => performance.now(),

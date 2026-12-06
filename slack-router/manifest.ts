@@ -9,14 +9,14 @@ function slackAppManifest(routerUrl: string) {
   if (base?.protocol !== "https:" || base.port === "0" || base.hostname.length > 253 || base.hostname.split(".").some((part) => part.length > 63)) throw new Error("the router URL must be an https origin, such as https://router.example, with a DNS name and an optional port");
   return {
     display_information: { name: "Hedge", description: "Passes your Slack reactions and mentions to your own Hedge hub." },
-    features: { bot_user: { display_name: "Hedge", always_online: false } },
+    features: { bot_user: { display_name: "Hedge", always_online: false }, app_home: { home_tab_enabled: true, messages_tab_enabled: true, messages_tab_read_only_enabled: true } },
     oauth_config: {
       redirect_urls: [`${base.origin}/slack/oauth/callback`],
-      scopes: { bot: ["app_mentions:read"], user: sharedUserScopes },
+      scopes: { bot: ["app_mentions:read", "reactions:read", "reactions:write", "chat:write"], user: sharedUserScopes },
     },
     settings: {
-      event_subscriptions: { request_url: `${base.origin}/slack/events`, bot_events: slackEvents.bot, user_events: slackEvents.user },
-      interactivity: { is_enabled: false },
+      event_subscriptions: { request_url: `${base.origin}/slack/events`, bot_events: [...slackEvents.bot, "app_home_opened"], user_events: slackEvents.user },
+      interactivity: { is_enabled: true, request_url: `${base.origin}/slack/interactions` },
       org_deploy_enabled: false,
       socket_mode_enabled: false,
       token_rotation_enabled: false,
