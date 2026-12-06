@@ -21,7 +21,7 @@ const restart = (one: TestRouter) => {
 };
 beforeEach(async () => {
   await admin`DROP TABLE IF EXISTS marks, user_settings`;
-  await admin`DROP FUNCTION IF EXISTS hold_mark(), refuse_delete(), note_timeout() CASCADE`;
+  await admin`DROP FUNCTION IF EXISTS hold_mark(), refuse_delete(), note_timeout(), refuse_generation_two() CASCADE`;
   await admin`DROP TABLE IF EXISTS timeouts_seen`;
 });
 afterEach(() => {
@@ -40,6 +40,10 @@ const holdMarkInserts = async ({ pastCancel = false } = {}) => {
   await admin.unsafe(`CREATE FUNCTION hold_mark() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN ${hold} RETURN NEW; END $$`);
   await admin.unsafe("CREATE TRIGGER hold_mark AFTER INSERT ON marks FOR EACH ROW EXECUTE FUNCTION hold_mark()");
 };
+const refuseEveryDelete = async () => {
+  await admin.unsafe("CREATE FUNCTION refuse_delete() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no delete'; END $$");
+  await admin.unsafe("CREATE TRIGGER refuse_every_delete BEFORE DELETE ON marks FOR EACH STATEMENT EXECUTE FUNCTION refuse_delete()");
+};
 const holdingMarkInserts = <T>(run: () => Promise<T>) => lockedRow((sql) => sql`SELECT pg_advisory_xact_lock(42)`, run);
 const storedGenerations = async () => (await admin`SELECT min_generation FROM user_settings`).map((row: { min_generation: unknown }) => Number(row.min_generation));
 
@@ -57,28 +61,27 @@ async function lockedRow<T>(statement: (sql: SQL) => Promise<unknown>, run: () =
 const lockSettings = (sql: SQL) => sql`SELECT * FROM user_settings FOR UPDATE`;
 const storeFailures = (one: TestRouter) => one.logs.map((line) => JSON.parse(line) as { storeFailed: number }).reduce((sum, hour) => sum + hour.storeFailed, 0);
 
-type Leg = { upstream?: Socket<Leg>; queued: Uint8Array[]; awaitsSslAnswer: boolean; replies: Buffer; dropping: boolean };
+type Leg = { upstream?: Socket<Leg>; queued: Uint8Array[]; replies: Buffer; cut?: "drop" | "hold"; held: Buffer[] };
+type Cut = { tag: string; how: "drop" | "hold" };
 async function startConnectionDropper() {
   const target = new URL(databaseUrl);
-  let armedTag: string | undefined;
+  const legs = new Set<Socket<Leg>>();
+  const upstreams = new Set<Socket<Leg>>();
+  let armed: Cut | undefined;
   const relay = (client: Socket<Leg>, chunk: Uint8Array) => {
     const leg = client.data;
     let replies = Buffer.concat([leg.replies, chunk]);
-    if (leg.awaitsSslAnswer && replies.length > 0) {
-      leg.awaitsSslAnswer = false;
-      client.write(replies.subarray(0, 1));
-      replies = replies.subarray(1);
-    }
     while (replies.length >= 5 && replies.length >= 1 + replies.readInt32BE(1)) {
       const message = replies.subarray(0, 1 + replies.readInt32BE(1));
       replies = replies.subarray(message.length);
       const type = String.fromCharCode(message[0] ?? 0);
-      if (type === "C" && armedTag !== undefined && message.subarray(5).toString().startsWith(armedTag)) {
-        armedTag = undefined;
-        leg.dropping = true;
+      if (type === "C" && armed && message.subarray(5).toString().startsWith(armed.tag)) {
+        leg.cut = armed.how;
+        armed = undefined;
       }
-      if (leg.dropping && type === "Z") return void client.terminate();
-      if (!leg.dropping) client.write(message);
+      if (leg.cut === "drop" && type === "Z") return void client.terminate();
+      if (leg.cut === "hold") leg.held.push(Buffer.from(message));
+      else if (!leg.cut) client.write(message);
     }
     leg.replies = replies;
   };
@@ -87,30 +90,58 @@ async function startConnectionDropper() {
     port: 0,
     socket: {
       async open(client) {
-        client.data = { queued: [], awaitsSslAnswer: false, replies: Buffer.alloc(0), dropping: false };
+        legs.add(client);
+        client.data = { queued: [], replies: Buffer.alloc(0), held: [] };
         const upstream = await Bun.connect<Leg>({
           hostname: target.hostname,
           port: Number(target.port || 5432),
           socket: { data: (_, chunk) => relay(client, chunk), close: () => void client.end(), error: () => void client.end() },
         });
         client.data.upstream = upstream;
+        upstreams.add(upstream);
         for (const chunk of client.data.queued.splice(0)) upstream.write(chunk);
       },
       data(client, chunk) {
-        if (chunk.length === 8 && Buffer.from(chunk).readInt32BE(4) === 80877103) client.data.awaitsSslAnswer = true;
+        if (chunk.length === 8 && Buffer.from(chunk).readInt32BE(4) === 80877103) return void client.write("N");
         if (client.data.upstream) client.data.upstream.write(chunk);
         else client.data.queued.push(new Uint8Array(chunk));
       },
-      close: (client) => void client.data.upstream?.end(),
+      close(client) {
+        legs.delete(client);
+        if (client.data.cut !== "drop") client.data.upstream?.end();
+      },
+    },
+  });
+  droppers.push({
+    stop() {
+      server.stop(true);
+      for (const upstream of upstreams) upstream.end();
     },
   });
   const url = new URL(databaseUrl);
   url.hostname = "127.0.0.1";
   url.port = String(server.port);
-  droppers.push(server);
+  const holding = () => [...legs].filter((leg) => leg.data.cut === "hold" && leg.data.held.at(-1)?.[0] === "Z".charCodeAt(0));
   return {
     url: url.toString(),
-    dropAfterCommitOf: (tag: string) => void (armedTag = tag),
+    dropAfterCommitOf: (tag: string) => void (armed = { tag, how: "drop" }),
+    holdAnswerOf: (tag: string) => void (armed = { tag, how: "hold" }),
+    async holdsAnAnswer() {
+      await new Promise((resume) => setImmediate(resume));
+      return holding().length > 0;
+    },
+    releaseAnswers() {
+      for (const leg of holding()) {
+        leg.data.cut = undefined;
+        for (const message of leg.data.held.splice(0)) leg.write(message);
+      }
+    },
+    dropEveryConnection() {
+      for (const leg of legs) {
+        leg.data.cut = "drop";
+        leg.terminate();
+      }
+    },
   };
 }
 
@@ -157,15 +188,15 @@ describe("reconnects that race", () => {
   });
 
   test.each([
-    ["hangs up while the database stores it", async (newer: TestHub, answer: Promise<unknown>) => {
+    ["hangs up while the database stores it", "superseded", async (newer: TestHub, answer: Promise<unknown>) => {
       answer.catch(() => undefined);
       await newer.close();
     }],
-    ["whose write commits after its 5 seconds ran out", async (_: TestHub, answer: Promise<unknown>, one: TestRouter) => {
+    ["whose write commits after its 5 seconds ran out", "1011", async (_: TestHub, answer: Promise<unknown>, one: TestRouter) => {
       one.clock.advance(5_000);
       await expect(answer).rejects.toThrow("1011");
     }],
-  ] as const)("a newer generation that %s still supersedes the older hub, and gets its events once it is back", async (_, leave) => {
+  ] as const)("a newer generation that %s ends the older hub's session with %s, and gets its events once it is back", async (_, olderEnding, leave) => {
     const one = await router();
     const older = await connectPairedHub(one, { ...person, generation: 1 });
     const newerKeys = await createHubKeys();
@@ -176,12 +207,14 @@ describe("reconnects that race", () => {
       await waitForLock();
       await leave(newer, answer, one);
     });
-    expect(await older.hub.next()).toEqual({ type: "superseded" });
+    expect(await older.hub.next().then((frame) => frame.type, async () => String((await older.hub.closed).code))).toBe(olderEnding);
     const event = reactionAdded(person.team, person.user);
     await one.slack.send(event);
     const back = await TestHub.connect(one.router.url, newerKeys);
     expect(await back.reconnect(newerCredential)).toEqual({ type: "ready", claims: true });
     expect(await back.next()).toMatchObject({ type: "event", id: event.event_id });
+    const olderAgain = await TestHub.connect(one.router.url, older.hub.keys);
+    expect(await olderAgain.reconnect(older.credential)).toEqual({ type: "superseded" });
   });
 
   test("a generation ahead of the clock that the database stores after its hub hung up sets the floor for the next pairing, though no hub of the person was connected, and buffers nothing until a hub attaches", async () => {
@@ -293,6 +326,7 @@ describe("reconnects that race", () => {
     older.hub.claim(event.event_id);
     expect((await older.hub.closed).code).toBe(1011);
     expect(await admin`SELECT id FROM marks`).toHaveLength(1);
+    one.clock.advance(5_000);
     const newer = await connectPairedHub(one, { ...person, generation: 2 });
     expect(newer.first).toEqual({ type: "ready", claims: true });
     expect(await newer.hub.next()).toMatchObject({ type: "event", id: event.event_id });
@@ -312,6 +346,7 @@ describe("reconnects that race", () => {
     dropper.dropAfterCommitOf("INSERT 0 0");
     older.hub.claim(event.event_id);
     expect((await older.hub.closed).code).toBe(1011);
+    one.clock.advance(5_000);
     const newer = await connectPairedHub(one, { ...person, generation: 2 });
     expect(await newer.hub.next()).toMatchObject({ type: "event", id: event.event_id });
     newer.hub.claim(event.event_id);
@@ -330,6 +365,122 @@ describe("reconnects that race", () => {
     const event = reactionAdded(person.team, person.user);
     await one.slack.send(event);
     expect(await newer.hub.next()).toMatchObject({ type: "event", id: event.event_id });
+  });
+
+  test("an older generation's reconnect whose answer arrives after a newer generation's write lost its answer closes with 1011 instead of attaching", async () => {
+    const dropper = await startConnectionDropper();
+    const one = await router(undefined, dropper.url);
+    const older = await connectPairedHub(one, { ...person, generation: 1 });
+    await older.hub.close();
+    dropper.holdAnswerOf("INSERT 0 1");
+    const again = await TestHub.connect(one.router.url, older.hub.keys);
+    const answer = again.reconnect(older.credential);
+    answer.catch(() => undefined);
+    await until(dropper.holdsAnAnswer);
+    dropper.dropAfterCommitOf("INSERT 0 1");
+    const newerKeys = await createHubKeys();
+    const newer = await TestHub.connect(one.router.url, newerKeys);
+    await expect(newer.reconnect(credentialFor(one, newerKeys, 2))).rejects.toThrow("1011");
+    dropper.releaseAnswers();
+    await expect(answer).rejects.toThrow("1011");
+    expect(await storedGenerations()).toEqual([2]);
+  });
+
+  test("a claim whose connection fails while its insert still runs keeps its cleanup for 5 seconds, until the insert can no longer commit, and the newer hub's claim is retryable until then", async () => {
+    const dropper = await startConnectionDropper();
+    const one = await router(undefined, dropper.url);
+    const older = await connectPairedHub(one, { ...person, generation: 1 });
+    const event = reactionAdded(person.team, person.user);
+    await one.slack.send(event);
+    await older.hub.nextOf("event");
+    await holdMarkInserts();
+    const newer = await holdingMarkInserts(async () => {
+      older.hub.claim(event.event_id);
+      await waitForLock();
+      dropper.dropEveryConnection();
+      expect((await older.hub.closed).code).toBe(1011);
+      const { hub, first } = await connectPairedHub(one, { ...person, generation: 2, writes: true });
+      expect(first).toEqual({ type: "ready", claims: true });
+      expect(await hub.next()).toMatchObject({ type: "event", id: event.event_id });
+      hub.claim(event.event_id);
+      expect(await hub.next()).toEqual({ type: "claimed", id: event.event_id, granted: false, retryable: true });
+      return hub;
+    });
+    await until(async () => (await admin`SELECT id FROM marks`).length === 1);
+    one.clock.advance(5_000);
+    newer.claim(event.event_id);
+    expect(await newer.next()).toEqual({ type: "claimed", id: event.event_id, granted: true });
+  });
+
+  test("a claim that loses its answer after a restart at the same millisecond as the pairing's granted claim leaves that grant in place", async () => {
+    const dropper = await startConnectionDropper();
+    const first = await router(undefined, dropper.url);
+    const older = await connectPairedHub(first, { ...person, generation: 1 });
+    const event = reactionAdded(person.team, person.user);
+    await first.slack.send(event);
+    await older.hub.nextOf("event");
+    older.hub.claim(event.event_id);
+    expect(await older.hub.next()).toEqual({ type: "claimed", id: event.event_id, granted: true });
+    await older.hub.close();
+    first.stop();
+    const one = await router(first.clock.now(), dropper.url);
+    const again = await TestHub.connect(one.router.url, older.hub.keys);
+    expect(await again.reconnect(older.credential)).toEqual({ type: "ready", claims: true });
+    await one.slack.send(event);
+    await again.nextOf("event");
+    dropper.dropAfterCommitOf("INSERT 0 0");
+    again.claim(event.event_id);
+    expect((await again.closed).code).toBe(1011);
+    one.clock.advance(5_000);
+    const newer = await connectPairedHub(one, { ...person, generation: 2 });
+    expect(await newer.hub.next()).toMatchObject({ type: "event", id: event.event_id });
+    newer.hub.claim(event.event_id);
+    expect(await newer.hub.next()).toEqual({ type: "claimed", id: event.event_id, granted: false });
+  });
+
+  test("a claim whose lookup loses its answer leaves no cleanup behind, so the next claim of that id is refused, not retryable", async () => {
+    const dropper = await startConnectionDropper();
+    const one = await router(undefined, dropper.url);
+    const { hub } = await connectPairedHub(one, { ...person, writes: true });
+    const id = reactionAdded(person.team, person.user).event_id;
+    dropper.dropAfterCommitOf("SELECT");
+    hub.claim(id);
+    expect(await hub.next()).toEqual({ type: "claimed", id, granted: false, retryable: true });
+    await refuseEveryDelete();
+    hub.claim(id);
+    expect(await hub.next()).toEqual({ type: "claimed", id, granted: false });
+  });
+
+  test("a cleanup the router still owes expires with its mark after 25 hours", async () => {
+    const dropper = await startConnectionDropper();
+    const one = await router(undefined, dropper.url);
+    const { hub } = await connectPairedHub(one, { ...person, writes: true });
+    const event = reactionAdded(person.team, person.user);
+    await one.slack.send(event);
+    await hub.nextOf("event");
+    dropper.dropAfterCommitOf("INSERT 0 1");
+    hub.claim(event.event_id);
+    expect(await hub.next()).toEqual({ type: "claimed", id: event.event_id, granted: false, retryable: true });
+    await refuseEveryDelete();
+    one.clock.advance(25 * 60 * 60_000 + 60_000);
+    hub.claim(event.event_id);
+    expect(await hub.nextOf("claimed")).toEqual({ type: "claimed", id: event.event_id, granted: false });
+  });
+
+  test("an older hub that a failed newer write closed connects again once 5 seconds pass, when the newer write never committed", async () => {
+    const one = await router();
+    const older = await connectPairedHub(one, { ...person, generation: 1 });
+    await admin.unsafe("CREATE FUNCTION refuse_generation_two() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.min_generation = 2 THEN RAISE EXCEPTION 'no'; END IF; RETURN NEW; END $$");
+    await admin.unsafe("CREATE TRIGGER refuse_generation_two BEFORE INSERT OR UPDATE ON user_settings FOR EACH ROW EXECUTE FUNCTION refuse_generation_two()");
+    const newerKeys = await createHubKeys();
+    const newer = await TestHub.connect(one.router.url, newerKeys);
+    await expect(newer.reconnect(credentialFor(one, newerKeys, 2))).rejects.toThrow("1011");
+    expect((await older.hub.closed).code).toBe(1011);
+    const again = await TestHub.connect(one.router.url, older.hub.keys);
+    await expect(again.reconnect(older.credential)).rejects.toThrow("1011");
+    one.clock.advance(5_000);
+    const back = await TestHub.connect(one.router.url, older.hub.keys);
+    expect(await back.reconnect(older.credential)).toEqual({ type: "ready", claims: true });
   });
 
   test("a newer generation whose write commits but whose answer the connection loses closes the older hub with 1011, so events wait for the hub that proves itself again", async () => {

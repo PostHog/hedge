@@ -3,7 +3,7 @@ import type { ServerWebSocket } from "bun";
 import { credentialClaims, fingerprintOf, isRenewalDue, issueCredential, readCredential, type CredentialClaims } from "./credential.ts";
 import { isAllowed, type Allowlist, type createPairing } from "./pairing.ts";
 import { eventKey, type createRoutes, type Person } from "./routes.ts";
-import type { Attempt, MarkPlace, Store } from "./store.ts";
+import { markLifetimeMs, storeDeadlineMs, type After, type Attempt, type MarkPlace, type Store } from "./store.ts";
 import { fromBase64Url, parseHubFrame, sendFrame, toBase64Url, type HubRegistration } from "./wire.ts";
 
 const proofDeadlineMs = 60_000;
@@ -24,6 +24,7 @@ type HubOptions = {
   credentialKey: string;
   allow: Allowlist;
   now: () => number;
+  after: After;
   routes: ReturnType<typeof createRoutes>;
   pairing: ReturnType<typeof createPairing>;
   store: Store;
@@ -47,11 +48,11 @@ function signs(key: KeyObject, nonce: Uint8Array, signature: string) {
   }
 }
 
-export function createHubConnections({ credentialKey, allow, now, routes, pairing, store, placeDeliveredTo }: HubOptions) {
+export function createHubConnections({ credentialKey, allow, now, after, routes, pairing, store, placeDeliveredTo }: HubOptions) {
   const open = new Set<HubSocket>();
   const claimsInFlight = new Map<string, Promise<unknown>>();
-  const unreleased = new Map<string, Attempt>();
-  let lastClaimedAt = 0;
+  const unreleased = new Map<string, Attempt & { settled: boolean }>();
+  let lastClaimedAt = store.latestClaimedAt;
 
   const end = (socket: HubSocket, type: "re-pair" | "superseded") => {
     sendFrame(socket, { type });
@@ -99,12 +100,24 @@ export function createHubConnections({ credentialKey, allow, now, routes, pairin
   const resume = async (socket: HubSocket, claims: CredentialClaims) => {
     if (claims.expiresAt <= now() || !isAllowed(allow, claims)) return end(socket, "re-pair");
     socket.data.stage = { name: "resuming" };
+    const doubt = () => {
+      routes.doubt(claims, claims.generation);
+      after(storeDeadlineMs, () => routes.trust(claims, claims.generation));
+    };
+    let settled = false;
     const stored = store.resume(claims, claims.generation);
     stored.then(
-      (raised) => raised && routes.raise(claims, claims.generation),
-      () => routes.reprove(claims, claims.generation),
+      (raised) => {
+        settled = true;
+        if (raised) routes.raise(claims, claims.generation);
+      },
+      () => {
+        settled = true;
+        doubt();
+      },
     );
     const resumed = await store.answered(stored).catch(() => "failed" as const);
+    if (resumed === "failed" && !settled) doubt();
     if (socket.data.closed) return;
     if (isLate(socket)) return refuse(socket);
     if (resumed === "failed") return failedStore(socket);
@@ -114,14 +127,16 @@ export function createHubConnections({ credentialKey, allow, now, routes, pairin
       sendFrame(socket, { type: "ready", claims: true });
       renewIfDue(socket);
     };
-    if (routes.attach(claims, claims.generation, socket, greet) === "superseded") end(socket, "superseded");
+    const attached = routes.attach(claims, claims.generation, socket, greet);
+    if (attached === "superseded") end(socket, "superseded");
+    if (attached === "doubted") failedStore(socket);
   };
 
   const release = async (person: Person, attempt: Attempt, id: string) => {
     const key = eventKey(person, id);
     const released = await store.release(person, attempt, id);
     if (released) unreleased.delete(key);
-    else unreleased.set(key, attempt);
+    else unreleased.set(key, { ...attempt, settled: true });
     return released;
   };
 
@@ -141,13 +156,16 @@ export function createHubConnections({ credentialKey, allow, now, routes, pairin
     const outcome = (claimsInFlight.get(key) ?? Promise.resolve()).then(async () => {
       if (replied) return "refused";
       const earlier = unreleased.get(key);
-      if (earlier && !(await release(claims, earlier, id))) return "failed";
+      if (earlier && !(earlier.settled && (await release(claims, earlier, id)))) return "failed";
       lastClaimedAt = Math.max(now(), lastClaimedAt + 1);
       const attempt = { generation: claims.generation, claimedAt: lastClaimedAt };
-      const claimed = await store.claim(claims, attempt, id, placeDeliveredTo(claims, id)).catch((error: unknown) => {
-        unreleased.set(key, attempt);
-        throw error;
-      });
+      const claimed = await store.claim(claims, attempt, id, placeDeliveredTo(claims, id));
+      if (claimed === "unknown") {
+        const unsettled = { ...attempt, settled: false };
+        unreleased.set(key, unsettled);
+        after(storeDeadlineMs, () => void (unsettled.settled = true));
+        return "failed";
+      }
       const granted = claimed !== "refused" && !replied && !socket.data.closed && routes.isActive(claims, socket);
       if (claimed === "inserted" && !granted) await release(claims, attempt, id);
       return granted ? "granted" : "refused";
@@ -196,6 +214,7 @@ export function createHubConnections({ credentialKey, allow, now, routes, pairin
     },
     sweep() {
       refuseLateHandshakes();
+      for (const [key, attempt] of unreleased) if (attempt.claimedAt + markLifetimeMs <= now()) unreleased.delete(key);
       for (const socket of open) renewIfDue(socket);
     },
     ping() {

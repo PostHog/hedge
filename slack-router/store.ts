@@ -6,9 +6,9 @@ export const storeDeadlineMs = 5_000;
 export const markLifetimeMs = 25 * 60 * 60_000;
 
 export type MarkPlace = { channel: string; ts: string; threadTs: string | null };
-type After = (ms: number, run: () => void) => () => void;
+export type After = (ms: number, run: () => void) => () => void;
 type StoreOptions = { now: () => number; after: After; counts: Counts };
-type Claim = "inserted" | "held" | "refused";
+type Claim = "inserted" | "held" | "refused" | "unknown";
 export type Attempt = { generation: number; claimedAt: number };
 
 const schema = [
@@ -37,6 +37,7 @@ const schema = [
 export const isDatabaseUrl = (url: string) => url === ":memory:" || /^(postgres|postgresql|sqlite):\/\/./.test(url);
 
 const unanswered = () => new Error("the database at DATABASE_URL did not answer");
+const isRefusal = (error: unknown) => error instanceof SQL.SQLiteError || (error instanceof SQL.PostgresError && error.code === "ERR_POSTGRES_SERVER_ERROR");
 
 export async function openStore(url: string, { now, after, counts }: StoreOptions) {
   let sql: SQL;
@@ -69,19 +70,21 @@ export async function openStore(url: string, { now, after, counts }: StoreOption
       );
     });
 
-  const highestStoredGeneration = async () => {
+  const boot = async () => {
     await answered(sql`SELECT 1`);
     for (const statement of schema) await answered(sql.unsafe(statement));
-    const [row] = await answered<{ highest: unknown }[]>(sql`SELECT MAX(min_generation) AS highest FROM user_settings`);
-    return Number(row?.highest ?? 0);
+    const [settings] = await answered<{ highest: unknown }[]>(sql`SELECT MAX(min_generation) AS highest FROM user_settings`);
+    const [marks] = await answered<{ latest: unknown }[]>(sql`SELECT MAX(claimed_at) AS latest FROM marks`);
+    return { highestGeneration: Number(settings?.highest ?? 0), latestClaimedAt: Number(marks?.latest ?? 0) };
   };
-  const highestGeneration = await highestStoredGeneration().catch(async () => {
+  const { highestGeneration, latestClaimedAt } = await boot().catch(async () => {
     await sql.close({ timeout: 0 }).catch(() => undefined);
     throw unanswered();
   });
 
   return {
     highestGeneration,
+    latestClaimedAt,
     answered,
     async resume({ team, user }: Person, generation: number) {
       const rows = await sql`
@@ -95,12 +98,19 @@ export async function openStore(url: string, { now, after, counts }: StoreOption
     },
     async claim({ team, user }: Person, { generation, claimedAt }: Attempt, id: string, place: MarkPlace | undefined): Promise<Claim> {
       if (place) {
-        const inserted = await sql`
+        const inserted = await sql<{ id: string }[]>`
           INSERT INTO marks (id, team, user_id, channel, ts, thread_ts, generation, claimed_at, expires_at)
           SELECT ${id}, ${team}, ${user}, ${place.channel}, ${place.ts}, ${place.threadTs}, CAST(${generation} AS BIGINT), CAST(${claimedAt} AS BIGINT), CAST(${claimedAt + markLifetimeMs} AS BIGINT)
           WHERE EXISTS (SELECT 1 FROM user_settings WHERE team = ${team} AND user_id = ${user} AND min_generation <= CAST(${generation} AS BIGINT))
           ON CONFLICT (id) DO NOTHING
-          RETURNING id`;
+          RETURNING id`.catch((error: unknown) => {
+          if (isRefusal(error)) throw error;
+          return undefined;
+        });
+        if (!inserted) {
+          counts.add("storeFailed");
+          return "unknown";
+        }
         if (inserted.length === 1) return "inserted";
       }
       const [mark] = await sql<{ generation: unknown }[]>`

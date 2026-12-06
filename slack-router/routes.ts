@@ -9,7 +9,7 @@ export type Person = { team: string; user: string };
 export type EventFrame = Extract<RouterToHub, { type: "event" }>;
 
 type Outstanding = { id: string; text: string; bytes: number; receivedAt: number };
-type Route = { generation: number; socket?: FrameSocket; disconnectedAt: number; buffer: Outstanding[] };
+type Route = { generation: number; doubted: number; socket?: FrameSocket; disconnectedAt: number; buffer: Outstanding[] };
 
 const keyOf = ({ team, user }: Person) => JSON.stringify([team, user]);
 export const eventKey = ({ team, user }: Person, id: string) => JSON.stringify([team, user, id]);
@@ -29,7 +29,7 @@ export function createRoutes(now: () => number, counts: Counts, highestStoredGen
 
   const routeOf = (person: Person) => {
     const key = keyOf(person);
-    const route = routes.get(key) ?? { generation: 0, disconnectedAt: Number.NEGATIVE_INFINITY, buffer: [] };
+    const route = routes.get(key) ?? { generation: 0, doubted: 0, disconnectedAt: Number.NEGATIVE_INFINITY, buffer: [] };
     routes.set(key, route);
     return route;
   };
@@ -52,9 +52,10 @@ export function createRoutes(now: () => number, counts: Counts, highestStoredGen
   };
 
   return {
-    attach(person: Person, generation: number, socket: FrameSocket, greet: () => void): "attached" | "superseded" {
+    attach(person: Person, generation: number, socket: FrameSocket, greet: () => void): "attached" | "superseded" | "doubted" {
       const route = routeOf(person);
       if (generation < route.generation) return "superseded";
+      if (generation < route.doubted) return "doubted";
       raise(route, generation);
       const previous = route.socket;
       route.socket = socket;
@@ -71,9 +72,15 @@ export function createRoutes(now: () => number, counts: Counts, highestStoredGen
     raise(person: Person, generation: number) {
       raise(routeOf(person), generation);
     },
-    reprove(person: Person, generation: number) {
+    doubt(person: Person, generation: number) {
+      const route = routeOf(person);
+      if (generation <= route.generation) return;
+      route.doubted = Math.max(route.doubted, generation);
+      if (route.socket) detach(route)?.close(1011, "store");
+    },
+    trust(person: Person, generation: number) {
       const route = routes.get(keyOf(person));
-      if (route?.socket && generation > route.generation) detach(route)?.close(1011, "store");
+      if (route?.doubted === generation) route.doubted = 0;
     },
     nextGeneration() {
       highestGeneration = Math.max(now(), highestGeneration + 1);
