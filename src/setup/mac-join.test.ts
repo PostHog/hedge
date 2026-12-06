@@ -269,6 +269,23 @@ describe("hedge setup on a Mac with an existing profile", () => {
     expect(unusable.output).toContain("--name takes a name of letters, digits, dots, dashes and underscores");
   });
 
+  test("joins through a profile that another machine still keeps as fleet.json, and makes no hedge.json", async () => {
+    const home = await existingProfile({ legacyFile: true });
+
+    const result = await onMac(home);
+
+    expect(result.code).toBe(0);
+    expect(result.prompts).toEqual([]);
+    const bare = githubRepo(home, "nora/nora-hedge");
+    const files = await spawnGit(home, "--git-dir", bare, "ls-tree", "--name-only", "main");
+    expect(files.split("\n")).toContain("fleet.json");
+    expect(files.split("\n")).not.toContain("hedge.json");
+    const pushed = JSON.parse(await spawnGit(home, "--git-dir", bare, "show", "main:fleet.json"));
+    expect(pushed.devboxes).toEqual(["coder.hedge-node-1", "nora-mac"]);
+    expect(pushed.systems).toEqual({ "nora-mac": "darwin" });
+    expect(planned(await macPlan(home))).toEqual({ tunnel: true, proxyCheck: true, proxyRoute: true, pullsFromHub: true });
+  });
+
   test("leaves the profile another machine pushed first as it is, and says why it stopped", async () => {
     const home = await existingProfile();
     const elsewhere = join(home, "elsewhere");

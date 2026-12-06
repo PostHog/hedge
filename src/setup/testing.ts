@@ -787,9 +787,9 @@ export const clientSettings = (home: string) => join(home, ".t3/userdata/client-
 
 export const t3Weights = `{\n  "chatWidth": "wide",\n  "loadBalancingEnabled": true,\n  "loadBalancingWeights": { "env-mac": 50, "env-node-1": 0 }\n}\n`;
 
-export type Existing = { members?: { hub?: string; devboxes?: string[]; systems?: Record<string, "darwin" | "linux"> }; balancing?: boolean; without?: string[]; name?: string };
+export type Existing = { members?: { hub?: string; devboxes?: string[]; systems?: Record<string, "darwin" | "linux"> }; balancing?: boolean; without?: string[]; name?: string; legacyFile?: boolean };
 
-export async function profileWithHub(home: string, { members = { hub: existingHub, devboxes: ["coder.hedge-node-1"] }, balancing = true, without = [], name = "nora-mac" }: Existing = {}) {
+export async function profileWithHub(home: string, { members = { hub: existingHub, devboxes: ["coder.hedge-node-1"] }, balancing = true, without = [], name = "nora-mac", legacyFile = false }: Existing = {}) {
   const first = await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--add", "hub", "--workflows", `own-account-balancing=${balancing ? "on" : "off"}`, "--set", `hub.alias=${existingHub}`, "--plan", "claude", "--devbox", "skip"]);
   if (!first.output.includes("Saved your answers in nora/nora-hedge")) throw new Error(first.output);
   const profile = profilePath(home);
@@ -797,6 +797,7 @@ export async function profileWithHub(home: string, { members = { hub: existingHu
   const settings = Object.fromEntries(Object.entries(answers.settings).filter(([key]) => !without.includes(key)));
   writeFileSync(join(profile, "hedge.json"), JSON.stringify({ ...answers, settings, ...members }, null, 2) + "\n");
   await spawnGit(profile, "commit", "-q", "--allow-empty", "-am", "The profile as another machine left it");
+  if (legacyFile) await spawnGit(profile, "mv", "hedge.json", "fleet.json").then(() => spawnGit(profile, "commit", "-q", "-m", "The profile under its name from before the rename"));
   await spawnGit(profile, "push", "-q");
   rmSync(join(home, ".config/hedge"), { recursive: true });
   rmSync(profile, { recursive: true });
