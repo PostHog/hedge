@@ -13,7 +13,7 @@ export const approvalLedgerPath = ".local/state/hedge/approved-sources.jsonl";
 export const approvalLockPath = ".local/state/hedge/approved-sources.lock";
 export function approvalMirrorPath(host: string) {
   if (!validHost(host)) throw new Error(`${host} is not an SSH host name`);
-  return `.local/state/hedge/approved-sources.hub-${host}.jsonl`;
+  return `.local/state/hedge/approved-sources.hub-${new Bun.CryptoHasher("sha256").update(host).digest("hex").slice(0, 32)}.jsonl`;
 }
 export const hubLedgerArgs = { read: ["source", "--ledger-read"], append: ["source", "--ledger-append"] } as const;
 

@@ -8,6 +8,7 @@ import { tempDirs } from "../testing/git.ts";
 import {
   answerHubLedgerCall,
   appendApproval,
+  approvalMirrorPath,
   appendRevoke,
   CorruptLedgerError,
   currentRevokeEpoch,
@@ -57,7 +58,7 @@ const approveRow = (overrides: Record<string, unknown> = {}) => ({ type: "approv
 const revokeRow = (epoch: number) => ({ type: "revoke" as const, repoKey, epoch, revokedAt: "2026-12-06T10:00:02.000Z" });
 
 const ledgerLines = (home: string) => readFileSync(ledgerFile(home), "utf8").trim().split("\n").map((line) => JSON.parse(line));
-const mirrorFile = (home: string) => join(home, ".local/state/hedge/approved-sources.hub-hub.example.jsonl");
+const mirrorFile = (home: string, host = "hub.example") => join(home, approvalMirrorPath(host));
 const mirrorLines = (home: string) => readFileSync(mirrorFile(home), "utf8").trim().split("\n").map((line) => JSON.parse(line));
 const writeLedger = (home: string, rows: unknown[]) => {
   mkdirSync(join(home, ".local/state/hedge"), { recursive: true });
@@ -426,6 +427,12 @@ describe("the approvals ledger on a hub", () => {
     const row = approveRow({ approvedAt: "2026-12-06T12:00:00.000Z" });
     const lying: LedgerRunner = async () => ({ code: 0, stdout: JSON.stringify({ outcome: "appended", row, ledger: "" }), stderr: "" });
     await expect(appendApproval(node, input(), 0, { ...options, hub: { host: "hub.example", run: lying } })).rejects.toBeInstanceOf(HubLedgerError);
+  });
+
+  test("names each hub's copy by its exact ssh destination, in a short file name", () => {
+    const names = ["reviewer@hub.example", "Reviewer@hub.example", `${"h".repeat(219)}`].map((host) => approvalMirrorPath(host).split("/").at(-1)!);
+    expect(new Set(names.map((name) => name.toLowerCase())).size).toBe(3);
+    expect(names.every((name) => Buffer.byteLength(name) < 80)).toBe(true);
   });
 
   test("a node that cannot start ssh has an outage, so its mirror still serves", async () => {
