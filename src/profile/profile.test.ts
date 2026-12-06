@@ -235,7 +235,7 @@ describe("saving answers", () => {
       await spawnGit(other, "commit", "-q", "-am", "Elsewhere");
       await spawnGit(other, "push", "-q");
     };
-    return { dir, remote, elsewhere };
+    return { dir, remote, other, elsewhere };
   }
 
   test("takes what another machine pushed before it saves, so a change here keeps the hub named on the hub", async () => {
@@ -266,6 +266,27 @@ describe("saving answers", () => {
     expect(error).toBeInstanceOf(ProfileError);
     expect((error as Error).message).toBe(`${dir}: another machine changed hub in your profile while this command ran. Run the command again, so it starts from that change.`);
     expect(JSON.parse(await spawnGit(remote, "show", "main:hedge.json"))).not.toHaveProperty("devboxes");
+    expect(await spawnGit(dir, "status", "--porcelain")).toBe("");
+
+    const saved = await profileBehind();
+    const listed = await loadProfile(saved.dir);
+    await saved.elsewhere((file) => ({ ...file, devboxes: ["node-2"] }));
+    await spawnGit(saved.dir, "pull", "-q", "--rebase");
+    const replaced = await saveAnswers(saved.dir, { devboxes: ["node-1"] }, { push: true, decidedOn: { profile: listed } }).catch((caught: Error) => caught);
+    expect((replaced as Error).message).toBe(`${saved.dir}: another machine changed devboxes in your profile while this command ran. Run the command again, so it starts from that change.`);
+    expect(JSON.parse(await spawnGit(saved.remote, "show", "main:hedge.json")).devboxes).toEqual(["node-2"]);
+  });
+
+  test("a change decided on the profile refuses when another machine removed the profile, and writes nothing", async () => {
+    const { dir, remote, other } = await profileBehind();
+    const decided = await loadProfile(dir);
+    await spawnGit(other, "rm", "-q", "hedge.json");
+    await spawnGit(other, "commit", "-q", "-m", "Remove the profile");
+    await spawnGit(other, "push", "-q");
+    const error = await saveAnswers(dir, { settings: { "team.one": 1 } }, { push: true, decidedOn: { profile: decided } }).catch((caught: Error) => caught);
+    expect(error).toBeInstanceOf(ProfileError);
+    expect((error as Error).message).toBe(`${dir}: another machine removed your profile while this command ran. Run the command again, so it starts from that change.`);
+    expect(await spawnGit(remote, "ls-tree", "--name-only", "main")).toBe("");
     expect(await spawnGit(dir, "status", "--porcelain")).toBe("");
   });
 

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { main } from "../cli.ts";
 import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
 import { profilePath } from "./profile.ts";
@@ -44,6 +44,23 @@ describe("hedge devbox add with a hub", () => {
     const failing = fakeMachine(home, {}, { hubUpdateFails: "hedge update: /home/nora/.local/share/hedge/engine has local changes." });
     expect(await add("coder.hedge-node-3", failing)).toBe(0);
     expect(io.output()).toContain("▶ The hub, coder.hedge-hub, takes coder.hedge-node-3 with hedge update there. This can take some minutes.\n· The hub, coder.hedge-hub, could not update: hedge update: /home/nora/.local/share/hedge/engine has local changes. Fix that there and run hedge update there; it takes coder.hedge-node-3 then.");
+  });
+
+  test("hedge devbox add tells the hub that another machine named while it listed the node", async () => {
+    const { home, io, add } = await withHub("coder.old-hub");
+    const profile = profilePath(home);
+    const elsewhere = temp.make("elsewhere-");
+    await spawnGit(elsewhere, "clone", "-q", githubRepo(home, "nora/nora-hedge"), ".");
+    const answers = JSON.parse(readFileSync(join(elsewhere, "hedge.json"), "utf8"));
+    writeFileSync(join(elsewhere, "hedge.json"), JSON.stringify({ ...answers, hub: "coder.new-hub" }, null, 2) + "\n");
+    await spawnGit(elsewhere, "commit", "-q", "-am", "Move the hub");
+    const marker = join(elsewhere, "..", `${basename(elsewhere)}-pushed`);
+    writeFileSync(join(profile, ".git/hooks/reference-transaction"), `#!/bin/sh\n[ "$1" = committed ] && grep -q ' ORIG_HEAD$' || exit 0\n[ -e '${marker}' ] && exit 0\ntouch '${marker}'\nunset GIT_DIR GIT_INDEX_FILE\ncd '${elsewhere}' && git push -q\n`, { mode: 0o755 });
+    const box = fakeMachine(home);
+    expect(await add("coder.hedge-node-1", box)).toBe(0);
+    expect(box.hubUpdates).toEqual(["coder.new-hub"]);
+    expect(io.output()).toContain("The hub, coder.new-hub, took coder.hedge-node-1");
+    expect(await pushedAnswers(home)).toMatchObject({ hub: "coder.new-hub", devboxes: ["coder.hedge-node-1"] });
   });
 
   test("hedge devbox add pushes the node on the next run when the push of the profile failed", async () => {

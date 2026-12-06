@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { git, isolateGit, tempDirs } from "../testing/git.ts";
 import { getShHarness, onLinuxHost } from "../testing/get-sh.ts";
-import { listInProfile, overSsh, pairing, profileForBox, sshHosts } from "./devbox.ts";
+import { overSsh, pairing, profileForBox, sshHosts } from "./devbox.ts";
 import { boxHome, deadEnvironmentToken, fakeMachine, hedgeSetup, machineFile, onBox, remote } from "./testing.ts";
 
 isolateGit();
@@ -306,26 +306,4 @@ describe("the devbox over SSH", () => {
     expect(result.output).not.toContain(") Node-2");
     expect(machineFile(home).devboxes).toEqual(["node-3"]);
   });
-});
-
-test("listing a devbox in the profile names the hub that another machine saved while it listed the box", async () => {
-  const root = temp.make("listed-");
-  const origin = join(root, "remote.git");
-  git(root, "init", "-q", "--bare", "-b", "main", origin);
-  const dir = join(root, "profile");
-  git(root, "clone", "-q", origin, dir);
-  const answers = { schema: 1, engine: { repo: "PostHog/hedge", ref: "main", channel: "track" }, sources: [], packs: [], plan: "claude", settings: {}, workflows: {}, hub: "old-hub", devboxes: ["node-1"] };
-  writeFileSync(join(dir, "hedge.json"), JSON.stringify(answers, null, 2) + "\n");
-  git(dir, "add", "hedge.json");
-  git(dir, "commit", "-q", "-m", "Start");
-  git(dir, "push", "-q", "-u", "origin", "main");
-  const elsewhere = join(root, "elsewhere");
-  git(root, "clone", "-q", origin, elsewhere);
-  writeFileSync(join(elsewhere, "hedge.json"), JSON.stringify({ ...answers, hub: "new-hub" }, null, 2) + "\n");
-  git(elsewhere, "commit", "-q", "-am", "Move the hub");
-  const hook = join(dir, ".git/hooks/reference-transaction");
-  writeFileSync(hook, `#!/bin/sh\n[ "$1" = committed ] && grep -q ' ORIG_HEAD$' || exit 0\n[ -e '${root}/pushed' ] && exit 0\ntouch '${root}/pushed'\nunset GIT_DIR GIT_INDEX_FILE\ncd '${elsewhere}' && git push -q\n`);
-  chmodSync(hook, 0o755);
-  expect(await listInProfile(dir, "node-2")).toBe("new-hub");
-  expect(JSON.parse(git(origin, "show", "main:hedge.json"))).toMatchObject({ hub: "new-hub", devboxes: ["node-1", "node-2"] });
 });
