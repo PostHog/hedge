@@ -53,7 +53,19 @@ const maxListingBytes = 256 * 1024;
 const maxTraceBytes = 2 * 1024 * 1024;
 const maxTreePackBytes = 2 * 1024 * 1024;
 const maxBlobPackBytes = 8 * 1024 * 1024;
+const maxCommitBytes = 64 * 1024;
+const maxMetadataBytes = 2 * 1024 * 1024;
+const maxFetchMemoryKiB = 384 * 1024;
 const maxControlBytes = 64 * 1024;
+const fetchMemoryConfig = [
+  "fetch.unpackLimit=1",
+  "core.bigFileThreshold=512k",
+  "pack.threads=1",
+  "pack.deltaCacheSize=16m",
+  "pack.windowMemory=16m",
+  "core.packedGitLimit=32m",
+  "core.deltaBaseCacheLimit=16m",
+].flatMap((setting) => ["-c", setting]);
 
 class RefusalError extends Error {}
 
@@ -87,7 +99,7 @@ const receivedPacket = /packet:\s+[A-Za-z0-9_-]+< (.*)$/;
 const filterCapability = /(?:^|[^A-Za-z0-9_/.-])filter(?:[\s=]|$)/;
 const packetLine = /packet:\s+[A-Za-z0-9_-]+[<>] /;
 
-type TraceResult = { sawFilter: boolean; filterRejected: boolean; overflow: boolean; sizeExceeded: boolean; lastError: string };
+type TraceResult = { sawFilter: boolean; filterRejected: boolean; overflow: boolean; sizeExceeded: boolean; memoryExceeded: boolean; lastError: string };
 
 async function readPacketTrace(stream: ReadableStream<Uint8Array>, maxBytes: number, requireFilter: boolean, onStop: () => void): Promise<TraceResult> {
   const reader = stream.getReader();
@@ -98,6 +110,7 @@ async function readPacketTrace(stream: ReadableStream<Uint8Array>, maxBytes: num
   let sawFilter = false;
   let filterRejected = false;
   let sizeExceeded = false;
+  let memoryExceeded = false;
   let lastError = "";
   const handleLine = (line: string) => {
     const trimmed = line.replace(/\r$/, "");
@@ -123,6 +136,7 @@ async function readPacketTrace(stream: ReadableStream<Uint8Array>, maxBytes: num
     }
     if (!packetLine.test(trimmed)) {
       if (/file too large|efbig|signal 25|sigxfsz/i.test(trimmed)) sizeExceeded = true;
+      if (/out of memory|cannot allocate|malloc failed|mmap failed|bad_alloc/i.test(trimmed)) memoryExceeded = true;
       lastError = trimmed.slice(0, 512);
     }
   };
@@ -131,13 +145,13 @@ async function readPacketTrace(stream: ReadableStream<Uint8Array>, maxBytes: num
       const { done, value } = await reader.read();
       if (done) {
         handleLine(pending + decoder.decode());
-        return { sawFilter, filterRejected, overflow: false, sizeExceeded, lastError };
+        return { sawFilter, filterRejected, overflow: false, sizeExceeded, memoryExceeded, lastError };
       }
       total += value.byteLength;
       if (total > maxBytes) {
         onStop();
         await reader.cancel().catch(() => undefined);
-        return { sawFilter, filterRejected, overflow: true, sizeExceeded, lastError };
+        return { sawFilter, filterRejected, overflow: true, sizeExceeded, memoryExceeded, lastError };
       }
       pending += decoder.decode(value, { stream: true });
       for (let newline = pending.indexOf("\n"); newline >= 0; newline = pending.indexOf("\n")) {
@@ -145,7 +159,7 @@ async function readPacketTrace(stream: ReadableStream<Uint8Array>, maxBytes: num
         pending = pending.slice(newline + 1);
         if (filterRejected) {
           await reader.cancel().catch(() => undefined);
-          return { sawFilter, filterRejected, overflow: false, sizeExceeded, lastError };
+          return { sawFilter, filterRejected, overflow: false, sizeExceeded, memoryExceeded, lastError };
         }
       }
       if (pending.length > 16 * 1024) {
@@ -172,28 +186,65 @@ async function objectStoreBytes(dir: string): Promise<number> {
   return total;
 }
 
+function limitedArgv(gitArgv: string[], maxFileBytes: number) {
+  const blocks = String(Math.ceil(maxFileBytes / 512));
+  if (process.platform === "linux") {
+    return ["sh", "-c", 'trap "" XFSZ && ulimit -f "$1" && ulimit -v "$2" && shift 2 && exec "$@"', "sh", blocks, String(maxFetchMemoryKiB), ...gitArgv];
+  }
+  return ["sh", "-c", 'trap "" XFSZ && ulimit -f "$1" && shift && exec "$@"', "sh", blocks, ...gitArgv];
+}
+
 async function runGit(dir: string, env: Env, timeoutMs: number, args: string[], maxStdoutBytes: number, trace = false, requireFilter = false, maxFileBytes?: number) {
-  const gitArgv = ["git", ...quarantineConfig, ...(maxFileBytes ? ["-c", "fetch.unpackLimit=1"] : []), "-C", dir, ...args];
-  const argv = maxFileBytes ? ["sh", "-c", 'trap "" XFSZ && ulimit -f "$1" && shift && exec "$@"', "sh", String(Math.ceil(maxFileBytes / 512)), ...gitArgv] : gitArgv;
+  const gitArgv = ["git", ...quarantineConfig, ...(maxFileBytes ? fetchMemoryConfig : []), "-C", dir, ...args];
+  const argv = maxFileBytes ? limitedArgv(gitArgv, maxFileBytes) : gitArgv;
   const childEnv = trace ? { ...env, GIT_TRACE_PACKET: "1" } : env;
-  const child = Bun.spawn(argv, { stdin: "ignore", stdout: "pipe", stderr: "pipe", env: childEnv, timeout: timeoutMs, detached: true });
+  const child = Bun.spawn(argv, { stdin: "ignore", stdout: "pipe", stderr: "pipe", env: childEnv, detached: true });
+  let settled = false;
+  let timedOut = false;
   let stdoutOverflow = false;
-  const stop = () => killProcess(child);
-  const [code, stdout, stderr] = await Promise.all([
+  const stop = () => {
+    if (settled) return;
+    settled = true;
+    killProcess(child);
+  };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<"timeout">((resolve) => {
+    timer = setTimeout(() => {
+      timedOut = true;
+      stop();
+      resolve("timeout");
+    }, timeoutMs);
+  });
+  const finished = Promise.all([
     child.exited,
     readBoundedBytes(child.stdout, maxStdoutBytes, () => {
       stdoutOverflow = true;
       stop();
     }),
     readPacketTrace(child.stderr, trace ? maxTraceBytes : maxListingBytes, requireFilter, stop),
-  ]);
+  ]).then((outcome) => {
+    settled = true;
+    return outcome;
+  });
+  let outcome: [number, Uint8Array | undefined, TraceResult] | "timeout";
+  try {
+    outcome = await Promise.race([finished, deadline]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    if (timedOut) void finished.catch(() => undefined);
+  }
+  if (outcome === "timeout" || timedOut) throw new Error(`git ${args[0]} timed out after ${timeoutMs / 1000} seconds`);
+  const [code, stdout, stderr] = outcome;
   if (stderr.filterRejected) throw new Error(`git ${args[0]} does not offer partial fetches, so Hedge cannot bound what it downloads`);
   if (stdoutOverflow || stdout === undefined) throw new RefusalError(`git ${args[0]} output exceeded the ${Math.round(maxStdoutBytes / 1024)} KB limit`);
   if (stderr.overflow) throw new RefusalError(`git ${args[0]} trace exceeded the ${Math.round(maxTraceBytes / (1024 * 1024))} MB limit`);
   if (maxFileBytes && (child.signalCode === "SIGXFSZ" || stderr.sizeExceeded)) {
     throw new RefusalError(`git ${args[0]} exceeded the ${Math.round(maxFileBytes / (1024 * 1024))} MB transfer limit`);
   }
-  if (child.signalCode) throw new Error(`git ${args[0]} timed out after ${timeoutMs / 1000} seconds`);
+  if (maxFileBytes && stderr.memoryExceeded) {
+    throw new RefusalError(`git ${args[0]} exceeded the ${Math.round(maxFetchMemoryKiB / 1024)} MB memory limit`);
+  }
+  if (child.signalCode) throw new Error(`git ${args[0]} ended with signal ${child.signalCode}`);
   if (code !== 0) throw new Error(`git ${args[0]} failed: ${stderr.lastError}`);
   if (requireFilter && !stderr.sawFilter) throw new Error(`git ${args[0]} does not offer partial fetches, so Hedge cannot bound what it downloads`);
   return { stdout, sawFilter: stderr.sawFilter };
@@ -253,9 +304,27 @@ async function boundedFetch(dir: string, env: Env, timeoutMs: number, filter: st
   }
 }
 
+async function checkMetadataSizes(git: Git, commitSha: string) {
+  const commitSize = Number(text(await git(["cat-file", "-s", commitSha], maxControlBytes)).trim());
+  if (!Number.isFinite(commitSize) || commitSize > maxCommitBytes) {
+    throw new RefusalError(`commit metadata is over the ${Math.round(maxCommitBytes / 1024)} KB limit`);
+  }
+  const sizes = text(await git(["cat-file", "--batch-check=%(objectsize)", "--batch-all-objects"], maxListingBytes)).split("\n").filter(Boolean);
+  let total = 0;
+  for (const line of sizes) {
+    const value = Number(line.trim());
+    if (!Number.isFinite(value)) throw new Error("git cat-file reported a non-numeric object size");
+    total += value;
+    if (total > maxMetadataBytes) {
+      throw new RefusalError(`uncompressed commit and tree metadata is over the ${Math.round(maxMetadataBytes / (1024 * 1024))} MB limit`);
+    }
+  }
+}
+
 async function fetchedBlobsOrRefusal(dir: string, env: Env, timeoutMs: number, git: Git, url: string, commitSha: string): Promise<{ entries: ListedEntry[] } | { refused: string[] }> {
   await boundedFetch(dir, env, timeoutMs, "--filter=blob:none", url, commitSha, maxTreePackBytes, maxTreePackBytes);
   if (text(await git(["rev-parse", "--verify", `${commitSha}^{commit}`], maxControlBytes)).trim() !== commitSha) throw new Error(`${commitSha} is not a commit`);
+  await checkMetadataSizes(git, commitSha);
   const layout = parseTree(await git(["ls-tree", "-r", "-z", commitSha], maxListingBytes));
   const layoutProblems = [...layout.problems, ...validateTreeLayout(layout.entries)];
   if (layoutProblems.length) return { refused: layoutProblems };

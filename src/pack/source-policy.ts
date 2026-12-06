@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { inflateSync } from "node:zlib";
 import { engineSettings, packName, parseManifest } from "./manifest.ts";
 import { isT3Slug } from "./t3-slug.ts";
 import type { PackManifest } from "./types.ts";
@@ -123,7 +122,8 @@ export function isAllowedThirdPartyTarget(pack: string, target: string): boolean
 export function isAllowedThirdPartyConfigKey(provider: string, key: string): boolean {
   const [field, name, ...rest] = key.split(".");
   if (rest.length || !isT3Slug(name)) return false;
-  if (provider === "claude" || provider === "codex") return field === "mcpServers";
+  if (provider === "claude") return field === "mcpServers";
+  if (provider === "codex") return field === "mcp_servers";
   return provider === "t3" && field === "providerInstances";
 }
 
@@ -208,74 +208,22 @@ function need(condition: boolean, message: string): asserts condition {
   if (!condition) throw new ImageProblem(message);
 }
 
-const pngChannels: Record<number, { channels: number; depths: number[] }> = {
-  0: { channels: 1, depths: [1, 2, 4, 8, 16] },
-  2: { channels: 3, depths: [8, 16] },
-  3: { channels: 1, depths: [1, 2, 4, 8] },
-  4: { channels: 2, depths: [8, 16] },
-  6: { channels: 4, depths: [8, 16] },
-};
-const adam7: Array<[number, number, number, number]> = [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]];
-
-function pngPasses(width: number, height: number, interlace: number, bitsPerPixel: number) {
-  const specs = interlace === 0 ? [[0, 0, 1, 1] as const] : adam7;
-  const passes: Array<{ rows: number; stride: number }> = [];
-  for (const [x0, y0, dx, dy] of specs) {
-    const pw = Math.ceil(Math.max(0, width - x0) / dx);
-    const ph = Math.ceil(Math.max(0, height - y0) / dy);
-    if (pw > 0 && ph > 0) passes.push({ rows: ph, stride: 1 + Math.ceil((pw * bitsPerPixel) / 8) });
-  }
-  return passes;
-}
-
 function pngSize(bytes: Bytes): Dimensions {
   need(bytes.length >= 8 && [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a].every((value, index) => bytes[index] === value), "has no PNG signature");
   let at = 8;
   let size: Dimensions | undefined;
-  let colorType = 0;
-  let bitDepth = 0;
-  let interlace = 0;
-  let palette = false;
   let idatBytes = 0;
-  let seenIdat = false;
-  let afterIdat = false;
-  const idats: Bytes[] = [];
   for (;;) {
     need(at + 12 <= bytes.length, "has a cut-off PNG chunk");
     const length = be32(bytes, at);
     const type = tag(bytes, at + 4);
-    const data = at + 8;
     need(at + 12 + length <= bytes.length, "has a cut-off PNG chunk");
     if (!size) {
       need(type === "IHDR" && length === 13, "does not start with an IHDR chunk");
-      size = { width: be32(bytes, data), height: be32(bytes, data + 4) };
-      bitDepth = bytes[data + 8]!;
-      colorType = bytes[data + 9]!;
-      need(bytes[data + 10] === 0 && bytes[data + 11] === 0, "has an unsupported PNG encoding");
-      interlace = bytes[data + 12]!;
-      need(interlace === 0 || interlace === 1, "has an unsupported PNG interlace mode");
-      const spec = pngChannels[colorType];
-      need(spec !== undefined && spec.depths.includes(bitDepth), "has an invalid PNG color format");
-      need(size.width > 0 && size.height > 0, "has no width or height");
-      need(size.width * size.height <= sourceLimits.imagePixels, "is over the 4 megapixels image limit");
-    } else if (type === "IHDR") {
-      need(false, "has more than one IHDR chunk");
+      size = { width: be32(bytes, at + 8), height: be32(bytes, at + 12) };
     }
     need(!["acTL", "fcTL", "fdAT"].includes(type), "is an animated PNG");
-    if (type === "PLTE") {
-      need(!seenIdat && length >= 3 && length <= 768 && length % 3 === 0, "has an invalid PNG palette");
-      palette = true;
-    }
-    if (type === "IDAT") {
-      need(!afterIdat, "has non-contiguous PNG IDAT chunks");
-      seenIdat = true;
-      if (length > 0) {
-        idats.push(bytes.subarray(data, data + length));
-        idatBytes += length;
-      }
-    } else if (seenIdat && type !== "IEND") {
-      afterIdat = true;
-    }
+    if (type === "IDAT") idatBytes += length;
     at += 12 + length;
     if (type === "IEND") {
       need(length === 0, "has a non-empty IEND chunk");
@@ -284,23 +232,6 @@ function pngSize(bytes: Bytes): Dimensions {
   }
   need(at === bytes.length, "has data after its IEND chunk");
   need(idatBytes > 0, "has no IDAT image data");
-  need(colorType !== 3 || palette, "is missing a PNG palette");
-  const passes = pngPasses(size!.width, size!.height, interlace, pngChannels[colorType]!.channels * bitDepth);
-  const expected = passes.reduce((sum, pass) => sum + pass.rows * pass.stride, 0);
-  let inflated: Buffer;
-  try {
-    inflated = inflateSync(Buffer.concat(idats), { maxOutputLength: expected });
-  } catch {
-    throw new ImageProblem("has invalid PNG image data");
-  }
-  need(inflated.length === expected, "has invalid PNG image data");
-  let offset = 0;
-  for (const pass of passes) {
-    for (let row = 0; row < pass.rows; row += 1) {
-      need(inflated[offset]! <= 4, "has an invalid PNG scanline filter");
-      offset += pass.stride;
-    }
-  }
   return size!;
 }
 
@@ -419,7 +350,7 @@ function jpegSize(bytes: Bytes): Dimensions {
 
 const measure: Record<ImageFormat, (bytes: Bytes) => Dimensions> = { png: pngSize, gif: gifSize, webp: webpSize, jpeg: jpegSize };
 
-function inspectImage(file: SourceFile): ImageFile | string {
+async function inspectImage(file: SourceFile): Promise<ImageFile | string> {
   const format = imageFormats[extension(file.path)]!;
   let size: Dimensions;
   try {
@@ -430,6 +361,14 @@ function inspectImage(file: SourceFile): ImageFile | string {
   }
   if (!(size.width > 0 && size.height > 0)) return `${file.path} has no width or height`;
   if (size.width * size.height > sourceLimits.imagePixels) return `${file.path} is over the 4 megapixels image limit`;
+  try {
+    const decoded = new Bun.Image(file.bytes);
+    const meta = await decoded.metadata();
+    if (meta.width !== size.width || meta.height !== size.height) return `${file.path} image dimensions do not match its header`;
+    await decoded.resize(1, 1).png().bytes();
+  } catch {
+    return `${file.path} could not be decoded as a valid ${format.toUpperCase()} image`;
+  }
   return { path: file.path, format, ...size, size: file.bytes.length, bytes: file.bytes };
 }
 
@@ -467,7 +406,7 @@ type ManifestResult = { manifest: PackManifest } | { problems: string[] };
 function checkManifest(name: string, file: TextFile, paths: ReadonlySet<string>): ManifestResult {
   let raw: unknown;
   try {
-    raw = JSON.parse(file.text);
+    raw = JSON.parse(file.text.replace(/^\ufeff/, ""));
   } catch {
     return { problems: [`${file.path} is not valid JSON`] };
   }
@@ -493,7 +432,16 @@ function checkManifest(name: string, file: TextFile, paths: ReadonlySet<string>)
     if (path !== undefined && (pathProblem(path) || isImagePath(path) || !paths.has(`${root}${path}`))) problems.push(`${file.path}: ${path} is not a text file of the pack`);
   }
   for (const path of manifest.skills ?? []) {
-    if (!path.includes(":") && (pathProblem(path) || !paths.has(`${root}${path}/SKILL.md`))) problems.push(`${file.path}: the skill ${path} has no SKILL.md in the pack`);
+    if (path.includes(":")) {
+      const colon = path.indexOf(":");
+      const source = path.slice(0, colon);
+      const target = path.slice(colon + 1);
+      if (!source || source.includes("/") || pathProblem(source) || target.includes(":") || pathProblem(target)) {
+        problems.push(`${file.path}: linked skill ${path} is not a normalized <source>:<path> reference`);
+      }
+    } else if (pathProblem(path) || !paths.has(`${root}${path}/SKILL.md`)) {
+      problems.push(`${file.path}: the skill ${path} has no SKILL.md in the pack`);
+    }
   }
   const reservedSettings = new Set(engineSettings);
   for (const setting of manifest.settings ?? []) {
@@ -501,7 +449,7 @@ function checkManifest(name: string, file: TextFile, paths: ReadonlySet<string>)
     else if (!setting.key.startsWith(`${name}.`)) problems.push(`${file.path}: the setting ${setting.key} must start with ${name}.`);
   }
   for (const entry of manifest.config ?? []) {
-    if (!isAllowedThirdPartyConfigKey(entry.provider, entry.key)) problems.push(`${file.path}: the ${entry.provider} config key ${entry.key} is not allowed; a third-party pack sets only mcpServers.<name> or providerInstances.<id>`);
+    if (!isAllowedThirdPartyConfigKey(entry.provider, entry.key)) problems.push(`${file.path}: the ${entry.provider} config key ${entry.key} is not allowed; a third-party pack sets only mcpServers.<name> (claude), mcp_servers.<name> (codex), or providerInstances.<id> (t3)`);
   }
   return problems.length ? { problems } : { manifest };
 }
@@ -619,7 +567,7 @@ function capabilityCard(files: SourceFile[], texts: TextFile[], packs: PackManif
   const offeredSkills = [...new Set(offered)].sort();
   const skillTexts = texts.filter((file) => basename(file.path) === "SKILL.md");
   const linkedSkills = [...new Set(packs.flatMap((manifest) => (manifest.skills ?? []).filter((path) => path.includes(":"))))].sort();
-  const linkedDestinations = linkedSkills.map((path) => basename(path.slice(path.indexOf(":") + 1).replace(/\/+$/, "")).toLowerCase()).filter(Boolean);
+  const linkedDestinations = linkedSkills.map((path) => basename(path.slice(path.indexOf(":") + 1)).toLowerCase());
   const installedSkills = [...new Set([...offeredSkills, ...linkedDestinations])].sort();
   const existing = new Set([...(options.existingSkills ?? [])].map((name) => name.toLowerCase()));
   const contentOnly = files.every((file) => file.mode === "100644" && isContentFile(file.path)) && packs.every((manifest) => Object.keys(manifest).every((field) => contentOnlyFields.has(field)));
@@ -644,7 +592,7 @@ function capabilityCard(files: SourceFile[], texts: TextFile[], packs: PackManif
   };
 }
 
-export function inspectStaticSource(input: ReadonlyArray<SourceFile>, options: InspectOptions = {}): StaticInspection {
+export async function inspectStaticSource(input: ReadonlyArray<SourceFile>, options: InspectOptions = {}): Promise<StaticInspection> {
   const files = [...input].sort(byPath);
   const treeProblems = validateTreeEntries(files.map((file) => ({ path: file.path, mode: file.mode, size: file.bytes.length })));
   if (treeProblems.length) return { outcome: "refused", reasons: treeProblems };
@@ -652,7 +600,7 @@ export function inspectStaticSource(input: ReadonlyArray<SourceFile>, options: I
   const textFiles: TextFile[] = [];
   const imageFiles: ImageFile[] = [];
   for (const file of files) {
-    const read = isImagePath(file.path) ? inspectImage(file) : decodeText(file);
+    const read = isImagePath(file.path) ? await inspectImage(file) : decodeText(file);
     if (typeof read === "string") problems.push(read);
     else if ("format" in read) imageFiles.push(read);
     else textFiles.push(read);

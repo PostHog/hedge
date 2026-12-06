@@ -57,7 +57,7 @@ describe("quarantined fetch", () => {
       ["skills/jot/SKILL.md", "100644", "---\nname: jot\ndescription: A skill.\n---\n"],
       ["skills/jot/run.sh", "100755", "echo hi\r\n"],
     ]);
-    expect(inspectStaticSource(result.entries).outcome).toBe("ok");
+    expect((await inspectStaticSource(result.entries)).outcome).toBe("ok");
     await result.cleanup();
     expect(readdirSync(quarantine)).toEqual([]);
   });
@@ -117,9 +117,17 @@ describe("quarantined fetch", () => {
   test("a remote that does not offer partial fetches fails before any object is transferred", async () => {
     const source = served({ "skills/jot/SKILL.md": "x\n" }, { filters: false });
     const head = git(source.work, "rev-parse", "HEAD");
+    const baseSsh = source.env.GIT_SSH_COMMAND!;
     const quarantine = temp.make();
     for (const ref of [undefined, head]) {
-      expect(await quarantinedFetch(source.url, ref, quarantine, { env: source.env })).toMatchObject({ outcome: "failed", error: expect.stringContaining("partial fetches") });
+      const logDir = temp.make();
+      const calls = join(logDir, "calls");
+      const clientInput = join(logDir, "stdin");
+      const spy = join(logDir, "spy-ssh");
+      writeFileSync(spy, `#!/bin/sh\necho "$2" >> "${calls}"\ntee -a "${clientInput}" | "${baseSsh}" "$@"\n`, { mode: 0o755 });
+      expect(await quarantinedFetch(source.url, ref, quarantine, { env: { ...source.env, GIT_SSH_COMMAND: spy } })).toMatchObject({ outcome: "failed", error: expect.stringContaining("partial fetches") });
+      expect(readFileSync(calls, "utf8").trim().split("\n")).toHaveLength(1);
+      expect(readFileSync(clientInput, "utf8")).not.toContain("want ");
     }
     expect(readdirSync(quarantine)).toEqual([]);
   });
@@ -136,6 +144,45 @@ describe("quarantined fetch", () => {
       expect(result).toMatchObject({ outcome: "failed", error: expect.stringContaining("partial fetches") });
       expect(readdirSync(quarantine)).toEqual([]);
     }
+  });
+
+  test("timeout kills the entire git helper process group and cleans up without waiting for lingering stderr", async () => {
+    const root = temp.make();
+    const fifo = join(root, "alive");
+    expect(await Bun.spawn(["mkfifo", fifo]).exited).toBe(0);
+    const alive = Bun.spawn(["cat", fifo], { stdout: "ignore", stderr: "ignore", timeout: 5_000 });
+    const hanging = join(root, "hang-ssh");
+    writeFileSync(hanging, `#!/bin/sh\n(exec 3>"${fifo}"; exec sleep 10) &\nwait\n`, { mode: 0o755 });
+    const quarantine = temp.make();
+    const started = performance.now();
+    const result = await quarantinedFetch("git@github.com:example/tools.git", undefined, quarantine, {
+      env: { PATH: process.env.PATH, HOME: root, GIT_SSH_COMMAND: hanging, GIT_SSH_VARIANT: "simple" },
+      timeoutMs: 80,
+    });
+    expect(result).toMatchObject({ outcome: "failed", error: expect.stringContaining("timed out") });
+    expect(performance.now() - started).toBeLessThan(1500);
+    expect(await alive.exited).toBe(0);
+    expect(readdirSync(quarantine)).toEqual([]);
+  });
+
+  test("refuses a commit whose decompressed metadata exceeds the commit limit", async () => {
+    const root = temp.make();
+    const work = join(root, "work");
+    mkdirSync(work);
+    git(work, "init", "-q", "-b", "main");
+    writeFileSync(join(work, "README.md"), "hi\n");
+    git(work, "add", ".");
+    const messageFile = join(root, "msg.txt");
+    writeFileSync(messageFile, "x".repeat(80 * 1024));
+    git(work, "commit", "-q", "-F", messageFile);
+    git(root, "clone", "-q", "--bare", work, join(root, "github.com", "git", "example/tools.git"));
+    const ssh = join(root, "ssh");
+    writeFileSync(ssh, `#!/bin/sh\ncd "${join(root, "github.com", "git")}" || exit 128\nexec sh -c "git -c uploadpack.allowFilter=true \${2#git-}"\n`, { mode: 0o755 });
+    const quarantine = temp.make();
+    expect(await quarantinedFetch("git@github.com:example/tools.git", undefined, quarantine, {
+      env: { PATH: process.env.PATH, HOME: root, GIT_SSH_COMMAND: ssh, GIT_SSH_VARIANT: "simple" },
+    })).toMatchObject({ outcome: "refused", reasons: [expect.stringContaining("64 KB")] });
+    expect(readdirSync(quarantine)).toEqual([]);
   });
 
   test("refuses a tree whose recursive listing exceeds the stdout byte limit", async () => {
