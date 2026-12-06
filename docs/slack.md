@@ -129,23 +129,21 @@ gateway and its Slack bridge, and it never writes to Slack. It runs `claude`,
 so Claude Code must be installed and signed in on the machine that runs the
 Slack trigger.
 
-Before it reads anything else, the pager checks that the Slack bridge is
-signed in as you. A page whose answer the pager already saved is withdrawn
-before this check, since the withdrawal reads no Slack. To check, the pager
-reads the profile of the signed-in Slack account and compares its member ID
-with yours. It checks once per process, and again
-after the gateway key changes, after a lost sign-in, and after a check that
-failed or found another account. When a read loses the sign-in, the pager
-reads nothing more that minute. While the bridge is signed in as another
-account, the pager reads nothing and pages nothing, and logs
-`other-account` once with the fix: on the hub, sign the Slack bridge in again
-as you with `hedge mcp-gateway slack-bridge sign-in`. When the bridge is
-signed in as you again, it logs `owner-account`. When the check itself fails,
-it logs `account-check-failed`, and the failure counts like any failed read.
-A search place the pager saved earlier stays; without one, the first search
-after the check passes looks back 15 minutes. A bridge that signs in as
-another account again without losing its sign-in first is seen only after
-the Slack trigger restarts.
+Each minute that reads Slack, the pager first checks that the Slack bridge
+is signed in as you. To check, it reads the profile of the signed-in Slack
+account and compares its member ID with yours. A minute with nothing to
+read, such as outside the paging hours with no page open, opens no gateway
+session and makes no call. A page whose answer the pager already saved is
+withdrawn before the check, since the withdrawal reads no Slack. When a read
+loses the sign-in, the pager reads nothing more that minute, and asks Haiku
+nothing. While the bridge is signed in as another account, the pager reads
+nothing and pages nothing, and logs `other-account` once with the fix: on the
+hub, sign the Slack bridge in again as you with
+`hedge mcp-gateway slack-bridge sign-in`. When the bridge is signed in as you
+again, it logs `owner-account`. When the check itself fails, it logs
+`account-check-failed`, and the failure counts like any failed read. A search
+place the pager saved earlier stays; without one, the first search after the
+check passes looks back 15 minutes.
 
 1. Every 2 minutes on weekdays within your paging hours, and in the 15
    minutes before them, the pager searches Slack for messages that mention
@@ -178,9 +176,11 @@ the Slack trigger restarts.
    author and the channel. The description holds the message, Haiku's reason,
    the minutes without an answer, and the link to the message, which is also
    the source URL. For a private mention, the title says "a private
-   conversation" and the description holds only the minutes and the link, so
-   the name, the text, and the reason stay in Slack. It then stops judging
-   that mention. A call that fails is tried once more.
+   conversation" and still names the author, and the description holds only
+   the minutes and the link. So the page leaves out the channel name, the
+   message, and Haiku's reason. Haiku still sees the whole conversation, and
+   the reason of each answer is in `mention-pager.jsonl` on the machine. It
+   then stops judging that mention. A call that fails is tried once more.
 4. It pages each channel at most once in 3 hours. It pages only Monday to
    Friday, from `slack.pagerFrom` (default 5) to `slack.pagerUntil` (default
    21) o'clock in `slack.pagerTimeZone`. Outside those hours, and inside the
@@ -192,8 +192,10 @@ the Slack trigger restarts.
    it tries again each minute.
 
 A checkpoint that passed more than 5 minutes ago, such as after a restart, is
-only logged. Each channel is checked on its own, so a slow check in one
-channel does not hold up another. The pager replaces secret-shaped text, such
+only logged. The checks of different channels run side by side, so a slow
+Haiku call or page in one channel does not hold up another. Their Slack
+reads still wait in one queue, since the Slack bridge answers one call at a
+time, so a slow read delays the reads of every channel. The pager replaces secret-shaped text, such
 as tokens, before it sends text to Haiku or incident.io and before it writes
 its log.
 
