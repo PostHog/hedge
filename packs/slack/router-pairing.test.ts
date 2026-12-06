@@ -1248,6 +1248,40 @@ describe("hedge slack-trigger pair --agent", () => {
     expect(readFileSync(join(folder, "notes"), "utf8")).toBe("mine");
   });
 
+  test("asks again at most once a second while the owner keeps handing over a link", async () => {
+    const router = routerUnderTest();
+    let token = "";
+    const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }));
+    let clock = 0;
+    let words = "";
+    const steps: Step[] = [];
+    const askedAt: number[] = [];
+    const handOverLink = (codeFile: string) => symlinkSync(join(dirname(codeFile), "elsewhere"), codeFile);
+    const signInThenHandOverLink = async (step: Step) => {
+      const signedIn = await signIn(router, [step.signInUrl ?? ""]);
+      [token, words] = [signedIn.token, signedIn.code];
+      handOverLink(step.codeFile ?? "");
+    };
+    const code = await slackTrigger(["pair", "--agent"], pairDeps(temp.make("home-"), router, slack.base, {
+      sleep: async (ms) => {
+        clock += ms;
+        await nextTurn();
+      },
+      print: (line) => {
+        const step = JSON.parse(line) as Step;
+        steps.push(step);
+        if (step.step === "sign-in") void signInThenHandOverLink(step);
+        if (step.step !== "retry") return;
+        askedAt.push(clock);
+        if (askedAt.length < 3) handOverLink(step.codeFile ?? "");
+        else handOver(step.codeFile ?? "", words);
+      },
+    }));
+
+    expect([code, steps.map((step) => step.step)]).toEqual([0, ["sign-in", "retry", "retry", "retry", "paired"]]);
+    expect(askedAt.slice(1).map((at, index) => at - askedAt[index]! >= 1_000)).toEqual([true, true]);
+  });
+
   test("takes no other word after pair", async () => {
     const printed: string[] = [];
     expect(await slackTrigger(["pair", "--json"], pairDeps(temp.make("home-"), "http://127.0.0.1:9/", "http://127.0.0.1:9/api", { print: (line) => printed.push(line) }))).toBe(2);
