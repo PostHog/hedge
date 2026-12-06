@@ -83,7 +83,7 @@ function github(machine: Pick<Machine, "exec">) {
     throw new Error(`could not look up ${repo}: ${lastLine(view.output)}`);
   };
   const exists = async (repo: string) => (await visibility(repo)) !== undefined;
-  const canPush = async (repo: string) => ["ADMIN", "MAINTAIN", "WRITE"].includes(await gh("repo", "view", repo, "--json", "viewerPermission", "--jq", ".viewerPermission"));
+  const canPush = async (repo: string) => ["ADMIN", "MAINTAIN", "WRITE"].includes(await gh("repo", "view", repo, "--json", "isArchived,viewerPermission", "--jq", 'if .isArchived then "ARCHIVED" else .viewerPermission end'));
   const holdsProfile = async (repo: string) => {
     for (const name of [profileFileName, legacyProfileFileName]) {
       const file = await machine.exec(["gh", "api", `repos/${repo}/contents/${name}`, "--jq", 'if type == "object" then .type else "dir" end']);
@@ -482,7 +482,7 @@ async function confirm({ terminal, nonInteractive }: ProfileContext, proposed: s
       else if (seen === undefined) terminal.print(`  ${reply} does not exist, or you cannot read it. Type the owner/name of a profile repo that exists, or a name for a new repo, or press ↵ for ${profile}.`);
       else if (!isPrivate(seen)) terminal.print(`  ${reply} is not private. Make it private, or type another name, or press ↵ for ${profile}.`);
       else if (!(await holdsProfile(reply))) terminal.print(`  ${reply} holds no hedge.json, so it is not a Hedge profile. Type the owner/name of a profile repo, or a name for a new repo, or press ↵ for ${profile}.`);
-      else if (!(await canPush(reply))) terminal.print(`  You can read ${reply} but not push to it, and Hedge saves your answers there. Ask for write access, or type another name, or press ↵ for ${profile}.`);
+      else if (!(await canPush(reply))) terminal.print(`  You cannot push to ${reply}, because it is archived or you may only read it, and Hedge saves your answers there. Type another name, or press ↵ for ${profile}.`);
       else (profile = reply), (existing = true), show();
       continue;
     }
