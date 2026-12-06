@@ -145,8 +145,10 @@ nothing and pages nothing, and logs `other-account` once with the fix: on the hu
 Slack bridge in again as you with `hedge mcp-gateway slack-bridge sign-in`.
 When the bridge is signed in as you again, it logs `owner-account`. When the
 check itself fails, it logs `account-check-failed`, and the failure counts
-like any failed read. A check that passes ends neither an outage nor a
-lost sign-in that the reads found. A search place the pager saved earlier stays; without one,
+like any failed read. An account check whose answer comes after the answer
+to a newer minute's check stops only its own minute, and logs nothing. A
+check that passes ends neither an outage nor a lost sign-in that the reads
+found. A search place the pager saved earlier stays; without one,
 the first search after the check passes looks back 15 minutes.
 
 1. Every 2 minutes on weekdays within your paging hours, and in the 15

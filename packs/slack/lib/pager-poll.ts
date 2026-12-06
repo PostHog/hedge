@@ -42,7 +42,7 @@ export function mentionSearch(deps: PollDeps) {
   const due = (now = deps.now()) => (running === undefined || stopped()) && now - lastStart() >= pollEvery - tickJitter && deps.polling(now);
 
   const poll = async (slack: SlackCall & { ready(): Promise<unknown>; intact(): boolean }, now = deps.now()): Promise<boolean> => {
-    if (!due(now)) return false;
+    if (!due(now) || !deps.polling(deps.now())) return false;
     const mine = { intact: slack.intact, before: lastStart() };
     running = mine;
     latest = mine;
