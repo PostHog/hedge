@@ -266,6 +266,7 @@ export function startSlackGateway(workspace = slackWorkspace()) {
   const calls: Array<{ tool: string; args: Record<string, any> }> = [];
   const faults: Fault[] = [];
   const hooks: Array<(tool: string, args: Record<string, any>) => Promise<string | void> | string | void> = [];
+  const deliveries: Array<(tool: string, args: Record<string, any>) => Promise<void> | void> = [];
   const sessions = new Set<string>();
   let opened = 0;
   let held: Promise<void> | undefined;
@@ -309,7 +310,9 @@ export function startSlackGateway(workspace = slackWorkspace()) {
         return sse(body.id, failure(fault.text!, fault.structured));
       }
       if (!body.params!.name.startsWith("slack-")) return sse(body.id, failure(`Tool not found: ${body.params!.name}`));
-      return sse(body.id, workspace.answer(tool, args));
+      const answer = workspace.answer(tool, args);
+      for (const deliver of deliveries) await deliver(tool, args);
+      return sse(body.id, answer);
     },
   });
   const url = `http://127.0.0.1:${server.port}`;
@@ -321,6 +324,7 @@ export function startSlackGateway(workspace = slackWorkspace()) {
     garble: (raw: string, times = 1, stream?: true) => void faults.push({ tool: "*", raw, times, ...(stream ? { stream } : {}) }),
     heal: () => void faults.splice(0),
     during: (hook: (typeof hooks)[number]) => void hooks.push(hook),
+    delivering: (hook: (typeof deliveries)[number]) => void deliveries.push(hook),
     searches: () => calls.filter((call) => call.tool === "slack_search_public_and_private").map((call) => call.args),
     polls: () => calls.filter((call) => call.tool === "slack_search_public_and_private" && call.args.channel_types === "public_channel" && call.args.cursor === undefined),
     reached: () => new Promise<void>((resolve) => reached.push(resolve)),
