@@ -369,13 +369,15 @@ describe("a capture through the shared source", () => {
   ];
 
   test("counts as done while its thread is followed, even when the router refuses the bot's reactions, and runs again once the thread is no longer followed", async () => {
-    const { source, admit, captured, later, refuseWrites } = await rig(replies());
+    const { source, admit, captured, mark, later, refuseWrites } = await rig(replies());
     refuseWrites();
 
     const first = [await admit(reaction(ownerId, "brain", "1700000000.000100")), await admit(reaction(ownerId, "brain", "1700000000.000100"))];
     later(32 * day);
     await source.sync();
-    const again = await admit(reaction(ownerId, "brain", "1700000000.000100"));
+    await mark("reactions.remove", "1700000000.000100", "brain");
+    await mark("reactions.add", "1700000000.000100", "brain");
+    const again = await admit({ ...reaction(ownerId, "brain", "1700000000.000100"), event_ts: "1702764900.000100" });
 
     expect([...first, again]).toEqual(["accepted", "duplicate", "accepted"]);
     expect(captured).toHaveLength(2);
@@ -589,7 +591,7 @@ describe("a capture through the shared source", () => {
 
   test("a sync that meets a capture of the same thread counts no failure, and the next sync saves the update", async () => {
     const thread = replies();
-    const { source, slack, reads, captured, logged, later } = await rig(thread);
+    const { source, reads, captured, logged, later } = await rig(thread);
     await source.admit(reaction(ownerId, "brain", "1700000000.000100"), granted).then(workOf);
     thread.push({ user: ownerId, ts: "1700000050.000100", text: "fixed", reactions: [{ name: "brain", users: [ownerId] }] });
     await source.sync();
@@ -597,9 +599,9 @@ describe("a capture through the shared source", () => {
     const releaseRead = reads.stall();
     const syncing = source.sync();
     await reads.until(3);
-    const releaseSave = slack.stall("chat.getPermalink");
+    const releaseSave = reads.stall();
     const capturing = await source.admit(reaction(ownerId, "brain", "1700000050.000100"), granted);
-    await slack.until(() => slack.method("chat.getPermalink").length > 1);
+    await reads.until(4);
     releaseRead();
     await syncing;
     releaseSave();
@@ -753,23 +755,24 @@ describe("a saved thread the hub follows through the router", () => {
 
   test("stops following a thread 31 days after the mark that saved it, even while replies keep coming, and even when the save came later than the mark", async () => {
     const thread = replies();
-    const { source, admit, captured, logged, statePath, later } = await rig(thread);
+    const { source, admit, captured, logged, later } = await rig(thread);
     later(2 * day);
     await admit(reaction(ownerId, "brain", "1700000000.000100"));
-    thread.push({ user: "U0OTHER", ts: "1700100000.000100", text: "still going" });
-    await source.sync();
-    later(31 * 60_000);
-    await source.sync();
-    later(29 * day - 31 * 60_000 - 60_000);
-    thread.push({ user: "U0OTHER", ts: "1702600000.000100", text: "and going" });
-    await source.sync();
-    const followed = Object.keys(JSON.parse(readFileSync(statePath, "utf8")).followed);
-    later(2 * 60_000);
-    await source.sync();
+    const replyAfter = async (text: string, ts: string) => {
+      thread.push({ user: "U0OTHER", ts, text });
+      await source.sync();
+      later(31 * 60_000);
+      await source.sync();
+    };
+    await replyAfter("still going", "1700100000.000100");
+    later(28 * day);
+    await replyAfter("and going", "1702600000.000100");
+    const beforeTheEnd = captured.length;
+    later(day);
+    await replyAfter("too late", "1702700000.000100");
 
-    expect([captured.length, followed]).toEqual([2, ["C1:1700000000.000100"]]);
+    expect([beforeTheEnd, captured.length]).toEqual([3, 3]);
     expect(logged.at(-1)).toBe("C1:1700000000.000100: stopped following the saved thread");
-    expect(JSON.parse(readFileSync(statePath, "utf8")).followed).toEqual({});
   });
 
   test("a follow saved before the router reads the thread once to learn it, and saves no update for that first read", async () => {
@@ -849,6 +852,39 @@ describe("a saved thread the hub follows through the router", () => {
 
     expect([ownSaves.length, elsewhere.reads.count()]).toEqual([1, 0]);
     expect(elsewhere.logged.at(-1)).toEndWith("stopped following the saved thread: the hub paired with another Slack person since");
+  });
+
+  test("a follow saved before the router keeps a thread whose last save is over 31 days old but that got a reply yesterday, and stops one quiet for 31 days", async () => {
+    const statePath = join(temp.make("state-"), "slack-trigger.json");
+    const followed = (threadTs: string) => ({ channel: "C1", threadTs, latestTs: threadTs, failures: 0, markedBy: ownerId });
+    writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: { "C1:1697000000.000100": followed("1697000000.000100") } }));
+    const thread: Message[] = [{ user: "U0OTHER", ts: "1697000000.000100", text: "checkout is broken" }, { user: "U0OTHER", ts: "1700000000.000200", text: "it broke again" }];
+    const { source, captured, logged, later } = await rig(thread, { statePath });
+
+    await source.sync();
+    later(31 * 60_000);
+    await source.sync();
+    const revived = captured.length;
+    later(32 * day);
+    await source.sync();
+
+    expect(revived).toBe(1);
+    expect(logged.at(-1)).toBe("C1:1697000000.000100: stopped following the saved thread");
+  });
+
+  test("an update keeps the link that named the note when Slack gives no link to the thread", async () => {
+    const thread = replies();
+    const { source, admit, slack, captured, later } = await rig(thread);
+    await admit(reaction(ownerId, "brain", "1700000000.000100"));
+    slack.failing.set("chat.getPermalink", "fatal_error");
+    thread.push({ user: "U0OTHER", ts: "1700000050.000300", text: "fixed" });
+
+    await source.sync();
+    later(31 * 60_000);
+    await source.sync();
+
+    expect(captured).toHaveLength(2);
+    expect(new Set(captured).size).toBe(1);
   });
 
   test("stops following when the hub pairs with the same Slack user ID in another workspace", async () => {

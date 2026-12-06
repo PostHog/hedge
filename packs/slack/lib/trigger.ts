@@ -29,7 +29,7 @@ export type Share = (note: { title: string; url: string; text: string }, sentBef
 type Pending = { trigger: Trigger; since: number; commandId: string; told?: true; claim?: Claim; reachedT3?: true; dispatched?: true; next?: Trigger; nextSince?: number };
 type Followed = {
   channel: string; threadTs: string; latestTs: string; failures: number; wisprLookAt?: number; shared?: Route[]; marks?: string[]; markedBy?: string;
-  markedTeam?: string; eventId?: string; startedAt?: number; capturedHash?: string; lastHash?: string; changedAt?: number;
+  markedTeam?: string; eventId?: string; startedAt?: number; source?: string; capturedHash?: string; lastHash?: string; changedAt?: number;
 };
 type WisprLook = "plan" | "keep" | "drop";
 type State = { handled: Record<string, number>; pending: Record<string, Pending>; followed: Record<string, Followed>; next?: number };
@@ -421,19 +421,20 @@ async function ownMaterial(channel: string, threadTs: string, deps: TriggerDeps)
   return { permalink, material, canvases, latestTs };
 }
 
-async function readMaterial(channel: string, threadTs: string, deps: TriggerDeps, read?: ThreadRead): Promise<Material> {
+async function readMaterial(channel: string, threadTs: string, deps: TriggerDeps, read?: ThreadRead, source?: string): Promise<Material> {
   if (!deps.router) return ownMaterial(channel, threadTs, deps);
   const thread = read ?? (await deps.router.readThread(channel, threadTs));
-  const permalink = await slackPermalink(channel, threadTs, deps);
+  const permalink = source ?? (await slackPermalink(channel, threadTs, deps));
   if (!permalink) throw new Error("Slack gave no link to the thread, which names its note");
   return { permalink, material: thread.material, canvases: [], latestTs: thread.latestTs, hash: thread.hash };
 }
 
-function followedBy(deps: TriggerDeps, was: Followed | undefined, from: Trigger | undefined, hash: string | undefined): Partial<Followed> {
+function followedBy(deps: TriggerDeps, was: Followed | undefined, from: Trigger | undefined, hash: string | undefined, permalink: string): Partial<Followed> {
   const marked = deps.router && from;
   const [markedTeam, eventId, startedAt] = marked ? [from.mark?.team, from.eventId, from.mark ? Number(from.mark.at) * 1000 : deps.now()] : [was?.markedTeam, was?.eventId, was?.startedAt];
+  const source = deps.router ? permalink : was?.source;
   if (!deps.router) hash = undefined;
-  return { ...(markedTeam ? { markedTeam } : {}), ...(eventId ? { eventId } : {}), ...(startedAt ? { startedAt } : {}), ...(hash ? { capturedHash: hash } : {}) };
+  return { ...(markedTeam ? { markedTeam } : {}), ...(eventId ? { eventId } : {}), ...(startedAt ? { startedAt } : {}), ...(source ? { source } : {}), ...(hash ? { capturedHash: hash } : {}) };
 }
 
 async function captureThread(channel: string, threadTs: string, capture: Capture, deps: TriggerDeps, wisprLook: WisprLook, from?: Trigger, read?: ThreadRead): Promise<Captured> {
@@ -441,7 +442,7 @@ async function captureThread(channel: string, threadTs: string, capture: Capture
   if (inFlight.has(`note:${key}`)) throw new Error("its note is already updating");
   inFlight.add(`note:${key}`);
   try {
-    const { permalink, material, canvases, latestTs, hash } = await readMaterial(channel, threadTs, deps, read);
+    const { permalink, material, canvases, latestTs, hash } = await readMaterial(channel, threadTs, deps, read, readState(deps.statePath).followed[key]?.source);
     const gone = from?.mark ? await markGone(from, deps) : undefined;
     if (gone) throw new MarkUnconfirmed(gone, !gone.startsWith(uncheckedMark));
     const saved = await capture({ source: permalink, material, canvases, startedAt: new Date(Number(threadTs) * 1000).toISOString() });
@@ -454,7 +455,7 @@ async function captureThread(channel: string, threadTs: string, capture: Capture
       if (from) delete state.pending[keyOf(from)];
       state.followed[key] = {
         channel, threadTs, latestTs, failures: 0, ...(wisprLookAt ? { wisprLookAt } : {}), ...(was?.shared ? { shared: was.shared } : {}), ...(marks.length ? { marks } : {}), ...(markedBy ? { markedBy } : {}),
-        ...followedBy(deps, was, from, hash),
+        ...followedBy(deps, was, from, hash, permalink),
       };
     });
     return saved;
@@ -489,7 +490,7 @@ async function ownDue(key: string, { channel, threadTs, latestTs }: Followed, de
   return newest > Number(latestTs) && deps.now() - newest * 1000 >= quietFor;
 }
 
-const followStart = (entry: Followed) => entry.startedAt ?? Number(entry.latestTs) * 1000;
+const lastActive = (entry: Followed, read: ThreadRead) => Math.max(Number(entry.latestTs), Number(read.latestTs)) * 1000;
 
 async function routerDue(key: string, inspected: Followed, readThread: ReadThread, deps: TriggerDeps): Promise<Due> {
   const read = await readThread(inspected.channel, inspected.threadTs).catch((error: Error) => {
@@ -498,6 +499,7 @@ async function routerDue(key: string, inspected: Followed, readThread: ReadThrea
   });
   if (!read || read === "stop") return read;
   const now = deps.now();
+  if (!inspected.startedAt && now - lastActive(inspected, read) > keepFor) return "stop";
   const quiet = updateState(deps.statePath, (state) => {
     const entry = state.followed[key];
     if (!entry || !isDeepStrictEqual(entry, inspected)) return false;
@@ -515,7 +517,7 @@ async function routerDue(key: string, inspected: Followed, readThread: ReadThrea
 }
 
 function followFeedback(key: string, entry: Followed, deps: TriggerDeps) {
-  const eventId = deps.now() - followStart(entry) < markLifetimeMs ? entry.eventId : undefined;
+  const eventId = entry.startedAt && deps.now() - entry.startedAt < markLifetimeMs ? entry.eventId : undefined;
   return feedbackFor({ channel: entry.channel, ts: entry.threadTs, eventId }, key, deps);
 }
 
@@ -534,9 +536,9 @@ export async function syncFollowed(deps: TriggerDeps): Promise<void> {
       }
       const stillMine = () => {
         const current = readState(deps.statePath).followed[key];
-        return !!current && current.markedBy === markedBy && current.wisprLookAt === wisprLookAt && !inFlight.has(`note:${key}`);
+        return !!current && current.markedBy === markedBy && current.wisprLookAt === wisprLookAt && current.latestTs === inspected.latestTs && current.capturedHash === inspected.capturedHash && !inFlight.has(`note:${key}`);
       };
-      if (deps.router && deps.now() - followStart(inspected) > keepFor) {
+      if (deps.router && inspected.startedAt && deps.now() - inspected.startedAt > keepFor) {
         if (updateState(deps.statePath, (state) => isDeepStrictEqual(state.followed[key], inspected) && delete state.followed[key])) deps.log(`${key}: stopped following the saved thread`);
         continue;
       }

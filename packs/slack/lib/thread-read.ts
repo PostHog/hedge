@@ -42,6 +42,7 @@ export function threadRead(answer: string): ThreadRead {
   const { messages, pagination_info: paging } = parsed ?? {};
   if (typeof messages !== "string") throw new UnreadableThread();
   if (typeof paging === "string" && paging.startsWith("There are more messages")) throw new Error(`the thread has more than ${threadLimit} messages, more than Hedge saves`);
+  if (typeof paging !== "string" || !paging.startsWith("There are no more messages")) throw new UnreadableThread();
   const said = saidIn(messages);
   const hash = createHash("sha256").update(JSON.stringify(said.map(({ ts, author, text }) => [ts, author, text.join("\n")]))).digest("hex");
   const latestTs = said.reduce((latest, message) => (Number(message.ts) > Number(latest) ? message.ts : latest), said[0]!.ts);

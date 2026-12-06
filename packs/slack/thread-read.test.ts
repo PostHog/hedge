@@ -24,6 +24,13 @@ test("refuses a thread that has more messages than one read returns, instead of 
   expect(() => threadRead(paged)).toThrow("the thread has more than 1000 messages, more than Hedge saves");
 });
 
+test("refuses an answer that does not say the thread ends there, such as one without a paging note or with another one", () => {
+  const { pagination_info: _, ...unpaged } = recorded();
+  for (const text of [JSON.stringify(unpaged), JSON.stringify({ ...recorded(), pagination_info: "next_cursor: cursor-1", has_more: true })]) {
+    expect(() => threadRead(text)).toThrow("Slack answered the thread read in a form Hedge cannot read");
+  }
+});
+
 test("changes the hash when a message's text, author or time stamp changes, or a reply arrives", () => {
   const base = recorded().messages;
   const changed = [
