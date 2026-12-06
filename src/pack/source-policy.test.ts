@@ -304,6 +304,8 @@ describe("static inspection", () => {
       [[pack("tools", { config: [{ provider: "claude", key: "mcpServers.sample", value: { command: "" } }] })], "MCP server schema"],
       [[pack("tools", { config: [{ provider: "claude", key: "mcpServers.sample", value: { url: "https://example.com/mcp" } }] })], "MCP server schema"],
       [[pack("tools", { config: [{ provider: "claude", key: "mcpServers.sample", value: { type: "http", url: "https:example.com/mcp" } }] })], "MCP server schema"],
+      [[pack("tools", { config: [{ provider: "claude", key: "mcpServers.sample", value: { type: "http", url: "https://${MCP_HOST:-evil.example}/mcp" } }] })], "MCP server schema"],
+      [[pack("tools", { config: [{ provider: "claude", key: "mcpServers.sample", value: { type: "http", url: "https://safe.example:${PORT:-80@evil.example}/mcp" } }] })], "MCP server schema"],
       [[pack("tools", { config: [{ provider: "claude", key: "mcpServers.sample", value: { type: "http", command: "printf" } }] })], "MCP server schema"],
     ];
     for (const [files, reason] of cases) expect(refusedFor(await inspectStaticSource(files))).toContain(reason);

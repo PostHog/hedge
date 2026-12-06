@@ -452,10 +452,24 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> => type
 const hasNoControl = (value: string) => !/[\u0000-\u001f\u007f]/.test(value);
 const isNonEmptyString = (value: unknown): value is string => typeof value === "string" && value.trim() !== "" && !value.includes("\u0000");
 const isEnvVarName = (value: unknown) => typeof value === "string" && /^[A-Za-z_][A-Za-z0-9_]*$/.test(value);
+const claudePortTemplate = /^((?:https?:\/\/)[^/?#$@]+):\$\{[A-Za-z_][A-Za-z0-9_]*(?::-[0-9]{1,5})?\}(?=$|[/?#])/;
 const claudeEnvTemplate = /\$\{[A-Za-z_][A-Za-z0-9_]*(?::-[^}\s]*)?\}/g;
+function normalizeTemplatedUrl(value: string) {
+  const withPort = value.replace(claudePortTemplate, "$1:80");
+  const schemeEnd = withPort.indexOf("://") + 3;
+  const pathAt = withPort.slice(schemeEnd).search(/[/?#]/);
+  if (pathAt < 0) return withPort;
+  const authority = withPort.slice(0, schemeEnd + pathAt);
+  const rest = withPort.slice(schemeEnd + pathAt).replace(claudeEnvTemplate, "value");
+  return `${authority}${rest}`;
+}
 const isHttpUrl = (value: unknown, allowClaudeEnv = false) => {
   if (!isNonEmptyString(value) || !hasNoControl(value) || !/^https?:\/\/\S+$/.test(value)) return false;
-  const candidate = allowClaudeEnv ? value.replace(claudeEnvTemplate, "80") : value;
+  const candidate = allowClaudeEnv ? normalizeTemplatedUrl(value) : value;
+  const schemeEnd = candidate.indexOf("://") + 3;
+  const pathAt = candidate.slice(schemeEnd).search(/[/?#]/);
+  const authority = pathAt < 0 ? candidate.slice(schemeEnd) : candidate.slice(schemeEnd, schemeEnd + pathAt);
+  if (authority.includes("$")) return false;
   try {
     const parsed = new URL(candidate);
     return (parsed.protocol === "http:" || parsed.protocol === "https:") && parsed.hostname !== "";
@@ -601,8 +615,13 @@ function externalUrls(files: TextFile[], packs: PackManifest[]) {
     }
   }
   const domains = new Set([...urls].flatMap((url) => {
+    const candidate = normalizeTemplatedUrl(url);
+    const schemeEnd = candidate.indexOf("://") + 3;
+    const pathAt = candidate.slice(schemeEnd).search(/[/?#]/);
+    const authority = pathAt < 0 ? candidate.slice(schemeEnd) : candidate.slice(schemeEnd, schemeEnd + pathAt);
+    if (authority.includes("$")) return [];
     try {
-      return [new URL(url.replace(claudeEnvTemplate, "80")).hostname.toLowerCase()];
+      return [new URL(candidate).hostname.toLowerCase()];
     } catch {
       return [];
     }
