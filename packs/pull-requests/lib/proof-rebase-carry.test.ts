@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { mergeGate } from "../../guards/hooks/merge-gate.ts";
-import { checkout, cleanFixtures, fakeModel, graded, inMode, inRepoMode, type Checkout } from "./proof-testing.ts";
+import { answerFixed, checkout, cleanFixtures, fakeModel, graded, inMode, inRepoMode, productionMajor, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -240,6 +240,34 @@ test("a panel lens without its prompt carries nothing across a rebase", async ()
   expect((await pr.hedge("gate")).output).toContain(notReviewed(reviewed));
 });
 
+test("a panel round that lost its plan and every lens prompt carries nothing across a rebase, though an earlier panel is intact", async () => {
+  const pr = await checkout();
+  inMode(pr, "full");
+  await commitFile(pr, "feature.ts", lines(30));
+  await pr.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  const stack = await pr.commit("stack.ts", "stacked change\n");
+  await pr.git("update-ref", "refs/remotes/origin/stack", "HEAD");
+  pr.pullRequestState({ body: graded("non-critical", "low"), base: "stack", baseSha: stack });
+  await commitFile(pr, "feature.ts", lines(30, { 15: "greet" }));
+  await pr.hedge("require", "--none", "--reason", "fixture");
+  fakeModel(pr, "REVIEWER", `FINDINGS:\n${productionMajor("feature.ts:15", "greet")}COVERED: feature.ts\n`);
+  await pr.hedge("review");
+  await pr.hedge("review", "--wait");
+  await answerFixed(pr, "1", readFileSync(join(pr.pullRequest, "reviews", "1", "findings.md"), "utf8").split("\n").filter((line) => line.startsWith("- ")).length);
+  await amendPullRequest(pr, "feature.ts", lines(30, { 15: "greet", 20: "wave" }));
+  fakeModel(pr, "REVIEWER", "FINDINGS:\n(none)\nCOVERED: feature.ts\n");
+  await pr.hedge("review", "--scope", "full", "--agent", "second panel of the fixture");
+  expect((await pr.hedge("review", "--wait")).code).toBe(0);
+  const reviewed = await pr.git("rev-parse", "HEAD");
+  const round = join(pr.pullRequest, "reviews", "2");
+  expect(JSON.parse(readFileSync(join(round, "round.json"), "utf8")).panel).toBe(true);
+  await squashAndRebase(pr, stack, { "hub.ts": "unrelated\n" });
+  expect((await pr.hedge("gate")).output).toContain(rebaseCarry(reviewed));
+  rmSync(join(round, "panel.json"));
+  rmSync(join(round, "lenses"), { recursive: true });
+  expect((await pr.hedge("gate")).output).toContain(notReviewed(reviewed));
+});
+
 test("a final read extends the reviewed diff only from a commit that an earlier read covered in full", async () => {
   const straight = await stackedReview(lines(30, { 15: "greet" }));
   await straight.pr.commit("feature.ts", lines(30, { 15: "greet", 16: "wave" }));
@@ -336,6 +364,26 @@ test("a gate pass that rests on a rebase carry holds only while the PR keeps the
   writeFileSync(ledger, readFileSync(ledger, "utf8").replaceAll('"type":"carried-gate"', '"type":"gate"'));
   expect(await mergeOn(main)).toBeUndefined();
   expect(JSON.stringify(await mergeOn(stack) ?? "allowed")).toContain("has not passed at the head of example/product#42");
+});
+
+test("when main moves on while a carried PR waits to merge, the merge hook waits for a new gate, and that gate carries the review again", async () => {
+  const { pr, stack, reviewed } = await stackedReview(lines(30, { 15: "greet" }));
+  const head = await squashAndRebase(pr, stack, { "hub.ts": "unrelated\n" });
+  const checked = await pr.git("rev-parse", "refs/remotes/origin/main");
+  expect((await pr.hedge("gate")).code).toBe(0);
+  await pr.git("checkout", "-q", "main-next");
+  await pr.commit("later.ts", "merged while the PR waited\n");
+  const moved = await pr.git("rev-parse", "HEAD");
+  await pr.git("update-ref", "refs/remotes/origin/main", moved);
+  await pr.git("checkout", "-q", "feature");
+  pr.pullRequestState({ baseSha: moved });
+  inRepoMode(pr.home, "full");
+  const mergeOn = (baseSha: string) => mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" },
+    { home: pr.home, env: { HEDGE_SETTINGS: undefined }, github: { pull: async () => ({ head, base: "main", baseSha, defaultBranch: "main", open: true }), pullFor: async () => undefined } });
+  expect(await mergeOn(checked)).toBeUndefined();
+  expect(JSON.stringify(await mergeOn(moved) ?? "allowed")).toContain("has not passed at the head of example/product#42");
+  expect((await pr.hedge("gate")).output).toContain(rebaseCarry(reviewed));
+  expect(await mergeOn(moved)).toBeUndefined();
 });
 
 test("a base that moves while the gate runs voids the rebase carry", async () => {

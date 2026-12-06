@@ -160,7 +160,7 @@ const plainEntry = (line: string) => {
 
 function everyLensRead(directory: string, whole: string) {
   const plan = join(directory, "panel.json");
-  if (!existsSync(plan)) return !existsSync(join(directory, "lenses"));
+  if (!existsSync(plan)) return !existsSync(join(directory, "lenses")) && (JSON.parse(readFileSync(join(directory, "round.json"), "utf8")) as { panel?: unknown }).panel === undefined;
   const { lenses } = JSON.parse(readFileSync(plan, "utf8")) as { lenses?: { name?: unknown }[] };
   const block = `<diff>\n${whole}\n</diff>`;
   const heldAlone = (prompt: string) => prompt.split("<diff>\n").length === 2 && prompt.includes(block);
