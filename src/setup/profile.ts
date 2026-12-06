@@ -5,7 +5,7 @@ import type { AiPlan, PackManifest, Profile, ProfileFile, SettingValue } from ".
 import { bothChanged, loadProfile, pullProfile, pushedBehind, pushedFirst, pushFailed, rebaseNonProfileChanges, saveAnswers, type GitRunner } from "../profile/profile.ts";
 import type { Machine } from "./commands.ts";
 import { defaultSources, engineRepo } from "./defaults.ts";
-import { profileFile } from "../legacy.ts";
+import { legacyProfileFileName, profileFile, profileFileName } from "../legacy.ts";
 import { knowGitHub } from "./known-hosts.ts";
 import { withoutCredentials } from "../credentials.ts";
 import { releaseIn, releaseRefsAtHead } from "../update.ts";
@@ -79,7 +79,15 @@ function github(machine: Machine) {
     throw new Error(`could not look up ${repo}: ${lastLine(view.output)}`);
   };
   const exists = async (repo: string) => (await visibility(repo)) !== undefined;
-  return { gh, exists, visibility, login: () => gh("api", "user", "--jq", ".login") };
+  const holdsProfile = async (repo: string) => {
+    for (const name of [profileFileName, legacyProfileFileName]) {
+      const file = await machine.exec(["gh", "api", `repos/${repo}/contents/${name}`, "--jq", ".type"]);
+      if (file.code === 0 && file.output.trim() === "file") return true;
+      if (file.code !== 0 && !file.output.includes("HTTP 404")) throw new Error(`could not look up ${repo}: ${lastLine(file.output)}`);
+    }
+    return false;
+  };
+  return { gh, exists, visibility, holdsProfile, login: () => gh("api", "user", "--jq", ".login") };
 }
 
 const kinds = {
@@ -228,7 +236,7 @@ async function makeProfile(context: ProfileContext) {
   const others = [...(found || !inOrg ? [] : [inOrg]), ...(memory?.missing ? [memory.slug ?? memory.repo] : [])];
   const sharesAtConfirm = shareProfile || Boolean(memory && same(memory.slug, proposed ?? inOrg));
   const shareOrg = shareProfile && found && !same(owner(found), login) ? found : undefined;
-  const choice = await confirm(context, proposed, others, inOrg && !found ? org : undefined, github(machine).visibility, sharesAtConfirm, shareOrg);
+  const choice = await confirm(context, proposed, others, inOrg && !found ? org : undefined, github(machine), sharesAtConfirm, shareOrg);
   let profileRepo = found ?? inOrg ?? choice.profile ?? own;
   if (choice.existing) refuseOtherOwner(profileRepo, true, owned, login, org, dir);
   const reused = found ?? (choice.existing ? profileRepo : undefined);
@@ -395,7 +403,7 @@ const isOwnerAndName = (text: string) => /^(?=[^/]{1,39}\/)[A-Za-z0-9](?:-?[A-Za
 
 type PickedProfile = { profile: string | undefined; existing: boolean };
 
-async function confirm({ terminal, nonInteractive }: ProfileContext, proposed: string | undefined, others: string[], org: string | undefined, visibility: (repo: string) => Promise<string | undefined>, sharesMemory: boolean, shareOrg?: string): Promise<PickedProfile> {
+async function confirm({ terminal, nonInteractive }: ProfileContext, proposed: string | undefined, others: string[], org: string | undefined, { visibility, holdsProfile }: Pick<ReturnType<typeof github>, "visibility" | "holdsProfile">, sharesMemory: boolean, shareOrg?: string): Promise<PickedProfile> {
   if ((!proposed && !others.length && !shareOrg) || nonInteractive) return { profile: proposed, existing: false };
   let profile = proposed;
   let existing = false;
@@ -430,6 +438,7 @@ async function confirm({ terminal, nonInteractive }: ProfileContext, proposed: s
       if (!isOwnerAndName(reply)) terminal.print("  Type owner/name: a GitHub owner of letters, digits and single dashes, then a repo name of letters, digits, -, _ and dots.");
       else if (seen === undefined) terminal.print(`  ${reply} does not exist, or you cannot read it. Type the owner/name of a profile repo that exists, or a name for a new repo, or press ↵ for ${profile}.`);
       else if (!isPrivate(seen)) terminal.print(`  ${reply} is not private. Make it private, or type another name, or press ↵ for ${profile}.`);
+      else if (!(await holdsProfile(reply))) terminal.print(`  ${reply} holds no hedge.json, so it is not a Hedge profile. Type the owner/name of a profile repo, or a name for a new repo, or press ↵ for ${profile}.`);
       else (profile = reply), (existing = true), show();
       continue;
     }
