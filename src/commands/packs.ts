@@ -36,7 +36,7 @@ async function changePacks(context: ChangeContext, flags: SetupFlags, staged?: S
   if (staged) refuseClashes(sources);
   const catalog = { packs: sources.flatMap((source) => ("error" in source ? [] : source.packs)) };
   const known = manifests(catalog);
-  const aliases = catalogAliases(catalog);
+  const aliases = staged ? stagedAliases(catalog) : catalogAliases(catalog);
   const names = new Set(known.filter((manifest) => manifest.name !== "base").map((manifest) => manifest.name));
   for (const name of [...flags.add, ...flags.remove]) {
     if (name === "base") throw new FlagError("the base pack is always on");
@@ -115,6 +115,14 @@ function checkStaged(context: ChangeContext, staged: StagedSources, base: Fetche
     if (stagedPacks.has(workflow.pack) && !workflow.active && workflow.reason?.startsWith("waits for setting") && !waited) context.print(`${workflow.id} stays off: it ${workflow.reason}.`);
   }
   return after;
+}
+
+function stagedAliases(catalog: { packs: LoadedPack[] }) {
+  try {
+    return catalogAliases(catalog);
+  } catch (error) {
+    throw new FlagError(`${error instanceof Error ? error.message : String(error)}. Hedge changed nothing`);
+  }
 }
 
 function attempt(work: () => Plan): Plan | { error: string } {
