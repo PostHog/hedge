@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse, stringify } from "smol-toml";
 import { jobsAdapter } from "../../src/adapters/jobs/adapter.ts";
@@ -768,13 +768,6 @@ describe("the Own-account balancing workflow", () => {
       const copied = routedHome(true);
       writeFileSync(join(copied, ".codex/config.toml"), stringify({ ...routedCodex, model_providers: { ...routedCodex.model_providers, work: { name: "work", base_url: "https://gateway.example.com/v1", auth: macCodexProviderTable.auth } } }));
       expect(await said(copied, ["claude-sonnet-5-5"])).toEqual({ code: 1, line: "Claude Code on this Mac uses only the hub's model proxy and stops: its settings in ~/.codex/config.toml send the hub's key past the hub's model proxy. Remove that override from your profile, or run hedge apply --adopt .codex/config.toml to let Hedge set the route." });
-      const foreign = routedHome(true);
-      writeFileSync(join(foreign, ".local/bin/hedge"), "#!/bin/sh\necho another program\n");
-      const brokenLine = "Claude Code on this Mac uses only the hub's model proxy and stops: the key command runs ~/.local/bin/hedge, which is not Hedge's launcher or runs no installed engine. Move any other program there away, then run get.sh again.";
-      expect(await said(foreign, ["claude-sonnet-5-5"])).toEqual({ code: 1, line: brokenLine });
-      const moved = routedHome(true);
-      rmSync(join(moved, ".local/share/hedge/engine"), { recursive: true });
-      expect(await said(moved, ["claude-sonnet-5-5"])).toEqual({ code: 1, line: brokenLine });
       const timeouts = spyOn(AbortSignal, "timeout");
       await said(routedHome(true), ["claude-sonnet-5-5"]);
       expect(timeouts.mock.calls).toEqual([[3000]]);

@@ -556,13 +556,6 @@ const notRouted: Record<Exclude<Routed, "routed">, (agent: Agent) => string> = {
   unreadable: (agent) => `Hedge cannot read ${settingsFile[agent]}. Fix it, then run hedge apply.`,
   elsewhere: (agent) => `its settings in ${settingsFile[agent]} name another route, which Hedge keeps because you set it. Remove that override from your profile, or run hedge apply --adopt ${settingsFile[agent].slice(2)} to let Hedge set the route.`,
 };
-const launcherPath = ".local/bin/hedge";
-const launcherTarget = (text: string) => /^#!\/bin\/sh\n# Hedge\nexec sh '((?:[^']|'\\'')*)' "\$@"\n?$/.exec(text)?.[1]?.replaceAll("'\\''", "'");
-const hedgeLauncher = async (home: string) => {
-  const target = launcherTarget((await readIfThere(join(home, launcherPath)).catch(() => undefined)) ?? "");
-  return target !== undefined && existsSync(target);
-};
-const brokenLauncher = `the key command runs ~/${launcherPath}, which is not Hedge's launcher or runs no installed engine. Move any other program there away, then run get.sh again.`;
 
 type Env = Record<string, string | undefined>;
 const providerSwitches = ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD", "CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_GATEWAY"];
@@ -649,7 +642,7 @@ async function macCheck(machine: ProxyMachine, agent: Agent, hub: string): Promi
   const key = await savedKey(machine.home);
   const models = key ? await listModels(machine.fetch, key, keyWaitMs) : macNoKey(hub);
   const found = agent === "claude" ? unserved(models, "claude") : await codexUnserved(machine.home, models);
-  const reason = found ? macReason(hub, found) : key && !(await hedgeLauncher(machine.home)) ? brokenLauncher : undefined;
+  const reason = found ? macReason(hub, found) : undefined;
   if (!reason) return machine.print(`${name} on this Mac reaches the hub's model proxy at ${proxyUrl}.`), 0;
   machine.print(macOnly(name, reason));
   return !key || reason === missingModel[agent] ? waitsForPerson : 1;
