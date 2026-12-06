@@ -932,10 +932,16 @@ describe("a saved thread the hub follows through the router", () => {
   ])("keeps the mark of a new save with %s, and keeps the marks under the cap", async (_, retired, open) => {
     const statePath = join(temp.make("state-"), "slack-trigger.json");
     const markOf = (at: number) => `1600000000.${String(at).padStart(6, "0")}`;
-    const keys = Array.from({ length: retired + open }, (_, at) => `C1:${markOf(at)}:capture`);
+    const root = "1500000000.000100";
+    const marks = (users: string[]) => [{ name: "brain", users }];
+    const holdingThread: Message[] = [{ user: "U0OTHER", ts: root, text: "checkout is slow", reactions: marks([ownerId]) }, ...Array.from({ length: Math.max(0, open - 1) }, (_, at) => ({ user: "U0OTHER", ts: markOf(at), text: `slow again ${at}`, reactions: marks([ownerId]) }))];
+    if (open) await (await rig(holdingThread, { statePath })).admit(reaction(ownerId, "brain", root));
+    const state = existsSync(statePath) ? JSON.parse(readFileSync(statePath, "utf8")) : { handled: {}, pending: {}, followed: {}, saved: {} };
+    const holding = state.followed[`C1:${root}`];
+    if (holding) holding.marks = holdingThread.map(({ ts }) => `C1:${ts}:capture`);
+    const keys = [...Array.from({ length: retired }, (_, at) => `C1:${markOf(at)}:capture`), ...(holding?.marks ?? [])];
     const saved = Object.fromEntries(keys.map((key) => [key, { team: "T0TEAM", user: ownerId, at: Number("1700000090.1") * 1000 }]));
-    const holding = { channel: "C1", threadTs: "1500000000.000100", latestTs: "1500000000.000100", failures: 0, markedBy: ownerId, markedTeam: "T0TEAM", marks: keys.slice(retired), startedAt: Number("1700000090.1") * 1000, source: "https://example.slack.com/archives/C1/p1500000000000100", capturedHash: "earlier" };
-    writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: open ? { "C1:1500000000.000100": holding } : {}, saved }));
+    writeFileSync(statePath, JSON.stringify({ ...state, saved }));
     const marked = (ts: string): Message[] => [{ user: "U0OTHER", ts, text: "checkout is broken", reactions: [{ name: "brain", users: [ownerId] }] }];
     const saving = await rig(marked("1700000000.000100"), { statePath });
     await saving.admit(reaction(ownerId, "brain", "1700000000.000100"));
@@ -945,7 +951,7 @@ describe("a saved thread the hub follows through the router", () => {
     const outcomes = [];
     for (const ts of ["1700000000.000100", ...(retired ? [markOf(0), markOf(retired - 1)] : [])]) outcomes.push(await (await rig(marked(ts), { statePath })).admit(reaction(ownerId, "brain", ts)));
 
-    expect(outcomes.every((outcome) => outcome === "duplicate")).toBe(true);
+    expect([outcomes.every((outcome) => outcome === "duplicate"), !!holding?.capturedHash, holding?.latestTs]).toEqual([true, open > 0, open ? markOf(open - 2) : undefined]);
   });
 
   test("keeps the newest thousand saved marks, so the state file stays small, and the oldest mark can save again", async () => {
