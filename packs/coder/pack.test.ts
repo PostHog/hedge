@@ -57,6 +57,10 @@ describe("the Coder pack", () => {
       const listed = resolveEngine([...sources, team], { settings: answers, packs: ["hub", "posthog", "coder"] }, hub);
       expect([order(listed).includes("coder"), grants(listed)]).toEqual([true, true]);
     }
+    const helpers: FetchedSource = { ref: { name: "helpers", repo: "example/helper-packs", ref: "main" }, error: "the helper source did not answer" };
+    const behind = resolveEngine([...sources, teamSource({ requires: ["coder", "team-helper"] }), helpers], { settings: answers, packs: ["hub", "posthog", "team-helper"] }, hub);
+    expect(behind.packs.find((pack) => pack.name === "posthog")).toMatchObject({ available: false, reason: "requires team-helper" });
+    expect([order(behind).includes("coder"), grants(behind)]).toEqual([true, true]);
     const [engine, ...rest] = sources;
     const withoutCoder = { ...engine!, packs: engine!.packs.filter((pack) => pack.manifest.name !== "coder") };
     const missing = resolveEngine([withoutCoder, ...rest, blocked], { settings: answers, packs: ["hub", "posthog"] }, hub);
@@ -146,8 +150,8 @@ describe("the Coder pack", () => {
     for (const dir of [".config/hedge", ".config/coderv2"]) mkdirSync(join(home, dir), { recursive: true });
     writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "hub", os: "linux", name: "my-hub", profileDir: profile }));
     writeFileSync(join(home, ".config/coderv2/session"), `${session}\n`);
-    const env = Object.fromEntries(Object.entries(Bun.env).filter(([key]) => !key.startsWith("CODER_")));
-    const become = async (command: string[], childEnv: Record<string, string | undefined>) => Bun.spawn(command, { env: Object.fromEntries(Object.entries(childEnv).filter(([key]) => !key.startsWith("CODER_"))), stdout: "ignore", stderr: "ignore" }).exited;
+    const env = { ...Object.fromEntries(Object.entries(Bun.env).filter(([key]) => !/^(CODER|HEDGE|FLEET)_/.test(key))), HEDGE_PROFILE_DIR: profile };
+    const become = async (command: string[], childEnv: Record<string, string | undefined>) => Bun.spawn(command, { env: Object.fromEntries(Object.entries(childEnv).filter(([key]) => !key.startsWith("CODER_") && key !== "FLEET_PROFILE_DIR")), stdout: "ignore", stderr: "ignore" }).exited;
     const lines: string[] = [];
     const options: CliOptions = { home, engineRoot: repoRoot, platform: "linux", env, print: (line) => lines.push(line), hostname: () => "my-hub", adapters: () => [], become, run: engineSteps(repoRoot, (args) => main(args, { ...options, print: () => {} })) };
     const finding = "Fix: The hub's Coder session expires soon, has expired, or Coder did not answer, so devbox tokens and boxes stop working when it runs out. Run hedge box session on the hub to see which. Most often the fix is coder login <your Coder address> on the hub.";
