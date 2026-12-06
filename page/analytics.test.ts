@@ -90,6 +90,8 @@ describe("site analytics", () => {
   });
 
   test("every Get started link sends get_started_clicked with the place it sits in, and no other link sends an event", () => {
+    const sections = [["header", "header"], ["footer", "footer"], [".finale", "closing"], [".hero-ship", "hero"], [".hero-small", "packs"]] as const;
+    const placeOf = (link: Element) => sections.find(([selector]) => link.closest(selector))?.[1];
     const places = new Set<string>();
     for (const [path] of pages()) {
       const window = visit(path);
@@ -101,7 +103,7 @@ describe("site analytics", () => {
         expect([path, link.textContent!.trim(), sent.length]).toEqual([path, link.textContent!.trim(), getStarted ? 1 : 0]);
         if (!getStarted) continue;
         const [, event, properties, options] = sent[0] as [string, string, { place: string }, unknown];
-        expect([path, event, options]).toEqual([path, "get_started_clicked", { send_instantly: true }]);
+        expect([path, event, properties.place, options]).toEqual([path, "get_started_clicked", placeOf(link as unknown as Element), { send_instantly: true }]);
         places.add(properties.place);
       }
     }
