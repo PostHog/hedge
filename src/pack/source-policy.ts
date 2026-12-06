@@ -476,12 +476,13 @@ function replaceTemplatesLinear(input: string): string | undefined {
 
 function splitUrlAuthority(value: string) {
   const schemeEnd = value.indexOf("://") + 3;
-  const pathAt = value.slice(schemeEnd).search(/[/?#]/);
+  const pathAt = value.slice(schemeEnd).search(/[/?#\\]/);
   const split = pathAt < 0 ? value.length : schemeEnd + pathAt;
   return { prefix: value.slice(0, schemeEnd), authority: value.slice(schemeEnd, split), rest: value.slice(split) };
 }
 
 function normalizePortTemplate(authority: string): string | undefined {
+  if (!authority) return undefined;
   const portAt = authority.indexOf(":${");
   if (portAt < 0) return authority.includes("$") ? undefined : authority;
   const host = authority.slice(0, portAt);
@@ -501,9 +502,11 @@ function normalizeTemplatedUrl(value: string): string | undefined {
 }
 
 const isHttpUrl = (value: unknown, allowClaudeEnv = false) => {
-  if (!isNonEmptyString(value) || !hasNoControl(value) || !/^https?:\/\/\S+$/.test(value)) return false;
+  if (!isNonEmptyString(value) || !hasNoControl(value) || value.includes("\\") || !/^https?:\/\/[^/?#\\]\S*$/i.test(value)) return false;
   const candidate = allowClaudeEnv ? normalizeTemplatedUrl(value) : value;
-  if (candidate === undefined || splitUrlAuthority(candidate).authority.includes("$")) return false;
+  if (candidate === undefined) return false;
+  const { authority } = splitUrlAuthority(candidate);
+  if (!authority || authority.includes("$")) return false;
   try {
     const parsed = new URL(candidate);
     return (parsed.protocol === "http:" || parsed.protocol === "https:") && parsed.hostname !== "";
@@ -651,9 +654,11 @@ function externalUrls(files: TextFile[], packs: PackManifest[]) {
   const domains = new Set([...urls].flatMap((url) => {
     const { prefix, authority } = splitUrlAuthority(url);
     const normalizedAuthority = normalizePortTemplate(authority);
-    if (normalizedAuthority === undefined) return [];
+    const target = normalizedAuthority !== undefined ? `${prefix}${normalizedAuthority}` : url.includes("$") ? undefined : url;
+    if (target === undefined) return [];
     try {
-      return [new URL(`${prefix}${normalizedAuthority}`).hostname.toLowerCase()];
+      const host = new URL(target).hostname.toLowerCase();
+      return host ? [host] : [];
     } catch {
       return [];
     }
