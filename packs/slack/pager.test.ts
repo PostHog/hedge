@@ -944,6 +944,19 @@ test("a Socket Mode mention in a channel the pager has since named as ignored is
   expect([run.kinds().includes("ignored"), shadows(run)]).toMatchObject([true, [{ socket: 0, missedBySearch: 0 }]]);
 });
 
+const newline = "\\\\n";
+
+test.each([
+  ["a count away from its title", (page: string) => page.replace(`## Messages (3 results)${newline}`, "").replace(`### Result 3 of 3${newline}`, `### Result 3 of 3${newline}## Messages (3 results)${newline}`)],
+  ["more results than its count and headings say", (page: string) => page.replace("(3 results)", "(2 results)").replace("Result 1 of 3", "Result 1 of 2").replace("Result 2 of 3", "Result 2 of 2").replace("### Result 3 of 3", "## Result 3 of 3")],
+])("a page with %s fails and keeps its place", async (_, change) => {
+  const gateway = fakeSlackGateway();
+  gateway.answers[privateTypes] = [change(recorded("search-private"))];
+  const run = await pagerAt(tuesday, { gateway });
+  await run.pager.check();
+  expect(run.log().filter((entry) => entry.kind.startsWith("shadow")).map((entry) => entry.error)).toEqual([unreadable]);
+});
+
 test("after a gap longer than Socket Mode keeps its mentions, the search starts where Socket Mode's mentions start", async () => {
   const gateway = fakeSlackGateway();
   const run = await pagerAt(tuesday, { gateway });

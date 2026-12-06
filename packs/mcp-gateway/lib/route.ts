@@ -22,7 +22,7 @@ export async function openRoute({ gateway, fetch, signal }: RouteReach, route: s
   const opened = await send("POST", { id: 0, method: "initialize", params: { protocolVersion, capabilities: {}, clientInfo: { name: client, version: "1" } } });
   const id = opened.headers.get("mcp-session-id");
   session = { ...(id && { "mcp-session-id": id }), "mcp-protocol-version": protocolVersion };
-  const close = async () => void (id && (await send("DELETE", undefined, AbortSignal.timeout(5_000)).then((response) => response.text(), () => undefined)));
+  const close = async () => void (id && (await send("DELETE", undefined, AbortSignal.timeout(5_000)).then((response) => response.text()).catch(() => undefined)));
   await opened.text().then(() => send("POST", { method: "notifications/initialized" })).then((response) => response.text()).catch(async (error) => {
     await close();
     throw error;

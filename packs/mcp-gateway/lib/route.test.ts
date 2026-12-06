@@ -32,3 +32,13 @@ test("a route stopped while it reads the gateway's first answer still ends its s
   expect(await opening.then(() => "opened", () => "stopped")).toBe("stopped");
   expect(received).toEqual([{ method: "POST", session: null }, { method: "DELETE", session: "session-1" }]);
 });
+
+test("a session close whose answer breaks off still ends quietly", async () => {
+  const fetch = async (_: unknown, init?: RequestInit) => {
+    if (init?.method === "DELETE") return new Response(new ReadableStream({ start: (stream) => stream.error(new Error("connection reset")) }));
+    const body = JSON.parse(String(init?.body)) as { id?: number };
+    return body.id === undefined ? new Response(null, { status: 202 }) : Response.json({ jsonrpc: "2.0", id: body.id, result: {} }, { headers: { "mcp-session-id": "session-1" } });
+  };
+  const route = await openRoute({ gateway: { url: "http://gateway.invalid", credential: "key" }, fetch }, "slack", "hedge-test");
+  expect(await route.close().then(() => "closed", () => "threw")).toBe("closed");
+});
