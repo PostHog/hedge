@@ -476,3 +476,14 @@ test("recheck finding 3: token counts that are not a finite, non-negative number
   const digest = JSON.parse(digestLines(home, "devbox-1", now - 86_400_000, now, {}));
   expect([digest.tokens, digest.effort.tokens]).toEqual([25, 25]);
 });
+
+test("hedge dream digest writes every digest whole to a pipe before it exits", async () => {
+  const home = temp.make("hedge-dream-");
+  const lines = Array.from({ length: 40 }, (_, index) => `${JSON.stringify({ machine: "box-a", session: `s-${index}`, text: "x".repeat(10_000) })}\n`);
+  writeHome(home, { ".local/state/hedge/dream/inbox/box-a.jsonl": lines.join("") });
+  const child = Bun.spawn(["bash", "-o", "pipefail", "-c", 'bun "$0" digest --since 1d | cat', join(import.meta.dir, "../../commands/dream.ts")], { env: { PATH: process.env.PATH, HOME: home }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+  expect({ code, stderr }).toEqual({ code: 0, stderr: "" });
+  expect(stdout.length).toBe(lines.join("").length);
+  expect(stdout === lines.join("")).toBe(true);
+});

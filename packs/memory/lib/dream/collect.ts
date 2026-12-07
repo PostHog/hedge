@@ -30,6 +30,12 @@ function parseDigests(text: string, source: string, say: (line: string) => void)
   return found;
 }
 
+function endsCut(text: string): boolean {
+  const last = text.trimEnd().split("\n").pop();
+  if (!last) return false;
+  try { JSON.parse(last); return false; } catch { return true; }
+}
+
 export function unseenPart(item: Digest, seen: Record<string, string>): Digest | undefined {
   const after = seen[`${item.provider}:${item.session}`] ?? "";
   const entries = item.entries.filter((entry) => entry.at > after);
@@ -59,8 +65,13 @@ async function gather(since: number, run: string, io: CollectIo) {
         unreached.push({ machine, reason: `exit ${answer.code}` });
         return;
       }
-      writeFileSync(saved, answer.stdout, { mode: 0o600 });
       text = answer.stdout;
+      if (endsCut(text)) {
+        failed.push(`${machine} (cut answer)`);
+        unreached.push({ machine, reason: "cut answer" });
+        return;
+      }
+      writeFileSync(saved, text, { mode: 0o600 });
     }
     const found = parseDigests(text, machine, io.say);
     gathered.push(...found);
