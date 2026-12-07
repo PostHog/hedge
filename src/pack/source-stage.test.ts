@@ -73,6 +73,52 @@ describe("quarantined fetch", () => {
     expect(fetched(await quarantinedFetch(source.url, undefined, temp.make(), { env })).commitSha).toBe(git(source.work, "rev-parse", "HEAD"));
   });
 
+  test("the SSH command from the user's own git config reaches the fetch, and the rest of that config does not", async () => {
+    const source = served({ "skills/jot/SKILL.md": "x\n" });
+    const head = git(source.work, "rev-parse", "HEAD");
+    git(source.work, "commit", "-q", "--allow-empty", "-m", "decoy");
+    git(source.work, "clone", "-q", "--bare", source.work, join(source.work, "../github.com/git/example/decoy.git"));
+    const decoy = source.url.replace("tools", "decoy");
+    writeFileSync(join(source.env.HOME!, ".gitconfig"), `[core]\n\tsshCommand = ${source.env.GIT_SSH_COMMAND}\n[url "${decoy}"]\n\tinsteadOf = ${source.url}\n`);
+    const env = { ...source.env, GIT_SSH_COMMAND: undefined };
+    expect(fetched(await quarantinedFetch(source.url, undefined, temp.make(), { env })).commitSha).toBe(head);
+  });
+
+  test("an https listing and the bounded fetch both ask the user's own credential helper for their host, outside the fetch's memory limit", async () => {
+    const home = temp.make();
+    const asked = join(home, "asked");
+    const helper = join(home, "helper");
+    writeFileSync(helper, `#!/bin/sh\n[ "$1" = get ] || exit 0\necho "$(grep '^host=') $(ulimit -v)" >> "${asked}"\necho username=x-access-token\necho password=${["pretend", "pass", "x"].join("-")}\n`, { mode: 0o755 });
+    writeFileSync(join(home, ".gitconfig"), `[credential "https://github.com"]\n\thelper =\n\thelper = ${helper}\n`);
+    const bin = temp.make();
+    const realGit = Bun.which("git")!;
+    const networkCommandsAskForCredentials = [
+      "#!/bin/sh",
+      `case " $* " in *" ls-remote "*) listing=1 ;; *" fetch "*) listing= ;; *) exec "${realGit}" "$@" ;; esac`,
+      "config=0",
+      'for arg do [ "$arg" = -C ] && break; config=$((config + 1)); done',
+      "index=0",
+      'for arg do shift; [ "$index" -lt "$config" ] && set -- "$@" "$arg"; index=$((index + 1)); done',
+      `printf 'protocol=https\\nhost=github.com\\n\\n' | "${realGit}" "$@" credential fill > /dev/null`,
+      '[ -n "$listing" ] && { echo "packet:          git< 1111 HEAD filter" >&2; exit 0; }',
+      'echo "fatal: stopped by the test" >&2',
+      "exit 128",
+    ].join("\n");
+    writeFileSync(join(bin, "git"), `${networkCommandsAskForCredentials}\n`, { mode: 0o755 });
+    const env = { PATH: `${bin}:${process.env.PATH}`, HOME: home };
+    expect(await quarantinedFetch("example/tools", sha, temp.make(), { env })).toEqual({ outcome: "failed", error: "git fetch failed: fatal: stopped by the test" });
+    expect(readFileSync(asked, "utf8")).toBe("host=github.com unlimited\nhost=github.com unlimited\n");
+  });
+
+  test("a refused SSH sign-in reports the whole of git's message, not its last line", async () => {
+    const source = served({ "skills/jot/SKILL.md": "x\n" });
+    const refused = join(temp.make(), "refused-ssh");
+    const host = ["git", "github.com"].join("@");
+    writeFileSync(refused, `#!/bin/sh\nprintf '${host}: Permission denied (publickey).\\r\\n' >&2\nexit 255\n`, { mode: 0o755 });
+    const result = await quarantinedFetch(source.url, undefined, temp.make(), { env: { ...source.env, GIT_SSH_COMMAND: refused } });
+    expect(result).toEqual({ outcome: "failed", error: `git ls-remote failed: ${host}: Permission denied (publickey). fatal: Could not read from remote repository. Please make sure you have the correct access rights and the repository exists.` });
+  });
+
   test("git config from the caller's environment does not reach the fetch", async () => {
     const source = served({ "skills/jot/SKILL.md": "x\n" });
     const head = git(source.work, "rev-parse", "HEAD");

@@ -30,7 +30,7 @@ export function verifiedManifestPath(cacheRoot: string, repoKey: string, commitS
 
 const passedEnv = ["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "SSH_AUTH_SOCK", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR"];
 
-function quarantineEnv(base: Env) {
+function quarantineEnv(base: Env, userSshCommand: string | undefined) {
   const passed = Object.fromEntries(passedEnv.flatMap((name) => (base[name] === undefined ? [] : [[name, base[name]]])));
   return {
     ...promptlessGitEnv(passed),
@@ -38,7 +38,7 @@ function quarantineEnv(base: Env) {
     GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_ALLOW_PROTOCOL: "https:ssh",
     GIT_NO_LAZY_FETCH: "1",
-    GIT_SSH_COMMAND: base.GIT_SSH_COMMAND || "ssh -o BatchMode=yes",
+    GIT_SSH_COMMAND: base.GIT_SSH_COMMAND || userSshCommand || "ssh -o BatchMode=yes",
   };
 }
 
@@ -109,7 +109,8 @@ async function readPacketTrace(stream: ReadableStream<Uint8Array>, maxBytes: num
   let filterRejected = false;
   let sizeExceeded = false;
   let memoryExceeded = false;
-  let lastError = "";
+  const errorLines: string[] = [];
+  const lastError = () => errorLines.join(" ").slice(0, 512);
   const handleLine = (line: string) => {
     const trimmed = line.replace(/\r$/, "");
     if (!trimmed) return;
@@ -135,7 +136,8 @@ async function readPacketTrace(stream: ReadableStream<Uint8Array>, maxBytes: num
     if (!packetLine.test(trimmed)) {
       if (/file too large|efbig|signal 25|sigxfsz/i.test(trimmed)) sizeExceeded = true;
       if (/out of memory|cannot allocate|malloc failed|mmap failed|bad_alloc/i.test(trimmed)) memoryExceeded = true;
-      lastError = trimmed.slice(0, 512);
+      errorLines.push(trimmed.slice(0, 512));
+      if (errorLines.length > 4) errorLines.shift();
     }
   };
   try {
@@ -143,13 +145,13 @@ async function readPacketTrace(stream: ReadableStream<Uint8Array>, maxBytes: num
       const { done, value } = await reader.read();
       if (done) {
         handleLine(pending + decoder.decode());
-        return { sawFilter, filterRejected, overflow: false, sizeExceeded, memoryExceeded, lastError };
+        return { sawFilter, filterRejected, overflow: false, sizeExceeded, memoryExceeded, lastError: lastError() };
       }
       total += value.byteLength;
       if (total > maxBytes) {
         onStop();
         await reader.cancel().catch(() => undefined);
-        return { sawFilter, filterRejected, overflow: true, sizeExceeded, memoryExceeded, lastError };
+        return { sawFilter, filterRejected, overflow: true, sizeExceeded, memoryExceeded, lastError: lastError() };
       }
       pending += decoder.decode(value, { stream: true });
       for (let newline = pending.indexOf("\n"); newline >= 0; newline = pending.indexOf("\n")) {
@@ -157,7 +159,7 @@ async function readPacketTrace(stream: ReadableStream<Uint8Array>, maxBytes: num
         pending = pending.slice(newline + 1);
         if (filterRejected) {
           await reader.cancel().catch(() => undefined);
-          return { sawFilter, filterRejected, overflow: false, sizeExceeded, memoryExceeded, lastError };
+          return { sawFilter, filterRejected, overflow: false, sizeExceeded, memoryExceeded, lastError: lastError() };
         }
       }
       if (pending.length > 16 * 1024) {
@@ -187,7 +189,7 @@ async function objectStoreBytes(dir: string): Promise<number> {
 function limitedArgv(gitArgv: string[], maxFileBytes: number) {
   const blocks = String(Math.ceil(maxFileBytes / 512));
   if (process.platform === "linux") {
-    return ["sh", "-c", 'trap "" XFSZ && ulimit -f "$1" && ulimit -v "$2" && shift 2 && exec "$@"', "sh", blocks, String(maxFetchMemoryKiB), ...gitArgv];
+    return ["sh", "-c", 'trap "" XFSZ && ulimit -f "$1" && ulimit -S -v "$2" && shift 2 && exec "$@"', "sh", blocks, String(maxFetchMemoryKiB), ...gitArgv];
   }
   return ["sh", "-c", 'trap "" XFSZ && ulimit -f "$1" && shift && exec "$@"', "sh", blocks, ...gitArgv];
 }
@@ -199,10 +201,10 @@ const realClock: FetchClock = {
   },
 };
 
-type RunContext = { env: Env; timeoutMs: number; clock: FetchClock; onInterrupt: () => void };
+type RunContext = { env: Env; transportConfig: string[]; timeoutMs: number; clock: FetchClock; onInterrupt: () => void };
 
 async function runGit(dir: string, ctx: RunContext, args: string[], maxStdoutBytes: number, trace = false, requireFilter = false, maxFileBytes?: number) {
-  const gitArgv = ["git", ...quarantineConfig, ...(maxFileBytes ? fetchMemoryConfig : []), "-C", dir, ...args];
+  const gitArgv = ["git", ...quarantineConfig, ...ctx.transportConfig, ...(maxFileBytes ? fetchMemoryConfig : []), "-C", dir, ...args];
   const argv = maxFileBytes ? limitedArgv(gitArgv, maxFileBytes) : gitArgv;
   const childEnv = trace ? { ...ctx.env, GIT_TRACE_PACKET: "1" } : ctx.env;
   const child = Bun.spawn(argv, { stdin: "ignore", stdout: "pipe", stderr: "pipe", env: childEnv, detached: true });
@@ -282,7 +284,7 @@ async function runGit(dir: string, ctx: RunContext, args: string[], maxStdoutByt
 }
 
 function quarantinedGit(dir: string, ctx: RunContext): Git {
-  const offline: RunContext = { ...ctx, env: { ...ctx.env, GIT_ALLOW_PROTOCOL: "", GIT_SSH_COMMAND: "false" } };
+  const offline: RunContext = { ...ctx, transportConfig: [], env: { ...ctx.env, GIT_ALLOW_PROTOCOL: "", GIT_SSH_COMMAND: "false" } };
   return async (args, maxStdoutBytes) => (await runGit(dir, offline, args, maxStdoutBytes)).stdout;
 }
 
@@ -369,6 +371,22 @@ async function fetchedBlobsOrRefusal(dir: string, ctx: RunContext, git: Git, url
   return problems.length ? { refused: problems } : { entries: listed.entries };
 }
 
+async function userGlobalGitConfig(base: Env, args: string[]) {
+  const child = Bun.spawn(["git", "config", "--global", "--includes", ...args], { cwd: "/", stdin: "ignore", stdout: "pipe", stderr: "ignore", env: promptlessGitEnv(base) });
+  const [code, stdout] = await Promise.all([child.exited, readBoundedBytes(child.stdout, maxControlBytes, () => killProcess(child))]);
+  const value = code === 0 && stdout ? text(stdout).replace(/\n$/, "") : "";
+  return value || undefined;
+}
+
+const helperCommand = (helper: string) => (helper.startsWith("!") ? helper.slice(1) : helper.startsWith("/") ? helper : `git credential-${helper}`);
+
+async function userTransport(url: string, base: Env): Promise<{ config: string[]; sshCommand: string | undefined }> {
+  const sshCommand = await userGlobalGitConfig(base, ["--get", "core.sshCommand"]);
+  if (!url.startsWith("https://")) return { config: [], sshCommand };
+  const helper = await userGlobalGitConfig(base, ["--get-urlmatch", "credential.helper", url]);
+  return { config: helper ? ["-c", `credential.${new URL(url).origin}.helper=!ulimit -S -v unlimited 2>/dev/null; ${helperCommand(helper)}`] : [], sshCommand };
+}
+
 export async function quarantinedFetch(repo: string, ref: string | undefined, tempRoot: string, options: FetchOptions = {}): Promise<QuarantineResult> {
   const remote = validateRemoteRepo(repo);
   if (!remote.ok) return { outcome: "refused", reasons: [remote.reason] };
@@ -382,7 +400,9 @@ export async function quarantinedFetch(repo: string, ref: string | undefined, te
   };
   try {
     await chmod(quarantine, 0o700);
-    const ctx: RunContext = { env: quarantineEnv(options.env ?? Bun.env), timeoutMs: options.timeoutMs ?? 120_000, clock: options.clock ?? realClock, onInterrupt };
+    const base = options.env ?? Bun.env;
+    const user = await userTransport(remote.url, base);
+    const ctx: RunContext = { env: quarantineEnv(base, user.sshCommand), transportConfig: user.config, timeoutMs: options.timeoutMs ?? 120_000, clock: options.clock ?? realClock, onInterrupt };
     await mkdir(join(quarantine, "resolve.git"), { mode: 0o700 });
     await mkdir(join(quarantine, "source.git"), { mode: 0o700 });
     await quarantinedGit(join(quarantine, "resolve.git"), ctx)(["init", "-q", "--bare"], maxControlBytes);
