@@ -737,6 +737,20 @@ describe("a database that does not answer within 5 seconds", () => {
     expect(await admin`SELECT setting FROM timeouts_seen`).toEqual([{ setting: "5s" }]);
   });
 
+  test("every session of the router ends a transaction that stays idle for 10 seconds, so a connection whose client stalls cannot hold a row lock longer", async () => {
+    const one = await router();
+    await admin.unsafe("CREATE TABLE timeouts_seen (setting TEXT NOT NULL)");
+    await admin.unsafe("CREATE FUNCTION note_timeout() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO timeouts_seen VALUES (current_setting('idle_in_transaction_session_timeout')); RETURN NEW; END $$");
+    await admin.unsafe("CREATE TRIGGER note_timeout BEFORE INSERT ON marks FOR EACH ROW EXECUTE FUNCTION note_timeout()");
+    const { hub } = await connectPairedHub(one, person);
+    const event = reactionAdded(person.team, person.user);
+    await one.slack.send(event);
+    await hub.nextOf("event");
+    hub.claim(event.event_id);
+    expect(await hub.next()).toEqual({ type: "claimed", id: event.event_id, granted: true });
+    expect(await admin`SELECT setting FROM timeouts_seen`).toEqual([{ setting: "10s" }]);
+  });
+
   test("a reconnect that waits on a locked row closes with 1011 and no terminal frame once 5 seconds pass", async () => {
     const one = await router();
     const { hub, credential } = await connectPairedHub(one, person);

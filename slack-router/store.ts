@@ -3,6 +3,7 @@ import type { Counts } from "./counts.ts";
 import type { Person } from "./routes.ts";
 
 export const storeDeadlineMs = 5_000;
+export const storeIdleInTransactionMs = 10_000;
 export const markLifetimeMs = 25 * 60 * 60_000;
 export const unmarkedLifetimeMs = 30 * 24 * 60 * 60_000;
 export const unmarkedWriteMs = 500;
@@ -57,7 +58,7 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
   const isPostgres = /^postgres(ql)?:\/\//.test(url);
   let sql: SQL;
   try {
-    sql = new SQL(url, { connection: { statement_timeout: String(storeDeadlineMs) } });
+    sql = new SQL(url, { connection: { statement_timeout: String(storeDeadlineMs), idle_in_transaction_session_timeout: String(storeIdleInTransactionMs) } });
   } catch {
     throw unanswered();
   }
