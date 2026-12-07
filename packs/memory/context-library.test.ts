@@ -243,8 +243,8 @@ describe("finding documents", () => {
     writeFileSync(join(machine.checkout, "draft.md"), "# Their draft\n");
     await pushToLibrary(machine, { "notes/email-a-2026-11-01.md": email("01"), "notes/email-b-2026-11-03.md": email("03") });
     await spawnGit(machine.checkout, "fetch", "-q", "origin", "main");
-    const tend = join(machine.root, "tend");
-    await spawnGit(machine.checkout, "worktree", "add", "-q", "--detach", tend, "origin/main");
+    await spawnGit(machine.checkout, "worktree", "add", "-q", "--detach", join(machine.root, "tend"), "origin/main");
+    const tend = realpathSync(join(machine.root, "tend"));
 
     expect((await hedgeContext(machine, ["topics"])).out).not.toContain("transactional-email");
     const topics = await hedgeContext(machine, ["topics", "--root", tend]);
@@ -252,7 +252,7 @@ describe("finding documents", () => {
     expect(topics.out).toContain("transactional-email: 3 documents, hub missing");
     expect((await hedgeContext(machine, ["catalog", "--root", tend])).out).toBe(`Wrote ${join(tend, "CATALOG.md")}.`);
     expect(readFileSync(join(tend, "CATALOG.md"), "utf8")).toContain("(notes/email-b-2026-11-03.md)");
-    expect((await hedgeContext(machine, ["search", "email", "--root", tend])).out).toContain(join(tend, "notes/email-b-2026-11-03.md"));
+    expect((await hedgeContext(machine, ["search", "--root", tend, "email"])).out).toContain(join(tend, "notes/email-b-2026-11-03.md"));
     expect((await hedgeContext(machine, ["related", "--root", tend, "transactional email load testing"])).out).toContain(join(tend, "notes/sprint-planning-2026-11-11.md"));
 
     expect(existsSync(join(machine.checkout, "CATALOG.md"))).toBe(false);
@@ -268,6 +268,22 @@ describe("finding documents", () => {
     expect(refused).toEqual({ code: 2, out: `${missing} is not a folder.` });
     expect((await hedgeContext(machine, ["sync", "--root", machine.root])).code).toBe(2);
     expect((await hedgeContext(machine, ["topics", "--root"])).code).toBe(2);
+  });
+
+  test("--root counts only right after the command, so a search or a prompt can hold the word, and a symlink is followed before ..", async () => {
+    const machine = await library({ ...docs, "notes/flags.md": "---\ntitle: Root flags\n---\n\nPass --root to read a worktree.\n" });
+    await hedgeContext(machine, ["sync"]);
+    const flag = await hedgeContext(machine, ["search", "flags", "--root"]);
+    expect(flag.code).toBe(0);
+    expect(flag.out).toContain(join(machine.checkout, "notes/flags.md"));
+    expect((await hedgeContext(machine, ["related", "transactional email --root load testing"])).out).toContain("notes/sprint-planning-2026-11-11.md");
+
+    const other = join(machine.root, "other");
+    write(other, { "inner/keep.md": "# Keep\n", "main/notes/real.md": "---\ntopics: [real-topic]\n---\n# Real\n" });
+    write(machine.root, { "main/notes/decoy.md": "# Decoy\n" });
+    symlinkSync(join(other, "inner"), join(machine.root, "alias"));
+    const found = await hedgeContext(machine, ["search", "--root", `${machine.root}/alias/../main`, "real"]);
+    expect(found.out).toContain(join(realpathSync(other), "main/notes/real.md"));
   });
 
   test("search and catalog leave out the memory and packs folders at the library's root, but not a folder deeper down with the same name", async () => {
