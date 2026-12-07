@@ -3,6 +3,7 @@ import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { Finding, Owned, PackJob, Plan } from "../../pack/types.ts";
 import type { Adapter, AdapterResult } from "../../reconciler/apply.ts";
+import type { JobRunner } from "../../reconciler/quarantine.ts";
 import { sourceOutage } from "../provider-config/adapter.ts";
 import { inside } from "../../files/install.ts";
 import { linkOnPath, readState, withLock, writeWithBackups, type Write } from "../provider-config/store.ts";
@@ -49,10 +50,20 @@ export function jobsAdapter(options: JobsOptions = {}): Adapter {
       const osJobs = plan.jobs.filter((job) => job.runner !== "t3");
       for (const job of osJobs) if (!jobId.test(job.id)) throw new Error(`job id ${job.id} of the ${job.pack} pack may hold only letters, digits, dots, dashes, and underscores`);
       const skipped = await skipOtherHome("jobs", "your scheduled jobs", home, options);
-      if (skipped) return skipped;
+      if (skipped) {
+        if (skipped.findings.length) {
+          skipped.unreachedRunners = ["cron", "service", "t3"];
+          if (plan.quarantine?.jobs.length) {
+            skipped.failed = true;
+            skipped.lingering = true;
+            skipped.findings = skipped.findings.map((item) => ({ ...item, todo: true as const }));
+          }
+        }
+        return skipped;
+      }
       const command = (job: PackJob) => engineCommand(job.command, engineRoot);
       const cronHeld = plan.quarantine ? (plan.quarantine.cronJobs ?? plan.quarantine.jobs) : [];
-      const context = {
+      const context: Context = {
         home,
         dryRun,
         run,
@@ -60,6 +71,7 @@ export function jobsAdapter(options: JobsOptions = {}): Adapter {
         outage: sourceOutage(plan),
         gated: new Set([...plan.dropped.filter((entry) => entry.check && entry.item.startsWith("job ")).map((entry) => entry.item.slice("job ".length)), ...(plan.quarantine?.jobs ?? [])]),
         quarantined: cronHeld.length > 0,
+        quarantinedIds: new Set(plan.quarantine?.jobs ?? []),
       };
       const reconcile = async () => {
         const path = [`${home}/.local/bin`, `${home}/.bun/bin`, ...(plan.os === "darwin" ? ["/opt/homebrew/bin"] : []), "/usr/local/bin", "/usr/bin", "/bin"].join(":");
@@ -80,8 +92,13 @@ export function jobsAdapter(options: JobsOptions = {}): Adapter {
   };
 }
 
-type Context = { home: string; dryRun: boolean; run: CommandRunner; result: AdapterResult; outage: boolean; gated: Set<string>; quarantined: boolean };
+type Context = { home: string; dryRun: boolean; run: CommandRunner; result: AdapterResult; outage: boolean; gated: Set<string>; quarantined: boolean; quarantinedIds: ReadonlySet<string> };
 type Scripts = Map<string, Write>;
+
+function unreached(result: AdapterResult, runner: JobRunner) {
+  if (!result.unreachedRunners) result.unreachedRunners = [runner];
+  else if (!result.unreachedRunners.includes(runner)) result.unreachedRunners.push(runner);
+}
 
 function failed(result: AdapterResult, finding: Finding) {
   result.findings.push(finding);
@@ -122,11 +139,15 @@ async function reconcileCron(jobs: TimedJob[], scripts: Scripts, { home, dryRun,
   const listed = await run(["crontab", "-l"]);
   const empty = listed.code !== 0 && /no crontab/i.test(listed.stderr ?? "");
   if (listed.code !== 0 && !empty) {
-    if (!jobs.length && (listed.code === 127 || !quarantined)) return true;
+    unreached(result, "cron");
+    if (!jobs.length && !quarantined) return true;
     const reason = listed.code === 127 ? "cron is not installed" : (listed.stderr ?? "").trim() || `exit ${listed.code}`;
     const finding: Finding = { id: "jobs:cron", pack: "engine", say: `Could not read your crontab (${reason}), so jobs were not changed.`, repair: "human", ...(quarantined ? { todo: true as const } : {}) };
-    if (listed.code === 127) result.findings.push(finding);
-    else failed(result, finding);
+    if (listed.code === 127 && !quarantined) result.findings.push(finding);
+    else {
+      if (quarantined) result.lingering = true;
+      failed(result, finding);
+    }
     return false;
   }
   if (jobs.length && !cronSafe(home)) {
@@ -143,14 +164,14 @@ async function reconcileCron(jobs: TimedJob[], scripts: Scripts, { home, dryRun,
   await writeLaunchers(home, [...scripts.values()].filter(stale), result);
   if (!changes.added.length && !changes.changed.length && !changes.removed.length) return true;
   const written = await run(["crontab", "-"], { input: changes.text });
-  if (written.code !== 0) return failed(result, { id: "jobs:cron", pack: "engine", say: `Could not write your crontab (exit ${written.code}).`, repair: "apply" }), false;
+  if (written.code !== 0) return unreached(result, "cron"), failed(result, { id: "jobs:cron", pack: "engine", say: `Could not write your crontab (exit ${written.code}).`, repair: "apply" }), false;
   const kept = new Set([...changes.text.matchAll(/# hedge:([A-Za-z0-9._-]+)$/gm)].map((match) => match[1]!));
   for (const id of new Set(changes.removed)) if (!kept.has(id) && !keep.has(id)) await removeLauncher(home, id);
   result.actions.push({ target: "crontab", operation: "replace", reason: all.map((finding) => finding.say).join(" ") });
   return true;
 }
 
-async function reconcileLaunchd(jobs: Array<Owned<PackJob>>, scripts: Scripts, { home, dryRun, run, result, uid, outage, gated }: Context & { uid: number }) {
+async function reconcileLaunchd(jobs: Array<Owned<PackJob>>, scripts: Scripts, { home, dryRun, run, result, uid, outage, gated, quarantinedIds }: Context & { uid: number }) {
   const agents = join(home, "Library/LaunchAgents");
   const domain = `gui/${uid}`;
   const present = (await readdir(agents).catch(() => [] as string[])).filter((name) => name.startsWith(labelPrefix) && name.endsWith(".plist"));
@@ -209,7 +230,19 @@ async function reconcileLaunchd(jobs: Array<Owned<PackJob>>, scripts: Scripts, {
     const label = name.slice(0, -".plist".length);
     const id = label.slice(labelPrefix.length);
     if ((outage && !gated.has(id)) || jobs.some((job) => `${labelPrefix}${job.id}` === label)) continue;
-    if (await foreign(name, id, await readFile(join(agents, name), "utf8").catch(() => undefined))) continue;
+    const plistText = await readFile(join(agents, name), "utf8").catch(() => undefined);
+    if (plistText === undefined || plistText !== (await written(id))) {
+      if (quarantinedIds.has(id)) {
+        if (!dryRun) await run(["launchctl", "bootout", `${domain}/${label}`]);
+        unreached(result, "service");
+        unreached(result, "cron");
+        result.lingering = true;
+        failed(result, { id: `job:${id}`, pack: "engine", say: `Left Library/LaunchAgents/${name} alone: Hedge did not write it, or it changed since. Move it away, then run hedge apply.`, repair: "human", todo: true });
+      } else if (plistText !== undefined) {
+        result.findings.push({ id: `job:${id}`, pack: "engine", say: `Left Library/LaunchAgents/${name} alone: Hedge did not write it, or it changed since. Move it away, then run hedge apply.`, repair: "human" });
+      }
+      continue;
+    }
     if (dryRun) {
       result.findings.push(needs(id, "removed"));
       continue;
@@ -231,7 +264,7 @@ async function reconcileLaunchd(jobs: Array<Owned<PackJob>>, scripts: Scripts, {
 const running = ["active", "activating", "reloading"];
 type Systemd = { running: Set<string>; removeMoved(): Promise<void> };
 
-async function reconcileSystemd(jobs: Array<Owned<PackJob>>, scripts: Scripts, { home, dryRun, run, result, outage, gated }: Context, moving: Set<string>): Promise<Systemd> {
+async function reconcileSystemd(jobs: Array<Owned<PackJob>>, scripts: Scripts, { home, dryRun, run, result, outage, gated, quarantinedIds }: Context, moving: Set<string>): Promise<Systemd> {
   const copyTarget = (id: string) => `${jobsFolder}/${id}.service`;
   const restartTarget = (id: string) => `${jobsFolder}/${id}.restart`;
   const read = (target: string): Promise<string | undefined | null> => readState(home, target).catch(() => null);
@@ -243,10 +276,14 @@ async function reconcileSystemd(jobs: Array<Owned<PackJob>>, scripts: Scripts, {
   const say = (job: { id: string; pack: string } | string, text: string, repair: Finding["repair"]) => result.findings.push(finding(job, text, repair));
   const fail = (job: { id: string; pack: string } | string, text: string) => failed(result, finding(job, text, "apply"));
   const foreign = (job: { id: string; pack: string } | string) => say(job, `Left ${unitTarget(typeof job === "string" ? job : job.id)} alone: Hedge did not write it, or it changed since. Move it away, then run hedge apply.`, "human");
-  const unreachable = (output: { code: number; stderr?: string }) => (failed(result, { id: "jobs:systemd", pack: "engine", say: `Could not reach systemd's user manager (${reason(output)}), so services were not changed. Log in to this machine in a normal session, then run hedge apply.`, repair: "human" }), done);
+  const unreachable = (output: { code: number; stderr?: string }) => (unreached(result, "service"), failed(result, { id: "jobs:systemd", pack: "engine", say: `Could not reach systemd's user manager (${reason(output)}), so services were not changed. Log in to this machine in a normal session, then run hedge apply.`, repair: "human" }), done);
   const linked = Boolean(await linkOnPath(home, jobsFolder));
   const copies = linked ? [] : (await readdir(inside(home, jobsFolder)).catch(() => [] as string[])).filter((name) => name.endsWith(".service")).map((name) => name.slice(0, -".service".length));
   const gone = copies.filter((id) => jobId.test(id) && !jobs.some((job) => job.id === id) && (!outage || gated.has(id)));
+  for (const id of quarantinedIds) {
+    if (!jobId.test(id) || gone.includes(id) || jobs.some((job) => job.id === id)) continue;
+    if ((await read(unitTarget(id))) !== undefined) gone.push(id);
+  }
   if (jobs.length && !systemdSafe(home)) return result.findings.push({ id: "jobs:systemd", pack: "engine", say: `Left services alone: systemd cannot run scripts from ${JSON.stringify(home)}, which holds a line break.`, repair: "human" }), done;
   const plans: Array<{ job: Owned<PackJob>; script: Write; content: string; current?: string; copy?: string; reload: boolean; restart: boolean; enable: boolean; pending: boolean; marked?: string }> = [];
   for (const job of jobs) {
@@ -273,7 +310,14 @@ async function reconcileSystemd(jobs: Array<Owned<PackJob>>, scripts: Scripts, {
   const later: string[] = [];
   for (const id of gone) {
     const [current, copy] = [await read(unitTarget(id)), await read(copyTarget(id))];
-    if (current === null || copy === null || (current !== undefined && current !== copy)) foreign(id);
+    if (current === null || copy === null || (current !== undefined && current !== copy)) {
+      if (quarantinedIds.has(id)) {
+        if (!dryRun && current !== undefined) await systemctl("disable", "--now", unitName(id));
+        unreached(result, "service");
+        result.lingering = true;
+        failed(result, { ...finding(id, `Left ${unitTarget(id)} alone: Hedge did not write it, or it changed since. Move it away, then run hedge apply.`, "human"), todo: true });
+      } else foreign(id);
+    }
     else if (dryRun) result.findings.push(needs(id, "removed"));
     else (moving.has(id) ? later : leaving).push(id);
   }
@@ -333,6 +377,7 @@ async function reconcileSystemd(jobs: Array<Owned<PackJob>>, scripts: Scripts, {
 async function reconcileTasks(plan: Plan, client: T3Tasks | undefined, { home, dryRun, result, outage, gated }: Context) {
   const jobs = plan.jobs.filter(isTimed).filter((job) => job.runner === "t3" && job.task);
   if (!client) {
+    unreached(result, "t3");
     const heldTasks = plan.quarantine ? (plan.quarantine.taskJobs ?? plan.quarantine.jobs) : [];
     if (heldTasks.length) {
       result.lingering = true;
@@ -345,6 +390,7 @@ async function reconcileTasks(plan: Plan, client: T3Tasks | undefined, { home, d
   try {
     existing = await client.list();
   } catch (error) {
+    unreached(result, "t3");
     failed(result, { id: "tasks:t3", pack: "engine", say: `Could not read T3 Code's scheduled tasks: ${(error as Error).message}. Run hedge apply again.`, repair: "apply" });
     return;
   }
@@ -395,6 +441,7 @@ async function reconcileTasks(plan: Plan, client: T3Tasks | undefined, { home, d
     try {
       await client.setEnabled(task.id, false);
     } catch (error) {
+      unreached(result, "t3");
       failed(result, { id: `task:${task.id.slice(taskPrefix.length)}`, pack: "engine", say: `Could not turn off the ${task.id.slice(taskPrefix.length)} task in T3 Code: ${(error as Error).message}`, repair: "apply" });
       continue;
     }

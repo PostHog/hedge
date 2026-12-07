@@ -1066,6 +1066,16 @@ describe("T3 project scripts", () => {
     expect(dropped.ok).toBe(false);
     expect((await readOwners(home))?.packs.team).toMatchObject({ commitSha: teamOrigin.commitSha });
 
+    const refusing = setup({ settings: structuredClone(live.server.state.settings), ignorePatch: true });
+    const refused = await apply(held, { home, adapters: [refusing.adapter] });
+    expect(refused.ok).toBe(false);
+    expect((refusing.server.state.settings.providerInstances as Record<string, { enabled: boolean }>).muse?.enabled).toBe(true);
+    expect(JSON.parse(readFileSync(join(home, ".config/hedge/t3-settings.json"), "utf8"))[".t3/userdata/settings.json"]).toContainEqual({
+      path: ["providerInstances", "muse"],
+      value: null,
+      pack: "team",
+    });
+
     const recovered = setup({ settings: structuredClone(live.server.state.settings) });
     const duringOutage: Plan = {
       ...held,
@@ -1075,6 +1085,14 @@ describe("T3 project scripts", () => {
     expect((await apply(duringOutage, { home, adapters: [recovered.adapter] })).ok).toBe(true);
     expect((recovered.server.state.settings.providerInstances as Record<string, { enabled: boolean }>).muse?.enabled).toBe(false);
     expect((await readOwners(home))?.packs.team).toBeUndefined();
+
+    const lookupHome = temp.make("home-");
+    expect((await apply(withMuse, { home: lookupHome, adapters: [setup({ settings: {} }).adapter] })).ok).toBe(true);
+    const blind = t3Adapter({ server: setup({ settings: {} }).server.server, accountHome: async () => undefined, run: async () => ({ code: 0, stdout: "" }), wait: async () => {} });
+    const blocked = await apply(held, { home: lookupHome, adapters: [blind] });
+    expect(blocked.ok).toBe(false);
+    expect(blocked.findings).toContainEqual(expect.objectContaining({ id: "t3:home", todo: true }));
+    expect((await readOwners(lookupHome))?.packs.team).toMatchObject({ commitSha: teamOrigin.commitSha });
   });
 
   test("waits while T3 Code is not running, and doctor names the missing script without writing", async () => {

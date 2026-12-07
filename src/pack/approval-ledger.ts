@@ -234,7 +234,10 @@ async function appendHere(home: string, request: AppendRequest, options: LedgerO
 
 const sshCouldNotConnect = 255;
 
-async function callHub({ host, run = spawnRunner, timeoutMs = 30_000 }: HubLedgerOptions, call: keyof typeof hubLedgerArgs, input = ""): Promise<string> {
+const defaultHubTimeoutMs = 30_000;
+const mirrorLockBufferMs = 5_000;
+
+async function callHub({ host, run = spawnRunner, timeoutMs = defaultHubTimeoutMs }: HubLedgerOptions, call: keyof typeof hubLedgerArgs, input = ""): Promise<string> {
   const signal = AbortSignal.timeout(timeoutMs);
   const reply = await run(onHub(host, [...hubLedgerArgs[call]]), { input, signal });
   const said = (reply.stderr ?? "").trim().split("\n").at(-1);
@@ -349,7 +352,8 @@ function newerOf(host: string, mirrored: string | undefined, ledger: string): st
 async function underMirrorLock(home: string, host: string, options: LedgerOptions, read: (mirrored: string | undefined) => Promise<string | undefined>): Promise<string | undefined> {
   await makeStateFolder(home);
   await checkParents(home, hubMirrorPath(host));
-  const held = await waitLock(join(home, `${hubMirrorPath(host)}.lock`), options.sleep ?? Bun.sleep, options.lockWaitMs ?? 10_000, constants.O_NOFOLLOW);
+  const waitMs = options.lockWaitMs ?? (options.hub?.timeoutMs ?? defaultHubTimeoutMs) + mirrorLockBufferMs;
+  const held = await waitLock(join(home, `${hubMirrorPath(host)}.lock`), options.sleep ?? Bun.sleep, waitMs, constants.O_NOFOLLOW);
   if (!held) throw new HubLedgerError(`Another Hedge run held this machine's copy of the hub's approvals at ${hubMirrorPath(host)} too long, so Hedge asked the hub ${host} nothing and trusts no approval. Run hedge apply again.`);
   try {
     const mirrored = await readLedgerFile(home, hubMirrorPath(host));

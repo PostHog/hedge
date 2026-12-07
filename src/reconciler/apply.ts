@@ -8,13 +8,13 @@ import type { Action, CatalogEntry, Finding, HumanStep, Owned, PackCheck, Plan, 
 import { engineCommand } from "./engine-command.ts";
 import { changeLedger, currentNames, ledgerKey, readLedger, renameLedger, undoVariable, type Ledger, type LedgerStep } from "./ledger.ts";
 import { hublessReason, listedPack } from "./resolve.ts";
-import { nextOwners, ownerKey, pruneOnly, quarantinedTargets, quarantineOf, readOwners, releasedOwners, sameDestination, saveOwners, type Owner } from "./quarantine.ts";
+import { nextOwners, ownerKey, pruneOnly, quarantinedTargets, quarantineOf, readOwners, releasedOwners, sameDestination, saveOwners, type JobRunner, type Owner } from "./quarantine.ts";
 import type { Vouch } from "../pack/source-gate.ts";
 import { wholeRoutes } from "../adapters/provider-config/proxy-route.ts";
 import { withLegacyNames } from "../legacy.ts";
 
 export type AdapterContext = { home: string; dryRun: boolean; adopt: string[]; adoptFrom?: string[] };
-export type AdapterResult = { actions: Action[]; findings: Finding[]; blocked?: boolean; failed?: boolean; lingering?: boolean };
+export type AdapterResult = { actions: Action[]; findings: Finding[]; blocked?: boolean; failed?: boolean; lingering?: boolean; unreachedRunners?: JobRunner[] };
 export type Adapter = {
   name: "files" | "config" | "jobs" | "identity" | "t3" | "fleet";
   /** The targets that --adopt may name for this adapter. */
@@ -120,13 +120,18 @@ async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: 
     report.findings.push(...quarantined.unknown.map((source) => ({ id: `source:unrecorded:${source}`, pack: "engine", say: `Hedge holds ${source}, but this machine has no record of the packs it set up, so their provider settings, MCP servers, jobs, and T3 Code scripts may still be active. Remove what ${source} added by hand, or run hedge apply once every source can be fetched and every setting is answered.`, todo: true as const })));
   };
   let lingering = false;
+  const unreachedRunners = new Set<JobRunner>();
   const prune = async () => {
     if (!plan.quarantine) return;
     unrecorded();
     const pruned = pruneOnly(plan, plan.quarantine);
     const failed: string[] = [];
     for (const adapter of adapters.filter((each) => pruning.includes(each.name))) {
-      const result: AdapterResult = await adapter.apply(pruned, { ...context, adopt: [], adoptFrom: [] }).catch(() => ({ actions: [], findings: [], failed: true }));
+      const result: AdapterResult = await adapter.apply(pruned, { ...context, adopt: [], adoptFrom: [] }).catch((error: unknown) => ({
+        actions: [],
+        findings: [{ id: `source:quarantine:${adapter.name}`, pack: "engine", say: `The ${adapter.name} part failed while turning off held sources: ${error instanceof Error ? error.message : String(error)}.`, repair: "human" as const, todo: true as const }],
+        failed: true,
+      }));
       report.actions.push(...result.actions);
       report.findings.push(...result.findings);
       if (result.failed || result.blocked) failed.push(adapter.name);
@@ -137,9 +142,11 @@ async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: 
     }
     if (failed.length) {
       report.ok = false;
-      const held = plan.quarantine.packs.join(", ") || plan.quarantine.sources?.join(", ") || "(none recorded)";
+      const held = [...plan.quarantine.packs, ...(plan.quarantine.retiredPacks ?? [])].join(", ") || plan.quarantine.sources?.join(", ") || "(none recorded)";
       report.findings.push({ id: "source:quarantine", pack: "engine", say: `Hedge could not turn off all that held sources set up: the ${failed.join(", ")} part failed. Their packs ${held} may still be active there. Run hedge apply again.`, todo: true });
-    } else if (!context.dryRun && owners && !lingering) await saveOwners(options.home, releasedOwners(owners, plan.quarantine.packs, plan.quarantine.sources ?? [], plan.quarantine.retired ?? []), owners);
+    } else if (!context.dryRun && owners && !lingering) {
+      await saveOwners(options.home, releasedOwners(owners, plan.quarantine.packs, plan.quarantine.sources ?? [], plan.quarantine.retired ?? [], plan.quarantine.retiredPacks ?? []), owners);
+    }
   };
   const adoptable = new Set(adapters.flatMap((adapter) => adapter.targets(plan)));
   const unknown = context.adopt.filter((target) => !adoptable.has(target));
@@ -196,6 +203,7 @@ async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: 
     report.findings.push(...result.findings);
     if (result.failed || result.lingering) report.ok = false;
     if (result.lingering) lingering = true;
+    for (const runner of result.unreachedRunners ?? []) unreachedRunners.add(runner);
     if (!result.blocked) continue;
     report.ok = false;
     if (!context.dryRun) return await prune(), { report, checks: [] };
@@ -272,7 +280,7 @@ async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: 
     const origin = originOf(plan, step.pack);
     const key = ledgerKey(step);
     const prev = existingHuman.get(key);
-    if (prev && (prev.origin ? !Bun.deepEquals(prev.origin, origin) : Boolean(options.vouch))) continue;
+    if (!gated.repaired.has(step) && prev && (prev.origin ? !Bun.deepEquals(prev.origin, origin) : Boolean(options.vouch))) continue;
     if (step.undo && (gated.passed.includes(step) || (await run(step.probe)) === 0)) await changeLedger(options.home, "human", key, { pack: step.pack, id: step.id, probe: step.left ?? step.probe, undo: step.undo, ...(origin ? { origin } : {}) });
   }
   for (const step of context.dryRun ? [] : leftHuman(plan, before)) {
@@ -286,11 +294,12 @@ async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: 
   await undo(items.filter((item) => item.cause !== "pack"));
   if (plan.quarantine && unreachable(plan).length) unrecorded();
   const done = await configure();
-  if (!context.dryRun && !quarantined.unknown.length) {
+  if (!context.dryRun) {
     const incomplete = !report.ok || lingering;
     const keepPacks = incomplete ? (plan.quarantine?.packs ?? []) : [];
     const keepSources = incomplete ? (plan.quarantine?.sources ?? []) : [];
-    await saveOwners(options.home, nextOwners(given, owners, keepPacks, keepSources, revoked, incomplete), owners);
+    const keepUnknown = incomplete || unreachable(plan).length > 0 ? [...new Set([...(owners?.unknown ?? []), ...quarantined.unknown])] : [];
+    await saveOwners(options.home, nextOwners(given, owners, keepPacks, keepSources, revoked, incomplete, unreachedRunners, keepUnknown), owners);
   }
   return done;
 }
@@ -484,11 +493,14 @@ function humanFinding(step: Owned<HumanStep>, repairStillToRun: boolean): Findin
 }
 
 /** Tests each check once, running a Hedge repair first when a human step's probe fails and repairs are on, then drops the items whose check fails. It tests the checks that served services wait for first, which only the hub can, and fills their credentials, so a repair that reads a credential sees it in the same apply. */
-async function gate(plan: Plan, run: Runner, repair: boolean, issue?: (ready: CatalogEntry[]) => Promise<Finding[]>): Promise<{ plan: Plan; failed: Array<Owned<HumanStep>>; passed: Array<Owned<HumanStep>>; issued: Finding[] }> {
+async function gate(plan: Plan, run: Runner, repair: boolean, issue?: (ready: CatalogEntry[]) => Promise<Finding[]>): Promise<{ plan: Plan; failed: Array<Owned<HumanStep>>; passed: Array<Owned<HumanStep>>; repaired: Set<Owned<HumanStep>>; issued: Finding[] }> {
   const tested = new Map<Owned<HumanStep>, boolean>();
+  const repaired = new Set<Owned<HumanStep>>();
   const probe = async (step: Owned<HumanStep>) => {
     if ((await run(step.probe)) === 0) return true;
-    return repair && step.repair !== undefined && (await run(step.repair)) === 0 && (await run(step.probe)) === 0;
+    const fixed = repair && step.repair !== undefined && (await run(step.repair)) === 0 && (await run(step.probe)) === 0;
+    if (fixed) repaired.add(step);
+    return fixed;
   };
   const passes = async (step: Owned<HumanStep> | undefined) => {
     if (!step) return false;
@@ -514,7 +526,7 @@ async function gate(plan: Plan, run: Runner, repair: boolean, issue?: (ready: Ca
   }
   const failed = [...tested].filter(([, passed]) => !passed).map(([step]) => step);
   const passed = [...tested].filter(([, passed]) => passed).map(([step]) => step);
-  return { plan: { ...plan, jobs, config, dropped: [...plan.dropped, ...dropped] }, failed, passed, issued };
+  return { plan: { ...plan, jobs, config, dropped: [...plan.dropped, ...dropped] }, failed, passed, repaired, issued };
 }
 
 type Cause = { workflow: string } | "pack" | "plan";

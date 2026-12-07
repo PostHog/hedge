@@ -247,7 +247,7 @@ export type ResolvedPack = { name: string; source: string; ref: string; availabl
 
 export type GatedSource = { source: string; repoKey: string; reason: string };
 
-export type Quarantine = { packs: string[]; sources?: string[]; retired?: string[]; dirs: string[]; repoDirs?: string[]; keepDirs?: string[]; targets?: string[]; composite?: string[]; jobs: string[]; cronJobs?: string[]; taskJobs?: string[]; scripts: string[]; pruneOnly?: true };
+export type Quarantine = { packs: string[]; retiredPacks?: string[]; sources?: string[]; retired?: string[]; dirs: string[]; repoDirs?: string[]; keepDirs?: string[]; targets?: string[]; composite?: string[]; jobs: string[]; cronJobs?: string[]; taskJobs?: string[]; scripts: string[]; pruneOnly?: true };
 
 export type ThirdPartySource = { source: string; dir: string; origin: SourceOrigin; destination?: string };
 

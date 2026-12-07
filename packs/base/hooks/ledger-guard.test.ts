@@ -316,6 +316,20 @@ describe("the Base ledger guard on file edits", () => {
     expect(await refusalOf(call("apply_patch", { command: patch(`*** Update File: ${home}/.config/hedge/machine.json`, "@@", "-a", "+b") }), "codex", home)).toContain("Hedge blocked this edit");
     expect(await refusalOf(bash(`cat ~/.config/hedge/machine.json`), "claude", home)).toBeUndefined();
     expect(await refusalOf(call("Write", { file_path: join(home, "repo/machine.json"), content: "{}" }), "claude", home)).toBeUndefined();
+    expect(await refusalOf(bash(`cd ~/.config && cp ../replacement.json hedge/machine.json`), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`cd ~/.config && echo '{}' > hedge/machine.json`), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`cd ~/.config && rm -rf hedge`), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`cd ~/.config && cd hedge && touch foo`), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`cd ~/.config && cat hedge/machine.json`), "claude", home)).toBeUndefined();
+    expect(await refusalOf(bash(`cd ~/.config && cp a gh/config.yml`), "claude", home)).toBeUndefined();
+    expect(await refusalOf(bash(`cp replacement.json "$HOME"/.config/hedge/machine.jso[n]`), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`cp replacement.json ~/.config/hedg?/machine.json`), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`rm -rf ~/.config/hedg*`), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`cd ~/.config && cp ../replacement.json hedge/machine.jso[n]`), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`cp replacement.json "$HOME/.config/hedge/machine.jso[n]"`), "claude", home)).toBeUndefined();
+    expect(await refusalOf(bash(`cp replacement.json '~/.config/hedge/machine.jso[n]'`), "claude", home)).toBeUndefined();
+    expect(await refusalOf(bash(`cat "$HOME"/.config/hedge/machine.jso[n]`), "claude", home)).toBeUndefined();
+    expect(await refusalOf(bash(`cp a "$HOME"/.config/gh/*.yml`), "claude", home)).toBeUndefined();
   });
 
   test("refuses an edit through a link, a relative path, or a linked state folder", async () => {
