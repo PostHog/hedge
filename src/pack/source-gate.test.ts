@@ -286,22 +286,17 @@ describe("a team source pinned to a commit", () => {
     const { gate, commit, pinned, cache } = team();
     const outside = commit("outside", target);
     const held = await gatedSource(pinned(outside), cache, gate);
-    expect(held).toMatchObject({ gated: { repoKey: "github:example/tools" }, error: expect.stringMatching(new RegExp(`nobody approved .* ${outside.slice(0, 12)} is not on main of`)) });
+    expect(held).toMatchObject({ gated: { repoKey: "github:example/tools" }, error: expect.stringMatching(new RegExp(`^Hedge holds posthog: ${outside.slice(0, 12)} is not on main of .*Pin a commit on main$`)) });
   });
 
-  test("loads an approved commit that is not on the team's branch as a third-party source, also offline, and holds it online once revoked", async () => {
+  test("holds an approved commit that is not on the team's branch, and loads nothing of it offline or in an outage", async () => {
     const { gate, commit, pinned, cache } = team();
     const outside = commit("outside", "refs/heads/next", toolsPack);
     await appendApproval(gate.home, approval(outside), 0, ledger);
-    expect(loaded(await gatedSource(pinned(outside), cache, gate)).origin).toEqual({ trustClass: "third-party", repoKey, commitSha: outside });
-    expect(loaded(await gatedSource(pinned(outside), cache, { ...gate, fetch: false })).origin?.trustClass).toBe("third-party");
-    const working = process.env.GIT_SSH_COMMAND;
-    process.env.GIT_SSH_COMMAND = "false";
-    expect(loaded(await gatedSource(pinned(outside), cache, gate)).origin?.trustClass).toBe("third-party");
-    await appendRevoke(gate.home, repoKey, ledger);
-    expect(await gatedSource(pinned(outside), cache, { ...gate, fetch: false })).toEqual({ ref: pinned(outside), error: expect.stringContaining("run hedge apply") });
-    process.env.GIT_SSH_COMMAND = working;
     expect(await gatedSource(pinned(outside), cache, gate)).toMatchObject({ gated: { repoKey }, error: expect.stringContaining("is not on main of") });
+    expect(await gatedSource(pinned(outside), cache, { ...gate, fetch: false })).toEqual({ ref: pinned(outside), error: expect.stringContaining("run hedge apply") });
+    process.env.GIT_SSH_COMMAND = "false";
+    expect(await gatedSource(pinned(outside), cache, gate)).toEqual({ ref: pinned(outside), error: expect.stringContaining("so Hedge cannot check that") });
   });
 
   test("holds nothing when its saved branch history misses a commit between the pin and the tip, even with a revoke on record", async () => {

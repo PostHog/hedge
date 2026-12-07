@@ -54,10 +54,13 @@ async function sourceOf(ref: SourceRef, cacheRoot: string, gate: SourceGate): Pr
   if (!branch) return thirdParty(ref, cacheRoot, gate);
   const onBranch = await commitOnBranch(ref, branch, cacheRoot, gate.fetch, gate.clock);
   if (onBranch.state === "on") return exempt(ref, "team", cacheRoot, gate);
-  const held = await thirdParty(ref, cacheRoot, gate);
-  if (!("error" in held)) return held;
-  if (onBranch.state !== "off") return { ref, error: `Hedge loads none of ${ref.name}: ${onBranch.say}` };
-  return { ...held, error: `${held.error}. Hedge counts it as no team source: ${onBranch.say}` };
+  if (onBranch.state === "unknown") return { ref, error: `Hedge loads none of ${ref.name}: ${onBranch.say}` };
+  return held(ref, repoKeyOf(ref), `Hedge holds ${ref.name}: ${onBranch.say}. Pin a commit on ${branch}`);
+}
+
+function repoKeyOf(ref: SourceRef): string {
+  const remote = validateRemoteRepo(ref.repo);
+  return remote.ok ? remote.repoKey : normalizeRepoKey(ref.repo);
 }
 
 async function exempt(ref: SourceRef, trustClass: Exclude<TrustClass, "third-party" | "engine">, cacheRoot: string, gate: SourceGate): Promise<FetchedSource> {
@@ -73,7 +76,7 @@ const held = (ref: SourceRef, repoKey: string, reason: string): FetchedSource =>
 
 async function thirdParty(ref: SourceRef, cacheRoot: string, gate: SourceGate): Promise<FetchedSource> {
   const remote = validateRemoteRepo(ref.repo);
-  const repoKey = remote.ok ? remote.repoKey : normalizeRepoKey(ref.repo);
+  const repoKey = repoKeyOf(ref);
   if (!remote.ok) return held(ref, repoKey, `Hedge holds ${ref.name}: ${remote.reason}. A source outside your defaults, team, and profile needs a repository Hedge can fetch`);
   if (!isFullCommitSha(ref.ref)) return held(ref, repoKey, `Hedge holds ${ref.name}: ${ref.repo} is not one of your default, team, or profile sources, so it needs a full commit SHA, not ${ref.ref}. Pin it to a commit, then approve it`);
   const commitSha = ref.ref.toLowerCase();
