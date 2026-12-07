@@ -1,14 +1,12 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { check } from "../../src/reconciler/apply.ts";
-import type { AvailableSource, KnownMachine, PackManifest, Plan, Profile } from "../../src/pack/types.ts";
+import type { AvailableSource, FetchedSource, KnownMachine, LoadedPack, PackManifest, Plan, Profile } from "../../src/pack/types.ts";
 import { tempDirs } from "../../src/testing/git.ts";
-import { devbox, engineSource, mac, resolveEngine, skillSources } from "../../src/testing/packs.ts";
-import { boxCommand } from "../hub/lib/box-command.ts";
-import { Coder } from "./lib/coder.ts";
-import { fakeMachine } from "../hub/lib/testing.ts";
+import { devbox, engineSource, engineSteps, mac, resolveEngine, skillSources } from "../../src/testing/packs.ts";
+import { main, type CliOptions } from "../../src/cli.ts";
 
+const repoRoot = join(import.meta.dir, "../..");
 const temp = tempDirs();
 const suite = tempDirs();
 afterEach(() => temp.cleanup());
@@ -45,6 +43,33 @@ describe("the Coder pack", () => {
     const requiring = teamSource({ requires: ["coder"] });
     expect(order(resolveEngine([...sources, requiring], { packs: ["posthog"] }, mac))).toEqual(["base", "coder", "posthog"]);
     expect(order(resolveEngine([...sources, requiring], { packs: ["coder", "posthog"] }, mac))).toEqual(["base", "coder", "posthog"]);
+  });
+
+  test("stays off beside the posthog team pack that keeps it while that pack is off, stays on while its source does not answer, and stays on when the profile lists it", () => {
+    const unreachable: FetchedSource = { ref: { name: "team", repo: "example/team-packs", ref: "main" }, error: "the team source did not answer" };
+    const blocked = teamSource({ requires: ["coder", "slack"] });
+    const grants = (result: Plan) => result.jobs.some((job) => job.id === "devbox-grants");
+    const cases = [[unreachable, "not found; unreachable sources: team", true], [blocked, "requires slack", false]] as const;
+    for (const [team, posthog, kept] of cases) {
+      const carried = resolveEngine([...sources, team], { settings: answers, packs: ["hub", "posthog"] }, hub);
+      expect(carried.packs.find((pack) => pack.name === "posthog")).toMatchObject({ available: false, reason: posthog });
+      expect([order(carried).includes("coder"), grants(carried)]).toEqual([kept, kept]);
+      const listed = resolveEngine([...sources, team], { settings: answers, packs: ["hub", "posthog", "coder"] }, hub);
+      expect([order(listed).includes("coder"), grants(listed)]).toEqual([true, true]);
+    }
+    const helpers: FetchedSource = { ref: { name: "helpers", repo: "example/helper-packs", ref: "main" }, error: "the helper source did not answer" };
+    const behind = resolveEngine([...sources, teamSource({ requires: ["coder", "team-helper"] }), helpers], { settings: answers, packs: ["hub", "posthog", "team-helper"] }, hub);
+    expect(behind.packs.find((pack) => pack.name === "posthog")).toMatchObject({ available: false, reason: "requires team-helper" });
+    expect([order(behind).includes("coder"), grants(behind)]).toEqual([true, true]);
+    const alsoBlocked = resolveEngine([...sources, teamSource({ requires: ["coder", "team-helper", "slack"] }), helpers], { settings: answers, packs: ["hub", "posthog", "team-helper"] }, hub);
+    expect([order(alsoBlocked).includes("coder"), grants(alsoBlocked)]).toEqual([true, true]);
+    const [engine, ...rest] = sources;
+    const withoutCoder = { ...engine!, packs: engine!.packs.filter((pack) => pack.manifest.name !== "coder") };
+    const missing = resolveEngine([withoutCoder, ...rest, blocked], { settings: answers, packs: ["hub", "posthog"] }, hub);
+    expect(missing.packs.find((pack) => pack.name === "posthog")).toMatchObject({ available: false, reason: "requires slack, coder" });
+    const helper: LoadedPack = { dir: blocked.dir, manifest: { schema: 1, name: "helper", summary: "Another team pack.", requires: ["coder", "memory"] } };
+    const beside = resolveEngine([...sources, { ...blocked, packs: [...blocked.packs, helper] }], { settings: answers, packs: ["hub", "posthog", "helper"] }, hub);
+    expect(beside.packs.filter((pack) => !pack.available).map((pack) => [pack.name, pack.reason])).toEqual([["posthog", "requires slack"], ["helper", "requires coder, memory"]]);
   });
 
   test("plans the devbox token grants and the Coder session check on the hub as its own, with Boxes off too, and only beside the Hub pack", () => {
@@ -110,18 +135,35 @@ describe("the Coder pack", () => {
     expect(resolved.settings["mcp-gateway.mailQuery"]).toBe("in:inbox -from:me -category:promotions -category:social -category:forums");
   });
 
-  test("hedge doctor on the hub names the fix when Coder rejects the hub's Coder session", async () => {
+  test("hedge doctor on the hub asks the profile's Coder about the hub's Coder session, and names the fix only while Coder rejects it", async () => {
     const home = temp.make("hub-session-");
+    const profile = temp.make("profile-");
+    const asked: string[] = [];
+    let accepted = false;
+    const valid = { expires_at: new Date(Date.now() + 90 * 86_400_000).toISOString(), lifetime_seconds: 90 * 86_400 };
+    const session = ["Ab3dE6gH9k", "x".repeat(22)].join("-");
+    const answer = (request: Request) => {
+      asked.push(`${request.method} ${new URL(request.url).pathname}`);
+      const genuine = request.method === "GET" && new URL(request.url).pathname === "/api/v2/users/me/keys/Ab3dE6gH9k" && request.headers.get("Coder-Session-Token") === session;
+      return accepted && genuine ? Response.json(valid) : Response.json({ message: "API key expired." }, { status: 401 });
+    };
+    using coder = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: answer });
+    writeFileSync(join(profile, "hedge.json"), JSON.stringify({ schema: 1, engine: { repo: "example/engine", ref: "main", channel: "track" }, sources: [], packs: ["hub", "coder"], plan: "codex", settings: { ...answers, "hub.coderUrl": coder.url.origin }, workflows: { "linked-hub": false }, hub: "my-hub" }));
     for (const dir of [".config/hedge", ".config/coderv2"]) mkdirSync(join(home, dir), { recursive: true });
-    writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "hub", os: "linux" }));
-    writeFileSync(join(home, ".config/coderv2/session"), `${["Ab3dE6gH9k", "x".repeat(22)].join("-")}\n`);
-    const rejecting = (async () => Response.json({ message: "API key expired." }, { status: 401 })) as unknown as typeof fetch;
-    const { machine } = fakeMachine(home, { self: "my-hub", isHub: true });
-    const coder = new Coder({ home, env: {}, coderUrl: "https://coder.example.com", template: "linux", fetch: rejecting });
-    const run = async (command: string[]) => (command.join(" ").endsWith("hedge box session") ? boxCommand(["session"], { machine: () => { throw new Error("Boxes is off."); }, coder: () => coder, tokens: () => ({ here: machine, hub: "my-hub", coder }), print: machine.print, readStdin: async () => "", hooks: {} }) : 0);
-    const report = await check(resolveEngine(sources, { settings: answers, packs: ["hub", "coder"], workflows: { "linked-hub": false } }, hub), { home, adapters: [], run });
-    const finding = report.findings.find((item) => item.id === "check:coder-session");
-    expect(report.ok).toBe(false);
-    expect(finding?.say).toContain("coder login");
+    writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "hub", os: "linux", name: "my-hub", profileDir: profile }));
+    writeFileSync(join(home, ".config/coderv2/session"), `${session}\n`);
+    const env = { ...Object.fromEntries(Object.entries(Bun.env).filter(([key]) => !/^(CODER|HEDGE|FLEET)_/.test(key))), HEDGE_PROFILE_DIR: profile };
+    const become = async (command: string[], childEnv: Record<string, string | undefined>) => Bun.spawn(command, { env: Object.fromEntries(Object.entries(childEnv).filter(([key]) => !key.startsWith("CODER_") && key !== "FLEET_PROFILE_DIR")), stdout: "ignore", stderr: "ignore" }).exited;
+    const lines: string[] = [];
+    const options: CliOptions = { home, engineRoot: repoRoot, platform: "linux", env, print: (line) => lines.push(line), hostname: () => "my-hub", adapters: () => [], become, run: engineSteps(repoRoot, (args) => main(args, { ...options, print: () => {} })) };
+    const finding = "Fix: The hub's Coder session expires soon, has expired, or Coder did not answer, so devbox tokens and boxes stop working when it runs out. Run hedge box session on the hub to see which. Most often the fix is coder login <your Coder address> on the hub.";
+    expect(await main(["doctor"], options)).toBe(1);
+    expect(asked).toEqual(["GET /api/v2/users/me/keys/Ab3dE6gH9k"]);
+    expect(lines).toContain(finding);
+    accepted = true;
+    lines.length = 0;
+    await main(["doctor"], options);
+    expect(asked).toHaveLength(2);
+    expect(lines).not.toContain(finding);
   });
 });

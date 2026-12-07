@@ -268,7 +268,7 @@ function answersOf(profile: Profile, settings: PackSetting[]) {
   return profile.hub && settings.some((setting) => setting.key === hubAlias) ? { ...answers, [hubAlias]: profile.hub } : answers;
 }
 
-function choosePacks(profile: Profile, sources: FetchedSource[]) {
+function choosePacks(profile: Profile, sources: FetchedSource[], orphans: string[] = []): ChosenPacks {
   const byName = new Map<string, Candidate>();
   for (const source of sources) {
     if ("error" in source) continue;
@@ -282,7 +282,7 @@ function choosePacks(profile: Profile, sources: FetchedSource[]) {
   const aliases = namedAliases([...byName.values()].map((candidate) => candidate.manifest));
   const listed = packsNamed(aliases, profile.packs);
   const unreachable = sources.filter((source) => "error" in source).map((source) => source.ref.name);
-  const kept = keptPacks(profile);
+  const kept = keptPacks(profile).filter((move) => !orphans.includes(move.pack));
   const carried = kept.filter((move) => !listed.includes(move.pack));
   const ahead = kept.filter((move) => move.ahead);
   const chosen = [...profile.packs, ...carried.map((item) => item.pack)];
@@ -307,7 +307,10 @@ function choosePacks(profile: Profile, sources: FetchedSource[]) {
     visiting.delete(name);
     const entry = { name, source: candidate.source.ref.name, ref: candidate.source.ref.ref };
     if (missing.length || blocked.length) {
-      packs.push({ ...entry, available: false, reason: `requires ${[...missing, ...blocked].join(", ")}` });
+      const unmet = [...missing, ...blocked];
+      const dropped = keptPacks(profile).filter((move) => move.by === name && orphans.includes(move.pack)).map((move) => move.pack);
+      const named = unmet.filter((name) => !dropped.includes(packNamed(aliases, name)));
+      packs.push({ ...entry, available: false, reason: `requires ${(named.length ? named : unmet).join(", ")}` });
       return false;
     }
     packs.push({ ...entry, available: true, ...(candidate.source.stale ? { reason: candidate.source.stale } : {}) });
@@ -317,8 +320,13 @@ function choosePacks(profile: Profile, sources: FetchedSource[]) {
   for (const name of ["base", ...listed.filter((name) => name !== "base"), ...carried.map((item) => item.pack)]) visit(name);
   const base = packs.find((pack) => pack.name === "base");
   if (!base?.available) throw new ResolveError(`the base pack is not available: ${base?.reason ?? "missing"}`);
+  const available = (name: string) => packs.some((pack) => pack.name === name && pack.available);
+  const orphaned = unreachable.length ? [] : carried.filter((move) => move.ahead && available(move.pack) && !available(move.by)).map((move) => move.pack);
+  if (orphaned.length) return choosePacks(profile, sources, [...orphans, ...orphaned]);
   return { order, packs, aliases, byOldName: oldNameOnly(aliases, profile.packs) };
 }
+
+type ChosenPacks = { order: Candidate[]; packs: ResolvedPack[]; aliases: PackAliases; byOldName: ByOldName };
 
 function namedAliases(manifests: PackManifest[]): PackAliases {
   try {

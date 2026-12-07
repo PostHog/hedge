@@ -441,6 +441,14 @@ describe("the packs and the prompt of the start route in a browser", () => {
     expect(line(window, "Packs on the first setup")).toBe("pull-requests, orchestration");
   });
 
+  test("a switch for a pack that the team pack requires stays on through a click, and the prompt keeps that pack, while the other switches still turn off", async () => {
+    const window = atPrompt(await buildSite({ ...withLessons(), audience: "posthog", team: [{ dir: "/team/packs/posthog", manifest: { schema: 1, name: "posthog", title: "PostHog", summary: "A team pack.", requires: ["orchestration"] } }] }));
+    expect(["pull-requests", "orchestration", "communication", "memory"].filter((pack) => switchOf(window, pack).disabled)).toEqual(["pull-requests", "orchestration"]);
+    for (const pack of ["memory", "communication", "orchestration", "pull-requests"]) switchOf(window, pack).click();
+    expect(switches(window)).toEqual(["pull-requests", "orchestration"]);
+    expect(line(window, "Packs on the first setup")).toBe("pull-requests, orchestration, posthog");
+  });
+
   test("Copy prompt puts the prompt that shows on the clipboard and says so on the button", async () => {
     const window = atPrompt();
     switchOf(window, "communication").click();
