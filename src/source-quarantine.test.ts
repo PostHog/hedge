@@ -436,6 +436,13 @@ describe("a team source pinned to a commit on a machine", () => {
       const moved = await hedge("apply");
       expect(moved.output).toContain(`${sha.slice(0, 12)} is not on main of`);
       expect(existsSync(join(home, skill))).toBe(false);
+      await appendApproval(home, { repoKey: "github:posthog/fleet-posthog", commitSha: sha, auditDigest: `sha256:${"c".repeat(64)}`, capability: "content-only", verdict: "safe", approvedBy: "t3-card", threadId: "thread-1", messageId: "message-1" }, 0, ledger);
+      const approvals = readFileSync(join(home, ".local/state/hedge/approved-sources.jsonl"), "utf8");
+      expect(await listed()).toEqual([expect.objectContaining({ name: "posthog", trustClass: "third-party", status: "held" })]);
+      for (const args of [["update", "posthog"], ["approve", "git@github.com:PostHog/fleet-posthog.git", "--ref", sha, "--name", "posthog"]]) {
+        expect(await hedge("source", ...args)).toMatchObject({ code: expect.any(Number), output: expect.stringContaining("is one of your team repositories") });
+      }
+      expect(readFileSync(join(home, ".local/state/hedge/approved-sources.jsonl"), "utf8")).toBe(approvals);
     } finally {
       for (const [name, value] of Object.entries(saved)) {
         if (value === undefined) delete process.env[name];

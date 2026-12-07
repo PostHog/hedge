@@ -235,7 +235,7 @@ describe("an exempt source", () => {
 describe("a team source pinned to a commit", () => {
   const teamPack = { "packs/tools/pack.json": JSON.stringify({ schema: 1, name: "tools", summary: "Tools for the team.", audience: "posthog" }) };
   const teams: ExemptSources = { ...exempt, teams: [{ name: "posthog", repo: "Example/Tools", ref: "main" }] };
-  const saved = { GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND, GIT_SSH_VARIANT: process.env.GIT_SSH_VARIANT };
+  const saved = { GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND, GIT_SSH_VARIANT: process.env.GIT_SSH_VARIANT, PATH: process.env.PATH };
   afterEach(() => {
     for (const [name, value] of Object.entries(saved)) {
       if (value === undefined) delete process.env[name];
@@ -289,14 +289,26 @@ describe("a team source pinned to a commit", () => {
     expect(held).toMatchObject({ gated: { repoKey: "github:example/tools" }, error: expect.stringMatching(new RegExp(`^Hedge holds posthog: ${outside.slice(0, 12)} is not on main of .*Pin a commit on main$`)) });
   });
 
-  test("holds an approved commit that is not on the team's branch, and loads nothing of it offline or in an outage", async () => {
+  test("holds an approved commit with a verified copy that is not on the team's branch, and loads nothing of it offline or in an outage", async () => {
     const { gate, commit, pinned, cache } = team();
     const outside = commit("outside", "refs/heads/next", toolsPack);
     await appendApproval(gate.home, approval(outside), 0, ledger);
+    expect(loaded(await gatedSource(pinned(outside), cache, { ...gate, exempt })).origin?.trustClass).toBe("third-party");
     expect(await gatedSource(pinned(outside), cache, gate)).toMatchObject({ gated: { repoKey }, error: expect.stringContaining("is not on main of") });
     expect(await gatedSource(pinned(outside), cache, { ...gate, fetch: false })).toEqual({ ref: pinned(outside), error: expect.stringContaining("run hedge apply") });
     process.env.GIT_SSH_COMMAND = "false";
     expect(await gatedSource(pinned(outside), cache, gate)).toEqual({ ref: pinned(outside), error: expect.stringContaining("so Hedge cannot check that") });
+  });
+
+  test.each(["merge-base", "cat-file"])("loads nothing and holds nothing when git %s fails for another reason than its answer", async (failing) => {
+    const { gate, pinned, cache, first } = team();
+    loaded(await gatedSource(pinned(first), cache, gate));
+    const bin = temp.make("bin-");
+    writeFileSync(join(bin, "git"), `#!/bin/sh\nfor arg; do [ "$arg" = ${failing} ] && { echo "fatal: ${failing} broke" >&2; exit 128; }; done\nexec ${Bun.which("git")} "$@"\n`, { mode: 0o755 });
+    process.env.PATH = `${bin}:${process.env.PATH}`;
+    const unchecked = { ref: pinned(first), error: expect.stringContaining(`could not check ${first.slice(0, 12)} against its history of main`) };
+    expect(await gatedSource(pinned(first), cache, { ...gate, fetch: false })).toEqual(unchecked);
+    expect(await gatedSource(pinned(first), cache, gate)).toEqual(unchecked);
   });
 
   test("holds nothing when its saved branch history misses a commit between the pin and the tip, even with a revoke on record", async () => {

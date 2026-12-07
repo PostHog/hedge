@@ -9,7 +9,7 @@ import {
 } from "../pack/approval-ledger.ts";
 import { sourceName } from "../pack/manifest.ts";
 import { auditSource, escapeUntrustedText, formatUntrustedAuditReport, showUntrusted, showUntrustedLines, type AuditFinding, type AuditOptions } from "../pack/source-audit.ts";
-import { effectiveTrustClass, type ExemptSources } from "../pack/source-gate.ts";
+import { effectiveTrustClass, pinnedTeamBranch, type ExemptSources } from "../pack/source-gate.ts";
 import {
   approvalQuestion, approveOption, auditRequest, cancelOption, longestQuestion, readInspection, saveInspection, skillFolders, treeDigest, type Inspected, type Inspection,
 } from "../pack/source-inspection.ts";
@@ -308,8 +308,12 @@ async function thirdPartySource(ctx: SourceContext, name: string) {
   if (!ref) throw new UsageError(`your profile has no source ${name}`);
   const trustClass = await effectiveTrustClass(ref, ctx.exempt, sourceCache(ctx.home));
   if (trustClass !== "third-party") throw new UsageError(`${name} is one of your ${trustClass} sources, and hedge source handles third-party sources only`);
+  const branch = pinnedTeamBranch(ref, ctx.exempt);
+  if (branch) throw new UsageError(teamCommit(ref.repo, branch));
   return ref;
 }
+
+const teamCommit = (repo: string, branch: string) => `${repo} is one of your team repositories: Hedge loads a commit of it only from ${branch}, and no approval loads one. Pin a commit on ${branch} in your profile`;
 
 async function update(args: string[], ctx: SourceContext) {
   const flags = parse(args, ["--ref"], ["--json"]);
@@ -397,6 +401,8 @@ async function approve(args: string[], ctx: SourceContext) {
   const remote = validateRemoteRepo(repo);
   if (!remote.ok) return ctx.fail(`hedge source: ${notARepository}`), 1;
   const { repoKey } = remote;
+  const teamBranch = pinnedTeamBranch({ name, repo, ref: commitSha }, ctx.exempt);
+  if (teamBranch) return ctx.fail(`hedge source: ${teamCommit(repo, teamBranch)}`), 1;
   const inspection = await readInspection(ctx.home, repoKey, commitSha);
   const first = pinCheck(await readProfileSources(ctx), name, repoKey, inspection, repo, commitSha);
   if (first !== undefined || inspection === undefined) return ctx.fail(`hedge source: ${first}`), 1;
@@ -652,6 +658,7 @@ async function list(args: string[], ctx: SourceContext) {
     const repoKey = repoKeyOf(ref);
     const shown = { name: ref.name, trustClass, repoKey: withoutCredentials(repoKey), ref: ref.ref };
     if (trustClass !== "third-party") return { ...shown, status: "exempt" };
+    if (pinnedTeamBranch(ref, ctx.exempt)) return { ...shown, status: "held" };
     if ("error" in known) return { ...shown, status: `unknown: ${known.error}` };
     const source = known.ledger.folded?.get(repoKey);
     const row = source?.approvals.get(ref.ref.toLowerCase());

@@ -199,7 +199,7 @@ async function git(dir: string, ...args: string[]) {
   const process = Bun.spawn(["git", "-C", dir, ...args], { stdin: "ignore", stdout: "pipe", stderr: "pipe", env, timeout: fetchTimeoutMs });
   const [code, stdout, stderr] = await Promise.all([process.exited, new Response(process.stdout).text(), new Response(process.stderr).text()]);
   const message = process.signalCode ? `git timed out after ${fetchTimeoutMs / 1000} seconds` : (stderr.trim().split("\n").at(-1) ?? "");
-  return { ok: code === 0, stdout: stdout.trim(), stderr: message };
+  return { ok: code === 0, code: process.signalCode ? undefined : code, stdout: stdout.trim(), stderr: message };
 }
 
 export function sourceCache(home: string) {
@@ -262,8 +262,14 @@ async function branchVerdict(commit: string, shownBranch: string, history: strin
   const tip = existsSync(join(history, "HEAD")) ? await git(history, "rev-parse", "--verify", "--quiet", `${seenBranch}^{commit}`) : undefined;
   const unseen = { state: "unknown" as const, say: `Hedge has not seen ${commit.slice(0, 12)} on ${shownBranch}; run hedge apply` };
   if (!tip?.ok) return unseen;
-  if ((await git(history, "merge-base", "--is-ancestor", commit, tip.stdout)).ok) return { state: "on" };
-  if (!fetched && !(await git(history, "cat-file", "-e", `${commit}^{commit}`)).ok) return unseen;
+  const unchecked = (failed: { stderr: string }) => ({ state: "unknown" as const, say: `Hedge could not check ${commit.slice(0, 12)} against its history of ${shownBranch}: ${failed.stderr}` });
+  const present = await git(history, "cat-file", "-e", commit);
+  if (present.ok) {
+    const ancestry = await git(history, "merge-base", "--is-ancestor", commit, tip.stdout);
+    if (ancestry.ok) return { state: "on" };
+    if (ancestry.code !== 1) return unchecked(ancestry);
+  } else if (present.code !== 1) return unchecked(present);
+  else if (!fetched) return unseen;
   const walked = await git(history, "rev-list", "--quiet", tip.stdout);
   if (walked.ok) return { state: "off", say: `${commit.slice(0, 12)} is not on ${shownBranch}` };
   return { state: "unknown", say: `Hedge could not read its history of ${shownBranch} in ${history}: ${walked.stderr}. Stop and report it` };

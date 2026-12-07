@@ -28,7 +28,7 @@ export function trustClassOf(ref: SourceRef, exempt: ExemptSources): Exclude<Tru
   return "third-party";
 }
 
-function pinnedTeamBranch(ref: SourceRef, exempt: ExemptSources): string | undefined {
+export function pinnedTeamBranch(ref: SourceRef, exempt: ExemptSources): string | undefined {
   if (!fetchedAsNamed(ref.repo) || !isFullCommitSha(ref.ref)) return undefined;
   const team = exempt.teams.find((known) => sameRepo(known.repo, ref.repo) && !isFullCommitSha(known.ref));
   return team && branchOf(team.ref);
