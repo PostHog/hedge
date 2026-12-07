@@ -27,7 +27,7 @@ type Message = { user?: string; text?: string; ts: string; thread_ts?: string; e
 export type Captured = { path: string; title: string; url: string; updated: boolean; text?: string; wispr?: string };
 export type Capture = (input: { source: string; material: string; canvases: string[]; startedAt: string }) => Promise<Captured>;
 export type Route = { host: string; id: string; title: string; message: string };
-export type Shared = { sent: (Route & { link?: string })[]; failed: { route: Route; error: string; code?: string }[] };
+export type Shared = { sent: (Route & { link?: string })[]; failed: { route: Route; error: string }[] };
 export type Share = (note: { title: string; url: string; text: string }, sentBefore: Route[]) => Promise<Shared>;
 type Pending = { trigger: Trigger; since: number; commandId: string; told?: true; claim?: Claim; refused?: true; reachedT3?: true; dispatched?: true; next?: Trigger; nextSince?: number; replyToken?: string };
 type Followed = {
@@ -499,7 +499,7 @@ async function shareSaved(channel: string, threadTs: string, saved: Captured, de
       const entry = state.followed[key];
       if (entry) entry.shared = [...before, ...shared.sent.map(({ host, id, title, message }) => ({ host, id, title, message }))];
     });
-    deps.log(`${key}: sent the note to ${shared.sent.length} threads${shared.failed.length ? `, ${shared.failed.length} sends failed: ${shared.failed.map(sendFailure).join("; ")}` : ""}`);
+    deps.log(`${key}: sent the note to ${shared.sent.length} threads${shared.failed.length ? `, ${shared.failed.length} sends failed: ${shared.failed.map(sendFailure).join("; ")}; T3's server trace has each reason` : ""}`);
     return shareLine(shared);
   } catch (error) {
     deps.log(`${key}: sending the note failed: ${(error as Error).message}`);
@@ -517,20 +517,8 @@ function shareLine(shared: Shared): Parts {
 
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
-const refusals: Record<string, string> = {
-  runtime_mode_escalation_denied: "the thread runs in a runtime mode above this caller's T3 limit",
-  interaction_mode_escalation_denied: "the thread runs in an interaction mode above this caller's T3 limit",
-  thread_not_found: "the thread is gone, archived, or unknown to T3",
-  capability_denied: "T3 denied this caller the access",
-  invalid_request: "T3 refused the request, such as for an environment this machine is not linked to",
-};
-
-const failureReason = ({ code }: Shared["failed"][number]) =>
-  typeof code === "string" && Object.hasOwn(refusals, code) ? refusals[code] : "a reason Hedge does not name; T3's server trace has it";
-
-function sendFailure(failure: Shared["failed"][number]): string {
-  const { route } = failure;
-  return `${oneLine(`${route.title} (${route.host}, ${route.id})`)}: ${failureReason(failure)}`;
+function sendFailure({ route }: Shared["failed"][number]): string {
+  return oneLine(`${route.title} (${route.host}, ${route.id})`);
 }
 
 type Material = { permalink: string; material: string; canvases: string[]; latestTs: string; hash?: string };

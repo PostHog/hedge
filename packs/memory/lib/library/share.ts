@@ -1,13 +1,13 @@
 import { homedir } from "node:os";
 import { modelSessionEnv, type ModelRow } from "../../../base/lib/models.ts";
-import { sendLinkedMessage, T3ToolError, t3Threads, threadUrl, withT3Session, type T3HttpClient, type T3SessionOptions } from "../../../base/lib/t3/index.ts";
+import { sendLinkedMessage, t3Threads, threadUrl, withT3Session, type T3HttpClient, type T3SessionOptions } from "../../../base/lib/t3/index.ts";
 import { readLinkedOpenWork, readOpenWork, type OpenWork } from "../../../orchestration/lib/activity.ts";
 import { readEachMachine, readMachines, type MachineReport } from "../../../orchestration/lib/machines.ts";
 
 export type Candidate = { host: string; id: string; title: string; status: string; branch: string | null; pullRequests: string[]; environmentId?: string; link?: string };
 export type Route = { host: string; id: string; title: string; message: string };
 export type SharedNote = { title: string; url: string; text: string };
-export type Shared = { sent: (Route & { link?: string })[]; failed: { route: Route; error: string; code?: string }[] };
+export type Shared = { sent: (Route & { link?: string })[]; failed: { route: Route; error: string }[] };
 export type ShareDeps = {
   owner: string;
   openThreads: () => Promise<Candidate[]>;
@@ -102,7 +102,7 @@ export async function share(note: SharedNote, deps: ShareDeps, sentBefore: Route
       if (!dryRun) await deps.send(thread, framed(deps.owner, note, message));
       result.sent.push({ ...route, ...(thread.link ? { link: thread.link } : {}) });
     } catch (error) {
-      result.failed.push({ route, error: (error as Error).message ?? String(error), ...(error instanceof T3ToolError && typeof error.code === "string" ? { code: error.code } : {}) });
+      result.failed.push({ route, error: (error as Error).message ?? String(error) });
     }
   }
   return result;
@@ -143,7 +143,7 @@ export function t3ShareDeps({ owner, host, route, skip = [], session = {} }: Sha
         await withT3Session((client) => sendLinkedMessage(client, thread.environmentId!, thread.id, text), { ...session, scopes: sendScopes });
         return;
       }
-      if (!(await threads.send({ id: thread.id, text }))) throw new T3ToolError("thread_not_found", `thread ${thread.id} is gone or archived`);
+      if (!(await threads.send({ id: thread.id, text }))) throw new Error(`thread ${thread.id} is gone or archived`);
     },
   };
 }

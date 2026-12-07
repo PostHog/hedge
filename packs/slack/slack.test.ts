@@ -407,32 +407,16 @@ describe("saving to the context library", () => {
   }
   const added = `:brain: Added <${captured.url}|Sprint &lt;planning&gt;> in your context library (\`${captured.path}\`). It updates as the thread gets replies.\n`;
 
-  test("sends that fail log a fixed reason for each known T3 code and never the raw error or an unknown code, and the owner's answer names the failed threads without claiming no thread needed the note", async () => {
+  test("sends that fail log each failed thread and never T3's error text, and the owner's answer names the failed threads without claiming no thread needed the note", async () => {
     const route = (id: string, title: string) => ({ host: "box-2", id, title, message: "m" });
     const secret = "secret-value";
     const { told, logged, printed } = await brainWithShared({ sent: [], failed: [
-      { route: route("t1", "Email:\nconductor"), code: "runtime_mode_escalation_denied", error: `Thread "t1" runs in full-access/default, above this caller's ${secret}/default limit.` },
-      { route: route("t2", "Gone lane"), code: "thread_not_found", error: `thread t2 is gone or archived ${secret}` },
-      { route: route("t3", "Linked lane"), code: "invalid_request", error: `This environment is not linked to ${secret}.` },
-      { route: route("t4", "Plan lane"), code: "interaction_mode_escalation_denied", error: secret },
-      { route: route("t5", "Denied lane"), code: "capability_denied", error: secret },
-      { route: route("t6", "Odd lane"), code: "leaked_secret_code", error: `Authorization: Bearer ${secret}` },
-      { route: route("t7", "Proto lane"), code: "toString", error: secret },
-      { route: route("t8", "Object lane"), code: { toString: null }, error: secret },
+      { route: route("t1", "Email:\nconductor"), error: `Thread "t1" runs in full-access/default, above this caller's ${secret}/default limit.` },
+      { route: route("t2", "Review lane"), error: `Authorization: Bearer ${secret}` },
     ] });
-    expect(told).toBe(`${added}Sending to Email: conductor, Gone lane, Linked lane, Plan lane, Denied lane, Odd lane, Proto lane, Object lane failed.`);
-    const unnamed = "a reason Hedge does not name; T3's server trace has it";
-    expect(logged).toEqual([[
-      "C1:200.1: sent the note to 0 threads, 8 sends failed: Email: conductor (box-2, t1): the thread runs in a runtime mode above this caller's T3 limit",
-      "Gone lane (box-2, t2): the thread is gone, archived, or unknown to T3",
-      "Linked lane (box-2, t3): T3 refused the request, such as for an environment this machine is not linked to",
-      "Plan lane (box-2, t4): the thread runs in an interaction mode above this caller's T3 limit",
-      "Denied lane (box-2, t5): T3 denied this caller the access",
-      `Odd lane (box-2, t6): ${unnamed}`,
-      `Proto lane (box-2, t7): ${unnamed}`,
-      `Object lane (box-2, t8): ${unnamed}`,
-    ].join("; ")]);
-    expect([printed.includes(secret), printed.includes("leaked_secret_code")]).toEqual([false, false]);
+    expect(told).toBe(`${added}Sending to Email: conductor, Review lane failed.`);
+    expect(logged).toEqual(["C1:200.1: sent the note to 0 threads, 2 sends failed: Email: conductor (box-2, t1); Review lane (box-2, t2); T3's server trace has each reason"]);
+    expect(printed).not.toContain(secret);
   });
 
   test("when some sends land and one fails, the owner's answer names both in one line", async () => {
