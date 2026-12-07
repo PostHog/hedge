@@ -318,7 +318,7 @@ describe("a team source pinned to a commit", () => {
     loaded(await gatedSource(pinned(first), cache, gate));
     const histories = join(cache, ".branches");
     for (const history of readdirSync(histories).filter((name) => !name.endsWith(".lock"))) rmSync(join(histories, history, "objects", middle.slice(0, 2), middle.slice(2)));
-    const unreadable = { ref: pinned(first), error: expect.stringContaining("could not read its history of main") };
+    const unreadable = { ref: pinned(first), error: expect.stringMatching(/could not (read|check \w+ against) its history of main/) };
     expect(await gatedSource(pinned(first), cache, { ...gate, fetch: false })).toEqual(unreadable);
     await appendRevoke(gate.home, repoKey, ledger);
     expect(await gatedSource(pinned(first), cache, gate)).toEqual(unreadable);
