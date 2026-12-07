@@ -137,6 +137,22 @@ describe("a third-party source on a machine", () => {
     expect(JSON.parse(readFileSync(join(box.home, owners), "utf8")).packs.tools).toMatchObject({ commitSha: box.sha });
   });
 
+  test("a pack whose source left the profile is turned off, though another source is out of reach", async () => {
+    const box = await machine();
+    await box.approve();
+    expect((await box.hedge("apply")).code).toBe(0);
+    const profile = JSON.parse(readFileSync(join(box.home, ".config/hedge/machine.json"), "utf8")).profileDir as string;
+    const gone = join(temp.make("gone-"), "mine.git");
+    await tracksAsProfile(profile, gone);
+    const answers = JSON.parse(readFileSync(join(profile, "hedge.json"), "utf8"));
+    writeFileSync(join(profile, "hedge.json"), JSON.stringify({ ...answers, sources: [{ name: "mine", repo: gone, ref: "main" }] }));
+
+    const applied = await box.hedge("apply");
+
+    expect(applied.output).toContain("unreachable sources: mine");
+    expect(box.has(skill)).toBe(false);
+  });
+
   test("without a record of what it set up, while another source is out of reach, the apply fails with a To do for a person", async () => {
     const box = await machine();
     await box.approve();
@@ -189,7 +205,7 @@ describe("the step ledger", () => {
     const pin = (sha: string) => writeFileSync(join(profile, "hedge.json"), JSON.stringify({ schema: 1, engine: { repo: "PostHog/hedge", ref: "main", channel: "track" }, sources: [{ name: "tools", repo: served.url, ref: sha }], packs: ["tools"], plan: "both", settings: {}, workflows: {} }));
     const env = served.env as Record<string, string>;
     const engine = join(repoRoot, "hedge");
-    const hedge = (args: string[], extra: Record<string, string> = {}): Promise<number> => main(args, { home, engineRoot: repoRoot, platform: "linux", env: { ...env, ...extra }, print: () => {}, run: async (command, vars) => (command[1] === engine ? hedge(command.slice(2), vars ?? {}) : command[0] === "test" ? Bun.spawnSync(command).exitCode : 0), adapters: () => [filesAdapter] });
+    const hedge = (args: string[], extra: Record<string, string> = {}): Promise<number> => main(args, { home, engineRoot: repoRoot, platform: "linux", env: { ...env, ...extra }, print: () => {}, run: async (command, vars) => (command[1] === engine ? Bun.spawnSync(command, { env: { PATH: process.env.PATH, HOME: home, ...vars } }).exitCode : command[0] === "test" ? Bun.spawnSync(command).exitCode : 0), adapters: () => [filesAdapter] });
     for (const sha of [first, second]) await appendApproval(home, { repoKey, commitSha: sha, auditDigest: `sha256:${"c".repeat(64)}`, capability: "executable", verdict: "safe", approvedBy: "t3-card", threadId: "thread-1", messageId: "message-1" }, 0, ledger);
     pin(first);
     expect(await hedge(["apply", "--profile", profile])).toBe(0);

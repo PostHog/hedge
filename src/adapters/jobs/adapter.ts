@@ -324,7 +324,10 @@ async function reconcileSystemd(jobs: Array<Owned<PackJob>>, scripts: Scripts, {
 async function reconcileTasks(plan: Plan, client: T3Tasks | undefined, { home, dryRun, result, outage, gated }: Context) {
   const jobs = plan.jobs.filter(isTimed).filter((job) => job.runner === "t3" && job.task);
   if (!client) {
-    if (plan.quarantine?.jobs.length) result.lingering = true;
+    if (plan.quarantine?.jobs.length) {
+      result.lingering = true;
+      result.findings.push({ id: "tasks:held", pack: "engine", say: `T3 Code is not running, so Hedge could not turn off the T3 Code tasks of held packs. The next hedge apply after T3 Code starts turns them off.`, repair: "apply" });
+    }
     for (const job of jobs) result.findings.push({ id: `task:${job.id}`, pack: job.pack, say: `The ${job.id} task waits for T3 Code to run. The next hedge apply after T3 Code starts adds it.`, repair: "apply" });
     return;
   }

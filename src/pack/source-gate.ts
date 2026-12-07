@@ -33,7 +33,7 @@ export async function gatedSource(ref: SourceRef, cacheRoot: string, gate: Sourc
   const source = trustClass === "third-party" ? await thirdParty(ref, cacheRoot, gate) : await exempt(ref, trustClass, cacheRoot, gate);
   if (!("error" in source)) return source;
   const error = withoutCredentials(source.error);
-  return { ...source, error: source.gated ? error.replace(/\s*[\r\n]+\s*/g, " ") : error };
+  return { ...source, error: source.gated ? error.replace(/\s*[\r\n\u2028\u2029]+\s*/g, " ") : error };
 }
 
 async function exempt(ref: SourceRef, trustClass: Exclude<TrustClass, "third-party" | "engine">, cacheRoot: string, gate: SourceGate): Promise<FetchedSource> {

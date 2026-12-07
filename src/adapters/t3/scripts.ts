@@ -109,6 +109,9 @@ export async function reconcileScripts(rpc: T3Rpc, plan: Plan, home: string, dry
   const now = (await readT3Settings(rpc)) as Settings;
   for (const { project, before, after } of changes) {
     if (same(effectiveScripts(now, project), after)) result.actions.push({ target: `t3 project ${project.workspaceRoot}`, operation: "replace", reason: change(before, after) });
-    else result.findings.push(finding(`script:${project.workspaceRoot}`, `T3 Code did not take the worktree scripts for ${project.workspaceRoot}. Run hedge apply again.`, "apply"));
+    else {
+      result.findings.push(finding(`script:${project.workspaceRoot}`, `T3 Code did not take the worktree scripts for ${project.workspaceRoot}. Run hedge apply again.`, "apply"));
+      if (before.some((script) => isHedge(script) && quarantinedScript(plan)(script.id))) result.lingering = true;
+    }
   }
 }

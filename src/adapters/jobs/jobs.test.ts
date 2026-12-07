@@ -556,7 +556,9 @@ describe("T3 scheduled tasks", () => {
     const home = temp.make("home-");
     const adapter = jobsAdapter({ run: async () => ({ code: 0, stdout: "" }), engineRoot: engine, t3: async () => undefined });
     const held = { ...plan("linux", []), quarantine: { packs: ["base"], dirs: [], jobs: ["quality-loop"], scripts: [] } };
-    expect((await adapter.apply(held, { home, dryRun: false, adopt: [] })).lingering).toBe(true);
+    const result = await adapter.apply(held, { home, dryRun: false, adopt: [] });
+    expect(result.lingering).toBe(true);
+    expect(result.findings.map((finding) => finding.id)).toContain("tasks:held");
     expect((await adapter.apply(plan("linux", []), { home, dryRun: false, adopt: [] })).lingering).toBeUndefined();
   });
 });

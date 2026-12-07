@@ -41,7 +41,7 @@ export function reconcileKeys(current: Document, previous: Field[], wanted: Fiel
         result.changed.push(name(field));
         result.applied.push(disabled);
         result.disabled.push(disabled);
-        result.record.push(disabled);
+        if (isDocument(field.value)) result.record.push({ ...field, value: { ...field.value, enabled: false } });
         continue;
       }
       remove(document, field.path);

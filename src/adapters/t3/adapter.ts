@@ -41,7 +41,9 @@ export function t3Adapter(options: T3Options = {}): T3Adapter {
         const settings = { adopt, dryRun, outage: sourceOutage(plan), released: quarantinedPack(plan) };
         const pruning = Boolean(plan.quarantine?.pruneOnly);
         const unreached = () => {
-          if (plan.quarantine?.scripts.length) result.lingering = true;
+          if (!plan.quarantine?.scripts.length) return;
+          result.lingering = true;
+          result.findings.push(finding("held-scripts", `T3 Code is not running, so Hedge could not take off the worktree scripts of held packs: ${plan.quarantine.scripts.join(", ")}. The next hedge apply after T3 Code starts takes them off.`, "apply"));
         };
         const seeded = !(await server.answering(home));
         if (seeded) merge(result, await reconcileSettings(plan, home, settings));

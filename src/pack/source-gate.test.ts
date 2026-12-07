@@ -90,8 +90,9 @@ describe("a third-party source", () => {
 
   test("says why it is held on one line, whatever its ref holds", async () => {
     const { gate, ref, cache } = setup();
-    const held = await gatedSource({ ...ref, ref: "main\n  private-name" }, cache, gate);
-    expect(held).toEqual({ ref: { ...ref, ref: "main\n  private-name" }, gated: { repoKey }, error: `Hedge holds tools: ${ref.repo} is not one of your default, team, or profile sources, so it needs a full commit SHA, not main private-name. Pin it to a commit, then approve it` });
+    for (const odd of ["main\n  private-name", "main\u2028private-name", "main\r\n\u2029private-name"]) {
+      expect(await gatedSource({ ...ref, ref: odd }, cache, gate)).toEqual({ ref: { ...ref, ref: odd }, gated: { repoKey }, error: `Hedge holds tools: ${ref.repo} is not one of your default, team, or profile sources, so it needs a full commit SHA, not main private-name. Pin it to a commit, then approve it` });
+    }
   });
 
   test("loads from its verified copy once approved, and keeps loading offline", async () => {
@@ -209,7 +210,6 @@ describe("an exempt source", () => {
     await appendRevoke(hubHome, repoKey, ledger);
     const revoked = readFileSync(join(hubHome, approvalLedgerPath), "utf8");
     loaded(await gatedSource(ref, cache, { ...gate, hub: { host: "hub.example", run: async () => ({ code: 0, stdout: approved, stderr: "" }) } }));
-    expect(readFileSync(join(home, hubMirrorPath("hub.example")), "utf8")).toBe(approved);
     const hub = { host: "hub.example", run: async () => ({ code: 0, stdout: revoked, stderr: "" }) };
     const origin = { trustClass: "third-party" as const, repoKey, commitSha: sha };
 

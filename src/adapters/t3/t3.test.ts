@@ -649,6 +649,13 @@ describe("T3 provider instances", () => {
     expect(await apply(plan("linux", [agy]), { home, adapters: [adapter] })).toMatchObject({ ok: true, findings: [] });
     expect(instancesOf(server).antigravity).toEqual(on);
 
+    const edited = { ...on, displayName: "Mine" };
+    server.state.settings.providerInstances = { antigravity: edited };
+    await apply(held, { home, adapters: [adapter] });
+    expect(instancesOf(server).antigravity).toEqual({ ...edited, enabled: false });
+    await apply(plan("linux", [agy]), { home, adapters: [adapter] });
+    expect(instancesOf(server).antigravity).toEqual({ ...edited, enabled: false });
+
     const stopped = temp.make("home-");
     const offline = setup({ up: false }).adapter;
     const written = () => (JSON.parse(readFileSync(join(stopped, settingsFile), "utf8")) as { providerInstances: Record<string, unknown> }).providerInstances.antigravity;
@@ -981,8 +988,12 @@ describe("T3 project scripts", () => {
     const home = temp.make("home-");
     const quarantine = { packs: ["team"], dirs: [], jobs: [], scripts: ["hedge-team-prepare"] };
     for (const held of [{ ...withScripts([]), quarantine }, { ...withScripts([]), quarantine: { ...quarantine, pruneOnly: true as const } }]) {
-      expect((await setup({ up: false }).adapter.apply(held, { home, dryRun: false, adopt: [] })).lingering).toBe(true);
+      const result = await setup({ up: false }).adapter.apply(held, { home, dryRun: false, adopt: [] });
+      expect(result.lingering).toBe(true);
+      expect(result.findings).toContainEqual({ id: "t3:held-scripts", pack: "engine", say: "T3 Code is not running, so Hedge could not take off the worktree scripts of held packs: hedge-team-prepare. The next hedge apply after T3 Code starts takes them off.", repair: "apply" });
     }
+    const ignoring = setup({ projects: ["/work/app"], settings: { projectSettingsOverrides: { "project-0": { defaultProjectScripts: [ours] } } }, ignorePatch: true });
+    expect((await ignoring.adapter.apply({ ...withScripts([]), quarantine }, { home, dryRun: false, adopt: [] })).lingering).toBe(true);
     expect((await setup({ up: false }).adapter.apply(withScripts([]), { home, dryRun: false, adopt: [] })).lingering).toBeUndefined();
   });
 

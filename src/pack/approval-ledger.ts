@@ -334,14 +334,14 @@ export async function knownApproval(home: string, repoKey: string, commitSha: st
 function newerOf(host: string, mirrored: string | undefined, ledger: string): string {
   if (mirrored === undefined || ledger.startsWith(mirrored)) return ledger;
   if (mirrored.startsWith(ledger)) return mirrored;
-  throw new HubLedgerError(`The hub ${host} answered with an approvals ledger that does not continue the copy this machine keeps at ${hubMirrorPath(host)}, so Hedge trusts neither. Check the ledger on the hub, then remove that copy.`);
+  throw new HubLedgerError(`The hub ${host} answered with an approvals ledger that does not continue the copy this machine keeps at ${hubMirrorPath(host)}, so Hedge trusts neither and keeps that copy as it is. Check the ledger on the hub against the copy.`);
 }
 
 async function publishMirror(home: string, host: string, ledger: string, options: LedgerOptions): Promise<string> {
   await makeStateFolder(home);
   await checkParents(home, hubMirrorPath(host));
   const held = await waitLock(join(home, `${hubMirrorPath(host)}.lock`), options.sleep ?? Bun.sleep, options.lockWaitMs ?? 10_000, constants.O_NOFOLLOW);
-  if (!held) return newerOf(host, await readLedgerFile(home, hubMirrorPath(host)), ledger);
+  if (!held) throw new HubLedgerError(`Another Hedge run held this machine's copy of the hub's approvals at ${hubMirrorPath(host)} too long, so Hedge could not save what the hub ${host} answered and trusts none of it. Run hedge apply again.`);
   try {
     const mirrored = await readLedgerFile(home, hubMirrorPath(host));
     const newest = newerOf(host, mirrored, ledger);
