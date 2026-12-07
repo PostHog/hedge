@@ -45,6 +45,7 @@ const compiles = (value: unknown) => {
   }
 };
 
+const isUniqueList = (items: unknown[]) => new Set(items).size === items.length;
 const keywordChecks: Record<string, (value: unknown) => boolean> = {
   $schema: (value) => typeof value === "string",
   $id: (value) => typeof value === "string",
@@ -52,7 +53,7 @@ const keywordChecks: Record<string, (value: unknown) => boolean> = {
   title: (value) => typeof value === "string",
   description: (value) => typeof value === "string",
   $ref: (value) => typeof value === "string" && value.startsWith("#/"),
-  type: (value) => isTypeName(value) || (Array.isArray(value) && value.length > 0 && value.every(isTypeName)),
+  type: (value) => isTypeName(value) || (Array.isArray(value) && value.length > 0 && value.every(isTypeName) && isUniqueList(value)),
   const: () => true,
   enum: (value) => Array.isArray(value) && value.length > 0,
   pattern: compiles,
@@ -61,7 +62,7 @@ const keywordChecks: Record<string, (value: unknown) => boolean> = {
   minItems: isCount,
   items: isSchema,
   properties: isSchemaMap,
-  required: (value) => Array.isArray(value) && value.every((key) => typeof key === "string"),
+  required: (value) => Array.isArray(value) && value.every((key) => typeof key === "string") && isUniqueList(value),
   additionalProperties: isSchema,
   propertyNames: isSchema,
   allOf: isSchemaList,
@@ -77,9 +78,8 @@ const keywordChecks: Record<string, (value: unknown) => boolean> = {
 
 function keywordProblems(node: Record<string, unknown>) {
   return Object.entries(node).flatMap(([keyword, value]) => {
-    const check = keywordChecks[keyword];
-    if (!check) return [`the test validator does not check ${keyword}`];
-    return check(value) ? [] : [`${keyword} has the malformed value ${JSON.stringify(value)}`];
+    if (!Object.hasOwn(keywordChecks, keyword)) return [`the test validator does not check ${keyword}`];
+    return keywordChecks[keyword](value) ? [] : [`${keyword} has the malformed value ${JSON.stringify(value)}`];
   });
 }
 
@@ -630,7 +630,9 @@ describe("the test validator", () => {
     { items: [] },
     { type: "text" },
     { type: [] },
+    { type: ["string", "string"] },
     { required: "name" },
+    { required: ["name", "name"] },
     { enum: [] },
     { anyOf: [] },
     { oneOf: { type: "string" } },
@@ -638,6 +640,7 @@ describe("the test validator", () => {
     { maximum: "10" },
     { $ref: "https://example.test/schema" },
     { format: "uri" },
+    { constructor: true },
   ];
 
   for (const node of malformed) {

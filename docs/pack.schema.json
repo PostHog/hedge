@@ -308,7 +308,7 @@
             "url": {
               "type": "string",
               "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://(?:[^\\s/?#\\\\@$\\u0000-\\u001f\\u007f]*@)?(?:(?:(?![Xx][Nn]--)[A-Za-z0-9_-]+\\.)*(?![Xx][Nn]--)[A-Za-z][A-Za-z0-9_-]*\\.?|(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9]))(?::(?:[0-9]{0,4}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?(?:[/?#](?:[^\\s\\\\$\\u0000-\\u001f\\u007f]|\\$(?!\\{)|\\$\\{[A-Za-z_][A-Za-z0-9_]*(?::-(?:[^\\s\\\\$}\\u0000-\\u001f\\u007f]|\\$(?!\\{))*)?\\})*)?$",
-              "description": "The http or https URL of the server. The path, query, and fragment may hold ${NAME} or ${NAME:-default}, where NAME is a letter or _, then letters, digits, or _, and default has no space, $, {, or }. The host and port may not hold a template."
+              "description": "The http or https URL of the server. The path, query, and fragment may hold ${NAME} or ${NAME:-default}, where NAME is a letter or _, then letters, digits, or _, and default has no ${, }, space, backslash, or control character (standalone $ and { are allowed). The userinfo, host, and port may not hold $ or a template."
             },
             "headers": {
               "type": "object",
@@ -425,7 +425,7 @@
             "url": {
               "type": "string",
               "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://(?:[^\\s/?#\\\\@$\\u0000-\\u001f\\u007f]*@)?(?:(?:(?![Xx][Nn]--)[A-Za-z0-9_-]+\\.)*(?![Xx][Nn]--)[A-Za-z][A-Za-z0-9_-]*\\.?|(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9]))(?::(?:[0-9]{0,4}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?(?:[/?#][^\\s\\\\\\u0000-\\u001f\\u007f]*)?$",
-              "description": "The http or https URL of the server. It holds no template."
+              "description": "The http or https URL of the server. The userinfo, host, and port may not hold $. Text such as ${NAME} in the path, query, or fragment is treated as literal text, not a template."
             },
             "bearer_token_env_var": {
               "type": "string",

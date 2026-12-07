@@ -98,9 +98,11 @@ the rest:
 - Each MCP server URL, parsed with the URL standard. The schema accepts a
   host name whose last label starts with a letter, an IPv4 address in four
   parts, and a port from 0 to 65535. The gate also accepts some forms
-  that the schema refuses, such as an IPv6 address in brackets, a
-  punycode (`xn--`) host name, or a port with leading zeros. When you use
-  one of these, trust `hedge source validate`, not your editor.
+  that the schema refuses, such as a Unicode host name, a dotted IPv4
+  address with a trailing dot, an IPv6 address in brackets, a punycode
+  (`xn--`) host name, a port with leading zeros, or another URL-standard
+  host form. When you use one of these, trust `hedge source validate`, not
+  your editor.
 
 `oncePerFleet` is the older name of `oncePerHedge`. Hedge reads both the
 same way. Use `oncePerHedge` in a new pack.
@@ -254,10 +256,11 @@ The agent follows these steps, and stops when one fails:
    model has no tools at all. A Codex audit needs a Codex runner that keeps
    both the person's files and the provider sign-in out of the model's
    reach, and the `hedge` CLI has no such runner today. So the audit needs
-   an AI plan of `claude` or `both`, and a `security` row in the model
-   table that names a Claude model. With no `security` row, Hedge uses the
-   engine's default Claude model for it. With the plan
-   `codex`, or a `security` row that names a Codex model, the audit ends
+   an AI plan of `claude` or `both`. On those plans, Hedge uses the
+   `security` row when it names a Claude model, and uses the engine's
+   default Claude security model when there is no `security` row or when
+   the `security` row names a Codex model. A `security` row that names
+   another provider fails model selection, and a `codex` plan ends
    `incomplete`.
    The audit looks for code risks, such as stolen credentials, persistence,
    and remote code, and for text that tries to steer an agent.
