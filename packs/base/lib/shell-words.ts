@@ -79,7 +79,7 @@ const wrappers: Record<string, { valued: string[]; operands?: number; chdir?: st
   nice: { valued: ["-n", "--adjustment"] },
   ionice: { valued: ["-c", "--class", "-n", "--classdata", "-p", "--pid", "-P", "--pgid", "-u", "--uid"] },
   timeout: { valued: ["-s", "--signal", "-k", "--kill-after"], operands: 1 },
-  time: { valued: ["-f", "--format", "-o", "--output"] },
+  time: { valued: ["-f", "--format", "-o", "--o", "--ou", "--out", "--outp", "--outpu", "--output"] },
   exec: { valued: ["-a"] },
   stdbuf: { valued: ["-i", "-o", "-e", "--input", "--output", "--error"] },
   caffeinate: { valued: ["-t", "-w"] },

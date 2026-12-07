@@ -186,6 +186,8 @@ describe("the Base ledger guard on shell calls", () => {
     expect(await refusalOf(bash("dd if=row.txt of=notes.txt", home), "claude", home)).toContain(blocksCommand);
     expect(await refusalOf(bash('/usr/bin/time -o "notes.txt" ls', home), "claude", home)).toContain(blocksCommand);
     expect(await refusalOf(bash("/usr/bin/time -aonotes.txt ls", home), "claude", home)).toContain(blocksCommand);
+    expect(await refusalOf(bash("/usr/bin/time --o notes.txt ls", home), "claude", home)).toContain(blocksCommand);
+    expect(await refusalOf(bash("/usr/bin/time --out notes.txt ls", home), "claude", home)).toContain(blocksCommand);
   });
 
   test("follows a link above a folder that does not exist yet", async () => {
