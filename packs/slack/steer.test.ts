@@ -798,6 +798,93 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
     expect(hub.state().pending[`C1:${second}:reaction`]).not.toHaveProperty("away");
   });
 
+  test("a returning launch mark whose pre-T3 refusal kept a claim releases that claim and sends into the thread a newer mark started", async () => {
+    const first: Message = { user: otherId, ts: root, text: "first report", reactions: [{ name: "t3code", users: [ownerId] }] };
+    const calls: LaunchRequest[] = [];
+    const released: Array<{ box: string }> = [];
+    const launch: Launch = async (request) => {
+      calls.push(request);
+      if (calls.length === 1) return { failed: "pre-start check failed", claim: { box: "devbox-1" } };
+      return { threadId: "thread-2", url: urlOf("thread-2"), where: "devbox-2" };
+    };
+    launch.release = async (claim) => {
+      released.push(claim);
+    };
+    const hub = rig([first, said(second, "follow up")], { launch });
+    await hub.admit(reaction(root));
+    first.reactions = [];
+    await hub.admit(mention(second));
+    hub.later(60_000);
+    await hub.source.retry();
+    expect(calls).toHaveLength(2);
+    expect(hub.state().threads?.[`${team}:${ownerId}:C1:${root}`]?.threadId).toBe("thread-2");
+
+    first.reactions = [{ name: "t3code", users: [ownerId] }];
+    await hub.admit(reaction(root));
+    hub.later(60_000);
+    await hub.source.retry();
+
+    expect(calls).toHaveLength(2);
+    expect(released).toEqual([{ box: "devbox-1" }]);
+    expect(hub.sent.map((request) => ({ where: request.where, threadId: request.threadId }))).toEqual([{ where: "devbox-2", threadId: "thread-2" }]);
+    expect(hub.state().threads?.[`${team}:${ownerId}:C1:${root}`]?.threadId).toBe("thread-2");
+    expect(hub.state().handled[`C1:${root}:reaction`]).toBeDefined();
+  });
+
+  test("a mark with an unrefused claim still holds back a newer mark even after the owner takes the reaction away", async () => {
+    const first: Message = { user: otherId, ts: root, text: "first report", reactions: [{ name: "t3code", users: [ownerId] }] };
+    const calls: LaunchRequest[] = [];
+    const launch: Launch = async (request) => {
+      calls.push(request);
+      if (calls.length === 1) return { failed: "pre-start check failed", claim: { box: "devbox-1" } };
+      return { threadId: "thread-2", url: urlOf("thread-2"), where: "devbox-2" };
+    };
+    const hub = rig([first, said(second, "follow up")], { launch });
+    await hub.admit(reaction(root));
+    const saved = JSON.parse(readFileSync(hub.statePath, "utf8"));
+    delete saved.pending[`C1:${root}:reaction`].refused;
+    writeFileSync(hub.statePath, JSON.stringify(saved));
+    first.reactions = [];
+    await hub.admit(mention(second));
+    hub.later(60_000);
+
+    await hub.source.retry();
+
+    expect(calls).toHaveLength(1);
+    expect(hub.state().pending[`C1:${root}:reaction`]).toMatchObject({ away: true, claim: { box: "devbox-1" } });
+    expect(hub.logged.filter((line) => line === `C1:${second}:message: waits for an earlier mark in the same Slack thread`)).toHaveLength(2);
+  });
+
+  test("a returning refused launch claim stays attached when the hub cannot send follow-ups to existing threads", async () => {
+    const first: Message = { user: otherId, ts: root, text: "first report", reactions: [{ name: "t3code", users: [ownerId] }] };
+    const calls: LaunchRequest[] = [];
+    const released: Array<{ box: string }> = [];
+    const launch: Launch = async (request) => {
+      calls.push(request);
+      if (calls.length === 1) return { failed: "pre-start check failed", claim: { box: "box-1" } };
+      const id = `thread-${calls.length}`;
+      return { threadId: id, url: urlOf(id), where: request.claim?.box ?? "box-2" };
+    };
+    launch.release = async (claim) => {
+      released.push(claim);
+    };
+    const hub = rig([first, said(second, "follow up")], { launch });
+    delete launch.send;
+    await hub.admit(reaction(root));
+    first.reactions = [];
+    await hub.admit(mention(second));
+    hub.later(60_000);
+    await hub.source.retry();
+    first.reactions = [{ name: "t3code", users: [ownerId] }];
+    await hub.admit(reaction(root));
+    hub.later(60_000);
+
+    await hub.source.retry();
+
+    expect(released).toEqual([]);
+    expect(calls.at(-1)?.claim).toEqual({ box: "box-1" });
+  });
+
   test("a mark that Slack could not check for a moment still holds back a newer mark in the same Slack thread", async () => {
     const marked: Message = { user: otherId, ts: second, text: "it fails on mobile too", reactions: [{ name: "t3code", users: [ownerId] }] };
     const hub = rig([said(root, "why?"), marked, said(third, "and this?")], { sends: [{ failed: "T3 did not answer" }] });

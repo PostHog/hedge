@@ -96,8 +96,9 @@ function pin(held: Pending, trigger: Trigger, now: number) {
   }
 }
 
+const claimed = (entry: Pending) => !!entry.claim && !entry.refused;
 const runsNow = (key: string) => inFlight.has(key) || inFlight.has(`capture:${key}`);
-const evictable = (stale: Pending | undefined, key: string, mark: Mark) => !!stale && !sameOwner(stale.trigger.mark, mark) && !mayHaveStarted(stale) && (!stale.claim || !!stale.refused) && !runsNow(key);
+const evictable = (stale: Pending | undefined, key: string, mark: Mark) => !!stale && !sameOwner(stale.trigger.mark, mark) && !mayHaveStarted(stale) && !claimed(stale) && !runsNow(key);
 
 export function admitTrigger(trigger: Marked & Confirmed, deps: TriggerDeps, threadTs?: string): { admitted: boolean; released: Promise<void> } {
   const key = keyOf(trigger);
@@ -436,7 +437,7 @@ function olderInThread(state: State, key: string, rootTs: string): boolean {
     && (entry.since < mine.since || (entry.since === mine.since && other < key)) && (entry.rootTs === rootTs || entry.trigger.ts === rootTs) && !leftBehind(entry));
 }
 
-const leftBehind = (entry: Pending) => !!entry.away && !mayHaveStarted(entry);
+const leftBehind = (entry: Pending) => !!entry.away && !mayHaveStarted(entry) && !claimed(entry);
 
 async function checkedMark(trigger: Trigger, key: string, deps: TriggerDeps) {
   const shown = await markShown(trigger, deps);
@@ -456,7 +457,7 @@ function targetOf(state: State, key: string, threadKey: string, now: number): Ta
   if (!entry) return undefined;
   const { where, threadId, title, url, statusKey } = entry;
   if (entry.operation === "send" && where && threadId && title !== undefined && isStatusKey(statusKey)) return { where, threadId, title, ...(url ? { url } : {}), statusKey };
-  if (mayHaveStarted(entry) || entry.claim) return undefined;
+  if (mayHaveStarted(entry) || claimed(entry)) return undefined;
   const saved = state.threads?.[threadKey];
   if (!saved || now - saved.updatedAt > keepFor) return undefined;
   return { where: saved.where, threadId: saved.threadId, title: saved.title, ...(saved.url ? { url: saved.url } : {}), statusKey: saved.statusKey };
@@ -506,17 +507,23 @@ async function start(trigger: Trigger, key: string, pending: Pending, deps: Trig
 type Sending = { message: MarkedMessage; permalink: string; read: Read; threadKey: string; target: Target };
 
 async function sendTo(trigger: Trigger, key: string, deps: TriggerDeps, { message, permalink, read, threadKey, target }: Sending): Promise<Outcome | "launch"> {
+  const send = deps.launch.send;
   const prepared = updateState(deps.statePath, (state) => {
     const entry = state.pending[key];
     if (!entry || entry.trigger.seen !== trigger.seen) return undefined;
     const earlier = entry.operation === "send" && !!entry.dispatched;
+    const unused = send ? entry.claim : undefined;
     if (entry.operation !== "send") entry.commandId = randomUUID();
+    if (unused) {
+      delete entry.claim;
+      delete entry.refused;
+    }
     delete entry.url;
     Object.assign(entry, { operation: "send", ...target });
-    return { earlier, commandId: entry.commandId };
+    return { earlier, commandId: entry.commandId, unused };
   });
   if (!prepared) return { gone: "the owner marked a newer revision of the message" };
-  const send = deps.launch.send;
+  if (prepared.unused) await release(key, prepared.unused, deps);
   let answer: SendAnswer = { gone: "this hub starts threads on boxes, which keep no thread to send to" };
   if (send) {
     const reply = await grantReply(key, trigger, deps, target.statusKey);
