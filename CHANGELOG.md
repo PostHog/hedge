@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Nightly updates reach GitHub over https
+
+- `hedge nightly` jobs fetch the engine, the profile, and pack sources from
+  GitHub over https with the `gh` token, so a locked SSH agent or a global
+  Git config that forces SSH no longer fails the nightly update. Other Git
+  use on the machine, pushes and signing included, stays as it is.
+
 ### `hedge proof gate` prints the exact merge question
 
 - On a pass, `hedge proof gate` prints a `merge question (thread <id>):`

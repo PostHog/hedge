@@ -27,7 +27,7 @@ export async function nightlyCommand(args: string[], context: NightlyContext): P
   const stamp = stampFile(context.home, id);
   await mkdir(dirname(stamp), { recursive: true });
   const once = ["/bin/sh", "-c", onceADay, "hedge-nightly", stamp, now.toISOString().slice(0, 10), ...engineCommand(command, context.engineRoot)];
-  const code = await Bun.spawn(oneAtATime(`${stamp}.lock`, once), { stdio: ["ignore", "inherit", "inherit"] }).exited;
+  const code = await Bun.spawn(oneAtATime(`${stamp}.lock`, once), { stdio: ["ignore", "inherit", "inherit"], env: { ...Bun.env, HEDGE_NIGHTLY: "1" } }).exited;
   return code === stillRunning ? 0 : code;
 }
 
