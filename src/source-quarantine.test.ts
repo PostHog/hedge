@@ -203,6 +203,103 @@ describe("a third-party source on a machine", () => {
     expect(applied.code).not.toBe(0);
     expect(applied.output).toContain("this machine has no record of the packs it set up");
   });
+
+  test("quarantines a revoked commit even when the pin moves to a newly approved commit that cannot be fetched", async () => {
+    const box = await machine();
+    await box.approve();
+    expect((await box.hedge("apply")).code).toBe(0);
+    expect(box.has(skill)).toBe(true);
+
+    await box.revoke();
+    writeFileSync(join(box.served.work, "packs/tools/skills/jot/SKILL.md"), "---\nname: jot\ndescription: Jot a note.\n---\nJot it twice.\n");
+    git(box.served.work, "commit", "-qam", "second");
+    const second = git(box.served.work, "rev-parse", "HEAD");
+    await appendApproval(box.home, { repoKey, commitSha: second, auditDigest: `sha256:${"d".repeat(64)}`, capability: "content-only", verdict: "safe", approvedBy: "t3-card", threadId: "thread-1", messageId: "message-2" }, 1, ledger);
+    const profile = JSON.parse(readFileSync(join(box.home, ".config/hedge/machine.json"), "utf8")).profileDir as string;
+    const answers = JSON.parse(readFileSync(join(profile, "hedge.json"), "utf8"));
+    writeFileSync(join(profile, "hedge.json"), JSON.stringify({ ...answers, sources: [{ ...answers.sources[0], ref: second }] }));
+
+    const applied = await box.hedge("apply");
+
+    expect(applied.output).toContain("unreachable sources: tools");
+    expect(applied.output).toContain("To do: Hedge turns off what tools set up");
+    expect(box.has(skill)).toBe(false);
+    expect(JSON.parse(readFileSync(join(box.home, owners), "utf8")).packs.tools).toBeUndefined();
+  });
+
+  test("removes skills from a revoked skills-only source during another source outage when source-owners.json already exists", async () => {
+    const box = await machine();
+    await box.approve();
+    expect((await box.hedge("apply")).code).toBe(0);
+    const skillRoot = temp.make("skills-only-");
+    const skillServed = serveSource(skillRoot, { "skills/helper/SKILL.md": "---\nname: helper\ndescription: Help out.\n---\nHelp.\n" });
+    const skillSha = git(skillServed.work, "rev-parse", "HEAD");
+    const skillKey = "github:example/skills-only";
+    const bare = join(skillRoot, "github.com/git/example/skills-only.git");
+    const { mkdirSync, cpSync } = await import("node:fs");
+    mkdirSync(join(skillRoot, "github.com/git/example"), { recursive: true });
+    cpSync(join(skillRoot, "github.com/git/example/tools.git"), bare, { recursive: true });
+    const profile = JSON.parse(readFileSync(join(box.home, ".config/hedge/machine.json"), "utf8")).profileDir as string;
+    await appendApproval(box.home, { repoKey: skillKey, commitSha: skillSha, auditDigest: `sha256:${"e".repeat(64)}`, capability: "content-only", verdict: "safe", approvedBy: "t3-card", threadId: "thread-1", messageId: "message-3" }, 0, ledger);
+    const runWith = async (sources: unknown[], overrides?: unknown) => {
+      const current = JSON.parse(readFileSync(join(profile, "hedge.json"), "utf8"));
+      writeFileSync(join(profile, "hedge.json"), JSON.stringify({ ...current, sources, ...(overrides ? { overrides } : {}) }));
+      const lines: string[] = [];
+      const code = await main(["apply", "--profile", profile], { home: box.home, engineRoot: repoRoot, platform: "linux", env: skillServed.env as Record<string, string>, print: (line) => lines.push(line), run: async () => 0, adapters: () => [filesAdapter] });
+      return { code, output: lines.join("\n") };
+    };
+    const helperSkill = ".agents/skills/helper/SKILL.md";
+    const skillUrl = "git@github.com:example/skills-only.git";
+    const both = await runWith([{ name: "tools", repo: box.served.url, ref: box.sha }, { name: "skillsrc", repo: skillUrl, ref: skillSha }], { skills: ["skillsrc:helper"] });
+    expect(both.code).toBe(0);
+    expect(box.has(helperSkill)).toBe(true);
+
+    await appendRevoke(box.home, skillKey, ledger);
+    const gone = join(temp.make("gone-"), "mine.git");
+    await tracksAsProfile(profile, gone);
+    const revoked = await runWith([{ name: "tools", repo: box.served.url, ref: box.sha }, { name: "skillsrc", repo: skillUrl, ref: skillSha }, { name: "mine", repo: gone, ref: "main" }], { skills: ["skillsrc:helper"] });
+    expect(revoked.output).toContain("Hedge holds skillsrc");
+    expect(box.has(helperSkill)).toBe(false);
+    expect(box.has(skill)).toBe(true);
+  });
+
+  test("removes source-level root skills of a departed pack during an unanswered-setting early return, while keeping shared skills wanted by the profile", async () => {
+    const home = temp.make("home-");
+    const root = temp.make("served-");
+    const served = serveSource(root, {
+      "packs/tools/pack.json": JSON.stringify({ schema: 1, name: "tools", summary: "Tools.", skills: ["tools:jot", "tools:shared"] }),
+      "skills/jot/SKILL.md": "---\nname: jot\ndescription: Jot.\n---\nJot.\n",
+      "skills/shared/SKILL.md": "---\nname: shared\ndescription: Shared.\n---\nShared.\n",
+    });
+    const sha = git(served.work, "rev-parse", "HEAD");
+    await appendApproval(home, { repoKey, commitSha: sha, auditDigest: `sha256:${"c".repeat(64)}`, capability: "content-only", verdict: "safe", approvedBy: "t3-card", threadId: "thread-1", messageId: "message-1" }, 0, ledger);
+    const profile = temp.make("profile-");
+    const writeProfile = (patch: object) => writeFileSync(join(profile, "hedge.json"), JSON.stringify({ schema: 1, engine: { repo: "PostHog/hedge", ref: "main", channel: "track" }, sources: [{ name: "tools", repo: served.url, ref: sha }], packs: ["tools"], plan: "both", settings: {}, workflows: {}, ...patch }));
+    const run = async () => main(["apply", "--profile", profile], { home, engineRoot: repoRoot, platform: "linux", env: served.env as Record<string, string>, print: () => {}, run: async () => 0, adapters: () => [filesAdapter] });
+
+    writeProfile({});
+    expect(await run()).toBe(0);
+    for (const prefix of [".agents/skills/", ".claude/skills/", ".gemini/config/skills/"]) {
+      expect(existsSync(join(home, `${prefix}jot/SKILL.md`))).toBe(true);
+      expect(existsSync(join(home, `${prefix}shared/SKILL.md`))).toBe(true);
+    }
+
+    writeProfile({ packs: ["memory"], overrides: { skills: ["tools:shared"] } });
+    expect(await run()).not.toBe(0);
+    for (const prefix of [".agents/skills/", ".claude/skills/", ".gemini/config/skills/"]) {
+      expect(existsSync(join(home, `${prefix}jot/SKILL.md`))).toBe(false);
+      expect(existsSync(join(home, `${prefix}shared/SKILL.md`))).toBe(true);
+    }
+
+    writeProfile({ sources: [], packs: ["memory"], overrides: {} });
+    expect(await run()).not.toBe(0);
+    for (const prefix of [".agents/skills/", ".claude/skills/", ".gemini/config/skills/"]) {
+      expect(existsSync(join(home, `${prefix}shared/SKILL.md`))).toBe(false);
+    }
+    const saved = JSON.parse(readFileSync(join(home, owners), "utf8"));
+    expect(saved.packs.tools).toBeUndefined();
+    expect(saved.sources?.tools).toBeUndefined();
+  });
 });
 
 describe("the step ledger", () => {
@@ -249,5 +346,94 @@ describe("the step ledger", () => {
     expect(await hedge(["apply", "--profile", profile])).toBe(0);
 
     expect(readFileSync(join(home, "tidy.txt"), "utf8")).toBe("first");
+  });
+
+  test("holds a legacy row without origin even when its pack name matches an engine pack", async () => {
+    const box = await machine();
+    await box.hedge("apply");
+    const sentinel = join(box.home, "hub-legacy.txt");
+    writeFileSync(sentinel, "kept\n");
+    writeFileSync(join(box.home, steps), JSON.stringify({ version: 1, steps: [{ pack: "hub", id: "hub-https", check: ["test", "-e", sentinel], undo: ["rm", sentinel] }], human: [] }));
+
+    const applied = await box.hedge("apply");
+
+    expect(applied.output).toContain("Hedge runs no command of step hub-https of the hub pack to undo it: the step ledger names no source it came from.");
+    expect(existsSync(sentinel)).toBe(true);
+  });
+
+  test("resolves third-party undo settings from the recorded commit for changed defaults and removed sources, and keeps the row when required settings are missing", async () => {
+    const home = temp.make("home-");
+    const root = temp.make("served-");
+    const script = [
+      'import { existsSync, rmSync, writeFileSync } from "node:fs";',
+      'import { join } from "node:path";',
+      'const settings = JSON.parse(Bun.env.HEDGE_SETTINGS ?? "{}");',
+      'const file = join(Bun.env.HOME!, `${settings["tools.file"]}-${settings["tools.tag"]}`);',
+      'const [action] = Bun.argv.slice(2);',
+      'if (action === "on") writeFileSync(file, "on");',
+      'else if (action === "off") rmSync(file, { force: true });',
+      'else process.exit(existsSync(file) ? 0 : 1);',
+      "",
+    ].join("\n");
+    const step = { id: "setup", run: ["hedge", "tidy", "on"], check: ["hedge", "tidy", "check"], undo: ["hedge", "tidy", "off"] };
+    const manifest = (defaultFile: string, includeStep: boolean) =>
+      JSON.stringify({
+        schema: 1,
+        name: "tools",
+        summary: "Tools with settings.",
+        settings: [
+          { key: "tools.file", type: "string", question: "File name?", default: defaultFile },
+          { key: "tools.tag", type: "string", question: "Tag?" },
+        ],
+        steps: includeStep ? [step] : [],
+      });
+    const served = serveSource(root, { "packs/tools/pack.json": manifest("v1", true), "packs/tools/commands/tidy.ts": script });
+    const first = git(served.work, "rev-parse", "HEAD");
+    writeFileSync(join(served.work, "packs/tools/pack.json"), manifest("v2", false));
+    git(served.work, "commit", "-qam", "second");
+    git(served.work, "push", "-q", join(root, "github.com/git/example/tools.git"), "main");
+    git(join(root, "github.com/git/example/tools.git"), "config", "uploadpack.allowReachableSHA1InWant", "true");
+    const second = git(served.work, "rev-parse", "HEAD");
+    for (const sha of [first, second]) await appendApproval(home, { repoKey, commitSha: sha, auditDigest: `sha256:${"c".repeat(64)}`, capability: "executable", verdict: "safe", approvedBy: "t3-card", threadId: "thread-1", messageId: "message-1" }, 0, ledger);
+    const profile = temp.make("profile-");
+    const writeProfile = (sources: unknown[], packs: string[], settings: Record<string, string>) =>
+      writeFileSync(join(profile, "hedge.json"), JSON.stringify({ schema: 1, engine: { repo: "PostHog/hedge", ref: "main", channel: "track" }, sources, packs, plan: "both", settings, workflows: {} }));
+    const engine = join(repoRoot, "hedge");
+    const run = async (args: string[] = ["apply", "--profile", profile], extra: Record<string, string> = {}): Promise<{ code: number; output: string }> => {
+      const lines: string[] = [];
+      const code = await main(args, {
+        home,
+        engineRoot: repoRoot,
+        platform: "linux",
+        env: { ...(served.env as Record<string, string>), HEDGE_PROFILE_DIR: profile, ...extra },
+        print: (line) => lines.push(line),
+        run: async (command, vars = {}) => (command[1] === engine && command[2] === "tidy" ? (await run(command.slice(2), vars)).code : 0),
+        adapters: () => [filesAdapter],
+      });
+      return { code, output: lines.join("\n") };
+    };
+
+    writeProfile([{ name: "tools", repo: served.url, ref: first }], ["tools"], { "tools.tag": "a" });
+    expect((await run()).code).toBe(0);
+    expect(existsSync(join(home, "v1-a"))).toBe(true);
+
+    writeProfile([{ name: "tools", repo: served.url, ref: second }], ["tools"], { "tools.tag": "a" });
+    expect((await run()).code).toBe(0);
+    expect(existsSync(join(home, "v1-a"))).toBe(false);
+    expect(JSON.parse(readFileSync(join(home, steps), "utf8")).steps).toEqual([]);
+
+    writeProfile([{ name: "tools", repo: served.url, ref: first }], ["tools"], { "tools.tag": "b" });
+    expect((await run()).code).toBe(0);
+    expect(existsSync(join(home, "v1-b"))).toBe(true);
+
+    writeProfile([], [], {});
+    expect((await run()).code).toBe(0);
+    expect(existsSync(join(home, "v1-b"))).toBe(true);
+    expect(JSON.parse(readFileSync(join(home, steps), "utf8")).steps).toHaveLength(1);
+
+    writeProfile([], [], { "tools.tag": "b" });
+    expect((await run()).code).toBe(0);
+    expect(existsSync(join(home, "v1-b"))).toBe(false);
+    expect(JSON.parse(readFileSync(join(home, steps), "utf8")).steps).toEqual([]);
   });
 });

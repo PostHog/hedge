@@ -8,7 +8,7 @@ import type { Action, CatalogEntry, Finding, HumanStep, Owned, PackCheck, Plan, 
 import { engineCommand } from "./engine-command.ts";
 import { changeLedger, currentNames, ledgerKey, readLedger, renameLedger, undoVariable, type Ledger, type LedgerStep } from "./ledger.ts";
 import { hublessReason, listedPack } from "./resolve.ts";
-import { nextOwners, pruneOnly, quarantinedTargets, quarantineOf, readOwners, releasedOwners, saveOwners } from "./quarantine.ts";
+import { nextOwners, ownerKey, pruneOnly, quarantinedTargets, quarantineOf, readOwners, releasedOwners, sameDestination, saveOwners, type Owner } from "./quarantine.ts";
 import type { Vouch } from "../pack/source-gate.ts";
 import { wholeRoutes } from "../adapters/provider-config/proxy-route.ts";
 import { withLegacyNames } from "../legacy.ts";
@@ -102,10 +102,12 @@ async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: 
   const context = { home: options.home, dryRun: options.dryRun ?? false, adopt: options.adopt ?? [], adoptFrom: options.adoptFrom ?? [] };
   const adapters = options.adapters ?? [filesAdapter];
   const owners = await readOwners(options.home);
-  const quarantined = quarantineOf(given, owners, options.home);
+  const revokedReasons = await revokedOwners(given, owners, options.vouch);
+  const revoked = new Set(revokedReasons.keys());
+  const quarantined = quarantineOf(given, owners, options.home, revoked);
   const plan: Plan = quarantined.quarantine ? { ...given, quarantine: quarantined.quarantine } : given;
   const report: Report = { ok: true, actions: [], findings: [], humanLeft: [] };
-  report.findings.push(...sourceFindings(plan));
+  report.findings.push(...sourceFindings(plan, revokedReasons));
   const unrecorded = () => {
     if (!quarantined.unknown.length) return;
     report.ok = false;
@@ -126,8 +128,9 @@ async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: 
     }
     if (failed.length) {
       report.ok = false;
-      report.findings.push({ id: "source:quarantine", pack: "engine", say: `Hedge could not turn off all that held sources set up: the ${failed.join(", ")} part failed. Their packs ${plan.quarantine.packs.join(", ") || "(none recorded)"} may still be active there. Run hedge apply again.`, todo: true });
-    } else if (!context.dryRun && owners && !lingering) await saveOwners(options.home, releasedOwners(owners, plan.quarantine.packs), owners);
+      const held = plan.quarantine.packs.join(", ") || plan.quarantine.sources?.join(", ") || "(none recorded)";
+      report.findings.push({ id: "source:quarantine", pack: "engine", say: `Hedge could not turn off all that held sources set up: the ${failed.join(", ")} part failed. Their packs ${held} may still be active there. Run hedge apply again.`, todo: true });
+    } else if (!context.dryRun && owners && !lingering) await saveOwners(options.home, releasedOwners(owners, plan.quarantine.packs, plan.quarantine.sources ?? []), owners);
   };
   const adoptable = new Set(adapters.flatMap((adapter) => adapter.targets(plan)));
   const unknown = context.adopt.filter((target) => !adoptable.has(target));
@@ -196,7 +199,7 @@ async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: 
   const undo = async (items: UndoItem[]) => {
     for (const { step, cause } of items) {
       if (failed.has(step.pack)) continue;
-      const unvouched = await provenance(plan, step, options.vouch);
+      const unvouched = await provenance(step, options.vouch);
       if (unvouched) {
         report.findings.push(unvouched);
         continue;
@@ -254,23 +257,61 @@ async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: 
     if (step.undo && (gated.passed.includes(step) || (await run(step.probe)) === 0)) await changeLedger(options.home, "human", ledgerKey(step), { pack: step.pack, id: step.id, probe: step.left ?? step.probe, undo: step.undo, ...(origin ? { origin } : {}) });
   }
   for (const step of context.dryRun ? [] : leftHuman(plan, before)) {
-    if (await provenance(plan, step, options.vouch)) continue;
+    const unvouched = await provenance(step, options.vouch);
+    if (unvouched) {
+      report.findings.push(unvouched);
+      continue;
+    }
     if (!heldCodes.includes(await run(step.probe, { [undoVariable]: ledgerKey(step) }))) await changeLedger(options.home, "human", ledgerKey(step));
   }
   await undo(items.filter((item) => item.cause !== "pack"));
   if (plan.quarantine && unreachable(plan).length) unrecorded();
   const done = await configure();
-  if (!context.dryRun && !quarantined.unknown.length) await saveOwners(options.home, nextOwners(given, owners, report.ok && !lingering ? [] : (plan.quarantine?.packs ?? [])), owners);
+  if (!context.dryRun && !quarantined.unknown.length) {
+    const keepPacks = report.ok && !lingering ? [] : (plan.quarantine?.packs ?? []);
+    const keepSources = report.ok && !lingering ? [] : (plan.quarantine?.sources ?? []);
+    await saveOwners(options.home, nextOwners(given, owners, keepPacks, keepSources, revoked), owners);
+  }
   return done;
 }
 
-function sourceFindings(plan: Plan): Finding[] {
+type RevokedOwner = { source: string; commitSha: string; reason: string };
+
+async function revokedOwners(plan: Plan, owners: Awaited<ReturnType<typeof readOwners>>, vouch: Vouch | undefined): Promise<Map<string, RevokedOwner>> {
+  const revoked = new Map<string, RevokedOwner>();
+  if (!vouch || !owners) return revoked;
+  const active = new Set((plan.thirdPartySources ?? []).map((item) => ownerKey(item.origin)));
+  const retained = (owner: Owner) =>
+    (plan.unreachable ?? []).some((source) => sameDestination(owner, source)) ||
+    (plan.thirdPartySources ?? []).some((source) => source.source === owner.source) ||
+    plan.packs.some((pack) => pack.available && pack.origin?.trustClass === "third-party" && pack.source === owner.source);
+  const checked = new Map<string, { ok: true } | { ok: false; reason: string }>();
+  for (const owner of [...Object.values(owners.packs), ...Object.values(owners.sources ?? {})]) {
+    if (owner.trustClass !== "third-party" || !retained(owner)) continue;
+    const key = ownerKey(owner);
+    if (active.has(key)) continue;
+    let verdict = checked.get(key);
+    if (!verdict) {
+      verdict = await vouch(owner);
+      checked.set(key, verdict);
+    }
+    if (!verdict.ok && !revoked.has(key)) revoked.set(key, { source: owner.source, commitSha: owner.commitSha, reason: verdict.reason });
+  }
+  return revoked;
+}
+
+function sourceFindings(plan: Plan, revoked: Map<string, RevokedOwner>): Finding[] {
+  const gatedNames = new Set((plan.gated ?? []).map((source) => source.source));
   const gated = (plan.gated ?? []).map((source) => {
     const packs = plan.quarantine?.packs.filter((pack) => !plan.packs.some((item) => item.available && item.name === pack)) ?? [];
     return { id: `source:held:${source.source}`, pack: "engine", say: `${source.reason}.${packs.length ? ` Hedge turns off the ${packs.join(", ")} ${packs.length === 1 ? "pack" : "packs"} it set up from that source.` : ""}`, todo: true as const };
   });
+  const outageNames = new Set((plan.unreachable ?? []).map((source) => source.source));
+  const dropped = [...revoked.values()]
+    .filter((entry) => !gatedNames.has(entry.source) && outageNames.has(entry.source))
+    .map((entry) => ({ id: `source:revoked:${entry.source}`, pack: "engine", say: `Hedge turns off what ${entry.source} set up at ${entry.commitSha.slice(0, 12)}: ${entry.reason}.`, todo: true as const }));
   const unloaded = (plan.unloaded ?? []).map((source) => ({ id: `source:unloaded:${source.source}`, pack: "engine", say: `The pack source ${source.source} did not load: ${source.reason}.`, todo: true as const }));
-  return [...gated, ...unloaded];
+  return [...gated, ...dropped, ...unloaded];
 }
 
 export const todoLines = (findings: Finding[]) => findings.filter((finding) => finding.todo).map((finding) => `\nTo do: ${finding.say}`).join("");
@@ -463,13 +504,11 @@ function ledgerStep(plan: Plan, step: Plan["steps"][number]): LedgerStep {
   return { pack: step.pack, id: step.id, check: step.left ?? step.check!, undo: step.undo!, ...(step.after ? { after: step.after } : {}), ...(prerequisite ? { prerequisite } : {}), ...(origin ? { origin } : {}) };
 }
 
-async function provenance(plan: Plan, row: { pack: string; id: string; origin?: SourceOrigin }, vouch: Vouch | undefined): Promise<Finding | undefined> {
+async function provenance(row: { pack: string; id: string; origin?: SourceOrigin }, vouch: Vouch | undefined): Promise<Finding | undefined> {
   if (!vouch) return undefined;
-  const current = originOf(plan, row.pack);
-  const origin = row.origin ?? (current?.trustClass === "engine" ? current : !current && plan.engine?.packs.includes(row.pack) ? plan.engine.origin : undefined);
   const hold = (why: string): Finding => ({ id: `undo:${row.id}`, pack: row.pack, say: `Hedge runs no command of step ${row.id} of the ${row.pack} pack to undo it: ${why}. Undo what it set by hand if you no longer want it.`, todo: true });
-  if (!origin) return hold("the step ledger names no source it came from");
-  const vouched = await vouch(origin);
+  if (!row.origin) return hold("the step ledger names no source it came from");
+  const vouched = await vouch(row.origin);
   return vouched.ok ? undefined : hold(vouched.reason);
 }
 
@@ -507,7 +546,7 @@ async function leftByHand(plan: Plan, ledger: Ledger, run: Runner, vouch: Vouch 
   const listed = new Set(plan.packs.map((pack) => pack.name));
   const findings: Finding[] = [];
   for (const step of leftHuman(plan, ledger)) {
-    const unvouched = await provenance(plan, step, vouch);
+    const unvouched = await provenance(step, vouch);
     if (unvouched) {
       findings.push(unvouched);
       continue;

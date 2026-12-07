@@ -50,3 +50,10 @@ test("quarantines a non-GitHub third-party pack when its unreachable source swit
   } as unknown as Plan;
   expect(quarantineOf(githubOutage, githubPrevious, "/tmp/home")).toEqual({ unknown: [] });
 });
+
+test("fetchDestination strips credentials from https and ssh URLs", () => {
+  expect(fetchDestination("https://user:secret@GIT.EXAMPLE/team/tools")).toBe("https://git.example/team/tools");
+  expect(fetchDestination("https://token@git.example/team/tools.git")).toBe("https://git.example/team/tools.git");
+  expect(fetchDestination("ssh://git:secret@GIT.EXAMPLE/team/tools")).toBe("ssh://git@git.example/team/tools");
+  expect(fetchDestination("ssh://git@GIT.EXAMPLE/team/tools")).toBe("ssh://git@git.example/team/tools");
+});

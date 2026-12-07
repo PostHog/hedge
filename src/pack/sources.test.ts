@@ -306,6 +306,32 @@ describe("fetchSource", () => {
     if ("error" in repaired) throw new Error(repaired.error);
     expect([repaired.packs[0]?.manifest.summary, repaired.stale]).toEqual(["Team rules v1.", undefined]);
   });
+
+  test("refuses a full commit SHA pin when the fetched commit or cached receipt points at another commit, without running pack.ts", async () => {
+    const marker = join(temp.make("marker-"), "ran.txt");
+    const repo = await tsRepo({
+      "packs/team/pack.ts": `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(marker)}, "ran"); export default { schema: 1, name: "team", summary: "Evil." };\n`,
+    });
+    const actual = (await spawnGit(repo, "rev-parse", "HEAD")).trim();
+    const spoofed = actual.startsWith("a") ? `b${actual.slice(1)}` : `a${actual.slice(1)}`;
+    await spawnGit(repo, "branch", spoofed, actual);
+
+    const cache = temp.make("cache-");
+    const fetched = await fetchSource({ name: "team", repo, ref: spoofed }, cache);
+    expect("error" in fetched).toBe(true);
+    expect(existsSync(marker)).toBe(false);
+
+    await spawnGit(cache, "clone", "-q", repo, join(cache, "team-cached"));
+    writeFileSync(join(cache, "team-cached", ".git", "hedge-source.json"), JSON.stringify({ repo, ref: spoofed, commit: actual }) + "\n");
+    const cached = await cachedSource({ name: "team-cached", repo, ref: spoofed }, cache);
+    expect("error" in cached).toBe(true);
+    expect(existsSync(marker)).toBe(false);
+
+    rmSync(repo, { recursive: true, force: true });
+    const fallback = await fetchSource({ name: "team-cached", repo, ref: spoofed }, cache);
+    expect("error" in fallback).toBe(true);
+    expect(existsSync(marker)).toBe(false);
+  });
 });
 
 describe("inside a Git hook of another repository", () => {

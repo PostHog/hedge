@@ -1446,4 +1446,35 @@ describe("Claude plugins", () => {
       expect(read(home, claude).extraKnownMarketplaces).toEqual(pinned.extraKnownMarketplaces);
     });
   });
+
+  test("fails quarantine and keeps source ownership when a config file with held fields is unreadable or a symlink", async () => {
+    const origin = { trustClass: "third-party" as const, repoKey: "github:example/tools", commitSha: "a".repeat(40) };
+    const adapter = providerConfigAdapter();
+    const setup = async () => {
+      const home = temp.make("home-");
+      const installed: Plan = {
+        ...plan([{ provider: "claude", key: "model", value: "opus", pack: "tools" }]),
+        packs: [{ name: "base", source: "engine", ref: "main", available: true }, { name: "tools", source: "tools", ref: origin.commitSha, available: true, origin }],
+      };
+      expect((await apply(installed, { home, adapters: [adapter] })).ok).toBe(true);
+      return home;
+    };
+    const held: Plan = { ...plan([]), gated: [{ source: "tools", repoKey: origin.repoKey, reason: "Hedge holds tools" }] };
+    const ownersFile = (home: string) => join(home, ".local/state/hedge/source-owners.json");
+
+    const brokenHome = await setup();
+    write(brokenHome, claude, "{not json");
+    expect((await apply(held, { home: brokenHome, adapters: [adapter] })).ok).toBe(false);
+    expect(read(brokenHome, ownersFile(brokenHome).slice(brokenHome.length + 1)).packs.tools).toMatchObject({ commitSha: origin.commitSha });
+
+    const linkedHome = await setup();
+    const external = join(temp.make("ext-"), "settings.json");
+    writeFileSync(external, readFileSync(join(linkedHome, claude), "utf8"));
+    writeFileSync(join(linkedHome, claude), "");
+    const { unlinkSync } = await import("node:fs");
+    unlinkSync(join(linkedHome, claude));
+    symlinkSync(external, join(linkedHome, claude));
+    expect((await apply(held, { home: linkedHome, adapters: [adapter] })).ok).toBe(false);
+    expect(read(linkedHome, ownersFile(linkedHome).slice(linkedHome.length + 1)).packs.tools).toMatchObject({ commitSha: origin.commitSha });
+  });
 });

@@ -247,7 +247,9 @@ export type ResolvedPack = { name: string; source: string; ref: string; availabl
 
 export type GatedSource = { source: string; repoKey: string; reason: string };
 
-export type Quarantine = { packs: string[]; dirs: string[]; jobs: string[]; scripts: string[]; pruneOnly?: true };
+export type Quarantine = { packs: string[]; sources?: string[]; dirs: string[]; repoDirs?: string[]; keepDirs?: string[]; targets?: string[]; jobs: string[]; scripts: string[]; pruneOnly?: true };
+
+export type ThirdPartySource = { source: string; dir: string; origin: SourceOrigin; destination?: string };
 
 export type Plan = {
   machine: KnownMachine;
@@ -287,10 +289,10 @@ export type Plan = {
   repeatedHeadings?: Array<{ pack: string; guide: string; section: string; heading: string; owner: string }>;
   gated?: GatedSource[];
   unreachable?: Array<{ source: string; repoKey: string; destination?: string }>;
-  sourceDestinations?: Record<string, string>;
+  thirdPartySources?: ThirdPartySource[];
+  packSkills?: Record<string, string[]>;
   unloaded?: Array<{ source: string; reason: string }>;
   quarantine?: Quarantine;
-  engine?: { origin: SourceOrigin; packs: string[] };
 };
 
 export type Finding = { id: string; pack: string; say: string; repair?: "apply" | "human"; todo?: true };

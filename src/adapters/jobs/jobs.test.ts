@@ -937,4 +937,52 @@ WantedBy=default.target
     expect(calls.slice(before).filter((call) => call[1] !== "print").map((call) => call[1])).toEqual(["bootout", "bootstrap"]);
     expect(readFileSync(join(home, ".local/state/hedge/jobs/slack-trigger.sh"), "utf8")).toContain("'--verbose'");
   });
+
+  test("keeps quarantine ownership when crontab -l fails on an empty job list, then removes the cron job once reads recover during another source outage", async () => {
+    const home = temp.make("home-");
+    const origin = { trustClass: "third-party" as const, repoKey: "github:example/tools", commitSha: "a".repeat(40) };
+    let text = "";
+    let failRead = false;
+    const t3 = async () => ({ list: async () => [], upsert: async () => {}, setEnabled: async () => {} });
+    const adapter = jobsAdapter({
+      run: async (command, options) => {
+        if (command.join(" ") === "crontab -l") return failRead ? { code: 1, stdout: "", stderr: "permission denied\n" } : { code: 0, stdout: text };
+        if (command.join(" ") === "crontab -") return ((text = options?.input ?? ""), { code: 0, stdout: "" });
+        return { code: 127, stdout: "" };
+      },
+      engineRoot: engine,
+      t3,
+    });
+    const job: PackJob = { id: "tidy", command: ["hedge", "tidy"], schedule: { every: "15m" } };
+    const installed: Plan = {
+      ...plan("linux", []),
+      packs: [{ name: "base", source: "engine", ref: "main", available: true }, { name: "tools", source: "tools", ref: origin.commitSha, available: true, origin }],
+      jobs: [{ ...job, pack: "tools" }],
+    };
+    expect((await apply(installed, { home, adapters: [adapter] })).ok).toBe(true);
+    expect(text).toContain("# hedge:tidy");
+
+    failRead = true;
+    const held: Plan = {
+      ...plan("linux", []),
+      gated: [{ source: "tools", repoKey: origin.repoKey, reason: "Hedge holds tools" }],
+    };
+    const failedRead = await apply(held, { home, adapters: [adapter] });
+    expect(failedRead.ok).toBe(false);
+    expect(failedRead.findings.some((finding) => finding.id === "jobs:cron")).toBe(true);
+    expect(text).toContain("# hedge:tidy");
+    const ownersFile = join(home, ".local/state/hedge/source-owners.json");
+    expect(JSON.parse(readFileSync(ownersFile, "utf8")).jobs.tidy).toBe("tools");
+
+    failRead = false;
+    const duringOutage: Plan = {
+      ...held,
+      packs: [{ name: "base", source: "engine", ref: "main", available: true }, { name: "other", source: "", ref: "", available: false, reason: "not found; unreachable sources: other" }],
+      unreachable: [{ source: "other", repoKey: "github:example/other" }],
+    };
+    const recovered = await apply(duringOutage, { home, adapters: [adapter] });
+    expect(recovered.ok).toBe(true);
+    expect(text).not.toContain("# hedge:tidy");
+    expect(JSON.parse(readFileSync(ownersFile, "utf8")).jobs.tidy).toBeUndefined();
+  });
 });

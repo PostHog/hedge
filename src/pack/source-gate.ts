@@ -40,8 +40,9 @@ async function exempt(ref: SourceRef, trustClass: Exclude<TrustClass, "third-par
   const asked = trustClass === "default" ? ref : branchRef(ref);
   const loaded = gate.fetch ? await fetchSource(asked, cacheRoot, undefined, gate.clock) : await cachedSource(asked, cacheRoot, gate.clock);
   if ("error" in loaded) return { ...loaded, ref };
-  const commitSha = (await loadedCommit(asked, cacheRoot)) ?? "";
-  return { ...loaded, ref, origin: { trustClass, repoKey: normalizeRepoKey(ref.repo), commitSha: commitSha.toLowerCase() } };
+  const commitSha = ((await loadedCommit(asked, cacheRoot)) ?? "").toLowerCase();
+  if (isFullCommitSha(ref.ref) && commitSha !== ref.ref.toLowerCase()) return { ref, error: `the cached checkout of ${ref.name} is not ${ref.ref}; run hedge apply` };
+  return { ...loaded, ref, origin: { trustClass, repoKey: normalizeRepoKey(ref.repo), commitSha } };
 }
 
 const held = (ref: SourceRef, repoKey: string, reason: string): FetchedSource => ({ ref, error: reason, gated: { repoKey } });

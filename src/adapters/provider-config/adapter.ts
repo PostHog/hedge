@@ -65,22 +65,26 @@ async function reconcileFiles(plan: Plan, home: string, dryRun: boolean, adopt: 
   const next: FieldRecord = {};
   const writes: Array<Write & { action: Action }> = [];
   const result: FilesResult = { actions: [], findings: [] };
+  const released = quarantinedPack(plan);
   for (const target of configTargets) {
     const old = previous[target.path] ?? [];
+    const hasHeld = old.some((field) => released(field.pack));
     const keepOld = () => void (old.length && (next[target.path] = old));
     const before = await optional(inside(home, target.path));
     const link = await linkOnPath(home, target.path);
     const fields = owned(plan, target);
     let merged: Merged;
     try {
-      merged = merge(target, before, old, fields, adopt.includes(target.path), { outage, holds: outageHolds(plan, target.provider, outage, gated), released: quarantinedPack(plan), configPath: join(home, target.path) });
+      merged = merge(target, before, old, fields, adopt.includes(target.path), { outage, holds: outageHolds(plan, target.provider, outage, gated), released, configPath: join(home, target.path) });
     } catch (error) {
       keepOld();
+      if (hasHeld) result.failed = true;
       result.findings.push({ id: `kept:${target.path}`, pack: "engine", say: `Kept ${target.path} as it is: Hedge cannot read it (${(error as Error).message}). Fix the file, then run hedge apply.`, repair: "human" });
       continue;
     }
     if (merged.after !== undefined && link) {
       keepOld();
+      if (hasHeld) result.failed = true;
       result.findings.push({ id: `kept:${target.path}`, pack: "engine", say: `Kept ${target.path} because ${link === inside(home, target.path) ? "it is a link" : `${link} is a link`}. Hedge would ${merged.reason} there. Make it a plain file in a plain folder to let Hedge change it.` });
       continue;
     }

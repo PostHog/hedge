@@ -1,10 +1,10 @@
-import { readProfileSource } from "../profile/profile-source.ts";
 import { join } from "node:path";
 import { loadPacks } from "../pack/manifest.ts";
 import { branchRef, cachedSource, fetchSource } from "../pack/sources.ts";
 import { trustClassOf } from "../pack/source-gate.ts";
 import type { AiPlan, AvailableSource, FetchedSource, KnownMachine, PackSetting, Plan, Preset, Profile, ProfileSource, SetupProgress, SourceRef } from "../pack/types.ts";
 import { asDevbox, divergedFromOrigin, loadMachine, loadProfile, saveMachine, thisMachine } from "../profile/profile.ts";
+import { readProfileSource } from "../profile/profile-source.ts";
 import { resolve } from "../reconciler/resolve.ts";
 import { defaultPlan, defaultSources, engineRepo, makesOwnDevbox } from "./defaults.ts";
 import { FlagError, hasPicks, parseSetupFlags, type SetupFlags } from "./flags.ts";
