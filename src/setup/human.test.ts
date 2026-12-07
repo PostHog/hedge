@@ -202,19 +202,19 @@ describe("hedge setup sign-ins", () => {
     expect(machineFile(home).setup.done).toContain("human:posthog:coder");
   });
 
-  test("a member of the PostHog org gets the packs its team pack requires ticked too, on a first run and on a run that picked packs before", async () => {
-    const requiring = { ...teamPack, requires: ["coder"] };
+  test("a member of the PostHog org gets the packs its team pack requires ticked too, on a first run and on a run that picked packs before, but not Coder, which the team pack carries", async () => {
+    const requiring = { ...teamPack, requires: ["coder", "guards"] };
     const home = temp.make("home-");
     const first = await hedgeSetup(home, ["--plan", "claude"], ["", "", ""], fakeMachine(home, { coder: 1 }, { org: true }), teamSource({}, requiring));
     expect(first.code).toBe(0);
-    expect(first.output).toContain("  1) Everyday  Quality gates, Orchestration, Communication, Memory, Coder, Posthog (default)");
-    expect(savedAnswers(home).packs).toEqual(["pull-requests", "orchestration", "communication", "memory", "coder", "posthog"]);
+    expect(first.output).toContain("  1) Everyday  Quality gates, Orchestration, Communication, Memory, Guards, Posthog (default)");
+    expect(savedAnswers(home).packs).toEqual(["pull-requests", "orchestration", "communication", "memory", "guards", "posthog"]);
 
     const laterHome = temp.make("home-");
     const args = ["--non-interactive", "--preset", "starter", "--plan", "claude"];
     expect((await hedgeSetup(laterHome, args, [], fakeMachine(laterHome, { github: 1 }, { org: true }), teamSource({}, requiring))).code).toBe(2);
     await hedgeSetup(laterHome, args, [], fakeMachine(laterHome, { coder: 1 }, { org: true }), teamSource({}, requiring));
-    expect(savedAnswers(laterHome).packs).toEqual(["pull-requests", "coder", "posthog"]);
+    expect(savedAnswers(laterHome).packs).toEqual(["pull-requests", "guards", "posthog"]);
 
     const optedOut = temp.make("home-");
     const without = [...args, "--remove", "posthog"];

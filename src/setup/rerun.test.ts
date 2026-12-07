@@ -561,6 +561,23 @@ describe("a rerun that changes picks", () => {
     expect([edited.code, edited.output.includes("  Coder comes with Posthog, so it stays on while Posthog is on.")]).toEqual([0, true]);
     expect((await pushedAnswers(home)).packs).toEqual(["pull-requests", "communication", "posthog"]);
   });
+
+  test("a rerun that removes a team pack that requires Coder drops the Coder pack it brought, and keeps a Coder pack the person picked", async () => {
+    const team = temp.make("team-");
+    mkdirSync(join(team, "packs/posthog"), { recursive: true });
+    writeFileSync(join(team, "packs/posthog/pack.json"), JSON.stringify({ schema: 1, name: "posthog", summary: "Team rules.", requires: ["coder"] }));
+    const fetched = async (ref: SourceRef): Promise<FetchedSource> => ({ ref, dir: team, packs: await loadPacks(team) });
+    const packsAfter = async (picks: string[]) => {
+      const home = temp.make("home-");
+      const org = () => fakeMachine(home, {}, { org: true });
+      expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", ...picks, "--plan", "claude", "--devbox", "skip"], [], org(), fetched)).code).toBe(0);
+      const first = (await pushedAnswers(home)).packs;
+      expect((await hedgeSetup(home, ["--non-interactive", "--remove", "posthog"], [], org(), fetched)).code).toBe(0);
+      return [first, (await pushedAnswers(home)).packs];
+    };
+    expect(await packsAfter([])).toEqual([["pull-requests", "posthog"], ["pull-requests"]]);
+    expect(await packsAfter(["--add", "coder"])).toEqual([["pull-requests", "posthog", "coder"], ["pull-requests", "coder"]]);
+  });
 });
 
 async function newMachineWithProfile() {

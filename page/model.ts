@@ -68,15 +68,17 @@ export function installNames(data: PromptData, picks: string[]): string[] {
   return [...[...names].filter((name) => !onPage.has(name)), ...inPageOrder(data, names)];
 }
 
-export const startPacksOn = (data: PromptData, start: Start) => data.startPacks.filter((name) => !start.off.includes(name));
+const requiredBy = (data: PromptData, names: string[]) => names.flatMap((name) => [...(data.packs.find((pack) => pack.name === name)?.requires ?? []), name]);
+
+export const heldOnStart = (data: PromptData) => data.startPacks.filter((name) => requiredBy(data, data.teamPacks).includes(name));
+
+export const startPacksOn = (data: PromptData, start: Start) => data.startPacks.filter((name) => !start.off.includes(name) || heldOnStart(data).includes(name));
 
 export function toggleStart(data: PromptData, start: Start, name: string): Start {
-  if (!data.startPacks.includes(name)) return start;
+  if (!data.startPacks.includes(name) || heldOnStart(data).includes(name)) return start;
   const on = toggleSelected(data, startPacksOn(data, start), name);
   return { ...start, off: data.startPacks.filter((pack) => !on.includes(pack)) };
 }
-
-const requiredBy = (data: PromptData, names: string[]) => names.flatMap((name) => [...(data.packs.find((pack) => pack.name === name)?.requires ?? []), name]);
 
 export function setupSplit(data: PromptData, start: Start) {
   const later = inPageOrder(data, data.hubStartPacks);
