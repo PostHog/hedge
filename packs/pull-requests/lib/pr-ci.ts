@@ -14,6 +14,8 @@ export const runIn = (cwd: string, env: Record<string, string | undefined>): Run
   }
 };
 export type PullRequest = { title: string; body: string; draft: boolean; state: "open" | "closed" | "merged"; head: string; base: string; baseSha: string; defaultBranch?: string; createdAt?: string; mergedAt?: string; labels: string[] };
+export type PullReader = () => PullRequest;
+export type CiPolicy = { base: string; draft: boolean; state: PullRequest["state"]; mergedAt?: string; defaultBranch?: string; noCi: boolean };
 
 type CheckRun = { id: number; name: string; status: string; conclusion: string | null; app?: number | null };
 type CommitStatus = { context: string; state: string; creator?: { login?: string; type?: string } | null };
@@ -28,9 +30,25 @@ const cacheVersion = 2;
 const short = (commit: string) => commit.slice(0, 7);
 const firstLine = (text: string) => text.trim().split("\n")[0] || "no output";
 
+const rateLimited = (stderr: string) => /\bAPI rate limit exceeded\b/i.test(stderr) && /\(HTTP (?:403|429)\)/.test(stderr);
+
+function quotaReset(run: Run) {
+  const answer = run(["gh", "api", "rate_limit"]);
+  if (answer.code !== 0) return undefined;
+  try {
+    const reset = (JSON.parse(answer.stdout) as { resources?: { core?: { reset?: unknown } } }).resources?.core?.reset;
+    return typeof reset === "number" ? new Date(reset * 1000).toISOString() : undefined;
+  } catch { return undefined; }
+}
+
+function failedRead(endpoint: string, stderr: string, run: Run) {
+  const reset = rateLimited(stderr) ? quotaReset(run) : undefined;
+  return new Error(`gh api ${endpoint} failed (${firstLine(stderr)}${reset ? `; GitHub's REST rate limit resets at ${reset}` : ""})`);
+}
+
 export function restJson<T>(path: string, run: Run): T {
   const result = run(["gh", "api", path]);
-  if (result.code !== 0) throw new Error(`gh api ${path.split("?")[0]} failed (${firstLine(result.stderr)})`);
+  if (result.code !== 0) throw failedRead(path.split("?")[0]!, result.stderr, run);
   return JSON.parse(result.stdout) as T;
 }
 
@@ -39,6 +57,17 @@ export function readPullRequest(identity: ProofIdentity, run: Run): PullRequest 
   const raw = restJson<Raw>(`repos/${identity.repository}/pulls/${identity.pr}`, run);
   const state = raw.merged_at ? "merged" : raw.state === "closed" ? "closed" : "open";
   return { title: raw.title ?? "", body: raw.body ?? "", draft: raw.draft === true, state, head: raw.head?.sha ?? "", base: raw.base?.ref ?? "", baseSha: raw.base?.sha ?? "", defaultBranch: raw.base?.repo?.default_branch, labels: (raw.labels ?? []).flatMap((label) => label.name ? [label.name] : []), ...raw.created_at ? { createdAt: raw.created_at } : {}, ...raw.merged_at ? { mergedAt: raw.merged_at } : {} };
+}
+
+export const freshPull = (identity: ProofIdentity, run: Run): PullReader => () => readPullRequest(identity, run);
+
+export function pullSnapshot(identity: ProofIdentity, run: Run): PullReader {
+  let read: { pull: PullRequest } | { error: unknown } | undefined;
+  return () => {
+    if (!read) try { read = { pull: readPullRequest(identity, run) }; } catch (error) { read = { error }; }
+    if ("error" in read) throw read.error;
+    return read.pull;
+  };
 }
 
 const commentPattern = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/(?:issues|pull)\/([1-9]\d*)#issuecomment-(\d+)$/;
@@ -127,7 +156,7 @@ function markChangedAfterMerge(required: RequiredCheck[], repository: string, me
 
 function commitRecords<T>(identity: ProofIdentity, run: Run, path: string, jq: string): T[] {
   const result = run(["gh", "api", "--paginate", `repos/${identity.repository}/commits/${identity.commit}/${path}?per_page=100`, "--jq", jq]);
-  if (result.code !== 0) throw new Error(`gh api ${path} failed (${firstLine(result.stderr)})`);
+  if (result.code !== 0) throw failedRead(path, result.stderr, run);
   try { return result.stdout.split("\n").filter((line) => line.trim()).map((line) => JSON.parse(line) as T); }
   catch { throw new Error(`gh api ${path} printed no JSON lines`); }
 }
@@ -260,12 +289,14 @@ function listedChecks(key: string, repository: string, env: Record<string, strin
   }));
 }
 
-const skipsCi = (pr: PullRequest) => pr.state === "open" && pr.labels.some((label) => label.toLowerCase() === "no-ci");
+const labeledNoCi = (pr: PullRequest) => pr.labels.some((label) => label.toLowerCase() === "no-ci");
+const skipsCi = (pr: PullRequest) => pr.state === "open" && labeledNoCi(pr);
+export const ciPolicyOf = (pr: PullRequest): CiPolicy => ({ base: pr.base, draft: pr.draft, state: pr.state, mergedAt: pr.mergedAt, defaultBranch: pr.defaultBranch, noCi: labeledNoCi(pr) });
 const skippedCi: CiResult = { state: "red", detail: "the PR carries the no-ci label, so CI may skip its head; remove no-ci and get a full CI run on the head before the gate" };
 
-export function ciOf(home: string, identity: ProofIdentity, run: Run, now: Date, env: Record<string, string | undefined>): CiResult {
+export function ciOf(home: string, identity: ProofIdentity, run: Run, now: Date, env: Record<string, string | undefined>, read = freshPull(identity, run)): CiResult {
   try {
-    const pr = readPullRequest(identity, run);
+    const pr = read();
     if (skipsCi(pr)) return skippedCi;
     const fresh = pr.mergedAt !== undefined;
     let required = requiredChecks(home, identity.repository, pr.base, run, now, fresh);
