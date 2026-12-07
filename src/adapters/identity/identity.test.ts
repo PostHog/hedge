@@ -402,7 +402,7 @@ describe("the 1Password signer", () => {
 });
 
 describe("the Secretive signer", () => {
-  test("fetches and signs through the Secretive agent socket on a Mac, and keeps the machine's own signer on Linux", async () => {
+  test("writes Git config that fetches and signs through the Secretive wrapper on a Mac, and keeps the Coder signer in a Coder workspace", async () => {
     const home = temp.make("home-");
     mkdirSync(join(home, ".config/hedge"), { recursive: true });
     writeFileSync(join(home, ".config/hedge/secretive-key.pub"), `${sshKey} my secretive key\n`);
@@ -418,8 +418,9 @@ describe("the Secretive signer", () => {
     expect(gh.keys).toEqual({ authentication: [sshKey], signing: [sshKey] });
 
     const linux = temp.make("home-");
-    await apply(plan("linux", { "identity.signer": "secretive" }), { home: linux, adapters: [github(linux, octo).adapter] });
-    expect(read(linux, ".config/hedge/gitconfig")).toContain(`\tsigningkey = "${linux}/.ssh/hedge_ed25519.pub"\n`);
+    const coder = plan("linux", { "identity.signer": "secretive" });
+    await apply({ ...coder, machine: { ...coder.machine, coder: true } }, { home: linux, adapters: [github(linux, octo).adapter] });
+    expect(read(linux, ".config/hedge/gitconfig")).toContain(`\tsigningkey = "${linux}/.ssh/hedge-coder-git.pub"\n`);
   });
 });
 
