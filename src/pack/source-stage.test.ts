@@ -65,7 +65,7 @@ describe("quarantined fetch", () => {
     expect(existsSync(quarantine)).toBe(false);
   });
 
-  test("an empty SSH command falls back to batch-mode ssh, since the quarantine reads no git config", async () => {
+  test("with no SSH command in the environment or the user's git config, the fetch uses batch-mode ssh", async () => {
     const source = served({ "skills/jot/SKILL.md": "x\n" });
     const bin = temp.make();
     writeFileSync(join(bin, "ssh"), `#!/bin/sh\n[ "$1 $2" = "-o BatchMode=yes" ] || exit 255\nshift 2\nexec ${source.env.GIT_SSH_COMMAND} "$@"\n`, { mode: 0o755 });
@@ -84,30 +84,56 @@ describe("quarantined fetch", () => {
     expect(fetched(await quarantinedFetch(source.url, undefined, temp.make(), { env })).commitSha).toBe(head);
   });
 
-  test("an https listing and the bounded fetch both ask the user's own credential helper for their host, outside the fetch's memory limit", async () => {
+  test("an https fetch signs in with the credential the user's git resolves for that repository, and only replays it", async () => {
     const home = temp.make();
-    const asked = join(home, "asked");
-    const helper = join(home, "helper");
-    writeFileSync(helper, `#!/bin/sh\n[ "$1" = get ] || exit 0\necho "$(grep '^host=') $(ulimit -v)" >> "${asked}"\necho username=x-access-token\necho password=${["pretend", "pass", "x"].join("-")}\n`, { mode: 0o755 });
-    writeFileSync(join(home, ".gitconfig"), `[credential "https://github.com"]\n\thelper =\n\thelper = ${helper}\n`);
+    const calls = join(home, "helper-calls");
+    const password = ["pretend", "pass", "x"].join("-");
+    const answering = join(home, "answering-helper");
+    writeFileSync(answering, `#!/bin/sh\necho "$1 $(grep '^path=')" >> "${calls}"\n[ "$1" = get ] && [ -n "$USER_ONLY_SETTING" ] && printf 'username=x-access-token\\npassword=${password}\\n'\nexit 0\n`, { mode: 0o755 });
+    const later = join(home, "later-helper");
+    writeFileSync(later, `#!/bin/sh\necho "later $1" >> "${calls}"\n[ "$1" = get ] && printf 'username=other\\npassword=not-this-one\\n'\nexit 0\n`, { mode: 0o755 });
+    writeFileSync(join(home, ".gitconfig"), `[credential]\n\tuseHttpPath = true\n\thelper = ${answering}\n\thelper = ${later}\n`);
     const bin = temp.make();
+    const seen = join(home, "quarantine-saw");
     const realGit = Bun.which("git")!;
-    const networkCommandsAskForCredentials = [
+    const networkCommandsResolveTheirCredential = [
       "#!/bin/sh",
       `case " $* " in *" ls-remote "*) listing=1 ;; *" fetch "*) listing= ;; *) exec "${realGit}" "$@" ;; esac`,
+      `printf 'argv %s\\n' "$*" >> "${seen}"`,
+      'for arg do case "$arg" in https://*) url=$arg ;; esac; done',
       "config=0",
       'for arg do [ "$arg" = -C ] && break; config=$((config + 1)); done',
       "index=0",
       'for arg do shift; [ "$index" -lt "$config" ] && set -- "$@" "$arg"; index=$((index + 1)); done',
-      `printf 'protocol=https\\nhost=github.com\\n\\n' | "${realGit}" "$@" credential fill > /dev/null`,
+      `printf 'url=%s\\n\\n' "$url" | "${realGit}" "$@" credential fill | grep '^password=' >> "${seen}"`,
       '[ -n "$listing" ] && { echo "packet:          git< 1111 HEAD filter" >&2; exit 0; }',
       'echo "fatal: stopped by the test" >&2',
       "exit 128",
     ].join("\n");
-    writeFileSync(join(bin, "git"), `${networkCommandsAskForCredentials}\n`, { mode: 0o755 });
-    const env = { PATH: `${bin}:${process.env.PATH}`, HOME: home };
+    writeFileSync(join(bin, "git"), `${networkCommandsResolveTheirCredential}\n`, { mode: 0o755 });
+    const env = { PATH: `${bin}:${process.env.PATH}`, HOME: home, USER_ONLY_SETTING: "1" };
     expect(await quarantinedFetch("example/tools", sha, temp.make(), { env })).toEqual({ outcome: "failed", error: "git fetch failed: fatal: stopped by the test" });
-    expect(readFileSync(asked, "utf8")).toBe("host=github.com unlimited\nhost=github.com unlimited\n");
+    expect(readFileSync(calls, "utf8")).toBe("get path=example/tools.git\n");
+    const quarantineSaw = readFileSync(seen, "utf8").trim().split("\n");
+    expect(quarantineSaw.filter((line) => line.startsWith("password="))).toEqual([`password=${password}`, `password=${password}`]);
+    expect(quarantineSaw.filter((line) => line.startsWith("argv ")).some((line) => line.includes(password))).toBe(false);
+  });
+
+  test("the SSH variant from the user's own git config goes with their SSH command", async () => {
+    const source = served({ "skills/jot/SKILL.md": "x\n" });
+    const openSsh = join(temp.make(), "openssh-wrapper");
+    writeFileSync(openSsh, `#!/bin/sh\n[ "$1 $2" = "-o SendEnv=GIT_PROTOCOL" ] || exit 255\nshift 2\nexec "${source.env.GIT_SSH_COMMAND}" "$@"\n`, { mode: 0o755 });
+    writeFileSync(join(source.env.HOME!, ".gitconfig"), `[core]\n\tsshCommand = ${openSsh}\n[ssh]\n\tvariant = ssh\n`);
+    const env = { ...source.env, GIT_SSH_COMMAND: undefined, GIT_SSH_VARIANT: undefined };
+    expect(fetched(await quarantinedFetch(source.url, undefined, temp.make(), { env })).commitSha).toBe(git(source.work, "rev-parse", "HEAD"));
+  });
+
+  test("a long SSH error keeps git's final lines", async () => {
+    const source = served({ "skills/jot/SKILL.md": "x\n" });
+    const refused = join(temp.make(), "refused-ssh");
+    writeFileSync(refused, `#!/bin/sh\necho "ERROR: ${"x".repeat(600)}" >&2\nexit 255\n`, { mode: 0o755 });
+    const result = await quarantinedFetch(source.url, undefined, temp.make(), { env: { ...source.env, GIT_SSH_COMMAND: refused } });
+    expect(result).toMatchObject({ outcome: "failed", error: expect.stringMatching(/fatal: Could not read from remote repository\. Please make sure you have the correct access rights and the repository exists\.$/) });
   });
 
   test("a refused SSH sign-in reports the whole of git's message, not its last line", async () => {
