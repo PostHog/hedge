@@ -124,8 +124,13 @@ test("apply runs the trigger at once, and the pairing check fails until the hub 
   expect(t3.threads.map((thread) => thread.title)).toEqual(["Slack: the build is red"]);
 
   const second = await replied();
-  minute();
-  await second();
+  let retried = false;
+  const answered = second().then(() => void (retried = true));
+  while (!retried) {
+    minute();
+    await Bun.sleep(0);
+  }
+  await answered;
   expect(replies()[1]).toBe("Started <https://app.t3.codes/threads/env-hub/thread-1|Slack: the build is red> on this machine.");
   expect(t3.threads.map((thread) => thread.id)).toEqual(["thread-1"]);
 

@@ -114,7 +114,9 @@ export async function sharedLink(deps: SharedLinkDeps, retrying = false): Promis
   const { log } = trigger;
   const saved = await readSaved(deps.secrets);
   let renewal = await readRenewal(deps.secrets);
-  const changed = async () => (await readSaved(deps.secrets)) !== saved || (await readRenewal(deps.secrets)) !== renewal;
+  let renewing: string | undefined;
+  const renewalMoved = (now: string | undefined) => now !== renewal && (renewing === undefined || now !== renewing);
+  const changed = async () => (await readSaved(deps.secrets)) !== saved || renewalMoved(await readRenewal(deps.secrets));
   const dormant = (retry = false): Link => ({ changed, retry, minute: () => {}, done: Promise.resolve() });
   const checked = await checkedPairing(saved, { router: optionalStringSetting("slack.router", deps.env), userId: trigger.owner.slackUserId, botId: optionalStringSetting("slack.sharedBotId", deps.env) }, renewal);
   if ("problem" in checked) return log(`the shared Slack app passes no marks to this hub, because ${checked.problem}`), dormant();
@@ -146,19 +148,18 @@ export async function sharedLink(deps: SharedLinkDeps, retrying = false): Promis
     };
     const admitted = await live.admit(event, claimWhilePaired, eventId);
     if (admitted.outcome === "accepted") track(admitted.work, (error) => log(`shared Slack app: failed: ${error}`));
-    if (!(await changed())) return;
-    if (!granted) throw leaveStale();
-    return () => void leaveStale();
+    if (granted) return () => void changed().then((moved) => moved && leaveStale(), () => {});
+    if (await changed()) throw leaveStale();
   };
   const renew = async (credential: string) => {
     if (!isCredentialFor(credential, pairing.team, pairing.user, pairing.signingKey)) return false;
-    const before = renewal;
-    renewal = `${JSON.stringify({ credential }, null, 2)}\n`;
+    const text = `${JSON.stringify({ credential }, null, 2)}\n`;
+    renewing = text;
     try {
-      await deps.secrets.write(renewalSecret, renewal);
-    } catch (error) {
-      renewal = before;
-      throw error;
+      await deps.secrets.write(renewalSecret, text);
+      renewal = text;
+    } finally {
+      renewing = undefined;
     }
     log("shared Slack app: saved the router's renewed credential");
     return true;
