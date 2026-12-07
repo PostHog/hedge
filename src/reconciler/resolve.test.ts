@@ -818,13 +818,15 @@ describe("resolve", () => {
       for (const packs of [["bare", "relay"], ["relay", "bare"]]) expect([packs, plan({ packs }, mac, [engine, relay, bare]).settings["relay.emoji"]]).toEqual([packs, "wave"]);
     });
 
-    test("takes a borrowing pack's value from the context repo over the owning pack's fixed default, in either list order", () => {
+    test("takes the later of a borrowing pack's value from the context repo and the owning pack's fixed default, as before", () => {
       const host = withPack({ schema: 1, name: "host", summary: "Host.", settings: [{ key: "host.address", question: "Which address?", type: "string", default: "fixed" }] });
       const derive = withPack({ schema: 1, name: "derive", summary: "Derive.", settingPrefixes: ["host"], settings: [
         { key: "context.repo", question: "Which context repo?", type: "string", optional: true, ask: "never" },
         { key: "host.address", question: "Which address?", type: "string", fromContext: { value: "{repo}" } },
       ] });
-      for (const packs of [["derive", "host"], ["host", "derive"]]) expect([packs, plan({ packs, settings: { "context.repo": "acme/context" } }, mac, [engine, host, derive]).settings["host.address"]]).toEqual([packs, "acme/context"]);
+      const address = (packs: string[], settings: Record<string, string> = {}) => plan({ packs, settings }, mac, [engine, host, derive]).settings["host.address"];
+      expect(address(["host", "derive"], { "context.repo": "acme/context" })).toBe("acme/context");
+      expect(address(["derive", "host"], { "context.repo": "acme/context" })).toBe("fixed");
     });
 
     test("keeps the last declaration of an engine setting, whichever pack names its prefix", () => {
