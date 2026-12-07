@@ -31,7 +31,7 @@ export function treeDigest(files: ReadonlyArray<SourceFile>) {
   return sha256(JSON.stringify(rows));
 }
 
-export const skillFolders = (files: ReadonlyArray<SourceFile>) => files.map((file) => file.path.match(/^(skills\/.+)\/SKILL\.md$/)?.[1]).filter((path) => path !== undefined).sort();
+export const skillFolders = (files: ReadonlyArray<SourceFile>) => files.map((file) => file.path.match(/^skills\/(.+)\/SKILL\.md$/)?.[1]).filter((path) => path !== undefined).sort();
 
 const inspectionPath = (repoKey: string, commitSha: string) => `${inspectionsFolder}/${repoHash(repoKey)}-${commitSha.toLowerCase()}.json`;
 

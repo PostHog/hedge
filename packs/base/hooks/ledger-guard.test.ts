@@ -73,6 +73,8 @@ describe("the Base ledger guard on shell calls", () => {
     `cd ${inspections} && cp /tmp/forged.json ${"d".repeat(64)}-${"e".repeat(40)}.json`,
     `rm -rf ${inspections}`,
     "cd ~/.local/state/hedge && rm -rf source-inspections",
+    `echo '{"type":"approve"}' | hedge source --ledger-append`,
+    "ssh hub 'hedge source --ledger-append' < row.json",
   ])("refuses a write to a ledger: %s", async (command) => {
     expect(await refusalOf(bash(command))).toContain(blocksCommand);
   });
@@ -103,6 +105,7 @@ describe("the Base ledger guard on shell calls", () => {
     `ls ${inspections}`,
     `jq .verdict ${inspections}/*.json`,
     "hedge source list",
+    "hedge source --ledger-read",
     "git status",
     "rm -rf build node_modules",
     "rm -rf ~/.local/state/hedge/proof",

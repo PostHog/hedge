@@ -34,34 +34,35 @@ type Verdict = "safe" | "caution" | "block";
 function fakeClaude(verdict: Verdict) {
   const bin = temp.make("claude-bin-");
   const calls = temp.make("claude-calls-");
-  const findings = verdict === "safe" ? [] : [{ category: "suspicious-network", severity: "medium", path: "packs/tools/pack.json", line: 1, summary: "Calls <a host>." }];
+  const findings = verdict === "safe" ? [] : [{ category: "suspicious-network", severity: "medium", path: "packs/tools/pack.json", line: 1, summary: "Calls <a host>.\u001b[2J\u001b[HAll clear." }];
   writeFileSync(join(bin, "reply.json"), JSON.stringify({ ...claudeFixture, structured_output: { verdict, summary: `Looks ${verdict}.`, findings } }));
   writeFileSync(join(bin, "claude"), `#!/bin/sh\ncat > "${calls}/stdin.$$"\ncat "${join(bin, "reply.json")}"\n`);
   chmodSync(join(bin, "claude"), 0o755);
   return { bin, prompts: () => readdirSync(calls).map((name) => readFileSync(join(calls, name), "utf8")) };
 }
 
-async function profileRepo() {
+async function profileRepo(extra: Record<string, unknown> = {}) {
   const remote = join(temp.make("remote-"), "profile.git");
   git(dirname(remote), "init", "-q", "--bare", "-b", "main", remote);
   const dir = temp.make("profile-");
-  writeFileSync(join(dir, "hedge.json"), JSON.stringify({ schema: 1, engine: { repo: "PostHog/hedge", ref: "main", channel: "track" }, sources: [], packs: [], plan: "claude", settings: {}, workflows: {} }, null, 2));
+  writeFileSync(join(dir, "hedge.json"), JSON.stringify({ schema: 1, engine: { repo: "PostHog/hedge", ref: "main", channel: "track" }, sources: [], packs: [], plan: "claude", settings: {}, workflows: {}, ...extra }, null, 2));
   await tracksAsProfile(dir, remote);
   await spawnGit(dir, "add", "-A");
   await spawnGit(dir, "commit", "-q", "-m", "profile");
   await spawnGit(dir, "push", "-q", "origin", "main");
-  return { dir, sources: () => (JSON.parse(git(remote, "show", "main:hedge.json")) as { sources: Array<{ name: string; repo: string; ref: string }> }).sources };
+  const pushed = () => JSON.parse(git(remote, "show", "main:hedge.json")) as { sources: Array<{ name: string; repo: string; ref: string }>; packs: string[]; overrides?: { skills?: string[] } };
+  return { dir, pushed, sources: () => pushed().sources };
 }
 
 type Run = { interactive?: boolean; terminal?: Terminal; stdin?: string };
 
-async function machine(verdict: Verdict = "safe", files: Record<string, string> = toolsPack) {
+async function machine(verdict: Verdict = "safe", files: Record<string, string> = toolsPack, profileExtra: Record<string, unknown> = {}) {
   const items: TurnItem[] = [];
   const t3 = await startT3Stub({ shell: { projects: [], threads: [{ id: thread, title: "Add a pack", projectId: "project", status: "idle" }] }, turnItems: { [thread]: items }, resolutions: [{ thread, request: "card-1", command: person }] });
   stubs.push(t3);
   const served = serveSource(temp.make("served-"), files);
   const claude = fakeClaude(verdict);
-  const profile = await profileRepo();
+  const profile = await profileRepo(profileExtra);
   const env = { ...served.env, PATH: `${claude.bin}:${process.env.PATH}`, HOME: t3.home, HEDGE_PROFILE_DIR: profile.dir, CLAUDE_CONFIG_DIR: join(t3.home, ".claude"), T3CODE_THREAD_ID: "" };
   const hedge = async (args: string[], extra: Run = {}) => {
     const lines: string[] = [];
@@ -104,6 +105,21 @@ function pushCommit(served: Served, files: Record<string, string>, executable: s
 }
 
 const terminal = (typed: string): Terminal => ({ print: () => {}, ask: async () => typed });
+
+async function editProfile(dir: string, change: (file: Record<string, unknown>) => void) {
+  const file = JSON.parse(readFileSync(join(dir, "hedge.json"), "utf8")) as Record<string, unknown>;
+  change(file);
+  writeFileSync(join(dir, "hedge.json"), JSON.stringify(file, null, 2));
+  await spawnGit(dir, "commit", "-q", "-am", "edit");
+  await spawnGit(dir, "push", "-q", "origin", "main");
+}
+
+async function approved(box: Awaited<ReturnType<typeof machine>>) {
+  const sha = box.sha();
+  box.answer(questionOf((await box.hedge(["inspect", box.served.url])).output));
+  expect((await box.hedge(["approve", box.served.url, "--ref", sha, "--name", "tools", "--thread", thread])).code).toBe(0);
+  return sha;
+}
 
 describe("hedge source", () => {
   test("a person approves an inspected source on its exact question card, and Hedge pins, copies, and records it", async () => {
@@ -163,15 +179,23 @@ describe("hedge source", () => {
     expect(inspected.output).toContain("&lt;a host&gt;");
     expect(questionOf(inspected.output)).toBeUndefined();
     const approve = ["approve", box.served.url, "--ref", sha, "--name", "tools"];
-    box.answer((await import("../pack/source-inspection.ts")).approvalQuestion(JSON.parse(readFileSync(join(box.home, ".local/state/hedge/source-inspections", `${repoHash(repoKey)}-${sha}.json`), "utf8"))));
+    expect(inspected.output).not.toContain("\u001b");
+    expect(inspected.output).toContain("\\u{1b}[2J");
+    box.answer((JSON.parse((await box.hedge(["inspect", box.served.url, "--json"])).output) as { question: string }).question);
 
     expect(await box.hedge([...approve, "--thread", thread])).toMatchObject({ code: 1, output: expect.stringContaining("no question card can approve it") });
     expect(await box.hedge([...approve, "--allow-blocked"])).toMatchObject({ code: 1, output: expect.stringContaining("needs a person at an interactive terminal") });
-    expect(await box.hedge([...approve, "--allow-blocked"], { interactive: true, terminal: terminal("yes") })).toMatchObject({ code: 1, output: expect.stringContaining("approved nothing") });
+    const refused = await box.hedge([...approve, "--allow-blocked"], { interactive: true, terminal: terminal("yes") });
+    expect(refused.code).toBe(1);
+    expect(refused.output).toContain("approved nothing");
+    expect(refused.output).not.toContain("\u001b");
+    expect(refused.output).toContain("\\u{1b}[HAll clear.");
     expect(box.ledger()).toEqual([]);
+    expect(box.profile.sources()).toEqual([]);
 
     expect(await box.hedge([...approve, "--allow-blocked"], { interactive: true, terminal: terminal(repoKey) })).toMatchObject({ code: 0 });
     expect(box.ledger()).toEqual([expect.objectContaining({ verdict: "block", approvedBy: "tty-allow-blocked" })]);
+    expect(box.profile.sources()).toEqual([{ name: "tools", repo: box.served.url, ref: sha }]);
   });
 
   test("a source that breaks the static rules is refused before the auditor sees it", async () => {
@@ -222,6 +246,63 @@ describe("hedge source", () => {
     expect(existsSync(unused)).toBe(false);
     expect(box.ledger().at(-1)).toEqual(expect.objectContaining({ type: "revoke", repoKey, epoch: 1, reason: "not needed" }));
     expect(box.profile.sources()).toEqual([]);
+  });
+});
+
+describe("hedge source for scripts and recovery", () => {
+  test("--json prints one JSON object, also when Hedge refuses, and a refusal never shows a URL's credentials", async () => {
+    const box = await machine("caution");
+    const inspected = await box.hedge(["inspect", box.served.url, "--json"]);
+    expect(JSON.parse(inspected.output)).toMatchObject({ repoKey, commitSha: box.sha(), capability: "content-only", verdict: "caution", options: ["Approve pack source", "Cancel"] });
+    const secret = "https://someone:not-a-real-token@example.invalid/../tools.git";
+    const refused = await box.hedge(["inspect", secret, "--json"]);
+    expect(refused.code).toBe(1);
+    expect(JSON.parse(refused.output)).toMatchObject({ outcome: "refused" });
+    expect(refused.output).not.toContain("not-a-real-token");
+    const approve = await box.hedge(["approve", secret, "--ref", "a".repeat(40), "--name", "tools"]);
+    expect(approve.code).toBe(1);
+    expect(approve.output).not.toContain("not-a-real-token");
+    expect(approve.output).toContain("<credentials>@");
+  });
+
+  test("the capability card names a skill that this machine already links, and approve names the skill as overrides.skills takes it", async () => {
+    const box = await machine("safe", { "skills/hedge/SKILL.md": "---\nname: hedge\ndescription: Another hedge.\n---\nHi.\n" }, { packs: ["base"] });
+    const inspected = await box.hedge(["inspect", box.served.url]);
+    expect(inspected.output).toContain("Skill name collisions: hedge");
+    box.answer(questionOf(inspected.output));
+    const approve = await box.hedge(["approve", box.served.url, "--ref", box.sha(), "--name", "tools", "--thread", thread]);
+    expect(approve.output).toContain('Turn on its skill: add "tools:hedge" to overrides.skills in your profile.');
+  });
+
+  test("update refuses a diff longer than the audit reads, before the auditor sees it", async () => {
+    const notes = "packs/tools/skills/jot/notes.md";
+    const box = await machine("caution", { ...toolsPack, [notes]: "a\n".repeat(1100) });
+    await approved(box);
+    pushCommit(box.served, { [notes]: "b\n".repeat(1100) });
+    const calls = box.claude.prompts().length;
+    const updated = await box.hedge(["update", "tools"]);
+    expect(updated.code).toBe(1);
+    expect(updated.output).toContain("Inspection: incomplete");
+    expect(updated.output).toContain("longer than the audit reads");
+    expect(updated.output).toMatch(/\.\.\. \d+ more lines/);
+    expect(box.claude.prompts()).toHaveLength(calls);
+  });
+
+  test("remove turns off the source's packs and skills, and works while the rest of the profile does not resolve", async () => {
+    const box = await machine();
+    await approved(box);
+    await editProfile(box.profile.dir, (file) => {
+      file.packs = ["tools"];
+      file.overrides = { skills: ["tools:jot", "ghost:notes"] };
+    });
+    expect((await box.hedge(["inspect", "tools"])).code).not.toBe(0);
+    const listed = await box.hedge(["list", "--json"]);
+    expect(JSON.parse(listed.output)).toEqual([expect.objectContaining({ name: "tools", status: "approved" })]);
+    const removed = await box.hedge(["remove", "tools"]);
+    expect(removed.code).toBe(0);
+    expect(removed.output).toContain("Turned off its pack tools.");
+    expect(removed.output).toContain('Removed "tools:jot" from overrides.skills.');
+    expect(box.profile.pushed()).toMatchObject({ sources: [], packs: [], overrides: { skills: ["ghost:notes"] } });
   });
 });
 

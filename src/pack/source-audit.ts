@@ -583,14 +583,14 @@ export async function auditSource(rawRequest: AuditRequest, options: AuditOption
 
 const hidden = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g;
 const visible = (text: string) => text.replace(hidden, (character) => `\\u{${character.codePointAt(0)!.toString(16)}}`);
-const shown = (source: string, text: string) => escapeUntrusted(source, visible(text));
+export const showUntrusted = (source: string, text: string) => escapeUntrusted(source, visible(text));
 
 export function formatUntrustedAuditReport(result: AuditResult) {
   const by = result.provider ? ` by ${result.provider} ${visible(result.model ?? "")}` : "";
-  if (result.outcome === "incomplete") return [`Audit: incomplete${by}`, shown("audit-error", result.reason)].join("\n");
+  if (result.outcome === "incomplete") return [`Audit: incomplete${by}`, showUntrusted("audit-error", result.reason)].join("\n");
   return [
     `Audit: ${result.outcome}${by}`, `Audit digest: ${result.auditDigest}`, `Chunk verdicts: ${result.chunkVerdicts.join(", ")}`,
-    shown("audit-summary", result.summary),
-    ...result.findings.map((finding) => `- ${finding.severity} ${finding.category}\n${shown("audit-finding", `${finding.path}:${finding.line} ${finding.summary}`)}`),
+    showUntrusted("audit-summary", result.summary),
+    ...result.findings.map((finding) => `- ${finding.severity} ${finding.category}\n${showUntrusted("audit-finding", `${finding.path}:${finding.line} ${finding.summary}`)}`),
   ].join("\n");
 }

@@ -32,14 +32,24 @@ const answer = (item: TurnItem["item"], value: string | string[]) => {
   item.questionAnswer!.answers[id] = value;
 };
 
-async function verify(items: TurnItem[], resolutions?: Resolution[], cardAsk = ask) {
+const threadPath = `/api/orchestration/threads/${encodeURIComponent(thread)}`;
+
+async function verify(items: TurnItem[], resolutions?: Resolution[], cardAsk = ask, older: TurnItem[][] = [], reads: string[] = []) {
   const home = mkdtempSync(join(tmpdir(), "hedge-card-"));
   homes.push(home);
-  const store = writeT3EventStore(join(home, "statev2.sqlite"), resolutions ?? items.map(({ item }) => ({ thread, request: item.requestId!, command: person })));
+  const all = [...older.flat(), ...items];
+  const store = writeT3EventStore(join(home, "statev2.sqlite"), resolutions ?? all.map(({ item }) => ({ thread, request: item.requestId!, command: person })));
+  const pages = new Map(older.map((page, index) => [`${threadPath}/history?cursor=page-${index}`, { items: page, hasMoreHistory: index > 0, nextCursor: index > 0 ? `page-${index - 1}` : null }]));
   const client = {
     getShell: async () => ({ projects: [], threads: [{ id: thread }] }),
     call: async () => ({ projects: [], threads: [] }),
-    get: async () => ({ projection: { visibleTurnItems: items }, historyCursor: null, hasMoreHistory: false }),
+    get: async (path: string) => {
+      reads.push(path);
+      if (path === `${threadPath}/bounded`) return { projection: { visibleTurnItems: items }, historyCursor: older.length ? `page-${older.length - 1}` : null, hasMoreHistory: older.length > 0 };
+      const page = pages.get(path);
+      if (!page) throw new Error(`T3 has no ${path}`);
+      return page;
+    },
   };
   return verifyAnsweredCard(client as never, thread, cardAsk, store);
 }
@@ -96,6 +106,18 @@ describe("an answered pack source card", () => {
       item.requestId = `${item.requestId}-later`;
     });
     expect(await verify([card("claude"), later])).toMatchObject({ ok: false, reason: expect.stringContaining("chose \"Cancel\"") });
+  });
+
+  test("reads older history while it is newer than the inspection, and stops at the page that starts before it", async () => {
+    const at = (minute: number) => new Date(Date.parse("2026-12-07T10:00:00.000Z") + minute * 60_000).toISOString();
+    const note = (minute: number, id: string): TurnItem => ({ item: { id, type: "assistant_message", text: "Working.", startedAt: at(minute), updatedAt: at(minute) } });
+    const reads: string[] = [];
+    const answered = card("claude");
+    const before = [note(-30, "before-1"), note(-20, "before-2")];
+    const between = [answered, note(20, "between")];
+    const result = await verify([note(40, "newest")], undefined, ask, [[note(-50, "never-read")], before, between], reads);
+    expect(result).toMatchObject({ ok: true, messageId: answered.item.requestId });
+    expect(reads).toEqual([`${threadPath}/bounded`, `${threadPath}/history?cursor=page-2`, `${threadPath}/history?cursor=page-1`]);
   });
 
   test("a question of a thousand characters or more never fits a card", async () => {

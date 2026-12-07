@@ -34,7 +34,8 @@ export const unseenPatchReason = `Hedge blocked this patch: the ledger guard can
 export const uncheckedReason = (error: unknown) => `Hedge blocked this command: the ledger guard could not read it (${error instanceof Error ? error.message : String(error)}). `
   + `Stop and report this to ${machinePerson}.`;
 
-const namesLedger = (word: string) => isLedgerFile(basename(word)) || word.split("/").some((part) => guardedFolderNames.has(part));
+const ledgerAppendCall = "--ledger-append";
+const namesLedger = (word: string) => word === ledgerAppendCall || isLedgerFile(basename(word)) || word.split("/").some((part) => guardedFolderNames.has(part));
 const mentionsLedger = (text: string) => text.split(/[\s;&|<>'"`()=]+/).some(namesLedger);
 
 function compact(path: string): string {

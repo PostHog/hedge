@@ -392,11 +392,11 @@ const sourceOf = (sources: FetchedSource[], pack: string) => sources.find((sourc
 async function source(args: string[], options: CliOptions) {
   const io: SourceIo = { home: options.home, print: options.print, fail: options.fail ?? options.print, out: options.out ?? ((text) => void process.stdout.write(text)), stdin: options.stdin ?? (() => Bun.stdin.stream()) };
   return sourceCommand(args, io, async () => {
-    const { plan } = await loadPlan(options, undefined, { fetch: false, inherit: true });
-    const profileDir = plan.machine.profileDir!;
-    const hub = plan.hub && plan.machine.name !== plan.hub ? plan.hub : undefined;
+    const { profileDir, profileSource, machine, loaded: profile } = await machineProfile(options, undefined, { inherit: true });
+    const hub = profile.hub && !isTheHub(profile, machine) ? profile.hub : undefined;
+    const plan = async () => (await loadPlan(options, undefined, { fetch: false, inherit: true })).plan;
     return {
-      ...io, plan, profileDir, profile: await loadProfile(profileDir), exempt: exemptSources(plan.machine.profileSource), env: { ...Bun.env, ...options.env, HOME: options.home },
+      ...io, plan, profileDir, profile, exempt: exemptSources(profileSource), env: { ...Bun.env, ...options.env, HOME: options.home },
       ...(hub ? { hub: { host: hub, ...(options.capture ? { run: options.capture } : {}) } } : {}),
       terminal: options.terminal ?? ttyTerminal(), interactive: options.interactive ?? Boolean(process.stdin.isTTY && process.stdout.isTTY),
       now: options.now ?? (() => new Date()), tempRoot: join(tmpdir(), `hedge-sources-${process.getuid?.() ?? "user"}`),
@@ -601,7 +601,7 @@ function hedgeCopy({ home, platform }: CliOptions, dir: string): string {
 /** withPack resolves the plan as if the profile also had that pack on, for the undo of one of its steps. */
 type Loaded = { plan: Plan; sources: FetchedSource[]; vouch: Vouch; remember: () => Promise<void> };
 
-async function loadPlan(options: CliOptions, profileFlag: string | undefined, mode: { fetch: boolean; inherit?: boolean; pull?: boolean; withPack?: string; engineOnly?: boolean }): Promise<Loaded> {
+async function machineProfile(options: CliOptions, profileFlag: string | undefined, mode: { inherit?: boolean; pull?: boolean }) {
   const saved = await loadMachine(options.home);
   const inherited = mode.inherit && !profileFlag ? options.env?.HEDGE_PROFILE_DIR : undefined;
   const given = profileFlag ? resolvePath(profileFlag) : inherited ? resolvePath(inherited) : saved?.profileDir;
@@ -611,7 +611,11 @@ async function loadPlan(options: CliOptions, profileFlag: string | undefined, mo
   const profileSource = (saved?.profileDir === profileDir ? saved.profileSource : undefined) ?? (await readProfileSource(profileDir));
   const machine: KnownMachine = { ...known, profileDir, ...(profileSource ? { profileSource } : {}) };
   if (mode.pull) await pullProfile(profileDir), refuseLinkedProfile(profileDir, options.platform);
-  const loaded = await loadProfile(profileDir);
+  return { saved, profileDir, profileSource, machine, loaded: await loadProfile(profileDir) };
+}
+
+async function loadPlan(options: CliOptions, profileFlag: string | undefined, mode: { fetch: boolean; inherit?: boolean; pull?: boolean; withPack?: string; engineOnly?: boolean }): Promise<Loaded> {
+  const { saved, profileDir, profileSource, machine, loaded } = await machineProfile(options, profileFlag, mode);
   const profile = mode.withPack && !loaded.packs.includes(mode.withPack) ? { ...loaded, packs: [...loaded.packs, mode.withPack] } : loaded;
   const cache = sourceCache(options.home);
   const gate = sourceGate(options, exemptSources(profileSource), profile.hub && !isTheHub(profile, machine) ? profile.hub : undefined, mode.fetch);
