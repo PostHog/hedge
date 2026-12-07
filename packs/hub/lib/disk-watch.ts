@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { freeBytes, freeInodeShare, freeMapFile, inodeFloorShare, shownInodes, type Space } from "../../base/lib/disk.ts";
 import { numberSetting, stringSetting } from "../../base/lib/settings.ts";
-import type { Env } from "./coder.ts";
+import type { Env } from "./process.ts";
 import { threadModel, requireHubRole, spawnText, sshArgv, stateDir, threadScript, underLock, writeStateFile, type JobContext } from "./hub-job.ts";
 import { withoutMacNodes } from "./hub-transport.ts";
 import { devboxesOf, quote, remoteHedge } from "./machine.ts";

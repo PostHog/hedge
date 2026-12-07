@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Env } from "../coder.ts";
+import type { Env } from "../process.ts";
 import { requireHubRole } from "../hub-job.ts";
 import { addSpend, dailyDir, isDay, noTokens, roundedSpend, tokenTotal, type Daily, type Spend } from "./report.ts";
 import type { PullRequestLink, ThreadInfo } from "./sessions.ts";

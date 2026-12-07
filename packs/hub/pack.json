@@ -23,16 +23,6 @@
       "type": "string"
     },
     {
-      "key": "hub.coderUrl",
-      "question": "What is the address of your Coder deployment, such as https://coder.example.com?",
-      "type": "string"
-    },
-    {
-      "key": "hub.boxTemplate",
-      "question": "Which Coder template do new boxes start from?",
-      "type": "string"
-    },
-    {
       "key": "hub.boxDiskGigabytes",
       "question": "How many gigabytes of disk does a new box get?",
       "type": "number",
@@ -148,21 +138,6 @@
       ],
       "sentence": "An agent borrows a short-lived devbox from a warm pool for a big job, links it to T3 Code, and gives it back when the job ends.",
       "risk": "Each box is a full devbox, and takes its CPUs from your cloud quota while it runs. A warm pool can use up the quota, so your own devboxes fail to start. It starts off. Turn it on when your quota has room for the pool, and your agents need clean machines that your devboxes and worktrees do not give them."
-    },
-    {
-      "id": "devbox-tokens",
-      "name": "Devbox Coder tokens",
-      "default": true,
-      "needs": [
-        "hub",
-        "coder"
-      ],
-      "settings": [
-        "hub.alias",
-        "hub.coderUrl"
-      ],
-      "sentence": "Each night, the hub checks its Coder session and gives each Coder devbox a fresh Coder token when the devbox's token expires within a week, so the devboxes keep reaching Coder while Boxes is off.",
-      "risk": "The hub mints Coder tokens with your Coder session and writes each one to a devbox over SSH, where only you can read it. It removes the older tokens it made for that devbox."
     },
     {
       "id": "disk-watch",
@@ -483,22 +458,6 @@
         "hub"
       ],
       "workflow": "boxes"
-    },
-    {
-      "id": "devbox-grants",
-      "command": [
-        "hedge",
-        "box",
-        "grants"
-      ],
-      "schedule": {
-        "every": "1d",
-        "at": "02:47"
-      },
-      "roles": [
-        "hub"
-      ],
-      "workflow": "devbox-tokens"
     },
     {
       "id": "box-restore",
@@ -853,19 +812,6 @@
     }
   ],
   "checks": [
-    {
-      "id": "coder-session",
-      "run": [
-        "hedge",
-        "box",
-        "session"
-      ],
-      "say": "The hub's Coder session expires soon, has expired, or Coder did not answer, so devbox tokens and boxes stop working when it runs out. Run hedge box session on the hub to see which. Most often the fix is coder login <your Coder address> on the hub.",
-      "roles": [
-        "hub"
-      ],
-      "workflow": "devbox-tokens"
-    },
     {
       "id": "cli-proxy-accounts",
       "run": [

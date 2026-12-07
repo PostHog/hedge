@@ -1,0 +1,17 @@
+{
+  "request": {
+    "tool": "slack_search_public_and_private",
+    "args": {
+      "filters": "mentions:<@U0OWNER>",
+      "channel_types": "public_channel",
+      "after": "1795513500",
+      "sort": "timestamp",
+      "limit": 2,
+      "include_context": false,
+      "include_bots": false
+    }
+  },
+  "status": 200,
+  "contentType": "text/event-stream",
+  "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"results\\\":\\\"# Search Results for: \\\\n\\\\n## Messages (2 results)\\\\n### Result 1 of 2\\\\nChannel: #team-checkout (ID: C0CHECKOUT)\\\\nFrom: Sam Example <sam@example> (ID: U0SAM) \\\\nTime: 2026-11-24 10:52:00 CET\\\\nMessage_ts: 1795513920.001100\\\\nPermalink: [link](https://example.slack.com/archives/C0CHECKOUT/p1795513920001100?thread_ts=1795513800.000900&cid=C0CHECKOUT)\\\\nText: \\\\n> <@U0OWNER|Nora Example> can you look at the failed checkout run?\\\\n\\\\n---\\\\n\\\\n### Result 2 of 2\\\\nChannel: #team-checkout (ID: C0CHECKOUT)\\\\nFrom: -dash Example <dash@example> (ID: U0DASH) \\\\nTime: 2026-11-24 10:50:00 CET\\\\nMessage_ts: 1795513800.001200\\\\nPermalink: [link](https://example.slack.com/archives/C0CHECKOUT/p1795513800001200?thread_ts=1795513700.000800&cid=C0CHECKOUT)\\\\nText: \\\\n> <@U0OWNER|Nora Example> the retry job is stuck again\\\\n>\\\\n> Logs say the queue is full.\\\\n\\\\n---\\\\n\\\\n\\\",\\\"pagination_info\\\":\\\"For the next page of results use cursor `Q1VSUkVOVF9QQUdFOjI=`\\\\n\\\"}\"}],\"isError\":false},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+}

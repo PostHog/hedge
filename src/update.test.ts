@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { closeSync, constants, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ProfileFile } from "./pack/types.ts";
-import { isolateGit, spawnGit, template, tempDirs } from "./testing/git.ts";
+import { isolateGit, servedOnlyThroughWrapper, spawnGit, template, tempDirs } from "./testing/git.ts";
 import { spawnAsync } from "./testing/spawn.ts";
 import { noticePath, readNotice, update } from "./update.ts";
 import { main } from "./cli.ts";
@@ -80,6 +80,19 @@ async function releaseWithDependency(remote: string, version: string) {
   await spawnGit(remote, "add", ".");
   await spawnGit(remote, "commit", "-q", "-m", version);
   await spawnGit(remote, "tag", version);
+}
+
+async function profileBehindItsRemote() {
+  const profileRemote = temp.make("profile-remote-");
+  await spawnGit(profileRemote, "init", "-q", "-b", "main");
+  writeFileSync(join(profileRemote, "hedge.json"), "{}\n");
+  await spawnGit(profileRemote, "add", ".");
+  await spawnGit(profileRemote, "commit", "-q", "-m", "start");
+  const profileDir = temp.make("profile-");
+  await spawnGit(profileDir, "clone", "-q", profileRemote, ".");
+  writeFileSync(join(profileRemote, "hedge.json"), '{"plan":"claude"}\n');
+  await spawnGit(profileRemote, "commit", "-q", "-am", "answers");
+  return { profileRemote, profileDir };
 }
 
 async function run(engineDir: string, engine: ProfileFile["engine"], profileDir = temp.make("profile-"), home = temp.make("home-")) {
@@ -470,17 +483,25 @@ describe("hedge update", () => {
 
   test("fast-forwards the profile before it applies", async () => {
     const remote = await engineRemote(["v0.1.0"]);
-    const profileRemote = temp.make("profile-remote-");
-    await spawnGit(profileRemote, "init", "-q", "-b", "main");
-    writeFileSync(join(profileRemote, "hedge.json"), "{}\n");
-    await spawnGit(profileRemote, "add", ".");
-    await spawnGit(profileRemote, "commit", "-q", "-m", "start");
-    const profileDir = temp.make("profile-");
-    await spawnGit(profileDir, "clone", "-q", profileRemote, ".");
-    writeFileSync(join(profileRemote, "hedge.json"), '{"plan":"claude"}\n');
-    await spawnGit(profileRemote, "commit", "-q", "-am", "answers");
+    const { profileDir } = await profileBehindItsRemote();
     await run(await engineCheckout(remote, "v0.1.0"), { repo: remote, ref: "v0.1.0", channel: "release" }, profileDir);
     expect(await Bun.file(join(profileDir, "hedge.json")).text()).toBe('{"plan":"claude"}\n');
+  });
+
+  test.each([
+    ["the SSH command the machine sets, such as the gitssh wrapper of a Coder devbox", "inherited"],
+    ["the SSH command the machine's Git config sets, as Hedge sets it for cron on a Coder devbox", "git-config"],
+  ] as const)("fast-forwards the profile through %s", async (_, route) => {
+    const remote = await engineRemote(["v0.1.0"]);
+    const { profileRemote, profileDir } = await profileBehindItsRemote();
+    const served = await servedOnlyThroughWrapper(profileRemote, temp.make("ssh-"), route);
+    try {
+      await spawnGit(profileDir, "remote", "set-url", "origin", served.url);
+      const result = await run(await engineCheckout(remote, "v0.1.0"), { repo: remote, ref: "v0.1.0", channel: "release" }, profileDir);
+      expect(result).toMatchObject({ code: 0, appliedProfile: '{"plan":"claude"}\n' });
+    } finally {
+      served.restore();
+    }
   });
 
   test("applies the last profile but fails when the profile does not fast-forward", async () => {

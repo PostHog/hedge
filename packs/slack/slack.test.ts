@@ -15,7 +15,7 @@ import { manifest, serve } from "./lib/slack.ts";
 import { sharedSource } from "./lib/shared.ts";
 import { slackApi } from "./lib/slack.ts";
 import { followMinutes, handleTrigger, retryPending, syncFollowed, takeTurn, triggerOf, type Started, type TriggerDeps } from "./lib/trigger.ts";
-import { startSlackStub, type Message } from "./testing.ts";
+import { startSlackGateway, startSlackStub, type Message } from "./testing.ts";
 import { remoteLauncher } from "../../src/hub/ssh.ts";
 import { main, packEnvironment } from "../../src/cli.ts";
 import { repoRoot } from "../../src/testing/cli.ts";
@@ -1058,7 +1058,7 @@ describe("hedge slack-trigger manifest, check, and launch", () => {
     expect(manifest("Nora Example").settings.socket_mode_enabled).toBe(true);
   });
 
-  test("the shared router's Slack app is a person's own app but for its name, its events over HTTP, reactions alone as user events, and user scopes that only read", async () => {
+  test("the shared router's Slack app is a person's own app but for its name, its events over HTTP, reactions alone as user events, user scopes that only read, the bot's write scopes, App Home, and interactivity", async () => {
     const child = Bun.spawn([process.execPath, join(repoRoot, "slack-router", "manifest.ts"), "https://router.example"], { stdout: "pipe", stderr: "pipe" });
     const [exit, stdout] = await Promise.all([child.exited, new Response(child.stdout).text()]);
     expect(exit).toBe(0);
@@ -1067,11 +1067,12 @@ describe("hedge slack-trigger manifest, check, and launch", () => {
     expect(scopesAsSets(JSON.parse(stdout))).toEqual(scopesAsSets({
       ...own,
       display_information: { name: "Hedge", description: "Passes your Slack reactions and mentions to your own Hedge hub." },
-      features: { bot_user: { display_name: "Hedge", always_online: false } },
-      oauth_config: { ...own.oauth_config, scopes: { ...own.oauth_config.scopes, user: ["reactions:read"] }, redirect_urls: ["https://router.example/slack/oauth/callback"] },
+      features: { bot_user: { display_name: "Hedge", always_online: false }, app_home: { home_tab_enabled: true, messages_tab_enabled: true, messages_tab_read_only_enabled: true } },
+      oauth_config: { ...own.oauth_config, scopes: { bot: ["app_mentions:read", "reactions:read", "reactions:write", "chat:write"], user: ["reactions:read"] }, redirect_urls: ["https://router.example/slack/oauth/callback"] },
       settings: {
         ...own.settings,
-        event_subscriptions: { request_url: "https://router.example/slack/events", bot_events: own.settings.event_subscriptions.bot_events, user_events: ["reaction_added"] },
+        event_subscriptions: { request_url: "https://router.example/slack/events", bot_events: [...own.settings.event_subscriptions.bot_events, "app_home_opened"], user_events: ["reaction_added"] },
+        interactivity: { is_enabled: true, request_url: "https://router.example/slack/interactions" },
         socket_mode_enabled: false,
       },
     }));
@@ -1335,6 +1336,61 @@ describe("the mention pager in the Slack trigger", () => {
     await expect(refused).rejects.toThrow("slack.sharedSource is not off, shadow, on. Set it with hedge set slack.sharedSource=off.");
     await expect(refused).rejects.not.toThrow("xoxp-pasted-by-mistake");
     expect(deps.printed.join("\n")).not.toContain("xoxp-pasted-by-mistake");
+  });
+
+  const mentionedAt = 1795513920_001;
+  async function minuteWithGateway(key: boolean, { stalled = false, at = mentionedAt + 14 * 60_000, home: reused }: { stalled?: boolean; at?: number; home?: string } = {}) {
+    const gateway = startSlackGateway();
+    const release = stalled ? gateway.hold() : () => {};
+    stops.push(gateway.stop);
+    gateway.answers.public_channel = gateway.answers.public_channel!.map((page) => page.replace("(ID: C0CHECKOUT)", "(ID: C1)"));
+    const slack = slackStub([{ user: "U0SAM", ts: "1795513920.001100", text: `<@${ownerId}> checkout is down` }]);
+    const home = reused ?? (await homeWithTokens());
+    if (key) {
+      mkdirSync(join(home, ".config/hedge"), { recursive: true });
+      writeFileSync(join(home, ".config/hedge/mcphub.client.json"), JSON.stringify({ baseUrl: "http://127.0.0.1:3317/mcphub", token: gateway.key }));
+    }
+    const stop = new AbortController();
+    let minute = () => {};
+    const toGateway = (input: string | URL | Request, init?: RequestInit) => fetch(String(input).replace("http://127.0.0.1:3317", gateway.url), init);
+    const { promise: compared, resolve } = Promise.withResolvers<void>();
+    const printed: string[] = [];
+    const print = (line: string) => void (printed.push(line), line.includes("mention pager: search shadow from") && resolve());
+    const deps = { ...commandDeps(home, { pager, slackBase: slack.base, stop: stop.signal, run: processes().run, fetch: toGateway, now: () => at, every: (work) => ((minute = work), () => {}), print }), printed };
+    const running = listen(deps);
+    await slack.connected();
+    const named = slack.method("users.info").length;
+    slack.send({ type: "message", user: "U0SAM", channel: "C1", channel_type: "channel", ts: "1795513920.001100", text: `<@${ownerId}> checkout is down` });
+    await slack.until(() => slack.acked.length === 1 && (reused !== undefined || slack.method("users.info").length > named));
+    minute();
+    await (stalled ? gateway.reached() : key ? compared : undefined);
+    stop.abort();
+    await running;
+    release();
+    return { gateway, home, printed: deps.printed };
+  }
+
+  test("with the hub's MCP gateway key, each minute's check also runs the mention search beside Socket Mode", async () => {
+    const { gateway, home } = await minuteWithGateway(true);
+    expect(gateway.searches.map((args) => [args.channel_types, args.filters])).toEqual([["public_channel", `mentions:<@${ownerId}>`], ["public_channel", `mentions:<@${ownerId}>`], ["private_channel,im,mpim", `mentions:<@${ownerId}>`]]);
+    const logged = readFileSync(pagerLog(home), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    expect(logged.map((entry) => entry.kind).sort()).toEqual(["late", "mention", "shadow"]);
+    expect(logged.find((entry) => entry.kind === "shadow")).toMatchObject({ socket: 1, missedBySearch: 0, visibilityMismatch: 0 });
+  });
+
+  test("a stalled mention search ends with the trigger, closes its gateway session, and keeps its place", async () => {
+    const { gateway, home } = await minuteWithGateway(true, { stalled: true });
+    expect(readFileSync(pagerLog(home), "utf8").trim().split("\n").map((line) => JSON.parse(line)).filter((entry) => entry.kind.startsWith("shadow"))).toEqual([expect.objectContaining({ kind: "shadow-failed", error: "The mention search through the MCP gateway failed." })]);
+    expect(gateway.openSessions()).toBe(0);
+    const restarted = await minuteWithGateway(true, { home, at: mentionedAt + 24 * 60_000 });
+    expect(restarted.gateway.searches.map((args) => Number(args.after) - Math.floor(mentionedAt / 1000 + 14 * 60))).toEqual([-900, -900, -900]);
+  }, 2000);
+
+  test("without an MCP gateway key, the pager runs on Socket Mode alone and says the search is off", async () => {
+    const { gateway, home, printed } = await minuteWithGateway(false);
+    expect(gateway.searches).toEqual([]);
+    expect(readFileSync(pagerLog(home), "utf8").trim().split("\n").map((line) => JSON.parse(line).kind).sort()).toEqual(["late", "mention"]);
+    expect(printed).toContainEqual(expect.stringMatching(/ mention pager: the mention search beside Socket Mode is off: this machine has no MCP gateway key\. Run hedge apply on this machine to pull its key from the hub\.$/));
   });
 
   test("while its workflow is off, or its settings are wrong, the trigger runs without it", async () => {

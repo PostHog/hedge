@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### A tripwire stops plain agent writes to Hedge's ledgers, also without the guards pack
+
+- The Base pack refuses an agent's shell command or file edit that plainly
+  writes the decision ledger, the saved mode reads, or the new approvals
+  ledger of outside pack sources, also when the guards pack is off. Agents
+  still read them with `cat`, `grep`, or `jq`. A call the guard cannot read
+  is refused. It is a tripwire, as ADR 0002 names it: a wildcard, a shell
+  variable, a script, or an archive can still get past it.
+- The guards pack keeps only its own rule: an agent does not change a
+  `guards.` setting.
+- Claude Code and Codex now start Hedge's `PreToolUse` hooks for file edits
+  too: `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, and Codex's
+  `apply_patch`.
+- The engine keeps the approvals ledger in
+  `~/.local/state/hedge/approved-sources.jsonl`, on the hub when the profile
+  has one. No command writes it yet.
+
 ### An agent pairs your hub with the shared Slack app
 
 - `hedge slack-trigger pair --agent` pairs the hub without a terminal. It

@@ -9,7 +9,7 @@ import hubPack from "../pack.json";
 import { handOver, hubForward } from "./links.ts";
 import { roleHome } from "./run-testing.ts";
 import { proxyOn, readBoxSettings, remoteHedge } from "./machine.ts";
-import { captureWith, type Timer } from "./coder.ts";
+import { captureWith, type Timer } from "./process.ts";
 import { appeared, boxSettings, fakeCoder, fakeMachine, ok, writeHome } from "./testing.ts";
 import { tunnelUnit } from "./tunnels.ts";
 

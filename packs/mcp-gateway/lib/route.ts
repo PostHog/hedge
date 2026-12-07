@@ -2,16 +2,17 @@ import { gatewayGroup, type Fetch } from "./client.ts";
 
 const protocolVersion = "2025-06-18";
 
-export type RouteReach = { gateway: { url: string; credential: string }; fetch: Fetch };
+export type RouteReach = { gateway: { url: string; credential: string }; fetch: Fetch; signal?: AbortSignal };
 export type RouteAnswer = { text: string; structured?: unknown };
 export type Route = { call(tool: string, args: Record<string, unknown>): Promise<RouteAnswer>; close(): Promise<void> };
 
-export async function openRoute({ gateway, fetch }: RouteReach, route: string, client: string): Promise<Route> {
+export async function openRoute({ gateway, fetch, signal }: RouteReach, route: string, client: string): Promise<Route> {
   const endpoint = `${gateway.url}/mcphub/mcp/${gatewayGroup}`;
   const base = { authorization: `Bearer ${gateway.credential}`, accept: "application/json, text/event-stream" };
   let session: Record<string, string> = {};
-  const send = async (method: string, body?: Record<string, unknown>) => {
-    const init = { method, headers: { ...base, ...session, ...(body && { "content-type": "application/json" }) }, ...(body && { body: JSON.stringify({ jsonrpc: "2.0", ...body }) }), signal: AbortSignal.timeout(120_000) };
+  const working = () => AbortSignal.any([AbortSignal.timeout(120_000), ...(signal ? [signal] : [])]);
+  const send = async (method: string, body?: Record<string, unknown>, within = working()) => {
+    const init = { method, headers: { ...base, ...session, ...(body && { "content-type": "application/json" }) }, ...(body && { body: JSON.stringify({ jsonrpc: "2.0", ...body }) }), signal: within };
     const response = await fetch(endpoint, init)
       .catch((error: Error) => { throw new Error(`Cannot reach the MCP gateway at ${gateway.url}: ${error.message}. On the hub, run: hedge mcp-gateway doctor`); });
     if (response.status === 401 || response.status === 403) throw new Error("The MCP gateway refused the hub's key. Run hedge apply on the hub.");
@@ -21,9 +22,8 @@ export async function openRoute({ gateway, fetch }: RouteReach, route: string, c
   const opened = await send("POST", { id: 0, method: "initialize", params: { protocolVersion, capabilities: {}, clientInfo: { name: client, version: "1" } } });
   const id = opened.headers.get("mcp-session-id");
   session = { ...(id && { "mcp-session-id": id }), "mcp-protocol-version": protocolVersion };
-  await opened.text();
-  const close = async () => void (id && (await send("DELETE").then((response) => response.text(), () => undefined)));
-  await send("POST", { method: "notifications/initialized" }).then((response) => response.text()).catch(async (error) => {
+  const close = async () => void (id && (await send("DELETE", undefined, AbortSignal.timeout(5_000)).then((response) => response.text()).catch(() => undefined)));
+  await opened.text().then(() => send("POST", { method: "notifications/initialized" })).then((response) => response.text()).catch(async (error) => {
     await close();
     throw error;
   });
