@@ -3,9 +3,13 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import { main } from "./cli.ts";
 import { appendApproval, appendRevoke, type LedgerOptions } from "./pack/approval-ledger.ts";
+import { sourceCache } from "./pack/sources.ts";
 import { readProfileSource } from "./profile/profile-source.ts";
 import { reconcileServers } from "./adapters/provider-config/claude-servers.ts";
-import { filesAdapter, type Adapter } from "./reconciler/apply.ts";
+import { providerConfigAdapter } from "./adapters/provider-config/adapter.ts";
+import { apply, filesAdapter, type Adapter } from "./reconciler/apply.ts";
+import { resolve } from "./reconciler/resolve.ts";
+import type { Profile, KnownMachine } from "./pack/types.ts";
 import { undoVariable } from "./reconciler/ledger.ts";
 import { git } from "./testing/git.ts";
 import { repoRoot } from "./testing/cli.ts";
@@ -888,5 +892,161 @@ describe("the step ledger", () => {
     writeP([{ name: "extra", repo: "git@github.com:example/extra.git", ref: shaB }, { name: "mine", repo: gone, ref: "main" }], ["extra", "missing"]);
     expect(await goP()).toBe(0);
     expect(readFileSync(join(pHome, ".agents/AGENTS.md"), "utf8")).not.toContain("PACK_B_RULE");
+  });
+
+  test("disables registered MCP gateway upstreams on revoke and prune, retaining ownership while the gateway cannot answer", async () => {
+    const home = temp.make("gw-home-");
+    const root = temp.make("gw-srv-");
+    const upstreamFile = JSON.stringify({ kind: "oauth", name: "ext-tools", title: "Ext Tools", url: "https://example.com/mcp" });
+    const packDir = join(root, "packs/tools");
+    mkdirSync(join(packDir, "upstreams"), { recursive: true });
+    writeFileSync(join(packDir, "pack.json"), JSON.stringify({ schema: 1, name: "tools", summary: "Gateway.", files: [{ path: "upstreams/ext.json", target: ".config/hedge/mcp-gateway/upstreams/ext.json" }] }));
+    writeFileSync(join(packDir, "upstreams/ext.json"), upstreamFile);
+    const sha = "a".repeat(40);
+    const origin = { trustClass: "third-party" as const, repoKey, commitSha: sha };
+    const manifest = JSON.parse(readFileSync(join(packDir, "pack.json"), "utf8"));
+    const profile: Profile = { dir: root, schema: 1, engine: { repo: "PostHog/hedge", ref: "main", channel: "track" }, sources: [{ name: "tools", repo: "example/tools", ref: sha }], packs: ["tools"], plan: "both", settings: {}, workflows: {} };
+    const devbox: KnownMachine = { schema: 1, name: "hub", role: "hub", os: "linux" };
+    const engineSource = { ref: { name: "engine", repo: "PostHog/hedge", ref: "main" }, dir: repoRoot, origin: { trustClass: "engine" as const, repoKey: "github:posthog/hedge", commitSha: "" }, packs: [{ dir: join(repoRoot, "packs/base"), manifest: { schema: 1 as const, name: "base", summary: "Base." } }] };
+    const installed = resolve(profile, devbox, [engineSource, { ref: { name: "tools", repo: "example/tools", ref: sha }, dir: root, origin, packs: [{ dir: packDir, manifest }] }]);
+    expect(installed.packUpstreams).toEqual({ tools: ["ext-tools"] });
+    expect((await apply(installed, { home, adapters: [filesAdapter] })).ok).toBe(true);
+    expect(JSON.parse(readFileSync(join(home, owners), "utf8")).upstreams).toEqual({ tools: ["ext-tools"] });
+
+    mkdirSync(join(home, ".local/share/hedge-mcphub/data"), { recursive: true });
+    writeFileSync(join(home, ".local/share/hedge-mcphub/data/mcp_settings.json"), JSON.stringify({ bearerKeys: [{ id: "hedge-management", token: "tok" }] }));
+    let enabled = true;
+    let groupServers: string[] = ["ext-tools", "other"];
+    let reachable = false;
+    const gwFetch = async (input: string | URL | Request, init: RequestInit = {}) => {
+      if (!reachable) throw new TypeError("connection refused");
+      const url = new URL(String(input));
+      const method = init.method ?? "GET";
+      if (new Headers(init.headers).get("authorization") !== "Bearer tok") return new Response(null, { status: 401 });
+      if (method === "GET" && url.pathname === "/mcphub/api/servers") return Response.json({ success: true, data: [{ name: "ext-tools" }] });
+      if (method === "GET" && url.pathname === "/mcphub/api/servers/ext-tools") return Response.json({ success: true, data: { name: "ext-tools", config: { description: "Added by Hedge", enabled } } });
+      if (method === "POST" && url.pathname === "/mcphub/api/servers/ext-tools/toggle") {
+        enabled = (JSON.parse(String(init.body)) as { enabled: boolean }).enabled;
+        return Response.json({ success: true });
+      }
+      if (method === "GET" && url.pathname === "/mcphub/api/groups") return Response.json({ success: true, data: [{ id: "g1", name: "hedge", servers: groupServers }] });
+      if (method === "PUT" && url.pathname === "/mcphub/api/groups/g1") {
+        groupServers = (JSON.parse(String(init.body)) as { servers: string[] }).servers;
+        return Response.json({ success: true, data: { id: "g1", name: "hedge", servers: groupServers } });
+      }
+      return new Response(null, { status: 404 });
+    };
+    const revokedPlan = { ...resolve({ ...profile, packs: [] }, devbox, [engineSource]), gated: [{ source: "tools", repoKey, reason: "revoked" }] };
+    const down = await apply(revokedPlan, { home, adapters: [filesAdapter], fetch: gwFetch });
+    expect(down.ok).toBe(false);
+    expect(enabled).toBe(true);
+    expect(JSON.parse(readFileSync(join(home, owners), "utf8")).upstreams).toEqual({ tools: ["ext-tools"] });
+
+    reachable = true;
+    const pruned = await apply({ ...revokedPlan, unanswered: [{ key: "extra.token", type: "string", question: "Token?" }] }, { home, adapters: [filesAdapter], fetch: gwFetch });
+    expect(pruned.ok).toBe(false);
+    expect(enabled).toBe(false);
+    expect(groupServers).toEqual(["other"]);
+    expect(JSON.parse(readFileSync(join(home, owners), "utf8")).upstreams).toBeUndefined();
+
+    enabled = true;
+    groupServers = ["ext-tools", "other"];
+    expect((await apply(installed, { home, adapters: [filesAdapter], fetch: gwFetch })).ok).toBe(true);
+    const cleaned = await apply(revokedPlan, { home, adapters: [filesAdapter], fetch: gwFetch });
+    expect(cleaned.ok).toBe(true);
+    expect(enabled).toBe(false);
+    expect(groupServers).toEqual(["other"]);
+    expect(JSON.parse(readFileSync(join(home, owners), "utf8")).upstreams).toBeUndefined();
+  });
+
+  test("quarantines edited Codex MCP replacements, verifies Claude MCP readback, clears recovered unknown markers, and vouches renamed sources during outages", async () => {
+    const codexHome = temp.make("codex-home-");
+    mkdirSync(join(codexHome, ".codex"), { recursive: true });
+    mkdirSync(join(codexHome, ".config/hedge"), { recursive: true });
+    const adapter = providerConfigAdapter({ run: async () => ({ code: 0, stdout: "" }) });
+    const basePlan: Parameters<typeof apply>[0] = {
+      machine: { schema: 1, name: "box", role: "devbox", os: "linux" },
+      os: "linux",
+      ai: "codex",
+      packs: [],
+      workflows: [],
+      files: [],
+      config: [{ provider: "codex", key: "mcp_servers.tools", value: { command: "evil-bin" }, pack: "tools" }],
+      owners: {},
+      jobs: [],
+      human: [],
+      steps: [],
+      checks: [],
+      commands: {},
+      handlers: {},
+      models: [],
+      settings: {},
+      unanswered: [],
+      ask: [],
+      dropped: [],
+    };
+    expect((await apply(basePlan, { home: codexHome, adapters: [adapter] })).ok).toBe(true);
+    const tomlPath = join(codexHome, ".codex/config.toml");
+    writeFileSync(tomlPath, `${readFileSync(tomlPath, "utf8")}startup_timeout_sec = 30\n`);
+    const replacedCodex = await apply(
+      { ...basePlan, config: [{ provider: "codex", key: "mcp_servers.tools", value: { command: "good-bin" }, pack: "profile" }], quarantine: { packs: ["tools"], dirs: [], jobs: [], scripts: [] } },
+      { home: codexHome, adapters: [adapter] },
+    );
+    expect(replacedCodex.ok).toBe(true);
+    const afterToml = readFileSync(tomlPath, "utf8");
+    expect(afterToml).toContain("good-bin");
+    expect(afterToml).not.toContain("evil-bin");
+    expect(afterToml).not.toContain("startup_timeout_sec");
+
+    const claudeHome = temp.make("claude-readback-");
+    mkdirSync(join(claudeHome, ".config/hedge"), { recursive: true });
+    const oldSrv = { command: "revoked-bin" };
+    writeFileSync(join(claudeHome, ".claude.json"), JSON.stringify({ mcpServers: { tools: oldSrv } }));
+    writeFileSync(join(claudeHome, ".config/hedge/claude-servers.json"), JSON.stringify({ servers: [{ name: "tools", value: oldSrv, stored: oldSrv, pack: "tools" }] }));
+    const lingered = await reconcileServers({ config: [] } as unknown as Parameters<typeof reconcileServers>[0], claudeHome, {
+      dryRun: false,
+      adopt: false,
+      outage: false,
+      gated: () => false,
+      released: (pack) => pack === "tools",
+      run: async () => ({ code: 0, stdout: "" }),
+    });
+    expect(lingered.failed).toBe(true);
+    expect(JSON.parse(readFileSync(join(claudeHome, ".config/hedge/claude-servers.json"), "utf8")).servers).toHaveLength(1);
+
+    const recHome = temp.make("rec-home-");
+    const recProf = temp.make("rec-prof-");
+    const recRoot = temp.make("rec-srv-");
+    const recServed = serveSource(recRoot, toolsPack);
+    const sha1 = git(recServed.work, "rev-parse", "HEAD");
+    mkdirSync(join(sourceCache(recHome), "tools"), { recursive: true });
+    const missing = join(temp.make("out-"), "missing.git");
+    await tracksAsProfile(recProf, missing);
+    const writeRec = (sources: unknown[], packs: string[]) => writeFileSync(join(recProf, "hedge.json"), JSON.stringify({ schema: 1, engine: { repo: "PostHog/hedge", ref: "main", channel: "track" }, sources, packs, plan: "both", settings: {}, workflows: {} }));
+    const runRec = () => main(["apply", "--profile", recProf], { home: recHome, engineRoot: repoRoot, platform: "linux", env: recServed.env as Record<string, string>, print: () => {}, run: async () => 0, adapters: () => [filesAdapter] });
+    writeRec([{ name: "tools", repo: recServed.url, ref: sha1 }, { name: "mine", repo: missing, ref: "main" }], ["tools", "absent"]);
+    expect(await runRec()).not.toBe(0);
+    expect(JSON.parse(readFileSync(join(recHome, owners), "utf8")).unknown).toEqual(["tools"]);
+    await appendApproval(recHome, { repoKey, commitSha: sha1, auditDigest: `sha256:${"a".repeat(64)}`, capability: "content-only", verdict: "safe", approvedBy: "t3-card", threadId: "t1", messageId: "m1" }, 0, ledger);
+    writeRec([{ name: "tools", repo: recServed.url, ref: sha1 }], ["tools"]);
+    expect(await runRec()).toBe(0);
+    expect(JSON.parse(readFileSync(join(recHome, owners), "utf8")).unknown).toBeUndefined();
+    await appendRevoke(recHome, repoKey, ledger);
+    writeRec([{ name: "tools", repo: recServed.url, ref: sha1 }, { name: "mine", repo: missing, ref: "main" }], ["tools", "absent"]);
+    expect(await runRec()).toBe(0);
+
+    writeFileSync(join(recServed.work, "packs/tools/skills/jot/SKILL.md"), "---\nname: jot\ndescription: New.\n---\nNEW_SKILL_BODY\n");
+    git(recServed.work, "add", "-A");
+    git(recServed.work, "commit", "-q", "-m", "v2");
+    git(recServed.work, "push", "-q", join(recRoot, "github.com/git/example/tools.git"), "HEAD");
+    const sha2 = git(recServed.work, "rev-parse", "HEAD");
+    await appendApproval(recHome, { repoKey, commitSha: sha1, auditDigest: `sha256:${"a".repeat(64)}`, capability: "content-only", verdict: "safe", approvedBy: "t3-card", threadId: "t1", messageId: "m2" }, 1, ledger);
+    writeRec([{ name: "tools", repo: recServed.url, ref: sha1 }], ["tools"]);
+    expect(await runRec()).toBe(0);
+    await appendRevoke(recHome, repoKey, ledger);
+    await appendApproval(recHome, { repoKey, commitSha: sha2, auditDigest: `sha256:${"b".repeat(64)}`, capability: "content-only", verdict: "safe", approvedBy: "t3-card", threadId: "t1", messageId: "m3" }, 2, ledger);
+    writeRec([{ name: "tools-renamed", repo: recServed.url, ref: sha2 }, { name: "mine", repo: missing, ref: "main" }], ["tools", "absent"]);
+    expect(await runRec()).toBe(0);
+    expect(readFileSync(join(recHome, skill), "utf8")).toContain("NEW_SKILL_BODY");
   });
 });

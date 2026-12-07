@@ -340,13 +340,33 @@ describe("the Base ledger guard on file edits", () => {
     expect(await refusalOf(bash(`env -C ~/.config/hedge/packs sh -c 'cp "$HOME/replacement.json" ../machine.json'`), "claude", home)).toContain("Hedge blocked this command");
     expect(await refusalOf(bash(`cd ~/.config/hedge/packs/example && for i in 1 2; do cd ..; done; cp "$HOME/replacement.json" machine.json`), "claude", home)).toContain("Hedge blocked this command");
     expect(await refusalOf(bash(`cd a && cd b && cd c && cd d && cd e && cd f && pwd`), "claude", home)).toBeUndefined();
+    expect(await refusalOf(bash(`for d in a b; do cd "$d" && cd ..; done`), "claude", home)).toBeUndefined();
     expect(await refusalOf(bash(`rm -rf ~/*`), "claude", home)).toBeUndefined();
     expect(await refusalOf(bash(`shopt -s dotglob && rm -rf ~/*`), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`bash -O dotglob -c 'rm -rf ~/*'`), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`shopt -s nocaseglob; cp replacement.json "$HOME"/.config/hedge/MACHINE.jso[n]`), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`bash -O nocaseglob -c 'cp replacement.json "$HOME"/.config/hedge/MACHINE.jso[n]'`), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`cp replacement.json "$HOME"/.config/hedge/[l-"o"]achine.json`), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`cp replacement.json "$HOME"/.config/hedge/[l"-"o]achine.json`), "claude", home)).toBeUndefined();
+    const alias = join(home, "alias");
+    symlinkSync(home, alias);
+    expect(await refusalOf(bash(`cp replacement.json "$HOME/alias"/.config/hedge/machine.jso[n]`), "claude", home)).toContain("Hedge blocked this command");
+    const packsDir = join(home, ".config/hedge/packs");
+    mkdirSync(packsDir, { recursive: true });
+    symlinkSync(packsDir, join(home, "packs-link"));
+    expect(await refusalOf(bash(`cp replacement.json "$HOME/packs-link"/../machine.jso[n]`), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`cd "$HOME/missing"; cd ../.. && cp "$HOME/replacement.json" hedge/machine.json`, packsDir), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`cd "$HOME/.config/hedge/packs" || cd "$HOME/project" || true; cp "$HOME/replacement.json" ../machine.json`, home), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`pushd "$HOME/.config" && pushd "$HOME/project" && popd && cp "$HOME/replacement.json" hedge/machine.json`, home), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`cd "$HOME/.config" && cd /tmp && cd - && cp "$HOME/replacement.json" hedge/machine.json`, home), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`for i in 1 2; do cd ..; done; pwd`, "/"), "claude", home)).toBeUndefined();
     const started = performance.now();
     const evilGlob = `${home}/.config/hedge/${"a*".repeat(40)}b`;
     expect(await refusalOf(bash(`cp x ${evilGlob}`), "claude", home)).toBeUndefined();
     expect(await refusalOf(bash(`rm -f ~/.local/state/hedge/approved-sources.*a*a*a*a*a*a*a*aZ`), "claude", home)).toBeUndefined();
-    expect(performance.now() - started).toBeLessThan(200);
+    expect(await refusalOf(bash(`printf '%s' ${"[".repeat(32000)}`), "claude", home)).toBeUndefined();
+    expect(await refusalOf(bash(`cp x ${home}/.config/hedge/machine.jso[n] ${"[".repeat(500)}/ok`), "claude", home)).toContain("Hedge blocked this command");
+    expect(performance.now() - started).toBeLessThan(500);
   });
 
   test("refuses an edit through a link, a relative path, or a linked state folder", async () => {

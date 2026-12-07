@@ -110,15 +110,18 @@ function cacheDir(ref: SourceRef, cacheRoot: string): string | { error: string }
 
 const cacheLock = (cacheRoot: string, name: string) => join(cacheRoot, `${name}.lock`);
 
+const maxShownEdits = 20;
+
 async function localEdits(dir: string) {
   if (!existsSync(join(dir, ".git"))) return [];
-  const status = await git(dir, "-c", "core.fileMode=true", "status", "--porcelain", "--untracked-files=all", "--ignored");
+  const status = await git(dir, "-c", "core.fileMode=true", "status", "--porcelain", "--untracked-files=normal", "--ignored");
   if (!status.ok) return [`an unreadable status (${status.stderr})`];
   return status.stdout ? status.stdout.split("\n").map((line) => line.trim().replace(/^\S+\s+/, "")) : [];
 }
 
 function editsReason(ref: SourceRef, dir: string, edits: string[]) {
-  return `${dir} holds changes that no commit of ${ref.name} has: ${edits.join(", ")}. Hedge loads no pack source with local changes. Commit and push them, or discard them there, then run hedge apply`;
+  const shown = edits.length > maxShownEdits ? `${edits.slice(0, maxShownEdits).join(", ")}, and ${edits.length - maxShownEdits} more` : edits.join(", ");
+  return `${dir} holds changes that no commit of ${ref.name} has: ${shown}. Hedge loads no pack source with local changes. Commit and push them, or discard them there, then run hedge apply`;
 }
 
 async function loadClean(ref: SourceRef, dir: string, limitMs: number) {

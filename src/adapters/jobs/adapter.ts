@@ -212,14 +212,15 @@ async function reconcileLaunchd(jobs: Array<Owned<PackJob>>, scripts: Scripts, {
     const content = plist(job.id, inside(home, script.target), isTimed(job) ? launchdTimer(job.schedule) : "always", inside(home, logTarget(job.id)));
     const current = await readFile(file, "utf8").catch(() => undefined);
     if (await foreign(name, job.id, current, content, job.pack)) continue;
-    const reload = current !== content || (await state(label)) !== "loaded" || (isService(job) && stale(script));
+    const loadedState = await state(label);
+    const reload = current !== content || loadedState !== "loaded" || (isService(job) && stale(script));
     if (!dryRun && current === content && (await written(job.id)) !== content) await keepCopy(job.id, content);
     if (!reload && !stale(script)) continue;
     if (dryRun) {
       result.findings.push(needs(job, current === undefined ? "added" : current === content && !stale(script) ? "loaded" : "updated"));
       continue;
     }
-    if (reload && current !== undefined && !(await stop(job, label))) continue;
+    if (reload && (current !== undefined || loadedState !== "absent") && !(await stop(job, label))) continue;
     await writeLaunchers(home, stale(script) ? [script] : [], result);
     if (!reload) continue;
     await mkdir(agents, { recursive: true });
@@ -448,10 +449,11 @@ async function reconcileTasks(plan: Plan, client: T3Tasks | undefined, { home, d
     result.actions.push({ target: `t3 task ${wanted.id}`, operation: current ? "replace" : "create" });
   }
   for (const task of existing) {
-    if (!task.id.startsWith(taskPrefix) || !task.enabled || jobs.some((job) => `${taskPrefix}${job.id}` === task.id)) continue;
-    const successor = jobs.find((job) => job.id.startsWith(`${task.id.slice(taskPrefix.length)}:`) && job.task!.project === task.project);
+    if (!task.id.startsWith(taskPrefix) || !task.enabled) continue;
     const id = task.id.slice(taskPrefix.length);
     const isQuarantined = quarantinedIds.has(id);
+    if (placed.has(id) || (!isQuarantined && jobs.some((job) => job.id === id))) continue;
+    const successor = jobs.find((job) => job.id.startsWith(`${id}:`) && job.task!.project === task.project);
     if (!isQuarantined && !successor && !id.includes(":") && jobs.some((job) => job.id.startsWith(`${id}:`) && !placed.has(job.id))) continue;
     if (!isQuarantined && !id.includes(":") && !jobs.some((job) => job.id.startsWith(`${id}:`) && placed.has(job.id)) && plan.dropped.some((item) => item.shown && (item.item === `job ${id}` || item.item.startsWith(`job ${id}:`)))) {
       result.findings.push({ id: `task:${id}`, pack: "engine", say: `Hedge keeps the ${id} task on, because no entry task replaces it: fix the entry that hedge apply leaves out.` });

@@ -9,6 +9,7 @@ import { engineCommand } from "./engine-command.ts";
 import { changeLedger, currentNames, ledgerKey, readLedger, renameLedger, undoVariable, type Ledger, type LedgerStep } from "./ledger.ts";
 import { hublessReason, listedPack } from "./resolve.ts";
 import { nextOwners, ownerKey, pruneOnly, quarantinedTargets, quarantineOf, readOwners, releasedOwners, sameDestination, saveOwners, type JobRunner, type Owner } from "./quarantine.ts";
+import { collectDeclaredUpstreams, disableQuarantinedUpstreams } from "./gateway-upstreams.ts";
 import type { Vouch } from "../pack/source-gate.ts";
 import { wholeRoutes } from "../adapters/provider-config/proxy-route.ts";
 import { withLegacyNames } from "../legacy.ts";
@@ -96,7 +97,8 @@ function claimFindings(claimed: Action[]): Finding[] {
   }));
 }
 
-type ApplyOptions = { home: string; dryRun?: boolean; adopt?: string[]; adoptFrom?: string[]; skip?: string[]; adapters?: Adapter[]; run?: Runner; issue?: Issuer; progress?: (line: string) => void; vouch?: Vouch };
+type FetchFn = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
+type ApplyOptions = { home: string; dryRun?: boolean; adopt?: string[]; adoptFrom?: string[]; skip?: string[]; adapters?: Adapter[]; run?: Runner; issue?: Issuer; progress?: (line: string) => void; vouch?: Vouch; fetch?: FetchFn };
 type Checked = Array<[Owned<PackCheck>, number]>;
 
 /** Skipped steps, named pack/id, wait for a later apply: this run neither runs nor undoes them. */
@@ -121,12 +123,56 @@ async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: 
   };
   let lingering = false;
   let unconfirmed = false;
+  let gatewaysDone = false;
+  let gatewayFailed = false;
   const unreachedRunners = new Set<JobRunner>();
+  const disableGateways = async () => {
+    if (!plan.quarantine) return false;
+    if (gatewaysDone) return gatewayFailed;
+    gatewaysDone = true;
+    const targets = await quarantinedTargets(options.home, filesGroup, plan.quarantine);
+    const declared = await collectDeclaredUpstreams(options.home, targets);
+    const names = [...new Set([...(plan.quarantine.upstreams ?? []), ...declared.names])];
+    const outcome = await disableQuarantinedUpstreams(options.home, names, declared.unreadable, { dryRun: context.dryRun, ...(options.fetch ? { fetch: options.fetch } : {}) });
+    report.actions.push(...outcome.actions);
+    report.findings.push(...outcome.findings);
+    if (outcome.failed) {
+      gatewayFailed = true;
+      lingering = true;
+      report.ok = false;
+    }
+    return gatewayFailed;
+  };
+  const reportHeldLedger = async (ledger: Ledger, seenSteps: ReadonlySet<string> = new Set(), seenHuman: ReadonlySet<string> = new Set()) => {
+    if (!options.vouch) return;
+    const heldSet = new Set(plan.quarantine?.packs ?? []);
+    const gatedRepos = new Set((plan.gated ?? []).map((source) => source.repoKey));
+    const matchesHeld = (row: { pack: string; origin?: SourceOrigin }) =>
+      heldSet.has(row.pack) || (row.origin?.trustClass === "third-party" && gatedRepos.has(row.origin.repoKey));
+    for (const step of ledger.steps) {
+      if (!matchesHeld(step) || seenSteps.has(ledgerKey(step))) continue;
+      const unvouched = await provenance(step, options.vouch);
+      if (unvouched) {
+        report.ok = false;
+        report.findings.push(unvouched);
+      }
+    }
+    for (const step of ledger.human) {
+      if (!matchesHeld(step) || seenHuman.has(ledgerKey(step))) continue;
+      const unvouched = await provenance(step, options.vouch);
+      if (unvouched) {
+        report.ok = false;
+        report.findings.push(unvouched);
+      }
+    }
+  };
   const prune = async () => {
     if (!plan.quarantine) return;
     unrecorded();
+    await reportHeldLedger(currentNames(await readLedger(options.home), packOf(plan)));
     const pruned = pruneOnly(plan, plan.quarantine);
     const failed: string[] = [];
+    if (await disableGateways()) failed.push("mcp-gateway");
     for (const adapter of adapters.filter((each) => pruning.includes(each.name))) {
       const result: AdapterResult = await adapter.apply(pruned, { ...context, adopt: [], adoptFrom: [] }).catch((error: unknown) => ({
         actions: [],
@@ -153,8 +199,18 @@ async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: 
           if (!pack.available || !pack.origin) continue;
           const targets = (given.packComposite[pack.name] ?? []).filter((target) => writtenComposite.has(target));
           if (!targets.length) continue;
-          if (!released.packs[pack.name]) {
-            const destination = given.thirdPartySources?.find((source) => source.source === pack.source)?.destination;
+          const destination = given.thirdPartySources?.find((source) => source.source === pack.source)?.destination;
+          const prevOwner = released.packs[pack.name];
+          if (!prevOwner) {
+            released.packs[pack.name] = { source: pack.source, ...pack.origin, ...(destination ? { destination } : {}) };
+          } else if (prevOwner.repoKey !== pack.origin.repoKey || prevOwner.commitSha !== pack.origin.commitSha) {
+            if (prevOwner.trustClass === "third-party") {
+              const prior = released.retired ?? [];
+              const entry = { ...prevOwner, pack: pack.name };
+              if (!prior.some((item) => item.source === entry.source && item.pack === entry.pack && ownerKey(item) === ownerKey(entry))) {
+                released.retired = [...prior, entry];
+              }
+            }
             released.packs[pack.name] = { source: pack.source, ...pack.origin, ...(destination ? { destination } : {}) };
           }
           const prev = released.composite?.[pack.name] ?? [];
@@ -177,6 +233,7 @@ async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: 
     await prune();
     return { report, checks: [] };
   }
+  await disableGateways();
   const run = viaEngine(plan, options.run ?? spawnRunner(options.home, plan.machine.profileDir));
   const node = plan.onHub || plan.pullsFromHub ? plan.machine.name : undefined;
   const issue = !context.dryRun && node && options.issue ? (ready: CatalogEntry[]) => options.issue!(ready, node) : undefined;
@@ -210,6 +267,7 @@ async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: 
       report.findings.push(...result.findings);
       if (result.failed || result.blocked || result.lingering) report.ok = false;
       if (result.lingering) lingering = true;
+      if (result.unconfirmed) unconfirmed = true;
     }
     await runChecks(plan.checks.filter((check) => check.todo && !gates.includes(check)));
     return { report, checks };
@@ -316,27 +374,7 @@ async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: 
     if (!heldCodes.includes(await run(step.probe, { [undoVariable]: ledgerKey(step) }))) await changeLedger(options.home, "human", ledgerKey(step));
   }
   await undo(items.filter((item) => item.cause !== "pack"));
-  if (plan.quarantine?.packs.length && options.vouch) {
-    const heldSet = new Set(plan.quarantine.packs);
-    const seenSteps = new Set(items.map((item) => ledgerKey(item.step)));
-    for (const step of before.steps) {
-      if (!heldSet.has(step.pack) || seenSteps.has(ledgerKey(step))) continue;
-      const unvouched = await provenance(step, options.vouch);
-      if (unvouched) {
-        report.ok = false;
-        report.findings.push(unvouched);
-      }
-    }
-    const seenHuman = new Set(leftHuman(plan, before).map(ledgerKey));
-    for (const step of before.human) {
-      if (!heldSet.has(step.pack) || seenHuman.has(ledgerKey(step))) continue;
-      const unvouched = await provenance(step, options.vouch);
-      if (unvouched) {
-        report.ok = false;
-        report.findings.push(unvouched);
-      }
-    }
-  }
+  await reportHeldLedger(before, new Set(items.map((item) => ledgerKey(item.step))), new Set(leftHuman(plan, before).map(ledgerKey)));
   if (plan.quarantine && unreachable(plan).length) unrecorded();
   const done = await configure();
   if (!context.dryRun) {
@@ -356,14 +394,14 @@ async function revokedOwners(plan: Plan, owners: Awaited<ReturnType<typeof readO
   const entries = new Map<string, RevokedOwner>();
   if (!vouch || !owners) return { keys, entries: [] };
   const active = new Set((plan.thirdPartySources ?? []).map((item) => ownerKey(item.origin)));
-  const retained = (owner: Owner) =>
+  const retained = (owner: Owner, packName?: string) =>
     (plan.unreachable ?? []).some((source) => sameDestination(owner, source)) ||
-    (plan.thirdPartySources ?? []).some((source) => source.source === owner.source) ||
-    plan.packs.some((pack) => pack.available && pack.origin?.trustClass === "third-party" && pack.source === owner.source);
+    (plan.thirdPartySources ?? []).some((source) => source.source === owner.source || source.origin.repoKey === owner.repoKey) ||
+    plan.packs.some((pack) => pack.available && (pack.name === packName || (pack.origin?.trustClass === "third-party" && (pack.source === owner.source || pack.origin.repoKey === owner.repoKey))));
   const checked = new Map<string, { ok: true } | { ok: false; reason: string }>();
-  const inspect = async (owner: Owner, retired: boolean) => {
+  const inspect = async (owner: Owner, retired: boolean, packName?: string) => {
     if (owner.trustClass !== "third-party") return;
-    if (!retired && !retained(owner)) return;
+    if (!retired && !retained(owner, packName)) return;
     const key = ownerKey(owner);
     if (active.has(key)) return;
     let verdict = checked.get(key);
@@ -376,8 +414,9 @@ async function revokedOwners(plan: Plan, owners: Awaited<ReturnType<typeof readO
     const id = `${owner.source}\0${key}`;
     if (!entries.has(id)) entries.set(id, { key, source: owner.source, commitSha: owner.commitSha, reason: verdict.reason, ...(retired ? { retired: true } : {}) });
   };
-  for (const owner of [...Object.values(owners.packs), ...Object.values(owners.sources ?? {})]) await inspect(owner, false);
-  for (const owner of owners.retired ?? []) await inspect(owner, true);
+  for (const [name, owner] of Object.entries(owners.packs)) await inspect(owner, false, name);
+  for (const owner of Object.values(owners.sources ?? {})) await inspect(owner, false);
+  for (const owner of owners.retired ?? []) await inspect(owner, true, owner.pack);
   return { keys, entries: [...entries.values()] };
 }
 

@@ -1,5 +1,6 @@
 import { type Stats, existsSync, readdirSync, readFileSync, lstatSync, realpathSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, normalize, relative, resolve as resolvePath, sep } from "node:path";
+import { isUpstreamDeclaration, upstreamNameFromText } from "./gateway-upstreams.ts";
 import type {
   AiPlan,
   AvailableSource,
@@ -127,12 +128,21 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
 
   plan.catalog = serviceCatalog(order, profile, activeIds(settledWorkflows(profile, { ...machine, role: "hub" }, order, names, byOldName, ownerListed)), byOldName, hubSystem(profile, machine));
   const packFiles: DesiredFile[] = [];
+  const packUpstreams: Record<string, string[]> = {};
   const unfit: Plan["config"] = [];
   for (const { manifest, dir, source } of order) {
     const pack = manifest.name;
     const outside = source.origin?.trustClass === "third-party";
     const allowed = (allows: boolean, label: string) => allows || !plan.dropped.push({ pack, item: label, reason: "a third-party pack may not write there", shown: true });
-    for (const entry of manifest.files ?? []) if (fits(pack, entry, `file ${entry.target}`) && (!outside || allowed(isAllowedThirdPartyTarget(pack, entry.target), `file ${entry.target}`))) packFiles.push({ target: entry.target, source: within(dir, entry.path, pack) });
+    for (const entry of manifest.files ?? []) {
+      if (!fits(pack, entry, `file ${entry.target}`) || (outside && !allowed(isAllowedThirdPartyTarget(pack, entry.target), `file ${entry.target}`))) continue;
+      const fileSource = within(dir, entry.path, pack);
+      packFiles.push({ target: entry.target, source: fileSource });
+      if (outside && isUpstreamDeclaration(entry.target) && existsSync(fileSource)) {
+        const upstream = upstreamNameFromText(readFileSync(fileSource, "utf8"));
+        if (upstream) packUpstreams[pack] = [...new Set([...(packUpstreams[pack] ?? []), upstream])].sort();
+      }
+    }
     const rules = (manifest.codexRules ?? []).filter((entry) => fits(pack, { ...entry, plans: entry.plans ?? codexPlans }, `codex rules ${entry.path}`));
     if (rules.length) packFiles.push({ target: `.codex/rules/hedge-${pack}.rules`, content: rules.map((entry) => readFileSync(within(dir, entry.path, pack), "utf8").replace(/\n?$/, "\n")).join("") });
     for (const job of manifest.jobs ?? []) if (fits(pack, job, `job ${job.id}`)) plan.jobs.push({ ...job, pack });
@@ -198,6 +208,7 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
   if (plan.thirdPartySources?.length) {
     const composite = compositeOwners(whole, order, settings, active);
     if (Object.keys(composite).length) plan.packComposite = composite;
+    if (Object.keys(packUpstreams).length) plan.packUpstreams = packUpstreams;
   }
   plan.files = checkTargets([...otherFiles, ...skillFiles(whole, profile, sources, plan, new Set(otherFiles.map((item) => item.target)))]);
   plan.commands = packCommands(order, plan.dropped);

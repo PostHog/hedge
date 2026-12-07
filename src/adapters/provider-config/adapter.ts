@@ -132,6 +132,12 @@ function merge(target: Target, text: string | undefined, previous: Field[], want
   const routeOnDisk = (route?.fields ?? []).filter((item) => same(get(current, item.path), item.value));
   const anchors = (field: Field) => anchorsRoute(target.provider, field.path, field.value);
   const oldOf = (field: Field) => previous.find((item) => samePath(item.path, field.path));
+  for (const field of previous) {
+    if (!options.released(field.pack)) continue;
+    if (get(current, field.path) === undefined) continue;
+    remove(current, field.path);
+    if (!wanted.some((item) => samePath(item.path, field.path))) removed.push(field.path.join("."));
+  }
   const keeps = (field: Field) => {
     const value = get(current, field.path);
     const old = oldOf(field);

@@ -24,6 +24,7 @@ export type Owners = {
   scripts?: Record<string, string>;
   skills?: Record<string, string[]>;
   composite?: Record<string, string[]>;
+  upstreams?: Record<string, string[]>;
 };
 
 export const ownerKey = (origin: Pick<SourceOrigin, "repoKey" | "commitSha">) => `${origin.repoKey}\0${origin.commitSha}`;
@@ -60,7 +61,8 @@ export async function readOwners(home: string): Promise<Owners | undefined> {
     (value.jobRunners !== undefined && !records(value.jobRunners, isJobRunnerRecord)) ||
     (value.scripts !== undefined && !records(value.scripts, (pack) => typeof pack === "string")) ||
     (value.skills !== undefined && !records(value.skills, isStringList)) ||
-    (value.composite !== undefined && !records(value.composite, isStringList))
+    (value.composite !== undefined && !records(value.composite, isStringList)) ||
+    (value.upstreams !== undefined && !records(value.upstreams, isStringList))
   ) {
     throw new Error(`${ownersPath} is not a Hedge record of pack sources`);
   }
@@ -176,7 +178,11 @@ export function nextOwners(
   };
   const skills = mergeTargets(previous?.skills, plan.packSkills, true);
   const composite = mergeTargets(previous?.composite, plan.packComposite, false);
-  const unknown = [...new Set(unknownSources)];
+  const upstreams = mergeTargets(previous?.upstreams, plan.packUpstreams, false);
+  const gatedNames = new Set((plan.gated ?? []).map((source) => source.source));
+  const recovered = !hasOutage && !keepRetired && !unconfirmedCleanup && !(plan.unloaded?.length);
+  const hasOwnership = (name: string) => Object.hasOwn(sources, name) || Object.values(packs).some((owner) => owner.source === name);
+  const unknown = [...new Set(unknownSources.filter((name) => !recovered || gatedNames.has(name) || !hasOwnership(name)))];
   return {
     version: 1,
     packs,
@@ -188,6 +194,7 @@ export function nextOwners(
     scripts,
     ...(Object.keys(skills).length ? { skills } : {}),
     ...(Object.keys(composite).length ? { composite } : {}),
+    ...(Object.keys(upstreams).length ? { upstreams } : {}),
   };
 }
 
@@ -200,6 +207,7 @@ export function releasedOwners(owners: Owners, packs: string[], sources: string[
   const nextRetired = (owners.retired ?? []).filter((owner) => !retiredKeys.includes(ownerKey(owner)));
   const nextSkills = Object.fromEntries(Object.entries(owners.skills ?? {}).filter(([name]) => !packs.includes(name)));
   const nextComposite = Object.fromEntries(Object.entries(owners.composite ?? {}).filter(([name]) => !packs.includes(name)));
+  const nextUpstreams = Object.fromEntries(Object.entries(owners.upstreams ?? {}).filter(([name]) => !packs.includes(name)));
   return {
     version: 1,
     packs: Object.fromEntries(Object.entries(owners.packs).filter(([name]) => !packs.includes(name))),
@@ -211,6 +219,7 @@ export function releasedOwners(owners: Owners, packs: string[], sources: string[
     scripts: kept(owners.scripts),
     ...(Object.keys(nextSkills).length ? { skills: nextSkills } : {}),
     ...(Object.keys(nextComposite).length ? { composite: nextComposite } : {}),
+    ...(Object.keys(nextUpstreams).length ? { upstreams: nextUpstreams } : {}),
   };
 }
 
@@ -284,6 +293,7 @@ export function quarantineOf(plan: Plan, owners: Owners | undefined, home: strin
       ...composite,
     ]),
   ];
+  const upstreams = [...new Set(cleanupPacks.flatMap((pack) => owners?.upstreams?.[pack] ?? []))].sort();
   const owned = (record: Record<string, string> | undefined) => Object.entries(record ?? {}).filter(([, pack]) => cleanupPacks.includes(pack)).map(([id]) => id);
   const jobs = owned(owners?.jobs);
   const runners = owners?.jobRunners;
@@ -304,6 +314,7 @@ export function quarantineOf(plan: Plan, owners: Owners | undefined, home: strin
       ...(keepDirs.length ? { keepDirs } : {}),
       ...(targets.length ? { targets } : {}),
       ...(composite.length ? { composite } : {}),
+      ...(upstreams.length ? { upstreams } : {}),
       jobs,
       ...(cronJobs ? { cronJobs } : {}),
       ...(taskJobs ? { taskJobs } : {}),

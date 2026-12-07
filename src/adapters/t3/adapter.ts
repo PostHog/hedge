@@ -118,6 +118,7 @@ function merge(into: AdapterResult, from: AdapterResult) {
   into.actions.push(...from.actions);
   into.findings.push(...from.findings);
   if (from.failed) into.failed = true;
+  if (from.unconfirmed) into.unconfirmed = true;
 }
 
 type Owner = { who: string; off: string };
