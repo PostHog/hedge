@@ -32,7 +32,7 @@ const passedEnv = ["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR"
 
 function quarantineEnv(base: Env, user: UserTransport) {
   const passed = Object.fromEntries(passedEnv.flatMap((name) => (base[name] === undefined ? [] : [[name, base[name]]])));
-  const variant = base.GIT_SSH_VARIANT || user.sshVariant;
+  const variant = base.GIT_SSH_VARIANT || (!base.GIT_SSH_COMMAND && user.sshCommand ? user.sshVariant : undefined);
   return {
     ...promptlessGitEnv(passed),
     ...(variant ? { GIT_SSH_VARIANT: variant } : {}),
@@ -385,23 +385,25 @@ type UserTransport = { credential?: { username: string; password: string }; sshC
 
 const replayCredential = `!f() { test "$1" = get && printf 'username=%s\\npassword=%s\\n' "$HEDGE_SOURCE_USERNAME" "$HEDGE_SOURCE_PASSWORD"; }; f`;
 
+const unlessStopped = (fallback: string) => (error: unknown) => {
+  if (error instanceof StoppedError) throw error;
+  return fallback;
+};
+
 async function userTransport(url: string, ctx: RunContext): Promise<UserTransport> {
-  const userCtx: RunContext = { ...ctx, transportConfig: [] };
+  const userCtx: RunContext = { ...ctx, env: { ...ctx.env, GIT_ASKPASS: "false" }, transportConfig: [] };
   const userGit = async (args: string[], input?: string) => text((await runBounded(["git", ...args], userCtx, args[0]!, maxControlBytes, { input, cwd: "/" })).stdout);
-  const globalValue = async (key: string) => (await userGit(["config", "--global", "--includes", "--default", "", "--get", key])).trim() || undefined;
-  const transport: UserTransport = { sshCommand: await globalValue("core.sshCommand"), sshVariant: await globalValue("ssh.variant") };
-  if (!url.startsWith("https://")) return transport;
-  const answer = await userGit(["credential", "fill"], `url=${url}\n\n`).catch((error: unknown) => {
-    if (error instanceof StoppedError) throw error;
-    return "";
-  });
+  if (!url.startsWith("https://")) {
+    const globalValue = async (key: string) => (await userGit(["config", "--global", "--includes", "--default", "", "--get", key]).catch(unlessStopped(""))).trim() || undefined;
+    return { sshCommand: await globalValue("core.sshCommand"), sshVariant: await globalValue("ssh.variant") };
+  }
+  const answer = await userGit(["credential", "fill"], `url=${url}\n\n`).catch(unlessStopped(""));
   const filled = new Map(answer.split("\n").flatMap((line) => {
     const at = line.indexOf("=");
     return at > 0 ? [[line.slice(0, at), line.slice(at + 1)] as const] : [];
   }));
-  const username = filled.get("username") ?? "";
   const password = filled.get("password");
-  return password !== undefined && (username || password) ? { ...transport, credential: { username, password } } : transport;
+  return password === undefined ? {} : { credential: { username: filled.get("username") ?? "", password } };
 }
 
 export async function quarantinedFetch(repo: string, ref: string | undefined, tempRoot: string, options: FetchOptions = {}): Promise<QuarantineResult> {
@@ -415,11 +417,13 @@ export async function quarantinedFetch(repo: string, ref: string | undefined, te
   const onInterrupt = () => {
     try { rmSync(quarantine, { recursive: true, force: true }); } catch {}
   };
+  let credential: UserTransport["credential"];
   try {
     await chmod(quarantine, 0o700);
     const base = options.env ?? Bun.env;
     const timing = { timeoutMs: options.timeoutMs ?? 120_000, clock: options.clock ?? realClock, onInterrupt };
     const user = await userTransport(remote.url, { ...timing, env: promptlessGitEnv(base), transportConfig: [] });
+    credential = user.credential;
     const ctx: RunContext = { ...timing, env: quarantineEnv(base, user), transportConfig: user.credential ? ["-c", `credential.${remote.url}.helper=${replayCredential}`] : [] };
     await mkdir(join(quarantine, "resolve.git"), { mode: 0o700 });
     await mkdir(join(quarantine, "source.git"), { mode: 0o700 });
@@ -444,8 +448,10 @@ export async function quarantinedFetch(repo: string, ref: string | undefined, te
     return { outcome: "fetched", bareDir, repoKey: remote.repoKey, url: remote.url, commitSha, entries, cleanup };
   } catch (error) {
     await cleanup();
-    if (error instanceof RefusalError) return { outcome: "refused", reasons: [error.message] };
-    return { outcome: "failed", error: error instanceof Error ? error.message : String(error) };
+    const message = error instanceof Error ? error.message : String(error);
+    const redacted = credential?.password ? message.replaceAll(credential.password, "<credential>") : message;
+    if (error instanceof RefusalError) return { outcome: "refused", reasons: [redacted] };
+    return { outcome: "failed", error: redacted };
   }
 }
 
