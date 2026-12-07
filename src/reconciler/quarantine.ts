@@ -25,6 +25,7 @@ export type Owners = {
   skills?: Record<string, string[]>;
   composite?: Record<string, string[]>;
   upstreams?: Record<string, string[]>;
+  pendingUpstreams?: string[];
 };
 
 export const ownerKey = (origin: Pick<SourceOrigin, "repoKey" | "commitSha">) => `${origin.repoKey}\0${origin.commitSha}`;
@@ -62,7 +63,8 @@ export async function readOwners(home: string): Promise<Owners | undefined> {
     (value.scripts !== undefined && !records(value.scripts, (pack) => typeof pack === "string")) ||
     (value.skills !== undefined && !records(value.skills, isStringList)) ||
     (value.composite !== undefined && !records(value.composite, isStringList)) ||
-    (value.upstreams !== undefined && !records(value.upstreams, isStringList))
+    (value.upstreams !== undefined && !records(value.upstreams, isStringList)) ||
+    (value.pendingUpstreams !== undefined && !isStringList(value.pendingUpstreams))
   ) {
     throw new Error(`${ownersPath} is not a Hedge record of pack sources`);
   }
@@ -70,7 +72,7 @@ export async function readOwners(home: string): Promise<Owners | undefined> {
 }
 
 export async function saveOwners(home: string, owners: Owners, previous: Owners | undefined) {
-  if (Bun.deepEquals(owners, previous) || (!previous && !Object.keys(owners.packs).length && !Object.keys(owners.sources ?? {}).length && !(owners.retired?.length ?? 0) && !(owners.unknown?.length ?? 0))) return;
+  if (Bun.deepEquals(owners, previous) || (!previous && !Object.keys(owners.packs).length && !Object.keys(owners.sources ?? {}).length && !(owners.retired?.length ?? 0) && !(owners.unknown?.length ?? 0) && !(owners.pendingUpstreams?.length ?? 0))) return;
   await checkParents(home, ownersPath);
   await mkdir(dirname(inside(home, ownersPath)), { recursive: true, mode: 0o700 });
   await writePrivateFile(inside(home, ownersPath), JSON.stringify(owners, null, 2) + "\n");
@@ -108,6 +110,7 @@ export function nextOwners(
   unreachedRunners?: ReadonlySet<JobRunner>,
   unknownSources: string[] = [],
   unconfirmedCleanup = false,
+  pendingUpstreams: string[] = [],
 ): Owners {
   const hasOutage = Boolean(plan.unreachable?.length);
   const retainPrior = hasOutage || unconfirmedCleanup;
@@ -184,6 +187,7 @@ export function nextOwners(
   const isSkillsOnly = (name: string) => Boolean(plan.thirdPartySources?.find((source) => source.source === name)?.skillsOnly);
   const hasOwnership = (name: string) => Object.values(packs).some((owner) => owner.source === name) || (Object.hasOwn(sources, name) && isSkillsOnly(name));
   const unknown = [...new Set(unknownSources.filter((name) => !recovered || gatedNames.has(name) || !hasOwnership(name)))];
+  const pending = [...new Set(pendingUpstreams)].sort();
   return {
     version: 1,
     packs,
@@ -196,6 +200,7 @@ export function nextOwners(
     ...(Object.keys(skills).length ? { skills } : {}),
     ...(Object.keys(composite).length ? { composite } : {}),
     ...(Object.keys(upstreams).length ? { upstreams } : {}),
+    ...(pending.length ? { pendingUpstreams: pending } : {}),
   };
 }
 
@@ -240,7 +245,8 @@ export function quarantineOf(plan: Plan, owners: Owners | undefined, home: strin
         const current = new Set(plan.packUpstreams?.[pack] ?? []);
         return names.filter((name) => !current.has(name));
       });
-  if (!gated.length && !departed.length && !departedSources.length && !revokedRetired.length && !droppedUpstreams.length) return { unknown: [] };
+  const pendingUpstreams = owners?.pendingUpstreams ?? [];
+  if (!gated.length && !departed.length && !departedSources.length && !revokedRetired.length && !droppedUpstreams.length && !pendingUpstreams.length) return { unknown: [] };
   const held = Object.entries(owners?.packs ?? {}).filter(([, owner]) => owner.trustClass !== "engine" && gated.some((source) => owner.source === source.source));
   const heldSources = Object.entries(owners?.sources ?? {}).filter(([, owner]) => owner.trustClass === "third-party" && gated.some((source) => owner.source === source.source));
   const commitDir = (owner: Pick<SourceOrigin, "repoKey" | "commitSha">) => join(cache, ".verified", repoHash(owner.repoKey), owner.commitSha);
@@ -302,7 +308,7 @@ export function quarantineOf(plan: Plan, owners: Owners | undefined, home: strin
       ...composite,
     ]),
   ];
-  const upstreams = [...new Set([...cleanupPacks.flatMap((pack) => owners?.upstreams?.[pack] ?? []), ...droppedUpstreams])].sort();
+  const upstreams = [...new Set([...cleanupPacks.flatMap((pack) => owners?.upstreams?.[pack] ?? []), ...droppedUpstreams, ...pendingUpstreams])].sort();
   const owned = (record: Record<string, string> | undefined) => Object.entries(record ?? {}).filter(([, pack]) => cleanupPacks.includes(pack)).map(([id]) => id);
   const jobs = owned(owners?.jobs);
   const runners = owners?.jobRunners;

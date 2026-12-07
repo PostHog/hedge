@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { install, plan as planFiles } from "../files/install.ts";
+import { install, ownedTargets, plan as planFiles } from "../files/install.ts";
 import { packName } from "../pack/manifest.ts";
 import { cannotTell, waitsForPerson } from "../pack/types.ts";
 import type { Action, CatalogEntry, Finding, HumanStep, Owned, PackCheck, Plan, Report, SourceOrigin } from "../pack/types.ts";
@@ -9,7 +9,7 @@ import { engineCommand } from "./engine-command.ts";
 import { changeLedger, currentNames, ledgerKey, readLedger, renameLedger, undoVariable, type Ledger, type LedgerStep } from "./ledger.ts";
 import { hublessReason, listedPack } from "./resolve.ts";
 import { nextOwners, ownerKey, pruneOnly, quarantinedTargets, quarantineOf, readOwners, releasedOwners, sameDestination, saveOwners, type JobRunner, type Owner } from "./quarantine.ts";
-import { collectDeclaredUpstreams, disableQuarantinedUpstreams } from "./gateway-upstreams.ts";
+import { collectDeclaredUpstreams, disableQuarantinedUpstreams, isUpstreamDeclaration } from "./gateway-upstreams.ts";
 import type { Vouch } from "../pack/source-gate.ts";
 import { wholeRoutes } from "../adapters/provider-config/proxy-route.ts";
 import { withLegacyNames } from "../legacy.ts";
@@ -126,26 +126,47 @@ async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: 
   let gatewaysDone = false;
   let gatewayFailed = false;
   const unreachedRunners = new Set<JobRunner>();
-  let pendingGateways: { names: string[]; unreadable: string[] } | undefined;
+  let pendingGateways: { names: string[]; targets: string[]; unreadable: string[] } | undefined;
+  let failedUpstreams: string[] = [...(owners?.pendingUpstreams ?? [])];
   const snapshotGateways = async () => {
     if (!plan.quarantine || pendingGateways) return;
     const targets = await quarantinedTargets(options.home, filesGroup, plan.quarantine);
     const declared = await collectDeclaredUpstreams(options.home, targets);
-    pendingGateways = { names: [...new Set([...(plan.quarantine.upstreams ?? []), ...declared.names])], unreadable: declared.unreadable };
+    pendingGateways = {
+      names: [...new Set([...(plan.quarantine.upstreams ?? []), ...declared.names])].sort(),
+      targets: declared.targets,
+      unreadable: declared.unreadable,
+    };
+  };
+  const persistPendingUpstreams = async () => {
+    if (context.dryRun || !failedUpstreams.length) return;
+    const base = owners ?? { version: 1 as const, packs: {}, jobs: {}, scripts: {} };
+    const merged = [...new Set([...(base.pendingUpstreams ?? []), ...failedUpstreams])].sort();
+    await saveOwners(options.home, { ...base, pendingUpstreams: merged }, owners);
   };
   const disableGateways = async () => {
     if (!plan.quarantine) return false;
     if (gatewaysDone) return gatewayFailed;
     await snapshotGateways();
     gatewaysDone = true;
-    const remainingHeld = await quarantinedTargets(options.home, filesGroup, plan.quarantine);
-    const outcome = await disableQuarantinedUpstreams(options.home, pendingGateways?.names ?? [], pendingGateways?.unreadable ?? [], { dryRun: context.dryRun, skipTargets: remainingHeld, ...(options.fetch ? { fetch: options.fetch } : {}) });
+    const skipTargets = new Set<string>([...(pendingGateways?.targets ?? []), ...(await quarantinedTargets(options.home, filesGroup, plan.quarantine))]);
+    if (!plan.unreachable?.length) {
+      const wantedFiles = new Set(plan.files.map((file) => file.target));
+      for (const entry of await ownedTargets(options.home, filesGroup)) {
+        if (isUpstreamDeclaration(entry.target) && !wantedFiles.has(entry.target)) skipTargets.add(entry.target);
+      }
+    }
+    const outcome = await disableQuarantinedUpstreams(options.home, pendingGateways?.names ?? [], pendingGateways?.unreadable ?? [], { dryRun: context.dryRun, skipTargets, ...(options.fetch ? { fetch: options.fetch } : {}) });
     report.actions.push(...outcome.actions);
     report.findings.push(...outcome.findings);
     if (outcome.failed) {
       gatewayFailed = true;
       lingering = true;
       report.ok = false;
+      failedUpstreams = [...new Set([...(owners?.pendingUpstreams ?? []), ...(pendingGateways?.names ?? [])])].sort();
+      await persistPendingUpstreams();
+    } else {
+      failedUpstreams = [];
     }
     return gatewayFailed;
   };
@@ -198,6 +219,7 @@ async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: 
       report.ok = false;
       const held = [...plan.quarantine.packs, ...(plan.quarantine.retiredPacks ?? [])].join(", ") || plan.quarantine.sources?.join(", ") || "(none recorded)";
       report.findings.push({ id: "source:quarantine", pack: "engine", say: `Hedge could not turn off all that held sources set up: the ${failed.join(", ")} part failed. Their packs ${held} may still be active there. Run hedge apply again.`, todo: true });
+      await persistPendingUpstreams();
     } else if (!context.dryRun && owners && !lingering) {
       const released = releasedOwners(owners, plan.quarantine.packs, plan.quarantine.sources ?? [], plan.quarantine.retired ?? [], plan.quarantine.retiredPacks ?? []);
       const writtenComposite = new Set(pruned.files.map((file) => file.target));
@@ -244,7 +266,14 @@ async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: 
   const run = viaEngine(plan, options.run ?? spawnRunner(options.home, plan.machine.profileDir));
   const node = plan.onHub || plan.pullsFromHub ? plan.machine.name : undefined;
   const issue = !context.dryRun && node && options.issue ? (ready: CatalogEntry[]) => options.issue!(ready, node) : undefined;
-  const gated = await gate(plan, run, !context.dryRun, issue);
+  const gated = await gate(plan, run, !context.dryRun, issue).catch(async (error: unknown) => {
+    const from = report.findings.length;
+    await disableGateways().catch(() => {});
+    await persistPendingUpstreams().catch(() => {});
+    const todos = todoLines(report.findings.slice(from));
+    if (!todos) throw error;
+    throw new Error(`${String((error as Error)?.message ?? error)}${todos}`);
+  });
   if (!context.dryRun) {
     for (const step of gated.repaired) {
       if (!step.undo) continue;
@@ -282,6 +311,8 @@ async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: 
   for (const adapter of adapters.filter((each) => !afterSteps.includes(each))) {
     const result = await adapter.apply(gated.plan, context).catch(async (error: unknown) => {
       const from = report.findings.length;
+      await disableGateways().catch(() => {});
+      await persistPendingUpstreams().catch(() => {});
       const also = await configure().then(() => undefined, (second: unknown) => second);
       const todos = todoLines(report.findings.slice(from));
       if (also === undefined && !todos) throw error;
@@ -390,7 +421,7 @@ async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: 
     const keepPacks = incomplete ? (plan.quarantine?.packs ?? []) : [];
     const keepSources = incomplete ? (plan.quarantine?.sources ?? []) : [];
     const keepUnknown = [...new Set([...(owners?.unknown ?? []), ...quarantined.unknown])];
-    await saveOwners(options.home, nextOwners(given, owners, keepPacks, keepSources, revoked, incomplete, unreachedRunners, keepUnknown, unconfirmed || unreachedRunners.size > 0), owners);
+    await saveOwners(options.home, nextOwners(given, owners, keepPacks, keepSources, revoked, incomplete, unreachedRunners, keepUnknown, unconfirmed || unreachedRunners.size > 0, failedUpstreams), owners);
   }
   return done;
 }

@@ -6,27 +6,49 @@ import type { Action, Finding } from "../pack/types.ts";
 const upstreamsPrefix = ".config/hedge/mcp-gateway/upstreams";
 const settingsPath = ".local/share/hedge-mcphub/data/mcp_settings.json";
 const loopback = "http://127.0.0.1:3317";
+const handCallback = "http://127.0.0.1:3399/callback";
 const apiTimeoutMs = 15_000;
 const gatewayGroup = "hedge";
 const hedgeMarkers = new Set(["Added by Hedge", "Added by Fleet"]);
-const bridgeFiles = new Set(["/app/data/hedge-bridge.mjs", "/app/data/fleet-bridge.mjs"]);
+const bridgeFiles = new Set(["/app/hedge-app-bridge.mjs", "/app/hedge-slack-bridge.mjs"]);
+const localMount = "/hedge-local";
 const builtInUpstreams = new Set(["slack", "gmail", "google-calendar", "google-drive"]);
-const nonEmpty = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
+const slug = /^[a-z0-9][a-z0-9-]*$/;
+const toolName = /^[A-Za-z0-9_.-]+$/;
+const scopeName = /^[\x21\x23-\x5b\x5d-\x7e]+$/;
+const localTarget = /^\/hedge-[a-z0-9][a-z0-9-]*$/;
 
 type FetchFn = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 type Config = Record<string, unknown>;
 type GroupEntry = string | ({ name: string } & Record<string, unknown>);
 type Group = { id: string; name: string; servers: GroupEntry[] };
 type Settings = { bearerKeys?: Array<{ id?: unknown; token?: unknown }> };
+
 export type UpstreamRef =
-  | { kind: "oauth"; name: string; url: string }
-  | { kind: "local"; name: string; script: string }
-  | { kind: "codex-app"; name: string; app: string };
+  | { kind: "oauth"; name: string; url: string; loopback?: true; scopes?: string[]; tools?: string[] }
+  | { kind: "local"; name: string; script: string; env: Record<string, string> }
+  | { kind: "codex-app"; name: string; raw: Config };
 
 export type GatewayResult = { actions: Action[]; findings: Finding[]; failed?: boolean };
 
+const isRecord = (value: unknown): value is Config => typeof value === "object" && value !== null && !Array.isArray(value);
+const nonEmpty = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
+const stringList = (value: unknown): value is string[] => Array.isArray(value) && value.every(nonEmpty);
+const stringRecord = (value: unknown): value is Record<string, string> => isRecord(value) && Object.values(value).every((item) => typeof item === "string");
+
 export const isUpstreamDeclaration = (target: string) => dirname(target) === upstreamsPrefix && target.endsWith(".json");
-export const isBuiltInUpstream = (name: string) => builtInUpstreams.has(name);
+
+function validLocalMounts(value: unknown): boolean {
+  const mounts = value ?? [];
+  if (!Array.isArray(mounts)) return false;
+  const targets = new Set<string>();
+  for (const mount of mounts) {
+    if (!isRecord(mount) || typeof mount.source !== "string" || !mount.source.startsWith("/") || typeof mount.target !== "string" || !localTarget.test(mount.target) || mount.target === localMount) return false;
+    if (targets.has(mount.target)) return false;
+    targets.add(mount.target);
+  }
+  return true;
+}
 
 export function parseUpstreamRef(text: string): UpstreamRef | undefined {
   let parsed: unknown;
@@ -35,20 +57,37 @@ export function parseUpstreamRef(text: string): UpstreamRef | undefined {
   } catch {
     return undefined;
   }
-  if (!isRecord(parsed) || !nonEmpty(parsed.name) || !nonEmpty(parsed.title)) return undefined;
-  const name = parsed.name.trim();
-  if (builtInUpstreams.has(name)) return undefined;
-  if (parsed.kind === "oauth" && nonEmpty(parsed.url)) return { kind: "oauth", name, url: parsed.url };
-  if (parsed.kind === "local" && nonEmpty(parsed.script)) return { kind: "local", name, script: parsed.script };
-  if (parsed.kind === "codex-app" && nonEmpty(parsed.app)) return { kind: "codex-app", name, app: parsed.app };
+  if (!isRecord(parsed) || typeof parsed.name !== "string" || !slug.test(parsed.name) || !nonEmpty(parsed.title)) return undefined;
+  if (builtInUpstreams.has(parsed.name)) return undefined;
+  if (parsed.kind === "oauth") {
+    if (typeof parsed.url !== "string" || !URL.canParse(parsed.url) || new URL(parsed.url).protocol !== "https:") return undefined;
+    if (parsed.tools !== undefined && (!stringList(parsed.tools) || !parsed.tools.every((tool) => toolName.test(tool)))) return undefined;
+    if (parsed.loopback !== undefined && parsed.loopback !== true) return undefined;
+    if (parsed.scopes !== undefined && (!stringList(parsed.scopes) || !parsed.scopes.every((scope) => scopeName.test(scope)))) return undefined;
+    return { kind: "oauth", name: parsed.name, url: parsed.url, ...(parsed.loopback ? { loopback: true as const } : {}), ...(parsed.scopes ? { scopes: parsed.scopes } : {}), ...(parsed.tools ? { tools: parsed.tools } : {}) };
+  }
+  if (parsed.kind === "local") {
+    if (!nonEmpty(parsed.script) || !validLocalMounts(parsed.mounts)) return undefined;
+    if (parsed.env !== undefined && !stringRecord(parsed.env)) return undefined;
+    return { kind: "local", name: parsed.name, script: parsed.script, env: parsed.env ?? {} };
+  }
+  if (parsed.kind === "codex-app") {
+    if (typeof parsed.app !== "string" || !/^[A-Za-z0-9_]+$/.test(parsed.app)) return undefined;
+    if (typeof parsed.plugin !== "string" || !/^[a-z0-9][a-z0-9-]*@[a-z0-9][a-z0-9-]*$/.test(parsed.plugin)) return undefined;
+    if (typeof parsed.prefix !== "string" || !/^[a-z0-9_]+\.$/.test(parsed.prefix)) return undefined;
+    if (!stringList(parsed.tools) || !parsed.tools.every((tool) => toolName.test(tool.replace(/\*$/, "")))) return undefined;
+    if (!nonEmpty(parsed.refusal)) return undefined;
+    if (parsed.renames !== undefined && !(typeof parsed.renames === "object" && parsed.renames !== null && Object.values(parsed.renames).every(nonEmpty))) return undefined;
+    if (parsed.skinTones !== undefined && typeof parsed.skinTones !== "boolean") return undefined;
+    if (parsed.account !== undefined && (typeof parsed.account !== "string" || !slug.test(parsed.account))) return undefined;
+    return { kind: "codex-app", name: parsed.name, raw: parsed };
+  }
   return undefined;
 }
 
 export function upstreamNameFromText(text: string): string | undefined {
   return parseUpstreamRef(text)?.name;
 }
-
-const isRecord = (value: unknown): value is Config => typeof value === "object" && value !== null && !Array.isArray(value);
 
 const isManagedServer = (config: Config) =>
   (typeof config.description === "string" && hedgeMarkers.has(config.description)) ||
@@ -57,12 +96,26 @@ const isManagedServer = (config: Config) =>
 const entryName = (entry: GroupEntry) => (typeof entry === "string" ? entry : entry.name);
 
 function matchesLiveConfig(ref: UpstreamRef, config: Config): boolean {
-  if (ref.kind === "oauth") return config.type === "streamable-http" && config.url === ref.url;
-  if (ref.kind === "local") return config.type === "stdio" && config.command === "node" && Array.isArray(config.args) && typeof config.args[0] === "string" && !bridgeFiles.has(config.args[0]);
+  if (ref.kind === "oauth") {
+    const oauth = isRecord(config.oauth) ? config.oauth : undefined;
+    const isLoopback = oauth?.redirectUri === handCallback;
+    const scopes = oauth?.scopes;
+    if (ref.loopback) return config.type === "streamable-http" && config.url === ref.url && isLoopback && Bun.deepEquals(scopes, ref.scopes);
+    return config.type === "streamable-http" && config.url === ref.url && !isLoopback && typeof oauth?.redirectUri === "string" && oauth.redirectUri.endsWith("/oauth/callback") && scopes === undefined;
+  }
+  if (ref.kind === "local") {
+    return (
+      config.type === "stdio" &&
+      config.command === "node" &&
+      Array.isArray(config.args) &&
+      config.args.length === 1 &&
+      config.args[0] === `${localMount}/${ref.name}.mjs` &&
+      Bun.deepEquals(isRecord(config.env) ? config.env : {}, ref.env)
+    );
+  }
   if (!isRecord(config.env) || typeof config.env.HEDGE_APP !== "string") return false;
   try {
-    const app = JSON.parse(config.env.HEDGE_APP) as { app?: unknown; name?: unknown };
-    return app?.app === ref.app && app?.name === ref.name;
+    return Bun.deepEquals(JSON.parse(config.env.HEDGE_APP), ref.raw);
   } catch {
     return false;
   }
@@ -106,11 +159,13 @@ async function readManagementToken(home: string): Promise<{ installed: false } |
   }
 }
 
-export async function collectDeclaredUpstreams(home: string, targets: Iterable<string>): Promise<{ names: string[]; unreadable: string[] }> {
+export async function collectDeclaredUpstreams(home: string, targets: Iterable<string>): Promise<{ names: string[]; targets: string[]; unreadable: string[] }> {
   const names = new Set<string>();
+  const matchedTargets = new Set<string>();
   const unreadable: string[] = [];
   for (const target of targets) {
     if (!isUpstreamDeclaration(target)) continue;
+    matchedTargets.add(target);
     const text = await readFile(inside(home, target), "utf8").catch((error: NodeJS.ErrnoException) => (error.code === "ENOENT" ? undefined : error));
     if (text === undefined) continue;
     if (text instanceof Error) {
@@ -129,7 +184,7 @@ export async function collectDeclaredUpstreams(home: string, targets: Iterable<s
     const ref = parseUpstreamRef(text);
     if (ref) names.add(ref.name);
   }
-  return { names: [...names].sort(), unreadable: unreadable.sort() };
+  return { names: [...names].sort(), targets: [...matchedTargets].sort(), unreadable: unreadable.sort() };
 }
 
 function failureFinding(id: string, say: string): Finding {
@@ -221,13 +276,17 @@ export async function disableQuarantinedUpstreams(
     const drop = new Set(disabled);
     try {
       const groups = await call<Group[]>("groups");
-      const group = Array.isArray(groups) ? groups.find((item) => item.name === gatewayGroup) : undefined;
-      if (group && Array.isArray(group.servers)) {
+      if (!Array.isArray(groups)) throw new Error("unexpected MCPHub group list");
+      const group = groups.find((item) => item.name === gatewayGroup);
+      if (group) {
+        if (!Array.isArray(group.servers)) throw new Error("unexpected MCPHub group servers");
         const next = group.servers.filter((entry) => !drop.has(entryName(entry)));
         if (next.length !== group.servers.length) {
           await call(`groups/${encodeURIComponent(group.id)}`, "PUT", { servers: next });
           const afterGroups = await call<Group[]>("groups");
-          const afterGroup = Array.isArray(afterGroups) ? afterGroups.find((item) => item.name === gatewayGroup) : undefined;
+          if (!Array.isArray(afterGroups)) throw new Error("unexpected MCPHub group list");
+          const afterGroup = afterGroups.find((item) => item.name === gatewayGroup);
+          if (afterGroup && !Array.isArray(afterGroup.servers)) throw new Error("unexpected MCPHub group servers");
           const stillListed = (afterGroup?.servers ?? []).map(entryName).filter((name) => drop.has(name));
           if (stillListed.length) {
             result.failed = true;

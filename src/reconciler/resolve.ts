@@ -135,7 +135,7 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
   plan.catalog = serviceCatalog(order, profile, activeIds(settledWorkflows(profile, { ...machine, role: "hub" }, order, names, byOldName, ownerListed)), byOldName, hubSystem(profile, machine));
   const packFiles: DesiredFile[] = [];
   const packUpstreams: Record<string, string[]> = {};
-  const claimedUpstreams = new Map<string, string>();
+  const claimedUpstreams = new Map<string, { pack: string; outside: boolean; target: string }>();
   const unfit: Plan["config"] = [];
   for (const { manifest, dir, source } of order) {
     const pack = manifest.name;
@@ -144,20 +144,39 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
     for (const entry of manifest.files ?? []) {
       if (!fits(pack, entry, `file ${entry.target}`) || (outside && !allowed(isAllowedThirdPartyTarget(pack, entry.target), `file ${entry.target}`))) continue;
       const fileSource = within(dir, entry.path, pack);
-      packFiles.push({ target: entry.target, source: fileSource });
       if (isUpstreamDeclaration(entry.target) && existsSync(fileSource)) {
         const upstream = upstreamNameFromText(readFileSync(fileSource, "utf8"));
+        if (outside && !upstream) {
+          plan.dropped.push({ pack, item: `file ${entry.target}`, reason: "the MCP gateway upstream declaration is invalid or uses a built-in name", shown: true });
+          continue;
+        }
         if (upstream) {
-          const owner = claimedUpstreams.get(upstream);
-          if (!owner) {
-            claimedUpstreams.set(upstream, pack);
+          const prev = claimedUpstreams.get(upstream);
+          if (prev && prev.pack !== pack) {
+            if (outside) {
+              plan.dropped.push({ pack, item: `file ${entry.target}`, reason: `MCP gateway upstream ${upstream} is already declared by ${prev.pack}`, shown: true });
+              continue;
+            }
+            if (prev.outside) {
+              const dropIndex = packFiles.findIndex((file) => file.target === prev.target);
+              if (dropIndex >= 0) packFiles.splice(dropIndex, 1);
+              if (packUpstreams[prev.pack]) {
+                packUpstreams[prev.pack] = packUpstreams[prev.pack]!.filter((item) => item !== upstream);
+                if (!packUpstreams[prev.pack]!.length) delete packUpstreams[prev.pack];
+              }
+              plan.dropped.push({ pack: prev.pack, item: `file ${prev.target}`, reason: `MCP gateway upstream ${upstream} is already declared by ${pack}`, shown: true });
+              claimedUpstreams.set(upstream, { pack, outside, target: entry.target });
+            }
+          } else if (!prev) {
+            claimedUpstreams.set(upstream, { pack, outside, target: entry.target });
             if (outside) packUpstreams[pack] = [...new Set([...(packUpstreams[pack] ?? []), upstream])].sort();
-          } else if (owner !== pack && packUpstreams[owner]) {
-            packUpstreams[owner] = packUpstreams[owner]!.filter((item) => item !== upstream);
-            if (!packUpstreams[owner]!.length) delete packUpstreams[owner];
+          } else if (outside) {
+            plan.dropped.push({ pack, item: `file ${entry.target}`, reason: `MCP gateway upstream ${upstream} is declared twice`, shown: true });
+            continue;
           }
         }
       }
+      packFiles.push({ target: entry.target, source: fileSource });
     }
     const rules = (manifest.codexRules ?? []).filter((entry) => fits(pack, { ...entry, plans: entry.plans ?? codexPlans }, `codex rules ${entry.path}`));
     if (rules.length) packFiles.push({ target: `.codex/rules/hedge-${pack}.rules`, content: rules.map((entry) => readFileSync(within(dir, entry.path, pack), "utf8").replace(/\n?$/, "\n")).join("") });
