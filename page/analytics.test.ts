@@ -138,6 +138,28 @@ describe("site analytics", () => {
     expect(Object.keys(window.sent[0]!.body.properties).toSorted()).toEqual(["$current_url", "$host", "$lib", "$pathname", "$process_person_profile", "distinct_id", "place"]);
   });
 
+  test("an early click sends the page address and a same-site referrer with only their campaign tags, and no other query field, fragment, or credentials", () => {
+    const window = visit("extend/index.html", { query: "?repo=org/private-pack&utm_source=slack&ref=abc123#frag", referrer: "https://user:secret@posthog.github.io/hedge/extend/?repo=org/private-pack&ref=abc123&utm_content=home#frag" });
+    press(window, window.document.querySelector('header a[data-event="get_started_clicked"]'));
+    const { $current_url, $referrer, $pathname } = window.sent[0]!.body.properties;
+    expect([$current_url, $referrer, $pathname]).toEqual(["https://posthog.github.io/hedge/extend/?utm_source=slack", "https://posthog.github.io/hedge/extend/?utm_content=home", "/hedge/extend/"]);
+    const empty = visit("extend/index.html", { query: "?utm_source=&repo=org/private-pack" });
+    press(empty, empty.document.querySelector('header a[data-event="get_started_clicked"]'));
+    expect(empty.sent[0]!.body.properties.$current_url).toBe("https://posthog.github.io/hedge/extend/?utm_source=");
+  });
+
+  test("before posthog-js sends an event, the site strips every query field but the campaign tags, and the fragment, from each page address and referrer the event and its person fields carry", () => {
+    const before_send = snippetOf(visit("index.html"))!._i[0]![1].before_send as (event: unknown) => unknown;
+    const leaky = "https://posthog.github.io/hedge/extend/?repo=org/private-pack&ref=abc123&utm_source=slack#frag";
+    const clean = "https://posthog.github.io/hedge/extend/?utm_source=slack";
+    const fields = { $current_url: leaky, $referrer: leaky, $initial_current_url: leaky, $initial_referrer: leaky, $session_entry_url: leaky, $session_entry_referrer: leaky };
+    const cleaned = { $current_url: clean, $referrer: clean, $initial_current_url: clean, $initial_referrer: clean, $session_entry_url: clean, $session_entry_referrer: clean };
+    const event = { event: "$pageview", properties: { ...fields, $pathname: "/hedge/extend/", $referring_domain: "posthog.github.io", place: "header" }, $set_once: { ...fields } };
+    expect(before_send(event)).toEqual({ event: "$pageview", properties: { ...cleaned, $pathname: "/hedge/extend/", $referring_domain: "posthog.github.io", place: "header" }, $set_once: cleaned });
+    expect(before_send({ event: "$pageview", properties: { $current_url: "https://posthog.github.io/hedge/?utm_source=&ref=x", $referrer: "$direct" } })).toEqual({ event: "$pageview", properties: { $current_url: "https://posthog.github.io/hedge/?utm_source=", $referrer: "$direct" } });
+    expect(before_send(null)).toBeNull();
+  });
+
   test("an early click keeps a campaign tag that the address names with no value", () => {
     const window = visit("slack/index.html", { query: "?utm_source=&utm_content=intro" });
     press(window, window.document.querySelector('a[data-event="slack_pack_clicked"]'));

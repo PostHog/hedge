@@ -54,8 +54,11 @@ happens before the page finishes loading, when any of these is true:
 
 When posthog-js sends an event, it adds these fields:
 
-- The page address with its query and fragment, its host, path, and title,
-  and the address and domain of the page you came from, when there is one.
+- The page address, its host, path, and title, and the address and domain
+  of the page you came from, when there is one. Before an event leaves the
+  browser, the site removes the fragment and every query field but the five
+  campaign tags below from each address, so a field such as `repo` or `ref`
+  on `/extend/` is never sent.
 - The campaign tags of the address, when it has them, each as its own
   field: `utm_source`, `utm_medium`, `utm_campaign`, `utm_content`,
   `utm_term`, and ad click IDs such as `gclid`. The Hedge Slack app links
@@ -86,13 +89,13 @@ event again. Such an event carries only these fields:
 
 - `place` or `prompt`, as the table shows.
 - `distinct_id`: the page-load ID.
-- `$current_url`: the page address, with its query, so with its campaign
-  tags.
+- `$current_url`: the page address with only its campaign tags, and no
+  other query field or fragment.
 - `utm_source`, `utm_medium`, `utm_campaign`, `utm_content`, and
   `utm_term`: each campaign tag that the address has, as its own field.
 - `$host` and `$pathname`: the host and path of the page.
 - `$referrer`: the address of the page you came from, only when there is
-  one.
+  one, cleaned the same way.
 - `$lib`: `hedge-site`.
 - `$process_person_profile`: `false`, so PostHog makes no person profile.
 - `timestamp`: the time of the click.
