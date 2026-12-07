@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### A Secretive signer for Git on a Mac
+
+- `identity.signer` takes `secretive`. Git then fetches, pushes, and signs
+  commits with the key you made in Secretive, through its agent socket, so
+  jobs that run while the Mac is locked keep working. Save the key's public
+  key to `~/.config/hedge/signing-key.pub`, then run `hedge apply`. On Linux
+  Hedge reports a finding and changes nothing.
+
 ### `hedge proof gate` prints the exact merge question
 
 - On a pass, `hedge proof gate` prints a `merge question (thread <id>):`

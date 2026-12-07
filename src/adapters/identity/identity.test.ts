@@ -401,11 +401,32 @@ describe("the 1Password signer", () => {
   });
 });
 
+describe("the Secretive signer", () => {
+  test("signs and fetches through the Secretive agent socket with the saved public key, on a Mac only", async () => {
+    const home = temp.make("home-");
+    mkdirSync(join(home, ".config/hedge"), { recursive: true });
+    writeFileSync(join(home, ".config/hedge/signing-key.pub"), `${sshKey} my secretive key\n`);
+    const linux = await apply(plan("linux", { "identity.signer": "secretive" }), { home, adapters: [github(home, octo).adapter] });
+    expect(linux.findings).toContainEqual({ id: "identity:signer", pack: "engine", say: "identity.signer is secretive, which runs only on a Mac. Use ssh or coder here.", repair: "human" });
+    expect(existsSync(join(home, ".config/hedge/gitconfig"))).toBe(false);
+    const gh = github(home, octo);
+
+    await apply(plan("darwin", { "identity.signer": "secretive" }), { home, adapters: [gh.adapter] });
+
+    const script = `${engine}/scripts/secretive-git-key.sh`;
+    const config = read(home, ".config/hedge/gitconfig");
+    expect(config).toContain(`\tsigningkey = "${home}/.config/hedge/signing-key.pub"\n`);
+    expect(config).toContain(`\tprogram = "${script}"\n`);
+    expect(config).toContain(`\tsshCommand = "'${script}' ssh -i '${home}/.config/hedge/signing-key.pub'"\n`);
+    expect(gh.keys).toEqual({ authentication: [sshKey], signing: [sshKey] });
+  });
+});
+
 describe("guards", () => {
   test("an unknown signer is a finding", async () => {
     const home = temp.make("home-");
     const report = await apply(plan("linux", { "identity.signer": "gpg" }), { home, adapters: [github(home, octo).adapter] });
-    expect(report.findings).toContainEqual({ id: "identity:signer", pack: "engine", say: "identity.signer is gpg. Use ssh, coder, or 1password.", repair: "human" });
+    expect(report.findings).toContainEqual({ id: "identity:signer", pack: "engine", say: "identity.signer is gpg. Use ssh, coder, 1password, or secretive.", repair: "human" });
   });
 
   test("leaves the GitHub account alone when HOME is not the user's home and no runner is given", async () => {

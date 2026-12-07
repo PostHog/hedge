@@ -245,6 +245,10 @@
         {
           "value": "1password",
           "label": "Your 1Password SSH key"
+        },
+        {
+          "value": "secretive",
+          "label": "Your Secretive SSH key, which signs while the Mac is locked"
         }
       ],
       "default": "ssh",

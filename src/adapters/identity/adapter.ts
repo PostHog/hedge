@@ -35,6 +35,7 @@ export function identityAdapter(options: IdentityOptions = {}): Adapter {
         result.findings.push(finding("signer", `${signerSetting} is ${name}. Use ${signerNames.slice(0, -1).join(", ")}, or ${signerNames.at(-1)}.`, "human"));
         return result;
       }
+      if (name === "secretive" && plan.os !== "darwin") return result.findings.push(finding("signer", `${signerSetting} is secretive, which runs only on a Mac. Use ssh or coder here.`, "human")), result;
       const context: Context = { home, dryRun, run, result, host, engineRoot };
       const reconcile = async () => (await reconcileIdentity(plan, signer(name as SignerName, home, plan.os, engineRoot), context), result);
       return dryRun ? reconcile() : withLock(home, reconcile);
@@ -106,8 +107,8 @@ async function signingKey(signer: Signer, { home, dryRun, run, result, engineRoo
     return { fields, write: { target: signer.publicKey, after: `${fields}\n` } };
   }
   const text = await readState(home, signer.publicKey);
-  if (signer.name === "1password") {
-    if (text === undefined) return result.findings.push(finding("key", `Save the public key of your 1Password SSH key to ~/${signer.publicKey}, then run hedge apply.`, "human")), null;
+  if (signer.name === "1password" || signer.name === "secretive") {
+    if (text === undefined) return result.findings.push(finding("key", `Save the public key of your ${signer.name === "1password" ? "1Password" : "Secretive"} SSH key to ~/${signer.publicKey}, then run hedge apply.`, "human")), null;
     const fields = keyFields(text);
     if (!fields) return result.findings.push(finding("key", `~/${signer.publicKey} must hold one SSH public key. Hedge never reads private keys.`, "human")), null;
     return { fields };
