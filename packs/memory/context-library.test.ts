@@ -299,7 +299,7 @@ describe("finding documents", () => {
     const tend = join(machine.root, "tend");
     write(tend, { "notes/a.md": "# A\n" });
     symlinkSync(elsewhere, join(tend, "CATALOG.md"));
-    expect(await hedgeContext(machine, ["--root", tend, "catalog"])).toEqual({ code: 1, out: `${join(realpathSync(tend), "CATALOG.md")} is a symlink. Remove it, then run hedge context catalog again.` });
+    expect(await hedgeContext(machine, ["--root", tend, "catalog"])).toEqual({ code: 1, out: `${join(tend, "CATALOG.md")} is a symlink. Remove it, then run hedge context catalog again.` });
     expect(readFileSync(elsewhere, "utf8")).toBe("# Uncommitted work\n");
     expect(readdirSync(tend).sort()).toEqual(["CATALOG.md", "notes"]);
   });
