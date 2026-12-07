@@ -15,7 +15,7 @@ import { manifest, serve } from "./lib/slack.ts";
 import { sharedSource } from "./lib/shared.ts";
 import { slackApi } from "./lib/slack.ts";
 import { followMinutes, handleTrigger, retryPending, syncFollowed, takeTurn, triggerOf, type Started, type TriggerDeps } from "./lib/trigger.ts";
-import { failedAnswersNaming, startSlackGateway, startSlackStub, type Message } from "./testing.ts";
+import { failedAnswersNaming, slackWorkspace, startSlackGateway, startSlackStub, type Message, type SlackGateway } from "./testing.ts";
 import { remoteLauncher } from "../../src/hub/ssh.ts";
 import { main, packEnvironment } from "../../src/cli.ts";
 import { repoRoot } from "../../src/testing/cli.ts";
@@ -1379,11 +1379,13 @@ describe("where the trigger runs", () => {
   });
 
   test("keeps the mention pager off, and the trigger running, until its time zone is set", () => {
-    const pagerOn = (settings: Record<string, string>) => resolve({ packs: ["slack", "incident-io"], workflows: { "slack-thread": true, "page-owner": true, "mention-pager": true }, settings: { "slack.userId": ownerId, ...settings } });
+    const pagerOn = (settings: Record<string, string>, bridge = true) => resolve({ packs: ["slack", "incident-io", "mcp-gateway"], workflows: { "slack-thread": true, "page-owner": true, "slack-bridge": bridge, "mention-pager": true }, settings: { "slack.userId": ownerId, ...settings } });
     const unset = pagerOn({});
     expect([unset.workflows.find((flow) => flow.id === "mention-pager")?.active, runsHere(unset), unset.settings["slack.pagerFrom"]]).toEqual([false, true, undefined]);
     const set = pagerOn({ "slack.pagerTimeZone": "Europe/Berlin" });
     expect([set.workflows.find((flow) => flow.id === "mention-pager")?.active, runsHere(set), set.settings["slack.pagerFrom"]]).toEqual([true, true, 5]);
+    const bridgeless = pagerOn({ "slack.pagerTimeZone": "Europe/Berlin" }, false);
+    expect([bridgeless.workflows.find((flow) => flow.id === "mention-pager")?.active, runsHere(bridgeless)]).toEqual([false, true]);
   });
 
   test("is on with the pack, and off once turned off", () => {
@@ -1393,7 +1395,7 @@ describe("where the trigger runs", () => {
 });
 
 describe("the mention pager in the Slack trigger", () => {
-  const pager = { timeZone: "Europe/Berlin", from: 5, until: 21, ignoredUsers: [], ignoredChannels: ["github"], githubLogin: "", githubRepo: "" };
+  const pager = { timeZone: "Europe/Berlin", from: 5, until: 21, ignoredUsers: [] as string[], ignoredChannels: ["github"], githubLogin: "", githubRepo: "" };
   const pagerLog = (home: string) => join(home, ".local/state/hedge/slack/mention-pager.jsonl");
 
   async function mentionOverSocket(extra: Partial<SlackCommandDeps>) {
@@ -1410,19 +1412,38 @@ describe("the mention pager in the Slack trigger", () => {
     return { home, printed: deps.printed };
   }
 
-  test("while its workflow is on, a person's mention reaches the pager's log", async () => {
-    const { home, printed } = await mentionOverSocket({ pager });
-    expect(readFileSync(pagerLog(home), "utf8").trim().split("\n").map((line) => JSON.parse(line))).toMatchObject([{ kind: "mention", channel: "C1", ts: "400.1", author: "Sam" }]);
-    expect(printed.some((line) => line.endsWith("mention pager on"))).toBe(true);
-  });
+  const mentionedAt = 1795513920_001;
+  const checkedAt = mentionedAt + 14 * 60_000;
+
+  function gatewayWithMention() {
+    const workspace = slackWorkspace();
+    workspace.channel("C1", { kind: "public", name: "team-checkout" });
+    workspace.person("U0SAM", { name: "Sam Example" });
+    workspace.person(ownerId, { name: "Nora Example" });
+    workspace.signIn(ownerId);
+    workspace.post({ channel: "C1", user: "U0SAM", ts: "1795513920.001100", text: `<@${ownerId}> checkout is down` });
+    const gateway = startSlackGateway(workspace);
+    stops.push(gateway.stop);
+    return gateway;
+  }
+
+  function withKey(home: string, gateway: SlackGateway) {
+    mkdirSync(join(home, ".config/hedge"), { recursive: true });
+    writeFileSync(join(home, ".config/hedge/mcphub.client.json"), JSON.stringify({ baseUrl: "http://127.0.0.1:3317/mcphub", token: gateway.key }));
+  }
+
+  const toGateway = (gateway: SlackGateway) => (input: string | URL | Request, init?: RequestInit) => fetch(String(input).replace("http://127.0.0.1:3317", gateway.url), init);
+  const pagerKinds = (home: string) => readFileSync(pagerLog(home), "utf8").trim().split("\n").map((line) => JSON.parse(line).kind);
 
   test("with the shared source on, the own app only pages: the owner's message, reaction, and mention start nothing", async () => {
     const t3 = await t3Server();
+    const gateway = gatewayWithMention();
     const slack = slackStub([{ user: "U0OTHER", ts: "400.1", text: `<@${ownerId}> checkout is down` }, { user: ownerId, ts: "400.2", text: "why? :t3code:" }]);
     const home = await homeWithTokens();
+    withKey(home, gateway);
     const stop = new AbortController();
     let minute = () => {};
-    const deps = commandDeps(home, { pager, sharedSource: "on", slackBase: slack.base, stop: stop.signal, run: processes().run, threads: t3Threads(models, { home: t3.home }), now: () => 1_000, every: (work) => ((minute = work), () => {}) });
+    const deps = commandDeps(home, { pager, sharedSource: "on", slackBase: slack.base, stop: stop.signal, run: processes().run, fetch: toGateway(gateway), threads: t3Threads(models, { home: t3.home }), now: () => checkedAt, every: (work) => ((minute = work), () => {}) });
     const running = listen(deps);
     await slack.connected();
 
@@ -1430,14 +1451,16 @@ describe("the mention pager in the Slack trigger", () => {
     slack.send({ type: "reaction_added", user: ownerId, reaction: "t3code", item: { type: "message", channel: "C1", ts: "400.1" } });
     slack.send({ type: "app_mention", user: ownerId, channel: "C1", ts: "400.2", text: "<@B0APP> look" });
     slack.send({ type: "message", user: "U0OTHER", channel: "C1", channel_type: "channel", ts: "400.1", text: `<@${ownerId}> checkout is down` });
-    minute();
     await slack.until(() => slack.acked.length === 4);
+    const checked = gateway.closed();
+    minute();
+    await checked;
     stop.abort();
     await running;
 
     expect([t3.rpcCalls.filter((call) => call.tag === "orchestration.launchThread"), slack.method("chat.postEphemeral"), slack.method("reactions.add")]).toEqual([[], [], []]);
-    expect(deps.printed).toContainEqual(expect.stringMatching(/ slack\.sharedSource is on: the shared Slack app starts your threads, and this app only feeds the mention pager$/));
-    expect(readFileSync(pagerLog(home), "utf8").trim().split("\n").map((line) => JSON.parse(line))).toMatchObject([{ kind: "mention", channel: "C1", ts: "400.1", author: "Sam" }]);
+    expect(deps.printed).toContainEqual(expect.stringMatching(/ slack\.sharedSource is on: the shared Slack app starts your threads, and this app no longer hears them, but still checks each mark and answers in Slack$/));
+    expect(readFileSync(pagerLog(home), "utf8").trim().split("\n").map((line) => JSON.parse(line))).toMatchObject([{ kind: "mention", channel: "C1", ts: "1795513920.001100" }, { kind: "late" }]);
   });
 
   test("with the shared source on, the own app still retries a launch it queued before the switch, once", async () => {
@@ -1471,59 +1494,52 @@ describe("the mention pager in the Slack trigger", () => {
     expect(deps.printed.join("\n")).not.toContain("xoxp-pasted-by-mistake");
   });
 
-  const mentionedAt = 1795513920_001;
-  async function minuteWithGateway(key: boolean, { stalled = false, at = mentionedAt + 14 * 60_000, home: reused }: { stalled?: boolean; at?: number; home?: string } = {}) {
-    const gateway = startSlackGateway();
+  async function minuteWithGateway({ key = true, stalled = false, at = checkedAt, home: reused, settings = pager }: { key?: boolean; stalled?: boolean; at?: number; home?: string; settings?: typeof pager } = {}) {
+    const gateway = gatewayWithMention();
     const release = stalled ? gateway.hold() : () => {};
-    stops.push(gateway.stop);
-    gateway.answers.public_channel = gateway.answers.public_channel!.map((page) => page.replace("(ID: C0CHECKOUT)", "(ID: C1)"));
-    const slack = slackStub([{ user: "U0SAM", ts: "1795513920.001100", text: `<@${ownerId}> checkout is down` }]);
+    const slack = slackStub([]);
     const home = reused ?? (await homeWithTokens());
-    if (key) {
-      mkdirSync(join(home, ".config/hedge"), { recursive: true });
-      writeFileSync(join(home, ".config/hedge/mcphub.client.json"), JSON.stringify({ baseUrl: "http://127.0.0.1:3317/mcphub", token: gateway.key }));
-    }
+    if (key) withKey(home, gateway);
     const stop = new AbortController();
     let minute = () => {};
-    const toGateway = (input: string | URL | Request, init?: RequestInit) => fetch(String(input).replace("http://127.0.0.1:3317", gateway.url), init);
-    const { promise: compared, resolve } = Promise.withResolvers<void>();
+    const { promise: searchFailed, resolve } = Promise.withResolvers<void>();
     const printed: string[] = [];
-    const print = (line: string) => void (printed.push(line), line.includes("mention pager: search shadow from") && resolve());
-    const deps = { ...commandDeps(home, { pager, slackBase: slack.base, stop: stop.signal, run: processes().run, fetch: toGateway, now: () => at, every: (work) => ((minute = work), () => {}), print }), printed };
+    const print = (line: string) => void (printed.push(line), line.includes("mention pager: the pager could not check which Slack account") && resolve());
+    const deps = { ...commandDeps(home, { pager: settings, slackBase: slack.base, stop: stop.signal, run: processes().run, fetch: toGateway(gateway), now: () => at, every: (work) => ((minute = work), () => {}), print }), printed };
     const running = listen(deps);
     await slack.connected();
-    const named = slack.method("users.info").length;
-    slack.send({ type: "message", user: "U0SAM", channel: "C1", channel_type: "channel", ts: "1795513920.001100", text: `<@${ownerId}> checkout is down` });
-    await slack.until(() => slack.acked.length === 1 && (reused !== undefined || slack.method("users.info").length > named));
+    const checked = stalled ? gateway.reached() : key ? gateway.closed() : searchFailed;
     minute();
-    await (stalled ? gateway.reached() : key ? compared : undefined);
+    await checked;
     stop.abort();
     await running;
     release();
-    return { gateway, home, printed: deps.printed };
+    return { gateway, slack, home, printed: deps.printed };
   }
 
-  test("with the hub's MCP gateway key, each minute's check also runs the mention search beside Socket Mode", async () => {
-    const { gateway, home } = await minuteWithGateway(true);
-    expect(gateway.searches.map((args) => [args.channel_types, args.filters])).toEqual([["public_channel", `mentions:<@${ownerId}>`], ["public_channel", `mentions:<@${ownerId}>`], ["private_channel,im,mpim", `mentions:<@${ownerId}>`]]);
-    const logged = readFileSync(pagerLog(home), "utf8").trim().split("\n").map((line) => JSON.parse(line));
-    expect(logged.map((entry) => entry.kind).sort()).toEqual(["late", "mention", "shadow"]);
-    expect(logged.find((entry) => entry.kind === "shadow")).toMatchObject({ socket: 1, missedBySearch: 0, visibilityMismatch: 0 });
+  test("with the hub's MCP gateway key, each minute's check finds mentions with the search, and reads nothing through the own app", async () => {
+    const { gateway, slack, home, printed } = await minuteWithGateway();
+    expect(gateway.searches().filter((args) => args.channel_types).map((args) => [args.channel_types, args.filters])).toEqual([["public_channel", `mentions:<@${ownerId}>`], ["private_channel,im,mpim", `mentions:<@${ownerId}>`]]);
+    expect(pagerKinds(home)).toEqual(["mention", "late"]);
+    expect(slack.calls.map((call) => call.method).filter((method) => method !== "apps.connections.open")).toEqual([]);
+    expect([printed.some((line) => line.endsWith("mention pager on")), gateway.openSessions()]).toEqual([true, 0]);
   });
 
-  test("a stalled mention search ends with the trigger, closes its gateway session, and keeps its place", async () => {
-    const { gateway, home } = await minuteWithGateway(true, { stalled: true });
-    expect(readFileSync(pagerLog(home), "utf8").trim().split("\n").map((line) => JSON.parse(line)).filter((entry) => entry.kind.startsWith("shadow"))).toEqual([expect.objectContaining({ kind: "shadow-failed", error: "The mention search through the MCP gateway failed." })]);
-    expect(gateway.openSessions()).toBe(0);
-    const restarted = await minuteWithGateway(true, { home, at: mentionedAt + 24 * 60_000 });
-    expect(restarted.gateway.searches.map((args) => Number(args.after) - Math.floor(mentionedAt / 1000 + 14 * 60))).toEqual([-900, -900, -900]);
+  test("a stalled minute ends with the trigger and closes its gateway session, and the next minute searches from its own lookback", async () => {
+    const { gateway, home } = await minuteWithGateway({ stalled: true });
+    expect([pagerKinds(home), gateway.openSessions()]).toEqual([["account-check-failed"], 0]);
+    const restartedAt = checkedAt + 10 * 60_000;
+    const restarted = await minuteWithGateway({ home, at: restartedAt });
+    expect(restarted.gateway.searches().filter((args) => args.channel_types).map((args) => Number(args.after) - Math.floor(restartedAt / 1000))).toEqual([-900, -900]);
   }, 2000);
 
-  test("without an MCP gateway key, the pager runs on Socket Mode alone and says the search is off", async () => {
-    const { gateway, home, printed } = await minuteWithGateway(false);
-    expect(gateway.searches).toEqual([]);
-    expect(readFileSync(pagerLog(home), "utf8").trim().split("\n").map((line) => JSON.parse(line).kind).sort()).toEqual(["late", "mention"]);
-    expect(printed).toContainEqual(expect.stringMatching(/ mention pager: the mention search beside Socket Mode is off: this machine has no MCP gateway key\. Run hedge apply on this machine to pull its key from the hub\.$/));
+  test("without an MCP gateway key, the pager says so and keeps no place, so a key that arrives later searches from its own minute", async () => {
+    const { gateway, home, printed } = await minuteWithGateway({ key: false });
+    expect(gateway.calls).toEqual([]);
+    expect(printed).toContainEqual(expect.stringMatching(/ mention pager: the pager could not check which Slack account the bridge is signed in as, so it reads nothing now: This machine has no MCP gateway key\. Run hedge apply on this machine to pull its key from the hub\.$/));
+    const later = checkedAt + 30 * 60_000;
+    const keyed = await minuteWithGateway({ home, at: later });
+    expect(keyed.gateway.searches().filter((args) => args.channel_types).map((args) => Number(args.after) - Math.floor(later / 1000))).toEqual([-900, -900]);
   });
 
   test("while its workflow is off, or its settings are wrong, the trigger runs without it", async () => {
@@ -1546,8 +1562,8 @@ describe("the mention pager in the Slack trigger", () => {
   });
 
   test("keeps the pager on with paging hours from 0 to 24 and GitHub facts set", async () => {
-    const { home } = await mentionOverSocket({ pager: { ...pager, from: 0, until: 24, ignoredUsers: ["U0SAM", "W0BOT"], githubLogin: "nora-example", githubRepo: "octo-org/octo.repo" } });
-    expect(existsSync(pagerLog(home))).toBe(true);
+    const { home } = await minuteWithGateway({ settings: { ...pager, from: 0, until: 24, ignoredUsers: ["U0KIM", "W0BOT"], githubLogin: "nora-example", githubRepo: "octo-org/octo.repo" } });
+    expect(pagerKinds(home)).toEqual(["mention", "late"]);
   });
 });
 

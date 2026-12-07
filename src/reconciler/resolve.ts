@@ -105,6 +105,7 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
   if (unloaded.length) plan.unloaded = unloaded;
   const names = new Set(order.map((pack) => pack.manifest.name).filter((name) => !byOldName.has(name)));
   const active = activateWorkflows(profile, machine, order, names, byOldName, ownerListed, plan);
+  packsToAdd(plan, sources.flatMap((source) => ("error" in source ? [] : source.packs.map((pack) => pack.manifest))));
   const solo = !profile.hub && machine.role !== "devbox" && !names.has("hub") && !profile.devboxes?.length && !machine.devboxes?.length;
   const hubless = !profile.hub && Boolean(profile.devboxes?.length);
   const onceRunner = linuxMembers(profile).find((name) => name !== profile.hub) ?? profile.hub ?? profile.devboxes?.[0];
@@ -422,6 +423,19 @@ export const carriedPacks = (profile: Pick<Profile, "packs" | "workflows">, list
 
 type ByOldName = Map<string, Set<string>>;
 
+function packsToAdd(plan: Plan, manifests: PackManifest[]) {
+  const listed = new Set(plan.packs.map((pack) => pack.name));
+  const taken = new Set([...plan.workflows, ...manifests.filter((manifest) => listed.has(manifest.name)).flatMap((manifest) => manifest.workflows ?? [])].map((workflow) => workflow.id));
+  for (const state of plan.workflows) {
+    const adds = (state.needs ?? []).filter((need) => !plan.workflows.some((workflow) => workflow.id === need)).flatMap((workflow) => {
+      const providers = manifests.filter((manifest) => manifest.workflows?.some((each) => each.id === workflow));
+      const packs = providers.filter((manifest) => !manifest.workflows!.some((each) => taken.has(each.id))).map((manifest) => manifest.name);
+      return packs.length && !providers.some((manifest) => listed.has(manifest.name)) ? [{ workflow, packs }] : [];
+    });
+    if (adds.length) state.adds = adds;
+  }
+}
+
 function activateWorkflows(profile: Profile, machine: MachineFile, order: Candidate[], names: Set<string>, byOldName: ByOldName, ownerListed: Set<string>, plan: Plan) {
   const states = settledWorkflows(profile, machine, order, names, byOldName, ownerListed);
   plan.workflows.push(...states);
@@ -478,7 +492,7 @@ function workflowStates(profile: Profile, machine: MachineFile, order: Candidate
       const on = activeIds(states);
       const next = states.map((state, index) => {
         const missing = state.active ? (workflows[index]!.workflow.requires ?? []).filter((id) => !on.has(id)) : [];
-        return missing.length ? { id: state.id, pack: state.pack, active: false, reason: `needs workflow ${missing.join(", ")}` } : state;
+        return missing.length ? { id: state.id, pack: state.pack, active: false, reason: `needs workflow ${missing.join(", ")}`, ...(profile.workflows[state.id] === true ? { needs: missing } : {}) } : state;
       });
       if (next.every((state, index) => state === states[index])) return states;
       states = next;

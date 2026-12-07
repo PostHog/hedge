@@ -116,54 +116,120 @@ restart does not start over with the first node. The log is
 
 The workflow `mention-pager` pages you through incident.io when a person
 @-mentions you in Slack about something urgent and you do not answer. It is
-off by default. It needs the workflows `slack-thread` and `page-owner` of the
-Paging (incident.io) pack. Turn it on and give your time zone:
+off by default. It needs the workflows `slack-thread`, `page-owner` of the
+Paging (incident.io) pack, and `slack-bridge` of the MCP gateway pack, which
+needs `mcp-gateway`. While one of them is off, the pager is off too. When
+you turned the pager on and one of them is off, `hedge apply` and
+`hedge doctor` show a `To do:` line that names the workflow to turn on, and
+the pack to add when your profile does not have it. Turn them on, sign the Slack bridge in, and give your time zone:
 
 ```sh
 hedge set slack.pagerTimeZone=Europe/Berlin
-hedge packs --workflows mention-pager=on
+hedge packs --workflows mcp-gateway=on,slack-bridge=on,mention-pager=on
+hedge mcp-gateway slack-bridge sign-in
 ```
 
-It runs inside the Slack trigger, on the same Socket Mode connection, and it
-never writes to Slack. It runs `claude`, so Claude Code must be installed and
-signed in on the machine that runs the Slack trigger.
+It runs inside the Slack trigger. It reads Slack as you through the hub's MCP
+gateway and its Slack bridge, and it never writes to Slack. It runs `claude`,
+so Claude Code must be installed and signed in on the machine that runs the
+Slack trigger.
 
-1. A mention is a message from a person, not a bot, that contains your
-   member ID, also when it is a thread reply sent to the channel, a file
-   share, or a `/me` message. Messages from the member IDs in
-   `slack.pagerIgnoredUsers`, and messages in the channels of
-   `slack.pagerIgnoredChannels` (names or IDs, default `github`), do not count.
+Each minute that reads Slack, the pager first checks that the Slack bridge
+is signed in as you. To check, it reads the profile of the signed-in Slack
+account and compares its member ID with yours. A minute with nothing to
+read, such as outside the paging hours with no page open, opens no gateway
+session and makes no call. A mention saved by an older version without its
+channel name is the one exception: its due minutes still check the account
+before the pager logs it as unnamed. A page whose answer the pager already saved is
+withdrawn before the check, since the withdrawal reads no Slack. When a read
+loses the sign-in, or a check finds another account, the pager reads nothing
+more in any minute that is still running, asks Haiku nothing and pages
+nothing. Such a minute can push the next answer read of a page back by up to
+2 minutes. While the bridge is signed in as another account, the pager reads
+nothing and pages nothing, and logs `other-account` once with the fix: on the hub, sign the
+Slack bridge in again as you with `hedge mcp-gateway slack-bridge sign-in`.
+When the bridge is signed in as you again, it logs `owner-account`. When the
+check itself fails, it logs `account-check-failed`, and the failure counts
+like any failed read. A check that passes ends neither an outage nor a
+lost sign-in that the reads found. A search place the pager saved earlier stays; without one,
+the first search after the check passes looks back 15 minutes.
+
+1. Every 2 minutes on weekdays within your paging hours, and in the 15
+   minutes before them, the pager searches Slack for messages that mention
+   your member ID: first in public channels, then in private channels,
+   direct messages, and group messages. Each search starts 5 minutes before
+   the end of the last search that worked, or 15 minutes back the first
+   time, and never more than 3 days back. So the first search of a day finds
+   the mentions from the night and the weekend. A message from a bot, from
+   you, from the member IDs in `slack.pagerIgnoredUsers`, or in the channels
+   of `slack.pagerIgnoredChannels` (names or IDs, default `github`) does not
+   count. A mention is private when the private search finds it, when it is
+   in a direct or group message, or when its channel has no name or has an
+   ID that does not start with `C`. The pager starts to track a new mention
+   only after both searches worked, so it never judges a mention as public
+   while the private search fails. It decides whether a mention is private
+   or ignored once, when it starts to track it. A public mention tracked
+   before the pager used the search, under its channel ID instead of a name,
+   finishes at its next checkpoint without a judgement or a page, and logs
+   `unnamed`.
 2. At 5, 15, and 30 minutes after the mention, the pager first looks for a
-   post by you since the mention: in its thread, in the channel, and in each
-   thread of the channel with a reply since then. It also counts each post
-   by you in the channel as soon as the trigger receives it. When you posted,
-   it stops.
+   post by you since the mention: with a search for your posts in the
+   channel, among the channel's newest messages, and in its thread, in that
+   order, so the direct reads see a post the search has not indexed yet. When you
+   posted, it stops, even when another of those reads failed. A lost sign-in
+   on another read is still said.
 3. Otherwise it gives Haiku (`claude-haiku-5-5`, high effort) the
    conversation around the mention three times, with the prompt in
    `packs/slack/lib/pager-gate.md`. When 2 of the 3 answers say page, it runs
    `hedge page` with the key `mention:<channel>:<ts>`. The title names the
    author and the channel. The description holds the message, Haiku's reason,
    the minutes without an answer, and the link to the message, which is also
-   the source URL. For a direct message or a private channel, the title
-   says "a private conversation" and the description holds only the minutes
-   and the link, so the name and the text stay in Slack. It then stops
-   judging that mention. A call that fails is tried once more.
+   the source URL. For a private mention, the title says "a private
+   conversation" and still names the author, and the description holds only
+   the minutes and the link. So the page leaves out the channel name, the
+   message, and Haiku's reason. Haiku still sees the conversation around the mention, and
+   the reason of each answer is in `mention-pager.jsonl` on the machine. It
+   then stops judging that mention. A call that fails is tried once more.
 4. It pages each channel at most once in 3 hours. It pages only Monday to
    Friday, from `slack.pagerFrom` (default 5) to `slack.pagerUntil` (default
    21) o'clock in `slack.pagerTimeZone`. Outside those hours, and inside the
    3 hours, it only logs, and the next checkpoint judges again.
-5. After a page, also one whose send failed, it keeps watching for your
-   answer for 3 days: in the feed, and in Slack history every 30 minutes
-   after the last checkpoint. Right
-   before it pages, it reads Slack once more. When you answer, it runs
-   `hedge page --resolve` with the same key, and incident.io withdraws the
-   page. When the withdrawal fails, it tries again each minute.
+5. After a page, also one whose send failed, it reads Slack for your answer
+   every 2 minutes, at any hour, for 3 days. Right before it pages, it reads
+   Slack once more. When you answer, it runs `hedge page --resolve` with the
+   same key, and incident.io withdraws the page. When the withdrawal fails,
+   it tries again each minute.
 
 A checkpoint that passed more than 5 minutes ago, such as after a restart, is
-only logged. Each channel is checked on its own, so a slow check in one
-channel does not hold up another. The pager replaces secret-shaped text, such
+only logged. The checks of different channels run side by side, so a slow
+Haiku call or page in one channel does not hold up another. Their Slack
+reads still wait in one queue, since the Slack bridge answers one call at a
+time, so a slow read delays the reads of every channel. The pager replaces secret-shaped text, such
 as tokens, before it sends text to Haiku or incident.io and before it writes
 its log.
+
+A read of Slack that fails never counts as silence. When a read fails at a
+checkpoint, the pager tries the checkpoint again each minute until 5 minutes
+after it was due, and then logs it and moves on to the next one. Each read
+through the gateway waits at most 120 seconds. One search runs at a time, and
+one check per channel, so a slow read delays the next check and never doubles
+it. A search that a lost sign-in stopped is the one exception: it keeps
+nothing it found, and the next minute that finds the account signed in
+searches again, also while the stopped search still waits for an answer. The pager also says when it cannot see:
+
+- When the Slack bridge loses its sign-in, it logs `sign-in-lost` once, with
+  the fix: on the hub, run `hedge mcp-gateway slack-bridge sign-in`.
+- When 10 reads in a row fail for another reason, it logs `outage` once, with
+  `hedge mcp-gateway doctor`. A conversation that Slack no longer shows, such
+  as a channel you left, fails only its own mention and does not count. An
+  answer from the gateway that is not JSON, or that has no list of text
+  parts, counts, and the log names it with a fixed message without its text.
+  So such an answer never reads as a lost sign-in. Another error outside
+  Slack counts too, and the log names it by its kind. A state file that the
+  pager cannot save, such as on a full disk, is logged but does not count.
+- When a read works again after either, it logs `recovered`.
+- On a machine without the hub's MCP gateway key, each account check fails
+  with `account-check-failed` and says to run `hedge apply`.
 
 Haiku sees more in two cases:
 
@@ -188,15 +254,11 @@ only logs the failure and judges again at the next checkpoint.
 When a pager setting is wrong, such as an unknown time zone, the Slack trigger
 runs without the pager and logs `mention pager off:` with the reason.
 
-Each mention, check, answer, and page is one JSON line in
+Each mention, check, answer, page, and failed read is one JSON line in
 `~/.local/state/hedge/slack/mention-pager.jsonl`. A check line holds all
 three answers. Each failed call is a `failure` line with its mention, its
-checkpoint, its error, and its standard error.
-
-The pager names each channel with `conversations.info`, which needs the user
-scopes `channels:read` and `groups:read`. An app made from an older manifest
-lacks them: add them to the app under **OAuth & Permissions**, then reinstall
-it. Until then, the pager names each channel by its ID.
+checkpoint, its error, and its standard error. The search keeps its place in
+`~/.local/state/hedge/slack/mention-pager-search.json`.
 
 ## Set up the Slack app
 
@@ -238,7 +300,8 @@ work in every channel you are in, without the app.
 
 A shared Hedge Slack app passes your Slack marks to your hub through a
 router. Try it in shadow first, next to your own app, then let it start your
-threads with `on`. The trigger and the mention pager still need your own app.
+threads with `on`. The trigger still needs your own app, and the mention pager
+runs inside it.
 
 Set the router's address on the hub. Put your router's address in place of
 `https://router.example.com`:
@@ -399,8 +462,9 @@ Once the shadow log shows what you expect, turn it on:
 hedge set slack.sharedSource=on
 ```
 
-In `on`, the shared app passes your marks, and your own app only feeds the
-mention pager. Two marks count in `on`: your reaction with your trigger emoji
+In `on`, the shared app passes your marks, and your own app no longer hears
+them. Your own app still checks each mark and answers in Slack with its token,
+so keep it installed. Two marks count in `on`: your reaction with your trigger emoji
 or capture emoji, and your message that mentions the shared app. A message
 with the trigger emoji in its text does not count.
 

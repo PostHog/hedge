@@ -255,7 +255,7 @@ async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: 
     await prune();
     throw new Error(`nothing to adopt at ${unknown.join(", ")}: no part of your profile writes it${todoLines(report.findings)}`);
   }
-  report.findings.push(...packFindings(plan), ...hubFindings(plan), ...waitingFindings(plan), ...repeatFindings(plan), ...shownDrops(plan));
+  report.findings.push(...packFindings(plan), ...hubFindings(plan), ...waitingFindings(plan), ...neededFindings(plan), ...repeatFindings(plan), ...shownDrops(plan));
   if (plan.unanswered.length) {
     report.ok = false;
     report.findings.push(...plan.unanswered.map((setting) => ({ id: `unanswered:${setting.key}`, pack: setting.key.split(".")[0] ?? "", say: `${setting.question} Answer it with hedge set ${setting.key}=<value>.`, repair: "human" as const })));
@@ -768,6 +768,23 @@ const packOf = (plan: Plan) => (name: string) => listedPack(plan, name);
 
 function waitingFindings(plan: Plan): Finding[] {
   return plan.workflows.filter((workflow) => workflow.unset).map((workflow) => ({ id: `waits:${workflow.id}`, pack: workflow.pack, say: `Workflow ${workflow.id} stays off until you set ${workflow.unset}. Set it with hedge set ${workflow.unset}=<value>.` }));
+}
+
+function neededFindings(plan: Plan): Finding[] {
+  return plan.workflows.flatMap((workflow) => (workflow.needs ? [{
+    id: `needs:${workflow.id}`,
+    pack: workflow.pack,
+    say: neededSay(plan, workflow.id, workflow.needs, workflow.adds ?? []),
+    todo: true as const,
+  }] : []));
+}
+
+function neededSay(plan: Plan, id: string, needs: string[], adds: Array<{ workflow: string; packs: string[] }>): string {
+  const off = needs.filter((need) => plan.workflows.find((workflow) => workflow.id === need)?.reason === "turned off");
+  const turnOn = off.length ? ` Turn it on with hedge packs --workflows ${off.map((need) => `${need}=on`).join(",")}.` : "";
+  const addPack = adds.map(({ workflow, packs }) => ` Workflow ${workflow} is in ${packs.length > 1 ? `one of the packs ${packs.join(", ")}` : `the ${packs[0]} pack`}, which your profile leaves out. Add it and turn the workflow on with hedge packs --add ${packs.length > 1 ? "<pack>" : packs[0]} --workflows ${workflow}=on.`).join("");
+  const where = plan.hub && !plan.onHub ? `hedge apply here and on your hub ${plan.hub}, and do what their To do lines name, such as a sign-in that only the hub shows` : "hedge apply and do what its To do lines name, such as a sign-in";
+  return `Workflow ${id} is on in your profile but stays off until workflow ${needs.join(", ")} runs.${turnOn}${addPack} Then run ${where}.`;
 }
 
 function packFindings(plan: Plan): Finding[] {
