@@ -291,7 +291,7 @@ describe("finding documents", () => {
     expect((await hedgeContext(machine, ["related", "find", "the", "cause"])).out).not.toContain("outage.md");
   });
 
-  test("catalog refuses a CATALOG.md symlink and leaves the file it points at as it was", async () => {
+  test("catalog replaces a CATALOG.md symlink and leaves the file it pointed at as it was", async () => {
     const machine = await library(docs);
     await hedgeContext(machine, ["sync"]);
     const elsewhere = join(machine.root, "elsewhere.md");
@@ -299,8 +299,9 @@ describe("finding documents", () => {
     const tend = join(machine.root, "tend");
     write(tend, { "notes/a.md": "# A\n" });
     symlinkSync(elsewhere, join(tend, "CATALOG.md"));
-    expect(await hedgeContext(machine, ["--root", tend, "catalog"])).toEqual({ code: 1, out: `${join(tend, "CATALOG.md")} is a symlink. Remove it, then run hedge context catalog again.` });
+    expect((await hedgeContext(machine, ["--root", tend, "catalog"])).code).toBe(0);
     expect(readFileSync(elsewhere, "utf8")).toBe("# Uncommitted work\n");
+    expect(readFileSync(join(tend, "CATALOG.md"), "utf8")).toContain("(notes/a.md)");
     expect(readdirSync(tend).sort()).toEqual(["CATALOG.md", "notes"]);
   });
 
