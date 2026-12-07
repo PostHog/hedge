@@ -216,7 +216,7 @@ export async function listen(deps: SlackCommandDeps & { sharedSource: unknown })
     const tracked = work.catch(failed).finally(() => active.delete(tracked));
     active.add(tracked);
   };
-  const shared = mode === "off" ? undefined : await sharedLink({ mode, secrets: deps.secrets, env: deps.env, stateDir: deps.stateDir, slackBase: deps.slackBase, sleep: deps.sleep, every: deps.every, trigger, track, stop, slackMcp: gatewaySlack(deps, stop, "hedge-slack-trigger") });
+  const shared = mode === "off" ? undefined : await sharedLink({ mode, home: deps.home, secrets: deps.secrets, env: deps.env, stateDir: deps.stateDir, slackBase: deps.slackBase, sleep: deps.sleep, every: deps.every, trigger, track, stop, slackMcp: gatewaySlack(deps, stop, "hedge-slack-trigger") });
   let minutes = 0;
   const minute = async () => {
     if (stop.aborted) return;

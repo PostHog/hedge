@@ -470,3 +470,42 @@ Read the trigger's log before you mark the message again: when it says
 `launch failed`, the trigger retries the mark, and a new mark can start a
 second thread. Set `slack.sharedSource` back to `shadow` or `off` to let
 your own app start your threads again.
+
+## Reply in Slack from a T3 thread
+
+In `on`, a thread that a mark started can post one or more replies in the
+marked Slack thread. Everyone in the channel sees them, posted by the shared
+app's bot for you. This works only when the router's operator allows visible
+replies and you turned them on in the Home tab of the shared app in Slack.
+
+When visible replies are on as the trigger starts the thread, the trigger
+gives the thread a reply token and puts it in the thread's prompt, with the
+command and the time the token ends. The token works for that mark only, and
+ends 25 hours after your mark, as the mark does in the router. A thread that a
+capture, your own app, or a box started gets no token. A retry of the same
+start keeps its token. The trigger keeps the tokens in
+`~/.local/state/hedge/slack/slack-trigger.json` and drops each one once it
+ends, and every token of another Slack person, such as after you pair the hub
+again.
+
+The thread pipes its reply on standard input, never as an argument:
+
+```sh
+hedge slack-reply --token <token> <<'REPLY'
+The text of the reply
+REPLY
+```
+
+On a node of `slack.nodes`, the command runs on the hub over SSH. On the hub,
+it sends the reply to the trigger through the socket
+`~/.local/state/hedge/slack/reply.sock`, which only you can open. The
+command and the trigger refuse a reply that is empty, holds control
+characters, holds more than 16 KiB, is longer than 3,000 characters once
+Slack's `&`, `<` and `>` are escaped, or looks like it holds a secret. Right
+before the post, the trigger checks the token, its owner and its end, and
+that visible replies are still on for you. The router checks again before it
+posts.
+
+Hedge tries each post once. When the command prints `outcome unknown — check
+the Slack thread before posting again`, Slack may show the reply: read the
+thread before you post again.

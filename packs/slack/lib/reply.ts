@@ -1,0 +1,86 @@
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { join } from "node:path";
+import { postLengthLimit, slackText } from "../../../slack-router/slack-text.ts";
+import { markLifetimeMs } from "../../../slack-router/store.ts";
+import { redactSecrets, secretKinds } from "../../base/hooks/secret-guard.ts";
+import type { Mark } from "./marker.ts";
+
+export type ReplyToken = { eventId: string; team: string; user: string; expiresAt: number; threadId?: string };
+export type ReplyTokens = Record<string, ReplyToken>;
+export type ReplyGrant = { token: string; expiresAt: number };
+export type Owned = { team: string; user: string };
+export type SecretScan = { kinds: (text: string) => string[]; redact: (text: string) => string };
+
+export const replySocketName = "reply.sock";
+export const replyBodyLimit = 16 * 1024;
+export const replyWaitMs = 20_000;
+export const replyTokensKept = 1_000;
+export const unknownOutcome = "outcome unknown — check the Slack thread before posting again";
+
+const tokenPattern = /^[0-9a-f]{64}$/;
+const controlCharacters = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/;
+
+export const isReplyToken = (value: unknown): value is string => typeof value === "string" && tokenPattern.test(value);
+export const newReplyToken = () => randomBytes(32).toString("hex");
+export const replySocketPath = (stateDir: string) => join(stateDir, replySocketName);
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const isText = (value: unknown): value is string => typeof value === "string" && value.length > 0;
+
+function tokenOf(value: unknown): ReplyToken | undefined {
+  if (!isRecord(value) || !isText(value.eventId) || !isText(value.team) || !isText(value.user) || typeof value.expiresAt !== "number" || !Number.isFinite(value.expiresAt)) return undefined;
+  return { eventId: value.eventId, team: value.team, user: value.user, expiresAt: value.expiresAt, ...(isText(value.threadId) ? { threadId: value.threadId } : {}) };
+}
+
+export function readTokens(value: unknown): ReplyTokens | undefined {
+  if (!isRecord(value)) return undefined;
+  const tokens: ReplyTokens = {};
+  for (const [token, entry] of Object.entries(value)) {
+    const read = tokenOf(entry);
+    if (isReplyToken(token) && read) tokens[token] = read;
+  }
+  return Object.keys(tokens).length ? tokens : undefined;
+}
+
+export function keptTokens(tokens: ReplyTokens, owner: Owned | undefined, now: number): ReplyTokens {
+  const live = Object.entries(tokens).filter(([, entry]) => entry.expiresAt > now && (!owner || (entry.team === owner.team && entry.user === owner.user)));
+  const dropped = new Set(live.toSorted(([, one], [, other]) => one.expiresAt - other.expiresAt).slice(0, Math.max(0, live.length - replyTokensKept)).map(([token]) => token));
+  return Object.fromEntries(live.filter(([token]) => !dropped.has(token)));
+}
+
+export function replyExpiry(mark: Mark, now: number): number | undefined {
+  const markedAt = Number(mark.at) * 1000;
+  if (!Number.isFinite(markedAt)) return undefined;
+  const expiresAt = Math.min(now, markedAt) + markLifetimeMs;
+  return expiresAt > now ? expiresAt : undefined;
+}
+
+export function tokenEntry(tokens: ReplyTokens, token: string): ReplyToken | undefined {
+  const asked = Buffer.from(token, "hex");
+  let found: ReplyToken | undefined;
+  for (const [held, entry] of Object.entries(tokens)) {
+    if (isReplyToken(held) && timingSafeEqual(Buffer.from(held, "hex"), asked)) found = entry;
+  }
+  return found;
+}
+
+export const secretScan: SecretScan = { kinds: secretKinds, redact: redactSecrets };
+
+function secretsIn(text: string, scan: SecretScan): string[] | undefined {
+  try {
+    const kinds = scan.kinds(text);
+    return kinds.length ? kinds : scan.redact(text) !== text ? ["secret"] : [];
+  } catch {
+    return undefined;
+  }
+}
+
+export function replyProblem(text: string, scan: SecretScan = secretScan): string | undefined {
+  if (controlCharacters.test(text)) return "it holds control characters";
+  if (!text.trim()) return "it is empty";
+  if (slackText(text).length > postLengthLimit) return `it is longer than ${postLengthLimit} characters once Slack's &, < and > are escaped`;
+  const kinds = secretsIn(text, scan);
+  if (!kinds) return "Hedge could not check it for secrets";
+  if (kinds.length) return `it looks like it holds a ${kinds.join(", ")}`;
+  return undefined;
+}
