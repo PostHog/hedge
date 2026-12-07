@@ -1,8 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { mergeCardGate } from "../../guards/hooks/merge-gate.ts";
 import { ledgerPath, mergeCardQuestion, type LedgerEvent } from "./decision-ledger.ts";
-import { checkout, cleanFixtures, graded, inMode, inRepoMode, reviewHead, type Checkout } from "./proof-testing.ts";
+import { checkout, cleanFixtures, graded, inMode, inRepoMode, reviewHead, verdict, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -40,7 +41,9 @@ const afterCard = (output: string) => {
   return lines.slice(lines.findIndex((line) => line.startsWith("merge card:")) + 1, -1);
 };
 
-const lastDecision = (pr: Checkout) => readFileSync(ledgerPath(pr.home), "utf8").trim().split("\n").map((line) => JSON.parse(line) as LedgerEvent).findLast((event) => event.type === "decide");
+const ledgerEvents = (pr: Checkout) => readFileSync(ledgerPath(pr.home), "utf8").trim().split("\n").map((line) => JSON.parse(line) as LedgerEvent);
+
+const lastDecision = (pr: Checkout) => ledgerEvents(pr).findLast((event) => event.type === "decide");
 
 const keepOpen = async (pr: Checkout, at: { repository: string; pr: number }, head: string, question: string) => {
   pr.choose("Keep it open", question);
@@ -51,6 +54,17 @@ const keepOpen = async (pr: Checkout, at: { repository: string; pr: number }, he
 
 const lowerGatePass = (pr: Checkout, agentGaps: string[], onEnd: boolean) =>
   appendFileSync(ledgerPath(pr.home), `${JSON.stringify({ type: "gate", repository: lower.repository, pr: lower.pr, commit: lowerHead, passed: true, machine: "box", at: "2026-10-25T11:00:00Z", landed: false, ...onEnd ? { onEnd: true } : {}, agentGaps, seenGaps: [] })}\n`);
+
+const githubFile = (pr: Checkout, name: string) => join(pr.repository, "../github", name);
+
+const sharedPass = (pr: Checkout, head: string) => expect(ledgerEvents(pr).findLast((event) => event.type === "gate")).toMatchObject({ repository: "example/product", pr: 42, commit: head, passed: true });
+
+const underInheritedFull = (pr: Checkout) => {
+  pr.env.T3CODE_THREAD_ID = "conductor";
+  inMode(pr, "full");
+  pr.env.T3CODE_THREAD_ID = "thread-1";
+  pr.t3.threads = async () => [{ id: "conductor", title: "conductor", projectId: "product", status: "idle" }, { id: "thread-1", title: "thread-1", projectId: "product", status: "idle", lineage: { parentThreadId: "conductor" } }];
+};
 
 const stackOnLower = async (pr: Checkout) => {
   await pr.git("update-ref", "refs/remotes/origin/topic", "refs/remotes/origin/main");
@@ -100,10 +114,7 @@ test("a thread granted mode full itself prints no merge question", async () => {
 
 test("a dream PR under an inherited mode full still prints the merge question, and a plain PR under it prints none", async () => {
   const { pr, head } = await withoutGaps();
-  pr.env.T3CODE_THREAD_ID = "conductor";
-  inMode(pr, "full");
-  pr.env.T3CODE_THREAD_ID = "thread-1";
-  pr.t3.threads = async () => [{ id: "conductor", title: "conductor", projectId: "product", status: "idle" }, { id: "thread-1", title: "thread-1", projectId: "product", status: "idle", lineage: { parentThreadId: "conductor" } }];
+  underInheritedFull(pr);
   pr.pullRequestState({ headRef: "dream/nightly-notes" });
   const dream = await pr.hedge("gate");
   expect(dream.code).toBe(0);
@@ -153,8 +164,92 @@ test("a failed read after the pass is shared prints the merge question as unavai
   pr.pullRequestState({ number: lower.pr, unreadable: "gh: Bad Gateway (HTTP 502)" });
   const gate = await pr.hedge("gate");
   expect(gate.code).toBe(0);
-  expect(afterCard(gate.output)).toEqual(["merge question: unavailable (gh api repos/example/product/pulls/41 failed (gh: Bad Gateway (HTTP 502)))"]);
+  expect(afterCard(gate.output)).toEqual(["merge question: unavailable (GitHub answered 502 for repos/example/product/pulls/41)"]);
   expect(gate.output.split("\n").at(-1)).toStartWith("gate: pass");
-  const shared = readFileSync(ledgerPath(pr.home), "utf8").trim().split("\n").map((line) => JSON.parse(line) as LedgerEvent).findLast((event) => event.type === "gate");
-  expect(shared).toMatchObject({ repository: "example/product", pr: 42, commit: head, passed: true });
+  sharedPass(pr, head);
+});
+
+test("a stack lookup that stalls is stopped at the deadline, and the gate passes at once with the merge question unavailable", async () => {
+  const { pr, head } = await withHeldGap();
+  await stackOnLower(pr);
+  pr.pullRequestState({ number: lower.pr, hangs: true });
+  const hung = githubFile(pr, "hung-pid");
+  pr.deadlines.mergeQuestion = async () => { while (!existsSync(hung)) await Bun.sleep(5); };
+  const started = performance.now();
+  const gate = await pr.hedge("gate");
+  expect(performance.now() - started).toBeLessThan(10_000);
+  expect(gate.code).toBe(0);
+  expect(afterCard(gate.output)).toEqual(["merge question: unavailable (no answer within 8 seconds)"]);
+  sharedPass(pr, head);
+  const pid = Number(readFileSync(hung, "utf8"));
+  const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  for (let tick = 0; tick < 200 && alive(); tick++) await Bun.sleep(10);
+  expect(alive()).toBe(false);
+});
+
+test("a stack list GitHub answers 404 for prints the merge question as unavailable, not as a stack without lower layers", async () => {
+  const { pr, head } = await withHeldGap();
+  await stackOnLower(pr);
+  writeFileSync(githubFile(pr, "stacked-error"), "gh: Not Found (HTTP 404)");
+  const gate = await pr.hedge("gate");
+  expect(gate.code).toBe(0);
+  expect(afterCard(gate.output)).toEqual(["merge question: unavailable (GitHub answered 404 for repos/example/product/pulls?state=open&per_page=2&head=example:topic)"]);
+  sharedPass(pr, head);
+});
+
+test("a lower layer in a repository guards.merge-gate-exempt lists needs no gate pass for the merge question", async () => {
+  const { pr, head } = await withoutGaps();
+  await stackOnLower(pr);
+  const notYet = await pr.hedge("gate");
+  expect(afterCard(notYet.output)).toEqual([`merge question: not yet: hedge proof gate has not passed at the head of example/product#41. Run \`hedge proof gate --repo example/product --pr 41 --commit ${lowerHead}\` until it exits 0, then run this gate again`]);
+  const settings = join(pr.home, ".local/state/hedge/settings.json");
+  mkdirSync(dirname(settings), { recursive: true });
+  writeFileSync(settings, JSON.stringify({ "guards.merge-gate-exempt": "example/*" }));
+  const gate = await pr.hedge("gate");
+  expect(gate.code).toBe(0);
+  expect(afterCard(gate.output)).toEqual([`merge question (thread thread-1): ${mergeCardQuestion(ref, head)}`]);
+});
+
+test("once this thread answered Merge on the top card, a lower layer that holds a gap prints only its own card", async () => {
+  const { pr, id, head } = await withHeldGap();
+  await stackOnLower(pr);
+  lowerGatePass(pr, ["d-0a1b2c3d"], true);
+  pr.choose("Merge", mergeCardQuestion(ref, head, [`${id} for prod-shape`]));
+  expect((await pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`)).code).toBe(0);
+  const gate = await pr.hedge("gate");
+  expect(gate.code).toBe(0);
+  expect(afterCard(gate.output)).toEqual([`merge question: first ask the card of each lower layer that holds a gap, alone, and record its answer: ask "${mergeCardQuestion(lower, lowerHead, ["d-0a1b2c3d"])}" and record it with \`hedge decision record --mark 👤 --class merge --pr example/product#41 --condition '${lowerHead}: merge card'\``]);
+});
+
+test("a Keep it open whose time the merge hook cannot read prints a blocker, not a card a fresh answer would lift", async () => {
+  const { pr, head } = await withoutGaps();
+  const hold = await keepOpen(pr, ref, head, mergeCardQuestion(ref, head));
+  const events = ledgerEvents(pr).map((event) => event.type === "decide" && event.decision.id === hold ? { ...event, decision: { ...event.decision, at: "not a time" } } : event);
+  writeFileSync(ledgerPath(pr.home), events.map((event) => `${JSON.stringify(event)}\n`).join(""));
+  const gate = await pr.hedge("gate");
+  expect(gate.code).toBe(0);
+  expect(afterCard(gate.output)).toEqual([`merge question: cannot be asked yet: "Keep it open" (${hold}) holds example/product#42 with a time the merge hook cannot read, so the hook refuses its merge after every "Merge" answer, newer ones too. Fix that time in the decision ledger, then run the gate again`]);
+});
+
+test("a dream label added while the judge reads still prints the merge question under an inherited mode full", async () => {
+  const { pr, head } = await withoutGaps();
+  underInheritedFull(pr);
+  pr.env.HEDGE_PROOF_JUDGE = `cat >/dev/null; echo '[{"name":"dream"}]' > "${githubFile(pr, "labels-42")}"; echo '${verdict()}'`;
+  const gate = await pr.hedge("gate");
+  expect(gate.code).toBe(0);
+  expect(afterCard(gate.output)).toEqual([`merge question (thread thread-1): ${mergeCardQuestion(ref, head)}`]);
+});
+
+test("under a mode full grant for the repository, a PR by the signed-in GitHub user prints no merge question, and one by someone else prints it", async () => {
+  const { pr, head } = await withoutGaps();
+  inRepoMode(pr.home, "full");
+  pr.pullRequestState({ author: "the-user" });
+  const own = await pr.hedge("gate");
+  expect(own.code).toBe(0);
+  expect(own.output).toContain("merge card:");
+  expect(own.output).not.toContain("merge question");
+  pr.pullRequestState({ author: "someone-else" });
+  const other = await pr.hedge("gate");
+  expect(other.code).toBe(0);
+  expect(afterCard(other.output)).toEqual([`merge question (thread thread-1): ${mergeCardQuestion(ref, head)}`]);
 });

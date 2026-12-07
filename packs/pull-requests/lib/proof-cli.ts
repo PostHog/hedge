@@ -1,4 +1,4 @@
-import { closeSync, existsSync, openSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { askGap, clearFailure, confirmationCaptured, levelLockDirectory, pinnedLevel, pullRequestDirectory, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireChoice, requireNone, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewRecords, roundId, roundQuestion, runOption, saveProof, startReview, stopOption, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity, type ScopeCut } from "./proof.ts";
@@ -25,7 +25,8 @@ import { leftOutNote, rangeIsEmpty, reviewRange } from "./proof-range.ts";
 import { quietCommitIn, sameTreeIn } from "./proof-delta.ts";
 import { baseRefs, baseTip, cleanBaseMerge, mergeBase, pullRequestDetails, topLevel } from "./proof-checkout.ts";
 import { finalGate, onlyHeadUnread, reviewLimit, type FinalGate } from "./proof-gate.ts";
-import { githubGateIO, mergeQuestionLines, type GateIO, type Pull } from "./merge-card-question.ts";
+import { exemptList, githubApi, githubGateIO, mergeQuestionLines, type GateIO, type Pull } from "./merge-card-question.ts";
+import { snapshotFile } from "../../base/lib/settings-snapshot.ts";
 import { candidateMarks, candidateSetting, checkMarksRef, gatesOnCandidate, isCandidate, markCandidate, refusal } from "./proof-candidate.ts";
 import { anchorCheck } from "./finding-anchors.ts";
 import { answeredLevel, levelCardChoice, levelDecisionOf, lensesOf, levelLine, levelName, levelQuestion, levelValue, effectiveLevel, type Level, type ReviewLevel } from "./review-level.ts";
@@ -39,7 +40,7 @@ export type { RunIO };
 export type ProofContext = {
   home: string; cwd: string; env: Record<string, string | undefined>; print: (text: string) => void; now?: () => Date; threadWords?: ThreadWords;
   detach?: (args: string[], log: string) => Promise<number>; pause?: (ms?: number) => Promise<void>; github?: GitHub; runIO?: RunIO;
-  ssh?: Ssh; pid?: number; startTime?: StartTime; threads?: ReadThreads; modes?: Modes;
+  ssh?: Ssh; pid?: number; startTime?: StartTime; threads?: ReadThreads; modes?: Modes; mergeQuestionDeadline?: (ms: number, signal: AbortSignal) => Promise<void>;
 };
 type Result = { code: number; stdout: string; stderr: string };
 type Run = (command: string[]) => Result;
@@ -473,8 +474,10 @@ ready and from ready to now; --json carries it as mergeCard. When the merge need
 "merge question (thread <id>): ...", is the exact question the merge-card hook takes for its card: for a gap an agent accepted,
 in mode supervised or auto, for a dream PR, and for the user's "Keep it open", in mode full too, with a "merge hold:" line
 after it. A thread granted mode full itself gets none. A lower layer of the stack that holds a gap gets a line before it, and
-a question longer than T3 keeps gets a line that says why it waits. A failed read prints "merge question: unavailable (<why>)"
-and leaves the pass as it is; --json leaves the question out. A pass records the gaps that 🤖 decisions accepted, here
+a question longer than T3 keeps gets a line that says why it waits; once this thread answered "Merge" on the top card, only
+the lower line prints. A "Keep it open" whose time the hook cannot read gets a line that says to fix that time first. Lower
+layers in a repository guards.merge-gate-exempt lists need no gate pass. A failed read, or none within 8 seconds, which stops
+the read, prints "merge question: unavailable (<why>)" and leaves the pass as it is; --json leaves the question out. A pass records the gaps that 🤖 decisions accepted, here
 and in the ledger, and the merge-gate hook then holds that head until the user chooses "Merge" on a merge card that
 asks exactly "Merge [<owner/repo>#<n>](https://github.com/<owner/repo>/pull/<n>) at <full head sha>? An agent accepted <each held
 decision as the hook names it, such as d-1a2b3c4d for live-run/prod-shape, joined by commas>.", recorded with
@@ -1328,25 +1331,42 @@ function heldGaps({ code, summary, seenGaps }: FinalGate): { agentGaps?: string[
 
 const mergeQuestionMs = 8_000;
 
-function gateIOOf(context: CommandContext): GateIO {
+const timeLimit = (ms: number, signal: AbortSignal) => new Promise<void>((resolve) => {
+  const timer = setTimeout(resolve, ms);
+  timer.unref();
+  signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
+});
+
+function gateIOOf(context: CommandContext, signal: AbortSignal): GateIO {
+  const read = githubApi(context.env, signal);
   const api = async (path: string) => {
-    const result = context.run(["gh", "api", path]);
-    if (result.code === 0) return JSON.parse(result.stdout) as unknown;
-    if (/\(HTTP 404\)/.test(result.stderr)) return undefined;
-    throw new Error(`gh api ${path.split("?")[0]} failed (${result.stderr.trim().split("\n")[0] || `exit ${result.code}`})`);
+    const found = await read(path);
+    if (found === undefined && path.includes("?")) throw new Error(`GitHub answered 404 for ${path}`);
+    return found;
   };
   return githubGateIO(context.env, context.threads ?? t3Threads(context.home), api, () => ledgerOf(context).read());
+}
+
+function exemptOf(home: string) {
+  const file = snapshotFile(home);
+  if (!existsSync(file)) return [];
+  const settings = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+  return exemptList(settings?.["guards.merge-gate-exempt"]);
 }
 
 const seedOf = (pull: PullRequest): Pull => ({ head: pull.head, base: pull.base, defaultBranch: pull.defaultBranch ?? "", open: pull.state === "open", labels: pull.labels, ...pull.branch ? { branch: pull.branch } : {}, ...pull.author ? { author: pull.author } : {} });
 
 async function mergeQuestion(head: ProofIdentity, { pull }: FinalGate, context: CommandContext): Promise<string[]> {
   if (!pull) return [];
-  let timer: Timer | undefined;
-  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`no answer within ${mergeQuestionMs / 1000} seconds`)), mergeQuestionMs); timer.unref(); });
-  try { return await Promise.race([mergeQuestionLines(head, seedOf(pull), gateIOOf(context)), late]); }
+  if (pull.head !== head.commit) return [`merge question: unavailable (the PR's head moved to ${pull.head} during the gate, so run the gate again)`];
+  const done = new AbortController();
+  const late = (context.mergeQuestionDeadline ?? timeLimit)(mergeQuestionMs, done.signal).then(() => {
+    done.abort();
+    throw new Error(`no answer within ${mergeQuestionMs / 1000} seconds`);
+  });
+  try { return await Promise.race([mergeQuestionLines(head, seedOf(pull), gateIOOf(context, done.signal), exemptOf(context.home)), late]); }
   catch (error) { return [`merge question: unavailable (${String((error as Error)?.message ?? error).split(/[\r\n]/)[0]})`]; }
-  finally { clearTimeout(timer); }
+  finally { done.abort(); }
 }
 
 function unsharedGate(gate: FinalGate, reason: string): FinalGate {

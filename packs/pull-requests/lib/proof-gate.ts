@@ -60,7 +60,8 @@ const keyOf = (pull: PullRequest, landed: boolean, fingerprint: string): GateKey
 export async function finalGate(head: ProofIdentity, context: JudgingContext, { landed = false }: { landed?: boolean } = {}): Promise<FinalGate> {
   const { home, env, run, now, ssh } = context;
   let pull: PullRequest | undefined;
-  const pushedHead = pushedHeadOf(head, run, (read) => { pull ??= read; });
+  let latest: PullRequest | undefined;
+  const pushedHead = pushedHeadOf(head, run, (read) => { pull ??= read; latest = read; });
   const files = await proofFiles(home, head);
   const checked = await proofGate(home, head, {
     landed, cleanBaseMerge: cleanBaseMerge(head, run), quietCommit: quietCommitIn(run, () => baseRefs(head, run)), sameTree: sameTreeIn(run), ci: () => ciOf(home, head, run, now?.() ?? new Date(), env),
@@ -88,7 +89,7 @@ export async function finalGate(head: ProofIdentity, context: JudgingContext, { 
   if (gate.code !== 0) return gate;
   const seenGaps = Array.isArray(checked.decisions) ? checked.decisions.filter((decision) => decision.mark === "🤖" && decision.class === "proof-gap" && covers(decision, head)).map((decision) => decision.id) : [];
   const held = Array.isArray(checked.decisions) ? heldNames(gate.summary, checked.decisions) : [];
-  return { ...gate, seenGaps, pull: read, cardOf: () => mergeCardLine({ ref: head, summary: gate.summary, body: read.body, timeline: readTimeline(head, read, run), held }, now?.() ?? new Date()) };
+  return { ...gate, seenGaps, pull: latest ?? read, cardOf: () => mergeCardLine({ ref: head, summary: gate.summary, body: read.body, timeline: readTimeline(head, read, run), held }, now?.() ?? new Date()) };
 }
 
 export async function onlyHeadUnread(head: ProofIdentity, { home, env, run, now, ssh }: GateContext) {

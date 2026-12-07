@@ -64,6 +64,15 @@ export async function checkout(prefix = "hedge-proof-checkout-") {
   const [home, repository, bin, github] = ["home", "repository", "bin", "github"].map((name) => join(directory, name));
   for (const path of [home, bin, github]) mkdirSync(path);
   writeFileSync(join(bin, "gh"), `#!/bin/sh
+if [ "$1 $2" = "api -i" ]; then
+  shift 2; all="$*"; n=\${all##*/pulls/}; n=\${n%%[!0-9]*}
+  [ -f "${github}/pull-hang-$n" ] && { echo "api -i $*" >> "${github}/calls"; echo $$ > "${github}/hung-pid"; exec sleep 30; }
+  out=$("${bin}/gh" api "$@" 2>"${github}/stderr-$$"); code=$?
+  status=200; [ $code -eq 0 ] || status=$(sed -n 's/.*(HTTP \\([0-9][0-9][0-9]\\)).*/\\1/p' "${github}/stderr-$$" | head -n 1)
+  cat "${github}/stderr-$$" >&2; rm -f "${github}/stderr-$$"
+  [ -n "$out" ] || out='{}'
+  printf 'HTTP/2.0 %s\\r\\nContent-Type: application/json\\r\\n\\r\\n%s\\n' "\${status:-500}" "$out"; exit $code
+fi
 echo "$*" >> "${github}/calls"
 if [ -f "${github}/head" ]; then read -r head < "${github}/head"
 else
@@ -85,6 +94,7 @@ case "$*" in
     "${process.execPath}" -e 'const [input, target, mangle] = process.argv.slice(1); const fs = require("fs"); const body = JSON.parse(fs.readFileSync(input, "utf8")).body; fs.writeFileSync(target, JSON.stringify(fs.existsSync(mangle) ? body + fs.readFileSync(mangle, "utf8") : body));' "\${all##* }" "$target" "${github}/patch-mangle"
     echo '{}'; exit 0;;
   "api "*"/pulls?state=open&"*)
+    [ -f "${github}/stacked-error" ] && { cat "${github}/stacked-error" >&2; exit 1; }
     all="$*"; branch=\${all##*:}; cat "${github}/stacked-$branch" 2>/dev/null || echo '[]'; exit 0;;
   "api "*"/pulls?state=closed&"*)
     echo '[]'; exit 0;;
@@ -101,7 +111,8 @@ case "$*" in
     created=null; [ -f "${github}/created" ] && created=$(cat "${github}/created")
     headref=feature; [ -f "${github}/head-ref" ] && headref=$(cat "${github}/head-ref"); headrepo='{"full_name":"example/product"}'; [ -f "${github}/head-repo" ] && headrepo=$(cat "${github}/head-repo")
     labels='[]'; [ -f "${github}/labels-$n" ] && labels=$(cat "${github}/labels-$n")
-    printf '{"number":%s,"title":"Greet new members","body":%s,"draft":%s,"state":"%s","created_at":%s,"merged_at":%s,"labels":%s,"head":{"sha":"%s","ref":"%s","repo":%s},"base":{"ref":"%s","sha":%s,"repo":{"default_branch":"main"}}}\\n' "$n" "$body" "$draft" "$state" "$created" "$merged" "$labels" "$head" "$headref" "$headrepo" "$base" "$basesha"; exit 0;;
+    user=; [ -f "${github}/author-$n" ] && user=$(printf ',"user":{"login":"%s"}' "$(cat "${github}/author-$n")")
+    printf '{"number":%s,"title":"Greet new members","body":%s,"draft":%s,"state":"%s","created_at":%s,"merged_at":%s,"labels":%s,"head":{"sha":"%s","ref":"%s","repo":%s},"base":{"ref":"%s","sha":%s,"repo":{"default_branch":"main"}}%s}\\n' "$n" "$body" "$draft" "$state" "$created" "$merged" "$labels" "$head" "$headref" "$headrepo" "$base" "$basesha" "$user"; exit 0;;
   "api --paginate "*"/issues/"[0-9]*"/events "*)
     filter=; previous=
     for arg in "$@"; do [ "$previous" = "--jq" ] && filter=$arg; previous=$arg; done
@@ -157,7 +168,9 @@ printf '{"number":42,"url":"https://github.com/example/product/pull/42","baseRef
     if (ruleset) writeFileSync(join(github, `ruleset-${ruleset.id}`), JSON.stringify({ id: ruleset.id, updated_at: ruleset.updatedAt }));
     if (classic) writeFileSync(join(github, `branch-${branch}`), JSON.stringify({ protected: true, protection: { required_status_checks: { enforcement_level: "everyone", contexts: classic.map((check) => typeof check === "string" ? check : check.context), checks: classic.map((check) => typeof check === "string" ? { context: check, app_id: null } : { context: check.context, app_id: check.app }) } } }));
   };
-  const pullRequestState = ({ draft, base, baseSha, body, number, merged, closed, unreadable, headRef, headRepository, labels }: { draft?: boolean; base?: string; baseSha?: string | number; body?: string; number?: number; merged?: boolean; closed?: boolean; unreadable?: string; headRef?: string; headRepository?: string | null; labels?: string[] }) => {
+  const pullRequestState = ({ draft, base, baseSha, body, number, merged, closed, unreadable, headRef, headRepository, labels, author, hangs }: { draft?: boolean; base?: string; baseSha?: string | number; body?: string; number?: number; merged?: boolean; closed?: boolean; unreadable?: string; headRef?: string; headRepository?: string | null; labels?: string[]; author?: string; hangs?: boolean }) => {
+    if (author !== undefined) writeFileSync(join(github, `author-${number ?? 42}`), author);
+    if (hangs) writeFileSync(join(github, `pull-hang-${number ?? 42}`), "");
     if (headRef !== undefined) writeFileSync(join(github, "head-ref"), headRef);
     if (headRepository !== undefined) writeFileSync(join(github, "head-repo"), JSON.stringify(headRepository === null ? null : { full_name: headRepository }));
     if (labels !== undefined) writeFileSync(join(github, `labels-${number ?? 42}`), JSON.stringify(labels.map((name, index) => ({ id: 1000 + index, name, color: "ededed", default: false }))));
@@ -240,11 +253,13 @@ printf '{"number":42,"url":"https://github.com/example/product/pull/42","baseRef
   const pendingCards = new Set<string>();
   const panel: { lostWorkers: boolean; onPause?: (ms?: number) => Promise<void>; beforeWorker?: () => Promise<void> } = { lostWorkers: false };
   const startTimes = new Map<number, string>();
+  const deadlines: { mergeQuestion?: (ms: number, signal: AbortSignal) => Promise<void> } = {};
   const hedgeAt = async (cwd: string, pid: number, args: string[]) => {
     const lines: string[] = [];
     const context: ProofContext = {
       home, cwd, env, pid, print: (line) => lines.push(line), now: () => clock.now, threadWords: reader.words, ssh: hub.ssh, threads: () => t3.threads(),
       startTime: async (holder) => startTimes.get(holder) ?? "Sun Oct 25 11:00:00 2026",
+      ...deadlines.mergeQuestion ? { mergeQuestionDeadline: deadlines.mergeQuestion } : {},
       detach: async (worker) => {
         if (panel.lostWorkers) return exitedPid();
         await panel.beforeWorker?.();
@@ -270,7 +285,7 @@ printf '{"number":42,"url":"https://github.com/example/product/pull/42","baseRef
   const decide = (...args: string[]) => decideIn(repository, ...args);
   const pullRequest = join(home, ".local/state/hedge/proof/example/product/42");
   await seedRepository(repository);
-  return { home, repository, pullRequest, env, git, commit, advanceBase, hedge, hedgeIn, hedgeAs, ci, statuses, githubApp, required, pullRequestState, stackedOn, timeline, githubHead, githubCalls, githubBody, githubFault, githubComment, githubComments, reviewThreads, whileGithubReadsPull, clock, say, choose, chooseGap, reader, t3, panel, hub, pendingCards, decide, decideIn, startTimes };
+  return { home, repository, pullRequest, env, git, commit, advanceBase, hedge, hedgeIn, hedgeAs, ci, statuses, githubApp, required, pullRequestState, stackedOn, timeline, githubHead, githubCalls, githubBody, githubFault, githubComment, githubComments, reviewThreads, whileGithubReadsPull, clock, say, choose, chooseGap, reader, t3, panel, hub, pendingCards, decide, decideIn, startTimes, deadlines };
 }
 
 export type Checkout = Awaited<ReturnType<typeof checkout>>;

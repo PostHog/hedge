@@ -15,7 +15,12 @@
 - A stacked PR whose lower layer holds a gap gets a line that says to ask
   and record that card first. A question longer than T3 keeps gets a line
   that says why it waits.
-- A failed read prints `merge question: unavailable (<why>)`. The pass and
+- A "Keep it open" whose time the merge hook cannot read gets a line that
+  says to fix that time in the ledger first, since no answer lifts it.
+- Lower layers in a repository that `guards.merge-gate-exempt` lists need no
+  gate pass, as in the merge hook.
+- A failed read, or no answer within 8 seconds, prints
+  `merge question: unavailable (<why>)` and stops the read. The pass and
   exit 0 stay as they are.
 
 ### A tripwire stops plain agent writes to Hedge's ledgers, also without the guards pack

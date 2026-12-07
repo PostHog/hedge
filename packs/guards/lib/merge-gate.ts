@@ -6,12 +6,13 @@ import { type GateResult } from "../../pull-requests/lib/proof.ts";
 import { NoMode, t3Threads, type Mode, type ReadThreads } from "../../pull-requests/lib/mode.ts";
 import { normalized } from "../../pull-requests/lib/proof-answers.ts";
 import { answeredCap } from "../../base/lib/t3/index.ts";
-import { agentGap, cardLayers, cardNames, directNeed, exactQuestion, fits, gateCommand, githubGateIO, heldGaps, heldName, inRepository, keptOpen, latestPassed, layersOf, overrideIn, sharedResults, tooLongLayer, type GateIO, type HeldLayer, type Layer, type Pull } from "../../pull-requests/lib/merge-card-question.ts";
+import { agentGap, cardLayers, cardNames, directNeed, exactQuestion, fits, gateCommand, githubApi, githubGateIO, isExempt, heldGaps, heldName, inRepository, keptOpen, latestPassed, layersOf, overrideIn, sharedResults, tooLongLayer, type GateIO, type HeldLayer, type Layer, type Pull } from "../../pull-requests/lib/merge-card-question.ts";
 import { endpointOf, fieldName, ghGroups, inOrder, parseGh, values, type Gh } from "./gh.ts";
 import { aliasesIn, githubSlug, operandsOf, stackArgs } from "./git.ts";
 import { commandsIn, shellRefusal, shellTools, type Command, type Scope } from "../../base/lib/shell-words.ts";
 
 export type { GateIO, Grants, Pull } from "../../pull-requests/lib/merge-card-question.ts";
+export { exemptList, isExempt } from "../../pull-requests/lib/merge-card-question.ts";
 
 export type MergeTarget = { repository: string; pr: number; via: string; direct?: { head?: string; refusal?: string } };
 export type MergeIntent = { targets: MergeTarget[]; exempt?: MergeTarget[]; refusal?: string; unreadOnly?: true };
@@ -43,17 +44,6 @@ const fullSha = /^[0-9a-f]{40}$/;
 const strictMergeFlags = new Set(["-R", "--repo", "-m", "--merge", "-s", "--squash", "-r", "--rebase", "--match-head-commit", "--disable-auto"]);
 const directMerge = (head: string | undefined, loose: boolean) => ({ ...head === undefined ? {} : { head }, ...loose || !fullSha.test(head ?? "") ? { refusal: strictMergeReason } : {} });
 const unnamedReason = (what: string) => `Hedge blocked this command: it ${what} without naming the PR, so the merge gate cannot check it. Name the PR by number and repository: ${oneShape}.`;
-
-/** Parses guards.merge-gate-exempt: owner/repo or owner/* entries, separated by commas or spaces. */
-export function exemptList(value: unknown): string[] {
-  if (value !== undefined && value !== null && typeof value !== "string") throw new Error("guards.merge-gate-exempt is not text");
-  return typeof value === "string" ? value.split(/[\s,]+/).map((entry) => entry.trim().toLowerCase()).filter(Boolean) : [];
-}
-
-export const isExempt = (repository: string, exempt: string[]) => {
-  const slug = repository.toLowerCase();
-  return exempt.some((entry) => entry === slug || (entry.endsWith("/*") && slug.startsWith(entry.slice(0, -1))));
-};
 
 export type IntentIO = {
   readText: (path: string) => string | undefined;
@@ -626,13 +616,5 @@ export async function beforeDeadline(check: () => Promise<string | undefined>, d
 }
 
 export function realGateIO(home: string, env: Env, threads: ReadThreads = t3Threads(home)): GateIO {
-  const api = async (path: string) => {
-    const child = Bun.spawn(["gh", "api", "-i", path], { stdout: "pipe", stderr: "pipe", timeout: 8_000, env: { ...process.env, ...env, GH_PAGER: "cat" } });
-    const [stdout, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
-    const status = Number(stdout.match(/^HTTP\/[\d.]+ (\d{3})/)?.[1] ?? 0);
-    if (status === 404) return undefined;
-    if (code !== 0 || status !== 200) throw new Error(`GitHub answered ${status || `exit ${code}`} for ${path}`);
-    return JSON.parse(stdout.slice(stdout.search(/\r?\n\r?\n/)).trim()) as unknown;
-  };
-  return githubGateIO(env, threads, api, () => hubLedger(home, env).read());
+  return githubGateIO(env, threads, githubApi(env), () => hubLedger(home, env).read());
 }
