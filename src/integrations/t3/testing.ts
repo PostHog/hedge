@@ -11,6 +11,7 @@ export type T3Fixture = {
   shell: ShellSnapshot;
   archived?: ShellSnapshot;
   turnItems?: Record<string, TurnItem[]>;
+  history?: Record<string, TurnItem[][]>;
   resolutions?: Resolution[];
   links?: LinkedEnvironment[];
   tools?: ToolHandler;
@@ -24,6 +25,7 @@ export type T3Stub = {
   origin: string;
   cliCalls(): Promise<string[]>;
   rpcTags: string[];
+  httpReads: string[];
   rpcCalls: { tag: string; payload: unknown }[];
   threads: LaunchedThread[];
   toolCalls: { name: string; args: Record<string, unknown> }[];
@@ -80,6 +82,7 @@ export async function startT3Stub(fixture: T3Fixture): Promise<T3Stub> {
   await mkdir(userdata, { recursive: true });
   if (fixture.resolutions) writeT3EventStore(join(userdata, "statev2.sqlite"), fixture.resolutions);
   const rpcTags: string[] = [];
+  const httpReads: string[] = [];
   const rpcCalls: T3Stub["rpcCalls"] = [];
   const toolCalls: T3Stub["toolCalls"] = [];
   const launchReceipts = new Map<string, unknown>();
@@ -99,8 +102,19 @@ export async function startT3Stub(fixture: T3Fixture): Promise<T3Stub> {
       if (url.pathname === "/.well-known/t3/environment" && fixture.environmentId) return Response.json({ environmentId: fixture.environmentId });
       const bounded = url.pathname.match(/^\/api\/orchestration\/threads\/([^/]+)\/bounded$/);
       if (bounded) {
-        const items = fixture.turnItems?.[decodeURIComponent(bounded[1]!)];
-        return items ? Response.json({ projection: { visibleTurnItems: items }, historyCursor: null, hasMoreHistory: false }) : new Response(null, { status: 404 });
+        httpReads.push(url.pathname);
+        const id = decodeURIComponent(bounded[1]!);
+        const items = fixture.turnItems?.[id];
+        const older = fixture.history?.[id] ?? [];
+        return items ? Response.json({ projection: { visibleTurnItems: items }, historyCursor: older.length ? `page-${older.length - 1}` : null, hasMoreHistory: older.length > 0 }) : new Response(null, { status: 404 });
+      }
+      const history = url.pathname.match(/^\/api\/orchestration\/threads\/([^/]+)\/history$/);
+      if (history) {
+        httpReads.push(`${url.pathname}${url.search}`);
+        const pages = fixture.history?.[decodeURIComponent(history[1]!)] ?? [];
+        const index = Number(url.searchParams.get("cursor")?.match(/^page-(\d+)$/)?.[1] ?? Number.NaN);
+        const page = pages[index];
+        return page ? Response.json({ items: page, hasMoreHistory: index > 0, nextCursor: index > 0 ? `page-${index - 1}` : null }) : new Response(null, { status: 400 });
       }
       return new Response(null, { status: 404 });
     },
@@ -136,6 +150,7 @@ export async function startT3Stub(fixture: T3Fixture): Promise<T3Stub> {
     home,
     origin,
     rpcTags,
+    httpReads,
     rpcCalls,
     threads,
     toolCalls,

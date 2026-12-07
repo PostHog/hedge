@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { main } from "../cli.ts";
 import { appendRevoke } from "../pack/approval-ledger.ts";
@@ -253,7 +253,10 @@ describe("hedge source for scripts and recovery", () => {
   test("--json prints one JSON object, also when Hedge refuses, and a refusal never shows a URL's credentials", async () => {
     const box = await machine("caution");
     const inspected = await box.hedge(["inspect", box.served.url, "--json"]);
-    expect(JSON.parse(inspected.output)).toMatchObject({ repoKey, commitSha: box.sha(), capability: "content-only", verdict: "caution", options: ["Approve pack source", "Cancel"] });
+    expect(JSON.parse(inspected.output)).toMatchObject({
+      repoKey, commitSha: box.sha(), capability: "content-only", verdict: "caution", options: ["Approve pack source", "Cancel"],
+      card: { capability: "content-only", offeredSkills: ["jot"] }, findings: [{ category: "suspicious-network", path: "packs/tools/pack.json" }],
+    });
     const secret = "https://someone:not-a-real-token@example.invalid/../tools.git";
     const refused = await box.hedge(["inspect", secret, "--json"]);
     expect(refused.code).toBe(1);
@@ -262,7 +265,11 @@ describe("hedge source for scripts and recovery", () => {
     const approve = await box.hedge(["approve", secret, "--ref", "a".repeat(40), "--name", "tools"]);
     expect(approve.code).toBe(1);
     expect(approve.output).not.toContain("not-a-real-token");
-    expect(approve.output).toContain("<credentials>@");
+    for (const leaky of ["https://example.invalid/tools.git?token=not-a-real-token", "git@github.com:example/tools.git#not-a-real-token"]) {
+      const shown = await box.hedge(["inspect", leaky, "--json"]);
+      expect(shown.code).toBe(1);
+      expect(shown.output).not.toContain("not-a-real-token");
+    }
   });
 
   test("the capability card names a skill that this machine already links, and approve names the skill as overrides.skills takes it", async () => {
@@ -274,34 +281,44 @@ describe("hedge source for scripts and recovery", () => {
     expect(approve.output).toContain('Turn on its skill: add "tools:hedge" to overrides.skills in your profile.');
   });
 
-  test("update refuses a diff longer than the audit reads, before the auditor sees it", async () => {
+  test.each([1100, 2100])("update refuses a diff of %i changed lines that the audit cannot read in full, before the auditor sees it", async (count) => {
     const notes = "packs/tools/skills/jot/notes.md";
-    const box = await machine("caution", { ...toolsPack, [notes]: "a\n".repeat(1100) });
+    const box = await machine("caution", { ...toolsPack, [notes]: "a\n".repeat(count) });
     await approved(box);
-    pushCommit(box.served, { [notes]: "b\n".repeat(1100) });
+    pushCommit(box.served, { [notes]: "b\n".repeat(count) });
     const calls = box.claude.prompts().length;
     const updated = await box.hedge(["update", "tools"]);
     expect(updated.code).toBe(1);
     expect(updated.output).toContain("Inspection: incomplete");
     expect(updated.output).toContain("longer than the audit reads");
-    expect(updated.output).toMatch(/\.\.\. \d+ more lines/);
+    expect(updated.output).toMatch(count === 1100 ? /\.\.\. \d+ more lines/ : /changed packs\/tools\/skills\/jot\/notes\.md \(no line diff\)/);
     expect(box.claude.prompts()).toHaveLength(calls);
   });
 
-  test("remove turns off the source's packs and skills, and works while the rest of the profile does not resolve", async () => {
+  test("remove refuses while the profile uses the source, also without a local copy, and works while the rest of the profile does not resolve", async () => {
     const box = await machine();
-    await approved(box);
+    const sha = await approved(box);
     await editProfile(box.profile.dir, (file) => {
       file.packs = ["tools"];
       file.overrides = { skills: ["tools:jot", "ghost:notes"] };
     });
+    rmSync(verifiedDir(box.home, sha), { recursive: true });
     expect((await box.hedge(["inspect", "tools"])).code).not.toBe(0);
-    const listed = await box.hedge(["list", "--json"]);
-    expect(JSON.parse(listed.output)).toEqual([expect.objectContaining({ name: "tools", status: "approved" })]);
+    expect(JSON.parse((await box.hedge(["list", "--json"])).output)).toEqual([expect.objectContaining({ name: "tools", status: "approved" })]);
+    const refused = await box.hedge(["remove", "tools"]);
+    expect(refused.code).toBe(1);
+    expect(refused.output).toContain("hedge packs --remove tools");
+    expect(refused.output).toContain('Remove "tools:jot" from overrides.skills');
+    expect(box.ledger().filter((row) => row.type === "revoke")).toEqual([]);
+    expect(box.profile.pushed()).toMatchObject({ sources: [{ name: "tools" }], packs: ["tools"] });
+
+    await editProfile(box.profile.dir, (file) => {
+      file.packs = [];
+      file.overrides = { skills: ["ghost:notes"] };
+    });
     const removed = await box.hedge(["remove", "tools"]);
     expect(removed.code).toBe(0);
-    expect(removed.output).toContain("Turned off its pack tools.");
-    expect(removed.output).toContain('Removed "tools:jot" from overrides.skills.');
+    expect(box.ledger().at(-1)).toEqual(expect.objectContaining({ type: "revoke", repoKey }));
     expect(box.profile.pushed()).toMatchObject({ sources: [], packs: [], overrides: { skills: ["ghost:notes"] } });
   });
 });

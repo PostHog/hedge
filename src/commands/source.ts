@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import { readdir, readFile, rm } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { checkParents } from "../files/install.ts";
@@ -134,15 +135,26 @@ type Fetched = { ok: true; repoKey: string; commitSha: string; files: SourceFile
 async function fetchCommit(ctx: SourceContext, repo: string, ref: string | undefined): Promise<Fetched> {
   const fetched = await quarantinedFetch(repo, ref, ctx.tempRoot, { env: ctx.env });
   if (fetched.outcome === "refused") return { ok: false, outcome: "refused", reasons: fetched.reasons };
-  if (fetched.outcome === "failed") return { ok: false, outcome: "incomplete", reasons: [`could not fetch ${repo}: ${fetched.error}`] };
+  if (fetched.outcome === "failed") return { ok: false, outcome: "incomplete", reasons: [`could not fetch ${withoutCredentials(repo)}: ${fetched.error}`] };
   await fetched.cleanup();
   return { ok: true, repoKey: fetched.repoKey, commitSha: fetched.commitSha, files: fetched.entries.map(({ path, mode, bytes }) => ({ path, mode, bytes })) };
 }
 
 const credentials = /^([a-z][a-z0-9+.-]*:\/\/)[^@/]*@/i;
-const withoutCredentials = (repo: string) => repo.replace(credentials, "$1<credentials>@");
+const withoutCredentials = (repo: string) => repo.replace(credentials, "$1<credentials>@").replace(/[?#].*$/s, "");
 const refusalOf = (repo: string, reason: string) => reason.replaceAll(JSON.stringify(repo), JSON.stringify(withoutCredentials(repo))).replaceAll(repo, withoutCredentials(repo));
+const notARepository = "the repository is not owner/repo, an https:// or ssh:// URL, or user@host:path, or one of its segments is . or ..";
 const truncated = /^\.\.\. \d+ more lines$/m;
+const isText = (bytes: Uint8Array) => !bytes.includes(0) && isUtf8(bytes);
+
+function diffUnread(previous: SourceFile[], files: SourceFile[], diff: string) {
+  const before = new Map(previous.map((file) => [file.path, file.bytes]));
+  const unlined = files.filter((file) => {
+    const old = before.get(file.path);
+    return old !== undefined && isText(old) && isText(file.bytes) && diff.split("\n").includes(`changed ${file.path} (no line diff)`);
+  });
+  return truncated.test(diff) || unlined.length > 0;
+}
 
 function stopped(ctx: SourceContext, outcome: "refused" | "incomplete", reasons: string[], json = false) {
   if (json) return ctx.print(JSON.stringify({ outcome, reasons })), 1;
@@ -158,7 +170,7 @@ async function inspectTarget(ctx: SourceContext, target: Target, json: boolean, 
   const view = json ? { ...ctx, print: () => {} } : ctx;
   const stop = (outcome: "refused" | "incomplete", reasons: string[]) => stopped(ctx, outcome, reasons, json);
   const remote = validateRemoteRepo(target.repo);
-  if (!remote.ok) return stop("refused", [refusalOf(target.repo, remote.reason)]);
+  if (!remote.ok) return stop("refused", [notARepository]);
   let epoch: number;
   try {
     epoch = await currentRevokeEpoch(ctx.home, remote.repoKey, ledgerOf(ctx));
@@ -176,7 +188,7 @@ async function inspectTarget(ctx: SourceContext, target: Target, json: boolean, 
   view.print(`Pack source: ${repoKey} at ${commitSha}`);
   if (previous) await printChange(view, previous, diff!, inspected);
   printCard(view.print, inspected);
-  if (diff !== undefined && truncated.test(diff)) return stop("incomplete", [`the diff from ${previous!.commitSha} is longer than the audit reads. Ask the person to review it, or pin a nearer commit with --ref`]);
+  if (diff !== undefined && diffUnread(previous!.files, files, diff)) return stop("incomplete", [`the diff from ${previous!.commitSha} is longer than the audit reads. Ask the person to review it, or pin a nearer commit with --ref`]);
   const inspectedAt = ctx.now().toISOString();
   const audit = await auditSource(auditRequest(repoKey, commitSha, inspected, diff), auditOptions(ctx, plan));
   view.print(formatUntrustedAuditReport(audit));
@@ -186,7 +198,7 @@ async function inspectTarget(ctx: SourceContext, target: Target, json: boolean, 
     treeDigest: treeDigest(files), summary: audit.summary, findings: audit.findings, packs: inspected.packs.map((pack) => pack.name), skills: skillFolders(files),
   };
   await saveInspection(ctx.home, inspection);
-  return printNext(ctx, inspection, target, json);
+  return printNext(ctx, inspection, target, json, { card: inspected.card, ...(diff === undefined ? {} : { changes: changedFiles(diff) }) });
 }
 
 async function printChange(ctx: Pick<SourceContext, "print">, previous: Previous, diff: string, inspected: Inspected) {
@@ -194,17 +206,18 @@ async function printChange(ctx: Pick<SourceContext, "print">, previous: Previous
   const was = before.outcome === "ok" ? before.card.capability : "refused";
   const now = inspected.card.capability;
   ctx.print(`Update from ${previous.commitSha}: capability ${was === now ? `stays ${now}` : `${was} -> ${now}`}${was === "content-only" && now === "executable" ? ". It can now run code on your machines." : ""}`);
-  const changes = diff.split("\n").filter((line) => /^(added|removed|changed|mode) /.test(line) || truncated.test(line));
-  ctx.print(showUntrusted("changed files", changes.join("\n") || "no file changed"));
+  ctx.print(showUntrusted("changed files", changedFiles(diff).join("\n") || "no file changed"));
 }
 
-function printNext(ctx: SourceContext, inspection: Inspection, target: Target, json: boolean) {
+const changedFiles = (diff: string) => diff.split("\n").filter((line) => /^(added|removed|changed|mode) /.test(line) || truncated.test(line));
+
+function printNext(ctx: SourceContext, inspection: Inspection, target: Target, json: boolean, details: { card: CapabilityCard; changes?: string[] }) {
   const question = approvalQuestion(inspection);
   const name = target.name ?? suggestedName(inspection.repoKey);
   const command = `hedge source approve ${target.repo} --ref ${inspection.commitSha} --name ${name}`;
   if (json) {
-    const { repoKey, commitSha, capability, verdict, auditDigest, epoch } = inspection;
-    ctx.print(JSON.stringify({ repoKey, commitSha, capability, verdict, auditDigest, epoch, question, options: [approveOption, cancelOption], approve: inspection.verdict === "block" ? `${command} --allow-blocked` : `${command} --thread <thread id>` }));
+    const { repoKey, commitSha, capability, verdict, auditDigest, epoch, summary, findings } = inspection;
+    ctx.print(JSON.stringify({ repoKey, commitSha, capability, verdict, auditDigest, epoch, card: details.card, ...details.changes ? { changes: details.changes } : {}, summary, findings, question, options: [approveOption, cancelOption], approve: inspection.verdict === "block" ? `${command} --allow-blocked` : `${command} --thread <thread id>` }));
   } else if (inspection.verdict === "block") {
     ctx.print(`Revoke epoch: ${inspection.epoch}`);
     ctx.print(`The audit blocked this source. No question card can approve it. Only a person may approve it anyway, in their own terminal: ${command} --allow-blocked`);
@@ -294,7 +307,7 @@ async function approve(args: string[], ctx: SourceContext) {
   if (!isFullCommitSha(commitSha)) throw new UsageError("--ref takes the full commit SHA that hedge source inspect printed");
   if (!sourceName.test(name)) throw new UsageError("--name takes lowercase words joined by dashes");
   const remote = validateRemoteRepo(repo);
-  if (!remote.ok) return ctx.fail(`hedge source: ${refusalOf(repo, remote.reason)}`), 1;
+  if (!remote.ok) return ctx.fail(`hedge source: ${notARepository}`), 1;
   const { repoKey } = remote;
   const sources = await readProfileSources(ctx);
   const clash = sources.find((ref) => (ref.name === name) !== (repoKeyOf(ref) === repoKey));
@@ -328,24 +341,37 @@ async function approve(args: string[], ctx: SourceContext) {
   return 0;
 }
 
+async function sourcePacks(ctx: SourceContext, ref: SourceRef, repoKey: string) {
+  const commitSha = ref.ref.toLowerCase();
+  const fetched = async () => {
+    const commit = await fetchCommit(ctx, ref.repo, commitSha);
+    return commit.ok ? commit.files : undefined;
+  };
+  const files = (await verifiedFiles(ctx, repoKey, commitSha)) ?? (await fetched());
+  return files && [...new Set(files.flatMap((file) => file.path.match(/^packs\/([^/]+)\/pack\.json$/)?.[1] ?? []))];
+}
+
 async function remove(args: string[], ctx: SourceContext) {
   const flags = parse(args, ["--reason"], []);
   const ref = await thirdPartySource(ctx, one(flags, "source"));
   const repoKey = repoKeyOf(ref);
   const reason = flags.values["--reason"];
+  const packs = await sourcePacks(ctx, ref, repoKey);
+  const inUse = [
+    ...(packs === undefined ? [`Hedge cannot read which packs ${ref.name} ships at ${ref.ref}. Try again when ${withoutCredentials(ref.repo)} is reachable.`] : []),
+    ...(packs ?? []).filter((pack) => ctx.profile.packs.includes(pack)).map((pack) => `Turn off its pack: hedge packs --remove ${pack}`),
+    ...(ctx.profile.overrides?.skills ?? []).filter((skill) => skill.startsWith(`${ref.name}:`)).map((skill) => `Remove "${skill}" from overrides.skills in your profile.`),
+  ];
+  if (inUse.length) {
+    ctx.fail(`hedge source: Hedge removed nothing, because your profile still uses ${ref.name}. First:`);
+    for (const line of inUse) ctx.fail(`- ${line}`);
+    ctx.fail(`Then run hedge source remove ${ref.name} again.`);
+    return 1;
+  }
   await appendRevoke(ctx.home, repoKey, { ...ledgerOf(ctx), ...(reason === undefined ? {} : { reason }) });
   const sources = await readProfileSources(ctx);
-  const packs = new Set(await readdir(join(verifiedSourceDir(sourceCache(ctx.home), repoKey, ref.ref), "packs")).catch(() => [] as string[]));
-  const skills = ctx.profile.overrides?.skills ?? [];
-  const leftSkills = skills.filter((item) => !item.startsWith(`${ref.name}:`));
-  const answers = {
-    sources: sources.filter((source) => source.name !== ref.name), packs: ctx.profile.packs.filter((pack) => !packs.has(pack)),
-    ...(leftSkills.length === skills.length ? {} : { overrides: { ...ctx.profile.overrides, skills: leftSkills } }),
-  };
-  await saveAnswers(ctx.profileDir, answers, { push: true, decidedOn: { profile: ctx.profile, keys: ["sources", "packs", "overrides"] } });
+  await saveAnswers(ctx.profileDir, { sources: sources.filter((source) => source.name !== ref.name) }, { push: true, decidedOn: { profile: ctx.profile, keys: ["sources"] } });
   ctx.print(`✓ Revoked every approval of ${repoKey} and removed the source ${ref.name} from your profile.`);
-  for (const pack of ctx.profile.packs.filter((pack) => packs.has(pack))) ctx.print(`Turned off its pack ${pack}.`);
-  for (const skill of skills.filter((item) => !leftSkills.includes(item))) ctx.print(`Removed "${skill}" from overrides.skills.`);
   await prune(ctx, repoKey, sources.filter((source) => source.name !== ref.name && repoKeyOf(source) === repoKey).map((source) => source.ref.toLowerCase()));
   ctx.print("Run hedge apply to remove what its packs set up on this machine.");
   return 0;
