@@ -315,6 +315,8 @@ the hub again.
 Hedge approves no blocked commit. A prompt at a terminal cannot tell a
 person from an agent that runs one, so a blocked commit has no way past
 the audit. An older terminal approval of a blocked commit no longer counts.
+When a later audit blocks a commit you approved on a card, that approval
+still counts: run `hedge source remove <name> --revoke-only` to stop it.
 
 ### Pins, updates, and removal
 
