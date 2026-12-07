@@ -8,11 +8,11 @@ import { createRoutes } from "./routes.ts";
 import { openStore } from "./store.ts";
 import { botTeamOf, slackBot } from "./slack-api.ts";
 import { defaultLinkHosts } from "./slack-text.ts";
-import { createWrites, writeBudgetMs } from "./writes.ts";
+import { createWrites, statusLimits, writeBudgetMs, type StatusLimits } from "./writes.ts";
 import { createSourceLimit, defaultLimitPerMinute, sourceOf, type LimitedPath, type LimitPerMinute } from "./source-limit.ts";
 
 export type Every = (intervalMs: number, run: () => void) => () => void;
-export type RouterOptions = { signingSecret: string; credentialKey: string; slackApp: SlackAppConfig; botToken: string; slackBotApi?: string; allowVisibleReplies?: boolean; linkHosts?: string[]; allow: Allowlist; databaseUrl: string; now: () => number; monotonic: () => number; every: Every; log: (line: string) => unknown; clientAddressHeader?: string; limitPerMinute?: LimitPerMinute; introLimits?: IntroLimits };
+export type RouterOptions = { signingSecret: string; credentialKey: string; slackApp: SlackAppConfig; botToken: string; slackBotApi?: string; allowVisibleReplies?: boolean; linkHosts?: string[]; allow: Allowlist; databaseUrl: string; now: () => number; monotonic: () => number; every: Every; log: (line: string) => unknown; clientAddressHeader?: string; limitPerMinute?: LimitPerMinute; introLimits?: IntroLimits; statusLimits?: Partial<StatusLimits> };
 
 export const sweepIntervalMs = 60_000;
 export const markSweepIntervalMs = 60 * 60_000;
@@ -51,7 +51,7 @@ export async function startRouter(options: RouterOptions & { hostname?: string; 
   const events = createSlackEvents({ signingSecret: options.signingSecret, team: options.allow.team, now: options.now, monotonic: options.monotonic, counts, routes, home });
   const pairing = createPairing({ slackApp: options.slackApp, allow: options.allow, credentialKey: options.credentialKey, now: options.now, after: once(options.every), counts, issueGeneration: (person) => store.answered(store.issueGeneration(person, routes.nextGeneration())) });
   const limit = createSourceLimit(options.monotonic, options.limitPerMinute ?? defaultLimitPerMinute);
-  const writes = createWrites({ store, slack, counts, routes, now: options.now, monotonic: options.monotonic, after: once(options.every), allowVisibleReplies, linkHosts: [...defaultLinkHosts, ...(options.linkHosts ?? [])] });
+  const writes = createWrites({ store, slack, counts, routes, now: options.now, monotonic: options.monotonic, after: once(options.every), allowVisibleReplies, linkHosts: [...defaultLinkHosts, ...(options.linkHosts ?? [])], statusLimits: { ...statusLimits, ...options.statusLimits } });
   const hubs = createHubConnections({ credentialKey: options.credentialKey, allow: options.allow, now: options.now, after: once(options.every), routes, pairing, store, placeDeliveredTo: events.placeDeliveredTo, writes, allowVisibleReplies });
   const server = Bun.serve<HubSocketData>({
     hostname: options.hostname ?? "127.0.0.1",
