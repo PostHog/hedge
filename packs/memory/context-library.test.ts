@@ -270,20 +270,28 @@ describe("finding documents", () => {
     expect((await hedgeContext(machine, ["topics", "--root"])).code).toBe(2);
   });
 
-  test("--root counts only right after the command, so a search or a prompt can hold the word, and a symlink is followed before ..", async () => {
-    const machine = await library({ ...docs, "notes/flags.md": "---\ntitle: Root flags\n---\n\nPass --root to read a worktree.\n" });
+  test("--root counts only right after the command, so a later --root stays a search word or prompt text", async () => {
+    const machine = await library({ ...docs, "notes/flags.md": "---\ntitle: Root flags\n---\n\nPass --root to read a worktree.\n", "notes/other-flags.md": "---\ntitle: Other flags\n---\n\nPass --all to see more.\n" });
     await hedgeContext(machine, ["sync"]);
     const flag = await hedgeContext(machine, ["search", "flags", "--root"]);
     expect(flag.code).toBe(0);
     expect(flag.out).toContain(join(machine.checkout, "notes/flags.md"));
-    expect((await hedgeContext(machine, ["related", "transactional email --root load testing"])).out).toContain("notes/sprint-planning-2026-11-11.md");
+    expect(flag.out).not.toContain("other-flags.md");
+    const prompted = await hedgeContext(machine, ["related", "transactional", "email", "--root", "load", "testing"]);
+    expect(prompted.code).toBe(0);
+    expect(prompted.out).toContain(join(machine.checkout, "notes/sprint-planning-2026-11-11.md"));
+  });
 
+  test("--root follows a symlink before .., as the shell does", async () => {
+    const machine = await library(docs);
+    await hedgeContext(machine, ["sync"]);
     const other = join(machine.root, "other");
-    write(other, { "inner/keep.md": "# Keep\n", "main/notes/real.md": "---\ntopics: [real-topic]\n---\n# Real\n" });
-    write(machine.root, { "main/notes/decoy.md": "# Decoy\n" });
+    write(other, { "inner/keep.md": "# Keep\n", "main/notes/real.md": "# Real\n" });
+    write(machine.root, { "main/notes/real.md": "# Real decoy\n" });
     symlinkSync(join(other, "inner"), join(machine.root, "alias"));
     const found = await hedgeContext(machine, ["search", "--root", `${machine.root}/alias/../main`, "real"]);
     expect(found.out).toContain(join(realpathSync(other), "main/notes/real.md"));
+    expect(found.out).not.toContain("decoy");
   });
 
   test("search and catalog leave out the memory and packs folders at the library's root, but not a folder deeper down with the same name", async () => {
