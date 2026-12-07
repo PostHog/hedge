@@ -151,7 +151,7 @@ function parenEnd(text: string, open: number, level = 0): number {
       const { delimiter, literal, end } = readDelimiter(text, index + (stripTabs ? 3 : 2));
       pending.push({ delimiter, literal, stripTabs, body: "", substitutions: [] });
       index = end - 1;
-    } else if (char === "\n" && pending.length > 0) index = readBodies(text, index + 1, pending, true) - 1;
+    } else if (char === "\n" && pending.length > 0) index = readBodies(text, index + 1, pending, true, level + 1) - 1;
     else if (char === "(" && text[index + 1] === "(" && depth > 0) index = arithmeticEnd(text, index);
     else if (atCommandStart && startsWord("case")) {
       cases++;
@@ -358,7 +358,7 @@ function continues(line: string): boolean {
   return backslashes % 2 === 1;
 }
 
-function readBodies(text: string, start: number, pending: Heredoc[], mustClose = false): number {
+function readBodies(text: string, start: number, pending: Heredoc[], mustClose = false, level = 0): number {
   let index = start;
   for (const heredoc of pending) {
     let closed = false;
@@ -378,7 +378,7 @@ function readBodies(text: string, start: number, pending: Heredoc[], mustClose =
     }
     if (mustClose && !closed) throw unclosed(`a heredoc that ${heredoc.delimiter} should end inside a substitution`);
     if (!heredoc.literal) {
-      const quoted = doubleQuoted(heredoc.body, 0, false);
+      const quoted = doubleQuoted(heredoc.body, 0, false, level);
       heredoc.substitutions = quoted.substitutions;
       heredoc.expands = quoted.expands;
     }

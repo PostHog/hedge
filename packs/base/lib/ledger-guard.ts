@@ -115,10 +115,19 @@ function namesTarget(args: string[]): boolean {
 
 const removed = (name: string, args: string[]) => (name === "mv" && !namesTarget(args) ? operands(args).slice(0, -1) : operands(args));
 const findActions = /^-(?:delete|exec|execdir|ok|okdir|fprint|fprint0|fprintf|fls)$/;
-const writingWrappers = new Set(["time", "nohup"]);
-const hasWritingWrapper = ({ wrappers }: Command) => (wrappers ?? []).some((word) => writingWrappers.has(word));
-const reads = (command: Command) =>
-  !hasWritingWrapper(command) && (readers.has(basename(command.name)) || (basename(command.name) === "find" && !command.args.some((arg) => findActions.test(arg))));
+const emptySet: ReadonlySet<string> = new Set();
+const unquote = (word: string) =>
+  word.length >= 2 && ((word[0] === '"' && word.at(-1) === '"') || (word[0] === "'" && word.at(-1) === "'")) ? word.slice(1, -1) : word;
+const isTimeOutputFlag = (raw: string) => {
+  const word = unquote(raw);
+  return (word.startsWith("--o") && "--output".startsWith(word.split("=")[0]!)) || (word.startsWith("-") && !word.startsWith("--") && word.includes("o"));
+};
+const hasWritingWrapper = ({ wrappers = [], rawPrefix }: Command) =>
+  wrappers.includes("nohup") || (wrappers.includes("time") && rawPrefix.some(isTimeOutputFlag));
+const reads = (command: Command, shadowed: ReadonlySet<string> = emptySet) => {
+  const name = basename(command.name);
+  return !hasWritingWrapper(command) && !shadowed.has(name) && (readers.has(name) || (name === "find" && !command.args.some((arg) => findActions.test(arg))));
+};
 const changesFolder = new Set(["cd", "pushd", "popd"]);
 const stateWord = /(?:^|[\/=])\.local\/state(?:\/+hedge(?:\/|$)|\/*$)/;
 const namesStateFolder = (word: string, home: string) => stateWord.test(expanded(word, home));
@@ -128,8 +137,14 @@ const insideState = (folder: string, home: string, state: ResolveState) =>
 const pointsIntoState = (word: string, cwd: string, home: string, state: ResolveState) =>
   overPathLimit(expanded(word, home)) || namesStateFolder(word, home) || insideState(located(word, cwd, home), home, state);
 
-const unquote = (word: string) =>
-  word.length >= 2 && ((word[0] === '"' && word.at(-1) === '"') || (word[0] === "'" && word.at(-1) === "'")) ? word.slice(1, -1) : word;
+function definedFunctions(commands: Command[]): Set<string> {
+  const names = new Set<string>();
+  for (const command of commands) {
+    if (command.definesFunction) names.add(basename(command.name));
+    else if (command.name === "function" && command.args[0]) names.add(basename(command.args[0]));
+  }
+  return names;
+}
 
 function prefixValues(command: Command): string[] {
   const out: string[] = [];
@@ -146,8 +161,8 @@ function prefixValues(command: Command): string[] {
 
 const nonChdirWrappers = new Set(["doas", "nice", "ionice", "timeout", "time", "exec", "stdbuf", "caffeinate", "nohup", "setsid", "command", "builtin", "hedge", "fleet", "flox"]);
 
-function nonChdirPrefix(command: Command): string[] {
-  if (!reads(command) || !command.chdir) return command.rawPrefix;
+function nonChdirPrefix(command: Command, shadowed: ReadonlySet<string>): string[] {
+  if (!reads(command, shadowed) || !command.chdir) return command.rawPrefix;
   const kept: string[] = [];
   let wrapper: "env" | "sudo" | undefined;
   for (let i = 0; i < command.rawPrefix.length; i++) {
@@ -174,10 +189,10 @@ function baseOf({ chdir }: Command, cwd: string, home: string) {
   return chdir ? located(chdir, cwd, home) : cwd;
 }
 
-export const writesLedger = (command: Command) =>
-  [...command.writes, ...nonChdirPrefix(command)].some(mentionsLedger) || (!reads(command) && [...command.args, command.chdir ?? ""].some(mentionsLedger));
+export const writesLedger = (command: Command, shadowed: ReadonlySet<string> = emptySet) =>
+  [...command.writes, ...nonChdirPrefix(command, shadowed)].some(mentionsLedger) || (!reads(command, shadowed) && [...command.args, command.chdir ?? ""].some(mentionsLedger));
 
-function writesLedgerAt(command: Command, cwd: string, home: string, state: ResolveState): boolean {
+function writesLedgerAt(command: Command, cwd: string, home: string, state: ResolveState, shadowed: ReadonlySet<string>): boolean {
   const base = baseOf(command, cwd, home);
   const name = basename(command.name);
   if (command.writes.some((target) => overPathLimit(expanded(target, home)) || isLedgerPath(located(target, cwd, home), home, state))) return true;
@@ -188,7 +203,7 @@ function writesLedgerAt(command: Command, cwd: string, home: string, state: Reso
     || pointsIntoState(arg, cwd, home, state),
   )) return true;
   if (removers.has(name) && removed(name, command.args).some((arg) => overPathLimit(expanded(arg, home)) || holdsLedger(located(arg, base, home), home, state))) return true;
-  if (reads(command) || changesFolder.has(name)) return false;
+  if (reads(command, shadowed) || changesFolder.has(name)) return false;
   return [...command.args, command.chdir ?? ""]
     .flatMap((arg) => [arg, arg.slice(arg.indexOf("=") + 1)])
     .some((arg) => stateHolder.test(arg) || isLedgerPath(located(arg, base, home), home, state));
@@ -197,7 +212,7 @@ function writesLedgerAt(command: Command, cwd: string, home: string, state: Reso
 const entersScopeState = (command: Command, cwd: string, home: string, state: ResolveState) =>
   changesFolder.has(basename(command.name)) && command.args.filter(Boolean).some((word) => pointsIntoState(word, cwd, home, state));
 const writesRelativeFile = (command: Command) => command.writes.some((target) => !isAbsolute(target));
-const runsSomething = (command: Command) => command.name !== "" && !reads(command) && !changesFolder.has(basename(command.name));
+const runsSomething = (command: Command, shadowed: ReadonlySet<string>) => command.name !== "" && !reads(command, shadowed) && !changesFolder.has(basename(command.name));
 const within = (scope: Scope, outer: Scope): boolean => scope === outer || (scope.parent !== undefined && within(scope.parent, outer));
 
 const blank = /[\s\u0085]/u;
@@ -247,14 +262,15 @@ function shellPatchRisk(command: Command, cwd: string, home: string, state: Reso
 function shellRisk(program: string, cwd: string, home: string): string | undefined {
   const state = newResolveState();
   const commands = commandsIn(program);
-  if (commands.some((command) => writesLedger(command) || writesLedgerAt(command, cwd, home, state))) return commandReason;
+  const shadowed = definedFunctions(commands);
+  if (commands.some((command) => writesLedger(command, shadowed) || writesLedgerAt(command, cwd, home, state, shadowed))) return commandReason;
   const cwdInState = insideState(cwd, home, state);
-  const entered = commands.flatMap((command, index) => (entersScopeState(command, cwd, home, state) ? [{ index, scope: command.scope }] : []));
+  const entered = commands.flatMap((command, index) => (entersScopeState(command, cwd, home, state) ? [{ index, scope: command.scope, inLoop: command.inLoop }] : []));
   const scopeInState = (command: Command, index: number) =>
-    cwdInState || entered.some((entry) => (entry.index < index || command.inLoop) && within(command.scope, entry.scope));
+    cwdInState || entered.some((entry) => (entry.index < index || (entry.inLoop && command.inLoop)) && within(command.scope, entry.scope));
   const commandInState = (command: Command, index: number) =>
     scopeInState(command, index) || (command.chdir !== undefined && pointsIntoState(command.chdir, cwd, home, state));
-  if (commands.some((command, index) => (runsSomething(command) && commandInState(command, index)) || (writesRelativeFile(command) && scopeInState(command, index)))) return commandReason;
+  if (commands.some((command, index) => (runsSomething(command, shadowed) && commandInState(command, index)) || (writesRelativeFile(command) && scopeInState(command, index)))) return commandReason;
   return commands.map((command) => shellPatchRisk(command, cwd, home, state)).find(Boolean);
 }
 

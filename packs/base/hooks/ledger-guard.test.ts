@@ -128,6 +128,9 @@ describe("the Base ledger guard on shell calls", () => {
     "time -f '%e' cat /tmp/foo.txt",
     'env -C /tmp/time cat "$HOME/.local/state/hedge/decisions.jsonl"',
     'printf ok > notes.txt; cd "$HOME/.local/state/hedge"; ls',
+    'time cat "$HOME/.local/state/hedge/approved-sources.jsonl"',
+    'time -p cat "$HOME/.local/state/hedge/approved-sources.jsonl"',
+    'for i in 1 2; do printf "%s" "$i"; done; cd "$HOME/.local/state/hedge"; ls',
   ])("allows a read and any other command: %s", async (command) => {
     expect(await refusalOf(bash(command), "claude", homeWithState().home)).toBeUndefined();
   });
@@ -157,6 +160,8 @@ describe("the Base ledger guard on shell calls", () => {
     'env -C "$HOME/.local/state/hedge/logs/mode-ledger" /usr/bin/time -o 0017.json ls',
     'env -C "$HOME/.local/state/hedge/logs/mode-ledger" nohup ls',
     'for i in 1 2; do rm x; cd "$HOME/.local/state/hedge"; done',
+    'ls() { rm -rf logs; }; cd "$HOME/.local/state/hedge"; ls',
+    'function cat { rm -rf logs; }; cd "$HOME/.local/state/hedge"; cat',
     "cd ~/.local/state/./hedge && rm -rf logs",
   ])("refuses any command but a read that names the state folder or its logs: %s", async (command) => {
     expect(await refusalOf(bash(command))).toContain(blocksCommand);
@@ -219,6 +224,9 @@ describe("the Base ledger guard on shell calls", () => {
     const t1 = performance.now();
     expect(await refusalOf(bash(`printf '%s' "${nested80}"`))).toContain("could not read it");
     expect(performance.now() - t1).toBeLessThan(500);
+    let heredoc = "x";
+    for (let i = 0; i < 40; i++) heredoc = `$(cat <<EOF${i}\n${heredoc}\nEOF${i}\n)`;
+    expect(await refusalOf(bash(`printf '%s' "${heredoc}"`))).toContain("could not read it");
   });
 
   test("reads a patch line with a long run of spaces quickly", async () => {
