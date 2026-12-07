@@ -2,6 +2,44 @@
 
 ## Unreleased
 
+### `hedge proof gate` prints the exact merge question
+
+- On a pass, `hedge proof gate` prints a `merge question (thread <id>):`
+  line after the `merge card:` line. It holds the exact question that the
+  merge card hook takes, with each held decision named, so an agent copies
+  it and does not write its own.
+- It prints the question when the merge needs the person's word: for a gap
+  an agent accepted, in mode supervised or auto, for a dream PR, and for the
+  person's "Keep it open", in mode full too. A thread granted mode full
+  itself gets no question.
+- A stacked PR whose lower layer holds a gap gets a line that says to ask
+  and record that card first. A question longer than T3 keeps gets a line
+  that says why it waits.
+- A "Keep it open" whose time the merge hook cannot read gets a line that
+  says to fix that time in the ledger first, since no answer lifts it.
+- The question reads the ledger that the gate judged plus the pass it just
+  recorded. It makes no hub read after the pass and does not read
+  `settings.json`, so a lower layer needs a gate pass even in a repository
+  that `guards.merge-gate-exempt` lists. The merge hook still reads the live
+  ledger and honors that setting at merge time.
+- A failed GitHub read, or no answer within 8 seconds, prints
+  `merge question: unavailable (<why>)` and stops the read. The pass and
+  exit 0 stay as they are.
+
+### `hedge proof gate` reads the PR once and says when GitHub's quota resets
+
+- A gate run reads the PR from GitHub once up front and shares that read
+  with its carry checks, CI, and the judge. It still reads the PR again
+  after CI and after the judge.
+- The gate fails, with exit 1, when the head, base branch, draft state,
+  state, merge time, default branch, or `no-ci` label changes on GitHub
+  while it reads CI or while the judge runs. Run the gate again.
+- When a GitHub REST read fails on a spent rate limit, the error says when
+  the limit resets, or that requests are available again. The exit stays 1.
+- A gate that cannot read the PR forgets an earlier saved outcome at the
+  same head, and a run that started earlier never replaces the saved
+  outcome of a run that started later.
+
 ### The judge keeps its verdict when an optional check finishes passing
 
 - The judge now reads CI without the count of optional checks that still

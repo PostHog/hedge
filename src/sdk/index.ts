@@ -1,4 +1,4 @@
-import type { AiPlan, Os, PackSetting, SettingValue, Workflow as WorkflowItem } from "../pack/types.ts";
+import type { AiPlan, Os, PackSetting, RuntimeMode, SettingValue, Workflow as WorkflowItem } from "../pack/types.ts";
 
 declare const kind: unique symbol;
 declare const valueType: unique symbol;
@@ -77,7 +77,7 @@ export type Context = {
   onHub: boolean;
 };
 
-export type ThreadStart = { key: string; title: string; prompt: string; modelRole: string; generateTitle?: boolean };
+export type ThreadStart = { key: string; title: string; prompt: string; modelRole: string; generateTitle?: boolean; runtimeMode?: RuntimeMode };
 export type StartedThread = { id: string; url?: string };
 export type ThreadSend = { id: string; text: string };
 export type ThreadTitle = { id: string; waitMs: number };

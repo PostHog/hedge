@@ -9,7 +9,7 @@ import type { RouterWrite } from "./router-source.ts";
 import type { SlackApi } from "./slack.ts";
 import { ThreadTooLong, type ReadThread, type ThreadRead } from "./thread-read.ts";
 import { markLifetimeMs } from "../../../slack-router/store.ts";
-import { keptTokens, newReplyToken, readTokens, replyExpiry, type Owned, type ReplyGrant, type ReplyTokens } from "./reply.ts";
+import { keptTokens, newReplyToken, readTokens, replyExpiry, wellFormed, type Owned, type ReplyGrant, type ReplyTokens } from "./reply.ts";
 import { ToolRefusal } from "../../mcp-gateway/lib/route.ts";
 
 const day = 86_400_000;
@@ -179,20 +179,24 @@ async function launchTrigger(trigger: Trigger, deps: TriggerDeps): Promise<{ rep
       if (tell) await reply(trigger, key, outcome.thread, deps, [{ text: "Could not start a T3 thread. Hedge retries every minute for a day." }]);
       return;
     }
-    updateState(deps.statePath, (state) => {
+    const replyToken = updateState(deps.statePath, (state) => {
       keepHandled(state, key, deps.now());
+      const token = state.pending[key]?.replyToken;
       delete state.pending[key];
+      if (token) linkToken(state, token, outcome.started, outcome.name, deps.now());
+      return token;
     });
     deps.log(`${key}: started ${outcome.started.threadId} on ${outcome.started.where}`);
     await feedbackFor(trigger, key, deps).react(ackEmoji);
-    return { replied: announce(trigger, key, outcome, deps) };
+    return { replied: announce(trigger, key, outcome, deps, replyToken) };
   } finally {
     inFlight.delete(key);
   }
 }
 
-async function announce(trigger: Trigger, key: string, { started, name, thread, incident }: Extract<Outcome, { started: Started }>, deps: TriggerDeps): Promise<void> {
+async function announce(trigger: Trigger, key: string, { started, name, thread, incident }: Extract<Outcome, { started: Started }>, deps: TriggerDeps, replyToken?: string): Promise<void> {
   const title = await shownTitle(started, key, deps) || name;
+  if (replyToken) updateState(deps.statePath, (state) => linkToken(state, replyToken, started, title, deps.now()));
   const link: Parts = started.url ? [{ url: started.url, label: title }] : [{ text: `${title} (thread ${started.threadId})` }];
   await reply(trigger, key, thread, deps, [{ text: "Started " }, ...link, { text: ` on ${started.where}${incident ? " as an incident, on the incident row of your model table" : ""}.` }]);
 }
@@ -328,6 +332,11 @@ function setTokens(state: State, tokens: ReplyTokens) {
   else delete state.replyTokens;
 }
 
+function linkToken(state: State, token: string, { url }: Started, threadTitle: string, now: number) {
+  const entry = state.replyTokens?.[token];
+  if (entry && url && entry.expiresAt > now) state.replyTokens![token] = { ...entry, threadUrl: url, threadTitle };
+}
+
 function dropToken(state: State, token: string) {
   const { [token]: _, ...kept } = state.replyTokens ?? {};
   setTokens(state, kept);
@@ -427,7 +436,7 @@ async function shareSaved(channel: string, threadTs: string, saved: Captured, de
       const entry = state.followed[key];
       if (entry) entry.shared = [...before, ...shared.sent.map(({ host, id, title, message }) => ({ host, id, title, message }))];
     });
-    deps.log(`${key}: sent the note to ${shared.sent.length} threads${shared.failed.length ? `, ${shared.failed.length} sends failed` : ""}`);
+    deps.log(`${key}: sent the note to ${shared.sent.length} threads${shared.failed.length ? `, ${shared.failed.length} sends failed: ${shared.failed.map(({ route }) => `${route.host}/${route.id}`).join(", ")}; T3's server trace has each reason` : ""}`);
     return shareLine(shared);
   } catch (error) {
     deps.log(`${key}: sending the note failed: ${(error as Error).message}`);
@@ -437,10 +446,13 @@ async function shareSaved(channel: string, threadTs: string, saved: Captured, de
 
 function shareLine(shared: Shared): Parts {
   const names = shared.sent.flatMap((route, at): Parts => [...(at ? [{ text: ", " }] : []), route.link ? { url: route.link, label: route.title } : { text: `${route.title} (${route.host})` }]);
-  const failed: Parts = shared.failed.length ? [{ text: ` Sending to ${shared.failed.map((item) => item.route.title).join(", ")} failed.` }] : [];
   const count = shared.sent.length;
-  return [...(count ? [{ text: `Sent the context to ${count} open ${count === 1 ? "thread" : "threads"}: ` }, ...names, { text: "." }] : [{ text: "No open thread needed it." }]), ...failed];
+  const sent: Parts = count ? [{ text: `Sent the context to ${count} open ${count === 1 ? "thread" : "threads"}: ` }, ...names, { text: "." }] : [];
+  if (!shared.failed.length) return count ? sent : [{ text: "No open thread needed it." }];
+  return [...sent, { text: `${count ? " " : ""}Sending to ${shared.failed.map((item) => oneLine(item.route.title)).join(", ")} failed.` }];
 }
+
+const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
 type Material = { permalink: string; material: string; canvases: string[]; latestTs: string; hash: string };
 
@@ -623,7 +635,7 @@ function reply(trigger: Trigger, key: string, thread: string | undefined, deps: 
 
 function title(text: string, emoji: string): string {
   const words = text.replaceAll(`:${emoji}:`, "").replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim();
-  return `Slack: ${words.slice(0, 60) || "look at this"}`;
+  return `Slack: ${wellFormed(words.slice(0, 60)) || "look at this"}`;
 }
 
 function replyHow(owner: Owner, { token, expiresAt }: ReplyGrant): string {

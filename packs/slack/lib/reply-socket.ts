@@ -1,7 +1,7 @@
 import { chmodSync, lstatSync, mkdirSync, unlinkSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import type { WriteErrorCode, Written } from "../../../slack-router/wire.ts";
-import { boundedText, holdsToken, isReplyToken, replyBodyLimit, replyProblem, replySocketPath, tokenEntry, type Owned, type SecretScan } from "./reply.ts";
+import { boundedText, holdsSecret, holdsToken, isReplyToken, replyBodyLimit, replyProblem, replySocketPath, threadLink, tokenEntry, type Owned, type SecretScan } from "./reply.ts";
 import type { RouterWrite } from "./router-source.ts";
 import { replyTokensOf } from "./trigger.ts";
 
@@ -99,13 +99,15 @@ async function answer(request: Request, deps: ReplyServerDeps, stopping: () => b
 async function posted({ token, text }: Asked, ended: AbortSignal, deps: ReplyServerDeps, stopping: () => boolean): Promise<Written> {
   if (stopping()) return refused("unavailable", "the Slack trigger on the hub is stopping");
   const paired = await deps.stillPaired();
-  const entry = tokenEntry(replyTokensOf(deps.statePath), token);
+  const held = replyTokensOf(deps.statePath);
+  const entry = tokenEntry(held, token);
   if (!entry || entry.team !== deps.paired.team || entry.user !== deps.paired.user || deps.now() >= entry.expiresAt) return refused("denied", "the token is unknown, expired, or from another pairing");
   if (!paired) return refused("denied", "the hub was paired again since this token was made");
   if (!deps.link.takesWrites()) return noWrites;
   if (!deps.link.visibleReplies()) return refused("denied", "visible replies are off for you");
   if (ended.aborted || stopping()) return refused("unavailable", "the request ended before Hedge sent it");
-  return (await deps.link.write(entry.eventId, { action: "post", text })) ?? noWrites;
+  const link = threadLink(entry, (shown) => !holdsToken(shown, [token, ...Object.keys(held)]) && !holdsSecret(shown, deps.scan));
+  return (await deps.link.write(entry.eventId, { action: "post", text, ...(link ? { link } : {}) })) ?? noWrites;
 }
 
 export async function serveReplies(deps: ReplyServerDeps): Promise<ReplyServer> {

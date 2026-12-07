@@ -491,6 +491,19 @@ holds a secret. Right before the post, the trigger checks the token, its
 owner and its end, that the hub was not paired again since, and that visible
 replies are still on for you. The router checks again before it posts.
 
+The reply shows in full, without "Show more". A mention of a person by Slack
+member ID, such as `<@U0123456789>`, notifies that person, for at most 5
+people in each reply. Every other Slack syntax, such as `<!here>`, a channel,
+or a link, shows as plain text. Below the reply, the line "Sent from <you>'s
+Hedge" mentions you, links the T3 thread, and links the Hedge site so others
+can get started. Only the trigger adds the thread's link, never the reply.
+The trigger adds it once T3 answers the start, so a reply sent before that
+has no link. The link uses the thread's first title until T3 gives the thread
+its own; the trigger waits up to 60 seconds for that title. A title that
+looks like it holds a secret or a reply token shows as "Open thread", and a
+link whose URL does is left out. A thread whose link is not on
+`app.t3.codes` gets no link. The reply posts in each case.
+
 Hedge tries each post once. `Posted the reply in the Slack thread.` confirms
 the post, and a line that starts with `Hedge did not post the reply` means
 Slack got nothing. After any other answer, such as `outcome unknown` or an SSH

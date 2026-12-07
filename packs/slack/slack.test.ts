@@ -16,7 +16,7 @@ import { launchHere, launchOnBox, launchOnNodes, spawnRunner, type Run } from ".
 import { markOf } from "./lib/marker.ts";
 import { markSource } from "./lib/shared.ts";
 import { SlackRefusal, type SlackApi } from "./lib/slack.ts";
-import { takeTurn, type Captured, type Share, type Started, type TriggerDeps } from "./lib/trigger.ts";
+import { takeTurn, type Captured, type Share, type Shared, type Started, type TriggerDeps } from "./lib/trigger.ts";
 import type { ReadThread } from "./lib/thread-read.ts";
 import { pairHome } from "./router-testing.ts";
 import { slackWorkspace, startSlackGateway, startSlackStub, startThreadGateway, type Message, type SlackGateway } from "./testing.ts";
@@ -471,6 +471,38 @@ describe("saving to the context library", () => {
     await sync();
     expect(captures).toHaveLength(2);
   });
+
+  async function brainWithShared(shared: Shared) {
+    const told: string[] = [];
+    const logged: string[] = [];
+    const { mark } = marked(
+      { owner: { ...owner, captureEmoji: "brain" }, statePath: statePath(temp.make("home-")), now: () => 1_794_830_700_000, log: (line) => void logged.push(line), launch: async () => ({ failed: "no" }), share: async () => shared, capture: async () => captured },
+      { said: (ts) => ({ user: ownerId, ts, text: "Sprint planning" }), written: (line) => void (line.startsWith("reply ") && told.push(line.slice(6))), readThread: async () => ({ material: "Nora (1794830407.564399): Sprint planning", hash: "a".repeat(64), latestTs: "1794830407.564399" }) },
+    );
+    await mark("1794830407.564399", "brain");
+    return { told: told[0], printed: logged.join("\n"), logged: logged.filter((line) => line.includes("sent the note")) };
+  }
+  const added = `:brain: Added <${captured.url}|Sprint <planning>> in your context library (\`${captured.path}\`). It updates as the thread gets replies.\n`;
+
+  test("sends that fail log each failed thread's host and id, never its title or T3's error text, and the owner's answer names the failed threads without claiming no thread needed the note", async () => {
+    const route = (id: string, title: string) => ({ host: "box-2", id, title, message: "m" });
+    const secret = "secret-value";
+    const { told, logged, printed } = await brainWithShared({ sent: [], failed: [
+      { route: route("t1", "Email:\nconductor"), error: `Thread "t1" runs in full-access/default, above this caller's ${secret}/default limit.` },
+      { route: route("t2", "Review lane"), error: `Authorization: Bearer ${secret}` },
+    ] });
+    expect(told).toBe(`${added}Sending to Email: conductor, Review lane failed.`);
+    expect(logged).toEqual(["C1:1794830407.564399: sent the note to 0 threads, 2 sends failed: box-2/t1, box-2/t2; T3's server trace has each reason"]);
+    expect([printed.includes(secret), printed.includes("conductor"), printed.includes("Review lane")]).toEqual([false, false, false]);
+  });
+
+  test("when some sends land and one fails, the owner's answer names both in one line", async () => {
+    const { told } = await brainWithShared({
+      sent: [{ host: "box-2", id: "t1", title: "Email: conductor", message: "m", link: "https://app.t3.codes/threads/env-2/t1" }],
+      failed: [{ route: { host: "box-3", id: "t2", title: "Review lane", message: "m" }, error: "thread t2 is gone or archived" }],
+    });
+    expect(told).toBe(`${added}Sent the context to 1 open thread: <https://app.t3.codes/threads/env-2/t1|Email: conductor>. Sending to Review lane failed.`);
+  });
 });
 
 describe("an incident", () => {
@@ -501,6 +533,13 @@ describe("an incident", () => {
     const deps = commandDeps(temp.make("home-"), { threads: t3Threads(rows, { home: t3.home }), readStdin: async () => JSON.stringify({ title: "Slack: down", prompt: "Look.", commandId: "command-1", modelRole: "incident" }) });
     expect(await slackTrigger(["launch"], deps)).toBe(0);
     expect(t3.threads[0]!.modelSelection).toEqual({ instanceId: "codex", model: "gpt-fast", options: [{ id: "reasoningEffort", value: "high" }] });
+  });
+
+  test("hedge slack-trigger launch starts the thread in T3's auto runtime mode, not full access", async () => {
+    const t3 = await t3Server();
+    const deps = commandDeps(temp.make("home-"), { threads: t3Threads(models, { home: t3.home }), readStdin: async () => JSON.stringify({ title: "Slack: down", prompt: "Look.", commandId: "command-1" }) });
+    expect(await slackTrigger(["launch"], deps)).toBe(0);
+    expect(t3.threads.map((thread) => thread.runtimeMode)).toEqual(["auto"]);
   });
 });
 

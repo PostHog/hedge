@@ -1,12 +1,13 @@
 import type { Counts } from "./counts.ts";
 import { eventKey, type createRoutes, type Person } from "./routes.ts";
 import type { SlackAnswer, SlackCall } from "./slack-api.ts";
-import { renderEphemeral, renderPost } from "./slack-text.ts";
+import { renderEphemeral, renderPost, renderPostLink } from "./slack-text.ts";
 import { type After, markLifetimeMs, type Store, type WriteMark } from "./store.ts";
 import type { BotReaction, FrameSocket, WriteAction, WriteFrame, Written } from "./wire.ts";
 
 export const writeBudgetMs = 12_000;
 export const writeLimits = { perSocket: 5, app: 20, perPersonPerMinute: 20, feedbackPerMark: 10, postsPerMark: 5 };
+export const growYourOwn = ". Grow your own <https://posthog.github.io/hedge/|Hedge>.";
 export const inviteHint = "\n_Invite Hedge to that channel for in-channel feedback._";
 export const unknownDelivery: Failure = { ok: false, code: "unavailable", unknown: true, message: "Slack did not answer cleanly; check the thread before posting again" };
 
@@ -23,7 +24,7 @@ type Writer = Person & { generation: number };
 type WriteOptions = { store: Store; slack: SlackCall; counts: Counts; routes: ReturnType<typeof createRoutes>; now: () => number; monotonic: () => number; after: After; allowVisibleReplies: boolean; linkHosts: readonly string[] };
 type Failure = Extract<Written, { ok: false }>;
 type Thread = string | Failure;
-type Prepared = { action: "react" | "unreact"; emoji: BotReaction } | { action: "ephemeral" | "post"; text: string };
+type Prepared = { action: "react" | "unreact"; emoji: BotReaction } | { action: "ephemeral"; text: string } | { action: "post"; text: string; link: string };
 type Live = (mark: WriteMark) => boolean;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -66,9 +67,15 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
   const isLive = (socket: FrameSocket, writer: Writer) => routes.isActive(writer, socket) && !routes.isFenced(writer);
 
   const prepare = (write: WriteAction | undefined): Prepared | undefined => {
-    if (write?.action === "react" || write?.action === "unreact") return write;
-    const text = write?.action === "ephemeral" ? renderEphemeral(write.parts, linkHosts) : write?.action === "post" ? renderPost(write.text) : undefined;
-    return text === undefined || !write ? undefined : { action: write.action, text };
+    if (!write) return undefined;
+    if (write.action === "react" || write.action === "unreact") return write;
+    if (write.action === "ephemeral") {
+      const text = renderEphemeral(write.parts, linkHosts);
+      return text === undefined ? undefined : { action: "ephemeral", text };
+    }
+    const text = renderPost(write.text);
+    const link = write.link ? renderPostLink(write.link, linkHosts) : "";
+    return text === undefined || link === undefined ? undefined : { action: "post", text, link };
   };
 
   const admit = (socket: FrameSocket, writer: Writer) => {
@@ -131,16 +138,16 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     return sent;
   };
 
-  const post = async (writer: Writer, id: string, thread: Thread, text: string, signal: AbortSignal, live: Live): Promise<Written> => {
+  const post = async (writer: Writer, id: string, thread: Thread, { text, link }: Extract<Prepared, { action: "post" }>, signal: AbortSignal, live: Live): Promise<Written> => {
     if (typeof thread !== "string") return thread;
     const mark = await within(signal, store.answered(store.writeMark(writer, writer.generation, id)));
     if (!mark?.visibleReplies || !live(mark)) return denied;
-    const owner = `Sent via Hedge for <@${writer.user}>`;
+    const footer = `Sent from <@${writer.user}>'s Hedge${link ? ` · ${link}` : ""}${growYourOwn}`;
     const blocks = [
-      { type: "section", text: { type: "mrkdwn", text, verbatim: true } },
-      { type: "context", elements: [{ type: "mrkdwn", text: owner, verbatim: true }] },
+      { type: "section", expand: true, text: { type: "mrkdwn", text, verbatim: true } },
+      { type: "context", elements: [{ type: "mrkdwn", text: footer, verbatim: true }] },
     ];
-    return sentOrNot(await slack("chat.postMessage", { channel: mark.channel, thread_ts: thread || mark.ts, reply_broadcast: false, ...quiet, text: `${text}\n${owner}`, blocks }, signal));
+    return sentOrNot(await slack("chat.postMessage", { channel: mark.channel, thread_ts: thread || mark.ts, reply_broadcast: false, ...quiet, text: `${text}\n${footer}`, blocks }, signal));
   };
 
   const perform = async (socket: FrameSocket, writer: Writer, id: string, prepared: Prepared, signal: AbortSignal): Promise<Written> => {
@@ -156,7 +163,7 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     if (prepared.action === "post" && !(allowVisibleReplies && mark.visibleReplies)) return denied;
     const thread = await threadOf(writer, id, mark, signal);
     if (!live(mark)) return denied;
-    return prepared.action === "ephemeral" ? ephemeral(writer, id, mark, thread, prepared.text, signal, live) : post(writer, id, thread, prepared.text, signal, live);
+    return prepared.action === "ephemeral" ? ephemeral(writer, id, mark, thread, prepared.text, signal, live) : post(writer, id, thread, prepared, signal, live);
   };
 
   return {

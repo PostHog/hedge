@@ -14,7 +14,7 @@ const realClock: TitleClock = { now: Date.now, sleep: Bun.sleep };
 
 export function t3Threads(models: ModelRow[], session: T3SessionOptions = {}, clock: TitleClock = realClock): Threads {
   return {
-    async start({ key, title, prompt, modelRole, generateTitle }) {
+    async start({ key, title, prompt, modelRole, generateTitle, runtimeMode }) {
       const row = models.find((candidate) => candidate.role === modelRole);
       if (!row) throw new Error(`The model table of your AI plan has no ${modelRole} row, so Hedge cannot start the thread.`);
       const refusal = exhaustedRefusal(session.home ?? homedir(), row, title, Date.now());
@@ -22,7 +22,7 @@ export function t3Threads(models: ModelRow[], session: T3SessionOptions = {}, cl
       let started: StartedThread | undefined;
       try {
         return await withT3Session(async (client) => {
-          started = { id: await launchScratchThread(client, { title, prompt, row, commandId: key, generateTitle }) };
+          started = { id: await launchScratchThread(client, { title, prompt, row, commandId: key, generateTitle, runtimeMode }) };
           const environment = await environmentOf(client);
           if (environment) started.url = threadUrl(environment, started.id);
           return started;

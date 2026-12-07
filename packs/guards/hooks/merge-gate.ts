@@ -5,6 +5,7 @@ import { shellCommand } from "../../base/lib/shell-words.ts";
 import type { Env } from "../../pull-requests/lib/decision-ledger.ts";
 import type { ReadThreads } from "../../pull-requests/lib/mode.ts";
 import { beforeDeadline, exemptList, mergeCardRisk, mergeGateRisk, mergeIntent, realGateIO, realIntentIO, unreadBody, unreadBodyNote, type CardAsk, type GateIO, type IntentIO, type ToolCall } from "../lib/merge-gate.ts";
+import { settingsIn } from "../../pull-requests/lib/merge-card-question.ts";
 
 export type Denial = { hookSpecificOutput: { hookEventName: "PreToolUse"; permissionDecision: "deny"; permissionDecisionReason: string } };
 export type Where = { home: string; env: Env; gate?: GateIO; github?: Pick<GateIO, "pull" | "pullFor">; intent?: IntentIO; deadline?: Promise<void>; threads?: ReadThreads };
@@ -18,8 +19,7 @@ function gateSettings(home: string): GateSettings {
   const file = join(home, ".local/state/hedge/settings.json");
   if (!existsSync(file)) return { person: fallbackPerson, exempt: [], text: "{}" };
   const text = readFileSync(file, "utf8");
-  const settings = JSON.parse(text) as Record<string, unknown>;
-  if (typeof settings !== "object" || settings === null || Array.isArray(settings)) throw new Error(`${file} is not a JSON object`);
+  const settings = settingsIn(file, text);
   const person = settings["guards.person"];
   return { person: typeof person === "string" && person.trim() ? person.trim() : fallbackPerson, exempt: exemptList(settings["guards.merge-gate-exempt"]), text };
 }
