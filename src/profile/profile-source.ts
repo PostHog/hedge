@@ -1,4 +1,4 @@
-import { fetchDestination } from "../pack/source-policy.ts";
+import { fetchDestination, normalizeRepoKey } from "../pack/source-policy.ts";
 import type { ProfileSource } from "../pack/types.ts";
 import { withoutRepoEnv } from "../repo-env.ts";
 
@@ -20,5 +20,5 @@ export async function readProfileSource(dir: string): Promise<ProfileSource | un
   const merge = branch && (await gitValue(dir, "config", "--get", `branch.${branch}.merge`));
   const remote = branch && (await gitValue(dir, "config", "--get", `branch.${branch}.remote`));
   if (!url || !merge || remote !== "origin") return undefined;
-  return { destination: fetchDestination(url), branch: merge.replace(/^refs\/heads\//, "") };
+  return { repoKey: normalizeRepoKey(url), destination: fetchDestination(url), branch: merge.replace(/^refs\/heads\//, "") };
 }

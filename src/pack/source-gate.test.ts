@@ -19,7 +19,7 @@ const defaultSha = "f".repeat(40);
 const exempt: ExemptSources = {
   defaults: [{ name: "skills", repo: "example/skills", ref: defaultSha }],
   teams: [{ name: "team", repo: "Example/Team", ref: "main" }],
-  profile: { destination: "github:me/profile", branch: "main" },
+  profile: { repoKey: "github:me/profile", destination: "github:me/profile", branch: "main" },
 };
 const toolsPack = { "packs/tools/pack.json": JSON.stringify({ schema: 1, name: "tools", summary: "Tools for the team." }), "packs/tools/skills/jot/SKILL.md": "---\nname: jot\ndescription: Jot a note.\n---\nJot it.\n" };
 
@@ -69,13 +69,13 @@ describe("trust classes", () => {
   });
 
   test("a folder on this machine is the profile only under the exact path the profile was set up from", () => {
-    const local: ExemptSources = { ...exempt, profile: { destination: "/srv/git/mine", branch: "main" } };
+    const local: ExemptSources = { ...exempt, profile: { repoKey: "/srv/git/mine", destination: "/srv/git/mine", branch: "main" } };
     expect(trustClassOf({ name: "mine", repo: "/srv/git/mine", ref: "main" }, local)).toBe("profile");
     expect(trustClassOf({ name: "mine", repo: "/srv/git/mine.git", ref: "main" }, local)).toBe("third-party");
   });
 
   test("a repository on another host is the profile or a team only at the exact address Git fetches", () => {
-    const hosted: ExemptSources = { ...exempt, teams: [{ name: "team", repo: "https://git.example/team/t", ref: "main" }], profile: { destination: "https://git.example/team/p", branch: "main" } };
+    const hosted: ExemptSources = { ...exempt, teams: [{ name: "team", repo: "https://git.example/team/t", ref: "main" }], profile: { repoKey: "https://git.example/team/p", destination: "https://git.example/team/p", branch: "main" } };
     expect(trustClassOf({ name: "mine", repo: "https://git.example/team/p", ref: "main" }, hosted)).toBe("profile");
     expect(trustClassOf({ name: "mine", repo: "https://GIT.example/team/p", ref: "main" }, hosted)).toBe("profile");
     expect(trustClassOf({ name: "mine", repo: "https://git.example/team/p.git", ref: "main" }, hosted)).toBe("third-party");
@@ -191,7 +191,7 @@ describe("an exempt source", () => {
     const { repo, commit } = await profileRepo();
     const home = temp.make("home-");
     const cache = sourceCache(home);
-    const gate: SourceGate = { home, fetch: true, exempt: { ...exempt, profile: { destination: fetchDestination(repo), branch: "main" } } };
+    const gate: SourceGate = { home, fetch: true, exempt: { ...exempt, profile: { repoKey: normalizeRepoKey(repo), destination: fetchDestination(repo), branch: "main" } } };
     const ref = { name: "mine", repo, ref: "main" };
     const source = loaded(await gatedSource(ref, cache, gate));
     expect(source.ref).toEqual(ref);
