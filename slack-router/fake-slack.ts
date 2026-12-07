@@ -61,7 +61,7 @@ export function homeOpened(team: string, user: string, tab = "home") {
 }
 
 export function mentionIn(team: string, user: string, event: Record<string, unknown> = {}) {
-  return reactionAdded(team, user, { event: { type: "app_mention", user, text: "<@U0000000BOT> hello", ts: "1700000000.000800", channel: "C0000000002", event_ts: "1700000000.000800", ...event } });
+  return reactionAdded(team, user, { event: { type: "app_mention", user, team, text: "<@U0000000BOT> hello", ts: "1700000000.000800", channel: "C0000000002", event_ts: "1700000000.000800", ...event } });
 }
 
 export function homeClick(team: string, user: string, value: string, actionTs: string, overrides: Record<string, unknown> = {}) {

@@ -14,6 +14,7 @@ type Delivered = MarkPlace & { receivedAt: number };
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const isText = (value: unknown): value is string => typeof value === "string" && value !== "";
 const isFromWorkspace = (team: string, event: Record<string, unknown>) => [event.team, event.user_team].every((actorTeam) => actorTeam === undefined || actorTeam === team);
+const namesLocalActor = (team: string, event: Record<string, unknown>) => (event.user_team ?? event.team) === team;
 
 function placeOf(event: Record<string, unknown>): MarkPlace | undefined {
   if (event.type === "app_mention" && isText(event.channel) && isText(event.ts)) return { channel: event.channel, ts: event.ts, threadTs: isText(event.thread_ts) && event.thread_ts !== event.ts ? event.thread_ts : "" };
@@ -58,7 +59,7 @@ export function createSlackEvents({ signingSecret, team: allowedTeam, now, monot
     counts.received(event.type);
     if (event.type === "app_home_opened" && event.tab === "home" && isText(event.user)) home.opened({ team: allowedTeam, user: event.user });
     if (!routedTypes.has(event.type) || !isText(event.user)) return;
-    if (event.type === "app_mention" && isText(event.channel)) home.mentioned({ team: allowedTeam, user: event.user }, event.channel, isText(event.thread_ts) ? event.thread_ts : undefined);
+    if (event.type === "app_mention" && isText(event.channel)) home.mentioned({ team: allowedTeam, user: event.user }, event.channel, isText(event.thread_ts) ? event.thread_ts : undefined, namesLocalActor(allowedTeam, event));
     const place = placeOf(event);
     const kept = routes.deliver(event.user, { type: "event", id, team, event });
     if (kept && place) delivered.set(eventKey({ team, user: event.user }, id), { ...place, receivedAt: monotonic() });

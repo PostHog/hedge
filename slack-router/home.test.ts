@@ -14,11 +14,11 @@ const homeText = {
   offline: "Your hub is paired, but it is not connected right now.",
   connected: "Your hub is connected.",
   visibleReplies: "Allow Hedge to post visible replies in threads you react to or mention @Hedge in.",
-  links: "<https://posthog.github.io/hedge/slack/?utm_source=slack&utm_content=home|How the Hedge app works> · <https://posthog.github.io/hedge/?utm_source=slack&utm_content=home|What is Hedge?>",
+  links: "<https://posthog.github.io/hedge/slack/?utm_source=slack&amp;utm_content=home|How the Hedge app works> · <https://posthog.github.io/hedge/?utm_source=slack&amp;utm_content=home|What is Hedge?>",
 };
 const introText = {
-  unpaired: `Hedge is not set up for you yet. <${t3PairLink}|Pair your hub from T3 Code> in one click, or <https://posthog.github.io/hedge/slack/?utm_source=slack&utm_content=intro|see how to pair your hub>.`,
-  notEnabled: "Hedge is not enabled for your Slack account yet. Ask your workspace's Hedge admin to add your Slack account to the allowlist. <https://posthog.github.io/hedge/slack/?utm_source=slack&utm_content=intro|See how the Hedge app works>.",
+  unpaired: `Hedge is not set up for you yet. <${t3PairLink}|Pair your hub from T3 Code> in one click, or <https://posthog.github.io/hedge/slack/?utm_source=slack&amp;utm_content=intro|see how to pair your hub>.`,
+  notEnabled: "Hedge is not enabled for your Slack account yet. Ask your workspace's Hedge admin to add your Slack account to the allowlist. <https://posthog.github.io/hedge/slack/?utm_source=slack&amp;utm_content=intro|See how the Hedge app works>.",
   offline: "Your Hedge hub is not connected, so it did not get this mention. Check that your hub is running.",
 };
 
@@ -343,11 +343,11 @@ describe("the setup links in the intro and the Home tab", () => {
     const second = await slackCall(one, "chat.postEphemeral", () => one.slack.send(mentionIn(team, other.user, { channel: "C0000000008", text: "<@U0000000BOT> something else entirely" })));
     expect([first?.args.text, second?.args.text]).toEqual([introText.unpaired, introText.unpaired]);
     expect(first?.args.text).toContain(`<${t3PairLink}|`);
-    expect(first?.args.text).toContain("<https://posthog.github.io/hedge/slack/?utm_source=slack&utm_content=intro|");
+    expect(first?.args.text).toContain("<https://posthog.github.io/hedge/slack/?utm_source=slack&amp;utm_content=intro|");
     expect(t3PairLink).toStartWith("https://app.t3.codes/new?prompt=Pair%20my%20Hedge%20hub");
     const view = (await openHome(one, person))?.view ?? { blocks: [] };
     expect(textsOf(view)).toEqual([homeText.unpaired]);
-    expect(view.blocks.at(-1)?.text?.text).toContain("<https://posthog.github.io/hedge/slack/?utm_source=slack&utm_content=home|");
+    expect(view.blocks.at(-1)?.text?.text).toContain("<https://posthog.github.io/hedge/slack/?utm_source=slack&amp;utm_content=home|");
   });
 });
 
@@ -366,6 +366,18 @@ describe("the intro for a person not allowed", () => {
     expect(introsTo(one)).toEqual([[stranger.user, introText.notEnabled]]);
     one.clock.advance(1);
     expect((await introOf(one, mentionIn(team, stranger.user)))?.text).toBe(introText.notEnabled);
+  });
+
+  test("stays silent and reads nothing when the mention names no actor team, as an outside Slack Connect sender carries only the receiving workspace's envelope", async () => {
+    const { one, database } = await setup();
+    await database`DROP TABLE user_settings`;
+    await one.slack.send(mentionIn(team, strangers[1] ?? "", { team: undefined }));
+    await one.slack.send(mentionIn(team, strangers[2] ?? "", { team: undefined, thread_ts: "1700000000.000100" }));
+    expect((await introOf(one, mentionIn(team, stranger.user, { team: undefined, user_team: team })))?.text).toBe(introText.notEnabled);
+    await openHome(one, stranger);
+    one.clock.advance(60 * 60_000);
+    expect(introsTo(one)).toEqual([[stranger.user, introText.notEnabled]]);
+    expect(one.logs.map((line) => (JSON.parse(line) as { storeFailed: number }).storeFailed)).toEqual([0]);
   });
 
   test("skips new people while their room is full, keeps every live mark, and never takes room or budget from allowed people", async () => {

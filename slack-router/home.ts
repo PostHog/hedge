@@ -13,19 +13,20 @@ export const slackPairPrompt = [
   "Then run `hedge slack-trigger check` on the hub, and tell me what it says.",
 ].join("\n");
 export const t3PairLink = `https://app.t3.codes/new?prompt=${encodeURIComponent(slackPairPrompt)}`;
+const linkTo = (url: string, label: string) => `<${url.replaceAll("&", "&amp;")}|${label}>`;
 export const clickDeadlineMs = 2_500;
 export const visibleRepliesAction = "hedge_visible_replies";
 export const homeText = {
   notEnabled: "Hedge is not enabled for your account yet.",
-  unpaired: `Your hub is not paired yet. Run \`hedge slack-trigger pair\` on your Hedge hub to pair it, or <${t3PairLink}|pair it from T3 Code> in one click.`,
+  unpaired: `Your hub is not paired yet. Run \`hedge slack-trigger pair\` on your Hedge hub to pair it, or ${linkTo(t3PairLink, "pair it from T3 Code")} in one click.`,
   offline: "Your hub is paired, but it is not connected right now.",
   connected: "Your hub is connected.",
   visibleReplies: "Allow Hedge to post visible replies in threads you react to or mention @Hedge in.",
-  links: `<${siteLink("slack/", "home")}|How the Hedge app works> · <${siteLink("", "home")}|What is Hedge?>`,
+  links: `${linkTo(siteLink("slack/", "home"), "How the Hedge app works")} · ${linkTo(siteLink("", "home"), "What is Hedge?")}`,
 };
 export const introText = {
-  unpaired: `Hedge is not set up for you yet. <${t3PairLink}|Pair your hub from T3 Code> in one click, or <${siteLink("slack/", "intro")}|see how to pair your hub>.`,
-  notEnabled: `Hedge is not enabled for your Slack account yet. Ask your workspace's Hedge admin to add your Slack account to the allowlist. <${siteLink("slack/", "intro")}|See how the Hedge app works>.`,
+  unpaired: `Hedge is not set up for you yet. ${linkTo(t3PairLink, "Pair your hub from T3 Code")} in one click, or ${linkTo(siteLink("slack/", "intro"), "see how to pair your hub")}.`,
+  notEnabled: `Hedge is not enabled for your Slack account yet. Ask your workspace's Hedge admin to add your Slack account to the allowlist. ${linkTo(siteLink("slack/", "intro"), "See how the Hedge app works")}.`,
   offline: "Your Hedge hub is not connected, so it did not get this mention. Check that your hub is running.",
 };
 
@@ -135,9 +136,9 @@ export function createHome({ signingSecret, allow, allowVisibleReplies, store, s
     opened(person: Person) {
       publish(person);
     },
-    mentioned(person: Person, channel: string, threadTs: string | undefined) {
+    mentioned(person: Person, channel: string, threadTs: string | undefined, fromLocalActor: boolean) {
       if (!isAllowed(allow, person)) {
-        if (deniedIntros.limit.take(eventKey(person, ""))) void postIntro(person, channel, threadTs, introText.notEnabled, deniedIntros);
+        if (fromLocalActor && deniedIntros.limit.take(eventKey(person, ""))) void postIntro(person, channel, threadTs, introText.notEnabled, deniedIntros);
         return;
       }
       if (routes.takesEventsFor(person) || !allowedIntros.limit.take(eventKey(person, ""))) return;
