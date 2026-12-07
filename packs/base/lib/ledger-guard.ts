@@ -1056,13 +1056,22 @@ const dynamicName = (command: Command) => /[$`]/.test(command.name);
 const spellers = new Set(["echo", "printf"]);
 const passesStdin = (command: Command) => !command.stdin && (command.name === "tee" || (command.name === "cat" && command.args.every((arg) => arg === "-")));
 
-function pipesUnreadText(pipeline: Command[], index: number, inherited: Input): boolean {
+function pipedShellRisk(pipeline: Command[], index: number, bases: string[], home: string, depth: number, inherited: Input, pipeDepth: number): string | undefined {
   const command = pipeline[index]!;
   const input = shellInput(command);
-  if (index === 0 || command.stdin || !input || !("stdin" in input)) return false;
+  if (index === 0 || command.stdin || !input || !("stdin" in input)) return undefined;
   let origin = index - 1;
   while (origin > 0 && passesStdin(pipeline[origin]!)) origin--;
-  return spellers.has(pipeline[origin]!.name) && exactOutput(pipeline, index - 1, inherited).unknown;
+  if (!spellers.has(pipeline[origin]!.name)) return undefined;
+  const piped = exactOutput(pipeline, index - 1, inherited);
+  if (piped.unknown) return commandReason;
+  if (!piped.text) return undefined;
+  if (pipeDepth >= maxRemoteDepth) throw new Error(`it nests more than ${maxRemoteDepth} piped shells`);
+  for (const base of bases) {
+    const risk = shellRisk(piped.text, baseOf(command, base, home), home, depth, noInput, pipeDepth + 1);
+    if (risk) return risk;
+  }
+  return undefined;
 }
 
 function remoteRisk(pipeline: Command[], index: number, home: string, depth: number, inherited: Input): string | undefined {
@@ -1128,7 +1137,7 @@ function expandsLedgerCall(command: Command, globOpts: GlobOptions): boolean {
   return dynamicArg(command, at) || (command.args[at] === "source" && dynamicArg(command, at + 1));
 }
 
-function shellRisk(program: string, cwd: string, home: string, depth = 0, inherited: Input = noInput): string | undefined {
+function shellRisk(program: string, cwd: string, home: string, depth = 0, inherited: Input = noInput, pipeDepth = 0): string | undefined {
   const state = newResolveState();
   const pipelines = pipelinesIn(program);
   const commands = pipelines.flat();
@@ -1373,9 +1382,11 @@ function shellRisk(program: string, cwd: string, home: string, depth = 0, inheri
   const basesFor = (index: number) => [...commandBases[index]!];
   if (commands.some((command, index) => writesLedger(command, shadowed) || basesFor(index).some((base) => writesLedgerAt(command, base, home, state, shadowed, globOpts)))) return commandReason;
   if (commands.some((command) => expandsLedgerCall(command, globOpts) || (depth > 0 && dynamicName(command)))) return commandReason;
+  let flatIndex = 0;
   for (const pipeline of pipelines) {
-    for (let index = 0; index < pipeline.length; index++) {
-      if (pipesUnreadText(pipeline, index, inherited)) return commandReason;
+    for (let index = 0; index < pipeline.length; index++, flatIndex++) {
+      const piped = pipedShellRisk(pipeline, index, basesFor(flatIndex), home, depth, inherited, pipeDepth);
+      if (piped) return piped;
       const risk = remoteRisk(pipeline, index, home, depth, inherited);
       if (risk) return risk;
     }

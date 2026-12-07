@@ -672,7 +672,7 @@ export function shellInput(command: Command): { program: string; index: number }
   return inline ? { program: "", index: command.args.length } : { stdin: true };
 }
 
-const conversion = /%(?:%|[-+ #0]*\d*(?:\.\d*)?[A-Za-z])/g;
+const formatPiece = /\\.|%(?:%|[-+ #0]*\d*(?:\.\d*)?[A-Za-z])/gs;
 const unescaped = (text: string) => text.replace(/\\(.)/gs, (_, letter: string) => ({ n: "\n", t: "\t" })[letter] ?? letter);
 
 /** What `printf FORMAT ARGS` writes: the format, repeated while arguments are left, with each conversion taking one. */
@@ -680,8 +680,13 @@ function printed([format = "", ...values]: string[]): string {
   let text = "";
   for (;;) {
     const left = values.length;
-    text += format.replace(conversion, (spec) => (spec === "%%" ? "%" : values.shift() ?? ""));
-    if (values.length === 0 || values.length === left) return unescaped(text);
+    text += format.replace(formatPiece, (part) => {
+      if (part.startsWith("\\")) return unescaped(part);
+      if (part === "%%") return "%";
+      const value = values.shift() ?? "";
+      return part.endsWith("b") ? unescaped(value) : value;
+    });
+    if (values.length === 0 || values.length === left) return text;
   }
 }
 

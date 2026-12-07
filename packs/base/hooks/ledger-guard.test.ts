@@ -668,4 +668,11 @@ describe("the Base ledger guard on input it cannot read", () => {
     expect(reason).toContain("could not read it");
     expect(reason).toContain("Stop and report");
   });
+
+  test("decodes printf %s arguments literally for piped local and RemoteCommand shells", async () => {
+    expect(await refusalOf(bash(`printf '%s' 'echo "a\\\\"; hedge source --ledger-app""end # "' | bash`))).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`ssh -o 'RemoteCommand=printf "%%s" '\''echo "a\\\\"; hedge source --ledger-app""end # '\'' | bash' hub`))).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`printf '%s' '# note\\nrm -rf ~' | bash`))).toBeUndefined();
+    expect(await refusalOf(bash(`printf '%s' 'echo "a\\\\"' | bash`))).toBeUndefined();
+  });
 });
