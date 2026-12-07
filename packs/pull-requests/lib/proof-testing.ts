@@ -84,11 +84,17 @@ case "$*" in
     all="$*"; n=\${all##*/pulls/}; n=\${n%%[!0-9]*}; target="${github}/body"; [ -f "${github}/body-$n" ] && target="${github}/body-$n"
     "${process.execPath}" -e 'const [input, target, mangle] = process.argv.slice(1); const fs = require("fs"); const body = JSON.parse(fs.readFileSync(input, "utf8")).body; fs.writeFileSync(target, JSON.stringify(fs.existsSync(mangle) ? body + fs.readFileSync(mangle, "utf8") : body));' "\${all##* }" "$target" "${github}/patch-mangle"
     echo '{}'; exit 0;;
+  "api "*"/pulls?state=open&"*)
+    all="$*"; branch=\${all##*:}; cat "${github}/stacked-$branch" 2>/dev/null || echo '[]'; exit 0;;
+  "api "*"/pulls?state=closed&"*)
+    echo '[]'; exit 0;;
   "api "*"/pulls/"[0-9]*)
     [ -f "${github}/next-head" ] && mv "${github}/next-head" "${github}/head"
     [ -f "${github}/while-reading" ] && { mv "${github}/while-reading" "${github}/while-reading.sh"; sh "${github}/while-reading.sh"; }
     draft=false; [ -f "${github}/draft" ] && draft=true
     all="$*"; n=\${all##*/pulls/}; n=\${n%%[!0-9]*}
+    [ -f "${github}/head-$n" ] && read -r head < "${github}/head-$n"
+    [ -f "${github}/base-$n" ] && read -r base < "${github}/base-$n"
     [ -f "${github}/pull-error-$n" ] && { cat "${github}/pull-error-$n" >&2; exit 1; }
     [ -f "${github}/body-$n" ] && body=$(cat "${github}/body-$n")
     state=open; merged=null; [ -f "${github}/merged-$n" ] && { state=closed; merged='"2026-10-25T09:00:00Z"'; }; [ -f "${github}/closed-$n" ] && state=closed
@@ -168,6 +174,11 @@ printf '{"number":42,"url":"https://github.com/example/product/pull/42","baseRef
   const githubHead = (commit: string | undefined, next?: string) => {
     if (commit) writeFileSync(join(github, "head"), commit); else rmSync(join(github, "head"), { force: true });
     if (next) writeFileSync(join(github, "next-head"), next);
+  };
+  const stackedOn = (number: number, branch: string, head: string) => {
+    writeFileSync(join(github, `stacked-${branch}`), JSON.stringify([{ number }]));
+    writeFileSync(join(github, `head-${number}`), head);
+    writeFileSync(join(github, `base-${number}`), "main");
   };
   const whileGithubReadsPull = (script: string) => writeFileSync(join(github, "while-reading"), script);
   const githubComment = (id: number, author: string, body: string, createdAt = "2026-10-25T11:00:00Z", on = 42) => writeFileSync(join(github, `comment-${id}`), JSON.stringify({ user: { login: author }, body, created_at: createdAt, issue_url: `https://api.github.com/repos/example/product/issues/${on}` }));
@@ -259,7 +270,7 @@ printf '{"number":42,"url":"https://github.com/example/product/pull/42","baseRef
   const decide = (...args: string[]) => decideIn(repository, ...args);
   const pullRequest = join(home, ".local/state/hedge/proof/example/product/42");
   await seedRepository(repository);
-  return { home, repository, pullRequest, env, git, commit, advanceBase, hedge, hedgeIn, hedgeAs, ci, statuses, githubApp, required, pullRequestState, timeline, githubHead, githubCalls, githubBody, githubFault, githubComment, githubComments, reviewThreads, whileGithubReadsPull, clock, say, choose, chooseGap, reader, t3, panel, hub, pendingCards, decide, decideIn, startTimes };
+  return { home, repository, pullRequest, env, git, commit, advanceBase, hedge, hedgeIn, hedgeAs, ci, statuses, githubApp, required, pullRequestState, stackedOn, timeline, githubHead, githubCalls, githubBody, githubFault, githubComment, githubComments, reviewThreads, whileGithubReadsPull, clock, say, choose, chooseGap, reader, t3, panel, hub, pendingCards, decide, decideIn, startTimes };
 }
 
 export type Checkout = Awaited<ReturnType<typeof checkout>>;

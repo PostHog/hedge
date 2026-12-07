@@ -7,8 +7,8 @@ import { ledgerRoot, type PullHead } from "./proof-store.ts";
 import { AnswerTaken, appendHeard, appendOnce, decideAlone, hearUser, ledgerHolds, ledgerOf, modesOf } from "./decision-cli.ts";
 import { HubUnreachable, covers, fold, keptOwed, live, refText, usersAcceptance, thisMachine, type Decision, type Ssh } from "./decision-ledger.ts";
 import { autonomyOf, gradeOf, type Grade } from "./proof-autonomy.ts";
-import { NoMode, type Mode, type Modes, type ReadThreads } from "./mode.ts";
-import { ciOf, readComment, readPullRequest, restJson, runIn } from "./pr-ci.ts";
+import { NoMode, t3Threads, type Mode, type Modes, type ReadThreads } from "./mode.ts";
+import { ciOf, readComment, readPullRequest, restJson, runIn, type PullRequest } from "./pr-ci.ts";
 import { isCommitSha } from "./proof-end-table.ts";
 import { askModel, family, isQuotaExhausted, otherFamily, modelLabel, quotaExitCode, readRubric, reviewerRow, sessionFamily, skillReferences, type Family } from "./proof-models.ts";
 import { runProof, type RunIO } from "./proof-run.ts";
@@ -25,6 +25,7 @@ import { leftOutNote, rangeIsEmpty, reviewRange } from "./proof-range.ts";
 import { quietCommitIn, sameTreeIn } from "./proof-delta.ts";
 import { baseRefs, baseTip, cleanBaseMerge, mergeBase, pullRequestDetails, topLevel } from "./proof-checkout.ts";
 import { finalGate, onlyHeadUnread, reviewLimit, type FinalGate } from "./proof-gate.ts";
+import { githubGateIO, mergeQuestionLines, type GateIO, type Pull } from "./merge-card-question.ts";
 import { candidateMarks, candidateSetting, checkMarksRef, gatesOnCandidate, isCandidate, markCandidate, refusal } from "./proof-candidate.ts";
 import { anchorCheck } from "./finding-anchors.ts";
 import { answeredLevel, levelCardChoice, levelDecisionOf, lensesOf, levelLine, levelName, levelQuestion, levelValue, effectiveLevel, type Level, type ReviewLevel } from "./review-level.ts";
@@ -468,7 +469,12 @@ holds the gate. No gap waives the head check. The last line is the verdict: on a
 on any other exit it names the check that held the gate, also when the gate itself fails with an error. On a pass, the line before the verdict, or after a ledger
 line, starts "merge card:": the merge-risk grade and door, "Review level <level> · reads <n> · <m> min" with the reads
 reserved and the minutes since the PR opened, each gap with who accepted it and why, after "held:" each 🤖 decision as the merge-gate hook names it (in the gate's line only), each item under Known issues, and the minutes from opened to
-ready and from ready to now; --json carries it as mergeCard. A pass records the gaps that 🤖 decisions accepted, here
+ready and from ready to now; --json carries it as mergeCard. When the merge needs the user's word, the next line,
+"merge question (thread <id>): ...", is the exact question the merge-card hook takes for its card: for a gap an agent accepted,
+in mode supervised or auto, for a dream PR, and for the user's "Keep it open", in mode full too, with a "merge hold:" line
+after it. A thread granted mode full itself gets none. A lower layer of the stack that holds a gap gets a line before it, and
+a question longer than T3 keeps gets a line that says why it waits. A failed read prints "merge question: unavailable (<why>)"
+and leaves the pass as it is; --json leaves the question out. A pass records the gaps that 🤖 decisions accepted, here
 and in the ledger, and the merge-gate hook then holds that head until the user chooses "Merge" on a merge card that
 asks exactly "Merge [<owner/repo>#<n>](https://github.com/<owner/repo>/pull/<n>) at <full head sha>? An agent accepted <each held
 decision as the hook names it, such as d-1a2b3c4d for live-run/prod-shape, joined by commas>.", recorded with
@@ -594,7 +600,7 @@ code and the reason. The gate's lines and hedge decision report come from the sa
       const waitLine = waited?.failedRead ? `ci: --wait stopped early at a failed read of GitHub: ${waited.failedRead}` : undefined;
       const card = gate.code === 0 ? gate.cardOf?.() : undefined;
       if (flags.has("--json")) print(JSON.stringify({ ...gate.summary, reason: gate.reason, ...waitLine ? { wait: waitLine } : {}, ...shared ? { ledger: shared } : {}, ...card ? { mergeCard: card } : {} }));
-      else for (const line of [...gate.lines, ...waitLine ? [waitLine] : [], ...shared ? [shared] : [], ...card ? [card] : [], gate.verdict]) print(line);
+      else for (const line of [...gate.lines, ...waitLine ? [waitLine] : [], ...shared ? [shared] : [], ...card ? [card, ...await mergeQuestion(head, gate, context)] : [], gate.verdict]) print(line);
       return gate.code;
     },
   },
@@ -1318,6 +1324,29 @@ const ranOnEnd = async ({ modes }: CommandContext, repository: string): Promise<
 
 function heldGaps({ code, summary, seenGaps }: FinalGate): { agentGaps?: string[]; seenGaps?: string[] } {
   return code === 0 ? { agentGaps: summaryGaps(summary).flatMap(({ kind, gap }) => gap.accepted?.mark === "🤖" ? [gap.accepted.id ?? kind] : []), seenGaps: seenGaps ?? [] } : {};
+}
+
+const mergeQuestionMs = 8_000;
+
+function gateIOOf(context: CommandContext): GateIO {
+  const api = async (path: string) => {
+    const result = context.run(["gh", "api", path]);
+    if (result.code === 0) return JSON.parse(result.stdout) as unknown;
+    if (/\(HTTP 404\)/.test(result.stderr)) return undefined;
+    throw new Error(`gh api ${path.split("?")[0]} failed (${result.stderr.trim().split("\n")[0] || `exit ${result.code}`})`);
+  };
+  return githubGateIO(context.env, context.threads ?? t3Threads(context.home), api, () => ledgerOf(context).read());
+}
+
+const seedOf = (pull: PullRequest): Pull => ({ head: pull.head, base: pull.base, defaultBranch: pull.defaultBranch ?? "", open: pull.state === "open", labels: pull.labels, ...pull.branch ? { branch: pull.branch } : {}, ...pull.author ? { author: pull.author } : {} });
+
+async function mergeQuestion(head: ProofIdentity, { pull }: FinalGate, context: CommandContext): Promise<string[]> {
+  if (!pull) return [];
+  let timer: Timer | undefined;
+  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`no answer within ${mergeQuestionMs / 1000} seconds`)), mergeQuestionMs); timer.unref(); });
+  try { return await Promise.race([mergeQuestionLines(head, seedOf(pull), gateIOOf(context)), late]); }
+  catch (error) { return [`merge question: unavailable (${String((error as Error)?.message ?? error).split(/[\r\n]/)[0]})`]; }
+  finally { clearTimeout(timer); }
 }
 
 function unsharedGate(gate: FinalGate, reason: string): FinalGate {

@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### `hedge proof gate` prints the exact merge question
+
+- On a pass, `hedge proof gate` prints a `merge question (thread <id>):`
+  line after the `merge card:` line. It holds the exact question that the
+  merge card hook takes, with each held decision named, so an agent copies
+  it and does not write its own.
+- It prints the question when the merge needs the person's word: for a gap
+  an agent accepted, in mode supervised or auto, for a dream PR, and for the
+  person's "Keep it open", in mode full too. A thread granted mode full
+  itself gets no question.
+- A stacked PR whose lower layer holds a gap gets a line that says to ask
+  and record that card first. A question longer than T3 keeps gets a line
+  that says why it waits.
+- A failed read prints `merge question: unavailable (<why>)`. The pass and
+  exit 0 stay as they are.
+
 ### A tripwire stops plain agent writes to Hedge's ledgers, also without the guards pack
 
 - The Base pack refuses an agent's shell command or file edit that plainly
