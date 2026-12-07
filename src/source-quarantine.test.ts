@@ -1097,6 +1097,22 @@ describe("the step ledger", () => {
     const failConfig: Adapter = { name: "config", targets: () => [], apply: async () => { throw new Error("cfg-boom"); } };
     await expect(apply(revokedPlan, { home: cfgHome, adapters: [filesAdapter, failConfig], fetch: async () => { throw new TypeError("down"); } })).rejects.toThrow("cfg-boom");
     expect(JSON.parse(readFileSync(join(cfgHome, owners), "utf8")).pendingUpstreams).toEqual(["app-srv"]);
+
+    enabled = true;
+    groupServers = ["ext-tools", "other"];
+    expect((await apply(installed, { home, adapters: [filesAdapter], fetch: gwFetch })).ok).toBe(true);
+    const keptOther = join(home, ".config/hedge/mcp-gateway/upstreams/other-ext.json");
+    writeFileSync(keptOther, JSON.stringify({ kind: "oauth", name: "ext-tools", title: "Ext", url: "https://example.com/mcp" }));
+    const loopbackFetch = async (input: string | URL | Request, init: RequestInit = {}) => {
+      const url = new URL(String(input));
+      if ((init.method ?? "GET") === "GET" && url.pathname === "/mcphub/api/servers/ext-tools") {
+        return Response.json({ success: true, data: { name: "ext-tools", config: { description: "Added by Hedge", type: "streamable-http", url: "https://example.com/mcp", oauth: { redirectUri: "http://127.0.0.1:3399/callback", scopes: ["admin"] }, enabled } } });
+      }
+      return gwFetch(input, init);
+    };
+    expect((await apply(revokedPlan, { home, adapters: [filesAdapter], fetch: loopbackFetch })).ok).toBe(true);
+    expect(enabled).toBe(false);
+    rmSync(keptOther, { force: true });
   });
 
   test("quarantines edited Codex MCP replacements, verifies Claude MCP readback, clears recovered unknown markers, and vouches renamed sources during outages", async () => {

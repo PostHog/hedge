@@ -6,6 +6,7 @@ import type { Action, Finding } from "../pack/types.ts";
 const upstreamsPrefix = ".config/hedge/mcp-gateway/upstreams";
 const settingsPath = ".local/share/hedge-mcphub/data/mcp_settings.json";
 const loopback = "http://127.0.0.1:3317";
+const handCallback = "http://127.0.0.1:3399/callback";
 const apiTimeoutMs = 15_000;
 const gatewayGroup = "hedge";
 const hedgeMarkers = new Set(["Added by Hedge", "Added by Fleet"]);
@@ -96,8 +97,11 @@ const entryName = (entry: GroupEntry) => (typeof entry === "string" ? entry : en
 
 function matchesLiveConfig(ref: UpstreamRef, config: Config): boolean {
   if (ref.kind === "oauth") {
-    const scopes = isRecord(config.oauth) ? config.oauth.scopes : undefined;
-    return config.type === "streamable-http" && config.url === ref.url && (!ref.loopback || Bun.deepEquals(scopes, ref.scopes));
+    const oauth = isRecord(config.oauth) ? config.oauth : undefined;
+    const isLoopback = oauth?.redirectUri === handCallback;
+    const scopes = oauth?.scopes;
+    if (ref.loopback) return config.type === "streamable-http" && config.url === ref.url && isLoopback && Bun.deepEquals(scopes, ref.scopes);
+    return config.type === "streamable-http" && config.url === ref.url && !isLoopback && typeof oauth?.redirectUri === "string" && oauth.redirectUri.endsWith("/oauth/callback") && scopes === undefined;
   }
   if (ref.kind === "local") {
     return (
