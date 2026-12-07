@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "./cli.ts";
 import { appendApproval, appendRevoke, type LedgerOptions } from "./pack/approval-ledger.ts";
@@ -554,7 +554,7 @@ describe("the step ledger", () => {
         platform: "linux",
         env: served.env as Record<string, string>,
         print: () => {},
-        run: async (command) => (command[0] === "test" || command[0] === "sh" ? Bun.spawnSync(command).exitCode : 0),
+        run: async (command) => (command.some((part) => part.includes(marker)) ? Bun.spawnSync(command).exitCode : 0),
         adapters: () => [filesAdapter],
       });
     };
@@ -565,5 +565,153 @@ describe("the step ledger", () => {
     const saved = JSON.parse(readFileSync(join(home, steps), "utf8"));
     expect(saved.steps).toEqual([expect.objectContaining({ id: "setup", undo: ["echo", "first-undo"], origin: expect.objectContaining({ commitSha: first }) })]);
     expect(saved.human).toEqual([expect.objectContaining({ id: "login", undo: "first-undo", origin: expect.objectContaining({ commitSha: first }) })]);
+  });
+
+  test("quarantines a revoked guide owner even when another active pack adds a section to that guide", async () => {
+    const home = temp.make("home-");
+    const root = temp.make("served-");
+    const served = serveSource(root, {
+      "packs/tools/pack.json": JSON.stringify({
+        schema: 1,
+        name: "tools",
+        summary: "Tools.",
+        guides: [{ guide: "team-rules", path: "guide.md" }],
+        skills: ["skills/jot"],
+      }),
+      "packs/tools/guide.md": "# Team rules\n\nFollow the guide.\n",
+      "packs/tools/skills/jot/SKILL.md": "---\nname: jot\ndescription: Jot.\n---\nJot it.\n",
+    });
+    const sha = git(served.work, "rev-parse", "HEAD");
+    await appendApproval(home, { repoKey, commitSha: sha, auditDigest: `sha256:${"d".repeat(64)}`, capability: "content-only", verdict: "safe", approvedBy: "t3-card", threadId: "thread-1", messageId: "m-guide" }, 0, ledger);
+    const extraWork = temp.make("extra-");
+    git(extraWork, "init", "-q", "-b", "main");
+    mkdirSync(join(extraWork, "packs/extra"), { recursive: true });
+    writeFileSync(join(extraWork, "packs/extra/pack.json"), JSON.stringify({ schema: 1, name: "extra", summary: "Extra.", guides: [{ guide: "team-rules", section: "Local", path: "extra.md" }] }));
+    writeFileSync(join(extraWork, "packs/extra/extra.md"), "Extra note.\n");
+    git(extraWork, "add", "-A");
+    git(extraWork, "commit", "-q", "-m", "extra");
+    const extraSha = git(extraWork, "rev-parse", "HEAD");
+    git(root, "clone", "-q", "--bare", extraWork, join(root, "github.com/git/example/extra.git"));
+    await appendApproval(home, { repoKey: "github:example/extra", commitSha: extraSha, auditDigest: `sha256:${"e".repeat(64)}`, capability: "content-only", verdict: "safe", approvedBy: "t3-card", threadId: "thread-1", messageId: "m-extra" }, 0, ledger);
+    const profile = temp.make("profile-");
+    writeFileSync(join(profile, "hedge.json"), JSON.stringify({
+      schema: 1,
+      engine: { repo: "PostHog/hedge", ref: "main", channel: "track" },
+      sources: [{ name: "tools", repo: served.url, ref: sha }, { name: "extra", repo: "git@github.com:example/extra.git", ref: extraSha }],
+      packs: ["tools", "extra"],
+      plan: "both",
+      settings: {},
+      workflows: {},
+    }));
+    const run = async () => {
+      const lines: string[] = [];
+      const code = await main(["apply", "--profile", profile], {
+        home,
+        engineRoot: repoRoot,
+        platform: "linux",
+        env: served.env as Record<string, string>,
+        print: (line) => void lines.push(line),
+        run: async () => 0,
+        adapters: () => [filesAdapter],
+      });
+      return { code, text: lines.join("\n") };
+    };
+
+    expect((await run()).code).toBe(0);
+    expect(readFileSync(join(home, ".agents/guides/team-rules.md"), "utf8")).toContain("Extra note.");
+    expect(existsSync(join(home, skill))).toBe(true);
+
+    await appendRevoke(home, repoKey, ledger);
+    const revoked = await run();
+    expect(revoked.code).toBe(0);
+    expect(existsSync(join(home, ".agents/guides/team-rules.md"))).toBe(false);
+    expect(existsSync(join(home, skill))).toBe(false);
+    expect(revoked.text).toContain("team-rules");
+  });
+
+  test("updates human-step provenance when a repinned commit's repair runs and succeeds", async () => {
+    const home = temp.make("home-");
+    const root = temp.make("served-");
+    const firstMarker = join(home, "v1.txt");
+    const secondMarker = join(home, "v2.txt");
+    const pack = (marker: string, undoWord: string) => ({
+      "packs/tools/pack.json": JSON.stringify({
+        schema: 1,
+        name: "tools",
+        summary: "Tools.",
+        human: [{ id: "login", say: "Log in.", probe: ["test", "-e", marker], repair: ["sh", "-c", `touch ${JSON.stringify(marker)}`], undo: undoWord }],
+      }),
+    });
+    const served = serveSource(root, pack(firstMarker, "first-undo"));
+    const first = git(served.work, "rev-parse", "HEAD");
+    writeFileSync(join(served.work, "packs/tools/pack.json"), pack(secondMarker, "second-undo")["packs/tools/pack.json"]);
+    git(served.work, "commit", "-qam", "second");
+    git(served.work, "push", "-q", join(root, "github.com/git/example/tools.git"), "main");
+    git(join(root, "github.com/git/example/tools.git"), "config", "uploadpack.allowReachableSHA1InWant", "true");
+    const second = git(served.work, "rev-parse", "HEAD");
+    for (const sha of [first, second]) await appendApproval(home, { repoKey, commitSha: sha, auditDigest: `sha256:${"c".repeat(64)}`, capability: "executable", verdict: "safe", approvedBy: "t3-card", threadId: "thread-1", messageId: `m-${sha.slice(0, 6)}` }, 0, ledger);
+    const profile = temp.make("profile-");
+    const runAt = async (sha: string) => {
+      writeFileSync(join(profile, "hedge.json"), JSON.stringify({ schema: 1, engine: { repo: "PostHog/hedge", ref: "main", channel: "track" }, sources: [{ name: "tools", repo: served.url, ref: sha }], packs: ["tools"], plan: "both", settings: {}, workflows: {} }));
+      return main(["apply", "--profile", profile], {
+        home,
+        engineRoot: repoRoot,
+        platform: "linux",
+        env: served.env as Record<string, string>,
+        print: () => {},
+        run: async (command) => (command.some((part) => part.includes(firstMarker) || part.includes(secondMarker)) ? Bun.spawnSync(command).exitCode : 0),
+        adapters: () => [filesAdapter],
+      });
+    };
+    expect(await runAt(first)).toBe(0);
+    expect(await runAt(second)).toBe(0);
+    const saved = JSON.parse(readFileSync(join(home, steps), "utf8"));
+    expect(saved.human).toEqual([expect.objectContaining({ id: "login", undo: "second-undo", probe: ["test", "-e", secondMarker], origin: expect.objectContaining({ commitSha: second }) })]);
+  });
+
+  test("preserves adapter exception details during pruneOnly and records ownership alongside a legacy cache", async () => {
+    const box = await machine();
+    await box.approve();
+    expect((await box.hedge("apply")).code).toBe(0);
+    await box.revoke();
+    const profile = JSON.parse(readFileSync(join(box.home, ".config/hedge/machine.json"), "utf8")).profileDir as string;
+    const cfg = JSON.parse(readFileSync(join(profile, "hedge.json"), "utf8"));
+    writeFileSync(join(profile, "hedge.json"), JSON.stringify({ ...cfg, packs: ["tools", "memory"] }));
+    box.also([{ name: "t3", targets: () => [], apply: async () => { throw new Error("boom-from-t3"); } }]);
+    const failedPrune = await box.hedge("apply");
+    expect(failedPrune.code).not.toBe(0);
+    expect(failedPrune.output).toContain("boom-from-t3");
+
+    const home = temp.make("home-");
+    const root = temp.make("served-");
+    const served = serveSource(root, toolsPack);
+    const sha = git(served.work, "rev-parse", "HEAD");
+    await appendApproval(home, { repoKey, commitSha: sha, auditDigest: `sha256:${"a".repeat(64)}`, capability: "content-only", verdict: "safe", approvedBy: "t3-card", threadId: "thread-1", messageId: "m-legacy" }, 0, ledger);
+    const extraWork = temp.make("extra-");
+    git(extraWork, "init", "-q", "-b", "main");
+    mkdirSync(join(extraWork, "packs/extra/skills/pin"), { recursive: true });
+    writeFileSync(join(extraWork, "packs/extra/pack.json"), JSON.stringify({ schema: 1, name: "extra", summary: "Extra.", skills: ["skills/pin"] }));
+    writeFileSync(join(extraWork, "packs/extra/skills/pin/SKILL.md"), "---\nname: pin\ndescription: Pin.\n---\nPin.\n");
+    git(extraWork, "add", "-A");
+    git(extraWork, "commit", "-q", "-m", "extra");
+    const extraSha = git(extraWork, "rev-parse", "HEAD");
+    git(root, "clone", "-q", "--bare", extraWork, join(root, "github.com/git/example/extra.git"));
+    await appendApproval(home, { repoKey: "github:example/extra", commitSha: extraSha, auditDigest: `sha256:${"b".repeat(64)}`, capability: "content-only", verdict: "safe", approvedBy: "t3-card", threadId: "thread-1", messageId: "m-extra" }, 0, ledger);
+    const prof = temp.make("profile-");
+    const write = (sources: unknown[], packs: string[]) => writeFileSync(join(prof, "hedge.json"), JSON.stringify({ schema: 1, engine: { repo: "PostHog/hedge", ref: "main", channel: "track" }, sources, packs, plan: "both", settings: {}, workflows: {} }));
+    const go = () => main(["apply", "--profile", prof], { home, engineRoot: repoRoot, platform: "linux", env: served.env as Record<string, string>, print: () => {}, run: async () => 0, adapters: () => [filesAdapter] });
+    write([{ name: "tools", repo: served.url, ref: sha }], ["tools"]);
+    expect(await go()).toBe(0);
+    rmSync(join(home, owners));
+    await appendRevoke(home, repoKey, ledger);
+    write([{ name: "tools", repo: served.url, ref: sha }, { name: "extra", repo: "git@github.com:example/extra.git", ref: extraSha }], ["tools", "extra"]);
+    expect(await go()).toBe(0);
+    expect(JSON.parse(readFileSync(join(home, owners), "utf8")).packs.extra?.commitSha).toBe(extraSha);
+    await appendRevoke(home, "github:example/extra", ledger);
+    const gone = join(temp.make("gone-"), "mine.git");
+    await tracksAsProfile(prof, gone);
+    write([{ name: "tools", repo: served.url, ref: sha }, { name: "extra", repo: "git@github.com:example/extra.git", ref: extraSha }, { name: "mine", repo: gone, ref: "main" }], ["tools", "extra", "missing"]);
+    expect(await go()).toBe(0);
+    expect(existsSync(join(home, ".agents/skills/pin/SKILL.md"))).toBe(false);
   });
 });

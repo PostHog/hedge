@@ -986,7 +986,7 @@ WantedBy=default.target
     expect(JSON.parse(readFileSync(ownersFile, "utf8")).jobs.tidy).toBeUndefined();
   });
 
-  test("does not fail on crontab exit 127 when cron is absent for a quarantined job or a check-gated service, and fails with a To do when T3 is down for a held job", async () => {
+  test("skips crontab exit 127 for check-gated or T3-only packs, and fails closed with a To do when crontab or T3 is unavailable for a held job", async () => {
     const home = temp.make("home-");
     const t3 = async () => ({ list: async () => [], upsert: async () => {}, setEnabled: async () => {} });
     const noCron = jobsAdapter({ run: async () => ({ code: 127, stdout: "" }), engineRoot: engine, t3 });
@@ -994,7 +994,37 @@ WantedBy=default.target
     expect((await noCron.apply(checkGated, { home, dryRun: false, adopt: [] })).failed).toBeUndefined();
 
     const quarantinedPlan: Plan = { ...plan("linux", []), quarantine: { packs: ["tools"], dirs: [], jobs: ["tidy"], scripts: [] } };
-    expect((await noCron.apply(quarantinedPlan, { home, dryRun: false, adopt: [] })).failed).toBeUndefined();
+    const missingCron = await noCron.apply(quarantinedPlan, { home, dryRun: false, adopt: [] });
+    expect(missingCron.failed).toBe(true);
+    expect(missingCron.lingering).toBe(true);
+    expect(missingCron.findings).toContainEqual(expect.objectContaining({ id: "jobs:cron", todo: true }));
+
+    const cronHome = temp.make("home-");
+    const origin = { trustClass: "third-party" as const, repoKey: "github:example/tools", commitSha: "a".repeat(40) };
+    let cronText = "";
+    let cronMissing = false;
+    const vanishCron = jobsAdapter({
+      run: async (command, options) => {
+        if (command.join(" ") === "crontab -l") return cronMissing ? { code: 127, stdout: "" } : { code: 0, stdout: cronText };
+        if (command.join(" ") === "crontab -") return ((cronText = options?.input ?? ""), { code: 0, stdout: "" });
+        return { code: 127, stdout: "" };
+      },
+      engineRoot: engine,
+      t3,
+    });
+    const cronJob: PackJob = { id: "tidy", command: ["hedge", "tidy"], schedule: { every: "15m" } };
+    const installedCron: Plan = {
+      ...plan("linux", []),
+      packs: [{ name: "base", source: "engine", ref: "main", available: true }, { name: "tools", source: "tools", ref: origin.commitSha, available: true, origin }],
+      jobs: [{ ...cronJob, pack: "tools" }],
+    };
+    expect((await apply(installedCron, { home: cronHome, adapters: [vanishCron] })).ok).toBe(true);
+    cronMissing = true;
+    const heldCron: Plan = { ...plan("linux", []), gated: [{ source: "tools", repoKey: origin.repoKey, reason: "Hedge holds tools" }] };
+    const missingCronReport = await apply(heldCron, { home: cronHome, adapters: [vanishCron] });
+    expect(missingCronReport.ok).toBe(false);
+    expect(missingCronReport.findings).toContainEqual(expect.objectContaining({ id: "jobs:cron", todo: true }));
+    expect(JSON.parse(readFileSync(join(cronHome, ".local/state/hedge/source-owners.json"), "utf8")).jobs.tidy).toBe("tools");
 
     const noT3 = jobsAdapter({ run: async () => ({ code: 0, stdout: "" }), engineRoot: engine, t3: async () => undefined });
     const heldResult = await noT3.apply(quarantinedPlan, { home, dryRun: false, adopt: [] });
@@ -1003,17 +1033,101 @@ WantedBy=default.target
     expect(heldResult.findings).toContainEqual(expect.objectContaining({ id: "tasks:held", todo: true, say: expect.stringContaining("tidy") }));
 
     const t3OnlyHome = temp.make("home-");
-    const origin = { trustClass: "third-party" as const, repoKey: "github:example/tools", commitSha: "a".repeat(40) };
     const t3TaskJob: PackJob = { id: "daily-t3", command: ["true"], runner: "t3", schedule: { every: "1d", at: "09:00" }, task: { prompt: "Run", projectSetting: "tools.project", project: "/work/app", modelRole: "lookup", workspaceStrategy: "worktree", runtimeMode: "auto" } };
     const installedT3: Plan = {
       ...plan("linux", []),
       packs: [{ name: "base", source: "engine", ref: "main", available: true }, { name: "tools", source: "tools", ref: origin.commitSha, available: true, origin }],
       jobs: [{ ...t3TaskJob, pack: "tools" }],
     };
-    const brokenCron = jobsAdapter({ run: async () => ({ code: 1, stdout: "", stderr: "permission denied\n" }), engineRoot: engine, t3 });
-    expect((await apply(installedT3, { home: t3OnlyHome, adapters: [brokenCron] })).ok).toBe(true);
+    expect((await apply(installedT3, { home: t3OnlyHome, adapters: [noCron] })).ok).toBe(true);
     const heldT3: Plan = { ...plan("linux", []), gated: [{ source: "tools", repoKey: origin.repoKey, reason: "Hedge holds tools" }] };
-    expect((await apply(heldT3, { home: t3OnlyHome, adapters: [brokenCron] })).ok).toBe(true);
+    expect((await apply(heldT3, { home: t3OnlyHome, adapters: [noCron] })).ok).toBe(true);
     expect(JSON.parse(readFileSync(join(t3OnlyHome, ".local/state/hedge/source-owners.json"), "utf8")).jobs["daily-t3"]).toBeUndefined();
+  });
+
+  test("stops and fails closed on an edited quarantined systemd unit, retains runner history across T3-to-cron migration while T3 is down, and holds ownership when account home lookup fails", async () => {
+    const home = temp.make("home-");
+    const origin = { trustClass: "third-party" as const, repoKey: "github:example/tools", commitSha: "a".repeat(40) };
+    const t3 = async () => ({ list: async () => [], upsert: async () => {}, setEnabled: async () => {} });
+    const calls: string[] = [];
+    const sys = jobsAdapter({
+      run: async (command) => {
+        calls.push(command.join(" "));
+        if (command[0] === "crontab") return { code: 1, stdout: "", stderr: "no crontab for user\n" };
+        if (command[0] === "systemctl" && command[2] === "show") return { code: 0, stdout: "ActiveState=inactive\nUnitFileState=disabled\nNeedDaemonReload=no\n" };
+        return { code: 0, stdout: "" };
+      },
+      engineRoot: engine,
+      t3,
+    });
+    const svc: PackJob = { id: "worker", command: ["hedge", "worker"], schedule: { every: "always" } };
+    const installed: Plan = {
+      ...plan("linux", []),
+      packs: [{ name: "base", source: "engine", ref: "main", available: true }, { name: "tools", source: "tools", ref: origin.commitSha, available: true, origin }],
+      jobs: [{ ...svc, pack: "tools" }],
+    };
+    expect((await apply(installed, { home, adapters: [sys] })).ok).toBe(true);
+    const unitFile = join(home, ".config/systemd/user/hedge-worker.service");
+    writeFileSync(unitFile, `${readFileSync(unitFile, "utf8")}Nice=5\n`);
+    const held: Plan = { ...plan("linux", []), gated: [{ source: "tools", repoKey: origin.repoKey, reason: "revoked" }] };
+    const edited = await apply(held, { home, adapters: [sys] });
+    expect(edited.ok).toBe(false);
+    expect(edited.findings).toContainEqual(expect.objectContaining({ id: "job:worker", todo: true }));
+    expect(calls).toContain("systemctl --user disable --now hedge-worker.service");
+    expect(JSON.parse(readFileSync(join(home, ".local/state/hedge/source-owners.json"), "utf8")).jobs.worker).toBe("tools");
+    rmSync(unitFile);
+    const recovered = await apply(held, { home, adapters: [sys] });
+    expect(recovered.ok).toBe(true);
+    expect(JSON.parse(readFileSync(join(home, ".local/state/hedge/source-owners.json"), "utf8")).jobs.worker).toBeUndefined();
+
+    const lookupHome = temp.make("home-");
+    expect((await apply(installed, { home: lookupHome, adapters: [sys] })).ok).toBe(true);
+    const blind = jobsAdapter({ run: async () => ({ code: 0, stdout: "" }), accountHome: async () => undefined, engineRoot: engine, t3 });
+    const skipped = await apply(held, { home: lookupHome, adapters: [blind] });
+    expect(skipped.ok).toBe(false);
+    expect(skipped.findings).toContainEqual(expect.objectContaining({ id: "jobs:home", todo: true }));
+    expect(JSON.parse(readFileSync(join(lookupHome, ".local/state/hedge/source-owners.json"), "utf8")).jobs.worker).toBe("tools");
+
+    const migHome = temp.make("home-");
+    const t3Task: PackJob = { id: "daily", command: ["true"], runner: "t3", schedule: { every: "1d", at: "09:00" }, task: { prompt: "Run", projectSetting: "tools.project", project: "/work/app", modelRole: "lookup", workspaceStrategy: "worktree", runtimeMode: "auto" } };
+    const disabled: string[] = [];
+    let t3Up = true;
+    const t3State = async () =>
+      t3Up
+        ? {
+            list: async () => [
+              { id: "hedge:daily", title: "Hedge: daily", prompt: "Run", enabled: true, schedule: { type: "fixed_time" as const, timeOfDay: "09:00" }, project: "/work/app", modelRole: "lookup", workspaceStrategy: "worktree" as const, runtimeMode: "auto" as const },
+            ],
+            upsert: async () => {},
+            setEnabled: async (id: string, enabled: boolean) => {
+              if (!enabled) disabled.push(id);
+            },
+          }
+        : undefined;
+    let cron = "";
+    const migAdapter = jobsAdapter({
+      run: async (command, opts) => {
+        if (command.join(" ") === "crontab -l") return { code: 0, stdout: cron };
+        if (command.join(" ") === "crontab -") return ((cron = opts?.input ?? ""), { code: 0, stdout: "" });
+        return { code: 127, stdout: "" };
+      },
+      engineRoot: engine,
+      t3: t3State,
+    });
+    expect((await apply({ ...installed, jobs: [{ ...t3Task, pack: "tools" }] }, { home: migHome, adapters: [migAdapter] })).ok).toBe(true);
+    t3Up = false;
+    const asCron: PackJob = { id: "daily", command: ["hedge", "daily"], schedule: { every: "1d", at: "09:00" } };
+    expect((await apply({ ...installed, jobs: [{ ...asCron, pack: "tools" }] }, { home: migHome, adapters: [migAdapter] })).ok).toBe(true);
+    expect((await apply(held, { home: migHome, adapters: [migAdapter] })).ok).toBe(false);
+    expect(JSON.parse(readFileSync(join(migHome, ".local/state/hedge/source-owners.json"), "utf8")).jobs.daily).toBe("tools");
+    t3Up = true;
+    const outageHeld: Plan = {
+      ...held,
+      packs: [{ name: "base", source: "engine", ref: "main", available: true }, { name: "other", source: "", ref: "", available: false, reason: "not found; unreachable sources: other" }],
+      unreachable: [{ source: "other", repoKey: "github:example/other" }],
+    };
+    expect((await apply(outageHeld, { home: migHome, adapters: [migAdapter] })).ok).toBe(true);
+    expect(disabled).toEqual(["hedge:daily"]);
+    expect(JSON.parse(readFileSync(join(migHome, ".local/state/hedge/source-owners.json"), "utf8")).jobs.daily).toBeUndefined();
   });
 });

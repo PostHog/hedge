@@ -293,6 +293,7 @@ function choosePacks(profile: Profile, sources: FetchedSource[], orphans: string
   for (const source of sources) {
     if ("error" in source) continue;
     for (const pack of source.packs) {
+      if (pack.manifest.name === "profile") throw new ResolveError("pack name profile is reserved by the engine");
       const other = byName.get(pack.manifest.name);
       if (other) throw new ResolveError(`pack ${pack.manifest.name} is in both ${other.source.ref.name} and ${source.ref.name}`);
       byName.set(pack.manifest.name, { ...pack, source });
@@ -658,7 +659,13 @@ function guideFiles(order: Candidate[], settings: Array<PackSetting & { pack: st
   }
   for (const [guide, added] of sections) {
     const owner = owners.get(guide);
-    if (!owner) throw new ResolveError(`guide ${guide} has sections but no owning pack`);
+    if (!owner) {
+      if (plan.gated?.length || plan.unreachable?.length || plan.unloaded?.length) {
+        for (const section of added) plan.dropped.push({ pack: section.pack, item: `guide ${guide} section ${section.title}`, reason: `no available pack owns guide ${guide}`, shown: true });
+        continue;
+      }
+      throw new ResolveError(`guide ${guide} has sections but no owning pack`);
+    }
     for (const section of added) noteRepeatedHeadings(plan, guide, owner, section);
   }
   const files: DesiredFile[] = [...owners].map(([guide, owner]) => ({

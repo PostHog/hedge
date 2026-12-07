@@ -523,4 +523,67 @@ describe("the known approval of a source", () => {
     rmSync(join(hub.home, ".local/share/hedge"), { recursive: true });
     await expect(knownApproval(node, repoKey, sha, options)).rejects.toBeInstanceOf(HubLedgerError);
   });
+
+  test("waits on the mirror lock long enough to cover a slow hub read, then refuses past that bound", async () => {
+    const { hub, node, options } = setup();
+    const row = await appendApproval(node, input(), 0, options);
+    const ledgerText = readFileSync(join(hub.home, ".local/state/hedge/approved-sources.jsonl"), "utf8");
+    const okLedger: LedgerRunner = async () => ({ code: 0, stdout: ledgerText, stderr: "" });
+    let releaseFirst!: () => void;
+    let firstRun!: ReturnType<typeof knownApproval>;
+    const firstEntered = new Promise<void>((resolve) => {
+      let calls = 0;
+      const run: LedgerRunner = async () => {
+        if (++calls === 1) {
+          resolve();
+          await new Promise<void>((done) => void (releaseFirst = done));
+        }
+        return { code: 0, stdout: ledgerText, stderr: "" };
+      };
+      firstRun = knownApproval(node, repoKey, sha, { ...options, hub: { host: "hub.example", run, timeoutMs: 20_000 } });
+    });
+    await firstEntered;
+    let waited = 0;
+    const secondRun = knownApproval(node, repoKey, sha, {
+      ...options,
+      hub: { host: "hub.example", run: okLedger, timeoutMs: 20_000 },
+      sleep: async (ms) => {
+        waited += ms;
+        if (waited >= 15_000) {
+          releaseFirst();
+          await firstRun;
+        }
+      },
+    });
+    expect((await Promise.all([firstRun, secondRun])).map((res) => res.row)).toEqual([row, row]);
+    expect(waited).toBeGreaterThanOrEqual(15_000);
+
+    let stuckWaited = 0;
+    let releaseStuck!: () => void;
+    let stuckRun!: ReturnType<typeof knownApproval>;
+    const stuckEntered = new Promise<void>((resolve) => {
+      const run: LedgerRunner = async () => {
+        resolve();
+        await new Promise<void>((done) => void (releaseStuck = done));
+        return { code: 0, stdout: ledgerText, stderr: "" };
+      };
+      stuckRun = knownApproval(node, repoKey, sha, { ...options, hub: { host: "hub.example", run, timeoutMs: 12_000 } });
+    });
+    await stuckEntered;
+    try {
+      await expect(
+        knownApproval(node, repoKey, sha, {
+          ...options,
+          hub: { host: "hub.example", run: okLedger, timeoutMs: 12_000 },
+          sleep: async (ms) => {
+            stuckWaited += ms;
+          },
+        }),
+      ).rejects.toBeInstanceOf(HubLedgerError);
+      expect(stuckWaited).toBeGreaterThanOrEqual(17_000);
+    } finally {
+      releaseStuck();
+      await stuckRun;
+    }
+  });
 });

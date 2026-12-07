@@ -219,6 +219,243 @@ function baseOf({ chdir }: Command, cwd: string, home: string) {
 export const writesLedger = (command: Command, shadowed: ReadonlySet<string> = emptySet) =>
   [...command.writes, ...nonChdirPrefix(command, shadowed)].some(mentionsLedger) || (!reads(command, shadowed) && [...command.args, command.chdir ?? ""].some(mentionsLedger));
 
+const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const posixClasses: Record<string, string> = {
+  alpha: "A-Za-z",
+  alnum: "A-Za-z0-9",
+  ascii: "\\x00-\\x7f",
+  blank: " \\t",
+  digit: "0-9",
+  graph: "\\x21-\\x7e",
+  lower: "a-z",
+  print: "\\x20-\\x7e",
+  punct: "!-/:-@\\[-`{-~",
+  space: "\\s",
+  upper: "A-Z",
+  xdigit: "0-9A-Fa-f",
+};
+const anyRegex = /^/;
+const mirrorSamples = ["0", "a", "f"].flatMap((ch) => [`approved-sources.${ch.repeat(64)}.jsonl`, `approved-sources.${ch.repeat(64)}.jsonl.lock`]);
+const maxTrackedDirs = 32;
+
+function ancestorsOf(paths: string[]): string[] {
+  const out = new Set<string>();
+  for (const path of paths) {
+    let cur = path;
+    while (true) {
+      out.add(cur);
+      const parent = dirname(cur);
+      if (parent === cur) break;
+      cur = parent;
+    }
+  }
+  return [...out];
+}
+
+function globWriteTargets(home: string, state: ResolveState): string[] {
+  const roots = stateRoots(home, state);
+  return [...new Set([...ledgerPaths(home, state), ...roots, ...configRoots(home, state), ...roots.flatMap((root) => mirrorSamples.map((name) => join(root, name)))])];
+}
+
+function globDirTargets(home: string, state: ResolveState): string[] {
+  return [...new Set(ancestorsOf(ledgerPaths(home, state)).filter((dir) => dir !== "/"))];
+}
+
+function afterUnquotedEquals(raw: string): string | undefined {
+  let single = false;
+  let double = false;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i]!;
+    if (single) {
+      if (ch === "'") single = false;
+      continue;
+    }
+    if (double) {
+      if (ch === "\\") i++;
+      else if (ch === '"') double = false;
+      continue;
+    }
+    if (ch === "\\") i++;
+    else if (ch === "'") single = true;
+    else if (ch === '"') double = true;
+    else if (ch === "=") return raw.slice(i + 1);
+  }
+  return undefined;
+}
+
+function parseBracket(raw: string, start: number): { end: number; re: string } | undefined {
+  let i = start + 1;
+  if (i >= raw.length) return undefined;
+  let negate = false;
+  if (raw[i] === "!" || raw[i] === "^") {
+    negate = true;
+    i++;
+  }
+  let body = "";
+  let first = true;
+  while (i < raw.length) {
+    const ch = raw[i]!;
+    if (ch === "]" && !first) return { end: i, re: `(?!/)[${negate ? "^" : ""}${body}]` };
+    first = false;
+    if (ch === "[" && raw[i + 1] === ":") {
+      const close = raw.indexOf(":]", i + 2);
+      if (close > i + 2) {
+        const mapped = posixClasses[raw.slice(i + 2, close)];
+        if (!mapped) return { end: raw.length, re: "" };
+        body += mapped;
+        i = close + 2;
+        continue;
+      }
+    }
+    if (ch === "\\" && i + 1 < raw.length) {
+      body += escapeRegex(raw[i + 1]!);
+      i += 2;
+      continue;
+    }
+    body += ch === "]" || ch === "\\" ? `\\${ch}` : ch;
+    i++;
+  }
+  return undefined;
+}
+
+function globToRegExp(raw: string, base: string, home: string): RegExp | undefined {
+  if (!raw || !/[*?[]/.test(raw)) return undefined;
+  const tooLong = Buffer.byteLength(raw) > maxPathBytes;
+  type Segment = { re: string; literal?: string; star?: true };
+  const segments: Segment[] = [];
+  let curRe = "";
+  let curLit: string | undefined = "";
+  let curStar = false;
+  let hasGlob = false;
+  let started = false;
+  let absolute = false;
+  let single = false;
+  let double = false;
+  const pushLiteralText = (text: string) => {
+    for (const part of text.split("/")) {
+      if (part === "") {
+        if (!started) absolute = true;
+        else if (curRe !== "" || curStar) flush();
+      } else {
+        if (curRe !== "" || curStar) flush();
+        curRe = escapeRegex(part);
+        curLit = part;
+      }
+      started = true;
+    }
+  };
+  const flush = () => {
+    if (curStar) segments.push({ re: ".*", star: true });
+    else if (curLit === ".") {
+    } else if (curLit === ".." && segments.length > 0 && segments.at(-1)!.literal !== undefined && segments.at(-1)!.literal !== "..") segments.pop();
+    else if (curRe !== "") segments.push(curLit === undefined ? { re: curRe } : { re: curRe, literal: curLit });
+    curRe = "";
+    curLit = "";
+    curStar = false;
+  };
+  const addLit = (ch: string) => {
+    if (ch === "/") {
+      if (!started) absolute = true;
+      else flush();
+      started = true;
+      return;
+    }
+    curRe += escapeRegex(ch);
+    if (curLit !== undefined) curLit += ch;
+    curStar = false;
+    started = true;
+  };
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i]!;
+    if (!started && !single) {
+      if (!double && ch === "~" && (i + 1 === raw.length || raw[i + 1] === "/")) {
+        pushLiteralText(home);
+        continue;
+      }
+      if (raw.startsWith("${HOME}", i)) {
+        pushLiteralText(home);
+        i += 6;
+        continue;
+      }
+      if (raw.startsWith("$HOME", i) && (i + 5 === raw.length || !/[A-Za-z0-9_]/.test(raw[i + 5]!))) {
+        pushLiteralText(home);
+        i += 4;
+        continue;
+      }
+    }
+    if (single) {
+      if (ch === "'") single = false;
+      else addLit(ch);
+      continue;
+    }
+    if (double) {
+      if (ch === '"') double = false;
+      else if (ch === "\\" && i + 1 < raw.length && '"\\$`'.includes(raw[i + 1]!)) addLit(raw[++i]!);
+      else addLit(ch);
+      continue;
+    }
+    if (ch === "'") single = true;
+    else if (ch === '"') double = true;
+    else if (ch === "\\" && i + 1 < raw.length) addLit(raw[++i]!);
+    else if (ch === "*") {
+      hasGlob = true;
+      started = true;
+      if (raw[i + 1] === "*") {
+        while (raw[i + 1] === "*") i++;
+        if (curRe === "" && (i + 1 === raw.length || raw[i + 1] === "/")) curStar = true;
+        else curRe += ".*";
+      } else {
+        curRe += "[^/]*";
+      }
+      curLit = undefined;
+    } else if (ch === "?") {
+      hasGlob = true;
+      started = true;
+      curRe += "[^/]";
+      curLit = undefined;
+    } else if (ch === "[") {
+      const bracket = parseBracket(raw, i);
+      if (!bracket) addLit(ch);
+      else if (bracket.re === "") return anyRegex;
+      else {
+        hasGlob = true;
+        started = true;
+        curRe += bracket.re;
+        curLit = undefined;
+        i = bracket.end;
+      }
+    } else {
+      addLit(ch);
+    }
+  }
+  flush();
+  if (!hasGlob) return undefined;
+  if (tooLong) return anyRegex;
+  const prefix = absolute ? [] : compact(base).split("/").filter(Boolean).map((part) => ({ re: escapeRegex(part), literal: part }) as Segment);
+  const all: Segment[] = [...prefix];
+  for (const seg of segments) {
+    if (seg.literal === ".." && all.length > 0 && all.at(-1)!.literal !== undefined) all.pop();
+    else all.push(seg);
+  }
+  let source = "^";
+  for (const seg of all) source += seg.star ? "(?:/+.*)?" : `/+${seg.re}`;
+  source += "/?$";
+  try {
+    return new RegExp(source);
+  } catch {
+    return anyRegex;
+  }
+}
+
+function globMatches(raw: string, base: string, home: string, targets: string[]): boolean {
+  const after = afterUnquotedEquals(raw);
+  const parts = after === undefined ? [raw] : [raw, after];
+  return parts.some((part) => {
+    const re = globToRegExp(part, base, home);
+    return re !== undefined && targets.some((target) => re.test(target));
+  });
+}
+
 function writesLedgerAt(command: Command, cwd: string, home: string, state: ResolveState, shadowed: ReadonlySet<string>): boolean {
   const base = baseOf(command, cwd, home);
   const name = basename(command.name);
@@ -229,15 +466,19 @@ function writesLedgerAt(command: Command, cwd: string, home: string, state: Reso
     || isLedgerPath(located(arg, base, home), home, state)
     || pointsIntoState(arg, cwd, home, state),
   )) return true;
-  if (removers.has(name) && removed(name, command.args).some((arg) => overPathLimit(expanded(arg, home)) || holdsLedger(located(arg, base, home), home, state))) return true;
+  if (removers.has(name)) {
+    if (removed(name, command.args).some((arg) => overPathLimit(expanded(arg, home)) || holdsLedger(located(arg, base, home), home, state))) return true;
+    const rawRemoved = removed(name, command.rawArgs);
+    if (rawRemoved.length && rawRemoved.some((raw) => globMatches(raw, base, home, ancestorsOf(ledgerPaths(home, state))))) return true;
+  }
   if (reads(command, shadowed) || changesFolder.has(name)) return false;
-  return [...command.args, command.chdir ?? ""]
+  if ([...command.args, command.chdir ?? ""]
     .flatMap((arg) => [arg, arg.slice(arg.indexOf("=") + 1)])
-    .some((arg) => stateHolder.test(arg) || isLedgerPath(located(arg, base, home), home, state));
+    .some((arg) => stateHolder.test(arg) || isLedgerPath(located(arg, base, home), home, state))) return true;
+  const targets = globWriteTargets(home, state);
+  return command.rawArgs.some((raw) => globMatches(raw, base, home, targets));
 }
 
-const entersScopeState = (command: Command, cwd: string, home: string, state: ResolveState) =>
-  changesFolder.has(basename(command.name)) && command.args.filter(Boolean).some((word) => pointsIntoState(word, cwd, home, state));
 const writesRelativeFile = (command: Command) => command.writes.some((target) => !isAbsolute(target));
 const runsSomething = (command: Command, shadowed: ReadonlySet<string>) => command.name !== "" && !reads(command, shadowed) && !changesFolder.has(basename(command.name));
 const within = (scope: Scope, outer: Scope): boolean => scope === outer || (scope.parent !== undefined && within(scope.parent, outer));
@@ -329,16 +570,59 @@ function shellRisk(program: string, cwd: string, home: string): string | undefin
   const state = newResolveState();
   const commands = commandsIn(program);
   const shadowed = definedFunctions(commands);
-  if (commands.some((command) => writesLedger(command, shadowed) || writesLedgerAt(command, cwd, home, state, shadowed))) return commandReason;
+  const dirEntries: Array<{ index: number; scope: Scope; inLoop: boolean; dir: string }> = [];
+  const seenDirs = new Set<string>([cwd]);
+  const addDir = (entry: { index: number; scope: Scope; inLoop: boolean; dir: string }) => {
+    if (!seenDirs.has(entry.dir)) {
+      if (seenDirs.size >= maxTrackedDirs) throw new Error("too many directory changes");
+      seenDirs.add(entry.dir);
+    }
+    dirEntries.push(entry);
+  };
+  const basesFor = (command: Command, index: number) => {
+    const out = new Set<string>([cwd]);
+    for (const entry of dirEntries) {
+      if ((entry.index < index || (entry.inLoop && command.inLoop)) && within(command.scope, entry.scope)) out.add(entry.dir);
+    }
+    return [...out];
+  };
+  const dirTargets = globDirTargets(home, state);
+  const entered: Array<{ index: number; scope: Scope; inLoop: boolean }> = [];
+  for (let index = 0; index < commands.length; index++) {
+    const command = commands[index]!;
+    if (!changesFolder.has(basename(command.name))) continue;
+    const bases = basesFor(command, index);
+    const words = operands(command.args).filter(Boolean);
+    const rawWords = operands(command.rawArgs).filter(Boolean);
+    if (!words.length && basename(command.name) === "cd") {
+      addDir({ index, scope: command.scope, inLoop: command.inLoop, dir: home });
+      continue;
+    }
+    for (const base of bases) {
+      for (const word of words) {
+        if (pointsIntoState(word, base, home, state)) entered.push({ index, scope: command.scope, inLoop: command.inLoop });
+        else if (word !== "-") addDir({ index, scope: command.scope, inLoop: command.inLoop, dir: located(word, base, home) });
+      }
+      for (const raw of rawWords) {
+        const re = globToRegExp(raw, base, home);
+        if (!re) continue;
+        for (const target of dirTargets) {
+          if (!re.test(target)) continue;
+          if (insideState(target, home, state)) entered.push({ index, scope: command.scope, inLoop: command.inLoop });
+          else addDir({ index, scope: command.scope, inLoop: command.inLoop, dir: target });
+        }
+      }
+    }
+  }
+  if (commands.some((command, index) => writesLedger(command, shadowed) || basesFor(command, index).some((base) => writesLedgerAt(command, base, home, state, shadowed)))) return commandReason;
   if (commands.some((command) => expandsLedgerCall(command) || remoteWritesLedger(command))) return commandReason;
   const cwdInState = insideState(cwd, home, state);
-  const entered = commands.flatMap((command, index) => (entersScopeState(command, cwd, home, state) ? [{ index, scope: command.scope, inLoop: command.inLoop }] : []));
   const scopeInState = (command: Command, index: number) =>
     cwdInState || entered.some((entry) => (entry.index < index || (entry.inLoop && command.inLoop)) && within(command.scope, entry.scope));
   const commandInState = (command: Command, index: number) =>
-    scopeInState(command, index) || (command.chdir !== undefined && pointsIntoState(command.chdir, cwd, home, state));
+    scopeInState(command, index) || (command.chdir !== undefined && basesFor(command, index).some((base) => pointsIntoState(command.chdir!, base, home, state)));
   if (commands.some((command, index) => (runsSomething(command, shadowed) && commandInState(command, index)) || (writesRelativeFile(command) && scopeInState(command, index)))) return commandReason;
-  return commands.map((command) => shellPatchRisk(command, cwd, home, state)).find(Boolean);
+  return commands.flatMap((command, index) => basesFor(command, index).map((base) => shellPatchRisk(command, base, home, state))).find(Boolean);
 }
 
 const text = (value: unknown) => (typeof value === "string" && value !== "" ? value : undefined);

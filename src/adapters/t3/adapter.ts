@@ -36,7 +36,16 @@ export function t3Adapter(options: T3Options = {}): T3Adapter {
       live = undefined;
       const result: AdapterResult = { actions: [], findings: [] };
       const skipped = await skipOtherHome("t3", "T3 Code", home, options);
-      if (skipped) return skipped;
+      if (skipped) {
+        const heldPacks = [...(plan.quarantine?.packs ?? []), ...(plan.quarantine?.retiredPacks ?? [])];
+        const hasHeld = Boolean(plan.quarantine?.scripts.length) || (heldPacks.length > 0 && (await hasHeldT3Settings(home, quarantinedPack(plan))));
+        if (skipped.findings.length && hasHeld) {
+          skipped.failed = true;
+          skipped.lingering = true;
+          skipped.findings = skipped.findings.map((item) => ({ ...item, todo: true as const }));
+        }
+        return skipped;
+      }
       const reconcile = async () => {
         const settings = { adopt, dryRun, outage: sourceOutage(plan), released: quarantinedPack(plan) };
         const pruning = Boolean(plan.quarantine?.pruneOnly);
@@ -86,10 +95,11 @@ export function t3Adapter(options: T3Options = {}): T3Adapter {
           live = { home, plan };
         } catch (error) {
           result.findings.push(finding("server", `T3 Code did not answer (${(error as Error).message}). Run hedge apply again.`, "apply"));
-          if (!settingsDone && plan.quarantine?.packs.length && (await hasHeldT3Settings(home, settings.released))) {
+          const heldPacks = [...(plan.quarantine?.packs ?? []), ...(plan.quarantine?.retiredPacks ?? [])];
+          if (!settingsDone && heldPacks.length && (await hasHeldT3Settings(home, settings.released))) {
             result.failed = true;
             result.lingering = true;
-            result.findings.push({ ...finding("held-settings", `T3 Code did not answer, so Hedge could not turn off T3 Code settings for held packs: ${plan.quarantine.packs.join(", ")}. The next hedge apply retries once T3 Code answers.`, "apply"), todo: true });
+            result.findings.push({ ...finding("held-settings", `T3 Code did not answer, so Hedge could not turn off T3 Code settings for held packs: ${heldPacks.join(", ")}. The next hedge apply retries once T3 Code answers.`, "apply"), todo: true });
           }
           unreached();
         }

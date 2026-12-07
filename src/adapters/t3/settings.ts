@@ -80,12 +80,17 @@ async function reconcileSettingsFile(plan: Plan, home: string, old: Field[], opt
     keptFinding(settingsTarget, merged, result);
     const refused = await throughServer(options.rpc, merged, effective, options.dryRun, result);
     if (refused.some((field) => merged.disabled.includes(field))) result.failed = true;
-    return {
-      record: merged.record.flatMap((field) => {
-        if (!refused.some((item) => samePath(item.path, field.path))) return [field];
-        return isProviderInstance(field.path) ? old.filter((item) => samePath(item.path, field.path)) : heldBefore(field, effective);
-      }),
-    };
+    const retained = merged.record.flatMap((field) => {
+      if (!refused.some((item) => samePath(item.path, field.path))) return [field];
+      return isProviderInstance(field.path) ? old.filter((item) => samePath(item.path, field.path)) : heldBefore(field, effective);
+    });
+    const retryDisabled = old.filter(
+      (item) =>
+        isProviderInstance(item.path) &&
+        refused.some((field) => samePath(field.path, item.path)) &&
+        !retained.some((field) => samePath(field.path, item.path)),
+    );
+    return { record: [...retained, ...retryDisabled] };
   }
   const merged = reconcileKeys(current, old, fields, { adopt, outage: options.outage, ...(options.released ? { released: options.released } : {}) });
   keptFinding(settingsTarget, merged, result);
