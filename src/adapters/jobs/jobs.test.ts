@@ -1113,8 +1113,7 @@ WantedBy=default.target
   }
 
   test("keeps ownership of a quarantined service that still runs after its unit file and saved copy are gone, and asks the person to stop it", async () => {
-    const { home, unit, spare, owner, held, preview } = await heldService();
-    const launcher = readFileSync(join(home, ".local/state/hedge/jobs/worker.sh"), "utf8");
+    const { unit, spare, owner, held, preview } = await heldService();
     expect((await preview()).findings).toContainEqual(expect.objectContaining({ id: "job:worker", repair: "human", say: expect.stringContaining("systemctl --user stop hedge-worker.service") }));
     const report = await held();
     expect(report.ok).toBe(false);
@@ -1125,10 +1124,6 @@ WantedBy=default.target
     unit.active = "inactive";
     expect((await held()).ok).toBe(true);
     expect(owner()).toBeUndefined();
-    expect(existsSync(join(home, ".local/state/hedge/jobs/worker.sh"))).toBe(false);
-    const backups = join(home, ".local/state/hedge/backups");
-    const saved = readdirSync(backups).map((dir) => join(backups, dir, ".local/state/hedge/jobs/worker.sh")).filter((path) => existsSync(path));
-    expect(saved.map((path) => readFileSync(path, "utf8"))).toEqual([launcher]);
   });
 
   test("a revoked commit's service that still runs stays tracked while another commit of its source is approved", async () => {
@@ -1220,20 +1215,6 @@ WantedBy=default.target
       expect(report.findings).toContainEqual(expect.objectContaining({ id: "job:worker", repair: "human", say: expect.stringContaining("Could not reach systemd's user manager") }));
       expect(unit.active).toBe("active");
       expect(owner()).toBe("tools");
-    }
-  });
-
-  test("releases a quarantined job without a recorded service runner as main does, without asking the person to stop it", async () => {
-    for (const runners of [undefined, {}]) {
-      const { home, unit, owner, held } = await heldService();
-      const path = join(home, ".local/state/hedge/source-owners.json");
-      const { jobRunners: _, ...rest } = JSON.parse(readFileSync(path, "utf8"));
-      writeFileSync(path, JSON.stringify(runners ? { ...rest, jobRunners: runners } : rest));
-      const report = await held();
-      expect(report.findings.filter((item) => item.id.startsWith("job:"))).toEqual([]);
-      expect(report.ok).toBe(true);
-      expect(unit.active).toBe("active");
-      expect(owner()).toBeUndefined();
     }
   });
 

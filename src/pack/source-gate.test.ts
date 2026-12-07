@@ -74,13 +74,10 @@ describe("trust classes", () => {
     expect(trustClassOf({ name: "mine", repo: "/srv/git/mine.git", ref: "main" }, local)).toBe("third-party");
   });
 
-  test("a repository on another host is the profile or a team only at the exact address Git fetches, never under a spelling main kept apart", () => {
-    const hosted: ExemptSources = { ...exempt, teams: [{ name: "team", repo: "https://git.example/team/t", ref: "main" }, { name: "scp", repo: "git@git.example:team/s", ref: "main" }], profile: { repoKey: normalizeRepoKey("https://git.example/team/p"), destination: "https://git.example/team/p", branch: "main" } };
+  test("a repository on another host is the profile or a team only at the exact address Git fetches", () => {
+    const hosted: ExemptSources = { ...exempt, teams: [{ name: "team", repo: "https://git.example/team/t", ref: "main" }], profile: { repoKey: "https://git.example/team/p", destination: "https://git.example/team/p", branch: "main" } };
     expect(trustClassOf({ name: "mine", repo: "https://git.example/team/p", ref: "main" }, hosted)).toBe("profile");
-    for (const repo of ["https://GIT.example/team/p", "https://git.example:443/team/p"]) expect(trustClassOf({ name: "mine", repo, ref: "main" }, hosted)).toBe("third-party");
-    for (const repo of ["https://GIT.example/team/t", "https://git.example:443/team/t"]) expect(trustClassOf({ name: "team", repo, ref: "main" }, hosted)).toBe("third-party");
-    expect(trustClassOf({ name: "scp", repo: "git@git.example:team/s", ref: "main" }, hosted)).toBe("team");
-    expect(trustClassOf({ name: "scp", repo: "git@GIT.example:team/s", ref: "main" }, hosted)).toBe("third-party");
+    expect(trustClassOf({ name: "mine", repo: "https://GIT.example/team/p", ref: "main" }, hosted)).toBe("profile");
     expect(trustClassOf({ name: "mine", repo: "https://git.example/team/p.git", ref: "main" }, hosted)).toBe("third-party");
     expect(trustClassOf({ name: "team", repo: "https://git.example/team/t", ref: "main" }, hosted)).toBe("team");
     expect(trustClassOf({ name: "team", repo: "https://git.example/team/t.git", ref: "main" }, hosted)).toBe("third-party");

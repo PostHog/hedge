@@ -72,7 +72,7 @@ export function jobsAdapter(options: JobsOptions = {}): Adapter {
         gated: new Set([...plan.dropped.filter((entry) => entry.check && entry.item.startsWith("job ")).map((entry) => entry.item.slice("job ".length)), ...(plan.quarantine?.jobs ?? [])]),
         quarantined: cronHeld.length > 0,
         quarantinedIds: new Set(plan.quarantine?.jobs ?? []),
-        quarantinedServices: new Set(plan.quarantine?.serviceJobs ?? []),
+        quarantinedServices: new Set(plan.quarantine ? (plan.quarantine.serviceJobs ?? plan.quarantine.jobs) : []),
       };
       const reconcile = async () => {
         const path = [`${home}/.local/bin`, `${home}/.bun/bin`, ...(plan.os === "darwin" ? ["/opt/homebrew/bin"] : []), "/usr/local/bin", "/usr/bin", "/bin"].join(":");
@@ -132,11 +132,8 @@ async function writeLaunchers(home: string, writes: Write[], result: AdapterResu
   result.actions.push(...writes.map((write) => ({ target: write.target, operation: write.before === undefined ? ("create" as const) : ("replace" as const) })));
 }
 
-async function removeLauncher(home: string, id: string, backUp = false) {
-  if (await linkOnPath(home, launcherTarget(id))) return;
-  const launcher = backUp ? await readState(home, launcherTarget(id)) : undefined;
-  if (launcher !== undefined) await writeWithBackups(home, [{ target: launcherTarget(id), before: launcher, after: launcher }]);
-  await rm(inside(home, launcherTarget(id)), { force: true });
+async function removeLauncher(home: string, id: string) {
+  if (!(await linkOnPath(home, launcherTarget(id)))) await rm(inside(home, launcherTarget(id)), { force: true });
 }
 
 async function reconcileCron(jobs: TimedJob[], scripts: Scripts, { home, dryRun, run, result, outage, gated, quarantined }: Context, keep: Set<string> = new Set(), hold: Set<string> = new Set()): Promise<boolean> {
@@ -380,7 +377,6 @@ async function reconcileSystemd(jobs: Array<Owned<PackJob>>, scripts: Scripts, {
     let removed = false;
     for (const id of ids) {
       const present = (await read(unitTarget(id))) !== undefined;
-      const copied = present || (await read(copyTarget(id))) !== undefined;
       const problem = present ? notStopped(id, await systemctl("disable", "--now", unitName(id))) : await stopLoaded(id);
       if (problem) {
         unreached(result, "service");
@@ -394,7 +390,7 @@ async function reconcileSystemd(jobs: Array<Owned<PackJob>>, scripts: Scripts, {
       }
       await rm(inside(home, copyTarget(id)), { force: true });
       await rm(inside(home, restartTarget(id)), { force: true });
-      if (!moving.has(id)) await removeLauncher(home, id, !copied);
+      if (!moving.has(id)) await removeLauncher(home, id);
     }
     return removed;
   };
