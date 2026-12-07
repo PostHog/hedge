@@ -32,19 +32,18 @@ const firstLine = (text: string) => text.trim().split("\n")[0] || "no output";
 
 const rateLimited = (stderr: string) => /\bAPI rate limit exceeded\b/i.test(stderr) && /\(HTTP (?:403|429)\)/.test(stderr);
 
-function quotaReset(run: Run) {
+function quotaNote(run: Run) {
   const answer = run(["gh", "api", "rate_limit"]);
-  if (answer.code !== 0) return undefined;
+  if (answer.code !== 0) return "";
   try {
-    const reset = (JSON.parse(answer.stdout) as { resources?: { core?: { reset?: unknown } } }).resources?.core?.reset;
-    return typeof reset === "number" ? new Date(reset * 1000).toISOString() : undefined;
-  } catch { return undefined; }
+    const core = (JSON.parse(answer.stdout) as { resources?: { core?: { remaining?: unknown; reset?: unknown } } }).resources?.core;
+    if (typeof core?.remaining === "number" && core.remaining > 0) return "; GitHub's REST rate limit has requests again";
+    return core?.remaining === 0 && typeof core.reset === "number" ? `; GitHub's REST rate limit resets at ${new Date(core.reset * 1000).toISOString()}` : "";
+  } catch { return ""; }
 }
 
-function failedRead(endpoint: string, stderr: string, run: Run) {
-  const reset = rateLimited(stderr) ? quotaReset(run) : undefined;
-  return new Error(`gh api ${endpoint} failed (${firstLine(stderr)}${reset ? `; GitHub's REST rate limit resets at ${reset}` : ""})`);
-}
+const failure = (stderr: string, run: Run) => `${firstLine(stderr)}${rateLimited(stderr) ? quotaNote(run) : ""}`;
+const failedRead = (endpoint: string, stderr: string, run: Run) => new Error(`gh api ${endpoint} failed (${failure(stderr, run)})`);
 
 export function restJson<T>(path: string, run: Run): T {
   const result = run(["gh", "api", path]);
@@ -104,7 +103,7 @@ function readRequired(repository: string, branch: string, run: Run): RequiredChe
     const rules = run(["gh", "api", `repos/${repository}/rules/branches/${encoded}?per_page=100&page=${page}`]);
     if (rules.code !== 0) {
       if (page === 1 && /HTTP 404|Upgrade to GitHub/.test(rules.stderr)) break;
-      throw new Error(`cannot read the rulesets of ${branch} over REST (${firstLine(rules.stderr)})`);
+      throw new Error(`cannot read the rulesets of ${branch} over REST (${failure(rules.stderr, run)})`);
     }
     const list = JSON.parse(rules.stdout) as Rule[];
     for (const rule of list) if (rule.type === "required_status_checks") for (const check of rule.parameters?.required_status_checks ?? []) add(check.context, check.integration_id, rule.ruleset_id);
@@ -112,7 +111,7 @@ function readRequired(repository: string, branch: string, run: Run): RequiredChe
   }
   type Branch = { protection?: { required_status_checks?: { enforcement_level?: string; contexts?: string[]; checks?: { context: string; app_id?: number | null }[] } } };
   const branchView = run(["gh", "api", `repos/${repository}/branches/${encoded}`]);
-  if (branchView.code !== 0) throw new Error(`cannot read the protection of ${branch} over REST (${firstLine(branchView.stderr)})`);
+  if (branchView.code !== 0) throw new Error(`cannot read the protection of ${branch} over REST (${failure(branchView.stderr, run)})`);
   const classic = (JSON.parse(branchView.stdout) as Branch).protection?.required_status_checks;
   if (classic && classic.enforcement_level !== "off") {
     for (const check of classic.checks ?? []) add(check.context, check.app_id);
@@ -186,7 +185,7 @@ function appOfBot(bot: string, run: Run): number | undefined {
     return typeof id === "number" ? id : undefined;
   }
   if (/HTTP 404/.test(result.stderr)) return undefined;
-  throw new Error(`cannot read the app behind ${bot} over REST (${firstLine(result.stderr)})`);
+  throw new Error(`cannot read the app behind ${bot} over REST (${failure(result.stderr, run)})`);
 }
 
 const workflowOf = (context: string) => {

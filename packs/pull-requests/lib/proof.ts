@@ -1263,11 +1263,17 @@ function headStatus(identity: ProofIdentity, before: PushedHead, after: PushedHe
 const policyNames: Record<keyof CiPolicy, string> = { base: "base branch", draft: "draft state", state: "state", mergedAt: "merge time", defaultBranch: "default branch", noCi: "no-ci label" };
 const spoken = (names: string[]) => names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
 
-function policyStatus(before: PushedHead, after: PushedHead): Status | undefined {
+function policyStatus(before: PushedHead, after: PushedHead, during: string): Status | undefined {
   const [was, now] = [before, after].map((head) => "policy" in head ? head.policy : undefined);
   if (!was || !now) return undefined;
   const changed = (Object.keys(policyNames) as (keyof CiPolicy)[]).filter((field) => was[field] !== now[field]);
-  return changed.length ? { problem: "missing", line: `pr: the PR's ${spoken(changed.map((field) => policyNames[field]))} changed on GitHub while the gate read CI; run the gate again` } : undefined;
+  return changed.length ? { problem: "missing", line: `pr: the PR's ${spoken(changed.map((field) => policyNames[field]))} changed on GitHub ${during}; run the gate again` } : undefined;
+}
+
+export function movedStatus(identity: ProofIdentity, before: PushedHead, after: PushedHead, during: string): Status | undefined {
+  if ("error" in after) return undefined;
+  if (after.commit !== identity.commit) return { problem: "missing", line: `head: the PR head moved to ${short(after.commit)} ${during}; run the gate again` };
+  return policyStatus(before, after, during);
 }
 
 export type GateOptions = { ci: () => CiResult; pushedHead: () => PushedHead; pushedAgain?: () => PushedHead; openBotFindings: () => Promise<Thread[]>; ledger: Ledger; landed?: boolean; cleanBaseMerge?: CleanBaseMerge; quietCommit?: QuietCommit; sameTree?: SameTree; now?: Date };
@@ -1365,19 +1371,21 @@ export async function proofGate(home: string, identity: ProofIdentity, { ci, pus
   const decisions = await readDecisions(ledger);
   const weigh: Weigh = { home, identity, now, decisions, tier, ...("error" in before ? { unread: before.error } : {}) };
   const owed = await readOwed(home, identity);
-  const kinds = await Promise.all((owed?.kinds ?? []).map((kind) => kindStatus(weigh, kind, landed, cleanBaseMerge, quietCommit, sameTree)));
-  const review = await reviewStatus(weigh, cleanBaseMerge, quietCommit, sameTree);
+  const merges: CleanBaseMerge = "error" in before ? () => undefined : cleanBaseMerge;
+  const kinds = await Promise.all((owed?.kinds ?? []).map((kind) => kindStatus(weigh, kind, landed, merges, quietCommit, sameTree)));
+  const review = await reviewStatus(weigh, merges, quietCommit, sameTree);
   const responses = await responseStatuses(home, identity, landed || !("body" in before) ? undefined : before.body ?? "");
   const dropped = (await droppedFinalReads(home, identity)).map(({ line, cause }) => `review: ${line}${cause ? "; hedge proof show prints its cause" : ""}`);
   const ciResult = ci();
   const after = "error" in before ? before : pushedAgain();
   const head = headStatus(identity, before, after);
-  const policy = head.problem ? undefined : policyStatus(before, after);
+  const policy = head.problem ? undefined : policyStatus(before, after, "while the gate read CI");
   const checks = await ciStatus(weigh, ciResult);
   const knownHold = landed ? undefined : heldStatus(before);
   const decisionsHold = decisionsStatus(identity, before) ?? decisionsStatus(identity, after);
   const botFindings = await botFindingStatus(identity, openBotFindings);
-  const held = [{ problem: owed ? undefined : "missing", line: owedPart(owed).line }, ...kinds.map((kind) => ({ problem: kind.problem, line: kind.proof.line })), review, ...responses, head, ...policy ? [policy] : [], checks, ...knownHold ? [knownHold] : [], ...decisionsHold ? [decisionsHold] : [], ...botFindings ? [botFindings] : []];
+  const unread = "error" in before ? [head] : [];
+  const held = [...unread, { problem: owed ? undefined : "missing", line: owedPart(owed).line }, ...kinds.map((kind) => ({ problem: kind.problem, line: kind.proof.line })), review, ...responses, ...unread.length ? [] : [head], ...policy ? [policy] : [], checks, ...knownHold ? [knownHold] : [], ...decisionsHold ? [decisionsHold] : [], ...botFindings ? [botFindings] : []];
   const weighed = [...kinds, review, checks];
   const lapsed = [...new Set(weighed.flatMap((status) => status.problem && status.lapsed ? [status.lapsed] : []))];
   const conditions = weighed.flatMap((status) => status.condition ? [status.condition] : []);

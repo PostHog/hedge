@@ -24,6 +24,20 @@ async function withTestCommits(pr: Checkout) {
   await pr.commit("feature.test.ts", "expect(greet(\"c\")).toBe(\"hi c\");\n");
 }
 
+async function withReverts(pr: Checkout, count: number) {
+  for (let step = 0; step < count; step++) {
+    await pr.commit("farewell.ts", `export const farewell = "bye ${step}";\n`);
+    await pr.git("revert", "--no-edit", "HEAD");
+  }
+}
+
+function onPullRead(pr: Checkout, read: number, change: string) {
+  const github = githubOf(pr);
+  const step = (at: number) => at === read ? change : `cp "${github}/step-${at + 1}" "${github}/while-reading"`;
+  for (let at = 2; at <= read; at++) writeFileSync(join(github, `step-${at}`), step(at));
+  pr.whileGithubReadsPull(step(1));
+}
+
 async function gateCalls(pr: Checkout, ...args: string[]) {
   const before = pr.githubCalls().length;
   const gate = await pr.hedge("gate", ...args);
@@ -39,6 +53,18 @@ test("one gate reads the PR from GitHub once up front, once after CI, and once a
   expect(gate.code).toBe(0);
   expect(gate.output).toContain("review: final read carried from");
   expect(gate.calls.filter((call) => call === pullRead)).toHaveLength(3);
+});
+
+test("a gate reads the PR as often across three reverts of PR commits as across one", async () => {
+  const pr = await reviewed();
+  await withReverts(pr, 1);
+  const one = await gateCalls(pr);
+  await withReverts(pr, 2);
+  const three = await gateCalls(pr);
+
+  expect([one.code, three.code]).toEqual([0, 0]);
+  expect(three.output).toContain("revert of a PR commit");
+  expect([one, three].map((gate) => gate.calls.filter((call) => call === pullRead).length)).toEqual([3, 3]);
 });
 
 test("--wait reads the PR afresh after CI finishes, so a draft that turned ready waits on the checks a ready PR needs", async () => {
@@ -65,18 +91,52 @@ const drifts: [string, (github: string) => string, string][] = [
   ["the no-ci label", (github) => `mv "${github}/labels-next" "${github}/labels-42"`, "no-ci label"],
   ["a close", (github) => `touch "${github}/closed-42"`, "state"],
   ["a merge", (github) => `touch "${github}/merged-42"`, "state and merge time"],
+  ["a new default branch", (github) => `echo trunk > "${github}/default-branch"`, "default branch"],
 ];
 
 test.each(drifts)("%s on GitHub while the gate reads CI fails the gate at the same head and asks for a new run", async (_, change, fields) => {
   const pr = await reviewed();
   const github = githubOf(pr);
   writeFileSync(join(github, "labels-next"), JSON.stringify([{ id: 1, name: "No-CI", color: "ededed", default: false }]));
-  pr.whileGithubReadsPull(`echo '${change(github)}' > "${github}/while-reading"`);
+  onPullRead(pr, 2, change(github));
 
   const gate = await pr.hedge("gate");
 
   expect(gate.code).toBe(1);
   expect(lastLine(gate.output)).toBe(`gate: fail (exit 1): pr: the PR's ${fields} changed on GitHub while the gate read CI; run the gate again`);
+});
+
+test("a new base branch on GitHub while the judge runs fails the gate at the same head", async () => {
+  const pr = await reviewed();
+  onPullRead(pr, 3, `echo release > "${githubOf(pr)}/base"`);
+
+  const gate = await pr.hedge("gate");
+
+  expect(gate.code).toBe(1);
+  expect(lastLine(gate.output)).toBe("gate: fail (exit 1): pr: the PR's base branch changed on GitHub while the judge ran; run the gate again");
+});
+
+test("a push while the judge runs fails the gate", async () => {
+  const pr = await reviewed();
+  onPullRead(pr, 3, `echo ${"b".repeat(40)} > "${githubOf(pr)}/head"`);
+
+  const gate = await pr.hedge("gate");
+
+  expect(gate.code).toBe(1);
+  expect(lastLine(gate.output)).toBe("gate: fail (exit 1): head: the PR head moved to bbbbbbb while the judge ran; run the gate again");
+});
+
+test("a merge of the base at HEAD fails on its head when the gate's first read of the PR fails, though a later read would pass", async () => {
+  const pr = await reviewed();
+  await pr.advanceBase("base.txt", "base\n");
+  await pr.git("merge", "-q", "--no-edit", "origin/main");
+  pr.pullRequestState({ unreadable: "gh: Bad Gateway (HTTP 502)" });
+  onPullRead(pr, 2, `rm -f "${githubOf(pr)}/pull-error-42"`);
+
+  const gate = await pr.hedge("gate");
+
+  expect(gate.code).toBe(1);
+  expect(lastLine(gate.output)).toBe("gate: fail (exit 1): head: cannot read the PR head on GitHub (gh api repos/example/product/pulls/42 failed (gh: Bad Gateway (HTTP 502)))");
 });
 
 test("a PR the gate cannot read fails on its head, and the gate asks GitHub for it only once", async () => {
@@ -106,6 +166,42 @@ test.each(spent)("a spent REST quota (HTTP %s) fails the gate with exit 1 and na
   expect(gate.code).toBe(1);
   expect(lastLine(gate.output)).toBe(`gate: fail (exit 1): head: cannot read the PR head on GitHub (gh api repos/example/product/pulls/42 failed (${error}; GitHub's REST rate limit resets at 2026-10-25T13:00:00.000Z))`);
   expect(gate.calls.filter((call) => call === "api rate_limit")).toHaveLength(1);
+});
+
+const quota = "gh: API rate limit exceeded for user ID 1. (HTTP 403)";
+const resetNote = "GitHub's REST rate limit resets at 2026-10-25T13:00:00.000Z";
+
+test.each(["check-runs", "statuses"] as const)("a spent REST quota on the %s of CI fails the gate with exit 1 and names when the quota resets", async (kind) => {
+  const pr = await reviewed();
+  pr.checksError(kind, quota);
+  pr.rateLimit({ reset: 1792933200 });
+
+  const gate = await pr.hedge("gate");
+
+  expect(gate.code).toBe(1);
+  expect(lastLine(gate.output)).toStartWith(`gate: fail (exit 1): ci: unknown, gh api ${kind} failed (${quota}; ${resetNote})`);
+});
+
+test("a spent REST quota on the base branch's rulesets fails the gate with exit 1 and names when the quota resets", async () => {
+  const pr = await reviewed();
+  pr.required("main", { error: quota });
+  pr.rateLimit({ reset: 1792933200 });
+
+  const gate = await pr.hedge("gate");
+
+  expect(gate.code).toBe(1);
+  expect(lastLine(gate.output)).toStartWith(`gate: fail (exit 1): ci: unknown, cannot read the rulesets of main over REST (${quota}; ${resetNote})`);
+});
+
+test("a spent REST quota whose window reset before the lookup says requests are available again", async () => {
+  const pr = await reviewed();
+  pr.pullRequestState({ unreadable: quota });
+  pr.rateLimit({ reset: 1792933200, remaining: 4999 });
+
+  const gate = await pr.hedge("gate");
+
+  expect(gate.code).toBe(1);
+  expect(lastLine(gate.output)).toBe(`gate: fail (exit 1): head: cannot read the PR head on GitHub (gh api repos/example/product/pulls/42 failed (${quota}; GitHub's REST rate limit has requests again))`);
 });
 
 test("a spent REST quota whose reset GitHub cannot name still fails the gate with exit 1", async () => {
