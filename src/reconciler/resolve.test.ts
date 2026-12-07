@@ -779,6 +779,46 @@ describe("resolve", () => {
     expect(plan({ packs: ["lender", "owner"] }, mac, [engine, owner, lender]).unanswered.map((setting) => setting.key)).toEqual(["owner.project"]);
   });
 
+  describe("a setting another pack borrows through settingPrefixes", () => {
+    const address = { key: "relay.address", question: "Which address?", type: "string" as const, optional: true as const, ask: "never" as const };
+    const emoji = { key: "relay.emoji", question: "Which emoji?", type: "string" as const };
+    const relay = withPack({ schema: 1, name: "relay", summary: "Relay.", settings: [address, { ...emoji, default: "wave" }], workflows: [{ id: "relay-flow", name: "Relay", sentence: "Relays.", default: true, settings: ["relay.emoji"] }] });
+    const borrower = (name: string, value: string) => withPack({ schema: 1, name, summary: `${name}.`, settingPrefixes: ["relay"], settings: [{ ...address, default: `https://${name}.example.invalid` }, { ...emoji, default: value }] });
+    const team = borrower("team", "team-emoji");
+    const crew = borrower("crew", "crew-emoji");
+    const sources = () => [engine, relay, team, crew];
+    const relaySettings = (packs: string[], fields: Partial<Profile> = {}) => {
+      const values = plan({ packs, ...fields }, mac, sources()).settings;
+      return Object.fromEntries(Object.entries(values).filter(([key]) => key.startsWith("relay.")));
+    };
+
+    test("takes the borrowing pack's defaults over the owning pack's in either list order, until the profile answers", () => {
+      for (const packs of [["team", "relay"], ["relay", "team"]]) {
+        expect([packs, relaySettings(packs)]).toEqual([packs, { "relay.address": "https://team.example.invalid", "relay.emoji": "team-emoji" }]);
+        expect(relaySettings(packs, { settings: { "relay.emoji": "mine" } })["relay.emoji"]).toBe("mine");
+      }
+    });
+
+    test("takes the last borrowing pack's default when two borrow the same setting, wherever the owner stands", () => {
+      for (const packs of [["team", "crew", "relay"], ["relay", "team", "crew"], ["team", "relay", "crew"]]) expect([packs, relaySettings(packs)["relay.emoji"]]).toEqual([packs, "crew-emoji"]);
+      for (const packs of [["crew", "team", "relay"], ["relay", "crew", "team"]]) expect([packs, relaySettings(packs)["relay.emoji"]]).toEqual([packs, "team-emoji"]);
+    });
+
+    test("leaves the borrowed settings out while the owning pack is off, and out of the skill settings guide", () => {
+      expect(relaySettings(["team"])).toEqual({});
+      expect(file(plan({ packs: ["team"] }, mac, sources()), ".agents/guides/skill-settings.md")).not.toContain("relay.");
+    });
+
+    test("keeps a borrowed setting the owner keeps while the owner's workflow is off, and drops one that workflow lists", () => {
+      for (const packs of [["team", "relay"], ["relay", "team"]]) expect([packs, relaySettings(packs, { workflows: { "relay-flow": false } })]).toEqual([packs, { "relay.address": "https://team.example.invalid" }]);
+    });
+
+    test("keeps a borrowed setting that no owning pack declares", () => {
+      const solo = withPack({ schema: 1, name: "solo", summary: "Solo.", settingPrefixes: ["absent"], settings: [{ key: "absent.value", question: "Which value?", type: "string", default: "kept" }] });
+      expect(plan({ packs: ["solo"] }, mac, [engine, solo]).settings["absent.value"]).toBe("kept");
+    });
+  });
+
   test("a workflow stays off while a workflow it requires is off, also through a chain, and a cycle that is all on stays on", () => {
     const flow = (id: string, requires: string[]) => ({ id, name: id, sentence: `${id}.`, default: true, requires });
     const chain = withPack({ schema: 1, name: "chain", summary: "Chain.", workflows: [flow("top", ["middle"]), flow("middle", ["bottom"]), flow("bottom", []), flow("ping", ["pong"]), flow("pong", ["ping"])] });
