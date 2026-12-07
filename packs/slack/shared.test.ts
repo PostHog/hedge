@@ -1669,9 +1669,9 @@ describe("a retry of shared work", () => {
     former.source.trigger.launch = onBox("box-1", async () => refused, []);
     await former.admit(reaction(ownerId, "t3code", "300.1"));
     const latest = await rig(thread, { auth: "U0THIRD", statePath });
-    const [releasing, released] = [Promise.withResolvers<{ code: number; stdout: string; stderr: string }>(), [] as string[]];
+    const [releasing, released, spawning] = [Promise.withResolvers<{ code: number; stdout: string; stderr: string }>(), [] as string[], Promise.withResolvers<void>()];
     latest.source.trigger.launch = launchOnBox("hedge", async (argv, input) => {
-      if (argv.slice(1).join(" ") === "box spawn") return { code: 0, stdout: "box-2 env-box-2\n", stderr: "" };
+      if (argv.slice(1).join(" ") === "box spawn") return await spawning.promise, { code: 0, stdout: "box-2 env-box-2\n", stderr: "" };
       if (argv[2] === "release") return released.push(argv[3]!), releasing.promise;
       return launchOnMachine(latest.t3.home, input);
     });
@@ -1681,6 +1681,7 @@ describe("a retry of shared work", () => {
     const next = await latest.source.admit(reaction("U0THIRD", "t3code", "300.2"), granted);
     await workOf(next);
     const whileReleasing = [first.outcome, next.outcome, released, releaseLogs()];
+    spawning.resolve();
     end(releasing);
     await workOf(first);
 

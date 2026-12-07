@@ -289,11 +289,13 @@ function dropThread(state: State, threadKey: string, threadId: string) {
 
 async function announce(trigger: Trigger, key: string, { started, name, thread, incident, threadKey }: Extract<Outcome, { started: Started }>, deps: TriggerDeps, replyToken?: string): Promise<void> {
   const shown = await shownTitle(started, key, deps);
-  const title = shown || name;
-  updateState(deps.statePath, (state) => {
-    if (replyToken) linkToken(state, replyToken, started.url, title, deps.now());
+  const title = updateState(deps.statePath, (state) => {
     const saved = state.threads?.[threadKey];
-    if (shown && saved?.threadId === started.threadId && !saved.titleConfirmed) state.threads![threadKey] = { ...saved, title: shown, titleConfirmed: true };
+    const confirmed = saved?.threadId === started.threadId && saved.titleConfirmed ? saved.title : undefined;
+    if (shown && !confirmed && saved?.threadId === started.threadId) state.threads![threadKey] = { ...saved, title: shown, titleConfirmed: true };
+    const kept = confirmed ?? shown ?? name;
+    if (replyToken) linkToken(state, replyToken, started.url, kept, deps.now());
+    return kept;
   });
   const link: Parts = started.url ? [{ url: started.url, label: title }] : [{ text: `${title} (thread ${started.threadId})` }];
   await reply(trigger, key, thread, deps, [{ text: "Started " }, ...link, { text: ` on ${started.where}${incident ? " as an incident, on the incident row of your model table" : ""}.` }]);
@@ -493,7 +495,15 @@ async function sendTo(trigger: Trigger, key: string, deps: TriggerDeps, { messag
   let answer: SendAnswer = { gone: "this hub starts threads on boxes, which keep no thread to send to" };
   if (send) {
     const reply = await grantReply(key, trigger, deps, target.statusKey);
-    updateState(deps.statePath, (state) => void (state.pending[key] && (state.pending[key].dispatched = true)));
+    const current = updateState(deps.statePath, (state) => {
+      const entry = state.pending[key];
+      if (entry?.trigger.seen === trigger.seen) return (entry.dispatched = true);
+      if (!reply) return false;
+      dropToken(state, reply.token);
+      if (entry?.replyToken === reply.token) delete entry.replyToken;
+      return false;
+    });
+    if (!current) return { gone: "the owner marked a newer revision of the message" };
     const text = followUp(deps.owner, trigger, message.text ?? "", permalink, read, reply);
     answer = await send({ where: target.where, threadId: target.threadId, commandId: prepared.commandId, text }).catch((error: Error) => ({ failed: error.message }));
   }

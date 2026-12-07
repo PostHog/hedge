@@ -491,6 +491,37 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
 
     expect(hub.sent).toHaveLength(2);
     expect(hub.state().threads![threadKey()]).toMatchObject({ title: name, titleConfirmed: true });
+    const launchToken = Object.values(hub.state().replyTokens!).find((token) => (token as { eventId?: string }).eventId === "Ev1");
+    expect(launchToken).toMatchObject({ threadTitle: name });
+    expect(hub.told().filter((line) => line.startsWith("Started "))).toEqual([`Started <${urlOf("thread-1")}|${name}> on devbox-1.`]);
+  });
+
+  test("sends nothing and drops only its own new reply token when the owner marked a newer revision while Hedge granted it", async () => {
+    let armed = false;
+    const other = { eventId: "EvNew", team, user: ownerId, expiresAt: 1_800_000_000_000 };
+    const hub = rig([said(root, "why?"), said(second, "and this?")], {
+      active: () => {
+        if (armed) {
+          armed = false;
+          const saved = JSON.parse(readFileSync(hub.statePath, "utf8"));
+          saved.pending[`C1:${second}:message`].trigger.seen = "a newer revision";
+          saved.replyTokens = { ...saved.replyTokens, ["c".repeat(64)]: other };
+          writeFileSync(hub.statePath, JSON.stringify(saved));
+        }
+        return { team, user: ownerId };
+      },
+    });
+    await hub.admit(mention(root));
+    const before = Object.keys(hub.state().replyTokens!);
+    armed = true;
+
+    await hub.admit(mention(second));
+
+    expect(hub.sent).toEqual([]);
+    expect(hub.state().pending[`C1:${second}:message`]).toBeDefined();
+    expect(hub.state().pending[`C1:${second}:message`]).not.toHaveProperty("replyToken");
+    expect(hub.state().pending[`C1:${second}:message`]).not.toHaveProperty("dispatched");
+    expect(Object.keys(hub.state().replyTokens!).sort()).toEqual([...before, "c".repeat(64)].sort());
   });
 
   test("saves the title T3 confirmed once the thread's first reply ends", async () => {
