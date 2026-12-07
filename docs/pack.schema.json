@@ -1,0 +1,1748 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/PostHog/hedge/main/docs/pack.schema.json",
+  "title": "Hedge pack.json for a third-party pack source",
+  "description": "The public contract of a pack.json, schema 1, in a pack source outside the engine. It lists only the fields the source gate allows. Rules that compare two fields, such as a setting key that starts with the pack name, live in hedge source validate. Do not add a $schema field to pack.json: the source gate refuses every field this schema does not list.",
+  "type": "object",
+  "required": [
+    "schema",
+    "name",
+    "summary"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": 1,
+      "description": "The pack.json version. Only 1 exists."
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*$",
+      "not": {
+        "const": "profile"
+      },
+      "description": "The pack name: lowercase words joined by dashes. It must equal the folder name under packs/. The name profile is reserved."
+    },
+    "title": {
+      "type": "string",
+      "pattern": "\\S",
+      "description": "The name people read, such as Standup notes."
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1,
+      "description": "One plain sentence that says what the pack does."
+    },
+    "day": {
+      "type": "string",
+      "description": "What a day with the pack looks like, in one or two sentences."
+    },
+    "cost": {
+      "type": "string",
+      "description": "What the pack costs the person, such as model use or a paid account."
+    },
+    "risk": {
+      "type": "string",
+      "description": "What can go wrong when the pack is on."
+    },
+    "requires": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9-]*$"
+      },
+      "description": "Other packs that must be on for this pack to be on."
+    },
+    "instructions": {
+      "type": "string",
+      "description": "The path, in the pack folder, of a Markdown file that Hedge adds to the agents' instructions, such as AGENTS.md."
+    },
+    "guides": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/guide"
+      },
+      "description": "Markdown files that Hedge adds to a shared guide in ~/.agents/guides/."
+    },
+    "skills": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Skills the pack links. Each item is a folder in the pack that holds a SKILL.md, such as skills/standup-notes, or a skill of another source as <source>:<path>."
+    },
+    "config": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/configEntry"
+      },
+      "description": "Provider settings the pack writes. A third-party pack may set only one MCP server per entry (claude mcpServers.<name>, codex mcp_servers.<name>) or one T3 provider instance (t3 providerInstances.<id>). Any config entry makes the pack executable."
+    },
+    "settings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/setting"
+      },
+      "description": "Questions the pack asks the person. Each answer lives in the profile's hedge.json under the setting key."
+    },
+    "workflows": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/workflow"
+      },
+      "description": "The ways of working the pack offers. A person can turn each one on or off."
+    },
+    "jobs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/job"
+      },
+      "description": "Commands that run on a schedule or all the time, or T3 tasks. Jobs make the pack executable."
+    },
+    "human": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/humanStep"
+      },
+      "description": "Steps only a person can do, such as a sign-in, each with a probe that tells when it is done. Human steps make the pack executable."
+    },
+    "steps": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/step"
+      },
+      "description": "Commands that hedge apply runs to set something up, with an optional check and undo. Steps make the pack executable."
+    },
+    "checks": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/check"
+      },
+      "description": "Commands that hedge doctor runs to tell whether something holds. Checks make the pack executable."
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/file"
+      },
+      "description": "Files of the pack that Hedge links into the home folder. Files make the pack executable."
+    },
+    "codexRules": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/codexRules"
+      },
+      "description": "Codex rules files of the pack. Hedge joins them into .codex/rules/hedge-<pack>.rules for a Codex plan. Codex rules make the pack executable."
+    },
+    "t3ProjectScripts": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/t3ProjectScript"
+      },
+      "description": "Scripts that T3 Code runs when it makes a worktree of a matching project. They make the pack executable."
+    },
+    "subcommands": {
+      "type": "object",
+      "description": "For each command of the pack, the words it takes first, such as list or start. A command is a commands/<name>.ts file, and its key is that <name>, such as show_notes. Usage events name only these words.",
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9_][A-Za-z0-9_-]*$"
+      },
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[a-z][a-z-]{0,23}$"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "on": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "darwin",
+          "linux"
+        ]
+      },
+      "description": "Systems the item runs on."
+    },
+    "roles": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "mac",
+          "devbox",
+          "linux",
+          "hub",
+          "solo"
+        ]
+      },
+      "description": "Machine roles the item runs on. solo is the only machine of a setup without a hub or devboxes."
+    },
+    "oncePerHedge": {
+      "type": "boolean",
+      "description": "Keep the item on one machine of the whole setup."
+    },
+    "oncePerFleet": {
+      "type": "boolean",
+      "description": "The older name of oncePerHedge. Hedge reads it the same way. Use oncePerHedge in a new pack."
+    },
+    "notOnHub": {
+      "type": "boolean",
+      "description": "Keep the item off the hub."
+    },
+    "besideHub": {
+      "type": "boolean",
+      "description": "Keep the item on members the profile lists beside its hub."
+    },
+    "whenServed": {
+      "type": "string",
+      "pattern": "^[a-z0-9-]+/[a-z0-9.-]+$",
+      "description": "Run the item only while the hub serves this service, named as pack/id."
+    },
+    "plans": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "claude",
+          "codex",
+          "both"
+        ]
+      },
+      "description": "AI plans the item runs on."
+    },
+    "workflowId": {
+      "type": "string",
+      "description": "The id of a workflow of this pack. The item is on only while that workflow is on."
+    },
+    "unless": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Workflow ids of any pack. The item is off while one of them is on."
+    },
+    "guide": {
+      "type": "object",
+      "description": "One part of a shared guide.",
+      "properties": {
+        "guide": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*$",
+          "description": "The guide name, lowercase words joined by dashes, such as coding-standards."
+        },
+        "path": {
+          "type": "string",
+          "description": "The path of a Markdown file in the pack folder."
+        },
+        "section": {
+          "type": "string",
+          "description": "The heading the text goes under in the guide."
+        }
+      },
+      "required": [
+        "guide",
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "claudeMcpServer": {
+      "description": "One Claude Code MCP server: a local command (stdio) or a remote server (http or sse).",
+      "oneOf": [
+        {
+          "type": "object",
+          "description": "A local MCP server that Claude Code starts.",
+          "properties": {
+            "type": {
+              "const": "stdio",
+              "description": "The server kind. Leave it out or set stdio."
+            },
+            "command": {
+              "type": "string",
+              "pattern": "^(?=[^\\u0000]*$)\\s*\\S",
+              "description": "The program to start."
+            },
+            "args": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[^\\u0000]*$"
+              },
+              "description": "The program's arguments."
+            },
+            "env": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+              },
+              "additionalProperties": {
+                "type": "string",
+                "pattern": "^[^\\u0000]*$"
+              },
+              "description": "Environment variables for the program."
+            },
+            "cwd": {
+              "type": "string",
+              "pattern": "^(?=[^\\u0000]*$)\\s*\\S",
+              "description": "The folder the program starts in."
+            }
+          },
+          "required": [
+            "command"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "A remote MCP server that Claude Code calls.",
+          "properties": {
+            "type": {
+              "enum": [
+                "http",
+                "sse"
+              ],
+              "description": "The server kind."
+            },
+            "url": {
+              "type": "string",
+              "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://(?:[^\\s/?#\\\\@$\\u0000-\\u001f\\u007f]*@)?(?:(?:(?![Xx][Nn]--)[A-Za-z0-9_-]+\\.)*(?![Xx][Nn]--)[A-Za-z][A-Za-z0-9_-]*\\.?|(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9]))(?::(?:[0-9]{0,4}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?(?:[/?#](?:[^\\s\\\\$\\u0000-\\u001f\\u007f]|\\$(?!\\{)|\\$\\{[A-Za-z_][A-Za-z0-9_]*(?::-(?:[^\\s\\\\$}\\u0000-\\u001f\\u007f]|\\$(?!\\{))*)?\\})*)?$",
+              "description": "The http or https URL of the server. The path, query, and fragment may hold ${NAME} or ${NAME:-default}, where NAME is a letter or _, then letters, digits, or _, and default has no ${, }, space, backslash, or control character (standalone $ and { are allowed). The userinfo, host, and port may not hold $ or a template."
+            },
+            "headers": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "pattern": "^(?=[^\\u0000-\\u001f\\u007f]*$)\\s*\\S"
+              },
+              "additionalProperties": {
+                "type": "string",
+                "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+              },
+              "description": "HTTP headers to send. A name is not blank, and no name or value holds a control character."
+            }
+          },
+          "required": [
+            "type",
+            "url"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "codexMcpServer": {
+      "description": "One Codex MCP server: a local command or a remote server.",
+      "oneOf": [
+        {
+          "type": "object",
+          "description": "A local MCP server that Codex starts.",
+          "properties": {
+            "command": {
+              "type": "string",
+              "pattern": "^(?=[^\\u0000]*$)\\s*\\S",
+              "description": "The program to start."
+            },
+            "args": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[^\\u0000]*$"
+              },
+              "description": "The program's arguments."
+            },
+            "env": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+              },
+              "additionalProperties": {
+                "type": "string",
+                "pattern": "^[^\\u0000]*$"
+              },
+              "description": "Environment variables for the program."
+            },
+            "env_vars": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+              },
+              "description": "Names of environment variables that Codex passes on to the program."
+            },
+            "cwd": {
+              "type": "string",
+              "pattern": "^(?=[^\\u0000]*$)\\s*\\S",
+              "description": "The folder the program starts in."
+            },
+            "enabled": {
+              "type": "boolean",
+              "description": "Whether Codex starts the server."
+            },
+            "required": {
+              "type": "boolean",
+              "description": "Whether Codex fails to start when the server does not start."
+            },
+            "startup_timeout_sec": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1000000000,
+              "description": "Seconds Codex waits for the server to start."
+            },
+            "tool_timeout_sec": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1000000000,
+              "description": "Seconds Codex waits for one tool call."
+            },
+            "enabled_tools": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^(?=[^\\u0000]*$)\\s*\\S"
+              },
+              "description": "The only tools of the server that Codex offers."
+            },
+            "disabled_tools": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^(?=[^\\u0000]*$)\\s*\\S"
+              },
+              "description": "Tools of the server that Codex hides."
+            }
+          },
+          "required": [
+            "command"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "A remote MCP server that Codex calls.",
+          "properties": {
+            "url": {
+              "type": "string",
+              "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://(?:[^\\s/?#\\\\@$\\u0000-\\u001f\\u007f]*@)?(?:(?:(?![Xx][Nn]--)[A-Za-z0-9_-]+\\.)*(?![Xx][Nn]--)[A-Za-z][A-Za-z0-9_-]*\\.?|(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9]))(?::(?:[0-9]{0,4}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?(?:[/?#][^\\s\\\\\\u0000-\\u001f\\u007f]*)?$",
+              "description": "The http or https URL of the server. The userinfo, host, and port may not hold $. Text such as ${NAME} in the path, query, or fragment is treated as literal text, not a template."
+            },
+            "bearer_token_env_var": {
+              "type": "string",
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+              "description": "The environment variable that holds a bearer token."
+            },
+            "http_headers": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "pattern": "^(?=[^\\u0000-\\u001f\\u007f]*$)\\s*\\S"
+              },
+              "additionalProperties": {
+                "type": "string",
+                "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+              },
+              "description": "HTTP headers to send. A name is not blank, and no name or value holds a control character."
+            },
+            "env_http_headers": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string",
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+              },
+              "description": "HTTP headers whose values come from the named environment variables. A header name is not blank and holds no control character.",
+              "propertyNames": {
+                "type": "string",
+                "pattern": "^(?=[^\\u0000-\\u001f\\u007f]*$)\\s*\\S"
+              }
+            },
+            "enabled": {
+              "type": "boolean",
+              "description": "Whether Codex starts the server."
+            },
+            "required": {
+              "type": "boolean",
+              "description": "Whether Codex fails to start when the server does not start."
+            },
+            "startup_timeout_sec": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1000000000,
+              "description": "Seconds Codex waits for the server to start."
+            },
+            "tool_timeout_sec": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1000000000,
+              "description": "Seconds Codex waits for one tool call."
+            },
+            "enabled_tools": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^(?=[^\\u0000]*$)\\s*\\S"
+              },
+              "description": "The only tools of the server that Codex offers."
+            },
+            "disabled_tools": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^(?=[^\\u0000]*$)\\s*\\S"
+              },
+              "description": "Tools of the server that Codex hides."
+            }
+          },
+          "required": [
+            "url"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "providerInstance": {
+      "type": "object",
+      "description": "One T3 Code provider instance. T3 rewrites or redacts every other field, so Hedge allows only these.",
+      "properties": {
+        "driver": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$",
+          "not": {
+            "enum": [
+              "claudeAgent",
+              "constructor",
+              "prototype"
+            ]
+          },
+          "description": "The T3 driver, such as antigravity. claudeAgent belongs to Hedge's Claude recovery."
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Whether T3 runs the instance."
+        },
+        "config": {
+          "type": "object",
+          "description": "The instance config.",
+          "properties": {
+            "binaryPath": {
+              "type": "string",
+              "pattern": "\\S",
+              "description": "The path of the provider's program."
+            }
+          },
+          "required": [
+            "binaryPath"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "driver",
+        "enabled"
+      ],
+      "additionalProperties": false
+    },
+    "configEntry": {
+      "type": "object",
+      "description": "One provider setting.",
+      "properties": {
+        "provider": {
+          "enum": [
+            "claude",
+            "codex",
+            "t3"
+          ],
+          "description": "The program whose settings Hedge writes: claude for .claude.json, codex for .codex/config.toml, or t3 for T3 Code."
+        },
+        "key": {
+          "type": "string",
+          "description": "The setting key. claude takes mcpServers.<name>, codex takes mcp_servers.<name>, and t3 takes providerInstances.<id>. The name or id is a letter, then letters, digits, - or _, 64 at most."
+        },
+        "value": {
+          "description": "The setting value. Its shape depends on the provider."
+        },
+        "after": {
+          "type": "string",
+          "description": "The id of a human step or, for claude and codex, a check of this pack that must pass before Hedge writes the entry."
+        },
+        "on": {
+          "$ref": "#/$defs/on"
+        },
+        "roles": {
+          "$ref": "#/$defs/roles"
+        },
+        "oncePerHedge": {
+          "$ref": "#/$defs/oncePerHedge"
+        },
+        "oncePerFleet": {
+          "$ref": "#/$defs/oncePerFleet"
+        },
+        "notOnHub": {
+          "$ref": "#/$defs/notOnHub"
+        },
+        "besideHub": {
+          "$ref": "#/$defs/besideHub"
+        },
+        "whenServed": {
+          "$ref": "#/$defs/whenServed"
+        },
+        "plans": {
+          "$ref": "#/$defs/plans"
+        },
+        "workflow": {
+          "$ref": "#/$defs/workflowId"
+        },
+        "unless": {
+          "$ref": "#/$defs/unless"
+        }
+      },
+      "required": [
+        "provider",
+        "key",
+        "value"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "provider": {
+                "const": "claude"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "key": {
+                "pattern": "^mcpServers\\.[A-Za-z][A-Za-z0-9_-]{0,63}$",
+                "not": {
+                  "enum": [
+                    "mcpServers.constructor",
+                    "mcpServers.prototype"
+                  ]
+                }
+              },
+              "value": {
+                "$ref": "#/$defs/claudeMcpServer"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "provider": {
+                "const": "codex"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "key": {
+                "pattern": "^mcp_servers\\.[A-Za-z][A-Za-z0-9_-]{0,63}$",
+                "not": {
+                  "enum": [
+                    "mcp_servers.constructor",
+                    "mcp_servers.prototype"
+                  ]
+                }
+              },
+              "value": {
+                "$ref": "#/$defs/codexMcpServer"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "provider": {
+                "const": "t3"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "key": {
+                "pattern": "^providerInstances\\.[A-Za-z][A-Za-z0-9_-]{0,63}$",
+                "not": {
+                  "enum": [
+                    "providerInstances.constructor",
+                    "providerInstances.prototype",
+                    "providerInstances.claudeAgent",
+                    "providerInstances.claude",
+                    "providerInstances.codex"
+                  ]
+                }
+              },
+              "value": {
+                "$ref": "#/$defs/providerInstance"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "settingValue": {
+      "type": [
+        "string",
+        "number",
+        "boolean"
+      ]
+    },
+    "entry": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "One row of an entries setting: field keys to text."
+    },
+    "entryField": {
+      "type": "object",
+      "description": "One field of each row of an entries setting.",
+      "properties": {
+        "key": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "The field key."
+        },
+        "question": {
+          "type": "string",
+          "description": "The question that asks for the field."
+        },
+        "optional": {
+          "const": true,
+          "description": "A row may leave the field out."
+        },
+        "unique": {
+          "const": true,
+          "description": "No two rows may have the same value in the field."
+        },
+        "fallback": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "A setting key whose value the field takes when a row leaves it out."
+        }
+      },
+      "required": [
+        "key",
+        "question"
+      ],
+      "additionalProperties": false
+    },
+    "setting": {
+      "type": "object",
+      "description": "One question the pack asks the person.",
+      "properties": {
+        "key": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*\\..+$",
+          "description": "The setting key. In a third-party pack it starts with the pack name and a dot, such as starter.team-name."
+        },
+        "question": {
+          "type": "string",
+          "description": "The question that setup and the page ask."
+        },
+        "type": {
+          "enum": [
+            "string",
+            "number",
+            "boolean",
+            "choice",
+            "entries"
+          ],
+          "description": "The kind of answer."
+        },
+        "fields": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/entryField"
+          },
+          "description": "The fields of each row. Only an entries setting has them."
+        },
+        "default": {
+          "description": "The answer when the person gives none. It must fit the type."
+        },
+        "defaultByTimeZone": {
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "array"
+            ]
+          },
+          "description": "Answers that setup preselects by the machine's time zone, keyed by a zone prefix such as Europe/. It needs ask setup."
+        },
+        "choices": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "description": "One choice.",
+            "properties": {
+              "value": {
+                "$ref": "#/$defs/settingValue"
+              },
+              "label": {
+                "type": "string",
+                "description": "The words people read."
+              }
+            },
+            "required": [
+              "value",
+              "label"
+            ],
+            "additionalProperties": false
+          },
+          "description": "The answers a choice setting offers."
+        },
+        "optional": {
+          "const": true,
+          "description": "The setting may stay unanswered."
+        },
+        "ask": {
+          "enum": [
+            "setup",
+            "never"
+          ],
+          "description": "setup asks it during hedge setup. never keeps it out of setup."
+        },
+        "secret": {
+          "const": false,
+          "description": "The answer is not a secret and may live in the profile."
+        },
+        "fromContext": {
+          "type": "object",
+          "description": "A value built from the profile's context.repo.",
+          "properties": {
+            "value": {
+              "type": "string",
+              "description": "The value. {repo} is context.repo and {path} is context.path."
+            },
+            "unlessSet": {
+              "type": "string",
+              "pattern": "\\S",
+              "description": "A setting key that turns this value off while the profile sets it."
+            }
+          },
+          "required": [
+            "value"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "key",
+        "question",
+        "type"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "string"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "default": {
+                "type": "string"
+              },
+              "defaultByTimeZone": {
+                "additionalProperties": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "number"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "default": {
+                "type": "number"
+              },
+              "defaultByTimeZone": {
+                "additionalProperties": {
+                  "type": "number"
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "boolean"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "default": {
+                "type": "boolean"
+              },
+              "defaultByTimeZone": {
+                "additionalProperties": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "choice"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "choices"
+            ],
+            "properties": {
+              "default": {
+                "$ref": "#/$defs/settingValue"
+              },
+              "defaultByTimeZone": {
+                "additionalProperties": {
+                  "$ref": "#/$defs/settingValue"
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "entries"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "fields"
+            ],
+            "properties": {
+              "default": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/entry"
+                }
+              },
+              "defaultByTimeZone": {
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/entry"
+                  }
+                }
+              }
+            }
+          },
+          "else": {
+            "not": {
+              "required": [
+                "fields"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "defaultByTimeZone"
+            ]
+          },
+          "then": {
+            "required": [
+              "ask"
+            ],
+            "properties": {
+              "ask": {
+                "const": "setup"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "fromContext"
+            ]
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "const": "string"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "workflow": {
+      "type": "object",
+      "description": "One way of working the pack offers.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The workflow id, unique in the pack."
+        },
+        "name": {
+          "type": "string",
+          "description": "The name people read."
+        },
+        "sentence": {
+          "type": "string",
+          "description": "One plain sentence that says what the workflow does."
+        },
+        "needs": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "gh",
+              "devbox",
+              "always-on devbox",
+              "hub",
+              "coder"
+            ]
+          },
+          "description": "What the setup must have for the workflow to be on: gh (a GitHub sign-in), devbox, always-on devbox, hub, or coder."
+        },
+        "requires": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Workflow ids that must be on for this one to be on."
+        },
+        "yields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Workflow ids of this pack that this one gives way to. It stays off while one of them is on."
+        },
+        "default": {
+          "type": "boolean",
+          "description": "Whether the workflow is on when the person has not chosen."
+        },
+        "settings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Setting keys the workflow uses."
+        },
+        "offUntilSet": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Keys of its own settings that must have an answer before the workflow is on."
+        },
+        "instructions": {
+          "type": "string",
+          "description": "The path of a Markdown file in the pack folder that Hedge adds to the instructions while the workflow is on."
+        },
+        "risk": {
+          "type": "string",
+          "description": "What can go wrong when the workflow is on."
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "sentence",
+        "default"
+      ],
+      "additionalProperties": false
+    },
+    "schedule": {
+      "type": "object",
+      "description": "When a job runs.",
+      "properties": {
+        "every": {
+          "enum": [
+            "5m",
+            "15m",
+            "1h",
+            "1d",
+            "always"
+          ],
+          "description": "How often the job runs. always runs it as a service that stays on."
+        },
+        "at": {
+          "type": "string",
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+          "description": "The time it runs, as HH:MM. A job that runs always has none."
+        }
+      },
+      "required": [
+        "every"
+      ],
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "every": {
+            "const": "always"
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "at"
+          ]
+        }
+      }
+    },
+    "t3Task": {
+      "type": "object",
+      "description": "The T3 Code task a t3 job runs. The job's id and schedule are the task's.",
+      "properties": {
+        "prompt": {
+          "type": "string",
+          "description": "The prompt the task starts its thread with."
+        },
+        "projectSetting": {
+          "type": "string",
+          "description": "A setting key whose value is the project path."
+        },
+        "modelRole": {
+          "type": "string",
+          "description": "The role of the model table row the thread uses."
+        },
+        "workspaceStrategy": {
+          "const": "worktree",
+          "description": "Each run works in its own worktree."
+        },
+        "runtimeMode": {
+          "enum": [
+            "full-access",
+            "auto",
+            "approval-required"
+          ],
+          "description": "How much the thread may do without asking."
+        }
+      },
+      "required": [
+        "prompt",
+        "projectSetting",
+        "modelRole",
+        "workspaceStrategy",
+        "runtimeMode"
+      ],
+      "additionalProperties": false
+    },
+    "job": {
+      "type": "object",
+      "description": "A command or T3 task that runs on a schedule.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[^:]+$",
+          "description": "The job id. It has no colon."
+        },
+        "command": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The command and its arguments."
+        },
+        "schedule": {
+          "$ref": "#/$defs/schedule"
+        },
+        "runner": {
+          "enum": [
+            "os",
+            "t3"
+          ],
+          "description": "os runs the command on the machine. t3 runs the task in T3 Code."
+        },
+        "task": {
+          "$ref": "#/$defs/t3Task"
+        },
+        "after": {
+          "type": "string",
+          "description": "The id of a human step of this pack that must pass first."
+        },
+        "on": {
+          "$ref": "#/$defs/on"
+        },
+        "roles": {
+          "$ref": "#/$defs/roles"
+        },
+        "oncePerHedge": {
+          "$ref": "#/$defs/oncePerHedge"
+        },
+        "oncePerFleet": {
+          "$ref": "#/$defs/oncePerFleet"
+        },
+        "notOnHub": {
+          "$ref": "#/$defs/notOnHub"
+        },
+        "besideHub": {
+          "$ref": "#/$defs/besideHub"
+        },
+        "whenServed": {
+          "$ref": "#/$defs/whenServed"
+        },
+        "plans": {
+          "$ref": "#/$defs/plans"
+        },
+        "workflow": {
+          "$ref": "#/$defs/workflowId"
+        },
+        "unless": {
+          "$ref": "#/$defs/unless"
+        }
+      },
+      "required": [
+        "id",
+        "command",
+        "schedule"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "runner": {
+                "const": "t3"
+              }
+            },
+            "required": [
+              "runner"
+            ]
+          },
+          "then": {
+            "required": [
+              "task"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "schedule": {
+                "properties": {
+                  "every": {
+                    "const": "always"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "runner": {
+                "const": "os"
+              }
+            },
+            "not": {
+              "required": [
+                "task"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "humanStep": {
+      "type": "object",
+      "description": "A step only a person can do.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The step id."
+        },
+        "say": {
+          "type": "string",
+          "description": "What Hedge tells the person to do."
+        },
+        "command": {
+          "type": "string",
+          "description": "A command the person runs."
+        },
+        "probe": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "A command that exits 0 once the step is done."
+        },
+        "interactive": {
+          "const": true,
+          "description": "The command reads the keyboard, so it runs in the foreground. It needs a command."
+        },
+        "repair": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "A command Hedge runs during apply when the probe fails."
+        },
+        "undo": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "What a person does to remove what the step set."
+        },
+        "left": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          },
+          "description": "A command that exits 0 while anything the step set is still on the machine. It needs an undo."
+        },
+        "on": {
+          "$ref": "#/$defs/on"
+        },
+        "roles": {
+          "$ref": "#/$defs/roles"
+        },
+        "oncePerHedge": {
+          "$ref": "#/$defs/oncePerHedge"
+        },
+        "oncePerFleet": {
+          "$ref": "#/$defs/oncePerFleet"
+        },
+        "notOnHub": {
+          "$ref": "#/$defs/notOnHub"
+        },
+        "besideHub": {
+          "$ref": "#/$defs/besideHub"
+        },
+        "whenServed": {
+          "$ref": "#/$defs/whenServed"
+        },
+        "plans": {
+          "$ref": "#/$defs/plans"
+        },
+        "workflow": {
+          "$ref": "#/$defs/workflowId"
+        },
+        "unless": {
+          "$ref": "#/$defs/unless"
+        }
+      },
+      "required": [
+        "id",
+        "say",
+        "probe"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "interactive"
+            ]
+          },
+          "then": {
+            "required": [
+              "command"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "left"
+            ]
+          },
+          "then": {
+            "required": [
+              "undo"
+            ]
+          }
+        }
+      ]
+    },
+    "step": {
+      "type": "object",
+      "description": "A command that hedge apply runs.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The step id. A step with an undo needs an id no other step of the pack uses."
+        },
+        "run": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The command and its arguments."
+        },
+        "check": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "A command that exits 0 when what the step sets holds, and 3 when it cannot tell yet."
+        },
+        "after": {
+          "type": "string",
+          "description": "The id of a human step of this pack that must pass first."
+        },
+        "undo": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          },
+          "description": "A command that reverses the step. It needs a check."
+        },
+        "left": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          },
+          "description": "A command that exits 0 while anything the step set is still on the machine. It needs an undo."
+        },
+        "on": {
+          "$ref": "#/$defs/on"
+        },
+        "roles": {
+          "$ref": "#/$defs/roles"
+        },
+        "oncePerHedge": {
+          "$ref": "#/$defs/oncePerHedge"
+        },
+        "oncePerFleet": {
+          "$ref": "#/$defs/oncePerFleet"
+        },
+        "notOnHub": {
+          "$ref": "#/$defs/notOnHub"
+        },
+        "besideHub": {
+          "$ref": "#/$defs/besideHub"
+        },
+        "whenServed": {
+          "$ref": "#/$defs/whenServed"
+        },
+        "plans": {
+          "$ref": "#/$defs/plans"
+        },
+        "workflow": {
+          "$ref": "#/$defs/workflowId"
+        },
+        "unless": {
+          "$ref": "#/$defs/unless"
+        }
+      },
+      "required": [
+        "id",
+        "run"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "undo"
+            ]
+          },
+          "then": {
+            "required": [
+              "check"
+            ],
+            "properties": {
+              "check": {
+                "minItems": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "left"
+            ]
+          },
+          "then": {
+            "required": [
+              "undo"
+            ]
+          }
+        }
+      ]
+    },
+    "check": {
+      "type": "object",
+      "description": "A command that hedge doctor runs.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The check id."
+        },
+        "run": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The command and its arguments. It exits 0 when all is well."
+        },
+        "say": {
+          "type": "string",
+          "description": "What hedge doctor says when the check fails."
+        },
+        "todo": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "What the person does to fix it."
+        },
+        "on": {
+          "$ref": "#/$defs/on"
+        },
+        "roles": {
+          "$ref": "#/$defs/roles"
+        },
+        "oncePerHedge": {
+          "$ref": "#/$defs/oncePerHedge"
+        },
+        "oncePerFleet": {
+          "$ref": "#/$defs/oncePerFleet"
+        },
+        "notOnHub": {
+          "$ref": "#/$defs/notOnHub"
+        },
+        "besideHub": {
+          "$ref": "#/$defs/besideHub"
+        },
+        "whenServed": {
+          "$ref": "#/$defs/whenServed"
+        },
+        "plans": {
+          "$ref": "#/$defs/plans"
+        },
+        "workflow": {
+          "$ref": "#/$defs/workflowId"
+        },
+        "unless": {
+          "$ref": "#/$defs/unless"
+        }
+      },
+      "required": [
+        "id",
+        "run",
+        "say"
+      ],
+      "additionalProperties": false
+    },
+    "file": {
+      "type": "object",
+      "description": "A file of the pack that Hedge links into the home folder.",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "The path of a file or folder in the pack folder."
+        },
+        "target": {
+          "type": "string",
+          "maxLength": 255,
+          "anyOf": [
+            {
+              "pattern": "^\\.config/hedge/packs/[a-z][a-z0-9-]*/(?![.]{1,2}(?:/|$))(?![.][Gg][Ii][Tt](?:/|$))[A-Za-z0-9._@+,=~()-]+(?: [A-Za-z0-9._@+,=~()-]+)*(?:/(?![.]{1,2}(?:/|$))(?![.][Gg][Ii][Tt](?:/|$))[A-Za-z0-9._@+,=~()-]+(?: [A-Za-z0-9._@+,=~()-]+)*){0,12}$"
+            },
+            {
+              "pattern": "^\\.local/share/hedge/packs/[a-z][a-z0-9-]*/(?![.]{1,2}(?:/|$))(?![.][Gg][Ii][Tt](?:/|$))[A-Za-z0-9._@+,=~()-]+(?: [A-Za-z0-9._@+,=~()-]+)*(?:/(?![.]{1,2}(?:/|$))(?![.][Gg][Ii][Tt](?:/|$))[A-Za-z0-9._@+,=~()-]+(?: [A-Za-z0-9._@+,=~()-]+)*){0,11}$"
+            },
+            {
+              "pattern": "^\\.config/hedge/hooks/[A-Za-z][A-Za-z0-9]*/(?![.]{1,2}(?:/|$))(?![.][Gg][Ii][Tt](?:/|$))[A-Za-z0-9._@+,=~()-]+(?: [A-Za-z0-9._@+,=~()-]+)*(?:/(?![.]{1,2}(?:/|$))(?![.][Gg][Ii][Tt](?:/|$))[A-Za-z0-9._@+,=~()-]+(?: [A-Za-z0-9._@+,=~()-]+)*){0,12}$"
+            },
+            {
+              "pattern": "^\\.config/hedge/mcp-gateway/upstreams/(?![.]{1,2}(?:/|$))(?![.][Gg][Ii][Tt](?:/|$))[A-Za-z0-9._@+,=~()-]+(?: [A-Za-z0-9._@+,=~()-]+)*(?:/(?![.]{1,2}(?:/|$))(?![.][Gg][Ii][Tt](?:/|$))[A-Za-z0-9._@+,=~()-]+(?: [A-Za-z0-9._@+,=~()-]+)*){0,12}$"
+            }
+          ],
+          "description": "The link path under the home folder. It is under .config/hedge/packs/<pack>/, .local/share/hedge/packs/<pack>/, .config/hedge/hooks/<Event>/, or .config/hedge/mcp-gateway/upstreams/. <pack> must be this pack's name. <Event> starts with a letter, then holds letters and digits. The path is at most 255 characters and 16 folders deep."
+        },
+        "on": {
+          "$ref": "#/$defs/on"
+        },
+        "roles": {
+          "$ref": "#/$defs/roles"
+        },
+        "oncePerHedge": {
+          "$ref": "#/$defs/oncePerHedge"
+        },
+        "oncePerFleet": {
+          "$ref": "#/$defs/oncePerFleet"
+        },
+        "notOnHub": {
+          "$ref": "#/$defs/notOnHub"
+        },
+        "besideHub": {
+          "$ref": "#/$defs/besideHub"
+        },
+        "whenServed": {
+          "$ref": "#/$defs/whenServed"
+        },
+        "plans": {
+          "$ref": "#/$defs/plans"
+        },
+        "workflow": {
+          "$ref": "#/$defs/workflowId"
+        },
+        "unless": {
+          "$ref": "#/$defs/unless"
+        }
+      },
+      "required": [
+        "path",
+        "target"
+      ],
+      "additionalProperties": false
+    },
+    "codexRules": {
+      "type": "object",
+      "description": "A Codex rules file of the pack.",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "The path of the rules file in the pack folder."
+        },
+        "on": {
+          "$ref": "#/$defs/on"
+        },
+        "roles": {
+          "$ref": "#/$defs/roles"
+        },
+        "oncePerHedge": {
+          "$ref": "#/$defs/oncePerHedge"
+        },
+        "oncePerFleet": {
+          "$ref": "#/$defs/oncePerFleet"
+        },
+        "notOnHub": {
+          "$ref": "#/$defs/notOnHub"
+        },
+        "besideHub": {
+          "$ref": "#/$defs/besideHub"
+        },
+        "whenServed": {
+          "$ref": "#/$defs/whenServed"
+        },
+        "plans": {
+          "$ref": "#/$defs/plans"
+        },
+        "workflow": {
+          "$ref": "#/$defs/workflowId"
+        },
+        "unless": {
+          "$ref": "#/$defs/unless"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "t3ProjectScript": {
+      "type": "object",
+      "description": "A script that T3 Code runs when it makes a worktree of a matching project.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*$",
+          "description": "The script id, lowercase words joined by dashes."
+        },
+        "name": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "The name T3 Code shows."
+        },
+        "command": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "The shell command."
+        },
+        "projects": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^(/|~/)"
+          },
+          "description": "Project folders, each an absolute path or one under ~/. * stands for one folder name."
+        },
+        "projectSetting": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "A setting key whose value, a path, is one more project."
+        },
+        "on": {
+          "$ref": "#/$defs/on"
+        },
+        "roles": {
+          "$ref": "#/$defs/roles"
+        },
+        "oncePerHedge": {
+          "$ref": "#/$defs/oncePerHedge"
+        },
+        "oncePerFleet": {
+          "$ref": "#/$defs/oncePerFleet"
+        },
+        "notOnHub": {
+          "$ref": "#/$defs/notOnHub"
+        },
+        "besideHub": {
+          "$ref": "#/$defs/besideHub"
+        },
+        "whenServed": {
+          "$ref": "#/$defs/whenServed"
+        },
+        "plans": {
+          "$ref": "#/$defs/plans"
+        },
+        "workflow": {
+          "$ref": "#/$defs/workflowId"
+        },
+        "unless": {
+          "$ref": "#/$defs/unless"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "command",
+        "projects"
+      ],
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "properties": {
+            "projects": {
+              "minItems": 1
+            }
+          }
+        },
+        {
+          "required": [
+            "projectSetting"
+          ]
+        }
+      ]
+    }
+  }
+}
