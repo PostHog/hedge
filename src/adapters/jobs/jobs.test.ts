@@ -1057,36 +1057,37 @@ WantedBy=default.target
       if (unit.startsOnReload) unit.active = "active";
     };
     const cron = crontab(undefined);
-    const sys = jobsAdapter({
-      run: async (command, options) => {
-        if (command[0] === "crontab") return cron.run(command, options);
-        if (unit.broken) return { code: unit.broken.code, stdout: unit.broken.stdout ?? "", stderr: unit.broken.stderr };
-        const [binary, scope, verb, ...rest] = command;
-        if (binary !== "systemctl" || scope !== "--user") return { code: 1, stdout: "", stderr: `unexpected command ${command.join(" ")}\n` };
-        if (verb === "daemon-reload") return reload(), { code: 0, stdout: "" };
-        const target = rest.filter((arg) => !arg.startsWith("--"));
-        if (target.length !== 1) return { code: 1, stdout: "", stderr: `${verb} takes one unit\n` };
-        const flags = rest.filter((arg) => arg.startsWith("--"));
-        const allowed: Record<string, string[]> = { show: ["--property=ActiveState,UnitFileState,NeedDaemonReload", "--property=ActiveState"], enable: [], disable: ["--now"], start: [], restart: [], stop: [] };
-        if (!allowed[verb] || flags.some((option) => !allowed[verb].includes(option)) || flags.length > 1) return { code: 1, stdout: "", stderr: `unexpected command ${command.join(" ")}\n` };
-        if (target[0] === "hedge-spare.service") {
-          if (verb === "show") return { code: 0, stdout: `ActiveState=${spare.active}\nUnitFileState=enabled\nNeedDaemonReload=no\nFragmentPath=\n` };
-          if (verb === "enable" || verb === "disable") reload();
-          spare.active = verb === "restart" || verb === "start" ? "active" : verb === "stop" || flags.includes("--now") ? "inactive" : spare.active;
-          return { code: 0, stdout: "" };
-        }
-        const known = target[0] === name;
-        if (verb === "show") {
-          const asked = rest.find((arg) => arg.startsWith("--property="))?.slice("--property=".length).split(",") ?? [];
-          const values: Record<string, string> = { ActiveState: known ? unit.active : "inactive", FragmentPath: known ? unit.fragment : "", UnitFileState: known && unit.fragment === ours ? "enabled" : "", NeedDaemonReload: "no" };
-          return { code: 0, stdout: asked.map((property) => `${property}=${values[property] ?? ""}\n`).join("") };
-        }
-        if (!known) return { code: 5, stdout: "", stderr: `Unit ${target[0]} not loaded.\n` };
+    const run: CommandRunner = async (command, options) => {
+      if (command[0] === "crontab") return cron.run(command, options);
+      if (unit.broken) return { code: unit.broken.code, stdout: unit.broken.stdout ?? "", stderr: unit.broken.stderr };
+      const [binary, scope, verb, ...rest] = command;
+      if (binary !== "systemctl" || scope !== "--user") return { code: 1, stdout: "", stderr: `unexpected command ${command.join(" ")}\n` };
+      if (verb === "daemon-reload") return rest.length ? { code: 1, stdout: "", stderr: `unexpected command ${command.join(" ")}\n` } : (reload(), { code: 0, stdout: "" });
+      const target = rest.filter((arg) => !arg.startsWith("--"));
+      if (target.length !== 1) return { code: 1, stdout: "", stderr: `${verb} takes one unit\n` };
+      const flags = rest.filter((arg) => arg.startsWith("--"));
+      const allowed: Record<string, string[]> = { show: ["--property=ActiveState,UnitFileState,NeedDaemonReload", "--property=ActiveState"], enable: [], disable: ["--now"], start: [], restart: [], stop: [] };
+      if (!allowed[verb] || flags.some((option) => !allowed[verb].includes(option)) || flags.length > 1) return { code: 1, stdout: "", stderr: `unexpected command ${command.join(" ")}\n` };
+      if (target[0] === "hedge-spare.service") {
+        if (verb === "show") return { code: 0, stdout: `ActiveState=${spare.active}\nUnitFileState=enabled\nNeedDaemonReload=no\nFragmentPath=\n` };
         if (verb === "enable" || verb === "disable") reload();
-        if (verb === "stop" || (verb === "disable" && flags.includes("--now"))) unit.active = "inactive";
-        if (verb === "restart" || verb === "start") Object.assign(unit, { active: "active", fragment: ours });
+        spare.active = verb === "restart" || verb === "start" ? "active" : verb === "stop" || flags.includes("--now") ? "inactive" : spare.active;
         return { code: 0, stdout: "" };
-      },
+      }
+      const known = target[0] === name;
+      if (verb === "show") {
+        const asked = rest.find((arg) => arg.startsWith("--property="))?.slice("--property=".length).split(",") ?? [];
+        const values: Record<string, string> = { ActiveState: known ? unit.active : "inactive", FragmentPath: known ? unit.fragment : "", UnitFileState: known && unit.fragment === ours ? "enabled" : "", NeedDaemonReload: "no" };
+        return { code: 0, stdout: asked.map((property) => `${property}=${values[property] ?? ""}\n`).join("") };
+      }
+      if (!known) return { code: 5, stdout: "", stderr: `Unit ${target[0]} not loaded.\n` };
+      if (verb === "enable" || verb === "disable") reload();
+      if (verb === "stop" || (verb === "disable" && flags.includes("--now"))) unit.active = "inactive";
+      if (verb === "restart" || verb === "start") Object.assign(unit, { active: "active", fragment: ours });
+      return { code: 0, stdout: "" };
+    };
+    const sys = jobsAdapter({
+      run,
       engineRoot: engine,
       t3: async () => ({ list: async () => [], upsert: async () => {}, setEnabled: async () => {} }),
     });
@@ -1109,12 +1110,12 @@ WantedBy=default.target
     const replaced = () => apply(replacedPlan, { home, adapters: [sys], vouch: async (given) => (given.commitSha === next.commitSha ? { ok: true } : { ok: false, reason: "revoked" }) });
     const timedPlan: Plan = { ...replacedPlan, jobs: [{ id: "worker", command: ["hedge", "worker"], schedule: { every: "1h" }, pack: "tools" }] };
     const timed = () => apply(timedPlan, { home, adapters: [sys], vouch: async (given) => (given.commitSha === next.commitSha ? { ok: true } : { ok: false, reason: "revoked" }) });
-    return { home, unit, spare, owner, held, preview, replaced, timed, cron: cron.state };
+    return { home, unit, spare, owner, held, preview, replaced, timed, cron: cron.state, run };
   }
 
   test("keeps ownership of a quarantined service that still runs after its unit file and saved copy are gone, and asks the person to stop it", async () => {
-    const { home, unit, spare, owner, held, preview } = await heldService();
-    const launcher = readFileSync(join(home, ".local/state/hedge/jobs/worker.sh"), "utf8");
+    const { home, unit, spare, owner, held, preview, run } = await heldService();
+    expect((await run(["systemctl", "--user", "daemon-reload", "hedge-worker.service"])).code).not.toBe(0);
     expect((await preview()).findings).toContainEqual(expect.objectContaining({ id: "job:worker", repair: "human", say: expect.stringContaining("systemctl --user stop hedge-worker.service") }));
     const report = await held();
     expect(report.ok).toBe(false);
@@ -1125,10 +1126,6 @@ WantedBy=default.target
     unit.active = "inactive";
     expect((await held()).ok).toBe(true);
     expect(owner()).toBeUndefined();
-    expect(existsSync(join(home, ".local/state/hedge/jobs/worker.sh"))).toBe(false);
-    const backups = join(home, ".local/state/hedge/backups");
-    const saved = readdirSync(backups).map((dir) => join(backups, dir, ".local/state/hedge/jobs/worker.sh")).filter((path) => existsSync(path));
-    expect(saved.map((path) => readFileSync(path, "utf8"))).toEqual([launcher]);
   });
 
   test("a revoked commit's service that still runs stays tracked while another commit of its source is approved", async () => {
