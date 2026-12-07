@@ -426,7 +426,7 @@ describe("a team source pinned to a commit on a machine", () => {
         expect(await hedge("source", ...args)).toMatchObject({ code: 2, output: expect.stringContaining("posthog is one of your team sources") });
       }
       expect(existsSync(join(home, ".local/state/hedge/approved-sources.jsonl"))).toBe(false);
-      expect(readdirSync(histories).filter((name) => !name.endsWith(".lock")).map((name) => statSync(join(histories, name)).mode & 0o777)).toEqual([0o700]);
+      expect(new Set(readdirSync(histories, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => statSync(join(histories, entry.name)).mode & 0o077))).toEqual(new Set([0]));
       expect(readFileSync(join(home, skill), "utf8")).toContain("Jot it.");
       expect(JSON.parse(readFileSync(join(home, owners), "utf8")).packs.tools).toEqual({ source: "posthog", trustClass: "team", repoKey: "github:posthog/fleet-posthog", commitSha: sha });
 

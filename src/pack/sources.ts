@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join, relative, resolve, sep } from "node:path";
 import { loadPacks, sourceName } from "./manifest.ts";
@@ -199,7 +199,7 @@ async function git(dir: string, ...args: string[]) {
   const process = Bun.spawn(["git", "-C", dir, ...args], { stdin: "ignore", stdout: "pipe", stderr: "pipe", env, timeout: fetchTimeoutMs });
   const [code, stdout, stderr] = await Promise.all([process.exited, new Response(process.stdout).text(), new Response(process.stderr).text()]);
   const message = process.signalCode ? `git timed out after ${fetchTimeoutMs / 1000} seconds` : (stderr.trim().split("\n").at(-1) ?? "");
-  return { ok: code === 0, code, stdout: stdout.trim(), stderr: message };
+  return { ok: code === 0, stdout: stdout.trim(), stderr: message };
 }
 
 export function sourceCache(home: string) {
@@ -239,7 +239,7 @@ export async function commitOnBranch(ref: SourceRef, branch: string, cacheRoot: 
   return branchVerdict(ref.ref.toLowerCase(), shownBranch, history, fetched);
 }
 
-type BranchFetch = { state: "fetched" | "gone" } | { state: "failed"; say: string };
+type BranchFetch = { state: "fetched" } | { state: "failed"; say: string };
 
 async function fetchBranch(repo: string, head: string, shownBranch: string, history: string, clock: Clock): Promise<BranchFetch> {
   const lock = await waitLock(`${history}.lock`, clock.sleep, cacheWaitMs);
@@ -251,24 +251,19 @@ async function fetchBranch(repo: string, head: string, shownBranch: string, hist
       if (!made.ok) return { state: "failed", say: `could not keep the history of ${shownBranch}: ${made.stderr}` };
     }
     const fetched = await git(history, "fetch", "-q", "--no-tags", repo, `+${head}:${seenBranch}`);
-    if (fetched.ok) return { state: "fetched" };
-    const listed = await git(history, "ls-remote", repo, head);
-    if (!listed.ok || listed.stdout.split("\n").some((line) => line.split("\t")[1] === head)) return { state: "failed", say: `could not fetch ${shownBranch}: ${fetched.stderr}` };
-    if (!(await git(history, "update-ref", "-d", seenBranch)).ok) await rm(history, { recursive: true, force: true }).catch(() => {});
-    return { state: "gone" };
+    return fetched.ok ? { state: "fetched" } : { state: "failed", say: `could not fetch ${shownBranch}: ${fetched.stderr}` };
   } finally {
     lock.release();
   }
 }
 
 async function branchVerdict(commit: string, shownBranch: string, history: string, fetched: BranchFetch | undefined): Promise<OnBranch> {
-  if (fetched?.state === "gone") return { state: "off", say: `${shownBranch} does not exist` };
-  const fresh = fetched?.state === "fetched";
-  const unseen = { state: "unknown" as const, say: fetched?.state === "failed" ? `${fetched.say}, so Hedge cannot check that ${commit.slice(0, 12)} is on it` : `Hedge has not seen ${commit.slice(0, 12)} on ${shownBranch}; run hedge apply` };
+  if (fetched?.state === "failed") return { state: "unconfirmed", say: `${fetched.say}, so Hedge cannot check that ${commit.slice(0, 12)} is on it` };
   const tip = existsSync(join(history, "HEAD")) ? await git(history, "rev-parse", "--verify", "--quiet", `${seenBranch}^{commit}`) : undefined;
-  if (!tip?.ok) return fresh ? { state: "off", say: `${shownBranch} does not exist` } : unseen;
-  if ((await git(history, "merge-base", "--is-ancestor", commit, tip.stdout)).ok) return fetched?.state === "failed" ? { state: "unconfirmed", say: unseen.say } : { state: "on" };
-  if (fresh || (await git(history, "cat-file", "-e", `${commit}^{commit}`)).ok) return { state: "off", say: `${commit.slice(0, 12)} is not on ${shownBranch}` };
+  const unseen = { state: "unknown" as const, say: `Hedge has not seen ${commit.slice(0, 12)} on ${shownBranch}; run hedge apply` };
+  if (!tip?.ok) return unseen;
+  if ((await git(history, "merge-base", "--is-ancestor", commit, tip.stdout)).ok) return { state: "on" };
+  if (fetched || (await git(history, "cat-file", "-e", `${commit}^{commit}`)).ok) return { state: "off", say: `${commit.slice(0, 12)} is not on ${shownBranch}` };
   return unseen;
 }
 
