@@ -4,7 +4,7 @@ import { appMention, homeClick, homeOpened, reactionAdded } from "./fake-slack.t
 import { markSweepIntervalMs } from "./router.ts";
 import { createCounts } from "./counts.ts";
 import { openStore } from "./store.ts";
-import { connectPairedHub, createHubKeys, credentialFor as credentialOf, pairThroughSlack, startTestRouter, TestHub, type TestRouter } from "./test-hub.ts";
+import { connectPairedHub, createHubKeys, credentialFor as credentialOf, pairThroughSlack, startTestRouter, TestHub, type HubKeys, type TestRouter } from "./test-hub.ts";
 
 const databaseUrl = process.env.TEST_DATABASE_URL ?? "";
 if (!/^postgres(ql)?:\/\//.test(databaseUrl)) throw new Error("TEST_DATABASE_URL must name a Postgres database");
@@ -23,8 +23,8 @@ const restart = (one: TestRouter) => {
   return router(one.clock.now());
 };
 beforeEach(async () => {
-  await admin`DROP TABLE IF EXISTS marks, user_settings`;
-  await admin`DROP FUNCTION IF EXISTS hold_mark(), note_timeout(), refuse_generation_two() CASCADE`;
+  await admin`DROP TABLE IF EXISTS marks, user_settings, unmarked_pairings`;
+  await admin`DROP FUNCTION IF EXISTS hold_mark(), note_timeout(), refuse_generation_two(), refuse_unmarked() CASCADE`;
   await admin`DROP TABLE IF EXISTS timeouts_seen`;
 });
 afterEach(() => {
@@ -235,6 +235,46 @@ describe("Postgres keeps generations and marks as numbers", () => {
     const older = await connectPairedHub(second, { ...person, generation: generation - 1 });
     expect(older.first).toEqual({ type: "superseded" });
     expect(await storedGenerations()).toEqual([generation]);
+  });
+
+  test("a router that starts on the schema of the release before adds the table of unmarked pairings, keeps every setting, and counts each new pairing's first mark once, also across a restart", async () => {
+    const first = await router();
+    const paired = await connectPairedHub(first, { ...person, generation: first.clock.now() });
+    await paired.hub.close();
+    await admin`DROP TABLE unmarked_pairings`;
+    const second = await restart(first);
+    const markOnce = async (one: TestRouter, keys: HubKeys, credential: string) => {
+      const hub = await TestHub.connect(one.router.url, keys);
+      expect(await hub.reconnect(credential)).toMatchObject({ type: "ready" });
+      const event = reactionAdded(person.team, person.user);
+      await one.slack.send(event);
+      hub.ack((await hub.nextOf("event")).id);
+      hub.claim(event.event_id);
+      expect(await hub.nextOf("claimed")).toMatchObject({ granted: true });
+      await hub.close();
+    };
+    await markOnce(second, paired.hub.keys, paired.credential);
+    const fresh = await pairThroughSlack(second, person);
+    expect((await admin`SELECT COUNT(*) AS waiting FROM unmarked_pairings`)[0].waiting).toBe("1");
+    const third = await restart(second);
+    await markOnce(third, fresh.keys, fresh.credential);
+    await markOnce(third, fresh.keys, fresh.credential);
+    third.clock.advance(60 * 60_000);
+    const counted = [...second.logs, ...third.logs].map((line) => JSON.parse(line) as { firstMarks: number; signIns: { paired?: number } });
+    expect([counted.reduce((sum, line) => sum + line.firstMarks, 0), counted.reduce((sum, line) => sum + (line.signIns.paired ?? 0), 0)]).toEqual([1, 1]);
+    expect([...second.logs, ...third.logs].join("\n")).not.toMatch(/[TU]0{3,}|Ev0/);
+    expect((await admin`SELECT COUNT(*) AS waiting FROM unmarked_pairings`)[0].waiting).toBe("0");
+    expect(await storedGenerations()).toHaveLength(1);
+  });
+
+  test("a pairing still sends its credential when the database refuses to note that it has no mark yet, and counts the failure", async () => {
+    const one = await router();
+    await admin.unsafe("CREATE FUNCTION refuse_unmarked() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$");
+    await admin.unsafe("CREATE TRIGGER refuse_unmarked BEFORE INSERT OR UPDATE ON unmarked_pairings FOR EACH ROW EXECUTE FUNCTION refuse_unmarked()");
+    const paired = await pairThroughSlack(one, person);
+    expect(paired.credential).toBeString();
+    one.clock.advance(60 * 60_000);
+    expect(JSON.parse(one.logs[0]!)).toMatchObject({ signIns: { signedIn: 1, paired: 1 }, storeFailed: 1, firstMarks: 0 });
   });
 });
 
@@ -795,7 +835,7 @@ describe("the App Home on Postgres", () => {
     await held.callArrived;
     held.release();
     const view = JSON.parse(one.slackApi.callsOf("views.publish").at(-1)?.args.view ?? "{}");
-    expect(view.blocks.map((block: { text: { text: string } }) => block.text.text)).toEqual(["Your hub is connected.", "Allow Hedge to post visible replies in threads you react to or mention @Hedge in.\nVisible replies are off."]);
+    expect(view.blocks.map((block: { text: { text: string } }) => block.text.text)).toEqual(["Your hub is connected.", "Allow Hedge to post visible replies in threads you react to or mention @Hedge in.\nVisible replies are off.", "<https://posthog.github.io/hedge/slack/?utm_source=slack&utm_content=home|How the Hedge app works> · <https://posthog.github.io/hedge/?utm_source=slack&utm_content=home|What is Hedge?>"]);
   });
 
   test("a click whose update waits 2.5 seconds on a locked row answers 500 within Slack's 3 seconds, and once it commits the hub and the Home tab learn the stored choice", async () => {
@@ -813,7 +853,7 @@ describe("the App Home on Postgres", () => {
     await published.callArrived;
     published.release();
     const view = JSON.parse(one.slackApi.callsOf("views.publish").at(-1)?.args.view ?? "{}");
-    expect(view.blocks.at(-1).text.text).toEndWith("Visible replies are on.");
+    expect(view.blocks.find((block: { accessory?: unknown }) => block.accessory).text.text).toEndWith("Visible replies are on.");
     await hub.close();
     expect((await connectPairedHub(one, { ...person, generation: 2, writes: true })).permissions).toEqual({ visibleReplies: true });
   });
@@ -830,7 +870,7 @@ describe("the App Home on Postgres", () => {
     await published.callArrived;
     published.release();
     const view = JSON.parse(one.slackApi.callsOf("views.publish").at(-1)?.args.view ?? "{}");
-    expect(view.blocks.at(-1).text.text).toEndWith("Visible replies are on.");
+    expect(view.blocks.find((block: { accessory?: unknown }) => block.accessory).text.text).toEndWith("Visible replies are on.");
   });
 
   test("a click whose answer is lost, and whose read-back fails too, reaches the hub and the Home tab when the person clicks the same button again", async () => {
@@ -854,7 +894,7 @@ describe("the App Home on Postgres", () => {
     await one.slack.send(reactionAdded(person.team, person.user));
     expect(await hub.next()).toEqual({ type: "permissions", permissions: { visibleReplies: true } });
     const view = JSON.parse(one.slackApi.callsOf("views.publish").at(-1)?.args.view ?? "{}");
-    expect(view.blocks.at(-1).text.text).toEndWith("Visible replies are on.");
+    expect(view.blocks.find((block: { accessory?: unknown }) => block.accessory).text.text).toEndWith("Visible replies are on.");
   });
 
   test("a click whose committed answer reaches the router after a newer click's never turns the hub back to the older choice", async () => {

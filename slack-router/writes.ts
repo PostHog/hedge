@@ -7,7 +7,9 @@ import type { BotReaction, FrameSocket, WriteAction, WriteFrame, Written } from 
 
 export const writeBudgetMs = 12_000;
 export const writeLimits = { perSocket: 5, app: 20, perPersonPerMinute: 20, feedbackPerMark: 10, postsPerMark: 5 };
-export const growYourOwn = ". Grow your own <https://posthog.github.io/hedge/|Hedge>.";
+export const hedgeSite = "https://posthog.github.io/hedge/";
+export const siteLink = (path: "" | "slack/", content: "intro" | "home" | "reply") => `${hedgeSite}${path}?utm_source=slack&utm_content=${content}`;
+export const growYourOwn = `. Grow your own <${siteLink("slack/", "reply")}|Hedge>.`;
 export const inviteHint = "\n_Invite Hedge to that channel for in-channel feedback._";
 export const unknownDelivery: Failure = { ok: false, code: "unavailable", unknown: true, message: "Slack did not answer cleanly; check the thread before posting again" };
 

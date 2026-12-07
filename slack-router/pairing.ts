@@ -103,6 +103,7 @@ export function createPairing({ slackApp, allow, credentialKey, now, after, coun
       const state = toBase64Url(randomBytes(32));
       const expiresAt = now() + registrationMs;
       registrations.set(state, { ...hub, socket, expiresAt, triesLeft: codeTries });
+      counts.add("pairingsStarted");
       const signInUrl = new URL("https://slack.com/oauth/v2/authorize");
       signInUrl.search = new URLSearchParams({ client_id: slackApp.clientId, user_scope: sharedUserScopes.join(","), redirect_uri: slackApp.redirectUri, state, team: allow.team }).toString();
       sendFrame(socket, { type: "registered", signInUrl: signInUrl.href, expiresAt: new Date(expiresAt).toISOString() });

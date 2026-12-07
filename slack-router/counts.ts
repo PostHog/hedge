@@ -3,10 +3,10 @@ import type { SignInFailure } from "./wire.ts";
 const hour = 60 * 60_000;
 
 export type SignInOutcome = "signedIn" | "paired" | SignInFailure;
-type Tally = { received: Record<string, number>; signIns: Partial<Record<SignInOutcome, number>>; writes: Record<string, number>; retried: number; duplicates: number; routed: number; replayed: number; dropped: number; expired: number; slackRateLimited: number; sourceLimited: number; storeFailed: number; dmFallback: number };
+type Tally = { received: Record<string, number>; signIns: Partial<Record<SignInOutcome, number>>; writes: Record<string, number>; retried: number; duplicates: number; pairingsStarted: number; firstMarks: number; routed: number; replayed: number; dropped: number; expired: number; slackRateLimited: number; sourceLimited: number; storeFailed: number; dmFallback: number };
 type Counter = Exclude<keyof Tally, "received" | "signIns" | "writes">;
 
-const emptyTally = (): Tally => ({ received: {}, signIns: {}, writes: {}, retried: 0, duplicates: 0, routed: 0, replayed: 0, dropped: 0, expired: 0, slackRateLimited: 0, sourceLimited: 0, storeFailed: 0, dmFallback: 0 });
+const emptyTally = (): Tally => ({ received: {}, signIns: {}, writes: {}, retried: 0, duplicates: 0, pairingsStarted: 0, firstMarks: 0, routed: 0, replayed: 0, dropped: 0, expired: 0, slackRateLimited: 0, sourceLimited: 0, storeFailed: 0, dmFallback: 0 });
 const hourOf = (time: number) => Math.floor(time / hour) * hour;
 
 export type Counts = ReturnType<typeof createCounts>;

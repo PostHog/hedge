@@ -5,7 +5,7 @@ import { clock, minutes, shelves, type BuiltLesson } from "./lessons.ts";
 import { logoMark } from "./logo.ts";
 import { firstStart, heldOnStart, installLine, installPrompt, promptData, startPacksOn, startPrompt, type PageData, type PagePack } from "./model.ts";
 import { addPackTemplate, buildPackPrompt, engineFile, engineFolder, pagesUrl } from "./extend.ts";
-import { esc, fmt, promptHtml, promptToggleLabel, t3Link } from "./prompt.ts";
+import { esc, fmt, promptHtml, promptToggleLabel, slackPairPrompt, t3Link } from "./prompt.ts";
 
 export type ArtSizes = Record<string, { width: number; height: number }>;
 
@@ -618,6 +618,47 @@ ${pager}`;
     });
   };
 
+  const slackPage = () => {
+    const root = "../";
+    const role = packCast.slack!;
+    const marks = [
+      ["Start a thread", "Mention `@Hedge` in a message, or react to a message with your trigger emoji. Your hub starts a T3 Code thread on that message."],
+      ["Save a thread", "With the context library of the Memory pack on, react with your capture emoji, `:brain:` by default. Your hub saves the Slack thread to the library."],
+      ["Private by default", "The bot reacts with `:eyes:`, and only you see its replies. No one else in the channel sees what your agent says."],
+      ["Visible replies when you want them", "Open the Home tab of the Hedge app in Slack and turn on visible replies. Then your agent may post in the thread for everyone to see."],
+    ];
+    const steps = ["On your hub, run `hedge slack-trigger pair`.", "Open the link it shows, and sign in to Slack as yourself. The link lasts 10 minutes.", "The page shows six words. Paste them into the terminal.", "Run `hedge slack-trigger check` to check the pairing."];
+    const body = `<section class="hero hero-small slack-hero"><div class="wrap hero-in">
+  <div class="hero-text">
+    <h1>Hedge in <mark>Slack</mark>.</h1>
+    <p class="lead">The shared <code>@Hedge</code> Slack app passes your own mentions and reactions to your own Hedge hub. Your hub starts or saves a T3 Code thread for you.</p>
+    <p class="cta"><a class="btn btn-yellow" href="#pair-hub">I use Hedge</a><a class="btn btn-line" href="#what">What is Hedge?</a></p>
+  </div>
+  ${stage(root, role.art, role.tone, true)}
+</div></section>
+<section class="band band-tight" id="marks" aria-labelledby="marks-h"><div class="wrap">
+  <header class="band-head"><h2 id="marks-h">What the Hedge app does</h2><p class="lead">Only your own marks count. A mention or reaction by anyone else starts nothing on your hub.</p></header>
+  <ul class="contract contract-pairs">${marks.map(([title, text]) => `<li class="fact"><h3>${esc(title!)}</h3><p>${fmt(text!)}</p></li>`).join("")}</ul>
+</div></section>
+<section class="band band-pick band-tight" id="pair-hub" aria-labelledby="pair-h"><div class="wrap">
+  <header class="band-head"><p class="eyebrow">I use Hedge</p><h2 id="pair-h">Pair your hub</h2><p class="lead">Open the prompt in T3 Code, or paste it into a thread on a machine that runs Hedge. Your agent pairs your hub and asks you for the six words from Slack on a secret card.</p></header>
+  <div class="add-grid">
+    ${promptCard("pair", "Pair prompt", slackPairPrompt)}
+    <aside class="add-aside" aria-labelledby="pair-steps-h">
+      <p class="eyebrow" id="pair-steps-h">Without T3 Code</p>
+      <ol class="pair-steps">${steps.map((step) => `<li>${fmt(step)}</li>`).join("")}</ol>
+    </aside>
+  </div>
+</div></section>
+<section class="band band-ink finale" id="what" aria-labelledby="what-h"><div class="wrap">
+  <div class="stage tone-mint finale-stage">${image(root, packCast.memory!.art)}</div>
+  <h2 id="what-h">What is Hedge?</h2>
+  <p class="lead">${esc(tagline)} Hedge sets up your agents, your machines, and an always-on hub with one prompt.</p>
+  <p class="cta"><a class="btn btn-yellow big" href="${root}">Install Hedge</a></p>
+</div></section>`;
+    return frame({ root, title: "Hedge in Slack: pair your hub with the Hedge app", description: "Mention @Hedge or react to a message in Slack, and your own Hedge hub starts or saves a T3 Code thread. Pair your hub with one prompt.", body });
+  };
+
   const learn = lessons.length ? [{ path: "learn/index.html", html: library() }, ...lessons.map((lesson) => ({ path: `learn/${lesson.id}/index.html`, html: lessonPage(lesson) }))] : [];
-  return [{ path: "index.html", html: landing() }, { path: "start/index.html", html: startRoute() }, { path: "packs/index.html", html: packs() }, ...data.packs.map((pack) => ({ path: `packs/${pack.name}/index.html`, html: packPage(pack) })), { path: "extend/index.html", html: extend() }, ...learn];
+  return [{ path: "index.html", html: landing() }, { path: "start/index.html", html: startRoute() }, { path: "packs/index.html", html: packs() }, ...data.packs.map((pack) => ({ path: `packs/${pack.name}/index.html`, html: packPage(pack) })), { path: "extend/index.html", html: extend() }, { path: "slack/index.html", html: slackPage() }, ...learn];
 }

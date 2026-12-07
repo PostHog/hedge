@@ -35,6 +35,12 @@ const schema = [
     claimed_at BIGINT NOT NULL,
     expires_at BIGINT NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS unmarked_pairings (
+    team TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    generation BIGINT NOT NULL,
+    PRIMARY KEY (team, user_id)
+  )`,
 ];
 
 export const isDatabaseUrl = (url: string) => url === ":memory:" || /^(postgres|postgresql|sqlite):\/\/./.test(url);
@@ -88,6 +94,12 @@ export async function openStore(url: string, { now, after, counts }: StoreOption
 
   let sweeping = false;
 
+  const countFirstMark = ({ team, user }: Person, generation: number) =>
+    void sql`DELETE FROM unmarked_pairings WHERE team = ${team} AND user_id = ${user} AND generation <= CAST(${generation} AS BIGINT) RETURNING generation`.then(
+      (rows) => rows.length === 1 && counts.add("firstMarks"),
+      () => counts.add("storeFailed"),
+    );
+
   return {
     highestGeneration,
     answered,
@@ -126,6 +138,12 @@ export async function openStore(url: string, { now, after, counts }: StoreOption
         RETURNING issued_generation`;
       return Number(row?.issued_generation);
     },
+    async awaitFirstMark({ team, user }: Person, generation: number) {
+      await sql`
+        INSERT INTO unmarked_pairings (team, user_id, generation)
+        VALUES (${team}, ${user}, CAST(${generation} AS BIGINT))
+        ON CONFLICT (team, user_id) DO UPDATE SET generation = EXCLUDED.generation`;
+    },
     async claim({ team, user }: Person, generation: number, id: string, place: MarkPlace | undefined): Promise<Claim> {
       if (place) {
         const inserted = await sql<{ id: string }[]>`
@@ -134,7 +152,7 @@ export async function openStore(url: string, { now, after, counts }: StoreOption
           WHERE EXISTS (SELECT 1 FROM user_settings WHERE team = ${team} AND user_id = ${user} AND min_generation <= CAST(${generation} AS BIGINT))
           ON CONFLICT (id) DO NOTHING
           RETURNING id`;
-        if (inserted.length === 1) return "inserted";
+        if (inserted.length === 1) return countFirstMark({ team, user }, generation), "inserted";
       }
       const [mark] = await sql<{ generation: unknown }[]>`
         SELECT marks.generation FROM marks

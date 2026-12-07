@@ -792,7 +792,7 @@ describe("a reply from a T3 thread through the real router", () => {
 
     expect(await posted.run(["--token", rig.token!])).toBe(0);
     const [post] = rig.router.slackApi.callsOf("chat.postMessage");
-    expect([post?.args.channel, post?.args.thread_ts, post?.args.text]).toEqual(["C1", "100.1", `Found it: the card form drops the CVC &amp; retries &lt;twice&gt;.\nSent from <@${person.user}>'s Hedge. Grow your own <https://posthog.github.io/hedge/|Hedge>.`]);
+    expect([post?.args.channel, post?.args.thread_ts, post?.args.text]).toEqual(["C1", "100.1", `Found it: the card form drops the CVC &amp; retries &lt;twice&gt;.\nSent from <@${person.user}>'s Hedge. Grow your own <https://posthog.github.io/hedge/slack/?utm_source=slack&utm_content=reply|Hedge>.`]);
     await rig.stop();
     expect(existsSync(replySocketPath(rig.stateDir))).toBe(false);
     expect(rig.lines.join("\n")).not.toContain(rig.token!);
@@ -807,7 +807,7 @@ describe("a reply from a T3 thread through the real router", () => {
     named.resolve("Checkout breaks");
     await rig.stop();
     const [post] = rig.router.slackApi.callsOf("chat.postMessage");
-    expect(post?.args.text).toBe(`Found it, <@U0000000002>. &lt;!here&gt;\nSent from <@${person.user}>'s Hedge · <${threadUrl}|Slack: checkout is broken>. Grow your own <https://posthog.github.io/hedge/|Hedge>.`);
+    expect(post?.args.text).toBe(`Found it, <@U0000000002>. &lt;!here&gt;\nSent from <@${person.user}>'s Hedge · <${threadUrl}|Slack: checkout is broken>. Grow your own <https://posthog.github.io/hedge/slack/?utm_source=slack&utm_content=reply|Hedge>.`);
   });
 
   test("a post that Slack holds past the router's wait, or past the command's own deadline, is called unknown", async () => {
