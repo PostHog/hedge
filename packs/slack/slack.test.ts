@@ -769,7 +769,7 @@ describe("an incident", () => {
     const t3 = await t3Server();
     const deps = commandDeps(temp.make("home-"), { threads: t3Threads(models, { home: t3.home }), readStdin: async () => JSON.stringify({ title: "Slack: down", prompt: "Look.", commandId: "command-1" }) });
     expect(await slackTrigger(["launch"], deps)).toBe(0);
-    expect(t3.rpcCalls.filter((call) => call.tag === "orchestration.launchThread").map((call) => (call.payload as { runtimeMode: string }).runtimeMode)).toEqual(["auto"]);
+    expect(t3.threads.map((thread) => thread.runtimeMode)).toEqual(["auto"]);
   });
 });
 

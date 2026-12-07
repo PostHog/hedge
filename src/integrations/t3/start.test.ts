@@ -54,7 +54,7 @@ test("after T3 starts a thread but its answer is lost, a retry with the same key
 test("the model role starts the thread with that row's provider, model, and effort", async () => {
   const stub = await t3();
   await t3Threads(models, { home: stub.home }).start({ ...request, key: "k", modelRole: "lookup" });
-  expect(stub.threads).toEqual([{ id: "thread-1", title: request.title, prompt: request.prompt, modelSelection: { instanceId: "codex", model: "gpt-small", options: [{ id: "reasoningEffort", value: "medium" }] } }]);
+  expect(stub.threads).toEqual([{ id: "thread-1", title: request.title, prompt: request.prompt, modelSelection: { instanceId: "codex", model: "gpt-small", options: [{ id: "reasoningEffort", value: "medium" }] }, runtimeMode: "full-access" }]);
 });
 
 test("a row of another T3 provider starts the thread on that instance, and an availability report never refuses it", async () => {
@@ -165,7 +165,13 @@ test("a start runs the thread in full access unless the caller names another run
   const threads = t3Threads(models, { home: stub.home });
   await threads.start({ ...request, key: "k1" });
   await threads.start({ ...request, key: "k2", runtimeMode: "auto" });
-  expect(stub.rpcCalls.filter((call) => call.tag === "orchestration.launchThread").map((call) => (call.payload as { runtimeMode: string }).runtimeMode)).toEqual(["full-access", "auto"]);
+  expect(stub.threads.map((thread) => thread.runtimeMode)).toEqual(["full-access", "auto"]);
+});
+
+test("T3 refuses a runtime mode it does not know, and the start fails", async () => {
+  const stub = await t3();
+  await expect(t3Threads(models, { home: stub.home }).start({ ...request, key: "k", runtimeMode: "read-only" as "auto" })).rejects.toThrow();
+  expect(stub.threads).toEqual([]);
 });
 
 describe("title", () => {
