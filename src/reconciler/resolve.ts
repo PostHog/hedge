@@ -552,7 +552,11 @@ function activeSettings(order: Candidate[], active: Set<string>, owners: OwnerSe
     const held = winner.get(item.setting.key);
     if (!held || weight(item) >= weight(held)) winner.set(item.setting.key, item);
   }
-  return live.filter((item) => winner.get(item.setting.key) === item).map((item) => item.setting);
+  const fallback = (item: (typeof live)[number]) => live.findLast((other) => other !== item && other.setting.key === item.setting.key && other.setting.default !== undefined)?.setting.default;
+  return live.filter((item) => winner.get(item.setting.key) === item).map((item) => {
+    const displaced = item.borrowed && item.setting.default === undefined ? fallback(item) : undefined;
+    return displaced === undefined ? item.setting : { ...item.setting, default: displaced };
+  });
 }
 
 /** Keeps the last declaration of a setting, so a later pack sets the default of one the engine reads. Base's signer default is coder in a Coder workspace. */
