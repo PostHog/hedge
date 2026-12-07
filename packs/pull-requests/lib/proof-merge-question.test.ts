@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { mergeCardGate } from "../../guards/hooks/merge-gate.ts";
 import { ledgerPath, mergeCardQuestion, type LedgerEvent } from "./decision-ledger.ts";
 import { sshStoppedBy } from "./proof-cli.ts";
-import { checkout, cleanFixtures, graded, inMode, inRepoMode, reviewHead, verdict, type Checkout } from "./proof-testing.ts";
+import { checkout, cleanFixtures, graded, hubAt, inMode, inRepoMode, reviewHead, verdict, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -189,38 +189,86 @@ test("a stack lookup that stalls is killed at the deadline, and the gate passes 
   } finally { holder.kill(); }
 });
 
-test("the merge question reuses the T3 lineage the gate read, and reads T3 no more after the judge", async () => {
+test("the merge question reuses the T3 lineage the gate read, and makes no T3 call after the judge", async () => {
   const { pr, head } = await withoutGaps();
   underInheritedFull(pr);
   pr.pullRequestState({ headRef: "dream/nightly-notes" });
   const judged = githubFile(pr, "judged");
   pr.env.HEDGE_PROOF_JUDGE = `cat >/dev/null; : > "${judged}"; echo '${verdict()}'`;
   const threads = pr.t3.threads;
-  let late = 0;
   pr.t3.threads = (thread) => {
-    if (existsSync(judged)) late += 1;
+    if (existsSync(judged)) throw new Error("the merge question read T3 after the judge");
     return threads(thread);
   };
   const gate = await pr.hedge("gate");
   expect(gate.code).toBe(0);
   expect(afterCard(gate.output)).toEqual([`merge question (thread thread-1): ${mergeCardQuestion(ref, head)}`]);
-  expect(late).toBe(0);
 });
+
+const holdOpen = (fifo: string) => {
+  Bun.spawnSync(["mkfifo", fifo]);
+  const holder = Bun.spawn(["cat", fifo], { stdout: "pipe" });
+  return { holder, stalled: holder.stdout.getReader() };
+};
+
+const proxyHolding = (fifo: string) => `sh -c 'exec 3> "${fifo}"; echo stalled >&3; exec sleep 30' & wait`;
 
 test("a hub read that stalls in a child of ssh is killed with its whole process group when the deadline fires", async () => {
   const pr = await checkout();
   const fifo = githubFile(pr, "proxy-hold");
-  Bun.spawnSync(["mkfifo", fifo]);
-  const holder = Bun.spawn(["cat", fifo], { stdout: "pipe" });
+  const { holder, stalled } = holdOpen(fifo);
   try {
     const stopped = new AbortController();
-    const proxy = `sh -c 'exec 3> "${fifo}"; echo stalled >&3; exec sleep 30' & wait`;
-    const read = sshStoppedBy(stopped.signal, () => ["sh", "-c", proxy])("hub", "cat ledger");
-    await holder.stdout.getReader().read();
+    const read = sshStoppedBy(stopped.signal, {}, () => ["sh", "-c", proxyHolding(fifo)])("hub", "cat ledger");
+    await stalled.read();
     stopped.abort();
     expect((await read).code).toBe(124);
     expect(await holder.exited).toBe(0);
   } finally { holder.kill(); }
+});
+
+test("a gate whose hub ledger read stalls in a child of ssh passes with the merge question unavailable, and the child dies at the deadline", async () => {
+  const pr = await checkout();
+  hubAt(pr);
+  inRepoMode(join(pr.home, "hub-home"), "auto");
+  await passing(pr);
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  const head = await pr.git("rev-parse", "HEAD");
+  const { holder, stalled } = holdOpen(githubFile(pr, "ssh-hang"));
+  try {
+    pr.deadlines.mergeQuestion = async (_ms, signal) => {
+      signal.addEventListener("abort", () => void stalled.cancel(), { once: true });
+      await stalled.read();
+    };
+    const gate = await pr.hedge("gate");
+    expect(gate.code).toBe(0);
+    expect(afterCard(gate.output)).toEqual(["merge question: unavailable (no answer within 8 seconds)"]);
+    expect(readFileSync(ledgerPath(join(pr.home, "hub-home")), "utf8")).toContain(`"commit":"${head}","passed":true`);
+    expect(await holder.exited).toBe(0);
+  } finally { holder.kill(); }
+});
+
+test("Ctrl-C during the merge question kills the stalled ssh child's process group and still ends the command", async () => {
+  const pr = await checkout();
+  const fifo = githubFile(pr, "proxy-hold");
+  const { holder, stalled } = holdOpen(fifo);
+  const script = githubFile(pr, "interrupted.ts");
+  writeFileSync(script, `import { abortOnSignals, sshStoppedBy } from ${JSON.stringify(join(import.meta.dir, "proof-cli.ts"))};
+const done = new AbortController();
+abortOnSignals(done);
+await sshStoppedBy(done.signal, {}, () => ["sh", "-c", process.argv.at(-1)!])("hub", "cat ledger");
+`);
+  const command = Bun.spawn([process.execPath, script, proxyHolding(fifo)], { stdout: "ignore", stderr: "ignore" });
+  try {
+    await stalled.read();
+    command.kill("SIGINT");
+    await command.exited;
+    expect(command.signalCode).toBe("SIGINT");
+    expect(await holder.exited).toBe(0);
+  } finally {
+    command.kill();
+    holder.kill();
+  }
 });
 
 test("a PR head that moves while the judge reads prints the merge question as unavailable, and the gate passes for the head it checked", async () => {

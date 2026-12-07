@@ -1346,8 +1346,21 @@ const stoppedBy = (signal: AbortSignal): Timer => (ms, fire) => {
   return () => { clearTimeout(timer); signal.removeEventListener("abort", fire); };
 };
 
-export const sshStoppedBy = (signal: AbortSignal, argv = sshArgv): Ssh => (host, command, stdin, timeoutMs = 20_000) =>
-  spawnText(argv(host, command), process.env, { ...stdin === undefined ? {} : { stdin }, timeoutMs, after: stoppedBy(signal) });
+const stoppable = (argv: string[], env: Record<string, string | undefined>, signal: AbortSignal, timeoutMs: number, stdin?: string) =>
+  spawnText(argv, { ...process.env, ...env }, { ...stdin === undefined ? {} : { stdin }, timeoutMs, after: stoppedBy(signal) });
+
+export const sshStoppedBy = (signal: AbortSignal, env: Record<string, string | undefined> = {}, argv = sshArgv): Ssh => (host, command, stdin, timeoutMs = 20_000) =>
+  stoppable(argv(host, command), env, signal, timeoutMs, stdin);
+
+export function abortOnSignals(done: AbortController) {
+  const forward = (signal: NodeJS.Signals) => { done.abort(); release(); process.kill(process.pid, signal); };
+  const onInterrupt = () => forward("SIGINT");
+  const onTerminate = () => forward("SIGTERM");
+  const release = () => { process.off("SIGINT", onInterrupt); process.off("SIGTERM", onTerminate); };
+  process.on("SIGINT", onInterrupt);
+  process.on("SIGTERM", onTerminate);
+  return release;
+}
 
 function rememberedThreads(read: ReadThreads) {
   const seen = new Map<string | undefined, ReturnType<ReadThreads>>();
@@ -1364,19 +1377,19 @@ function gateIOOf(context: CommandContext, signal: AbortSignal): GateIO {
     if (found === undefined) throw new Error(`GitHub answered 404 for ${path}`);
     return found;
   };
-  const ledger = hubLedger(context.home, context.env, context.ssh ?? sshStoppedBy(signal));
+  const ledger = hubLedger(context.home, context.env, sshStoppedBy(signal, context.env));
   return githubGateIO(context.env, context.knownThreads, api, () => ledger.read());
 }
 
-function exemptOf(home: string) {
-  const file = snapshotFile(home);
-  let fd: number;
-  try { fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK); }
-  catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return []; throw error; }
-  try {
-    if (!fstatSync(fd).isFile()) throw new Error(`${file} is not a regular file`);
-    return exemptList(settingsIn(file, readFileSync(fd, "utf8"))["guards.merge-gate-exempt"]);
-  } finally { closeSync(fd); }
+const settingsReader = join(import.meta.dir, "settings-reader.ts");
+
+async function exemptOf(context: CommandContext, signal: AbortSignal) {
+  const file = snapshotFile(context.home);
+  const read = await stoppable(bunScript(settingsReader, file), context.env, signal, mergeQuestionMs);
+  if (read.code === 3) return [];
+  if (read.code === 4) throw new Error(`${file} is not a regular file`);
+  if (read.code !== 0) throw new Error(`cannot read ${file} (${read.stderr.trim().split("\n").at(-1) || `exit ${read.code}`})`);
+  return exemptList(settingsIn(file, read.stdout)["guards.merge-gate-exempt"]);
 }
 
 const seedOf = (pull: PullRequest): Pull => ({ head: pull.head, base: pull.base, defaultBranch: pull.defaultBranch ?? "", open: pull.state === "open", labels: pull.labels, ...pull.branch ? { branch: pull.branch } : {}, ...pull.author ? { author: pull.author } : {} });
@@ -1385,14 +1398,18 @@ async function mergeQuestion(head: ProofIdentity, { pull }: FinalGate, context: 
   if (!pull) return [];
   if (pull.head !== head.commit) return [`merge question: unavailable (the PR's head moved to ${pull.head} during the gate, so run the gate again)`];
   const done = new AbortController();
+  const release = abortOnSignals(done);
   const late = (context.mergeQuestionDeadline ?? timeLimit)(mergeQuestionMs, done.signal).then(() => {
     done.abort();
     throw new Error(`no answer within ${mergeQuestionMs / 1000} seconds`);
   });
-  const question = async () => mergeQuestionLines(head, seedOf(pull), gateIOOf(context, done.signal), exemptOf(context.home));
+  const question = async () => mergeQuestionLines(head, seedOf(pull), gateIOOf(context, done.signal), await exemptOf(context, done.signal));
   try { return await Promise.race([question(), late]); }
   catch (error) { return [`merge question: unavailable (${String((error as Error)?.message ?? error).split(/[\r\n]/)[0]})`]; }
-  finally { done.abort(); }
+  finally {
+    release();
+    done.abort();
+  }
 }
 
 function unsharedGate(gate: FinalGate, reason: string): FinalGate {
