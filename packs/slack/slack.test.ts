@@ -562,6 +562,38 @@ describe("saving to the context library", () => {
     expect(captures).toHaveLength(1);
   });
 
+  test("sends that fail log each thread's reason on one line, and the owner's answer names the failed threads without claiming no thread needed the note", async () => {
+    const { deps, told, path } = savedThread(["none"], { now: 1_000 });
+    const logged: string[] = [];
+    deps.log = (line) => logged.push(line);
+    const refusal = `Thread "t1" runs in full-access/default, above this caller's approval-required/default limit.\nThis call does not create an approval request.`;
+    deps.share = async () => ({ sent: [], failed: [
+      { route: { host: "box-2", id: "t1", title: "Email: conductor", message: "m" }, error: refusal },
+      { route: { host: "box-3", id: "t2", title: "Review lane", message: "m" }, error: `${"x".repeat(500)}` },
+    ] });
+    mkdirSync(join(path, ".."), { recursive: true });
+    writeFileSync(path, JSON.stringify({ handled: {}, followed: {}, pending: { "C1:1794830407.564399": { trigger: { kind: "capture", channel: "C1", ts: "1794830407.564399" }, since: 0, commandId: "c" } } }));
+
+    await retryPending(deps);
+
+    expect(told).toEqual([`:brain: Added <${captured.url}|Sprint &lt;planning&gt;> in your context library (\`${captured.path}\`). It updates as the thread gets replies.\nSending to Email: conductor, Review lane failed.`]);
+    expect(logged.filter((line) => line.includes("sent the note"))).toEqual([
+      `C1:1794830407.564399: sent the note to 0 threads, 2 sends failed: Email: conductor (box-2): Thread "t1" runs in full-access/default, above this caller's approval-required/default limit. This call does not create an approval request.; Review lane (box-3): ${"x".repeat(299)}…`,
+    ]);
+  });
+
+  test("when some sends land and one fails, the owner's answer names both in one line", async () => {
+    const { deps, told } = savedThread(["none"], { now: 1_000 });
+    deps.share = async () => ({
+      sent: [{ host: "box-2", id: "t1", title: "Email: conductor", message: "m", link: "https://app.t3.codes/threads/env-2/t1" }],
+      failed: [{ route: { host: "box-3", id: "t2", title: "Review lane", message: "m" }, error: "thread t2 is gone or archived" }],
+    });
+
+    await handleTrigger({ kind: "capture", channel: "C1", ts: "1794830407.564399" }, deps);
+
+    expect(told).toEqual([`:brain: Added <${captured.url}|Sprint &lt;planning&gt;> in your context library (\`${captured.path}\`). It updates as the thread gets replies.\nSent the context to 1 open thread: <https://app.t3.codes/threads/env-2/t1|Email: conductor>. Sending to Review lane failed.`]);
+  });
+
   test.each([
     ["a former owner", { markedBy: "U0FORMER" }, "https://example.slack.com/archives/C1/p1794830407564399", 0],
     ["the owner in a workspace the hub cannot check", { markedBy: ownerId, markedTeam: "T0ELSEWHERE" }, "https://example.slack.com/archives/C1/p1794830407564399", 0],
