@@ -9,6 +9,7 @@ const modeledReads = new Set(["auth.test", "reactions.get", "conversations.repli
 export const failedAnswersNaming = (code: string): Array<[string, () => Response]> => [
   [`HTTP 503 with a JSON ${code}`, () => Response.json({ ok: false, error: code }, { status: 503 })],
   [`${code} as a one-element array`, () => Response.json({ ok: false, error: [code] })],
+  [`HTTP 200 with ${code} and no ok`, () => Response.json({ error: code })],
   [`malformed JSON that names ${code}`, () => new Response(`{"ok":false,"error":${code}}`, { headers: { "content-type": "application/json" } })],
 ];
 

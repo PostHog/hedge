@@ -9,6 +9,7 @@ import type { RouterWrite } from "./router-source.ts";
 import { refusedWith, type SlackApi } from "./slack.ts";
 import { ThreadTooLong, type ReadThread, type ThreadRead } from "./thread-read.ts";
 import { markLifetimeMs } from "../../../slack-router/store.ts";
+import { ToolRefusal } from "../../mcp-gateway/lib/route.ts";
 
 const day = 86_400_000;
 const retryFor = day;
@@ -112,7 +113,7 @@ function sharedHolds(state: State, { channel, ts }: Trigger, now: number): boole
 const runsNow = (key: string) => inFlight.has(key) || inFlight.has(`capture:${key}`);
 const evictable = (stale: Pending | undefined, key: string, mark: Mark) => !!stale?.trigger.mark && !sameOwner(stale.trigger.mark, mark) && !mayHaveStarted(stale) && (!stale.claim || !!stale.refused) && !runsNow(key);
 
-export async function admitTrigger(trigger: Marked & Confirmed, deps: TriggerDeps): Promise<boolean> {
+export function admitTrigger(trigger: Marked & Confirmed, deps: TriggerDeps): { admitted: boolean; released: Promise<void> } {
   const key = markKeyOf(trigger);
   const now = deps.now();
   const [freed, admitted] = updateState(deps.statePath, (state) => {
@@ -121,8 +122,7 @@ export async function admitTrigger(trigger: Marked & Confirmed, deps: TriggerDep
     if (evicted) delete state.pending[key];
     return [evicted ? stale?.claim : undefined, admit(state, trigger, key, now)] as const;
   });
-  await release(key, freed, deps);
-  return admitted;
+  return { admitted, released: release(key, freed, deps) };
 }
 
 function admit(state: State, trigger: Marked & Confirmed, key: string, now: number): boolean {
@@ -335,7 +335,12 @@ async function forget(key: string, deps: TriggerDeps, keepAsHandled = false) {
 }
 
 async function release(key: string, claim: Claim | undefined, deps: TriggerDeps) {
-  if (claim) await deps.launch.release?.(claim).catch((error) => deps.log(`${key}: could not release ${claim.box}: ${error}`));
+  if (!claim) return;
+  try {
+    await deps.launch.release?.(claim);
+  } catch (error) {
+    deps.log(`${key}: could not release ${claim.box}: ${error}`);
+  }
 }
 
 type Outcome = { started: Started; name: string; thread?: string; incident: boolean } | { failed: string; thread?: string; claim?: Claim; reachedT3?: true; unanswered?: true; answered?: true } | { gone: string; done?: true };
@@ -552,7 +557,8 @@ export function unownedFollows(statePath: string): string[] {
 }
 
 const goneThread = ["thread_not_found", "channel_not_found", "not_in_channel", "is_archived"];
-const goneFromGateway = new RegExp(`^\\S+ slack_read_thread: .*\\b(?:${goneThread.join("|")})\\b`);
+const namesGone = new RegExp(`\\b(?:${goneThread.join("|")})\\b`);
+const goneFromGateway = (error: unknown) => error instanceof ToolRefusal && error.tool === "slack_read_thread" && namesGone.test(error.said);
 
 async function ownDue(key: string, { channel, threadTs, latestTs }: Followed, deps: TriggerDeps): Promise<"stop" | boolean> {
   const page: Record<string, any> | undefined = await deps.slack("conversations.replies", { channel, ts: threadTs, oldest: latestTs, limit: "200" }).catch((error: Error) => {
@@ -570,7 +576,7 @@ const expired = (entry: Followed, now: number) => entry.startedAt !== undefined 
 async function routerRead(key: string, inspected: Followed, readThread: ReadThread, deps: TriggerDeps): Promise<"stop" | false | ThreadRead> {
   const read = await readThread(inspected.channel, inspected.threadTs).catch((error: Error) => {
     deps.log(`${key}: could not read the saved thread: ${error.message}`);
-    return goneFromGateway.test(error.message) || error instanceof ThreadTooLong ? ("stop" as const) : false;
+    return goneFromGateway(error) || error instanceof ThreadTooLong ? ("stop" as const) : false;
   });
   if (!read || read === "stop") return read;
   return expired(inspected, deps.now()) ? "stop" : read;

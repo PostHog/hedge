@@ -620,11 +620,13 @@ describe("saving to the context library", () => {
     const { deps } = savedThread([], { now: 1_794_830_700_000 });
     deps.slack = slackApi(userToken, slack.base, async () => {});
     deps.launch = async (request) => (launched.push(request.title), { threadId: "t1", where: "here" });
-    slack.answering.set("conversations.replies", (args) => (args.inclusive ? answer() : undefined));
+    const exact = (args: Record<string, string>) => args.channel === "C1" && args.ts === message.ts && args.oldest === message.ts && args.latest === message.ts && args.inclusive === "true";
+    const checked = (args: Record<string, string>, failing: boolean) => (!args.inclusive ? undefined : !exact(args) ? Response.json({ ok: false, error: "invalid_arguments" }) : failing ? answer() : undefined);
+    slack.answering.set("conversations.replies", (args) => checked(args, true));
 
     await handleTrigger({ kind: "message", channel: "C1", ts: message.ts }, deps);
     const whileFailing = launched.length;
-    slack.answering.clear();
+    slack.answering.set("conversations.replies", (args) => checked(args, false));
     await retryPending(deps);
 
     expect([whileFailing, launched.length]).toEqual([0, starts]);

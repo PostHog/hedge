@@ -40,7 +40,7 @@ export function slackApi(token: string, base = slackApiBase, sleep: Sleep = Bun.
     if (response.status !== 200) throw new Error(`${method}: HTTP ${response.status}`);
     const result: unknown = await response.json().catch(() => undefined);
     if (isRecord(result) && result.ok === true) return result;
-    if (!isRecord(result) || typeof result.error !== "string") throw new Error(`${method}: Slack answered in a form Hedge cannot read`);
+    if (!isRecord(result) || result.ok !== false || typeof result.error !== "string") throw new Error(`${method}: Slack answered in a form Hedge cannot read`);
     throw new SlackRefusal(method, result.error);
   };
 }

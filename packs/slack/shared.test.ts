@@ -11,6 +11,7 @@ import { shadowSource, sharedSource, type Admission } from "./lib/shared.ts";
 import { slackApi } from "./lib/slack.ts";
 import { handleTrigger, retryPending, syncFollowed, triggerOf, type Capture, type Route, type Share, type TriggerDeps } from "./lib/trigger.ts";
 import { mcpThreads, type OpenSlack, type ReadThread } from "./lib/thread-read.ts";
+import { ToolRefusal } from "../mcp-gateway/lib/route.ts";
 import type { WriteAction } from "../../slack-router/wire.ts";
 import { failedAnswersNaming, profileAnswer, startSlackStub, startThreadGateway, threadAnswer, type Message } from "./testing.ts";
 
@@ -74,8 +75,8 @@ async function rig(thread: Message[], { readThread: reader, auth = ownerId, team
       reading.count += 1;
       reading.waiters.splice(0).forEach((wake) => wake());
       await reading.stalls.shift();
-      if (reading.failing) throw new Error(`slack slack_read_thread: ${reading.failing}`);
-      if (channel !== "C1" || thread[0]?.ts !== threadTs) throw new Error("slack slack_read_thread: thread_not_found");
+      if (reading.failing) throw new ToolRefusal("slack", "slack_read_thread", reading.failing);
+      if (channel !== "C1" || thread[0]?.ts !== threadTs) throw new ToolRefusal("slack", "slack_read_thread", "thread_not_found");
       return { text: threadAnswer(thread) };
     },
   });
@@ -1168,6 +1169,7 @@ describe("a saved thread the hub follows through the router", () => {
   test.each([
     ["HTTP 503 with a JSON thread_not_found", () => Response.json({ ok: false, error: "thread_not_found" }, { status: 503 }), 1],
     ["malformed JSON that names thread_not_found", (id?: number) => sse(`{"jsonrpc":"2.0","id":${id},"result":thread_not_found}`), 1],
+    ["a JSON-RPC internal error that names thread_not_found", (id?: number) => sse(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32603, message: "upstream failed: thread_not_found" } })), 1],
     ["a tool error thread_not_found", (id?: number) => sse(JSON.stringify({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: "thread_not_found" }], isError: true } })), 0],
   ])("a followed thread whose read the MCP gateway answers with %s keeps its note following once the gateway recovers only when Slack did not say the thread is gone", async (_, reading, follows) => {
     const thread = replies();
@@ -1749,6 +1751,35 @@ describe("a retry of shared work", () => {
 
     expect([again, latest.t3.threads.length, released]).toEqual(["accepted", 1, ["box-1"]]);
     expect(latest.logged.filter((line) => line.includes("release"))).toEqual(logs);
+  });
+
+  test.each([
+    ["answers non-zero", (held: PromiseWithResolvers<{ code: number; stdout: string; stderr: string }>) => held.resolve({ code: 1, stdout: "", stderr: "box-1 is not this hub's\n" }), "C1:300.1:reaction: could not release box-1: Error: hedge box release box-1: box-1 is not this hub's"],
+    ["fails", (held: PromiseWithResolvers<{ code: number; stdout: string; stderr: string }>) => held.reject(new Error("the hub stopped")), "C1:300.1:reaction: could not release box-1: Error: the hub stopped"],
+  ])("a mark after the hub pairs with another Slack person, and a later mark, are admitted while the former person's box release still runs, and a release that %s is logged once it ends", async (_, end, logs) => {
+    const statePath = join(temp.make("state-"), "slack-trigger.json");
+    const thread: Message[] = [...markedByBoth("t3code"), { user: "U0OTHER", ts: "300.2", text: "and the cart too", reactions: [{ name: "t3code", users: ["U0THIRD"] }] }];
+    const former = await rig(thread, { statePath });
+    former.source.trigger.launch = onBox("box-1", async () => refused, []);
+    await former.admit(reaction(ownerId, "t3code", "300.1"));
+    const latest = await rig(thread, { auth: "U0THIRD", statePath });
+    const [releasing, released] = [Promise.withResolvers<{ code: number; stdout: string; stderr: string }>(), [] as string[]];
+    latest.source.trigger.launch = launchOnBox("hedge", async (argv, input) => {
+      if (argv.slice(1).join(" ") === "box spawn") return { code: 0, stdout: "box-2 env-box-2\n", stderr: "" };
+      if (argv[2] === "release") return released.push(argv[3]!), releasing.promise;
+      return launchOnMachine(latest.t3.home, input);
+    });
+    const releaseLogs = () => latest.logged.filter((line) => line.includes("release"));
+
+    const first = await latest.source.admit(reaction("U0THIRD", "t3code", "300.1"), granted);
+    const next = await latest.source.admit(reaction("U0THIRD", "t3code", "300.2"), granted);
+    await workOf(next);
+    const whileReleasing = [first.outcome, next.outcome, released, releaseLogs()];
+    end(releasing);
+    await workOf(first);
+
+    expect(whileReleasing).toEqual(["accepted", "accepted", ["box-1"], []]);
+    expect([latest.t3.threads.length, releaseLogs()]).toEqual([2, [logs]]);
   });
 
   test("a mark after the hub pairs with another Slack person keeps a former person's box launch that never answered, and its box", async () => {
