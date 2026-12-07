@@ -337,17 +337,27 @@ describe("a team source pinned to a commit", () => {
     expect(await gatedSource(pinned(first), cache, { ...gate, fetch: false })).not.toHaveProperty("origin");
   });
 
-  test("loads nothing and holds nothing while it cannot fetch the team's branch, and offline keeps the branch it saw last", async () => {
+  test("while it cannot fetch the team's branch, holds a commit it never saw there, and loads nothing but holds nothing for one it saw, even with a revoke on record", async () => {
     const { gate, pinned, cache, first } = team();
-    const unchecked = (source: FetchedSource) => expect(source).toEqual({ ref: pinned(first), error: expect.stringContaining("so Hedge cannot check that") });
-    expect(await gatedSource(pinned(first), cache, { ...gate, fetch: false })).toEqual({ ref: pinned(first), error: expect.stringContaining("run hedge apply") });
     const working = process.env.GIT_SSH_COMMAND;
-    process.env.GIT_SSH_COMMAND = "false";
-    unchecked(await gatedSource(pinned(first), cache, gate));
+    const down = () => void (process.env.GIT_SSH_COMMAND = "false");
+    expect(await gatedSource(pinned(first), cache, { ...gate, fetch: false })).toEqual({ ref: pinned(first), error: expect.stringContaining("run hedge apply") });
+    down();
+    expect(await gatedSource(pinned(first), cache, gate)).toMatchObject({ gated: { repoKey }, error: expect.stringContaining("could not fetch main of") });
     process.env.GIT_SSH_COMMAND = working;
     loaded(await gatedSource(pinned(first), cache, gate));
-    process.env.GIT_SSH_COMMAND = "false";
-    unchecked(await gatedSource(pinned(first), cache, gate));
+    await appendRevoke(gate.home, repoKey, ledger);
+    down();
+    expect(await gatedSource(pinned(first), cache, gate)).toEqual({ ref: pinned(first), error: expect.stringContaining("so Hedge cannot check that") });
     expect(loaded(await gatedSource(pinned(first), cache, { ...gate, fetch: false })).origin?.trustClass).toBe("team");
+  });
+
+  test("holds its commit in an outage after the team's branch was confirmed gone", async () => {
+    const { served, gate, pinned, cache, first } = team();
+    loaded(await gatedSource(pinned(first), cache, gate));
+    git(join(dirname(served.work), "github.com", "git", "example/tools.git"), "update-ref", "-d", "refs/heads/main");
+    expect(await gatedSource(pinned(first), cache, gate)).toMatchObject({ gated: { repoKey } });
+    process.env.GIT_SSH_COMMAND = "false";
+    expect(await gatedSource(pinned(first), cache, gate)).toMatchObject({ gated: { repoKey }, error: expect.stringContaining("could not fetch main of") });
   });
 });

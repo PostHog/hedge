@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "./cli.ts";
 import { appendApproval, appendRevoke, type LedgerOptions } from "./pack/approval-ledger.ts";
@@ -397,7 +397,7 @@ describe("a third-party source on a machine", () => {
 });
 
 describe("a team source pinned to a commit on a machine", () => {
-  test("loads with team trust while its commit is on the team's branch, and is removed once the branch moves away from it", async () => {
+  test("loads with team trust while its commit is on the team's branch, shows as team to hedge source, and is removed once the branch moves away from it", async () => {
     const home = temp.make("home-");
     const teamPack = { ...toolsPack, "packs/tools/pack.json": JSON.stringify({ schema: 1, name: "tools", summary: "Tools for the team.", skills: ["skills/jot"], audience: "posthog" }) };
     const served = serveSource(temp.make("served-"), teamPack);
@@ -411,11 +411,22 @@ describe("a team source pinned to a commit on a machine", () => {
     Object.assign(process.env, { GIT_SSH_COMMAND: served.env.GIT_SSH_COMMAND, GIT_SSH_VARIANT: served.env.GIT_SSH_VARIANT });
     const hedge = async (...args: string[]) => {
       const lines: string[] = [];
-      const code = await main([...args, "--profile", profile], { home, engineRoot: repoRoot, platform: "linux", env: served.env as Record<string, string>, print: (line) => lines.push(line), run: async () => 0, adapters: () => [filesAdapter] });
-      return { code, output: lines.join("\n") };
+      let out = "";
+      const code = await main(args[0] === "source" ? args : [...args, "--profile", profile], { home, engineRoot: repoRoot, platform: "linux", env: { ...served.env, HEDGE_PROFILE_DIR: profile } as Record<string, string>, print: (line) => lines.push(line), out: (text) => void (out += text), run: async () => 0, adapters: () => [filesAdapter] });
+      return { code, output: lines.join("\n") + out };
     };
+    const listed = async () => JSON.parse((await hedge("source", "list", "--json")).output) as unknown;
+    const histories = join(home, ".local/share/hedge/sources/.branches");
     try {
+      expect(await listed()).toEqual([expect.objectContaining({ name: "posthog", trustClass: "third-party", status: "held" })]);
+      expect(existsSync(histories)).toBe(false);
       expect(await hedge("apply")).toMatchObject({ code: 0 });
+      expect(await listed()).toEqual([{ name: "posthog", trustClass: "team", repoKey: "github:posthog/fleet-posthog", ref: sha, status: "exempt" }]);
+      for (const args of [["remove", "posthog", "--revoke-only"], ["update", "posthog"]]) {
+        expect(await hedge("source", ...args)).toMatchObject({ code: 2, output: expect.stringContaining("posthog is one of your team sources") });
+      }
+      expect(existsSync(join(home, ".local/state/hedge/approved-sources.jsonl"))).toBe(false);
+      expect(readdirSync(histories).filter((name) => !name.endsWith(".lock")).map((name) => statSync(join(histories, name)).mode & 0o777)).toEqual([0o700]);
       expect(readFileSync(join(home, skill), "utf8")).toContain("Jot it.");
       expect(JSON.parse(readFileSync(join(home, owners), "utf8")).packs.tools).toEqual({ source: "posthog", trustClass: "team", repoKey: "github:posthog/fleet-posthog", commitSha: sha });
 
