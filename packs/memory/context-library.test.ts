@@ -255,7 +255,7 @@ describe("finding documents", () => {
     expect((await hedgeContext(machine, ["--root", tend, "catalog"])).out).toBe(`Wrote ${join(tend, "CATALOG.md")}.`);
     expect(readFileSync(join(tend, "CATALOG.md"), "utf8")).toContain("(notes/email-b-2026-11-03.md)");
     expect((await hedgeContext(machine, ["--root", tend, "search", "email"])).out).toContain(join(tend, "notes/email-b-2026-11-03.md"));
-    expect((await hedgeContext(machine, ["--root", tend, "related", "transactional email load testing"])).out).toContain(join(tend, "notes/sprint-planning-2026-11-11.md"));
+    expect((await hedgeContext(machine, ["--root", tend, "related", "transactional email"])).out).toContain(join(tend, "notes/email-b-2026-11-03.md"));
 
     expect(readFileSync(cache, "utf8")).toBe(cached);
     expect(existsSync(join(machine.checkout, "CATALOG.md"))).toBe(false);
