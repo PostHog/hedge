@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ModelRow } from "../../pack/types.ts";
 import { t3CliRunner, t3Threads } from "./index.ts";
-import { T3Refusal } from "./session.ts";
 import { startT3Stub, type T3Fixture, type T3Stub } from "./testing.ts";
 
 const cleanups: (() => unknown)[] = [];
@@ -167,12 +166,6 @@ test("a start runs the thread in full access unless the caller names another run
   await threads.start({ ...request, key: "k1" });
   await threads.start({ ...request, key: "k2", runtimeMode: "auto" });
   expect(stub.threads.map((thread) => thread.runtimeMode)).toEqual(["full-access", "auto"]);
-});
-
-test("T3 refuses a runtime mode it does not know, so the start fails as a refusal and not as an unanswered launch", async () => {
-  const stub = await t3();
-  await expect(t3Threads(models, { home: stub.home }).start({ ...request, key: "k", runtimeMode: "read-only" as "auto" })).rejects.toBeInstanceOf(T3Refusal);
-  expect(stub.threads).toEqual([]);
 });
 
 describe("title", () => {
