@@ -60,6 +60,7 @@ export type TriggerDeps = {
   timer?: Timer;
   router: { write: RouterWrite; readThread: ReadThread; visibleReplies?: () => boolean };
   stop?: AbortSignal;
+  activeOwner?: () => Promise<Owned | undefined>;
 };
 
 export const incidentRole = "incident";
@@ -127,7 +128,7 @@ function admit(state: State, trigger: Marked & Confirmed, key: string, now: numb
   if (ranBeforeUpgrade(state, trigger, key, now, threadTs)) return false;
   if (savedBefore(state.saved?.[savedKeyOf(trigger.mark, key)], trigger.mark)) return false;
   delete state.handled[key];
-  state.pending[key] = { trigger, since: now, commandId: randomUUID() };
+  state.pending[key] = { trigger, since: now, commandId: randomUUID(), rootTs: threadTs ?? trigger.ts };
   return true;
 }
 
@@ -180,7 +181,7 @@ async function launchTrigger(trigger: Trigger, deps: TriggerDeps): Promise<{ rep
     const outcome: Outcome = await start(trigger, key, pending, deps, locks).catch((error: Error): Outcome => ({ failed: error.message }));
     if ("deferred" in outcome) return void (outcome.deferred && deps.log(`${key}: ${outcome.deferred}`));
     if ("ended" in outcome) {
-      await forget(key, deps, true);
+      await forget(key, deps, true, outcome.unused);
       deps.log(`${key}: ${outcome.ended}`);
       return void (await reply(trigger, key, outcome.thread, deps, outcome.tell));
     }
@@ -209,18 +210,24 @@ async function launchTrigger(trigger: Trigger, deps: TriggerDeps): Promise<{ rep
       if (tell) await reply(trigger, key, outcome.thread, deps, retried);
       return;
     }
+    const current = await stillPaired(deps);
     if ("sent" in outcome) {
-      const { target, threadKey } = outcome;
-      updateState(deps.statePath, (state) => {
+      const { threadKey } = outcome;
+      const live = { ...outcome.target, ...(outcome.title ? { title: outcome.title } : {}) };
+      const closed = outcome.sent === "closed";
+      const target = updateState(deps.statePath, (state) => {
         keepHandled(state, key, deps.now());
         const token = state.pending[key]?.replyToken;
         delete state.pending[key];
-        if (token) linkToken(state, token, target.url, target.title, deps.now());
-        keepThread(state, threadKey, target, deps);
+        if (closed) dropThread(state, threadKey, live.threadId);
+        const kept = !closed && current ? keepThread(state, threadKey, live, deps.now(), outcome.title) : live;
+        if (token) linkToken(state, token, kept.url, kept.title, deps.now());
+        return kept;
       });
-      deps.log(`${key}: sent a follow-up to ${target.threadId} on ${target.where}`);
+      deps.log(`${key}: sent a follow-up to ${target.threadId} on ${target.where}${closed ? ", which T3 archived or deleted as it arrived" : ""}`);
       await feedbackFor(trigger, key, deps).react(ackEmoji);
-      return { replied: reply(trigger, key, outcome.thread, deps, [{ text: `${sentWords[outcome.sent]} ` }, ...linkTo(target), { text: "." }]) };
+      const said: Parts = outcome.sent === "closed" ? [{ text: "Sent the follow-up to " }, ...linkTo(target), { text: ", but T3 archived or deleted that thread as it arrived. Mention Hedge again to start a new one." }] : [{ text: `${sentWords[outcome.sent]} ` }, ...linkTo(target), { text: "." }];
+      return { replied: reply(trigger, key, outcome.thread, deps, said) };
     }
     const { started, name, threadKey, statusKey } = outcome;
     const replyToken = updateState(deps.statePath, (state) => {
@@ -228,7 +235,7 @@ async function launchTrigger(trigger: Trigger, deps: TriggerDeps): Promise<{ rep
       const token = state.pending[key]?.replyToken;
       delete state.pending[key];
       if (token) linkToken(state, token, started.url, name, deps.now());
-      keepThread(state, threadKey, { where: started.where, threadId: started.threadId, title: name, ...(started.url ? { url: started.url } : {}), statusKey }, deps);
+      if (current) keepThread(state, threadKey, { where: started.where, threadId: started.threadId, title: name, ...(started.url ? { url: started.url } : {}), statusKey }, deps.now());
       return token;
     });
     deps.log(`${key}: started ${started.threadId} on ${started.where}`);
@@ -240,7 +247,7 @@ async function launchTrigger(trigger: Trigger, deps: TriggerDeps): Promise<{ rep
   }
 }
 
-const sentWords: Record<SteerState, string> = { reopened: "Reopened", queued: "Queued behind a question in", accepted: "Follow-up accepted in" };
+const sentWords: Record<Exclude<SteerState, "closed">, string> = { reopened: "Reopened", queued: "Queued behind a question in", held: "Queued behind a request in", accepted: "Follow-up accepted in" };
 const linkTo = ({ url, title, threadId }: Target): Parts => (url ? [{ url, label: title }] : [{ text: `${title} (thread ${threadId})` }]);
 const threadKeyOf = ({ team, user }: Owned, channel: string, rootTs: string) => `${team}:${user}:${channel}:${rootTs}`;
 
@@ -249,19 +256,28 @@ function setThreads(state: State, threads: Record<string, SteeredThread>) {
   else delete state.threads;
 }
 
-function pruneThreads(state: State, owner: Owned, now: number) {
+function pruneThreads(state: State, owner: Owned | undefined, now: number) {
   if (!state.threads) return;
   const threads = { ...state.threads };
-  for (const [key, entry] of Object.entries(threads)) if (!key.startsWith(`${owner.team}:${owner.user}:`) || now - entry.updatedAt > keepFor) delete threads[key];
+  for (const [key, entry] of Object.entries(threads)) if ((owner && !key.startsWith(`${owner.team}:${owner.user}:`)) || now - entry.updatedAt > keepFor) delete threads[key];
   const oldest = Object.entries(threads).sort(([, one], [, other]) => one.updatedAt - other.updatedAt);
   for (const [key] of oldest.slice(0, Math.max(0, oldest.length - threadsKept))) delete threads[key];
   setThreads(state, threads);
 }
 
-function keepThread(state: State, threadKey: string, target: Target, deps: Pick<TriggerDeps, "now" | "paired">) {
-  const { [threadKey]: _, ...others } = state.threads ?? {};
-  state.threads = { ...others, [threadKey]: { ...target, updatedAt: deps.now() } };
-  pruneThreads(state, deps.paired, deps.now());
+function keepThread(state: State, threadKey: string, target: Target, now: number, liveTitle?: string): Target {
+  const { [threadKey]: held, ...others } = state.threads ?? {};
+  const known = held?.threadId === target.threadId ? { title: held.title, ...(held.url ? { url: held.url } : {}) } : {};
+  const kept = { ...target, ...known, ...(liveTitle ? { title: liveTitle } : {}) };
+  state.threads = { ...others, [threadKey]: { ...kept, updatedAt: now } };
+  pruneThreads(state, undefined, now);
+  return kept;
+}
+
+async function stillPaired(deps: TriggerDeps): Promise<boolean> {
+  if (!deps.activeOwner) return true;
+  const active = await deps.activeOwner().catch(() => undefined);
+  return active?.team === deps.paired.team && active.user === deps.paired.user;
 }
 
 function dropThread(state: State, threadKey: string, threadId: string) {
@@ -312,7 +328,8 @@ export async function retryPending(deps: TriggerDeps): Promise<void> {
     if (launched) replies.push(launched.replied);
   };
   pruneReplyTokens(deps);
-  updateState(deps.statePath, (state) => pruneThreads(state, deps.paired, deps.now()));
+  const current = await stillPaired(deps);
+  updateState(deps.statePath, (state) => pruneThreads(state, current ? deps.paired : undefined, deps.now()));
   const pending = readState(deps.statePath).pending;
   for (const key of Object.keys(pending).sort((one, other) => pending[one]!.since - pending[other]!.since)) {
     const entry = readState(deps.statePath).pending[key];
@@ -322,6 +339,7 @@ export async function retryPending(deps: TriggerDeps): Promise<void> {
       const kept = !!mayHaveStarted(entry);
       await forget(key, deps, kept);
       deps.log(`${key}: gave up after a day without a confirmed start${kept ? "; T3 may have started it, so the same message starts nothing for 31 days" : ""}`);
+      if (entry.upgrading && entry.where) await reply(trigger, key, entry.rootTs, deps, [{ text: `Hedge gave up on this follow-up: ${entry.where} did not update to a Hedge that can take it within a day. Mention Hedge again once it has.` }]);
       continue;
     }
     if (sameOwner(trigger.mark, deps.paired)) {
@@ -367,11 +385,11 @@ function markSent(key: string, deps: TriggerDeps, sent: boolean, launching?: Tri
   });
 }
 
-async function forget(key: string, deps: TriggerDeps, keepAsHandled = false) {
+async function forget(key: string, deps: TriggerDeps, keepAsHandled = false, unused = false) {
   const claim = updateState(deps.statePath, (state) => {
     const entry = state.pending[key];
     const held = entry?.claim;
-    if (entry?.replyToken && !mayHaveStarted(entry)) dropToken(state, entry.replyToken);
+    if (entry?.replyToken && (unused || !mayHaveStarted(entry))) dropToken(state, entry.replyToken);
     delete state.pending[key];
     if (keepAsHandled) state.handled[key] = deps.now();
     return held;
@@ -390,9 +408,9 @@ async function release(key: string, claim: Claim | undefined, deps: TriggerDeps)
 
 type Outcome =
   | { started: Started; name: string; thread?: string; incident: boolean; threadKey: string; statusKey: string }
-  | { sent: SteerState; target: Target; threadKey: string; thread?: string }
+  | { sent: SteerState; title?: string; target: Target; threadKey: string; thread?: string }
   | { failed: string; thread?: string; claim?: Claim; reachedT3?: true; unanswered?: true; answered?: true; target?: Target }
-  | { ended: string; thread?: string; tell: Parts }
+  | { ended: string; thread?: string; tell: Parts; unused?: true }
   | { deferred: string | undefined }
   | { gone: string; done?: true };
 
@@ -406,14 +424,15 @@ function olderInThread(state: State, key: string, rootTs: string): boolean {
     && (entry.since < mine.since || (entry.since === mine.since && other < key)) && (entry.rootTs === rootTs || entry.trigger.ts === rootTs));
 }
 
-function targetOf(state: State, key: string, threadKey: string): Target | undefined {
+function targetOf(state: State, key: string, threadKey: string, now: number): Target | undefined {
   const entry = state.pending[key];
   if (!entry) return undefined;
   const { where, threadId, title, url, statusKey } = entry;
   if (entry.operation === "send" && where && threadId && title !== undefined && isStatusKey(statusKey)) return { where, threadId, title, ...(url ? { url } : {}), statusKey };
   if (mayHaveStarted(entry) || entry.claim) return undefined;
   const saved = state.threads?.[threadKey];
-  return saved && { where: saved.where, threadId: saved.threadId, title: saved.title, ...(saved.url ? { url: saved.url } : {}), statusKey: saved.statusKey };
+  if (!saved || now - saved.updatedAt > keepFor) return undefined;
+  return { where: saved.where, threadId: saved.threadId, title: saved.title, ...(saved.url ? { url: saved.url } : {}), statusKey: saved.statusKey };
 }
 
 async function start(trigger: Trigger, key: string, pending: Pending, deps: TriggerDeps, locks: string[]): Promise<Outcome> {
@@ -435,7 +454,7 @@ async function start(trigger: Trigger, key: string, pending: Pending, deps: Trig
   inFlight.add(lock);
   locks.push(lock);
   const read = { channel: trigger.channel, threadTs: rootTs };
-  const target = targetOf(readState(deps.statePath), key, threadKey);
+  const target = targetOf(readState(deps.statePath), key, threadKey, deps.now());
   if (target) {
     const sent = await sendTo(trigger, key, deps, { message, permalink, read, threadKey, target });
     if (sent !== "launch") return sent;
@@ -447,6 +466,7 @@ async function start(trigger: Trigger, key: string, pending: Pending, deps: Trig
     if (!isStatusKey(entry.statusKey)) entry.statusKey = newStatusKey();
     return entry.statusKey;
   });
+  if (statusKey) place(key, deps);
   const launching = readState(deps.statePath).pending[key] ?? pending;
   const reply = grantReply(key, trigger, deps, statusKey);
   if (!statusKey || !markSent(key, deps, true, trigger)) return { gone: "the owner marked a newer revision of the message" };
@@ -481,10 +501,9 @@ type SendSpot = { threadKey: string; target: Target; thread?: string; earlier: b
 
 function settleSend(key: string, deps: TriggerDeps, { threadKey, target, thread, earlier }: SendSpot, answer: SendAnswer): Outcome | "launch" {
   const change = (edit: (entry: Pending) => void) => updateState(deps.statePath, (state) => void (state.pending[key] && edit(state.pending[key])));
-  if ("sent" in answer) return { sent: answer.sent, target, threadKey, thread };
+  if ("sent" in answer) return { sent: answer.sent, ...(answer.title ? { title: answer.title } : {}), target, threadKey, thread };
   if ("refused" in answer) {
-    change((entry) => delete entry.dispatched);
-    return { ended: `T3 refused the follow-up to ${target.threadId}, so it is not sent again: ${answer.refused}`, thread, tell: [{ text: "T3 refused the follow-up to " }, ...linkTo(target), { text: `: ${inTheHubLog}. Hedge does not send it again.` }] };
+    return { unused: true, ended: `T3 refused the follow-up to ${target.threadId}, so it is not sent again: ${answer.refused}`, thread, tell: [{ text: "T3 refused the follow-up to " }, ...linkTo(target), { text: `: ${inTheHubLog}. Hedge does not send it again.` }] };
   }
   if ("gone" in answer) {
     updateState(deps.statePath, (state) => dropThread(state, threadKey, target.threadId));
@@ -582,6 +601,12 @@ async function launchWith(key: string, { commandId, claim, reachedT3, dispatched
   const launched = await deps.launch({ title: name, prompt: text, commandId, claim, replay: reachedT3, ...(incident ? { modelRole: incidentRole } : {}) });
   if ("failed" in launched && !launched.reachedT3 && !launched.unanswered && !reachedT3 && !dispatched) markSent(key, deps, false);
   return "failed" in launched ? { failed: launched.failed, thread, claim: launched.claim, reachedT3: launched.reachedT3, unanswered: launched.unanswered, answered: true } : { started: launched, name, thread, incident, threadKey, statusKey };
+}
+
+function place(key: string, deps: TriggerDeps) {
+  if (!deps.launch.place || readState(deps.statePath).pending[key]?.claim) return;
+  const claim = deps.launch.place();
+  updateState(deps.statePath, (state) => void (state.pending[key] && !state.pending[key].claim && (state.pending[key].claim = claim)));
 }
 
 async function saveToContext(trigger: Trigger, key: string, capture: Capture, deps: TriggerDeps): Promise<{ thread?: string; parts: Parts } | undefined> {

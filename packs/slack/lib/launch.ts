@@ -18,6 +18,7 @@ export type Launch = ((request: LaunchRequest) => Promise<Started | Failed>) & {
   release?: (claim: Claim) => Promise<void>;
   title?: (started: Started) => Promise<string>;
   send?: (request: SendRequest) => Promise<SendAnswer>;
+  place?: () => Claim;
   canReply?: true;
 };
 
@@ -114,6 +115,7 @@ export function launchOnNodes(nodes: string[], run: Run, turn: () => number): La
     if (!replaying && (answer.noRoom || (answer.failed === undefined && notConnected.test(ran.stderr)))) return { failed };
     return { failed, claim: { box: node }, ...(answer.reachedT3 || answer.failed === undefined ? { reachedT3: true as const } : {}) };
   };
+  launch.place = () => ({ box: nodes[turn() % nodes.length]! });
   launch.send = async ({ where, ...request }) => {
     if (!isNodeName(where) || !nodes.includes(where)) return { gone: `${where} is not one of slack.nodes` };
     const ran = await run(onHost(where, ["slack-trigger", "send"], keepAlive), JSON.stringify(request), { timeoutMs: nodeLaunchLimitMs });
@@ -131,13 +133,13 @@ export function launchOnNodes(nodes: string[], run: Run, turn: () => number): La
 }
 
 export const usagePrefix = "Usage: hedge slack-trigger";
-const steerStates: SteerState[] = ["accepted", "queued", "reopened"];
+const steerStates: SteerState[] = ["accepted", "queued", "held", "reopened", "closed"];
 const isSteerState = (value: unknown): value is SteerState => steerStates.includes(value as SteerState);
 
 function sendAnswerOf(line: string): SendAnswer | undefined {
   try {
-    const value = JSON.parse(line) as { sent?: unknown; gone?: unknown; refused?: unknown; failed?: unknown };
-    if (isSteerState(value.sent)) return { sent: value.sent };
+    const value = JSON.parse(line) as { sent?: unknown; title?: unknown; gone?: unknown; refused?: unknown; failed?: unknown };
+    if (isSteerState(value.sent)) return { sent: value.sent, ...(typeof value.title === "string" && value.title.trim() ? { title: value.title } : {}) };
     if (typeof value.gone === "string") return { gone: value.gone };
     if (typeof value.refused === "string") return { refused: value.refused };
     return typeof value.failed === "string" ? { failed: value.failed } : undefined;

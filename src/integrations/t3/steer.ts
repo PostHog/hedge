@@ -1,12 +1,12 @@
 import { T3Refusal, type T3Client } from "./session.ts";
 
 export type SteerRequest = { threadId: string; commandId: string; text: string };
-export type SteerState = "accepted" | "queued" | "reopened";
-export type Steered = { sent: SteerState } | { gone: string } | { refused: string };
+export type SteerState = "accepted" | "queued" | "held" | "reopened" | "closed";
+export type Steered = { sent: SteerState; title?: string } | { gone: string } | { refused: string };
 
 type Projection = {
-  thread?: { archivedAt?: string | null; deletedAt?: string | null; settledOverride?: string | null } | null;
-  runtimeRequests?: Array<{ status?: unknown }>;
+  thread?: { title?: unknown; archivedAt?: string | null; deletedAt?: string | null; settledOverride?: string | null } | null;
+  runtimeRequests?: Array<{ status?: unknown; kind?: unknown }>;
 };
 
 export const steerScopes = ["orchestration:read", "orchestration:operate", "access:read"];
@@ -15,14 +15,22 @@ const refusedAs = (error: unknown, kind: T3Refusal["kind"]) => error instanceof 
 
 function stateOf(projection: Projection): SteerState {
   if (projection.thread?.settledOverride === "settled") return "reopened";
-  return projection.runtimeRequests?.some((request) => request.status === "pending") ? "queued" : "accepted";
+  const waiting = projection.runtimeRequests?.filter((request) => request.status === "pending") ?? [];
+  if (waiting.some((request) => request.kind === "user_input")) return "queued";
+  return waiting.length ? "held" : "accepted";
 }
 
-export async function steerThread(client: Pick<T3Client, "call">, { threadId, commandId, text }: SteerRequest): Promise<Steered> {
-  const projection = await client.call<Projection>("orchestration.getThreadProjection", { threadId }).catch((error: unknown) => {
+const closed = (thread: Projection["thread"]) => !thread || !!thread.deletedAt || !!thread.archivedAt;
+
+async function readProjection(client: Pick<T3Client, "call">, threadId: string): Promise<Projection | undefined> {
+  return client.call<Projection>("orchestration.getThreadProjection", { threadId }).catch((error: unknown) => {
     if (refusedAs(error, "not_found")) return undefined;
     throw error;
   });
+}
+
+export async function steerThread(client: Pick<T3Client, "call">, { threadId, commandId, text }: SteerRequest): Promise<Steered> {
+  const projection = await readProjection(client, threadId);
   const thread = projection?.thread;
   if (!projection || !thread) return { gone: `T3 has no thread ${threadId}` };
   if (thread.deletedAt) return { gone: `thread ${threadId} was deleted` };
@@ -45,5 +53,7 @@ export async function steerThread(client: Pick<T3Client, "call">, { threadId, co
     if (refusedAs(error, "invalid")) return { refused: (error as Error).message };
     throw error;
   }
-  return { sent: stateOf(projection) };
+  const after = await readProjection(client, threadId).then((read) => read ?? {}, () => projection);
+  const title = typeof after.thread?.title === "string" && after.thread.title.trim() ? after.thread.title : undefined;
+  return { sent: closed(after.thread) ? "closed" : stateOf(projection), ...(title ? { title } : {}) };
 }

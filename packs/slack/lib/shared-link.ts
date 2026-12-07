@@ -162,7 +162,12 @@ export async function sharedLink(deps: SharedLinkDeps, retrying = false): Promis
   const link = routerLink();
   const slack = slackApi(pairing.userToken, deps.slackBase, deps.sleep);
   let serving = false;
-  const live = markSource({ ...trigger, slack, router: { write: link.write, readThread: mcpThreads(deps.slackMcp, pairing.user), visibleReplies: () => serving && link.visibleReplies() }, paired: { team: pairing.team, user: pairing.user, botId } });
+  const activeOwner = async () => {
+    const now = await readSaved(deps.secrets);
+    const active = now === saved ? pairing : now === undefined ? undefined : await usablePairing(now);
+    return active && { team: active.team, user: active.user };
+  };
+  const live = markSource({ ...trigger, slack, router: { write: link.write, readThread: mcpThreads(deps.slackMcp, pairing.user), visibleReplies: () => serving && link.visibleReplies() }, paired: { team: pairing.team, user: pairing.user, botId }, activeOwner });
   const leaveStale = () => {
     if (!stale.signal.aborted) {
       log("shared Slack app: this hub was paired again, so the old connection takes no more marks and leaves them to the new pairing");

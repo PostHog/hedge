@@ -885,5 +885,88 @@
         }
       ]
     }
+  },
+  "dispatchMissingKey": {
+    "_tag": "Exit",
+    "requestId": "3",
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Die",
+          "defect": "Missing key\n  at [\"text\"]"
+        }
+      ]
+    }
+  },
+  "dispatchRejected": {
+    "_tag": "Exit",
+    "requestId": "4",
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "OrchestrationV2DispatchCommandError",
+            "commandId": "00000000-0000-4000-8000-000000000020",
+            "commandType": "message.dispatch",
+            "message": "Message exceeds 120,000 characters after expanding quotes (it has 121,000). Shorten it and try again.",
+            "detail": "Message exceeds 120,000 characters after expanding quotes (it has 121,000). Shorten it and try again.",
+            "cause": {
+              "name": "OrchestratorCommandRejectedError",
+              "message": "Orchestration command message.dispatch (00000000-0000-4000-8000-000000000020) was rejected before commit.",
+              "cause": "Message exceeds 120,000 characters after expanding quotes (it has 121,000). Shorten it and try again."
+            }
+          }
+        }
+      ]
+    }
+  },
+  "dispatchPreviouslyRejected": {
+    "_tag": "Exit",
+    "requestId": "5",
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "OrchestrationV2DispatchCommandError",
+            "commandId": "00000000-0000-4000-8000-000000000020",
+            "commandType": "message.dispatch",
+            "message": "Command 00000000-0000-4000-8000-000000000020 was previously rejected: Message exceeds 120,000 characters after expanding quotes (it has 121,000). Shorten it and try again.",
+            "detail": "Command 00000000-0000-4000-8000-000000000020 was previously rejected: Message exceeds 120,000 characters after expanding quotes (it has 121,000). Shorten it and try again.",
+            "cause": {
+              "name": "OrchestratorCommandPreviouslyRejectedError",
+              "message": "Command 00000000-0000-4000-8000-000000000020 was previously rejected: Message exceeds 120,000 characters after expanding quotes (it has 121,000). Shorten it and try again."
+            }
+          }
+        }
+      ]
+    }
+  },
+  "dispatchCommandIdConflict": {
+    "_tag": "Exit",
+    "requestId": "9",
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "OrchestrationV2DispatchCommandError",
+            "commandId": "00000000-0000-4000-8000-000000000021",
+            "commandType": "message.dispatch",
+            "message": "Command 00000000-0000-4000-8000-000000000021 was already handled for thread thread:project:00000000-0000-4000-8000-000000000022:00000000-0000-4000-8000-000000000023 and cannot be replayed for thread:project:00000000-0000-4000-8000-000000000022:00000000-0000-4000-8000-000000000024.",
+            "detail": "Command 00000000-0000-4000-8000-000000000021 was already handled for thread thread:project:00000000-0000-4000-8000-000000000022:00000000-0000-4000-8000-000000000023 and cannot be replayed for thread:project:00000000-0000-4000-8000-000000000022:00000000-0000-4000-8000-000000000024.",
+            "cause": {
+              "name": "OrchestratorCommandIdConflictError",
+              "message": "Command 00000000-0000-4000-8000-000000000021 was already handled for thread thread:project:00000000-0000-4000-8000-000000000022:00000000-0000-4000-8000-000000000023 and cannot be replayed for thread:project:00000000-0000-4000-8000-000000000022:00000000-0000-4000-8000-000000000024."
+            }
+          }
+        }
+      ]
+    }
   }
 }

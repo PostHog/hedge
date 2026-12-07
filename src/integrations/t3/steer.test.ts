@@ -24,11 +24,13 @@ afterEach(async () => {
   for (const stub of stubs.splice(0)) await stub.stop();
 });
 
-async function steerWith(answers: { projection?: Exit; dispatch?: Exit[] }, request = { threadId, commandId: "command-1", text: "Also check the cart." }): Promise<{ steered: Steered | Error; stub: T3Stub }> {
+async function steerWith(answers: { projection?: Exit; after?: Exit; dispatch?: Exit[] }, request = { threadId, commandId: "command-1", text: "Also check the cart." }): Promise<{ steered: Steered | Error; stub: T3Stub }> {
   const dispatches = [...(answers.dispatch ?? [exitOf("dispatchAccepted")])];
+  let reads = 0;
+  const projectionNow = () => ((reads += 1) > 1 && answers.after ? answers.after : answers.projection ?? live());
   const stub = await startT3Stub({
     shell: { projects: [], threads: [] },
-    exit: (tag) => (tag === "orchestration.getThreadProjection" ? answers.projection ?? live() : tag === "orchestration.dispatchCommand" ? dispatches.shift() : undefined),
+    exit: (tag) => (tag === "orchestration.getThreadProjection" ? projectionNow() : tag === "orchestration.dispatchCommand" ? dispatches.shift() : undefined),
   });
   stubs.push(stub);
   const steered = await withT3Session((client) => steerThread(client, request), { home: stub.home, scopes: steerScopes }).catch((error: Error) => error);
@@ -44,6 +46,10 @@ describe("T3's refusals keep their kind", () => {
     ["dispatchMissingThread", "not_found"],
     ["dispatchInvalidMode", "invalid"],
     ["dispatchInvalidDeliveryIntent", "invalid"],
+    ["dispatchMissingKey", "invalid"],
+    ["dispatchRejected", "invalid"],
+    ["dispatchPreviouslyRejected", "invalid"],
+    ["dispatchCommandIdConflict", "invalid"],
   ])("the recorded %s answer is %s", (name, kind) => {
     expect(refusalKind(exitOf(name).cause)).toBe(kind as "not_found");
   });
@@ -59,21 +65,44 @@ describe("a follow-up into an existing T3 thread", () => {
   test("queues the message after the active run, never with a delivery intent, so an open question card stays open", async () => {
     const { steered, stub } = await steerWith({});
 
-    expect(steered).toEqual({ sent: "accepted" });
+    expect(steered).toEqual({ sent: "accepted", title: "probe" });
     expect(dispatched(stub)).toEqual([{
       type: "message.dispatch", commandId: "command-1", messageId: "command-1", threadId, text: "Also check the cart.", attachments: [],
       dispatchMode: { type: "queue_after_active" }, explicitQueue: true, createdBy: "user", creationSource: "server",
     }]);
   });
 
-  test("says it queued behind a question when the thread waits on a runtime request", async () => {
-    const waiting = projection((thread, value) => (Object.assign(thread, { settledAt: null, settledOverride: null }), (value.runtimeRequests = [{ id: "request-1", status: "pending" }])));
-    expect((await steerWith({ projection: waiting })).steered).toEqual({ sent: "queued" });
+  test.each([
+    ["a question", "user_input", "queued"],
+    ["another request, such as an approval", "command_execution_approval", "held"],
+  ] as const)("says it queued behind %s when the thread waits on a runtime request", async (_, kind, sent) => {
+    const waiting = projection((thread, value) => (Object.assign(thread, { settledAt: null, settledOverride: null }), (value.runtimeRequests = [{ id: "request-1", kind, status: "resolved" }, { id: "request-2", kind, status: "pending" }])));
+    expect((await steerWith({ projection: waiting })).steered).toEqual({ sent, title: "probe" });
+  });
+
+  test.each([
+    ["archived", exitOf("projectionArchived")],
+    ["deleted", exitOf("projectionDeleted")],
+  ])("says the thread closed when T3 %s it as the follow-up arrived, since T3 takes a send to a closed thread", async (_, after) => {
+    const { steered, stub } = await steerWith({ after });
+    expect(steered).toMatchObject({ sent: "closed" });
+    expect(stub.rpcCalls.map((call) => call.tag)).toEqual(["orchestration.getThreadProjection", "orchestration.dispatchCommand", "orchestration.getThreadProjection"]);
+  });
+
+  test("counts the follow-up as sent to a live thread when T3 cannot answer the second read", async () => {
+    const { steered } = await steerWith({ after: { _tag: "Failure", cause: [{ _tag: "Die", defect: "boom" }] } });
+    expect(steered).toEqual({ sent: "accepted", title: "probe" });
+  });
+
+  test("names the thread by its title after the send, when T3 has renamed it", async () => {
+    const renamed = live();
+    renamed.value!.thread!.title = "Checkout fails on Safari";
+    expect((await steerWith({ after: renamed })).steered).toEqual({ sent: "accepted", title: "Checkout fails on Safari" });
   });
 
   test("reopens a settled thread by sending to it, which T3 unsettles", async () => {
     const { steered, stub } = await steerWith({ projection: projection() });
-    expect(steered).toEqual({ sent: "reopened" });
+    expect(steered).toEqual({ sent: "reopened", title: "probe" });
     expect(dispatched(stub)).toHaveLength(1);
   });
 
@@ -89,12 +118,17 @@ describe("a follow-up into an existing T3 thread", () => {
 
   test("counts T3's answer to a repeated command ID as delivered", async () => {
     const first = await steerWith({ dispatch: [exitOf("dispatchDuplicate")] });
-    expect(first.steered).toEqual({ sent: "accepted" });
+    expect(first.steered).toEqual({ sent: "accepted", title: "probe" });
   });
 
-  test("names a schema refusal so the caller stops sending it", async () => {
-    const { steered } = await steerWith({ dispatch: [exitOf("dispatchInvalidMode")] });
-    expect(steered).toEqual({ refused: expect.stringMatching(/^T3 RPC request failed: Expected /) });
+  test.each([
+    ["a schema refusal", "dispatchInvalidMode", /^T3 RPC request failed: Expected /],
+    ["a missing field", "dispatchMissingKey", /^T3 RPC request failed: Missing key/],
+    ["a rejected command", "dispatchRejected", /^T3 RPC request failed: Message exceeds 120,000 characters/],
+    ["a command T3 rejected before", "dispatchPreviouslyRejected", /was previously rejected/],
+  ])("names %s so the caller stops sending it", async (_, name, said) => {
+    const { steered } = await steerWith({ dispatch: [exitOf(name)] });
+    expect(steered).toEqual({ refused: expect.stringMatching(said) });
   });
 
   test("calls a thread T3 no longer has at dispatch gone", async () => {

@@ -39,9 +39,9 @@ type State = {
   replyTokens?: Record<string, { threadUrl?: string; threadTitle?: string; statusKey?: string }>;
 };
 
-type Rig = { auth?: string; statePath?: string; sends?: SendAnswer[]; holdLaunch?: Promise<void> };
+type Rig = { auth?: string; statePath?: string; sends?: SendAnswer[]; holdLaunch?: Promise<void>; holdSend?: Promise<void>; active?: () => { team: string; user: string } | undefined; launch?: Launch };
 
-function rig(thread: Message[], { auth = ownerId, statePath = join(temp.make("state-"), "slack-trigger.json"), sends = [], holdLaunch }: Rig = {}) {
+function rig(thread: Message[], { auth = ownerId, statePath = join(temp.make("state-"), "slack-trigger.json"), sends = [], holdLaunch, holdSend, active, launch: given }: Rig = {}) {
   const token = `xoxp-test-${auth.toLowerCase()}`;
   const slack = startSlackStub(thread, auth, token, team);
   stops.push(slack.stop);
@@ -52,14 +52,19 @@ function rig(thread: Message[], { auth = ownerId, statePath = join(temp.make("st
   const sent: SendRequest[] = [];
   const answers = [...sends];
   const waiters: Array<() => void> = [];
-  const launch: Launch = async (request) => {
+  const launch: Launch = given ?? (async (request) => {
     launches.push(request);
     waiters.splice(0).forEach((wake) => wake());
     await holdLaunch;
     const threadId = `thread-${launches.length}`;
     return { threadId, url: urlOf(threadId), where: "devbox-1" };
+  });
+  launch.send = async (request) => {
+    sent.push(request);
+    waiters.splice(0).forEach((wake) => wake());
+    await holdSend;
+    return answers.shift() ?? { sent: "accepted" };
   };
-  launch.send = async (request) => (sent.push(request), answers.shift() ?? { sent: "accepted" });
   launch.title = async ({ threadId }) => `Title of ${threadId}`;
   launch.canReply = true;
   let events = 0;
@@ -68,6 +73,7 @@ function rig(thread: Message[], { auth = ownerId, statePath = join(temp.make("st
     slack: slackApi(token, slack.base, async () => {}),
     router: { write: async (eventId, action) => (written.push({ eventId, ...action }), { ok: true }), readThread: async () => { throw new Error("no read"); }, visibleReplies: () => true },
     launch,
+    ...(active ? { activeOwner: async () => active() } : {}),
   });
   const admit = async (event: Record<string, unknown>) => {
     const admitted = await source.admit(event, async () => true, `Ev${++events}`);
@@ -78,7 +84,8 @@ function rig(thread: Message[], { auth = ownerId, statePath = join(temp.make("st
   const told = () => written.filter((one) => one.action === "ephemeral").map((one) => ("parts" in one ? one.parts.map((part) => ("url" in part ? `<${part.url}|${part.label}>` : part.text)).join("") : ""));
   const reacted = () => written.filter((one) => one.action === "react").map((one) => ("emoji" in one ? one.emoji : ""));
   const untilLaunches = (count: number) => new Promise<void>(function wait(resolve) { if (launches.length >= count) resolve(); else waiters.push(() => wait(resolve)); });
-  return { source, admit, state, told, reacted, logged, launches, sent, answers, statePath, launch, untilLaunches, later: (ms: number) => void (now += ms) };
+  const untilSends = (count: number) => new Promise<void>(function wait(resolve) { if (sent.length >= count) resolve(); else waiters.push(() => wait(resolve)); });
+  return { source, admit, state, told, reacted, logged, launches, sent, answers, statePath, launch, slack, untilLaunches, untilSends, later: (ms: number) => void (now += ms) };
 }
 
 const tokenIn = (text: string) => text.match(/--token ([0-9a-f]{64})/)?.[1];
@@ -114,6 +121,7 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
   test.each([
     ["reopened", "Reopened"],
     ["queued", "Queued behind a question in"],
+    ["held", "Queued behind a request in"],
   ] as const)("says what T3 did with it when the thread was %s", async (state, words) => {
     const hub = rig([said(root, "why?"), said(second, "and this?")], { sends: [{ sent: state }] });
     await hub.admit(mention(root));
@@ -191,6 +199,8 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
     await hub.admit(mention(third));
 
     expect(hub.state().pending).toEqual({});
+    expect(hub.state().handled[`C1:${second}:message`]).toBeDefined();
+    expect(Object.keys(hub.state().replyTokens!)).not.toContain(tokenIn(hub.sent[0]!.text));
     expect(hub.sent.map((request) => request.threadId)).toEqual(["thread-1", "thread-1"]);
     expect(hub.told()).toContain(`T3 refused the follow-up to <${urlOf("thread-1")}|Title of thread-1>: the hub log has the reason. Hedge does not send it again.`);
     expect(hub.told().at(-1)).toBe(`Follow-up accepted in <${urlOf("thread-1")}|Title of thread-1>.`);
@@ -280,6 +290,97 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
     expect(hub.logged).toContain(`C1:${second}:message: waits for an earlier mark in the same Slack thread`);
     expect(hub.launches).toHaveLength(0);
   });
+
+  test("tells the owner when T3 archived or deleted the thread as the follow-up arrived, and starts the next mark in a new thread", async () => {
+    const hub = rig([said(root, "why?"), said(second, "and this?"), said(third, "and that?")], { sends: [{ sent: "closed" }] });
+    await hub.admit(mention(root));
+    await hub.admit(mention(second));
+
+    expect(hub.told().at(-1)).toBe(`Sent the follow-up to <${urlOf("thread-1")}|Title of thread-1>, but T3 archived or deleted that thread as it arrived. Mention Hedge again to start a new one.`);
+    expect(hub.state().threads).toBeUndefined();
+    await hub.admit(mention(third));
+    expect(hub.launches).toHaveLength(2);
+  });
+
+  test("holds a newer reply while an older reply in the same Slack thread waits on its Slack check, then sends them in order", async () => {
+    const hub = rig([said(root, "why?"), said(second, "two"), said(third, "three")]);
+    await hub.admit(mention(root));
+    const checks = () => hub.slack.method("reactions.get").length;
+    let release = () => {};
+    const older = await hub.source.admit(mention(second), async () => ((release = hub.slack.stall("reactions.get")), true), "Ev8");
+    const asked = checks();
+    await hub.slack.until(() => checks() > asked);
+
+    await hub.admit(mention(third));
+    release();
+    if (older.outcome === "accepted") await older.work;
+    hub.later(60_000);
+    await hub.source.retry();
+
+    expect(hub.logged).toContain(`C1:${third}:message: waits for an earlier mark in the same Slack thread`);
+    expect(hub.sent.map((request) => request.text.match(/> <@U0HEDGEBOT> (\w+)/)?.[1])).toEqual(["two", "three"]);
+  });
+
+  test("keeps the thread's newer title when a follow-up sent with an older one lands", async () => {
+    const hub = rig([said(root, "why?"), said(second, "and this?")], { sends: [{ failed: "T3 did not answer" }] });
+    await hub.admit(mention(root));
+    await hub.admit(mention(second));
+    const saved = JSON.parse(readFileSync(hub.statePath, "utf8"));
+    saved.threads[threadKey()].title = "Checkout fails on Safari";
+    writeFileSync(hub.statePath, JSON.stringify(saved));
+
+    hub.later(60_000);
+    await hub.source.retry();
+
+    expect(hub.state().threads![threadKey()]!.title).toBe("Checkout fails on Safari");
+    expect(hub.told().at(-1)).toBe(`Follow-up accepted in <${urlOf("thread-1")}|Checkout fails on Safari>.`);
+  });
+
+  test("names the thread by the title T3 gave after the send", async () => {
+    const hub = rig([said(root, "why?"), said(second, "and this?")], { sends: [{ sent: "accepted", title: "Renamed in T3" }] });
+    await hub.admit(mention(root));
+    await hub.admit(mention(second));
+    expect(hub.state().threads![threadKey()]!.title).toBe("Renamed in T3");
+    expect(hub.told().at(-1)).toBe(`Follow-up accepted in <${urlOf("thread-1")}|Renamed in T3>.`);
+  });
+
+  test("tells the owner when a follow-up gave up waiting a day for its node to update", async () => {
+    const upgrading = { failed: "devbox-1 runs a Hedge without hedge slack-trigger send", upgrading: true as const };
+    const hub = rig([said(root, "why?"), said(second, "and this?")], { sends: [upgrading] });
+    await hub.admit(mention(root));
+    await hub.admit(mention(second));
+
+    hub.later(day + 60_000);
+    await hub.source.retry();
+
+    expect(hub.state().pending).toEqual({});
+    expect(hub.told().at(-1)).toBe("Hedge gave up on this follow-up: devbox-1 did not update to a Hedge that can take it within a day. Mention Hedge again once it has.");
+  });
+
+  test("starts the launch again on the node it chose before the hub stopped, with the same command ID", async () => {
+    const runs: string[][] = [];
+    const sentIds: string[] = [];
+    let turns = 0;
+    let stopped = true;
+    const run = async (argv: string[], input?: string) => {
+      runs.push(argv);
+      sentIds.push((JSON.parse(input ?? "{}") as { commandId: string }).commandId);
+      if (stopped) throw new Error("the hub stopped");
+      return { code: 0, stdout: `${JSON.stringify({ threadId: "thread-1", url: urlOf("thread-1") })}\n`, stderr: "" };
+    };
+    const hub = rig([said(root, "why?")], { launch: launchOnNodes(["devbox-1", "devbox-2"], run, () => turns++) });
+    await hub.admit(mention(root));
+    const commandId = hub.state().pending[`C1:${root}:message`]!.commandId;
+
+    stopped = false;
+    hub.later(60_000);
+    await hub.source.retry();
+
+    expect(runs.map((argv) => argv.find((part) => part.startsWith("devbox-")))).toEqual(["devbox-1", "devbox-1"]);
+    expect(hub.state().threads![threadKey()]).toMatchObject({ threadId: "thread-1", where: "devbox-1" });
+    expect(hub.state().handled[`C1:${root}:message`]).toBeDefined();
+    expect(sentIds).toEqual([commandId, commandId]);
+  });
 });
 
 describe("the saved T3 threads of Slack threads", () => {
@@ -300,6 +401,45 @@ describe("the saved T3 threads of Slack threads", () => {
 
   const entry = (updatedAt: number) => ({ where: "devbox-1", threadId: "t", title: "T", statusKey: "a".repeat(32), updatedAt });
   const now = 1_700_000_100_000;
+
+  test("starts a new T3 thread when the saved one is older than 31 days, and never refreshes it", async () => {
+    const hub = rig([said(root, "why?"), said(second, "and this?")]);
+    await hub.admit(mention(root));
+    hub.later(31 * day + 1);
+
+    await hub.admit(mention(second));
+
+    expect(hub.sent).toEqual([]);
+    expect(hub.launches).toHaveLength(2);
+    expect(hub.state().threads![threadKey()]).toMatchObject({ threadId: "thread-2" });
+  });
+
+  test("leave another person's saved threads alone when this pairing's work ends after the hub paired with that person", async () => {
+    const statePath = join(temp.make("state-"), "slack-trigger.json");
+    const thread = [said(root, "why?"), said(second, "and this?"), { user: "U0THIRD", ts: third, text: `<@${botId}> mine` }];
+    const held = Promise.withResolvers<void>();
+    let active = { team, user: ownerId };
+    const former = rig(thread, { statePath, holdSend: held.promise, active: () => active });
+    await former.admit(mention(root));
+    const before = former.state().threads![threadKey()]!;
+    former.later(60_000);
+    const inFlight = former.source.admit(mention(second), async () => true, "Ev7");
+    await former.untilSends(1);
+
+    active = { team, user: "U0THIRD" };
+    const latest = rig(thread, { auth: "U0THIRD", statePath, active: () => active });
+    await latest.admit({ ...mention(third), user: "U0THIRD" });
+    const theirs = latest.state().threads![threadKey(root, "U0THIRD")];
+    held.resolve();
+    const admitted = await inFlight;
+    if (admitted.outcome === "accepted") await admitted.work;
+    await former.source.retry();
+
+    expect(theirs).toBeDefined();
+    expect(former.state().threads![threadKey(root, "U0THIRD")]).toEqual(theirs!);
+    expect(former.state().threads![threadKey()]).toEqual(before);
+    expect(former.state().pending).toEqual({});
+  });
 
   test("keep 31 days", async () => {
     const hub = rig([said(root, "why?")]);
@@ -382,8 +522,8 @@ describe("hedge slack-trigger send", () => {
   test("sends to a settled thread on the node and answers reopened", async () => {
     const node = await machine(exitOf("projectionSettled"));
     const answer = await launchOnNodes(["devbox-1"], node.run, () => 0).send!({ where: "devbox-1", threadId: "thread-1", commandId: "command-1", text: "Also the cart." });
-    expect(answer).toEqual({ sent: "reopened" });
-    expect(node.t3.rpcCalls.map((call) => call.tag)).toEqual(["orchestration.getThreadProjection", "orchestration.dispatchCommand"]);
+    expect(answer).toEqual({ sent: "reopened", title: "probe" });
+    expect(node.t3.rpcCalls.map((call) => call.tag)).toEqual(["orchestration.getThreadProjection", "orchestration.dispatchCommand", "orchestration.getThreadProjection"]);
   });
 
   test("answers gone for a deleted thread and sends nothing", async () => {
@@ -391,6 +531,15 @@ describe("hedge slack-trigger send", () => {
     const answer = await launchOnNodes(["devbox-1"], node.run, () => 0).send!({ where: "devbox-1", threadId: "thread-1", commandId: "command-1", text: "Also the cart." });
     expect(answer).toMatchObject({ gone: expect.any(String) });
     expect(node.t3.rpcCalls.map((call) => call.tag)).toEqual(["orchestration.getThreadProjection"]);
+  });
+
+  test("answers refused for a command T3 rejected before, so the hub stops sending it", async () => {
+    const t3 = await startT3Stub({ shell: { projects: [], threads: [] }, exit: (tag) => (tag === "orchestration.getThreadProjection" ? exitOf("projectionSettled") : tag === "orchestration.dispatchCommand" ? exitOf("dispatchPreviouslyRejected") : undefined) });
+    stops.push(() => t3.stop());
+    const printed: string[] = [];
+    const deps = { home: t3.home, readStdin: async () => JSON.stringify({ threadId: "thread-1", commandId: "command-1", text: "Also the cart." }), print: (line: string) => void printed.push(line) };
+    await slackTrigger(["send"], deps as unknown as SlackCommandDeps).catch(() => undefined);
+    expect(JSON.parse(printed.at(-1)!)).toEqual({ refused: expect.stringMatching(/was previously rejected/) });
   });
 
   test("refuses input without a thread, a command ID, and text", async () => {

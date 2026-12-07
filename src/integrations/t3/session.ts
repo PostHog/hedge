@@ -59,10 +59,15 @@ const causeNames = (error: unknown): string[] => {
   return names;
 };
 
+const finalRefusals = ["OrchestratorCommandRejectedError", "OrchestratorCommandPreviouslyRejectedError", "OrchestratorCommandIdConflictError", "OrchestratorSubagentThreadReadOnlyError"];
+const schemaDefects = ["Expected ", "Missing key", "Unexpected key"];
+
 export function refusalKind(cause: unknown): RefusalKind {
   const failures = (Array.isArray(cause) ? cause : [cause]).filter((entry): entry is FailureCause => !!entry && typeof entry === "object");
-  if (failures.some((entry) => entry._tag === "Fail" && causeNames(entry.error).includes("ProjectionStoreThreadNotFoundError"))) return "not_found";
-  if (failures.some((entry) => entry._tag === "Die" && typeof entry.defect === "string" && entry.defect.startsWith("Expected "))) return "invalid";
+  const failedAs = failures.flatMap((entry) => (entry._tag === "Fail" ? causeNames(entry.error) : []));
+  if (failedAs.includes("ProjectionStoreThreadNotFoundError")) return "not_found";
+  if (failedAs.some((name) => finalRefusals.includes(name))) return "invalid";
+  if (failures.some((entry) => entry._tag === "Die" && typeof entry.defect === "string" && schemaDefects.some((start) => (entry.defect as string).startsWith(start)))) return "invalid";
   return "failed";
 }
 
