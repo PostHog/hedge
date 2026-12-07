@@ -9,6 +9,7 @@ import { declaredMarketplaces, reconcilePlugins } from "./plugins.ts";
 import { anchorsRoute, hedgeRoute, proxyRoute } from "./proxy-route.ts";
 import { claudeJson, isMcpServer, reconcileServers, wantedServers } from "./claude-servers.ts";
 import { linkOnPath, optional, readState, withLock, writeWithBackups, type Write } from "./store.ts";
+import { quarantinedPack } from "../../reconciler/quarantine.ts";
 
 export type { CommandRunner } from "../run.ts";
 
@@ -42,16 +43,18 @@ export function providerConfigAdapter(options: { run?: CommandRunner } = {}): Ad
         const written = result.findings.filter((finding) => finding.todo);
         try {
           result.findings.push(...(await reconcilePlugins(plan, context.home, context.dryRun, run, { outage, accepted: plugins, claudeEnabled, marketplaces, acceptedCodex: codexPlugins })));
-          const servers = await reconcileServers(plan, context.home, { dryRun: context.dryRun, adopt: context.adopt.includes(claudeJson), outage, gated: gatedPath(gated, "claude"), run });
+          const servers = await reconcileServers(plan, context.home, { dryRun: context.dryRun, adopt: context.adopt.includes(claudeJson), outage, gated: gatedPath(gated, "claude"), released: quarantinedPack(plan), run });
           result.actions.push(...servers.actions);
           result.findings.push(...servers.findings);
+          if (servers.failed) result.failed = true;
+          if (servers.lingering) result.lingering = true;
         } catch (error) {
           throw written.length ? new Error(`${(error as Error)?.message ?? error}${todoLines(written)}`) : error;
         }
         return result;
       };
       const result = context.dryRun ? await reconcile() : await withLock(context.home, reconcile);
-      if (outage) result.findings.push({ id: "config:outage", pack: "engine", say: "Kept every provider setting and plugin that Hedge would remove, except a part of its proxy route that the Hub pack no longer plans, until all your pack sources can be fetched.", repair: "apply" });
+      if (outage && !plan.quarantine?.pruneOnly) result.findings.push({ id: "config:outage", pack: "engine", say: "Kept every provider setting and plugin that Hedge would remove, except a part of its proxy route that the Hub pack no longer plans, until all your pack sources can be fetched.", repair: "apply" });
       return result;
     },
   };
@@ -62,23 +65,29 @@ async function reconcileFiles(plan: Plan, home: string, dryRun: boolean, adopt: 
   const next: FieldRecord = {};
   const writes: Array<Write & { action: Action }> = [];
   const result: FilesResult = { actions: [], findings: [] };
+  const released = quarantinedPack(plan);
   for (const target of configTargets) {
     const old = previous[target.path] ?? [];
+    const heldFields = old.filter((field) => released(field.pack)).map((field) => field.path.join("."));
+    const hasHeld = heldFields.length > 0;
+    const heldNote = hasHeld ? ` Held entries (${heldFields.join(", ")}) may still be active there.` : "";
     const keepOld = () => void (old.length && (next[target.path] = old));
     const before = await optional(inside(home, target.path));
     const link = await linkOnPath(home, target.path);
     const fields = owned(plan, target);
     let merged: Merged;
     try {
-      merged = merge(target, before, old, fields, adopt.includes(target.path), { outage, holds: outageHolds(plan, target.provider, outage, gated), configPath: join(home, target.path) });
+      merged = merge(target, before, old, fields, adopt.includes(target.path), { outage, holds: outageHolds(plan, target.provider, outage, gated), released, configPath: join(home, target.path) });
     } catch (error) {
       keepOld();
-      result.findings.push({ id: `kept:${target.path}`, pack: "engine", say: `Kept ${target.path} as it is: Hedge cannot read it (${(error as Error).message}). Fix the file, then run hedge apply.`, repair: "human" });
+      if (hasHeld) result.failed = true;
+      result.findings.push({ id: `kept:${target.path}`, pack: "engine", say: `Kept ${target.path} as it is: Hedge cannot read it (${(error as Error).message}).${heldNote} Fix the file, then run hedge apply.`, repair: "human", ...(hasHeld ? { todo: true as const } : {}) });
       continue;
     }
     if (merged.after !== undefined && link) {
       keepOld();
-      result.findings.push({ id: `kept:${target.path}`, pack: "engine", say: `Kept ${target.path} because ${link === inside(home, target.path) ? "it is a link" : `${link} is a link`}. Hedge would ${merged.reason} there. Make it a plain file in a plain folder to let Hedge change it.` });
+      if (hasHeld) result.failed = true;
+      result.findings.push({ id: `kept:${target.path}`, pack: "engine", say: `Kept ${target.path} because ${link === inside(home, target.path) ? "it is a link" : `${link} is a link`}. Hedge would ${merged.reason} there.${heldNote} Make it a plain file in a plain folder to let Hedge change it.`, ...(hasHeld ? { todo: true as const } : {}) });
       continue;
     }
     if (merged.record.length) next[target.path] = merged.record;
@@ -112,7 +121,7 @@ function owned(plan: Plan, target: Target): Field[] {
   return fields;
 }
 
-function merge(target: Target, text: string | undefined, previous: Field[], wanted: Field[], adopt: boolean, options: { outage: boolean; holds: (field: Field) => boolean; configPath: string }): Merged {
+function merge(target: Target, text: string | undefined, previous: Field[], wanted: Field[], adopt: boolean, options: { outage: boolean; holds: (field: Field) => boolean; released: (pack: string | undefined) => boolean; configPath: string }): Merged {
   const current: Document = text === undefined ? {} : target.format.decode(text);
   const original = target.format.encode(current);
   const record: Field[] = [];
@@ -123,6 +132,12 @@ function merge(target: Target, text: string | undefined, previous: Field[], want
   const routeOnDisk = (route?.fields ?? []).filter((item) => same(get(current, item.path), item.value));
   const anchors = (field: Field) => anchorsRoute(target.provider, field.path, field.value);
   const oldOf = (field: Field) => previous.find((item) => samePath(item.path, field.path));
+  for (const field of previous) {
+    if (!options.released(field.pack)) continue;
+    if (get(current, field.path) === undefined) continue;
+    remove(current, field.path);
+    if (!wanted.some((item) => samePath(item.path, field.path))) removed.push(field.path.join("."));
+  }
   const keeps = (field: Field) => {
     const value = get(current, field.path);
     const old = oldOf(field);
@@ -171,7 +186,7 @@ function merge(target: Target, text: string | undefined, previous: Field[], want
   const all = [...wanted, ...trust];
   for (const field of previous) {
     if (all.some((item) => overlaps(item.path, field.path))) continue;
-    if (options.holds(field) || keepsEdit(field)) record.push(field);
+    if (options.holds(field) || (keepsEdit(field) && !options.released(field.pack))) record.push(field);
     else if (get(current, field.path) !== undefined) {
       remove(current, field.path);
       removed.push(field.path.join("."));
@@ -216,7 +231,8 @@ function outageHolds(plan: Plan, provider: Provider, outage: boolean, gated: str
   const missing = new Set(plan.packs.filter((pack) => !pack.available).map((pack) => pack.name));
   const gatedOut = gatedPath(gated, provider);
   const routeOfKnownPack = (field: Field) => field.pack !== undefined && !missing.has(field.pack) && hedgeRoute(provider, field.path, field.value, field.pack);
-  return (field: Field) => outage && !gatedOut(field.path) && !routeOfKnownPack(field);
+  const released = quarantinedPack(plan);
+  return (field: Field) => outage && !gatedOut(field.path) && !routeOfKnownPack(field) && !released(field.pack);
 }
 
 /** Whether a path overlaps a config key of this provider that the gate dropped, so an outage does not keep it. */

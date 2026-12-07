@@ -4,8 +4,7 @@ import { hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { KnownMachine, MachineFile, MachineRole, Os, PackManifest, Profile, ProfileFile, SourceRef } from "../pack/types.ts";
 import { isEntryList } from "../pack/entries.ts";
-import { configEntryProblem, isModelRow } from "../pack/manifest.ts";
-import { sourceName } from "../pack/sources.ts";
+import { configEntryProblem, isModelRow, sourceName } from "../pack/manifest.ts";
 import { withoutCredentials } from "../credentials.ts";
 import { writePrivateFile } from "../files/private.ts";
 import { isKeptForBoxes } from "../hub/names.ts";
@@ -293,6 +292,7 @@ function checkProfile(file: Record<string, unknown>, path: string): ProfileFile 
   }
   for (const source of file.sources as SourceRef[]) {
     if (!sourceName.test(source.name)) fail(`source name ${JSON.stringify(source.name)} must be lowercase words joined by dashes`);
+    if (source.name === "engine") fail('source name "engine" is reserved for Hedge itself');
     if (source.repo.startsWith("-") || source.ref.startsWith("-")) fail(`source ${source.name}: repo and ref must not start with -`);
   }
   if (!isRecord(file.settings) || !Object.values(file.settings).every((value) => ["string", "number", "boolean"].includes(typeof value) || isEntryList(value))) fail("settings must map keys to text, numbers, true and false, or lists of entries with text fields");
@@ -321,6 +321,8 @@ export function checkMachine(file: Record<string, unknown>, path: string): Machi
   if (file.name !== undefined && !(typeof file.name === "string" && validHost(file.name))) fail("name must be this machine's SSH name");
   if (file.coder !== undefined && file.coder !== true) fail("coder must be true or left out");
   if (file.profileDir !== undefined && typeof file.profileDir !== "string") fail("profileDir must be a path");
+  const source = file.profileSource;
+  if (source !== undefined && !(isRecord(source) && typeof source.repoKey === "string" && source.repoKey !== "" && typeof source.branch === "string" && source.branch !== "")) fail("profileSource needs the repoKey and branch of your profile");
   if (file.devboxes !== undefined && !(Array.isArray(file.devboxes) && file.devboxes.every((host) => typeof host === "string"))) fail("devboxes must list SSH hosts");
   if (file.t3Environments !== undefined && !(isRecord(file.t3Environments) && Object.values(file.t3Environments).every((id) => typeof id === "string"))) fail("t3Environments must map SSH hosts to T3 environment ids");
   const setup = file.setup;

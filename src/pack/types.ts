@@ -44,6 +44,8 @@ export type Workflow = {
   risk?: string;
 };
 
+export type RuntimeMode = "full-access" | "auto" | "approval-required";
+
 /**
  * The payload of T3's scheduledTasks.upsert. The enclosing PackJob's id and
  * schedule are the task's: the Jobs adapter owns the task as hedge:<job id>
@@ -54,7 +56,7 @@ export type T3Task = {
   projectSetting: string;
   modelRole: string;
   workspaceStrategy: "worktree";
-  runtimeMode: "full-access" | "auto" | "approval-required";
+  runtimeMode: RuntimeMode;
   /** Set by resolve from the projectSetting's value; packs leave it out. */
   project?: string;
 };
@@ -188,6 +190,10 @@ export type PackHandler = Scope & { seam: HandlerSeam; path: string; /** The hed
 
 export type SourceRef = { name: string; repo: string; ref: string };
 
+export const trustClasses = ["engine", "default", "profile", "team", "third-party"] as const;
+export type TrustClass = (typeof trustClasses)[number];
+export type SourceOrigin = { trustClass: TrustClass; repoKey: string; commitSha: string };
+
 export type PackCode = {
   settingKey(handle: unknown): string;
   serviceId(handle: unknown): string;
@@ -201,9 +207,9 @@ export type PackCode = {
 
 export type LoadedPack = { manifest: PackManifest; dir: string; code?: PackCode };
 
-export type AvailableSource = { ref: SourceRef; dir: string; packs: LoadedPack[]; stale?: string };
+export type AvailableSource = { ref: SourceRef; dir: string; packs: LoadedPack[]; stale?: string; origin?: SourceOrigin };
 
-export type FetchedSource = AvailableSource | { ref: SourceRef; error: string };
+export type FetchedSource = AvailableSource | { ref: SourceRef; error: string; gated?: { repoKey: string }; todo?: true };
 
 export type ProfileFile = {
   schema: 1;
@@ -226,7 +232,9 @@ export type Profile = ProfileFile & { dir: string; aboutMe?: string };
 export type SetupProgress = { done: string[]; draft?: Partial<ProfileFile>; inferred?: Record<string, SettingValue> };
 
 /** coder: this machine is a Coder workspace. Saved once seen, because cron and services lack the Coder variables. name: this machine's SSH name, which the profile's hub names. */
-export type MachineFile = { schema: 1; role: MachineRole; os?: Os; name?: string; coder?: true; profileDir?: string; devboxes?: string[]; t3Environments?: Record<string, string>; setup?: SetupProgress };
+export type ProfileSource = { repoKey: string; branch: string };
+
+export type MachineFile = { schema: 1; role: MachineRole; os?: Os; name?: string; coder?: true; profileDir?: string; profileSource?: ProfileSource; devboxes?: string[]; t3Environments?: Record<string, string>; setup?: SetupProgress };
 
 export type KnownMachine = MachineFile & { os: Os };
 
@@ -237,7 +245,13 @@ export type { Action, DesiredFile };
 
 export type Owned<T> = T & { pack: string };
 
-export type ResolvedPack = { name: string; source: string; ref: string; available: boolean; reason?: string };
+export type ResolvedPack = { name: string; source: string; ref: string; available: boolean; reason?: string; origin?: SourceOrigin };
+
+export type GatedSource = { source: string; repoKey: string; reason: string };
+
+export type Quarantine = { packs: string[]; retiredPacks?: string[]; sources?: string[]; retired?: string[]; dirs: string[]; repoDirs?: string[]; keepDirs?: string[]; targets?: string[]; composite?: string[]; upstreams?: string[]; jobs: string[]; cronJobs?: string[]; taskJobs?: string[]; scripts: string[]; pruneOnly?: true };
+
+export type ThirdPartySource = { source: string; dir: string; origin: SourceOrigin; destination?: string; skillsOnly?: true };
 
 export type Plan = {
   machine: KnownMachine;
@@ -255,7 +269,7 @@ export type Plan = {
   ai: AiPlan;
   packs: ResolvedPack[];
   aliases?: Record<string, string>;
-  workflows: Array<{ id: string; pack: string; active: boolean; reason?: string; unset?: string }>;
+  workflows: Array<{ id: string; pack: string; active: boolean; reason?: string; unset?: string; needs?: string[]; adds?: Array<{ workflow: string; packs: string[] }> }>;
   files: DesiredFile[];
   config: Array<Owned<ConfigEntry>>;
   owners: Record<string, string>;
@@ -275,6 +289,14 @@ export type Plan = {
   ask: PackSetting[];
   dropped: Array<{ pack: string; item: string; reason: string; check?: string; shown?: true }>;
   repeatedHeadings?: Array<{ pack: string; guide: string; section: string; heading: string; owner: string }>;
+  gated?: GatedSource[];
+  unreachable?: Array<{ source: string; repoKey: string; destination?: string }>;
+  thirdPartySources?: ThirdPartySource[];
+  packSkills?: Record<string, string[]>;
+  packComposite?: Record<string, string[]>;
+  packUpstreams?: Record<string, string[]>;
+  unloaded?: Array<{ source: string; reason: string }>;
+  quarantine?: Quarantine;
 };
 
 export type Finding = { id: string; pack: string; say: string; repair?: "apply" | "human"; todo?: true };

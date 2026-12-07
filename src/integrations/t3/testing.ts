@@ -11,6 +11,7 @@ export type T3Fixture = {
   shell: ShellSnapshot;
   archived?: ShellSnapshot;
   turnItems?: Record<string, TurnItem[]>;
+  history?: Record<string, TurnItem[][]>;
   resolutions?: Resolution[];
   links?: LinkedEnvironment[];
   tools?: ToolHandler;
@@ -24,9 +25,11 @@ export type T3Stub = {
   origin: string;
   cliCalls(): Promise<string[]>;
   rpcTags: string[];
+  httpReads: string[];
   rpcCalls: { tag: string; payload: unknown }[];
   threads: LaunchedThread[];
   toolCalls: { name: string; args: Record<string, unknown> }[];
+  resolve(resolution: Resolution): void;
   stop(): Promise<void>;
 };
 
@@ -39,7 +42,9 @@ function isModelSelection(value: unknown) {
   return isText(instanceId) && isText(model) && Object.keys(rest).length === 0 && (options === undefined || (Array.isArray(options) && options.every(option)));
 }
 
-export type LaunchedThread = { id: string; title: string; prompt: string; modelSelection: unknown };
+const runtimeModes = ["approval-required", "auto-accept-edits", "auto", "full-access"];
+
+export type LaunchedThread = { id: string; title: string; prompt: string; modelSelection: unknown; runtimeMode: string };
 
 export const shellToken = "shell-token";
 export const mcpToken = "mcp-token";
@@ -56,15 +61,16 @@ case "$*" in
 esac
 `;
 
-export type Resolution = { thread: string; request: string; command: string | null };
+export type Resolution = { thread: string; request: string; command: string | null; answers?: Record<string, string | string[]>; resolvedAt?: string };
 
 export function writeT3EventStore(path: string, resolutions: Resolution[]) {
   const db = new Database(path);
-  db.run(`create table orchestration_events (sequence integer primary key autoincrement, aggregate_kind text not null, stream_id text not null,
+  db.run(`create table if not exists orchestration_events (sequence integer primary key autoincrement, aggregate_kind text not null, stream_id text not null,
     event_type text not null, command_id text, payload_json text not null)`);
-  for (const { thread, request, command } of resolutions) {
+  for (const { thread, request, command, answers = { "0": "yes" }, resolvedAt } of resolutions) {
     db.run("insert into orchestration_events (aggregate_kind, stream_id, event_type, command_id, payload_json) values ('thread', ?, 'runtime-request.updated', null, ?)", [thread, JSON.stringify({ id: request, status: "pending" })]);
-    db.run("insert into orchestration_events (aggregate_kind, stream_id, event_type, command_id, payload_json) values ('thread', ?, 'runtime-request.updated', ?, ?)", [thread, command, JSON.stringify({ id: request, status: "resolved", answers: { "0": "yes" } })]);
+    const resolved = { id: request, status: "resolved", ...(resolvedAt === undefined ? {} : { resolvedAt }), answers };
+    db.run("insert into orchestration_events (aggregate_kind, stream_id, event_type, command_id, payload_json) values ('thread', ?, 'runtime-request.updated', ?, ?)", [thread, command, JSON.stringify(resolved)]);
   }
   db.close();
   return path;
@@ -80,6 +86,7 @@ export async function startT3Stub(fixture: T3Fixture): Promise<T3Stub> {
   await mkdir(userdata, { recursive: true });
   if (fixture.resolutions) writeT3EventStore(join(userdata, "statev2.sqlite"), fixture.resolutions);
   const rpcTags: string[] = [];
+  const httpReads: string[] = [];
   const rpcCalls: T3Stub["rpcCalls"] = [];
   const toolCalls: T3Stub["toolCalls"] = [];
   const launchReceipts = new Map<string, unknown>();
@@ -99,8 +106,19 @@ export async function startT3Stub(fixture: T3Fixture): Promise<T3Stub> {
       if (url.pathname === "/.well-known/t3/environment" && fixture.environmentId) return Response.json({ environmentId: fixture.environmentId });
       const bounded = url.pathname.match(/^\/api\/orchestration\/threads\/([^/]+)\/bounded$/);
       if (bounded) {
-        const items = fixture.turnItems?.[decodeURIComponent(bounded[1]!)];
-        return items ? Response.json({ projection: { visibleTurnItems: items }, historyCursor: null, hasMoreHistory: false }) : new Response(null, { status: 404 });
+        httpReads.push(url.pathname);
+        const id = decodeURIComponent(bounded[1]!);
+        const items = fixture.turnItems?.[id];
+        const older = fixture.history?.[id] ?? [];
+        return items ? Response.json({ projection: { visibleTurnItems: items }, historyCursor: older.length ? `page-${older.length - 1}` : null, hasMoreHistory: older.length > 0 }) : new Response(null, { status: 404 });
+      }
+      const history = url.pathname.match(/^\/api\/orchestration\/threads\/([^/]+)\/history$/);
+      if (history) {
+        httpReads.push(`${url.pathname}${url.search}`);
+        const pages = fixture.history?.[decodeURIComponent(history[1]!)] ?? [];
+        const index = Number(url.searchParams.get("cursor")?.match(/^page-(\d+)$/)?.[1] ?? Number.NaN);
+        const page = pages[index];
+        return page ? Response.json({ items: page, hasMoreHistory: index > 0, nextCursor: index > 0 ? `page-${index - 1}` : null }) : new Response(null, { status: 400 });
       }
       return new Response(null, { status: 404 });
     },
@@ -111,12 +129,12 @@ export async function startT3Stub(fixture: T3Fixture): Promise<T3Stub> {
         rpcTags.push(message.tag);
         rpcCalls.push({ tag: message.tag, payload: message.payload });
         const receipt = message.tag === "orchestration.launchThread" ? launchReceipts.get(message.payload.commandId) : undefined;
-        const refused = message.tag === "orchestration.launchThread" && !isModelSelection(message.payload.modelSelection);
+        const refused = message.tag === "orchestration.launchThread" && (!isModelSelection(message.payload.modelSelection) || !runtimeModes.includes(message.payload.runtimeMode));
         const value = refused ? undefined : receipt ?? (message.tag === "orchestration.getArchivedShellSnapshot" ? fixture.archived ?? { projects: [], threads: [] }
           : message.tag === "peerLinks.list" ? { links: fixture.links ?? [] } : fixture.rpc?.(message.tag, message.payload));
         if (message.tag === "orchestration.launchThread" && value && !receipt) {
           launchReceipts.set(message.payload.commandId, value);
-          threads.push({ id: (value as { threadId: string }).threadId, title: message.payload.title, prompt: message.payload.initialMessage?.text, modelSelection: message.payload.modelSelection });
+          threads.push({ id: (value as { threadId: string }).threadId, title: message.payload.title, prompt: message.payload.initialMessage?.text, modelSelection: message.payload.modelSelection, runtimeMode: message.payload.runtimeMode });
         }
         if (fixture.loseAnswer?.(message.tag, message.payload)) return socket.close();
         void Promise.resolve(value).then((answer) => {
@@ -136,9 +154,11 @@ export async function startT3Stub(fixture: T3Fixture): Promise<T3Stub> {
     home,
     origin,
     rpcTags,
+    httpReads,
     rpcCalls,
     threads,
     toolCalls,
+    resolve: (resolution) => void writeT3EventStore(join(userdata, "statev2.sqlite"), [resolution]),
     cliCalls: async () => (await readFile(join(home, "cli.log"), "utf8").catch(() => "")).split("\n").filter(Boolean),
     async stop() {
       serverProcess.kill();

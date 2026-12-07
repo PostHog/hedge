@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { git, tempDirs } from "../testing/git.ts";
+import { serveSource, type ServeOptions } from "../testing/served-source.ts";
 import { inspectStaticSource, repoHash, type SourceFile } from "./source-policy.ts";
 import { diffSourceFiles, materializeVerifiedSource, quarantinedFetch, verifiedManifestPath, verifiedSourceDir, verifyMaterializedSource, type FetchClock, type QuarantinedSource, type QuarantineResult } from "./source-stage.ts";
 
@@ -12,29 +13,7 @@ const encode = (text: string) => new TextEncoder().encode(text);
 const sha = "a".repeat(40);
 const repoKey = "github:example/tools";
 
-type Served = { url: string; env: Record<string, string | undefined>; work: string };
-
-function served(files: Record<string, string | Uint8Array>, { executable = [] as string[], links = {} as Record<string, string>, gitlinks = [] as string[], objectFormat = "sha1", filters = true } = {}): Served {
-  const root = temp.make();
-  const work = join(root, "work");
-  mkdirSync(work);
-  git(work, "init", "-q", "-b", "main", `--object-format=${objectFormat}`);
-  git(work, "config", "core.compression", "0");
-  for (const [path, content] of Object.entries(files)) {
-    mkdirSync(dirname(join(work, path)), { recursive: true });
-    writeFileSync(join(work, path), content);
-  }
-  for (const path of executable) chmodSync(join(work, path), 0o755);
-  for (const [path, target] of Object.entries(links)) symlinkSync(target, join(work, path));
-  git(work, "add", "-A");
-  for (const path of gitlinks) git(work, "update-index", "--add", "--cacheinfo", `160000,${"1".repeat(objectFormat === "sha256" ? 64 : 40)},${path}`);
-  git(work, "commit", "-q", "-m", "source");
-  const user = "git";
-  git(root, "clone", "-q", "--bare", work, join(root, "github.com", user, "example/tools.git"));
-  const ssh = join(root, "ssh");
-  writeFileSync(ssh, `#!/bin/sh\ncase "$1" in *@github.com) ;; *) exit 255;; esac\ncd "${join(root, "github.com")}/\${1%@*}" || exit 128\nexec sh -c "git -c uploadpack.allowFilter=${filters} \${2#git-}"\n`, { mode: 0o755 });
-  return { url: `${user}@github.com:example/tools.git`, env: { PATH: process.env.PATH, HOME: root, GIT_SSH_COMMAND: ssh, GIT_SSH_VARIANT: "simple" }, work };
-}
+const served = (files: Record<string, string | Uint8Array>, options: ServeOptions = {}) => serveSource(temp.make(), files, options);
 
 function fetched(result: QuarantineResult): QuarantinedSource {
   if (result.outcome !== "fetched") throw new Error(`not fetched: ${JSON.stringify(result)}`);

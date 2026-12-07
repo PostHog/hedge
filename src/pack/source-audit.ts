@@ -23,7 +23,7 @@ export type AuditTextFile = { path: string; content: string };
 export type AuditChunkInput = { index: number; total: number; textFiles: AuditTextFile[]; imageFiles: AuditImage[] };
 export type AuditRequest = {
   repoKey: string; commitSha: string; capability: "content-only" | "executable"; fileInventory: string[]; capabilitySummary: string;
-  manifestTexts: AuditTextFile[]; chunks: AuditChunkInput[]; diffText?: string;
+  manifestTexts: AuditTextFile[]; chunks: AuditChunkInput[]; diffText?: string; fromCommitSha?: string;
 };
 export type AuditResult =
   | { outcome: AuditVerdict; findings: AuditFinding[]; summary: string; model: string; provider: AuditProvider; auditDigest: string; chunkVerdicts: AuditVerdict[] }
@@ -124,10 +124,10 @@ function distinctFindings(findings: AuditFinding[]) {
 }
 
 export function computeAuditDigest(input: {
-  repoKey: string; commitSha: string; capability: string; verdict: AuditVerdict; provider: AuditProvider; model: string; findings: AuditFinding[];
+  repoKey: string; commitSha: string; capability: string; verdict: AuditVerdict; provider: AuditProvider; model: string; findings: AuditFinding[]; fromCommitSha?: string;
 }) {
-  const { repoKey, commitSha, capability, verdict, provider, model } = input;
-  const body = canonicalJson({ repoKey, commitSha, capability, verdict, provider, model, findings: distinctFindings(input.findings) });
+  const { repoKey, commitSha, capability, verdict, provider, model, fromCommitSha } = input;
+  const body = canonicalJson({ repoKey, commitSha, capability, verdict, provider, model, findings: distinctFindings(input.findings), ...(fromCommitSha === undefined ? {} : { fromCommitSha }) });
   return createHash("sha256").update(body).digest("hex");
 }
 
@@ -543,6 +543,7 @@ function snapshotRequest(request: AuditRequest): AuditRequest {
       imageFiles: chunk.imageFiles.map((image) => ({ path: image.path, mimeType: image.mimeType, bytes: new Uint8Array(image.bytes) })),
     })),
     ...(request.diffText === undefined ? {} : { diffText: request.diffText }),
+    ...(request.fromCommitSha === undefined ? {} : { fromCommitSha: request.fromCommitSha }),
   };
 }
 
@@ -577,20 +578,23 @@ export async function auditSource(rawRequest: AuditRequest, options: AuditOption
   const outcome = maxVerdict(synthesis.top.verdict, ...every.map((report) => report.verdict));
   const summary = every.find((report) => report.verdict === outcome)!.summary;
   const findings = distinctFindings(every.flatMap((report) => report.findings));
-  const auditDigest = computeAuditDigest({ repoKey: request.repoKey, commitSha: request.commitSha, capability: request.capability, verdict: outcome, provider, model, findings });
+  const { repoKey, commitSha, capability, fromCommitSha } = request;
+  const auditDigest = computeAuditDigest({ repoKey, commitSha, capability, verdict: outcome, provider, model, findings, ...(fromCommitSha === undefined ? {} : { fromCommitSha }) });
   return { outcome, findings, summary, model, provider, auditDigest, chunkVerdicts: chunkReports.map((report) => report.verdict) };
 }
 
 const hidden = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g;
 const visible = (text: string) => text.replace(hidden, (character) => `\\u{${character.codePointAt(0)!.toString(16)}}`);
-const shown = (source: string, text: string) => escapeUntrusted(source, visible(text));
+export const showUntrusted = (source: string, text: string) => escapeUntrusted(source, visible(text));
+export const escapeUntrustedText = (text: string) => escapeText(visible(text));
+export const showUntrustedLines = (source: string, lines: string[]) => escapeUntrusted(source, lines.map(visible).join("\n"));
 
 export function formatUntrustedAuditReport(result: AuditResult) {
   const by = result.provider ? ` by ${result.provider} ${visible(result.model ?? "")}` : "";
-  if (result.outcome === "incomplete") return [`Audit: incomplete${by}`, shown("audit-error", result.reason)].join("\n");
+  if (result.outcome === "incomplete") return [`Audit: incomplete${by}`, showUntrusted("audit-error", result.reason)].join("\n");
   return [
     `Audit: ${result.outcome}${by}`, `Audit digest: ${result.auditDigest}`, `Chunk verdicts: ${result.chunkVerdicts.join(", ")}`,
-    shown("audit-summary", result.summary),
-    ...result.findings.map((finding) => `- ${finding.severity} ${finding.category}\n${shown("audit-finding", `${finding.path}:${finding.line} ${finding.summary}`)}`),
+    showUntrusted("audit-summary", result.summary),
+    ...result.findings.map((finding) => `- ${finding.severity} ${finding.category}\n${showUntrusted("audit-finding", `${finding.path}:${finding.line} ${finding.summary}`)}`),
   ].join("\n");
 }

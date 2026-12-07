@@ -125,11 +125,11 @@ export default {
       id: "mention-pager",
       name: "Page you for an urgent Slack mention",
       default: false,
-      requires: ["slack-thread", "page-owner"],
+      requires: ["slack-thread", "page-owner", "slack-bridge"],
       offUntilSet: ["slack.pagerTimeZone"],
       settings: [userId, pagerTimeZone, pagerFrom, pagerUntil, pagerIgnoredUsers, pagerIgnoredChannels, pagerGithubLogin, pagerGithubRepo],
       sentence: "When a person @-mentions you in Slack and you do not answer, Haiku reads the conversation at 5, 15, and 30 minutes, and when 2 of its 3 reads say it is urgent, you get a page through incident.io, at most once per channel in 3 hours and only on weekdays within your paging hours. Your answer in Slack withdraws the page.",
-      risk: "The conversations around your mentions go to Haiku. A wrong judgement can page you for nothing or miss an urgent mention. The pager only reads Slack and never writes to it.",
+      risk: "The conversations around your mentions go to Haiku. A wrong judgement can page you for nothing or miss an urgent mention. The pager reads Slack as you through the Slack bridge, private conversations included, and never writes to it. It needs the Slack bridge of the MCP gateway pack turned on and signed in as you, and stays off until it is.",
     });
     const pager = { flow: pagerFlow, timeZone: pagerTimeZone, from: pagerFrom, until: pagerUntil, ignoredUsers: pagerIgnoredUsers, ignoredChannels: pagerIgnoredChannels, githubLogin: pagerGithubLogin, githubRepo: pagerGithubRepo };
     const hub = { on: "hub", when: threads } as const;
@@ -151,7 +151,12 @@ export default {
     hedge.command("slack-trigger", {
       summary: "Set up or check your Slack app",
       subcommands: ["manifest", "setup", "pair", "check", "launch", "title"],
-      run: async (args, ctx) => (await import("./lib/command.ts")).slackTrigger(args, await commandDeps(ctx, userId, emoji, captureEmoji)),
+      run: async (args, ctx) => (await import("./lib/command.ts")).slackTrigger(args, { ...(await commandDeps(ctx, userId, emoji, captureEmoji)), sharedSource: args.length === 1 && args[0] === "check" ? ctx.get(sharedSource) : undefined }),
+    });
+    hedge.command("slack-reply", {
+      ...hub,
+      summary: "Post a reply in the Slack thread that started this T3 thread",
+      run: async (args, ctx) => (await import("./lib/reply-command.ts")).slackReply(args, { home: homedir(), stateDir: ctx.stateDir, stdin: ctx.stdin(), print: ctx.print }),
     });
     hedge.service({
       ...hub,

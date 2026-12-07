@@ -192,6 +192,42 @@ describe("resolve", () => {
     expect(result.dropped).toContainEqual({ pack: "pull-requests", item: "skill agent-skills:communication/writing-voice", reason: "its source is unreachable" });
   });
 
+  describe("a third-party source", () => {
+    const origin = { trustClass: "third-party" as const, repoKey: "github:example/tools", commitSha: "a".repeat(40) };
+    const outside = (source: AvailableSource): AvailableSource => ({ ...source, origin });
+
+    test("drops a skill of a held source apart from an unreachable one, and names who holds it", () => {
+      const result = plan({}, mac, [engine, { ref: agentSkills.ref, error: "nobody approved it", gated: { repoKey: "github:silthus/agent-skills" } }]);
+      expect(result.files.some((item) => item.target.endsWith("writing-voice"))).toBe(false);
+      expect(result.dropped).toContainEqual({ pack: "pull-requests", item: "skill agent-skills:communication/writing-voice", reason: "Hedge holds its source agent-skills until you approve it", shown: true });
+      expect(result.gated).toEqual([{ source: "agent-skills", repoKey: "github:silthus/agent-skills", reason: "nobody approved it" }]);
+    });
+
+    test("names the held sources a listed pack waits for, not an outage", () => {
+      const result = plan({ packs: ["tools"] }, mac, [engine, { ref: { name: "tools", repo: "example/tools", ref: "a".repeat(40) }, error: "nobody approved it", gated: { repoKey: origin.repoKey } }]);
+      expect(result.packs.find((pack) => pack.name === "tools")).toMatchObject({ available: false, reason: "not found; Hedge holds the sources tools until you approve them" });
+    });
+
+    test("writes only under its own folders and MCP keys, and drops every other target and config key", () => {
+      const tools = outside(validPack({ schema: 1, name: "tools", summary: "Tools.", files: [{ target: ".config/hedge/packs/tools/notes.md", path: "notes.md" }, { target: ".bashrc", path: "notes.md" }], config: [{ provider: "claude", key: "mcpServers.tools", value: { command: "tools" } }, { provider: "claude", key: "permissions.defaultMode", value: "plan" }] }));
+      writeFileSync(join(tools.dir, "packs/tools/notes.md"), "Notes.\n");
+      const result = plan({ packs: ["tools"] }, mac, [engine, tools]);
+      expect(result.files.map((item) => item.target)).toContain(".config/hedge/packs/tools/notes.md");
+      expect(result.files.map((item) => item.target)).not.toContain(".bashrc");
+      expect(result.config.map((entry) => `${entry.provider}:${entry.key}`)).toContain("claude:mcpServers.tools");
+      expect(result.owners["claude:permissions.defaultMode"]).toBe("base");
+      expect(result.dropped).toContainEqual({ pack: "tools", item: "file .bashrc", reason: "a third-party pack may not write there", shown: true });
+      expect(result.dropped).toContainEqual({ pack: "tools", item: "config claude:permissions.defaultMode", reason: "a third-party pack may not write there", shown: true });
+    });
+
+    test("runs no pack.ts", () => {
+      const tools = outside(validPack({ schema: 1, name: "tools", summary: "Tools." }));
+      const code = { settingKey: () => "", serviceId: () => "", workflowId: () => "", repairs: {}, commands: {} } as unknown as NonNullable<AvailableSource["packs"][number]["code"]>;
+      const result = plan({ packs: ["tools"] }, mac, [engine, { ...tools, packs: tools.packs.map((pack) => ({ ...pack, code })) }]);
+      expect(result.packs.find((pack) => pack.name === "tools")).toMatchObject({ available: false, reason: "a third-party pack runs no pack.ts", origin });
+    });
+  });
+
   describe("skills a linked skill requires", () => {
     function skillSource(name: string, skills: Record<string, string | undefined>): AvailableSource {
       const dir = temp.make(`${name}-`);
@@ -741,6 +777,65 @@ describe("resolve", () => {
     const states = (workflows: Record<string, boolean>) => plan({ packs: ["chain"], workflows }, mac, [engine, chain]).workflows.filter((state) => state.pack === "chain").map(({ id, active, reason }) => [id, active, reason]);
     expect(states({ bottom: false })).toEqual([["top", false, "needs workflow middle"], ["middle", false, "needs workflow bottom"], ["bottom", false, "turned off"], ["ping", true, undefined], ["pong", true, undefined]]);
     expect(states({ pong: false }).slice(3)).toEqual([["ping", false, "needs workflow pong"], ["pong", false, "turned off"]]);
+  });
+
+  test("names what a workflow needs only when the profile turned it on itself", () => {
+    const flow = (id: string, requires: string[]) => ({ id, name: id, sentence: `${id}.`, default: true, requires });
+    const chain = withPack({ schema: 1, name: "chain", summary: "Chain.", workflows: [flow("top", ["middle"]), flow("middle", [])] });
+    const needs = (workflows: Record<string, boolean>) => plan({ packs: ["chain"], workflows }, mac, [engine, chain]).workflows.find((state) => state.id === "top")?.needs;
+    expect(needs({ top: true, middle: false })).toEqual(["middle"]);
+    expect(needs({ middle: false })).toBeUndefined();
+  });
+
+  test("names the pack that has a required workflow while the profile leaves that pack out", () => {
+    const flow = (id: string, requires: string[]) => ({ id, name: id, sentence: `${id}.`, default: true, requires });
+    const top = withPack({ schema: 1, name: "top", summary: "Top.", workflows: [flow("pager", ["bridge"])] });
+    const bridge = withPack({ schema: 1, name: "bridge-pack", summary: "Bridge.", workflows: [flow("bridge", [])] });
+    const state = (packs: string[]) => plan({ packs, workflows: { pager: true } }, mac, [engine, top, bridge]).workflows.find((each) => each.id === "pager");
+    expect(state(["top"])).toMatchObject({ active: false, needs: ["bridge"], adds: [{ workflow: "bridge", packs: ["bridge-pack"] }] });
+    expect(state(["top", "bridge-pack"])?.adds).toBeUndefined();
+  });
+
+  test("names no pack to add while the profile lists the pack that has the required workflow, but that pack waits for another pack", () => {
+    const flow = (id: string, requires: string[]) => ({ id, name: id, sentence: `${id}.`, default: true, requires });
+    const top = withPack({ schema: 1, name: "top", summary: "Top.", workflows: [flow("pager", ["bridge"])] });
+    const bridge = withPack({ schema: 1, name: "bridge-pack", summary: "Bridge.", requires: ["gateway-pack"], workflows: [flow("bridge", [])] });
+    const resolved = plan({ packs: ["top", "bridge-pack"], workflows: { pager: true } }, mac, [engine, top, bridge]);
+    expect([resolved.packs.find((pack) => pack.name === "bridge-pack")?.available, resolved.workflows.find((each) => each.id === "pager")]).toMatchObject([false, { needs: ["bridge"] }]);
+    expect(resolved.workflows.find((each) => each.id === "pager")?.adds).toBeUndefined();
+  });
+
+  test("names every pack that has the required workflow when more than one does", () => {
+    const flow = (id: string, requires: string[]) => ({ id, name: id, sentence: `${id}.`, default: true, requires });
+    const top = withPack({ schema: 1, name: "top", summary: "Top.", workflows: [flow("pager", ["bridge"])] });
+    const first = withPack({ schema: 1, name: "bridge-a", summary: "A.", workflows: [flow("bridge", [])] });
+    const second = withPack({ schema: 1, name: "bridge-b", summary: "B.", workflows: [flow("bridge", [])] });
+    expect(plan({ packs: ["top"], workflows: { pager: true } }, mac, [engine, top, first, second]).workflows.find((each) => each.id === "pager")?.adds).toEqual([{ workflow: "bridge", packs: ["bridge-a", "bridge-b"] }]);
+  });
+
+  test("names no pack to add that declares a workflow the listed packs already have, since the two could not be listed together", () => {
+    const flow = (id: string, requires: string[]) => ({ id, name: id, sentence: `${id}.`, default: true, requires });
+    const top = withPack({ schema: 1, name: "top", summary: "Top.", workflows: [flow("pager", ["bridge"]), flow("status", [])] });
+    const first = withPack({ schema: 1, name: "bridge-a", summary: "A.", workflows: [flow("bridge", [])] });
+    const clashing = withPack({ schema: 1, name: "bridge-b", summary: "B.", workflows: [flow("bridge", []), flow("status", [])] });
+    expect(plan({ packs: ["top"], workflows: { pager: true } }, mac, [engine, top, first, clashing]).workflows.find((each) => each.id === "pager")?.adds).toEqual([{ workflow: "bridge", packs: ["bridge-a"] }]);
+  });
+
+  test("names no pack to add while a listed provider waits for a pack it requires, also when that provider clashes with another listed pack", () => {
+    const flow = (id: string, requires: string[]) => ({ id, name: id, sentence: `${id}.`, default: true, requires });
+    const top = withPack({ schema: 1, name: "top", summary: "Top.", workflows: [flow("pager", ["bridge"]), flow("status", [])] });
+    const first = withPack({ schema: 1, name: "bridge-a", summary: "A.", workflows: [flow("bridge", [])] });
+    const listed = withPack({ schema: 1, name: "bridge-b", summary: "B.", requires: ["absent"], workflows: [flow("bridge", []), flow("status", [])] });
+    expect(plan({ packs: ["top", "bridge-b"], workflows: { pager: true } }, mac, [engine, top, first, listed]).workflows.find((each) => each.id === "pager")?.adds).toBeUndefined();
+  });
+
+  test("names no pack to add that declares a workflow of a listed pack that waits for a pack it requires", () => {
+    const flow = (id: string, requires: string[]) => ({ id, name: id, sentence: `${id}.`, default: true, requires });
+    const top = withPack({ schema: 1, name: "top", summary: "Top.", workflows: [flow("pager", ["bridge"])] });
+    const waiting = withPack({ schema: 1, name: "status-pack", summary: "S.", requires: ["absent"], workflows: [flow("status", [])] });
+    const first = withPack({ schema: 1, name: "bridge-a", summary: "A.", workflows: [flow("bridge", [])] });
+    const clashing = withPack({ schema: 1, name: "bridge-b", summary: "B.", workflows: [flow("bridge", []), flow("status", [])] });
+    expect(plan({ packs: ["top", "status-pack"], workflows: { pager: true } }, mac, [engine, top, waiting, first, clashing]).workflows.find((each) => each.id === "pager")?.adds).toEqual([{ workflow: "bridge", packs: ["bridge-a"] }]);
   });
 
   test("a workflow that yields stays off while a workflow it yields to is on, and comes back when that one is off or needs a workflow that is off", () => {

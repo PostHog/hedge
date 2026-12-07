@@ -59,6 +59,7 @@
   "commands secret",
   "commands settings-snapshot",
   "commands shell-session",
+  "commands slack-reply",
   "commands slack-trigger",
   "commands ssh-tunnels",
   "commands thread",

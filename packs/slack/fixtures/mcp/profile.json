@@ -1,0 +1,11 @@
+{
+  "request": {
+    "tool": "slack_read_user_profile",
+    "args": {
+      "user_id": "U0SAM"
+    }
+  },
+  "status": 200,
+  "contentType": "text/event-stream",
+  "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"result\\\":\\\"User ID: U0SAM\\\\nUsername: sam\\\\nDisplay Name: Sam\\\\nReal Name: Sam Example\\\\nPronouns: \\\\nTitle: Payments Engineer\\\\nEmail: sam@example\\\\nOrganization Name: Example Co\\\\nPhone: \\\\nStatus:  \\\\nTimezone: Europe/Berlin\\\\nAdmin: No\\\\nOwner: No\\\\nBot: No\\\\nRestricted: No\\\\n\\\"}\"}],\"isError\":false},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+}

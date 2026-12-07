@@ -6,11 +6,11 @@ import { isKeptForBoxes, isNodeName } from "../../../src/hub/names.ts";
 import type { Secrets, Threads } from "../../../src/sdk/index.ts";
 import { launchHere, launchOnBox, launchOnNodes, spawnRun, titleWaitMs, type Launch, type LaunchRequest, type Run } from "./launch.ts";
 import { isReadOnlyUserGrant, scopesBeyondReading } from "../../../slack-router/scopes.ts";
-import { ackEmoji, capturingEmoji } from "./marker.ts";
+import { ackEmoji, capturedEmoji, capturingEmoji } from "./marker.ts";
 import { authTest, manifest, manifestLink, serve, slackApi, slackApiBase, slackApp, type Sleep } from "./slack.ts";
 import { Interrupted, secretReader, type ReadSecret, type SecretReader } from "./secret.ts";
 import { mentionPager, pagerSettingsProblem, type Page, type Pager, type PagerSettings } from "./pager.ts";
-import { followMinutes, handleTrigger, retryPending, syncFollowed, takeTurn, triggerOf, unownedFollows, type Capture, type Owner, type Share, type Shared, type TriggerDeps } from "./trigger.ts";
+import { followMinutes, handleTrigger, retryPending, syncFollowed, takeTurn, triggerOf, ownAppFollows, unownedFollows, type Capture, type Owner, type Share, type Shared, type TriggerDeps } from "./trigger.ts";
 import { sharedSourceMode } from "./source-mode.ts";
 import { sharedLink, sharedSecret } from "./shared-link.ts";
 import { pairAgain, pairWithRouter, PairingEnded, routerAddress, type Pairing, type PairingEvent, type Refusal } from "./router-client.ts";
@@ -19,7 +19,8 @@ import { tryLock } from "../../../src/lock.ts";
 import { bunScript } from "../../../src/runner/bun.ts";
 import { grantHint, readGatewayClient, type Fetch } from "../../mcp-gateway/lib/client.ts";
 import { openRoute } from "../../mcp-gateway/lib/route.ts";
-import { SearchFailure, type SlackMcp } from "./pager-search.ts";
+import { NoGatewayKey, type SlackMcp } from "./pager-search.ts";
+import type { OpenSlack } from "./thread-read.ts";
 
 
 type Env = Record<string, string | undefined>;
@@ -70,10 +71,10 @@ export function everyOn(sleep: Sleep): Every {
   };
 }
 
-export async function ownerOf(deps: Pick<SlackCommandDeps, "slackUserId" | "slackEmoji">, run: Run): Promise<Owner> {
+export async function ownerOf(deps: Pick<SlackCommandDeps, "slackUserId" | "slackEmoji">, run: Run, sharedOn = false): Promise<Owner> {
   const slackUserId = deps.slackUserId();
   if (!memberId.test(slackUserId)) throw new Error(`slack.userId is ${JSON.stringify(slackUserId)}, not a Slack member ID such as U012ABCDEF. Set it with hedge set slack.userId=<your member ID>.`);
-  const emoji = emojiName(deps.slackEmoji());
+  const emoji = emojiName(deps.slackEmoji(), "slack.emoji", sharedOn);
   const name = (await run(["git", "config", "--get", "user.name"])).stdout.trim();
   if (!name) throw new Error("Git has no user.name, which names your Slack app. Run hedge apply after gh auth login, so Hedge sets your Git identity.");
   return { name, slackUserId, emoji };
@@ -83,21 +84,22 @@ const reservedEmoji = new Map([
   [capturingEmoji, "shows on a message while it saves a capture"],
   [ackEmoji, "puts on a message when it starts a thread there"],
 ]);
+const reservedWhileShared = new Map([[capturedEmoji, "puts on a message when it saved a capture with slack.sharedSource on"]]);
 
-function notReserved(value: string, key: string): string {
+function notReserved(value: string, key: string, sharedOn = false): string {
   const name = value.trim().replace(/^:(.*):$/, "$1");
-  const reserved = reservedEmoji.get(name);
+  const reserved = reservedEmoji.get(name) ?? (sharedOn ? reservedWhileShared.get(name) : undefined);
   if (reserved) throw new Error(`${key} is ${name}, which Hedge ${reserved}, so it can't be a mark. Pick another emoji with hedge set ${key}=<name>.`);
   return name;
 }
 
-function emojiName(value: string, key = "slack.emoji"): string {
-  const name = notReserved(value, key);
+function emojiName(value: string, key: string, sharedOn = false): string {
+  const name = notReserved(value, key, sharedOn);
   if (!emojiNamePattern.test(name)) throw new Error(`${key} is ${JSON.stringify(value)}, not a Slack emoji name such as eye or +1. Set it with hedge set ${key}=<name>.`);
   return name;
 }
 
-const captureEmojiOf = (deps: SlackCommandDeps, capturing: boolean) => (capturing ? emojiName : notReserved)(deps.slackCaptureEmoji?.() ?? "brain", "slack.captureEmoji");
+const captureEmojiOf = (deps: SlackCommandDeps, capturing: boolean, sharedOn = false) => (capturing ? emojiName : notReserved)(deps.slackCaptureEmoji?.() ?? "brain", "slack.captureEmoji", sharedOn);
 
 const roomHere = (deps: SlackCommandDeps) => startRoom(deps.home, deps.env, deps.freeBytes ?? freeBytes);
 
@@ -117,7 +119,7 @@ export function launcher(deps: SlackCommandDeps, run: Run): Launch {
   return launchHere(deps.threads, roomHere(deps));
 }
 
-export async function slackTrigger(args: string[], deps: SlackCommandDeps): Promise<number> {
+export async function slackTrigger(args: string[], deps: SlackCommandDeps & { sharedSource?: unknown }): Promise<number> {
   const [mode = "", ...rest] = args;
   const agent = mode === "pair" && rest.length === 1 && rest[0] === "--agent";
   if ((rest.length && !agent) || !["manifest", "setup", "pair", "check", "launch", "title"].includes(mode)) return deps.print(usage), 2;
@@ -125,8 +127,9 @@ export async function slackTrigger(args: string[], deps: SlackCommandDeps): Prom
   if (mode === "launch") return launchFromStdin(deps);
   if (mode === "title") return titleFromStdin(deps);
   if (mode === "pair") return pairSharedApp(deps, agent);
-  if (mode === "check") captureEmojiOf(deps, !!captureHandler(deps.env, run));
-  const owner = await ownerOf(deps, run);
+  const sharedOn = deps.sharedSource === "on";
+  if (mode === "check") captureEmojiOf(deps, !!captureHandler(deps.env, run), sharedOn);
+  const owner = await ownerOf(deps, run, sharedOn);
   if (mode === "manifest") {
     deps.print(`Create the app: ${manifestLink(owner.name)}\n\n${JSON.stringify(manifest(owner.name), null, 2)}`);
     return 0;
@@ -159,24 +162,28 @@ function hedgePage(env: Env, run: Run): Page {
   };
 }
 
-async function slackMcpFor(deps: SlackCommandDeps, log: (line: string) => void, stop: AbortSignal): Promise<SlackMcp | undefined> {
-  const noKey = `this machine has no MCP gateway key. ${grantHint}`;
-  const client = () => readGatewayClient(deps.home, {}).catch(() => undefined);
-  if (!(await client())) return log(`mention pager: the mention search beside Socket Mode is off: ${noKey}`), undefined;
+function slackMcpFor(deps: SlackCommandDeps, stop: AbortSignal): SlackMcp {
   return async () => {
-    const reach = await client();
-    if (!reach) throw new SearchFailure(`The mention search cannot run: ${noKey}`);
+    const reach = await readGatewayClient(deps.home, {}).catch(() => undefined);
+    if (!reach) throw new NoGatewayKey(`This machine has no MCP gateway key. ${grantHint}`);
     return openRoute({ gateway: { url: reach.baseUrl.replace(/\/mcphub$/, ""), credential: reach.token }, fetch: deps.fetch ?? fetch, signal: stop }, "slack", "hedge-mention-pager");
   };
 }
 
-async function pagerFor(deps: SlackCommandDeps, trigger: TriggerDeps, run: Run, stop: AbortSignal): Promise<Pager | undefined> {
+function gatewaySlack(deps: SlackCommandDeps, stop: AbortSignal, client: string): OpenSlack {
+  return async () => {
+    const reach = await readGatewayClient(deps.home, {}).catch(() => undefined);
+    if (!reach) throw new Error(`this machine has no MCP gateway key. ${grantHint}`);
+    return openRoute({ gateway: { url: reach.baseUrl.replace(/\/mcphub$/, ""), credential: reach.token }, fetch: deps.fetch ?? fetch, signal: stop }, "slack", client);
+  };
+}
+
+function pagerFor(deps: SlackCommandDeps, trigger: TriggerDeps, run: Run, stop: AbortSignal): Pager | undefined {
   if (!deps.pager) return undefined;
   const problem = pagerSettingsProblem(deps.pager);
   if (problem) return trigger.log(`mention pager off: ${problem}`), undefined;
   trigger.log("mention pager on");
-  const slackMcp = await slackMcpFor(deps, trigger.log, stop);
-  return mentionPager({ ownerId: trigger.owner.slackUserId, settings: deps.pager, stateDir: deps.stateDir, home: deps.home, slack: trigger.slack, now: trigger.now, log: trigger.log, page: hedgePage(deps.env, run), ...(slackMcp ? { slackMcp } : {}) });
+  return mentionPager({ ownerId: trigger.owner.slackUserId, settings: deps.pager, stateDir: deps.stateDir, home: deps.home, slackMcp: slackMcpFor(deps, stop), now: trigger.now, log: trigger.log, page: hedgePage(deps.env, run) });
 }
 
 export async function listen(deps: SlackCommandDeps & { sharedSource: unknown }): Promise<void> {
@@ -185,25 +192,27 @@ export async function listen(deps: SlackCommandDeps & { sharedSource: unknown })
   const ownAppTriggers = mode !== "on";
   const handler = captureHandler(deps.env, run);
   const capture = handler?.capture;
-  const captureEmoji = captureEmojiOf(deps, !!capture);
-  const owner = { ...(await ownerOf(deps, run)), ...(capture ? { captureEmoji } : {}) };
+  const captureEmoji = captureEmojiOf(deps, !!capture, mode === "on");
+  const owner = { ...(await ownerOf(deps, run, mode === "on")), ...(capture ? { captureEmoji } : {}) };
   const now = deps.now ?? Date.now;
   const log = (line: string) => deps.print(`${new Date(now()).toISOString()} ${line}`);
   const saved = await deps.secrets.read(appSecret);
   const { appToken, userToken } = slackApp(saved);
   const replaced = new AbortController();
   const stop = deps.stop ? AbortSignal.any([deps.stop, replaced.signal]) : replaced.signal;
-  const trigger: TriggerDeps = { owner, now, log, slack: slackApi(userToken, deps.slackBase, deps.sleep), launch: launcher(deps, run), capture, share: handler?.share, statePath: triggerState(deps) };
-  if (!ownAppTriggers) log("slack.sharedSource is on: the shared Slack app starts your threads, and this app only feeds the mention pager");
+  const trigger: TriggerDeps = { owner, now, log, slack: slackApi(userToken, deps.slackBase, deps.sleep), launch: launcher(deps, run), capture, share: handler?.share, statePath: triggerState(deps), stop };
+  if (!ownAppTriggers) log("slack.sharedSource is on: the shared Slack app starts your threads, and this app no longer hears them, but still checks each mark and answers in Slack");
   const frozen = !ownAppTriggers && owner.captureEmoji ? unownedFollows(trigger.statePath) : [];
+  const ownApps = !ownAppTriggers && owner.captureEmoji ? ownAppFollows(trigger.statePath) : [];
+  if (ownApps.length) log(`${ownApps.length === 1 ? "1 saved thread was" : `${ownApps.length} saved threads were`} saved last by your own Slack app, so ${ownApps.length === 1 ? "it stops" : "they stop"} updating while slack.sharedSource is on, and ${ownApps.length === 1 ? "updates" : "update"} again with slack.sharedSource off: ${ownApps.join(", ")}`);
   if (frozen.length) log(`${frozen.length === 1 ? "1 saved thread was" : `${frozen.length} saved threads were`} saved before saved threads named their owner, so ${frozen.length === 1 ? "it stops" : "they stop"} updating: react with :${owner.captureEmoji}: on ${frozen.length === 1 ? "it" : "each"} again to resume ${frozen.length === 1 ? "it" : "them"}: ${frozen.join(", ")}`);
-  const pager = await pagerFor(deps, trigger, run, stop);
+  const pager = pagerFor(deps, trigger, run, stop);
   const active = new Set<Promise<void>>();
   const track = (work: Promise<void>, failed: (error: unknown) => void) => {
     const tracked = work.catch(failed).finally(() => active.delete(tracked));
     active.add(tracked);
   };
-  const shared = mode === "off" ? undefined : await sharedLink({ mode, secrets: deps.secrets, env: deps.env, stateDir: deps.stateDir, slackBase: deps.slackBase, sleep: deps.sleep, every: deps.every, trigger, track, stop });
+  const shared = mode === "off" ? undefined : await sharedLink({ mode, home: deps.home, secrets: deps.secrets, env: deps.env, stateDir: deps.stateDir, slackBase: deps.slackBase, sleep: deps.sleep, every: deps.every, trigger, track, stop, slackMcp: gatewaySlack(deps, stop, "hedge-slack-trigger") });
   let minutes = 0;
   const minute = async () => {
     if (stop.aborted) return;
@@ -228,7 +237,6 @@ export async function listen(deps: SlackCommandDeps & { sharedSource: unknown })
       onEvent: (event) => {
         const found = ownAppTriggers ? triggerOf(event, owner) : undefined;
         if (found) track(handleTrigger(found, trigger), (error) => log(`${found.channel}:${found.ts}: failed: ${error}`));
-        if (pager) track(pager.onEvent(event), (error) => log(`mention pager: ${error}`));
       },
     });
   } finally {

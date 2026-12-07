@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, relative } from "node:path";
-import { repoUrl } from "../pack/sources.ts";
+import { branchRef, repoUrl } from "../pack/sources.ts";
 import type { SourceRef } from "../pack/types.ts";
 
 export const gitEnv = {
@@ -28,7 +28,15 @@ export async function cachedCheckout(dir: string, ref: SourceRef) {
   mkdirSync(dir, { recursive: true });
   await spawnGit(dir, "init", "-q");
   await spawnGit(dir, "commit", "-q", "--allow-empty", "-m", "cached");
-  writeFileSync(join(dir, ".git", "hedge-source.json"), JSON.stringify({ repo: repoUrl(ref.repo), ref: ref.ref, commit: await spawnGit(dir, "rev-parse", "HEAD") }) + "\n");
+  const asked = branchRef(ref).ref;
+  writeFileSync(join(dir, ".git", "hedge-source.json"), JSON.stringify({ repo: repoUrl(ref.repo), ref: asked, commit: await spawnGit(dir, "rev-parse", "HEAD"), ...(asked.startsWith("refs/heads/") ? { fetchedRef: asked } : {}) }) + "\n");
+}
+
+export async function sealCheckout(dir: string) {
+  await spawnGit(dir, "add", "-A");
+  await spawnGit(dir, "commit", "-q", "--allow-empty", "-m", "sealed");
+  const receipt = JSON.parse(readFileSync(join(dir, ".git", "hedge-source.json"), "utf8")) as Record<string, unknown>;
+  writeFileSync(join(dir, ".git", "hedge-source.json"), JSON.stringify({ ...receipt, commit: await spawnGit(dir, "rev-parse", "HEAD") }) + "\n");
 }
 
 export async function spawnGit(dir: string, ...args: string[]) {
@@ -139,4 +147,11 @@ export function template(build: (dir: string) => unknown) {
     restore(entries, from, target);
     return target;
   };
+}
+
+export async function tracksAsProfile(profileDir: string, repo: string, branch = "main") {
+  await spawnGit(profileDir, "init", "-q", "-b", branch);
+  await spawnGit(profileDir, "remote", "add", "origin", repo);
+  await spawnGit(profileDir, "config", `branch.${branch}.remote`, "origin");
+  await spawnGit(profileDir, "config", `branch.${branch}.merge`, `refs/heads/${branch}`);
 }
