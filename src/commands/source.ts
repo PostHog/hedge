@@ -335,11 +335,10 @@ async function update(args: string[], ctx: SourceContext) {
   return inspectTarget(ctx, { repo: ref.repo, name: ref.name, ...(flags.values["--ref"] ? { ref: flags.values["--ref"] } : {}) }, json, previous);
 }
 
-const blockedCommit = (repoKey: string) => `The audit blocked ${repoKey} at this commit, and Hedge approves no blocked commit. Fix the source and pin a commit that passes the audit, or copy the packs you trust into your own profile.`;
+const blockedCommit = (repoKey: string) => `The audit blocked ${repoKey} at this commit, and Hedge approves no blocked commit. Fix the source and pin a commit that passes the audit.`;
 
 async function approver(ctx: SourceContext, inspection: Inspection, flags: Flags): Promise<Pick<ApprovalInput, "approvedBy" | "threadId" | "messageId"> | string> {
   const command = `hedge source approve ${flags.positional[0]} --ref ${inspection.commitSha} --name ${flags.values["--name"]}`;
-  if (inspection.verdict === "block") return `hedge source: ${blockedCommit(inspection.repoKey)}`;
   const thread = flags.values["--thread"] ?? ctx.env.T3CODE_THREAD_ID;
   if (!thread) return `To do: approval needs the person's answer on a T3 question card. Ask the question that hedge source inspect printed, then run ${command} --thread <thread id> on the machine that hosts the thread.`;
   const ask = { question: approvalQuestion(inspection), approve: approveOption, cancel: cancelOption, after: inspection.inspectedAt };
@@ -393,6 +392,7 @@ async function approve(args: string[], ctx: SourceContext) {
   const teamBranch = pinnedTeamBranch({ name, repo, ref: commitSha }, ctx.exempt);
   if (teamBranch) return ctx.fail(`hedge source: ${teamCommit(repo, teamBranch)}`), 1;
   const inspection = await readInspection(ctx.home, repoKey, commitSha);
+  if (inspection?.verdict === "block") return ctx.fail(`hedge source: ${blockedCommit(repoKey)}`), 1;
   const first = pinCheck(await readProfileSources(ctx), name, repoKey, inspection, repo, commitSha);
   if (first !== undefined || inspection === undefined) return ctx.fail(`hedge source: ${first}`), 1;
   const conflict = await packConflict(ctx, name, inspection.packs);

@@ -323,17 +323,14 @@ export function checkMachine(file: Record<string, unknown>, path: string): Machi
   if (file.profileDir !== undefined && typeof file.profileDir !== "string") fail("profileDir must be a path");
   const source = file.profileSource;
   const named = (value: unknown): value is string => typeof value === "string" && value !== "";
-  if (source !== undefined && !(isRecord(source) && named(source.repoKey) && named(source.branch) && (source.destination === undefined || named(source.destination)))) fail("profileSource needs the repoKey and branch of your profile");
+  if (source !== undefined && !(isRecord(source) && named(source.repoKey) && named(source.branch) && (source.destination === undefined || named(source.destination)))) fail("profileSource needs the repoKey and branch of your profile, and a fetch address when it names one");
   if (file.devboxes !== undefined && !(Array.isArray(file.devboxes) && file.devboxes.every((host) => typeof host === "string"))) fail("devboxes must list SSH hosts");
   if (file.t3Environments !== undefined && !(isRecord(file.t3Environments) && Object.values(file.t3Environments).every((id) => typeof id === "string"))) fail("t3Environments must map SSH hosts to T3 environment ids");
   const setup = file.setup;
   if (setup !== undefined && (!isRecord(setup) || !Array.isArray(setup.done) || !setup.done.every((step) => typeof step === "string") || (setup.draft !== undefined && !isRecord(setup.draft)))) {
     fail("setup needs a done list and an optional draft object");
   }
-  if (!isRecord(source) || named(source.destination)) return file as MachineFile;
-  const { profileSource: _older, ...rest } = file;
-  const repoKey = source.repoKey as string;
-  return (repoKey.startsWith("github:") || repoKey.startsWith("/") ? { ...rest, profileSource: { ...source, destination: repoKey } } : rest) as MachineFile;
+  return file as MachineFile;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

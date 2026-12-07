@@ -7,7 +7,6 @@ import { answerHubLedgerCall, appendRevoke } from "../pack/approval-ledger.ts";
 import { repoHash } from "../pack/source-policy.ts";
 import { startT3Stub, type T3Stub } from "../integrations/t3/testing.ts";
 import type { TurnItem } from "../integrations/t3/threads.ts";
-import type { Terminal } from "../setup/terminal.ts";
 import { repoRoot } from "../testing/cli.ts";
 import { git, isolateGit, spawnGit, tempDirs, tracksAsProfile } from "../testing/git.ts";
 import { serveSource, type Served } from "../testing/served-source.ts";
@@ -55,7 +54,7 @@ async function profileRepo(extra: Record<string, unknown> = {}) {
   return { dir, remote, pushed, sources: () => pushed().sources };
 }
 
-type Run = { interactive?: boolean; terminal?: Terminal; stdin?: string; capture?: CommandRunner };
+type Run = { stdin?: string; capture?: CommandRunner };
 
 async function machine(verdict: Verdict = "safe", files: Record<string, string> = toolsPack, profileExtra: Record<string, unknown> = {}) {
   const items: TurnItem[] = [];
@@ -74,8 +73,8 @@ async function machine(verdict: Verdict = "safe", files: Record<string, string> 
     const lines: string[] = [];
     let out = "";
     const code = await main(["source", ...args], {
-      home: t3.home, engineRoot: repoRoot, platform: "linux", env, print: (line) => lines.push(line), out: (text) => void (out += text), interactive: extra.interactive ?? false,
-      ...(extra.terminal ? { terminal: extra.terminal } : {}), ...(extra.stdin === undefined ? {} : { stdin: () => new Response(extra.stdin).body! }), ...(extra.capture ? { capture: extra.capture } : {}),
+      home: t3.home, engineRoot: repoRoot, platform: "linux", env, print: (line) => lines.push(line), out: (text) => void (out += text), interactive: false,
+      ...(extra.stdin === undefined ? {} : { stdin: () => new Response(extra.stdin).body! }), ...(extra.capture ? { capture: extra.capture } : {}),
     });
     return { code, output: lines.join("\n"), out };
   };
@@ -115,7 +114,6 @@ function pushCommit(served: Served, files: Record<string, string>, executable: s
   return git(served.work, "rev-parse", "HEAD");
 }
 
-const terminal = (typed: string): Terminal => ({ print: () => {}, ask: async () => typed });
 
 async function editProfile(dir: string, change: (file: Record<string, unknown>) => void) {
   const file = JSON.parse(readFileSync(join(dir, "hedge.json"), "utf8")) as Record<string, unknown>;
@@ -197,7 +195,6 @@ describe("hedge source", () => {
 
     const approve = ["approve", box.served.url, "--ref", sha, "--name", "tools"];
     expect(await box.hedge([...approve, "--thread", thread])).toMatchObject({ code: 1, output: expect.stringContaining("Hedge approves no blocked commit") });
-    expect(await box.hedge([...approve, "--allow-blocked"], { interactive: true, terminal: terminal(repoKey) })).toMatchObject({ code: 2, output: expect.stringContaining("unknown option --allow-blocked") });
     expect(box.ledger()).toEqual([]);
     expect(box.profile.sources()).toEqual([]);
   });

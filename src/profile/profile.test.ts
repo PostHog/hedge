@@ -526,19 +526,14 @@ describe("machine file", () => {
     await saveMachine(home, { schema: 1, role: "linux", profileSource: source });
     expect((await loadMachine(home))?.profileSource).toEqual(source);
     writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "linux", profileSource: { repoKey: "github:me/profile" } }));
-    expect(loadMachine(home)).rejects.toThrow("profileSource needs the repoKey and branch of your profile");
+    expect(loadMachine(home)).rejects.toThrow("profileSource needs the repoKey and branch of your profile, and a fetch address when it names one");
   });
 
-  test("reads an older record's GitHub or local profile as its fetch address, and forgets an older record of another host, whose key dropped .git", async () => {
+  test("reads an older record without a fetch address as it is", async () => {
     const home = temp.make("home-");
-    const older = (repoKey: string) => writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "linux", profileSource: { repoKey, branch: "main" } }));
     await saveMachine(home, { schema: 1, role: "linux" });
-    older("github:me/profile");
-    expect((await loadMachine(home))?.profileSource).toEqual({ repoKey: "github:me/profile", destination: "github:me/profile", branch: "main" });
-    older("/srv/git/mine");
-    expect((await loadMachine(home))?.profileSource).toEqual({ repoKey: "/srv/git/mine", destination: "/srv/git/mine", branch: "main" });
-    older("https://git.example/team/p");
-    expect(await loadMachine(home)).toEqual({ schema: 1, role: "linux" });
+    writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "linux", profileSource: { repoKey: "https://git.example/team/p", branch: "main" } }));
+    expect((await loadMachine(home))?.profileSource).toEqual({ repoKey: "https://git.example/team/p", branch: "main" });
   });
 
   test("round-trips setup progress and draft answers", async () => {

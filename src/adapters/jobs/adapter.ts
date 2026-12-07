@@ -287,6 +287,7 @@ async function reconcileLaunchd(jobs: Array<Owned<PackJob>>, scripts: Scripts, {
 }
 
 const running = ["active", "activating", "reloading"];
+const commandMissing = 127;
 type Systemd = { running: Set<string>; removeMoved(): Promise<void> };
 
 async function reconcileSystemd(jobs: Array<Owned<PackJob>>, scripts: Scripts, { home, dryRun, run, result, outage, gated, quarantinedIds, quarantinedServices }: Context, moving: Set<string>): Promise<Systemd> {
@@ -301,19 +302,13 @@ async function reconcileSystemd(jobs: Array<Owned<PackJob>>, scripts: Scripts, {
   const say = (job: { id: string; pack: string } | string, text: string, repair: Finding["repair"]) => result.findings.push(finding(job, text, repair));
   const fail = (job: { id: string; pack: string } | string, text: string) => failed(result, finding(job, text, "apply"));
   const foreign = (job: { id: string; pack: string } | string) => say(job, `Left ${unitTarget(typeof job === "string" ? job : job.id)} alone: Hedge did not write it, or it changed since. Move it away, then run hedge apply.`, "human");
-  const activeState = (id: string) => systemctl("show", "--property=ActiveState", unitName(id));
-  const isRunning = (shown: { stdout: string }) => running.some((state) => shown.stdout.includes(`ActiveState=${state}`));
   const unreachable = (output: { code: number; stderr?: string }) => (unreached(result, "service"), failed(result, { id: "jobs:systemd", pack: "engine", say: `Could not reach systemd's user manager (${reason(output)}), so services were not changed. Log in to this machine in a normal session, then run hedge apply.`, repair: "human" }), done);
   const linked = Boolean(await linkOnPath(home, jobsFolder));
   const copies = linked ? [] : (await readdir(inside(home, jobsFolder)).catch(() => [] as string[])).filter((name) => name.endsWith(".service")).map((name) => name.slice(0, -".service".length));
   const gone = copies.filter((id) => jobId.test(id) && !jobs.some((job) => job.id === id) && (!outage || gated.has(id)));
   for (const id of quarantinedIds) {
     if (!jobId.test(id) || gone.includes(id) || jobs.some((job) => job.id === id)) continue;
-    if ((await read(unitTarget(id))) !== undefined) gone.push(id);
-    else if (quarantinedServices.has(id)) {
-      const shown = await activeState(id);
-      if (shown.code !== 0 || isRunning(shown)) gone.push(id);
-    }
+    if (quarantinedServices.has(id) || (await read(unitTarget(id))) !== undefined) gone.push(id);
   }
   if (jobs.length && !systemdSafe(home)) return result.findings.push({ id: "jobs:systemd", pack: "engine", say: `Left services alone: systemd cannot run scripts from ${JSON.stringify(home)}, which holds a line break.`, repair: "human" }), done;
   const plans: Array<{ job: Owned<PackJob>; script: Write; content: string; current?: string; copy?: string; reload: boolean; restart: boolean; enable: boolean; pending: boolean; marked?: string }> = [];
@@ -363,9 +358,9 @@ async function reconcileSystemd(jobs: Array<Owned<PackJob>>, scripts: Scripts, {
     let removed = false;
     for (const id of ids) {
       const present = (await read(unitTarget(id))) !== undefined;
-      const stopped = present ? await systemctl("disable", "--now", unitName(id)) : await stopLoaded(id);
-      if (stopped.code !== 0) {
-        fail(id, `systemd did not stop the ${id} job (${reason(stopped)}), so Hedge left its unit as it is.`);
+      const problem = present ? notStopped(id, await systemctl("disable", "--now", unitName(id))) : await stopLoaded(id);
+      if (problem) {
+        failed(result, problem);
         continue;
       }
       if (present) {
@@ -379,9 +374,16 @@ async function reconcileSystemd(jobs: Array<Owned<PackJob>>, scripts: Scripts, {
     }
     return removed;
   };
-  const stopLoaded = async (id: string) => {
-    const shown = await activeState(id);
-    return shown.code === 0 && isRunning(shown) ? systemctl("stop", unitName(id)) : shown;
+  const notStopped = (id: string, output: { code: number; stderr?: string }) => (output.code === 0 ? undefined : finding(id, `systemd did not stop the ${id} job (${reason(output)}), so Hedge left its unit as it is.`, "apply"));
+  const stopLoaded = async (id: string): Promise<Finding | undefined> => {
+    const shown = await systemctl("show", "--property=ActiveState,FragmentPath", unitName(id));
+    if (shown.code === commandMissing) return undefined;
+    if (shown.code !== 0) return unreached(result, "service"), finding(id, `Could not reach systemd's user manager (${reason(shown)}), so Hedge cannot tell whether the ${id} job still runs, and keeps it. Log in to this machine in a normal session, then run hedge apply.`, "human");
+    const property = (name: string) => shown.stdout.match(new RegExp(`^${name}=(.*)$`, "m"))?.[1] ?? "";
+    if (![...running, "deactivating"].includes(property("ActiveState"))) return undefined;
+    const fragment = property("FragmentPath");
+    if (fragment && fragment !== inside(home, unitTarget(id))) return finding(id, `Left ${unitName(id)} running: systemd loads it from ${fragment}, which Hedge did not write. Stop it or move it away, then run hedge apply.`, "human");
+    return notStopped(id, await systemctl("stop", unitName(id)));
   };
   const reloadNow = async () => {
     const reloaded = await systemctl("daemon-reload");

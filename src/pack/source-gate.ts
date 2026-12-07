@@ -23,7 +23,7 @@ export function trustClassOf(ref: SourceRef, exempt: ExemptSources): Exclude<Tru
   if (exempt.defaults.some((known) => sameRepo(known.repo, ref.repo) && known.ref.toLowerCase() === ref.ref.toLowerCase())) return "default";
   if (isFullCommitSha(ref.ref)) return "third-party";
   const branch = branchOf(ref.ref);
-  if (exempt.profile && fetchDestination(ref.repo) === exempt.profile.destination && branch === exempt.profile.branch) return "profile";
+  if (exempt.profile?.destination && fetchDestination(ref.repo) === exempt.profile.destination && branch === exempt.profile.branch) return "profile";
   if (exempt.teams.some((team) => sameRepo(team.repo, ref.repo) && branchOf(team.ref) === branch)) return "team";
   return "third-party";
 }

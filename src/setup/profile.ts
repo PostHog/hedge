@@ -2,8 +2,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { copyFile, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { AiPlan, PackManifest, Profile, ProfileFile, ProfileSource, SettingValue } from "../pack/types.ts";
-import { fetchDestination, normalizeRepoKey } from "../pack/source-policy.ts";
 import { bothChanged, loadProfile, pullProfile, pushedBehind, pushedFirst, pushFailed, rebaseNonProfileChanges, saveAnswers, type GitRunner } from "../profile/profile.ts";
+import { profileSourceOf } from "../profile/profile-source.ts";
 import type { Machine } from "./commands.ts";
 import { defaultSources, engineRepo } from "./defaults.ts";
 import { profileFile } from "../legacy.ts";
@@ -283,7 +283,7 @@ async function makeProfile(context: ProfileContext) {
   const answered = await saveAnswers(dir, answers);
   await pushAnswers(machine, dir, target, answered || started.length > 0);
   terminal.print(`  ✓ Saved your answers in ${profileRepo}. Every machine of yours reads it.`);
-  await context.saved(dir, { repoKey: normalizeRepoKey(profileRepo), destination: fetchDestination(profileRepo), branch: target.remoteRef.replace(/^refs\/heads\//, "") });
+  await context.saved(dir, profileSourceOf(profileRepo, target.remoteRef.replace(/^refs\/heads\//, "")));
 }
 
 export async function saveSettings(machine: Machine, dir: string, settings: Record<string, SettingValue>) {

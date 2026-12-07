@@ -82,6 +82,7 @@ describe("trust classes", () => {
     expect(trustClassOf({ name: "team", repo: "https://git.example/team/t", ref: "main" }, hosted)).toBe("team");
     expect(trustClassOf({ name: "team", repo: "https://git.example/team/t.git", ref: "main" }, hosted)).toBe("third-party");
     expect(pinnedTeamBranch({ name: "team", repo: "https://git.example/team/t.git", ref: "a".repeat(40) }, hosted)).toBeUndefined();
+    expect(trustClassOf({ name: "mine", repo: "https://git.example/team/p", ref: "main" }, { ...hosted, profile: { repoKey: "https://git.example/team/p", branch: "main" } })).toBe("third-party");
   });
 });
 

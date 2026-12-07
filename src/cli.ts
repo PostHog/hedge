@@ -6,7 +6,7 @@ import { loadPacks } from "./pack/manifest.ts";
 import { branchRef, sourceCache, unpinnedSources, withoutUserinfo } from "./pack/sources.ts";
 import { gatedSource, trustClassOf, vouchFor, type ExemptSources, type SourceGate, type Vouch } from "./pack/source-gate.ts";
 import { normalizeRepoKey } from "./pack/source-policy.ts";
-import { gitValue, readProfileSource } from "./profile/profile-source.ts";
+import { anchoredProfileSource, gitValue } from "./profile/profile-source.ts";
 import { defaultSources } from "./setup/defaults.ts";
 import { teamSources } from "./setup/signins.ts";
 import { cannotTell } from "./pack/types.ts";
@@ -320,7 +320,7 @@ async function runRefresh(args: string[], options: CliOptions) {
     printReport({ ok: !result.blocked, actions: result.actions, findings: result.findings, humanLeft: [] }, "apply", options.print);
     return !result.blocked;
   };
-  const exempt = exemptSources((machine.profileDir === profileDir ? machine.profileSource : undefined) ?? (await readProfileSource(profileDir)));
+  const exempt = exemptSources(await anchoredProfileSource(machine.profileDir === profileDir ? machine.profileSource : undefined, profileDir));
   const branches = profile.sources.filter((ref) => trustClassOf(ref, exempt) !== "third-party" && trustClassOf(ref, exempt) !== "default").map(branchRef);
   return refresh({ home: options.home, cache: sourceCache(options.home), sources: branches, print: options.print, apply: applyFiles });
 }
@@ -657,7 +657,7 @@ async function machineProfile(options: CliOptions, profileFlag: string | undefin
   if (!given) throw new Error(noProfile("pass --profile <dir>"));
   const profileDir = hedgeProfile(options, given);
   const { profileSource: _saved, ...known } = thisMachine(saved, options.platform, options.env ?? {}, (options.hostname ?? hostname)());
-  const profileSource = (saved?.profileDir === profileDir ? saved.profileSource : undefined) ?? (await readProfileSource(profileDir));
+  const profileSource = await anchoredProfileSource(saved?.profileDir === profileDir ? saved.profileSource : undefined, profileDir);
   const machine: KnownMachine = { ...known, profileDir, ...(profileSource ? { profileSource } : {}) };
   if (mode.pull) await pullProfile(profileDir), refuseLinkedProfile(profileDir, options.platform);
   return { saved, profileDir, profileSource, machine, loaded: await loadProfile(profileDir) };

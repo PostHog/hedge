@@ -118,7 +118,7 @@ Before calling any model, Hedge builds a deterministic capability card from both
 
 ### Amendment, 2026-12-07: no approval for a blocked commit
 
-The first version let a person approve a `block` audit at an interactive terminal with `--allow-blocked` by typing the source's key. An agent can open a PTY and type that public key, so a `block` audit had a weaker gate than a `safe` one. Hedge now approves no blocked commit: `--allow-blocked` and the `tty-allow-blocked` approver are gone for new rows, and the hub's ledger append refuses them. The ledger still reads an older `tty-allow-blocked` row, so a ledger stays valid, but the row approves nothing and clears any earlier approval of that commit. A person who trusts a blocked source fixes it and pins a commit that passes, or copies its packs into their own profile. A machine on an older engine still honors an older row until it updates.
+The first version let a person approve a `block` audit at an interactive terminal with `--allow-blocked` by typing the source's key. An agent can open a PTY and type that public key, so a `block` audit had a weaker gate than a `safe` one. Hedge now approves no blocked commit: `--allow-blocked` and the `tty-allow-blocked` approver are gone for new rows, and the hub's ledger append refuses them. The ledger still reads an older `tty-allow-blocked` row, so a ledger stays valid, but the row approves nothing and clears any earlier approval of that commit. The way past a blocked audit is to fix the source and pin a commit that passes. A machine on an older engine still honors an older row until it updates.
 
 ## Complexity notes (kept choices)
 

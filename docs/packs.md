@@ -308,13 +308,13 @@ the hub again.
 | --- | --- | --- |
 | `safe` | The audit found nothing of concern. | Yes, on the question card. |
 | `caution` | The audit found something to read first. | Yes, on the question card. |
-| `block` | The audit found a serious risk. | Never. Fix the source and pin a commit that passes, or copy the packs you trust into your own profile. |
+| `block` | The audit found a serious risk. | Never. Fix the source and pin a commit that passes the audit. |
 | `refused` | The source broke a hard limit. | Never. |
 | `incomplete` | The audit did not finish, such as a timeout, bad output, an image it could not attach, or no isolated auditor. | Never. Inspect again once the cause is fixed. |
 
 Hedge approves no blocked commit. A prompt at a terminal cannot tell a
 person from an agent that runs one, so a blocked commit has no way past
-the audit. An older approval of a blocked commit no longer counts.
+the audit. An older terminal approval of a blocked commit no longer counts.
 
 ### Pins, updates, and removal
 
