@@ -546,7 +546,7 @@ function activeSettings(order: Candidate[], active: Set<string>, owners: OwnerSe
   const ownerKept = new Set(kept.filter((item) => !item.borrowed).map((item) => item.setting.key));
   const live = kept.filter((item) => !item.borrowed || ownerKept.has(item.setting.key) || !owners.declared.has(item.setting.key));
   const derivesValue = ({ setting }: (typeof live)[number]) => setting.fromContext !== undefined || setting.defaultByTimeZone !== undefined;
-  const weight = (item: (typeof live)[number]) => (!item.borrowed ? 1 : item.setting.default !== undefined ? 2 : derivesValue(item) ? 1 : 0);
+  const weight = (item: (typeof live)[number]) => (!item.borrowed || !ownerKept.has(item.setting.key) ? 1 : item.setting.default !== undefined ? 2 : derivesValue(item) ? 1 : 0);
   const winner = new Map<string, (typeof live)[number]>();
   for (const item of live) {
     const held = winner.get(item.setting.key);

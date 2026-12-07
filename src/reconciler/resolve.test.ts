@@ -845,9 +845,12 @@ describe("resolve", () => {
       for (const packs of [["lead", "renamed"], ["renamed", "lead"]]) expect([packs, plan({ packs }, mac, [engine, renamed, lead]).settings["old.value"]]).toEqual([packs, "team"]);
     });
 
-    test("keeps a borrowed setting that no owning pack declares", () => {
+    test("keeps a borrowed setting that no owning pack declares, and its last declaration between two borrowing packs", () => {
       const solo = withPack({ schema: 1, name: "solo", summary: "Solo.", settingPrefixes: ["absent"], settings: [{ key: "absent.value", question: "Which value?", type: "string", default: "kept" }] });
-      expect(plan({ packs: ["solo"] }, mac, [engine, solo]).settings["absent.value"]).toBe("kept");
+      const later = withPack({ schema: 1, name: "later", summary: "Later.", settingPrefixes: ["absent"], settings: [{ key: "absent.value", question: "Which value?", type: "string" }] });
+      expect(plan({ packs: ["solo"] }, mac, [engine, solo, later]).settings["absent.value"]).toBe("kept");
+      expect(plan({ packs: ["later", "solo"] }, mac, [engine, solo, later]).settings["absent.value"]).toBe("kept");
+      expect(plan({ packs: ["solo", "later"] }, mac, [engine, solo, later]).settings["absent.value"]).toBeUndefined();
     });
   });
 
