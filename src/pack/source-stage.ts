@@ -30,18 +30,16 @@ export function verifiedManifestPath(cacheRoot: string, repoKey: string, commitS
 
 const passedEnv = ["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "SSH_AUTH_SOCK", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR"];
 
-function quarantineEnv(base: Env, user: UserTransport) {
+function quarantineEnv(base: Env, credential: Credential | undefined) {
   const passed = Object.fromEntries(passedEnv.flatMap((name) => (base[name] === undefined ? [] : [[name, base[name]]])));
-  const variant = base.GIT_SSH_VARIANT || (!base.GIT_SSH_COMMAND && user.sshCommand ? user.sshVariant : undefined);
   return {
     ...promptlessGitEnv(passed),
-    ...(variant ? { GIT_SSH_VARIANT: variant } : {}),
-    ...(user.credential ? { HEDGE_SOURCE_USERNAME: user.credential.username, HEDGE_SOURCE_PASSWORD: user.credential.password } : {}),
+    ...(credential ? { HEDGE_SOURCE_USERNAME: credential.username, HEDGE_SOURCE_PASSWORD: credential.password } : {}),
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_ALLOW_PROTOCOL: "https:ssh",
     GIT_NO_LAZY_FETCH: "1",
-    GIT_SSH_COMMAND: base.GIT_SSH_COMMAND || user.sshCommand || "ssh -o BatchMode=yes",
+    GIT_SSH_COMMAND: base.GIT_SSH_COMMAND || "ssh -o BatchMode=yes",
   };
 }
 
@@ -382,29 +380,23 @@ async function fetchedBlobsOrRefusal(dir: string, ctx: RunContext, git: Git, url
   return problems.length ? { refused: problems } : { entries: listed.entries };
 }
 
-type UserTransport = { credential?: { username: string; password: string }; sshCommand?: string; sshVariant?: string };
+type Credential = { username: string; password: string };
 
 const replayCredential = `!f() { test "$1" = get && printf 'username=%s\\npassword=%s\\n' "$HEDGE_SOURCE_USERNAME" "$HEDGE_SOURCE_PASSWORD"; }; f`;
 
-const unlessStopped = (fallback: string) => (error: unknown) => {
-  if (error instanceof StoppedError) throw error;
-  return fallback;
-};
-
-async function userTransport(url: string, ctx: RunContext): Promise<UserTransport> {
+async function userCredential(url: string, ctx: RunContext): Promise<Credential | undefined> {
+  if (!url.startsWith("https://")) return undefined;
   const userCtx: RunContext = { ...ctx, env: { ...ctx.env, GIT_ASKPASS: "false" }, transportConfig: [] };
-  const userGit = async (args: string[], input?: string) => text((await runBounded(["git", ...args], userCtx, args[0]!, maxControlBytes, { input, cwd: "/" })).stdout);
-  if (!url.startsWith("https://")) {
-    const globalValue = async (key: string) => (await userGit(["config", "--global", "--includes", "--default", "", "--get", key])).trim() || undefined;
-    return { sshCommand: await globalValue("core.sshCommand"), sshVariant: await globalValue("ssh.variant") };
-  }
-  const answer = await userGit(["credential", "fill"], `url=${url}\n\n`).catch(unlessStopped(""));
+  const answer = await runBounded(["git", "credential", "fill"], userCtx, "credential", maxControlBytes, { input: `url=${url}\n\n`, cwd: "/" }).then(({ stdout }) => text(stdout), (error: unknown) => {
+    if (error instanceof StoppedError) throw error;
+    return "";
+  });
   const filled = new Map(answer.split("\n").flatMap((line) => {
     const at = line.indexOf("=");
     return at > 0 ? [[line.slice(0, at), line.slice(at + 1)] as const] : [];
   }));
   const password = filled.get("password");
-  return password === undefined ? {} : { credential: { username: filled.get("username") ?? "", password } };
+  return password === undefined ? undefined : { username: filled.get("username") ?? "", password };
 }
 
 export async function quarantinedFetch(repo: string, ref: string | undefined, tempRoot: string, options: FetchOptions = {}): Promise<QuarantineResult> {
@@ -422,8 +414,8 @@ export async function quarantinedFetch(repo: string, ref: string | undefined, te
     await chmod(quarantine, 0o700);
     const base = options.env ?? Bun.env;
     const timing = { timeoutMs: options.timeoutMs ?? 120_000, clock: options.clock ?? realClock, onInterrupt };
-    const user = await userTransport(remote.url, { ...timing, env: promptlessGitEnv(base), transportConfig: [] });
-    const ctx: RunContext = { ...timing, env: quarantineEnv(base, user), transportConfig: user.credential ? ["-c", `credential.${remote.url}.helper=${replayCredential}`] : [], ...(user.credential ? { credentialFor: remote.url } : {}) };
+    const credential = await userCredential(remote.url, { ...timing, env: promptlessGitEnv(base), transportConfig: [] });
+    const ctx: RunContext = { ...timing, env: quarantineEnv(base, credential), transportConfig: credential ? ["-c", `credential.${remote.url}.helper=${replayCredential}`] : [], ...(credential ? { credentialFor: remote.url } : {}) };
     await mkdir(join(quarantine, "resolve.git"), { mode: 0o700 });
     await mkdir(join(quarantine, "source.git"), { mode: 0o700 });
     await quarantinedGit(join(quarantine, "resolve.git"), ctx)(["init", "-q", "--bare"], maxControlBytes);

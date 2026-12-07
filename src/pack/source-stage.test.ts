@@ -65,23 +65,12 @@ describe("quarantined fetch", () => {
     expect(existsSync(quarantine)).toBe(false);
   });
 
-  test("with no SSH command in the environment or the user's git config, the fetch uses batch-mode ssh", async () => {
+  test("an empty SSH command falls back to batch-mode ssh, since the quarantine reads no git config", async () => {
     const source = served({ "skills/jot/SKILL.md": "x\n" });
     const bin = temp.make();
     writeFileSync(join(bin, "ssh"), `#!/bin/sh\n[ "$1 $2" = "-o BatchMode=yes" ] || exit 255\nshift 2\nexec ${source.env.GIT_SSH_COMMAND} "$@"\n`, { mode: 0o755 });
     const env = { ...source.env, PATH: `${bin}:${process.env.PATH}`, GIT_SSH_COMMAND: "" };
     expect(fetched(await quarantinedFetch(source.url, undefined, temp.make(), { env })).commitSha).toBe(git(source.work, "rev-parse", "HEAD"));
-  });
-
-  test("the SSH command from the user's own git config reaches the fetch, and the rest of that config does not", async () => {
-    const source = served({ "skills/jot/SKILL.md": "x\n" });
-    const head = git(source.work, "rev-parse", "HEAD");
-    git(source.work, "commit", "-q", "--allow-empty", "-m", "decoy");
-    git(source.work, "clone", "-q", "--bare", source.work, join(source.work, "../github.com/git/example/decoy.git"));
-    const decoy = source.url.replace("tools", "decoy");
-    writeFileSync(join(source.env.HOME!, ".gitconfig"), `[core]\n\tsshCommand = ${source.env.GIT_SSH_COMMAND}\n[url "${decoy}"]\n\tinsteadOf = ${source.url}\n`);
-    const env = { ...source.env, GIT_SSH_COMMAND: undefined };
-    expect(fetched(await quarantinedFetch(source.url, undefined, temp.make(), { env })).commitSha).toBe(head);
   });
 
   function credentialHome(helperBody: string, config = "") {
@@ -180,22 +169,6 @@ console.log(JSON.stringify(await quarantinedFetch("example/tools", ${JSON.string
     expect(await quarantinedFetch("example/tools", sha, temp.make(), { env: home.env })).toEqual({ outcome: "failed", error: "git fetch failed: fatal: stopped by the test" });
   });
 
-  test("an SSH source fails when git cannot read the user's git config, instead of falling back to plain ssh", async () => {
-    const source = served({ "skills/jot/SKILL.md": "x\n" });
-    writeFileSync(join(source.env.HOME!, "broken"), "[broken\n");
-    writeFileSync(join(source.env.HOME!, ".gitconfig"), `[include]\n\tpath = ${join(source.env.HOME!, "broken")}\n`);
-    expect(await quarantinedFetch(source.url, undefined, temp.make(), { env: { ...source.env, GIT_SSH_COMMAND: undefined } })).toMatchObject({ outcome: "failed", error: expect.stringContaining("git config failed") });
-  });
-
-  test("the user's SSH variant only goes with the user's own SSH command", async () => {
-    const source = served({ "skills/jot/SKILL.md": "x\n" });
-    writeFileSync(join(source.env.HOME!, ".gitconfig"), "[ssh]\n\tvariant = plink\n");
-    const bin = temp.make();
-    writeFileSync(join(bin, "ssh"), `#!/bin/sh\ncase " $* " in *" -p 2222 "*) ;; *) exit 255 ;; esac\nfor arg do host=$command; command=$arg; done\nexec "${source.env.GIT_SSH_COMMAND}" "$host" "$(printf '%s' "$command" | sed "s#'/#'#")"\n`, { mode: 0o755 });
-    const env = { ...source.env, PATH: `${bin}:${process.env.PATH}`, GIT_SSH_COMMAND: undefined, GIT_SSH_VARIANT: undefined };
-    expect(fetched(await quarantinedFetch(source.url.replace(/^(.*)@github\.com:/, "ssh://$1@github.com:2222/"), undefined, temp.make(), { env })).commitSha).toBe(git(source.work, "rev-parse", "HEAD"));
-  });
-
   test("a credential helper that hangs is stopped with its process group at the timeout, and the fetch fails", async () => {
     const root = temp.make();
     const ready = join(root, "ready");
@@ -213,15 +186,6 @@ console.log(JSON.stringify(await quarantinedFetch("example/tools", ${JSON.string
     expect(await pending).toMatchObject({ outcome: "failed", error: expect.stringContaining("git credential timed out after 12 seconds") });
     expect(await alive.exited).toBe(0);
     expect(readdirSync(quarantine)).toEqual([]);
-  });
-
-  test("the SSH variant from the user's own git config goes with their SSH command", async () => {
-    const source = served({ "skills/jot/SKILL.md": "x\n" });
-    const openSsh = join(temp.make(), "openssh-wrapper");
-    writeFileSync(openSsh, `#!/bin/sh\n[ "$1 $2" = "-o SendEnv=GIT_PROTOCOL" ] || exit 255\nshift 2\nexec "${source.env.GIT_SSH_COMMAND}" "$@"\n`, { mode: 0o755 });
-    writeFileSync(join(source.env.HOME!, ".gitconfig"), `[core]\n\tsshCommand = ${openSsh}\n[ssh]\n\tvariant = ssh\n`);
-    const env = { ...source.env, GIT_SSH_COMMAND: undefined, GIT_SSH_VARIANT: undefined };
-    expect(fetched(await quarantinedFetch(source.url, undefined, temp.make(), { env })).commitSha).toBe(git(source.work, "rev-parse", "HEAD"));
   });
 
   test("a long SSH error keeps git's final lines", async () => {
