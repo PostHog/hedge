@@ -1,0 +1,183 @@
+import { gateOverride, isMergeCard, keptOpenSince, live, mergeCardChoice, mergeCardCondition, mergeCardQuestion, namesId, prRef, sameThread, type DecisionState, type Env, type LedgerEvent, type PrRef } from "./decision-ledger.ts";
+import { isTextList, latestGateResult, type GateResult } from "./proof.ts";
+import { grantFor, grantOf, noGrant, threadMode, type Mode, type ReadThreads, type ResolvedMode } from "./mode.ts";
+import { normalized } from "./proof-answers.ts";
+import { answeredCap } from "../../base/lib/t3/index.ts";
+
+export type Pull = { head: string; base: string; defaultBranch: string; open: boolean; author?: string; labels?: string[]; branch?: string };
+export type Grants = { own?: Mode; granted?: Mode; repository: ResolvedMode };
+export type GateIO = {
+  pull: (repository: string, pr: number) => Promise<Pull | undefined>;
+  pullFor: (repository: string, branch: string) => Promise<number | undefined>;
+  isIssue: (repository: string, number: number) => Promise<boolean>;
+  ledger: () => Promise<LedgerEvent[]>;
+  mode?: (repository: string, events: LedgerEvent[]) => Promise<Mode>;
+  grants?: (repository: string, events: LedgerEvent[]) => Promise<Grants>;
+  login?: () => Promise<string | undefined>;
+  thread?: string;
+};
+
+export type Layer = { repository: string; pr: number; head: string };
+export type HeldLayer = { layer: Layer; gaps: string[] };
+type StackTop = { repository: string; pr: number; via: string };
+const stackDepth = 12;
+
+export async function layersOf(target: StackTop, io: GateIO): Promise<Layer[]> {
+  const layers: Layer[] = [];
+  const seen = new Set<number>();
+  let pr: number | undefined = target.pr;
+  while (pr !== undefined) {
+    if (seen.has(pr)) throw new Error(`the stack below ${target.repository}#${target.pr} loops back to #${pr}`);
+    if (seen.size === stackDepth) throw new Error(`the stack below ${target.repository}#${target.pr} is deeper than ${stackDepth} PRs`);
+    seen.add(pr);
+    const pull = await io.pull(target.repository, pr);
+    if (!pull) {
+      if (seen.size === 1 && target.via.includes("comment") && await io.isIssue(target.repository, pr)) return [];
+      throw new Error(`cannot read ${target.repository}#${pr} on GitHub`);
+    }
+    if (pull.open) layers.push({ repository: target.repository, pr, head: pull.head });
+    pr = pull.base === pull.defaultBranch ? undefined : await io.pullFor(target.repository, pull.base);
+  }
+  return layers;
+}
+
+const sameRepo = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+export function sharedResults(events: LedgerEvent[], layer: Layer): GateResult[] {
+  return events.flatMap((event) => event.type === "gate" && sameRepo(event.repository, layer.repository) && event.pr === layer.pr && event.commit === layer.head
+    ? [{ passed: event.passed, at: Date.parse(event.at), ...event.onEnd === true ? { onEnd: true as const } : {}, ...isTextList(event.agentGaps) ? { agentGaps: event.agentGaps } : {}, ...isTextList(event.seenGaps) ? { seenGaps: event.seenGaps } : {} }] : []);
+}
+
+export function latestPassed(results: GateResult[], decidesAllNow: boolean) {
+  const latest = latestGateResult(results);
+  return latest?.passed === true && (!latest.onEnd || decidesAllNow);
+}
+
+const namesLayer = (decision: DecisionState, layer: Layer) => decision.scope.prs.some((ref) => sameRepo(ref.replace(/#\d+$/, ""), layer.repository) && ref.endsWith(`#${layer.pr}`));
+const usersMergeAt = (decision: DecisionState, layer: Layer) => live(decision) && decision.class === "merge" && decision.mark === "👤" && namesLayer(decision, layer);
+const overrideAt = (decision: DecisionState, layer: Layer) => usersMergeAt(decision, layer) && decision.scope.kinds?.includes(gateOverride) === true && decision.scope.condition?.startsWith(`${layer.head}:`) === true;
+const chosen = (answer: string) => normalized(answer.replace(/^\d{4}-\d{2}-\d{2}\s+/, ""));
+const choseMerge = (decision: DecisionState, layer: Layer) => isMergeCard(decision.question, layer, layer.head) && [mergeCardChoice, `${mergeCardChoice} (Recommended)`].map(normalized).includes(chosen(decision.answer));
+const askedIn = (decision: DecisionState, thread: string | undefined) => thread === undefined || sameThread(decision.where.thread, thread);
+const mergeCardAt = (decision: DecisionState, layer: Layer) => usersMergeAt(decision, layer) && decision.scope.condition === mergeCardCondition(layer.head) && choseMerge(decision, layer);
+const mergeWordAt = (decision: DecisionState, layer: Layer, thread: string | undefined) => overrideAt(decision, layer) || (mergeCardAt(decision, layer) && askedIn(decision, thread));
+
+export function overrideIn(decisions: DecisionState[], layer: Layer): boolean {
+  return decisions.some((decision) => overrideAt(decision, layer));
+}
+
+export const agentGap = (decision: DecisionState) => live(decision) && decision.mark === "🤖" && decision.class === "proof-gap" && decision.effect !== "keep-owed";
+export const inRepository = (decision: DecisionState, repository: string) => decision.scope.prs.some((ref) => sameRepo(prRef(ref).repository, repository));
+
+function agentGapsAt(results: GateResult[], decisions: DecisionState[], layer: Layer): string[] {
+  const latest = latestGateResult(results);
+  const counted = latest?.passed && latest.agentGaps ? latest : undefined;
+  const unseen = decisions.filter((decision) => agentGap(decision) && namesLayer(decision, layer) && !counted?.seenGaps?.includes(decision.id));
+  return [...new Set([...counted?.agentGaps ?? [], ...unseen.map((decision) => decision.id)])];
+}
+
+const kindsOf = (decisions: DecisionState[], id: string) => decisions.find((decision) => decision.id === id)?.scope.kinds ?? [];
+export const heldName = (decisions: DecisionState[], id: string) => kindsOf(decisions, id).length ? `${id} for ${kindsOf(decisions, id).join("/")}` : id;
+export const cardNames = (decisions: DecisionState[], id: string, question: string) => namesId(question, heldName(decisions, id));
+
+export const heldGaps = (results: GateResult[], decisions: DecisionState[], layer: Layer, thread: string | undefined) => decisions.some((decision) => overrideAt(decision, layer)) ? []
+  : agentGapsAt(results, decisions, layer).filter((id) => !decisions.some((decision) => mergeWordAt(decision, layer, thread) && cardNames(decisions, id, decision.question)));
+
+const heldSince = (decision: DecisionState, layer: Layer) => namesLayer(decision, layer) ? keptOpenSince(decision) : undefined;
+export const isDream = (pull: Pull) => /^(?:dream|deep)\//.test(pull.branch ?? "") || (pull.labels ?? []).some((label) => /^(?:dream|deep-dream)$/i.test(label));
+
+const latestHold = (decisions: DecisionState[], layer: Layer) =>
+  decisions.flatMap((decision) => { const since = heldSince(decision, layer); return since === undefined ? [] : [{ id: decision.id, since }]; }).sort((a, b) => a.since - b.since).at(-1);
+
+export function keptOpen(decisions: DecisionState[], layer: Layer, thread: string | undefined) {
+  const hold = latestHold(decisions, layer);
+  return hold && !decisions.some((decision) => mergeCardAt(decision, layer) && askedIn(decision, thread) && Date.parse(decision.at) > hold.since) ? hold.id : undefined;
+}
+
+export type DirectNeed =
+  | { card: false }
+  | { card: true; why: "unread-hold"; hold: string }
+  | { card: true; why: "kept"; hold: string }
+  | { card: true; why: "dream" }
+  | { card: true; why: "word"; mode: Mode; grants: Grants };
+
+export async function directNeed(layer: Layer, pull: Pull, io: GateIO, events: LedgerEvent[], decisions: DecisionState[]): Promise<DirectNeed> {
+  const hold = latestHold(decisions, layer);
+  if (decisions.some((decision) => mergeCardAt(decision, layer) && askedIn(decision, io.thread) && Date.parse(decision.at) > (hold?.since ?? -Infinity))) return { card: false };
+  if (hold?.since === Infinity) return { card: true, why: "unread-hold", hold: hold.id };
+  if (hold) return { card: true, why: "kept", hold: hold.id };
+  const grants = await io.grants?.(layer.repository, events) ?? { repository: noGrant };
+  if (grants.own === "full") return { card: false };
+  if (isDream(pull)) return { card: true, why: "dream" };
+  if (grants.granted === "full") return { card: false };
+  const mode = grants.granted ?? grants.repository.mode;
+  const ownTooling = grants.repository.mode === "full" && grants.repository.repo !== undefined && grants.repository.repo !== "*" && mode !== "supervised";
+  const login = ownTooling ? await io.login?.() : undefined;
+  if (login && pull.author?.toLowerCase() === login.toLowerCase()) return { card: false };
+  return { card: true, why: "word", mode, grants };
+}
+
+export const gateCommand = ({ repository, pr, head }: Layer) => `hedge proof gate --repo ${repository} --pr ${pr} --commit ${head}`;
+export const fits = (question: string) => question.length <= answeredCap;
+
+export type CardLayers = { top: Layer; gaps: string[]; lower: HeldLayer[]; ungated: Layer[] };
+
+export async function cardLayers(ref: PrRef, io: GateIO, events: LedgerEvent[], decisions: DecisionState[], skips: (repository: string) => boolean): Promise<CardLayers> {
+  const layers = await layersOf({ ...ref, via: "merge card" }, io);
+  const top = layers.find((layer) => layer.pr === ref.pr)!;
+  const ungated: Layer[] = [];
+  const lower: HeldLayer[] = [];
+  let gaps: string[] = [];
+  for (const layer of layers) {
+    const results = sharedResults(events, layer);
+    const mode = io.mode ? await io.mode(layer.repository, events) : "supervised";
+    const skipped = skips(layer.repository);
+    if (!skipped && !overrideIn(decisions, layer) && !latestPassed(results, mode !== "supervised")) ungated.push(layer);
+    const scans = !skipped || decisions.some((decision) => agentGap(decision) && inRepository(decision, layer.repository));
+    const held = mode === "full" || !scans ? [] : heldGaps(results, decisions, layer, io.thread);
+    if (layer.pr === top.pr) gaps = held;
+    else if (held.length) lower.push({ layer, gaps: held });
+  }
+  return { top, gaps, lower, ungated };
+}
+
+export const exactQuestion = (decisions: DecisionState[], { layer, gaps }: HeldLayer) => mergeCardQuestion(layer, layer.head, gaps.map((id) => heldName(decisions, id)));
+
+export const tooLongLayer = (decisions: DecisionState[], { top, gaps, lower }: CardLayers, thread: string | undefined) =>
+  [{ layer: top, gaps }, ...lower.filter((held) => !keptOpen(decisions, held.layer, thread))].find((held) => !fits(exactQuestion(decisions, held)));
+
+export function githubGateIO(env: Env, threads: ReadThreads, api: (path: string) => Promise<unknown>, ledger: () => Promise<LedgerEvent[]>): GateIO {
+  const thread = env.T3CODE_THREAD_ID || undefined;
+  let own: Promise<ResolvedMode | undefined> | undefined;
+  let login: Promise<unknown> | undefined;
+  return {
+    pull: async (repository, pr) => {
+      const pull = await api(`repos/${repository}/pulls/${pr}`) as { head: { sha: string; ref: string }; base: { ref: string; repo: { default_branch: string } }; state: string; user?: { login?: string }; labels?: { name?: string }[] } | undefined;
+      return pull && { head: pull.head.sha, base: pull.base.ref, defaultBranch: pull.base.repo.default_branch, open: pull.state === "open", author: pull.user?.login, labels: (pull.labels ?? []).flatMap((label) => label.name ?? []), branch: pull.head.ref };
+    },
+    pullFor: async (repository, branch) => {
+      const head = `head=${repository.split("/")[0]}:${encodeURIComponent(branch)}`;
+      const open = await api(`repos/${repository}/pulls?state=open&per_page=2&${head}`) as { number: number }[] | undefined;
+      if (open && open.length > 1) throw new Error(`more than one open PR in ${repository} has the head branch ${branch}`);
+      if (open?.[0]) return open[0].number;
+      const closed = await api(`repos/${repository}/pulls?state=closed&sort=created&direction=desc&per_page=1&${head}`) as { number: number }[] | undefined;
+      return closed?.[0]?.number;
+    },
+    isIssue: async (repository, number) => {
+      const issue = await api(`repos/${repository}/issues/${number}`) as { pull_request?: unknown } | undefined;
+      return issue !== undefined && issue.pull_request === undefined;
+    },
+    ledger,
+    mode: async (repository, events) => {
+      const granted = await (own ??= grantOf(events, thread, threads));
+      return threadMode(granted, { events }).of(repository).mode;
+    },
+    grants: async (repository, events) => ({
+      own: thread ? grantFor(events, [thread])?.mode : undefined,
+      granted: (await (own ??= grantOf(events, thread, threads)))?.mode,
+      repository: threadMode(undefined, { events }).of(repository),
+    }),
+    login: async () => (await (login ??= api("user")) as { login?: string } | undefined)?.login,
+    thread,
+  };
+}
