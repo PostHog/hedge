@@ -23,7 +23,9 @@ function reachableFrom(entry: string) {
 }
 
 test("the image copies exactly the files main.ts reaches into its work folder, none of them imports anything but built-ins and its neighbours, and the smoke test expects the same files", () => {
-  const copy = read("Dockerfile").split("\n").find((line) => line.startsWith("COPY "))?.split(" ").slice(1) ?? [];
+  const copies = read("Dockerfile").split("\n").filter((line) => /^\s*COPY\b/i.test(line));
+  expect(copies).toHaveLength(1);
+  const copy = copies[0]?.trim().split(/\s+/).slice(1) ?? [];
   const smokeList = /const runtimeModules = (\[[^\]]*\]);/.exec(read("smoke.ts"))?.[1] ?? "[]";
   expect(copy.at(-1)).toBe("./");
   expect(reachableFrom("main.ts")).toEqual({ reached: copy.slice(0, -1).sort(), outside: [] });

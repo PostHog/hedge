@@ -368,15 +368,18 @@ describe("the intro for a person not allowed", () => {
     expect((await introOf(one, mentionIn(team, stranger.user)))?.text).toBe(introText.notEnabled);
   });
 
-  test("stays silent and reads nothing when the mention names no actor team, as an outside Slack Connect sender carries only the receiving workspace's envelope", async () => {
+  test("sends it only when the envelope says the channel is not shared outside, or the event names this workspace as the sender's team, and otherwise stays silent and reads nothing", async () => {
     const { one, database } = await setup();
     await database`DROP TABLE user_settings`;
-    await one.slack.send(mentionIn(team, strangers[1] ?? "", { team: undefined }));
-    await one.slack.send(mentionIn(team, strangers[2] ?? "", { team: undefined, thread_ts: "1700000000.000100" }));
-    expect((await introOf(one, mentionIn(team, stranger.user, { team: undefined, user_team: team })))?.text).toBe(introText.notEnabled);
+    const [internal, connectLocal, unflaggedLocal, connectTeamOnly, unflaggedTeamOnly] = ["U0000000003", "U0000000004", "U0000000005", "U0000000006", "U0000000007"];
+    await one.slack.send(mentionIn(team, connectTeamOnly ?? "", { team }, { is_ext_shared_channel: true }));
+    await one.slack.send(mentionIn(team, unflaggedTeamOnly ?? "", { team }, {}));
+    expect((await introOf(one, mentionIn(team, internal ?? "")))?.text).toBe(introText.notEnabled);
+    expect((await introOf(one, mentionIn(team, connectLocal ?? "", { user_team: team }, { is_ext_shared_channel: true })))?.text).toBe(introText.notEnabled);
+    expect((await introOf(one, mentionIn(team, unflaggedLocal ?? "", { user_team: team }, {})))?.text).toBe(introText.notEnabled);
     await openHome(one, stranger);
     one.clock.advance(60 * 60_000);
-    expect(introsTo(one)).toEqual([[stranger.user, introText.notEnabled]]);
+    expect(introsTo(one).map(([user]) => user)).toEqual([internal, connectLocal, unflaggedLocal]);
     expect(one.logs.map((line) => (JSON.parse(line) as { storeFailed: number }).storeFailed)).toEqual([0]);
   });
 
