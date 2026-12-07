@@ -1,10 +1,11 @@
+import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { withoutCredentials } from "../credentials.ts";
 import { knownApproval, type ApprovalRow, type HubLedgerOptions } from "./approval-ledger.ts";
 import { loadPacks } from "./manifest.ts";
 import { isFullCommitSha, normalizeRepoKey, validateRemoteRepo, validateSourceDirectory } from "./source-policy.ts";
-import { materializeVerifiedSource, quarantinedFetch, verifyMaterializedSource } from "./source-stage.ts";
+import { materializeVerifiedSource, quarantinedFetch, verifiedSourceDir, verifyMaterializedSource } from "./source-stage.ts";
 import { branchRef, cachedSource, fetchSource, loadedCommit, type Clock } from "./sources.ts";
 import type { FetchedSource, ProfileSource, SourceOrigin, SourceRef, TrustClass } from "./types.ts";
 
@@ -74,7 +75,10 @@ type Copy = { ok: true; dir: string } | { ok: false; reason: string; outage?: tr
 
 async function verifiedCopy(ref: SourceRef, repoKey: string, commitSha: string, cacheRoot: string, gate: SourceGate): Promise<Copy> {
   const present = await verifyMaterializedSource(gate.home, cacheRoot, repoKey, commitSha);
-  if (present.ok || !gate.fetch) return present.ok ? present : { ok: false, reason: `its verified copy does not check out: ${present.reason}. Run hedge apply to fetch it again` };
+  if (present.ok) return present;
+  const dir = verifiedSourceDir(cacheRoot, repoKey, commitSha);
+  if (existsSync(dir)) return { ok: false, reason: `its verified copy does not check out: ${present.reason}. Remove ${dir} and its .manifest.json, then run hedge apply to fetch it again` };
+  if (!gate.fetch) return { ok: false, reason: `its verified copy does not check out: ${present.reason}. Run hedge apply to fetch it` };
   const fetched = await quarantinedFetch(ref.repo, commitSha, gate.tempRoot ?? join(tmpdir(), "hedge-sources"), gate.env ? { env: gate.env } : {});
   if (fetched.outcome === "failed") return { ok: false, reason: `could not fetch ${commitSha.slice(0, 12)} of ${ref.repo}: ${fetched.error}`, outage: true };
   if (fetched.outcome === "refused") return { ok: false, reason: fetched.reasons.join("; ") };

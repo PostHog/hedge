@@ -97,6 +97,10 @@ describe("a third-party source", () => {
     const first = loaded(await gatedSource(ref, cache, gate));
     writeFileSync(join(first.dir, "packs/tools/pack.json"), JSON.stringify({ schema: 1, name: "tools", summary: "Changed after approval." }));
     expect(await gatedSource(ref, cache, { ...gate, fetch: false })).toMatchObject({ gated: { repoKey }, error: expect.stringContaining("differs from the commit") });
+    expect(await gatedSource(ref, cache, gate)).toMatchObject({ gated: { repoKey }, error: expect.stringContaining(`Remove ${first.dir} and its .manifest.json, then run hedge apply`) });
+    rmSync(first.dir, { recursive: true });
+    rmSync(`${first.dir}.manifest.json`);
+    expect(loaded(await gatedSource(ref, cache, gate)).dir).toBe(first.dir);
   });
 
   test("is held once revoked", async () => {
