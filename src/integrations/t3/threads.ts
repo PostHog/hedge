@@ -99,14 +99,16 @@ export function lastActivityAt(thread: ShellThread): string {
     .filter((date): date is string => Boolean(date)).sort().at(-1) ?? "";
 }
 
-export async function readTurnItems(client: Pick<T3HttpClient, "get">, threadId: string, keepPaging: (oldest: TurnItem | undefined) => boolean): Promise<TurnItem[]> {
+export async function readTurnItems(client: Pick<T3HttpClient, "get">, threadId: string, keepPaging: (oldest: TurnItem | undefined, page: TurnItem[]) => boolean): Promise<TurnItem[]> {
   const path = `/api/orchestration/threads/${encodeURIComponent(threadId)}`;
   const bounded = await client.get<BoundedThread>(`${path}/bounded`);
   let items = bounded.projection.visibleTurnItems;
+  let last = items;
   let cursor = bounded.hasMoreHistory ? bounded.historyCursor : null;
-  while (cursor && keepPaging(items[0])) {
+  while (cursor && keepPaging(items[0], last)) {
     const page = await client.get<HistoryPage>(`${path}/history?cursor=${encodeURIComponent(cursor)}`);
     items = [...page.items, ...items];
+    last = page.items;
     cursor = page.hasMoreHistory ? page.nextCursor : null;
   }
   return items;
@@ -156,21 +158,22 @@ function optionsProblem(options: QuestionOption[], ask: CardAsk): string | undef
   return undefined;
 }
 
-function answerProblem(item: Item, question: Question, ask: CardAsk, answeredInClient: () => Set<string>): string | undefined {
+function answerProblem(item: Item, question: Question, ask: CardAsk, answeredInClient: () => ClientAnswers): string | undefined {
   const answer = item.questionAnswer?.answers[question.id];
   if (answer === undefined) return "nobody answered it yet";
-  if (!answeredInClient().has(item.requestId ?? "")) return "it was not answered by a person in T3";
+  const resolved = answeredInClient().get(item.requestId ?? "");
+  if (!resolved) return "it was not answered by a person in T3";
+  if (!Bun.deepEquals(resolved.answers, item.questionAnswer?.answers) || resolved.resolvedAt !== (item.completedAt ?? item.updatedAt)) return "T3's event store holds another answer or answer time than the card shows";
   const options = question.options!;
   const valueOf = (label: string) => effectiveValue(options.find((option) => option.label === label)!);
   if (typeof answer !== "string") return "its answer holds more than one choice";
   if (answer === valueOf(ask.cancel)) return `the person chose "${ask.cancel}"`;
   if (answer !== valueOf(ask.approve)) return `its answer is not "${ask.approve}"`;
-  const answeredAt = item.completedAt ?? item.updatedAt ?? "";
-  if (!(Date.parse(answeredAt) > Date.parse(ask.after))) return "it was answered before the inspection it names";
+  if (!(Date.parse(resolved.resolvedAt ?? "") > Date.parse(ask.after))) return "it was answered before the inspection it names";
   return undefined;
 }
 
-function cardProblem(item: Item, ask: CardAsk, answeredInClient: () => Set<string>): string | undefined {
+function cardProblem(item: Item, ask: CardAsk, answeredInClient: () => ClientAnswers): string | undefined {
   const questions = item.questions ?? [];
   if (questions.length !== 1) return "it asks more than one question";
   const [question] = questions as [Question];
@@ -184,13 +187,16 @@ export async function verifyAnsweredCard(client: T3HttpClient, value: string, as
   if (ask.question.length >= answeredCap) return { ok: false, reason: `the question is ${ask.question.length} characters, and a card holds under ${answeredCap}` };
   const thread = await findThread(client, value);
   if (!thread) return { ok: false, reason: `no thread ${value} on this machine` };
-  const items = await readTurnItems(client, thread.id, (oldest) => (oldest?.item.startedAt ?? "") >= ask.after);
+  const items = await readTurnItems(client, thread.id, (_, page) => page.some(({ item }) => touchedSince(item, ask.after)));
   const card = items.map(({ item }) => item).findLast((item) => asks(item, ask.question));
   if (!card) return { ok: false, reason: `no question card in thread ${thread.id} asks the exact question` };
-  const problem = cardProblem(card, ask, questionsAnsweredInClient(statePath, thread.id));
+  const answeredInClient = questionsAnsweredInClient(statePath, thread.id);
+  const problem = cardProblem(card, ask, answeredInClient);
   if (problem) return { ok: false, reason: `the question card in thread ${thread.id} does not approve: ${problem}` };
-  return { ok: true, threadId: thread.id, messageId: card.requestId ?? card.id ?? "", answeredAt: card.completedAt ?? card.updatedAt ?? "" };
+  return { ok: true, threadId: thread.id, messageId: card.requestId ?? card.id ?? "", answeredAt: answeredInClient().get(card.requestId ?? "")!.resolvedAt! };
 }
+
+const touchedSince = (item: Item, after: string) => [item.startedAt, item.updatedAt, item.completedAt].some((at) => at !== undefined && at !== null && at >= after);
 
 export async function readLinkedThreadWords(client: Pick<T3HttpClient, "callTool">, environmentId: string, threadId: string): Promise<ThreadWord[]> {
   const words: ThreadWord[] = [];
@@ -208,23 +214,29 @@ const typedByUserRemotely = (item: LinkedTimelineItem) => item.type === "user_me
 
 const clientCommand = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+type ClientAnswer = { answers: unknown; resolvedAt?: string };
+type ClientAnswers = Map<string, ClientAnswer>;
+
 function questionsAnsweredInClient(statePath: string, threadId: string) {
-  let answered: Set<string> | undefined;
+  let answered: ClientAnswers | undefined;
   return () => answered ??= readAnsweringCommands(statePath, threadId);
 }
 
-function readAnsweringCommands(statePath: string, threadId: string): Set<string> {
+function readAnsweringCommands(statePath: string, threadId: string): ClientAnswers {
   let db: Database;
   try { db = new Database(statePath, { readonly: true }); }
   catch (error) { throw new Error(`Cannot read T3's event store at ${statePath} to tell who answered a question (${(error as Error).message})`); }
   try {
-    const resolutions = db.query(`select json_extract(payload_json, '$.id') request, command_id command from orchestration_events
+    const resolutions = db.query(`select json_extract(payload_json, '$.id') request, command_id command, json_extract(payload_json, '$.answers') answers,
+        json_extract(payload_json, '$.resolvedAt') resolvedAt from orchestration_events
       where aggregate_kind = 'thread' and stream_id = ? and event_type = 'runtime-request.updated'
         and json_extract(payload_json, '$.status') = 'resolved' and json_extract(payload_json, '$.answers') is not null
-      order by sequence`).all(threadId) as { request: string; command: string | null }[];
-    const first = new Map<string, string | null>();
-    for (const { request, command } of resolutions) if (!first.has(request)) first.set(request, command);
-    return new Set([...first].filter(([, command]) => clientCommand.test(command ?? "")).map(([request]) => request));
+      order by sequence`).all(threadId) as { request: string; command: string | null; answers: string; resolvedAt: unknown }[];
+    const first = new Map<string, (typeof resolutions)[number]>();
+    for (const resolution of resolutions) if (!first.has(resolution.request)) first.set(resolution.request, resolution);
+    return new Map([...first].filter(([, { command }]) => clientCommand.test(command ?? "")).map(([request, { answers, resolvedAt }]) => [
+      request, { answers: JSON.parse(answers) as unknown, ...(typeof resolvedAt === "string" ? { resolvedAt } : {}) },
+    ]));
   } catch (error) {
     throw new Error(`Cannot read who answered the questions of ${threadId} in ${statePath} (${(error as Error).message})`);
   } finally { db.close(); }

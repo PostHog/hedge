@@ -83,7 +83,7 @@ const usage = `Hedge: one setup for T3 Code, agents, and your workflows
   hedge source approve <owner/repo> --ref <sha> --name <name> [--thread <id>] [--allow-blocked]
                      Approve an inspected source after the person answered its question card
   hedge source update <name> [--ref <ref>] [--json]
-  hedge source remove <name> [--reason <text>]
+  hedge source remove <name> [--reason <text>] [--revoke-only]
   hedge source list [--json]
   hedge source validate <dir> [--json]
                      Inspect a new commit, revoke a source, list sources, or check a pack folder
@@ -393,17 +393,25 @@ async function undoFromVerified(name: string, args: string[], pack: string, id: 
 const sourceOf = (sources: FetchedSource[], pack: string) => sources.find((source): source is AvailableSource => !("error" in source) && source.packs.some((item) => item.manifest.name === pack));
 
 async function source(args: string[], options: CliOptions) {
-  const io: SourceIo = { home: options.home, print: options.print, fail: options.fail ?? options.print, out: options.out ?? ((text) => void process.stdout.write(text)), stdin: options.stdin ?? (() => Bun.stdin.stream()) };
+  const isHub = async () => {
+    const found = await machineProfile(options, undefined, {}).catch(() => undefined);
+    return found !== undefined && isTheHub(found.loaded, found.machine);
+  };
+  const io: SourceIo = { home: options.home, print: options.print, fail: options.fail ?? options.print, out: options.out ?? ((text) => void process.stdout.write(text)), stdin: options.stdin ?? (() => Bun.stdin.stream()), isHub };
   return sourceCommand(args, io, async () => {
     const { profileDir, profileSource, machine, loaded: profile } = await machineProfile(options, undefined, { inherit: true });
     const hub = profile.hub && !isTheHub(profile, machine) ? profile.hub : undefined;
     const plan = async () => (await loadPlan(options, undefined, { fetch: false, inherit: true })).plan;
-    const packSkills = async () => (await planSources(options, profile, machine, profileSource, { fetch: false })).sources
+    const fetched = async () => (await planSources(options, profile, machine, profileSource, { fetch: false })).sources;
+    const loadedSources = async () => (await fetched()).map((source) => ("error" in source ? { name: source.ref.name } : { name: source.ref.name, dir: source.dir, packs: source.packs.map((pack) => pack.manifest.name) }));
+    const packSkills = async () => (await fetched())
       .flatMap((source) => ("error" in source ? [] : source.packs))
       .filter((pack) => profile.packs.includes(pack.manifest.name))
       .flatMap((pack) => (pack.manifest.skills ?? []).map((skill) => ({ pack: pack.manifest.name, skill })));
+    const claudeSecurityRow = (await loadPacks(options.engineRoot)).flatMap((pack) => pack.manifest.models?.claude ?? []).find((row) => row.role === "security" && row.provider === "claude");
     return {
-      ...io, plan, packSkills, profileDir, profile, exempt: exemptSources(profileSource), env: { ...Bun.env, ...options.env, HOME: options.home },
+      ...io, plan, packSkills, loadedSources, profileDir, profile, exempt: exemptSources(profileSource), env: { ...Bun.env, ...options.env, HOME: options.home },
+      ...(claudeSecurityRow ? { claudeSecurityRow: { provider: "claude" as const, model: claudeSecurityRow.model, effort: claudeSecurityRow.effort } } : {}),
       ...(hub ? { hub: { host: hub, ...(options.capture ? { run: options.capture } : {}) } } : {}),
       terminal: options.terminal ?? ttyTerminal(), interactive: options.interactive ?? Boolean(process.stdin.isTTY && process.stdout.isTTY),
       now: options.now ?? (() => new Date()), tempRoot: join(tmpdir(), `hedge-sources-${process.getuid?.() ?? "user"}`),

@@ -15,6 +15,7 @@ import {
   HubUnreachableError,
   hubMirrorPath,
   knownApproval,
+  knownLedger,
   LedgerBusyError,
   listApprovals,
   lookupApproval,
@@ -257,7 +258,7 @@ describe("the approvals ledger on a hub", () => {
   };
   const answering = (stdout: string): LedgerRunner => async () => ({ code: 0, stdout, stderr: "" });
 
-  test("writes approvals and revokes on the hub through its launcher, and the node keeps no ledger", async () => {
+  test("writes approvals and revokes on the hub through its launcher, and the node keeps only its mirror of the hub's answer", async () => {
     const { hub, node, options } = setup();
     expect(await currentRevokeEpoch(node, repoKey, options)).toBe(0);
     const row = await appendApproval(node, input(), 0, options);
@@ -269,7 +270,35 @@ describe("the approvals ledger on a hub", () => {
     expect(revoke.epoch).toBe(1);
     expect(ledgerLines(hub.home)).toEqual([row, revoke]);
     expect(await lookupApproval(node, repoKey, sha, options)).toBeUndefined();
-    expect(readdirSync(node)).toEqual([]);
+    expect(existsSync(ledgerFile(node))).toBe(false);
+    expect(readFileSync(join(node, hubMirrorPath("hub.example")), "utf8")).toBe(readFileSync(ledgerFile(hub.home), "utf8"));
+  });
+
+  test("a hub approve and a hub revoke each write the hub's answer to the mirror, so a hub outage right after still sees them", async () => {
+    const { hub, node, options } = setup();
+    const row = await appendApproval(node, input(), 0, options);
+    hub.down = true;
+    expect(await knownApproval(node, repoKey, sha, options)).toEqual({ row, mirror: true });
+    hub.down = false;
+    await appendRevoke(node, repoKey, options);
+    hub.down = true;
+    expect(await knownApproval(node, repoKey, sha, options)).toEqual({ row: undefined, mirror: true });
+    expect((await knownLedger(node, options)).folded?.get(repoKey)?.epoch).toBe(1);
+  });
+
+  test("a hub answer older than the mirror never shortens it, and one that does not continue it fails the call", async () => {
+    const { node, options } = setup();
+    const approval = approveRow({ approvedAt: "2026-12-06T12:00:00.000Z" });
+    const newer = `${JSON.stringify(approval)}\n${JSON.stringify(revokeRow(1))}\n`;
+    mkdirSync(dirname(join(node, hubMirrorPath("hub.example"))), { recursive: true });
+    writeFileSync(join(node, hubMirrorPath("hub.example")), newer);
+    const older = answering(JSON.stringify({ outcome: "appended", row: approval, ledger: `${JSON.stringify(approval)}\n` }));
+    await appendApproval(node, input(), 0, { ...options, hub: { host: "hub.example", run: older } });
+    expect(readFileSync(join(node, hubMirrorPath("hub.example")), "utf8")).toBe(newer);
+    const other = approveRow({ commitSha: otherSha, approvedAt: "2026-12-06T12:00:00.000Z" });
+    const forked = answering(JSON.stringify({ outcome: "appended", row: other, ledger: `${JSON.stringify(other)}\n` }));
+    await expect(appendApproval(node, input({ commitSha: otherSha }), 0, { ...options, hub: { host: "hub.example", run: forked } })).rejects.toBeInstanceOf(HubLedgerError);
+    expect(readFileSync(join(node, hubMirrorPath("hub.example")), "utf8")).toBe(newer);
   });
 
   test("a revoke from another machine makes this node's stale approval fail", async () => {

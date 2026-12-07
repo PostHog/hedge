@@ -1,6 +1,6 @@
 import { readlinkSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { commandsIn, shellCommand, shellTools, type Command, type Scope } from "./shell-words.ts";
+import { commandsIn, shellCommand, shellInput, shellTools, type Command, type Scope } from "./shell-words.ts";
 
 export type ToolCall = { tool_name: string; tool_input: Record<string, unknown>; cwd?: string };
 
@@ -286,11 +286,51 @@ function shellPatchRisk(command: Command, cwd: string, home: string, state: Reso
   return texts.map((text) => patchRisk(text, baseOf(command, cwd, home), home, state)).find(Boolean);
 }
 
+const sshValued = new Set("BbcDEeFIiJLlmOoPpQRSWw");
+const maxRemoteDepth = 4;
+
+function sshRemote(args: string[]): string | undefined {
+  let index = 0;
+  for (; index < args.length; index++) {
+    const arg = args[index]!;
+    if (arg === "--") {
+      index++;
+      break;
+    }
+    if (!arg.startsWith("-") || arg === "-") break;
+    const letters = arg.slice(1);
+    const valuedAt = [...letters].findIndex((letter) => sshValued.has(letter));
+    if (valuedAt === letters.length - 1) index++;
+  }
+  const remote = args.slice(index + 1);
+  return remote.length ? remote.join(" ") : undefined;
+}
+
+function sshPrograms(command: Command): string[] {
+  if (basename(command.name) !== "ssh") return [];
+  const remote = sshRemote(command.args);
+  const stdin = command.stdin?.body;
+  const readsStdin = remote === undefined || commandsIn(remote).some((inner) => {
+    const input = shellInput(inner);
+    return input !== undefined && "stdin" in input;
+  });
+  return [...(remote === undefined ? [] : [remote]), ...(readsStdin && stdin !== undefined ? [stdin] : [])];
+}
+
+const expandsLedgerCall = (command: Command) => {
+  const at = command.args.indexOf("source");
+  return (basename(command.name) === "hedge" && command.argExpands[0] === true) || (at >= 0 && command.argExpands[at + 1] === true);
+};
+
+const remoteWritesLedger = (command: Command, depth = 0): boolean =>
+  depth < maxRemoteDepth && sshPrograms(command).some((program) => commandsIn(program).some((remote) => writesLedger(remote) || expandsLedgerCall(remote) || remoteWritesLedger(remote, depth + 1)));
+
 function shellRisk(program: string, cwd: string, home: string): string | undefined {
   const state = newResolveState();
   const commands = commandsIn(program);
   const shadowed = definedFunctions(commands);
   if (commands.some((command) => writesLedger(command, shadowed) || writesLedgerAt(command, cwd, home, state, shadowed))) return commandReason;
+  if (commands.some((command) => expandsLedgerCall(command) || remoteWritesLedger(command))) return commandReason;
   const cwdInState = insideState(cwd, home, state);
   const entered = commands.flatMap((command, index) => (entersScopeState(command, cwd, home, state) ? [{ index, scope: command.scope, inLoop: command.inLoop }] : []));
   const scopeInState = (command: Command, index: number) =>

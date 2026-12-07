@@ -286,15 +286,16 @@ function readAnswer(host: string, request: AppendRequest, stdout: string): Appen
   throw new HubLedgerError(`The hub ${host} answered the approvals ledger append with text Hedge cannot read. Update Hedge on the hub, then try again.`);
 }
 
-async function appendOnHub(hub: HubLedgerOptions, request: AppendRequest): Promise<LedgerRow> {
+async function appendOnHub(home: string, hub: HubLedgerOptions, request: AppendRequest, options: LedgerOptions): Promise<LedgerRow> {
   const answer = readAnswer(hub.host, request, await callHub(hub, "append", JSON.stringify(request)));
+  await underMirrorLock(home, hub.host, options, async (mirrored) => newerOf(hub.host, mirrored, answer.ledger));
   if (answer.outcome === "stale") throw staleError(request, answer.current);
   return answer.row;
 }
 
 async function append(home: string, request: AppendRequest, options: LedgerOptions): Promise<LedgerRow> {
   checkRequest(request);
-  return options.hub ? appendOnHub(options.hub, request) : appendHere(home, request, options);
+  return options.hub ? appendOnHub(home, options.hub, request, options) : appendHere(home, request, options);
 }
 
 async function readAuthoritative(home: string, options: LedgerOptions): Promise<FoldedApprovals> {
