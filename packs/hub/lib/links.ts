@@ -2,7 +2,8 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync
 import { mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { tryLockBox } from "./box-lock.ts";
-import { slugFor, type Coder, type Result } from "./coder.ts";
+import { slugFor, type Coder } from "../../coder/lib/coder.ts";
+import type { Result } from "./process.ts";
 import { proxyPort, relayPortOf } from "./run.ts";
 import hubPack from "../pack.json";
 import { quote, remoteHedge, type Machine, type PeerLinkInput, type PeerMachine } from "./machine.ts";

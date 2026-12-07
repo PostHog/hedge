@@ -9,14 +9,19 @@ export function slackSignature(signingSecret: string, timestampSeconds: number, 
 
 export function fakeSlack(routerUrl: URL, signingSecret: string, clock: SlackClock) {
   const eventsUrl = new URL("/slack/events", routerUrl);
-  const post = (body: string, headers: Record<string, string>) => fetch(eventsUrl, { method: "POST", headers: { "content-type": "application/json", ...headers }, body });
-  const signedPost = (body: string, headers: Record<string, string> = {}) => {
+  const interactionsUrl = new URL("/slack/interactions", routerUrl);
+  const post = (body: string, headers: Record<string, string>, url = eventsUrl) => fetch(url, { method: "POST", headers: { "content-type": url === eventsUrl ? "application/json" : "application/x-www-form-urlencoded", ...headers }, body });
+  const signed = (body: string) => {
     const timestamp = Math.floor(clock.now() / 1000);
-    return post(body, { ...headers, "x-slack-request-timestamp": String(timestamp), "x-slack-signature": slackSignature(signingSecret, timestamp, body) });
+    return { "x-slack-request-timestamp": String(timestamp), "x-slack-signature": slackSignature(signingSecret, timestamp, body) };
   };
+  const signedPost = (body: string, headers: Record<string, string> = {}) => post(body, { ...headers, ...signed(body) });
+  const form = (payload: unknown) => new URLSearchParams({ payload: typeof payload === "string" ? payload : JSON.stringify(payload) }).toString();
   return {
     post,
     signedPost,
+    interact: (payload: unknown) => post(form(payload), signed(form(payload)), interactionsUrl),
+    interactUnsigned: (payload: unknown) => post(form(payload), {}, interactionsUrl),
     send: (envelope: Record<string, unknown>, headers: Record<string, string> = {}) => signedPost(JSON.stringify(envelope), headers),
     retry: (envelope: Record<string, unknown>, attempt = 1) => signedPost(JSON.stringify(envelope), { "x-slack-retry-num": String(attempt), "x-slack-retry-reason": "http_timeout" }),
   };
@@ -51,12 +56,66 @@ export function appMention(team: string, user: string) {
   });
 }
 
+export function homeOpened(team: string, user: string, tab = "home") {
+  return reactionAdded(team, user, { event: { type: "app_home_opened", user, channel: "D0000000001", tab, event_ts: "1700000000.000700" } });
+}
+
+export function mentionIn(team: string, user: string, event: Record<string, unknown> = {}) {
+  return reactionAdded(team, user, { event: { type: "app_mention", user, text: "<@U0000000BOT> hello", ts: "1700000000.000800", channel: "C0000000002", event_ts: "1700000000.000800", ...event } });
+}
+
+export function homeClick(team: string, user: string, value: string, actionTs: string, overrides: Record<string, unknown> = {}) {
+  return {
+    type: "block_actions",
+    team: { id: team, domain: "test-team" },
+    user: { id: user, team_id: team },
+    api_app_id: "A0000000001",
+    view: { id: "V0000000001", type: "home", team_id: team },
+    actions: [{ type: "button", action_id: "hedge_visible_replies", block_id: "b1", value, action_ts: actionTs, text: { type: "plain_text", text: "Turn on" } }],
+    ...overrides,
+  };
+}
+
 export type SlackApp = { clientId: string; clientSecret: string; redirectUri: string };
 type Grant = { team: string; user: string; scopes: string[]; tokenParts: [string, string] };
 
 export const grantedScopes = sharedUserScopes;
 
-export function startFakeSlackApi(app: SlackApp) {
+export type BotCall = { method: string; args: Record<string, string>; authorization: string | null };
+type BotAnswer = { status: number; body: Record<string, unknown>; headers?: Record<string, string> };
+export const botMethods = ["auth.test", "reactions.get", "reactions.add", "reactions.remove", "chat.postEphemeral", "chat.postMessage", "views.publish"];
+
+function botAnswerOf(method: string, args: Record<string, string>, team: string): Record<string, unknown> {
+  if (method === "auth.test") return { ok: true, url: "https://test-team.slack.com/", team: "Test team", user: "hedge", team_id: team, user_id: "U0000000BOT", bot_id: "B0000000BOT", is_enterprise_install: false };
+  if (method === "reactions.get") return { ok: true, type: "message", channel: args.channel, message: { type: "message", user: "U0000000099", text: "a marked message", ts: args.timestamp, team, reactions: [{ name: "eyes", users: ["U0000000001"], count: 1 }] } };
+  if (method === "views.publish") return { ok: true, view: { id: "V0000000001", type: "home" } };
+  if (method === "chat.postEphemeral") return { ok: true, message_ts: "1700000001.000100" };
+  if (method === "chat.postMessage") return { ok: true, channel: args.channel, ts: "1700000001.000200", message: { type: "message", text: args.text, ts: "1700000001.000200" } };
+  return { ok: true };
+}
+
+export function startFakeSlackApi(app: SlackApp, bot: { token: string; team: string }) {
+  const botCalls: BotCall[] = [];
+  const botAnswers = new Map<string, BotAnswer[]>();
+  const botHolds = new Map<string, { arrive: () => void; released: Promise<void> }>();
+  const threads = new Map<string, string>();
+  const answerBot = async (method: string, request: Request) => {
+    const args = Object.fromEntries(new URLSearchParams(await request.text()));
+    const authorization = request.headers.get("authorization");
+    botCalls.push({ method, args, authorization });
+    if (authorization !== `Bearer ${bot.token}`) return Response.json({ ok: false, error: "invalid_auth" });
+    const queued = botAnswers.get(method)?.shift();
+    const held = botHolds.get(method);
+    if (held) {
+      held.arrive();
+      await held.released;
+    }
+    if (queued) return Response.json(queued.body, { status: queued.status, headers: queued.headers });
+    const body = botAnswerOf(method, args, bot.team);
+    const parent = threads.get(args.timestamp ?? "");
+    if (method === "reactions.get" && parent) Object.assign(body.message as Record<string, unknown>, { thread_ts: parent });
+    return Response.json(body);
+  };
   const grants = new Map<string, Grant>();
   let nextAnswer: { status: number; body?: Record<string, unknown> } | undefined;
   let hold: { arrived: () => void; aborted: () => void; released: Promise<void> } | undefined;
@@ -67,7 +126,9 @@ export function startFakeSlackApi(app: SlackApp) {
     hostname: "127.0.0.1",
     port: 0,
     async fetch(request) {
-      if (new URL(request.url).pathname !== "/api/oauth.v2.access" || request.method !== "POST") return new Response(null, { status: 404 });
+      const method = new URL(request.url).pathname.replace(/^\/api\//, "");
+      if (request.method === "POST" && botMethods.includes(method)) return answerBot(method, request);
+      if (method !== "oauth.v2.access" || request.method !== "POST") return new Response(null, { status: 404 });
       const form = new URLSearchParams(await request.text());
       const held = hold;
       hold = undefined;
@@ -106,6 +167,33 @@ export function startFakeSlackApi(app: SlackApp) {
   return {
     apiBase: new URL("/api/", server.url),
     exchanged,
+    botCalls,
+    callsOf: (method: string) => botCalls.filter((call) => call.method === method),
+    answerBot(method: string, body: Record<string, unknown>, status = 200, headers?: Record<string, string>) {
+      botAnswers.set(method, [...(botAnswers.get(method) ?? []), { status, body, headers }]);
+    },
+    holdBot(method: string) {
+      let release = () => {};
+      let count = 0;
+      const waiters: { count: number; wake: () => void }[] = [];
+      const arrive = () => {
+        count += 1;
+        for (const waiter of waiters.filter((one) => one.count <= count)) waiter.wake();
+      };
+      const arrived = (wanted: number) => new Promise<void>((wake) => (count >= wanted ? wake() : waiters.push({ count: wanted, wake })));
+      botHolds.set(method, { arrive, released: new Promise<void>((resolve) => (release = resolve)) });
+      return {
+        callArrived: arrived(1),
+        arrived,
+        release() {
+          botHolds.delete(method);
+          release();
+        },
+      };
+    },
+    threadReply(ts: string, parent: string) {
+      threads.set(ts, parent);
+    },
     approve(team: string, user: string, scopes = grantedScopes) {
       const code = crypto.randomUUID();
       const tokenParts: [string, string] = [crypto.randomUUID(), crypto.randomUUID()];

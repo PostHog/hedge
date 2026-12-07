@@ -535,6 +535,49 @@ describe("a rerun that changes picks", () => {
     expect(edited.code).toBe(0);
     expect(await pushedAnswers(home)).toMatchObject({ packs: expect.arrayContaining(["pull-requests", "guards", "communication"]), workflows: { "oom-survival": true } });
   });
+
+  test("one by one turns on a pack that another picked pack needs, by the profile's workflow switches, and names it", async () => {
+    const home = temp.make("home-");
+    expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--add", "hub", "--add", "mcp-gateway", "--add", "security", "--workflows", "mcp-gateway=off", "--plan", "claude", "--devbox", "skip", "--set", "hub.alias=my-hub"])).code).toBe(0);
+    const declineGateway = ["e", "4", ...Array(10).fill(""), "n", ...Array(20).fill("")];
+    const edited = await hedgeSetup(home, ["--add", "communication"], declineGateway);
+    expect(edited.output).toContain("  MCP gateway: The hub signs in to your MCP servers once, and agents on every machine reach them through it.\n  Turn it on? (Y/n) n\n");
+    expect([edited.code, edited.output.includes("  Security needs MCP gateway, so it is on too.")]).toEqual([0, true]);
+    expect((await pushedAnswers(home)).packs).toEqual(["pull-requests", "communication", "hub", "security", "mcp-gateway"]);
+  });
+
+  test("one by one says that Coder stays on with the posthog team pack that keeps it, and leaves it to that pack", async () => {
+    const home = temp.make("home-");
+    const team = temp.make("team-");
+    mkdirSync(join(team, "packs/posthog"), { recursive: true });
+    writeFileSync(join(team, "packs/posthog/pack.json"), JSON.stringify({ schema: 1, name: "posthog", summary: "Team rules." }));
+    const fetched = async (ref: SourceRef): Promise<FetchedSource> => ({ ref, dir: team, packs: await loadPacks(team) });
+    const org = () => fakeMachine(home, {}, { org: true });
+    expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--add", "coder", "--plan", "claude", "--devbox", "skip"], [], org(), fetched)).code).toBe(0);
+    expect((await pushedAnswers(home)).packs).toEqual(["pull-requests", "posthog", "coder"]);
+    const declineCoder = ["e", "4", ...Array(8).fill(""), "n", ...Array(20).fill("")];
+    const edited = await hedgeSetup(home, ["--add", "communication"], declineCoder, org(), fetched);
+    expect(edited.output).toContain("  Coder: Your devboxes are Coder workspaces, and the hub keeps each one signed in to Coder.\n  Turn it on? (Y/n) n\n");
+    expect([edited.code, edited.output.includes("  Coder comes with Posthog, so it stays on while Posthog is on.")]).toEqual([0, true]);
+    expect((await pushedAnswers(home)).packs).toEqual(["pull-requests", "communication", "posthog"]);
+  });
+
+  test("a rerun that removes a team pack that requires Coder drops the Coder pack it brought, and keeps a Coder pack the person picked", async () => {
+    const team = temp.make("team-");
+    mkdirSync(join(team, "packs/posthog"), { recursive: true });
+    writeFileSync(join(team, "packs/posthog/pack.json"), JSON.stringify({ schema: 1, name: "posthog", summary: "Team rules.", requires: ["coder"] }));
+    const fetched = async (ref: SourceRef): Promise<FetchedSource> => ({ ref, dir: team, packs: await loadPacks(team) });
+    const packsAfter = async (picks: string[]) => {
+      const home = temp.make("home-");
+      const org = () => fakeMachine(home, {}, { org: true });
+      expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", ...picks, "--plan", "claude", "--devbox", "skip"], [], org(), fetched)).code).toBe(0);
+      const first = (await pushedAnswers(home)).packs;
+      expect((await hedgeSetup(home, ["--non-interactive", "--remove", "posthog"], [], org(), fetched)).code).toBe(0);
+      return [first, (await pushedAnswers(home)).packs];
+    };
+    expect(await packsAfter([])).toEqual([["pull-requests", "posthog"], ["pull-requests"]]);
+    expect(await packsAfter(["--add", "coder"])).toEqual([["pull-requests", "posthog", "coder"], ["pull-requests", "coder"]]);
+  });
 });
 
 async function newMachineWithProfile() {

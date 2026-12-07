@@ -1,11 +1,13 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { fakeSlack } from "./fake-slack.ts";
-import { TestHub } from "./test-hub.ts";
+import { fakeSlack, startFakeSlackApi } from "./fake-slack.ts";
+import { TestHub, testBotToken } from "./test-hub.ts";
 
 const signingSecret = ["test", "signing", "secret"].join("-");
 const clientSecret = ["test", "client", "secret"].join("-");
 const credentialKey = ["a", "credential", "key", "of", "at", "least", "thirty", "two"].join("-");
+const slackApi = startFakeSlackApi({ clientId: "1234.5678", clientSecret, redirectUri: "https://router.example/slack/oauth/callback" }, { token: testBotToken, team: "T0000000001" });
+afterAll(() => slackApi.stop());
 const settings = {
   SLACK_SIGNING_SECRET: signingSecret,
   SLACK_CLIENT_ID: "1234.5678",
@@ -14,6 +16,9 @@ const settings = {
   HEDGE_ROUTER_CREDENTIAL_KEY: credentialKey,
   HEDGE_ROUTER_ALLOWED_TEAM: "T0000000001",
   HEDGE_ROUTER_ALLOWED_USERS: "U0000000001,U0000000002",
+  DATABASE_URL: ":memory:",
+  SLACK_BOT_TOKEN: testBotToken,
+  HEDGE_ROUTER_SLACK_API_URL: slackApi.apiBase.href,
 };
 
 const running: Bun.Subprocess[] = [];
@@ -57,6 +62,19 @@ describe("the start command", () => {
     expect(await refusal(partial)).toBe("slack-router: missing: SLACK_CLIENT_SECRET, HEDGE_ROUTER_ALLOWED_USERS\n");
   });
 
+  test("names a missing database", async () => {
+    const { DATABASE_URL: _database, ...partial } = settings;
+    expect(await refusal(partial)).toBe("slack-router: missing: DATABASE_URL\n");
+  });
+
+  test("refuses a database of another kind, and prints only the setting's name", async () => {
+    for (const url of [`mysql://router:${crypto.randomUUID()}@db.example/router`, "router.db", "file:router.db"]) expect(await refusal({ ...settings, DATABASE_URL: url })).toBe("slack-router: DATABASE_URL must start with postgres://, postgresql:// or sqlite://, or be :memory:\n");
+  });
+
+  test("refuses a database that does not open, and prints only the setting's name", async () => {
+    expect(await refusal({ ...settings, DATABASE_URL: "sqlite:///nowhere/router.db" })).toBe("slack-router: the database at DATABASE_URL did not answer\n");
+  });
+
   test("counts a setting of only spaces as missing", async () => {
     expect(await refusal({ ...settings, SLACK_SIGNING_SECRET: "   " })).toBe("slack-router: missing: SLACK_SIGNING_SECRET\n");
   });
@@ -80,6 +98,49 @@ describe("the start command", () => {
 
   test("refuses a port that is not a number", async () => {
     expect(await refusal({ ...settings, PORT: "http" })).toBe("slack-router: PORT must be a port number\n");
+  });
+
+  test("refuses a bot token that is not a bot token, and prints only the setting's name", async () => {
+    const userToken = ["xoxp", crypto.randomUUID()].join("-");
+    const answer = await refusal({ ...settings, SLACK_BOT_TOKEN: userToken });
+    expect(answer).toBe("slack-router: SLACK_BOT_TOKEN must be a bot token that starts with xoxb-\n");
+  });
+
+  test("refuses a bot token Slack does not confirm, or one of another workspace, before it listens", async () => {
+    const unknown = ["xoxb", crypto.randomUUID()].join("-");
+    expect(await refusal({ ...settings, SLACK_BOT_TOKEN: unknown })).toBe("slack-router: Slack did not confirm SLACK_BOT_TOKEN\n");
+    expect(await refusal({ ...settings, HEDGE_ROUTER_ALLOWED_TEAM: "T0000000002" })).toBe("slack-router: SLACK_BOT_TOKEN belongs to another Slack workspace than HEDGE_ROUTER_ALLOWED_TEAM\n");
+  });
+
+  test("refuses a visible-replies switch other than true or false, and link hosts that are not DNS host names", async () => {
+    expect(await refusal({ ...settings, HEDGE_ROUTER_ALLOW_VISIBLE_REPLIES: "yes" })).toBe("slack-router: HEDGE_ROUTER_ALLOW_VISIBLE_REPLIES must be true or false\n");
+    for (const hosts of ["hedge.example,https://evil.example", "hedge.example/path", "user@hedge.example", "hedge_box.example", "-hedge.example", "hedge..example", "hedge.example:443", `${"a".repeat(64)}.example`]) expect(await refusal({ ...settings, HEDGE_ROUTER_ALLOWED_LINK_HOSTS: hosts })).toBe("slack-router: HEDGE_ROUTER_ALLOWED_LINK_HOSTS must list DNS host names, separated by commas\n");
+  });
+
+  test("sends the bot token to another API URL only over http to a loopback address that no proxy stands in front of", async () => {
+    for (const url of ["https://slack.example/api/", "https://slack.com.evil.example/api/", "https://127.0.0.1/api/", "http://slack.example/api/", "ftp://127.0.0.1/api/", "http://8.8.8.8/api/", "http://10.0.0.5/api/", "http://192.168.1.2/api/", "http://172.17.0.1/api/"]) expect(await refusal({ ...settings, HEDGE_ROUTER_SLACK_API_URL: url })).toBe("slack-router: HEDGE_ROUTER_SLACK_API_URL is for tests only and must be http to a loopback address; leave it unset to call slack.com\n");
+    for (const proxy of ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"]) expect(await refusal({ ...settings, [proxy]: "http://127.0.0.1:9/" })).toBe("slack-router: HEDGE_ROUTER_SLACK_API_URL cannot go through a proxy: unset HTTP_PROXY and ALL_PROXY\n");
+    await listening({ ...settings, HEDGE_ROUTER_SLACK_API_URL: slackApi.apiBase.href.replace("127.0.0.1", "localhost") });
+  });
+
+  test("keeps the sign-in exchange on slack.com while the bot calls the configured API URL", async () => {
+    const tunnels: string[] = [];
+    const proxy = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data(socket, data) { tunnels.push(data.toString().split("\r\n")[0] ?? ""); socket.end(); } } });
+    try {
+      const proxyUrl = `http://127.0.0.1:${proxy.port}`;
+      const url = await listening({ ...settings, HTTPS_PROXY: proxyUrl, https_proxy: proxyUrl, NO_PROXY: "127.0.0.1,localhost", no_proxy: "127.0.0.1,localhost" });
+      const hub = await TestHub.connect(url);
+      const registered = await hub.register("laptop");
+      if (registered.type !== "registered") throw new Error(`expected registered, got ${JSON.stringify(registered)}`);
+      const { code } = slackApi.approve("T0000000001", "U0000000001");
+      const callback = new URL("/slack/oauth/callback", url);
+      callback.search = new URLSearchParams({ code, state: new URL(registered.signInUrl).searchParams.get("state") ?? "" }).toString();
+      await (await fetch(callback)).text();
+      expect([tunnels, slackApi.exchanged.filter((exchange) => exchange.code === code)]).toEqual([["CONNECT slack.com:443 HTTP/1.1"], []]);
+      await hub.close();
+    } finally {
+      proxy.stop(true);
+    }
   });
 
   test("serves Slack's events with the configured signing secret", async () => {

@@ -3,7 +3,7 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import type { Fetch } from "../../../mcp-gateway/lib/client.ts";
 import { management, readManagementKey, shortId } from "../cli-proxy-balance.ts";
-import type { Env } from "../coder.ts";
+import type { Env } from "../process.ts";
 import { requireHubRole, underLock } from "../hub-job.ts";
 import { append, costDir, pruneDays, stateHome, utcDay } from "../../../base/lib/cost-log.ts";
 import { prs, prsUsage } from "./prs.ts";
