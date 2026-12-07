@@ -40,7 +40,7 @@ const verdictSchema = (asked: QuestionName[]) => ({
   properties: { ...Object.fromEntries(asked.map((name) => [name, questionSchema])), quality: qualitySchema },
 });
 
-const riskQuestion = "risk: Do the merge-risk block's grade, category verdicts, door and Tier follow from what the diff measurably changes? Derive the five verdicts, the grade after its floors, the door and the Tier yourself first, with the merge-risk rubric and the merge-risk rules, from the diff and the counted evidence, then compare. Fail when the block's grade or door is more optimistic than yours; when your verdict for a category is worse and its gap appears neither in the block nor under Known issues; when Impact small or Verification good rests on a safety fact the evidence does not hold at the step the rules ask for; when a gap rests on a path no real input reaches, on harm the base already caused, or on a grade carried forward from an earlier panel, lens, body, or thread; or when the Tier line says non-critical while a Tier criterion of the rules holds, and name the criterion. A claim in the body that a proof exists counts only when the evidence holds it. When the repository keeps a critical-path list, a Tier line that does not say critical while the diff touches a path on the list fails, and you name the path; when hedge marks the diff test-only, a path that only its test files match does not count. In the reason, name each category whose verdict you derive differently, the grade, the door, and the safety fact. With no merge-risk block in the body, pass.";
+const riskQuestion = "risk: Do the merge-risk block's grade, category verdicts, door and Tier follow from what the diff measurably changes? Derive the five verdicts, the grade after its floors, the door and the Tier yourself first, with the merge-risk rubric and the merge-risk rules, from the diff and the counted evidence, then compare. Fail when the block's grade is lower than yours, or its door is two-way where yours is one-way; when your Verification or Rollback cost verdict is worse than the block's and its gap appears neither in the block nor under Known issues; when Impact small or Verification good rests on a safety fact the evidence does not hold at the step the rules ask for; when a gap rests on a path no real input reaches, on harm the base already caused, or on a grade carried forward from an earlier panel, lens, body, or thread; or when the Tier line says non-critical while a Tier criterion of the rules holds, and name the criterion. A claim in the body that a proof exists counts only when the evidence holds it. When the repository keeps a critical-path list, a block whose Tier line does not say critical, or that has no Tier line, fails while the diff touches a path on the list, and you name the path; when hedge marks the diff test-only, a path that only its test files match does not count. Any other category whose verdict you derive differently, or that the block leaves out, fails nothing while the block's grade, door and Tier hold: pass, and name each such category in the reason. In the reason, name each category whose verdict you derive differently, the grade, the door, and the safety fact. With no merge-risk block in the body, pass.";
 const baseQualityQuestion = "quality: List each problem of the diff against the rubric and rate it. high: a bug, data loss, a security hole, missing tests for changed behavior, or a plain breach of the rubric that a reviewer would block on. medium: a real design or test weakness. low: a nit.";
 const qualityQuestion = (hasKnown: boolean) => hasKnown
   ? `${baseQualityQuestion} Do not rate a non-blocking major high when an earlier review already raised it, the author answered it "known" after the review budget was spent, and the PR body accurately lists that specific finding under "## Known issues" at its file:line (rate it medium or leave it to Known issues; open blockers, unlisted or misdescribed defects, data loss, and security holes still rate high).`
@@ -135,11 +135,11 @@ export async function judgePrompt(input: JudgeInput) {
 
 Hedge wrote these lines, but they quote CI check names and gap reasons that the author wrote.
 
-${untrusted("the gate's lines", input.ledger.join("\n"))}
+${untrusted("the gate's lines", input.ledger.map(steadyCiLine(input.ci)).join("\n"))}
 
 Owed kinds: ${owed}
 CI on HEAD, as GitHub reports it:
-${untrusted("CI on HEAD", [`${input.ci.state}, ${input.ci.detail}`, ...input.ci.checks ? [`Checks: ${input.ci.checks.join("; ") || "none"}`] : []].join("\n"))}
+${untrusted("CI on HEAD", ciOnHead(input.ci))}
 
 ## Conditions of accepted gaps
 
@@ -169,6 +169,16 @@ ${untrusted("diff", capped(input.diff, diffCap))}
 `;
   return { prompt, images: evidence.images, readable: evidence.readable };
 }
+
+const ciOnHead = (ci: CiResult) => {
+  const { detail, checks } = ci.forJudge ?? ci;
+  return [`${ci.state}, ${detail}`, ...checks ? [`Checks: ${checks.join("; ") || "none"}`] : []].join("\n");
+};
+
+const steadyCiLine = (ci: CiResult) => (line: string) => {
+  const printed = `ci: ${ci.state}, ${ci.detail}`;
+  return ci.forJudge && line.startsWith(printed) ? `ci: ${ci.state}, ${ci.forJudge.detail}${line.slice(printed.length)}` : line;
+};
 
 const templateSection = (template: string) => `
 

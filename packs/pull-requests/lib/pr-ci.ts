@@ -208,7 +208,7 @@ function everyCheck(entries: Entry[], commit: string): CiResult {
   return { state: "green", detail: `${entries.length} check(s) on ${short(commit)}` };
 }
 
-function notRequired(entries: Entry[], { countRunning = true } = {}) {
+function notRequired(entries: Entry[], countRunning: boolean) {
   const failing = entries.filter((entry) => entry.outcome === "fail").map((entry) => entry.name);
   const running = countRunning ? new Set(entries.filter((entry) => entry.outcome === "pending").map((entry) => entry.name)).size : 0;
   const parts = [failing.length ? `failing: ${listOf(failing)}` : "", running ? `${running} still running` : ""].filter(Boolean);
@@ -226,7 +226,7 @@ function personPassed(required: RequiredCheck[], entries: Entry[], listed: Set<s
   return required.filter((check) => check.appId !== undefined && listed.has(check.context) && alone(check) && onlyItsOwn(check));
 }
 
-function requiredVerdict(entries: Entry[], required: RequiredCheck[], draft: boolean): CiResult {
+function requiredVerdict(entries: Entry[], required: RequiredCheck[], draft: boolean): CiResult & { optional: Entry[] } {
   const counted = new Set<Entry>();
   const [failing, pending, missing, withheld, listed, later]: string[][] = [[], [], [], [], [], []];
   for (const check of required) {
@@ -245,8 +245,7 @@ function requiredVerdict(entries: Entry[], required: RequiredCheck[], draft: boo
   if (withheld.length) verdict.detail += `; withheld from drafts, required once ready: ${listOf(withheld)} (its workflow finished without posting it)`;
   if (listed.length) verdict.detail += `; withheld from drafts, required once ready: ${listOf(listed)} (pull-requests.draftSkippedChecks lists it)`;
   if (later.length) verdict.detail += `; not judged, never reported and its ruleset changed after the merge: ${listOf(later)}`;
-  verdict.detail += notRequired(entries.filter((entry) => !counted.has(entry)), { countRunning: verdict.state === "green" });
-  return verdict;
+  return { ...verdict, optional: entries.filter((entry) => !counted.has(entry)) };
 }
 
 const sourceOf = (entry: Entry) => [entry.status ? "status" : "", entry.appId === undefined ? "" : `app ${entry.appId}`].filter(Boolean).join(", ");
@@ -280,9 +279,12 @@ export function ciOf(home: string, identity: ProofIdentity, run: Run, now: Date,
     required = required.map((check) => readyOnly.has(check.context) ? { ...check, postedOnceReady: true as const } : check);
     if (pr.mergedAt) required = markChangedAfterMerge(required, identity.repository, pr.mergedAt, run);
     const counted = withPinnedStatuses(entries, required, pr.draft, run);
-    const verdict = requiredVerdict(counted, required, pr.draft);
-    if (byPerson.length) verdict.detail += `; a person passes it on GitHub, so the gate does not wait on it: ${listOf(byPerson.map((check) => check.context))}`;
-    return { ...stacked ? { ...verdict, detail: `${verdict.detail} (required by ${pr.defaultBranch}; the base ${pr.base} requires none)` } : verdict, checks: checksOf(counted) };
+    const { optional, ...verdict } = requiredVerdict(counted, required, pr.draft);
+    const byPersonNote = byPerson.length ? `; a person passes it on GitHub, so the gate does not wait on it: ${listOf(byPerson.map((check) => check.context))}` : "";
+    const stackedNote = stacked ? ` (required by ${pr.defaultBranch}; the base ${pr.base} requires none)` : "";
+    const detailWith = (countRunning: boolean) => `${verdict.detail}${notRequired(optional, countRunning)}${byPersonNote}${stackedNote}`;
+    const steady = counted.filter((entry) => !optional.includes(entry) || entry.outcome === "fail");
+    return { ...verdict, detail: detailWith(verdict.state === "green"), checks: checksOf(counted), forJudge: { detail: detailWith(false), checks: checksOf(steady) } };
   } catch (error) {
     return { state: "unknown", detail: (error as Error).message };
   }
