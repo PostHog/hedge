@@ -263,7 +263,7 @@ async function branchVerdict(commit: string, shownBranch: string, history: strin
   const unseen = { state: "unknown" as const, say: `Hedge has not seen ${commit.slice(0, 12)} on ${shownBranch}; run hedge apply` };
   if (!tip?.ok) return unseen;
   if ((await git(history, "merge-base", "--is-ancestor", commit, tip.stdout)).ok) return { state: "on" };
-  if (!fetched) return unseen;
+  if (!fetched && !(await git(history, "cat-file", "-e", `${commit}^{commit}`)).ok) return unseen;
   const walked = await git(history, "rev-list", "--quiet", tip.stdout);
   if (walked.ok) return { state: "off", say: `${commit.slice(0, 12)} is not on ${shownBranch}` };
   return { state: "unknown", say: `Hedge could not read its history of ${shownBranch} in ${history}: ${walked.stderr}. Stop and report it` };
