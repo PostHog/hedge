@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, normalize } from "node:path";
 import { withoutCredentials } from "../credentials.ts";
 import { knownApproval, type ApprovalRow, type HubLedgerOptions } from "./approval-ledger.ts";
 import { loadPacks } from "./manifest.ts";
@@ -16,7 +16,10 @@ export type Vouch = (origin: SourceOrigin) => Promise<{ ok: true; dir?: string }
 const branchOf = (ref: string) => ref.replace(/^refs\/heads\//, "");
 const sameRepo = (first: string, second: string) => normalizeRepoKey(first) === normalizeRepoKey(second);
 
+const fetchedAsNamed = (repo: string) => validateRemoteRepo(repo).ok || (isAbsolute(repo) && !/\s/.test(repo) && normalize(repo) === repo);
+
 export function trustClassOf(ref: SourceRef, exempt: ExemptSources): Exclude<TrustClass, "engine"> {
+  if (!fetchedAsNamed(ref.repo)) return "third-party";
   if (exempt.defaults.some((known) => sameRepo(known.repo, ref.repo) && known.ref.toLowerCase() === ref.ref.toLowerCase())) return "default";
   if (isFullCommitSha(ref.ref)) return "third-party";
   const branch = branchOf(ref.ref);
@@ -77,7 +80,7 @@ async function verifiedCopy(ref: SourceRef, repoKey: string, commitSha: string, 
   const present = await verifyMaterializedSource(gate.home, cacheRoot, repoKey, commitSha);
   if (present.ok) return present;
   const dir = verifiedSourceDir(cacheRoot, repoKey, commitSha);
-  if (existsSync(dir)) return { ok: false, reason: `its verified copy does not check out: ${present.reason}. Remove ${dir} and its .manifest.json, then run hedge apply to fetch it again` };
+  if (existsSync(dir)) return { ok: false, reason: `its verified copy at ${dir} does not match the approved commit: ${present.reason}. Hedge loads none of it and leaves the copy for you to inspect` };
   if (!gate.fetch) return { ok: false, reason: `its verified copy does not check out: ${present.reason}. Run hedge apply to fetch it` };
   const fetched = await quarantinedFetch(ref.repo, commitSha, gate.tempRoot ?? join(tmpdir(), "hedge-sources"), gate.env ? { env: gate.env } : {});
   if (fetched.outcome === "failed") return { ok: false, reason: `could not fetch ${commitSha.slice(0, 12)} of ${ref.repo}: ${fetched.error}`, outage: true };
@@ -94,15 +97,19 @@ async function verifiedCopy(ref: SourceRef, repoKey: string, commitSha: string, 
   return written.ok ? written : { ok: false, reason: written.reason };
 }
 
-export function vouchFor(cacheRoot: string, gate: Omit<SourceGate, "fetch">, loaded: SourceOrigin[]): Vouch {
+export function vouchFor(cacheRoot: string, gate: SourceGate, loaded: SourceOrigin[]): Vouch {
   return async (origin) => {
     if (origin.trustClass !== "third-party") {
       return loaded.some((source) => source.trustClass !== "third-party" && source.repoKey === origin.repoKey) ? { ok: true } : { ok: false, reason: `no loaded ${origin.trustClass} source is ${origin.repoKey}` };
     }
-    const approval = await approvalOf({ ...gate, fetch: false }, origin.repoKey, origin.commitSha);
+    const approval = await approvalOf(gate, origin.repoKey, origin.commitSha);
     if (!approval.ok) return approval;
     if (!approval.row) return { ok: false, reason: `nobody approved ${origin.repoKey} at ${origin.commitSha.slice(0, 12)}` };
     const verified = await verifyMaterializedSource(gate.home, cacheRoot, origin.repoKey, origin.commitSha);
-    return verified.ok ? { ok: true, dir: verified.dir } : { ok: false, reason: verified.reason };
+    if (!verified.ok) return { ok: false, reason: verified.reason };
+    const inspection = await validateSourceDirectory(verified.dir);
+    if (inspection.outcome === "refused") return { ok: false, reason: inspection.reasons.join("; ") };
+    if (inspection.card.capability !== approval.row.capability) return { ok: false, reason: `it was approved as ${approval.row.capability}, but its files are ${inspection.card.capability}` };
+    return { ok: true, dir: verified.dir };
   };
 }

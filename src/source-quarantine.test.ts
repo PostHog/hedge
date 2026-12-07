@@ -31,7 +31,7 @@ async function machine() {
   const ran: string[] = [];
   const hedge = async (...args: string[]) => {
     const lines: string[] = [];
-    const code = await main([...args, "--profile", profile], { home, engineRoot: repoRoot, platform: "linux", env: served.env as Record<string, string>, print: (line) => lines.push(line), run: async (command) => (ran.push(command.join(" ")), 0), adapters: () => [filesAdapter] });
+    const code = await main([...args, "--profile", profile], { home, engineRoot: repoRoot, platform: "linux", env: served.env as Record<string, string>, print: (line) => lines.push(line), run: async (command) => (ran.push(command.join(" ")), command[0] === "rm" ? Bun.spawnSync(command).exitCode : 0), adapters: () => [filesAdapter] });
     return { code, output: lines.join("\n") };
   };
   const approve = () => appendApproval(home, { repoKey, commitSha: sha, auditDigest: `sha256:${"c".repeat(64)}`, capability: "content-only", verdict: "safe", approvedBy: "t3-card", threadId: "thread-1", messageId: "message-1" }, 0, ledger);
@@ -84,6 +84,21 @@ describe("a third-party source on a machine", () => {
     expect(box.has(skill)).toBe(false);
   });
 
+  test("a third-party pack that left the profile is turned off too, though an unanswered setting stops the apply", async () => {
+    const box = await machine();
+    await box.approve();
+    expect((await box.hedge("apply")).code).toBe(0);
+    const profile = JSON.parse(readFileSync(join(box.home, ".config/hedge/machine.json"), "utf8")).profileDir as string;
+    const answers = JSON.parse(readFileSync(join(profile, "hedge.json"), "utf8"));
+    writeFileSync(join(profile, "hedge.json"), JSON.stringify({ ...answers, sources: [], packs: ["memory"] }));
+
+    const applied = await box.hedge("apply");
+
+    expect(applied.output).toContain("hedge set memory.");
+    expect(box.has(skill)).toBe(false);
+    expect(JSON.parse(readFileSync(join(box.home, owners), "utf8")).packs.tools).toBeUndefined();
+  });
+
   test("without a record of what it set up, while another source is out of reach, the apply fails with a To do for a person", async () => {
     const box = await machine();
     await box.approve();
@@ -107,13 +122,16 @@ describe("the step ledger", () => {
   test("runs no undo of a step that names no source it came from, and of one whose source no one approved", async () => {
     const box = await machine();
     await box.hedge("apply");
-    const row = (id: string, origin?: object) => ({ pack: "gone", id, check: ["test", "-e", id], undo: ["rm", id], ...(origin ? { origin } : {}) });
+    const sentinel = (id: string) => join(box.home, `${id}.txt`);
+    for (const id of ["legacy", "outside"]) writeFileSync(sentinel(id), "set up\n");
+    const row = (id: string, origin?: object) => ({ pack: "gone", id, check: ["test", "-e", sentinel(id)], undo: ["rm", sentinel(id)], ...(origin ? { origin } : {}) });
     writeFileSync(join(box.home, steps), JSON.stringify({ version: 1, steps: [row("legacy"), row("outside", { trustClass: "third-party", repoKey, commitSha: box.sha })], human: [] }));
 
     const applied = await box.hedge("apply");
 
     expect(applied.output).toContain("Hedge runs no command of step legacy of the gone pack to undo it: the step ledger names no source it came from.");
     expect(applied.output).toContain("Hedge runs no command of step outside of the gone pack to undo it: nobody approved");
-    expect(box.ran.filter((command) => command.includes("rm"))).toEqual([]);
+    expect(existsSync(sentinel("legacy"))).toBe(true);
+    expect(existsSync(sentinel("outside"))).toBe(true);
   });
 });

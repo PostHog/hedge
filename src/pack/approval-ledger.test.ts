@@ -431,6 +431,19 @@ describe("the known approval of a source", () => {
     expect(await knownApproval(node, repoKey, sha, options)).toEqual({ row: undefined, mirror: true });
   });
 
+  test("a read that answers with an older ledger than the mirror holds never rolls the mirror back", async () => {
+    const { hub, node, options } = setup();
+    await appendApproval(node, input(), 0, options);
+    const hubLedger = join(hub.home, ".local/state/hedge/approved-sources.jsonl");
+    const before = readFileSync(hubLedger, "utf8");
+    await appendRevoke(temp.make("other-"), repoKey, options);
+    await knownApproval(node, repoKey, sha, options);
+    const revoked = readFileSync(mirrorFile(node), "utf8");
+    writeFileSync(hubLedger, before);
+    expect((await knownApproval(node, repoKey, sha, options)).row).toBeUndefined();
+    expect(readFileSync(mirrorFile(node), "utf8")).toBe(revoked);
+  });
+
   test("fails closed without a mirror, and refuses a corrupt or linked mirror", async () => {
     const { hub, node, options } = setup();
     hub.down = true;

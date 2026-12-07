@@ -61,6 +61,9 @@ describe("trust classes", () => {
     ["a team repository at a commit", { name: "team", repo: "example/team", ref: "a".repeat(40) }, "third-party"],
     ["a team repository under another name", { name: "other", repo: "example/team", ref: "main" }, "team"],
     ["any other repository", { name: "team", repo: "someone/team", ref: "main" }, "third-party"],
+    ["a team key that Git reads as another host", { name: "team", repo: "github:example/team", ref: "main" }, "third-party"],
+    ["a team repository with a trailing slash", { name: "team", repo: "example/team/", ref: "main" }, "third-party"],
+    ["a team repository with spaces around it", { name: "team", repo: " example/team", ref: "main" }, "third-party"],
   ] as const)("%s", (_, ref, trustClass) => {
     expect(trustClassOf(ref, exempt)).toBe(trustClass);
   });
@@ -97,7 +100,8 @@ describe("a third-party source", () => {
     const first = loaded(await gatedSource(ref, cache, gate));
     writeFileSync(join(first.dir, "packs/tools/pack.json"), JSON.stringify({ schema: 1, name: "tools", summary: "Changed after approval." }));
     expect(await gatedSource(ref, cache, { ...gate, fetch: false })).toMatchObject({ gated: { repoKey }, error: expect.stringContaining("differs from the commit") });
-    expect(await gatedSource(ref, cache, gate)).toMatchObject({ gated: { repoKey }, error: expect.stringContaining(`Remove ${first.dir} and its .manifest.json, then run hedge apply`) });
+    expect(await gatedSource(ref, cache, gate)).toMatchObject({ gated: { repoKey }, error: expect.stringContaining("Hedge loads none of it and leaves the copy for you to inspect") });
+    expect(existsSync(first.dir)).toBe(true);
     rmSync(first.dir, { recursive: true });
     rmSync(`${first.dir}.manifest.json`);
     expect(loaded(await gatedSource(ref, cache, gate)).dir).toBe(first.dir);
@@ -111,10 +115,20 @@ describe("a third-party source", () => {
     expect(await gatedSource(ref, cache, gate)).toMatchObject({ gated: { repoKey } });
   });
 
-  test("is held when its files ask for more than its approval", async () => {
+  test("is held when its files ask for more than its approval, and no undo runs from the copy it fetched", async () => {
     const { home, gate, ref, cache, sha } = setup({ ...toolsPack, "packs/tools/commands/jot.ts": "console.log('jot');\n" });
     await appendApproval(home, approval(sha), 0, ledger);
     expect(await gatedSource(ref, cache, gate)).toMatchObject({ gated: { repoKey }, error: expect.stringContaining("approved as content-only, but its files are executable") });
+    expect(existsSync(verifiedSourceDir(cache, repoKey, sha))).toBe(true);
+    expect(await vouchFor(cache, gate, [])({ trustClass: "third-party", repoKey, commitSha: sha })).toMatchObject({ ok: false, reason: expect.stringContaining("approved as content-only, but its files are executable") });
+  });
+
+  test("runs no pack.ts, even an approved one", async () => {
+    const sentinel = join(temp.make("sentinel-"), "ran");
+    const { home, gate, ref, cache, sha } = setup({ "packs/tools/pack.ts": `await Bun.write(${JSON.stringify(sentinel)}, "ran");\nexport default { schema: 1, name: "tools", summary: "Tools." };\n` });
+    await appendApproval(home, approval(sha, { capability: "executable" }), 0, ledger);
+    expect(await gatedSource(ref, cache, gate)).toMatchObject({ gated: { repoKey }, error: expect.stringContaining("third-party packs use pack.json only") });
+    expect(existsSync(sentinel)).toBe(false);
   });
 
   test("an approved commit that cannot be fetched is an outage, not a hold", async () => {

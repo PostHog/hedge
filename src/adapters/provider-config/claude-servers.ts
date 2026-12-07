@@ -10,7 +10,7 @@ export const serversTarget = ".config/hedge/claude-servers.json";
 /** value is what the pack asked for; stored is what Claude Code wrote for it, which can differ in shape. */
 type Owned = { name: string; value: unknown; stored: unknown; pack: string };
 type Wanted = { name: string; value: unknown; pack: string };
-type Result = { actions: Action[]; findings: Finding[] };
+type Result = { actions: Action[]; findings: Finding[]; failed?: true };
 
 export const isMcpServer = (path: string[]) => path[0] === "mcpServers";
 
@@ -79,6 +79,7 @@ export async function reconcileServers(plan: Plan, home: string, options: { dryR
     blocked.add(name);
     const old = previous.find((item) => item.name === name);
     if (old) next.push(old);
+    if (old && options.released?.(old.pack)) result.failed = true;
     result.findings.push(finding(`claude-server:${name}`, `Claude Code did not remove the MCP server ${name}: ${firstLine(removed)}. Run hedge apply again.`, "apply"));
   }
   const added: Wanted[] = [];

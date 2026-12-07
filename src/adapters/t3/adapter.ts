@@ -44,10 +44,13 @@ export function t3Adapter(options: T3Options = {}): T3Adapter {
         if (seeded) merge(result, await reconcileSettings(plan, home, settings));
         if (pruning) {
           if (!seeded && !(await server.answering(home))) merge(result, await reconcileSettings(plan, home, settings));
-          else if (!seeded) await server.session(home, async (rpc) => {
-            merge(result, await reconcileSettings(plan, home, { ...settings, rpc }));
-            await reconcileScripts(rpc, plan, home, dryRun, result);
-          });
+          else if (!seeded) {
+            await server.session(home, async (rpc) => {
+              merge(result, await reconcileSettings(plan, home, { ...settings, rpc }));
+              await reconcileScripts(rpc, plan, home, dryRun, result);
+            });
+            live = { home, plan };
+          }
           return result;
         }
         if (plan.os === "linux") await reconcileTimeZone(run, home, String(plan.settings[timeZoneSetting] ?? "").trim(), dryRun, result, options.zoneInfo);

@@ -858,7 +858,7 @@ describe("hedge apply while Fleet still runs", () => {
 
     for (const output of [applied.output, unknown.output, refreshed.output]) expect(output).not.toContain(token);
     expect(unknown.output).toContain("The pack source extra at main did not load");
-    expect(refreshed.output).toContain("https://127.0.0.1:9/extra.git");
+    expect(applied.output).toContain("https://127.0.0.1:9/extra.git");
   });
 
   test("a source URL whose password holds an @ stays out of apply, refresh, and the unknown-command message", async () => {
@@ -874,7 +874,7 @@ describe("hedge apply while Fleet still runs", () => {
     const unknown = await linux.hedge(["no-such-command"]);
 
     for (const output of [applied.output, unknown.output, refreshed.output]) for (const part of [before, after]) expect(output).not.toContain(part);
-    expect(refreshed.output).toContain("https://127.0.0.1:9/extra.git");
+    expect(applied.output).toContain("https://127.0.0.1:9/extra.git");
   });
 
   test("hedge doctor with no profile yet, as get.sh leaves a machine where an old job still runs, names that job before it says the profile is missing", async () => {

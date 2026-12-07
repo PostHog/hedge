@@ -46,6 +46,7 @@ export function providerConfigAdapter(options: { run?: CommandRunner } = {}): Ad
           const servers = await reconcileServers(plan, context.home, { dryRun: context.dryRun, adopt: context.adopt.includes(claudeJson), outage, gated: gatedPath(gated, "claude"), released: quarantinedPack(plan), run });
           result.actions.push(...servers.actions);
           result.findings.push(...servers.findings);
+          if (servers.failed) result.failed = true;
         } catch (error) {
           throw written.length ? new Error(`${(error as Error)?.message ?? error}${todoLines(written)}`) : error;
         }

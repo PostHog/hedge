@@ -8,7 +8,7 @@ import type { Action, CatalogEntry, Finding, HumanStep, Owned, PackCheck, Plan, 
 import { engineCommand } from "./engine-command.ts";
 import { changeLedger, currentNames, ledgerKey, readLedger, renameLedger, undoVariable, type Ledger, type LedgerStep } from "./ledger.ts";
 import { hublessReason, listedPack } from "./resolve.ts";
-import { nextOwners, pruneOnly, quarantinedTargets, quarantineOf, readOwners, saveOwners } from "./quarantine.ts";
+import { nextOwners, pruneOnly, quarantinedTargets, quarantineOf, readOwners, releasedOwners, saveOwners } from "./quarantine.ts";
 import type { Vouch } from "../pack/source-gate.ts";
 import { wholeRoutes } from "../adapters/provider-config/proxy-route.ts";
 import { withLegacyNames } from "../legacy.ts";
@@ -119,12 +119,13 @@ async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: 
     for (const adapter of adapters.filter((each) => pruning.includes(each.name))) {
       const result: AdapterResult = await adapter.apply(pruned, { ...context, adopt: [], adoptFrom: [] }).catch(() => ({ actions: [], findings: [], failed: true }));
       report.actions.push(...result.actions);
+      report.findings.push(...result.findings);
       if (result.failed || result.blocked) failed.push(adapter.name);
     }
     if (failed.length) {
       report.ok = false;
       report.findings.push({ id: "source:quarantine", pack: "engine", say: `Hedge could not turn off all that held sources set up: the ${failed.join(", ")} part failed. Their packs ${plan.quarantine.packs.join(", ") || "(none recorded)"} may still be active there. Run hedge apply again.`, todo: true });
-    } else if (!context.dryRun) await saveOwners(options.home, nextOwners(given, owners, []), owners);
+    } else if (!context.dryRun && owners) await saveOwners(options.home, releasedOwners(owners, plan.quarantine.packs), owners);
   };
   const adoptable = new Set(adapters.flatMap((adapter) => adapter.targets(plan)));
   const unknown = context.adopt.filter((target) => !adoptable.has(target));
@@ -255,7 +256,7 @@ async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: 
   await undo(items.filter((item) => item.cause !== "pack"));
   if (plan.quarantine && unreachable(plan).length) unrecorded();
   const done = await configure();
-  if (!context.dryRun) await saveOwners(options.home, nextOwners(given, owners, report.ok ? [] : (plan.quarantine?.packs ?? [])), owners);
+  if (!context.dryRun && !quarantined.unknown.length) await saveOwners(options.home, nextOwners(given, owners, report.ok ? [] : (plan.quarantine?.packs ?? [])), owners);
   return done;
 }
 

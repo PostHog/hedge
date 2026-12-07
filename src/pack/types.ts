@@ -247,7 +247,7 @@ export type ResolvedPack = { name: string; source: string; ref: string; availabl
 
 export type GatedSource = { source: string; repoKey: string; reason: string };
 
-export type Quarantine = { packs: string[]; dirs: string[]; jobs: string[]; pruneOnly?: true };
+export type Quarantine = { packs: string[]; dirs: string[]; jobs: string[]; scripts: string[]; pruneOnly?: true };
 
 export type Plan = {
   machine: KnownMachine;

@@ -321,16 +321,29 @@ export async function knownApproval(home: string, repoKey: string, commitSha: st
     try {
       const ledger = await callHub(hub, "read");
       const folded = hubFold(hub.host, ledger);
-      await makeStateFolder(home);
-      await checkParents(home, hubMirrorPath(hub.host));
-      await writePrivateFile(join(home, hubMirrorPath(hub.host)), ledger);
-      return { row: pick(folded), mirror: false };
+      const newest = await publishMirror(home, hub.host, ledger, options);
+      return { row: pick(newest === ledger ? folded : foldText(newest)), mirror: false };
     } catch (error) {
       if (!(error instanceof HubUnreachableError)) throw error;
     }
   }
   const mirrored = await readLedgerFile(home, hubMirrorPath(hub.host));
   return { row: mirrored === undefined ? undefined : pick(foldText(mirrored)), mirror: true };
+}
+
+async function publishMirror(home: string, host: string, ledger: string, options: LedgerOptions): Promise<string> {
+  await makeStateFolder(home);
+  await checkParents(home, hubMirrorPath(host));
+  const held = await waitLock(join(home, `${hubMirrorPath(host)}.lock`), options.sleep ?? Bun.sleep, options.lockWaitMs ?? 10_000, constants.O_NOFOLLOW);
+  if (!held) return ledger;
+  try {
+    const mirrored = await readLedgerFile(home, hubMirrorPath(host));
+    if (mirrored !== undefined && mirrored.length > ledger.length && mirrored.startsWith(ledger)) return mirrored;
+    await writePrivateFile(join(home, hubMirrorPath(host)), ledger);
+    return ledger;
+  } finally {
+    held.release();
+  }
 }
 
 export async function listApprovals(home: string, options: LedgerOptions = {}): Promise<ApprovalRow[]> {

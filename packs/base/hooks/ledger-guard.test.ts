@@ -41,6 +41,8 @@ describe("the Base ledger guard on shell calls", () => {
     `cp rows.jsonl ${approvals}`,
     "cd ~/.local/state/hedge && printf x >> approved-sources.jsonl",
     "rm ~/.local/state/hedge/approved-sources.lock",
+    `echo '{"type":"approve"}' >> ~/.local/state/hedge/approved-sources.${"a".repeat(64)}.jsonl`,
+    `rm ~/.local/state/hedge/approved-sources.${"b".repeat(64)}.jsonl.lock`,
     "flock ~/.local/state/hedge/approved-sources.lock sleep 600",
     "ssh hub 'cat >> .local/state/hedge/approved-sources.jsonl' < row.json",
     "bash -c 'cat row.json >> $(echo ~/.local/state/hedge/approved-sources.jsonl)'",
@@ -296,6 +298,7 @@ describe("the Base ledger guard on file edits", () => {
     ["Edit", { file_path: `${someoneState}/decisions.jsonl`, old_string: "a", new_string: "b" }],
     ["MultiEdit", { file_path: `${someoneState}/approved-sources.jsonl`, edits: [] }],
     ["Write", { file_path: `${someoneState}/approved-sources.lock`, content: "" }],
+    ["Write", { file_path: `${someoneState}/approved-sources.${"c".repeat(64)}.jsonl`, content: "{}" }],
     ["Write", { file_path: `${someoneState}/logs/mode-ledger/001796371200000-1-0.json`, content: "{}" }],
     ["NotebookEdit", { notebook_path: `${someoneState}/decisions.jsonl`, new_source: "" }],
   ])("refuses a %s of a ledger file", async (tool, input) => {

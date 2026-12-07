@@ -29,7 +29,16 @@ export function reconcileKeys(current: Document, previous: Field[], wanted: Fiel
   for (const field of previous) {
     if (wanted.some((item) => samePath(item.path, field.path))) continue;
     if (options.released?.(field.pack)) {
-      if (get(document, field.path) === undefined) continue;
+      const value = get(document, field.path);
+      if (value === undefined) continue;
+      if (isProviderInstance(field.path) && isDocument(value)) {
+        if (value.enabled === false) continue;
+        const disabled = { ...value, enabled: false };
+        set(document, field.path, disabled);
+        result.changed.push(name(field));
+        result.applied.push({ ...field, value: disabled });
+        continue;
+      }
       remove(document, field.path);
       result.removed.push(name(field));
       continue;

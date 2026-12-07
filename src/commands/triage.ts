@@ -78,8 +78,7 @@ export async function triageReport(context: TriageContext, snapshot: Snapshot, n
     machine?.profileDir ? firstLine(context, ["git", "-C", machine.profileDir, "remote", "get-url", "origin"]) : Promise.resolve(undefined),
   ]);
   const known = knownNames(context.hostname, snapshot, gitName, origin);
-  const held = heldSourceScrubber(snapshot.sources);
-  const clean = (text: string) => held(redact(text, context.home, known));
+  const clean = (text: string) => redact(scrubHeld(text), context.home, known);
   const described = note?.trim() ? clean(note.trim()) : "Not described.";
   const facts = clean([...setupLines(machine, failure, timings), "", "## Versions", "", ...versions].join("\n"));
   const checked = clean(doctor.map(scrubUnpinnedAdvisory).join("\n")).split("\n");
@@ -166,12 +165,10 @@ function scrubUnpinnedAdvisory(line: string): string {
   );
 }
 
-function heldSourceScrubber(sources: Snapshot["sources"]) {
-  const publicRepos = new Set([engineRepo, ...defaultSources.map((source) => source.repo)]);
-  const names = sources.filter((source) => !publicRepos.has(source.repo)).map((source) => source.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).filter(Boolean);
-  if (!names.length) return (text: string) => text;
-  const named = new RegExp(`<(?:${names.join("|")}) source>|(?<![\\w-])(?:${names.join("|")})(?![\\w-])`, "g");
-  return (text: string) => text.split("\n").map((line) => (line.includes("Hedge holds") ? line.replace(named, "<private source>") : line)).join("\n");
+const heldLine = /^(\s*(?:To do|Note|Fix): ).*Hedge holds.*$/;
+
+function scrubHeld(text: string): string {
+  return text.split("\n").map((line) => line.replace(heldLine, "$1Hedge holds a pack source outside your defaults, team, and profile until someone approves it.")).join("\n");
 }
 
 function knownNames(hostname: string, { machine, profile, sources }: Snapshot, gitName: string | undefined, origin: string | undefined): KnownName[] {
