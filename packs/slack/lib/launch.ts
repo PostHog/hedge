@@ -53,7 +53,8 @@ const lastLine = (text: string) => text.trim().split("\n").at(-1)?.trim() ?? "";
 const why = (result: { code: number; stderr: string; stdout: string }) => lastLine(result.stderr) || lastLine(result.stdout) || `exit ${result.code}`;
 
 export function launchHere(threads: Threads, room: () => DiskStatus, send?: Send): Launch {
-  const launch: Launch = async ({ title, prompt, commandId, replay, modelRole = "implementation" }) => {
+  const launch: Launch = async ({ title, prompt, commandId, replay, claim, pinned, modelRole = "implementation" }) => {
+    if ((replay || pinned) && claim) return { failed: `${claim.box} is no longer where this hub starts threads`, lost: true };
     const disk = replay ? undefined : room();
     if (disk?.critical) return { failed: disk.message.replaceAll("\n", " "), noRoom: true };
     try {
@@ -107,7 +108,7 @@ export function launchOnNodes(nodes: string[], run: Run, turn: () => number): La
   const launch: Launch = async ({ claim, pinned, ...request }) => {
     const replay = request.replay === true || pinned === true;
     const held = claim && nodes.includes(claim.box) ? claim.box : undefined;
-    if (replay && !held) return { failed: `${claim?.box ?? "its node"} is no longer one of slack.nodes`, lost: true };
+    if (replay && !held) return { failed: claim ? `${claim.box} is no longer one of slack.nodes` : "Hedge saved no node for this launch", lost: true };
     const node = held ?? nodes[turn() % nodes.length]!;
     const ran = await run(onHost(node, ["slack-trigger", "launch"], keepAlive), JSON.stringify(held ? { ...request, ...(replay ? { replay: true } : {}) } : { ...request, replay: undefined }), { timeoutMs: nodeLaunchLimitMs });
     const answer = answerOf(lastLine(ran.stdout));

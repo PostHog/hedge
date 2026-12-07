@@ -31,7 +31,7 @@ export type Route = { host: string; id: string; title: string; message: string }
 export type Shared = { sent: (Route & { link?: string })[]; failed: { route: Route; error: string }[] };
 export type Share = (note: { title: string; url: string; text: string }, sentBefore: Route[]) => Promise<Shared>;
 type Target = { where: string; threadId: string; title: string; url?: string; statusKey: string };
-type SteeredThread = Target & { updatedAt: number };
+type SteeredThread = Target & { updatedAt: number; titleConfirmed?: true };
 type Pending = {
   trigger: Trigger; since: number; commandId: string; told?: true; claim?: Claim; refused?: true; reachedT3?: true; dispatched?: true; next?: Trigger; nextSince?: number; replyToken?: string;
   rootTs?: string; operation?: "launch" | "send"; where?: string; threadId?: string; title?: string; url?: string; statusKey?: string; upgrading?: true;
@@ -220,7 +220,7 @@ async function launchTrigger(trigger: Trigger, deps: TriggerDeps): Promise<{ rep
         const token = state.pending[key]?.replyToken;
         delete state.pending[key];
         if (closed) dropThread(state, threadKey, live.threadId);
-        const kept = !closed && pairing !== "other" ? keepThread(state, threadKey, live, deps.now(), outcome.title) : live;
+        const kept = !closed && pairing !== "other" ? keepThread(state, threadKey, live, deps.now(), pairing === "match", outcome.title) : live;
         if (token) linkToken(state, token, kept.url, kept.title, deps.now());
         return kept;
       });
@@ -235,7 +235,7 @@ async function launchTrigger(trigger: Trigger, deps: TriggerDeps): Promise<{ rep
       const token = state.pending[key]?.replyToken;
       delete state.pending[key];
       if (token) linkToken(state, token, started.url, name, deps.now());
-      if (pairing !== "other") keepThread(state, threadKey, { where: started.where, threadId: started.threadId, title: name, ...(started.url ? { url: started.url } : {}), statusKey }, deps.now());
+      if (pairing !== "other") keepThread(state, threadKey, { where: started.where, threadId: started.threadId, title: name, ...(started.url ? { url: started.url } : {}), statusKey }, deps.now(), pairing === "match");
       return token;
     });
     deps.log(`${key}: started ${started.threadId} on ${started.where}`);
@@ -265,12 +265,12 @@ function pruneThreads(state: State, owner: Owned | undefined, now: number) {
   setThreads(state, threads);
 }
 
-function keepThread(state: State, threadKey: string, target: Target, now: number, liveTitle?: string): Target {
+function keepThread(state: State, threadKey: string, target: Target, now: number, prune: boolean, liveTitle?: string): Target {
   const { [threadKey]: held, ...others } = state.threads ?? {};
-  const known = held?.threadId === target.threadId ? { title: held.title, ...(held.url ? { url: held.url } : {}) } : {};
-  const kept = { ...target, ...known, ...(liveTitle ? { title: liveTitle } : {}) };
+  const known = held?.threadId === target.threadId ? { title: held.title, ...(held.url ? { url: held.url } : {}), ...(held.titleConfirmed ? { titleConfirmed: true as const } : {}) } : {};
+  const kept = { ...target, ...known, ...(liveTitle ? { title: liveTitle, titleConfirmed: true as const } : {}) };
   state.threads = { ...others, [threadKey]: { ...kept, updatedAt: now } };
-  pruneThreads(state, undefined, now);
+  if (prune) pruneThreads(state, undefined, now);
   return kept;
 }
 
@@ -288,11 +288,12 @@ function dropThread(state: State, threadKey: string, threadId: string) {
 }
 
 async function announce(trigger: Trigger, key: string, { started, name, thread, incident, threadKey }: Extract<Outcome, { started: Started }>, deps: TriggerDeps, replyToken?: string): Promise<void> {
-  const title = await shownTitle(started, key, deps) || name;
+  const shown = await shownTitle(started, key, deps);
+  const title = shown || name;
   updateState(deps.statePath, (state) => {
     if (replyToken) linkToken(state, replyToken, started.url, title, deps.now());
     const saved = state.threads?.[threadKey];
-    if (saved?.threadId === started.threadId && saved.title === name) state.threads![threadKey] = { ...saved, title };
+    if (shown && saved?.threadId === started.threadId && !saved.titleConfirmed) state.threads![threadKey] = { ...saved, title: shown, titleConfirmed: true };
   });
   const link: Parts = started.url ? [{ url: started.url, label: title }] : [{ text: `${title} (thread ${started.threadId})` }];
   await reply(trigger, key, thread, deps, [{ text: "Started " }, ...link, { text: ` on ${started.where}${incident ? " as an incident, on the incident row of your model table" : ""}.` }]);
@@ -333,6 +334,7 @@ export async function retryPending(deps: TriggerDeps): Promise<void> {
   updateState(deps.statePath, (state) => pruneThreads(state, deps.paired, deps.now()));
   const pending = readState(deps.statePath).pending;
   for (const key of Object.keys(pending).sort((one, other) => pending[one]!.since - pending[other]!.since)) {
+    if ((await pairingNow(deps)) !== "match") break;
     const entry = readState(deps.statePath).pending[key];
     if (!entry || inFlight.has(key) || inFlight.has(`capture:${key}`)) continue;
     const { trigger, since } = entry;
@@ -347,7 +349,6 @@ export async function retryPending(deps: TriggerDeps): Promise<void> {
       await retry(trigger);
       continue;
     }
-    if ((await pairingNow(deps)) !== "match") break;
     await forget(key, deps);
     deps.log(`${key}: the hub paired with another Slack person since`);
   }
@@ -470,7 +471,7 @@ async function start(trigger: Trigger, key: string, pending: Pending, deps: Trig
   });
   if (statusKey) place(key, deps);
   const launching = readState(deps.statePath).pending[key] ?? pending;
-  const reply = grantReply(key, trigger, deps, statusKey);
+  const reply = await grantReply(key, trigger, deps, statusKey);
   if (!statusKey || !markSent(key, deps, true, trigger)) return { gone: "the owner marked a newer revision of the message" };
   return launchWith(key, launching, deps, { name: title(message.text ?? "", deps.owner.emoji), text: prompt(deps.owner, trigger, message.text ?? "", permalink, read, reply), thread: message.thread_ts, incident: isIncident(message, deps.owner), threadKey, statusKey });
 }
@@ -491,7 +492,7 @@ async function sendTo(trigger: Trigger, key: string, deps: TriggerDeps, { messag
   const send = deps.launch.send;
   let answer: SendAnswer = { gone: "this hub starts threads on boxes, which keep no thread to send to" };
   if (send) {
-    const reply = grantReply(key, trigger, deps, target.statusKey);
+    const reply = await grantReply(key, trigger, deps, target.statusKey);
     updateState(deps.statePath, (state) => void (state.pending[key] && (state.pending[key].dispatched = true)));
     const text = followUp(deps.owner, trigger, message.text ?? "", permalink, read, reply);
     answer = await send({ where: target.where, threadId: target.threadId, commandId: prepared.commandId, text }).catch((error: Error) => ({ failed: error.message }));
@@ -568,11 +569,14 @@ function pruneReplyTokens(deps: Pick<TriggerDeps, "statePath" | "now" | "paired"
 
 export const replyTokensOf = (statePath: string): ReplyTokens => readState(statePath).replyTokens ?? {};
 
-function grantReply(key: string, trigger: Trigger, deps: TriggerDeps, statusKey?: string): ReplyGrant | undefined {
+async function grantReply(key: string, trigger: Trigger, deps: TriggerDeps, statusKey?: string): Promise<ReplyGrant | undefined> {
+  const pairing = await pairingNow(deps);
+  if (pairing === "other") return undefined;
   const now = deps.now();
   const expiresAt = mayReply(trigger, deps, now);
+  const owner = pairing === "match" ? deps.paired : undefined;
   return updateState(deps.statePath, (state) => {
-    pruneTokens(state, deps.paired, now);
+    pruneTokens(state, owner, now);
     const entry = state.pending[key];
     if (!entry) return undefined;
     const heldToken = entry.replyToken;
@@ -587,7 +591,7 @@ function grantReply(key: string, trigger: Trigger, deps: TriggerDeps, statusKey?
     }
     if (!expiresAt || !trigger.eventId) return undefined;
     const token = newReplyToken();
-    setTokens(state, keptTokens({ ...state.replyTokens, [token]: { eventId: trigger.eventId, team: trigger.mark.team, user: trigger.mark.user, expiresAt, ...(statusKey ? { statusKey } : {}) } }, deps.paired, now));
+    setTokens(state, keptTokens({ ...state.replyTokens, [token]: { eventId: trigger.eventId, team: trigger.mark.team, user: trigger.mark.user, expiresAt, ...(statusKey ? { statusKey } : {}) } }, owner, now));
     entry.replyToken = token;
     return { token, expiresAt };
   });
@@ -613,10 +617,12 @@ async function launchWith(key: string, { commandId, claim, reachedT3, dispatched
   return "failed" in launched ? { failed: launched.failed, thread, claim: launched.claim, reachedT3: launched.reachedT3, unanswered: launched.unanswered, answered: true } : { started: launched, name, thread, incident, threadKey, statusKey };
 }
 
+const placeable = (entry: Pending | undefined) => !!entry && !entry.claim && !entry.reachedT3 && !entry.dispatched;
+
 function place(key: string, deps: TriggerDeps) {
-  if (!deps.launch.place || readState(deps.statePath).pending[key]?.claim) return;
+  if (!deps.launch.place || !placeable(readState(deps.statePath).pending[key])) return;
   const claim = deps.launch.place();
-  updateState(deps.statePath, (state) => void (state.pending[key] && !state.pending[key].claim && (state.pending[key].claim = claim)));
+  updateState(deps.statePath, (state) => void (placeable(state.pending[key]) && (state.pending[key]!.claim = claim)));
 }
 
 async function saveToContext(trigger: Trigger, key: string, capture: Capture, deps: TriggerDeps): Promise<{ thread?: string; parts: Parts } | undefined> {
@@ -998,7 +1004,8 @@ function keepPrivately(path: string, bytes: Buffer): void {
 const isMarked = (entry: Record<string, unknown>) => isRecord(entry.trigger) && isRecord(entry.trigger.mark);
 const isSteered = (entry: Record<string, unknown>) =>
   typeof entry.where === "string" && !!entry.where && typeof entry.threadId === "string" && !!entry.threadId && typeof entry.title === "string"
-  && (entry.url === undefined || typeof entry.url === "string") && isStatusKey(entry.statusKey) && typeof entry.updatedAt === "number";
+  && (entry.url === undefined || typeof entry.url === "string") && isStatusKey(entry.statusKey) && typeof entry.updatedAt === "number"
+  && (entry.titleConfirmed === undefined || entry.titleConfirmed === true);
 const isOwned = (entry: Record<string, unknown>) => !!(entry.markedBy && entry.markedTeam && entry.startedAt && entry.source && entry.capturedHash);
 const keptWhere = <T>(entries: Record<string, Record<string, unknown>>, keep: (entry: Record<string, unknown>) => boolean) => Object.fromEntries(Object.entries(entries).filter(([, entry]) => keep(entry))) as Record<string, T>;
 const droppedWhere = (entries: Record<string, Record<string, unknown>>, keep: (entry: Record<string, unknown>) => boolean) => Object.keys(entries).filter((key) => !keep(entries[key]!));

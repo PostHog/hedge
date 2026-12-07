@@ -61,7 +61,7 @@ const causeNames = (error: unknown): string[] => {
 };
 
 const finalRefusals = ["OrchestratorCommandRejectedError", "OrchestratorCommandPreviouslyRejectedError", "OrchestratorCommandIdConflictError", "OrchestratorSubagentThreadReadOnlyError"];
-const schemaDefect = /^(?:Expected |Missing key)[\s\S]*?\n {2}at \[/;
+const schemaDefect = /^(?:Expected |Missing key)[\s\S]*?\n {2}at (?:\[(?:"(?:[^"\\]|\\.)*"|\d+)\])+$/;
 const preparingWorktree = /^Thread \S+ is still preparing its worktree\./;
 
 export function refusalKind(cause: unknown): RefusalKind {

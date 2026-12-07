@@ -101,6 +101,18 @@ export function renewalWatch(read: () => Promise<string | undefined>, initial: s
 
 const pairHere = "run hedge slack-trigger pair on this hub";
 
+export async function pairingOwner(read: () => Promise<string | undefined>, saved: string | undefined, pairing: Pairing): Promise<{ team: string; user: string } | "missing" | "unreadable"> {
+  let now: string | undefined;
+  try {
+    now = await read();
+  } catch {
+    return "unreadable";
+  }
+  if (now === undefined) return "missing";
+  const active = now === saved ? pairing : await usablePairing(now);
+  return active ? { team: active.team, user: active.user } : "unreadable";
+}
+
 export async function checkedPairing(saved: string | undefined, settings: PairingSettings, renewal?: string): Promise<CheckedPairing> {
   if (saved === undefined) return { problem: `this hub is not paired with it: ${pairHere}` };
   const pairing = await usablePairing(saved);
@@ -162,16 +174,7 @@ export async function sharedLink(deps: SharedLinkDeps, retrying = false): Promis
   const link = routerLink();
   const slack = slackApi(pairing.userToken, deps.slackBase, deps.sleep);
   let serving = false;
-  const activePairing = async () => {
-    let now: string | undefined;
-    try {
-      now = await deps.secrets.read(sharedSecret);
-    } catch {
-      return "unreadable" as const;
-    }
-    const active = now === undefined ? undefined : now === saved ? pairing : await usablePairing(now);
-    return active ? { team: active.team, user: active.user } : ("missing" as const);
-  };
+  const activePairing = () => pairingOwner(() => deps.secrets.read(sharedSecret), saved, pairing);
   const live = markSource({ ...trigger, slack, router: { write: link.write, readThread: mcpThreads(deps.slackMcp, pairing.user), visibleReplies: () => serving && link.visibleReplies() }, paired: { team: pairing.team, user: pairing.user, botId }, activePairing });
   const leaveStale = () => {
     if (!stale.signal.aborted) {

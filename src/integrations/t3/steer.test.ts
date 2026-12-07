@@ -66,6 +66,8 @@ describe("T3's refusals keep their kind", () => {
   test("a defect that only reads like a schema error, without its path line, is transient", () => {
     expect(refusalKind([{ _tag: "Die", defect: "Expected upstream to reconnect" }])).toBe("failed");
     expect(refusalKind([{ _tag: "Die", defect: "Missing key in the cache" }])).toBe("failed");
+    expect(refusalKind([{ _tag: "Die", defect: "Expected upstream to reconnect\n  at [eval]:1:1" }])).toBe("failed");
+    expect(refusalKind([{ _tag: "Die", defect: 'Expected upstream to reconnect\n  at ["socket"] (eval:1:1)' }])).toBe("failed");
   });
 
   test("T3's refusal of a message while the thread still prepares its worktree is retried with a new command ID", () => {
