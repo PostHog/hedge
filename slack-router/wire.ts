@@ -1,4 +1,4 @@
-import type { EphemeralPart } from "./slack-text.ts";
+import type { EphemeralPart, PostLink } from "./slack-text.ts";
 
 export type SignInFailure = "declined" | "slackBusy" | "slackSlow" | "slackUnconfirmed" | "notAllowed" | "otherScopes" | "unsealable";
 
@@ -27,7 +27,7 @@ export type HubRegistration = { signingKey: string; encryptionKey: string; label
 
 export const botReactions = ["eyes", "hourglass_flowing_sand", "white_check_mark"] as const;
 export type BotReaction = (typeof botReactions)[number];
-export type WriteAction = { action: "react"; emoji: BotReaction } | { action: "unreact"; emoji: BotReaction } | { action: "ephemeral"; parts: EphemeralPart[] } | { action: "post"; text: string };
+export type WriteAction = { action: "react"; emoji: BotReaction } | { action: "unreact"; emoji: BotReaction } | { action: "ephemeral"; parts: EphemeralPart[] } | { action: "post"; text: string; link?: PostLink };
 export type WriteErrorCode = "denied" | "not_in_channel" | "rate_limited" | "invalid" | "unavailable";
 export type WriteFrame = { type: "write"; requestId: string; id: string; write?: WriteAction };
 export type UserPermissions = { visibleReplies: boolean };
@@ -95,12 +95,13 @@ export function parseHubFrame(text: string): HubToRouter | undefined {
 
 const requestIdPattern = /^[A-Za-z0-9_.:-]{1,64}$/;
 const isBotReaction = (value: unknown): value is BotReaction => botReactions.some((reaction) => reaction === value);
-const isEphemeralPart = (part: unknown): part is EphemeralPart =>
-  isRecord(part) && (Object.keys(part).length === 1 ? typeof part.text === "string" : Object.keys(part).length === 2 && typeof part.url === "string" && typeof part.label === "string");
+const isPostLink = (link: unknown): link is PostLink => isRecord(link) && Object.keys(link).length === 2 && typeof link.url === "string" && typeof link.label === "string";
+const isEphemeralPart = (part: unknown): part is EphemeralPart => isRecord(part) && (Object.keys(part).length === 1 ? typeof part.text === "string" : isPostLink(part));
 
 function writeActionOf(frame: Record<string, unknown>): WriteAction | undefined {
   if ((frame.action === "react" || frame.action === "unreact") && isBotReaction(frame.emoji)) return { action: frame.action, emoji: frame.emoji };
   if (frame.action === "ephemeral" && Array.isArray(frame.parts) && frame.parts.every(isEphemeralPart)) return { action: "ephemeral", parts: frame.parts };
-  if (frame.action === "post" && typeof frame.text === "string") return { action: "post", text: frame.text };
+  if (frame.action === "post" && typeof frame.text === "string" && frame.link === undefined) return { action: "post", text: frame.text };
+  if (frame.action === "post" && typeof frame.text === "string" && isPostLink(frame.link)) return { action: "post", text: frame.text, link: frame.link };
   return undefined;
 }

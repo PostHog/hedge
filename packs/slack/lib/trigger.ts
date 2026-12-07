@@ -9,7 +9,7 @@ import type { RouterWrite } from "./router-source.ts";
 import { refusedWith, type SlackApi } from "./slack.ts";
 import { ThreadTooLong, type ReadThread, type ThreadRead } from "./thread-read.ts";
 import { markLifetimeMs } from "../../../slack-router/store.ts";
-import { keptTokens, newReplyToken, readTokens, replyExpiry, type Owned, type ReplyGrant, type ReplyTokens } from "./reply.ts";
+import { keptTokens, newReplyToken, readTokens, replyExpiry, wellFormed, type Owned, type ReplyGrant, type ReplyTokens } from "./reply.ts";
 import { ToolRefusal } from "../../mcp-gateway/lib/route.ts";
 
 const day = 86_400_000;
@@ -206,20 +206,24 @@ async function launchTrigger(trigger: Trigger, deps: TriggerDeps): Promise<{ rep
       if (tell) await reply(trigger, key, outcome.thread, deps, [{ text: "Could not start a T3 thread. Hedge retries every minute for a day." }]);
       return;
     }
-    updateState(deps.statePath, (state) => {
+    const replyToken = updateState(deps.statePath, (state) => {
       keepHandled(state, key, deps.now());
+      const token = state.pending[key]?.replyToken;
       delete state.pending[key];
+      if (token) linkToken(state, token, outcome.started, outcome.name, deps.now());
+      return token;
     });
     deps.log(`${key}: started ${outcome.started.threadId} on ${outcome.started.where}`);
     await feedbackFor(trigger, key, deps).react(ackEmoji);
-    return { replied: announce(trigger, key, outcome, deps) };
+    return { replied: announce(trigger, key, outcome, deps, replyToken) };
   } finally {
     inFlight.delete(key);
   }
 }
 
-async function announce(trigger: Trigger, key: string, { started, name, thread, incident }: Extract<Outcome, { started: Started }>, deps: TriggerDeps): Promise<void> {
+async function announce(trigger: Trigger, key: string, { started, name, thread, incident }: Extract<Outcome, { started: Started }>, deps: TriggerDeps, replyToken?: string): Promise<void> {
   const title = await shownTitle(started, key, deps) || name;
+  if (replyToken) updateState(deps.statePath, (state) => linkToken(state, replyToken, started, title, deps.now()));
   const link: Parts = started.url ? [{ url: started.url, label: title }] : [{ text: `${title} (thread ${started.threadId})` }];
   await reply(trigger, key, thread, deps, [{ text: "Started " }, ...link, { text: ` on ${started.where}${incident ? " as an incident, on the incident row of your model table" : ""}.` }]);
 }
@@ -395,6 +399,11 @@ function mayReply(trigger: Trigger, deps: TriggerDeps, now: number): number | un
 function setTokens(state: State, tokens: ReplyTokens) {
   if (Object.keys(tokens).length) state.replyTokens = tokens;
   else delete state.replyTokens;
+}
+
+function linkToken(state: State, token: string, { url }: Started, threadTitle: string, now: number) {
+  const entry = state.replyTokens?.[token];
+  if (entry && url && entry.expiresAt > now) state.replyTokens![token] = { ...entry, threadUrl: url, threadTitle };
 }
 
 function dropToken(state: State, token: string) {
@@ -766,7 +775,7 @@ async function formatThread(slack: SlackApi, messages: Message[]): Promise<strin
 
 function title(text: string, emoji: string): string {
   const words = text.replaceAll(`:${emoji}:`, "").replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim();
-  return `Slack: ${words.slice(0, 60) || "look at this"}`;
+  return `Slack: ${wellFormed(words.slice(0, 60)) || "look at this"}`;
 }
 
 function replyHow(owner: Owner, { token, expiresAt }: ReplyGrant): string {

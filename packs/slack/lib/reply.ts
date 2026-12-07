@@ -1,11 +1,11 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { join } from "node:path";
-import { postLengthLimit, renderPost } from "../../../slack-router/slack-text.ts";
+import { linkLabelLimit, postLengthLimit, renderPost, renderPostLink, type PostLink } from "../../../slack-router/slack-text.ts";
 import { markLifetimeMs } from "../../../slack-router/store.ts";
 import { secretKinds } from "../../base/hooks/secret-guard.ts";
 import type { Mark } from "./marker.ts";
 
-export type ReplyToken = { eventId: string; team: string; user: string; expiresAt: number };
+export type ReplyToken = { eventId: string; team: string; user: string; expiresAt: number; threadUrl?: string; threadTitle?: string };
 export type ReplyTokens = Record<string, ReplyToken>;
 export type ReplyGrant = { token: string; expiresAt: number };
 export type Owned = { team: string; user: string };
@@ -15,9 +15,17 @@ export const replySocketName = "reply.sock";
 export const replyBodyLimit = 16 * 1024;
 export const replyWaitMs = 20_000;
 export const unknownOutcome = "outcome unknown — check the Slack thread before posting again";
+export const untitledThread = "Open thread";
 
 const tokenPattern = /^[0-9a-f]{64}$/;
 const controlCharacters = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/;
+const allControlCharacters = /[\x00-\x1f\x7f]/g;
+const anyControlCharacter = /[\x00-\x1f\x7f]/;
+const loneSurrogates = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+const threadHosts = ["app.t3.codes"];
+const percentEscape = /%[0-9a-fA-F]{2}/;
+const barePercent = /%(?![0-9a-fA-F]{2})/g;
+const decodePasses = 5;
 
 export const isReplyToken = (value: unknown): value is string => typeof value === "string" && tokenPattern.test(value);
 export const newReplyToken = () => randomBytes(32).toString("hex");
@@ -28,7 +36,46 @@ const isText = (value: unknown): value is string => typeof value === "string" &&
 
 function tokenOf(value: unknown): ReplyToken | undefined {
   if (!isRecord(value) || !isText(value.eventId) || !isText(value.team) || !isText(value.user) || typeof value.expiresAt !== "number" || !Number.isFinite(value.expiresAt)) return undefined;
-  return { eventId: value.eventId, team: value.team, user: value.user, expiresAt: value.expiresAt };
+  return {
+    eventId: value.eventId, team: value.team, user: value.user, expiresAt: value.expiresAt,
+    ...(isText(value.threadUrl) ? { threadUrl: value.threadUrl } : {}),
+    ...(isText(value.threadTitle) ? { threadTitle: value.threadTitle } : {}),
+  };
+}
+
+export const wellFormed = (text: string) => text.replace(loneSurrogates, "");
+
+function linkLabel(title: string | undefined) {
+  const plain = wellFormed((title ?? "").replace(allControlCharacters, " ")).trim();
+  if (!plain) return untitledThread;
+  return plain.length <= linkLabelLimit ? plain : `${wellFormed(plain.slice(0, linkLabelLimit - 1))}…`;
+}
+
+function percentDecoded(text: string, strict: boolean): string[] | undefined {
+  const forms = [text];
+  for (let pass = 0; pass <= decodePasses; pass += 1) {
+    const current = forms.at(-1)!;
+    if (!strict && !percentEscape.test(current)) return forms;
+    let next: string;
+    try {
+      next = decodeURIComponent(strict ? current : current.replace(barePercent, "%25"));
+    } catch {
+      return undefined;
+    }
+    if (next === current) return forms;
+    forms.push(next);
+  }
+  return undefined;
+}
+
+export function threadLink({ threadUrl, threadTitle }: ReplyToken, clean: (text: string) => boolean): PostLink | undefined {
+  const safe = (text: string, strict = false) => percentDecoded(text, strict)?.every(clean) === true;
+  if (!threadUrl || anyControlCharacter.test(threadUrl)) return undefined;
+  const parsed = URL.parse(threadUrl);
+  if (!parsed || !safe(threadUrl, true) || !safe(parsed.href, true)) return undefined;
+  const label = linkLabel(threadTitle);
+  const link = { url: parsed.href, label: threadTitle && safe(threadTitle) && safe(label) ? label : untitledThread };
+  return renderPostLink(link, threadHosts) ? link : undefined;
 }
 
 export function readTokens(value: unknown): ReplyTokens | undefined {
@@ -88,6 +135,8 @@ function secretsIn(text: string, scan: SecretScan): string[] | undefined {
     return undefined;
   }
 }
+
+export const holdsSecret = (text: string, scan: SecretScan = secretKinds) => secretsIn(text, scan)?.length !== 0;
 
 export function replyProblem(text: string, scan: SecretScan = secretKinds): string | undefined {
   if (controlCharacters.test(text)) return "it holds control characters";

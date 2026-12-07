@@ -40,12 +40,16 @@ const tokenIn = (prompt: string) => prompt.match(tokenShape)?.[1];
 const stateDirOf = (home: string) => join(home, ".local/state/hedge/slack");
 const writeState = (statePath: string, state: object) => writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: {}, ...state }));
 const denied = { ok: false, code: "denied", message: "the token is unknown, expired, or from another pairing" };
+const threadUrl = "https://app.t3.codes/threads/env-1/thread-1";
+const percentEncoded = (text: string) => [...text].map((character) => `%${character.charCodeAt(0).toString(16).padStart(2, "0")}`).join("");
+const twiceEncoded = (text: string) => percentEncoded(text).replaceAll("%", "%25");
+const encodedTimes = (text: string, times: number): string => (times === 1 ? percentEncoded(text) : encodedTimes(text, times - 1).replaceAll("%", "%25"));
 
-type Rig = { visible?: () => boolean; canReply?: boolean; answers?: Array<Started | Failed>; older?: object; probe?: boolean };
+type Rig = { visible?: () => boolean; canReply?: boolean; answers?: Array<Started | Failed>; older?: object; probe?: boolean; title?: () => Promise<string>; text?: string };
 
-async function issuing({ visible = () => true, canReply = true, answers = [], older, probe = false }: Rig = {}) {
+async function issuing({ visible = () => true, canReply = true, answers = [], older, probe = false, title, text = "checkout is broken" }: Rig = {}) {
   const slackToken = ["xoxp", "test", "reply"].join("-");
-  const slack = startSlackStub([{ user: "U0OTHER", ts: "100.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [ownerId] }, { name: "brain", users: [ownerId] }] }], ownerId, undefined, slackToken);
+  const slack = startSlackStub([{ user: "U0OTHER", ts: "100.1", text, reactions: [{ name: "t3code", users: [ownerId] }, { name: "brain", users: [ownerId] }] }], ownerId, undefined, slackToken);
   stops.push(slack.stop);
   const home = temp.make("home-");
   const stateDir = stateDirOf(home);
@@ -60,13 +64,14 @@ async function issuing({ visible = () => true, canReply = true, answers = [], ol
   });
   stops.push(() => server.stop());
   const replyWith = (token: string | undefined, text = "hi") => fetch("http://localhost/reply", { unix: server.path, method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token: token ?? "0".repeat(64), text }) }).then((response) => response.json());
-  const seen: Array<{ prompt: string; atLaunch: unknown }> = [];
+  const seen: Array<{ prompt: string; title: string; atLaunch: unknown }> = [];
   const launch: Launch = async (request) => {
     const token = tokenIn(request.prompt);
-    seen.push({ prompt: request.prompt, atLaunch: probe && token ? await replyWith(token, "at launch") : undefined });
+    seen.push({ prompt: request.prompt, title: request.title, atLaunch: probe && token ? await replyWith(token, "at launch") : undefined });
     return answers.shift() ?? { threadId: `thread-${seen.length}`, where: "this machine" };
   };
   if (canReply) launch.canReply = true;
+  if (title) launch.title = title;
   const captured: string[] = [];
   const source = sharedSource({
     owner, paired: { team, user: ownerId, botId: "U0HEDGEBOT" }, statePath, now: () => now, log: () => {},
@@ -185,6 +190,63 @@ describe("a reply token for a T3 thread", () => {
     await rig.source.retry();
 
     expect(Object.keys(rig.state().replyTokens)).toEqual(["a".repeat(64)]);
+  });
+
+  test("a token links its T3 thread from the moment the thread starts, named by its first title until T3 gives the thread its own", async () => {
+    const asked = Promise.withResolvers<void>();
+    const named = Promise.withResolvers<string>();
+    const rig = await issuing({ answers: [{ threadId: "thread-1", url: threadUrl, where: "this machine" }], title: () => (asked.resolve(), named.promise) });
+    const admitted = await rig.source.admit(reaction("t3code"), async () => true, "Ev1");
+    await asked.promise;
+    const token = tokenIn(rig.seen[0]!.prompt);
+    const early = await rig.replyWith(token, "early");
+    named.resolve("Checkout drops the CVC");
+    if (admitted.outcome === "accepted") await admitted.work;
+    const late = await rig.replyWith(token, "late");
+
+    expect([early, late]).toEqual([{ ok: true }, { ok: true }]);
+    expect(rig.writes).toEqual([
+      { eventId: "Ev1", action: "post", text: "early", link: { url: threadUrl, label: "Slack: checkout is broken" } },
+      { eventId: "Ev1", action: "post", text: "late", link: { url: threadUrl, label: "Checkout drops the CVC" } },
+    ]);
+  });
+
+  test.each([
+    ["a title past 200 characters ends in an ellipsis", threadUrl, "x".repeat(300), { url: threadUrl, label: `${"x".repeat(199)}…` }],
+    ["a title with nothing to show is Open thread", threadUrl, "\x07 \n", { url: threadUrl, label: "Open thread" }],
+    ["a thread on a host the router may not allow gets no link", "https://t3.example/threads/env-1/thread-1", "Checkout", undefined],
+    ["a thread without a URL gets no link", undefined, "Checkout", undefined],
+    ["a thread on github.com gets no link, as T3 threads live on app.t3.codes", "https://github.com/example/repo/pull/1", "Checkout", undefined],
+    ["a title split inside an emoji at 200 characters keeps no half of it", threadUrl, `${"x".repeat(198)}\u{1F994}${"y".repeat(10)}`, { url: threadUrl, label: `${"x".repeat(198)}…` }],
+    ["a title with a lone half of an emoji drops that half", threadUrl, "Checkout \uD83E", { url: threadUrl, label: "Checkout" }],
+  ])("%s, and the reply still posts", async (_, url, title, link) => {
+    const rig = await issuing({ answers: [{ threadId: "thread-1", where: "this machine", ...(url ? { url } : {}) }], title: async () => title });
+    await rig.admit(reaction("t3code"));
+
+    expect(await rig.replyWith(tokenIn(rig.seen[0]!.prompt))).toEqual({ ok: true });
+    expect(rig.writes).toEqual([{ eventId: "Ev1", action: "post", text: "hi", ...(link ? { link } : {}) }]);
+  });
+
+  test("a first title cut inside an emoji at 60 characters keeps no half of it, in the launch and the link", async () => {
+    const rig = await issuing({ text: `${"x".repeat(59)}\u{1F994} more`, answers: [{ threadId: "thread-1", url: threadUrl, where: "this machine" }] });
+    await rig.admit(reaction("t3code"));
+
+    expect(await rig.replyWith(tokenIn(rig.seen[0]!.prompt))).toEqual({ ok: true });
+    expect(rig.seen[0]!.title).toBe(`Slack: ${"x".repeat(59)}`);
+    expect(rig.writes).toEqual([{ eventId: "Ev1", action: "post", text: "hi", link: { url: threadUrl, label: `Slack: ${"x".repeat(59)}` } }]);
+  });
+
+  test("a title T3 gives after the token ended changes nothing on the token", async () => {
+    const asked = Promise.withResolvers<void>();
+    const named = Promise.withResolvers<string>();
+    const rig = await issuing({ answers: [{ threadId: "thread-1", url: threadUrl, where: "this machine" }], title: () => (asked.resolve(), named.promise) });
+    const admitted = await rig.source.admit(reaction("t3code"), async () => true, "Ev1");
+    await asked.promise;
+    rig.later(markLifetimeMs);
+    named.resolve("Checkout drops the CVC");
+    if (admitted.outcome === "accepted") await admitted.work;
+
+    expect(Object.values(rig.state().replyTokens ?? {}).map((entry) => (entry as ReplyToken).threadTitle)).toEqual(["Slack: checkout is broken"]);
   });
 
   test("a state file from an engine without reply tokens reads as before and keeps every key once a token is added; tokens Hedge cannot read are dropped", async () => {
@@ -318,13 +380,14 @@ describe("the reply socket on the hub", () => {
       rig.post("{not json"),
       rig.post([rig.token, "hi"]),
       rig.post({ token: rig.token, text: "hi", channel: "C2" }),
+      rig.post({ token: rig.token, text: "hi", link: { url: threadUrl, label: "Elsewhere" } }),
       rig.post({ token: rig.token }),
       rig.post({ token: rig.token.toUpperCase(), text: "hi" }),
       rig.post({ token: rig.token, text: 7 }),
       rig.post("x".repeat(40 * 1024)),
     ]);
 
-    expect(answers.map((answer) => answer.status)).toEqual([404, 405, 415, 400, 400, 400, 400, 400, 400, 400, 413]);
+    expect(answers.map((answer) => answer.status)).toEqual([404, 405, 415, 400, 400, 400, 400, 400, 400, 400, 400, 413]);
     expect(await answers[3]!.json()).toEqual({ ok: false, code: "invalid", message: "the request is larger than 16 KiB" });
     expect(rig.writes).toEqual([]);
   });
@@ -379,6 +442,98 @@ describe("the reply socket on the hub", () => {
     expect([posted, unknown]).toEqual([[200, { ok: true }], [200, { ok: false, code: "unavailable", unknown: true }]]);
     expect(rig.writes).toEqual([{ eventId: "Ev1", action: "post", text: "Found it: the card form drops the CVC." }, { eventId: "Ev1", action: "post", text: "second" }]);
     expect(rig.logged).toEqual(["slack-reply: posted", "slack-reply: unavailable, outcome unknown"]);
+  });
+
+  test("links the thread a token holds, and reads a token without a thread, or with one Hedge cannot read, as a token without a link", async () => {
+    const rig = await socketRig();
+    rig.seed({
+      ["a".repeat(64)]: { eventId: "Ev2", team, user: ownerId, expiresAt: rig.now + 60_000, threadUrl, threadTitle: "Checkout" },
+      ["b".repeat(64)]: { eventId: "Ev3", team, user: ownerId, expiresAt: rig.now + 60_000, threadUrl: 7, threadTitle: ["Checkout"] } as unknown as ReplyToken,
+    });
+    const answers = await Promise.all(["a", "b", "f"].map((one) => rig.reply(one, one.repeat(64))));
+
+    expect(answers.map(([, answer]) => answer)).toEqual(Array(3).fill({ ok: true }));
+    expect(rig.writes).toEqual([
+      { eventId: "Ev2", action: "post", text: "a", link: { url: threadUrl, label: "Checkout" } },
+      { eventId: "Ev3", action: "post", text: "b" },
+      { eventId: "Ev1", action: "post", text: "f" },
+    ]);
+  });
+
+  test("names the thread Open thread when its title holds a secret or a reply token, drops a link whose URL does, and still posts the reply", async () => {
+    const rig = await socketRig();
+    const live = { eventId: "Ev2", team, user: ownerId, expiresAt: rig.now + 60_000 };
+    rig.seed({
+      ["a".repeat(64)]: { ...live, threadUrl, threadTitle: `use ${slackShaped}` },
+      ["b".repeat(64)]: { ...live, threadUrl, threadTitle: `see ${"F".repeat(64)}` },
+      ["c".repeat(64)]: { ...live, threadUrl, threadTitle: `see ${"a".repeat(64)}` },
+      ["d".repeat(64)]: { ...live, threadUrl: `${threadUrl}/${slackShaped}`, threadTitle: "Checkout" },
+      ["e".repeat(64)]: { ...live, threadUrl: `${threadUrl}?k=${"b".repeat(64)}`, threadTitle: "Checkout" },
+    });
+    const answers = await Promise.all(["a", "b", "c", "d", "e"].map((one) => rig.reply("clean", one.repeat(64))));
+
+    expect(answers.map(([, answer]) => answer)).toEqual(Array(5).fill({ ok: true }));
+    expect(rig.writes).toEqual([
+      ...["a", "b", "c"].map(() => ({ eventId: "Ev2", action: "post", text: "clean", link: { url: threadUrl, label: "Open thread" } })),
+      ...["d", "e"].map(() => ({ eventId: "Ev2", action: "post", text: "clean" })),
+    ]);
+  });
+
+  test("reads a thread's title and URL percent-decoded for secrets and reply tokens, drops a URL it cannot decode, and keeps a plain percent sign", async () => {
+    const rig = await socketRig();
+    const live = { eventId: "Ev2", team, user: ownerId, expiresAt: rig.now + 60_000 };
+    const encodedThread = "https://app.t3.codes/threads/env-1/thread%3Aproject%3A1";
+    const titles = [`see ${percentEncoded(rig.token)}`, `see ${twiceEncoded(rig.token)}`, `use ${percentEncoded(slackShaped)}`, `use ${twiceEncoded(slackShaped)}`];
+    const urls = [`${threadUrl}?k=${percentEncoded(rig.token)}`, `${threadUrl}?k=${twiceEncoded(rig.token)}`, `${threadUrl}/${percentEncoded(slackShaped)}`, `${threadUrl}%ZZ`];
+    const seeded = [
+      ...titles.map((threadTitle) => ({ ...live, threadUrl, threadTitle })),
+      ...urls.map((url) => ({ ...live, threadUrl: url, threadTitle: "Checkout" })),
+      { ...live, threadUrl, threadTitle: "100% passing, 5%2F5" },
+      { ...live, threadUrl: encodedThread, threadTitle: "Checkout" },
+    ];
+    const tokens = seeded.map((_, at) => `${at}`.padStart(64, "1"));
+    rig.seed(Object.fromEntries(seeded.map((entry, at) => [tokens[at]!, entry])));
+    const answers = await Promise.all(tokens.map((one) => rig.reply("clean", one)));
+
+    expect(answers.map(([, answer]) => answer)).toEqual(Array(seeded.length).fill({ ok: true }));
+    expect(rig.writes).toEqual([
+      ...titles.map(() => ({ eventId: "Ev2", action: "post", text: "clean", link: { url: threadUrl, label: "Open thread" } })),
+      ...urls.map(() => ({ eventId: "Ev2", action: "post", text: "clean" })),
+      { eventId: "Ev2", action: "post", text: "clean", link: { url: threadUrl, label: "100% passing, 5%2F5" } },
+      { eventId: "Ev2", action: "post", text: "clean", link: { url: encodedThread, label: "Checkout" } },
+    ]);
+  });
+
+  test("drops a thread link whose URL hides a secret or a reply token behind a tab or a line break, and still posts the reply", async () => {
+    const rig = await socketRig();
+    const live = { eventId: "Ev2", team, user: ownerId, expiresAt: rig.now + 60_000, threadTitle: "Checkout" };
+    const split = (text: string, by: string) => `${text.slice(0, 20)}${by}${text.slice(20)}`;
+    const urls = [`${threadUrl}?k=${split(rig.token, "\t")}`, `${threadUrl}?k=${split(rig.token, "\n")}`, `${threadUrl}/${split(slackShaped, "\r")}`, `${threadUrl}/${split(slackShaped, "\t")}`];
+    const tokens = urls.map((_, at) => `${at}`.padStart(64, "2"));
+    rig.seed(Object.fromEntries(urls.map((url, at) => [tokens[at]!, { ...live, threadUrl: url }])));
+    const answers = await Promise.all(tokens.map((one) => rig.reply("clean", one)));
+
+    expect(answers.map(([, answer]) => answer)).toEqual(Array(urls.length).fill({ ok: true }));
+    expect(rig.writes).toEqual(urls.map(() => ({ eventId: "Ev2", action: "post", text: "clean" })));
+  });
+
+  test("keeps a thread link encoded 5 times over, and drops one encoded 6 times over", async () => {
+    const rig = await socketRig();
+    const live = { eventId: "Ev2", team, user: ownerId, expiresAt: rig.now + 60_000 };
+    const fiveTimes = `${threadUrl}?q=${encodedTimes("ok", 5)}`;
+    rig.seed({
+      ["3".repeat(64)]: { ...live, threadUrl: fiveTimes, threadTitle: `done ${encodedTimes("ok", 5)}` },
+      ["4".repeat(64)]: { ...live, threadUrl: `${threadUrl}?q=${encodedTimes("ok", 6)}`, threadTitle: "Checkout" },
+      ["5".repeat(64)]: { ...live, threadUrl, threadTitle: `done ${encodedTimes("ok", 6)}` },
+    });
+    const answers = await Promise.all(["3", "4", "5"].map((one) => rig.reply("clean", one.repeat(64))));
+
+    expect(answers.map(([, answer]) => answer)).toEqual(Array(3).fill({ ok: true }));
+    expect(rig.writes).toEqual([
+      { eventId: "Ev2", action: "post", text: "clean", link: { url: fiveTimes, label: `done ${encodedTimes("ok", 5)}` } },
+      { eventId: "Ev2", action: "post", text: "clean" },
+      { eventId: "Ev2", action: "post", text: "clean", link: { url: threadUrl, label: "Open thread" } },
+    ]);
   });
 
   test("denies a token it does not hold, one past its expiry, and one of another Slack person that a state file holds after it started, before the router hears of it", async () => {
@@ -584,7 +739,9 @@ describe("a reply from a T3 thread through the real router", () => {
   const person = { team: "T0000000001", user: "U0000000001" };
   const ready = (lines: string[]) => lines.some((line) => line.includes("connected to the shared Slack app")) && lines.some((line) => line.endsWith(" connected"));
 
-  async function hub(settings: Record<string, unknown> = {}, before?: (stateDir: string) => void) {
+  type Thread = { url?: string; title?: () => Promise<string> };
+
+  async function hub(settings: Record<string, unknown> = {}, before?: (stateDir: string) => void, thread: Thread = {}) {
     const router = await startTestRouter({ start: Date.now(), allowVisibleReplies: true });
     stops.push(router.stop);
     const slack = startSlackStub([{ user: person.user, ts: "100.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [person.user] }] }], person.user, undefined, undefined, person.team);
@@ -603,7 +760,7 @@ describe("a reply from a T3 thread through the real router", () => {
     const deps: SlackCommandDeps & { sharedSource: unknown } = {
       env: { HEDGE_SETTINGS: JSON.stringify({ "slack.userId": person.user, "slack.sharedBotId": "U0000000BOT", "slack.router": router.router.url.href, "base.startFloorGigabytes": 0, ...settings }), HEDGE_ENGINE_DIR: "/opt/hedge" },
       home, freeBytes: () => 1e12, slackUserId: () => person.user, slackEmoji: () => "t3code", secrets: secretStore(home, "slack"), stateDir,
-      threads: { start: async (request) => (prompts.push(request.prompt), { id: "thread-1" }), send: async () => true, title: async () => "Checkout breaks" },
+      threads: { start: async (request) => (prompts.push(request.prompt), { id: "thread-1", ...(thread.url ? { url: thread.url } : {}) }), send: async () => true, title: thread.title ?? (async () => "Checkout breaks") },
       run: async (argv, request) => {
         if (argv.join(" ") === "git config --get user.name") return { code: 0, stdout: "Nora Example\n", stderr: "" };
         if (argv.includes("spawn")) return { code: 0, stdout: "box-1 env-1\n", stderr: "" };
@@ -621,8 +778,8 @@ describe("a reply from a T3 thread through the real router", () => {
 
   const reaction = (at: string) => reactionAdded(person.team, person.user, { event: { type: "reaction_added", user: person.user, reaction: "t3code", item: { type: "message", channel: "C1", ts: "100.1" }, event_ts: at } });
 
-  async function started(settings: Record<string, unknown> = {}, before?: (stateDir: string) => void) {
-    const rig = await hub(settings, before);
+  async function started(settings: Record<string, unknown> = {}, before?: (stateDir: string) => void, thread: Thread = {}) {
+    const rig = await hub(settings, before, thread);
     expect((await rig.router.slack.interact(homeClick(person.team, person.user, "on", "1700000001.000001"))).status).toBe(200);
     await rig.until((lines) => lines.some((line) => line.endsWith("replies from T3 threads in Slack are on")));
     await rig.router.slack.send(reaction(String(rig.router.clock.now() / 1000)));
@@ -636,10 +793,22 @@ describe("a reply from a T3 thread through the real router", () => {
 
     expect(await posted.run(["--token", rig.token!])).toBe(0);
     const [post] = rig.router.slackApi.callsOf("chat.postMessage");
-    expect([post?.args.channel, post?.args.thread_ts, post?.args.text]).toEqual(["C1", "100.1", `Found it: the card form drops the CVC &amp; retries &lt;twice&gt;.\nSent via Hedge for <@${person.user}>`]);
+    expect([post?.args.channel, post?.args.thread_ts, post?.args.text]).toEqual(["C1", "100.1", `Found it: the card form drops the CVC &amp; retries &lt;twice&gt;.\nSent from <@${person.user}>'s Hedge. Grow your own <https://posthog.github.io/hedge/|Hedge>.`]);
     await rig.stop();
     expect(existsSync(replySocketPath(rig.stateDir))).toBe(false);
     expect(rig.lines.join("\n")).not.toContain(rig.token!);
+  });
+
+  test("a reply mentions the people it names and links its T3 thread after its owner, before T3 has given the thread its title", async () => {
+    const named = Promise.withResolvers<string>();
+    const rig = await started({}, undefined, { url: threadUrl, title: () => named.promise });
+    const posted = command(rig.home, rig.stateDir, "Found it, <@U0000000002>. <!here>\n");
+
+    expect(await posted.run(["--token", rig.token!])).toBe(0);
+    named.resolve("Checkout breaks");
+    await rig.stop();
+    const [post] = rig.router.slackApi.callsOf("chat.postMessage");
+    expect(post?.args.text).toBe(`Found it, <@U0000000002>. &lt;!here&gt;\nSent from <@${person.user}>'s Hedge · <${threadUrl}|Slack: checkout is broken>. Grow your own <https://posthog.github.io/hedge/|Hedge>.`);
   });
 
   test("a post that Slack holds past the router's wait, or past the command's own deadline, is called unknown", async () => {
