@@ -358,13 +358,13 @@ describe("saving to the context library", () => {
   const handlers = JSON.stringify({ "slack-capture": captureScript });
   const captured = { path: "notes/sprint-planning-2026-11-11.md", title: "Sprint <planning>", url: "https://notes.example.com/blob/main/notes/sprint-planning-2026-11-11.md", updated: false, text: "# Sprint planning" };
 
-  async function listening(answer: (input: string) => { code: number; stdout: string }, extra: Partial<SlackCommandDeps> = {}) {
+  async function listening(answer: (input: string) => { code: number; stdout: string }, extra: Partial<SlackCommandDeps> = {}, shared: unknown = nobodyNeedsIt) {
     const slack = slackStub(thread);
     const home = await homeWithTokens();
     const stop = new AbortController();
     const ran = processes((argv, input) => {
       if (argv.at(-1) !== captureScript) return undefined;
-      return "note" in JSON.parse(input ?? "{}") ? { code: 0, stdout: `${JSON.stringify(nobodyNeedsIt)}\n` } : answer(input ?? "");
+      return "note" in JSON.parse(input ?? "{}") ? { code: 0, stdout: `${JSON.stringify(shared)}\n` } : answer(input ?? "");
     });
     const deps = commandDeps(home, { env: { HEDGE_SETTINGS: settings(), HEDGE_HANDLERS: handlers }, slackBase: slack.base, stop: stop.signal, run: ran.run, ...extra });
     const running = listen(deps);
@@ -394,6 +394,36 @@ describe("saving to the context library", () => {
     const told = slack.method("chat.postEphemeral")[0]!.args;
     expect(told).toMatchObject({ channel: "C1", user: ownerId, thread_ts: "200.1" });
     expect(told.text).toBe(`:brain: Added <${captured.url}|Sprint &lt;planning&gt;> in your context library (\`${captured.path}\`). It updates as the thread gets replies.\nNo open thread needed it.`);
+  });
+
+  async function brainWithShared(shared: unknown) {
+    const { slack, deps, end } = await listening(() => ({ code: 0, stdout: `${JSON.stringify(captured)}\n` }), {}, shared);
+    slack.send({ type: "reaction_added", user: ownerId, reaction: "brain", item: { type: "message", channel: "C1", ts: "200.2" } });
+    await slack.until(() => slack.method("chat.postEphemeral").length === 1);
+    await end();
+    const told = slack.method("chat.postEphemeral")[0]!.args;
+    expect(told).toMatchObject({ channel: "C1", user: ownerId, thread_ts: "200.1" });
+    return { told: String(told.text).split("\n").at(-1), logged: deps.printed.filter((line) => line.includes("sent the note")).map((line) => line.replace(/^\S+ /, "")) };
+  }
+
+  test("sends that fail log each thread's reason on one line, and the owner's answer names the failed threads without claiming no thread needed the note", async () => {
+    const refusal = `Thread "t1" runs in full-access/default, above this caller's approval-required/default limit.\nThis call does not create an approval request.`;
+    const { told, logged } = await brainWithShared({ sent: [], failed: [
+      { route: { host: "box-2", id: "t1", title: "Email:\nconductor", message: "m" }, error: refusal },
+      { route: { host: "box-3", id: "t2", title: "Review lane", message: "m" }, error: "x".repeat(500) },
+    ] });
+    expect(told).toBe("Sending to Email: conductor, Review lane failed.");
+    expect(logged).toEqual([
+      `C1:200.1: sent the note to 0 threads, 2 sends failed: Email: conductor (box-2, t1): Thread "t1" runs in full-access/default, above this caller's approval-required/default limit. This call does not create an approval request.; Review lane (box-3, t2): ${"x".repeat(299)}…`,
+    ]);
+  });
+
+  test("when some sends land and one fails, the owner's answer names both in one line", async () => {
+    const { told } = await brainWithShared({
+      sent: [{ host: "box-2", id: "t1", title: "Email: conductor", message: "m", link: "https://app.t3.codes/threads/env-2/t1" }],
+      failed: [{ route: { host: "box-3", id: "t2", title: "Review lane", message: "m" }, error: "thread t2 is gone or archived" }],
+    });
+    expect(told).toBe("Sent the context to 1 open thread: <https://app.t3.codes/threads/env-2/t1|Email: conductor>. Sending to Review lane failed.");
   });
 
   async function brainWith(profile: { packs: string[]; workflows?: Record<string, boolean> }) {
@@ -560,38 +590,6 @@ describe("saving to the context library", () => {
     expect(JSON.parse(readFileSync(path, "utf8")).pending).toEqual({});
     await retryPending(deps);
     expect(captures).toHaveLength(1);
-  });
-
-  test("sends that fail log each thread's reason on one line, and the owner's answer names the failed threads without claiming no thread needed the note", async () => {
-    const { deps, told, path } = savedThread(["none"], { now: 1_000 });
-    const logged: string[] = [];
-    deps.log = (line) => logged.push(line);
-    const refusal = `Thread "t1" runs in full-access/default, above this caller's approval-required/default limit.\nThis call does not create an approval request.`;
-    deps.share = async () => ({ sent: [], failed: [
-      { route: { host: "box-2", id: "t1", title: "Email: conductor", message: "m" }, error: refusal },
-      { route: { host: "box-3", id: "t2", title: "Review lane", message: "m" }, error: `${"x".repeat(500)}` },
-    ] });
-    mkdirSync(join(path, ".."), { recursive: true });
-    writeFileSync(path, JSON.stringify({ handled: {}, followed: {}, pending: { "C1:1794830407.564399": { trigger: { kind: "capture", channel: "C1", ts: "1794830407.564399" }, since: 0, commandId: "c" } } }));
-
-    await retryPending(deps);
-
-    expect(told).toEqual([`:brain: Added <${captured.url}|Sprint &lt;planning&gt;> in your context library (\`${captured.path}\`). It updates as the thread gets replies.\nSending to Email: conductor, Review lane failed.`]);
-    expect(logged.filter((line) => line.includes("sent the note"))).toEqual([
-      `C1:1794830407.564399: sent the note to 0 threads, 2 sends failed: Email: conductor (box-2): Thread "t1" runs in full-access/default, above this caller's approval-required/default limit. This call does not create an approval request.; Review lane (box-3): ${"x".repeat(299)}…`,
-    ]);
-  });
-
-  test("when some sends land and one fails, the owner's answer names both in one line", async () => {
-    const { deps, told } = savedThread(["none"], { now: 1_000 });
-    deps.share = async () => ({
-      sent: [{ host: "box-2", id: "t1", title: "Email: conductor", message: "m", link: "https://app.t3.codes/threads/env-2/t1" }],
-      failed: [{ route: { host: "box-3", id: "t2", title: "Review lane", message: "m" }, error: "thread t2 is gone or archived" }],
-    });
-
-    await handleTrigger({ kind: "capture", channel: "C1", ts: "1794830407.564399" }, deps);
-
-    expect(told).toEqual([`:brain: Added <${captured.url}|Sprint &lt;planning&gt;> in your context library (\`${captured.path}\`). It updates as the thread gets replies.\nSent the context to 1 open thread: <https://app.t3.codes/threads/env-2/t1|Email: conductor>. Sending to Review lane failed.`]);
   });
 
   test.each([

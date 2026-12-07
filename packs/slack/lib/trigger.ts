@@ -512,14 +512,16 @@ function shareLine(shared: Shared): Parts {
   const count = shared.sent.length;
   const sent: Parts = count ? [{ text: `Sent the context to ${count} open ${count === 1 ? "thread" : "threads"}: ` }, ...names, { text: "." }] : [];
   if (!shared.failed.length) return count ? sent : [{ text: "No open thread needed it." }];
-  return [...sent, { text: `${count ? " " : ""}Sending to ${shared.failed.map((item) => item.route.title).join(", ")} failed.` }];
+  return [...sent, { text: `${count ? " " : ""}Sending to ${shared.failed.map((item) => oneLine(item.route.title)).join(", ")} failed.` }];
 }
 
 const failureReasonLimit = 300;
 
+const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+
 function sendFailure({ route, error }: Shared["failed"][number]): string {
-  const reason = error.replace(/\s+/g, " ").trim();
-  return `${route.title} (${route.host}): ${reason.length > failureReasonLimit ? `${reason.slice(0, failureReasonLimit - 1)}…` : reason}`;
+  const reason = oneLine(error);
+  return oneLine(`${route.title} (${route.host}, ${route.id})`) + `: ${reason.length > failureReasonLimit ? `${reason.slice(0, failureReasonLimit - 1)}…` : reason}`;
 }
 
 type Material = { permalink: string; material: string; canvases: string[]; latestTs: string; hash?: string };
