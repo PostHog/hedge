@@ -9,7 +9,7 @@ import { slackCapture } from "./handlers/slack-capture.ts";
 import { hook } from "./hooks/context-recall.ts";
 import type { Agent } from "./lib/library/capture.ts";
 import type { Sources } from "./lib/library/source.ts";
-import { candidatesFrom, maxRecipients, parseRoutes, share, type Candidate, type OpenReport, type ShareDeps } from "./lib/library/share.ts";
+import { candidatesFrom, maxRecipients, parseRoutes, share, t3ShareDeps, type Candidate, type OpenReport, type ShareDeps } from "./lib/library/share.ts";
 import { runGit } from "./lib/library/git.ts";
 import { T3ToolError } from "../base/lib/t3/index.ts";
 import { startT3Stub } from "../../src/integrations/t3/testing.ts";
@@ -876,6 +876,15 @@ describe("sending a note to the open threads that need it", () => {
       send: async (thread) => { throw thread.id === "a" ? new T3ToolError("runtime_mode_escalation_denied", "above the limit") : new T3ToolError({ toString: null } as unknown as string, "odd"); },
     };
     expect((await share(note, deps)).failed.map(({ route, error, code }) => [route.id, error, code])).toEqual([["a", "above the limit", "runtime_mode_escalation_denied"], ["c", "odd", undefined]]);
+  });
+
+  test("a local thread that T3 no longer has fails its send with T3's thread_not_found code", async () => {
+    const stub = await startT3Stub({ shell: { projects: [], threads: [] }, environmentId: "env-1" });
+    try {
+      const deps = { ...t3ShareDeps({ owner: "Sam", host: "box-1", route: async () => JSON.stringify([{ thread: 0, message: "for gone" }]), session: { home: stub.home } }), openThreads: async () => [{ host: "box-1", id: "thread-gone", title: "Gone", status: "idle", branch: null, pullRequests: [] }] };
+      expect((await share(note, deps)).failed.map(({ route, code }) => [route.id, code])).toEqual([["thread-gone", "thread_not_found"]]);
+      expect(stub.toolCalls).toEqual([]);
+    } finally { await stub.stop(); }
   });
 
   test("hedge context share --dry-run names the threads it would send a library note to, and sends nothing", async () => {

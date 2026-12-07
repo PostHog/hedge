@@ -414,21 +414,25 @@ describe("saving to the context library", () => {
       { route: route("t1", "Email:\nconductor"), code: "runtime_mode_escalation_denied", error: `Thread "t1" runs in full-access/default, above this caller's ${secret}/default limit.` },
       { route: route("t2", "Gone lane"), code: "thread_not_found", error: `thread t2 is gone or archived ${secret}` },
       { route: route("t3", "Linked lane"), code: "invalid_request", error: `This environment is not linked to ${secret}.` },
-      { route: route("t4", "Odd lane"), code: `${secret}_code`, error: `Authorization: Bearer ${secret}` },
-      { route: route("t5", "Proto lane"), code: "toString", error: secret },
-      { route: route("t6", "Object lane"), code: { toString: null }, error: secret },
+      { route: route("t4", "Plan lane"), code: "interaction_mode_escalation_denied", error: secret },
+      { route: route("t5", "Denied lane"), code: "capability_denied", error: secret },
+      { route: route("t6", "Odd lane"), code: "leaked_secret_code", error: `Authorization: Bearer ${secret}` },
+      { route: route("t7", "Proto lane"), code: "toString", error: secret },
+      { route: route("t8", "Object lane"), code: { toString: null }, error: secret },
     ] });
-    expect(told).toBe(`${added}Sending to Email: conductor, Gone lane, Linked lane, Odd lane, Proto lane, Object lane failed.`);
+    expect(told).toBe(`${added}Sending to Email: conductor, Gone lane, Linked lane, Plan lane, Denied lane, Odd lane, Proto lane, Object lane failed.`);
     const unnamed = "a reason Hedge does not name; T3's server trace has it";
     expect(logged).toEqual([[
-      "C1:200.1: sent the note to 0 threads, 6 sends failed: Email: conductor (box-2, t1): the thread runs in a runtime mode above this caller's T3 limit",
+      "C1:200.1: sent the note to 0 threads, 8 sends failed: Email: conductor (box-2, t1): the thread runs in a runtime mode above this caller's T3 limit",
       "Gone lane (box-2, t2): the thread is gone, archived, or unknown to T3",
       "Linked lane (box-2, t3): T3 refused the request, such as for an environment this machine is not linked to",
-      `Odd lane (box-2, t4): ${unnamed}`,
-      `Proto lane (box-2, t5): ${unnamed}`,
-      `Object lane (box-2, t6): ${unnamed}`,
+      "Plan lane (box-2, t4): the thread runs in an interaction mode above this caller's T3 limit",
+      "Denied lane (box-2, t5): T3 denied this caller the access",
+      `Odd lane (box-2, t6): ${unnamed}`,
+      `Proto lane (box-2, t7): ${unnamed}`,
+      `Object lane (box-2, t8): ${unnamed}`,
     ].join("; ")]);
-    expect(printed).not.toContain(secret);
+    expect([printed.includes(secret), printed.includes("leaked_secret_code")]).toEqual([false, false]);
   });
 
   test("when some sends land and one fails, the owner's answer names both in one line", async () => {
