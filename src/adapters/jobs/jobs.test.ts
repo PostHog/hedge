@@ -1098,7 +1098,10 @@ WantedBy=default.target
     const heldPlan: Plan = { ...plan("linux", []), gated: [{ source: "tools", repoKey: origin.repoKey, reason: "revoked" }] };
     const held = () => apply(heldPlan, { home, adapters: [sys] });
     const preview = () => check(heldPlan, { home, adapters: [sys] });
-    return { unit, spare, owner, held, preview };
+    const next = { ...origin, commitSha: "b".repeat(40) };
+    const replacedPlan: Plan = { ...plan("linux", []), packs: [{ name: "base", source: "engine", ref: "main", available: true }, { name: "tools", source: "tools", ref: next.commitSha, available: true, origin: next }] };
+    const replaced = () => apply(replacedPlan, { home, adapters: [sys], vouch: async (given) => (given.commitSha === next.commitSha ? { ok: true } : { ok: false, reason: "revoked" }) });
+    return { unit, spare, owner, held, preview, replaced };
   }
 
   test("stops a quarantined systemd service that stays loaded after its unit file and saved copy are gone, before another removal reloads systemd", async () => {
@@ -1124,6 +1127,19 @@ WantedBy=default.target
     unit.active = "inactive";
     expect((await held()).ok).toBe(true);
     expect(owner()).toBeUndefined();
+  });
+
+  test("a revoked commit's service that did not stop stays tracked while another commit of its source is approved", async () => {
+    const { unit, replaced } = await heldService();
+    unit.refuse = true;
+    expect((await replaced()).ok).toBe(false);
+    expect(unit.active).toBe("active");
+    unit.refuse = false;
+    const retried = await replaced();
+    expect(retried.findings).toContainEqual(expect.objectContaining({ id: "job:worker", repair: "human", say: expect.stringContaining("systemctl --user stop hedge-worker.service") }));
+    expect(unit.active).toBe("active");
+    unit.active = "inactive";
+    expect((await replaced()).ok).toBe(true);
   });
 
   test("stops a quarantined service in any state but inactive or failed", async () => {

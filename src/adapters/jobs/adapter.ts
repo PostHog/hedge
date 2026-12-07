@@ -377,6 +377,7 @@ async function reconcileSystemd(jobs: Array<Owned<PackJob>>, scripts: Scripts, {
       const present = (await read(unitTarget(id))) !== undefined;
       const problem = present ? notStopped(id, await systemctl("disable", "--now", unitName(id))) : await stopLoaded(id);
       if (problem) {
+        unreached(result, "service");
         failed(result, problem);
         continue;
       }
