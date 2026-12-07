@@ -1,0 +1,127 @@
+import { existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { isAbsolute, join, normalize } from "node:path";
+import { withoutCredentials } from "../credentials.ts";
+import { approvalIn, knownLedger, type ApprovalRow, type HubLedgerOptions, type KnownLedger } from "./approval-ledger.ts";
+import { loadPacks } from "./manifest.ts";
+import { isFullCommitSha, normalizeRepoKey, validateRemoteRepo, validateSourceDirectory } from "./source-policy.ts";
+import { materializeVerifiedSource, quarantinedFetch, verifiedSourceDir, verifyMaterializedSource } from "./source-stage.ts";
+import { branchRef, cachedSource, fetchSource, loadedCommit, type Clock } from "./sources.ts";
+import type { FetchedSource, ProfileSource, SourceOrigin, SourceRef, TrustClass } from "./types.ts";
+
+export type ExemptSources = { defaults: SourceRef[]; teams: SourceRef[]; profile?: ProfileSource };
+export type SourceGate = { home: string; exempt: ExemptSources; hub?: HubLedgerOptions; fetch: boolean; clock?: Clock; env?: Record<string, string | undefined>; tempRoot?: string };
+export type Vouch = (origin: SourceOrigin) => Promise<{ ok: true; dir?: string } | { ok: false; reason: string }>;
+
+const branchOf = (ref: string) => ref.replace(/^refs\/heads\//, "");
+const sameRepo = (first: string, second: string) => normalizeRepoKey(first) === normalizeRepoKey(second);
+
+const fetchedAsNamed = (repo: string) => validateRemoteRepo(repo).ok || (isAbsolute(repo) && !/\s/.test(repo) && normalize(repo) === repo);
+
+export function trustClassOf(ref: SourceRef, exempt: ExemptSources): Exclude<TrustClass, "engine"> {
+  if (!fetchedAsNamed(ref.repo)) return "third-party";
+  if (exempt.defaults.some((known) => sameRepo(known.repo, ref.repo) && known.ref.toLowerCase() === ref.ref.toLowerCase())) return "default";
+  if (isFullCommitSha(ref.ref)) return "third-party";
+  const branch = branchOf(ref.ref);
+  if (exempt.profile && normalizeRepoKey(ref.repo) === exempt.profile.repoKey && branch === exempt.profile.branch) return "profile";
+  if (exempt.teams.some((team) => sameRepo(team.repo, ref.repo) && branchOf(team.ref) === branch)) return "team";
+  return "third-party";
+}
+
+export async function gatedSource(ref: SourceRef, cacheRoot: string, gate: SourceGate): Promise<FetchedSource> {
+  const trustClass = trustClassOf(ref, gate.exempt);
+  const source = trustClass === "third-party" ? await thirdParty(ref, cacheRoot, gate) : await exempt(ref, trustClass, cacheRoot, gate);
+  if (!("error" in source)) return source;
+  const error = withoutCredentials(source.error);
+  return { ...source, error: source.gated ? error.replace(/\s*[\r\n\u2028\u2029]+\s*/g, " ") : error };
+}
+
+async function exempt(ref: SourceRef, trustClass: Exclude<TrustClass, "third-party" | "engine">, cacheRoot: string, gate: SourceGate): Promise<FetchedSource> {
+  const asked = trustClass === "default" ? ref : branchRef(ref);
+  const loaded = gate.fetch ? await fetchSource(asked, cacheRoot, undefined, gate.clock) : await cachedSource(asked, cacheRoot, gate.clock);
+  if ("error" in loaded) return { ...loaded, ref };
+  const commitSha = ((await loadedCommit(asked, cacheRoot)) ?? "").toLowerCase();
+  if (isFullCommitSha(ref.ref) && commitSha !== ref.ref.toLowerCase()) return { ref, error: `the cached checkout of ${ref.name} is not ${ref.ref}; run hedge apply` };
+  return { ...loaded, ref, origin: { trustClass, repoKey: normalizeRepoKey(ref.repo), commitSha } };
+}
+
+const held = (ref: SourceRef, repoKey: string, reason: string): FetchedSource => ({ ref, error: reason, gated: { repoKey } });
+
+async function thirdParty(ref: SourceRef, cacheRoot: string, gate: SourceGate): Promise<FetchedSource> {
+  const remote = validateRemoteRepo(ref.repo);
+  const repoKey = remote.ok ? remote.repoKey : normalizeRepoKey(ref.repo);
+  if (!remote.ok) return held(ref, repoKey, `Hedge holds ${ref.name}: ${remote.reason}. A source outside your defaults, team, and profile needs a repository Hedge can fetch`);
+  if (!isFullCommitSha(ref.ref)) return held(ref, repoKey, `Hedge holds ${ref.name}: ${ref.repo} is not one of your default, team, or profile sources, so it needs a full commit SHA, not ${ref.ref}. Pin it to a commit, then approve it`);
+  const commitSha = ref.ref.toLowerCase();
+  const approval = await approvalOf(gate, repoKey, commitSha);
+  if (!approval.ok) return held(ref, repoKey, `Hedge holds ${ref.name}: ${approval.reason}`);
+  if (!approval.row) return held(ref, repoKey, `Hedge holds ${ref.name}: nobody approved ${ref.repo} at ${commitSha.slice(0, 12)}${approval.mirror ? ", as far as this machine's copy of the hub's approvals shows" : ""}. Inspect it with hedge source inspect ${ref.name}, then approve it`);
+  const verified = await verifiedCopy(ref, repoKey, commitSha, cacheRoot, gate);
+  if (!verified.ok) return "outage" in verified ? { ref, error: verified.reason } : held(ref, repoKey, `Hedge holds ${ref.name}: ${verified.reason}`);
+  const inspection = await validateSourceDirectory(verified.dir);
+  if (inspection.outcome === "refused") return held(ref, repoKey, `Hedge holds ${ref.name}: ${inspection.reasons.join("; ")}`);
+  if (inspection.card.capability !== approval.row.capability) return held(ref, repoKey, `Hedge holds ${ref.name}: it was approved as ${approval.row.capability}, but its files are ${inspection.card.capability}`);
+  try {
+    return { ref, dir: verified.dir, packs: await loadPacks(verified.dir), origin: { trustClass: "third-party", repoKey, commitSha } };
+  } catch (error) {
+    return held(ref, repoKey, `Hedge holds ${ref.name}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+const hubReads = new WeakMap<SourceGate, Promise<KnownLedger>>();
+
+function ledgerOf(gate: SourceGate): Promise<KnownLedger> {
+  const options = { ...(gate.hub ? { hub: gate.hub } : {}), offline: !gate.fetch };
+  if (!gate.hub || !gate.fetch) return knownLedger(gate.home, options);
+  const read = hubReads.get(gate) ?? knownLedger(gate.home, options);
+  hubReads.set(gate, read);
+  return read;
+}
+
+async function approvalOf(gate: SourceGate, repoKey: string, commitSha: string): Promise<{ ok: true; row?: ApprovalRow; mirror: boolean } | { ok: false; reason: string }> {
+  try {
+    return { ok: true, ...approvalIn(await ledgerOf(gate), repoKey, commitSha) };
+  } catch (error) {
+    return { ok: false, reason: `Hedge could not read the approvals of ${repoKey}, so it loads none of it: ${error instanceof Error ? error.message : String(error)}` };
+  }
+}
+
+type Copy = { ok: true; dir: string } | { ok: false; reason: string; outage?: true };
+
+async function verifiedCopy(ref: SourceRef, repoKey: string, commitSha: string, cacheRoot: string, gate: SourceGate): Promise<Copy> {
+  const present = await verifyMaterializedSource(gate.home, cacheRoot, repoKey, commitSha);
+  if (present.ok) return present;
+  const dir = verifiedSourceDir(cacheRoot, repoKey, commitSha);
+  if (existsSync(dir)) return { ok: false, reason: `its verified copy at ${dir} does not match the approved commit: ${present.reason}. Hedge loads none of it and leaves the copy for you to inspect` };
+  if (!gate.fetch) return { ok: false, reason: `its verified copy does not check out: ${present.reason}. Run hedge apply to fetch it` };
+  const fetched = await quarantinedFetch(ref.repo, commitSha, gate.tempRoot ?? join(tmpdir(), `hedge-sources-${process.getuid?.() ?? "user"}`), gate.env ? { env: gate.env } : {});
+  if (fetched.outcome === "failed") return { ok: false, reason: `could not fetch ${commitSha.slice(0, 12)} of ${ref.repo}: ${fetched.error}`, outage: true };
+  if (fetched.outcome === "refused") return { ok: false, reason: fetched.reasons.join("; ") };
+  try {
+    if (fetched.repoKey !== repoKey || fetched.commitSha !== commitSha) return { ok: false, reason: `${ref.repo} answered with another commit` };
+    await materializeVerifiedSource(gate.home, cacheRoot, repoKey, commitSha, fetched.entries);
+  } catch (error) {
+    return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+  } finally {
+    await fetched.cleanup();
+  }
+  const written = await verifyMaterializedSource(gate.home, cacheRoot, repoKey, commitSha);
+  return written.ok ? written : { ok: false, reason: written.reason };
+}
+
+export function vouchFor(cacheRoot: string, gate: SourceGate, loaded: SourceOrigin[]): Vouch {
+  return async (origin) => {
+    if (origin.trustClass !== "third-party") {
+      return loaded.some((source) => source.trustClass !== "third-party" && source.repoKey === origin.repoKey) ? { ok: true } : { ok: false, reason: `no loaded ${origin.trustClass} source is ${origin.repoKey}` };
+    }
+    const approval = await approvalOf(gate, origin.repoKey, origin.commitSha);
+    if (!approval.ok) return approval;
+    if (!approval.row) return { ok: false, reason: `nobody approved ${origin.repoKey} at ${origin.commitSha.slice(0, 12)}` };
+    const verified = await verifyMaterializedSource(gate.home, cacheRoot, origin.repoKey, origin.commitSha);
+    if (!verified.ok) return { ok: false, reason: verified.reason };
+    const inspection = await validateSourceDirectory(verified.dir);
+    if (inspection.outcome === "refused") return { ok: false, reason: inspection.reasons.join("; ") };
+    if (inspection.card.capability !== approval.row.capability) return { ok: false, reason: `it was approved as ${approval.row.capability}, but its files are ${inspection.card.capability}` };
+    return { ok: true, dir: verified.dir };
+  };
+}

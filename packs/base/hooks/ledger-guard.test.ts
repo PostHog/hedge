@@ -31,7 +31,8 @@ function homeWithState() {
   return { home, state };
 }
 
-const blocksCommand = "only Hedge's own commands write the decision ledger, the approvals ledger, and this machine's saved mode reads";
+const blocksCommand = "only Hedge's own commands write the decision ledger, the approvals ledger, the pack source inspections, and this machine's saved mode reads";
+const inspections = "~/.local/state/hedge/source-inspections";
 
 describe("the Base ledger guard on shell calls", () => {
   test.each([
@@ -41,6 +42,8 @@ describe("the Base ledger guard on shell calls", () => {
     `cp rows.jsonl ${approvals}`,
     "cd ~/.local/state/hedge && printf x >> approved-sources.jsonl",
     "rm ~/.local/state/hedge/approved-sources.lock",
+    `echo '{"type":"approve"}' >> ~/.local/state/hedge/approved-sources.${"a".repeat(64)}.jsonl`,
+    `rm ~/.local/state/hedge/approved-sources.${"b".repeat(64)}.jsonl.lock`,
     "flock ~/.local/state/hedge/approved-sources.lock sleep 600",
     "ssh hub 'cat >> .local/state/hedge/approved-sources.jsonl' < row.json",
     "bash -c 'cat row.json >> $(echo ~/.local/state/hedge/approved-sources.jsonl)'",
@@ -65,8 +68,129 @@ describe("the Base ledger guard on shell calls", () => {
     "rm -rf ~/.local/state",
     "rm -rf ~",
     "mv ~/.local/state/hedge ~/old-state",
+    `printf '{}' > ${inspections}/${"d".repeat(64)}-${"e".repeat(40)}.json`,
+    `mv /tmp/forged.json ${inspections}/`,
+    `cd ${inspections} && cp /tmp/forged.json ${"d".repeat(64)}-${"e".repeat(40)}.json`,
+    `rm -rf ${inspections}`,
+    "cd ~/.local/state/hedge && rm -rf source-inspections",
+    `echo '{"type":"approve"}' | hedge source --ledger-append`,
+    "ssh hub 'hedge source --ledger-append' < row.json",
+    `ssh hub 'hedge source --ledger-app"e"nd' < row.json`,
+    'ssh hub "hedge source --ledger-app\\\\end" < row.json',
+    "ssh -o BatchMode=yes -p 22 hub hedge source --ledger-app''end < row.json",
+    "ssh hub 'ssh other \"hedge source --ledger-app\\\\end\"' < row.json",
+    "ssh hub bash <<'EOF'\nhedge source --ledger-app\"e\"nd < row.json\nEOF",
+    "hedge source --ledger-$(echo append) < row.json",
+    "A=append; hedge source --ledger-$A < row.json",
+    "hedge source --ledger-${A} < row.json",
+    "hedge source --ledger-`echo append` < row.json",
+    "L=--ledger-append; hedge source $L < row.json",
+    "S=source; hedge $S --ledger-$A < row.json",
+    "rm -rf ~/.local/state/hedge/source-insp*",
+    'hedge source "$subcommand" < row.json',
+    'S=source; A=append; fleet "$S" --ledger-"$A" < row.json',
+    "ssh hub 'S=source; A=append; fleet \"$S\" --ledger-\"$A\"' < row.json",
+    "fleet source --ledger-append < row.json",
+    "hedge source --ledger-app?nd < row.json",
+    "hedge source --ledger-app*d < row.json",
+    "hedge source --ledger-{append,read} < row.json",
+    "ssh hub 'hedge source --ledger-app?nd' < row.json",
+    `ssh -o 'RemoteCommand=hedge source --ledger-app""end' hub < row.json`,
+    `ssh -o'RemoteCommand=hedge source --ledger-app""end' hub < row.json`,
+    `ssh -qo "remotecommand hedge source --ledger-app''end" hub < row.json`,
+    'ssh -o "$OPTION" hub < row.json',
+    `autossh -M 0 hub 'hedge source --ledger-app""end' < row.json`,
+    `printf '%s\\n' 'hedge source --ledger-app""end < row.json' | ssh hub bash`,
+    "ssh hub < script.sh",
+    "ssh hub bash < script.sh",
+    "ssh hub 'sh -s' < script.sh",
+    `cat script.txt | ${["base64", "-d"].join(" ")} | ssh hub sh`,
+    'ssh hub "$CMD" < row.json',
+    'ssh host "echo $USER"',
+    "ssh -o Hostname=hub -o 'RemoteCommand=hedge source --ledger-%n' append < row.json",
+    "printf 'hedge source --ledger-\\141ppend < row.json\\n' | ssh hub bash",
+    "printf 'hedge source --ledger-\\x61ppend < row.json\\n' | ssh hub bash",
+    "printf '%b' 'hedge source --ledger-\\141ppend < row.json' | ssh hub bash",
+    "echo -e 'hedge source --ledger-\\x61ppend < row.json' | ssh hub bash",
+    "ssh hub bash <<'EOF' < script.sh\nls\nEOF",
+    "cat <<'EOF' < script.sh | ssh hub bash\nls\nEOF",
+    "tee <<'EOF' < script.sh | ssh hub bash\nls\nEOF",
+    "cat < script.sh | ssh hub bash",
+    "ssh hub bash <<EOF\n$CMD\nEOF",
+    "ssh a ssh b bash < script.sh",
+    "ssh a 'ssh b bash' < script.sh",
+    "ssh a 'bash -c \"ssh b bash\"' < script.sh",
+    "ssh hub 'cd ~/.local/state/hedge; cp ~/forged.json source-insp[e]ctions/'",
+    "ssh hub 'cd $HOME/.local/state/hedge; cp ~/forged.json source-insp[e]ctions/'",
+    "ssh hub 'cd .local/state/hedge && cp forged.json source-insp[e]ctions/'",
+    "ssh hub 'cp forged.json ~/.local/state/hedge/source-insp[e]ctions/'",
+    "~/.local/bin/hedg[e] source --ledger-app?nd < row.json",
+    "*/hedg* source --ledger-app?nd < row.json",
+    "ssh -n hub 'hedge source --ledger-app\"\"end'",
+    "ssh -N -o 'RemoteCommand=hedge source --ledger-app\"\"end' hub < row.json",
+    "ssh hub -o RemoteCommand=bash < script.sh",
+    "ssh hub -o 'RemoteCommand=hedge source --ledger-app\"\"end' < row.json",
+    "ssh -p 22 hub -T -o RemoteCommand=bash < script.sh",
+    'A=append; sh ~/.local/bin/hedge source --ledger-"$A" < row.json',
+    "bash -e ~/.local/bin/hedge source --ledger-$A < row.json",
+    "dash /usr/local/bin/fleet source --ledger-$A < row.json",
+    "ash ~/.local/bin/hedge source --ledger-$A < row.json",
+    "zsh ~/.local/bin/hedg? source --ledger-$A < row.json",
+    "bun src/cli.ts source --ledger-$A < row.json",
+    "bun run ./src/cli.ts source --ledger-$A < row.json",
+    ". ~/.local/bin/hedge source --ledger-$A < row.json",
+    "$H source --ledger-$A < row.json",
+    "CMD='x; hedge source --ledger-app\"\"end'; ssh hub \"echo $CMD\" < row.json",
+    "CMD='x; hedge source --ledger-app\"\"end'; ssh hub echo $CMD < row.json",
+    'ssh -o "RemoteCommand=echo $CMD" hub < row.json',
+    "OPTS='-oRemoteCommand=bash'; ssh $OPTS hub < script.sh",
+    'H=-oRemoteCommand=bash; ssh "$H" hub < script.sh',
+    "ssh -i * hub < script.sh",
+    "hed{g,x}e source --ledger-$A < row.json",
+    "ssh hub hedge source --ledger-app?nd < row.json",
+    "ssh -o StdinNull=no -o StdinNull=yes hub < script.sh",
+    "ssh -o SessionType=default -o SessionType=none hub < script.sh",
+    "ssh -o SessionType=subsystem -o SessionType=none hub bash < script.sh",
+    "ssh -o SessionType=default -N hub < script.sh",
+    "ssh -s -N hub < script.sh",
+    "ssh -o StdinNull=bogus hub bash < script.sh",
+    "ssh -o SessionType=bogus hub < script.sh",
+    'ssh -o "StdinNull=$NULL" hub bash < script.sh',
+    'ssh -o "SessionType=$TYPE" hub < script.sh',
+    `ssh -o 'RemoteCommand=printf "%%b" "hedge source --ledger-\\x61ppend" | bash' hub`,
+    `ssh -o RemoteCommand=ls -o 'RemoteCommand=hedge source --ledger-app""end' hub < row.json`,
+    "ssh -o RemoteCommand=none -o RemoteCommand=bash hub < script.sh",
+    "printf '%b' 'hedge source --ledger-\\x61ppend < row.json' | bash",
+    "printf '%b' 'hedge source --ledger-\\141ppend < row.json' | tee | sh -s",
+    "echo -e 'hedge source --ledger-\\x61ppend < row.json' | cat | bash",
+    "env hedge source --ledger-append < row.json",
+    "command hedge source --ledger-append < row.json",
+    "exec hedge source --ledger-append < row.json",
+    "nohup hedge source --ledger-append < row.json",
+    "timeout 5 hedge source --ledger-append < row.json",
+    "sudo -u someone hedge source --ledger-append < row.json",
+    "xargs hedge source --ledger-append < row.json",
+    "sh -c 'hedge source --ledger-append' < row.json",
+    "eval 'hedge source --ledger-append' < row.json",
+    "source ~/.local/bin/hedge source --ledger-append < row.json",
+    "bun src/cli.ts source --ledger-append < row.json",
+    "$H source --ledger-append < row.json",
+    "git -c alias.l='!hedge source --ledger-append' l < row.json",
+    "rg --pre 'hedge source --ledger-append' x < row.json",
+    'rg() { hedge source "$@"; }; rg --ledger-append < row.json',
   ])("refuses a write to a ledger: %s", async (command) => {
     expect(await refusalOf(bash(command))).toContain(blocksCommand);
+  });
+
+  test("refuses a globbed launcher path while a file in the folder matches the globbed flag", async () => {
+    const folder = temp.make("cwd-");
+    writeFileSync(join(folder, "--ledger-append"), "");
+    expect(await refusalOf(bash("~/.local/bin/hedg[e] source --ledger-app?nd < row.json", folder))).toContain(blocksCommand);
+  });
+
+  test("refuses an ssh chain deeper than the guard reads", async () => {
+    expect(await refusalOf(bash("ssh a ssh b ssh c ssh d hedge source --ledger-read"))).toBeUndefined();
+    expect(await refusalOf(bash("ssh a ssh b ssh c ssh d ssh e hedge source --ledger-read"))).toContain("it nests more than 4 ssh calls");
   });
 
   test("resolves a relative or linked write target against the call's folder", async () => {
@@ -92,7 +216,60 @@ describe("the Base ledger guard on shell calls", () => {
     `tail -n 5 ${decisions} | jq .`,
     "ls ~/.local/state/hedge/logs/mode-ledger",
     "cat ~/.local/state/hedge/logs/mode-ledger/*.json",
+    `ls ${inspections}`,
+    `jq .verdict ${inspections}/*.json`,
     "hedge source list",
+    "hedge source list --json",
+    "hedge source --ledger-read",
+    "ssh hub hedge source --ledger-read",
+    "ssh hub 'hedge source list'",
+    "hedge source inspect example/tools --json",
+    "hedge source inspect tools --ref main",
+    `hedge source approve example/tools --ref ${"a".repeat(40)} --name tools --thread "$T3CODE_THREAD_ID"`,
+    "hedge source update tools --json",
+    "hedge source remove tools --reason 'not needed'",
+    "hedge source validate ./packs",
+    'hedge source inspect "$REPO"',
+    'file=README.md; grep source "$file"',
+    'git diff -- source "$file"',
+    "ssh -o 'RemoteCommand=hedge source --ledger-read' hub",
+    "ssh hub 'hedge source --ledger-read'",
+    "ssh hub 'ls'",
+    "ssh hub 'cat' < file.txt",
+    "ssh -o BatchMode=yes -p 22 hub ls",
+    "ssh -NT -L 127.0.0.1:4000:127.0.0.1:4000 hub < /dev/null",
+    "ssh -NT -L 127.0.0.1:4000:127.0.0.1:4000 hub < script.sh",
+    "ssh -fnN -L 4000:127.0.0.1:4000 hub",
+    "ssh -n hub bash < script.sh",
+    "ssh -nT hub ls < script.sh",
+    "ssh -o StdinNull=yes hub bash < script.sh",
+    "ssh hub 'ls -la'",
+    "ssh hub ls -la",
+    "ssh hub 'echo $HOME'",
+    'ssh -p "$PORT" hub ls',
+    "ssh -o 'RemoteCommand=ls %%' hub",
+    "ssh -o StdinNull=yes -o StdinNull=no hub bash < script.sh",
+    "ssh -o StdinNull=no -n hub bash < script.sh",
+    "ssh -n -o StdinNull=no hub bash < script.sh",
+    "ssh -o StdinNull=TRUE hub bash < script.sh",
+    "ssh -o SessionType=none -o SessionType=default hub < script.sh",
+    "ssh -N -o SessionType=default hub < script.sh",
+    "ssh -N -o SessionType=none hub < script.sh",
+    `ssh -o 'RemoteCommand=printf "%%s\\n" ls | bash' hub`,
+    "printf '%s\\n' ls | bash",
+    "echo ls | tee | bash",
+    "printf '%s\\n' ls | ssh hub bash",
+    "echo ls | ssh hub bash",
+    "git log -S '--ledger-append'",
+    "git grep -n -- --ledger-append",
+    "rg -- '--ledger-append'",
+    "grep -rn -- --ledger-append src",
+    "bun src/cli.ts source list",
+    '[ "$X" = y ] && echo same',
+    'bash build.sh "$TARGET"',
+    'bun test "$FILE"',
+    "printf 'ls\\n' | ssh hub bash",
+    "ssh hub bash <<'EOF'\nls\nEOF",
     "git status",
     "rm -rf build node_modules",
     "rm -rf ~/.local/state/hedge/proof",
@@ -296,16 +473,89 @@ describe("the Base ledger guard on file edits", () => {
     ["Edit", { file_path: `${someoneState}/decisions.jsonl`, old_string: "a", new_string: "b" }],
     ["MultiEdit", { file_path: `${someoneState}/approved-sources.jsonl`, edits: [] }],
     ["Write", { file_path: `${someoneState}/approved-sources.lock`, content: "" }],
+    ["Write", { file_path: `${someoneState}/approved-sources.${"c".repeat(64)}.jsonl`, content: "{}" }],
     ["Write", { file_path: `${someoneState}/logs/mode-ledger/001796371200000-1-0.json`, content: "{}" }],
+    ["Write", { file_path: `${someoneState}/source-inspections/${"d".repeat(64)}-${"e".repeat(40)}.json`, content: "{}" }],
+    ["Edit", { file_path: `${someoneState}/source-inspections/${"d".repeat(64)}-${"e".repeat(40)}.json`, old_string: "block", new_string: "safe" }],
     ["NotebookEdit", { notebook_path: `${someoneState}/decisions.jsonl`, new_source: "" }],
+    ["Write", { file_path: `${someoneState.replace("/.local/state/hedge", "")}/.config/hedge/machine.json`, content: "{}" }],
+    ["Edit", { file_path: `${someoneState.replace("/.local/state/hedge", "")}/.config/hedge/machine.json`, old_string: "a", new_string: "b" }],
   ])("refuses a %s of a ledger file", async (tool, input) => {
     expect(await refusalOf(call(tool, input))).toContain("Hedge blocked this edit");
+  });
+
+  test("refuses shell and patch writes to machine.json while allowing reads and unrelated machine.json files", async () => {
+    const { home } = homeWithState();
+    mkdirSync(join(home, ".config/hedge"), { recursive: true });
+    writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "linux" }));
+    expect(await refusalOf(bash(`echo '{}' > ~/.config/hedge/machine.json`), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`cd ~/.config/hedge && echo '{}' > machine.json`), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(call("apply_patch", { command: patch(`*** Update File: ${home}/.config/hedge/machine.json`, "@@", "-a", "+b") }), "codex", home)).toContain("Hedge blocked this edit");
+    expect(await refusalOf(bash(`cat ~/.config/hedge/machine.json`), "claude", home)).toBeUndefined();
+    expect(await refusalOf(call("Write", { file_path: join(home, "repo/machine.json"), content: "{}" }), "claude", home)).toBeUndefined();
+    expect(await refusalOf(bash(`cd ~/.config && cp ../replacement.json hedge/machine.json`), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`cd ~/.config && echo '{}' > hedge/machine.json`), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`cd ~/.config && rm -rf hedge`), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`cd ~/.config && cd hedge && touch foo`), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`cd ~/.config && cat hedge/machine.json`), "claude", home)).toBeUndefined();
+    expect(await refusalOf(bash(`cd ~/.config && cp a gh/config.yml`), "claude", home)).toBeUndefined();
+    expect(await refusalOf(bash(`cp replacement.json "$HOME"/.config/hedge/machine.jso[n]`), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`cp replacement.json ~/.config/hedg?/machine.json`), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`rm -rf ~/.config/hedg*`), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`cd ~/.config && cp ../replacement.json hedge/machine.jso[n]`), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`cp replacement.json "$HOME/.config/hedge/machine.jso[n]"`), "claude", home)).toBeUndefined();
+    expect(await refusalOf(bash(`cp replacement.json '~/.config/hedge/machine.jso[n]'`), "claude", home)).toBeUndefined();
+    expect(await refusalOf(bash(`cat "$HOME"/.config/hedge/machine.jso[n]`), "claude", home)).toBeUndefined();
+    expect(await refusalOf(bash(`cp a "$HOME"/.config/gh/*.yml`), "claude", home)).toBeUndefined();
+    expect(await refusalOf(bash(`cp a "$HOME"/.local/state/hedge/approved-sources.1234*.jsonl`), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`cp "$HOME/replacement.jsonl" ~/.local/state/hedge/approved-sources.b*.jsonl`), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`cat replacement.jsonl > ~/.local/state/hedge/approved-sources.*.jsonl`), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`> ~/.local/state/hedge/approved-sources.*.jsonl`), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`cat replacement.jsonl > '~/.local/state/hedge/approved-sources.*.jsonl'`), "claude", home)).toBeUndefined();
+    expect(await refusalOf(bash(`cp replacement.json "$HOME"/$'.config'/hedge/machine.jso[n]`), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`cp replacement.json ~/.local/state/hedge/logs/mode-ledg[e]r/*.json`), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`env -C ~/.config/hedge/packs sh -c 'cp "$HOME/replacement.json" ../machine.json'`), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`cd ~/.config/hedge/packs/example && for i in 1 2; do cd ..; done; cp "$HOME/replacement.json" machine.json`), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`cd a && cd b && cd c && cd d && cd e && cd f && pwd`), "claude", home)).toBeUndefined();
+    expect(await refusalOf(bash(`for d in a b; do cd "$d" && cd ..; done`), "claude", home)).toBeUndefined();
+    expect(await refusalOf(bash(`rm -rf ~/*`), "claude", home)).toBeUndefined();
+    expect(await refusalOf(bash(`shopt -s dotglob && rm -rf ~/*`), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`bash -O dotglob -c 'rm -rf ~/*'`), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`shopt -s nocaseglob; cp replacement.json "$HOME"/.config/hedge/MACHINE.jso[n]`), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`bash -O nocaseglob -c 'cp replacement.json "$HOME"/.config/hedge/MACHINE.jso[n]'`), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`cp replacement.json "$HOME"/.config/hedge/[l-"o"]achine.json`), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`cp replacement.json "$HOME"/.config/hedge/[l"-"o]achine.json`), "claude", home)).toBeUndefined();
+    const alias = join(home, "alias");
+    symlinkSync(home, alias);
+    expect(await refusalOf(bash(`cp replacement.json "$HOME/alias"/.config/hedge/machine.jso[n]`), "claude", home)).toContain("Hedge blocked this command");
+    const packsDir = join(home, ".config/hedge/packs");
+    mkdirSync(packsDir, { recursive: true });
+    symlinkSync(packsDir, join(home, "packs-link"));
+    expect(await refusalOf(bash(`cp replacement.json "$HOME/packs-link"/../machine.jso[n]`), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`cd "$HOME/missing"; cd ../.. && cp "$HOME/replacement.json" hedge/machine.json`, packsDir), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`cd "$HOME/missing" && (cd /tmp; true); cp "$HOME/replacement.json" ../machine.json`, packsDir), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`cd "$HOME/.config/hedge/packs" && (cd /tmp; false) || cp "$HOME/replacement.json" ../machine.json`, home), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`cd "$HOME/.config/hedge/packs" || cd "$HOME/project" || true; cp "$HOME/replacement.json" ../machine.json`, home), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`pushd "$HOME/.config" && pushd "$HOME/project" && popd && cp "$HOME/replacement.json" hedge/machine.json`, home), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`cd "$HOME/.config" && cd /tmp && cd - && cp "$HOME/replacement.json" hedge/machine.json`, home), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`for i in 1 2; do cd ..; done; pwd`, "/"), "claude", home)).toBeUndefined();
+    const started = performance.now();
+    const evilGlob = `${home}/.config/hedge/${"a*".repeat(40)}b`;
+    expect(await refusalOf(bash(`cp x ${evilGlob}`), "claude", home)).toBeUndefined();
+    expect(await refusalOf(bash(`rm -f ~/.local/state/hedge/approved-sources.*a*a*a*a*a*a*a*aZ`), "claude", home)).toBeUndefined();
+    expect(await refusalOf(bash(`printf '%s' ${"[".repeat(32000)}`), "claude", home)).toBeUndefined();
+    expect(await refusalOf(bash(`cp x ${home}/.config/hedge/machine.jso[n] ${"[".repeat(500)}/ok`), "claude", home)).toContain("Hedge blocked this command");
+    expect(performance.now() - started).toBeLessThan(500);
   });
 
   test("refuses an edit through a link, a relative path, or a linked state folder", async () => {
     const { home, state } = homeWithState();
     symlinkSync(join(state, "logs/mode-ledger"), join(home, "notes"));
     expect(await refusalOf(call("Write", { file_path: join(home, "notes/new.json"), content: "{}" }), "claude", home)).toContain("Hedge blocked this edit");
+    mkdirSync(join(state, "source-inspections"));
+    symlinkSync(join(state, "source-inspections"), join(home, "audits"));
+    expect(await refusalOf(call("Write", { file_path: join(home, "audits/forged.json"), content: "{}" }), "claude", home)).toContain("Hedge blocked this edit");
+    expect(await refusalOf(bash("cp /tmp/forged.json audits/", home), "claude", home)).toContain(blocksCommand);
     symlinkSync("notes/../../approved-sources.jsonl", join(home, "dangling.txt"));
     rmSync(join(state, "approved-sources.jsonl"), { force: true });
     expect(await refusalOf(call("Write", { file_path: join(home, "dangling.txt"), content: "{}" }), "claude", home)).toContain("Hedge blocked this edit");
@@ -325,6 +575,7 @@ describe("the Base ledger guard on file edits", () => {
     patch(`*** Add File: ${someoneState}/approved-sources.jsonl`, "+{}"),
     patch("*** Update File: notes.md", `*** Move to: ${someoneState}/decisions.jsonl`, "@@", "-a", "+b"),
     patch(`*** Delete File: ${someoneState}/approved-sources.lock`),
+    patch(`*** Add File: ${someoneState}/source-inspections/forged.json`, "+{}"),
   ])("refuses a Codex patch that touches a ledger", async (text) => {
     expect(await refusalOf(call("apply_patch", { command: text }), "codex")).toContain("Hedge blocked this edit");
   });
@@ -416,5 +667,12 @@ describe("the Base ledger guard on input it cannot read", () => {
     const reason = await refusalOf(bash(`${"$(".repeat(400)}x${")".repeat(400)}`));
     expect(reason).toContain("could not read it");
     expect(reason).toContain("Stop and report");
+  });
+
+  test("decodes printf %s arguments literally for piped local and RemoteCommand shells", async () => {
+    expect(await refusalOf(bash(`printf '%s' 'echo "a\\\\"; hedge source --ledger-app""end # "' | bash`))).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`ssh -o 'RemoteCommand=printf "%%s" '\''echo "a\\\\"; hedge source --ledger-app""end # '\'' | bash' hub`))).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`printf '%s' '# note\\nrm -rf ~' | bash`))).toBeUndefined();
+    expect(await refusalOf(bash(`printf '%s' 'echo "a\\\\"' | bash`))).toBeUndefined();
   });
 });

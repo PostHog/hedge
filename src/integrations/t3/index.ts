@@ -9,8 +9,8 @@ export {
   type LinkedEnvironment, type LinkedSend, type LinkedPullRequest, type LinkedReadQuery, type LinkedThread, type LinkedThreadDetail, type LinkedThreadQuery, type LinkedThreadRead, type LinkedTimelineItem,
 } from "./environments.ts";
 export {
-  answeredCap, findThread, isWaiting, lastActivityAt, matchThread, questionCard, readSnapshots, readLinkedThreadWords, readThread, readThreadWords, readTurnItems, sendMessage, sendModes,
-  type PullRequestWatch, type SendMode, type SentMessage, type ShellProject, type ShellPullRequest, type ShellSnapshot, type ShellThread, type ThreadWord, type TurnItem,
+  answeredCap, findThread, isWaiting, lastActivityAt, matchThread, questionCard, readSnapshots, readLinkedThreadWords, readThread, readThreadWords, readTurnItems, sendMessage, sendModes, verifyAnsweredCard,
+  type CardAnswer, type CardAsk, type PullRequestWatch, type SendMode, type SentMessage, type ShellProject, type ShellPullRequest, type ShellSnapshot, type ShellThread, type ThreadWord, type TurnItem,
 } from "./threads.ts";
 export { launchScratchThread, UnansweredLaunch, type ThreadLaunch } from "./launch.ts";
 export { t3Threads, threadUrl } from "./start.ts";

@@ -423,6 +423,8 @@ describe("hedge triage", () => {
     const doctorSection = result.output.slice(result.output.indexOf("## hedge doctor"), result.output.indexOf("## Setup transcript"));
     expect(doctorSection).toContain("Note: The pack source <private source> is not pinned to a commit SHA.");
     expect(doctorSection).not.toContain("acme-internal");
+    expect(doctorSection).toContain("To do: Hedge holds a pack source outside your defaults, team, and profile until someone approves it.");
+    expect(doctorSection).not.toContain("secret-org");
     expect(result.output).toContain("Note: The pack source <private source> is not pinned to a commit SHA.");
     expect(result.output).toContain("Note: The pack source agent-skills is not pinned to a commit SHA.");
     expect(result.output).not.toContain("acme-internal");

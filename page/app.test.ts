@@ -6,7 +6,7 @@ import { main } from "../src/cli.ts";
 import type { LoadedPack } from "../src/pack/types.ts";
 import { profilePath } from "../src/setup/profile.ts";
 import { engineRoot, fakeMachine, githubRepo, hedgeSetup, pushedAnswers, scripted } from "../src/setup/testing.ts";
-import { cachedCheckout, isolateGit, spawnGit, tempDirs } from "../src/testing/git.ts";
+import { cachedCheckout, isolateGit, sealCheckout, spawnGit, tempDirs } from "../src/testing/git.ts";
 import { buildSite, type SiteFiles } from "../scripts/build-page.ts";
 import { builtLesson, lessonMedia, withLessons } from "../src/testing/lessons.ts";
 import { isShown } from "../src/testing/page-dom.ts";
@@ -36,14 +36,15 @@ async function namedHubWithTeam(packs: LoadedPack[]) {
   const hedge = (args: string[]) => main(args, { home, engineRoot, platform: "linux", print: io.terminal.print, terminal: io.terminal, apply: async () => 0, setup: { machine: fakeMachine(home).machine } });
   expect(await hedge(["hub", "here", "coder.hedge-hub"])).toBe(0);
   const source = join(home, ".local/share/hedge/sources/team");
-  await cachedCheckout(source, { name: "team", repo: "team/packs", ref: "main" });
+  await cachedCheckout(source, { name: "team", repo: "PostHog/fleet-posthog", ref: "main" });
   for (const { manifest } of packs) {
     mkdirSync(join(source, "packs", manifest.name), { recursive: true });
     writeFileSync(join(source, "packs", manifest.name, "pack.json"), JSON.stringify(manifest));
   }
+  await sealCheckout(source);
   const dir = profilePath(home);
   const file = JSON.parse(readFileSync(join(dir, "hedge.json"), "utf8"));
-  writeFileSync(join(dir, "hedge.json"), JSON.stringify({ ...file, sources: [...file.sources, { name: "team", repo: "team/packs", ref: "main" }] }, null, 2) + "\n");
+  writeFileSync(join(dir, "hedge.json"), JSON.stringify({ ...file, sources: [...file.sources, { name: "team", repo: "PostHog/fleet-posthog", ref: "main" }] }, null, 2) + "\n");
   await spawnGit(dir, "commit", "-q", "-am", "Team");
   await spawnGit(dir, "push", "-q");
   return { home, hedge, output: io.output };
