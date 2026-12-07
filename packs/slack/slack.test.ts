@@ -403,27 +403,32 @@ describe("saving to the context library", () => {
     await end();
     const reply = slack.method("chat.postEphemeral")[0]!;
     expect([reply.token, reply.args.channel, reply.args.user, reply.args.thread_ts]).toEqual([`Bearer ${userToken}`, "C1", ownerId, "200.1"]);
-    return { told: reply.args.text, logged: deps.printed.filter((line) => line.includes("sent the note")).map((line) => line.replace(/^\S+ /, "")) };
+    return { told: reply.args.text, printed: deps.printed.join("\n"), logged: deps.printed.filter((line) => line.includes("sent the note")).map((line) => line.replace(/^\S+ /, "")) };
   }
   const added = `:brain: Added <${captured.url}|Sprint &lt;planning&gt;> in your context library (\`${captured.path}\`). It updates as the thread gets replies.\n`;
 
-  test("sends that fail log each thread's named reason or code and never the raw error, and the owner's answer names the failed threads without claiming no thread needed the note", async () => {
+  test("sends that fail log a fixed reason for each known T3 code and never the raw error or an unknown code, and the owner's answer names the failed threads without claiming no thread needed the note", async () => {
     const route = (id: string, title: string) => ({ host: "box-2", id, title, message: "m" });
-    const { told, logged } = await brainWithShared({ sent: [], failed: [
-      { route: route("t1", "Email:\nconductor"), code: "invalid_request", error: `Thread "t1" runs in full-access/default, above this caller's approval-required/default limit.\nThis call does not create an approval request.` },
-      { route: route("t2", "Gone lane"), error: "thread t2 is gone or archived" },
-      { route: route("t3", "Linked lane"), code: "invalid_request", error: "This environment is not linked to env-9. t3_environment_links lists the linked ones." },
-      { route: route("t4", "Coded lane"), code: "thread_not_found", error: "Authorization: Bearer secret-value was rejected" },
-      { route: route("t5", "Odd lane"), code: "Bearer secret-value", error: "token=secret-value" },
+    const secret = "secret-value";
+    const { told, logged, printed } = await brainWithShared({ sent: [], failed: [
+      { route: route("t1", "Email:\nconductor"), code: "runtime_mode_escalation_denied", error: `Thread "t1" runs in full-access/default, above this caller's ${secret}/default limit.` },
+      { route: route("t2", "Gone lane"), code: "thread_not_found", error: `thread t2 is gone or archived ${secret}` },
+      { route: route("t3", "Linked lane"), code: "invalid_request", error: `This environment is not linked to ${secret}.` },
+      { route: route("t4", "Odd lane"), code: `${secret}_code`, error: `Authorization: Bearer ${secret}` },
+      { route: route("t5", "Proto lane"), code: "toString", error: secret },
+      { route: route("t6", "Object lane"), code: { toString: null }, error: secret },
     ] });
-    expect(told).toBe(`${added}Sending to Email: conductor, Gone lane, Linked lane, Coded lane, Odd lane failed.`);
+    expect(told).toBe(`${added}Sending to Email: conductor, Gone lane, Linked lane, Odd lane, Proto lane, Object lane failed.`);
+    const unnamed = "a reason Hedge does not name; T3's server trace has it";
     expect(logged).toEqual([[
-      "C1:200.1: sent the note to 0 threads, 5 sends failed: Email: conductor (box-2, t1): the thread runs in full-access/default, above this caller's approval-required/default limit",
-      "Gone lane (box-2, t2): the thread is gone or archived",
-      "Linked lane (box-2, t3): this machine is not linked to the thread's environment",
-      "Coded lane (box-2, t4): T3 refused it with code thread_not_found",
-      "Odd lane (box-2, t5): a reason Hedge does not name; T3's server trace has it",
+      "C1:200.1: sent the note to 0 threads, 6 sends failed: Email: conductor (box-2, t1): the thread runs in a runtime mode above this caller's T3 limit",
+      "Gone lane (box-2, t2): the thread is gone, archived, or unknown to T3",
+      "Linked lane (box-2, t3): T3 refused the request, such as for an environment this machine is not linked to",
+      `Odd lane (box-2, t4): ${unnamed}`,
+      `Proto lane (box-2, t5): ${unnamed}`,
+      `Object lane (box-2, t6): ${unnamed}`,
     ].join("; ")]);
+    expect(printed).not.toContain(secret);
   });
 
   test("when some sends land and one fails, the owner's answer names both in one line", async () => {

@@ -868,14 +868,14 @@ describe("sending a note to the open threads that need it", () => {
     expect(sent).toEqual([]);
   });
 
-  test("a send that T3 refuses keeps T3's error code beside its message", async () => {
+  test("a send that T3 refuses keeps T3's error code beside its message, and only a string code", async () => {
     const deps: ShareDeps = {
       owner: "Sam",
       openThreads: async () => candidates,
       route: async () => JSON.stringify([{ thread: 0, message: "for a" }, { thread: 2, message: "for c" }]),
-      send: async (thread) => { throw thread.id === "a" ? new T3ToolError("invalid_request", "above the limit") : new Error("link down"); },
+      send: async (thread) => { throw thread.id === "a" ? new T3ToolError("runtime_mode_escalation_denied", "above the limit") : new T3ToolError({ toString: null } as unknown as string, "odd"); },
     };
-    expect((await share(note, deps)).failed.map(({ route, error, code }) => [route.id, error, code])).toEqual([["a", "above the limit", "invalid_request"], ["c", "link down", undefined]]);
+    expect((await share(note, deps)).failed.map(({ route, error, code }) => [route.id, error, code])).toEqual([["a", "above the limit", "runtime_mode_escalation_denied"], ["c", "odd", undefined]]);
   });
 
   test("hedge context share --dry-run names the threads it would send a library note to, and sends nothing", async () => {

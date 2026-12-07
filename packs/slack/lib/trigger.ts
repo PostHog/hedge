@@ -517,20 +517,16 @@ function shareLine(shared: Shared): Parts {
 
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
-const modes = "([a-z-]+/[a-z-]+)";
-const namedRefusals: [RegExp, (match: RegExpMatchArray) => string][] = [
-  [new RegExp(`runs in ${modes}, above this caller's ${modes} limit`), (match) => `the thread runs in ${match[1]}, above this caller's ${match[2]} limit`],
-  [/ is gone or archived$/, () => "the thread is gone or archived"],
-  [/^This environment is not linked to /, () => "this machine is not linked to the thread's environment"],
-];
+const refusals: Record<string, string> = {
+  runtime_mode_escalation_denied: "the thread runs in a runtime mode above this caller's T3 limit",
+  interaction_mode_escalation_denied: "the thread runs in an interaction mode above this caller's T3 limit",
+  thread_not_found: "the thread is gone, archived, or unknown to T3",
+  capability_denied: "T3 denied this caller the access",
+  invalid_request: "T3 refused the request, such as for an environment this machine is not linked to",
+};
 
-function failureReason({ error, code }: Shared["failed"][number]): string {
-  for (const [shape, explain] of namedRefusals) {
-    const match = error.match(shape);
-    if (match) return explain(match);
-  }
-  return code && /^[a-z_]+$/.test(code) ? `T3 refused it with code ${code}` : "a reason Hedge does not name; T3's server trace has it";
-}
+const failureReason = ({ code }: Shared["failed"][number]) =>
+  typeof code === "string" && Object.hasOwn(refusals, code) ? refusals[code] : "a reason Hedge does not name; T3's server trace has it";
 
 function sendFailure(failure: Shared["failed"][number]): string {
   const { route } = failure;
