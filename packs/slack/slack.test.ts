@@ -764,6 +764,13 @@ describe("an incident", () => {
     expect(await slackTrigger(["launch"], deps)).toBe(0);
     expect(t3.threads[0]!.modelSelection).toEqual({ instanceId: "codex", model: "gpt-fast", options: [{ id: "reasoningEffort", value: "high" }] });
   });
+
+  test("hedge slack-trigger launch starts the thread in T3's auto runtime mode, not full access", async () => {
+    const t3 = await t3Server();
+    const deps = commandDeps(temp.make("home-"), { threads: t3Threads(models, { home: t3.home }), readStdin: async () => JSON.stringify({ title: "Slack: down", prompt: "Look.", commandId: "command-1" }) });
+    expect(await slackTrigger(["launch"], deps)).toBe(0);
+    expect(t3.threads.map((thread) => thread.runtimeMode)).toEqual(["auto"]);
+  });
 });
 
 describe("a launch that fails", () => {

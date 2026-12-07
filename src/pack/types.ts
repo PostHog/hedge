@@ -44,6 +44,8 @@ export type Workflow = {
   risk?: string;
 };
 
+export type RuntimeMode = "full-access" | "auto" | "approval-required";
+
 /**
  * The payload of T3's scheduledTasks.upsert. The enclosing PackJob's id and
  * schedule are the task's: the Jobs adapter owns the task as hedge:<job id>
@@ -54,7 +56,7 @@ export type T3Task = {
   projectSetting: string;
   modelRole: string;
   workspaceStrategy: "worktree";
-  runtimeMode: "full-access" | "auto" | "approval-required";
+  runtimeMode: RuntimeMode;
   /** Set by resolve from the projectSetting's value; packs leave it out. */
   project?: string;
 };
