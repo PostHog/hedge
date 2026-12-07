@@ -1,7 +1,7 @@
 import { chmodSync, lstatSync, mkdirSync, unlinkSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import type { WriteErrorCode, Written } from "../../../slack-router/wire.ts";
-import { holdsToken, isReplyToken, replyBodyLimit, replyProblem, replySocketPath, tokenEntry, type Owned, type SecretScan } from "./reply.ts";
+import { boundedText, holdsToken, isReplyToken, replyBodyLimit, replyProblem, replySocketPath, tokenEntry, type Owned, type SecretScan } from "./reply.ts";
 import type { RouterWrite } from "./router-source.ts";
 import { replyTokensOf } from "./trigger.ts";
 
@@ -57,12 +57,13 @@ const noWrites = refused("unavailable", "the hub is not connected to a router th
 type Asked = { token: string; text: string };
 
 async function askedOf(request: Request): Promise<Asked | string> {
-  let body: string;
+  let body: string | undefined;
   try {
-    body = await request.text();
+    body = request.body ? await boundedText(request.body) : "";
   } catch {
     return "Hedge could not read the request";
   }
+  if (body === undefined) return `the request is larger than ${replyBodyLimit / 1024} KiB`;
   let value: unknown;
   try {
     value = JSON.parse(body);
@@ -116,12 +117,15 @@ export async function serveReplies(deps: ReplyServerDeps): Promise<ReplyServer> 
     process.umask(mask);
   }
   chmodSync(path, 0o600);
+  const served = lstatSync(path).ino;
   return {
     path,
     stop() {
       if (stopping) return;
       stopping = true;
       void server.stop(true);
+      const left = lstatSync(path, { throwIfNoEntry: false });
+      if (left?.isSocket() && left.ino === served) unlinkSync(path);
     },
   };
 }

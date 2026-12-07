@@ -61,6 +61,24 @@ export function tokenEntry(tokens: ReplyTokens, token: string): ReplyToken | und
   return found;
 }
 
+export async function boundedText(stdin: ReadableStream<Uint8Array>): Promise<string | undefined> {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = stdin.getReader();
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > replyBodyLimit) return undefined;
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
+}
+
 export const holdsToken = (text: string, tokens: string[]) => tokens.some((token) => text.toLowerCase().includes(token));
 
 function secretsIn(text: string, scan: SecretScan): string[] | undefined {

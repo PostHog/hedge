@@ -1,5 +1,5 @@
 import { lstatSync } from "node:fs";
-import { holdsToken, isReplyToken, replyBodyLimit, replyProblem, replySocketPath, replyWaitMs, unknownOutcome, type SecretScan } from "./reply.ts";
+import { boundedText, holdsToken, isReplyToken, replyBodyLimit, replyProblem, replySocketPath, replyWaitMs, unknownOutcome, type SecretScan } from "./reply.ts";
 import { refuseLinks } from "./reply-socket.ts";
 
 export type ReplyCommandDeps = {
@@ -19,24 +19,6 @@ Posts the reply in the Slack thread that started this T3 thread, visible to ever
 The prompt of the thread names the token and how long it works. Hedge refuses a reply that looks like it holds a secret or a reply token.
 "Posted the reply in the Slack thread." confirms the post, and a line that starts with "Hedge did not post the reply" means Slack got nothing. After any other answer, Slack may show the reply, so read the Slack thread before you post again.`;
 const notServing = "Hedge did not post the reply: the Slack trigger on the hub takes no replies right now. Check that slack.sharedSource is on and the hub is paired with the shared Slack app.";
-
-async function boundedText(stdin: ReadableStream<Uint8Array>): Promise<string | undefined> {
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  const reader = stdin.getReader();
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > replyBodyLimit) return undefined;
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  return new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
-}
 
 const said: Record<string, string> = {
   denied: "the router refused it: the mark is older than 25 hours, the hub was paired again, or visible replies are off for you",
