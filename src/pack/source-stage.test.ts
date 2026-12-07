@@ -84,18 +84,17 @@ describe("quarantined fetch", () => {
     expect(fetched(await quarantinedFetch(source.url, undefined, temp.make(), { env })).commitSha).toBe(head);
   });
 
-  test("an https fetch signs in with the credential the user's git resolves for that repository, and only replays it", async () => {
+  function credentialHome(helperBody: string, config = "") {
     const home = temp.make();
     const calls = join(home, "helper-calls");
-    const password = ["pretend", "pass", "x"].join("-");
-    const answering = join(home, "answering-helper");
-    writeFileSync(answering, `#!/bin/sh\necho "$1 $(grep '^path=')" >> "${calls}"\n[ "$1" = get ] && [ -n "$USER_ONLY_SETTING" ] && printf 'username=x-access-token\\npassword=${password}\\n'\nexit 0\n`, { mode: 0o755 });
+    const helper = join(home, "answering-helper");
+    writeFileSync(helper, `#!/bin/sh\necho "$1 $(grep '^path=')" >> "${calls}"\n${helperBody}\nexit 0\n`, { mode: 0o755 });
     const later = join(home, "later-helper");
     writeFileSync(later, `#!/bin/sh\necho "later $1" >> "${calls}"\n[ "$1" = get ] && printf 'username=other\\npassword=not-this-one\\n'\nexit 0\n`, { mode: 0o755 });
-    writeFileSync(join(home, ".gitconfig"), `[credential]\n\tuseHttpPath = true\n\thelper = ${answering}\n\thelper = ${later}\n`);
-    const bin = temp.make();
+    writeFileSync(join(home, ".gitconfig"), `[credential]\n\tuseHttpPath = true\n\thelper = ${helper}\n\thelper = ${later}\n${config}`);
     const seen = join(home, "quarantine-saw");
     const realGit = Bun.which("git")!;
+    const fill = (url: string, label: string) => `printf 'url=%s\\n\\n' "${url}" | "${realGit}" "$@" credential fill 2>/dev/null | grep '^username=\\|^password=' | sed 's/^/${label} /' >> "${seen}"`;
     const networkCommandsResolveTheirCredential = [
       "#!/bin/sh",
       `case " $* " in *" ls-remote "*) listing=1 ;; *" fetch "*) listing= ;; *) exec "${realGit}" "$@" ;; esac`,
@@ -105,18 +104,52 @@ describe("quarantined fetch", () => {
       'for arg do [ "$arg" = -C ] && break; config=$((config + 1)); done',
       "index=0",
       'for arg do shift; [ "$index" -lt "$config" ] && set -- "$@" "$arg"; index=$((index + 1)); done',
-      `printf 'url=%s\\n\\n' "$url" | "${realGit}" "$@" credential fill | grep '^password=' >> "${seen}"`,
+      fill("$url", "source"),
+      fill("${url%.git}-moved.git", "moved"),
       '[ -n "$listing" ] && { echo "packet:          git< 1111 HEAD filter" >&2; exit 0; }',
       'echo "fatal: stopped by the test" >&2',
       "exit 128",
     ].join("\n");
+    const bin = temp.make();
     writeFileSync(join(bin, "git"), `${networkCommandsResolveTheirCredential}\n`, { mode: 0o755 });
     const env = { PATH: `${bin}:${process.env.PATH}`, HOME: home, USER_ONLY_SETTING: "1" };
-    expect(await quarantinedFetch("example/tools", sha, temp.make(), { env })).toEqual({ outcome: "failed", error: "git fetch failed: fatal: stopped by the test" });
-    expect(readFileSync(calls, "utf8")).toBe("get path=example/tools.git\n");
-    const quarantineSaw = readFileSync(seen, "utf8").trim().split("\n");
-    expect(quarantineSaw.filter((line) => line.startsWith("password="))).toEqual([`password=${password}`, `password=${password}`]);
-    expect(quarantineSaw.filter((line) => line.startsWith("argv ")).some((line) => line.includes(password))).toBe(false);
+    return { env, calls, seen: () => readFileSync(seen, "utf8").trim().split("\n") };
+  }
+
+  test("an https fetch signs in with the credential the user's git resolves for that repository, and replays it for that URL only", async () => {
+    const password = ["pretend", "pass", "x"].join("-");
+    const home = credentialHome(`[ "$1" = get ] && [ -n "$USER_ONLY_SETTING" ] && printf 'username=x-access-token\\npassword=${password}\\n'`);
+    expect(await quarantinedFetch("example/tools", sha, temp.make(), { env: home.env })).toEqual({ outcome: "failed", error: "git fetch failed: fatal: stopped by the test" });
+    expect(readFileSync(home.calls, "utf8")).toBe("get path=example/tools.git\n");
+    const saw = home.seen();
+    expect(saw.filter((line) => line.startsWith("source "))).toEqual(["source username=x-access-token", `source password=${password}`, "source username=x-access-token", `source password=${password}`]);
+    expect(saw.filter((line) => line.startsWith("moved ")).every((line) => line === "moved username=" || line === "moved password=")).toBe(true);
+    expect(saw.filter((line) => line.startsWith("argv ")).some((line) => line.includes(password))).toBe(false);
+  });
+
+  test("a token sent as the username with an empty password is replayed as it is", async () => {
+    const home = credentialHome(`[ "$1" = get ] && printf 'username=token-as-user\\npassword=\\n'`);
+    expect(await quarantinedFetch("example/tools", sha, temp.make(), { env: home.env })).toMatchObject({ outcome: "failed" });
+    expect(home.seen().filter((line) => line.startsWith("source ")).slice(0, 2)).toEqual(["source username=token-as-user", "source password="]);
+  });
+
+  test("a credential helper that hangs is stopped with its process group at the timeout, and the fetch fails", async () => {
+    const root = temp.make();
+    const ready = join(root, "ready");
+    const aliveFifo = join(root, "alive");
+    expect(await Bun.spawn(["mkfifo", ready, aliveFifo]).exited).toBe(0);
+    const waitReady = Bun.spawn(["cat", ready], { stdout: "ignore", stderr: "ignore", timeout: 5_000 });
+    const alive = Bun.spawn(["cat", aliveFifo], { stdout: "ignore", stderr: "ignore", timeout: 5_000 });
+    const home = credentialHome(`(exec 3>"${aliveFifo}"; printf "ok\\n" > "${ready}"; exec sleep 10) &\nwait`);
+    let fire: (() => void) | undefined;
+    const clock: FetchClock = { after(_ms, cb) { fire = cb; return () => { fire = undefined; }; } };
+    const quarantine = temp.make();
+    const pending = quarantinedFetch("example/tools", sha, quarantine, { env: home.env, timeoutMs: 12_000, clock });
+    expect(await waitReady.exited).toBe(0);
+    fire!();
+    expect(await pending).toMatchObject({ outcome: "failed", error: expect.stringContaining("git credential timed out after 12 seconds") });
+    expect(await alive.exited).toBe(0);
+    expect(readdirSync(quarantine)).toEqual([]);
   });
 
   test("the SSH variant from the user's own git config goes with their SSH command", async () => {

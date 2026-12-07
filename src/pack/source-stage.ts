@@ -208,9 +208,14 @@ type RunContext = { env: Env; transportConfig: string[]; timeoutMs: number; cloc
 
 async function runGit(dir: string, ctx: RunContext, args: string[], maxStdoutBytes: number, trace = false, requireFilter = false, maxFileBytes?: number) {
   const gitArgv = ["git", ...quarantineConfig, ...ctx.transportConfig, ...(maxFileBytes ? fetchMemoryConfig : []), "-C", dir, ...args];
-  const argv = maxFileBytes ? limitedArgv(gitArgv, maxFileBytes) : gitArgv;
+  return await runBounded(maxFileBytes ? limitedArgv(gitArgv, maxFileBytes) : gitArgv, ctx, args[0]!, maxStdoutBytes, { trace, requireFilter, maxFileBytes });
+}
+
+type RunOptions = { trace?: boolean; requireFilter?: boolean; maxFileBytes?: number; input?: string };
+
+async function runBounded(argv: string[], ctx: RunContext, command: string, maxStdoutBytes: number, { trace = false, requireFilter = false, maxFileBytes, input }: RunOptions) {
   const childEnv = trace ? { ...ctx.env, GIT_TRACE_PACKET: "1" } : ctx.env;
-  const child = Bun.spawn(argv, { stdin: "ignore", stdout: "pipe", stderr: "pipe", env: childEnv, detached: true });
+  const child = Bun.spawn(argv, { stdin: input === undefined ? "ignore" : new Blob([input]), stdout: "pipe", stderr: "pipe", env: childEnv, detached: true });
   let settled = false;
   let timedOut = false;
   let interrupted: NodeJS.Signals | undefined;
@@ -266,23 +271,23 @@ async function runGit(dir: string, ctx: RunContext, args: string[], maxStdoutByt
     detachSignals();
     if (timedOut || interrupted) void finished.catch(() => undefined);
   }
-  if (interrupted || outcome === "interrupted") throw new Error(`git ${args[0]} was interrupted by ${interrupted ?? "signal"}`);
-  if (outcome === "timeout" || timedOut) throw new Error(`git ${args[0]} timed out after ${ctx.timeoutMs / 1000} seconds`);
+  if (interrupted || outcome === "interrupted") throw new Error(`git ${command} was interrupted by ${interrupted ?? "signal"}`);
+  if (outcome === "timeout" || timedOut) throw new Error(`git ${command} timed out after ${ctx.timeoutMs / 1000} seconds`);
   const [code, stdout, stderr] = outcome;
-  if (stderr.filterRejected) throw new Error(`git ${args[0]} does not offer partial fetches, so Hedge cannot bound what it downloads`);
-  if (stdoutOverflow || stdout === undefined) throw new RefusalError(`git ${args[0]} output exceeded the ${Math.round(maxStdoutBytes / 1024)} KB limit`);
-  if (stderr.overflow) throw new RefusalError(`git ${args[0]} trace exceeded the ${Math.round(maxTraceBytes / (1024 * 1024))} MB limit`);
+  if (stderr.filterRejected) throw new Error(`git ${command} does not offer partial fetches, so Hedge cannot bound what it downloads`);
+  if (stdoutOverflow || stdout === undefined) throw new RefusalError(`git ${command} output exceeded the ${Math.round(maxStdoutBytes / 1024)} KB limit`);
+  if (stderr.overflow) throw new RefusalError(`git ${command} trace exceeded the ${Math.round(maxTraceBytes / (1024 * 1024))} MB limit`);
   if (child.signalCode || code !== 0) {
     if (maxFileBytes && (child.signalCode === "SIGXFSZ" || stderr.sizeExceeded)) {
-      throw new RefusalError(`git ${args[0]} exceeded the ${Math.round(maxFileBytes / (1024 * 1024))} MB transfer limit`);
+      throw new RefusalError(`git ${command} exceeded the ${Math.round(maxFileBytes / (1024 * 1024))} MB transfer limit`);
     }
     if (maxFileBytes && stderr.memoryExceeded) {
-      throw new RefusalError(`git ${args[0]} exceeded the ${Math.round(maxFetchMemoryKiB / 1024)} MB memory limit`);
+      throw new RefusalError(`git ${command} exceeded the ${Math.round(maxFetchMemoryKiB / 1024)} MB memory limit`);
     }
-    if (child.signalCode) throw new Error(`git ${args[0]} ended with signal ${child.signalCode}`);
-    throw new Error(`git ${args[0]} failed: ${stderr.lastError}`);
+    if (child.signalCode) throw new Error(`git ${command} ended with signal ${child.signalCode}`);
+    throw new Error(`git ${command} failed: ${stderr.lastError}`);
   }
-  if (requireFilter && !stderr.sawFilter) throw new Error(`git ${args[0]} does not offer partial fetches, so Hedge cannot bound what it downloads`);
+  if (requireFilter && !stderr.sawFilter) throw new Error(`git ${command} does not offer partial fetches, so Hedge cannot bound what it downloads`);
   return { stdout, sawFilter: stderr.sawFilter };
 }
 
@@ -379,27 +384,19 @@ type UserTransport = { credential?: { username: string; password: string }; sshC
 
 const replayCredential = `!f() { test "$1" = get && printf 'username=%s\\npassword=%s\\n' "$HEDGE_SOURCE_USERNAME" "$HEDGE_SOURCE_PASSWORD"; }; f`;
 
-async function runUserGit(base: Env, args: string[], input: string | undefined, timeoutMs: number, clock: FetchClock) {
-  const child = Bun.spawn(["git", ...args], { cwd: "/", stdin: input === undefined ? "ignore" : new Blob([input]), stdout: "pipe", stderr: "ignore", env: promptlessGitEnv(base) });
-  const cancelTimer = clock.after(timeoutMs, () => killProcess(child));
-  try {
-    const [code, stdout] = await Promise.all([child.exited, readBoundedBytes(child.stdout, maxControlBytes, () => killProcess(child))]);
-    return code === 0 && stdout ? text(stdout) : "";
-  } finally {
-    cancelTimer();
-  }
-}
-
-async function userTransport(url: string, base: Env, timeoutMs: number, clock: FetchClock): Promise<UserTransport> {
-  const globalValue = async (key: string) => (await runUserGit(base, ["config", "--global", "--includes", "--get", key], undefined, timeoutMs, clock)).trim() || undefined;
+async function userTransport(url: string, ctx: RunContext): Promise<UserTransport> {
+  const userCtx: RunContext = { ...ctx, transportConfig: [] };
+  const userGit = async (args: string[], input?: string) => text((await runBounded(["git", ...args], userCtx, args[0]!, maxControlBytes, { input })).stdout);
+  const globalValue = async (key: string) => (await userGit(["config", "--global", "--includes", "--default", "", "--get", key])).trim() || undefined;
   const transport: UserTransport = { sshCommand: await globalValue("core.sshCommand"), sshVariant: await globalValue("ssh.variant") };
   if (!url.startsWith("https://")) return transport;
-  const filled = new Map((await runUserGit(base, ["credential", "fill"], `url=${url}\n\n`, timeoutMs, clock)).split("\n").flatMap((line) => {
+  const filled = new Map((await userGit(["credential", "fill"], `url=${url}\n\n`)).split("\n").flatMap((line) => {
     const at = line.indexOf("=");
     return at > 0 ? [[line.slice(0, at), line.slice(at + 1)] as const] : [];
   }));
+  const username = filled.get("username") ?? "";
   const password = filled.get("password");
-  return password ? { ...transport, credential: { username: filled.get("username") ?? "", password } } : transport;
+  return password !== undefined && (username || password) ? { ...transport, credential: { username, password } } : transport;
 }
 
 export async function quarantinedFetch(repo: string, ref: string | undefined, tempRoot: string, options: FetchOptions = {}): Promise<QuarantineResult> {
@@ -407,10 +404,6 @@ export async function quarantinedFetch(repo: string, ref: string | undefined, te
   if (!remote.ok) return { outcome: "refused", reasons: [remote.reason] };
   const wanted = ref ?? "HEAD";
   if (!isFullCommitSha(wanted) && !isRefName(wanted)) return { outcome: "refused", reasons: [`${JSON.stringify(wanted)} is not a commit SHA or a ref name`] };
-  const base = options.env ?? Bun.env;
-  const timeoutMs = options.timeoutMs ?? 120_000;
-  const clock = options.clock ?? realClock;
-  const user = await userTransport(remote.url, base, timeoutMs, clock);
   await mkdir(tempRoot, { recursive: true, mode: 0o700 });
   const quarantine = await mkdtemp(join(tempRoot, "hedge-quarantine-"));
   const cleanup = () => rm(quarantine, { recursive: true, force: true });
@@ -419,7 +412,10 @@ export async function quarantinedFetch(repo: string, ref: string | undefined, te
   };
   try {
     await chmod(quarantine, 0o700);
-    const ctx: RunContext = { env: quarantineEnv(base, user), transportConfig: user.credential ? ["-c", `credential.${new URL(remote.url).origin}.helper=${replayCredential}`] : [], timeoutMs, clock, onInterrupt };
+    const base = options.env ?? Bun.env;
+    const timing = { timeoutMs: options.timeoutMs ?? 120_000, clock: options.clock ?? realClock, onInterrupt };
+    const user = await userTransport(remote.url, { ...timing, env: promptlessGitEnv(base), transportConfig: [] });
+    const ctx: RunContext = { ...timing, env: quarantineEnv(base, user), transportConfig: user.credential ? ["-c", `credential.${remote.url}.helper=${replayCredential}`] : [] };
     await mkdir(join(quarantine, "resolve.git"), { mode: 0o700 });
     await mkdir(join(quarantine, "source.git"), { mode: 0o700 });
     await quarantinedGit(join(quarantine, "resolve.git"), ctx)(["init", "-q", "--bare"], maxControlBytes);
