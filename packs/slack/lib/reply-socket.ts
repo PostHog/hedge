@@ -112,7 +112,7 @@ export async function serveReplies(deps: ReplyServerDeps): Promise<ReplyServer> 
   const mask = process.umask(0o177);
   let server: ReturnType<typeof Bun.serve>;
   try {
-    server = Bun.serve({ unix: path, maxRequestBodySize: replyBodyLimit, fetch: (request) => answer(request, deps, () => stopping) });
+    server = Bun.serve({ unix: path, maxRequestBodySize: 2 * replyBodyLimit, fetch: (request) => answer(request, deps, () => stopping) });
   } finally {
     process.umask(mask);
   }
