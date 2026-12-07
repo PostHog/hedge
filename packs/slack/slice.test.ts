@@ -129,12 +129,11 @@ test("apply runs the trigger at once, and the pairing check fails until the hub 
   expect(replies()[1]).toBe("Started <https://app.t3.codes/threads/env-hub/thread-1|Slack: the build is red> on this machine.");
   expect(t3.threads.map((thread) => thread.id)).toEqual(["thread-1"]);
 
-  await pair();
-  minute();
+  process.emit("SIGTERM");
   expect((await serving).code).toBe(0);
 });
 
-test("the trigger runs unpaired, says how to pair, and stays up until it stops", async () => {
+test("the trigger runs unpaired, says how to pair, connects once paired without a restart, and stays up until it stops", async () => {
   const { profile, hedge, pair, logged, minute } = await hub();
   await hedge("apply", "--profile", profile);
   const serving = hedge("run", "slack/slack-trigger");
@@ -147,6 +146,10 @@ test("the trigger runs unpaired, says how to pair, and stays up until it stops",
 
   await pair();
   minute();
+  await logged("the pairing with the shared Slack app changed: connecting with the new pairing");
+  await logged("connected to the shared Slack app");
+  expect(ended).toBe(false);
+  process.emit("SIGTERM");
   expect((await serving).code).toBe(0);
 });
 
@@ -163,7 +166,7 @@ async function pushedFrom(profile: string) {
 }
 
 test("hedge set slack.emoji restarts the trigger, and the trigger then starts a thread from that emoji and not from :t3code:", async () => {
-  const { profile, t3, hedge, pair, mark, replied, minute, logged, started } = await hub({}, "U0000000002");
+  const { profile, t3, hedge, pair, mark, replied, logged, started } = await hub({}, "U0000000002");
   await pushedFrom(profile);
   await hedge("apply", "--profile", profile);
   await pair();
@@ -178,8 +181,7 @@ test("hedge set slack.emoji restarts the trigger, and the trigger then starts a 
   await mark("t3code");
   await mark("eye");
   await told();
-  await pair();
-  minute();
+  process.emit("SIGTERM");
   await serving;
 
   expect(t3.threads).toHaveLength(1);

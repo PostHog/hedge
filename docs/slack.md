@@ -373,8 +373,13 @@ credential, and each person pairs their hub again. Then pair a new hub.
 
 `hedge doctor` lists the pairing as a To do until the hub holds a pairing for
 `slack.userId` with the router that `slack.router` names, whose token only
-reads, and `slack.sharedBotId` has a value. `hedge slack-trigger check` also
-asks Slack that the pairing's token is yours and only reads.
+reads, and `slack.sharedBotId` has a value. The check also makes sure that
+the saved private key belongs to the saved public key, and that the router's
+credential, or its renewal, names this hub's key and your Slack account and
+has not expired. Only the router can check the credential's signature.
+`hedge slack-trigger check` also asks Slack that the pairing's token is yours
+and only reads. Its messages show a Slack ID only when it has the form of
+one, and never show Slack's error text.
 
 ## How the hub stays connected
 
@@ -392,15 +397,23 @@ are more than 1,000 or hold more than 16 MiB. It saves the credential the
 router renews in `~/.config/hedge/secrets/slack/shared.renewal`, next to the
 pairing, and uses it only while it belongs to that pairing.
 
+Before it connects, the trigger asks Slack that the pairing's token is yours
+and only reads. When Slack cannot be reached, it logs that once, keeps
+running, and asks again each minute.
+
 The trigger stops taking the shared app's marks, and logs why, when the hub
 is not paired, when the saved pairing cannot be read or is for another
-person than `slack.userId`, when `slack.sharedBotId` has no value, when the
-router no longer accepts the hub's pairing, or when another pairing of your
-Slack account took over. It keeps running, with the mention pager, and
-waits for a new pairing.
+person than `slack.userId`, when `slack.sharedBotId` has no value, when Slack
+does not accept the pairing's token, when the router no longer accepts the
+hub's pairing, or when another pairing of your Slack account took over. It
+keeps running, with the mention pager, and waits for a new pairing.
 
-Run `hedge slack-trigger pair` on the hub to pair it again; the trigger
-starts again with the new pairing within a minute.
+Run `hedge slack-trigger pair` on the hub to pair it again. Within a minute,
+the trigger closes the old connection and connects with the new pairing in
+the same process, and the mention pager keeps running. A mark that comes on
+the old connection after the new pairing is saved starts nothing. When the
+service stops, for example on `SIGTERM`, the trigger finishes the work it
+started and removes `reply.sock`.
 
 ## What a mark does
 
@@ -518,4 +531,11 @@ secret is still on the hub, the trigger says so each time it starts: uninstall
 your old app in Slack to revoke its token, then delete
 `~/.config/hedge/secrets/slack/app`. The trigger reads nothing from that file.
 It drops the starts and saved threads that the old app left, and names them
-once in its log, so you can mark them again.
+once in its log, so you can mark them again. For a start whose answer from T3
+was lost, it says that the thread may already run: look for it in T3 before
+you mark the message again. The router can pass a mark again that the old
+app already started or saved. The trigger keeps a note of that work, so such
+a mark starts nothing. A mark that you make after the upgrade still counts.
+
+When the trigger's saved state is not a JSON object, the trigger keeps a copy
+as `slack-trigger.json.unreadable`, logs that, and starts with an empty state.

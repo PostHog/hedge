@@ -139,7 +139,8 @@ export default {
       test: async (ctx) => {
         const { checkedPairing, sharedSecret } = await import("./lib/shared-link.ts");
         const settings = { router: optional(ctx, router), userId: optional(ctx, userId) ?? "", botId: optional(ctx, sharedBotId) };
-        return !("problem" in (await checkedPairing(await ctx.secrets.read(sharedSecret), settings)));
+        const renewal = await ctx.secrets.read("shared.renewal").catch(() => undefined);
+        return !("problem" in (await checkedPairing(await ctx.secrets.read(sharedSecret), settings, renewal)));
       },
       repair: { ask: "Run this command and follow its steps.", command: "hedge slack-trigger pair", interactive: true },
     });
@@ -156,7 +157,7 @@ export default {
     hedge.service({
       ...hub,
       id: "slack-trigger",
-      run: async (ctx) => (await import("./lib/command.ts")).listen(await commandDeps(ctx, userId, emoji, captureEmoji, pager)),
+      run: async (ctx) => (await import("./lib/command.ts")).listenUntilSignalled(await commandDeps(ctx, userId, emoji, captureEmoji, pager)),
     });
   },
 } satisfies Pack;

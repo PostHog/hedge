@@ -6,7 +6,7 @@ import { isCredentialFor, routerAddress } from "./router-client.ts";
 import { serveReplies } from "./reply-socket.ts";
 import { followRouter, routerLink, type RouterPairing } from "./router-source.ts";
 import { markSource } from "./shared.ts";
-import { slackApi, type Sleep } from "./slack.ts";
+import { authTest, slackApi, slackApiBase, type Sleep } from "./slack.ts";
 import { mcpThreads, type OpenSlack } from "./thread-read.ts";
 import { followMinutes, type TriggerDeps } from "./trigger.ts";
 
@@ -34,60 +34,97 @@ export type SharedLinkDeps = {
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const fields = ["router", "team", "user", "userToken", "credential", "signingKey", "signingPrivateKey"] as const;
 
+export const shownUser = (id: unknown) => (typeof id === "string" && /^[UW][A-Z0-9]{8,15}$/.test(id) ? id : undefined);
+export const shownTeam = (id: unknown) => (typeof id === "string" && /^[TE][A-Z0-9]{8,15}$/.test(id) ? id : undefined);
+
+async function keysMatch(pairing: Pairing): Promise<boolean> {
+  const curve = { name: "ECDSA", namedCurve: "P-256" };
+  const signing = await crypto.subtle.importKey("pkcs8", fromBase64Url(pairing.signingPrivateKey), curve, false, ["sign"]);
+  const checking = await crypto.subtle.importKey("spki", fromBase64Url(pairing.signingKey), curve, false, ["verify"]);
+  const probe = crypto.getRandomValues(new Uint8Array(32));
+  const signature = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, signing, probe);
+  return crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, checking, signature, probe);
+}
+
 export async function usablePairing(text: string): Promise<Pairing | undefined> {
   try {
     const saved: unknown = JSON.parse(text);
     if (!isRecord(saved) || !fields.every((field) => typeof saved[field] === "string" && saved[field])) return undefined;
     const pairing = saved as Pairing;
     if (!routerAddress(pairing.router)) return undefined;
-    await crypto.subtle.importKey("pkcs8", fromBase64Url(pairing.signingPrivateKey), { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
-    return pairing;
+    return (await keysMatch(pairing)) ? pairing : undefined;
   } catch {
     return undefined;
   }
 }
 
-async function renewedCredential(secrets: Secrets, pairing: Pairing) {
+function effectiveCredential(pairing: Pairing, renewal: string | undefined): string | undefined {
+  const isFor = (credential: string) => isCredentialFor(credential, pairing.team, pairing.user, pairing.signingKey);
   try {
-    const renewal: unknown = JSON.parse((await secrets.read(renewalSecret)) ?? "null");
-    if (!isRecord(renewal) || typeof renewal.credential !== "string") return pairing.credential;
-    return isCredentialFor(renewal.credential, pairing.team, pairing.user, pairing.signingKey) ? renewal.credential : pairing.credential;
-  } catch {
-    return pairing.credential;
-  }
+    const renewed: unknown = JSON.parse(renewal ?? "null");
+    if (isRecord(renewed) && typeof renewed.credential === "string" && isFor(renewed.credential)) return renewed.credential;
+  } catch {}
+  return isFor(pairing.credential) ? pairing.credential : undefined;
 }
 
-const readSaved = (secrets: Secrets) => secrets.read(sharedSecret).catch((error: Error) => `unreadable: ${error.message}`);
+const readSaved = (secrets: Secrets) => secrets.read(sharedSecret).catch(() => "unreadable");
+const readRenewal = (secrets: Secrets) => secrets.read(renewalSecret).catch(() => undefined);
 
 const pairHere = "run hedge slack-trigger pair on this hub";
 
-export async function checkedPairing(saved: string | undefined, settings: PairingSettings): Promise<CheckedPairing> {
+export async function checkedPairing(saved: string | undefined, settings: PairingSettings, renewal?: string): Promise<CheckedPairing> {
   if (saved === undefined) return { problem: `this hub is not paired with it: ${pairHere}` };
   const pairing = await usablePairing(saved);
-  if (!pairing) return { problem: `the saved pairing cannot be read: ${pairHere}` };
+  if (!pairing) return { problem: `the saved pairing cannot be read, or its keys do not match: ${pairHere}` };
   const router = routerAddress(settings.router ?? "")?.origin;
   const pairedRouter = routerAddress(pairing.router)?.origin;
   if (pairedRouter !== router) return { problem: `the pairing is for the router at ${pairedRouter}, not slack.router ${router ?? "(no value)"}: ${pairHere}` };
-  if (pairing.user !== settings.userId) return { problem: `the pairing is for ${pairing.user}, not slack.userId ${settings.userId}: ${pairHere} as yourself` };
+  if (pairing.user !== settings.userId) return { problem: `the pairing is for ${shownUser(pairing.user) ?? "another Slack account"}, not slack.userId ${shownUser(settings.userId) ?? "(not a Slack member ID)"}: ${pairHere} as yourself` };
   if (!settings.botId) return { problem: "slack.sharedBotId has no value: set it to the shared app's Slack member ID with hedge set slack.sharedBotId=<member ID>" };
   if (!isReadOnlyUserGrant(pairing.scopes)) return { problem: `Hedge did not check that the saved pairing's Slack token only reads: remove the shared app from your Slack apps, then ${pairHere}` };
-  return { pairing, botId: settings.botId };
+  const credential = effectiveCredential(pairing, renewal);
+  if (!credential) return { problem: `the saved router credential is not for this hub and your Slack account, or it expired: ${pairHere}` };
+  return { pairing: { ...pairing, credential }, botId: settings.botId };
 }
 
-export async function sharedLink(deps: SharedLinkDeps) {
+const passingErrors: unknown[] = ["ratelimited", "service_unavailable", "internal_error", "fatal_error", "request_timeout"];
+
+export type Grant = { ok: true } | { refused: string } | { unreachable: true };
+
+export async function liveGrant(pairing: Pairing, slackBase: string | undefined, sleep: Sleep | undefined): Promise<Grant> {
+  const shown = await authTest(pairing.userToken, slackBase ?? slackApiBase, sleep).catch(() => undefined);
+  if (!shown || (shown.answer.ok !== true && passingErrors.includes(shown.answer.error))) return { unreachable: true };
+  if (shown.answer.ok !== true) return { refused: "Slack did not accept the pairing's token" };
+  if (shown.answer.team_id !== pairing.team || shown.answer.user_id !== pairing.user) return { refused: "Slack says the pairing's token belongs to another Slack account" };
+  if (!isReadOnlyUserGrant(shown.scopes)) return { refused: "Slack does not show that the pairing's token only reads" };
+  return { ok: true };
+}
+
+export type Link = { changed: () => Promise<boolean>; retry: boolean; minute: (count: number) => void; done: Promise<void> };
+
+export async function sharedLink(deps: SharedLinkDeps, retrying = false): Promise<Link> {
   const { trigger, track } = deps;
   const { log } = trigger;
   const saved = await readSaved(deps.secrets);
   const changed = async () => (await readSaved(deps.secrets)) !== saved;
-  const checked = await checkedPairing(saved, { router: optionalStringSetting("slack.router", deps.env), userId: trigger.owner.slackUserId, botId: optionalStringSetting("slack.sharedBotId", deps.env) });
-  if ("problem" in checked) return log(`the shared Slack app passes no marks to this hub, because ${checked.problem}`), { changed, minute: () => {}, done: Promise.resolve() };
+  const dormant = (retry = false): Link => ({ changed, retry, minute: () => {}, done: Promise.resolve() });
+  const checked = await checkedPairing(saved, { router: optionalStringSetting("slack.router", deps.env), userId: trigger.owner.slackUserId, botId: optionalStringSetting("slack.sharedBotId", deps.env) }, await readRenewal(deps.secrets));
+  if ("problem" in checked) return log(`the shared Slack app passes no marks to this hub, because ${checked.problem}`), dormant();
   const { pairing, botId } = checked;
+  const grant = await liveGrant(pairing, deps.slackBase, deps.sleep);
+  if ("unreachable" in grant) return retrying || log("the shared Slack app passes no marks to this hub yet, because Hedge could not reach Slack to check the pairing's token: it tries again every minute"), dormant(true);
+  if ("refused" in grant) return log(`the shared Slack app passes no marks to this hub, because ${grant.refused}: ${pairHere}`), dormant();
   const link = routerLink();
   const slack = slackApi(pairing.userToken, deps.slackBase, deps.sleep);
   let serving = false;
   const live = markSource({ ...trigger, slack, router: { write: link.write, readThread: mcpThreads(deps.slackMcp, pairing.user), visibleReplies: () => serving && link.visibleReplies() }, paired: { team: pairing.team, user: pairing.user, botId } });
+  const claimWhilePaired = (claim: () => Promise<boolean>) => async () => {
+    if (!(await changed())) return claim();
+    log("shared Slack app: this hub was paired again, so the old connection claims no more marks");
+    return false;
+  };
   const admit = async (event: Record<string, unknown>, _signal: AbortSignal, claim: () => Promise<boolean>, eventId: string) => {
-    const admitted = await live.admit(event, claim, eventId);
+    const admitted = await live.admit(event, claimWhilePaired(claim), eventId);
     if (admitted.outcome === "accepted") track(admitted.work, (error) => log(`shared Slack app: failed: ${error}`));
   };
   const renew = async (credential: string) => {
@@ -96,17 +133,17 @@ export async function sharedLink(deps: SharedLinkDeps) {
     log("shared Slack app: saved the router's renewed credential");
     return true;
   };
-  const credential = await renewedCredential(deps.secrets, pairing);
   const replies = deps.stop.aborted
     ? undefined
     : await serveReplies({ home: deps.home, stateDir: deps.stateDir, statePath: trigger.statePath, paired: { team: pairing.team, user: pairing.user }, stillPaired: async () => !(await changed()), link, now: trigger.now, log }).catch((error: Error) => void log(`shared Slack app: T3 threads cannot reply in Slack: ${error.message}`));
   serving = replies !== undefined;
-  const done = followRouter({ pairing: { ...pairing, credential }, admit, link, renew, log, now: trigger.now, every: deps.every, sleep: deps.sleep ?? Bun.sleep, stop: deps.stop })
+  const done = followRouter({ pairing, admit, link, renew, log, now: trigger.now, every: deps.every, sleep: deps.sleep ?? Bun.sleep, stop: deps.stop })
     .then(() => {})
-    .catch((error: Error) => log(`shared Slack app: stopped: ${error.message}`))
+    .catch(() => log("shared Slack app: the connection to the router stopped on an unexpected error"))
     .finally(() => replies?.stop());
   return {
     changed,
+    retry: false,
     minute(count: number) {
       track(live.retry(), (error) => log(`shared Slack app: retry failed: ${error}`));
       if (count % followMinutes === 0) track(live.sync(), (error) => log(`shared Slack app: saved thread sync failed: ${error}`));

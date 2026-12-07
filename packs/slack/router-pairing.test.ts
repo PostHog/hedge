@@ -1123,7 +1123,7 @@ describe("hedge slack-trigger pair --agent", () => {
     const code = await slackTrigger(["pair"], pairDeps(temp.make("home-"), router, "http://127.0.0.1:9/api", { print: (line) => printed.push(line), readSecret: async () => { throw new Error("the keyboard went away"); } }));
 
     expect(code).toBe(1);
-    expect(failure(printed)).toBe("Pairing failed: Hedge stopped on an unexpected error: the keyboard went away\nNext: Run hedge slack-trigger pair again.");
+    expect(failure(printed)).toBe("Pairing failed: Hedge stopped on an unexpected error.\nNext: Run hedge slack-trigger pair again.");
   });
 
   test("refuses as a JSON line on a machine that is not the hub", async () => {
@@ -1193,7 +1193,7 @@ describe("hedge slack-trigger pair --agent", () => {
 
     expect(await run.done).toBe(1);
     expect(run.steps.map((step) => step.step)).toEqual(["sign-in", "failed"]);
-    expect(run.steps[1]!.reason).toStartWith("Hedge stopped on an unexpected error: ENOTDIR: not a directory, open ");
+    expect(run.steps[1]!.reason).toBe("Hedge stopped on an unexpected error (ENOTDIR).");
     expect(readFileSync(folder, "utf8")).toBe("acid acid acid acid acid acid");
   });
 

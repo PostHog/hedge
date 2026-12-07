@@ -17,10 +17,10 @@ export function markSource({ paired, ...deps }: TriggerDeps & { paired: Paired }
       const at = `${found.channel}:${found.ts}`;
       const shown = await confirmed(found, trigger.owner, paired, trigger.slack);
       if (!shown) return trigger.log(`${at}: starts nothing: Slack does not show the owner's ${markName(found)} there`), { outcome: "rejected" };
-      const { message: _, ...kept } = shown;
+      const { message, ...kept } = shown;
       if (!(await claim())) return trigger.log(`${at}: starts nothing: the router did not confirm that this connection holds the mark`), { outcome: "rejected" };
       const marked = { ...kept, ...found, ...(eventId ? { eventId } : {}) };
-      const { admitted, released } = admitTrigger(marked, trigger);
+      const { admitted, released } = admitTrigger(marked, trigger, message.thread_ts);
       if (!admitted) return { outcome: "duplicate" };
       return { outcome: "accepted", work: Promise.all([handleTrigger(marked, trigger), released]).then(() => {}) };
     },

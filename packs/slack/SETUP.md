@@ -6,9 +6,9 @@ Their own reaction with their trigger emoji (default `:t3code:`, set by
 `slack.emoji`), or their own message that mentions the shared Hedge Slack
 app, starts a T3 thread. The shared app passes their marks to their hub
 through a router. With the context library of the Memory pack on, their own
-`:brain:` reaction (set by `slack.captureEmoji`) saves the message's thread,
-its canvases, and the Wispr Flow meeting held with it to their context
-library, and sends its context to the open threads that need it.
+`:brain:` reaction (set by `slack.captureEmoji`) saves the message's thread
+and the Wispr Flow meeting held with it to their context library, and sends
+its context to the open threads that need it.
 The trigger runs on the hub, so it runs while the Mac sleeps, and the
 pairing step below runs on the hub.
 

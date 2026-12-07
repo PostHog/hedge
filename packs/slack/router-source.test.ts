@@ -148,7 +148,7 @@ describe("the hub's connection to the router", () => {
 
     expect(log.lines.filter((line) => line.includes("starts nothing")).map((line) => line.replace(/^\S+ /, ""))).toEqual(["C1:100.2: starts nothing: Slack does not show the owner's :t3code: there"]);
     expect(launched).toEqual([expect.objectContaining({ title: "Slack: checkout is broken" })]);
-    expect(slack.notReads().filter((method) => method !== "apps.connections.open")).toEqual([]);
+    expect(slack.notReads()).toEqual([]);
     expect(slack.method("reactions.get").slice(0, 2).map((call) => call.token)).toEqual([`Bearer ${saved.userToken}`, `Bearer ${saved.userToken}`]);
     const hub = await TestHub.connect(new URL(saved.router), await savedKeys(saved));
     expect(await hub.reconnect(saved.credential)).toEqual({ type: "ready", claims: true, writes: true });
@@ -223,7 +223,7 @@ describe("the hub's connection to the router", () => {
     const { router, slack } = await rig([]);
     const home = temp.make("home-");
     const saved = await pairHome(home, router, slack.base, person);
-    await secretStore(home, "slack").write("shared", JSON.stringify({ ...saved, credential: issueCredential("another-key-the-router-never-had-0000", credentialClaims({ ...person, fingerprint: "x", generation: 1 }, router.clock.now())) }));
+    await secretStore(home, "slack").write("shared", JSON.stringify({ ...saved, credential: issueCredential("another-key-the-router-never-had-0000", credentialClaims({ ...person, fingerprint: fingerprintOf(saved.signingKey), generation: 1 }, router.clock.now())) }));
     const log = watchedLog();
     const { deps, stop } = listenDeps(home, router, slack.base, log);
     const running = listen(deps);
@@ -283,19 +283,24 @@ describe("the hub's connection to the router", () => {
     expect(again.lines.filter((line) => line.includes("shared Slack app:")).map((line) => line.replace(/^\S+ /, ""))).toEqual([`shared Slack app: connected to the shared Slack app at ${router.router.url.origin}`]);
   });
 
-  test("starts again at the next minute once a hub that was not paired is paired", async () => {
+  test("connects at the next minute once a hub that was not paired is paired, without stopping the service", async () => {
     const { router, slack } = await rig([]);
     const home = temp.make("home-");
     const log = watchedLog();
     const minutes: Array<() => void> = [];
-    const { deps } = listenDeps(home, router, slack.base, log, { every: (work, ms) => (ms === 60_000 && minutes.push(work), () => {}) });
-    const running = listen(deps);
+    const { deps, stop } = listenDeps(home, router, slack.base, log, { every: (work, ms) => (ms === 60_000 && minutes.push(work), () => {}) });
+    let ended = false;
+    const running = listen(deps).then(() => void (ended = true));
     await log.until(unpaired);
     await pairHome(home, router, slack.base, person);
     minutes[0]!();
+    await log.until(connected);
+    const endedBeforeStop = ended;
+    stop.abort();
     await running;
 
-    expect(log.lines.at(-1)!.replace(/^\S+ /, "")).toBe("the pairing with the shared Slack app changed: stopping, so the service starts again with it");
+    expect(endedBeforeStop).toBe(false);
+    expect(log.lines.map((line) => line.replace(/^\S+ /, "")).filter((line) => line.includes("pairing"))).toContain("the pairing with the shared Slack app changed: connecting with the new pairing");
   });
 
   test("keeps the service running and says why when the hub is not paired, the pairing is damaged, for another person or another router, or the shared app's member ID is not set", async () => {
@@ -305,8 +310,8 @@ describe("the hub's connection to the router", () => {
       { pairing: "none", settings: { "slack.sharedBotId": sharedBot }, said: "this hub is not paired with it: run hedge slack-trigger pair on this hub" },
       { pairing: "paired", settings: { "slack.sharedBotId": sharedBot, "slack.router": "https://router.example" }, said: `the pairing is for the router at ${here}, not slack.router https://router.example: run hedge slack-trigger pair on this hub` },
       { pairing: "paired", settings: { "slack.sharedBotId": sharedBot, "slack.router": "" }, said: `the pairing is for the router at ${here}, not slack.router (no value): run hedge slack-trigger pair on this hub` },
-      { pairing: "damaged", settings: { "slack.sharedBotId": sharedBot }, said: "the saved pairing cannot be read: run hedge slack-trigger pair on this hub" },
-      { pairing: "plain http", settings: { "slack.sharedBotId": sharedBot }, said: "the saved pairing cannot be read: run hedge slack-trigger pair on this hub" },
+      { pairing: "damaged", settings: { "slack.sharedBotId": sharedBot }, said: "the saved pairing cannot be read, or its keys do not match: run hedge slack-trigger pair on this hub" },
+      { pairing: "plain http", settings: { "slack.sharedBotId": sharedBot }, said: "the saved pairing cannot be read, or its keys do not match: run hedge slack-trigger pair on this hub" },
       { pairing: "paired", settings: { "slack.sharedBotId": sharedBot }, who: "U0000000002", said: `the pairing is for ${person.user}, not slack.userId U0000000002: run hedge slack-trigger pair on this hub as yourself` },
       { pairing: "paired", settings: {}, said: "slack.sharedBotId has no value: set it to the shared app's Slack member ID with hedge set slack.sharedBotId=<member ID>" },
     ];
@@ -340,7 +345,7 @@ describe("the hub's connection to the router", () => {
     const { router: clockRouter, slack } = await rig([]);
     const home = temp.make("home-");
     const store = secretStore(home, "slack");
-    const signingKey = await scriptedPairing(home, router.router);
+    const { signingKey, credential } = await scriptedPairing(home, router.router);
     const unsigned = `${toBase64Url(new TextEncoder().encode(JSON.stringify(credentialClaims({ team: person.team, user: person.user, fingerprint: fingerprintOf(signingKey), generation: 1 }, Date.now()))))}.AAAA`;
     const forAnother = issueCredential("any-key-0000000000000000000000000000", credentialClaims({ team: person.team, user: "U0000000002", fingerprint: "x", generation: 1 }, Date.now()));
     renewals.push("not-a-credential", forAnother, unsigned);
@@ -355,7 +360,7 @@ describe("the hub's connection to the router", () => {
     await running;
 
     expect(await store.read("shared.renewal")).toBeUndefined();
-    expect(router.heard.filter((frame) => frame.type === "hello").map((frame) => frame.credential)).toEqual(["the-saved-credential", "the-saved-credential"]);
+    expect(router.heard.filter((frame) => frame.type === "hello").map((frame) => frame.credential)).toEqual([credential, credential]);
   });
 });
 
@@ -393,8 +398,9 @@ async function scriptedPairing(home: string, router: string) {
   scriptedRouters.set(home, router);
   const keys = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
   const signingKey = toBase64Url(await crypto.subtle.exportKey("spki", keys.publicKey));
-  await secretStore(home, "slack").write("shared", JSON.stringify({ router, team: person.team, user: person.user, userToken: ["xoxp", "shared", "user"].join("-"), credential: "the-saved-credential", signingKey, signingPrivateKey: toBase64Url(await crypto.subtle.exportKey("pkcs8", keys.privateKey)), scopes: ["identify", "reactions:read"] }));
-  return signingKey;
+  const credential = issueCredential("a-key-only-the-scripted-router-has-0000", credentialClaims({ ...person, fingerprint: fingerprintOf(signingKey), generation: 1 }, Date.now()));
+  await secretStore(home, "slack").write("shared", JSON.stringify({ router, team: person.team, user: person.user, userToken: ["xoxp", "shared", "user"].join("-"), credential, signingKey, signingPrivateKey: toBase64Url(await crypto.subtle.exportKey("pkcs8", keys.privateKey)), scopes: ["identify", "reactions:read"] }));
+  return { signingKey, credential };
 }
 
 describe("the hub's marks through the router", () => {

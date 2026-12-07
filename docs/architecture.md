@@ -473,8 +473,9 @@ check's repair moves a key from today's client file into the store once.
 `hedge mcp-gateway` runs on the hub, also when you type it on a node. A profile that lists the Hub pack gets this
 pack too, until it turns the `mcp-gateway` workflow off.
 
-**The Slack trigger** (pack `slack`, section 5.3) serves nothing: it opens
-a socket to Slack. Placement on the hub means that one runs. **An API** (a
+**The Slack trigger** (pack `slack`, section 5.3) serves nothing on the
+network: it opens a WebSocket to the router of the shared Hedge Slack app.
+Placement on the hub means that one runs. **An API** (a
 future pack) is one hub service with `serve` that answers HTTP. Access from
 outside the hedge is that pack's concern.
 

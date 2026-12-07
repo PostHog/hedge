@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { realTimer, titleWaitMs, type Claim, type Launch, type Timer } from "./launch.ts";
@@ -35,7 +35,7 @@ type Followed = {
 };
 type WisprLook = "plan" | "keep" | "drop";
 type Saved = { team: string; user: string; at: number };
-type State = { handled: Record<string, number>; pending: Record<string, Pending>; followed: Record<string, Followed>; saved?: Record<string, Saved>; next?: number; replyTokens?: ReplyTokens };
+type State = { handled: Record<string, number>; pending: Record<string, Pending>; followed: Record<string, Followed>; saved?: Record<string, Saved>; next?: number; replyTokens?: ReplyTokens; upgraded?: Record<string, number> };
 export type Started = { threadId: string; url?: string; where: string };
 export type TriggerDeps = {
   owner: Owner;
@@ -87,22 +87,33 @@ function pin(held: Pending, trigger: Trigger, now: number) {
 const runsNow = (key: string) => inFlight.has(key) || inFlight.has(`capture:${key}`);
 const evictable = (stale: Pending | undefined, key: string, mark: Mark) => !!stale && !sameOwner(stale.trigger.mark, mark) && !mayHaveStarted(stale) && (!stale.claim || !!stale.refused) && !runsNow(key);
 
-export function admitTrigger(trigger: Marked & Confirmed, deps: TriggerDeps): { admitted: boolean; released: Promise<void> } {
+export function admitTrigger(trigger: Marked & Confirmed, deps: TriggerDeps, threadTs?: string): { admitted: boolean; released: Promise<void> } {
   const key = keyOf(trigger);
   const now = deps.now();
   const [freed, admitted] = updateState(deps.statePath, (state) => {
     const stale = state.pending[key];
     const evicted = evictable(stale, key, trigger.mark);
     if (evicted) delete state.pending[key];
-    return [evicted ? stale?.claim : undefined, admit(state, trigger, key, now)] as const;
+    return [evicted ? stale?.claim : undefined, admit(state, trigger, key, now, threadTs)] as const;
   });
   return { admitted, released: release(key, freed, deps) };
 }
 
-function admit(state: State, trigger: Marked & Confirmed, key: string, now: number): boolean {
+function ranBeforeUpgrade(state: State, trigger: Marked & Confirmed, key: string, now: number, threadTs?: string): boolean {
+  for (const [old, at] of Object.entries(state.upgraded ?? {})) if (now - at > keepFor) delete state.upgraded![old];
+  if (state.upgraded && !Object.keys(state.upgraded).length) delete state.upgraded;
+  const keys = [key, ...(trigger.kind === "capture" && threadTs ? [`${trigger.channel}:${threadTs}:capture`] : [])];
+  return keys.some((upgradedKey) => {
+    const at = state.upgraded?.[upgradedKey];
+    return at !== undefined && Number(trigger.mark.at) * 1000 <= at;
+  });
+}
+
+function admit(state: State, trigger: Marked & Confirmed, key: string, now: number, threadTs?: string): boolean {
   const held = state.pending[key];
   if (held && sameOwner(held.trigger.mark, trigger.mark)) pin(held, trigger, now);
   if (held || recent(state.handled[key], now) || Object.values(state.followed).some((entry) => entry.marks?.includes(key) && markedByOwner(entry, trigger.mark))) return false;
+  if (ranBeforeUpgrade(state, trigger, key, now, threadTs)) return false;
   if (savedBefore(state.saved?.[savedKeyOf(trigger.mark, key)], trigger.mark)) return false;
   delete state.handled[key];
   state.pending[key] = { trigger, since: now, commandId: randomUUID() };
@@ -678,7 +689,6 @@ function writeState(path: string, state: State): void {
   renameSync(`${path}.tmp`, path);
 }
 
-/** The next turn in the round of nodes, kept in the trigger's state file so a restart goes on where it stopped. */
 export function takeTurn(path: string): number {
   return updateState(path, (state) => {
     const turn = state.next ?? 0;
@@ -695,28 +705,80 @@ function updateState<T>(path: string, change: (state: State) => T): T {
   return result;
 }
 
-function savedState(path: string): Partial<State> {
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const recordsIn = (value: unknown): Record<string, Record<string, unknown>> => (isRecord(value) ? Object.fromEntries(Object.entries(value).filter((entry): entry is [string, Record<string, unknown>] => isRecord(entry[1]))) : {});
+const numbersIn = (value: unknown): Record<string, number> => (isRecord(value) ? Object.fromEntries(Object.entries(value).filter((entry): entry is [string, number] => typeof entry[1] === "number")) : {});
+
+function savedState(path: string): { state: Record<string, unknown>; unreadable: boolean } {
+  let text: string;
   try {
-    return JSON.parse(readFileSync(path, "utf8")) as Partial<State>;
+    text = readFileSync(path, "utf8");
   } catch {
-    return {};
+    return { state: {}, unreadable: false };
   }
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (isRecord(parsed)) return { state: parsed, unreadable: false };
+  } catch {}
+  return { state: {}, unreadable: true };
 }
 
-const isMarked = (entry: Pending) => !!entry.trigger?.mark;
-const isOwned = (entry: Followed) => !!(entry.markedBy && entry.markedTeam && entry.startedAt && entry.source && entry.capturedHash);
-const keptWhere = <T>(entries: Record<string, T> | undefined, keep: (entry: T) => boolean) => Object.fromEntries(Object.entries(entries ?? {}).filter(([, entry]) => keep(entry)));
-const droppedWhere = <T>(entries: Record<string, T> | undefined, keep: (entry: T) => boolean) => Object.keys(entries ?? {}).filter((key) => !keep(entries![key]!));
+const isMarked = (entry: Record<string, unknown>) => isRecord(entry.trigger) && isRecord(entry.trigger.mark);
+const isOwned = (entry: Record<string, unknown>) => !!(entry.markedBy && entry.markedTeam && entry.startedAt && entry.source && entry.capturedHash);
+const keptWhere = <T>(entries: Record<string, Record<string, unknown>>, keep: (entry: Record<string, unknown>) => boolean) => Object.fromEntries(Object.entries(entries).filter(([, entry]) => keep(entry))) as Record<string, T>;
+const droppedWhere = (entries: Record<string, Record<string, unknown>>, keep: (entry: Record<string, unknown>) => boolean) => Object.keys(entries).filter((key) => !keep(entries[key]!));
 
 function readState(path: string): State {
-  const state = savedState(path);
+  const { state } = savedState(path);
   const replyTokens = readTokens(state.replyTokens);
-  return { handled: state.handled ?? {}, pending: keptWhere(state.pending, isMarked), followed: keptWhere(state.followed, isOwned), ...(state.saved ? { saved: state.saved } : {}), ...(typeof state.next === "number" ? { next: state.next } : {}), ...(replyTokens ? { replyTokens } : {}) };
+  const saved = recordsIn(state.saved) as Record<string, Saved>;
+  const upgraded = numbersIn(state.upgraded);
+  return {
+    handled: numbersIn(state.handled),
+    pending: keptWhere<Pending>(recordsIn(state.pending), isMarked),
+    followed: keptWhere<Followed>(recordsIn(state.followed), isOwned),
+    ...(Object.keys(saved).length ? { saved } : {}),
+    ...(typeof state.next === "number" ? { next: state.next } : {}),
+    ...(replyTokens ? { replyTokens } : {}),
+    ...(Object.keys(upgraded).length ? { upgraded } : {}),
+  };
 }
 
-export function dropOwnAppState(path: string): { pending: string[]; followed: string[] } {
-  const saved = savedState(path);
-  const dropped = { pending: droppedWhere(saved.pending, isMarked), followed: droppedWhere(saved.followed, isOwned) };
-  if (dropped.pending.length || dropped.followed.length) writeState(path, readState(path));
-  return dropped;
+export type Upgrade = { starts: string[]; uncertain: { key: string; box?: string }[]; follows: string[]; unreadable?: string };
+
+const ownAppKey = /^[^:]+:\d+\.\d+$/;
+const launchKinds = ["message", "reaction"] as const;
+const messageOf = (key: string) => key.split(":").slice(0, 2).join(":");
+const boxOf = (claim: unknown) => (isRecord(claim) && typeof claim.box === "string" && /^[a-z0-9][a-z0-9-]{0,62}$/.test(claim.box) ? claim.box : undefined);
+
+function mayHaveRun(entry: Record<string, unknown>) {
+  const trigger = isRecord(entry.trigger) ? entry.trigger : {};
+  if (trigger.kind === "capture") return false;
+  return !!entry.dispatched || !!entry.reachedT3 || (isRecord(entry.claim) && !entry.refused);
+}
+
+export function upgradeOwnAppState(path: string, now: number): Upgrade {
+  const { state: saved, unreadable } = savedState(path);
+  if (unreadable) {
+    const kept = `${path}.unreadable`;
+    copyFileSync(path, kept);
+    chmodSync(kept, 0o600);
+    return { starts: [], uncertain: [], follows: [], unreadable: kept };
+  }
+  const pending = recordsIn(saved.pending);
+  const followed = recordsIn(saved.followed);
+  const done = Object.keys(numbersIn(saved.handled)).filter((key) => ownAppKey.test(key));
+  const droppedStarts = droppedWhere(pending, isMarked);
+  const follows = droppedWhere(followed, isOwned);
+  const malformed = [saved.pending, saved.followed].some((entries) => isRecord(entries) && Object.values(entries).some((entry) => !isRecord(entry)));
+  const upgrade: Upgrade = { starts: droppedStarts.filter((key) => !mayHaveRun(pending[key]!)), uncertain: droppedStarts.filter((key) => mayHaveRun(pending[key]!)).map((key) => ({ key, box: boxOf(pending[key]!.claim) })), follows };
+  if (!done.length && !droppedStarts.length && !follows.length && !malformed) return upgrade;
+  const state = readState(path);
+  const upgraded = (state.upgraded ??= {});
+  for (const key of done) delete state.handled[key];
+  for (const key of [...done, ...upgrade.uncertain.map(({ key }) => key)]) for (const kind of launchKinds) upgraded[`${messageOf(key)}:${kind}`] = now;
+  for (const key of follows) upgraded[`${messageOf(key)}:capture`] = now;
+  if (!Object.keys(upgraded).length) delete state.upgraded;
+  writeState(path, state);
+  return upgrade;
 }
