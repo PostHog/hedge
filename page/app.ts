@@ -1,4 +1,5 @@
 /// <reference lib="dom" />
+import { startAnalytics, track, trackClicks } from "./analytics.ts";
 import { addPackPrompt, addPackTemplate, checkSource, readmeLink, readSourceLink, refusedFromLink, shareLink, type SourceField } from "./extend.ts";
 import { uiIcons } from "./icons.ts";
 import { installNames, installPrompt, startPacksOn, startPrompt, startStatus, toggleSelected, toggleStart, type PromptData, type Start } from "./model.ts";
@@ -443,6 +444,7 @@ function copyButtons() {
       button.textContent = "Copied";
       button.classList.add("copied");
       if (status) status.textContent = "Copied to clipboard";
+      track("prompt_copied", { prompt: targetId.replace(/-text$/, "") });
       button.dispatchEvent(new CustomEvent("hedge:copied", { bubbles: true }));
       if (button.dataset.next && visit === stepVisits && addressedStep() === button.closest("li.step")) moveToStep(button.dataset.next);
     } catch {
@@ -765,6 +767,8 @@ function chapters(video: HTMLVideoElement) {
   }
 }
 
+startAnalytics();
+trackClicks();
 const chooserForm = document.getElementById("chooser") as HTMLFormElement | null;
 const pickerForm = document.getElementById("picker") as HTMLFormElement | null;
 if (chooserForm && data) chooser(chooserForm, data);

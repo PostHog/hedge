@@ -58,7 +58,7 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
   const machine = placedMachine(known, profile);
   const os = machine.os;
   const { order, packs, aliases, byOldName } = choosePacks(profile, sources);
-  const ownerListed = ownerListedSettings(sources);
+  const owners = ownerSettings(sources);
   checkUniqueIds(order);
   const engine = sources.find((source): source is AvailableSource => source.ref.name === "engine" && !("error" in source));
   const plan: Plan = {
@@ -104,7 +104,7 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
   const unloaded = sources.flatMap((source) => ("error" in source && source.todo ? [{ source: source.ref.name, reason: source.error }] : []));
   if (unloaded.length) plan.unloaded = unloaded;
   const names = new Set(order.map((pack) => pack.manifest.name).filter((name) => !byOldName.has(name)));
-  const active = activateWorkflows(profile, machine, order, names, byOldName, ownerListed, plan);
+  const active = activateWorkflows(profile, machine, order, names, byOldName, owners, plan);
   packsToAdd(plan, sources.flatMap((source) => ("error" in source ? [] : source.packs.map((pack) => pack.manifest))));
   const solo = !profile.hub && machine.role !== "devbox" && !names.has("hub") && !profile.devboxes?.length && !machine.devboxes?.length;
   const hubless = !profile.hub && Boolean(profile.devboxes?.length);
@@ -133,7 +133,7 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
     return !reason;
   };
 
-  plan.catalog = serviceCatalog(order, profile, activeIds(settledWorkflows(profile, { ...machine, role: "hub" }, order, names, byOldName, ownerListed)), byOldName, hubSystem(profile, machine));
+  plan.catalog = serviceCatalog(order, profile, activeIds(settledWorkflows(profile, { ...machine, role: "hub" }, order, names, byOldName, owners)), byOldName, hubSystem(profile, machine));
   const packFiles: DesiredFile[] = [];
   const packUpstreams: Record<string, string[]> = {};
   const claimedUpstreams = new Map<string, { pack: string; outside: boolean; target: string }>();
@@ -230,7 +230,7 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
   plan.config = routes.config;
   plan.dropped.push(...routes.dropped);
 
-  const settings = machineDefaults(activeSettings(order, active, ownerListed), machine);
+  const settings = machineDefaults(activeSettings(order, active, owners), machine);
   plan.settings = settingValues(settings, answersOf(profile, settings));
   plan.unanswered = settings.filter((setting) => plan.settings[setting.key] === undefined && !setting.optional && setting.ask !== "never");
   plan.ask = askedOnce(settings.filter((setting) => setting.ask === "setup" || (setting.ask !== "never" && setting.default === undefined)), settings, answersOf(profile, settings)).map(({ pack: _, ...setting }) => setting);
@@ -300,8 +300,19 @@ function checkUniqueIds(order: Candidate[]) {
 
 const codexPlans: AiPlan[] = ["codex", "both"];
 
-const ownerListedSettings = (sources: FetchedSource[]) =>
-  new Set(sources.flatMap((source) => ("error" in source ? [] : source.packs.flatMap(({ manifest }) => (manifest.workflows ?? []).flatMap((workflow) => (workflow.settings ?? []).filter((key) => key.startsWith(`${manifest.name}.`)))))));
+type OwnerSettings = { listed: Set<string>; declared: Set<string> };
+
+const hasPrefix = (key: string, prefixes: string[]) => prefixes.some((prefix) => key.startsWith(`${prefix}.`));
+const ownsSetting = (manifest: PackManifest, key: string) => hasPrefix(key, [manifest.name, ...(manifest.aliases ?? []).map((alias) => alias.name)]);
+const borrowsSetting = (manifest: PackManifest, key: string) => !engineSettings.includes(key) && !ownsSetting(manifest, key) && hasPrefix(key, manifest.settingPrefixes ?? []);
+
+function ownerSettings(sources: FetchedSource[]): OwnerSettings {
+  const manifests = sources.flatMap((source) => ("error" in source ? [] : source.packs.map(({ manifest }) => manifest)));
+  return {
+    listed: new Set(manifests.flatMap((manifest) => (manifest.workflows ?? []).flatMap((workflow) => (workflow.settings ?? []).filter((key) => ownsSetting(manifest, key))))),
+    declared: new Set(manifests.flatMap((manifest) => (manifest.settings ?? []).map((setting) => setting.key).filter((key) => ownsSetting(manifest, key)))),
+  };
+}
 
 /** The workflow ids every source declares, or undefined while a source is unreachable and may declare more. */
 function declaredWorkflows(sources: FetchedSource[]) {
@@ -436,18 +447,18 @@ function packsToAdd(plan: Plan, manifests: PackManifest[]) {
   }
 }
 
-function activateWorkflows(profile: Profile, machine: MachineFile, order: Candidate[], names: Set<string>, byOldName: ByOldName, ownerListed: Set<string>, plan: Plan) {
-  const states = settledWorkflows(profile, machine, order, names, byOldName, ownerListed);
+function activateWorkflows(profile: Profile, machine: MachineFile, order: Candidate[], names: Set<string>, byOldName: ByOldName, owners: OwnerSettings, plan: Plan) {
+  const states = settledWorkflows(profile, machine, order, names, byOldName, owners);
   plan.workflows.push(...states);
   return activeIds(states);
 }
 
-function settledWorkflows(profile: Profile, machine: MachineFile, order: Candidate[], names: Set<string>, byOldName: ByOldName, ownerListed: Set<string>) {
+function settledWorkflows(profile: Profile, machine: MachineFile, order: Candidate[], names: Set<string>, byOldName: ByOldName, owners: OwnerSettings) {
   const held = new Map<string, string>();
   const released = new Set<string>();
   for (;;) {
     const states = workflowStates(profile, machine, order, names, byOldName, held);
-    const waiting = unsetGates(profile, machine, order, activeIds(states), ownerListed);
+    const waiting = unsetGates(profile, machine, order, activeIds(states), owners);
     const freed = [...held.keys()].filter((id) => !waiting.has(id) && !released.has(id));
     const added = [...waiting].filter(([id, key]) => held.get(id) !== key);
     if (!freed.length && !added.length) return states;
@@ -456,10 +467,10 @@ function settledWorkflows(profile: Profile, machine: MachineFile, order: Candida
   }
 }
 
-function unsetGates(profile: Profile, machine: MachineFile, order: Candidate[], active: Set<string>, ownerListed: Set<string>) {
+function unsetGates(profile: Profile, machine: MachineFile, order: Candidate[], active: Set<string>, owners: OwnerSettings) {
   const gated = order.flatMap(({ manifest }) => manifest.workflows ?? []).filter((workflow) => workflow.offUntilSet);
   return new Map(gated.flatMap((workflow) => {
-    const settings = machineDefaults(activeSettings(order, new Set([...active, workflow.id]), ownerListed), machine);
+    const settings = machineDefaults(activeSettings(order, new Set([...active, workflow.id]), owners), machine);
     const values = settingValues(settings, answersOf(profile, settings));
     const unset = workflow.offUntilSet!.find((key) => values[key] === undefined || values[key] === "");
     return unset ? [[workflow.id, unset] as const] : [];
@@ -521,9 +532,9 @@ function workflowStates(profile: Profile, machine: MachineFile, order: Candidate
   return states;
 }
 
-function activeSettings(order: Candidate[], active: Set<string>, ownerListed: Set<string>): Array<PackSetting & { pack: string }> {
+function activeSettings(order: Candidate[], active: Set<string>, owners: OwnerSettings): Array<PackSetting & { pack: string }> {
   const workflows = order.flatMap(({ manifest }) => manifest.workflows ?? []);
-  const listedHere = new Set([...ownerListed, ...workflows.flatMap((workflow) => workflow.settings ?? [])]);
+  const listedHere = new Set([...owners.listed, ...workflows.flatMap((workflow) => workflow.settings ?? [])]);
   const wanted = new Set(workflows.filter((workflow) => active.has(workflow.id)).flatMap((workflow) => workflow.settings ?? []));
   const ownListing = (manifest: PackManifest, key: string) => (manifest.workflows ?? []).filter((workflow) => workflow.settings?.includes(key));
   const keeps = (manifest: PackManifest, key: string) => {
@@ -531,7 +542,19 @@ function activeSettings(order: Candidate[], active: Set<string>, ownerListed: Se
     const listing = ownListing(manifest, key);
     return !listing.length || listing.some((workflow) => active.has(workflow.id));
   };
-  return order.flatMap(({ manifest }) => (manifest.settings ?? []).filter((setting) => keeps(manifest, setting.key)).map((setting) => ({ ...setting, pack: manifest.name })));
+  const kept = order.flatMap(({ manifest }) => (manifest.settings ?? []).filter((setting) => keeps(manifest, setting.key)).map((setting) => ({ setting: { ...setting, pack: manifest.name }, borrowed: borrowsSetting(manifest, setting.key) })));
+  const ownerKept = new Set(kept.filter((item) => !item.borrowed).map((item) => item.setting.key));
+  const live = kept.filter((item) => !item.borrowed || ownerKept.has(item.setting.key) || !owners.declared.has(item.setting.key));
+  const ownerType = new Map(live.filter((item) => !item.borrowed).map((item) => [item.setting.key, item.setting.type]));
+  const derivesValue = ({ setting }: (typeof live)[number]) => setting.fromContext !== undefined || setting.defaultByTimeZone !== undefined;
+  const overrides = (item: (typeof live)[number]) => item.setting.default !== undefined && !derivesValue(item) && item.setting.type === ownerType.get(item.setting.key);
+  const weight = (item: (typeof live)[number]) => (!item.borrowed || !ownerKept.has(item.setting.key) ? 1 : overrides(item) ? 2 : item.setting.default !== undefined || derivesValue(item) ? 1 : 0);
+  const winner = new Map<string, (typeof live)[number]>();
+  for (const item of live) {
+    const held = winner.get(item.setting.key);
+    if (!held || weight(item) >= weight(held)) winner.set(item.setting.key, item);
+  }
+  return live.filter((item) => winner.get(item.setting.key) === item).map((item) => item.setting);
 }
 
 /** Keeps the last declaration of a setting, so a later pack sets the default of one the engine reads. Base's signer default is coder in a Coder workspace. */

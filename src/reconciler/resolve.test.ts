@@ -779,6 +779,101 @@ describe("resolve", () => {
     expect(plan({ packs: ["lender", "owner"] }, mac, [engine, owner, lender]).unanswered.map((setting) => setting.key)).toEqual(["owner.project"]);
   });
 
+  describe("a setting another pack borrows through settingPrefixes", () => {
+    const address = { key: "relay.address", question: "Which address?", type: "string" as const, optional: true as const, ask: "never" as const };
+    const emoji = { key: "relay.emoji", question: "Which emoji?", type: "string" as const };
+    const relay = withPack({ schema: 1, name: "relay", summary: "Relay.", settings: [address, { ...emoji, default: "wave" }], workflows: [{ id: "relay-flow", name: "Relay", sentence: "Relays.", default: true, settings: ["relay.emoji"] }] });
+    const borrower = (name: string, value: string) => withPack({ schema: 1, name, summary: `${name}.`, settingPrefixes: ["relay"], settings: [{ ...address, default: `https://${name}.example.invalid` }, { ...emoji, default: value }] });
+    const team = borrower("team", "team-emoji");
+    const crew = borrower("crew", "crew-emoji");
+    const sources = () => [engine, relay, team, crew];
+    const relaySettings = (packs: string[], fields: Partial<Profile> = {}) => {
+      const values = plan({ packs, ...fields }, mac, sources()).settings;
+      return Object.fromEntries(Object.entries(values).filter(([key]) => key.startsWith("relay.")));
+    };
+
+    test("takes the borrowing pack's defaults over the owning pack's in either list order, until the profile answers", () => {
+      for (const packs of [["team", "relay"], ["relay", "team"]]) {
+        expect([packs, relaySettings(packs)]).toEqual([packs, { "relay.address": "https://team.example.invalid", "relay.emoji": "team-emoji" }]);
+        expect(relaySettings(packs, { settings: { "relay.emoji": "mine" } })["relay.emoji"]).toBe("mine");
+      }
+    });
+
+    test("takes the last borrowing pack's default when two borrow the same setting, wherever the owner stands", () => {
+      for (const packs of [["team", "crew", "relay"], ["relay", "team", "crew"], ["team", "relay", "crew"]]) expect([packs, relaySettings(packs)["relay.emoji"]]).toEqual([packs, "crew-emoji"]);
+      for (const packs of [["crew", "team", "relay"], ["relay", "crew", "team"]]) expect([packs, relaySettings(packs)["relay.emoji"]]).toEqual([packs, "team-emoji"]);
+    });
+
+    test("leaves the borrowed settings out while the owning pack is off, and out of the skill settings guide", () => {
+      expect(relaySettings(["team"])).toEqual({});
+      expect(file(plan({ packs: ["team"] }, mac, sources()), ".agents/guides/skill-settings.md")).not.toContain("relay.");
+    });
+
+    test("keeps a borrowed setting the owner keeps while the owner's workflow is off, and drops one that workflow lists", () => {
+      for (const packs of [["team", "relay"], ["relay", "team"]]) expect([packs, relaySettings(packs, { workflows: { "relay-flow": false } })]).toEqual([packs, { "relay.address": "https://team.example.invalid" }]);
+    });
+
+    test("keeps the owning pack's default over a borrowing pack's declaration without one, in either list order", () => {
+      const bare = withPack({ schema: 1, name: "bare", summary: "Bare.", settingPrefixes: ["relay"], settings: [{ ...emoji, ask: "never" }] });
+      for (const packs of [["bare", "relay"], ["relay", "bare"]]) expect([packs, plan({ packs }, mac, [engine, relay, bare]).settings["relay.emoji"]]).toEqual([packs, "wave"]);
+    });
+
+    test("takes the later of a borrowing pack's value from the context repo and the owning pack's fixed default, as before", () => {
+      const host = withPack({ schema: 1, name: "host", summary: "Host.", settings: [{ key: "host.address", question: "Which address?", type: "string", default: "fixed" }] });
+      const derive = withPack({ schema: 1, name: "derive", summary: "Derive.", settingPrefixes: ["host"], settings: [
+        { key: "context.repo", question: "Which context repo?", type: "string", optional: true, ask: "never" },
+        { key: "host.address", question: "Which address?", type: "string", fromContext: { value: "{repo}" } },
+      ] });
+      const address = (packs: string[], settings: Record<string, string> = {}) => plan({ packs, settings }, mac, [engine, host, derive]).settings["host.address"];
+      expect(address(["host", "derive"], { "context.repo": "acme/context" })).toBe("acme/context");
+      expect(address(["derive", "host"], { "context.repo": "acme/context" })).toBe("fixed");
+    });
+
+    test("keeps list order against the owner for a borrowed declaration of another type, or one that also derives its value", () => {
+      const host = withPack({ schema: 1, name: "host", summary: "Host.", settings: [{ key: "host.address", question: "Which address?", type: "string", default: "fixed" }] });
+      const typed = withPack({ schema: 1, name: "typed", summary: "Typed.", settingPrefixes: ["host"], settings: [{ key: "host.address", question: "Which address?", type: "number", default: 7 }] });
+      const mixed = withPack({ schema: 1, name: "mixed", summary: "Mixed.", settingPrefixes: ["host"], settings: [
+        { key: "context.repo", question: "Which context repo?", type: "string", optional: true, ask: "never" },
+        { key: "host.address", question: "Which address?", type: "string", default: "team", fromContext: { value: "{repo}" } },
+      ] });
+      const address = (packs: string[]) => plan({ packs, settings: { "context.repo": "acme/context" } }, mac, [engine, host, typed, mixed]).settings["host.address"];
+      expect(address(["typed", "host"])).toBe("fixed");
+      expect(address(["host", "typed"])).toBe(7);
+      expect(address(["mixed", "host"])).toBe("fixed");
+      expect(address(["host", "mixed"])).toBe("acme/context");
+      const zoned = validPack({ schema: 1, name: "zoned", summary: "Zoned.", settingPrefixes: ["host"], settings: [{ key: "host.address", question: "Which address?", type: "string", ask: "setup", default: "team", defaultByTimeZone: { "Europe/": "europe" } }] });
+      const zonedPlan = (packs: string[]) => plan({ packs }, mac, [engine, host, zoned]);
+      expect(zonedPlan(["zoned", "host"]).settings["host.address"]).toBe("fixed");
+      expect(zonedPlan(["zoned", "host"]).ask.map((setting) => setting.key)).not.toContain("host.address");
+      expect(zonedPlan(["host", "zoned"]).settings["host.address"]).toBe("team");
+      expect(zonedPlan(["host", "zoned"]).ask.map((setting) => setting.key)).toContain("host.address");
+    });
+
+    test("keeps the last declaration of an engine setting, whichever pack names its prefix", () => {
+      const repo = (name: string, value: string, prefixes: string[] = []) => withPack({ schema: 1, name, summary: `${name}.`, settingPrefixes: prefixes, settings: [{ key: "context.repo", question: "Which repo?", type: "string", default: value }] });
+      const sources = () => [engine, repo("lead", "team/repo", ["context"]), repo("local", "me/repo")];
+      expect(plan({ packs: ["lead", "local"] }, mac, sources()).settings["context.repo"]).toBe("me/repo");
+      expect(plan({ packs: ["local", "lead"] }, mac, sources()).settings["context.repo"]).toBe("team/repo");
+    });
+
+    test("counts a pack's own prefix and its old names as its own, also when settingPrefixes repeats them", () => {
+      const self = withPack({ schema: 1, name: "self", summary: "Self.", settingPrefixes: ["self"], settings: [{ key: "self.value", question: "Which value?", type: "string", default: "own" }] });
+      expect(plan({ packs: ["self"] }, mac, [engine, self]).settings["self.value"]).toBe("own");
+      const renamed = withPack({ schema: 1, name: "renamed", summary: "Renamed.", aliases: [{ name: "old", workflows: [] }], settings: [{ key: "old.value", question: "Which value?", type: "string", default: "own" }] });
+      const lead = withPack({ schema: 1, name: "lead", summary: "Lead.", settingPrefixes: ["old"], settings: [{ key: "old.value", question: "Which value?", type: "string", default: "team" }] });
+      expect(plan({ packs: ["lead"] }, mac, [engine, renamed, lead]).settings["old.value"]).toBeUndefined();
+      for (const packs of [["lead", "renamed"], ["renamed", "lead"]]) expect([packs, plan({ packs }, mac, [engine, renamed, lead]).settings["old.value"]]).toEqual([packs, "team"]);
+    });
+
+    test("keeps a borrowed setting that no owning pack declares, and its last declaration between two borrowing packs", () => {
+      const solo = withPack({ schema: 1, name: "solo", summary: "Solo.", settingPrefixes: ["absent"], settings: [{ key: "absent.value", question: "Which value?", type: "string", default: "kept" }] });
+      const later = withPack({ schema: 1, name: "later", summary: "Later.", settingPrefixes: ["absent"], settings: [{ key: "absent.value", question: "Which value?", type: "string" }] });
+      expect(plan({ packs: ["solo"] }, mac, [engine, solo, later]).settings["absent.value"]).toBe("kept");
+      expect(plan({ packs: ["later", "solo"] }, mac, [engine, solo, later]).settings["absent.value"]).toBe("kept");
+      expect(plan({ packs: ["solo", "later"] }, mac, [engine, solo, later]).settings["absent.value"]).toBeUndefined();
+    });
+  });
+
   test("a workflow stays off while a workflow it requires is off, also through a chain, and a cycle that is all on stays on", () => {
     const flow = (id: string, requires: string[]) => ({ id, name: id, sentence: `${id}.`, default: true, requires });
     const chain = withPack({ schema: 1, name: "chain", summary: "Chain.", workflows: [flow("top", ["middle"]), flow("middle", ["bottom"]), flow("bottom", []), flow("ping", ["pong"]), flow("pong", ["ping"])] });

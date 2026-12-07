@@ -138,7 +138,7 @@ export function createHubConnections({ credentialKey, allow, now, after, routes,
     if (!resumed) return end(socket, "superseded");
     const greet = () => {
       socket.data.stage = { name: "ready", claims };
-      sendFrame(socket, { type: "ready", claims: true, writes: true });
+      sendFrame(socket, { type: "ready", claims: true, writes: true, ...(socket.data.writes ? { agentReactions: true, status: true } : {}) });
       if (socket.data.writes) tell(socket, newest(claims, resumed));
       renewIfDue(socket);
     };

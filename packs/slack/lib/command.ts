@@ -11,8 +11,8 @@ import { ackEmoji, capturedEmoji, capturingEmoji, clockSkewMs } from "./marker.t
 import { authTest, slackApiBase, type Sleep } from "./slack.ts";
 import { Interrupted, secretReader, type ReadSecret, type SecretReader } from "./secret.ts";
 import { mentionPager, pagerSettingsProblem, type Page, type Pager, type PagerSettings } from "./pager.ts";
-import { upgradeOwnAppState, takeTurn, type Capture, type Owner, type Share, type Shared } from "./trigger.ts";
-import { checkedPairing, liveGrant, sharedLink, sharedSecret, shownTeam, shownUser, type Link, type PairingSettings, type SharedLinkDeps } from "./shared-link.ts";
+import { upgradeOwnAppState, takeTurn, UnsafeTriggerState, type Capture, type Owner, type Share, type Shared, type Upgrade } from "./trigger.ts";
+import { checkedPairing, liveGrant, sharedLink, sharedSecret, shownTeam, shownUser, type Deadline, type Link, type PairingSettings, type SharedLinkDeps } from "./shared-link.ts";
 import { pairAgain, pairWithRouter, PairingEnded, routerAddress, type Pairing as RouterGrant, type PairingEvent, type Refusal } from "./router-client.ts";
 import { codeFiles, type CodeFiles } from "./code-file.ts";
 import { tryLock } from "../../../src/lock.ts";
@@ -43,6 +43,7 @@ export type SlackCommandDeps = {
   run?: Run;
   slackBase?: string;
   sleep?: Sleep;
+  slackDeadline?: Deadline;
   now?: () => number;
   stop?: AbortSignal;
   pager?: PagerSettings;
@@ -197,7 +198,13 @@ const mayRun = ({ key, box }: { key: string; box?: string }) => `${shownKey(key)
 
 function tellOwnAppLeftovers(deps: SlackCommandDeps, { owner, now, log }: Logged, statePath: string) {
   if (existsSync(join(deps.home, oldAppSecret))) log(`Your old per-user Slack app secret is no longer used. Uninstall your ${appName(owner.name)} app in Slack to revoke its token, then delete ~/${oldAppSecret}.`);
-  const upgrade = upgradeOwnAppState(statePath, now());
+  let upgrade: Upgrade;
+  try {
+    upgrade = upgradeOwnAppState(statePath, now());
+  } catch (error) {
+    if (error instanceof UnsafeTriggerState) return log(error.message);
+    throw error;
+  }
   if (upgrade.unreadable) log(`the Slack trigger's saved state could not be read, so Hedge kept a copy at ${upgrade.unreadable} and starts with an empty state`);
   if (upgrade.follows.length) log(followsDropped(upgrade.follows));
   if (upgrade.starts.length) log(startsDropped(upgrade.starts));
@@ -247,7 +254,7 @@ export async function listen(deps: SlackCommandDeps): Promise<void> {
   const pairingNow = async () => JSON.stringify([await deps.secrets.read(sharedSecret).catch(() => "unreadable"), await deps.secrets.read("shared.renewal").catch(() => "unreadable")]);
   const linkDeps = (): SharedLinkDeps => {
     const own = linkStop;
-    return { home: deps.home, secrets: deps.secrets, env: deps.env, stateDir: deps.stateDir, slackBase: deps.slackBase, sleep: deps.sleep, every: deps.every, trigger, track, stop: AbortSignal.any([stop, own.signal]), slackMcp, repaired: () => void (own === linkStop && startReload(false)) };
+    return { home: deps.home, secrets: deps.secrets, env: deps.env, stateDir: deps.stateDir, slackBase: deps.slackBase, sleep: deps.sleep, slackDeadline: deps.slackDeadline, every: deps.every, trigger, track, stop: AbortSignal.any([stop, own.signal]), halt: stop, slackMcp, repaired: () => void (own === linkStop && startReload(false)) };
   };
   const reload = async (retrying: boolean) => {
     linkStop.abort();

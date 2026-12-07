@@ -158,6 +158,14 @@ or both, saves your answers to a new private profile repo named
 name, such as `hedge-profile`. On your next machine, setup finds the same
 profile.
 
+## Usage data
+
+The Hedge site counts page views, Get started clicks, and prompt copies,
+with no cookies, and sends nothing when your browser sends Global Privacy
+Control or Do Not Track.
+[Usage data](docs/usage-data.md) lists every event and field Hedge sends,
+and how to turn them off.
+
 ## Develop
 
 ```sh

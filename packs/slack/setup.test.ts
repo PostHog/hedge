@@ -96,6 +96,26 @@ describe("the Slack pairing step", () => {
   });
 
 
+  test("takes a team pack's shared app defaults whether the profile lists the team pack before or after Slack, and leaves them out without Slack", () => {
+    const dir = temp.make("team-");
+    const shared = { type: "string" as const, optional: true as const, ask: "never" as const };
+    const manifest = { schema: 1 as const, name: "team", summary: "A team pack.", settingPrefixes: ["slack"], settings: [
+      { ...shared, key: "slack.router", question: "Router?", default: "https://router.example.invalid" },
+      { ...shared, key: "slack.sharedBotId", question: "Bot?", default: "U01234567" },
+      { key: "slack.emoji", question: "Emoji?", type: "string" as const, default: "hedge" },
+    ] };
+    const team: AvailableSource = { ref: { name: "team", repo: "example/team-packs", ref: "main" }, dir, packs: [{ dir, manifest }] };
+    const slackSettings = (packs: string[], workflows: Record<string, boolean> = {}): unknown[] => {
+      const settings = resolveEngine([...sources, team], { packs, workflows, settings: { "slack.userId": ownerId } }, mac).settings;
+      return [settings["slack.router"], settings["slack.sharedBotId"], settings["slack.emoji"]];
+    };
+    for (const packs of [["team", "slack"], ["slack", "team"]]) {
+      expect([packs, slackSettings(packs)]).toEqual([packs, ["https://router.example.invalid", "U01234567", "hedge"]]);
+      expect([packs, slackSettings(packs, { "slack-thread": false })]).toEqual([packs, ["https://router.example.invalid", "U01234567", undefined]]);
+    }
+    expect(slackSettings(["team"])).toEqual([undefined, undefined, undefined]);
+  });
+
   test("ships the slack-pair skill, from its pack.ts, only while the Slack pack is on", () => {
     const skills = (packs: string[]) => resolveEngine(sources, { packs, settings: { "slack.userId": ownerId } }, mac).files.map((file) => file.target).filter((target) => target.endsWith("skills/slack-pair"));
     expect(skills(["slack"])).toContain(".agents/skills/slack-pair");

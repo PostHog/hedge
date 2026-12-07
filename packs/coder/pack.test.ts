@@ -119,20 +119,20 @@ describe("the Coder pack", () => {
     }
   });
 
-  test("leaves a listed MCP gateway after the packs listed before it, as before the Coder pack, so its own mail query default wins", () => {
+  test("leaves a listed MCP gateway after the packs listed before it, as before the Coder pack, and the team default for its mail query still wins", () => {
     const query = { key: "mcp-gateway.mailQuery", question: "Which Gmail search?", type: "string" as const, default: "team-query" };
     const team = teamSource({ settingPrefixes: ["mcp-gateway"], settings: [query] });
     const resolved = resolveEngine([...sources, team], { settings: answers, packs: ["hub", "posthog", "mcp-gateway"], workflows: { "linked-hub": false, gmail: true, "mail-watch": true } }, hub);
     expect(order(resolved).filter((name) => ["hub", "posthog", "mcp-gateway"].includes(name))).toEqual(["hub", "posthog", "mcp-gateway"]);
-    expect(resolved.settings["mcp-gateway.mailQuery"]).toBe("in:inbox -from:me -category:promotions -category:social -category:forums");
+    expect(resolved.settings["mcp-gateway.mailQuery"]).toBe("team-query");
   });
 
-  test("leaves a carried MCP gateway after every listed pack, as before the Coder pack, so its own mail query default wins", () => {
+  test("leaves a carried MCP gateway after every listed pack, as before the Coder pack, and the team default for its mail query still wins", () => {
     const query = { key: "mcp-gateway.mailQuery", question: "Which Gmail search?", type: "string" as const, default: "team-query" };
     const team = teamSource({ settingPrefixes: ["mcp-gateway"], settings: [query] });
     const resolved = resolveEngine([...sources, team], { settings: answers, packs: ["hub", "posthog"], workflows: { "linked-hub": false, gmail: true, "mail-watch": true } }, hub);
     expect(order(resolved).filter((name) => ["hub", "posthog", "mcp-gateway"].includes(name))).toEqual(["hub", "posthog", "mcp-gateway"]);
-    expect(resolved.settings["mcp-gateway.mailQuery"]).toBe("in:inbox -from:me -category:promotions -category:social -category:forums");
+    expect(resolved.settings["mcp-gateway.mailQuery"]).toBe("team-query");
   });
 
   test("hedge doctor on the hub asks the profile's Coder about the hub's Coder session, and names the fix only while Coder rejects it", async () => {

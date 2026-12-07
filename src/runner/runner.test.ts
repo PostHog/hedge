@@ -120,6 +120,14 @@ test("a store refuses a secret that other users can read, or a link, and names t
   expect(await hedge("kit", "show", "folder")).toEqual({ code: 1, lines: ["hedge: ~/.config/hedge/secrets/kit/folder is not a file. Delete it and save the secret again."] });
 });
 
+test("a store refuses a named pipe at a secret's path at once, without waiting for a writer", async () => {
+  const home = temp.make("home-");
+  const dir = join(home, ".config/hedge/secrets/kit");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if ((await spawned(["mkfifo", "-m", "600", join(dir, "token")], { PATH: process.env.PATH ?? "" })) !== 0) return;
+  await expect(secretStore(home, "kit").read("token")).rejects.toThrow("~/.config/hedge/secrets/kit/token is not a file. Delete it and save the secret again.");
+});
+
 test("a secret's name cannot leave the pack's store", async () => {
   const { home, hedge } = await machine();
   expect(await hedge("kit", "save", "../escape", "value")).toEqual({ code: 1, lines: ['hedge: a secret\'s name is lowercase words joined by dashes or dots, not "../escape"'] });

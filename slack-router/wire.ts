@@ -27,9 +27,13 @@ export type HubRegistration = { signingKey: string; encryptionKey: string; label
 
 export const botReactions = ["eyes", "hourglass_flowing_sand", "white_check_mark"] as const;
 export type BotReaction = (typeof botReactions)[number];
+export const agentReactions = ["wave", "thinking_face", "mag", "wrench", "rocket", "tada", "sparkles", "bulb", "memo", "warning"] as const;
+export type AgentReaction = (typeof agentReactions)[number];
 export type WriteAction = { action: "react"; emoji: BotReaction } | { action: "unreact"; emoji: BotReaction } | { action: "ephemeral"; parts: EphemeralPart[] } | { action: "post"; text: string; link?: PostLink };
+export type AgentWriteAction = { action: "agent-react"; emoji: AgentReaction } | { action: "status"; statusKey: string; text: string; link?: PostLink };
+export type RouterWriteAction = WriteAction | AgentWriteAction;
 export type WriteErrorCode = "denied" | "not_in_channel" | "rate_limited" | "invalid" | "unavailable";
-export type WriteFrame = { type: "write"; requestId: string; id: string; write?: WriteAction };
+export type WriteFrame = { type: "write"; requestId: string; id: string; write?: RouterWriteAction };
 export type UserPermissions = { visibleReplies: boolean };
 export type Written = { ok: true } | { ok: false; code: WriteErrorCode; message?: string; unknown?: true };
 
@@ -47,7 +51,7 @@ export type RouterToHub =
   | { type: "registered"; signInUrl: string; expiresAt: string }
   | { type: "code-refused"; triesLeft: number; ended?: SignInFailure; pending?: true }
   | { type: "paired"; team: string; user: string; token: SealedToken; credential: string }
-  | { type: "ready"; claims?: true; writes?: true }
+  | { type: "ready"; claims?: true; writes?: true; agentReactions?: true; status?: true }
   | { type: "renewed"; credential: string }
   | { type: "event"; id: string; team: string; event: Record<string, unknown> }
   | { type: "claimed"; id: string; granted: boolean; retryable?: true }
@@ -94,12 +98,18 @@ export function parseHubFrame(text: string): HubToRouter | undefined {
 }
 
 const requestIdPattern = /^[A-Za-z0-9_.:-]{1,64}$/;
+const statusKeyPattern = /^[a-f0-9]{16,64}$/;
+const isStatusKey = (value: unknown): value is string => typeof value === "string" && statusKeyPattern.test(value);
 const isBotReaction = (value: unknown): value is BotReaction => botReactions.some((reaction) => reaction === value);
+const isAgentReaction = (value: unknown): value is AgentReaction => agentReactions.some((reaction) => reaction === value);
 const isPostLink = (link: unknown): link is PostLink => isRecord(link) && Object.keys(link).length === 2 && typeof link.url === "string" && typeof link.label === "string";
 const isEphemeralPart = (part: unknown): part is EphemeralPart => isRecord(part) && (Object.keys(part).length === 1 ? typeof part.text === "string" : isPostLink(part));
 
-function writeActionOf(frame: Record<string, unknown>): WriteAction | undefined {
+function writeActionOf(frame: Record<string, unknown>): RouterWriteAction | undefined {
   if ((frame.action === "react" || frame.action === "unreact") && isBotReaction(frame.emoji)) return { action: frame.action, emoji: frame.emoji };
+  if (frame.action === "agent-react" && isAgentReaction(frame.emoji)) return { action: "agent-react", emoji: frame.emoji };
+  if (frame.action === "status" && isStatusKey(frame.statusKey) && typeof frame.text === "string" && frame.link === undefined) return { action: "status", statusKey: frame.statusKey, text: frame.text };
+  if (frame.action === "status" && isStatusKey(frame.statusKey) && typeof frame.text === "string" && isPostLink(frame.link)) return { action: "status", statusKey: frame.statusKey, text: frame.text, link: frame.link };
   if (frame.action === "ephemeral" && Array.isArray(frame.parts) && frame.parts.every(isEphemeralPart)) return { action: "ephemeral", parts: frame.parts };
   if (frame.action === "post" && typeof frame.text === "string" && frame.link === undefined) return { action: "post", text: frame.text };
   if (frame.action === "post" && typeof frame.text === "string" && isPostLink(frame.link)) return { action: "post", text: frame.text, link: frame.link };

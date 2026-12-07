@@ -3,7 +3,9 @@ import { credentialClaims, fingerprintOf, issueCredential } from "./credential.t
 import { fakeSlack, startFakeSlackApi } from "./fake-slack.ts";
 import { startRouter } from "./router.ts";
 import { openToken } from "./seal.ts";
+import type { IntroLimits } from "./intro-limit.ts";
 import type { LimitPerMinute } from "./source-limit.ts";
+import type { StatusLimits } from "./writes.ts";
 import { fromBase64Url, toBase64Url, type HubToRouter, type RouterToHub, type SealedToken } from "./wire.ts";
 
 export type HubKeys = { signing: CryptoKeyPair; signingKey: string; encryption: CryptoKeyPair; encryptionKey: string };
@@ -153,11 +155,11 @@ export function testClock(start: number) {
   return clock;
 }
 
-type TestRouterSettings = { start?: number; signingSecret?: string; log?: (line: string) => unknown; clientAddressHeader?: string; limitPerMinute?: LimitPerMinute; databaseUrl?: string; team?: string; botTeam?: string; allowVisibleReplies?: boolean; linkHosts?: string[]; users?: string[] };
+type TestRouterSettings = { start?: number; signingSecret?: string; log?: (line: string) => unknown; clientAddressHeader?: string; limitPerMinute?: LimitPerMinute; databaseUrl?: string; team?: string; botTeam?: string; allowVisibleReplies?: boolean; linkHosts?: string[]; users?: string[]; introLimits?: IntroLimits; statusLimits?: Partial<StatusLimits> };
 
 export const testBotToken = ["xoxb", "0000000000", "test", "bot"].join("-");
 
-export async function startTestRouter({ start = Date.parse("2026-12-05T10:00:00Z"), signingSecret = ["test", "signing", "secret"].join("-"), log, clientAddressHeader, limitPerMinute = { hub: 10_000, callback: 10_000, sources: 10_000 }, databaseUrl = ":memory:", team = "T0000000001", botTeam, allowVisibleReplies, linkHosts, users = ["U0000000001", "U0000000002"] }: TestRouterSettings = {}) {
+export async function startTestRouter({ start = Date.parse("2026-12-05T10:00:00Z"), signingSecret = ["test", "signing", "secret"].join("-"), log, clientAddressHeader, limitPerMinute = { hub: 10_000, callback: 10_000, sources: 10_000 }, databaseUrl = ":memory:", team = "T0000000001", botTeam, allowVisibleReplies, linkHosts, users = ["U0000000001", "U0000000002"], introLimits, statusLimits }: TestRouterSettings = {}) {
   const clock = testClock(start);
   const logs: string[] = [];
   const credentialKey = ["test", "credential", "key", "of", "enough", "length"].join("-");
@@ -165,7 +167,7 @@ export async function startTestRouter({ start = Date.parse("2026-12-05T10:00:00Z
   const allow = { team, users };
   const slackApi = startFakeSlackApi(app, { token: testBotToken, team: botTeam ?? allow.team });
   const slackApp = { ...app, apiBase: slackApi.apiBase.href };
-  const router = await startRouter({ signingSecret, credentialKey, slackApp, botToken: testBotToken, slackBotApi: slackApi.apiBase.href, allowVisibleReplies, linkHosts, allow, databaseUrl, now: clock.now, monotonic: clock.monotonic, every: clock.every, log: log ?? ((line) => void logs.push(line)), clientAddressHeader, limitPerMinute }).catch((error: unknown) => {
+  const router = await startRouter({ signingSecret, credentialKey, slackApp, botToken: testBotToken, slackBotApi: slackApi.apiBase.href, allowVisibleReplies, linkHosts, allow, databaseUrl, now: clock.now, monotonic: clock.monotonic, every: clock.every, log: log ?? ((line) => void logs.push(line)), clientAddressHeader, limitPerMinute, introLimits, statusLimits }).catch((error: unknown) => {
     slackApi.stop();
     throw error;
   });

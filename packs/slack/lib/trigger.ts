@@ -93,6 +93,7 @@ export function admitTrigger(trigger: Marked & Confirmed, deps: TriggerDeps, thr
   const [freed, admitted] = updateState(deps.statePath, (state) => {
     const stale = state.pending[key];
     const evicted = evictable(stale, key, trigger.mark);
+    if (evicted && stale?.replyToken) dropToken(state, stale.replyToken);
     if (evicted) delete state.pending[key];
     return [evicted ? stale?.claim : undefined, admit(state, trigger, key, now, threadTs)] as const;
   });
@@ -685,8 +686,7 @@ Investigate first and report what you found. Ask ${owner.name} before anything o
 
 function writeState(path: string, state: State): void {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  writeFileSync(`${path}.tmp`, `${JSON.stringify(state)}\n`, { mode: 0o600 });
-  renameSync(`${path}.tmp`, path);
+  keepPrivately(path, Buffer.from(`${JSON.stringify(state)}\n`));
 }
 
 export function takeTurn(path: string): number {
@@ -709,17 +709,32 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 const recordsIn = (value: unknown): Record<string, Record<string, unknown>> => (isRecord(value) ? Object.fromEntries(Object.entries(value).filter((entry): entry is [string, Record<string, unknown>] => isRecord(entry[1]))) : {});
 const numbersIn = (value: unknown): Record<string, number> => (isRecord(value) ? Object.fromEntries(Object.entries(value).filter((entry): entry is [string, number] => typeof entry[1] === "number")) : {});
 
+export class UnsafeTriggerState extends Error {
+  constructor(path: string, why: string) {
+    super(`the Slack trigger's saved state at ${path} ${why}, so Hedge leaves it as it is and starts nothing from Slack marks until you move it away`);
+  }
+}
+
+const shownCode = (error: unknown) => {
+  const code = (error as NodeJS.ErrnoException).code;
+  return typeof code === "string" && /^E[A-Z]{2,15}$/.test(code) ? ` (${code})` : "";
+};
+const openFailure = (error: unknown) => ((error as NodeJS.ErrnoException).code === "ELOOP" ? "is a link" : `cannot be opened${shownCode(error)}`);
+
 function savedState(path: string): { state: Record<string, unknown>; unreadable?: Buffer } {
   let fd: number;
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  } catch {
-    return { state: {} };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { state: {} };
+    throw new UnsafeTriggerState(path, openFailure(error));
   }
   let bytes: Buffer;
   try {
-    if (!fstatSync(fd).isFile()) return { state: {} };
+    if (!fstatSync(fd).isFile()) throw new UnsafeTriggerState(path, "is not a regular file");
     bytes = readFileSync(fd);
+  } catch (error) {
+    throw error instanceof UnsafeTriggerState ? error : new UnsafeTriggerState(path, `cannot be read${shownCode(error)}`);
   } finally {
     closeSync(fd);
   }
@@ -729,6 +744,8 @@ function savedState(path: string): { state: Record<string, unknown>; unreadable?
   } catch {}
   return { state: {}, unreadable: bytes };
 }
+
+export const checkTriggerState = (path: string) => void savedState(path);
 
 function keepPrivately(path: string, bytes: Buffer): void {
   const temp = `${path}.${randomUUID()}.tmp`;

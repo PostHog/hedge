@@ -3,7 +3,8 @@ import { SQL, type Socket } from "bun";
 import { appMention, homeClick, homeOpened, reactionAdded } from "./fake-slack.ts";
 import { markSweepIntervalMs } from "./router.ts";
 import { createCounts } from "./counts.ts";
-import { openStore } from "./store.ts";
+import { openStore, statusLifetimeMs, type StatusPlace } from "./store.ts";
+import type { StatusLimits } from "./writes.ts";
 import { connectPairedHub, createHubKeys, credentialFor as credentialOf, pairThroughSlack, startTestRouter, TestHub, type HubKeys, type TestRouter } from "./test-hub.ts";
 
 const databaseUrl = process.env.TEST_DATABASE_URL ?? "";
@@ -23,9 +24,9 @@ const restart = (one: TestRouter) => {
   return router(one.clock.now());
 };
 beforeEach(async () => {
-  await admin`DROP TABLE IF EXISTS marks, user_settings, unmarked_pairings`;
-  await admin`DROP FUNCTION IF EXISTS hold_mark(), note_timeout(), refuse_generation_two(), refuse_unmarked() CASCADE`;
-  await admin`DROP TABLE IF EXISTS timeouts_seen`;
+  await admin`DROP TABLE IF EXISTS marks, user_settings, unmarked_pairings, mark_status`;
+  await admin`DROP FUNCTION IF EXISTS hold_mark(), note_timeout(), refuse_generation_two(), refuse_unmarked(), note_status_change() CASCADE`;
+  await admin`DROP TABLE IF EXISTS timeouts_seen, status_changes`;
 });
 afterEach(() => {
   for (const one of started.splice(0)) one.stop();
@@ -737,6 +738,21 @@ describe("a database that does not answer within 5 seconds", () => {
     expect(await admin`SELECT setting FROM timeouts_seen`).toEqual([{ setting: "5s" }]);
   });
 
+  test("every transaction of the router ends once it stays idle for 10 seconds, so a connection whose client stalls cannot hold a row lock longer, and the setting is not a startup parameter", async () => {
+    const one = await router();
+    await admin.unsafe("CREATE TABLE timeouts_seen (setting TEXT NOT NULL)");
+    await admin.unsafe("CREATE FUNCTION note_timeout() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO timeouts_seen VALUES (TG_TABLE_NAME || ' ' || current_setting('idle_in_transaction_session_timeout')); RETURN NEW; END $$");
+    await admin.unsafe("CREATE TRIGGER note_timeout BEFORE INSERT ON marks FOR EACH ROW EXECUTE FUNCTION note_timeout()");
+    await admin.unsafe("CREATE TRIGGER note_timeout BEFORE INSERT ON user_settings FOR EACH ROW EXECUTE FUNCTION note_timeout()");
+    const store = await openStore(databaseUrl, { now: one.clock.now, after: () => () => undefined, counts: createCounts(one.clock.now, () => undefined) });
+    const generation = await store.issueGeneration(person, one.clock.now());
+    await store.resume(person, generation);
+    await store.claim(person, generation, "Ev1", { channel: "C1", ts: "100.1", threadTs: null });
+    await store.close();
+
+    expect(await admin`SELECT setting FROM timeouts_seen`).toEqual([{ setting: "user_settings 10s" }, { setting: "user_settings 0" }, { setting: "marks 10s" }]);
+  });
+
   test("a reconnect that waits on a locked row closes with 1011 and no terminal frame once 5 seconds pass", async () => {
     const one = await router();
     const { hub, credential } = await connectPairedHub(one, person);
@@ -902,6 +918,245 @@ describe("writes on Postgres", () => {
   });
 });
 
+describe("sticky statuses on Postgres", () => {
+  const statusKey = (n = 1) => n.toString(16).padStart(32, "0");
+  const status = (text: string, n = 1) => ({ action: "status", statusKey: statusKey(n), text });
+  const place: StatusPlace = { ...person, channel: "C0000000001", rootTs: "1700000000.000100", statusKey: statusKey() };
+  const onMessage = (ts: string) => reactionAdded(person.team, person.user, { event: { type: "reaction_added", user: person.user, reaction: "eyes", item_user: "U0000000099", item: { type: "message", channel: "C0000000001", ts }, event_ts: "1700000000.000200" } });
+  const marked = async (one: TestRouter, hub: TestHub, event: { event_id: string }) => {
+    await one.slack.send(event);
+    await hub.nextOf("event");
+    hub.claim(event.event_id);
+    expect(await hub.nextOf("claimed")).toMatchObject({ granted: true });
+    return event.event_id;
+  };
+  const written = async (hub: TestHub, requestId: string, id: string, action: Record<string, unknown>) => {
+    hub.send({ type: "write", requestId, id, ...action });
+    const { type: _type, requestId: answered, ...answer } = await hub.nextOf("written");
+    expect(answered).toBe(requestId);
+    return answer;
+  };
+  const openStatusStore = async () => {
+    let time = Date.parse("2026-12-05T10:00:00Z");
+    const store = await openStore(databaseUrl, { now: () => time, after: () => () => undefined, counts: createCounts(() => time, () => undefined) });
+    droppers.push({ stop: () => void store.close() });
+    return { store, advance: (ms: number) => (time += ms) };
+  };
+
+  test("of two reservations at once exactly one wins, and of ten edit claims at once only the cap and the cooldown let through", async () => {
+    const { store, advance } = await openStatusStore();
+    expect((await Promise.all(Array.from({ length: 10 }, () => store.reserveStatus(place, "token")))).filter(Boolean)).toHaveLength(1);
+    await store.postedStatus(place, "token", "1700000001.000200");
+    advance(5_000);
+    const cooled = await Promise.all(Array.from({ length: 10 }, () => store.claimStatusEdit(place, 30, 5_000)));
+    expect(cooled.filter((ts) => ts !== undefined)).toEqual(["1700000001.000200"]);
+    advance(5_000);
+    const capped = await Promise.all(Array.from({ length: 10 }, () => store.claimStatusEdit(place, 3, 0)));
+    expect(capped.filter((ts) => ts !== undefined)).toHaveLength(2);
+    expect(await store.statusOf(place)).toEqual({ state: "live", statusTs: "1700000001.000200", edits: 3, updatedAt: Date.parse("2026-12-05T10:00:10Z") });
+  });
+
+  test("a posting, ambiguous or deleted status outlives the 25 hour mark sweep and goes 32 days after its last change", async () => {
+    const { store, advance } = await openStatusStore();
+    const ambiguous = { ...place, statusKey: statusKey(2) };
+    const deleted = { ...place, statusKey: statusKey(3) };
+    for (const one of [place, ambiguous, deleted]) expect(await store.reserveStatus(one, "token")).toBe(true);
+    await store.doubtStatus(ambiguous, "token");
+    await store.postedStatus(deleted, "token", "1700000001.000200");
+    advance(day);
+    await store.deletedStatus(deleted);
+    advance(26 * 60 * 60_000);
+    await store.sweep();
+    const states = () => Promise.all([place, ambiguous, deleted].map(async (one) => (await store.statusOf(one))?.state));
+    expect(await states()).toEqual(["posting", "ambiguous", "deleted"]);
+    advance(statusLifetimeMs - day - 26 * 60 * 60_000);
+    await store.sweep();
+    expect(await states()).toEqual([undefined, undefined, "deleted"]);
+    advance(day);
+    await store.sweep();
+    expect(await states()).toEqual([undefined, undefined, undefined]);
+  });
+
+  test("a second mark in the same Slack thread edits the same status message, and a mark in another thread posts its own", async () => {
+    const one = await startTestRouter({ databaseUrl, allowVisibleReplies: true });
+    started.push(one);
+    const writer = await connectPairedHub(one, { ...person, writes: true });
+    await admin`UPDATE user_settings SET visible_replies = 1 WHERE user_id = ${person.user}`;
+    one.slackApi.threadReply("1700000000.000600", "1700000000.000100");
+    const first = await marked(one, writer.hub, onMessage("1700000000.000100"));
+    const reply = await marked(one, writer.hub, onMessage("1700000000.000600"));
+    const elsewhere = await marked(one, writer.hub, onMessage("1700000000.000700"));
+    expect(await written(writer.hub, "first", first, status("one"))).toEqual({ ok: true });
+    one.clock.advance(5_000);
+    expect(await written(writer.hub, "reply", reply, status("two"))).toEqual({ ok: true });
+    expect(await written(writer.hub, "elsewhere", elsewhere, status("three"))).toEqual({ ok: true });
+    expect(one.slackApi.callsOf("chat.update").map((call) => call.args.ts)).toEqual(["1700000001.000200"]);
+    expect(one.slackApi.callsOf("chat.postMessage").map((call) => call.args.thread_ts)).toEqual(["1700000000.000100", "1700000000.000700"]);
+    expect([...(await admin`SELECT root_ts, state, edits FROM mark_status ORDER BY root_ts`)]).toEqual([
+      { root_ts: "1700000000.000100", state: "live", edits: 1 },
+      { root_ts: "1700000000.000700", state: "live", edits: 0 },
+    ]);
+  });
+
+  test("edits of several statuses whose claims wait on the database at once still keep to the router's minute budget", async () => {
+    const one = await startTestRouter({ databaseUrl, allowVisibleReplies: true, statusLimits: { updatesPerMinute: 2 } });
+    started.push(one);
+    const writer = await connectPairedHub(one, { ...person, writes: true });
+    await admin`UPDATE user_settings SET visible_replies = 1 WHERE user_id = ${person.user}`;
+    const id = await marked(one, writer.hub, onMessage("1700000000.000100"));
+    for (const n of [1, 2, 3]) expect(await written(writer.hub, `start-${n}`, id, status("start", n))).toEqual({ ok: true });
+    one.clock.advance(5_000);
+    await lockedRow((sql) => sql`SELECT * FROM mark_status FOR UPDATE`, async () => {
+      for (const n of [1, 2, 3]) writer.hub.send({ type: "write", requestId: `edit-${n}`, id, ...status("edit", n) });
+      await waitForLock(2);
+      expect(await writer.hub.nextOf("written")).toMatchObject({ ok: false, code: "rate_limited" });
+    });
+    expect([await writer.hub.nextOf("written"), await writer.hub.nextOf("written")]).toMatchObject([{ ok: true }, { ok: true }]);
+    expect(one.slackApi.callsOf("chat.update")).toHaveLength(2);
+    expect([...(await admin`SELECT edits FROM mark_status ORDER BY status_key`)].map((row) => Number(row.edits)).toSorted()).toEqual([0, 1, 1]);
+  });
+
+  const statusRouter = async (statusLimits?: Partial<StatusLimits>) => {
+    const one = await startTestRouter({ databaseUrl, allowVisibleReplies: true, statusLimits });
+    started.push(one);
+    const writer = await connectPairedHub(one, { ...person, writes: true });
+    await admin`UPDATE user_settings SET visible_replies = 1 WHERE user_id = ${person.user}`;
+    const id = await marked(one, writer.hub, onMessage("1700000000.000100"));
+    writer.hub.ack(id);
+    return { one, hub: writer.hub, id };
+  };
+  const shareLockStatuses = (sql: SQL) => sql`LOCK TABLE mark_status IN SHARE MODE`;
+
+  test("an opt-out that lands while the first status's reservation waits on a lock stops the post and removes the reservation", async () => {
+    const { one, hub, id } = await statusRouter();
+    await lockedRow(shareLockStatuses, async () => {
+      hub.send({ type: "write", requestId: "first", id, ...status("one") });
+      await waitForLock();
+      await admin`UPDATE user_settings SET visible_replies = 0 WHERE user_id = ${person.user}`;
+    });
+    expect(await hub.nextOf("written")).toEqual({ type: "written", requestId: "first", ok: false, code: "denied" });
+    expect(one.slackApi.callsOf("chat.postMessage")).toEqual([]);
+    expect([...(await admin`SELECT state FROM mark_status`)]).toEqual([]);
+  });
+
+  test("a first status whose reservation outlasts its 5 seconds removes the reservation once it commits, so the next write posts", async () => {
+    const { one, hub, id } = await statusRouter();
+    await admin`CREATE TABLE status_changes (seq SERIAL PRIMARY KEY, operation TEXT NOT NULL, state TEXT NOT NULL)`;
+    await admin.unsafe(`CREATE FUNCTION note_status_change() RETURNS trigger AS $$ BEGIN
+      INSERT INTO status_changes (operation, state) VALUES (TG_OP, CASE WHEN TG_OP = 'DELETE' THEN OLD.state ELSE NEW.state END);
+      RETURN NULL;
+    END $$ LANGUAGE plpgsql`);
+    await admin`CREATE TRIGGER note_status_change AFTER INSERT OR DELETE ON mark_status FOR EACH ROW EXECUTE FUNCTION note_status_change()`;
+    const changes = async () => [...(await admin`SELECT operation, state FROM status_changes ORDER BY seq`)];
+    await lockedRow(shareLockStatuses, async () => {
+      hub.send({ type: "write", requestId: "slow", id, ...status("one") });
+      await waitForLock();
+      one.clock.advance(5_000);
+      expect(await hub.nextOf("written")).toEqual({ type: "written", requestId: "slow", ok: false, code: "unavailable" });
+      expect(await changes()).toEqual([]);
+    });
+    await until(async () => (await changes()).length === 2);
+    expect(await changes()).toEqual([
+      { operation: "INSERT", state: "posting" },
+      { operation: "DELETE", state: "posting" },
+    ]);
+    expect([...(await admin`SELECT state FROM mark_status`)]).toEqual([]);
+    expect(await written(hub, "again", id, status("one"))).toEqual({ ok: true });
+    expect(one.slackApi.callsOf("chat.postMessage")).toHaveLength(1);
+  });
+
+  test("a route fence that lands while an edit claim waits on a lock stops the edit and gives its minute slot back", async () => {
+    const { one, hub, id } = await statusRouter({ updatesPerMinute: 1 });
+    expect(await written(hub, "first", id, status("one"))).toEqual({ ok: true });
+    one.clock.advance(5_000);
+    const newerKeys = await createHubKeys();
+    let newer: Promise<TestHub> | undefined;
+    await lockedRow(lockSettings, async () => {
+      await lockedRow(shareLockStatuses, async () => {
+        hub.send({ type: "write", requestId: "fenced", id, ...status("two") });
+        await waitForLock();
+        newer = TestHub.connect(one.router.url, newerKeys).then(async (next) => {
+          await next.reconnect(credentialFor(one, newerKeys, 2), { writes: true });
+          await next.nextOf("permissions");
+          return next;
+        });
+        await waitForLock(2);
+      });
+      expect(await hub.nextOf("written")).toEqual({ type: "written", requestId: "fenced", ok: false, code: "denied" });
+    });
+    expect(one.slackApi.callsOf("chat.update")).toEqual([]);
+    const next = await newer!;
+    const later = await marked(one, next, onMessage("1700000000.000100"));
+    one.clock.advance(5_000);
+    expect(await written(next, "newer", later, status("three"))).toEqual({ ok: true });
+    expect(one.slackApi.callsOf("chat.update")).toHaveLength(1);
+  });
+
+  test("an edit whose claim waits on a lock while another edit gets Slack's Retry-After makes no Slack call", async () => {
+    const { one, hub, id } = await statusRouter();
+    for (const n of [1, 2]) expect(await written(hub, `start-${n}`, id, status("start", n))).toEqual({ ok: true });
+    one.clock.advance(5_000);
+    one.slackApi.answerBot("chat.update", { ok: false, error: "ratelimited" }, 429, { "retry-after": "20" });
+    const update = one.slackApi.holdBot("chat.update");
+    hub.send({ type: "write", requestId: "limited", id, ...status("edit", 1) });
+    await update.callArrived;
+    await lockedRow(shareLockStatuses, async () => {
+      hub.send({ type: "write", requestId: "waiting", id, ...status("edit", 2) });
+      await waitForLock();
+      update.release();
+      expect(await hub.nextOf("written")).toEqual({ type: "written", requestId: "limited", ok: false, code: "rate_limited", message: "Slack asked to wait 20 seconds" });
+    });
+    expect(await hub.nextOf("written")).toEqual({ type: "written", requestId: "waiting", ok: false, code: "rate_limited" });
+    expect(one.slackApi.callsOf("chat.update")).toHaveLength(1);
+  });
+
+  test("an edit's minute slot counts from when it reaches Slack, not from before its claim waited on the database", async () => {
+    const { one, hub, id } = await statusRouter({ updatesPerMinute: 1 });
+    for (const n of [1, 2]) expect(await written(hub, `start-${n}`, id, status("start", n))).toEqual({ ok: true });
+    one.clock.advance(5_000);
+    await lockedRow(shareLockStatuses, async () => {
+      hub.send({ type: "write", requestId: "slow", id, ...status("edit", 1) });
+      await waitForLock();
+      one.clock.advance(4_000);
+    });
+    expect(await hub.nextOf("written")).toEqual({ type: "written", requestId: "slow", ok: true });
+    one.clock.advance(57_000);
+    expect(await written(hub, "inside", id, status("edit", 2))).toEqual({ ok: false, code: "rate_limited" });
+    one.clock.advance(4_000);
+    expect(await written(hub, "after", id, status("edit", 2))).toEqual({ ok: true });
+  });
+
+  test("a status write that waits behind another write of the same status is denied when a newer hub's reconnect fences the route before its own mark lookup answers", async () => {
+    const one = await startTestRouter({ databaseUrl, allowVisibleReplies: true, statusLimits: { editCooldownMs: 0 } });
+    started.push(one);
+    const writer = await connectPairedHub(one, { ...person, writes: true });
+    await admin`UPDATE user_settings SET visible_replies = 1 WHERE user_id = ${person.user}`;
+    one.slackApi.threadReply("1700000000.000600", "1700000000.000100");
+    const first = await marked(one, writer.hub, onMessage("1700000000.000100"));
+    const second = await marked(one, writer.hub, onMessage("1700000000.000600"));
+    const post = one.slackApi.holdBot("chat.postMessage");
+    writer.hub.send({ type: "write", requestId: "first", id: first, ...status("one") });
+    await post.callArrived;
+    const lookup = one.slackApi.holdBot("reactions.get");
+    writer.hub.send({ type: "write", requestId: "queued", id: second, ...status("two") });
+    await lookup.callArrived;
+    lookup.release();
+    await until(async () => (await admin`SELECT thread_ts FROM marks WHERE id = ${second}`)[0]?.thread_ts === "1700000000.000100");
+    await lockedRow(lockSettings, async () => {
+      await lockedRow((sql) => sql`LOCK TABLE marks IN ACCESS EXCLUSIVE MODE`, async () => {
+        post.release();
+        expect(await writer.hub.nextOf("written")).toEqual({ type: "written", requestId: "first", ok: true });
+        await waitForLock();
+        void connectPairedHub(one, { ...person, generation: 2, writes: true }).catch(() => undefined);
+        await waitForLock(2);
+      });
+      expect(await writer.hub.nextOf("written")).toEqual({ type: "written", requestId: "queued", ok: false, code: "denied" });
+    });
+    expect(one.slackApi.callsOf("chat.update")).toEqual([]);
+    expect(one.slackApi.callsOf("chat.postMessage")).toHaveLength(1);
+  });
+});
+
 describe("the App Home on Postgres", () => {
   const click = (one: TestRouter, value: string, actionTs: string) => one.slack.interact(homeClick(person.team, person.user, value, actionTs));
 
@@ -927,7 +1182,7 @@ describe("the App Home on Postgres", () => {
     await held.callArrived;
     held.release();
     const view = JSON.parse(one.slackApi.callsOf("views.publish").at(-1)?.args.view ?? "{}");
-    expect(view.blocks.map((block: { text: { text: string } }) => block.text.text)).toEqual(["Your hub is connected.", "Allow Hedge to post visible replies in threads you react to or mention @Hedge in.\nVisible replies are off.", "<https://posthog.github.io/hedge/slack/?utm_source=slack&utm_content=home|How the Hedge app works> · <https://posthog.github.io/hedge/?utm_source=slack&utm_content=home|What is Hedge?>"]);
+    expect(view.blocks.map((block: { text: { text: string } }) => block.text.text)).toEqual(["Your hub is connected.", "Allow Hedge to post visible replies in threads you react to or mention @Hedge in.\nVisible replies are off.", "<https://posthog.github.io/hedge/slack/?utm_source=slack&amp;utm_content=home|How the Hedge app works> · <https://posthog.github.io/hedge/?utm_source=slack&amp;utm_content=home|What is Hedge?>"]);
   });
 
   test("a click whose update waits 2.5 seconds on a locked row answers 500 within Slack's 3 seconds, and once it commits the hub and the Home tab learn the stored choice", async () => {
@@ -1036,7 +1291,7 @@ describe("the App Home on Postgres", () => {
     published.release();
     await until(async () => !(await dropper.isArmed()));
     dropper.releaseAnswers("INSERT 0 1");
-    expect(await ready).toEqual({ type: "ready", claims: true, writes: true });
+    expect(await ready).toEqual({ type: "ready", claims: true, writes: true, agentReactions: true, status: true });
     expect(await newer.nextOf("permissions")).toEqual({ type: "permissions", permissions: { visibleReplies: false } });
   });
 
@@ -1059,7 +1314,7 @@ describe("the App Home on Postgres", () => {
     dropper.releaseFirstAnswerOf("INSERT 0 1");
     expect(await olderAnswer).toBe("the router closed the hub socket (1011 store)");
     dropper.releaseAnswers("INSERT 0 1");
-    expect(await ready).toEqual({ type: "ready", claims: true, writes: true });
+    expect(await ready).toEqual({ type: "ready", claims: true, writes: true, agentReactions: true, status: true });
   });
 
   test("a click while a newer pairing's reconnect waits on the database tells the hub it replaces nothing, and the newer hub hears the click once it attaches", async () => {
@@ -1074,7 +1329,7 @@ describe("the App Home on Postgres", () => {
     await until(dropper.holdsAnAnswer);
     expect((await click(one, "on", "1700000001.000001")).status).toBe(200);
     dropper.releaseAnswers();
-    expect(await ready).toEqual({ type: "ready", claims: true, writes: true });
+    expect(await ready).toEqual({ type: "ready", claims: true, writes: true, agentReactions: true, status: true });
     expect(await newer.nextOf("permissions")).toEqual({ type: "permissions", permissions: { visibleReplies: true } });
     expect(await older.hub.next().then((frame) => frame.type, () => "closed")).toBe("superseded");
   });
