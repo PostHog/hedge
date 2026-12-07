@@ -183,7 +183,7 @@ async function checkout(dir: string, url: string, ref: string): Promise<string |
   return moved.ok ? undefined : moved.stderr;
 }
 
-/** Runs git without any prompt: no terminal, no askpass program, SSH in batch mode unless the machine sets its own SSH command, and a time limit. */
+/** Runs git without any prompt, with the machine's own SSH command, and a time limit. */
 async function git(dir: string, ...args: string[]) {
   const env = promptlessGitEnv();
   const process = Bun.spawn(["git", "-C", dir, ...args], { stdin: "ignore", stdout: "pipe", stderr: "pipe", env, timeout: fetchTimeoutMs });

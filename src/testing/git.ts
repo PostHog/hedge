@@ -38,28 +38,28 @@ export async function spawnGit(dir: string, ...args: string[]) {
   return stdout.trim();
 }
 
-export async function servedOnlyThroughWrapper(repo: string, root: string) {
+export type SshRoute = "inherited" | "git-config" | "none";
+
+export async function servedOnlyThroughWrapper(repo: string, root: string, route: SshRoute) {
   const user = "git";
   const served = join(root, "served");
   await spawnGit(root, "clone", "-q", "--bare", repo, join(served, user, "example", "repo.git"));
   const bin = join(root, "bin");
   mkdirSync(bin);
   const sshCalls = join(root, "ssh-calls");
-  writeFileSync(join(bin, "ssh"), `#!/bin/sh\necho "SSH_ASKPASS_REQUIRE=$SSH_ASKPASS_REQUIRE $*" >> "${sshCalls}"\necho 'ssh: connect to host github.com port 22: Network is unreachable' >&2\nexit 255\n`, { mode: 0o755 });
+  writeFileSync(join(bin, "ssh"), `#!/bin/sh\necho "SSH_ASKPASS=$SSH_ASKPASS SSH_ASKPASS_REQUIRE=$SSH_ASKPASS_REQUIRE $*" >> "${sshCalls}"\necho 'ssh: connect to host github.com port 22: Network is unreachable' >&2\nexit 255\n`, { mode: 0o755 });
   const wrapper = join(root, "coder");
   writeFileSync(wrapper, `#!/bin/sh\n[ "$1" = gitssh ] && [ "$2" = -- ] || exit 255\nshift 2\ncase "$1" in *@github.com) ;; *) exit 255;; esac\ncd "${served}/\${1%@*}" || exit 128\nexec sh -c "git \${2#git-}"\n`, { mode: 0o755 });
-  const saved = { PATH: process.env.PATH, GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND, GIT_SSH_VARIANT: process.env.GIT_SSH_VARIANT, GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL };
-  delete process.env.GIT_SSH_VARIANT;
   const sshCommand = `${wrapper} gitssh --`;
-  Object.assign(process.env, { PATH: `${bin}:${saved.PATH}`, GIT_SSH_COMMAND: sshCommand });
+  const config = join(root, "gitconfig");
+  const saved = { PATH: process.env.PATH, GIT_SSH: process.env.GIT_SSH, GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND, GIT_SSH_VARIANT: process.env.GIT_SSH_VARIANT, GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL };
+  writeFileSync(config, `[include]\n\tpath = ${saved.GIT_CONFIG_GLOBAL ?? "/dev/null"}\n[core]\n\tsshCommand = ${sshCommand}\n`);
+  for (const name of ["GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT"]) delete process.env[name];
+  process.env.PATH = `${bin}:${saved.PATH}`;
+  if (route === "inherited") process.env.GIT_SSH_COMMAND = sshCommand;
+  if (route === "git-config") process.env.GIT_CONFIG_GLOBAL = config;
   return {
     url: `${user}@github.com:example/repo.git`,
-    useGitConfig() {
-      const config = join(root, "gitconfig");
-      writeFileSync(config, `[include]\n\tpath = ${saved.GIT_CONFIG_GLOBAL ?? "/dev/null"}\n[core]\n\tsshCommand = ${sshCommand}\n`);
-      delete process.env.GIT_SSH_COMMAND;
-      process.env.GIT_CONFIG_GLOBAL = config;
-    },
     plainSshCalls: () => (existsSync(sshCalls) ? readFileSync(sshCalls, "utf8").trim().split("\n") : []),
     restore() {
       for (const [name, value] of Object.entries(saved)) {

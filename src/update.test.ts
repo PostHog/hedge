@@ -82,6 +82,19 @@ async function releaseWithDependency(remote: string, version: string) {
   await spawnGit(remote, "tag", version);
 }
 
+async function profileBehindItsRemote() {
+  const profileRemote = temp.make("profile-remote-");
+  await spawnGit(profileRemote, "init", "-q", "-b", "main");
+  writeFileSync(join(profileRemote, "hedge.json"), "{}\n");
+  await spawnGit(profileRemote, "add", ".");
+  await spawnGit(profileRemote, "commit", "-q", "-m", "start");
+  const profileDir = temp.make("profile-");
+  await spawnGit(profileDir, "clone", "-q", profileRemote, ".");
+  writeFileSync(join(profileRemote, "hedge.json"), '{"plan":"claude"}\n');
+  await spawnGit(profileRemote, "commit", "-q", "-am", "answers");
+  return { profileRemote, profileDir };
+}
+
 async function run(engineDir: string, engine: ProfileFile["engine"], profileDir = temp.make("profile-"), home = temp.make("home-")) {
   const lines: string[] = [];
   let applied = 0;
@@ -470,55 +483,20 @@ describe("hedge update", () => {
 
   test("fast-forwards the profile before it applies", async () => {
     const remote = await engineRemote(["v0.1.0"]);
-    const profileRemote = temp.make("profile-remote-");
-    await spawnGit(profileRemote, "init", "-q", "-b", "main");
-    writeFileSync(join(profileRemote, "hedge.json"), "{}\n");
-    await spawnGit(profileRemote, "add", ".");
-    await spawnGit(profileRemote, "commit", "-q", "-m", "start");
-    const profileDir = temp.make("profile-");
-    await spawnGit(profileDir, "clone", "-q", profileRemote, ".");
-    writeFileSync(join(profileRemote, "hedge.json"), '{"plan":"claude"}\n');
-    await spawnGit(profileRemote, "commit", "-q", "-am", "answers");
+    const { profileDir } = await profileBehindItsRemote();
     await run(await engineCheckout(remote, "v0.1.0"), { repo: remote, ref: "v0.1.0", channel: "release" }, profileDir);
     expect(await Bun.file(join(profileDir, "hedge.json")).text()).toBe('{"plan":"claude"}\n');
   });
 
-  test("fast-forwards the profile through the SSH command the machine sets, such as the gitssh wrapper of a Coder devbox", async () => {
+  test.each([
+    ["the SSH command the machine sets, such as the gitssh wrapper of a Coder devbox", "inherited"],
+    ["the SSH command the machine's Git config sets, as Hedge sets it for cron on a Coder devbox", "git-config"],
+  ] as const)("fast-forwards the profile through %s", async (_, route) => {
     const remote = await engineRemote(["v0.1.0"]);
-    const profileRemote = temp.make("profile-remote-");
-    await spawnGit(profileRemote, "init", "-q", "-b", "main");
-    writeFileSync(join(profileRemote, "hedge.json"), "{}\n");
-    await spawnGit(profileRemote, "add", ".");
-    await spawnGit(profileRemote, "commit", "-q", "-m", "start");
-    const profileDir = temp.make("profile-");
-    await spawnGit(profileDir, "clone", "-q", profileRemote, ".");
-    writeFileSync(join(profileRemote, "hedge.json"), '{"plan":"claude"}\n');
-    await spawnGit(profileRemote, "commit", "-q", "-am", "answers");
-    const served = await servedOnlyThroughWrapper(profileRemote, temp.make("ssh-"));
-    await spawnGit(profileDir, "remote", "set-url", "origin", served.url);
+    const { profileRemote, profileDir } = await profileBehindItsRemote();
+    const served = await servedOnlyThroughWrapper(profileRemote, temp.make("ssh-"), route);
     try {
-      const result = await run(await engineCheckout(remote, "v0.1.0"), { repo: remote, ref: "v0.1.0", channel: "release" }, profileDir);
-      expect(result).toMatchObject({ code: 0, appliedProfile: '{"plan":"claude"}\n' });
-    } finally {
-      served.restore();
-    }
-  });
-
-  test("fast-forwards the profile through the SSH command the machine's Git config sets, as Hedge sets it for cron on a Coder devbox", async () => {
-    const remote = await engineRemote(["v0.1.0"]);
-    const profileRemote = temp.make("profile-remote-");
-    await spawnGit(profileRemote, "init", "-q", "-b", "main");
-    writeFileSync(join(profileRemote, "hedge.json"), "{}\n");
-    await spawnGit(profileRemote, "add", ".");
-    await spawnGit(profileRemote, "commit", "-q", "-m", "start");
-    const profileDir = temp.make("profile-");
-    await spawnGit(profileDir, "clone", "-q", profileRemote, ".");
-    writeFileSync(join(profileRemote, "hedge.json"), '{"plan":"claude"}\n');
-    await spawnGit(profileRemote, "commit", "-q", "-am", "answers");
-    const served = await servedOnlyThroughWrapper(profileRemote, temp.make("ssh-"));
-    await spawnGit(profileDir, "remote", "set-url", "origin", served.url);
-    served.useGitConfig();
-    try {
+      await spawnGit(profileDir, "remote", "set-url", "origin", served.url);
       const result = await run(await engineCheckout(remote, "v0.1.0"), { repo: remote, ref: "v0.1.0", channel: "release" }, profileDir);
       expect(result).toMatchObject({ code: 0, appliedProfile: '{"plan":"claude"}\n' });
     } finally {

@@ -38,6 +38,7 @@ function quarantineEnv(base: Env) {
     GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_ALLOW_PROTOCOL: "https:ssh",
     GIT_NO_LAZY_FETCH: "1",
+    GIT_SSH_COMMAND: base.GIT_SSH_COMMAND ?? "ssh -o BatchMode=yes",
   };
 }
 
