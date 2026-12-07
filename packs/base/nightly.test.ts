@@ -113,7 +113,7 @@ test("a nightly job fetches GitHub over https with the gh token, ahead of a glob
   const bin = temp.make("bin-");
   writeFileSync(join(bin, "gh"), '#!/bin/sh\n[ "$3" = get ] && printf "username=x\\npassword=gh-token\\n"\nexit 0\n', { mode: 0o755 });
   writeFileSync(join(box.home, ".gitconfig"), '[url "git@github.com:"]\n  insteadOf = https://github.com/\n[protocol "https"]\n  allow = never\n[merge]\n  verifySignatures = true\n');
-  writeFileSync(join(box.home, "system.gitconfig"), '[credential]\n  helper = "!f() { echo password=stale; }; f"\n');
+  writeFileSync(join(box.home, "system.gitconfig"), '[credential]\n  helper = "!f() { echo username=x; echo password=stale; }; f"\n');
   const job = join(box.home, "job.ts");
   writeFileSync(job, `import { promptlessGitEnv } from ${JSON.stringify(join(import.meta.dir, "../../src/repo-env.ts"))};
 const git = (args: string[], stdin = "") => Bun.spawnSync(["git", ...args], { env: promptlessGitEnv() as Record<string, string>, stdin: Buffer.from(stdin) }).stdout.toString().trim();
