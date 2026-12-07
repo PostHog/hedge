@@ -942,7 +942,7 @@ describe("the App Home on Postgres", () => {
     await held.callArrived;
     held.release();
     const view = JSON.parse(one.slackApi.callsOf("views.publish").at(-1)?.args.view ?? "{}");
-    expect(view.blocks.map((block: { text: { text: string } }) => block.text.text)).toEqual(["Your hub is connected.", "Allow Hedge to post visible replies in threads you react to or mention @Hedge in.\nVisible replies are off.", "<https://posthog.github.io/hedge/slack/?utm_source=slack&utm_content=home|How the Hedge app works> · <https://posthog.github.io/hedge/?utm_source=slack&utm_content=home|What is Hedge?>"]);
+    expect(view.blocks.map((block: { text: { text: string } }) => block.text.text)).toEqual(["Your hub is connected.", "Allow Hedge to post visible replies in threads you react to or mention @Hedge in.\nVisible replies are off.", "<https://posthog.github.io/hedge/slack/?utm_source=slack&amp;utm_content=home|How the Hedge app works> · <https://posthog.github.io/hedge/?utm_source=slack&amp;utm_content=home|What is Hedge?>"]);
   });
 
   test("a click whose update waits 2.5 seconds on a locked row answers 500 within Slack's 3 seconds, and once it commits the hub and the Home tab learn the stored choice", async () => {

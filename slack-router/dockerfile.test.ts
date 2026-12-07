@@ -1,0 +1,33 @@
+import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const transpiler = new Bun.Transpiler({ loader: "ts" });
+const read = (file: string) => readFileSync(join(import.meta.dir, file), "utf8");
+const importsOf = (file: string) => transpiler.scanImports(read(file)).map((entry) => entry.path);
+const isBuiltIn = (path: string) => path.startsWith("node:") || path === "bun";
+
+function reachableFrom(entry: string) {
+  const reached = new Set<string>();
+  const outside: string[] = [];
+  const visit = (file: string) => {
+    if (reached.has(file)) return;
+    reached.add(file);
+    for (const path of importsOf(file)) {
+      if (path.startsWith("./") && !path.slice(2).includes("/")) visit(path.slice(2));
+      else if (!isBuiltIn(path)) outside.push(`${file} -> ${path}`);
+    }
+  };
+  visit(entry);
+  return { reached: [...reached].sort(), outside };
+}
+
+test("the image copies exactly the files main.ts reaches into its work folder, none of them imports anything but built-ins and its neighbours, and the smoke test expects the same files", () => {
+  const copies = read("Dockerfile").split("\n").filter((line) => /^\s*COPY\b/i.test(line));
+  expect(copies).toHaveLength(1);
+  const copy = copies[0]?.trim().split(/\s+/).slice(1) ?? [];
+  const smokeList = /const runtimeModules = (\[[^\]]*\]);/.exec(read("smoke.ts"))?.[1] ?? "[]";
+  expect(copy.at(-1)).toBe("./");
+  expect(reachableFrom("main.ts")).toEqual({ reached: copy.slice(0, -1).sort(), outside: [] });
+  expect((JSON.parse(smokeList) as string[]).sort()).toEqual(copy.slice(0, -1).sort());
+});
