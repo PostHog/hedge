@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
+import { isolateGit, servedOnlyThroughWrapper, spawnGit, tempDirs } from "../testing/git.ts";
 import { cachedSource, fetchSource, followsBranch } from "./sources.ts";
 
 isolateGit();
@@ -49,6 +49,42 @@ describe("fetchSource", () => {
     if ("error" in fetched) throw new Error(fetched.error);
     expect(fetched.packs[0]?.manifest.summary).toBe("Team rules v1.");
     expect(fetched.stale).toBeUndefined();
+  });
+
+  test.each([
+    ["the SSH command the machine sets, such as the gitssh wrapper of a Coder devbox", "inherited"],
+    ["the SSH command the machine's Git config sets, as Hedge sets it for cron on a Coder devbox", "git-config"],
+  ] as const)("fetches a source through %s", async (_, route) => {
+    const served = await servedOnlyThroughWrapper(await packRepo("Team rules v1."), temp.make("ssh-"), route);
+    try {
+      const fetched = await fetchSource({ name: "team", repo: served.url, ref: "v1" }, temp.make("cache-"));
+      if ("error" in fetched) throw new Error(fetched.error);
+      expect(fetched.packs[0]?.manifest.summary).toBe("Team rules v1.");
+    } finally {
+      served.restore();
+    }
+  });
+
+  test("fetches a source through the SSH command the machine's Git config sets when the environment holds an empty SSH command", async () => {
+    const served = await servedOnlyThroughWrapper(await packRepo("Team rules v1."), temp.make("ssh-"), "git-config");
+    try {
+      process.env.GIT_SSH_COMMAND = "";
+      const fetched = await fetchSource({ name: "team", repo: served.url, ref: "v1" }, temp.make("cache-"));
+      if ("error" in fetched) throw new Error(fetched.error);
+      expect(fetched.packs[0]?.manifest.summary).toBe("Team rules v1.");
+    } finally {
+      served.restore();
+    }
+  });
+
+  test("refuses the host key question of a real OpenSSH through the askpass when the machine sets no SSH command, without waiting for input", async () => {
+    const served = await servedOnlyThroughWrapper(await packRepo("Team rules v1."), temp.make("ssh-"), "none");
+    try {
+      expect(await fetchSource({ name: "team", repo: served.url, ref: "v1" }, temp.make("cache-"))).toMatchObject({ error: expect.stringContaining("could not fetch v1") });
+      expect(served.askpassPrompts()).toContain("The authenticity of host 'github.com");
+    } finally {
+      served.restore();
+    }
   });
 
   test("keeps the last fetched packs of the same branch when the source is unreachable", async () => {
