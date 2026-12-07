@@ -1,18 +1,14 @@
-import { defaultLinkHosts, ephemeralPartsLimit, renderEphemeral, slackText, type EphemeralPart } from "../../../slack-router/slack-text.ts";
+import { defaultLinkHosts, ephemeralPartsLimit, renderEphemeral, type EphemeralPart } from "../../../slack-router/slack-text.ts";
 import type { BotReaction, WriteAction } from "../../../slack-router/wire.ts";
 import type { RouterWrite } from "./router-source.ts";
-import type { SlackApi } from "./slack.ts";
 
 export type Parts = EphemeralPart[];
 export type Spot = { channel: string; ts: string; eventId?: string };
 export type Feedback = { react(emoji: BotReaction): Promise<void>; unreact(emoji: BotReaction): Promise<void>; tell(thread: string | undefined, parts: Parts): Promise<void> };
-type FeedbackDeps = { slack: SlackApi; owner: { slackUserId: string }; log: (line: string) => void; router?: { write: RouterWrite } };
+type FeedbackDeps = { log: (line: string) => void; router: { write: RouterWrite } };
 
-const ownText = (text: string) => slackText(text).replaceAll("|", "¦");
 const plainOf = (part: EphemeralPart) => ("url" in part ? part.label : part.text);
 const fits = (parts: Parts) => renderEphemeral(parts, defaultLinkHosts) !== undefined;
-
-export const ownMrkdwn = (parts: Parts) => parts.map((part) => ("url" in part ? `<${part.url}|${ownText(part.label)}>` : ownText(part.text))).join("");
 
 function joined(parts: Parts): Parts {
   const merged: Parts = [];
@@ -48,15 +44,7 @@ export function routerParts(parts: Parts): Parts {
   return fits(safe) ? safe : shortened(safe);
 }
 
-export function feedbackFor({ channel, ts, eventId }: Spot, key: string, { slack, owner, log, router }: FeedbackDeps): Feedback {
-  if (!router) {
-    const react = (method: "reactions.add" | "reactions.remove", name: string) => slack(method, { channel, timestamp: ts, name }).then(() => {}, (error) => log(`${key}: ${method} :${name}: failed: ${error}`));
-    return {
-      react: (emoji) => react("reactions.add", emoji),
-      unreact: (emoji) => react("reactions.remove", emoji),
-      tell: (thread, parts) => slack("chat.postEphemeral", { channel, user: owner.slackUserId, text: ownMrkdwn(parts), thread_ts: thread }).then(() => {}, (error) => log(`${key}: ephemeral reply failed: ${error}`)),
-    };
-  }
+export function feedbackFor({ eventId }: Spot, key: string, { log, router }: FeedbackDeps): Feedback {
   const send = async (what: string, action: WriteAction) => {
     if (!eventId) return log(`${key}: ${what} not sent: the shared Slack app's bot writes only on a mark it handed over in the last 25 hours`);
     const written = await router.write(eventId, action);

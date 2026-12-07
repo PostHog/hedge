@@ -265,7 +265,7 @@ describe("hedge slack-trigger pair", () => {
     expect(existsSync(sharedSecretPath(home))).toBe(false);
   });
 
-  test("pairs on a machine without slack.userId or a Git name, which only the own app needs", async () => {
+  test("pairs on a machine without slack.userId or a Git name", async () => {
     const router = await routerUnderTest();
     let token = "";
     const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }));
@@ -378,37 +378,6 @@ describe("hedge slack-trigger pair", () => {
     expect(code).toBe(130);
     expect(printed.join("\n")).toContain("https://slack.com/oauth/v2/authorize");
     expect(printed.join("\n")).toContain("Pairing failed: Stopped before the pairing finished.");
-    expect(existsSync(sharedSecretPath(home))).toBe(false);
-  });
-
-  test("setup still walks through the own app with slack.router set, so the Slack app check's repair sets up the own app", async () => {
-    const router = await routerUnderTest();
-    const [appToken, userToken] = [["xapp", "1", "A0FAKE", "1", "test"].join("-"), ["xoxp", "1", "test"].join("-")];
-    const server = Bun.serve({
-      port: 0,
-      fetch(request) {
-        const method = new URL(request.url).pathname.replace(/^\/api\//, "");
-        const sent = request.headers.get("authorization")?.replace(/^Bearer /, "");
-        if (method === "apps.connections.open") return Response.json(sent === appToken ? { ok: true, url: "ws://127.0.0.1:1/socket" } : { ok: false, error: "invalid_auth" });
-        return Response.json(method === "auth.test" && sent === userToken ? { ok: true, user_id: "U0SETTING" } : { ok: false, error: "invalid_auth" });
-      },
-    });
-    stops.push(() => server.stop(true));
-    const home = temp.make("home-");
-    writeFileSync(join(home, ".gitconfig"), "[user]\n\tname = Nora Example\n");
-    const printed: string[] = [];
-    const answers = [appToken, userToken];
-    const code = await slackTrigger(["setup"], pairDeps(home, router, `http://127.0.0.1:${server.port}/api`, {
-      run: gitIn(home),
-      print: (line) => printed.push(line),
-      readSecret: async () => answers.shift()!,
-    }));
-
-    expect(code).toBe(0);
-    expect(printed[0]).toBe("Hedge starts a T3 thread when you, U0SETTING, write to your own Slack app. Make that app in four steps.");
-    expect(printed.join("\n")).toContain(encodeURIComponent("Nora Example"));
-    expect(printed.join("\n")).not.toContain("shared Slack app");
-    expect(JSON.parse(readFileSync(join(home, ".config/hedge/secrets/slack/app"), "utf8"))).toEqual({ appToken, userToken });
     expect(existsSync(sharedSecretPath(home))).toBe(false);
   });
 
@@ -1285,7 +1254,7 @@ describe("hedge slack-trigger pair --agent", () => {
   test("takes no other word after pair", async () => {
     const printed: string[] = [];
     expect(await slackTrigger(["pair", "--json"], pairDeps(temp.make("home-"), "http://127.0.0.1:9/", "http://127.0.0.1:9/api", { print: (line) => printed.push(line) }))).toBe(2);
-    expect(printed).toEqual(["Usage: hedge slack-trigger manifest | setup | pair [--agent] | check | launch | title"]);
+    expect(printed).toEqual(["Usage: hedge slack-trigger pair [--agent] | check | launch | title"]);
   });
 });
 

@@ -5,7 +5,6 @@ export type RouterPairing = { router: string; team: string; credential: string; 
 export type RouterFollow = {
   pairing: RouterPairing;
   admit: (event: Record<string, unknown>, ended: AbortSignal, claim: () => Promise<boolean>, eventId: string) => Promise<unknown>;
-  claims: boolean;
   link?: RouterLink;
   renew: (credential: string) => Promise<boolean>;
   log: (line: string) => void;
@@ -85,7 +84,7 @@ const lastRetryMs = 5 * 60_000;
 const terminal = {
   "re-pair": "the router no longer accepts this hub's pairing, so this hub stops taking its marks. Run hedge slack-trigger pair on this hub to pair it again.",
   superseded: "another pairing of your Slack account took over, so this hub stops taking its marks. Run hedge slack-trigger pair on this hub to pair it again.",
-  "no-claims": "the router is too old to hand each mark to one hub, so this hub starts nothing from it. Set slack.sharedSource=shadow until the router is updated.",
+  "no-claims": "the router is too old to hand each mark to one hub, so this hub starts nothing from it until the router is updated.",
 } as const;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -199,7 +198,7 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
         proved = true;
       }, bytes);
     }
-    if (frame.type === "ready" && proved && !session.ready && deps.claims && frame.claims !== true) return void ((session.end = "no-claims"), end());
+    if (frame.type === "ready" && proved && !session.ready && frame.claims !== true) return void ((session.end = "no-claims"), end());
     if (frame.type === "ready" && proved && !session.ready) return void ((session.ready = true), (readyAt = now()), log(`shared Slack app: connected to the shared Slack app at ${new URL(pairing.router).origin}`), opened(frame.writes === true));
     if (frame.type === "claimed" && session.ready && frame.id === claiming?.id && frame.granted === false && frame.retryable === true) return answerClaim(new Error("the router could not record the mark's claim, so it hands the mark over again"));
     if (frame.type === "claimed" && session.ready && frame.id === claiming?.id && typeof frame.granted === "boolean") return answerClaim(frame.granted);

@@ -156,7 +156,7 @@ describe("the agent setup guide", () => {
 
   test("its hedge setup command sets up each preset to the end, or stops only at a step that a note of its packs walks through", async () => {
     const noteAnswers: Record<string, string[]> = { slack: ["--set", "slack.userId=U012ABCDEF"] };
-    const noteSteps: Record<string, string> = { slack: "Make your own Slack app" };
+    const noteSteps: Record<string, string> = { slack: "Pair this machine with the shared Hedge Slack app" };
     for (const preset of presets()) {
       const home = temp.make("home-");
       const args = [...setupArgs().replace("<id>", preset.id).replace("<claude|codex|both>", "both").split(" "), ...preset.packs.flatMap((pack) => noteAnswers[pack] ?? [])];
@@ -937,8 +937,9 @@ describe("the Mac path of the agent setup guide", () => {
       const home = temp.make("home-");
       const args = macSetupArgs().replace("<id>", preset.id).replace("<claude|codex|both>", "claude").split(" ");
       const result = await hedgeSetup(home, [...args, ...(preset.packs.includes("slack") ? ["--set", "slack.userId=U012ABCDEF"] : [])], [], fakeMachine(home), undefined, 0, "darwin");
-      const needs = [...result.output.matchAll(/^ {2}Needs you: (.+)$/gm)].map((match) => match[1]!.split(" for ")[0]);
-      expect({ code: result.code, prompts: result.prompts, packs: savedAnswers(home).packs, devbox: result.output.includes("No devbox for now"), needs }).toEqual({ code: preset.packs.includes("slack") ? 2 : 0, prompts: [], packs: preset.packs, devbox: true, needs: preset.packs.includes("slack") ? ["Make your own Slack app"] : [] });
+      const pairing = "Pair this machine with the shared Hedge Slack app";
+      const needs = [...result.output.matchAll(/^ {2}Needs you: (.+)$/gm)].map((match) => (match[1]!.startsWith(pairing) ? pairing : match[1]!));
+      expect({ code: result.code, prompts: result.prompts, packs: savedAnswers(home).packs, devbox: result.output.includes("No devbox for now"), needs }).toEqual({ code: preset.packs.includes("slack") ? 2 : 0, prompts: [], packs: preset.packs, devbox: true, needs: preset.packs.includes("slack") ? [pairing] : [] });
     }
   });
 

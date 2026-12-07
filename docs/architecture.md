@@ -587,28 +587,28 @@ import type { Pack } from "hedge/sdk";
 
 export default {
   sdk: 1, name: "slack", title: "Slack",
-  summary: "Your own message, reaction, or mention in Slack starts a T3 thread about it.",
-  risk: "Your Slack messages become agent prompts. Only your own messages start a thread.",
+  summary: "Your own reaction or mention in Slack starts a T3 thread about it, through the shared Hedge Slack app.",
+  risk: "Your Slack messages become agent prompts. Only your own reactions and mentions start a thread.",
 
   register(hedge) {
     const userId = hedge.setting({ key: "slack.userId", type: "string", question: "What is your Slack member ID?" });
     const threads = hedge.workflow({
       id: "slack-thread", name: "Start a thread from Slack", default: false, settings: [userId],
-      sentence: "Your own Slack message with your trigger emoji (default :t3code:) starts a T3 thread, and Slack shows you its link.",
+      sentence: "Your own reaction with your trigger emoji (default :t3code:) starts a T3 thread, and Slack shows you its link.",
     });
     const hub = { on: "hub", when: threads } as const;
-    const app = hedge.check({
-      ...hub, id: "slack-app",
-      say: "Make your own Slack app, then paste its two tokens.",
-      test: async (ctx) => (await ctx.secrets.read("app")) !== undefined,
-      repair: { ask: "Run this command and follow its steps.", command: "hedge slack-trigger setup", interactive: true },
+    hedge.check({
+      ...hub, id: "slack-pair",
+      say: "Pair this machine with the shared Hedge Slack app.",
+      test: async (ctx) => (await ctx.secrets.read("shared")) !== undefined,
+      repair: { ask: "Run this command and follow its steps.", command: "hedge slack-trigger pair", interactive: true },
     });
     hedge.command("slack-trigger", {
-      summary: "Set up or check your Slack app",
+      summary: "Pair with the shared Slack app, or check the pairing",
       run: async (args, ctx) => (await import("./lib/command.ts")).slackTrigger(args, await commandDeps(ctx, userId)),
     });
     hedge.service({
-      ...hub, after: app, id: "slack-trigger",
+      ...hub, id: "slack-trigger",
       run: async (ctx) => (await import("./lib/command.ts")).listen(await commandDeps(ctx, userId)),
     });
   },
@@ -635,9 +635,8 @@ stores for each Slack message before it starts a thread
 - **`slack.userId` belongs to the workflow** through `settings`, as in
   today's `pack.json`, so resolve asks for it only while the workflow is
   on (`activeSettings`, `resolve.ts:226`).
-- **The service restarts when the tokens change.** It watches the secret
-  store entry and stops when the entry changes, so the OS starts it again,
-  as `waitForTokens` and `watchTokens` do today with the token file.
+- **The service restarts when the pairing changes.** It watches the secret
+  store entry and stops when the entry changes, so the OS starts it again.
 - **The service restarts when a setting of its pack changes,** such as
   `slack.emoji`. The Jobs adapter writes a hash of the pack's settings into
   the service's launcher, so the apply after `hedge set` rewrites the
@@ -709,7 +708,7 @@ what the port changes. The Hub pack is gone after step 4.
 | Hub: devbox Coder tokens | `devbox-tokens` | The nightly `hedge box grants` job and the Coder session check: hub. It grants each devbox in the profile and on this machine, but never the hub or a box. | Devbox token grants leave the boxes nightly job, so they run while Boxes is off. |
 | Hub: SSH tunnels to devboxes | The engine's forwards, and `peers` | Step 3: each devbox dials the hub with one engine `ssh -L` unit that carries the catalog's ports. `tunnelUnit` keeps the rest (D13). | A devbox has its own forward to the hub, and the hub's `ssh -R` unit no longer carries the gateway port. |
 | Hub: T3 links between nodes, the box forward, the Mac's hub tunnel, private HTTPS | `peers`, schema 1 | `peers.ts`, `links.ts`, `hub-tunnel.ts`, `https.ts`, unchanged in v1 | None |
-| Slack | `slack` | Section 5.3. Check and service: hub. Command: no placement. | The service waits for the tokens. `ctx.threads.start` replaces only `launchHere`. With `hub.boxTemplate` set, the pack's own `launchOnBox` still launches on a box, unchanged until `boxes` ports in step 4, and the `launch` subcommand still runs on that box. |
+| Slack | `slack` | Section 5.3. Check and service: hub. Command: no placement. | The service runs before the hub is paired, and takes marks once it is. `ctx.threads.start` replaces only `launchHere`. With `hub.boxTemplate` set, the pack's own `launchOnBox` still launches on a box, unchanged until `boxes` ports in step 4, and the `launch` subcommand still runs on that box. |
 | The private team pack | Stays private | Setup checks, a T3 project script, gated MCP entries, a file, a provider for `pull-requests/review-bot` | Its own port, in step 5 |
 
 **The split keeps three contracts** until their consumers move:
@@ -744,8 +743,8 @@ PRs that merges as one unit, and it holds everything that it uses:
 3. **Runner, context, and secret store.** `hedge <command>` and
    `hedge run <pack>/<id>` call handlers with a real `Context`.
 4. **Readiness gate.** `apply` gets the readiness gate.
-5. **The Slack port.** `pack.json` goes. The tokens live in the secret
-   store only. No machine runs the engine's Slack pack yet, so no token
+5. **The Slack port.** `pack.json` goes. The pairing lives in the secret
+   store only. No machine runs the engine's Slack pack yet, so no secret
    file moves.
 
 The slice reads no `profile.hub`: the dog-food hub is solo in step 1, so
@@ -754,12 +753,11 @@ The slice reads no `profile.hub`: the dog-food hub is solo in step 1, so
 
 **Proof, through the CLI only.** One outside-in test uses a temporary home,
 a fake Slack, and a fake T3. The same four steps then run by hand on the
-dog-food hub, with its own Slack app (section 8.2):
+dog-food hub (section 8.2):
 
-1. *Setup.* `hedge apply` with the workflow on and no tokens writes no unit
-   and lists the To do. `hedge slack-trigger setup` stores the tokens and
-   exits 0, so the engine applies and starts the unit. A second apply
-   keeps the service running. An apply without the tokens removes it.
+1. *Pairing.* `hedge apply` with the workflow on starts the unit, and the
+   pairing check fails until `hedge slack-trigger pair` pairs the hub. A
+   second apply keeps the service running.
 2. *Event.* The owner's Slack message causes exactly one thread start.
 3. *Thread.* Slack shows the thread's link.
 4. *Restart.* T3's first answer is lost and the service restarts. It sends
@@ -770,8 +768,7 @@ confirm that the second answer names the first thread. The fake T3 then
 deduplicates by command id in the same way, so the restart proof does not
 test a fake that ignores the key.
 
-**What a person gains:** only the setup: today the service starts before
-the tokens exist. The rest is the base for step 2, which follows at once.
+**What a person gains:** only the pairing check. The rest is the base for step 2, which follows at once.
 
 ### 8.2 Cutover from the private Fleet
 

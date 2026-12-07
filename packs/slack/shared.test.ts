@@ -7,9 +7,9 @@ import type { ModelRow } from "../../src/pack/types.ts";
 import { tempDirs } from "../../src/testing/git.ts";
 import { slackTrigger, type SlackCommandDeps } from "./lib/command.ts";
 import { launchHere, launchOnBox, launchOnNodes } from "./lib/launch.ts";
-import { shadowSource, sharedSource, type Admission } from "./lib/shared.ts";
+import { markSource, type Admission } from "./lib/shared.ts";
 import { slackApi } from "./lib/slack.ts";
-import { handleTrigger, retryPending, syncFollowed, triggerOf, type Capture, type Route, type Share, type TriggerDeps } from "./lib/trigger.ts";
+import { type Capture, type Route, type Share } from "./lib/trigger.ts";
 import { mcpThreads, type OpenSlack, type ReadThread } from "./lib/thread-read.ts";
 import { ToolRefusal } from "../mcp-gateway/lib/route.ts";
 import type { WriteAction } from "../../slack-router/wire.ts";
@@ -44,7 +44,7 @@ type Rig = { readThread?: ReadThread; auth?: string; team?: string; statePath?: 
 
 async function rig(thread: Message[], { readThread: reader, auth = ownerId, team = "T0TEAM", statePath = join(temp.make("state-"), "slack-trigger.json"), t3: t3Fault, received, capture, share, owner: settings = owner }: Rig = {}) {
   const token = `xoxp-test-${auth.toLowerCase()}`;
-  const slack = startSlackStub(thread, auth, undefined, token);
+  const slack = startSlackStub(thread, auth, token);
   stops.push(slack.stop);
   let launches = 0;
   let threads = 0;
@@ -83,7 +83,7 @@ async function rig(thread: Message[], { readThread: reader, auth = ownerId, team
   const readThread = reader ?? mcpThreads(gateway, auth);
   let events = 0;
   const stopping = new AbortController();
-  const live = sharedSource({
+  const live = markSource({
     owner: settings, paired: { team, user: auth, botId }, statePath, now: () => now, log: (line) => logged.push(line), stop: stopping.signal,
     slack: slackApi(token, slack.base, async () => {}),
     router: { write: async (eventId, action) => (written.push({ eventId, ...action }), refusing ? { ok: false, code: "denied" } : { ok: true }), readThread },
@@ -353,15 +353,15 @@ describe("the shared source takes the kind of work from what Slack shows", () =>
     expect([launched().length, captured.length]).toEqual([2, 1]);
   });
 
-  test("the bot's :eyes: from a start for someone else never holds back the owner's mark, while the owner's own :eyes: does", async () => {
+  test("no :eyes: holds back the owner's mark, neither the bot's from a start for someone else nor one the owner put there", async () => {
     const seen = thread();
     seen[0] = { ...seen[0]!, reactions: [...seen[0]!.reactions!, { name: "eyes", users: [botId] }] };
     seen[1] = { ...seen[1]!, reactions: [...seen[1]!.reactions!, { name: "eyes", users: [ownerId] }] };
     const { admit, launched, logged } = await rig(seen);
 
-    expect([await admit(reaction(ownerId, "t3code", "200.1")), await admit(reaction(ownerId, "t3code", "200.2"))]).toEqual(["accepted", "rejected"]);
-    expect(launched()).toHaveLength(1);
-    expect(logged).toContainEqual("C1:200.2: starts nothing: Slack shows the owner's :eyes: from an earlier start there");
+    expect([await admit(reaction(ownerId, "t3code", "200.1")), await admit(reaction(ownerId, "t3code", "200.2"))]).toEqual(["accepted", "accepted"]);
+    expect(launched()).toHaveLength(2);
+    expect(logged.filter((line) => line.includes(":eyes:"))).toEqual([]);
   });
   test("a failed Slack read before the work is recorded throws, so the router delivers the event again", async () => {
     const { source, slack, launched, pending } = await rig(thread());
@@ -833,7 +833,7 @@ describe("a saved thread the hub follows through the router", () => {
     expect(sentBefore[0]).toEqual([]);
   });
 
-  test("a fresh mark on another reply of a thread the own app followed takes nothing of that follow, since the follow names no workspace", async () => {
+  test("a fresh mark on another reply of a thread the old Slack app followed takes nothing of that follow, since the follow names no workspace", async () => {
     const statePath = join(temp.make("state-"), "slack-trigger.json");
     const route = { host: "devbox-1", id: "thread-9", title: "Checkout fix", message: "m-1" };
     const ownFollow = { channel: "C1", threadTs: "1700000000.000100", latestTs: "1700000000.000100", failures: 0, markedBy: ownerId, marks: ["C1:1700000000.000100:capture"], startedAt: 1_700_000_050_000, source: "https://example.slack.com/archives/C1/p1700000000000100", shared: [route] };
@@ -1045,27 +1045,6 @@ describe("a saved thread the hub follows through the router", () => {
     expect([reply, newer, oldestNewer, evicted, root]).toEqual(["duplicate", "accepted", "duplicate", "accepted", "accepted"]);
   });
 
-  test("a stopped follow the own app saved last restores no mark with the hub's own clock", async () => {
-    const statePath = join(temp.make("state-"), "slack-trigger.json");
-    const { admit, slack } = await rig(replies(), { statePath });
-    await admit(reaction(ownerId, "brain", "1700000000.000100"));
-    const ownApp: TriggerDeps = {
-      owner: { ...owner, slackUserId: ownerId }, paired: { team: "T0TEAM", user: ownerId, botId }, statePath, now: () => 1_700_002_000_000, log: () => {}, launch: async () => ({ failed: "no" }),
-      slack: slackApi(`xoxp-test-${ownerId.toLowerCase()}`, slack.base, async () => {}),
-      capture: async () => ({ path: "notes/checkout.md", title: "Checkout", url: "https://github.com/example/notes/blob/main/notes/checkout.md", updated: true }),
-    };
-    await handleTrigger({ kind: "capture", channel: "C1", ts: "1700000000.000100" }, ownApp);
-    const { saved: _, ...older } = JSON.parse(readFileSync(statePath, "utf8"));
-    writeFileSync(statePath, JSON.stringify(older));
-    await syncFollowed({ ...ownApp, owner: { ...owner, slackUserId: "U0LATER" } });
-
-    const back = await rig(replies(), { statePath });
-    back.later(1_000_000);
-    const marked = await back.admit({ ...reaction(ownerId, "brain", "1700000000.000100"), event_ts: "1700001000.000000" });
-
-    expect(marked).toBe("accepted");
-  });
-
   test("a stopped follow leaves the record of a mark it saved where it is", async () => {
     const statePath = join(temp.make("state-"), "slack-trigger.json");
     const { source, admit, later } = await rig(twoMarks(), { statePath });
@@ -1189,35 +1168,6 @@ describe("a saved thread the hub follows through the router", () => {
     expect(captured).toHaveLength(1 + follows);
   });
 
-  test("a follow the own app saved last is left to it: on reads nothing and takes no new mark on it, and the own app updates it again", async () => {
-    const statePath = join(temp.make("state-"), "slack-trigger.json");
-    const ownFollow = { channel: "C1", threadTs: "1700000000.000100", latestTs: "1700000000.000200", failures: 0, markedBy: ownerId, marks: ["C1:1700000000.000100:capture"], startedAt: 1_700_000_050_000, source: "https://example.slack.com/archives/C1/p1700000000000100" };
-    writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: { "C1:1700000000.000100": ownFollow } }));
-    const thread = [...replies(), { user: "U0OTHER", ts: "1700000060.000300", text: "fixed" }];
-    const gateway = startThreadGateway({ "C1:1700000000.000100": thread });
-    stops.push(gateway.stop);
-    const { source, admit, captured, written, mark, slack, later } = await rig(thread, { statePath, readThread: mcpThreads(gateway.open, ownerId) });
-    const ownSaves: string[] = [];
-    const ownApp: TriggerDeps = {
-      owner: { ...owner, slackUserId: ownerId }, statePath, now: () => 1_700_000_100_000 + 31 * 60_000, log: () => {}, launch: async () => ({ failed: "no" }),
-      slack: slackApi(`xoxp-test-${ownerId.toLowerCase()}`, slack.base, async () => {}),
-      capture: async (input) => (ownSaves.push(input.source), { path: "notes/checkout.md", title: "Checkout", url: "https://github.com/example/notes/blob/main/notes/checkout.md", updated: true }),
-    };
-
-    await source.sync();
-    later(31 * 60_000);
-    await source.sync();
-    const copy = await admit({ ...reaction(ownerId, "brain", "1700000000.000100"), event_ts: "1700000040.000100" });
-    await mark("reactions.remove", "1700000000.000100", "brain");
-    await mark("reactions.add", "1700000000.000100", "brain");
-    const fresh = await admit({ ...reaction(ownerId, "brain", "1700000000.000100"), event_ts: "1700001950.000100" });
-    await source.sync();
-    await syncFollowed(ownApp);
-
-    expect([copy, fresh]).toEqual(["duplicate", "duplicate"]);
-    expect([captured.length, gateway.reads.length, written.length, ownSaves.length]).toEqual([0, 0, 0, 1]);
-  });
-
   test("makes no Wispr look on a thread 31 days after its mark", async () => {
     const statePath = join(temp.make("state-"), "slack-trigger.json");
     const followed = { channel: "C1", threadTs: "1700000000.000100", latestTs: "1700000000.000200", failures: 0, markedBy: ownerId, markedTeam: "T0TEAM", source: "https://example.slack.com/archives/C1/p1700000000000100", capturedHash: "a".repeat(64), startedAt: 1_700_000_100_000 - 32 * day, wisprLookAt: 1_700_000_000_000 };
@@ -1305,52 +1255,6 @@ describe("a saved thread the hub follows through the router", () => {
     expect(logged.filter((line) => line.endsWith("stopped following the saved thread"))).toEqual(["C1:1700000000.000100: stopped following the saved thread"]);
   });
 
-  test("a follow the own app updated while the hub was rolled back is left to it: on reads nothing, and the own app updates it again after a switch back", async () => {
-    const thread = replies();
-    const routed = await rig(thread);
-    await routed.admit(reaction(ownerId, "brain", "1700000000.000100"));
-    const ownSaves: string[] = [];
-    const ownAt = (now: number): TriggerDeps => ({
-      owner: { ...owner, slackUserId: ownerId }, statePath: routed.statePath, now: () => now, log: () => {}, launch: async () => ({ failed: "no" }),
-      slack: slackApi(`xoxp-test-${ownerId.toLowerCase()}`, routed.slack.base, async () => {}),
-      capture: async (input) => (ownSaves.push(input.source), { path: "notes/checkout.md", title: "Checkout", url: "https://github.com/example/notes/blob/main/notes/checkout.md", updated: true }),
-    });
-    thread.push({ user: "U0OTHER", ts: "1700000050.000300", text: "fixed" });
-    await syncFollowed(ownAt(1_700_000_100_000 + 31 * 60_000));
-    const back = await rig(thread, { statePath: routed.statePath });
-    back.later(62 * 60_000);
-    await back.source.sync();
-    back.later(31 * 60_000);
-    await back.source.sync();
-    thread.push({ user: "U0OTHER", ts: "1700005000.000400", text: "and again" });
-
-    await syncFollowed(ownAt(1_700_005_000_000 + 31 * 60_000));
-
-    expect([ownSaves.length, back.reads.count(), back.captured.length]).toEqual([2, 0, 0]);
-  });
-
-  test("a follow the own app updated while the hub was rolled back still stops when the hub pairs in another workspace", async () => {
-    const thread = replies();
-    const saved = await rig(thread);
-    await saved.admit(reaction(ownerId, "brain", "1700000000.000100"));
-    thread.push({ user: "U0OTHER", ts: "1700000050.000300", text: "fixed" });
-    const ownSaves: string[] = [];
-    saved.slack.failing.set("chat.getPermalink", "fatal_error");
-    const ownApp: TriggerDeps = {
-      owner: { ...owner, slackUserId: ownerId }, statePath: saved.statePath, now: () => 1_700_000_100_000 + 31 * 60_000, log: () => {}, launch: async () => ({ failed: "no" }),
-      slack: slackApi(`xoxp-test-${ownerId.toLowerCase()}`, saved.slack.base, async () => {}),
-      capture: async (input) => (ownSaves.push(input.source), { path: "notes/checkout.md", title: "Checkout", url: "https://github.com/example/notes/blob/main/notes/checkout.md", updated: true }),
-    };
-    await syncFollowed(ownApp);
-    saved.slack.failing.delete("chat.getPermalink");
-    const elsewhere = await rig(thread, { team: "T0ELSEWHERE", statePath: saved.statePath });
-
-    await elsewhere.source.sync();
-
-    expect([ownSaves, elsewhere.reads.count()]).toEqual([saved.captured, 0]);
-    expect(elsewhere.logged.at(-1)).toEndWith("stopped following the saved thread: the hub paired with another Slack person since");
-  });
-
   test("an update keeps the link that named the note when Slack gives no link to the thread", async () => {
     const thread = replies();
     const { source, admit, slack, captured, later } = await rig(thread);
@@ -1426,27 +1330,16 @@ describe("a retry of shared work", () => {
     expect([launched().length, new Set(launched().map((launch) => launch.commandId)).size, pending()]).toEqual([2, 1, []]);
   });
 
-  test.each([
-    ["T3 refused it, so a mark delivered again starts it", "refuses first" as const, "accepted" as const, 2],
-    ["T3 may have it, so a mark delivered again starts nothing", "loses first answer" as const, "duplicate" as const, 1],
-  ])("starts nothing on a retry once Slack shows the owner's own :eyes:, still saves a capture there, and when %s", async (_, t3Fault, againAs, launches) => {
+  test("a retry starts the work while Slack shows an :eyes: the owner put on the message", async () => {
     const marked = thread();
-    const { admit, source, launched, logged, later, captured } = await rig(marked, { t3: t3Fault });
+    const { admit, source, launched, later } = await rig(marked, { t3: "refuses first" });
     await admit(reaction(ownerId, "t3code", "300.1"));
-    marked[0]!.reactions = [{ name: "t3code", users: [ownerId] }, { name: "eyes", users: [ownerId] }, { name: "brain", users: [ownerId] }];
+    marked[0]!.reactions = [{ name: "t3code", users: [ownerId] }, { name: "eyes", users: [ownerId] }];
     later(60_000);
-    await source.retry();
-    const retried = launched().length;
-    const saving = await admit(reaction(ownerId, "brain", "300.1"));
-    marked[0]!.reactions = [{ name: "t3code", users: [ownerId] }];
-    later(60_000);
-    await source.retry();
-    const unmarked = launched().length;
 
-    const again = await admit(reaction(ownerId, "t3code", "300.1"));
+    await source.retry();
 
-    expect([retried, unmarked, again, saving, captured.length, launched().length]).toEqual([1, 1, againAs, "accepted", 1, launches]);
-    expect(logged).toContain("C1:300.1:message: Slack shows the owner's :eyes: from an earlier start there");
+    expect(launched()).toHaveLength(2);
   });
 
   test("whose answer from T3 was lost replays nothing once the mention is edited during the retry, and stays done after its day, so a new mark starts no second thread", async () => {
@@ -1887,23 +1780,12 @@ describe("a retry of shared work", () => {
     expect(launched().map((launch) => launch.title)).toEqual(["Slack: add a retry to checkout", "Slack: add a retry to checkout"]);
   });
 
-  test("leaves work the hub's own app queued alone", async () => {
-    const reported = (): Message[] => [{ user: "U0OTHER", ts: "300.2", text: "checkout fails", reactions: [{ name: "t3code", users: [ownerId] }] }];
-    const { source, launched, later } = await rig(reported(), { t3: "refuses first" });
-    await handleTrigger({ kind: "reaction", channel: "C1", ts: "300.2" }, source.trigger);
-
-    later(60_000);
-    await source.retry();
-
-    expect(launched()).toHaveLength(1);
-  });
-
-  test("gives up after a day, even when only the hub's own app is left to retry it", async () => {
+  test("gives up after a day without a confirmed start", async () => {
     const { admit, source, pending, logged, later } = await rig(thread(), { t3: "refuses first" });
     await admit(reaction(ownerId, "t3code", "300.1"));
 
     later(day + 60_000);
-    await retryPending({ ...source.trigger, paired: undefined });
+    await source.retry();
 
     expect(pending()).toEqual([]);
     expect(logged.at(-1)).toEndWith("gave up after a day without a confirmed start");
@@ -1943,141 +1825,5 @@ describe("a retry of shared work", () => {
     await after.source.retry();
 
     expect([after.launched(), after.pending()]).toEqual([[], []]);
-  });
-});
-
-describe("the shared source in shadow", () => {
-  const thread = (): Message[] => [
-    { user: "U0OTHER", ts: "400.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [ownerId] }, { name: "brain", users: [ownerId] }] },
-    { user: "U0OTHER", ts: "400.2", text: "the logs are empty", reactions: [{ name: "t3code", users: ["U0OTHER"] }] },
-    { user: ownerId, ts: "400.3", text: `<@${botId}> look at the logs` },
-  ];
-  async function shadowRig(settings = owner, captures = true) {
-    const slack = startSlackStub(thread(), ownerId, undefined, "xoxp-test-u0owner");
-    stops.push(slack.stop);
-    const logged: string[] = [];
-    const dir = temp.make("state-");
-    const statePath = join(dir, "slack-shadow.json");
-    let now = 1_700_000_100_000;
-    const source = await shadowSource({ owner: settings, botId, statePath, captures, now: () => now, log: (line) => logged.push(line), slack: slackApi("xoxp-test-u0owner", slack.base, async () => {}) });
-    const admit = async (event: Record<string, unknown>) => (await source.admit(event)).outcome;
-    return { slack, source, admit, logged, dir, statePath, later: (ms: number) => void (now += ms) };
-  }
-
-  test("logs what it would start once per mark, and what it would not, and sends Slack no write", async () => {
-    const { slack, admit, logged, dir } = await shadowRig();
-
-    const outcomes = [];
-    for (const event of [reaction(ownerId, "t3code", "400.1"), reaction(ownerId, "t3code", "400.1"), mention(ownerId, "400.3"), reaction(ownerId, "t3code", "400.2"), reaction(ownerId, "brain", "400.1")]) outcomes.push(await admit(event));
-
-    expect(outcomes).toEqual(["accepted", "duplicate", "accepted", "rejected", "accepted"]);
-    expect(logged).toEqual([
-      "C1:400.1:reaction: would start a thread to find the cause",
-      "C1:400.3:message: would start a thread with this task",
-      "C1:400.2: would start nothing: Slack does not show the owner's :t3code: there",
-      "C1:400.1:capture: would start a capture",
-    ]);
-    expect(readdirSync(dir)).toEqual(["slack-shadow.json"]);
-    expect(slack.notReads()).toEqual([]);
-  });
-
-  test("logs a capture the own app already finished as one it would not start, so the dry run accounts for it", async () => {
-    const { slack, source, logged } = await shadowRig();
-    await slackApi("xoxp-test-u0owner", slack.base, async () => {})("reactions.remove", { channel: "C1", timestamp: "400.1", name: "brain" });
-
-    expect(await source.admit(reaction(ownerId, "brain", "400.1"))).toEqual({ outcome: "rejected" });
-    expect(logged).toEqual(["C1:400.1: would start nothing: Slack does not show the owner's :brain: there"]);
-  });
-
-  test("logs each delivery once, so a redelivered capture the own app finished since is not counted again", async () => {
-    const { slack, admit, logged } = await shadowRig();
-    const first = await admit(reaction(ownerId, "brain", "400.1"));
-    await slackApi("xoxp-test-u0owner", slack.base, async () => {})("reactions.remove", { channel: "C1", timestamp: "400.1", name: "brain" });
-
-    const replays = [await admit(reaction(ownerId, "brain", "400.1")), await admit(reaction(ownerId, "brain", "400.1"))];
-    const fresh = await admit({ ...reaction(ownerId, "brain", "400.1"), event_ts: "1700000090.2" });
-
-    expect([first, ...replays, fresh]).toEqual(["accepted", "duplicate", "duplicate", "rejected"]);
-    expect(logged).toEqual(["C1:400.1:capture: would start a capture", "C1:400.1: would start nothing: Slack does not show the owner's :brain: there"]);
-  });
-
-  test("logs a delivery it could not record once storage recovers", async () => {
-    const { admit, logged, statePath } = await shadowRig();
-    mkdirSync(join(statePath, "in-the-way"), { recursive: true });
-    const failed = await admit(reaction(ownerId, "t3code", "400.1")).catch((error: Error) => error.message);
-    rmSync(statePath, { recursive: true });
-
-    const replay = await admit(reaction(ownerId, "t3code", "400.1"));
-
-    expect([typeof failed, replay]).toEqual(["string", "accepted"]);
-    expect(logged).toEqual(["C1:400.1:reaction: would start a thread to find the cause"]);
-  });
-
-  test("logs two copies of one delivery that arrive together once", async () => {
-    const { admit, logged } = await shadowRig();
-
-    const outcomes = await Promise.all([admit(reaction(ownerId, "t3code", "400.2")), admit(reaction(ownerId, "t3code", "400.2"))]);
-
-    expect(outcomes.toSorted()).toEqual(["duplicate", "rejected"]);
-    expect(logged).toEqual(["C1:400.2: would start nothing: Slack does not show the owner's :t3code: there"]);
-  });
-
-  test("ignores a delivery whose channel or times are too long to be Slack's, before any Slack call", async () => {
-    const { slack, admit } = await shadowRig();
-    const calls = slack.calls.length;
-
-    const outcomes = [
-      await admit({ ...reaction(ownerId, "t3code", "400.1"), event_ts: `1.${"0".repeat(5_000)}` }),
-      await admit({ ...reaction(ownerId, "t3code", `400.${"1".repeat(5_000)}`) }),
-      await admit({ ...reaction(ownerId, "t3code", "400.1"), item: { type: "message", channel: `C${"1".repeat(5_000)}`, ts: "400.1" } }),
-    ];
-
-    expect(outcomes).toEqual(["ignored", "ignored", "ignored"]);
-    expect(slack.calls.length).toBe(calls);
-  });
-
-  test("classifies the capture emoji as the live source does, with the context library on or off", async () => {
-    const both = { ...owner, captureEmoji: "t3code" };
-    const on = await shadowRig(both, true);
-    const off = await shadowRig(both, false);
-
-    const outcomes = [await on.admit(reaction(ownerId, "t3code", "400.1")), await off.admit(reaction(ownerId, "t3code", "400.1")), await off.admit(reaction(ownerId, "brain", "400.1"))];
-
-    expect(outcomes).toEqual(["accepted", "accepted", "ignored"]);
-    expect([...on.logged, ...off.logged]).toEqual(["C1:400.1:capture: would start a capture", "C1:400.1:reaction: would start a thread to find the cause"]);
-  });
-
-  test("answers a mark it saw before without a write, and logs it again once its record is older than 31 days", async () => {
-    const { admit, logged, statePath, later } = await shadowRig();
-    await admit(reaction(ownerId, "t3code", "400.1"));
-    utimesSync(statePath, 1_000, 1_000);
-    const again = await admit({ ...reaction(ownerId, "t3code", "400.1"), event_ts: "1700000090.2" });
-    const untouched = statSync(statePath).mtimeMs;
-
-    later(32 * day);
-    const later31 = await admit({ ...reaction(ownerId, "t3code", "400.1"), event_ts: "1700000090.3" });
-
-    expect([again, untouched, later31]).toEqual(["duplicate", 1_000_000, "accepted"]);
-    expect(logged).toHaveLength(2);
-  });
-});
-
-describe("a mark whose connection to the router ends while Slack checks it", () => {
-  test("in shadow, logs nothing and records nothing, so the hub that takes over logs it once", async () => {
-    const slack = startSlackStub([{ user: "U0OTHER", ts: "500.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [ownerId] }] }], ownerId, undefined, "xoxp-test-u0owner");
-    stops.push(slack.stop);
-    const logged: string[] = [];
-    const source = await shadowSource({ owner, botId, statePath: join(temp.make("state-"), "slack-shadow.json"), captures: false, now: () => 1_700_000_100_000, log: (line) => logged.push(line), slack: slackApi("xoxp-test-u0owner", slack.base, async () => {}) });
-    const ended = new AbortController();
-    const release = slack.stall("reactions.get");
-    const admitting = source.admit(reaction(ownerId, "t3code", "500.1"), ended.signal);
-    await slack.until(() => slack.method("reactions.get").length === 1);
-    ended.abort();
-    release();
-
-    await expect(admitting).rejects.toThrow();
-    expect(logged).toEqual([]);
-    expect(await source.admit(reaction(ownerId, "t3code", "500.1"))).toEqual({ outcome: "accepted" });
-    expect(logged).toEqual(["C1:500.1:reaction: would start a thread to find the cause"]);
   });
 });
