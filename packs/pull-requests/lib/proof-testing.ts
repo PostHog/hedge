@@ -86,7 +86,12 @@ case "$*" in
     echo '{}'; exit 0;;
   "api "*"/pulls/"[0-9]*)
     [ -f "${github}/next-head" ] && mv "${github}/next-head" "${github}/head"
-    [ -f "${github}/while-reading" ] && { mv "${github}/while-reading" "${github}/while-reading.sh"; sh "${github}/while-reading.sh"; }
+    if [ -f "${github}/while-reading" ]; then
+      mv "${github}/while-reading" "${github}/while-reading.sh"; sh "${github}/while-reading.sh"
+      [ -f "${github}/head" ] && read -r head < "${github}/head"
+      [ -f "${github}/base" ] && read -r base < "${github}/base"
+    fi
+    defaultbranch=main; [ -f "${github}/default-branch" ] && read -r defaultbranch < "${github}/default-branch"
     draft=false; [ -f "${github}/draft" ] && draft=true
     all="$*"; n=\${all##*/pulls/}; n=\${n%%[!0-9]*}
     [ -f "${github}/pull-error-$n" ] && { cat "${github}/pull-error-$n" >&2; exit 1; }
@@ -95,7 +100,7 @@ case "$*" in
     created=null; [ -f "${github}/created" ] && created=$(cat "${github}/created")
     headref=feature; [ -f "${github}/head-ref" ] && headref=$(cat "${github}/head-ref"); headrepo='{"full_name":"example/product"}'; [ -f "${github}/head-repo" ] && headrepo=$(cat "${github}/head-repo")
     labels='[]'; [ -f "${github}/labels-$n" ] && labels=$(cat "${github}/labels-$n")
-    printf '{"number":%s,"title":"Greet new members","body":%s,"draft":%s,"state":"%s","created_at":%s,"merged_at":%s,"labels":%s,"head":{"sha":"%s","ref":"%s","repo":%s},"base":{"ref":"%s","sha":%s,"repo":{"default_branch":"main"}}}\\n' "$n" "$body" "$draft" "$state" "$created" "$merged" "$labels" "$head" "$headref" "$headrepo" "$base" "$basesha"; exit 0;;
+    printf '{"number":%s,"title":"Greet new members","body":%s,"draft":%s,"state":"%s","created_at":%s,"merged_at":%s,"labels":%s,"head":{"sha":"%s","ref":"%s","repo":%s},"base":{"ref":"%s","sha":%s,"repo":{"default_branch":"%s"}}}\\n' "$n" "$body" "$draft" "$state" "$created" "$merged" "$labels" "$head" "$headref" "$headrepo" "$base" "$basesha" "$defaultbranch"; exit 0;;
   "api --paginate "*"/issues/"[0-9]*"/events "*)
     filter=; previous=
     for arg in "$@"; do [ "$previous" = "--jq" ] && filter=$arg; previous=$arg; done
@@ -109,6 +114,9 @@ case "$*" in
   "api "*"/rulesets/"*)
     all="$*"; id=\${all##*/rulesets/}
     cat "${github}/ruleset-$id" 2>/dev/null || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }; exit 0;;
+  "api rate_limit")
+    [ -f "${github}/rate-limit-error" ] && { cat "${github}/rate-limit-error" >&2; exit 1; }
+    cat "${github}/rate-limit" 2>/dev/null || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }; exit 0;;
   "api user")
     printf '{"login":"%s"}\\n' "$(cat "${github}/user" 2>/dev/null || echo the-user)"; exit 0;;
   "pr comment "*)
@@ -126,6 +134,7 @@ case "$*" in
     [ -f "${github}/app-error-$slug" ] && { cat "${github}/app-error-$slug" >&2; exit 1; }
     cat "${github}/app-$slug" 2>/dev/null || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }; exit 0;;
   "api "*"/statuses"*)
+    [ -f "${github}/statuses-error" ] && { cat "${github}/statuses-error" >&2; exit 1; }
     all="$*"; sha=\${all#*/commits/}; sha=\${sha%%/*}; filter=; previous=
     for arg in "$@"; do [ "$previous" = "--jq" ] && filter=$arg; previous=$arg; done
     file="${github}/statuses-$sha"; [ -f "$file" ] || file="${github}/statuses-any"
@@ -134,6 +143,7 @@ case "$*" in
   "api "*)
     all="$*"; sha=; case "$all" in */commits/*/*) sha=\${all#*/commits/}; sha=\${sha%%/*};; esac
     case "$*" in *"/check-runs"*) kind=check-runs;; *) kind=statuses;; esac
+    [ -f "${github}/$kind-error" ] && { cat "${github}/$kind-error" >&2; exit 1; }
     file="${github}/$kind-$sha"; [ -f "$file" ] || file="${github}/$kind-any"
     cat "$file" 2>/dev/null; exit 0;;
 esac
@@ -186,6 +196,13 @@ printf '{"number":42,"url":"https://github.com/example/product/pull/42","baseRef
   const githubComments = (number = 42) => readdirSync(github).filter((name) => /^comment-\d+$/.test(name)).sort()
     .map((name) => JSON.parse(readFileSync(join(github, name), "utf8")) as { body: string; issue_url: string })
     .filter((comment) => comment.issue_url.endsWith(`/issues/${number}`)).map((comment) => comment.body);
+  const rateLimit = (limit: { reset: number; remaining?: number } | { error: string }) => {
+    if ("error" in limit) return writeFileSync(join(github, "rate-limit-error"), limit.error);
+    const remaining = limit.remaining ?? 0;
+    const spent = { limit: 5000, used: 5000 - remaining, remaining, reset: limit.reset };
+    writeFileSync(join(github, "rate-limit"), JSON.stringify({ resources: { core: spent, graphql: { limit: 5000, used: 0, remaining: 5000, reset: limit.reset } }, rate: spent }));
+  };
+  const checksError = (kind: "check-runs" | "statuses", error: string) => writeFileSync(join(github, `${kind}-error`), error);
   const githubCalls = () => readFileSync(join(github, "calls"), "utf8").trim().split("\n");
   ci([{ name: "test", bucket: "pass" }]);
   mkdirSync(join(home, ".agents/guides"), { recursive: true });
@@ -259,7 +276,7 @@ printf '{"number":42,"url":"https://github.com/example/product/pull/42","baseRef
   const decide = (...args: string[]) => decideIn(repository, ...args);
   const pullRequest = join(home, ".local/state/hedge/proof/example/product/42");
   await seedRepository(repository);
-  return { home, repository, pullRequest, env, git, commit, advanceBase, hedge, hedgeIn, hedgeAs, ci, statuses, githubApp, required, pullRequestState, timeline, githubHead, githubCalls, githubBody, githubFault, githubComment, githubComments, reviewThreads, whileGithubReadsPull, clock, say, choose, chooseGap, reader, t3, panel, hub, pendingCards, decide, decideIn, startTimes };
+  return { home, repository, pullRequest, env, git, commit, advanceBase, hedge, hedgeIn, hedgeAs, ci, statuses, githubApp, required, pullRequestState, timeline, githubHead, githubCalls, rateLimit, checksError, githubBody, githubFault, githubComment, githubComments, reviewThreads, whileGithubReadsPull, clock, say, choose, chooseGap, reader, t3, panel, hub, pendingCards, decide, decideIn, startTimes };
 }
 
 export type Checkout = Awaited<ReturnType<typeof checkout>>;
