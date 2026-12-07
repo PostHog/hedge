@@ -92,7 +92,7 @@ export async function contextCommand(given: string[], deps: ContextDeps): Promis
   }
   if (mode === "catalog" && !rest.length) {
     const catalog = join(root, catalogName);
-    if (lstatSync(catalog, { throwIfNoEntry: false })?.isSymbolicLink()) return deps.print(`${catalog} is a symlink, so hedge context catalog wrote nothing. Stop and report it.`), 1;
+    if (lstatSync(catalog, { throwIfNoEntry: false })?.isSymbolicLink()) return deps.print(`${catalog} is a symlink. Remove it, then run hedge context catalog again.`), 1;
     writeFileSync(catalog, renderCatalog(docs()));
     deps.print(`Wrote ${catalog}.`);
     return 0;
