@@ -42,6 +42,20 @@ async function restarted(one: TestRouter, databaseUrl: string) {
 const allowPosts = (database: SQL) => database`UPDATE user_settings SET visible_replies = 1`;
 const quiet = { unfurl_links: "false", unfurl_media: "false", link_names: "false", parse: "none" };
 const actions = [{ action: "react", emoji: "eyes" }, { action: "unreact", emoji: "eyes" }, { action: "ephemeral", parts: [{ text: "hi" }] }, { action: "post", text: "hi" }];
+const threadLink = { url: "https://app.t3.codes/threads/env-1/thread-1", label: "Checkout | breaks" };
+const badPostLinks = [
+  null,
+  "https://app.t3.codes/threads/env-1/thread-1",
+  { url: threadLink.url },
+  { ...threadLink, extra: true },
+  { ...threadLink, url: "http://app.t3.codes/threads/env-1/thread-1" },
+  { ...threadLink, url: `https://${["name", "word"].join(":")}@app.t3.codes/threads/env-1/thread-1` },
+  { ...threadLink, url: "https://evil.example/threads/env-1/thread-1" },
+  { ...threadLink, url: `https://app.t3.codes/${"x".repeat(2_000)}` },
+  { ...threadLink, label: "" },
+  { ...threadLink, label: "\x07\n" },
+  { ...threadLink, label: "x".repeat(201) },
+];
 const slackWrites = (one: TestRouter) => one.slackApi.botCalls.filter((call) => call.method !== "auth.test");
 
 async function marked(one: TestRouter, hub: TestHub, event: { event_id: string } = reactionAdded(person.team, person.user)) {
@@ -176,7 +190,7 @@ describe("writes reach Slack only through a hub's own fresh mark", () => {
   test("a request id or event id out of shape closes the socket, and an action out of shape is answered invalid without a Slack call", async () => {
     const { one, hub } = await setup();
     const id = await marked(one, hub);
-    for (const action of [{ action: "react", emoji: "thumbsup" }, { action: "ephemeral", parts: [] }, { action: "ephemeral", parts: [{ text: "a", url: "https://github.com" }] }, { action: "post", text: " \n " }, { action: "post", text: "x".repeat(3_001) }, { action: "post", text: "&".repeat(601) }, { action: "shout" }]) expect(await write(hub, id, action)).toEqual({ ok: false, code: "invalid" });
+    for (const action of [{ action: "react", emoji: "thumbsup" }, { action: "ephemeral", parts: [] }, { action: "ephemeral", parts: [{ text: "a", url: "https://github.com" }] }, { action: "post", text: " \n " }, { action: "post", text: "x".repeat(3_001) }, { action: "post", text: "&".repeat(601) }, ...badPostLinks.map((link) => ({ action: "post", text: "hi", link })), { action: "shout" }]) expect(await write(hub, id, action)).toEqual({ ok: false, code: "invalid" });
     hub.send({ type: "write", requestId: "bad id", id, action: "react", emoji: "eyes" });
     expect((await hub.closed).code).toBe(1008);
     expect(slackWrites(one)).toEqual([]);
@@ -383,9 +397,37 @@ describe("visible thread replies", () => {
     const { blocks, ...args } = one.slackApi.callsOf("chat.postMessage")[0]?.args ?? {};
     expect(args).toEqual({ channel: "C0000000001", thread_ts: "1700000000.000300", reply_broadcast: "false", ...quiet, text: `done &lt;!here&gt; &amp; @here #general shipped\nSent via Hedge for <@${person.user}>` });
     expect(JSON.parse(blocks ?? "[]")).toEqual([
-      { type: "section", text: { type: "mrkdwn", text: "done &lt;!here&gt; &amp; @here #general shipped", verbatim: true } },
+      { type: "section", expand: true, text: { type: "mrkdwn", text: "done &lt;!here&gt; &amp; @here #general shipped", verbatim: true } },
       { type: "context", elements: [{ type: "mrkdwn", text: `Sent via Hedge for <@${person.user}>`, verbatim: true }] },
     ]);
+  });
+
+  test("a post mentions the people it names by their Slack member ID, at most 5 of them, and keeps every other Slack syntax as plain text", async () => {
+    const { one, hub, database } = await setup({ allowVisibleReplies: true });
+    await allowPosts(database);
+    const id = await marked(one, hub, appMention(person.team, person.user));
+    const escapedOnes = "<@U0123456789|fake> <!channel> <!here> <!everyone> <!subteam^S0123456789> <!date^1700000000^{date}|today> <#C0123456789> <https://evil.example|link> <mailto:someone> <@u0123456789> <@U12> <@U0123456789ABCDEFG> &lt;@U0123456789&gt;";
+    const many = ["U0000000011", "U0000000012", "W0000000013", "U0000000014", "U0000000015", "U0000000016"].map((user) => `<@${user}>`).join(" ");
+    expect(await write(hub, id, { action: "post", text: `<@U0123456789> and <@W0123456789> ${escapedOnes}` })).toEqual({ ok: true });
+    expect(await write(hub, id, { action: "post", text: `${many} <@U0000000011>` })).toEqual({ ok: true });
+    const sections = one.slackApi.callsOf("chat.postMessage").map((call) => JSON.parse(call.args.blocks ?? "[]")[0].text.text);
+    expect(sections).toEqual([
+      "<@U0123456789> and <@W0123456789> &lt;@U0123456789|fake&gt; &lt;!channel&gt; &lt;!here&gt; &lt;!everyone&gt; &lt;!subteam^S0123456789&gt; &lt;!date^1700000000^{date}|today&gt; &lt;#C0123456789&gt; &lt;https://evil.example|link&gt; &lt;mailto:someone&gt; &lt;@u0123456789&gt; &lt;@U12&gt; &lt;@U0123456789ABCDEFG&gt; &amp;lt;@U0123456789&amp;gt;",
+      "<@U0000000011> <@U0000000012> <@W0000000013> <@U0000000014> <@U0000000015> &lt;@U0000000016&gt; <@U0000000011>",
+    ]);
+  });
+
+  test("a post with a link to its T3 thread names it after the owner, in the text and the context block, and a link the router does not allow is invalid", async () => {
+    const { one, hub, database } = await setup({ allowVisibleReplies: true });
+    await allowPosts(database);
+    const id = await marked(one, hub, appMention(person.team, person.user));
+    expect(await write(hub, id, { action: "post", text: "done", link: threadLink })).toEqual({ ok: true });
+    for (const link of badPostLinks) expect(await write(hub, id, { action: "post", text: "done", link })).toEqual({ ok: false, code: "invalid" });
+    const footer = `Sent via Hedge for <@${person.user}> · <https://app.t3.codes/threads/env-1/thread-1|Checkout ¦ breaks>`;
+    const [post, ...more] = one.slackApi.callsOf("chat.postMessage");
+    expect(more).toEqual([]);
+    expect(post?.args.text).toBe(`done\n${footer}`);
+    expect(JSON.parse(post?.args.blocks ?? "[]")[1]).toEqual({ type: "context", elements: [{ type: "mrkdwn", text: footer, verbatim: true }] });
   });
 
   test("a post into a thread reply goes to its parent thread", async () => {

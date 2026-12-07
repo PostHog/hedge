@@ -4,11 +4,15 @@ export const ephemeralLengthLimit = 2_000;
 export const ephemeralByteLimit = 3_900;
 export const postLengthLimit = 3_000;
 export const linkLabelLimit = 200;
+export const postLinkLengthLimit = 2_000;
+export const postMentionLimit = 5;
 
-export type EphemeralPart = { text: string } | { url: string; label: string };
+export type PostLink = { url: string; label: string };
+export type EphemeralPart = { text: string } | PostLink;
 
 const controlCharacters = /[\x00-\x1f\x7f]/g;
 const unsafeInLink = /[\x00-\x1f\x7f<>|\s]/;
+const escapedUserMention = /&lt;@([UW][A-Z0-9]{8,15})&gt;/g;
 const dnsLabel = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
 const dnsName = new RegExp(`^(?:${dnsLabel}\\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$`);
 
@@ -40,7 +44,20 @@ export function renderEphemeral(parts: readonly EphemeralPart[], hosts: readonly
   return rendered.length > 0 && rendered.length <= ephemeralLengthLimit && Buffer.byteLength(rendered) <= ephemeralByteLimit ? rendered : undefined;
 }
 
+export function renderPostLink({ url, label }: PostLink, hosts: readonly string[]) {
+  const rendered = slackLink(url, label, hosts);
+  return rendered !== undefined && rendered.length <= postLinkLengthLimit ? rendered : undefined;
+}
+
+function withUserMentions(escaped: string) {
+  const mentioned = new Set<string>();
+  return escaped.replace(escapedUserMention, (kept, user: string) => {
+    if (mentioned.size < postMentionLimit) mentioned.add(user);
+    return mentioned.has(user) ? `<@${user}>` : kept;
+  });
+}
+
 export function renderPost(text: string) {
-  const rendered = slackText(text);
+  const rendered = withUserMentions(slackText(text));
   return text.trim().length > 0 && rendered.length <= postLengthLimit ? rendered : undefined;
 }

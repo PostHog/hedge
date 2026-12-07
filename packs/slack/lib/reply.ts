@@ -1,11 +1,11 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { join } from "node:path";
-import { postLengthLimit, renderPost } from "../../../slack-router/slack-text.ts";
+import { defaultLinkHosts, linkLabelLimit, postLengthLimit, renderPost, renderPostLink, type PostLink } from "../../../slack-router/slack-text.ts";
 import { markLifetimeMs } from "../../../slack-router/store.ts";
 import { secretKinds } from "../../base/hooks/secret-guard.ts";
 import type { Mark } from "./marker.ts";
 
-export type ReplyToken = { eventId: string; team: string; user: string; expiresAt: number };
+export type ReplyToken = { eventId: string; team: string; user: string; expiresAt: number; threadUrl?: string; threadTitle?: string };
 export type ReplyTokens = Record<string, ReplyToken>;
 export type ReplyGrant = { token: string; expiresAt: number };
 export type Owned = { team: string; user: string };
@@ -15,9 +15,12 @@ export const replySocketName = "reply.sock";
 export const replyBodyLimit = 16 * 1024;
 export const replyWaitMs = 20_000;
 export const unknownOutcome = "outcome unknown — check the Slack thread before posting again";
+export const untitledThread = "Open thread";
 
 const tokenPattern = /^[0-9a-f]{64}$/;
 const controlCharacters = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/;
+const allControlCharacters = /[\x00-\x1f\x7f]/g;
+const loneHighSurrogate = /[\uD800-\uDBFF]$/;
 
 export const isReplyToken = (value: unknown): value is string => typeof value === "string" && tokenPattern.test(value);
 export const newReplyToken = () => randomBytes(32).toString("hex");
@@ -28,7 +31,23 @@ const isText = (value: unknown): value is string => typeof value === "string" &&
 
 function tokenOf(value: unknown): ReplyToken | undefined {
   if (!isRecord(value) || !isText(value.eventId) || !isText(value.team) || !isText(value.user) || typeof value.expiresAt !== "number" || !Number.isFinite(value.expiresAt)) return undefined;
-  return { eventId: value.eventId, team: value.team, user: value.user, expiresAt: value.expiresAt };
+  return {
+    eventId: value.eventId, team: value.team, user: value.user, expiresAt: value.expiresAt,
+    ...(isText(value.threadUrl) ? { threadUrl: value.threadUrl } : {}),
+    ...(isText(value.threadTitle) ? { threadTitle: value.threadTitle } : {}),
+  };
+}
+
+function linkLabel(title: string | undefined) {
+  const plain = (title ?? "").replace(allControlCharacters, " ").trim();
+  if (!plain) return untitledThread;
+  return plain.length <= linkLabelLimit ? plain : `${plain.slice(0, linkLabelLimit - 1).replace(loneHighSurrogate, "")}…`;
+}
+
+export function threadLink({ threadUrl, threadTitle }: ReplyToken): PostLink | undefined {
+  if (!threadUrl) return undefined;
+  const link = { url: threadUrl, label: linkLabel(threadTitle) };
+  return renderPostLink(link, defaultLinkHosts) ? link : undefined;
 }
 
 export function readTokens(value: unknown): ReplyTokens | undefined {

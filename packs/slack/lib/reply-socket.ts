@@ -1,7 +1,7 @@
 import { chmodSync, lstatSync, mkdirSync, unlinkSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import type { WriteErrorCode, Written } from "../../../slack-router/wire.ts";
-import { boundedText, holdsToken, isReplyToken, replyBodyLimit, replyProblem, replySocketPath, tokenEntry, type Owned, type SecretScan } from "./reply.ts";
+import { boundedText, holdsToken, isReplyToken, replyBodyLimit, replyProblem, replySocketPath, threadLink, tokenEntry, type Owned, type SecretScan } from "./reply.ts";
 import type { RouterWrite } from "./router-source.ts";
 import { replyTokensOf } from "./trigger.ts";
 
@@ -105,7 +105,8 @@ async function posted({ token, text }: Asked, ended: AbortSignal, deps: ReplySer
   if (!deps.link.takesWrites()) return noWrites;
   if (!deps.link.visibleReplies()) return refused("denied", "visible replies are off for you");
   if (ended.aborted || stopping()) return refused("unavailable", "the request ended before Hedge sent it");
-  return (await deps.link.write(entry.eventId, { action: "post", text })) ?? noWrites;
+  const link = threadLink(entry);
+  return (await deps.link.write(entry.eventId, { action: "post", text, ...(link ? { link } : {}) })) ?? noWrites;
 }
 
 export async function serveReplies(deps: ReplyServerDeps): Promise<ReplyServer> {
