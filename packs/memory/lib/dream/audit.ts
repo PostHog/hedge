@@ -153,12 +153,12 @@ async function linesAdded(git: (...args: string[]) => Promise<Result>, note: Pen
 }
 
 async function syncWindows(git: (...args: string[]) => Promise<Result>, head: string) {
-  const log = await read(git, "log", "--format=%H%x1f%aI%x1f%s", "-E", "--grep=^memory: ", head);
+  const log = await read(git, "log", "--topo-order", "--reverse", "--format=%H%x1f%aI%x1f%s", "-E", "--grep=^memory: ", head);
   const syncs = log.split("\n").flatMap((line) => {
     const [commit = "", at = "", subject = ""] = line.split("\x1f");
     const machine = /^memory: (\S+)$/.exec(subject)?.[1];
     return machine ? [{ commit, machine: shortName(machine), at: Date.parse(at) }] : [];
-  }).sort((a, b) => a.at - b.at);
+  });
   const previous = new Map<string, number>();
   const windows = new Map<string, SyncWindow>();
   for (const sync of syncs) {

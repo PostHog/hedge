@@ -272,6 +272,7 @@ test("audit takes the writer only from a session on the syncing machine that ran
   writeHome(state, {
     "2026-11-04/digests/s-old.json": JSON.stringify(digest({ machine: "devbox-3", session: "s-old", startedAt: "2026-11-04T13:00:00Z", endedAt: "2026-11-04T13:30:00Z", memoryWrites: ["tech/late.md", "tech/stale.md"], entries: [{ at: "2026-11-04T13:00:00Z", role: "user", text: "An older task." }] })),
     "2026-11-05/digests/s-away.json": JSON.stringify(digest({ machine: "devbox-4", session: "s-away", startedAt: "2026-11-04T15:10:00Z", endedAt: "2026-11-04T15:20:00Z", memoryWrites: ["tech/late.md"], entries: [{ at: "2026-11-04T15:10:00Z", role: "user", text: "Another machine's task." }] })),
+    "2026-11-05/digests/s-gap.json": JSON.stringify(digest({ machine: "devbox-3", session: "s-gap", startedAt: "2026-11-04T16:30:00Z", endedAt: "2026-11-04T16:50:00Z", memoryWrites: ["tech/tied.md"], entries: [{ at: "2026-11-04T16:30:00Z", role: "user", text: "Before the tied syncs." }] })),
     "2026-11-05/digests/s-now.json": JSON.stringify(digest({ machine: "devbox-3.lan", session: "s-now", startedAt: "2026-11-04T15:00:00Z", endedAt: "2026-11-04T15:30:00Z", entries: [{ at: "2026-11-04T15:00:00Z", role: "user", text: "Note the late trap." }] })),
   });
   commitAt(writer, "2026-11-04T14:00:00Z", "memory: devbox-3", { "README.md": "# Notes, from devbox-3\n" });
@@ -281,11 +282,14 @@ test("audit takes the writer only from a session on the syncing machine that ran
     "memory/tech/late.md": note("late", { originSessionId: "s-now" }, "The late trap."),
     "memory/tech/stale.md": note("stale", { originSessionId: "s-old" }, "A stale origin."),
   });
+  commitAt(writer, "2026-11-04T17:00:00Z", "memory: devbox-3", { "README.md": "# Notes, from devbox-3 again\n" });
+  commitAt(writer, "2026-11-04T17:00:00Z", "memory: devbox-3", { "memory/tech/tied.md": note("tied", {}, "A line from the tied sync.") });
   const { asked, check } = checker();
 
   expect(await dreamCommand(["audit"], quietIo(home, { git: realGit, checker: () => check }).io)).toBe(0);
 
   expect(asked.find((input) => input.startsWith("Memory: tech/late.md\n"))).toContain("[user] Note the late trap.");
+  expect(named(asked)).not.toContain("tech/tied.md");
   expect(named(asked)).not.toContain("tech/stale.md");
   expect(asked.join("\n")).not.toContain("An older task.");
   expect(asked.join("\n")).not.toContain("Another machine's task.");
