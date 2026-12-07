@@ -7,6 +7,7 @@ import type { BotReaction, FrameSocket, WriteAction, WriteFrame, Written } from 
 
 export const writeBudgetMs = 12_000;
 export const writeLimits = { perSocket: 5, app: 20, perPersonPerMinute: 20, feedbackPerMark: 10, postsPerMark: 5 };
+export const growYourOwn = ". Grow your own <https://posthog.github.io/hedge/|Hedge>.";
 export const inviteHint = "\n_Invite Hedge to that channel for in-channel feedback._";
 export const unknownDelivery: Failure = { ok: false, code: "unavailable", unknown: true, message: "Slack did not answer cleanly; check the thread before posting again" };
 
@@ -141,7 +142,7 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     if (typeof thread !== "string") return thread;
     const mark = await within(signal, store.answered(store.writeMark(writer, writer.generation, id)));
     if (!mark?.visibleReplies || !live(mark)) return denied;
-    const footer = `Sent from <@${writer.user}>'s Hedge${link ? ` · ${link}` : ""}`;
+    const footer = `Sent from <@${writer.user}>'s Hedge${link ? ` · ${link}` : ""}${growYourOwn}`;
     const blocks = [
       { type: "section", expand: true, text: { type: "mrkdwn", text, verbatim: true } },
       { type: "context", elements: [{ type: "mrkdwn", text: footer, verbatim: true }] },

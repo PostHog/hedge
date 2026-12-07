@@ -577,7 +577,8 @@ The reply shows in full, without "Show more". A mention of a person by Slack
 member ID, such as `<@U0123456789>`, notifies that person, for at most 5
 people in each reply. Every other Slack syntax, such as `<!here>`, a channel,
 or a link, shows as plain text. Below the reply, the line "Sent from <you>'s
-Hedge" mentions you and links the T3 thread. The link uses the thread's first
+Hedge" mentions you, links the T3 thread, and links the Hedge site so others
+can get started. The link uses the thread's first
 title until T3 gives the thread its own. Only the trigger adds this link,
 never the reply. A thread without an `app.t3.codes` link gets no link.
 
