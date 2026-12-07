@@ -118,10 +118,11 @@ test("a nightly job fetches GitHub over https with the gh token, ahead of a glob
   writeFileSync(job, `import { promptlessGitEnv } from ${JSON.stringify(join(import.meta.dir, "../../src/repo-env.ts"))};
 const git = (args: string[], stdin = "") => Bun.spawnSync(["git", ...args], { env: promptlessGitEnv() as Record<string, string>, stdin: Buffer.from(stdin) }).stdout.toString().trim();
 console.log(JSON.stringify([git(["ls-remote", "--get-url", "https://github.com/o/r.git"]), git(["ls-remote", "--get-url", "git@github.com:o/r.git"]), git(["config", "merge.verifySignatures"]), git(["credential", "fill"], "protocol=https\\nhost=github.com\\n\\n").split("\\n").at(-1)]));`);
-  const saved = { HOME: process.env.HOME, PATH: process.env.PATH, GIT_CONFIG_SYSTEM: process.env.GIT_CONFIG_SYSTEM, GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME };
+  const saved = { HOME: process.env.HOME, PATH: process.env.PATH, GIT_CONFIG_SYSTEM: process.env.GIT_CONFIG_SYSTEM, GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME, GIT_CONFIG_NOSYSTEM: process.env.GIT_CONFIG_NOSYSTEM };
   Object.assign(process.env, { HOME: box.home, PATH: `${bin}:${process.env.PATH}`, GIT_CONFIG_SYSTEM: join(box.home, "system.gitconfig") });
   delete process.env.GIT_CONFIG_GLOBAL;
   delete process.env.XDG_CONFIG_HOME;
+  delete process.env.GIT_CONFIG_NOSYSTEM;
   const out = join(box.home, "out.json");
   try {
     expect(await nightlyCommand(["github", "--", "sh", "-c", '"$0" "$1" > "$2"', process.execPath, job, out], { home: box.home, engineRoot: undefined, now: () => new Date("2026-11-10T00:17:00Z") })).toBe(0);
