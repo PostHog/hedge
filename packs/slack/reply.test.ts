@@ -437,6 +437,7 @@ describe("hedge slack-reply", () => {
     ["more than 3,000 escaped characters", "<".repeat(751), undefined, "Hedge did not post the reply: it is empty, or longer than 3000 characters once Slack's &, < and > are escaped."],
     ["a secret", `use ${slackShaped} for now`, undefined, "Hedge did not post the reply: it looks like it holds a Slack token."],
     ["its own token", `hedge slack-reply --token ${"f".repeat(64)}`, undefined, "Hedge did not post the reply: it holds the reply token."],
+    ["its own token in capitals", `token ${"F".repeat(64)}`, undefined, "Hedge did not post the reply: it holds the reply token."],
     ["text whose secret check fails", "all fine", () => { throw new Error("broken"); }, "Hedge did not post the reply: Hedge could not check it for secrets."],
   ])("refuses standard input with %s before it reaches a hub that listens, and prints neither the token nor the text", async (_, text, scan, said) => {
     const rig = await socketRig();

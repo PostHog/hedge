@@ -103,7 +103,7 @@ export async function sharedLink(deps: SharedLinkDeps) {
   const done = followRouter({ pairing: { ...pairing, credential }, admit, claims: mode === "on", ...(mode === "on" ? { link } : {}), renew, log, now: trigger.now, every: deps.every, sleep: deps.sleep ?? Bun.sleep, stop: deps.stop })
     .then(() => {})
     .catch((error: Error) => log(`shared Slack app: stopped: ${error.message}`))
-    .finally(() => ((serving = false), replies?.stop()));
+    .finally(() => replies?.stop());
   return {
     changed,
     minute(count: number) {
