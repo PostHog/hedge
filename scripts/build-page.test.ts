@@ -75,7 +75,7 @@ function localTargets(path: string, html: string) {
 
 describe("the site build", () => {
   test("writes one page for the landing, one for the start route, one for the packs, one for every pack, one for the lessons, and one for every lesson", () => {
-    expect(pagesOf(files).map(([path]) => path)).toEqual(["index.html", "start/index.html", "packs/index.html", ...data.packs.map((pack) => `packs/${pack.name}/index.html`), "learn/index.html", "learn/tour/index.html"]);
+    expect(pagesOf(files).map(([path]) => path)).toEqual(["index.html", "start/index.html", "packs/index.html", ...data.packs.map((pack) => `packs/${pack.name}/index.html`), "extend/index.html", "learn/index.html", "learn/tour/index.html"]);
     expect(data.packs.map((pack) => pack.name)).toEqual(["base", "pull-requests", "orchestration", "communication", "guards", "memory", "slack", "incident-io", "mcp-gateway", "security", "hub", "coder"]);
   });
 
@@ -577,6 +577,70 @@ describe("the site build", () => {
     const description = readFileSync(join(root, "docs", "hedge.svg"), "utf8").match(/<desc[^>]*>([^<]+)<\/desc>/)![1]!;
     expect(description.length).toBeGreaterThan(40);
     expect(readFileSync(join(root, "README.md"), "utf8")).toContain(`alt="${description}"`);
+  });
+
+  test("every page's top bar names Learn, Packs, Extend, GitHub, and Get started in that order, and marks only the page it is on", async () => {
+    const plain = await buildSite({ audience: "public", lessons: [] });
+    const navOf = (site: SiteFiles, path: string) => {
+      const nav = parsePage(page(path, site), `${siteOrigin}/${path}`).document.querySelector('header nav[aria-label="Site"]')!;
+      return [linksOf(path, nav), [...nav.querySelectorAll('[aria-current="page"]')].map(readText)];
+    };
+    const marked: Record<string, string[]> = { "extend/index.html": ["Extend"], "packs/index.html": ["Packs"], "packs/memory/index.html": ["Packs"], "start/index.html": ["Get started"], "learn/index.html": ["Learn"], "index.html": [] };
+    for (const [path] of pagesOf(files)) {
+      const [links, current] = navOf(files, path);
+      expect([path, links]).toEqual([path, [["Learn", "learn/index.html"], ["Packs", "packs/index.html"], ["Extend", "extend/index.html"], ["GitHub", `https://github.com/${data.engineRepo}`], ["Get started", "start/index.html"]]]);
+      if (marked[path]) expect([path, current]).toEqual([path, marked[path]]);
+    }
+    expect(navOf(plain, "extend/index.html")[0]!.map(([label]) => label)).toEqual(["Packs", "Extend", "GitHub", "Get started"]);
+    for (const [path, html] of pagesOf(files)) expect([path, linksOf(path, rendered(path).document.querySelector("footer nav")!).map(([label]) => label)]).toEqual([path, ["Get started", "Learn", "Packs", "Extend", "GitHub", "Set it up by hand"]]);
+  });
+
+  test("the packs page leads to the extend route from its first screen and from its last band", () => {
+    const document = rendered("packs/index.html").document;
+    const hero = document.querySelector(".packs-hero")!;
+    expect(linksOf("packs/index.html", hero.querySelector(".packs-hero-extend")!)).toEqual([["Add or build a pack", "extend/index.html"]]);
+    const last = [...document.querySelectorAll("main > section")].at(-1)!;
+    expect([readText(last.querySelector("h2")!), linksOf("packs/index.html", last)]).toEqual(["Need a pack that is not here?", [["Add or build a pack", "extend/index.html"]]]);
+  });
+
+  test("the extend route builds for the public and the team audience, with the add-pack builder, the five steps of the source gate, and the build-a-pack prompt", async () => {
+    const team = await buildSite({ ...withLessons(), audience: "posthog", team: [teamPack()] });
+    for (const site of [files, team]) {
+      const html = page("extend/index.html", site);
+      const document = parsePage(html, `${siteOrigin}/extend/index.html`).document;
+      expect(document.querySelector("h1")!.textContent.replace(/\s+/g, " ").trim()).toBe("Add or build a pack.");
+      expect(linksOf("extend/index.html", document.querySelector(".extend-hero .cta")!)).toEqual([["Add a custom pack", "extend/index.html#add"], ["Build a pack", "extend/index.html#build"]]);
+      expect(["add", "gate", "build"].map((id) => document.getElementById(id)?.tagName)).toEqual(["SECTION", "SECTION", "SECTION"]);
+      expect([...document.querySelectorAll("#source-form label")].map(readText)).toEqual(["Repository", "Commit SHA optional"]);
+      expect(document.getElementById("source-form")!.getAttribute("data-share")).toBe("https://posthog.github.io/hedge/extend/");
+      expect([...document.querySelectorAll(".gate-steps h3")].map(readText)).toEqual(["Fetch without running code", "Build the capability card", "Audit it with AI", "Ask you on a question card", "Turn it on"]);
+      expect(readText(document.getElementById("gate")!)).toContain("approved-sources.jsonl");
+      expect(visibleText(html)).not.toContain("—");
+      expect(`${document.title} ${document.querySelector('meta[name="description"]')!.getAttribute("content")}`).not.toContain("—");
+    }
+  });
+
+  test("with no script, the add-pack prompt shows only its template, its copy buttons are off, and its T3 Code link leads nowhere", () => {
+    const document = rendered("extend/index.html").document;
+    expect(readText(document.getElementById("source-text")!)).toBe("/hedge add pack <owner/repo>");
+    expect([...document.querySelectorAll('[data-copy="source-text"], [data-copy="share-text"], [data-copy="readme-text"]')].map((button) => button.hasAttribute("disabled"))).toEqual([true, true, true]);
+    const t3 = document.getElementById("source-t3")!;
+    expect([t3.hasAttribute("href"), t3.getAttribute("aria-disabled")]).toEqual([false, "true"]);
+  });
+
+  test("the build-a-pack prompt points the agent at the pack guide, the schema, and the starter pack, and has it run hedge source validate, in its copy box and its T3 Code link", () => {
+    const html = page("extend/index.html");
+    const prompt = promptOn(html, "build");
+    expect(prompt.split("\n")[0]).toBe(`Build a Hedge pack with me. Read https://raw.githubusercontent.com/${data.engineRepo}/main/docs/packs.md and follow it.`);
+    for (const words of [`https://raw.githubusercontent.com/${data.engineRepo}/main/docs/pack.schema.json`, `https://github.com/${data.engineRepo}/tree/main/examples/starter-pack`, "`hedge source validate <dir>`", "mcpServers.<name>", "mcp_servers.<name>", "providerInstances.<id>", "https://posthog.github.io/hedge/extend/?repo=<owner/repo>&ref=<sha>"]) expect([words, prompt.includes(words)]).toEqual([words, true]);
+    expect(new URL(t3LinkOn(html, "build")).searchParams.get("prompt")).toBe(prompt);
+    const docs = rendered("extend/index.html").document.querySelector(".doc-links")!;
+    expect(linksOf("extend/index.html", docs).map(([, href]) => href)).toEqual([
+      `https://github.com/${data.engineRepo}/blob/main/docs/packs.md`,
+      `https://github.com/${data.engineRepo}/blob/main/docs/pack.schema.json`,
+      `https://github.com/${data.engineRepo}/tree/main/examples/starter-pack`,
+      `https://github.com/${data.engineRepo}/blob/main/docs/adr/0002-custom-packs-and-source-gate.md`,
+    ]);
   });
 
   test("the command line writes the site for a pack source into the folder of --out, and refuses a single HTML file", async () => {
