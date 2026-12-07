@@ -38,6 +38,27 @@ export async function spawnGit(dir: string, ...args: string[]) {
   return stdout.trim();
 }
 
+export async function servedOnlyThroughWrapper(repo: string, root: string) {
+  const user = "git";
+  const served = join(root, "served");
+  await spawnGit(root, "clone", "-q", "--bare", repo, join(served, user, "example", "repo.git"));
+  const bin = join(root, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "ssh"), "#!/bin/sh\necho 'ssh: connect to host github.com port 22: Network is unreachable' >&2\nexit 255\n", { mode: 0o755 });
+  const wrapper = join(root, "coder");
+  writeFileSync(wrapper, `#!/bin/sh\n[ "$1" = gitssh ] && [ "$2" = -- ] || exit 255\nshift 2\ncase "$1" in *@github.com) ;; *) exit 255;; esac\ncd "${served}/\${1%@*}" || exit 128\nexec sh -c "git \${2#git-}"\n`, { mode: 0o755 });
+  const saved = { PATH: process.env.PATH, GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND };
+  Object.assign(process.env, { PATH: `${bin}:${saved.PATH}`, GIT_SSH_COMMAND: `${wrapper} gitssh --` });
+  return {
+    url: `${user}@github.com:example/repo.git`,
+    restore() {
+      process.env.PATH = saved.PATH;
+      if (saved.GIT_SSH_COMMAND === undefined) delete process.env.GIT_SSH_COMMAND;
+      else process.env.GIT_SSH_COMMAND = saved.GIT_SSH_COMMAND;
+    },
+  };
+}
+
 export function tempDirs() {
   const dirs: string[] = [];
   return {

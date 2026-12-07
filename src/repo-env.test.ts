@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { spawnRunner } from "./adapters/run.ts";
-import { withoutRepoEnv } from "./repo-env.ts";
+import { promptlessGitEnv, withoutRepoEnv } from "./repo-env.ts";
 import { realMachine } from "./setup/commands.ts";
 import { isolateGit, spawnGit, tempDirs } from "./testing/git.ts";
 
@@ -54,4 +54,12 @@ test("other commands keep the hook's repository", async () => {
   const command = ["sh", "-c", 'printf %s "$GIT_DIR"'];
   expect((await spawnRunner(command)).stdout).toBe(join(caller, ".git"));
   expect((await realMachine.exec(command)).stdout).toBe(join(caller, ".git"));
+});
+
+test.each([
+  ["keeps the SSH command the machine sets", { GIT_SSH_COMMAND: "/tmp/coder/coder gitssh --" }, "/tmp/coder/coder gitssh --"],
+  ["runs SSH in batch mode when the machine sets no SSH command", {}, "ssh -o BatchMode=yes"],
+  ["runs SSH in batch mode when the machine sets an empty SSH command", { GIT_SSH_COMMAND: "" }, "ssh -o BatchMode=yes"],
+])("promptless git %s", (_, env: Record<string, string>, sshCommand) => {
+  expect(promptlessGitEnv({ ...env, GIT_DIR: "/hook/.git", PATH: "/bin" })).toEqual({ PATH: "/bin", GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "true", SSH_ASKPASS: "true", GIT_SSH_COMMAND: sshCommand });
 });

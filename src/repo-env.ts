@@ -19,6 +19,10 @@ export function withoutRepoEnv(env: Record<string, string | undefined> = Bun.env
   return Object.fromEntries(Object.entries(env).filter(([name]) => !repoLocation.includes(name)));
 }
 
+export function promptlessGitEnv(env: Record<string, string | undefined> = Bun.env): Record<string, string | undefined> {
+  return { ...withoutRepoEnv(env), GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "true", SSH_ASKPASS: "true", GIT_SSH_COMMAND: env.GIT_SSH_COMMAND || "ssh -o BatchMode=yes" };
+}
+
 const namesItsRepository = ["-C", "clone"];
 
 /** git -C <dir> and git clone name their repository, so a hook's repository must not override it. */

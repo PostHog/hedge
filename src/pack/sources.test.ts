@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
+import { isolateGit, servedOnlyThroughWrapper, spawnGit, tempDirs } from "../testing/git.ts";
 import { cachedSource, fetchSource, followsBranch } from "./sources.ts";
 
 isolateGit();
@@ -49,6 +49,17 @@ describe("fetchSource", () => {
     if ("error" in fetched) throw new Error(fetched.error);
     expect(fetched.packs[0]?.manifest.summary).toBe("Team rules v1.");
     expect(fetched.stale).toBeUndefined();
+  });
+
+  test("fetches a source through the SSH command the machine sets, such as the gitssh wrapper of a Coder devbox", async () => {
+    const served = await servedOnlyThroughWrapper(await packRepo("Team rules v1."), temp.make("ssh-"));
+    try {
+      const fetched = await fetchSource({ name: "team", repo: served.url, ref: "v1" }, temp.make("cache-"));
+      if ("error" in fetched) throw new Error(fetched.error);
+      expect(fetched.packs[0]?.manifest.summary).toBe("Team rules v1.");
+    } finally {
+      served.restore();
+    }
   });
 
   test("keeps the last fetched packs when the source is unreachable", async () => {
