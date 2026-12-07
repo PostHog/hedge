@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import { runCommand } from "../../base/lib/command.ts";
@@ -91,9 +91,7 @@ export async function contextCommand(given: string[], deps: ContextDeps): Promis
     return 0;
   }
   if (mode === "catalog" && !rest.length) {
-    const partial = join(root, `.${catalogName}.${process.pid}.partial`);
-    writeFileSync(partial, renderCatalog(docs()), { flag: "wx" });
-    renameSync(partial, join(root, catalogName));
+    writeFileSync(join(root, catalogName), renderCatalog(docs()));
     deps.print(`Wrote ${join(root, catalogName)}.`);
     return 0;
   }
