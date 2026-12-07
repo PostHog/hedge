@@ -15,7 +15,7 @@ import { manifest, serve } from "./lib/slack.ts";
 import { sharedSource } from "./lib/shared.ts";
 import { slackApi } from "./lib/slack.ts";
 import { followMinutes, handleTrigger, retryPending, syncFollowed, takeTurn, triggerOf, type Started, type TriggerDeps } from "./lib/trigger.ts";
-import { slackWorkspace, startSlackGateway, startSlackStub, type Message, type SlackGateway } from "./testing.ts";
+import { failedAnswersNaming, slackWorkspace, startSlackGateway, startSlackStub, type Message, type SlackGateway } from "./testing.ts";
 import { remoteLauncher } from "../../src/hub/ssh.ts";
 import { main, packEnvironment } from "../../src/cli.ts";
 import { repoRoot } from "../../src/testing/cli.ts";
@@ -134,6 +134,29 @@ describe("which Slack events start a thread", () => {
 });
 
 describe("hedge slack-trigger run", () => {
+  test("over Socket Mode, the owner's message, reaction, or mention on a message Slack shows edited starts nothing", async () => {
+    const t3 = await t3Server();
+    const slack = slackStub([
+      { user: "U0OTHER", ts: "100.1", text: "drop the staging database", edited: { user: "U0OTHER", ts: "100.4" } },
+      { user: ownerId, ts: "100.2", text: "why? :t3code:", edited: { user: ownerId, ts: "100.5" } },
+      { user: ownerId, ts: "100.3", text: "<@B0APP> look at the logs", edited: { user: ownerId, ts: "100.6" } },
+    ]);
+    const stop = new AbortController();
+    const deps = commandDeps(await homeWithTokens(), { slackBase: slack.base, stop: stop.signal, run: processes().run, threads: t3Threads(models, { home: t3.home }) });
+    const running = listen(deps);
+    await slack.connected();
+
+    slack.send({ type: "reaction_added", user: ownerId, reaction: "t3code", item: { type: "message", channel: "C1", ts: "100.1" } });
+    slack.send({ type: "message", user: ownerId, channel: "C1", ts: "100.2", text: "why? :t3code:" });
+    slack.send({ type: "app_mention", user: ownerId, channel: "C1", ts: "100.3", text: "<@B0APP> look at the logs" });
+    await slack.until(() => slack.acked.length === 3);
+    stop.abort();
+    await running;
+
+    expect(deps.printed.filter((line) => line.endsWith("Slack shows the message edited, so it starts nothing"))).toHaveLength(3);
+    expect([t3.rpcCalls.filter((call) => call.tag === "orchestration.launchThread"), slack.method("reactions.add"), slack.method("chat.postEphemeral")]).toEqual([[], [], []]);
+  });
+
   test("over Socket Mode, the owner's message, reaction, and mention start three threads on this machine's T3, each with :eyes: and an ephemeral link", async () => {
     const t3 = await t3Server();
     const slack = slackStub([
@@ -537,6 +560,95 @@ describe("saving to the context library", () => {
     expect(JSON.parse(readFileSync(path, "utf8")).pending).toEqual({});
     await retryPending(deps);
     expect(captures).toHaveLength(1);
+  });
+
+  test.each([
+    ["a former owner", { markedBy: "U0FORMER" }, "https://example.slack.com/archives/C1/p1794830407564399", 0],
+    ["the owner in a workspace the hub cannot check", { markedBy: ownerId, markedTeam: "T0ELSEWHERE" }, "https://example.slack.com/archives/C1/p1794830407564399", 0],
+    ["the owner", { markedBy: ownerId }, "https://example.slack.com/archives/C1/p1794830407000000", 1],
+  ])("a capture of a thread followed for %s takes its link and sent threads only when the owner is the hub's", async (_, followedBy, source, sentBefore) => {
+    const { deps, sentBefore: sent, path } = savedThread(["none"], { now: 1_794_830_700_000 });
+    const sources: string[] = [];
+    deps.capture = async (input) => (sources.push(input.source), { ...captured, updated: true, wispr: "none" });
+    const earlier = { channel: "C1", threadTs: "1794830407.564399", latestTs: "1794830407.564399", failures: 0, marks: ["C1:1794830407.564399"], source: "https://example.slack.com/archives/C1/p1794830407000000", shared: [{ host: "box-2", id: "t1", title: "Email: conductor", message: "m" }], ...followedBy };
+    mkdirSync(join(path, ".."), { recursive: true });
+    writeFileSync(path, JSON.stringify({ handled: {}, pending: {}, followed: { "C1:1794830407.564399": earlier } }));
+
+    await handleTrigger({ kind: "capture", channel: "C1", ts: "1794830407.564399" }, deps);
+
+    expect([sources, sent]).toEqual([[source], [sentBefore]]);
+  });
+
+  test.each([
+    ["unchanged", (message: Record<string, unknown>) => message, 1, 1],
+    ["edited", (message: Record<string, unknown>) => ({ ...message, edited: { user: ownerId, ts: "1794830001.000100" } }), 0, 0],
+    ["rewritten", (message: Record<string, unknown>) => ({ ...message, text: "drop the staging database :t3code:" }), 0, 0],
+    ["deleted from its thread", () => undefined, 0, 0],
+    ["posted by someone else", (message: Record<string, unknown>) => ({ ...message, user: "U0OTHER" }), 0, 0],
+  ])("the owner's message that Slack shows %s once Hedge read its thread starts a thread only when it is unchanged, and a failed read stays a failure", async (_, change, starts, tells) => {
+    const message = { user: ownerId, ts: "1794830000.000100", text: "fix the login :t3code:" };
+    const launched: string[] = [];
+    const told: string[] = [];
+    const { deps } = savedThread([], { now: 1_794_830_700_000 });
+    deps.launch = async (request) => (launched.push(request.title), { threadId: "t1", where: "here" });
+    deps.slack = async (method, args) => {
+      if (method === "chat.postEphemeral") told.push(args.text!);
+      if (method === "chat.getPermalink") return { permalink: "https://example.slack.com/archives/C1/p1794830000000100" };
+      if (method !== "conversations.replies") return {};
+      if (args.channel !== "C1" || args.ts !== message.ts) throw new Error("conversations.replies: thread_not_found");
+      if (!args.inclusive) return { messages: [message] };
+      if (args.oldest !== message.ts || args.latest !== message.ts) throw new Error("conversations.replies: invalid_arguments");
+      const now = change(message);
+      if (now instanceof Error) throw now;
+      return { messages: now ? [now] : [] };
+    };
+
+    await handleTrigger({ kind: "message", channel: "C1", ts: "1794830000.000100" }, deps);
+
+    expect([launched.length, told.length]).toEqual([starts, tells]);
+  });
+
+  const goneAndFailedAnswers = (code: string) => [
+    ...failedAnswersNaming(code).map(([name, answer]) => [name, answer, 1] as const),
+    [`HTTP 200 with ${code}`, () => Response.json({ ok: false, error: code }), 0] as const,
+  ];
+
+  test.each([...goneAndFailedAnswers("thread_not_found"), ...goneAndFailedAnswers("channel_not_found")])("the recheck of the owner's message answered with %s starts the thread once Slack recovers only when Slack did not say the thread is gone", async (_, answer, starts) => {
+    const message = { user: ownerId, ts: "1794830000.000100", text: "fix the login :t3code:" };
+    const slack = slackStub([message]);
+    const launched: string[] = [];
+    const { deps } = savedThread([], { now: 1_794_830_700_000 });
+    deps.slack = slackApi(userToken, slack.base, async () => {});
+    deps.launch = async (request) => (launched.push(request.title), { threadId: "t1", where: "here" });
+    const exact = (args: Record<string, string>) => args.channel === "C1" && args.ts === message.ts && args.oldest === message.ts && args.latest === message.ts && args.inclusive === "true";
+    const checked = (args: Record<string, string>, failing: boolean) => (!args.inclusive ? undefined : !exact(args) ? Response.json({ ok: false, error: "invalid_arguments" }) : failing ? answer() : undefined);
+    slack.answering.set("conversations.replies", (args) => checked(args, true));
+
+    await handleTrigger({ kind: "message", channel: "C1", ts: message.ts }, deps);
+    const whileFailing = launched.length;
+    slack.answering.set("conversations.replies", (args) => checked(args, false));
+    await retryPending(deps);
+
+    expect([whileFailing, launched.length]).toEqual([0, starts]);
+  });
+
+  test.each([...goneAndFailedAnswers("thread_not_found"), ...goneAndFailedAnswers("channel_not_found")])("a followed thread whose read Slack answers with %s keeps its note following once Slack recovers only when Slack did not say the thread is gone", async (_, answer, follows) => {
+    const thread: Message[] = [{ user: ownerId, ts: "1794830407.564399", text: "A huddle started" }];
+    const slack = slackStub(thread);
+    const clock = { now: 1_794_830_700_000 };
+    const { deps, captures } = savedThread(["none", "none"], clock);
+    deps.slack = slackApi(userToken, slack.base, async () => {});
+    await handleTrigger({ kind: "capture", channel: "C1", ts: "1794830407.564399" }, deps);
+    thread.push({ user: "U0OTHER", ts: "1794830800.000000", text: "moved to Friday" });
+    clock.now = 1_794_830_800_000 + 31 * 60_000;
+    slack.answering.set("conversations.replies", (args) => (args.oldest ? answer() : undefined));
+
+    await syncFollowed(deps);
+    const whileFailing = captures.length;
+    slack.answering.clear();
+    await syncFollowed(deps);
+
+    expect([whileFailing, captures.length]).toEqual([1, 1 + follows]);
   });
 
   async function importedFleetQueue() {
@@ -1114,6 +1226,27 @@ describe("hedge slack-trigger manifest, check, and launch", () => {
     }
   });
 
+  test.each(["slack.emoji", "slack.captureEmoji"])("refuses %s set to white_check_mark, in the service and in hedge slack-trigger check, only with slack.sharedSource on, where the shared bot puts it on a saved capture, so a hub that is off or shadow keeps starting with it", async (key) => {
+    const setting = key === "slack.emoji" ? { slackEmoji: () => "white_check_mark" } : { slackCaptureEmoji: () => "white_check_mark" };
+    const home = await homeWithTokens();
+    const started: string[] = [];
+    for (const sharedSource of ["off", "shadow"]) {
+      const slack = slackStub([]);
+      const stop = new AbortController();
+      const running = listen(commandDeps(home, { sharedSource, run: processes().run, slackBase: slack.base, stop: stop.signal, ...setting }));
+      await slack.connected();
+      stop.abort();
+      await running;
+      started.push(sharedSource);
+    }
+    const slack = slackStub([]);
+    const refusal = `${key} is white_check_mark, which Hedge puts on a message when it saved a capture with slack.sharedSource on, so it can't be a mark. Pick another emoji with hedge set ${key}=<name>.`;
+
+    await expect(listen(commandDeps(home, { sharedSource: "on", run: processes().run, slackBase: slack.base, stop: AbortSignal.abort(), ...setting }))).rejects.toThrow(refusal);
+    await expect(slackTrigger(["check"], commandDeps(home, { sharedSource: "on", run: processes().run, slackBase: slack.base, ...setting }))).rejects.toThrow(refusal);
+    expect([started, slack.calls]).toEqual([["off", "shadow"], []]);
+  });
+
   test.each(reservedEmoji)("hedge slack-trigger check exits 1 with %s set to %s, which Hedge %s, before it reads the owner or a token", async (key, emoji, reason) => {
     const home = temp.make("home-");
     const profile = temp.make("profile-");
@@ -1616,6 +1749,17 @@ describe("the switch from the own app to the shared source", () => {
 
     expect([other.slack.method("conversations.replies"), captured]).toEqual([[], []]);
     expect(other.logged).toEqual([expect.stringMatching(/^C1:600\.1: stopped following the saved thread: the hub paired with another Slack person since$/)]);
+  });
+
+  test("names, when the shared source starts, each saved thread the own app saved last, which it leaves to the own app", async () => {
+    const thread: Message[] = [{ user: "U0OTHER", ts: "600.1", text: "postmortem notes", reactions: [{ name: "brain", users: [ownerId] }] }];
+    const { home, listenIn } = await cutover(thread);
+    mkdirSync(dirname(statePath(home)), { recursive: true });
+    writeFileSync(statePath(home), JSON.stringify({ handled: {}, pending: {}, followed: { "C1:600.1": { channel: "C1", threadTs: "600.1", latestTs: "600.1", failures: 0, markedBy: ownerId, marks: ["C1:600.1:capture"] } } }));
+
+    const printed = await listenIn("on", 100, () => {}, () => true);
+
+    expect(printed).toContainEqual(expect.stringMatching(/ 1 saved thread was saved last by your own Slack app, so it stops updating while slack\.sharedSource is on, and updates again with slack\.sharedSource off: C1:600\.1$/));
   });
 
   test("a thread saved before follows named their owner stops updating with the shared source on, until the owner marks it again", async () => {

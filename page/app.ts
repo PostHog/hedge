@@ -1,4 +1,5 @@
 /// <reference lib="dom" />
+import { addPackPrompt, addPackTemplate, checkSource, readmeLink, readSourceLink, refusedFromLink, shareLink, type SourceField } from "./extend.ts";
 import { uiIcons } from "./icons.ts";
 import { installNames, installPrompt, startPacksOn, startPrompt, startStatus, toggleSelected, toggleStart, type PromptData, type Start } from "./model.ts";
 import { promptHtml, promptToggleLabel, t3Link } from "./prompt.ts";
@@ -345,6 +346,66 @@ function picker(form: HTMLFormElement, data: PromptData) {
     selected = stored();
     show();
   });
+  show();
+}
+
+function sourceForm(form: HTMLFormElement) {
+  const fields: SourceField[] = ["repo", "ref"];
+  const inputOf = (field: SourceField) => form.elements.namedItem(field) as HTMLInputElement;
+  const errorOf = (field: SourceField) => document.getElementById(`source-${field}-error`)!;
+  const extendUrl = form.dataset.share!;
+  const card = document.getElementById("source")!;
+  const pre = document.getElementById("source-text")!;
+  const t3 = document.getElementById("source-t3") as HTMLAnchorElement;
+  const note = document.getElementById("source-note")!;
+  const copies = [...document.querySelectorAll<HTMLButtonElement>('[data-copy="source-text"], [data-copy="share-text"], [data-copy="readme-text"]')];
+  const share = document.getElementById("share-text")!;
+  const readme = document.getElementById("readme-text")!;
+  const emptyShare = share.textContent!;
+  const emptyReadme = readme.textContent!;
+  const linked = readSourceLink(location.search);
+  const refused = new Map<SourceField, string>();
+  for (const field of fields) {
+    inputOf(field).value = linked.input[field];
+    const why = linked.refused[field];
+    if (why) refused.set(field, refusedFromLink[field][why]);
+  }
+
+  const show = () => {
+    const check = checkSource({ repo: inputOf("repo").value, ref: inputOf("ref").value });
+    for (const field of fields) {
+      const problem = check.problems[field];
+      const error = errorOf(field);
+      error.textContent = problem ?? "";
+      error.hidden = !problem;
+      inputOf(field).setAttribute("aria-invalid", String(Boolean(problem) || refused.has(field)));
+    }
+    const notes = [...refused.values()];
+    note.textContent = notes.join(" ");
+    note.hidden = notes.length === 0;
+    const pick = refused.size ? undefined : check.pick;
+    card.dataset.empty = String(!pick);
+    for (const button of copies) button.disabled = !pick;
+    pre.textContent = pick ? addPackPrompt(pick) : addPackTemplate;
+    share.textContent = pick ? shareLink(extendUrl, pick) : emptyShare;
+    readme.textContent = pick ? readmeLink(extendUrl, pick) : emptyReadme;
+    share.dataset.empty = readme.dataset.empty = String(!pick);
+    if (pick) {
+      t3.href = t3Link(addPackPrompt(pick));
+      t3.removeAttribute("aria-disabled");
+    } else {
+      t3.removeAttribute("href");
+      t3.setAttribute("aria-disabled", "true");
+    }
+    document.getElementById("source-status")!.textContent = pick ? `The prompt now adds ${pick.repo}${pick.ref ? ` at commit ${pick.ref}` : ""}.` : "";
+  };
+
+  form.addEventListener("input", (event) => {
+    const field = (event.target as HTMLInputElement).name as SourceField;
+    refused.delete(field);
+    show();
+  });
+  form.addEventListener("submit", (event) => event.preventDefault());
   show();
 }
 
@@ -708,6 +769,8 @@ const chooserForm = document.getElementById("chooser") as HTMLFormElement | null
 const pickerForm = document.getElementById("picker") as HTMLFormElement | null;
 if (chooserForm && data) chooser(chooserForm, data);
 if (pickerForm && data) picker(pickerForm, data);
+const sourceFormNode = document.getElementById("source-form") as HTMLFormElement | null;
+if (sourceFormNode) sourceForm(sourceFormNode);
 const stepList = document.getElementById("steps");
 if (stepList) startSteps(stepList);
 const playerDialog = document.querySelector<HTMLDialogElement>("dialog.player");

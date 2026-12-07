@@ -5,7 +5,13 @@ const protocolVersion = "2025-06-18";
 
 export type RouteReach = { gateway: { url: string; credential: string }; fetch: Fetch; signal?: AbortSignal };
 export type RouteAnswer = { text: string; structured?: unknown };
-export type Route = { call(tool: string, args: Record<string, unknown>): Promise<RouteAnswer>; close(): Promise<void> };
+export type Route = { call(tool: string, args: Record<string, unknown>): Promise<RouteAnswer>; close(): Promise<void>; session?: string };
+
+export class ToolRefusal extends Error {
+  constructor(readonly route: string, readonly tool: string, readonly said: string) {
+    super(`${route} ${tool}: ${said.slice(0, 300)}`);
+  }
+}
 
 export async function openRoute({ gateway, fetch, signal }: RouteReach, route: string, client: string): Promise<Route> {
   const endpoint = `${gateway.url}/mcphub/mcp/${gatewayGroup}`;
@@ -38,16 +44,21 @@ export async function openRoute({ gateway, fetch, signal }: RouteReach, route: s
       const parts = body?.result?.content;
       if (!Array.isArray(parts) || !parts.every((part) => (part as { type?: unknown } | null)?.type === "text" && typeof (part as { text?: unknown }).text === "string")) throw new Error(`The MCP gateway answered ${route} ${tool} in a form Hedge cannot read.`);
       const text = (parts as { text: string }[]).map((part) => part.text).join("");
-      if (body!.result!.isError) throw failure(`${route} ${tool}: ${text.slice(0, 300)}`, [text, body!.result!.structuredContent]);
+      if (body!.result!.isError) throw Object.assign(new ToolRefusal(route, tool, text), signedOut([text, body!.result!.structuredContent]));
       return { text, structured: body!.result!.structuredContent };
     },
     close,
+    ...(id && { session: id }),
   };
 }
 
 function failure(message: string, said: unknown): Error {
+  return Object.assign(new Error(message), signedOut(said));
+}
+
+function signedOut(said: unknown): { signIn?: string } {
   const signIn = signInCode(said);
-  return Object.assign(new Error(message), signIn ? { signIn } : {});
+  return signIn ? { signIn } : {};
 }
 
 function parsed(text: string): unknown {

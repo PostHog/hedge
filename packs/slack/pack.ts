@@ -151,7 +151,12 @@ export default {
     hedge.command("slack-trigger", {
       summary: "Set up or check your Slack app",
       subcommands: ["manifest", "setup", "pair", "check", "launch", "title"],
-      run: async (args, ctx) => (await import("./lib/command.ts")).slackTrigger(args, await commandDeps(ctx, userId, emoji, captureEmoji)),
+      run: async (args, ctx) => (await import("./lib/command.ts")).slackTrigger(args, { ...(await commandDeps(ctx, userId, emoji, captureEmoji)), sharedSource: args.length === 1 && args[0] === "check" ? ctx.get(sharedSource) : undefined }),
+    });
+    hedge.command("slack-reply", {
+      ...hub,
+      summary: "Post a reply in the Slack thread that started this T3 thread",
+      run: async (args, ctx) => (await import("./lib/reply-command.ts")).slackReply(args, { home: homedir(), stateDir: ctx.stateDir, stdin: ctx.stdin(), print: ctx.print }),
     });
     hedge.service({
       ...hub,

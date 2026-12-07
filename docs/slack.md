@@ -14,7 +14,11 @@ reaction count, and a message with the trigger emoji does not: see
 
 The trigger emoji is `:t3code:` by default. Only your own Slack member ID, the
 setting `slack.userId`, counts. A message or reaction from anyone else starts
-nothing.
+nothing. A message, mention or reaction on a message that Slack shows edited
+starts nothing, also when Slack shows the edit only after the trigger read
+the thread; a capture of it still runs. A capture of a thread that another
+person's follow saved takes neither that follow's link nor the threads it sent
+the note to: it asks Slack for the link and sends the note again.
 
 ## Choose the trigger emoji
 
@@ -33,7 +37,8 @@ colon inside it is not an emoji name: the trigger does not start, and its log
 and `hedge slack-trigger check` say why. The same goes for `eyes`, which Hedge
 puts on a message when it starts a thread there, and `hourglass_flowing_sand`,
 which it shows while it saves a capture. Neither can be `slack.emoji` or
-`slack.captureEmoji`.
+`slack.captureEmoji`. With `slack.sharedSource=on`, `white_check_mark` cannot
+be either, because the shared app puts it on a saved capture.
 
 `hedge set` applies the change, and the running trigger starts again with the
 new emoji. The hub takes the change at its next `hedge update`.
@@ -463,30 +468,49 @@ so keep it installed. Two marks count in `on`: your reaction with your trigger e
 or capture emoji, and your message that mentions the shared app. A message
 with the trigger emoji in its text does not count.
 
-For each mark, the trigger checks in Slack with your own app's token that you
-made it. The shared app can only read your reactions and the messages they
+For each mark, the trigger checks in Slack, with the token of your pairing,
+that you made it. The shared app can only read your reactions and the messages they
 are on: a router that could
 post or react as you could fake your marks, so `hedge slack-trigger pair`
 refuses a shared app that can do more. `on` takes no marks from a pairing
 that Hedge saved before it checked this: remove the shared app from your
 Slack apps, then run `hedge slack-trigger pair` again.
 
-A mark of a task starts nothing when Slack shows your `:eyes:` on the
-message: the trigger puts it there when a thread starts, so the router cannot
-start an old task again. A capture shows `:hourglass_flowing_sand:` while it
+A mark of a task starts nothing when Slack shows your own `:eyes:` on the
+message, which your own app put there when it started a thread, so the router
+cannot start an old task again. The trigger checks this again right before a
+start and before each retry. The shared app's `:eyes:` holds nothing back. A capture shows `:hourglass_flowing_sand:` while it
 runs, not `:eyes:`. To start a thread from that message again, remove your
 `:eyes:` and mark it again. The hub that started it remembers the start for
 31 days, so within that time it starts nothing from the message, also after
-you removed `:eyes:`.
+you removed `:eyes:`. When a retry finds your `:eyes:` on a mark that never
+reached T3, the hub forgets the mark, so a new mark starts it.
 
 Then the trigger claims the mark from the router. The router grants the claim
 only to the hub that holds your route, and then passes that mark to no other
 hub, so a mark starts on one hub, also while another pairing takes over. The
-trigger starts it as your own app does, and Slack's replies come from your own
-app. It retries a failed start every minute for a day, and follows saved
-threads every 10 minutes. It goes on with these after another pairing took
+trigger starts it with the marked message, and T3 reads the thread with the
+Slack MCP tool `slack_read_thread`. The shared app's bot sends the reactions
+and the replies only you see, and only on a mark the router handed over in the
+last 25 hours. It retries a failed start every minute for a day. It reads a
+saved thread through the MCP gateway every 10 minutes, saves it again once it
+was quiet for 30 minutes, and stops 31 days after your mark. The hub keeps
+the newest 1,000 marks it saved, each with the person who put it on and the
+time Slack gives it, so the router can deliver a mark again without a second
+save. When a follow stops and its last mark has no record, such as after an
+older Hedge wrote the state, the hub adds that mark with its own Slack time,
+while it holds fewer than 1,000. A mark you
+put on later saves the thread again, and a mark of another person or an
+earlier pairing holds back none of yours. Before and after each read of a capture
+or a saved thread, the trigger asks Slack, in the same gateway session, who
+the gateway reads as. When the gateway opens no
+session, or Slack names someone other than you, it keeps nothing and logs
+why. A thread your
+own app saved last does not update in `on`: the hub names it when it starts,
+and it updates again with `slack.sharedSource=off`. It goes on with these after another pairing took
 over, because the router passed those marks to no other hub. In `shadow` it
-still retries the marks it claimed in `on`; in `off` it does not.
+still retries the marks it claimed in `on`, when the pairing's token only
+reads; in `off` it does not.
 After a switch to `off`, your own app starts nothing from a message whose
 claimed start is still waiting. That lasts a day, until the trigger gives the
 start up. When T3 may have started it, the trigger then keeps the message for
@@ -510,3 +534,47 @@ Read the trigger's log before you mark the message again: when it says
 `launch failed`, the trigger retries the mark, and a new mark can start a
 second thread. Set `slack.sharedSource` back to `shadow` or `off` to let
 your own app start your threads again.
+
+## Reply in Slack from a T3 thread
+
+In `on`, a thread that a mark started can post one or more replies in the
+marked Slack thread. Everyone in the channel sees them, posted by the shared
+app's bot for you. This works only when the router's operator allows visible
+replies and you turned them on in the Home tab of the shared app in Slack.
+
+When visible replies are on as the trigger starts the thread, the trigger
+gives the thread a reply token and puts it in the thread's prompt, with the
+command and the time the token ends. The token works for that mark only, and
+ends 25 hours after your mark, as the mark does in the router. A thread that a
+capture, your own app, or a box started gets no token. A thread gets no token
+either when the trigger could not open its reply socket; the hub log says
+why. A retry of the same start keeps its token. The trigger keeps the tokens
+in `~/.local/state/hedge/slack/slack-trigger.json` and drops each one once it
+ends, and every token of another Slack person.
+
+The thread writes its reply with its file tool, not with the shell, to the
+new file that its prompt names, such as `slack-reply-<16 hexadecimal
+characters>.md`. Each prompt names its own file, so two threads never send
+each other's text. The thread sends that file on standard input. The file
+stays in the thread's workspace. The reply never goes in an argument or a
+heredoc:
+
+```sh
+hedge slack-reply --token <token> < slack-reply-<from the prompt>.md
+```
+
+On a node of `slack.nodes`, the command runs on the hub over SSH. On the hub,
+it sends the reply to the trigger through the socket
+`~/.local/state/hedge/slack/reply.sock`, which only you can open. The
+command and the trigger refuse a reply that is empty, holds control
+characters, holds more than 16 KiB, is longer than 3,000 characters once
+Slack's `&`, `<` and `>` are escaped, holds a reply token, or looks like it
+holds a secret. Right before the post, the trigger checks the token, its
+owner and its end, that the hub was not paired again since, and that visible
+replies are still on for you. The router checks again before it posts.
+
+Hedge tries each post once. `Posted the reply in the Slack thread.` confirms
+the post, and a line that starts with `Hedge did not post the reply` means
+Slack got nothing. After any other answer, such as `outcome unknown` or an SSH
+error from a node, Slack may show the reply: read the thread before you post
+again.

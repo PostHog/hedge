@@ -10,7 +10,7 @@ export type Claim = { box: string; environmentId?: string };
 export type Failed = { failed: string; claim?: Claim; reachedT3?: true; unanswered?: true; noRoom?: true };
 export type Timer = (fire: () => void, ms: number) => { cancel(): void };
 export type LaunchRequest = { title: string; prompt: string; commandId: string; claim?: Claim; replay?: boolean; modelRole?: string };
-export type Launch = ((request: LaunchRequest) => Promise<Started | Failed>) & { release?: (claim: Claim) => Promise<void>; title?: (started: Started) => Promise<string> };
+export type Launch = ((request: LaunchRequest) => Promise<Started | Failed>) & { release?: (claim: Claim) => Promise<void>; title?: (started: Started) => Promise<string>; canReply?: true };
 
 export const titleWaitMs = 60_000;
 
@@ -52,6 +52,7 @@ export function launchHere(threads: Threads, room: () => DiskStatus): Launch {
     }
   };
   launch.title = ({ threadId }) => threads.title({ id: threadId, waitMs: titleWaitMs });
+  launch.canReply = true;
   return launch;
 }
 
@@ -71,7 +72,10 @@ export function launchOnBox(hedge: string, run: Run): Launch {
     const failed = `hedge slack-trigger launch on ${claim.box}: ${answer.failed ?? why(ran)}`;
     return answer.reachedT3 ? { failed, claim, reachedT3: true } : answer.failed === undefined ? { failed, claim, unanswered: true } : { failed, claim };
   };
-  launch.release = async (claim) => void (await run([hedge, "box", "release", claim.box]));
+  launch.release = async (claim) => {
+    const released = await run([hedge, "box", "release", claim.box]);
+    if (released.code !== 0) throw new Error(`hedge box release ${claim.box}: ${why(released)}`);
+  };
   launch.title = async ({ threadId, where }) => titleOf(where, await run([hedge, "box", "run", where, "--", "hedge", "slack-trigger", "title"], JSON.stringify({ threadId }), { timeoutMs: titleWaitMs }));
   return launch;
 }
@@ -102,6 +106,7 @@ export function launchOnNodes(nodes: string[], run: Run, turn: () => number): La
     if (!nodes.includes(where)) throw new Error(`${where} is not one of slack.nodes`);
     return titleOf(where, await run(onHost(where, ["slack-trigger", "title"], keepAlive), JSON.stringify({ threadId }), { timeoutMs: titleWaitMs }));
   };
+  launch.canReply = true;
   return launch;
 }
 
