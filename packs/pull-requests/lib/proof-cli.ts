@@ -5,10 +5,10 @@ import { askGap, clearFailure, confirmationCaptured, levelLockDirectory, pinnedL
 import { answerNumbers, earlierAnswers, type FinishedRead } from "./proof-findings.ts";
 import { ledgerRoot, type PullHead } from "./proof-store.ts";
 import { AnswerTaken, appendHeard, appendOnce, decideAlone, hearUser, ledgerHolds, ledgerOf, modesOf } from "./decision-cli.ts";
-import { HubUnreachable, covers, fold, keptOwed, live, refText, usersAcceptance, thisMachine, type Decision, type Ssh } from "./decision-ledger.ts";
+import { HubUnreachable, covers, fold, keptOwed, live, refText, usersAcceptance, thisMachine, type Decision, type LedgerEvent, type Ssh } from "./decision-ledger.ts";
 import { autonomyOf, gradeOf, type Grade } from "./proof-autonomy.ts";
-import { NoMode, type Mode, type Modes, type ReadThreads } from "./mode.ts";
-import { ciOf, readComment, readPullRequest, restJson, runIn } from "./pr-ci.ts";
+import { NoMode, t3Threads, type Mode, type Modes, type ReadThreads } from "./mode.ts";
+import { ciOf, readComment, readPullRequest, restJson, runIn, type PullRequest } from "./pr-ci.ts";
 import { isCommitSha } from "./proof-end-table.ts";
 import { askModel, family, isQuotaExhausted, otherFamily, modelLabel, quotaExitCode, readRubric, reviewerRow, sessionFamily, skillReferences, type Family } from "./proof-models.ts";
 import { runProof, type RunIO } from "./proof-run.ts";
@@ -25,6 +25,7 @@ import { leftOutNote, rangeIsEmpty, reviewRange } from "./proof-range.ts";
 import { quietCommitIn, sameTreeIn } from "./proof-delta.ts";
 import { baseRefs, baseTip, cleanBaseMerge, mergeBase, pullRequestDetails, topLevel } from "./proof-checkout.ts";
 import { finalGate, onlyHeadUnread, reviewLimit, type FinalGate } from "./proof-gate.ts";
+import { githubApi, githubGateIO, mergeQuestionLines, type GateIO, type Pull } from "./merge-card-question.ts";
 import { candidateMarks, candidateSetting, checkMarksRef, gatesOnCandidate, isCandidate, markCandidate, refusal } from "./proof-candidate.ts";
 import { anchorCheck } from "./finding-anchors.ts";
 import { answeredLevel, levelCardChoice, levelDecisionOf, lensesOf, levelLine, levelName, levelQuestion, levelValue, effectiveLevel, type Level, type ReviewLevel } from "./review-level.ts";
@@ -38,12 +39,12 @@ export type { RunIO };
 export type ProofContext = {
   home: string; cwd: string; env: Record<string, string | undefined>; print: (text: string) => void; now?: () => Date; threadWords?: ThreadWords;
   detach?: (args: string[], log: string) => Promise<number>; pause?: (ms?: number) => Promise<void>; github?: GitHub; runIO?: RunIO;
-  ssh?: Ssh; pid?: number; startTime?: StartTime; threads?: ReadThreads; modes?: Modes;
+  ssh?: Ssh; pid?: number; startTime?: StartTime; threads?: ReadThreads; modes?: Modes; mergeQuestionDeadline?: (ms: number, signal: AbortSignal) => Promise<void>;
 };
 type Result = { code: number; stdout: string; stderr: string };
 type Run = (command: string[]) => Result;
 type Parsed = { options: Map<string, string>; lists: Map<string, string[]>; flags: Set<string>; files: string[]; command?: string[] };
-type CommandContext = ProofContext & { run: Run; lock: () => Promise<RoundLock>; modes: Modes };
+type CommandContext = ProofContext & { run: Run; lock: () => Promise<RoundLock>; modes: Modes; knownThreads: ReadThreads };
 type Subcommand = {
   usage: string; summary: string; examples: string[]; options?: string[]; repeatable?: string[]; flags?: string[]; hidden?: boolean; takesCommand?: boolean;
   run: (parsed: Parsed, identity: () => ProofIdentity, context: CommandContext) => Promise<number>;
@@ -468,7 +469,16 @@ holds the gate. No gap waives the head check. The last line is the verdict: on a
 on any other exit it names the check that held the gate, also when the gate itself fails with an error. On a pass, the line before the verdict, or after a ledger
 line, starts "merge card:": the merge-risk grade and door, "Review level <level> · reads <n> · <m> min" with the reads
 reserved and the minutes since the PR opened, each gap with who accepted it and why, after "held:" each 🤖 decision as the merge-gate hook names it (in the gate's line only), each item under Known issues, and the minutes from opened to
-ready and from ready to now; --json carries it as mergeCard. A pass records the gaps that 🤖 decisions accepted, here
+ready and from ready to now; --json carries it as mergeCard. When the merge needs the user's word, the next line,
+"merge question (thread <id>): ...", is the exact question the merge-card hook takes for its card: for a gap an agent accepted,
+in mode supervised or auto, for a dream PR, and for the user's "Keep it open", in mode full too, with a "merge hold:" line
+after it. A thread granted mode full itself gets none. A lower layer of the stack that holds a gap gets a line before it, and
+a question longer than T3 keeps gets a line that says why it waits; once this thread answered "Merge" on the top card, only
+the lower line prints. A "Keep it open" whose time the hook cannot read gets a line that says to fix that time first. The
+question reads the ledger the gate judged plus the pass it just shared, with no hub read after the pass, and it does not read
+settings.json, so a lower layer needs a gate pass even in a repository guards.merge-gate-exempt lists; the merge hook still
+reads the live ledger and honors that setting at merge time. A failed GitHub read, or none within 8 seconds, which stops
+the read, prints "merge question: unavailable (<why>)" and leaves the pass as it is; --json leaves the question out. A pass records the gaps that 🤖 decisions accepted, here
 and in the ledger, and the merge-gate hook then holds that head until the user chooses "Merge" on a merge card that
 asks exactly "Merge [<owner/repo>#<n>](https://github.com/<owner/repo>/pull/<n>) at <full head sha>? An agent accepted <each held
 decision as the hook names it, such as d-1a2b3c4d for live-run/prod-shape, joined by commas>.", recorded with
@@ -594,7 +604,7 @@ code and the reason. The gate's lines and hedge decision report come from the sa
       const waitLine = waited?.failedRead ? `ci: --wait stopped early at a failed read of GitHub: ${waited.failedRead}` : undefined;
       const card = gate.code === 0 ? gate.cardOf?.() : undefined;
       if (flags.has("--json")) print(JSON.stringify({ ...gate.summary, reason: gate.reason, ...waitLine ? { wait: waitLine } : {}, ...shared ? { ledger: shared } : {}, ...card ? { mergeCard: card } : {} }));
-      else for (const line of [...gate.lines, ...waitLine ? [waitLine] : [], ...shared ? [shared] : [], ...card ? [card] : [], gate.verdict]) print(line);
+      else for (const line of [...gate.lines, ...waitLine ? [waitLine] : [], ...shared ? [shared] : [], ...card ? [card, ...await mergeQuestion(head, gate, sharing, context)] : [], gate.verdict]) print(line);
       return gate.code;
     },
   },
@@ -1265,14 +1275,15 @@ export async function proofCommand(args: string[], context: ProofContext): Promi
   const own = split < 0 ? args : args.slice(0, split);
   if (own.includes("--help") || own.includes("-h")) { context.print(help(name, command)); return 0; }
   const json = own.includes("--json");
-  const modes = modesOf(context);
+  const { threads, known } = rememberedThreads(context.threads ?? t3Threads(context.home));
+  const modes = modesOf({ ...context, threads });
   const execute = () => {
     if (split >= 0 && !command.takesCommand) throw usageError(name, "Unknown option --");
     const run = runIn(context.cwd, context.env);
     const parsed = { ...parse(name, command, own), ...split >= 0 ? { command: args.slice(split + 1) } : {} };
     let identity: ProofIdentity | undefined;
     let lock: Promise<RoundLock> | undefined;
-    return command.run(parsed, () => identity ??= resolveIdentity(parsed.options, run), { ...context, run, lock: () => lock ??= roundLock(lockOwner(context)), modes });
+    return command.run(parsed, () => identity ??= resolveIdentity(parsed.options, run), { ...context, threads, run, lock: () => lock ??= roundLock(lockOwner(context)), modes, knownThreads: known });
   };
   return name === "gate" ? gateReporting(json, context, execute) : execute();
 }
@@ -1312,12 +1323,53 @@ async function untilCiFinishes(head: ProofIdentity, context: CommandContext, min
   return { ranOut: true };
 }
 
-type Shared = { line: string; failed: boolean; error?: string };
+type Shared = { line: string; failed: boolean; error?: string; event?: LedgerEvent };
 
 const ranOnEnd = async ({ modes }: CommandContext, repository: string): Promise<{ onEnd?: true }> => (await modes(repository)).mode !== "supervised" ? { onEnd: true } : {};
 
 function heldGaps({ code, summary, seenGaps }: FinalGate): { agentGaps?: string[]; seenGaps?: string[] } {
   return code === 0 ? { agentGaps: summaryGaps(summary).flatMap(({ kind, gap }) => gap.accepted?.mark === "🤖" ? [gap.accepted.id ?? kind] : []), seenGaps: seenGaps ?? [] } : {};
+}
+
+const mergeQuestionMs = 8_000;
+
+const timeLimit = (ms: number, signal: AbortSignal) => new Promise<void>((resolve) => {
+  const timer = setTimeout(resolve, ms);
+  timer.unref();
+  signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
+});
+
+function rememberedThreads(read: ReadThreads) {
+  const seen = new Map<string | undefined, ReturnType<ReadThreads>>();
+  return {
+    threads: (thread?: string) => { const known = seen.get(thread) ?? read(thread); seen.set(thread, known); return known; },
+    known: (thread?: string) => seen.get(thread) ?? Promise.reject(new Error("the gate did not read the T3 lineage of this thread")),
+  };
+}
+
+function gateIOOf(context: CommandContext, signal: AbortSignal, events: LedgerEvent[]): GateIO {
+  const read = githubApi(context.env, signal);
+  const api = async (path: string) => {
+    const found = await read(path);
+    if (found === undefined) throw new Error(`GitHub answered 404 for ${path}`);
+    return found;
+  };
+  return githubGateIO(context.env, context.knownThreads, api, () => Promise.resolve(events));
+}
+
+const seedOf = (pull: PullRequest): Pull => ({ head: pull.head, base: pull.base, defaultBranch: pull.defaultBranch ?? "", open: pull.state === "open", labels: pull.labels, ...pull.branch ? { branch: pull.branch } : {}, ...pull.author ? { author: pull.author } : {} });
+
+async function mergeQuestion(head: ProofIdentity, { pull, events }: FinalGate, sharing: Shared | undefined, context: CommandContext): Promise<string[]> {
+  if (!pull) return [];
+  if (!events || !sharing?.event) return ["merge question: unavailable (the gate kept no ledger read with its pass)"];
+  const done = new AbortController();
+  const late = (context.mergeQuestionDeadline ?? timeLimit)(mergeQuestionMs, done.signal).then(() => {
+    done.abort();
+    throw new Error(`no answer within ${mergeQuestionMs / 1000} seconds`);
+  });
+  try { return await Promise.race([mergeQuestionLines(head, seedOf(pull), gateIOOf(context, done.signal, [...events, sharing.event])), late]); }
+  catch (error) { return [`merge question: unavailable (${String((error as Error)?.message ?? error).split(/[\r\n]/)[0]})`]; }
+  finally { done.abort(); }
 }
 
 function unsharedGate(gate: FinalGate, reason: string): FinalGate {
@@ -1326,8 +1378,9 @@ function unsharedGate(gate: FinalGate, reason: string): FinalGate {
 
 async function shareGateResult(head: ProofIdentity, passed: boolean, startedAt: Date, context: ProofContext, landed: boolean, held: { onEnd?: true; agentGaps?: string[]; seenGaps?: string[] } = {}): Promise<Shared | undefined> {
   try {
-    await ledgerOf(context).append({ type: "gate", repository: head.repository, pr: head.pr, commit: head.commit, passed, machine: thisMachine(context.env), at: startedAt.toISOString(), landed, ...passed ? held : {} });
-    return passed ? { line: "merge gate: pass recorded in the decision ledger", failed: false } : undefined;
+    const event: LedgerEvent = { type: "gate", repository: head.repository, pr: head.pr, commit: head.commit, passed, machine: thisMachine(context.env), at: startedAt.toISOString(), landed, ...passed ? held : {} };
+    await ledgerOf(context).append(event);
+    return passed ? { line: "merge gate: pass recorded in the decision ledger", failed: false, event } : undefined;
   } catch (failure) {
     const error = String((failure as Error).message ?? failure).split(/[\r\n]/)[0]!;
     const line = passed ? `merge gate: the decision ledger may not have taken the pass (${error}); no merge counts this pass unless the ledger kept it` : `merge gate: the decision ledger may not have taken the failure (${error}); a merge may still count an earlier pass at this head`;
