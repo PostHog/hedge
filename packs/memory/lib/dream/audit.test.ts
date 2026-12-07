@@ -49,9 +49,9 @@ function syncedNotesTemplate(firstAt: string) {
     git(home, "clone", "-q", origin, join(home, ".agents/memory-repo"));
     symlinkSync(join(home, ".agents/memory-repo/memory"), join(home, ".agents/memory"));
     writeHome(home, { ".config/hedge/machine.json": JSON.stringify({ schema: 1, role: "hub" }) });
+    commitAt(writer, "2026-11-04T11:59:00Z", "memory: devbox-2", { "memory/projects/app/rule.md": note("rule", { originSessionId: "s-2" }, "Deploy on Tuesdays.") });
     commitAt(writer, "2026-11-04T12:00:00Z", "memory: devbox-1", {
       "memory/tech/trap.md": note("trap", {}, "Always run the slow suite twice."),
-      "memory/projects/app/rule.md": note("rule", { originSessionId: "s-2" }, "Deploy on Tuesdays."),
       "memory/projects/app/lone.md": note("lone", {}, "A note from a Mac session."),
       "memory/tech/gone.md": note("gone"),
       "README.md": "# Notes, renamed\n",
@@ -252,7 +252,7 @@ test("audit asks about the last session that wrote the note before its sync comm
   const state = join(home, ".local/state/hedge/dream");
   writeHome(state, {
     "2026-11-05/digests/s-9.json": JSON.stringify(digest({ session: "s-9", startedAt: "2026-11-04T20:00:00Z", memoryWrites: ["tech/trap.md"], entries: [{ at: "2026-11-04T20:00:00Z", role: "user", text: "Too late to write it." }] })),
-    "2026-11-04/digests/s-4.json": JSON.stringify(digest({ machine: "devbox-3", session: "s-4", startedAt: "2026-11-04T11:30:00Z", memoryWrites: ["projects/app/lone.md"], entries: [{ at: "2026-11-04T11:30:00Z", role: "user", text: "Note the Mac." }] })),
+    "2026-11-04/digests/s-4.json": JSON.stringify(digest({ session: "s-4", startedAt: "2026-11-04T11:30:00Z", memoryWrites: ["projects/app/lone.md"], entries: [{ at: "2026-11-04T11:30:00Z", role: "user", text: "Note the Mac." }] })),
   });
   const { asked, check } = checker();
 
@@ -261,16 +261,17 @@ test("audit asks about the last session that wrote the note before its sync comm
   const text = readFileSync(join(run, "audit.md"), "utf8");
   expect(text).toContain("  Session: devbox-1 claude s-1");
   expect(text).toContain("  Session: devbox-2 claude s-2");
-  expect(text).toContain("  Session: devbox-3 claude s-4");
+  expect(text).toContain("  Session: devbox-1 claude s-4");
   expect(asked.join("\n")).not.toContain("Too late to write it.");
 });
 
-test("audit takes the writer only from a session that ran between the machine's sync before and the sync that added the lines", async () => {
+test("audit takes the writer only from a session on the syncing machine that ran between its sync before and the sync that added the lines", async () => {
   const { home, run } = await hubWithSyncedNotes();
   const writer = join(home, "writer");
   const state = join(home, ".local/state/hedge/dream");
   writeHome(state, {
     "2026-11-04/digests/s-old.json": JSON.stringify(digest({ machine: "devbox-3", session: "s-old", startedAt: "2026-11-04T13:00:00Z", endedAt: "2026-11-04T13:30:00Z", memoryWrites: ["tech/late.md", "tech/stale.md"], entries: [{ at: "2026-11-04T13:00:00Z", role: "user", text: "An older task." }] })),
+    "2026-11-05/digests/s-away.json": JSON.stringify(digest({ machine: "devbox-4", session: "s-away", startedAt: "2026-11-04T15:10:00Z", endedAt: "2026-11-04T15:20:00Z", memoryWrites: ["tech/late.md"], entries: [{ at: "2026-11-04T15:10:00Z", role: "user", text: "Another machine's task." }] })),
     "2026-11-05/digests/s-now.json": JSON.stringify(digest({ machine: "devbox-3", session: "s-now", startedAt: "2026-11-04T15:00:00Z", endedAt: "2026-11-04T15:30:00Z", entries: [{ at: "2026-11-04T15:00:00Z", role: "user", text: "Note the late trap." }] })),
   });
   commitAt(writer, "2026-11-04T14:00:00Z", "memory: devbox-3", { "README.md": "# Notes, from devbox-3\n" });
@@ -286,6 +287,7 @@ test("audit takes the writer only from a session that ran between the machine's 
   expect(asked.find((input) => input.startsWith("Memory: tech/late.md\n"))).toContain("[user] Note the late trap.");
   expect(named(asked)).not.toContain("tech/stale.md");
   expect(asked.join("\n")).not.toContain("An older task.");
+  expect(asked.join("\n")).not.toContain("Another machine's task.");
   const saved = (memory: string) => JSON.parse(readFileSync(join(run, "audit", `${memory.replaceAll("/", "__")}.json`), "utf8"));
   expect(saved("tech/late.md").session).toBe("devbox-3 claude s-now");
   expect(saved("tech/stale.md")).toEqual({ memory: "tech/stale.md", verdict: expect.objectContaining({ verdict: "no session" }) });
@@ -527,7 +529,7 @@ test("a git failure stops the run from picking more notes", async () => {
   expect(await dreamCommand(["audit"], quietIo(home, { git: broken, checker: () => check }).io)).toBe(0);
 
   expect(asked).toEqual([]);
-  expect(readFileSync(join(run, "audit.md"), "utf8")).toContain("; 0 checked. 3 wait for the next run.\nChecks failed on:\n- projects/app/lone.md: git ls-tree failed: fatal: bad object\n\n");
+  expect(readFileSync(join(run, "audit.md"), "utf8")).toContain("; 0 checked. 3 wait for the next run.\nChecks failed on:\n- projects/app/rule.md: git ls-tree failed: fatal: bad object\n\n");
 });
 
 test("audit refuses a limit that is not a whole number of notes, and asks no model", async () => {
