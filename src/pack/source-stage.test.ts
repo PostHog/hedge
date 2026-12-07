@@ -86,6 +86,14 @@ describe("quarantined fetch", () => {
     expect(existsSync(quarantine)).toBe(false);
   });
 
+  test("an empty SSH command falls back to batch-mode ssh, since the quarantine reads no git config", async () => {
+    const source = served({ "skills/jot/SKILL.md": "x\n" });
+    const bin = temp.make();
+    writeFileSync(join(bin, "ssh"), `#!/bin/sh\n[ "$1 $2" = "-o BatchMode=yes" ] || exit 255\nshift 2\nexec ${source.env.GIT_SSH_COMMAND} "$@"\n`, { mode: 0o755 });
+    const env = { ...source.env, PATH: `${bin}:${process.env.PATH}`, GIT_SSH_COMMAND: "" };
+    expect(fetched(await quarantinedFetch(source.url, undefined, temp.make(), { env })).commitSha).toBe(git(source.work, "rev-parse", "HEAD"));
+  });
+
   test("git config from the caller's environment does not reach the fetch", async () => {
     const source = served({ "skills/jot/SKILL.md": "x\n" });
     const head = git(source.work, "rev-parse", "HEAD");
