@@ -491,12 +491,12 @@ ends, and every token of another Slack person.
 The thread writes its reply with its file tool, not with the shell, to the
 new file that its prompt names, such as `slack-reply-<16 hexadecimal
 characters>.md`. Each prompt names its own file, so two threads never send
-each other's text. The thread sends that file on standard input and deletes
-it once the command answers. The reply never goes in an argument or a
+each other's text. The thread sends that file on standard input. The file
+stays in the thread's workspace. The reply never goes in an argument or a
 heredoc:
 
 ```sh
-(set +e; hedge slack-reply --token <token> < slack-reply-<from the prompt>.md; sent=$?; rm -f slack-reply-<from the prompt>.md; exit $sent)
+hedge slack-reply --token <token> < slack-reply-<from the prompt>.md
 ```
 
 On a node of `slack.nodes`, the command runs on the hub over SSH. On the hub,
