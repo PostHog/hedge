@@ -630,9 +630,9 @@ describe("the site build", () => {
     expect(steps[2]).not.toContain("Claude or Codex");
     expect(steps[3]).toContain("The approval turns nothing on.");
     expect(steps[4]).toContain("Your agent asks you again first, because turning it on runs the source's setup.");
-    expect(steps[4]).toContain("each machine removes what the source set up at its next hedge apply.");
+    expect(steps[4]).toContain("each machine removes what the source set up on its next hedge apply after it receives the removal.");
     const contract = flat(rendered("extend/index.html").document.querySelector(".contract")!);
-    expect(contract).toContain("every file is Markdown, text, or an image without an executable bit");
+    expect(contract).toContain("every file has no executable bit and is .md, .markdown, .txt, an image (.png, .gif, .webp, .jpg, .jpeg), LICENSE, NOTICE, COPYING, .gitignore, .gitattributes, or packs/<name>/pack.json.");
     expect(contract).toContain("A commands/ folder of only Markdown stays content-only.");
   });
 

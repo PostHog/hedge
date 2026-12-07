@@ -332,7 +332,8 @@ agent that has a shell.
   source, and lists what to turn off first.
 - `hedge source remove <name> --revoke-only` revokes every approval but
   keeps the pin, such as when the repository is gone. Each machine removes
-  what the source set up at its next `hedge apply`.
+  what the source set up on its next `hedge apply` after it receives the
+  removal.
 
 A revoke raises the source's revoke epoch. Every earlier inspection and
 question card of the source then stops counting.
@@ -354,10 +355,17 @@ to add, such as in your README:
 /hedge add pack <owner/repo> --ref <sha>
 ```
 
-The person pastes it into a T3 Code thread. For `<sha>`, use the full
-commit SHA that `git rev-parse HEAD` prints. The source gate in the engine
-is what protects the person: it audits the commit and asks them, wherever
-the prompt came from.
+Or share a link to the `/extend/` page so people can copy the prompt or
+open it directly in T3 Code:
+
+```
+https://posthog.github.io/hedge/extend/?repo=<owner/repo>&ref=<sha>
+```
+
+The person pastes the prompt or opens the link in a T3 Code thread. For
+`<sha>`, use the full commit SHA that `git rev-parse HEAD` prints. The
+source gate in the engine is what protects the person: it audits the
+commit and asks them, wherever the prompt came from.
 
 ## What the source gate protects against
 

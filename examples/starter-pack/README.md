@@ -67,5 +67,11 @@ your README:
 /hedge add pack your-org/your-pack --ref <full commit SHA>
 ```
 
+Or link to the `/extend/` page with your repository and full commit SHA:
+
+```
+https://posthog.github.io/hedge/extend/?repo=your-org/your-pack&ref=<full commit SHA>
+```
+
 Hedge's source gate audits the source and asks each person before it
 loads anything, wherever the prompt came from.
