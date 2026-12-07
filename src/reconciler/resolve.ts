@@ -88,11 +88,14 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
   if (gated.length) plan.gated = gated;
   const unreachable = sources.flatMap((source) => ("error" in source && !source.gated ? [{ source: source.ref.name, repoKey: normalizeRepoKey(source.ref.repo), destination: fetchDestination(source.ref.repo) }] : []));
   if (unreachable.length) plan.unreachable = unreachable;
-  const sourceDestinations = Object.fromEntries(sources.flatMap((source) => (!("error" in source) && source.origin?.trustClass === "third-party" && !source.origin.repoKey.startsWith("github:") ? [[source.ref.name, fetchDestination(source.ref.repo)]] : [])));
-  if (Object.keys(sourceDestinations).length) plan.sourceDestinations = sourceDestinations;
+  const thirdPartySources = sources.flatMap((source) =>
+    !("error" in source) && source.origin?.trustClass === "third-party"
+      ? [{ source: source.ref.name, dir: source.dir, origin: source.origin, ...(!source.origin.repoKey.startsWith("github:") ? { destination: fetchDestination(source.ref.repo) } : {}) }]
+      : [],
+  );
+  if (thirdPartySources.length) plan.thirdPartySources = thirdPartySources;
   const unloaded = sources.flatMap((source) => ("error" in source && source.todo ? [{ source: source.ref.name, reason: source.error }] : []));
   if (unloaded.length) plan.unloaded = unloaded;
-  if (engine?.origin?.trustClass === "engine") plan.engine = { origin: engine.origin, packs: engine.packs.flatMap((pack) => [pack.manifest.name, ...(pack.manifest.aliases ?? []).map((alias) => alias.name)]) };
   const names = new Set(order.map((pack) => pack.manifest.name).filter((name) => !byOldName.has(name)));
   const active = activateWorkflows(profile, machine, order, names, byOldName, ownerListed, plan);
   const solo = !profile.hub && machine.role !== "devbox" && !names.has("hub") && !profile.devboxes?.length && !machine.devboxes?.length;
@@ -528,6 +531,44 @@ function askedOnce(asked: Array<PackSetting & { pack: string }>, settings: Array
   return [...asked.slice(0, first), { ...required, ask: "setup" as const }, ...asked.slice(first).filter((setting) => !repos.includes(setting))];
 }
 
+export function undoSettings(
+  manifest: PackManifest,
+  profile: Profile,
+  machine: MachineFile,
+  base: Record<string, SettingValue>,
+  stepId: string,
+): { ok: true; settings: Record<string, SettingValue> } | { ok: false; reason: string } {
+  const step = manifest.steps?.find((item) => item.id === stepId);
+  const human = manifest.human?.find((item) => item.id === stepId) ?? (step?.after ? manifest.human?.find((item) => item.id === step.after) : undefined);
+  if (!step && !human) return { ok: false, reason: `the approved copy of the ${manifest.name} pack has no step ${stepId}` };
+  const declared = machineDefaults((manifest.settings ?? []).map((setting) => ({ ...setting, pack: manifest.name })), machine);
+  const declaredKeys = new Set(declared.map((setting) => setting.key));
+  const inherited = Object.fromEntries(Object.entries(base).filter(([key]) => !key.startsWith(`${manifest.name}.`) && !declaredKeys.has(key)));
+  const workflows = manifest.workflows ?? [];
+  const listed = new Set(workflows.flatMap((workflow) => workflow.settings ?? []));
+  const needed = new Set<string>();
+  for (const id of [step?.workflow, human?.workflow]) if (id) needed.add(id);
+  for (const id of needed) for (const req of workflows.find((workflow) => workflow.id === id)?.requires ?? []) needed.add(req);
+  const stepKeys = new Set(workflows.filter((workflow) => needed.has(workflow.id)).flatMap((workflow) => workflow.settings ?? []));
+  const chosen = new Set([...needed, ...workflows.filter((workflow) => profile.workflows[workflow.id] ?? workflow.default).map((workflow) => workflow.id)]);
+  const chosenKeys = new Set(workflows.filter((workflow) => chosen.has(workflow.id)).flatMap((workflow) => workflow.settings ?? []));
+  const activeDeclared = declared.filter((setting) => !listed.has(setting.key) || chosenKeys.has(setting.key));
+  const contextDefaults = {
+    ...(inherited[contextRepoSetting] !== undefined ? { [contextRepoSetting]: inherited[contextRepoSetting] } : {}),
+    ...(inherited[contextPathSetting] !== undefined ? { [contextPathSetting]: inherited[contextPathSetting] } : {}),
+  };
+  const answers = { ...contextDefaults, ...answersOf(profile, activeDeclared) };
+  const values = settingValues(activeDeclared, answers);
+  const missing = activeDeclared.filter((setting) => (!listed.has(setting.key) || stepKeys.has(setting.key)) && !setting.optional && setting.ask !== "never" && values[setting.key] === undefined);
+  if (missing.length) return { ok: false, reason: `its settings lack values: ${missing.map((setting) => setting.key).join(", ")}` };
+  for (const setting of activeDeclared) {
+    if (setting.type !== "entries" || values[setting.key] === undefined || (listed.has(setting.key) && !stepKeys.has(setting.key))) continue;
+    const problem = entriesProblem({ key: setting.key, fields: setting.fields }, values[setting.key]);
+    if (problem) return { ok: false, reason: problem };
+  }
+  return { ok: true, settings: { ...inherited, ...values } };
+}
+
 function settingValues(settings: PackSetting[], answers: Record<string, SettingValue>) {
   const values: Record<string, SettingValue> = {};
   const contextPath = answers[contextPathSetting] ?? settings.find((setting) => setting.key === contextPathSetting)?.default;
@@ -649,6 +690,18 @@ function skillSettings(settings: Array<PackSetting & { pack: string }>, values: 
 
 function skillFiles(order: Candidate[], profile: Profile, sources: FetchedSource[], plan: Plan, packTargets: Set<string>): DesiredFile[] {
   const links = new Map<string, SkillLink>();
+  const owners = new Map<string, Set<string>>();
+  const edges = new Map<string, string[]>();
+  const claim = (name: string, pack: string) => {
+    const queue = [name.toLowerCase()];
+    for (const key of queue) {
+      const list = owners.get(key) ?? new Set<string>();
+      if (list.has(pack)) continue;
+      list.add(pack);
+      owners.set(key, list);
+      for (const child of edges.get(key) ?? []) queue.push(child);
+    }
+  };
   const add = (pack: string, packDir: string, path: string) => {
     const dir = skillDir(pack, packDir, path, sources);
     if (!dir) return plan.dropped.push({ pack, item: `skill ${path}`, reason: "its source is unreachable" });
@@ -656,12 +709,25 @@ function skillFiles(order: Candidate[], profile: Profile, sources: FetchedSource
     const name = basename(dir);
     const other = links.get(name);
     if (other && (pack !== "profile" || other.pack === "profile")) throw new ResolveError(`skill ${name} comes from both ${other.pack} and ${pack}`);
-    if (other) plan.dropped.push({ pack: other.pack, item: `skill ${other.path}`, reason: "your profile replaces it" });
+    if (other) {
+      plan.dropped.push({ pack: other.pack, item: `skill ${other.path}`, reason: "your profile replaces it" });
+      owners.get(name.toLowerCase())?.delete(other.pack);
+    }
     links.set(name, { pack, dir, path });
+    claim(name, pack);
   };
   for (const { manifest, dir } of order) for (const path of manifest.skills ?? []) add(manifest.name, dir, path);
   for (const path of profile.overrides?.skills ?? []) add("profile", profile.dir, path);
-  linkRequiredSkills(links, sources, plan, packTargets);
+  linkRequiredSkills(links, sources, plan, packTargets, { owners, edges, claim });
+  if (plan.thirdPartySources?.length) {
+    const byPack: Record<string, string[]> = {};
+    for (const [name] of links) {
+      const targets = skillLinkRoots.map((root) => `${root}${name}`);
+      for (const pack of owners.get(name.toLowerCase()) ?? []) (byPack[pack] ??= []).push(...targets);
+    }
+    for (const pack of Object.keys(byPack)) byPack[pack] = [...new Set(byPack[pack])].sort();
+    if (Object.keys(byPack).length) plan.packSkills = byPack;
+  }
   return [...links].flatMap(([name, { dir }]) => skillLinkRoots.map((root) => ({ target: `${root}${name}`, source: dir })));
 }
 
@@ -670,11 +736,19 @@ const skillName = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const skillLinkRoots = [".agents/skills/", ".claude/skills/", ".gemini/config/skills/"];
 
 type SkillLink = { pack: string; dir: string; path: string };
+type SkillClaims = { owners: Map<string, Set<string>>; edges: Map<string, string[]>; claim: (name: string, pack: string) => void };
 
-function linkRequiredSkills(links: Map<string, SkillLink>, sources: FetchedSource[], plan: Plan, packTargets: Set<string>) {
+function linkRequiredSkills(links: Map<string, SkillLink>, sources: FetchedSource[], plan: Plan, packTargets: Set<string>, claims: SkillClaims) {
   const shipped = new Set([...packTargets].map((target) => target.toLowerCase()).flatMap((target) => skillLinkRoots.filter((root) => target.startsWith(root)).map((root) => target.slice(root.length).split("/")[0]!)));
   const searched = new Set([...links.keys()].map((name) => name.toLowerCase()));
   let search: SkillSearch | undefined;
+  const share = (caller: string, name: string) => {
+    const key = caller.toLowerCase();
+    const list = claims.edges.get(key) ?? [];
+    if (!list.includes(name)) list.push(name);
+    claims.edges.set(key, list);
+    for (const owner of claims.owners.get(key) ?? []) claims.claim(name, owner);
+  };
   for (const [caller, { pack, dir }] of links) {
     const required = requiredNames(join(dir, "SKILL.md"));
     if ("problem" in required) {
@@ -686,7 +760,10 @@ function linkRequiredSkills(links: Map<string, SkillLink>, sources: FetchedSourc
         plan.dropped.push({ pack, item: `skill ${name}`, reason: `${caller} needs it, and a skill name has only lowercase letters, digits and hyphens`, shown: true });
         continue;
       }
-      if (searched.has(name)) continue;
+      if (searched.has(name)) {
+        if ([...links.keys()].some((each) => each.toLowerCase() === name)) share(caller, name);
+        continue;
+      }
       searched.add(name);
       search ??= searchSkills(sources);
       if (search.unreachable.length) continue;
@@ -695,8 +772,10 @@ function linkRequiredSkills(links: Map<string, SkillLink>, sources: FetchedSourc
         continue;
       }
       const found = search.offered.get(name) ?? [];
-      if (found.length === 1) links.set(basename(found[0]!), { pack, dir: found[0]!, path: basename(found[0]!) });
-      else plan.dropped.push({ pack, item: `skill ${name}`, reason: found.length ? `${caller} needs it, and the skill sources have more than one copy: ${found.join(", ")}` : `${caller} needs it, and no skill source has it`, shown: true });
+      if (found.length === 1) {
+        links.set(basename(found[0]!), { pack, dir: found[0]!, path: basename(found[0]!) });
+        share(caller, name);
+      } else plan.dropped.push({ pack, item: `skill ${name}`, reason: found.length ? `${caller} needs it, and the skill sources have more than one copy: ${found.join(", ")}` : `${caller} needs it, and no skill source has it`, shown: true });
     }
   }
   if (!search?.unreachable.length) return;

@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { homedir, hostname, tmpdir } from "node:os";
-import { join, resolve as resolvePath } from "node:path";
+import { dirname, join, resolve as resolvePath } from "node:path";
 import { explainTopics } from "./explain/topics.ts";
 import { loadPacks } from "./pack/manifest.ts";
 import { branchRef, sourceCache, unpinnedSources, withoutUserinfo } from "./pack/sources.ts";
@@ -10,12 +10,12 @@ import { gitValue, readProfileSource } from "./profile/profile-source.ts";
 import { defaultSources } from "./setup/defaults.ts";
 import { teamSources } from "./setup/signins.ts";
 import { cannotTell } from "./pack/types.ts";
-import type { AvailableSource, CatalogEntry, FetchedSource, Finding, KnownMachine, LoadedPack, Plan, ProfileFile, Report, SourceOrigin, SourceRef } from "./pack/types.ts";
+import type { AvailableSource, CatalogEntry, FetchedSource, Finding, KnownMachine, LoadedPack, Plan, Profile, ProfileFile, Report, SourceOrigin, SourceRef } from "./pack/types.ts";
 import { isTheHub, loadMachine, loadProfile, pullProfile, saveMachine, thisMachine } from "./profile/profile.ts";
 import { engineAdapters } from "./adapters/index.ts";
 import { apply, check, filesAdapter, humanStepsLeft, type Adapter, type Issuer, type Runner } from "./reconciler/apply.ts";
 import { refresh } from "./refresh.ts";
-import { listedPack, resolve } from "./reconciler/resolve.ts";
+import { listedPack, resolve, undoSettings } from "./reconciler/resolve.ts";
 import { undoingPack, undoVariable } from "./reconciler/ledger.ts";
 import { readNotice, update } from "./update.ts";
 import { setup, type SetupOptions } from "./setup/setup.ts";
@@ -353,6 +353,7 @@ async function runPackCommand(name: string, args: string[], options: CliOptions)
 /** Runs the undo, check or prerequisite of a ledger step whose pack is off, with that pack's own command on this machine, or returns undefined for another command line. When Hedge cannot run it here, it exits cannotTell, so the ledger keeps the step for a later apply. */
 async function runUndo(name: string, args: string[], options: CliOptions): Promise<number | undefined> {
   let pack = "";
+  let id = "";
   const cannot = (why: string) => (options.print(`hedge ${name}: cannot run ${pack ? `the ${pack} pack's command` : "the command"} to undo its step: ${why}`), cannotTell);
   let loaded: Loaded;
   let origin: SourceOrigin | undefined;
@@ -360,31 +361,33 @@ async function runUndo(name: string, args: string[], options: CliOptions): Promi
     const current = await loadPlan(options, undefined, { fetch: false, inherit: true });
     const row = await undoingPack(options.home, options.env ?? {}, ["hedge", name, ...args], (old) => listedPack(current.plan, old));
     if (!row) return undefined;
-    ({ pack, origin } = row);
-    loaded = await loadPlan(options, undefined, { fetch: false, inherit: true, withPack: pack });
+    ({ pack, id, origin } = row);
+    loaded = origin?.trustClass === "third-party" ? current : await loadPlan(options, undefined, { fetch: false, inherit: true, withPack: pack });
   } catch (error) {
     return cannot((error as Error).message);
   }
-  const { plan, sources, vouch } = loaded;
-  const from = origin ?? sources.find((source): source is AvailableSource => !("error" in source) && source.origin?.trustClass === "engine" && source.packs.some((item) => item.manifest.name === pack))?.origin;
-  if (!from) return cannot("its ledger row names no source it came from, so Hedge runs none of its code");
-  const vouched = await vouch(from);
+  const { plan, profile, sources, vouch } = loaded;
+  if (!origin) return cannot("its ledger row names no source it came from, so Hedge runs none of its code");
+  const vouched = await vouch(origin);
   if (!vouched.ok) return cannot(vouched.reason);
-  if (vouched.dir) return undoFromVerified(name, args, pack, vouched.dir, plan, options, cannot);
+  if (vouched.dir) return undoFromVerified(name, args, pack, id, vouched.dir, plan, profile, options, cannot);
   const command = plan.commands[name];
   const owner = command?.pack === pack ? loadedPack(sources, pack) : undefined;
   if (!command || !owner) return cannot(`the ${pack} pack has no command ${name} here`);
-  if (sourceOf(sources, pack)?.origin?.repoKey !== from.repoKey) return cannot(`the ${pack} pack loads from another source than the one its step came from`);
+  if (sourceOf(sources, pack)?.origin?.repoKey !== origin.repoKey) return cannot(`the ${pack} pack loads from another source than the one its step came from`);
   if (command.on === "hub" && !plan.onHub) return cannot("it runs on the hub");
   const run = owner.code?.commands[name]?.run;
   return run ? await inPack(plan, owner, options, (ctx) => run(args, ctx)) : await spawnPackCommand(command.path, args, plan, options);
 }
 
-async function undoFromVerified(name: string, args: string[], pack: string, dir: string, plan: Plan, options: CliOptions, cannot: (why: string) => number) {
+async function undoFromVerified(name: string, args: string[], pack: string, id: string, dir: string, plan: Plan, profile: Profile, options: CliOptions, cannot: (why: string) => number) {
   const owner = (await loadPacks(dir).catch(() => [])).find((item) => item.manifest.name === pack);
-  const path = owner ? join(owner.dir, "commands", `${name}.ts`) : "";
-  if (!owner || owner.code || !existsSync(path)) return cannot(`the approved copy of the ${pack} pack has no command ${name}`);
-  return spawnPackCommand(path, args, plan, options);
+  const commandsDir = owner ? resolvePath(owner.dir, "commands") : "";
+  const path = owner ? resolvePath(commandsDir, `${name}.ts`) : "";
+  if (!owner || owner.code || dirname(path) !== commandsDir || !existsSync(path)) return cannot(`the approved copy of the ${pack} pack has no command ${name}`);
+  const resolved = undoSettings(owner.manifest, profile, plan.machine, plan.settings, id);
+  if (!resolved.ok) return cannot(resolved.reason);
+  return spawnPackCommand(path, args, { ...plan, settings: resolved.settings }, options);
 }
 
 const sourceOf = (sources: FetchedSource[], pack: string) => sources.find((source): source is AvailableSource => !("error" in source) && source.packs.some((item) => item.manifest.name === pack));
@@ -603,7 +606,7 @@ function hedgeCopy({ home, platform }: CliOptions, dir: string): string {
 }
 
 /** withPack resolves the plan as if the profile also had that pack on, for the undo of one of its steps. */
-type Loaded = { plan: Plan; sources: FetchedSource[]; vouch: Vouch; remember: () => Promise<void> };
+type Loaded = { plan: Plan; profile: Profile; sources: FetchedSource[]; vouch: Vouch; remember: () => Promise<void> };
 
 async function machineProfile(options: CliOptions, profileFlag: string | undefined, mode: { inherit?: boolean; pull?: boolean }) {
   const saved = await loadMachine(options.home);
@@ -628,7 +631,7 @@ async function loadPlan(options: CliOptions, profileFlag: string | undefined, mo
   const remember = async () => {
     if (changed) await saveMachine(options.home, plan.machine);
   };
-  return { plan, sources, vouch: vouchFor(cache, gate, origins), remember };
+  return { plan, profile, sources, vouch: vouchFor(cache, gate, origins), remember };
 }
 
 async function planSources(options: CliOptions, profile: ProfileFile, machine: KnownMachine, profileSource: KnownMachine["profileSource"], mode: { fetch: boolean; engineOnly?: boolean }) {

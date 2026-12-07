@@ -65,6 +65,11 @@ async function cachedPin(dir: string, repo: string, ref: string, good: Good | un
   return undefined;
 }
 
+async function headCommit(dir: string) {
+  const read = await git(dir, "rev-parse", "--verify", "--quiet", "HEAD^{commit}");
+  return read.ok && gitHash.test(read.stdout) ? read.stdout.toLowerCase() : undefined;
+}
+
 async function fetchLocked(ref: SourceRef, dir: string, loadLimitMs: number): Promise<FetchedSource> {
   const repo = repoUrl(ref.repo);
   const edits = await localEdits(dir);
@@ -72,8 +77,8 @@ async function fetchLocked(ref: SourceRef, dir: string, loadLimitMs: number): Pr
   const good = await lastGood(dir);
   const hit = await cachedPin(dir, repo, ref.ref, good);
   if (hit) {
-    const head = (await git(dir, "rev-parse", "--verify", "--quiet", "HEAD")).stdout.toLowerCase();
-    const moved = head === hit || (await git(dir, "checkout", "-q", "--detach", `${hit}^{commit}`)).ok;
+    const head = await headCommit(dir);
+    const moved = head === hit || ((await git(dir, "checkout", "-q", "--detach", `${hit}^{commit}`)).ok && (await headCommit(dir)) === hit);
     if (moved) {
       const loaded = await loadClean(ref, dir, loadLimitMs);
       if (!("error" in loaded)) {
@@ -85,9 +90,13 @@ async function fetchLocked(ref: SourceRef, dir: string, loadLimitMs: number): Pr
   }
   const fetchError = await checkout(dir, repo, ref.ref);
   if (!fetchError) {
+    const commit = await headCommit(dir);
+    if (!commit || (isCommitPin(ref.ref) && commit !== ref.ref.toLowerCase())) {
+      return fallBack(ref, dir, repo, good, `${ref.repo} answered with ${commit ?? "no commit"}, not ${shown(ref)}`, loadLimitMs);
+    }
     const loaded = await loadClean(ref, dir, loadLimitMs);
     if (!("error" in loaded)) {
-      await saveGood(dir, { repo, ref: ref.ref, commit: (await git(dir, "rev-parse", "HEAD")).stdout, ...(isBranchRef(ref.ref) ? { fetchedRef: ref.ref } : {}) });
+      await saveGood(dir, { repo, ref: ref.ref, commit, ...(isBranchRef(ref.ref) ? { fetchedRef: ref.ref } : {}) });
       return { ref, dir, packs: loaded.packs };
     }
     return fallBack(ref, dir, repo, good, `${shown(ref)} from ${ref.repo} does not load: ${loaded.error}`, loadLimitMs);
@@ -122,7 +131,11 @@ async function loadClean(ref: SourceRef, dir: string, limitMs: number) {
 }
 
 const trusted = (good: Good | undefined, ref: SourceRef, repo: string): good is Good =>
-  good !== undefined && normalizeRepoKey(good.repo) === normalizeRepoKey(repo) && good.ref === ref.ref && (!isBranchRef(ref.ref) || good.fetchedRef === ref.ref) && gitHash.test(good.commit);
+  good !== undefined &&
+  normalizeRepoKey(good.repo) === normalizeRepoKey(repo) &&
+  gitHash.test(good.commit) &&
+  (isCommitPin(ref.ref) ? good.ref.toLowerCase() === ref.ref.toLowerCase() && good.commit.toLowerCase() === ref.ref.toLowerCase() : good.ref === ref.ref) &&
+  (!isBranchRef(ref.ref) || good.fetchedRef === ref.ref);
 
 export function repoUrl(repo: string) {
   return /^[\w.-]+\/[\w.-]+$/.test(repo) ? `https://github.com/${repo}.git` : repo;
@@ -130,7 +143,8 @@ export function repoUrl(repo: string) {
 
 async function fallBack(ref: SourceRef, dir: string, repo: string, good: Good | undefined, reason: string, loadLimitMs: number): Promise<FetchedSource> {
   if (!trusted(good, ref, repo)) return { ref, error: reason };
-  if (!(await git(dir, "checkout", "-q", "--detach", good.commit)).ok) return { ref, error: reason };
+  const expected = good.commit.toLowerCase();
+  if (!(await git(dir, "checkout", "-q", "--detach", `${expected}^{commit}`)).ok || (await headCommit(dir)) !== expected) return { ref, error: reason };
   const loaded = await loadClean(ref, dir, loadLimitMs);
   if ("error" in loaded) return { ref, error: `${reason}; ${loaded.error}` };
   await saveGood(dir, good);
@@ -281,8 +295,8 @@ export async function cachedSource(ref: SourceRef, cacheRoot: string, clock: Clo
   if (!lock) return { ref, error: `another Hedge run kept working in ${dir} for over ${cacheWaitMs / 60_000} minutes` };
   try {
     const good = await lastGood(dir);
-    const head = (await git(dir, "rev-parse", "HEAD")).stdout;
-    if (!trusted(good, ref, repoUrl(ref.repo)) || good.commit !== head) return { ref, error: `the cached checkout is not ${shown(ref)}; run hedge apply` };
+    const head = await headCommit(dir);
+    if (!trusted(good, ref, repoUrl(ref.repo)) || !head || good.commit.toLowerCase() !== head) return { ref, error: `the cached checkout is not ${shown(ref)}; run hedge apply` };
     const edits = await localEdits(dir);
     if (edits.length) return { ref, error: editsReason(ref, dir, edits), todo: true };
     return { ref, dir, packs: await loadPacks(dir) };

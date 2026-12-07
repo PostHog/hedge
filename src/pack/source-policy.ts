@@ -75,10 +75,10 @@ export function fetchDestination(value: string): string {
   if (/^(?:https?|ssh):\/\//i.test(trimmed)) {
     try {
       const parsed = new URL(trimmed);
-      const auth = parsed.username ? `${parsed.username}${parsed.password ? `:${parsed.password}` : ""}@` : "";
-      return `${parsed.protocol.toLowerCase()}//${auth}${parsed.host.toLowerCase()}${parsed.pathname}${parsed.search}`;
+      const user = parsed.protocol.toLowerCase() === "ssh:" && parsed.username ? `${parsed.username}@` : "";
+      return `${parsed.protocol.toLowerCase()}//${user}${parsed.host.toLowerCase()}${parsed.pathname}${parsed.search}`;
     } catch {
-      return trimmed;
+      return trimmed.replace(/^((?:https?|ssh):\/\/)[^\s/?#]*@/i, "$1");
     }
   }
   const scp = trimmed.match(/^([^@\s:/]+@)?([^:\s/]+):(.+)$/);

@@ -22,7 +22,7 @@ export const ledgerKey = (step: { pack: string; id: string }) => `${step.pack}/$
 export const undoVariable = "HEDGE_UNDO";
 
 /** The pack whose command line this is, when it is the undo, check or prerequisite of the ledger step that HEDGE_UNDO names, or the probe of its human step. */
-export async function undoingPack(home: string, env: Record<string, string | undefined>, command: string[], packOf: (name: string) => string): Promise<{ pack: string; origin?: SourceOrigin } | undefined> {
+export async function undoingPack(home: string, env: Record<string, string | undefined>, command: string[], packOf: (name: string) => string): Promise<{ pack: string; id: string; origin?: SourceOrigin } | undefined> {
   const key = env[undoVariable];
   if (!key) return undefined;
   const ledger = currentNames(await readLedger(home), packOf);
@@ -31,7 +31,7 @@ export async function undoingPack(home: string, env: Record<string, string | und
   const step = ledger.steps.find((item) => ledgerKey(item) === key);
   const human = ledger.human.find((item) => ledgerKey(item) === key);
   const row = step && [step.undo, step.check, step.prerequisite].some(same) ? step : human && same(human.probe) ? human : undefined;
-  return row ? { pack: row.pack, ...(row.origin ? { origin: row.origin } : {}) } : undefined;
+  return row ? { pack: row.pack, id: row.id, ...(row.origin ? { origin: row.origin } : {}) } : undefined;
 }
 
 export const referencedThirdParty = (ledger: Ledger) =>

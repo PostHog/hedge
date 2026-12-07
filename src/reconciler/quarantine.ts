@@ -10,12 +10,23 @@ import { trustClasses, type Plan, type Quarantine, type SourceOrigin } from "../
 const ownersPath = ".local/state/hedge/source-owners.json";
 
 export type Owner = SourceOrigin & { source: string; destination?: string };
-export type Owners = { version: 1; packs: Record<string, Owner>; jobs: Record<string, string>; scripts?: Record<string, string> };
+export type Owners = {
+  version: 1;
+  packs: Record<string, Owner>;
+  sources?: Record<string, Owner>;
+  jobs: Record<string, string>;
+  scripts?: Record<string, string>;
+  skills?: Record<string, string[]>;
+};
+
+export const ownerKey = (origin: Pick<SourceOrigin, "repoKey" | "commitSha">) => `${origin.repoKey}\0${origin.commitSha}`;
 
 const isOwner = (value: unknown): value is Owner => {
   const owner = value as Partial<Owner> | null;
   return typeof owner === "object" && owner !== null && typeof owner.source === "string" && trustClasses.includes(owner.trustClass as never) && typeof owner.repoKey === "string" && typeof owner.commitSha === "string" && (owner.destination === undefined || typeof owner.destination === "string");
 };
+
+const isStringList = (value: unknown): value is string[] => Array.isArray(value) && value.every((item) => typeof item === "string");
 
 export async function readOwners(home: string): Promise<Owners | undefined> {
   await checkParents(home, ownersPath);
@@ -25,64 +36,169 @@ export async function readOwners(home: string): Promise<Owners | undefined> {
   if (!info.isFile()) throw new Error(`${ownersPath} must be a regular file`);
   const value = JSON.parse(await readFile(path, "utf8")) as Partial<Owners>;
   const records = (list: unknown, check: (item: unknown) => boolean) => typeof list === "object" && list !== null && !Array.isArray(list) && Object.values(list).every(check);
-  if (value.version !== 1 || !records(value.packs, isOwner) || !records(value.jobs, (pack) => typeof pack === "string") || (value.scripts !== undefined && !records(value.scripts, (pack) => typeof pack === "string"))) throw new Error(`${ownersPath} is not a Hedge record of pack sources`);
+  if (
+    value.version !== 1 ||
+    !records(value.packs, isOwner) ||
+    (value.sources !== undefined && !records(value.sources, isOwner)) ||
+    !records(value.jobs, (pack) => typeof pack === "string") ||
+    (value.scripts !== undefined && !records(value.scripts, (pack) => typeof pack === "string")) ||
+    (value.skills !== undefined && !records(value.skills, isStringList))
+  ) {
+    throw new Error(`${ownersPath} is not a Hedge record of pack sources`);
+  }
   return value as Owners;
 }
 
 export async function saveOwners(home: string, owners: Owners, previous: Owners | undefined) {
-  if (Bun.deepEquals(owners, previous) || (!previous && !Object.keys(owners.packs).length)) return;
+  if (Bun.deepEquals(owners, previous) || (!previous && !Object.keys(owners.packs).length && !Object.keys(owners.sources ?? {}).length)) return;
   await checkParents(home, ownersPath);
   await mkdir(dirname(inside(home, ownersPath)), { recursive: true, mode: 0o700 });
   await writePrivateFile(inside(home, ownersPath), JSON.stringify(owners, null, 2) + "\n");
 }
 
-const sameDestination = (owner: Owner, source: { source: string; repoKey: string; destination?: string }) =>
+export const sameDestination = (owner: Owner, source: { source: string; repoKey: string; destination?: string }) =>
   source.source === owner.source && source.repoKey === owner.repoKey && (owner.repoKey.startsWith("github:") || (owner.destination !== undefined && source.destination === owner.destination));
 
-const present = (plan: Plan, name: string, owner: Owner) =>
-  plan.packs.some((pack) => pack.name === name && (pack.available || (plan.unreachable ?? []).some((source) => sameDestination(owner, source))));
+const sameCommit = (owner: Owner, origin: SourceOrigin | undefined) =>
+  origin !== undefined && origin.repoKey === owner.repoKey && origin.commitSha === owner.commitSha;
+
+const present = (plan: Plan, name: string, owner: Owner, unapproved?: ReadonlySet<string>) =>
+  plan.packs.some(
+    (pack) =>
+      pack.name === name &&
+      ((pack.available && (!unapproved?.has(ownerKey(owner)) || sameCommit(owner, pack.origin))) ||
+        (!unapproved?.has(ownerKey(owner)) && (plan.unreachable ?? []).some((source) => sameDestination(owner, source)))),
+  );
+
+const sourcePresent = (plan: Plan, name: string, owner: Owner, unapproved?: ReadonlySet<string>) =>
+  (plan.thirdPartySources ?? []).some((source) => source.source === name && (!unapproved?.has(ownerKey(owner)) || sameCommit(owner, source.origin))) ||
+  (!unapproved?.has(ownerKey(owner)) && (plan.unreachable ?? []).some((source) => sameDestination(owner, source)));
 
 const outOfReach = (plan: Plan) => new Set(plan.packs.filter((pack) => !pack.available && (pack.reason ?? "").startsWith("not found; unreachable")).map((pack) => pack.name));
 
-export function nextOwners(plan: Plan, previous: Owners | undefined, kept: string[]): Owners {
+export function nextOwners(plan: Plan, previous: Owners | undefined, kept: string[], keptSources: string[] = [], unapproved?: ReadonlySet<string>): Owners {
   const packs: Record<string, Owner> = {};
   const out = outOfReach(plan);
   for (const [name, owner] of Object.entries(previous?.packs ?? {})) {
-    if ((owner.trustClass === "third-party" ? present(plan, name, owner) : out.has(name)) || kept.includes(name)) packs[name] = owner;
+    if ((owner.trustClass === "third-party" ? present(plan, name, owner, unapproved) : out.has(name)) || kept.includes(name)) packs[name] = owner;
   }
   for (const pack of plan.packs) {
     if (!pack.available || !pack.origin) continue;
-    const destination = plan.sourceDestinations?.[pack.source];
+    const destination = plan.thirdPartySources?.find((source) => source.source === pack.source)?.destination;
     packs[pack.name] = { source: pack.source, ...pack.origin, ...(destination ? { destination } : {}) };
+  }
+  const sources: Record<string, Owner> = {};
+  for (const [name, owner] of Object.entries(previous?.sources ?? {})) {
+    if ((owner.trustClass === "third-party" && sourcePresent(plan, name, owner, unapproved)) || keptSources.includes(name)) sources[name] = owner;
+  }
+  for (const source of plan.thirdPartySources ?? []) {
+    sources[source.source] = { source: source.source, ...source.origin, ...(source.destination ? { destination: source.destination } : {}) };
   }
   const carried = (record: Record<string, string> | undefined, current: Array<readonly [string, string]>) => Object.fromEntries([...Object.entries(record ?? {}), ...current].filter(([, pack]) => Object.hasOwn(packs, pack)));
   const jobs = carried(previous?.jobs, plan.jobs.map((job) => [job.id, job.pack] as const));
   const scripts = carried(previous?.scripts, (plan.t3ProjectScripts ?? []).map((script) => [t3ScriptId(script.pack, script.id), script.pack] as const));
-  return { version: 1, packs, jobs, scripts };
+  const skills: Record<string, string[]> = {};
+  const availablePacks = new Set(plan.packs.filter((pack) => pack.available).map((pack) => pack.name));
+  const hasOutage = Boolean(plan.unreachable?.length);
+  for (const [name, list] of Object.entries(previous?.skills ?? {})) {
+    if (name !== "profile" && !Object.hasOwn(packs, name)) continue;
+    if (name === "profile" ? hasOutage : !availablePacks.has(name) || kept.includes(name) || hasOutage) skills[name] = list;
+  }
+  for (const [name, list] of Object.entries(plan.packSkills ?? {})) {
+    if (name !== "profile" && !Object.hasOwn(packs, name)) continue;
+    skills[name] = skills[name] ? [...new Set([...skills[name]!, ...list])].sort() : list;
+  }
+  return {
+    version: 1,
+    packs,
+    ...(Object.keys(sources).length ? { sources } : {}),
+    jobs,
+    scripts,
+    ...(Object.keys(skills).length ? { skills } : {}),
+  };
 }
 
-export function releasedOwners(owners: Owners, packs: string[]): Owners {
+export function releasedOwners(owners: Owners, packs: string[], sources: string[] = []): Owners {
   const kept = (record: Record<string, string> | undefined) => Object.fromEntries(Object.entries(record ?? {}).filter(([, pack]) => !packs.includes(pack)));
-  return { version: 1, packs: Object.fromEntries(Object.entries(owners.packs).filter(([name]) => !packs.includes(name))), jobs: kept(owners.jobs), scripts: kept(owners.scripts) };
+  const nextSources = Object.fromEntries(Object.entries(owners.sources ?? {}).filter(([name]) => !sources.includes(name)));
+  const nextSkills = Object.fromEntries(Object.entries(owners.skills ?? {}).filter(([name]) => !packs.includes(name)));
+  return {
+    version: 1,
+    packs: Object.fromEntries(Object.entries(owners.packs).filter(([name]) => !packs.includes(name))),
+    ...(Object.keys(nextSources).length ? { sources: nextSources } : {}),
+    jobs: kept(owners.jobs),
+    scripts: kept(owners.scripts),
+    ...(Object.keys(nextSkills).length ? { skills: nextSkills } : {}),
+  };
 }
 
 export type Quarantined = { quarantine?: Quarantine; unknown: string[] };
 
-export function quarantineOf(plan: Plan, owners: Owners | undefined, home: string): Quarantined {
+export function quarantineOf(plan: Plan, owners: Owners | undefined, home: string, unapproved?: ReadonlySet<string>): Quarantined {
   const gated = plan.gated ?? [];
   const cache = sourceCache(home);
-  const departed = Object.entries(owners?.packs ?? {}).filter(([name, owner]) => owner.trustClass === "third-party" && !present(plan, name, owner) && !gated.some((source) => owner.source === source.source));
-  if (!gated.length && !departed.length) return { unknown: [] };
+  const departed = Object.entries(owners?.packs ?? {}).filter(([name, owner]) => owner.trustClass === "third-party" && !present(plan, name, owner, unapproved) && !gated.some((source) => owner.source === source.source));
+  const departedSources = Object.entries(owners?.sources ?? {}).filter(([name, owner]) => owner.trustClass === "third-party" && !sourcePresent(plan, name, owner, unapproved) && !gated.some((source) => owner.source === source.source));
+  if (!gated.length && !departed.length && !departedSources.length) return { unknown: [] };
   const held = Object.entries(owners?.packs ?? {}).filter(([, owner]) => gated.some((source) => owner.source === source.source));
-  const packDir = ([name, owner]: [string, Owner]) => join(cache, ".verified", repoHash(owner.repoKey), owner.commitSha, "packs", name);
+  const heldSources = Object.entries(owners?.sources ?? {}).filter(([, owner]) => gated.some((source) => owner.source === source.source));
+  const commitDir = (owner: Pick<SourceOrigin, "repoKey" | "commitSha">) => join(cache, ".verified", repoHash(owner.repoKey), owner.commitSha);
+  const packDir = ([name, owner]: [string, Owner]) => join(commitDir(owner), "packs", name);
   const dirs = [
-    ...gated.flatMap((source) => [join(cache, source.source), ...(owners ? [] : [join(cache, ".verified", repoHash(source.repoKey))])]),
+    ...gated.map((source) => join(cache, source.source)),
     ...[...held, ...departed].map(packDir),
   ];
+  const repoDirs = [
+    ...new Set([
+      ...gated.map((source) => join(cache, ".verified", repoHash(source.repoKey))),
+      ...[...held, ...departed, ...heldSources, ...departedSources].map(([, owner]) => commitDir(owner)),
+    ]),
+  ];
+  const keepDirs = [
+    ...new Set([
+      ...(plan.thirdPartySources ?? []).map((source) => source.dir),
+      ...Object.entries(owners?.packs ?? {})
+        .filter(([name, owner]) => owner.trustClass === "third-party" && present(plan, name, owner, unapproved) && !gated.some((source) => owner.source === source.source))
+        .map(([, owner]) => commitDir(owner)),
+      ...Object.entries(owners?.sources ?? {})
+        .filter(([name, owner]) => owner.trustClass === "third-party" && sourcePresent(plan, name, owner, unapproved) && !gated.some((source) => owner.source === source.source))
+        .map(([, owner]) => commitDir(owner)),
+    ]),
+  ];
   const packs = [...held, ...departed].map(([name]) => name);
+  const sources = [...heldSources, ...departedSources].map(([name]) => name);
+  const quarantinedPacks = new Set(packs);
+  const activeTargets = new Set((plan.files ?? []).map((file) => file.target));
+  if (plan.unreachable?.length) {
+    const out = outOfReach(plan);
+    for (const [name, list] of Object.entries(owners?.skills ?? {})) {
+      if (quarantinedPacks.has(name)) continue;
+      if (name === "profile") {
+        for (const target of list) activeTargets.add(target);
+        continue;
+      }
+      const owner = owners?.packs[name];
+      if (owner && (owner.trustClass === "third-party" ? present(plan, name, owner, unapproved) : out.has(name) || plan.packs.some((pack) => pack.name === name && pack.available))) {
+        for (const target of list) activeTargets.add(target);
+      }
+    }
+  }
+  const targets = [...new Set(packs.flatMap((pack) => (owners?.skills?.[pack] ?? []).filter((target) => !activeTargets.has(target))))];
   const owned = (record: Record<string, string> | undefined) => Object.entries(record ?? {}).filter(([, pack]) => packs.includes(pack)).map(([id]) => id);
   const unknown = owners ? [] : gated.filter((source) => existsSync(join(cache, source.source)) || existsSync(join(cache, ".verified", repoHash(source.repoKey)))).map((source) => source.source);
-  return { quarantine: { packs, dirs, jobs: owned(owners?.jobs), scripts: owned(owners?.scripts) }, unknown };
+  return {
+    quarantine: {
+      packs,
+      ...(sources.length ? { sources } : {}),
+      dirs,
+      ...(repoDirs.length ? { repoDirs } : {}),
+      ...(keepDirs.length ? { keepDirs } : {}),
+      ...(targets.length ? { targets } : {}),
+      jobs: owned(owners?.jobs),
+      scripts: owned(owners?.scripts),
+    },
+    unknown,
+  };
 }
 
 const within = (dir: string, path: string) => {
@@ -93,8 +209,14 @@ const within = (dir: string, path: string) => {
 export async function quarantinedTargets(home: string, group: string, quarantine: Quarantine | undefined): Promise<Set<string>> {
   if (!quarantine) return new Set();
   const rules = new Set(quarantine.packs.map((pack) => `.codex/rules/hedge-${pack}.rules`));
+  const targets = new Set(quarantine.targets ?? []);
+  const repoDirs = quarantine.repoDirs ?? [];
+  const keepDirs = quarantine.keepDirs ?? [];
+  const inDir = (source: string) =>
+    quarantine.dirs.some((dir) => within(dir, source)) ||
+    (repoDirs.some((dir) => within(dir, source)) && !keepDirs.some((dir) => within(dir, source)));
   const owned = await ownedTargets(home, group);
-  return new Set(owned.filter((entry) => rules.has(entry.target) || (entry.source !== undefined && quarantine.dirs.some((dir) => within(dir, entry.source!)))).map((entry) => entry.target));
+  return new Set(owned.filter((entry) => rules.has(entry.target) || targets.has(entry.target) || (entry.source !== undefined && inDir(entry.source))).map((entry) => entry.target));
 }
 
 export const quarantinedPack = (plan: Plan) => (pack: string | undefined) => pack !== undefined && Boolean(plan.quarantine?.packs.includes(pack));

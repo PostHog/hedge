@@ -113,10 +113,10 @@ async function reconcileCron(jobs: TimedJob[], scripts: Scripts, { home, dryRun,
   const listed = await run(["crontab", "-l"]);
   const empty = listed.code !== 0 && /no crontab/i.test(listed.stderr ?? "");
   if (listed.code !== 0 && !empty) {
-    if (!jobs.length) return true;
+    if (!jobs.length && !gated.size) return true;
     const reason = listed.code === 127 ? "cron is not installed" : (listed.stderr ?? "").trim() || `exit ${listed.code}`;
     const finding: Finding = { id: "jobs:cron", pack: "engine", say: `Could not read your crontab (${reason}), so jobs were not changed.`, repair: "human" };
-    if (listed.code === 127) result.findings.push(finding);
+    if (listed.code === 127 && !gated.size) result.findings.push(finding);
     else failed(result, finding);
     return false;
   }
