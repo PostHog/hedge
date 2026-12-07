@@ -301,14 +301,15 @@ describe("a team source pinned to a commit", () => {
     expect(await gatedSource(pinned(outside), cache, { ...gate, fetch: false })).toMatchObject({ gated: { repoKey } });
   });
 
-  test("holds nothing offline when its saved branch history misses a commit between the pin and the tip", async () => {
+  test("holds nothing when its saved branch history misses a commit between the pin and the tip", async () => {
     const { gate, commit, pinned, cache, first } = team();
     const middle = commit("middle", "refs/heads/main");
     commit("last", "refs/heads/main");
     loaded(await gatedSource(pinned(first), cache, gate));
     const histories = join(cache, ".branches");
     for (const history of readdirSync(histories).filter((name) => !name.endsWith(".lock"))) rmSync(join(histories, history, "objects", middle.slice(0, 2), middle.slice(2)));
-    expect(await gatedSource(pinned(first), cache, { ...gate, fetch: false })).toEqual({ ref: pinned(first), error: expect.stringContaining("could not read its history of main") });
+    expect(await gatedSource(pinned(first), cache, { ...gate, fetch: false })).toEqual({ ref: pinned(first), error: expect.stringContaining("run hedge apply") });
+    expect(await gatedSource(pinned(first), cache, gate)).toEqual({ ref: pinned(first), error: expect.stringContaining("could not read its history of main") });
   });
 
   test("holds a short commit SHA of a team repository as a third-party source", async () => {
@@ -316,7 +317,7 @@ describe("a team source pinned to a commit", () => {
     expect(await gatedSource(pinned(first.slice(0, 12)), cache, gate)).toMatchObject({ gated: { repoKey: "github:example/tools" }, error: expect.stringContaining("needs a full commit SHA") });
   });
 
-  test("holds its commit once the team's branch is forced away from it", async () => {
+  test("holds its commit once the team's branch is forced away from it, and offline loads it no more", async () => {
     const { served, gate, pinned, cache, first } = team();
     loaded(await gatedSource(pinned(first), cache, gate));
     git(served.work, "checkout", "-q", "--orphan", "rewritten");
@@ -325,7 +326,7 @@ describe("a team source pinned to a commit", () => {
     git(served.work, "commit", "-q", "-m", "rewritten");
     git(served.work, "push", "-q", "--force", join(dirname(served.work), "github.com", "git", "example/tools.git"), "HEAD:refs/heads/main");
     expect(await gatedSource(pinned(first), cache, gate)).toMatchObject({ gated: { repoKey: "github:example/tools" }, error: expect.stringContaining(`${first.slice(0, 12)} is not on main of`) });
-    expect(await gatedSource(pinned(first), cache, { ...gate, fetch: false })).toMatchObject({ gated: { repoKey: "github:example/tools" }, error: expect.stringContaining(`${first.slice(0, 12)} is not on main of`) });
+    expect(await gatedSource(pinned(first), cache, { ...gate, fetch: false })).toEqual({ ref: pinned(first), error: expect.stringContaining("run hedge apply") });
   });
 
   test.each([
