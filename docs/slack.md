@@ -496,7 +496,7 @@ it once the command answers. The reply never goes in an argument or a
 heredoc:
 
 ```sh
-hedge slack-reply --token <token> < slack-reply-<from the prompt>.md
+(set +e; hedge slack-reply --token <token> < slack-reply-<from the prompt>.md; sent=$?; rm -f slack-reply-<from the prompt>.md; exit $sent)
 ```
 
 On a node of `slack.nodes`, the command runs on the hub over SSH. On the hub,
