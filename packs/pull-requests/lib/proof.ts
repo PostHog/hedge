@@ -1232,7 +1232,7 @@ async function responseStatuses(home: string, identity: ProofIdentity, body: str
   return statuses.filter((status) => status !== undefined);
 }
 
-export type CiResult = { state: "green" | "red" | "pending" | "none" | "unknown"; detail: string; checks?: string[] };
+export type CiResult = { state: "green" | "red" | "pending" | "none" | "unknown"; detail: string; checks?: string[]; forJudge?: { detail: string; checks: string[] } };
 
 type CiStatus = Omit<Status, "problem"> & { problem: Status["problem"] | "pending"; gap?: GapProof };
 
