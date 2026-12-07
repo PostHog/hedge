@@ -24,7 +24,7 @@ import type { Terminal } from "../setup/terminal.ts";
 
 export type SourceIo = { print(line: string): void; fail(line: string): void; out(text: string): void; stdin(): ReadableStream<Uint8Array>; home: string };
 export type SourceContext = SourceIo & {
-  profileDir: string; profile: ProfileFile; plan(): Promise<Plan>; exempt: ExemptSources; hub?: HubLedgerOptions; env: Record<string, string | undefined>;
+  profileDir: string; profile: ProfileFile; plan(): Promise<Plan>; packSkills(): Promise<Array<{ pack: string; skill: string }>>; exempt: ExemptSources; hub?: HubLedgerOptions; env: Record<string, string | undefined>;
   terminal: Terminal; interactive: boolean; now(): Date; tempRoot: string;
 };
 
@@ -361,6 +361,7 @@ async function remove(args: string[], ctx: SourceContext) {
     ...(packs === undefined ? [`Hedge cannot read which packs ${ref.name} ships at ${ref.ref}. Try again when ${withoutCredentials(ref.repo)} is reachable.`] : []),
     ...(packs ?? []).filter((pack) => ctx.profile.packs.includes(pack)).map((pack) => `Turn off its pack: hedge packs --remove ${pack}`),
     ...(ctx.profile.overrides?.skills ?? []).filter((skill) => skill.startsWith(`${ref.name}:`)).map((skill) => `Remove "${skill}" from overrides.skills in your profile.`),
+    ...(await ctx.packSkills()).filter((item) => item.skill.startsWith(`${ref.name}:`) && !(packs ?? []).includes(item.pack)).map((item) => `Turn off the pack ${item.pack}, which links its skill ${item.skill}: hedge packs --remove ${item.pack}`),
   ];
   if (inUse.length) {
     ctx.fail(`hedge source: Hedge removed nothing, because your profile still uses ${ref.name}. First:`);

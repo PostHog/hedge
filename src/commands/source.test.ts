@@ -323,6 +323,29 @@ describe("hedge source for scripts and recovery", () => {
   });
 });
 
+test("remove refuses while a pack of another source links one of its skills", async () => {
+  const box = await machine();
+  await approved(box);
+  const kit = join(box.served.work, "../kit");
+  mkdirSync(join(kit, "packs/kit"), { recursive: true });
+  writeFileSync(join(kit, "packs/kit/pack.json"), JSON.stringify({ schema: 1, name: "kit", summary: "A kit.", skills: ["tools:jot"] }));
+  git(dirname(kit), "init", "-q", "-b", "main", kit);
+  git(kit, "add", "-A");
+  git(kit, "commit", "-q", "-m", "kit");
+  git(kit, "clone", "-q", "--bare", kit, join(box.served.work, "../github.com/git/example/kit.git"));
+  const kitUrl = "git@github.com:example/kit.git";
+  const kitSha = git(kit, "rev-parse", "HEAD");
+  box.answer(questionOf((await box.hedge(["inspect", kitUrl])).output));
+  expect((await box.hedge(["approve", kitUrl, "--ref", kitSha, "--name", "kit", "--thread", thread])).code).toBe(0);
+  await editProfile(box.profile.dir, (file) => {
+    file.packs = ["kit"];
+  });
+  const refused = await box.hedge(["remove", "tools"]);
+  expect(refused.code).toBe(1);
+  expect(refused.output).toContain("Turn off the pack kit, which links its skill tools:jot: hedge packs --remove kit");
+  expect(box.profile.sources().map((source) => source.name)).toEqual(["tools", "kit"]);
+});
+
 describe("hedge source without a profile", () => {
   test("validate checks a folder and adds nothing", async () => {
     const home = temp.make("home-");

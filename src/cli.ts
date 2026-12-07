@@ -10,7 +10,7 @@ import { gitValue, readProfileSource } from "./profile/profile-source.ts";
 import { defaultSources } from "./setup/defaults.ts";
 import { teamSources } from "./setup/signins.ts";
 import { cannotTell } from "./pack/types.ts";
-import type { AvailableSource, CatalogEntry, FetchedSource, Finding, KnownMachine, LoadedPack, Plan, Report, SourceOrigin, SourceRef } from "./pack/types.ts";
+import type { AvailableSource, CatalogEntry, FetchedSource, Finding, KnownMachine, LoadedPack, Plan, ProfileFile, Report, SourceOrigin, SourceRef } from "./pack/types.ts";
 import { isTheHub, loadMachine, loadProfile, pullProfile, saveMachine, thisMachine } from "./profile/profile.ts";
 import { engineAdapters } from "./adapters/index.ts";
 import { apply, check, filesAdapter, humanStepsLeft, type Adapter, type Issuer, type Runner } from "./reconciler/apply.ts";
@@ -395,8 +395,12 @@ async function source(args: string[], options: CliOptions) {
     const { profileDir, profileSource, machine, loaded: profile } = await machineProfile(options, undefined, { inherit: true });
     const hub = profile.hub && !isTheHub(profile, machine) ? profile.hub : undefined;
     const plan = async () => (await loadPlan(options, undefined, { fetch: false, inherit: true })).plan;
+    const packSkills = async () => (await planSources(options, profile, machine, profileSource, { fetch: false })).sources
+      .flatMap((source) => ("error" in source ? [] : source.packs))
+      .filter((pack) => profile.packs.includes(pack.manifest.name))
+      .flatMap((pack) => (pack.manifest.skills ?? []).map((skill) => ({ pack: pack.manifest.name, skill })));
     return {
-      ...io, plan, profileDir, profile, exempt: exemptSources(profileSource), env: { ...Bun.env, ...options.env, HOME: options.home },
+      ...io, plan, packSkills, profileDir, profile, exempt: exemptSources(profileSource), env: { ...Bun.env, ...options.env, HOME: options.home },
       ...(hub ? { hub: { host: hub, ...(options.capture ? { run: options.capture } : {}) } } : {}),
       terminal: options.terminal ?? ttyTerminal(), interactive: options.interactive ?? Boolean(process.stdin.isTTY && process.stdout.isTTY),
       now: options.now ?? (() => new Date()), tempRoot: join(tmpdir(), `hedge-sources-${process.getuid?.() ?? "user"}`),
@@ -617,11 +621,7 @@ async function machineProfile(options: CliOptions, profileFlag: string | undefin
 async function loadPlan(options: CliOptions, profileFlag: string | undefined, mode: { fetch: boolean; inherit?: boolean; pull?: boolean; withPack?: string; engineOnly?: boolean }): Promise<Loaded> {
   const { saved, profileDir, profileSource, machine, loaded } = await machineProfile(options, profileFlag, mode);
   const profile = mode.withPack && !loaded.packs.includes(mode.withPack) ? { ...loaded, packs: [...loaded.packs, mode.withPack] } : loaded;
-  const cache = sourceCache(options.home);
-  const gate = sourceGate(options, exemptSources(profileSource), profile.hub && !isTheHub(profile, machine) ? profile.hub : undefined, mode.fetch);
-  const engine: AvailableSource = { ref: { name: "engine", repo: profile.engine.repo, ref: profile.engine.ref }, dir: options.engineRoot, packs: await loadPacks(options.engineRoot), origin: { trustClass: "engine", repoKey: normalizeRepoKey(profile.engine.repo), commitSha: ((await gitValue(options.engineRoot, "rev-parse", "--verify", "-q", "HEAD")) ?? "").toLowerCase() } };
-  const external = mode.engineOnly ? profile.sources.map((ref) => ({ ref, error: "left out: the proxy key helper reads only the engine's packs" })) : await Promise.all(profile.sources.map((ref) => gatedSource(ref, cache, gate)));
-  const sources = [engine, ...external];
+  const { cache, gate, sources } = await planSources(options, profile, machine, profileSource, mode);
   const plan = resolve(profile, machine, sources);
   const origins = sources.flatMap((source) => ("error" in source || !source.origin ? [] : [source.origin]));
   const changed = saved?.profileDir !== profileDir || saved.role !== plan.machine.role || saved.os !== plan.machine.os || saved.coder !== plan.machine.coder || saved.name !== plan.machine.name || !Bun.deepEquals(saved.profileSource, plan.machine.profileSource);
@@ -629,6 +629,14 @@ async function loadPlan(options: CliOptions, profileFlag: string | undefined, mo
     if (changed) await saveMachine(options.home, plan.machine);
   };
   return { plan, sources, vouch: vouchFor(cache, gate, origins), remember };
+}
+
+async function planSources(options: CliOptions, profile: ProfileFile, machine: KnownMachine, profileSource: KnownMachine["profileSource"], mode: { fetch: boolean; engineOnly?: boolean }) {
+  const cache = sourceCache(options.home);
+  const gate = sourceGate(options, exemptSources(profileSource), profile.hub && !isTheHub(profile, machine) ? profile.hub : undefined, mode.fetch);
+  const engine: AvailableSource = { ref: { name: "engine", repo: profile.engine.repo, ref: profile.engine.ref }, dir: options.engineRoot, packs: await loadPacks(options.engineRoot), origin: { trustClass: "engine", repoKey: normalizeRepoKey(profile.engine.repo), commitSha: ((await gitValue(options.engineRoot, "rev-parse", "--verify", "-q", "HEAD")) ?? "").toLowerCase() } };
+  const external = mode.engineOnly ? profile.sources.map((ref) => ({ ref, error: "left out: the proxy key helper reads only the engine's packs" })) : await Promise.all(profile.sources.map((ref) => gatedSource(ref, cache, gate)));
+  return { cache, gate, sources: [engine, ...external] as FetchedSource[] };
 }
 
 const exemptSources = (profile: ExemptSources["profile"]): ExemptSources => ({ defaults: defaultSources, teams: teamSources.map((team) => team.source), ...(profile ? { profile } : {}) });
