@@ -307,7 +307,8 @@ async function reconcileSystemd(jobs: Array<Owned<PackJob>>, scripts: Scripts, {
     const shown = await systemctl("show", "--property=ActiveState,FragmentPath", unitName(id));
     if (shown.code !== 0) return unreached(result, "service"), finding(id, `Could not reach systemd's user manager (${reason(shown)}), so Hedge cannot tell whether the ${id} job still runs, and keeps it. Log in to this machine in a normal session, then run hedge apply.`, "human");
     const state = properties(shown.stdout);
-    if (["inactive", "failed"].includes(state.ActiveState ?? "")) return "stopped";
+    if (!state.ActiveState) return finding(id, `systemd named no state for ${unitName(id)}, so Hedge cannot tell whether the ${id} job still runs, and keeps it. Run hedge apply again.`, "apply");
+    if (["inactive", "failed"].includes(state.ActiveState)) return "stopped";
     if (state.FragmentPath === inside(home, unitTarget(id)) || (!state.FragmentPath && copied)) return "ours";
     const loaded = state.FragmentPath ? `systemd loads it from ${state.FragmentPath}, which Hedge did not write` : "systemd no longer names the file it loaded it from, so Hedge cannot tell it wrote it";
     return finding(id, `Left ${unitName(id)} running: ${loaded}. Stop it with systemctl --user stop ${unitName(id)}, then run hedge apply.`, "human");
@@ -394,7 +395,8 @@ async function reconcileSystemd(jobs: Array<Owned<PackJob>>, scripts: Scripts, {
   };
   const notStopped = (id: string, output: { code: number; stderr?: string }) => (output.code === 0 ? undefined : finding(id, `systemd did not stop the ${id} job (${reason(output)}), so Hedge left its unit as it is.`, "apply"));
   const stopLoaded = async (id: string): Promise<Finding | undefined> => {
-    const state = loaded.get(id) ?? (await probe(id, (await read(copyTarget(id))) !== undefined));
+    const early = loaded.get(id);
+    const state = early === undefined || early === "stopped" ? await probe(id, (await read(copyTarget(id))) !== undefined) : early;
     return state === "stopped" ? undefined : state === "ours" ? notStopped(id, await systemctl("stop", unitName(id))) : state;
   };
   const reloadNow = async () => {

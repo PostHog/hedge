@@ -1050,13 +1050,16 @@ WantedBy=default.target
     const origin = { trustClass: "third-party" as const, repoKey: "github:example/tools", commitSha: "a".repeat(40) };
     const name = "hedge-worker.service";
     const ours = join(home, ".config/systemd/user", name);
-    const unit = { active: "inactive", fragment: "", refuse: false, broken: undefined as undefined | { code: number; stderr: string } };
+    const unit = { active: "inactive", fragment: "", refuse: false, startsOnReload: false, broken: undefined as undefined | { code: number; stderr: string; stdout?: string } };
     const spare = { active: "inactive" };
-    const reload = () => void (unit.fragment === ours && !existsSync(ours) && (unit.fragment = ""));
+    const reload = () => {
+      if (unit.fragment === ours && !existsSync(ours)) unit.fragment = "";
+      if (unit.startsOnReload) unit.active = "active";
+    };
     const sys = jobsAdapter({
       run: async (command) => {
         if (command[0] === "crontab") return { code: 1, stdout: "", stderr: "no crontab for user\n" };
-        if (unit.broken) return { code: unit.broken.code, stdout: "", stderr: unit.broken.stderr };
+        if (unit.broken) return { code: unit.broken.code, stdout: unit.broken.stdout ?? "", stderr: unit.broken.stderr };
         const [binary, scope, verb, ...rest] = command;
         if (binary !== "systemctl" || scope !== "--user") return { code: 1, stdout: "", stderr: `unexpected command ${command.join(" ")}\n` };
         if (verb === "daemon-reload") return reload(), { code: 0, stdout: "" };
@@ -1140,6 +1143,27 @@ WantedBy=default.target
     expect(unit.active).toBe("active");
     unit.active = "inactive";
     expect((await replaced()).ok).toBe(true);
+  });
+
+  test("keeps ownership of a service that was stopped at the first probe but runs again by the time Hedge removes it", async () => {
+    const { unit, owner, held } = await heldService();
+    unit.active = "inactive";
+    unit.startsOnReload = true;
+    const report = await held();
+    expect(report.ok).toBe(false);
+    expect(report.findings).toContainEqual(expect.objectContaining({ id: "job:worker", repair: "human" }));
+    expect(unit.active).toBe("active");
+    expect(owner()).toBe("tools");
+  });
+
+  test("keeps ownership when systemd answers without a state", async () => {
+    const { unit, owner, held } = await heldService();
+    unit.broken = { code: 0, stdout: "FragmentPath=\n", stderr: "" };
+    const report = await held();
+    expect(report.ok).toBe(false);
+    expect(report.findings).toContainEqual(expect.objectContaining({ id: "job:worker", say: expect.stringContaining("systemd named no state") }));
+    expect(unit.active).toBe("active");
+    expect(owner()).toBe("tools");
   });
 
   test("stops a quarantined service in any state but inactive or failed", async () => {

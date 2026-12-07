@@ -1,4 +1,3 @@
-import { isAbsolute } from "node:path";
 import { fetchDestination, fetchedAsNamed, normalizeRepoKey } from "../pack/source-policy.ts";
 import type { ProfileSource } from "../pack/types.ts";
 import { withoutRepoEnv } from "../repo-env.ts";
@@ -30,7 +29,6 @@ export function profileSourceOf(url: string, branch: string): ProfileSource {
 
 export async function anchoredProfileSource(saved: ProfileSource | undefined, dir: string): Promise<ProfileSource | undefined> {
   if (saved?.destination) return saved;
-  if (saved && (saved.repoKey.startsWith("github:") || isAbsolute(saved.repoKey))) return { ...saved, destination: saved.repoKey };
   const read = await readProfileSource(dir);
   if (!saved) return read;
   return read?.destination && read.repoKey === saved.repoKey && read.branch === saved.branch ? read : saved;

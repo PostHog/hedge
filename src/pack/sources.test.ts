@@ -120,6 +120,20 @@ describe("fetchSource", () => {
     expect(await cachedSource(main, cache)).toMatchObject({ error: expect.stringContaining("the cached checkout is not main") });
   });
 
+  test("never takes a cached checkout whose receipt names an address the gate would not fetch as named", async () => {
+    const repo = await packRepo("Team rules v1.");
+    const cache = temp.make("cache-");
+    const main = { name: "team", repo, ref: "refs/heads/main" };
+    await fetchSource(main, cache);
+    const receiptPath = join(cache, "team", ".git", "hedge-source.json");
+    const receipt = JSON.parse(readFileSync(receiptPath, "utf8"));
+    const named = { ...main, repo: "ssh://git@host.example/team/p" };
+    writeFileSync(receiptPath, JSON.stringify({ ...receipt, repo: `${named.repo}#x` }) + "\n");
+    expect(await cachedSource(named, cache)).toMatchObject({ error: expect.any(String) });
+    writeFileSync(receiptPath, JSON.stringify({ ...receipt, repo: "ssh://git@HOST.example/team/p" }) + "\n");
+    expect(await cachedSource(named, cache)).not.toHaveProperty("error");
+  });
+
   test("writes the branch it fetched into the receipt", async () => {
     const repo = await packRepo("Team rules v1.");
     const cache = temp.make("cache-");

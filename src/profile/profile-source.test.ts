@@ -28,18 +28,14 @@ describe("the profile's trust anchor", () => {
     expect(await anchoredProfileSource(saved, checkout("https://git.example/other/q"))).toEqual(saved);
   });
 
-  test("an older GitHub or local record is its own fetch address, whatever branch the checkout tracks", async () => {
-    for (const repoKey of ["github:me/profile", "/srv/git/profile.git"]) {
-      const older = { repoKey, branch: "main" };
-      expect(await anchoredProfileSource(older, checkout("https://git.example/other/q", "scratch"))).toEqual({ ...older, destination: repoKey });
-    }
-  });
-
-  test("an older record of another host takes the checkout's fetch address only when the checkout is still the same repository and branch", async () => {
+  test("an older record takes the checkout's fetch address only when the checkout is still the same repository and branch", async () => {
     const older = { repoKey: "https://git.example/team/p", branch: "main" };
     expect(await anchoredProfileSource(older, checkout("https://git.example/team/p.git"))).toEqual({ ...older, destination: "https://git.example/team/p.git" });
     expect(await anchoredProfileSource(older, checkout("https://git.example/other/q"))).toEqual(older);
     expect(await anchoredProfileSource(older, checkout("https://git.example/team/p", "contrib"))).toEqual(older);
     expect(await anchoredProfileSource(undefined, checkout("https://git.example/team/p"))).toEqual({ ...older, destination: "https://git.example/team/p" });
+    const github = { repoKey: "github:me/profile", branch: "main" };
+    expect(await anchoredProfileSource(github, checkout("http://github.com/me/profile.git"))).toEqual(github);
+    expect(await anchoredProfileSource(github, checkout("git@github.com:me/profile.git", "scratch"))).toEqual(github);
   });
 });
