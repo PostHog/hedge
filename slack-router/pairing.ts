@@ -19,7 +19,7 @@ type Registration = HubRegistration & { socket: FrameSocket; expiresAt: number; 
 type Grant = { team: string; user: string; token: string; scopes: unknown };
 type OAuthAccess = { ok?: boolean; team?: { id?: unknown }; authed_user?: { id?: unknown; scope?: unknown; access_token?: unknown; token_type?: unknown } };
 type After = (ms: number, run: () => void) => unknown;
-type PairingOptions = { slackApp: SlackAppConfig; allow: Allowlist; credentialKey: string; now: () => number; after: After; counts: Counts; nextGeneration: () => number };
+type PairingOptions = { slackApp: SlackAppConfig; allow: Allowlist; credentialKey: string; now: () => number; after: After; counts: Counts; issueGeneration: (person: { team: string; user: string }) => Promise<number> };
 
 const isSameScopeSet = (granted: string, wanted: string[]) => {
   const scopes = new Set(granted.split(","));
@@ -32,7 +32,8 @@ const spentLink: Refusal = { cause: "This sign-in link is no longer valid: it wa
 
 const spentLinkPage = () => failurePage(400, spentLink);
 
-export function createPairing({ slackApp, allow, credentialKey, now, after, counts, nextGeneration }: PairingOptions) {
+export function createPairing({ slackApp, allow, credentialKey, now, after, counts, issueGeneration }: PairingOptions) {
+  const finishing = new Set<string>();
   const registrations = new Map<string, Registration>();
 
   const isLive = (state: string, registration: Registration) => registrations.get(state) === registration && registration.expiresAt > now();
@@ -102,6 +103,7 @@ export function createPairing({ slackApp, allow, credentialKey, now, after, coun
       const state = toBase64Url(randomBytes(32));
       const expiresAt = now() + registrationMs;
       registrations.set(state, { ...hub, socket, expiresAt, triesLeft: codeTries });
+      counts.add("pairingsStarted");
       const signInUrl = new URL("https://slack.com/oauth/v2/authorize");
       signInUrl.search = new URLSearchParams({ client_id: slackApp.clientId, user_scope: sharedUserScopes.join(","), redirect_uri: slackApp.redirectUri, state, team: allow.team }).toString();
       sendFrame(socket, { type: "registered", signInUrl: signInUrl.href, expiresAt: new Date(expiresAt).toISOString() });
@@ -122,7 +124,7 @@ export function createPairing({ slackApp, allow, credentialKey, now, after, coun
       registration.signedIn = outcome;
       return codePage(registration.label, outcome.code);
     },
-    code(state: string, typed: string) {
+    async code(state: string, typed: string) {
       const registration = registrations.get(state);
       if (!registration) return;
       if (!isLive(state, registration)) return end(state);
@@ -134,13 +136,18 @@ export function createPairing({ slackApp, allow, credentialKey, now, after, coun
         return sendFrame(socket, { type: "code-refused", triesLeft: registration.triesLeft });
       }
       registrations.delete(state);
+      finishing.add(state);
       const { team, user, token } = signedIn;
-      const credential = issueCredential(credentialKey, credentialClaims({ team, user, fingerprint: fingerprintOf(registration.signingKey), generation: nextGeneration() }, now()));
+      const generation = await issueGeneration({ team, user }).catch(() => undefined);
+      if (!finishing.delete(state)) return;
+      if (generation === undefined) return socket.close(1011, "store");
+      const credential = issueCredential(credentialKey, credentialClaims({ team, user, fingerprint: fingerprintOf(registration.signingKey), generation }, now()));
       counts.signIn("paired");
       sendFrame(socket, { type: "paired", team, user, token, credential });
       socket.close(1000, "paired");
     },
     forget(state: string) {
+      finishing.delete(state);
       registrations.get(state)?.exchange?.abort();
       registrations.delete(state);
     },

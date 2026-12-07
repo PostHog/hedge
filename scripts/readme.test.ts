@@ -69,9 +69,9 @@ describe("the README", () => {
     expect(picture?.getAttribute("alt")).toBeTruthy();
   });
 
-  test("leads with starting on your Mac and growing to any Linux VM, and asks for no Coder up front", () => {
+  test("leads with starting on your Mac and growing to multiple machines, and asks for no Coder up front", () => {
     const lead = words(top());
-    expect(lead).toContain("**Start on your Mac. Grow to any Linux VM.**");
+    expect(lead).toContain("**Start on your Mac. Grow to multiple machines.**");
     expect(words(readme())).not.toMatch(/You need a Coder deployment/);
   });
 
@@ -87,9 +87,9 @@ describe("the README", () => {
     for (const lesson of lessons) expect(existsSync(join(root, "lessons", `${lesson}.md`))).toBe(true);
   });
 
-  test("gets you started in three steps: T3 Code on your Mac, the Mac prompt, then any Linux VM", () => {
+  test("gets you started in three steps: T3 Code on your Mac, the Mac prompt, then multiple machines", () => {
     const steps = [...gettingStarted().matchAll(/^(\d+)\. \*\*([^*]+)\*\*/gm)].map((match) => `${match[1]} ${match[2]}`);
-    expect(steps).toEqual(["1 Download [T3 Code](https://t3.codes)", "2 Paste this prompt", "3 Grow to any Linux VM"]);
+    expect(steps).toEqual(["1 Download [T3 Code](https://t3.codes)", "2 Paste this prompt", "3 Grow to multiple machines"]);
   });
 
   test("gives one prompt that points at a setup guide on main and takes the guide's Mac path", () => {
@@ -111,7 +111,7 @@ describe("the README", () => {
   });
 
   test("grows to a Linux VM with hedge commands that exist, in the order they run, and names what is not built yet", async () => {
-    const grow = words(gettingStarted().slice(gettingStarted().indexOf("3. **Grow to any Linux VM**")));
+    const grow = words(gettingStarted().slice(gettingStarted().indexOf("3. **Grow to multiple machines**")));
     const commands = [...rendered(grow).querySelectorAll("code")].map((node) => node.textContent);
     const order = ["t3 up --connect", "hedge hub here <hub name>", "hedge machine add <ssh host>"].map((command) => commands.indexOf(command));
     expect(order.every((at, index) => at >= 0 && (index === 0 || at > order[index - 1]!))).toBe(true);

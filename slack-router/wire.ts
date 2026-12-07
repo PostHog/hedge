@@ -1,3 +1,5 @@
+import type { EphemeralPart, PostLink } from "./slack-text.ts";
+
 export type SignInFailure = "declined" | "slackBusy" | "slackSlow" | "slackUnconfirmed" | "notAllowed" | "otherScopes" | "unsealable";
 
 export const codeTries = 5;
@@ -23,23 +25,34 @@ export type SealedToken = { epk: string; iv: string; ciphertext: string };
 
 export type HubRegistration = { signingKey: string; encryptionKey: string; label: string };
 
+export const botReactions = ["eyes", "hourglass_flowing_sand", "white_check_mark"] as const;
+export type BotReaction = (typeof botReactions)[number];
+export type WriteAction = { action: "react"; emoji: BotReaction } | { action: "unreact"; emoji: BotReaction } | { action: "ephemeral"; parts: EphemeralPart[] } | { action: "post"; text: string; link?: PostLink };
+export type WriteErrorCode = "denied" | "not_in_channel" | "rate_limited" | "invalid" | "unavailable";
+export type WriteFrame = { type: "write"; requestId: string; id: string; write?: WriteAction };
+export type UserPermissions = { visibleReplies: boolean };
+export type Written = { ok: true } | { ok: false; code: WriteErrorCode; message?: string; unknown?: true };
+
 export type HubToRouter =
-  | { type: "hello"; credential: string; signingKey: string }
+  | { type: "hello"; credential: string; signingKey: string; writes?: true }
   | { type: "hello"; register: HubRegistration }
   | { type: "proof"; signature: string }
   | { type: "code"; code: string }
   | { type: "ack"; id: string }
-  | { type: "claim"; id: string };
+  | { type: "claim"; id: string }
+  | WriteFrame;
 
 export type RouterToHub =
   | { type: "challenge"; nonce: string }
   | { type: "registered"; signInUrl: string; expiresAt: string }
   | { type: "code-refused"; triesLeft: number; ended?: SignInFailure; pending?: true }
   | { type: "paired"; team: string; user: string; token: SealedToken; credential: string }
-  | { type: "ready"; claims?: true }
+  | { type: "ready"; claims?: true; writes?: true }
   | { type: "renewed"; credential: string }
   | { type: "event"; id: string; team: string; event: Record<string, unknown> }
-  | { type: "claimed"; id: string; granted: boolean }
+  | { type: "claimed"; id: string; granted: boolean; retryable?: true }
+  | { type: "permissions"; permissions: UserPermissions }
+  | ({ type: "written"; requestId: string } & Written)
   | { type: "re-pair" }
   | { type: "superseded" };
 
@@ -67,7 +80,7 @@ export function parseHubFrame(text: string): HubToRouter | undefined {
     return undefined;
   }
   if (!isRecord(frame)) return undefined;
-  if (frame.type === "hello" && isText(frame.credential) && isText(frame.signingKey)) return { type: "hello", credential: frame.credential, signingKey: frame.signingKey };
+  if (frame.type === "hello" && isText(frame.credential) && isText(frame.signingKey)) return { type: "hello", credential: frame.credential, signingKey: frame.signingKey, ...(frame.writes === true ? { writes: true } : {}) };
   if (frame.type === "hello" && isRecord(frame.register)) {
     const { signingKey, encryptionKey, label } = frame.register;
     if (isText(signingKey) && isText(encryptionKey) && isText(label, 100)) return { type: "hello", register: { signingKey, encryptionKey, label } };
@@ -76,5 +89,19 @@ export function parseHubFrame(text: string): HubToRouter | undefined {
   if (frame.type === "code" && typeof frame.code === "string" && frame.code.length <= 200) return { type: "code", code: frame.code };
   if (frame.type === "ack" && isText(frame.id, 200)) return { type: "ack", id: frame.id };
   if (frame.type === "claim" && isText(frame.id, 200)) return { type: "claim", id: frame.id };
+  if (frame.type === "write" && typeof frame.requestId === "string" && requestIdPattern.test(frame.requestId) && isText(frame.id, 200)) return { type: "write", requestId: frame.requestId, id: frame.id, write: writeActionOf(frame) };
+  return undefined;
+}
+
+const requestIdPattern = /^[A-Za-z0-9_.:-]{1,64}$/;
+const isBotReaction = (value: unknown): value is BotReaction => botReactions.some((reaction) => reaction === value);
+const isPostLink = (link: unknown): link is PostLink => isRecord(link) && Object.keys(link).length === 2 && typeof link.url === "string" && typeof link.label === "string";
+const isEphemeralPart = (part: unknown): part is EphemeralPart => isRecord(part) && (Object.keys(part).length === 1 ? typeof part.text === "string" : isPostLink(part));
+
+function writeActionOf(frame: Record<string, unknown>): WriteAction | undefined {
+  if ((frame.action === "react" || frame.action === "unreact") && isBotReaction(frame.emoji)) return { action: frame.action, emoji: frame.emoji };
+  if (frame.action === "ephemeral" && Array.isArray(frame.parts) && frame.parts.every(isEphemeralPart)) return { action: "ephemeral", parts: frame.parts };
+  if (frame.action === "post" && typeof frame.text === "string" && frame.link === undefined) return { action: "post", text: frame.text };
+  if (frame.action === "post" && typeof frame.text === "string" && isPostLink(frame.link)) return { action: "post", text: frame.text, link: frame.link };
   return undefined;
 }

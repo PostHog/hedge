@@ -16,9 +16,11 @@ export type Command = {
   writes: string[];
   redirects: string[];
   bare: string[];
+  rawName: string;
   rawArgs: string[];
   rawPrefix: string[];
   prefix: string[];
+  wrappers?: string[];
   definesFunction?: true;
   keywords: string[];
   processSubstitutions: string[];
@@ -38,6 +40,14 @@ type Token = { word: Word } | { operator: string; at: number } | { heredoc: Here
 
 export const shellTools = new Set(["Bash", "exec_command", "shell", "shell_command", "local_shell"]);
 
+const shellWord = (word: string) => /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
+
+export function shellCommand(input: Record<string, unknown> = {}) {
+  const command = input.command ?? input.cmd;
+  if (Array.isArray(command)) return command.length === 3 && /(?:^|\/)(?:ba)?sh$/.test(String(command[0])) && /^-l?c$/.test(String(command[1])) ? String(command[2]) : command.map((word) => shellWord(String(word))).join(" ");
+  return typeof command === "string" ? command : "";
+}
+
 export const nulWordReason = "Hedge blocked this command: a word in it holds a NUL character, such as `$'\\0'` decodes to. Bash cuts the word at the NUL, so the guards cannot tell which command or flag runs. Write the command without the NUL.";
 export const ansiEscapeReason = "Hedge blocked this command: a `$'…'` quote in it uses `\\c`, `\\u`, `\\U` or `\\x{…}`, or escapes bytes that are not whole UTF-8 characters. Bash versions and locales read these differently, so the guards cannot tell which words run. Write the text without these escapes.";
 export const localeQuoteReason = "Hedge blocked this command: it uses `$\"…\"` quoting, which Bash translates by the locale, so the guards cannot tell which words run. Use plain double quotes.";
@@ -52,6 +62,10 @@ export function shellRefusal(program: string): string | undefined {
 
 export const shells = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish"]);
 const maxDepth = 8;
+const maxExpansionDepth = 64;
+const checkExpansionDepth = (level: number) => {
+  if (level > maxExpansionDepth) throw new Error("too many nested shell expansions");
+};
 const operators = ["&&", "||", ";;", "|&", ";", "|", "&", "(", ")", "\n"];
 const keywords = new Set(["then", "do", "else", "elif", "if", "!", "{", "while", "until"]);
 const declarations = new Set(["export", "declare", "typeset", "readonly", "local"]);
@@ -66,7 +80,7 @@ const wrappers: Record<string, { valued: string[]; operands?: number; chdir?: st
   nice: { valued: ["-n", "--adjustment"] },
   ionice: { valued: ["-c", "--class", "-n", "--classdata", "-p", "--pid", "-P", "--pgid", "-u", "--uid"] },
   timeout: { valued: ["-s", "--signal", "-k", "--kill-after"], operands: 1 },
-  time: { valued: ["-f", "--format", "-o", "--output"] },
+  time: { valued: ["-f", "--format", "-o", "--o", "--ou", "--out", "--outp", "--outpu", "--output"] },
   exec: { valued: ["-a"] },
   stdbuf: { valued: ["-i", "-o", "-e", "--input", "--output", "--error"] },
   caffeinate: { valued: ["-t", "-w"] },
@@ -105,7 +119,8 @@ function arithmeticEnd(text: string, open: number): number {
 
 const reservedWords = ["then", "do", "else", "elif", "if", "while", "until", "{", "!", "time"];
 
-function parenEnd(text: string, open: number): number {
+function parenEnd(text: string, open: number, level = 0): number {
+  checkExpansionDepth(level);
   if (text[open + 1] === "(") return arithmeticEnd(text, open);
   let depth = 0;
   let cases = 0;
@@ -123,11 +138,11 @@ function parenEnd(text: string, open: number): number {
     }
     if (char === "\\") index++;
     else if (char === "'") index = quoteEnd(text, index + 1, "'");
-    else if (char === '"') index = doubleQuoted(text, index + 1, true).end;
+    else if (char === '"') index = doubleQuoted(text, index + 1, true, level + 1).end;
     else if (char === "`") index = quoteEnd(text, index + 1, "`");
     else if (pairedDollar(text, index) >= 0) index = pairedDollar(text, index);
     else if (char === "$" && text[quoteAfterDollar(text, index)] === "'") index = ansiQuoteEnd(text, quoteAfterDollar(text, index) + 1);
-    else if (char === "$" && text[index + 1] === "{") index = braceEnd(text, index + 2, false);
+    else if (char === "$" && text[index + 1] === "{") index = braceEnd(text, index + 2, false, level + 1).end;
     else if (char === "#" && atWordStart) {
       const newline = text.indexOf("\n", index);
       index = (newline < 0 ? text.length : newline) - 1;
@@ -137,7 +152,7 @@ function parenEnd(text: string, open: number): number {
       const { delimiter, literal, end } = readDelimiter(text, index + (stripTabs ? 3 : 2));
       pending.push({ delimiter, literal, stripTabs, body: "", substitutions: [] });
       index = end - 1;
-    } else if (char === "\n" && pending.length > 0) index = readBodies(text, index + 1, pending, true) - 1;
+    } else if (char === "\n" && pending.length > 0) index = readBodies(text, index + 1, pending, true, level + 1) - 1;
     else if (char === "(" && text[index + 1] === "(" && depth > 0) index = arithmeticEnd(text, index);
     else if (atCommandStart && startsWord("case")) {
       cases++;
@@ -231,16 +246,27 @@ function ansiQuoteEnd(text: string, start: number): number {
 
 const backtickProgram = (inner: string) => inner.replace(/\\([`\\$])/g, "$1");
 
-function braceEnd(text: string, start: number, inDoubleQuotes: boolean): number {
+function braceEnd(text: string, start: number, inDoubleQuotes: boolean, level = 0): { end: number; programs: string[] } {
+  checkExpansionDepth(level);
+  const programs: string[] = [];
   for (let index = start; index < text.length; index++) {
     if (text[index] === "\\") index++;
-    else if (text[index] === "}") return index;
-    else if (text[index] === '"') index = doubleQuoted(text, index + 1, true).end;
-    else if (pairedDollar(text, index) >= 0) index = pairedDollar(text, index);
+    else if (text[index] === "}") return { end: index, programs };
+    else if (text[index] === '"') {
+      const quoted = doubleQuoted(text, index + 1, true, level + 1);
+      programs.push(...quoted.substitutions);
+      index = quoted.end;
+    } else if (pairedDollar(text, index) >= 0) index = pairedDollar(text, index);
     else if (!inDoubleQuotes && quoteAfterDollar(text, index) >= 0) index = dollarQuoteEnd(text, index).end;
     else if (text[index] === "'" && inDoubleQuotes) throw new Error("a single quote inside ${…} inside double quotes, which shells read differently");
     else if (text[index] === "'") index = quoteEnd(text, index + 1, "'");
-    else index = expansion(text, index, inDoubleQuotes)?.end ?? index;
+    else {
+      const found = expansion(text, index, inDoubleQuotes, level + 1);
+      if (found) {
+        programs.push(...found.programs);
+        index = found.end;
+      }
+    }
   }
   throw unclosed("a ${");
 }
@@ -252,30 +278,29 @@ const startsParameter = (text: string, index: number) => {
   while (text.startsWith("\\\n", at)) at += 2;
   return text[index] === "$" && parameterStart.test(text[at] ?? "");
 };
-const programsInside = (inner: string) => doubleQuoted(inner, 0, false).substitutions;
+const programsInside = (inner: string, level = 0) => doubleQuoted(inner, 0, false, level).substitutions;
 
-function expansion(text: string, index: number, inDoubleQuotes: boolean): { end: number; programs: string[] } | undefined {
+function expansion(text: string, index: number, inDoubleQuotes: boolean, level = 0): { end: number; programs: string[] } | undefined {
   if (text[index] === "`") {
     const end = quoteEnd(text, index + 1, "`");
     return { end, programs: [backtickProgram(text.slice(index + 1, end))] };
   }
   if (text[index] !== "$") return undefined;
+  checkExpansionDepth(level);
   if (text.startsWith("$((", index)) {
-    const end = parenEnd(text, index + 1);
-    return { end, programs: programsInside(text.slice(index + 3, end - 1)) };
+    const end = parenEnd(text, index + 1, level + 1);
+    return { end, programs: programsInside(text.slice(index + 3, end - 1), level + 1) };
   }
   if (text[index + 1] === "(") {
-    const end = parenEnd(text, index + 1);
+    const end = parenEnd(text, index + 1, level + 1);
     return { end, programs: [text.slice(index + 2, end)] };
   }
-  if (text[index + 1] === "{") {
-    const end = braceEnd(text, index + 2, inDoubleQuotes);
-    return { end, programs: programsInside(text.slice(index + 2, end)) };
-  }
+  if (text[index + 1] === "{") return braceEnd(text, index + 2, inDoubleQuotes, level + 1);
   return undefined;
 }
 
-function doubleQuoted(text: string, start: number, stopAtQuote: boolean) {
+function doubleQuoted(text: string, start: number, stopAtQuote: boolean, level = 0) {
+  checkExpansionDepth(level);
   let value = "";
   const substitutions: string[] = [];
   let expands = false;
@@ -288,7 +313,7 @@ function doubleQuoted(text: string, start: number, stopAtQuote: boolean) {
       index++;
       continue;
     }
-    const found = expansion(text, index, true);
+    const found = expansion(text, index, true, level + 1);
     if (found || startsParameter(text, index)) expands = true;
     if (found) {
       substitutions.push(...found.programs);
@@ -334,7 +359,7 @@ function continues(line: string): boolean {
   return backslashes % 2 === 1;
 }
 
-function readBodies(text: string, start: number, pending: Heredoc[], mustClose = false): number {
+function readBodies(text: string, start: number, pending: Heredoc[], mustClose = false, level = 0): number {
   let index = start;
   for (const heredoc of pending) {
     let closed = false;
@@ -354,7 +379,7 @@ function readBodies(text: string, start: number, pending: Heredoc[], mustClose =
     }
     if (mustClose && !closed) throw unclosed(`a heredoc that ${heredoc.delimiter} should end inside a substitution`);
     if (!heredoc.literal) {
-      const quoted = doubleQuoted(heredoc.body, 0, false);
+      const quoted = doubleQuoted(heredoc.body, 0, false, level);
       heredoc.substitutions = quoted.substitutions;
       heredoc.expands = quoted.expands;
     }
@@ -544,6 +569,7 @@ export function parse(program: string, context: Context = { env: new Map(), inLo
     let tested = false;
     let heavy = context.heavy === true;
     const stripped: string[] = [];
+    const wrapperNames: string[] = [];
     let index = 0;
     while (index < texts.length) {
       const text = texts[index];
@@ -558,6 +584,7 @@ export function parse(program: string, context: Context = { env: new Map(), inLo
         stripped.push(text);
         index++;
       } else if (wrappers[basename(text)]) {
+        wrapperNames.push(basename(text));
         const wrapper = skipWrapper(texts, index, commandEnv);
         index = wrapper.index;
         chdir = wrapper.chdir ?? chdir;
@@ -581,10 +608,11 @@ export function parse(program: string, context: Context = { env: new Map(), inLo
     const argSubstitutions = kept.slice(index + 1).map((word) => word.substitutions);
     const argExpands = kept.slice(index + 1).map((word) => expandsHere(word.expands, word.raw));
     const bare = kept.slice(index).map((word) => word.bare);
+    const rawName = kept[index]?.raw ?? "";
     const rawArgs = kept.slice(index + 1).map((word) => word.raw);
     const rawPrefix = kept.slice(0, index).map((word) => word.raw);
     const prefix = kept.slice(0, index).map((word) => basename(word.text));
-    pipeline.push({ name, args, env: commandEnv, substitutions, leadingSubstitutions, argSubstitutions, argExpands, fromExpansion: context.expands === true, stdin, outputs, writes, redirects, bare, rawArgs, rawPrefix, prefix, keywords: stripped, processSubstitutions: words.flatMap((word) => word.processes), inLoop, tested, ...(after && { after, afterAt }), scope, chdir, ...(heavy && { heavy: true as const }) });
+    pipeline.push({ name, args, env: commandEnv, substitutions, leadingSubstitutions, argSubstitutions, argExpands, fromExpansion: context.expands === true, stdin, outputs, writes, redirects, bare, rawName, rawArgs, rawPrefix, prefix, ...(wrapperNames.length > 0 && { wrappers: wrapperNames }), keywords: stripped, processSubstitutions: words.flatMap((word) => word.processes), inLoop, tested, ...(after && { after, afterAt }), scope, chdir, ...(heavy && { heavy: true as const }) });
     words = [];
     stdin = undefined;
   };
@@ -644,7 +672,7 @@ export function shellInput(command: Command): { program: string; index: number }
   return inline ? { program: "", index: command.args.length } : { stdin: true };
 }
 
-const conversion = /%(?:%|[-+ #0]*\d*(?:\.\d*)?[A-Za-z])/g;
+const formatPiece = /\\[^%]|%(?:%|[-+ #0]*\d*(?:\.\d*)?[A-Za-z])/gs;
 const unescaped = (text: string) => text.replace(/\\(.)/gs, (_, letter: string) => ({ n: "\n", t: "\t" })[letter] ?? letter);
 
 /** What `printf FORMAT ARGS` writes: the format, repeated while arguments are left, with each conversion taking one. */
@@ -652,8 +680,13 @@ function printed([format = "", ...values]: string[]): string {
   let text = "";
   for (;;) {
     const left = values.length;
-    text += format.replace(conversion, (spec) => (spec === "%%" ? "%" : values.shift() ?? ""));
-    if (values.length === 0 || values.length === left) return unescaped(text);
+    text += format.replace(formatPiece, (part) => {
+      if (part.startsWith("\\")) return unescaped(part);
+      if (part === "%%") return "%";
+      const value = values.shift() ?? "";
+      return part.endsWith("b") ? unescaped(value) : value;
+    });
+    if (values.length === 0 || values.length === left) return text;
   }
 }
 

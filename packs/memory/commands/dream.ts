@@ -1,15 +1,16 @@
 import { homedir, hostname } from "node:os";
-import { runCommand } from "../../base/lib/command.ts";
+import { runCommand, stdoutPrinter } from "../../base/lib/command.ts";
 import { modelFor } from "../../base/lib/models.ts";
 import { optionalStringSetting, stringSetting } from "../../base/lib/settings.ts";
 import { launchScratchThread, withT3Session } from "../../base/lib/t3/index.ts";
-import { capture, Coder } from "../../hub/lib/coder.ts";
+import { Coder } from "../../coder/lib/coder.ts";
+import { capture } from "../../hub/lib/process.ts";
 import { withoutMacNodes } from "../../hub/lib/hub-transport.ts";
 import { devboxesOf, quote, shellLimitMs } from "../../hub/lib/machine.ts";
 import { modelAnalyst, modelAsk } from "../lib/dream/analyze.ts";
 import { checkerPrompt, checkerSchema, type Verdict } from "../lib/dream/audit.ts";
 import { boundedSpawn } from "../lib/dream/spawn.ts";
-import { dreamCommand, dreamPeers } from "../lib/dream/command.ts";
+import { dreamCommand, dreamPeers, type DreamIo } from "../lib/dream/command.ts";
 
 const home = homedir();
 const env = Bun.env;
@@ -22,13 +23,14 @@ function boxes() {
   return { running: async () => (await coder.boxes(30_000)).filter((box) => box.status === "running").map((box) => box.name), ssh: (box: string, command: string) => coder.ssh(box, command, undefined, 120_000) };
 }
 
-await runCommand(() => dreamCommand(Bun.argv.slice(2), {
+const stdout = stdoutPrinter();
+const io: DreamIo = {
   home,
   env,
   self: env.CODER_WORKSPACE_NAME ?? hostname(),
   cwd: process.cwd(),
   now: Date.now,
-  print: (text) => void process.stdout.write(text.endsWith("\n") || !text ? text : `${text}\n`),
+  print: (text) => stdout.print(text.endsWith("\n") || !text ? text : `${text}\n`),
   say: (line) => console.error(line),
   peers: () => dreamPeers(stringSetting("hub.alias", env), withoutMacNodes(devboxesOf(env, home), env), hostname()),
   onPeer: (alias, command) => capture(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", alias, `bash -lc ${quote(command)}`], { timeoutMs: shellLimitMs }),
@@ -37,4 +39,12 @@ await runCommand(() => dreamCommand(Bun.argv.slice(2), {
   analyst: () => modelAnalyst(modelFor("lookup", env), home, env, boundedSpawn()),
   checker: () => modelAsk<Verdict>(modelFor("survey", env), home, env, boundedSpawn(), checkerPrompt, checkerSchema),
   launch: (title, prompt) => withT3Session((client) => launchScratchThread(client, { title, prompt, row: modelFor("implementation", env) }), { home, scopes: ["orchestration:read", "orchestration:operate"] }),
-}), "hedge dream");
+};
+
+await runCommand(async () => {
+  try {
+    return await dreamCommand(Bun.argv.slice(2), io);
+  } finally {
+    await stdout.written();
+  }
+}, "hedge dream");

@@ -2,6 +2,79 @@
 
 ## Unreleased
 
+### `hedge proof gate` prints the exact merge question
+
+- On a pass, `hedge proof gate` prints a `merge question (thread <id>):`
+  line after the `merge card:` line. It holds the exact question that the
+  merge card hook takes, with each held decision named, so an agent copies
+  it and does not write its own.
+- It prints the question when the merge needs the person's word: for a gap
+  an agent accepted, in mode supervised or auto, for a dream PR, and for the
+  person's "Keep it open", in mode full too. A thread granted mode full
+  itself gets no question.
+- A stacked PR whose lower layer holds a gap gets a line that says to ask
+  and record that card first. A question longer than T3 keeps gets a line
+  that says why it waits.
+- A "Keep it open" whose time the merge hook cannot read gets a line that
+  says to fix that time in the ledger first, since no answer lifts it.
+- The question reads the ledger that the gate judged plus the pass it just
+  recorded. It makes no hub read after the pass and does not read
+  `settings.json`, so a lower layer needs a gate pass even in a repository
+  that `guards.merge-gate-exempt` lists. The merge hook still reads the live
+  ledger and honors that setting at merge time.
+- A failed GitHub read, or no answer within 8 seconds, prints
+  `merge question: unavailable (<why>)` and stops the read. The pass and
+  exit 0 stay as they are.
+
+### `hedge proof gate` reads the PR once and says when GitHub's quota resets
+
+- A gate run reads the PR from GitHub once up front and shares that read
+  with its carry checks, CI, and the judge. It still reads the PR again
+  after CI and after the judge.
+- The gate fails, with exit 1, when the head, base branch, draft state,
+  state, merge time, default branch, or `no-ci` label changes on GitHub
+  while it reads CI or while the judge runs. Run the gate again.
+- When a GitHub REST read fails on a spent rate limit, the error says when
+  the limit resets, or that requests are available again. The exit stays 1.
+- A gate that cannot read the PR forgets an earlier saved outcome at the
+  same head, and a run that started earlier never replaces the saved
+  outcome of a run that started later.
+
+### The judge keeps its verdict when an optional check finishes passing
+
+- The judge now reads CI without the count of optional checks that still
+  run, and lists only the required checks, the optional checks that fail,
+  and on a draft the passing checks that withhold a required check.
+  An optional check that finishes passing no longer changes the judge's
+  input, so `hedge proof gate` reuses the judge's verdict on the same head. A
+  failing optional check still reaches the judge. The gate prints CI as
+  before.
+- The risk question fails a grade lower than the judge's, a two-way door
+  where the judge finds a one-way door, a wrong Tier, a block without
+  Verification or Rollback cost, or a worse verdict for either that the PR
+  does not disclose. When the
+  repository keeps a critical-path list, a risk block without a critical Tier
+  still fails on a path on that list. Another category graded differently or
+  left out of the block no longer fails the question on its own: the judge
+  names it in its reason.
+
+### A tripwire stops plain agent writes to Hedge's ledgers, also without the guards pack
+
+- The Base pack refuses an agent's shell command or file edit that plainly
+  writes the decision ledger, the saved mode reads, or the new approvals
+  ledger of outside pack sources, also when the guards pack is off. Agents
+  still read them with `cat`, `grep`, or `jq`. A call the guard cannot read
+  is refused. It is a tripwire, as ADR 0002 names it: a wildcard, a shell
+  variable, a script, or an archive can still get past it.
+- The guards pack keeps only its own rule: an agent does not change a
+  `guards.` setting.
+- Claude Code and Codex now start Hedge's `PreToolUse` hooks for file edits
+  too: `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, and Codex's
+  `apply_patch`.
+- The engine keeps the approvals ledger in
+  `~/.local/state/hedge/approved-sources.jsonl`, on the hub when the profile
+  has one. No command writes it yet.
+
 ### An agent pairs your hub with the shared Slack app
 
 - `hedge slack-trigger pair --agent` pairs the hub without a terminal. It

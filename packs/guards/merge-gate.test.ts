@@ -6,7 +6,7 @@ import { localLedger, mergeCardQuestion, type Decision, type LedgerEvent } from 
 import { type Mode, type ReadThreads, type ResolvedMode } from "../pull-requests/lib/mode.ts";
 import type { ModeGrant } from "../pull-requests/lib/decision-ledger.ts";
 import { tempDirs } from "../../src/testing/git.ts";
-import { ansiEscapeReason, localeQuoteReason, nulWordReason } from "./lib/shell-words.ts";
+import { ansiEscapeReason, localeQuoteReason, nulWordReason } from "../base/lib/shell-words.ts";
 import { devbox, engineSource, resolveEngine, skillSources } from "../../src/testing/packs.ts";
 import { writeJson } from "../pull-requests/lib/proof.ts";
 import { git } from "../../src/testing/git.ts";

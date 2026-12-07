@@ -131,8 +131,8 @@ repeat one. Skip a topic that does not fit their picks:
 
 - **T3 Code's inbox.** A thread that finishes or waits for them shows up in
   the inbox. They answer it there, on the Mac or the phone.
-- **The Slack trigger.** With the Slack pack, their own Slack message with
-  `:t3code:` starts a thread about it.
+- **The Slack trigger.** With the Slack pack, their own `:t3code:` reaction
+  on a Slack message starts a thread about it.
 - **Threads on nodes.** T3 Code starts each new thread on a node. The thread
   keeps working while the Mac sleeps or is closed.
 - **What runs each night.** The hub and each node run `hedge update` every
@@ -496,11 +496,12 @@ command only once step 7 has named the hub.
 | `integrations` | Claude Code and Codex get the official GitHub, Context7, and Convex plugins, and Claude can hand work to Codex. | Always | `packs/integrations/SETUP.md` |
 | `memory` | One private repo holds what your agents learn and what you save, and every box reads it. | Always | `packs/memory/SETUP.md` |
 | `guards` | Hooks stop an agent's shell commands from running network code, using GitHub outside your owners, or pushing past review. | Always | `packs/guards/SETUP.md` |
-| `slack` | Your own message, reaction, or mention in Slack starts a T3 thread about it. | Always | `packs/slack/SETUP.md` |
+| `slack` | Your own reaction or mention in Slack starts a T3 thread about it, through the shared Hedge Slack app. | Always | `packs/slack/SETUP.md` |
 | `incident-io` | An agent that watches a risky change pages you, and only you, through incident.io when it goes wrong. | Always | `packs/incident-io/SETUP.md` |
 | `hub` | The hub links your boxes, cleans their disks, and keeps your pack secrets. Turn on recovery, and threads go on after a usage limit. | Step 9 | `packs/hub/SETUP.md` |
 | `mcp-gateway` | The hub signs in to your MCP servers once, and agents on every machine reach them through it. | Step 9 | `packs/mcp-gateway/SETUP.md` |
 | `security` | Agents on every machine read your Wiz findings, threats and inventory through the hub, and cannot change them. | Step 9 | `packs/security/SETUP.md` |
+| `coder` | Your devboxes are Coder workspaces, and the hub keeps each one signed in to Coder. | Always | `packs/coder/SETUP.md` |
 
 ## 7. Set up Hedge on the hub
 
@@ -614,8 +615,8 @@ Every command in this step runs on the hub over SSH. Wait until
      delete or move it. `own` keeps it in their own GitHub account.
    - **A line `Needs you: <sign-in>`, then `In a terminal, run: <command>`.**
      Say what it is for. When the pack's setup note says how to give the
-     command its secrets, such as `hedge slack-trigger setup` in the Slack
-     note, follow the note: ask with the secret prompt and give the files to
+     command its secrets, such as the pairing in the Slack note, follow the
+     note: ask with the secret prompt and give the files to
      the command over SSH. Only a command that draws its own terminal screen
      runs in a Terminal window (see "Terminal only for a terminal screen").
      Claude's sign-in is one: it prints a link, and the person pastes the
@@ -821,8 +822,11 @@ step 1).
      read-only. `packs/security/SETUP.md`
 
    Start from this command, add `--add <pack>` for each other pack they
-   picked, and change or add the flags their notes name. With picks from the
-   page, leave out `--add hub` when the line does not name `hub`:
+   picked, and change or add the flags their notes name. When the Coder pack
+   is on, also add `--set hub.coderUrl=<coder address>`, with the address
+   that `coder whoami` on the hub names, so Hedge on the hub calls the Coder
+   its own sign-in from step 7 is for. With picks from the page, leave out
+   `--add hub` when the line does not name `hub`:
 
    ```sh
    ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge packs --add hub --workflows mcp-gateway=off'

@@ -1,6 +1,6 @@
 <svg viewBox="0 0 760 330" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc">
   <title id="title">What Hedge sets up</title>
-  <desc id="desc">Start on your Mac: Hedge and T3 Code run there, and agent threads work in their own worktrees. Grow to any Linux VM, such as AWS EC2, Hetzner, a Coder workspace, or a box at home, where agents keep working while your Mac sleeps. One always-on Linux VM can be your hub: it adds the other VMs and keeps the secrets of your packs. Every machine reads the same private profile repo on GitHub.</desc>
+  <desc id="desc">Start on your Mac: Hedge and T3 Code run there, and agent threads work in their own worktrees. Grow to multiple machines, such as a Linux VM on AWS EC2 or Hetzner, a Coder workspace, or a box at home, where agents keep working while your Mac sleeps. One always-on Linux VM can be your hub: it adds the other VMs and keeps the secrets of your packs. Every machine reads the same private profile repo on GitHub.</desc>
   <style>
     svg { --bg: #eeefe9; --surface: #fdfdf8; --sunk: #e5e7e0; --fg: #151515; --muted: #5c5d56; --accent: #1d4aff; font-family: "IBM Plex Sans", -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
     @media (prefers-color-scheme: dark) { svg { --bg: #151515; --surface: #1f1f1f; --sunk: #2c2c2c; --fg: #eeefe9; --muted: #a9aaa2; --accent: #8aa2ff; } }
@@ -24,7 +24,7 @@
   <text class="small" x="38" y="182">Agents stop while it sleeps.</text>
   <path class="link" d="M230 112 H310"/><text class="lbl" x="238" y="102">T3 Connect</text>
   <rect class="grow" x="310" y="22" width="250" height="176" rx="12"/>
-  <text class="txt" x="328" y="50">Grow: any Linux VM</text>
+  <text class="txt" x="328" y="50">Grow: multiple machines</text>
   <rect class="sub" x="328" y="64" width="214" height="28" rx="6"/><text class="mono" x="340" y="83">thread · new-chart</text>
   <rect class="sub" x="328" y="98" width="214" height="28" rx="6"/><text class="mono" x="340" y="117">thread · nightly-loop</text>
   <text class="small" x="328" y="148">AWS EC2, Hetzner, Coder, or a</text>

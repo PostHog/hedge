@@ -15,6 +15,7 @@ export const packIcons: Record<string, string> = {
   memory: drawn(`<path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.5A1.5 1.5 0 0 0 5 19.5v-15Z"/><path d="M5 19.5A1.5 1.5 0 0 0 6.5 21H19"/><path d="M10 3v7l2.5-2 2.5 2V3"/>`),
   guards: drawn(`<path d="M12 3 5 5.5v5.8c0 4.3 2.9 7.9 7 9.7 4.1-1.8 7-5.4 7-9.7V5.5L12 3Z"/><path d="m9 11.8 2.2 2.2 3.8-4.2"/>`),
   hub: drawn(`<circle cx="12" cy="12.4" r="2.7" fill="currentColor"/><rect x="9.25" y="2" width="5.5" height="4.6" rx="1.3"/><rect x="1.75" y="16.6" width="5.5" height="4.6" rx="1.3"/><rect x="16.75" y="16.6" width="5.5" height="4.6" rx="1.3"/><path d="M12 6.6v3.1"/><path d="m9.8 14.2-3 2.4"/><path d="m14.2 14.2 3 2.4"/>`),
+  coder: drawn(`<path d="M7 19h10.5a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.6 10.2 4.5 4.5 0 0 0 7 19Z"/><path d="m9.5 13 2 1.75-2 1.75"/><path d="M13 16.5h2"/>`),
   security: drawn(`<path d="M12 3 5 6v5c0 4.5 3 8.5 7 10 4-1.5 7-5.5 7-10V6l-7-3Z"/><path d="m9 12 2 2 4-4"/>`),
   "mcp-gateway": drawn(`<path d="M9 3v5"/><path d="M15 3v5"/><path d="M6.5 8h11v3.5a5.5 5.5 0 0 1-11 0V8Z"/><path d="M12 17v4"/>`),
   slack: slackLogo,
@@ -30,4 +31,8 @@ export const packIcon = (name: string) => packIcons[name] ?? teamIcon;
 export const uiIcons = {
   arrow: drawn(`<path d="M5 12h14"/><path d="m13 6 6 6-6 6"/>`),
   play: `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.6-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5Z"/></svg>`,
+  sun: drawn(`<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2"/><path d="M12 19.5v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2.5 12h2"/><path d="M19.5 12h2"/><path d="m4.93 19.07 1.41-1.41"/><path d="m17.66 6.34 1.41-1.41"/>`),
+  moon: drawn(`<path d="M20.2 14.4A8.5 8.5 0 1 1 9.6 3.8a6.8 6.8 0 0 0 10.6 10.6Z"/>`),
+  info: drawn(`<circle cx="12" cy="12" r="9"/><path d="M12 11v5.5"/><path d="M12 7.6h.01"/>`),
+  close: drawn(`<path d="M18 6 6 18"/><path d="m6 6 12 12"/>`),
 };

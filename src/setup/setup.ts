@@ -1,12 +1,14 @@
 import { join } from "node:path";
 import { loadPacks } from "../pack/manifest.ts";
-import { cachedSource, fetchSource } from "../pack/sources.ts";
-import type { AiPlan, AvailableSource, FetchedSource, KnownMachine, PackSetting, Plan, Preset, Profile, SetupProgress, SourceRef } from "../pack/types.ts";
+import { branchRef, cachedSource, fetchSource } from "../pack/sources.ts";
+import { trustClassOf } from "../pack/source-gate.ts";
+import type { AiPlan, AvailableSource, FetchedSource, KnownMachine, PackSetting, Plan, Preset, Profile, ProfileSource, SetupProgress, SourceRef } from "../pack/types.ts";
 import { asDevbox, divergedFromOrigin, loadMachine, loadProfile, saveMachine, thisMachine } from "../profile/profile.ts";
+import { readProfileSource } from "../profile/profile-source.ts";
 import { resolve } from "../reconciler/resolve.ts";
 import { defaultPlan, defaultSources, engineRepo, makesOwnDevbox } from "./defaults.ts";
 import { FlagError, hasPicks, parseSetupFlags, type SetupFlags } from "./flags.ts";
-import { answered, packList, packsStep, picksFrom, title, plansStep, settingSteps, settingsFrom, skippable, waitsForTeams, type Catalog, type Draft, type QuestionContext } from "./questions.ts";
+import { answered, packList, packsStep, picksFrom, title, plansStep, settingSteps, settingsFrom, skippable, waitsForTeams, teamPicks, type Catalog, type Draft, type QuestionContext } from "./questions.ts";
 import { realMachine, type Machine } from "./commands.ts";
 import { humanStep, optionalStep, packSignIn, type HumanContext, type SignIn } from "./human.ts";
 import { devboxQuestion, devboxSteps, hubSteps, overSsh, profileForBox, type DevboxContext } from "./devbox.ts";
@@ -15,7 +17,7 @@ import { doneScreen, finalCheck, firstPrompt, repoName, runsByItself } from "./d
 import { readTimings, usableSeconds } from "../commands/triage-record.ts";
 import { existingProfile, fetchOrigin, profileSteps, saveSettings, takeFetched } from "./profile.ts";
 import { runSteps, type Step } from "./runner.ts";
-import { chatgptSignIn, claudeSignIn, githubSignIn, memberSources } from "./signins.ts";
+import { chatgptSignIn, claudeSignIn, githubSignIn, memberSources, teamSources } from "./signins.ts";
 import { Stopped, type Terminal } from "./terminal.ts";
 import { openTimings } from "./timings.ts";
 
@@ -54,12 +56,13 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const box: Machine = { ...realMachine, ...options.machine };
   if (machine.profileDir) await fastForward(box, options.home, machine.profileDir, terminal.print);
   const progress = { done: machine.setup?.done ?? [], draft: machine.profileDir ? profileDraft(await loadProfile(machine.profileDir)) : withInferred(machine.setup ?? { done: [] }) };
-  const catalog = await loadCatalog(options.engineRoot, teamRefs(progress.draft), options.home);
+  const profileSource = machine.profileSource ?? (machine.profileDir ? await readProfileSource(machine.profileDir) : undefined);
+  const catalog = await loadCatalog(options.engineRoot, teamRefs(progress.draft, profileSource), options.home);
   const remember = () => saveMachine(options.home, { ...machine, setup: machine.profileDir ? { done: progress.done } : { done: progress.done, ...withoutInferred(progress.draft) } });
-  const fetchTeam = (ref: SourceRef) => (options.fetchSource ?? fetchSource)(ref, sourceCache(options.home));
+  const fetchTeam = async (ref: SourceRef): Promise<FetchedSource> => ({ ...(await (options.fetchSource ?? fetchSource)(branchRef(ref), sourceCache(options.home))), ref });
   if (progress.done.includes("github")) {
     catalog.teamsKnown = true;
-    for (const ref of teamRefs(progress.draft)) {
+    for (const ref of teamRefs(progress.draft, profileSource)) {
       if (catalog.sources.some((source) => source.ref.name === ref.name)) continue;
       const fetched = await fetchTeam(ref);
       if ("error" in fetched) terminal.print(`  · The ${ref.name} pack could not be fetched (${fetched.error}). Setup goes on without it.`);
@@ -111,7 +114,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
         continue;
       }
       catalog.add(fetched);
-      const ticked = fetched.packs.map((pack) => pack.manifest.name).filter((name) => !flags.remove.includes(name));
+      const ticked = teamPicks(fetched.packs.map((pack) => pack.manifest.name), catalog, flags.remove);
       const picked = progress.draft.packs ? { packs: [...new Set([...progress.draft.packs, ...ticked])] } : {};
       await context.answer({ sources: [...(progress.draft.sources ?? defaultSources), ref], ...picked });
       terminal.print(`  ✓ You are in the ${ref.repo.split("/")[0]} org, so the ${packList(fetched.packs.map((pack) => pack.manifest.name), catalog)} pack is ticked`);
@@ -140,8 +143,9 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     ...(machine.profileDir ? { current: machine.profileDir } : {}),
     packs: () => catalog.packs.map((pack) => pack.manifest),
     answer: context.answer,
-    async saved(dir) {
+    async saved(dir, source) {
       machine.profileDir = dir;
+      machine.profileSource = source;
       await remember();
     },
   });
@@ -324,9 +328,9 @@ function profileDraft(profile: Profile): Draft {
   return { packs: profile.packs, plan: profile.plan, settings: profile.settings, workflows: profile.workflows, sources: profile.sources };
 }
 
-function teamRefs(draft: Draft) {
-  const skills = new Set(defaultSources.map((source) => source.name));
-  return (draft.sources ?? []).filter((source) => !skills.has(source.name));
+function teamRefs(draft: Draft, profile: ProfileSource | undefined) {
+  const exempt = { defaults: defaultSources, teams: teamSources.map((team) => team.source), ...(profile ? { profile } : {}) };
+  return (draft.sources ?? []).filter((source) => ["team", "profile"].includes(trustClassOf(source, exempt)));
 }
 
 const t3FromTheApp = "T3 Code's t3 command is not on PATH. Open the T3 Code app once, so it writes its t3 command to ~/.t3/bin, put ~/.t3/bin on your PATH, then run hedge setup again.";
@@ -384,8 +388,8 @@ export async function loadCatalog(engineRoot: string, team: SourceRef[], home: s
     },
   };
   for (const ref of team) {
-    const cached = await cachedSource(ref, sourceCache(home));
-    if (!("error" in cached)) catalog.add(cached);
+    const cached = await cachedSource(branchRef(ref), sourceCache(home));
+    if (!("error" in cached)) catalog.add({ ...cached, ref });
   }
   return catalog;
 }

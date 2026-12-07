@@ -213,7 +213,7 @@ test("ctx.threads starts a T3 thread from the plan's model table, once per key",
   cpSync(join(t3.home, ".t3/userdata/server-runtime.json"), join(home, ".t3/userdata/server-runtime.json"));
   expect((await hedge("kit", "start", "key-1")).lines).toEqual(["https://app.t3.codes/threads/env-1/thread-1"]);
   expect((await hedge("kit", "start", "key-1")).lines).toEqual(["https://app.t3.codes/threads/env-1/thread-1"]);
-  expect(t3.threads).toEqual([{ id: "thread-1", title: "Kit", prompt: "Say hello.", modelSelection: { instanceId: "claudeAgent", model: "claude-opus-5-5", options: [{ id: "effort", value: "high" }] } }]);
+  expect(t3.threads).toEqual([{ id: "thread-1", title: "Kit", prompt: "Say hello.", modelSelection: { instanceId: "claudeAgent", model: "claude-opus-5-5", options: [{ id: "effort", value: "high" }] }, runtimeMode: "full-access" }]);
 });
 
 test("ctx.threads keeps the keys of two packs apart, so each pack gets its own thread", async () => {

@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { costDir, jsonRows, keptSince, stateHome, utcDay, type SessionRow } from "../../../base/lib/cost-log.ts";
-import type { Env, Result } from "../coder.ts";
+import type { Env, Result } from "../process.ts";
 import { requireHubRole, underLock } from "../hub-job.ts";
 import { quote, remoteHedge } from "../machine.ts";
 import type { RequestRow } from "./collect.ts";

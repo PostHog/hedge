@@ -1,4 +1,4 @@
-import { readPullRequest, type Run } from "./pr-ci.ts";
+import { freshPull, type PullReader, type Run } from "./pr-ci.ts";
 import { reviewedDiff } from "./proof-review.ts";
 import { isTestFile } from "./proof-delta.ts";
 import type { CleanBaseMerge, ProofIdentity } from "./proof.ts";
@@ -18,8 +18,8 @@ const baseOnly = ["--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse
  * count, and a base branch this checkout has not fetched is fetched once; without such a remote, or without the
  * commit, the error names the commands that fix it.
  */
-export function mergeBase(identity: ProofIdentity, run: Run) {
-  const base = pullRequestDetails(identity, run).baseRefName;
+export function mergeBase(identity: ProofIdentity, run: Run, read?: PullReader) {
+  const base = pullRequestDetails(identity, run, read).baseRefName;
   const remotes = remotesOf(identity.repository, run);
   const fresh = remotes.filter((remote) => run(["git", "fetch", ...baseOnly, remote, `+refs/heads/${base}:refs/remotes/${remote}/${base}`]).code === 0);
   const now = fresh.length ? run(["git", "merge-base", identity.commit, ...fresh.map((remote) => `refs/remotes/${remote}/${base}`)]) : undefined;
@@ -48,6 +48,15 @@ export function baseTip(identity: ProofIdentity, run: Run) {
     if (result.code === 0) return result.stdout.trim();
   }
   throw new Error(`Cannot find the base branch of ${identity.repository}#${identity.pr} here. Fetch it from a remote of ${identity.repository}`);
+}
+
+const templateEntry = /^100(?:644|755) blob ([0-9a-f]+)\t(?:\.github\/|docs\/)?pull_request_template\.md$/i;
+
+export function pullRequestTemplate(mergeBase: string, run: Run) {
+  const listed = run(["git", "ls-tree", "--full-tree", mergeBase, "--", ".", ".github/", "docs/"]);
+  const blob = listed.code === 0 ? listed.stdout.split("\n").map((line) => templateEntry.exec(line)?.[1]).find(Boolean) : undefined;
+  const shown = blob ? run(["git", "cat-file", "blob", blob]) : undefined;
+  return shown?.code === 0 && shown.stdout.trim() ? shown.stdout : undefined;
 }
 
 export function diffOf(from: string, to: string, run: Run) {
@@ -101,17 +110,17 @@ export function diffSize(identity: ProofIdentity, run: Run, start: string): Diff
   } catch { return undefined; }
 }
 
-export function pullRequestDetails(identity: ProofIdentity, run: Run) {
+export function pullRequestDetails(identity: ProofIdentity, run: Run, read = freshPull(identity, run)) {
   try {
-    const { title, body, base } = readPullRequest(identity, run);
+    const { title, body, base } = read();
     return { title, body, baseRefName: base };
   } catch (error) {
     throw new Error(`Cannot read ${identity.repository}#${identity.pr} over GitHub's REST API (${(error as Error).message})`);
   }
 }
 
-export function baseRefs(identity: ProofIdentity, run: Run) {
-  const base = pullRequestDetails(identity, run).baseRefName;
+export function baseRefs(identity: ProofIdentity, run: Run, read?: PullReader) {
+  const base = pullRequestDetails(identity, run, read).baseRefName;
   return remotesOf(identity.repository, run).map((remote) => `refs/remotes/${remote}/${base}`);
 }
 
@@ -121,13 +130,13 @@ export function remotesOf(repository: string, run: Run) {
   return remotes.filter((remote) => onGithub.test(run(["git", "remote", "get-url", remote]).stdout.trim()));
 }
 
-export function cleanBaseMerge(identity: ProofIdentity, run: Run, conflicted = false): CleanBaseMerge {
+export function cleanBaseMerge(identity: ProofIdentity, run: Run, conflicted = false, read?: PullReader): CleanBaseMerge {
   let bases: string[] | undefined;
   return (commit) => {
     const parents = run(["git", "rev-list", "--parents", "-n", "1", commit]);
     const [, reviewedSide, baseSide, ...more] = parents.code === 0 ? parents.stdout.trim().split(" ") : [];
     if (!reviewedSide || !baseSide || more.length) return undefined;
-    bases ??= baseRefs(identity, run);
+    bases ??= baseRefs(identity, run, read);
     if (!bases.some((ref) => run(["git", "merge-base", "--is-ancestor", baseSide, ref]).code === 0)) return undefined;
     const remerge = run(["env", "LC_ALL=C", "git", "show", "--no-color", "--remerge-diff", "--format=", "--no-relative", "--no-ext-diff", "--no-textconv", commit]);
     if (remerge.code !== 0) return undefined;

@@ -1,0 +1,17 @@
+{
+  "request": {
+    "tool": "slack_search_public_and_private",
+    "args": {
+      "filters": "mentions:<@U0OWNER>",
+      "channel_types": "private_channel,im,mpim",
+      "after": "1795513500",
+      "sort": "timestamp",
+      "limit": 3,
+      "include_context": false,
+      "include_bots": false
+    }
+  },
+  "status": 200,
+  "contentType": "text/event-stream",
+  "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"results\\\":\\\"# Search Results for: \\\\n\\\\nNo results found.\\\\n\\\",\\\"pagination_info\\\":\\\"End of results - No more pages available.\\\\n\\\"}\"}],\"isError\":false},\"jsonrpc\":\"2.0\",\"id\":2}\n\n"
+}

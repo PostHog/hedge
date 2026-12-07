@@ -3,27 +3,32 @@ import { join } from "node:path";
 import { prFacts } from "./pager-facts.ts";
 import { haikuJudge, isFailure, type Call, type Judge } from "./pager-judge.ts";
 import { redactSecrets } from "../../base/hooks/secret-guard.ts";
-import { Names, renderMention, type SlackMessage } from "./pager-render.ts";
-import type { SlackApi } from "./slack.ts";
+import { mentionSearch } from "./pager-poll.ts";
+import { Names, renderMention } from "./pager-render.ts";
+import { SearchFailure, StateNotSaved, saving, type Found, type SlackMcp } from "./pager-search.ts";
+import { AccountUnchecked, lostThisMinute, signInOf, slackReads, type Said, type SlackReads } from "./slack-read.ts";
 
 export type PagerSettings = { timeZone: string; from: number; until: number; ignoredUsers: string[]; ignoredChannels: string[]; githubLogin: string; githubRepo: string };
 export type Page = (args: string[]) => Promise<{ code: number; output: string }>;
-export type PagerDeps = { ownerId: string; settings: PagerSettings; stateDir: string; home: string; slack: SlackApi; now: () => number; log: (line: string) => void; page: Page; claude?: string; gh?: string };
-export type Pager = { onEvent(event: Record<string, any>): Promise<void>; check(): Promise<void> };
+export type PagerDeps = { ownerId: string; settings: PagerSettings; stateDir: string; home: string; slackMcp: SlackMcp; now: () => number; log: (line: string) => void; page: Page; claude?: string; gh?: string };
+export type Pager = { check(): Promise<void> };
 
 type Tracked = { channel: string; ts: string; threadTs?: string; user: string; channelName: string; author?: string; permalink?: string; done: number[]; private?: true; pageTried?: true; paged?: true; checkedAt?: number; answered?: number; resolved?: true; finished?: true };
 type State = { mentions: Record<string, Tracked>; lastPage: Record<string, { at: number; ts: string }> };
-type Step = "next" | "finished";
+type Step = "next" | "finished" | "retry";
+type Session = ReturnType<typeof sessionOf>;
+type Reads = SlackReads & { intact(): boolean };
 
 const minute = 60_000;
 const judgedAt = [5, 15, 30];
-const answerLastAt = 60;
 const keepFor = 3 * 86_400_000;
 const dedupeFor = 3 * 3_600_000;
 const votesToPage = 2;
 const lateBy = 5 * minute;
-const answerEvery = 30 * minute;
-const humanPosts = [undefined, "thread_broadcast", "file_share", "me_message"];
+const answerEvery = 2 * minute;
+const searchLeadIn = 15 * minute;
+const outageAfter = 10;
+const readsLast = 600;
 const alertWords = new Set(["alert", "alerts", "security", "incident", "incidents"]);
 
 const memberIdPattern = /^[UW][A-Z0-9]+$/;
@@ -51,37 +56,101 @@ export function inPagingHours(now: number, { timeZone, from, until }: Pick<Pager
   return !["Sat", "Sun"].includes(weekday) && hour >= from && hour < until;
 }
 
-export function mentionOf(event: Record<string, any>, ownerId: string, ignoredUsers: string[]) {
-  if (event.type !== "message" || !humanPosts.includes(event.subtype)) return undefined;
-  if (event.bot_id || typeof event.user !== "string" || event.user === ownerId || ignoredUsers.includes(event.user)) return undefined;
-  if (!String(event.text ?? "").includes(`<@${ownerId}>`) && !String(event.text ?? "").includes(`<@${ownerId}|`)) return undefined;
-  const threadTs = event.thread_ts && event.thread_ts !== event.ts ? String(event.thread_ts) : undefined;
-  return { channel: String(event.channel), ts: String(event.ts), ...(threadTs ? { threadTs } : {}), user: event.user, channelType: event.channel_type as string | undefined };
-}
-
 const pageKey = (mention: Tracked) => `mention:${mention.channel}:${mention.ts}`;
 const shortened = (text: string) => (text.length > 300 ? `${text.slice(0, 297)}...` : text);
 
-const whereOf = (mention: Tracked) => (mention.private ? "a private conversation" : `#${mention.channelName}`);
+type Shown = { key: string; who: string; where: string; link: string; said?: string; why?: string };
 
-function needsYou(mention: Tracked, excerpt: string, reason: string, minutes: number): string[] {
-  const told = mention.private ? [] : [`"${shortened(excerpt)}"`, "", `Why: ${reason}`];
-  const description = [...told, `No reply from you for ${minutes} min.`, `Open in Slack: ${mention.permalink}`].join("\n");
-  return ["--key", pageKey(mention), `--title=${redactSecrets(`${mention.author} needs you in ${whereOf(mention)}`)}`, `--description=${redactSecrets(description)}`, "--source-url", mention.permalink!];
+function shownOf(mention: Tracked, said?: string, why?: string): Shown {
+  const told = { key: pageKey(mention), who: mention.author ?? mention.user, link: mention.permalink! };
+  return mention.private ? { ...told, where: "a private conversation" } : { ...told, where: `#${mention.channelName}`, ...(said !== undefined ? { said } : {}), ...(why !== undefined ? { why } : {}) };
 }
 
-function couldNotJudge(mention: Tracked, minutes: number): string[] {
-  const description = [`${mention.author} mentioned you, and too few checks of it answered at +${minutes} min, so read it yourself.`, `Open in Slack: ${mention.permalink}`].join("\n");
-  return ["--key", pageKey(mention), `--title=${redactSecrets(`Pager could not judge a mention in ${whereOf(mention)}`)}`, `--description=${redactSecrets(description)}`, "--source-url", mention.permalink!];
+function pageArgs({ key, link }: Shown, title: string, lines: string[]): string[] {
+  return ["--key", key, `--title=${redactSecrets(title)}`, `--description=${redactSecrets([...lines, `Open in Slack: ${link}`].join("\n"))}`, "--source-url", link];
+}
+
+function needsYou(shown: Shown, minutes: number): string[] {
+  const told = shown.said === undefined ? [] : [`"${shortened(shown.said)}"`, "", `Why: ${shown.why}`];
+  return pageArgs(shown, `${shown.who} needs you in ${shown.where}`, [...told, `No reply from you for ${minutes} min.`]);
+}
+
+function couldNotJudge(shown: Shown, minutes: number): string[] {
+  return pageArgs(shown, `Pager could not judge a mention in ${shown.where}`, [`${shown.who} mentioned you, and too few checks of it answered at +${minutes} min, so read it yourself.`]);
+}
+
+const permalinkOf = (mention: Tracked) => `https://slack.com/archives/${mention.channel}/p${mention.ts.replace(".", "")}${mention.threadTs ? `?thread_ts=${mention.threadTs}&cid=${mention.channel}` : ""}`;
+
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const slackCode = (error: unknown) => /^slack (\w+): (?:execution_failed: )?([a-z_]+)/.exec(messageOf(error));
+const gone = new Set(["channel_not_found", "not_in_channel", "thread_not_found", "message_not_found", "is_archived"]);
+const fromSlack = (error: unknown) => error instanceof SearchFailure || (error as Error)?.name === "TimeoutError" || /^(Cannot reach the MCP gateway|The MCP gateway|slack \w+:) /.test(messageOf(error));
+const countsAsOutage = (error: unknown) => !(error instanceof StateNotSaved) && !(error instanceof AccountUnchecked) && (!!signInOf(error) || !gone.has(slackCode(error)?.[2] ?? ""));
+const worstOf = (errors: unknown[]) => errors.find(signInOf) ?? errors.find(countsAsOutage) ?? errors[0];
+
+function reasonOf(error: unknown): string {
+  const code = slackCode(error);
+  if (code) return `Slack answered ${code[1]} with ${code[2]}`;
+  if (/^slack \w+:/.test(messageOf(error))) return `Slack answered ${/^slack (\w+):/.exec(messageOf(error))![1]} with an error the pager does not know`;
+  if (fromSlack(error) || error instanceof StateNotSaved || error instanceof AccountUnchecked) return messageOf(error);
+  return `the pager failed with ${(error as Error)?.name ?? "an error"}`;
+}
+
+function sessionOf(open: SlackMcp) {
+  let opened: ReturnType<SlackMcp> | undefined;
+  const ready = () => (opened ??= open());
+  return {
+    ready,
+    call: async (tool: string, args: Record<string, unknown>) => (await ready()).call(tool, args),
+    close: async () => void (await opened?.then((route) => route.close(), () => undefined)),
+  };
+}
+
+type Note = (entry: Record<string, unknown>, line: string) => void;
+
+class OtherAccount extends Error {}
+
+
+function healthOf(note: Note) {
+  let failures = 0;
+  let lost = false;
+  return {
+    ok() {
+      if (lost || failures >= outageAfter) note({ kind: "recovered" }, "mention pager: Slack reads through the MCP gateway work again");
+      failures = 0;
+      lost = false;
+    },
+    failed(error: unknown) {
+      const code = signInOf(error);
+      failures += 1;
+      if (code && !lost) note({ kind: "sign-in-lost", code }, `mention pager: the Slack bridge lost its sign-in (${code}), so the pager cannot read Slack and pages nothing. On the hub, run: hedge mcp-gateway slack-bridge sign-in`);
+      if (!code && failures === outageAfter) note({ kind: "outage", failures, error: reasonOf(error) }, `mention pager: ${failures} reads of Slack through the MCP gateway failed in a row, so the pager cannot see mentions or answers and pages nothing: ${reasonOf(error)}. On the hub, run: hedge mcp-gateway doctor`);
+      lost ||= !!code;
+    },
+  };
 }
 
 export function mentionPager(deps: PagerDeps): Pager {
   const statePath = join(deps.stateDir, "mention-pager.json");
   const logPath = join(deps.stateDir, "mention-pager.jsonl");
-  const names = new Names(deps.slack, deps.ownerId);
+  const names = new Names(deps.ownerId);
   const judge: Judge = haikuJudge({ claude: deps.claude, home: deps.home, dir: join(deps.stateDir, "mention-pager-judge") });
   const busy = new Set<string>();
-  const sending = new Set<string>();
+  const note: Note = (entry, line) => {
+    deps.log(line);
+    try {
+      record(entry);
+    } catch (error) {
+      deps.log(`mention pager: the log could not keep the last line: ${(error as Error).message}`);
+    }
+  };
+  let otherAccount = false;
+  let generation = 0;
+  const health = healthOf(note);
+  const search = mentionSearch({
+    ownerId: deps.ownerId, ignoredUsers: deps.settings.ignoredUsers, keptFor: keepFor, stateDir: deps.stateDir, now: deps.now, track: (found) => track(found),
+    polling: (now) => inPagingHours(now, deps.settings) || inPagingHours(now + searchLeadIn, deps.settings),
+  });
 
   function readState(): State {
     try {
@@ -95,27 +164,44 @@ export function mentionPager(deps: PagerDeps): Pager {
   function updateState<T>(change: (state: State) => T): T {
     const state = readState();
     const result = change(state);
-    mkdirSync(deps.stateDir, { recursive: true, mode: 0o700 });
-    writeFileSync(`${statePath}.tmp`, `${JSON.stringify(state)}\n`, { mode: 0o600 });
-    renameSync(`${statePath}.tmp`, statePath);
+    saving(() => {
+      mkdirSync(deps.stateDir, { recursive: true, mode: 0o700 });
+      writeFileSync(`${statePath}.tmp`, `${JSON.stringify(state)}\n`, { mode: 0o600 });
+      renameSync(`${statePath}.tmp`, statePath);
+    });
     return result;
   }
 
   function record(entry: Record<string, unknown>): void {
-    mkdirSync(deps.stateDir, { recursive: true, mode: 0o700 });
-    appendFileSync(logPath, `${redactSecrets(JSON.stringify({ at: new Date(deps.now()).toISOString(), ...entry }))}\n`);
+    saving(() => {
+      mkdirSync(deps.stateDir, { recursive: true, mode: 0o700 });
+      appendFileSync(logPath, `${redactSecrets(JSON.stringify({ at: new Date(deps.now()).toISOString(), ...entry }))}\n`);
+    });
   }
 
   const about = (mention: Tracked) => ({ channel: mention.channel, channelName: mention.channelName, ts: mention.ts, ...(mention.permalink ? { permalink: mention.permalink } : {}), ...(mention.author ? { author: mention.author } : {}) });
   const keyOf = (mention: Tracked) => `${mention.channel}:${mention.ts}`;
+  const stored = (mention: Tracked): Tracked | undefined => readState().mentions[keyOf(mention)];
   const change = (mention: Tracked, fields: Partial<Tracked>) => updateState((state) => void Object.assign(state.mentions[keyOf(mention)] ?? {}, fields));
   const awaitsResolve = (mention: Tracked) => !!mention.pageTried && mention.answered !== undefined && !mention.resolved;
   const ignored = (channel: string, name: string) => deps.settings.ignoredChannels.includes(name) || deps.settings.ignoredChannels.includes(channel);
+  const dueAt = (mention: Tracked, checkpoint: number) => Number(mention.ts) * 1000 + checkpoint * minute;
+  const answerDue = (mention: Tracked) => !!mention.pageTried && deps.now() - (mention.checkedAt ?? 0) >= answerEvery;
+  const checkpointDue = (mention: Tracked) => !mention.paged && judgedAt.some((checkpoint) => !mention.done.includes(checkpoint) && deps.now() >= dueAt(mention, checkpoint));
+  const unfinished = (mention: Tracked) => !mention.finished && !awaitsResolve(mention);
+  const readsNow = (mention: Tracked) => unfinished(mention) && !busy.has(mention.channel) && (answerDue(mention) || checkpointDue(mention));
 
-  async function channelName(channel: string, channelType?: string): Promise<string> {
-    if (channelType === "im") return "direct message";
-    const name = await deps.slack("conversations.info", { channel }).then((result) => result.channel?.name as string | undefined, (error: Error) => void deps.log(`mention pager: no name for ${channel}: ${error.message}`));
-    return name ?? channel;
+  function track(found: Found[]): void {
+    const fresh = found.filter((hit) => deps.now() - Number(hit.ts) * 1000 <= keepFor);
+    const added = updateState((state) => fresh.flatMap((hit) => {
+      const key = `${hit.channel}:${hit.ts}`;
+      if (state.mentions[key] || ignored(hit.channel, hit.label)) return [];
+      return [(state.mentions[key] = {
+        channel: hit.channel, ts: hit.ts, ...(hit.threadTs ? { threadTs: hit.threadTs } : {}), user: hit.author, channelName: hit.label || (hit.channel.startsWith("D") ? "direct message" : hit.channel),
+        permalink: hit.permalink, ...(hit.private ? { private: true as const } : {}), done: [],
+      })];
+    }));
+    for (const mention of added) record({ kind: "mention", ...about(mention) });
   }
 
   function answered(mention: Tracked, at: number): void {
@@ -135,16 +221,23 @@ export function mentionPager(deps: PagerDeps): Pager {
     if (resolved.code === 0) change(mention, { resolved: true, finished: true });
   }
 
-  async function ownerAnswer(mention: Tracked): Promise<number | undefined> {
+  async function ownerAnswer(slack: SlackReads, mention: Tracked): Promise<number | undefined> {
+    const posted = (messages: Said[]) => messages.filter((message) => message.user === deps.ownerId).map((message) => message.ts);
+    const reads = [
+      () => slack.postedBy(deps.ownerId, mention.channel, Math.floor(Number(mention.ts))),
+      () => slack.channel(mention.channel, mention.ts, String(deps.now() / 1000 + readsLast), { most: 1 }).then((read) => posted(read.messages)),
+      () => slack.thread(mention.channel, mention.threadTs ?? mention.ts).then(posted),
+    ];
+    const settled: Array<{ ok: string[] } | { error: unknown }> = [];
+    for (const read of reads) settled.push(await read().then((ok) => ({ ok }), (error: unknown) => ({ error })));
     const until = deps.now() / 1000;
-    const posted = (messages: SlackMessage[]) => messages.filter((message) => message.user === deps.ownerId && Number(message.ts) > Number(mention.ts) && Number(message.ts) <= until).map((message) => Number(message.ts));
-    const threadTs = mention.threadTs ?? mention.ts;
-    const replies = async (ts: string) => posted((await deps.slack("conversations.replies", { channel: mention.channel, ts, oldest: mention.ts, limit: "200" })).messages ?? []);
-    const times = await replies(threadTs);
-    const history = ((await deps.slack("conversations.history", { channel: mention.channel, oldest: String(Number(mention.ts) - 86_400), latest: String(until), limit: "200" })).messages ?? []) as SlackMessage[];
-    times.push(...posted(history));
-    for (const parent of history.filter((message) => message.ts !== threadTs && Number(message.latest_reply ?? 0) > Number(mention.ts)).slice(0, 20)) times.push(...(await replies(parent.ts)));
-    return times.length ? Math.min(...times) : undefined;
+    const times = settled.flatMap((read) => ("ok" in read ? read.ok : [])).map(Number).filter((ts) => ts > Number(mention.ts) && ts <= until);
+    const errors = settled.flatMap((read) => ("error" in read ? [read.error] : []));
+    const lost = errors.find(signInOf);
+    if (times.length && lost) answered(mention, Math.min(...times));
+    if (times.length && !lost) return Math.min(...times);
+    if (errors.length) throw worstOf(errors);
+    return undefined;
   }
 
   async function sendPage(mention: Tracked, checkpoint: number, kind: "needs-you" | "could-not-judge", args: string[]): Promise<Step> {
@@ -152,8 +245,7 @@ export function mentionPager(deps: PagerDeps): Pager {
     if (last && last.ts !== mention.ts && deps.now() - last.at < dedupeFor) return record({ kind: "suppressed", ...about(mention), checkpoint, page: kind, after: last.ts }), "next";
     if (!inPagingHours(deps.now(), deps.settings)) return record({ kind: "quiet", ...about(mention), checkpoint, page: kind }), "next";
     change(mention, { pageTried: true });
-    sending.add(keyOf(mention));
-    const sent = await deps.page(args).finally(() => sending.delete(keyOf(mention)));
+    const sent = await deps.page(args);
     record({ kind: "paged", ...about(mention), checkpoint, page: kind, code: sent.code, output: sent.output });
     deps.log(redactSecrets(`mention pager: paged (${sent.code}) for ${mention.permalink}: ${sent.output}`));
     if (sent.code !== 0) return "next";
@@ -165,23 +257,24 @@ export function mentionPager(deps: PagerDeps): Pager {
     return "next";
   }
 
-  async function checkAt(mention: Tracked, checkpoint: number): Promise<Step> {
-    mention.author ??= await names.of(mention.user);
-    mention.permalink ??= String((await deps.slack("chat.getPermalink", { channel: mention.channel, message_ts: mention.ts })).permalink);
+  async function checkAt(slack: Reads, mention: Tracked, checkpoint: number): Promise<Step> {
+    if (mention.channelName === mention.channel && !mention.private && !mention.pageTried) return record({ kind: "unnamed", ...about(mention) }), "finished";
+    if (!mention.author || mention.author === mention.user) mention.author = await names.of(slack, mention.user);
+    mention.permalink ??= permalinkOf(mention);
     change(mention, { author: mention.author, permalink: mention.permalink });
-    if (mention.channelName === mention.channel && !mention.pageTried) {
-      mention.channelName = await channelName(mention.channel);
-      change(mention, { channelName: mention.channelName });
-      if (ignored(mention.channel, mention.channelName)) return record({ kind: "ignored", ...about(mention) }), "finished";
-    }
-    const posted = await ownerAnswer(mention);
+    const posted = await ownerAnswer(slack, mention);
     if (posted !== undefined) answered(mention, posted);
-    if (mention.paged || checkpoint === answerLastAt || posted !== undefined) return posted === undefined ? "next" : "finished";
-    if (deps.now() > Number(mention.ts) * 1000 + checkpoint * minute + lateBy) return record({ kind: "late", ...about(mention), checkpoint }), "next";
+    if (mention.paged || posted !== undefined) return posted === undefined ? "next" : "finished";
+    if (deps.now() > dueAt(mention, checkpoint) + lateBy) return record({ kind: "late", ...about(mention), checkpoint }), "next";
     const { githubLogin: login, githubRepo: repo } = deps.settings;
     const factsFor = login && repo ? (visible: string) => prFacts({ login, repo, gh: deps.gh, stateDir: deps.stateDir, now: deps.now, log: deps.log }, visible) : undefined;
-    const { prompt, excerpt } = await renderMention(deps.slack, mention, checkpoint, names, factsFor);
-    const calls: Call[] = await judge(redactSecrets(prompt), (failure, attempt) => record({ kind: "failure", ...about(mention), checkpoint, attempt, ...failure }));
+    const { prompt, excerpt } = await renderMention(slack, mention, checkpoint, names, factsFor);
+    if (!slack.intact()) throw new AccountUnchecked(lostThisMinute);
+    const calls: Call[] = await judge(redactSecrets(prompt), (failure, attempt) => {
+      record({ kind: "failure", ...about(mention), checkpoint, attempt, ...failure });
+      return slack.intact();
+    });
+    if (!slack.intact()) throw new AccountUnchecked(lostThisMinute);
     const pages = calls.filter((call) => !isFailure(call) && call.page);
     record({ kind: "check", ...about(mention), checkpoint, votes: pages.length, calls });
     const paging = pages.length >= votesToPage;
@@ -191,38 +284,49 @@ export function mentionPager(deps: PagerDeps): Pager {
       deps.log(`mention pager: too few checks answered at +${checkpoint} for ${mention.permalink}`);
       if (!isAlertChannel(mention.channelName)) return "next";
     }
-    const since = await ownerAnswer(mention).catch((error: Error) => void deps.log(`mention pager: no answer read before the page: ${error.message}`));
+    const since = await ownerAnswer(slack, mention);
     if (since !== undefined) answered(mention, since);
-    if (since !== undefined || readState().mentions[keyOf(mention)]?.answered !== undefined) return "finished";
+    if (since !== undefined || stored(mention)?.answered !== undefined) return "finished";
+    if (!slack.intact()) throw new AccountUnchecked(lostThisMinute);
     return paging
-      ? sendPage(mention, checkpoint, "needs-you", needsYou(mention, redactSecrets(excerpt), (pages[0] as { reason: string }).reason, checkpoint))
-      : sendPage(mention, checkpoint, "could-not-judge", couldNotJudge(mention, checkpoint));
+      ? sendPage(mention, checkpoint, "needs-you", needsYou(shownOf(mention, redactSecrets(excerpt), (pages[0] as { reason: string }).reason), checkpoint))
+      : sendPage(mention, checkpoint, "could-not-judge", couldNotJudge(shownOf(mention), checkpoint));
   }
 
-  async function watchAnswer(mention: Tracked): Promise<void> {
-    if (deps.now() - (mention.checkedAt ?? 0) < answerEvery) return;
+  async function watchAnswer(slack: SlackReads, mention: Tracked): Promise<boolean> {
+    if (!answerDue(mention)) return false;
     change(mention, { checkedAt: deps.now() });
-    const posted = await ownerAnswer(mention);
-    if (posted === undefined) return;
+    const posted = await ownerAnswer(slack, mention).catch(async (error: unknown) => {
+      const latest = stored(mention);
+      if (latest && awaitsResolve(latest)) await resolve(latest);
+      throw error;
+    });
+    health.ok();
+    if (posted === undefined) return false;
     answered(mention, posted);
     await resolve(mention);
+    return true;
   }
 
-  async function checkMention(key: string, mention: Tracked): Promise<void> {
+  function failed(mention: Tracked, error: unknown, checkpoint?: number): void {
+    if (countsAsOutage(error)) health.failed(error);
+    note({ kind: "error", ...about(mention), ...(checkpoint ? { checkpoint } : {}), error: reasonOf(error) }, `mention pager: ${keyOf(mention)}${checkpoint ? ` at +${checkpoint}` : ""}: ${reasonOf(error)}`);
+  }
+
+  async function checkMention(slack: Reads, key: string, mention: Tracked): Promise<void> {
     if (awaitsResolve(mention)) return resolve(mention);
-    if (mention.pageTried && mention.done.includes(answerLastAt)) return watchAnswer(mention).catch((error: Error) => deps.log(`mention pager: ${key}: ${error.message}`));
-    for (const checkpoint of [...judgedAt, answerLastAt]) {
-      if (mention.done.includes(checkpoint) || deps.now() < Number(mention.ts) * 1000 + checkpoint * minute) continue;
-      const step = await checkAt(mention, checkpoint).catch((error: Error): Step => {
-        record({ kind: "error", ...about(mention), checkpoint, error: error.message });
-        deps.log(`mention pager: ${key} at +${checkpoint}: ${error.message}`);
-        return "next";
+    if (mention.pageTried && ((await watchAnswer(slack, mention).catch((error) => failed(mention, error))) || mention.paged)) return;
+    for (const checkpoint of judgedAt) {
+      if (mention.done.includes(checkpoint) || deps.now() < dueAt(mention, checkpoint)) continue;
+      const step = await checkAt(slack, mention, checkpoint).then((step) => (health.ok(), step), (error): Step => {
+        failed(mention, error, checkpoint);
+        return deps.now() <= dueAt(mention, checkpoint) + lateBy ? "retry" : "next";
       });
+      if (step === "retry") return;
       const current = updateState((state) => {
         const entry = state.mentions[key];
         if (!entry) return undefined;
         entry.done.push(checkpoint);
-        if (checkpoint === answerLastAt) entry.checkedAt = deps.now();
         if (step === "finished" || (checkpoint === judgedAt.at(-1) && !entry.pageTried)) entry.finished = true;
         return entry;
       });
@@ -232,39 +336,97 @@ export function mentionPager(deps: PagerDeps): Pager {
     }
   }
 
-  return {
-    async onEvent(event) {
-      if (event.type === "message" && event.user === deps.ownerId && humanPosts.includes(event.subtype)) {
-        const open = Object.values(readState().mentions).filter((mention) => mention.channel === event.channel && Number(mention.ts) < Number(event.ts) && mention.answered === undefined);
-        for (const mention of open) answered(mention, Number(event.ts));
-        await Promise.all(open.filter((mention) => mention.pageTried && !sending.has(keyOf(mention))).map(resolve));
-        return;
+  async function sameAccount(slack: SlackReads): Promise<void> {
+    const mine = generation;
+    const caller = await slack.caller();
+    if (caller !== deps.ownerId) {
+      generation++;
+      if (!otherAccount) note({ kind: "other-account" }, "mention pager: the Slack bridge is signed in as another Slack account than the pager's owner, so the pager reads nothing and pages nothing. On the hub, sign the Slack bridge in again as the owner: hedge mcp-gateway slack-bridge sign-in");
+      otherAccount = true;
+      throw new OtherAccount();
+    }
+    if (generation !== mine) throw new AccountUnchecked(lostThisMinute);
+    if (otherAccount) note({ kind: "owner-account" }, "mention pager: the Slack bridge is signed in as the owner again, so the pager reads Slack again");
+    otherAccount = false;
+  }
+
+  async function checkedAccount(slack: SlackReads): Promise<boolean> {
+    try {
+      await sameAccount(slack);
+      return true;
+    } catch (error) {
+      return refused(error);
+    }
+  }
+
+  async function refused(refusal: unknown): Promise<boolean> {
+    if (refusal instanceof OtherAccount || refusal instanceof AccountUnchecked) return false;
+    if (signInOf(refusal)) generation++;
+    if (countsAsOutage(refusal)) health.failed(refusal);
+    note({ kind: "account-check-failed", error: reasonOf(refusal) }, `mention pager: the pager could not check which Slack account the bridge is signed in as, so it reads nothing now: ${reasonOf(refusal)}`);
+    return false;
+  }
+
+  function guarded(session: Session, mine: number) {
+    let lost = false;
+    const intact = () => !lost && generation === mine;
+    const call = async (tool: string, args: Record<string, unknown>) => {
+      if (!intact()) throw new AccountUnchecked(lostThisMinute);
+      try {
+        const response = await session.call(tool, args);
+        if (!intact()) throw new AccountUnchecked(lostThisMinute);
+        return response;
+      } catch (error) {
+        if (signInOf(error) && !lost) {
+          lost = true;
+          generation++;
+        }
+        throw error;
       }
-      const found = mentionOf(event, deps.ownerId, deps.settings.ignoredUsers);
-      if (!found) return;
-      const key = `${found.channel}:${found.ts}`;
-      if (readState().mentions[key]) return;
-      const name = await channelName(found.channel, found.channelType);
-      if (ignored(found.channel, name)) return;
-      const { channelType, ...mention } = found;
-      const hidden = ["group", "im", "mpim"].includes(channelType ?? "") ? { private: true as const } : {};
-      const added = updateState((state): Tracked | undefined => (state.mentions[key] ? undefined : (state.mentions[key] = { ...mention, ...hidden, channelName: name, done: [] })));
-      if (added) record({ kind: "mention", ...about(added), author: await names.of(found.user) });
-    },
+    };
+    return { ...session, call, intact };
+  }
+
+  async function searched(session: ReturnType<typeof guarded>, at: number): Promise<void> {
+    const ran = await search(session, at).catch((error: unknown) => {
+      if (countsAsOutage(error)) health.failed(error);
+      note({ kind: "search-failed", error: reasonOf(error) }, `mention pager: the mention search failed: ${reasonOf(error)}`);
+      return false;
+    });
+    if (ran) health.ok();
+  }
+
+  async function eachChannel(entries: Array<[string, Tracked]>, each: (key: string, mention: Tracked) => Promise<void>): Promise<void> {
+    const channels = [...new Set(entries.map(([, mention]) => mention.channel))].filter((channel) => !busy.has(channel));
+    await Promise.all(channels.map(async (channel) => {
+      busy.add(channel);
+      try {
+        for (const [key, mention] of entries) if (mention.channel === channel) await each(key, mention);
+      } finally {
+        busy.delete(channel);
+      }
+    }));
+  }
+
+  return {
     async check() {
+      const mine = generation;
+      const at = deps.now();
       updateState((state) => {
         for (const [key, mention] of Object.entries(state.mentions)) if (deps.now() - Number(mention.ts) * 1000 > keepFor) delete state.mentions[key];
       });
-      const open = Object.entries(readState().mentions).filter(([, mention]) => !mention.finished || awaitsResolve(mention));
-      const channels = [...new Set(open.map(([, mention]) => mention.channel))].filter((channel) => !busy.has(channel));
-      await Promise.all(channels.map(async (channel) => {
-        busy.add(channel);
-        try {
-          for (const [key, mention] of open) if (mention.channel === channel) await checkMention(key, mention);
-        } finally {
-          busy.delete(channel);
-        }
-      }));
+      await eachChannel(Object.entries(readState().mentions).filter(([, mention]) => awaitsResolve(mention)), (_, mention) => resolve(mention));
+      if (generation !== mine || (!search.due(at) && !Object.values(readState().mentions).some(readsNow))) return;
+      const session = sessionOf(deps.slackMcp);
+      try {
+        if (!(await checkedAccount(slackReads(session)))) return;
+        const reads = guarded(session, mine);
+        const slack = { ...slackReads(reads), intact: reads.intact };
+        await searched(reads, at);
+        await eachChannel(Object.entries(readState().mentions).filter(([, mention]) => unfinished(mention)), (key, mention) => checkMention(slack, key, mention));
+      } finally {
+        await session.close();
+      }
     },
   };
 }

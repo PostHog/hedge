@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Env, Result } from "../../../hub/lib/coder.ts";
+import type { Env, Result } from "../../../hub/lib/process.ts";
 import { peersOf, quote, remoteHedge } from "../../../hub/lib/machine.ts";
 import { readSeen, unreachedPath, type Unreached } from "./analyze.ts";
 import { digestLines, memoryCheckout, parseSince, sessionKeepDays, stateDir, type Digest } from "./digest.ts";
@@ -21,13 +21,16 @@ export function dreamPeers(hub: string, devboxes: string[], self: string): strin
   return peersOf(hub, devboxes, self).filter((alias) => alias !== hub);
 }
 
-function parseDigests(text: string, source: string, say: (line: string) => void): Digest[] {
-  const found: Digest[] = [];
-  for (const line of text.split("\n")) {
-    if (!line.trim()) continue;
-    try { found.push(JSON.parse(line)); } catch { say(`Hedge dream: skipped a broken digest line from ${source}`); }
+type Answer = { digests: Digest[]; cut: boolean };
+
+function parseAnswer(text: string, source: string, say: (line: string) => void): Answer {
+  const lines = text.split("\n").filter((line) => line.trim());
+  const digests: Digest[] = [];
+  let cut = false;
+  for (const line of lines) {
+    try { digests.push(JSON.parse(line)); cut = false; } catch { say(`Hedge dream: skipped a broken digest line from ${source}`); cut = true; }
   }
-  return found;
+  return { digests, cut };
 }
 
 export function unseenPart(item: Digest, seen: Record<string, string>): Digest | undefined {
@@ -42,7 +45,7 @@ export const collectedDir = (run: string) => join(run, "collected");
 
 async function gather(since: number, run: string, io: CollectIo) {
   const remote = remoteHedge(`dream digest --since ${quote(new Date(since).toISOString())}`);
-  const gathered = parseDigests(digestLines(io.home, io.self, since, io.now(), io.env), io.self, io.say);
+  const gathered = parseAnswer(digestLines(io.home, io.self, since, io.now(), io.env), io.self, io.say).digests;
   const reached: Reached[] = [{ machine: io.self, sessions: gathered.length }];
   const failed: string[] = [];
   const unreached: Unreached[] = [];
@@ -62,9 +65,14 @@ async function gather(since: number, run: string, io: CollectIo) {
       writeFileSync(saved, answer.stdout, { mode: 0o600 });
       text = answer.stdout;
     }
-    const found = parseDigests(text, machine, io.say);
-    gathered.push(...found);
-    reached.push({ machine, sessions: found.length });
+    const { digests, cut } = parseAnswer(text, machine, io.say);
+    gathered.push(...digests);
+    if (cut) {
+      failed.push(`${machine} (cut answer)`);
+      unreached.push({ machine, reason: "cut answer" });
+    } else {
+      reached.push({ machine, sessions: digests.length });
+    }
   };
   for (const alias of io.peers) {
     await ask(alias, () => io.onPeer(alias, remote), (answer) => `${alias} (exit ${answer.code}: ${answer.stderr.trim().split("\n").pop()})`);

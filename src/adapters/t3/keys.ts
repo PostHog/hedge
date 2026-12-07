@@ -1,20 +1,46 @@
 import { get, isDocument, remove, same, samePath, set, type Document, type Field } from "../provider-config/fields.ts";
 
-export type Reconciled = { document: Document; record: Field[]; applied: Field[]; kept: string[]; changed: string[]; removed: string[] };
+export type Reconciled = { document: Document; record: Field[]; applied: Field[]; disabled: Field[]; kept: string[]; changed: string[]; removed: string[] };
 
 export const isProviderInstance = (path: string[]) => path.length === 2 && path[0] === "providerInstances";
+export const isProjectProviderOverride = (path: string[]) => path.length === 4 && path[0] === "projectSettingsOverrides" && path[2] === "providerInstances";
+
+function hasEnabledProjectOverride(document: Document, id: string): boolean {
+  const overrides = document.projectSettingsOverrides;
+  if (!isDocument(overrides)) return false;
+  return Object.values(overrides).some((entry) => isDocument(entry) && isDocument(entry.providerInstances) && isDocument(entry.providerInstances[id]) && entry.providerInstances[id].enabled !== false);
+}
+
+function disableProjectOverrides(document: Document, field: Field, result: Reconciled) {
+  const id = field.path[1]!;
+  const overrides = document.projectSettingsOverrides;
+  if (!isDocument(overrides)) return;
+  for (const [projectId, entry] of Object.entries(overrides)) {
+    if (!isDocument(entry) || !isDocument(entry.providerInstances)) continue;
+    const current = entry.providerInstances[id];
+    if (!isDocument(current) || current.enabled === false) continue;
+    const path = ["projectSettingsOverrides", projectId, "providerInstances", id];
+    const disabled: Field = { path, value: { ...current, enabled: false }, pack: field.pack };
+    set(document, path, disabled.value);
+    result.changed.push(name(disabled));
+    result.applied.push(disabled);
+    result.disabled.push(disabled);
+  }
+}
 
 const name = (field: Field) => field.path.join(".");
 
-export function reconcileKeys(current: Document, previous: Field[], wanted: Field[], options: { adopt: boolean; outage: boolean; matches?: (actual: unknown, wanted: unknown) => boolean }): Reconciled {
+export function reconcileKeys(current: Document, previous: Field[], wanted: Field[], options: { adopt: boolean; outage: boolean; released?: (pack: string | undefined) => boolean; matches?: (actual: unknown, wanted: unknown) => boolean }): Reconciled {
   const matchesOf = (field: Field) => (isProviderInstance(field.path) ? same : (options.matches ?? same));
   const document = structuredClone(current);
-  const result: Reconciled = { document, record: [], applied: [], kept: [], changed: [], removed: [] };
+  const result: Reconciled = { document, record: [], applied: [], disabled: [], kept: [], changed: [], removed: [] };
   for (const field of wanted) {
     const matches = matchesOf(field);
     const value = get(document, field.path);
     const old = previous.find((item) => samePath(item.path, field.path));
-    if (value !== undefined && !matches(value, field.value) && !(old && matches(value, old.value)) && !options.adopt) {
+    const oldReleased = old !== undefined && Boolean(options.released?.(old.pack));
+    if (oldReleased && isProviderInstance(field.path)) disableProjectOverrides(document, old, result);
+    if (value !== undefined && !oldReleased && !matches(value, field.value) && !(old && matches(value, old.value)) && !options.adopt) {
       result.kept.push(name(field));
       if (old) result.record.push(old);
       continue;
@@ -28,8 +54,34 @@ export function reconcileKeys(current: Document, previous: Field[], wanted: Fiel
   }
   for (const field of previous) {
     if (wanted.some((item) => samePath(item.path, field.path))) continue;
+    if (options.released?.(field.pack)) {
+      const value = get(document, field.path);
+      if (isProviderInstance(field.path)) {
+        disableProjectOverrides(document, field, result);
+        if (!isDocument(value)) continue;
+        if (value.enabled === false) {
+          if (same(value, field.value)) result.record.push(field);
+          continue;
+        }
+        const disabled = { ...field, value: { ...value, enabled: false } };
+        set(document, field.path, disabled.value);
+        result.changed.push(name(field));
+        result.applied.push(disabled);
+        result.disabled.push(disabled);
+        result.record.push({ ...field, value: isDocument(field.value) ? { ...field.value, enabled: false } : disabled.value });
+        continue;
+      }
+      if (value === undefined) continue;
+      remove(document, field.path);
+      result.removed.push(name(field));
+      continue;
+    }
     if (field.path[0] === "providerInstances") {
-      if (options.outage && isProviderInstance(field.path)) result.record.push(field);
+      const currentValue = get(document, field.path);
+      const overrideOn = isProviderInstance(field.path) && hasEnabledProjectOverride(document, field.path[1]!);
+      const turnedOff = isDocument(field.value) && field.value.enabled === false && same(currentValue, field.value);
+      if (isProviderInstance(field.path) && (options.outage || turnedOff)) result.record.push(field);
+      else if (isProviderInstance(field.path) && ((isDocument(currentValue) && currentValue.enabled !== false) || overrideOn)) result.record.push({ ...field, value: null });
       continue;
     }
     const matches = matchesOf(field);

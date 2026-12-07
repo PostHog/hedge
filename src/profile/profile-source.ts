@@ -1,0 +1,24 @@
+import { normalizeRepoKey } from "../pack/source-policy.ts";
+import type { ProfileSource } from "../pack/types.ts";
+import { withoutRepoEnv } from "../repo-env.ts";
+
+export async function gitValue(dir: string, ...args: string[]) {
+  try {
+    const child = Bun.spawn(["git", "-C", dir, ...args], { env: withoutRepoEnv(), stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+    const [code, text] = await Promise.all([child.exited, new Response(child.stdout).text()]);
+    return code === 0 && text.trim() ? text.trim() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function readProfileSource(dir: string): Promise<ProfileSource | undefined> {
+  const all = await gitValue(dir, "config", "--get-all", "remote.origin.url");
+  const urls = all ? [...new Set(all.split("\n").map((line) => line.trim()).filter(Boolean))] : [];
+  const url = urls.length === 1 ? urls[0] : undefined;
+  const branch = await gitValue(dir, "symbolic-ref", "--short", "-q", "HEAD");
+  const merge = branch && (await gitValue(dir, "config", "--get", `branch.${branch}.merge`));
+  const remote = branch && (await gitValue(dir, "config", "--get", `branch.${branch}.remote`));
+  if (!url || !merge || remote !== "origin") return undefined;
+  return { repoKey: normalizeRepoKey(url), branch: merge.replace(/^refs\/heads\//, "") };
+}

@@ -1,9 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDirs } from "../../../../src/testing/git.ts";
 import { writeHome } from "../../../hub/lib/testing.ts";
-import type { Result } from "../../../hub/lib/coder.ts";
+import type { Result } from "../../../hub/lib/process.ts";
 import type { Digest } from "./digest.ts";
 import type { ModelRow } from "../../../base/lib/models.ts";
 import { quote } from "../../../hub/lib/machine.ts";
@@ -519,4 +519,28 @@ test("a collect killed part way asks only the machines it has not read yet in th
   expect(readdirSync(join(run, "digests")).sort()).toEqual(["devbox-1-claude-s-1-20261104110000.json", "devbox-2-claude-s-devbox-20261104110000.json"]);
   expect(readFileSync(join(run, "collect.md"), "utf8")).toBe("# Dream collect 2026-11-05\n\nReached: hub-host (0 sessions), devbox-1 (1 sessions), devbox-2 (1 sessions).\nNot reached: none.\n");
   expect(readdirSync(join(run, "collected")).sort()).toEqual(["devbox-1.jsonl", "devbox-2.jsonl"]);
+});
+
+test("collect names a machine whose answer ends in a cut line as not reached, keeps its whole sessions, names it again when a resumed collect reads the saved answer, and still counts a machine with a broken line before its last as reached", async () => {
+  const home = hubHome();
+  const run = join(home, ".local/state/hedge/dream/2026-11-05");
+  const cut = readFileSync(join(import.meta.dir, "cut-answer.fixture.jsonl"), "utf8");
+  const byMachineAndSession = (items: Digest[]) => items.sort((a, b) => `${a.machine} ${a.session}`.localeCompare(`${b.machine} ${b.session}`));
+  const whole = byMachineAndSession([digest(), ...cut.split("\n").slice(0, -1).map((text) => JSON.parse(text) as Digest)]);
+  const staged = () => byMachineAndSession(readdirSync(join(run, "digests")).map((name) => JSON.parse(readFileSync(join(run, "digests", name), "utf8"))));
+  const collect = async () => {
+    const { io: dream, said, peerCalls } = io(home, { onPeer: async (alias, command) => (peerCalls.push(`${alias}: ${command}`), ok(alias === "devbox-1" ? `not json\n${line(digest())}` : cut)) });
+    expect(await dreamCommand(["collect"], dream)).toBe(0);
+    return { said, asked: peerCalls.map((call) => call.split(":")[0]) };
+  };
+  expect(whole).toHaveLength(4);
+  for (const asked of [["devbox-1", "devbox-2"], []]) {
+    rmSync(join(run, "digests"), { recursive: true, force: true });
+    const collected = await collect();
+    expect(collected.asked).toEqual(asked);
+    expect(JSON.parse(readFileSync(join(run, "unreached.json"), "utf8"))).toEqual([{ machine: "devbox-2", reason: "cut answer" }]);
+    expect(readFileSync(join(run, "collect.md"), "utf8")).toBe("# Dream collect 2026-11-05\n\nReached: hub-host (0 sessions), devbox-1 (1 sessions).\nNot reached: devbox-2 (cut answer).\n");
+    expect(collected.said.at(-1)).toContain("Not reached: devbox-2 (cut answer).");
+    expect(staged()).toEqual(whole);
+  }
 });

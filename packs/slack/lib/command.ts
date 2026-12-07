@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { freeBytes, startRoom } from "../../base/lib/disk.ts";
@@ -6,18 +7,20 @@ import { isKeptForBoxes, isNodeName } from "../../../src/hub/names.ts";
 import type { Secrets, Threads } from "../../../src/sdk/index.ts";
 import { launchHere, launchOnBox, launchOnNodes, spawnRun, titleWaitMs, type Launch, type LaunchRequest, type Run } from "./launch.ts";
 import { isReadOnlyUserGrant, scopesBeyondReading } from "../../../slack-router/scopes.ts";
-import { ackEmoji, capturingEmoji } from "./marker.ts";
-import { authTest, manifest, manifestLink, serve, slackApi, slackApiBase, slackApp, type Sleep } from "./slack.ts";
+import { ackEmoji, capturedEmoji, capturingEmoji, clockSkewMs } from "./marker.ts";
+import { authTest, slackApiBase, type Sleep } from "./slack.ts";
 import { Interrupted, secretReader, type ReadSecret, type SecretReader } from "./secret.ts";
 import { mentionPager, pagerSettingsProblem, type Page, type Pager, type PagerSettings } from "./pager.ts";
-import { followMinutes, handleTrigger, retryPending, syncFollowed, takeTurn, triggerOf, unownedFollows, type Capture, type Owner, type Share, type Shared, type TriggerDeps } from "./trigger.ts";
-import { sharedSourceMode } from "./source-mode.ts";
-import { sharedLink, sharedSecret } from "./shared-link.ts";
-import { pairAgain, pairWithRouter, PairingEnded, routerAddress, type Pairing, type PairingEvent, type Refusal } from "./router-client.ts";
+import { upgradeOwnAppState, takeTurn, type Capture, type Owner, type Share, type Shared } from "./trigger.ts";
+import { checkedPairing, liveGrant, sharedLink, sharedSecret, shownTeam, shownUser, type Link, type PairingSettings, type SharedLinkDeps } from "./shared-link.ts";
+import { pairAgain, pairWithRouter, PairingEnded, routerAddress, type Pairing as RouterGrant, type PairingEvent, type Refusal } from "./router-client.ts";
 import { codeFiles, type CodeFiles } from "./code-file.ts";
 import { tryLock } from "../../../src/lock.ts";
 import { bunScript } from "../../../src/runner/bun.ts";
-
+import { grantHint, readGatewayClient, type Fetch } from "../../mcp-gateway/lib/client.ts";
+import { openRoute } from "../../mcp-gateway/lib/route.ts";
+import { NoGatewayKey, type SlackMcp } from "./pager-search.ts";
+import type { OpenSlack } from "./thread-read.ts";
 
 type Env = Record<string, string | undefined>;
 export type Every = (work: () => void, ms: number) => () => void;
@@ -43,13 +46,14 @@ export type SlackCommandDeps = {
   now?: () => number;
   stop?: AbortSignal;
   pager?: PagerSettings;
+  fetch?: Fetch;
   onHub: boolean;
   exit?: (code: number) => void;
 };
 
-export const usage = "Usage: hedge slack-trigger manifest | setup | pair [--agent] | check | launch | title";
+export const usage = "Usage: hedge slack-trigger pair [--agent] | check | launch | title";
 
-export const appSecret = "app";
+const oldAppSecret = ".config/hedge/secrets/slack/app";
 const memberId = /^[UW][A-Z0-9]+$/;
 const emojiNamePattern = /^[^\s:]+$/;
 
@@ -66,18 +70,24 @@ export function everyOn(sleep: Sleep): Every {
   };
 }
 
-export async function ownerOf(deps: Pick<SlackCommandDeps, "slackUserId" | "slackEmoji">, run: Run): Promise<Owner> {
+function memberIdOf(deps: Pick<SlackCommandDeps, "slackUserId">): string {
   const slackUserId = deps.slackUserId();
-  if (!memberId.test(slackUserId)) throw new Error(`slack.userId is ${JSON.stringify(slackUserId)}, not a Slack member ID such as U012ABCDEF. Set it with hedge set slack.userId=<your member ID>.`);
-  const emoji = emojiName(deps.slackEmoji());
+  if (!memberId.test(slackUserId)) throw new Error(`slack.userId is not a Slack member ID such as U012ABCDEF. Set it with hedge set slack.userId=<your member ID>.`);
+  return slackUserId;
+}
+
+export async function ownerOf(deps: Pick<SlackCommandDeps, "slackUserId" | "slackEmoji">, run: Run): Promise<Owner> {
+  const slackUserId = memberIdOf(deps);
+  const emoji = emojiName(deps.slackEmoji(), "slack.emoji");
   const name = (await run(["git", "config", "--get", "user.name"])).stdout.trim();
-  if (!name) throw new Error("Git has no user.name, which names your Slack app. Run hedge apply after gh auth login, so Hedge sets your Git identity.");
+  if (!name) throw new Error("Git has no user.name, which names you in the threads Slack starts. Run hedge apply after gh auth login, so Hedge sets your Git identity.");
   return { name, slackUserId, emoji };
 }
 
 const reservedEmoji = new Map([
   [capturingEmoji, "shows on a message while it saves a capture"],
   [ackEmoji, "puts on a message when it starts a thread there"],
+  [capturedEmoji, "puts on a message when it saved a capture"],
 ]);
 
 function notReserved(value: string, key: string): string {
@@ -87,7 +97,7 @@ function notReserved(value: string, key: string): string {
   return name;
 }
 
-function emojiName(value: string, key = "slack.emoji"): string {
+function emojiName(value: string, key: string): string {
   const name = notReserved(value, key);
   if (!emojiNamePattern.test(name)) throw new Error(`${key} is ${JSON.stringify(value)}, not a Slack emoji name such as eye or +1. Set it with hedge set ${key}=<name>.`);
   return name;
@@ -116,19 +126,13 @@ export function launcher(deps: SlackCommandDeps, run: Run): Launch {
 export async function slackTrigger(args: string[], deps: SlackCommandDeps): Promise<number> {
   const [mode = "", ...rest] = args;
   const agent = mode === "pair" && rest.length === 1 && rest[0] === "--agent";
-  if ((rest.length && !agent) || !["manifest", "setup", "pair", "check", "launch", "title"].includes(mode)) return deps.print(usage), 2;
-  const run = deps.run ?? spawnRun;
+  if ((rest.length && !agent) || !["pair", "check", "launch", "title"].includes(mode)) return deps.print(usage), 2;
   if (mode === "launch") return launchFromStdin(deps);
   if (mode === "title") return titleFromStdin(deps);
   if (mode === "pair") return pairSharedApp(deps, agent);
-  if (mode === "check") captureEmojiOf(deps, !!captureHandler(deps.env, run));
-  const owner = await ownerOf(deps, run);
-  if (mode === "manifest") {
-    deps.print(`Create the app: ${manifestLink(owner.name)}\n\n${JSON.stringify(manifest(owner.name), null, 2)}`);
-    return 0;
-  }
-  if (mode === "check") return checkApp(owner, deps);
-  return setUpApp(owner, deps);
+  captureEmojiOf(deps, !!captureHandler(deps.env, deps.run ?? spawnRun));
+  emojiName(deps.slackEmoji(), "slack.emoji");
+  return checkPairing(deps);
 }
 
 export function captureHandler(env: Env, run: Run): { capture: Capture; share: Share } | undefined {
@@ -155,69 +159,143 @@ function hedgePage(env: Env, run: Run): Page {
   };
 }
 
-function pagerFor(deps: SlackCommandDeps, trigger: TriggerDeps, run: Run): Pager | undefined {
-  if (!deps.pager) return undefined;
-  const problem = pagerSettingsProblem(deps.pager);
-  if (problem) return trigger.log(`mention pager off: ${problem}`), undefined;
-  trigger.log("mention pager on");
-  return mentionPager({ ownerId: trigger.owner.slackUserId, settings: deps.pager, stateDir: deps.stateDir, home: deps.home, slack: trigger.slack, now: trigger.now, log: trigger.log, page: hedgePage(deps.env, run) });
+function slackMcpFor(deps: SlackCommandDeps, stop: AbortSignal): SlackMcp {
+  return async () => {
+    const reach = await readGatewayClient(deps.home, {}).catch(() => undefined);
+    if (!reach) throw new NoGatewayKey(`This machine has no MCP gateway key. ${grantHint}`);
+    return openRoute({ gateway: { url: reach.baseUrl.replace(/\/mcphub$/, ""), credential: reach.token }, fetch: deps.fetch ?? fetch, signal: stop }, "slack", "hedge-mention-pager");
+  };
 }
 
-export async function listen(deps: SlackCommandDeps & { sharedSource: unknown }): Promise<void> {
+function gatewaySlack(deps: SlackCommandDeps, stop: AbortSignal, client: string): OpenSlack {
+  return async () => {
+    const reach = await readGatewayClient(deps.home, {}).catch(() => undefined);
+    if (!reach) throw new Error(`this machine has no MCP gateway key. ${grantHint}`);
+    return openRoute({ gateway: { url: reach.baseUrl.replace(/\/mcphub$/, ""), credential: reach.token }, fetch: deps.fetch ?? fetch, signal: stop }, "slack", client);
+  };
+}
+
+type Logged = { owner: Owner; now: () => number; log: (line: string) => void };
+
+function pagerFor(deps: SlackCommandDeps, { owner, now, log }: Logged, run: Run, stop: AbortSignal): Pager | undefined {
+  if (!deps.pager) return undefined;
+  const problem = pagerSettingsProblem(deps.pager);
+  if (problem) return log(`mention pager off: ${problem}`), undefined;
+  log("mention pager on");
+  return mentionPager({ ownerId: owner.slackUserId, settings: deps.pager, stateDir: deps.stateDir, home: deps.home, slackMcp: slackMcpFor(deps, stop), now, log, page: hedgePage(deps.env, run) });
+}
+
+const appName = (name: string) => `T3Code - ${name}`.slice(0, 35);
+const messageKey = /^[A-Z0-9]{1,24}:\d{1,12}\.\d{1,9}(:(?:message|reaction|capture))?$/;
+const shownKey = (key: string) => (messageKey.test(key) ? key : "(invalid message key)");
+const shownKeys = (keys: string[]) => keys.map(shownKey).join(", ");
+const cooldown = `wait ${clockSkewMs / 60_000} minutes after this upgrade, or up to ${(2 * clockSkewMs) / 60_000} when this hub's clock runs ahead of Slack's`;
+const followsDropped = (keys: string[]) => `stopped following ${keys.length === 1 ? "1 saved thread" : `${keys.length} saved threads`} that your old Slack app saved, since only the shared Slack app updates saved threads now: ${cooldown}, then react with your capture emoji on ${keys.length === 1 ? "it" : "each"} again to follow ${keys.length === 1 ? "it" : "them"}: ${shownKeys(keys)}`;
+const startsDropped = (keys: string[]) => `dropped ${keys.length === 1 ? "1 start" : `${keys.length} starts`} that your old Slack app queued, since only the shared Slack app starts threads now: mark ${keys.length === 1 ? "it" : "each"} again to start ${keys.length === 1 ? "it" : "them"}: ${shownKeys(keys)}`;
+
+const mayRun = ({ key, box }: { key: string; box?: string }) => `${shownKey(key)}: your old Slack app may have started a T3 thread for this mark${box ? ` on ${box}` : ""}, but it lost T3's answer. Check T3 for that thread before you mark the message again. Before you do, ${cooldown}`;
+
+function tellOwnAppLeftovers(deps: SlackCommandDeps, { owner, now, log }: Logged, statePath: string) {
+  if (existsSync(join(deps.home, oldAppSecret))) log(`Your old per-user Slack app secret is no longer used. Uninstall your ${appName(owner.name)} app in Slack to revoke its token, then delete ~/${oldAppSecret}.`);
+  const upgrade = upgradeOwnAppState(statePath, now());
+  if (upgrade.unreadable) log(`the Slack trigger's saved state could not be read, so Hedge kept a copy at ${upgrade.unreadable} and starts with an empty state`);
+  if (upgrade.follows.length) log(followsDropped(upgrade.follows));
+  if (upgrade.starts.length) log(startsDropped(upgrade.starts));
+  for (const uncertain of upgrade.uncertain) log(mayRun(uncertain));
+}
+
+const untilAborted = (signal: AbortSignal) => new Promise<void>((resolve) => (signal.aborted ? resolve() : signal.addEventListener("abort", () => resolve(), { once: true })));
+
+type Signals = { on(signal: "SIGTERM" | "SIGINT", listener: () => void): unknown; off(signal: "SIGTERM" | "SIGINT", listener: () => void): unknown };
+
+export async function listenUntilSignalled(deps: SlackCommandDeps, signals: Signals = process): Promise<void> {
+  const signalled = new AbortController();
+  const stop = () => signalled.abort();
+  signals.on("SIGTERM", stop);
+  signals.on("SIGINT", stop);
+  try {
+    await listen({ ...deps, stop: deps.stop ? AbortSignal.any([deps.stop, signalled.signal]) : signalled.signal });
+  } finally {
+    signals.off("SIGTERM", stop);
+    signals.off("SIGINT", stop);
+  }
+}
+
+export async function listen(deps: SlackCommandDeps): Promise<void> {
   const run = deps.run ?? spawnRun;
-  const mode = sharedSourceMode(deps.sharedSource);
-  const ownAppTriggers = mode !== "on";
   const handler = captureHandler(deps.env, run);
   const capture = handler?.capture;
   const captureEmoji = captureEmojiOf(deps, !!capture);
   const owner = { ...(await ownerOf(deps, run)), ...(capture ? { captureEmoji } : {}) };
   const now = deps.now ?? Date.now;
   const log = (line: string) => deps.print(`${new Date(now()).toISOString()} ${line}`);
-  const saved = await deps.secrets.read(appSecret);
-  const { appToken, userToken } = slackApp(saved);
-  const replaced = new AbortController();
-  const stop = deps.stop ? AbortSignal.any([deps.stop, replaced.signal]) : replaced.signal;
-  const trigger: TriggerDeps = { owner, now, log, slack: slackApi(userToken, deps.slackBase, deps.sleep), launch: launcher(deps, run), capture, share: handler?.share, statePath: triggerState(deps) };
-  if (!ownAppTriggers) log("slack.sharedSource is on: the shared Slack app starts your threads, and this app only feeds the mention pager");
-  const frozen = !ownAppTriggers && owner.captureEmoji ? unownedFollows(trigger.statePath) : [];
-  if (frozen.length) log(`${frozen.length === 1 ? "1 saved thread was" : `${frozen.length} saved threads were`} saved before saved threads named their owner, so ${frozen.length === 1 ? "it stops" : "they stop"} updating: react with :${owner.captureEmoji}: on ${frozen.length === 1 ? "it" : "each"} again to resume ${frozen.length === 1 ? "it" : "them"}: ${frozen.join(", ")}`);
-  const pager = pagerFor(deps, trigger, run);
+  const statePath = triggerState(deps);
+  tellOwnAppLeftovers(deps, { owner, now, log }, statePath);
+  const stop = deps.stop ?? new AbortController().signal;
+  const pager = pagerFor(deps, { owner, now, log }, run, stop);
   const active = new Set<Promise<void>>();
   const track = (work: Promise<void>, failed: (error: unknown) => void) => {
     const tracked = work.catch(failed).finally(() => active.delete(tracked));
     active.add(tracked);
   };
-  const shared = mode === "off" ? undefined : await sharedLink({ mode, secrets: deps.secrets, env: deps.env, stateDir: deps.stateDir, slackBase: deps.slackBase, sleep: deps.sleep, every: deps.every, trigger, track, stop });
+  const trigger = { owner, now, log, launch: launcher(deps, run), capture, share: handler?.share, statePath, stop };
+  const slackMcp = gatewaySlack(deps, stop, "hedge-slack-trigger");
+  let linkStop = new AbortController();
+  let shared: Link | undefined;
+  let reloading: Promise<void> | undefined;
+  let attempt: { own: AbortController; seen: string } | undefined;
+  const pairingNow = async () => JSON.stringify([await deps.secrets.read(sharedSecret).catch(() => "unreadable"), await deps.secrets.read("shared.renewal").catch(() => "unreadable")]);
+  const linkDeps = (): SharedLinkDeps => {
+    const own = linkStop;
+    return { home: deps.home, secrets: deps.secrets, env: deps.env, stateDir: deps.stateDir, slackBase: deps.slackBase, sleep: deps.sleep, every: deps.every, trigger, track, stop: AbortSignal.any([stop, own.signal]), slackMcp, repaired: () => void (own === linkStop && startReload(false)) };
+  };
+  const reload = async (retrying: boolean) => {
+    linkStop.abort();
+    await shared?.done;
+    shared = undefined;
+    if (stop.aborted) return;
+    linkStop = new AbortController();
+    const held = { own: linkStop, seen: await pairingNow() };
+    attempt = held;
+    try {
+      shared = await sharedLink(linkDeps(), retrying);
+    } finally {
+      if (attempt === held) attempt = undefined;
+    }
+  };
+  const startReload = (retrying: boolean) =>
+    (reloading ??= reload(retrying)
+      .catch(() => log("the shared Slack app passes no marks to this hub yet, because Hedge stopped on an unexpected error: it tries again every minute"))
+      .finally(() => (reloading = undefined)));
+  const interruptChanged = async () => {
+    const held = attempt;
+    if (!held || held.own.signal.aborted || (await pairingNow()) === held.seen || stop.aborted) return;
+    log("the pairing with the shared Slack app changed: connecting with the new pairing");
+    held.own.abort();
+    await reloading;
+    await startReload(false);
+  };
   let minutes = 0;
   const minute = async () => {
     if (stop.aborted) return;
-    if ((await deps.secrets.read(appSecret)) !== saved) {
-      log("the Slack app changed: stopping, so the service starts again with it");
-      return replaced.abort();
-    }
-    if (await shared?.changed()) {
-      log("the pairing with the shared Slack app changed: stopping, so the service starts again with it");
-      return replaced.abort();
-    }
     if (pager) track(pager.check(), (error) => log(`mention pager: check failed: ${error}`));
     minutes += 1;
-    if (ownAppTriggers && minutes % followMinutes === 0) track(syncFollowed(trigger), (error) => log(`saved thread sync failed: ${error}`));
-    shared?.minute(minutes);
-    await retryPending(trigger);
+    if (reloading) return interruptChanged();
+    const current = shared;
+    if (!current) return void (await startReload(false));
+    if (!current.retry && !(await current.changed())) return current.minute(minutes);
+    if (reloading || stop.aborted) return;
+    if (!current.retry) log("the pairing with the shared Slack app changed: connecting with the new pairing");
+    await startReload(current.retry);
   };
-  const stopMinutes = deps.every(() => track(minute(), (error) => log(`retry failed: ${error}`)), 60_000);
+  const stopMinutes = deps.every(() => track(minute(), (error) => log(`minute failed: ${error}`)), 60_000);
   try {
-    await serve({
-      appToken, log, base: deps.slackBase, sleep: deps.sleep, stop,
-      onEvent: (event) => {
-        const found = ownAppTriggers ? triggerOf(event, owner) : undefined;
-        if (found) track(handleTrigger(found, trigger), (error) => log(`${found.channel}:${found.ts}: failed: ${error}`));
-        if (pager) track(pager.onEvent(event), (error) => log(`mention pager: ${error}`));
-      },
-    });
+    await startReload(false);
+    await untilAborted(stop);
   } finally {
-    replaced.abort();
     stopMinutes();
+    linkStop.abort();
+    await reloading;
     await shared?.done;
     while (active.size) await Promise.all(active);
   }
@@ -234,14 +312,14 @@ const terminalOutput = (say: (line: string) => void): PairingOutput => ({
     say(`1. Open this link and sign in to Slack as yourself before ${event.expiresAt}: ${event.signInUrl}`);
     say(`2. The page shows ${event.hub} and six words. Paste the words here.`);
   },
-  paired: (team, user) => say(`Paired with ${user} in ${team}. Saved the shared app's token where only you can read it.`),
+  paired: (team, user) => say(`Paired with ${shownUser(user) ?? "your Slack account"} in ${shownTeam(team) ?? "your Slack workspace"}. Saved the shared app's token where only you can read it.`),
   failed: ({ cause, next }) => (say(`Pairing failed: ${cause}`), say(`Next: ${next}`)),
 });
 
 const agentOutput = (say: (line: string) => void, files?: CodeFiles): PairingOutput => ({
   intro: () => {},
   report: (event) => say(JSON.stringify({ ...event, ...(files ? { codeFile: files.next() } : {}) })),
-  paired: (team, user) => say(JSON.stringify({ step: "paired", team, user })),
+  paired: (team, user) => say(JSON.stringify({ step: "paired", team: shownTeam(team) ?? null, user: shownUser(user) ?? null })),
   failed: ({ cause, next }) => say(JSON.stringify({ step: "failed", reason: cause, next })),
 });
 
@@ -297,7 +375,7 @@ async function pairSharedApp(deps: SlackCommandDeps, agent: boolean): Promise<nu
   } catch (error) {
     if (error instanceof Interrupted) return signalled || output.failed(stopped), 130;
     if (error instanceof PairingEnded) return output.failed({ cause: error.message, next: error.next }), 1;
-    return output.failed({ cause: `Hedge stopped on an unexpected error: ${(error as Error).message}`, next: pairAgain }), 1;
+    return output.failed({ cause: `Hedge stopped on an unexpected error${errorCode(error)}.`, next: pairAgain }), 1;
   } finally {
     if (files) process.off("SIGTERM", stop).off("SIGINT", stop);
     closeQuietly(reader);
@@ -305,91 +383,46 @@ async function pairSharedApp(deps: SlackCommandDeps, agent: boolean): Promise<nu
   }
 }
 
+const errorCode = (error: unknown) => {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return typeof code === "string" && /^E[A-Z]{2,15}$/.test(code) ? ` (${code})` : "";
+};
+
 function closeQuietly(reader: { close(): void }) {
   try {
     reader.close();
   } catch {}
 }
 
-async function checkedWithSlack(paired: Pairing, deps: SlackCommandDeps): Promise<Refusal | { scopes: string[] }> {
+const shownScopes = (scopes: string[]) => {
+  const named = scopes.filter((scope) => /^[a-z_]{1,30}:[a-z_.]{1,30}$/.test(scope));
+  return named.length === scopes.length ? named.join(", ") : [...named, "other scopes"].join(", ");
+};
+
+async function checkedWithSlack(paired: RouterGrant, deps: SlackCommandDeps): Promise<Refusal | { scopes: string[] }> {
   const shown = await authTest(paired.userToken, deps.slackBase ?? slackApiBase, deps.sleep).catch((error: Error) => error);
   if (shown instanceof Error || shown.answer.ok !== true) return { cause: "Slack did not confirm the token from the sign-in.", next: pairAgain };
-  if (shown.answer.team_id !== paired.team || shown.answer.user_id !== paired.user) return { cause: `Slack did not confirm that the token belongs to ${paired.user} in ${paired.team}.`, next: pairAgain };
+  if (shown.answer.team_id !== paired.team || shown.answer.user_id !== paired.user) return { cause: `Slack did not confirm that the token belongs to ${shownUser(paired.user) ?? "the Slack account that signed in"}${shownTeam(paired.team) ? ` in ${shownTeam(paired.team)}` : ""}.`, next: pairAgain };
   const writes = isReadOnlyUserGrant(shown.scopes) ? undefined : scopesBeyondReading(shown.scopes ?? []);
-  if (writes) return { cause: `${writes.length ? `Slack lets the shared app also use ${writes.join(", ")} as you` : "Slack did not say that the shared app may read your reactions and nothing more"}. Hedge pairs only with a shared app that just reads, because one that can post or react as you could fake your marks.`, next: "Remove the app from your Slack apps, and ask the router's operator to update the router. Then run hedge slack-trigger pair again." };
+  if (writes) return { cause: `${writes.length ? `Slack lets the shared app also use ${shownScopes(writes)} as you` : "Slack did not say that the shared app may read your reactions and nothing more"}. Hedge pairs only with a shared app that just reads, because one that can post or react as you could fake your marks.`, next: "Remove the app from your Slack apps, and ask the router's operator to update the router. Then run hedge slack-trigger pair again." };
   return { scopes: shown.scopes ?? [] };
 }
 
-async function setUpApp(owner: Owner, deps: SlackCommandDeps): Promise<number> {
-  const reader = deps.readSecret ? { read: deps.readSecret, close: () => {}, keyboard: true } : secretReader();
-  try {
-    return await walkThrough(owner, deps, reader.read, reader.keyboard);
-  } finally {
-    reader.close();
-  }
-}
+const pairingSettings = (deps: SlackCommandDeps): PairingSettings => ({ router: optionalStringSetting("slack.router", deps.env), userId: memberIdOf(deps), botId: optionalStringSetting("slack.sharedBotId", deps.env) });
 
-async function walkThrough(owner: Owner, deps: SlackCommandDeps, read: ReadSecret, keyboard: boolean): Promise<number> {
-  const base = deps.slackBase ?? slackApiBase;
-  const say = deps.print;
-  const entered: string[] = [];
-  say(`Hedge starts a T3 thread when you, ${owner.slackUserId}, write to your own Slack app. Make that app in four steps.`);
-  say("");
-  say(`1. Open this link, pick your workspace, and create the app: ${manifestLink(owner.name)}`);
-  say("2. Under Basic Information, App-Level Tokens, generate a token with the connections:write scope.");
-  try {
-    const appToken = await ask(read, "   Paste the app-level token (xapp-…, hidden): ", "xapp-", async (token) => void (await slackApi(token, base, deps.sleep)("apps.connections.open", {})), say, entered, keyboard);
-    say("3. Under Install App, install the app to your workspace.");
-    say("4. Copy the User OAuth Token from the same page.");
-    const userToken = await ask(read, "   Paste the user token (xoxp-…, hidden): ", "xoxp-", async (token) => {
-      const { user_id } = await slackApi(token, base, deps.sleep)("auth.test", {});
-      if (user_id !== owner.slackUserId) throw new Error(`it belongs to ${user_id}, not to slack.userId ${owner.slackUserId}`);
-    }, say, entered, keyboard);
-    await deps.secrets.write(appSecret, `${JSON.stringify({ appToken, userToken }, null, 2)}\n`);
-  } catch (error) {
-    if (error instanceof Interrupted) return say(`Stopped. Nothing was saved. Run hedge slack-trigger setup again.`), 130;
-    throw error;
-  }
-  say("Saved both tokens where only you can read them. A running Slack trigger starts again with them within a minute.");
+const readRenewal = (deps: SlackCommandDeps) => deps.secrets.read("shared.renewal").catch(() => undefined);
+
+async function checkPairing(deps: SlackCommandDeps): Promise<number> {
+  const saved = await deps.secrets.read(sharedSecret).catch(() => "unreadable");
+  const checked = await checkedPairing(saved, pairingSettings(deps), await readRenewal(deps));
+  if ("problem" in checked) return deps.print(`The shared Slack app passes no marks to this hub, because ${checked.problem}.`), 1;
+  const grant = await liveGrant(checked.pairing, deps.slackBase, deps.sleep);
+  if ("unreachable" in grant) return deps.print("Hedge could not verify the pairing's token with Slack. Run hedge slack-trigger check again later."), 1;
+  if ("refused" in grant) return deps.print(`${grant.refused}. Run hedge slack-trigger pair on this hub.`), 1;
+  const user = shownUser(checked.pairing.user);
+  const team = shownTeam(checked.pairing.team);
+  deps.print(`The shared Slack app answers for ${user ?? "you"}${team ? ` in ${team}` : ""}, and its token only reads.`);
   return 0;
-}
-
-async function ask(read: ReadSecret, prompt: string, prefix: string, verify: (token: string) => Promise<void>, say: (line: string) => void, entered: string[], keyboard: boolean): Promise<string> {
-  const redact = (text: string) => {
-    const secrets = [...entered].sort((a, b) => b.length - a.length).map((secret) => secret.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-    return secrets.length ? text.replace(new RegExp(secrets.join("|"), "g"), "…") : text;
-  };
-  const refused = (reason: string) => {
-    if (!keyboard) throw say(`   ${reason}.`), new Interrupted();
-    say(`   ${reason}. Try again.`);
-  };
-  for (;;) {
-    const token = await read(prompt);
-    if (token) entered.push(token);
-    if (!token.startsWith(prefix)) {
-      refused(`That does not start with ${prefix}`);
-      continue;
-    }
-    try {
-      await verify(token);
-      return token;
-    } catch (error) {
-      refused(`Slack did not accept it: ${redact((error as Error).message)}`);
-    }
-  }
-}
-
-async function checkApp(owner: Owner, deps: SlackCommandDeps): Promise<number> {
-  try {
-    const { userToken } = slackApp(await deps.secrets.read(appSecret));
-    const answer = await slackApi(userToken, deps.slackBase ?? slackApiBase, deps.sleep)("auth.test", {});
-    if (answer.user_id !== owner.slackUserId) return deps.print(`The saved user token belongs to ${answer.user_id}, not to slack.userId ${owner.slackUserId}.`), 1;
-    deps.print(`The Slack app answers for ${owner.slackUserId}.`);
-    return 0;
-  } catch (error) {
-    deps.print(`The Slack app is not set up: ${(error as Error).message}`);
-    return 1;
-  }
 }
 
 async function launchFromStdin(deps: SlackCommandDeps): Promise<number> {

@@ -1,4 +1,4 @@
-import { commandsIn, type Command } from "./shell-words.ts";
+import { commandsIn, type Command } from "../../base/lib/shell-words.ts";
 
 export const killReason = (person: string) => "Hedge blocked this command: matching full command lines also matches the agent's own shell, "
   + "which holds this command's text, so it kills the tool call (exit 144) or waits forever. "

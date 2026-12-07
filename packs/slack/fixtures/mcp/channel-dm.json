@@ -1,0 +1,14 @@
+{
+  "request": {
+    "tool": "slack_read_channel",
+    "args": {
+      "channel_id": "D0SAMDM",
+      "oldest": "1795510300",
+      "latest": "1795517500",
+      "limit": 20
+    }
+  },
+  "status": 200,
+  "contentType": "text/event-stream",
+  "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"messages\\\":\\\"Channel: DM (D0SAMDM)\\\\n\\\\n=== Message from Nora Example <nora@example> (U0OWNER) at 2026-11-24 11:07:24 CET === \\\\nMessage TS: 1795514844.620609\\\\n> line 1 of the conversation\\\\n> line 2 of the conversation\\\\n> Reactions: eyes (1)\\\\n\\\\n=== Message from Kim Example <kim@example> (U0KIM) at 2026-11-24 10:51:40 CET === \\\\nMessage TS: 1795513900.333409\\\\n> line 3 of the conversation\\\\n> <@U0OWNER|Nora Example> can you look at the failed checkout run?\\\\n> line 4 of the conversation\\\\n> line 5 of the conversation\\\\n> line 6 of the conversation\\\\n> line 7 of the conversation\\\\n> line 8 of the conversation\\\\n> line 9 of the conversation\\\\n> line 10 of the conversation\\\",\\\"pagination_info\\\":\\\"There are no more messages available.\\\\n\\\"}\"}],\"isError\":false},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+}
