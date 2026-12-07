@@ -653,7 +653,8 @@ describe("hedge slack-trigger run", () => {
     await end();
 
     const captures = (ts: string) => hub.deps.printed.map(withoutTime).filter((line) => line.startsWith(`C1:${ts}:capture:`));
-    expect([captures("400.2").length, captures("400.3")]).toEqual([1, []]);
+    const ran = (ts: string) => captures(ts).filter((line) => line.startsWith(`C1:${ts}:capture: capture failed:`));
+    expect([ran("400.2").length, captures("400.3")]).toEqual([1, []]);
     expect(JSON.parse(readFileSync(path, "utf8")).upgraded).toEqual({ "C1:400.1:capture": upgradedAt + clockSkewMs });
   });
 
