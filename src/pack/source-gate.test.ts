@@ -301,7 +301,7 @@ describe("a team source pinned to a commit", () => {
     expect(await gatedSource(pinned(outside), cache, { ...gate, fetch: false })).toMatchObject({ gated: { repoKey } });
   });
 
-  test("holds nothing when its saved branch history misses a commit between the pin and the tip", async () => {
+  test("holds nothing when its saved branch history misses a commit between the pin and the tip, even with a revoke on record", async () => {
     const { gate, commit, pinned, cache, first } = team();
     const middle = commit("middle", "refs/heads/main");
     commit("last", "refs/heads/main");
@@ -309,6 +309,7 @@ describe("a team source pinned to a commit", () => {
     const histories = join(cache, ".branches");
     for (const history of readdirSync(histories).filter((name) => !name.endsWith(".lock"))) rmSync(join(histories, history, "objects", middle.slice(0, 2), middle.slice(2)));
     expect(await gatedSource(pinned(first), cache, { ...gate, fetch: false })).toEqual({ ref: pinned(first), error: expect.stringContaining("run hedge apply") });
+    await appendRevoke(gate.home, repoKey, ledger);
     expect(await gatedSource(pinned(first), cache, gate)).toEqual({ ref: pinned(first), error: expect.stringContaining("could not read its history of main") });
   });
 

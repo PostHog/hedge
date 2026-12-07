@@ -266,7 +266,7 @@ async function branchVerdict(commit: string, shownBranch: string, history: strin
   if (!fetched) return unseen;
   const walked = await git(history, "rev-list", "--quiet", tip.stdout);
   if (walked.ok) return { state: "off", say: `${commit.slice(0, 12)} is not on ${shownBranch}` };
-  return { state: "unknown", say: `Hedge could not read its history of ${shownBranch} in ${history}: ${walked.stderr}. Delete that folder, then run hedge apply` };
+  return { state: "unconfirmed", say: `Hedge could not read its history of ${shownBranch} in ${history}: ${walked.stderr}. Stop and report it` };
 }
 
 export async function loadedCommit(ref: SourceRef, cacheRoot: string) {
