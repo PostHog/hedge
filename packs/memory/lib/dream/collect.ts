@@ -57,6 +57,7 @@ async function gather(since: number, run: string, io: CollectIo) {
       answer = earlier;
       io.say(`Hedge dream: ${machine} was read earlier in this run.`);
     } else {
+      if (earlier) gathered.push(...earlier.digests);
       const result = await call();
       if (result.code !== 0) {
         failed.push(failure(result));
