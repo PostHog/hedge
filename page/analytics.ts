@@ -51,12 +51,14 @@ const publicPath = "/hedge/";
 
 const optOutKey = `__ph_opt_in_out_${hedgeProject}`;
 const campaignFields = ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term"];
+const keywordFields = ["ph_keyword", "$initial_ph_keyword", "$session_entry_ph_keyword"];
+const relativeBase = "https://relative.invalid";
 const addressFields = ["$current_url", "$referrer", "$initial_current_url", "$initial_referrer", "$session_entry_url", "$session_entry_referrer"];
 
 function cleanUrl(raw: string) {
   let url: URL;
   try {
-    url = new URL(raw);
+    url = new URL(raw, raw.startsWith("/") ? relativeBase : undefined);
   } catch {
     return raw;
   }
@@ -64,10 +66,13 @@ function cleanUrl(raw: string) {
   url.hash = "";
   url.username = "";
   url.password = "";
-  return url.href;
+  return url.origin === relativeBase ? `${url.pathname}${url.search}` : url.href;
 }
 
-function cleanFields(fields: Fields = {}) {
+function cleanFields(found: unknown) {
+  if (typeof found !== "object" || !found) return;
+  const fields = found as Fields;
+  for (const field of keywordFields) delete fields[field];
   for (const field of addressFields) {
     const value = fields[field];
     if (typeof value === "string") fields[field] = cleanUrl(value);
@@ -75,7 +80,7 @@ function cleanFields(fields: Fields = {}) {
 }
 
 function cleanEvent(event: Captured | null) {
-  if (event) [event.properties, event.$set, event.$set_once].forEach(cleanFields);
+  if (event) [event.properties, event.properties?.$set, event.properties?.$set_once, event.$set, event.$set_once].forEach(cleanFields);
   return event;
 }
 

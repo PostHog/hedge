@@ -148,15 +148,15 @@ describe("site analytics", () => {
     expect(empty.sent[0]!.body.properties.$current_url).toBe("https://posthog.github.io/hedge/extend/?utm_source=");
   });
 
-  test("before posthog-js sends an event, the site strips every query field but the campaign tags, and the fragment, from each page address and referrer the event and its person fields carry", () => {
+  test("before posthog-js sends an event, the site strips every query field but the campaign tags, and the fragment, from each page address and referrer, and drops the search words of a referrer, in the event and in its person fields", () => {
     const before_send = snippetOf(visit("index.html"))!._i[0]![1].before_send as (event: unknown) => unknown;
     const leaky = "https://posthog.github.io/hedge/extend/?repo=org/private-pack&ref=abc123&utm_source=slack#frag";
     const clean = "https://posthog.github.io/hedge/extend/?utm_source=slack";
-    const fields = { $current_url: leaky, $referrer: leaky, $initial_current_url: leaky, $initial_referrer: leaky, $session_entry_url: leaky, $session_entry_referrer: leaky };
-    const cleaned = { $current_url: clean, $referrer: clean, $initial_current_url: clean, $initial_referrer: clean, $session_entry_url: clean, $session_entry_referrer: clean };
-    const event = { event: "$pageview", properties: { ...fields, $pathname: "/hedge/extend/", $referring_domain: "posthog.github.io", place: "header" }, $set_once: { ...fields } };
-    expect(before_send(event)).toEqual({ event: "$pageview", properties: { ...cleaned, $pathname: "/hedge/extend/", $referring_domain: "posthog.github.io", place: "header" }, $set_once: cleaned });
-    expect(before_send({ event: "$pageview", properties: { $current_url: "https://posthog.github.io/hedge/?utm_source=&ref=x", $referrer: "$direct" } })).toEqual({ event: "$pageview", properties: { $current_url: "https://posthog.github.io/hedge/?utm_source=", $referrer: "$direct" } });
+    const fields = () => ({ $current_url: leaky, $referrer: leaky, $initial_current_url: leaky, $initial_referrer: leaky, $session_entry_url: leaky, $session_entry_referrer: leaky, ph_keyword: "org private pack", $initial_ph_keyword: "org private pack", $session_entry_ph_keyword: "org private pack", $search_engine: "google" });
+    const cleaned = { $current_url: clean, $referrer: clean, $initial_current_url: clean, $initial_referrer: clean, $session_entry_url: clean, $session_entry_referrer: clean, $search_engine: "google" };
+    const event = { event: "$pageview", properties: { ...fields(), $pathname: "/hedge/extend/", $referring_domain: "posthog.github.io", place: "header", $set: fields(), $set_once: fields() }, $set: fields(), $set_once: fields() };
+    expect(before_send(event)).toEqual({ event: "$pageview", properties: { ...cleaned, $pathname: "/hedge/extend/", $referring_domain: "posthog.github.io", place: "header", $set: cleaned, $set_once: cleaned }, $set: cleaned, $set_once: cleaned });
+    expect(before_send({ event: "$pageview", properties: { $current_url: "https://posthog.github.io/hedge/?utm_source=&ref=x", $referrer: "$direct", $initial_referrer: "/hedge/extend/?repo=org/private-pack&utm_term=hub#frag", $session_entry_referrer: "//posthog.github.io/hedge/extend/?ref=abc123" } })).toEqual({ event: "$pageview", properties: { $current_url: "https://posthog.github.io/hedge/?utm_source=", $referrer: "$direct", $initial_referrer: "/hedge/extend/?utm_term=hub", $session_entry_referrer: "https://posthog.github.io/hedge/extend/" } });
     expect(before_send(null)).toBeNull();
   });
 

@@ -58,7 +58,8 @@ When posthog-js sends an event, it adds these fields:
   of the page you came from, when there is one. Before an event leaves the
   browser, the site removes the fragment and every query field but the five
   campaign tags below from each address, so a field such as `repo` or `ref`
-  on `/extend/` is never sent.
+  on `/extend/` is never sent. When you came from a search engine, the
+  event names the engine but not the words you searched for.
 - The campaign tags of the address, when it has them, each as its own
   field: `utm_source`, `utm_medium`, `utm_campaign`, `utm_content`,
   `utm_term`, and ad click IDs such as `gclid`. The Hedge Slack app links
