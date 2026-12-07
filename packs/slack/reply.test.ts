@@ -41,6 +41,8 @@ const stateDirOf = (home: string) => join(home, ".local/state/hedge/slack");
 const writeState = (statePath: string, state: object) => writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: {}, ...state }));
 const denied = { ok: false, code: "denied", message: "the token is unknown, expired, or from another pairing" };
 const threadUrl = "https://app.t3.codes/threads/env-1/thread-1";
+const percentEncoded = (text: string) => [...text].map((character) => `%${character.charCodeAt(0).toString(16).padStart(2, "0")}`).join("");
+const twiceEncoded = (text: string) => percentEncoded(text).replaceAll("%", "%25");
 
 type Rig = { visible?: () => boolean; canReply?: boolean; answers?: Array<Started | Failed>; older?: object; probe?: boolean; title?: () => Promise<string>; text?: string };
 
@@ -473,6 +475,31 @@ describe("the reply socket on the hub", () => {
     expect(rig.writes).toEqual([
       ...["a", "b", "c"].map(() => ({ eventId: "Ev2", action: "post", text: "clean", link: { url: threadUrl, label: "Open thread" } })),
       ...["d", "e"].map(() => ({ eventId: "Ev2", action: "post", text: "clean" })),
+    ]);
+  });
+
+  test("reads a thread's title and URL percent-decoded for secrets and reply tokens, drops a URL it cannot decode, and keeps a plain percent sign", async () => {
+    const rig = await socketRig();
+    const live = { eventId: "Ev2", team, user: ownerId, expiresAt: rig.now + 60_000 };
+    const encodedThread = "https://app.t3.codes/threads/env-1/thread%3Aproject%3A1";
+    const titles = [`see ${percentEncoded(rig.token)}`, `see ${twiceEncoded(rig.token)}`, `use ${percentEncoded(slackShaped)}`, `use ${twiceEncoded(slackShaped)}`];
+    const urls = [`${threadUrl}?k=${percentEncoded(rig.token)}`, `${threadUrl}?k=${twiceEncoded(rig.token)}`, `${threadUrl}/${percentEncoded(slackShaped)}`, `${threadUrl}%ZZ`];
+    const seeded = [
+      ...titles.map((threadTitle) => ({ ...live, threadUrl, threadTitle })),
+      ...urls.map((url) => ({ ...live, threadUrl: url, threadTitle: "Checkout" })),
+      { ...live, threadUrl, threadTitle: "100% passing, 5%2F5" },
+      { ...live, threadUrl: encodedThread, threadTitle: "Checkout" },
+    ];
+    const tokens = seeded.map((_, at) => `${at}`.padStart(64, "1"));
+    rig.seed(Object.fromEntries(seeded.map((entry, at) => [tokens[at]!, entry])));
+    const answers = await Promise.all(tokens.map((one) => rig.reply("clean", one)));
+
+    expect(answers.map(([, answer]) => answer)).toEqual(Array(seeded.length).fill({ ok: true }));
+    expect(rig.writes).toEqual([
+      ...titles.map(() => ({ eventId: "Ev2", action: "post", text: "clean", link: { url: threadUrl, label: "Open thread" } })),
+      ...urls.map(() => ({ eventId: "Ev2", action: "post", text: "clean" })),
+      { eventId: "Ev2", action: "post", text: "clean", link: { url: threadUrl, label: "100% passing, 5%2F5" } },
+      { eventId: "Ev2", action: "post", text: "clean", link: { url: encodedThread, label: "Checkout" } },
     ]);
   });
 
