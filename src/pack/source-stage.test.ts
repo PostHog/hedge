@@ -108,7 +108,7 @@ describe("quarantined fetch", () => {
   test("an https fetch signs in with the credential the user's git resolves for that repository, and replays it for that URL only", async () => {
     const password = ["pretend", "pass", "x"].join("-");
     const home = credentialHome(`[ "$1" = get ] && [ -n "$USER_ONLY_SETTING" ] && printf 'username=x-access-token\\npassword=${password}\\n'`);
-    expect(await quarantinedFetch("example/tools", sha, temp.make(), { env: home.env })).toEqual({ outcome: "failed", error: "git fetch failed. Hedge hides git's message because it sent your credential for https://github.com/example/tools.git. Fetch it with your own git to see the message." });
+    expect(await quarantinedFetch("example/tools", sha, temp.make(), { env: home.env })).toEqual({ outcome: "failed", error: "git fetch failed. Hedge hides git's message because it sent your credential for https://github.com/example/tools.git." });
     expect(readFileSync(home.calls, "utf8")).toBe("get path=example/tools.git\n");
     const saw = home.seen();
     expect(saw.filter((line) => line.startsWith("source "))).toEqual(["source username=x-access-token", `source password=${password}`, "source username=x-access-token", `source password=${password}`]);
@@ -122,10 +122,10 @@ describe("quarantined fetch", () => {
     expect(await quarantinedFetch("example/tools", sha, temp.make(), { env: home.env })).toEqual({ outcome: "failed", error: "git init failed: fatal: cannot write the quarantine" });
   });
 
-  test("a listing that fails after sending the credential points at git ls-remote", async () => {
+  test("a listing that fails after sending the credential hides git's message too", async () => {
     const home = credentialHome(`[ "$1" = get ] && printf 'username=x-access-token\\npassword=pretend\\n'`);
     writeFileSync(join(home.env.HOME, "fail-listing"), "");
-    expect(await quarantinedFetch("example/tools", sha, temp.make(), { env: home.env })).toEqual({ outcome: "failed", error: "git ls-remote failed. Hedge hides git's message because it sent your credential for https://github.com/example/tools.git. Run git ls-remote https://github.com/example/tools.git to see the message." });
+    expect(await quarantinedFetch("example/tools", sha, temp.make(), { env: home.env })).toEqual({ outcome: "failed", error: "git ls-remote failed. Hedge hides git's message because it sent your credential for https://github.com/example/tools.git." });
   });
 
   test("a token sent as the username with an empty password is replayed as it is", async () => {
@@ -152,7 +152,7 @@ describe("quarantined fetch", () => {
     const script = `import { quarantinedFetch } from ${JSON.stringify(modulePath)};
 console.log(JSON.stringify(await quarantinedFetch("example/tools", ${JSON.stringify(sha)}, ${JSON.stringify(temp.make())}, { env: ${JSON.stringify(home.env)} })));`;
     const runner = Bun.spawn([process.execPath, "-e", script], { cwd: checkout, env: home.env, stdout: "pipe", stderr: "ignore", timeout: 5_000 });
-    expect(JSON.parse(await new Response(runner.stdout).text())).toEqual({ outcome: "failed", error: "git fetch failed. Hedge hides git's message because it sent your credential for https://github.com/example/tools.git. Fetch it with your own git to see the message." });
+    expect(JSON.parse(await new Response(runner.stdout).text())).toEqual({ outcome: "failed", error: "git fetch failed. Hedge hides git's message because it sent your credential for https://github.com/example/tools.git." });
     expect(home.seen().filter((line) => line.startsWith("source password="))).toEqual([`source password=${password}`, `source password=${password}`]);
   });
 
@@ -161,7 +161,7 @@ console.log(JSON.stringify(await quarantinedFetch("example/tools", ${JSON.string
     const home = credentialHome(`[ "$1" = get ] && printf 'username=${token}\\npassword=\\n'`);
     const echoing = readFileSync(join(home.env.PATH.split(":")[0]!, "git"), "utf8").replace('echo "fatal: stopped by the test" >&2', 'echo "remote: you sent $HEDGE_SOURCE_USERNAME" >&2');
     writeFileSync(join(home.env.PATH.split(":")[0]!, "git"), echoing, { mode: 0o755 });
-    expect(await quarantinedFetch("example/tools", sha, temp.make(), { env: home.env })).toEqual({ outcome: "failed", error: "git fetch failed. Hedge hides git's message because it sent your credential for https://github.com/example/tools.git. Fetch it with your own git to see the message." });
+    expect(await quarantinedFetch("example/tools", sha, temp.make(), { env: home.env })).toEqual({ outcome: "failed", error: "git fetch failed. Hedge hides git's message because it sent your credential for https://github.com/example/tools.git." });
   });
 
   test("an explicit empty username and password is replayed, and no helper answer means no replay helper", async () => {

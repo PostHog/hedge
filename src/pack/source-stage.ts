@@ -284,10 +284,7 @@ async function runBounded(argv: string[], ctx: RunContext, command: string, maxS
       throw new RefusalError(`git ${command} exceeded the ${Math.round(maxFetchMemoryKiB / 1024)} MB memory limit`);
     }
     if (child.signalCode) throw new Error(`git ${command} ended with signal ${child.signalCode}`);
-    if (ctx.credentialFor) {
-      const ownRun = command === "ls-remote" ? `Run git ls-remote ${ctx.credentialFor}` : "Fetch it with your own git";
-      throw new Error(`git ${command} failed. Hedge hides git's message because it sent your credential for ${ctx.credentialFor}. ${ownRun} to see the message.`);
-    }
+    if (ctx.credentialFor) throw new Error(`git ${command} failed. Hedge hides git's message because it sent your credential for ${ctx.credentialFor}.`);
     throw new Error(`git ${command} failed: ${stderr.lastError}`);
   }
   if (requireFilter && !stderr.sawFilter) throw new Error(`git ${command} does not offer partial fetches, so Hedge cannot bound what it downloads`);
