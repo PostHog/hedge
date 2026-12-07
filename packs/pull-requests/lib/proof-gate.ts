@@ -32,7 +32,7 @@ type Checked = Awaited<ReturnType<typeof proofGate>>;
 type Judged = { code: number; lines: string[]; covered: string; judge: JudgeSummary; reason?: string };
 type GateKey = { head: string; base: string; baseSha: string; tier: string; callout: string; landed: boolean; fingerprint: string; format: 3 };
 type Condition = Checked["conditions"][number];
-type SavedGate = { key: GateKey; gate: FinalGate; conditions: Condition[] };
+type SavedGate = { key: GateKey; gate: FinalGate; conditions: Condition[]; startedAt?: string };
 
 export const reviewLimit = (env: Env) => numberSetting("pull-requests.reviewTimeoutMinutes", env) * 60_000;
 
@@ -59,6 +59,7 @@ const keyOf = (pull: PullRequest, landed: boolean, fingerprint: string): GateKey
 
 export async function finalGate(head: ProofIdentity, context: JudgingContext, { landed = false }: { landed?: boolean } = {}): Promise<FinalGate> {
   const { home, env, run, now, ssh } = context;
+  const startedAt = now?.() ?? new Date();
   const initial = pullSnapshot(head, run);
   const files = await proofFiles(home, head);
   const checked = await proofGate(home, head, { landed, ...liveChecks(head, context, initial), ledger: hubLedger(home, env, ssh), now: now?.() });
@@ -82,11 +83,13 @@ export async function finalGate(head: ProofIdentity, context: JudgingContext, { 
     verdict: verdictOf(judged.code, reason, `${checked.summary}; judge: ${judged.covered}`),
     summary: { ...checked.proofSummary, ...headMoved, ...removed ? { decisions: removed.line } : {}, code: judged.code, judge: judged.judge, growth, reviewLevel: level ? levelValue(level) : "unknown", reads: await readsOf(home, head), gatedAt: (now?.() ?? new Date()).toISOString() },
   };
+  const saved = savedPath(home, head, head.commit);
+  const newer = await startedLater(saved, startedAt);
   if (!pull) {
-    await rm(savedPath(home, head, head.commit), { force: true });
+    if (!newer) await rm(saved, { force: true });
     return gate;
   }
-  await writeJson(savedPath(home, head, head.commit), { key: keyOf(pull, landed, await fingerprintOf(home, head, files, checked.decisions)), gate, conditions: checked.conditions } satisfies SavedGate);
+  if (!newer) await writeJson(saved, { key: keyOf(pull, landed, await fingerprintOf(home, head, files, checked.decisions)), gate, conditions: checked.conditions, startedAt: startedAt.toISOString() } satisfies SavedGate);
   if (gate.code !== 0) return gate;
   const seenGaps = Array.isArray(checked.decisions) ? checked.decisions.filter((decision) => decision.mark === "🤖" && decision.class === "proof-gap" && covers(decision, head)).map((decision) => decision.id) : [];
   const held = Array.isArray(checked.decisions) ? heldNames(gate.summary, checked.decisions) : [];
@@ -105,6 +108,12 @@ const liveChecks = (head: ProofIdentity, { home, env, run, now }: GateContext, i
   ci: () => ciOf(home, head, run, now?.() ?? new Date(), env, initial),
   pushedHead: pushedHeadOf(initial), pushedAgain: pushedHeadOf(freshPull(head, run)), openBotFindings: botFindingsOf(head, run),
 });
+
+async function startedLater(path: string, startedAt: Date) {
+  const saved = await readJson<SavedGate | undefined>(path, undefined).catch(() => undefined);
+  const started = Date.parse(saved?.startedAt ?? "");
+  return !Number.isNaN(started) && started > startedAt.getTime();
+}
 
 const readable = (read: PullReader) => { try { return read(); } catch { return undefined; } };
 
