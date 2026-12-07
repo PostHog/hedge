@@ -523,6 +523,54 @@ Slack got nothing. After any other answer, such as `outcome unknown` or an SSH
 error from a node, Slack may show the reply: read the thread before you post
 again.
 
+## Show progress in Slack
+
+`slack.verbosity` sets how much a T3 thread shows of its work in the Slack
+thread that started it. It controls what the agent does. It is not a
+security gate: visible replies in the Home tab of the shared app, and
+`HEDGE_ROUTER_ALLOW_VISIBLE_REPLIES` on the router, still decide whether
+a T3 thread can post, react or write a status at all.
+
+```sh
+hedge set slack.verbosity=updates
+```
+
+- `quiet`, the default: the thread posts a reply only when you ask it to,
+  as above. It adds no reactions and writes no status message.
+- `updates`: the thread may also add one of 10 reactions to the marked
+  message at a real step of its work, and post a short reply at a
+  milestone, such as when it found the cause or opened a PR.
+- `live`: the thread may also keep one status message in the Slack thread
+  up to date, and writes a final status before it finishes.
+
+The reactions are `wave`, `thinking_face`, `mag`, `wrench`, `rocket`,
+`tada`, `sparkles`, `bulb`, `memo` and `warning`. A thread cannot remove a
+reaction, and it cannot add the shared app's own `:eyes:`,
+`:hourglass_flowing_sand:` or `:white_check_mark:`.
+
+```sh
+hedge slack-reply react <emoji> --token <token>
+hedge slack-reply status --token <token> < slack-status-<from the prompt>.md
+```
+
+On a node of `slack.nodes`, these commands run on the hub over SSH, as
+`hedge slack-reply` does. The status goes on standard input only: the command refuses status text in
+an argument, so it never shows in a process list. The command and the
+trigger check a status as they check a reply, and also refuse C1 control
+characters; a tab and a line break stay. The first status posts the
+message, and each later one edits it, at most once every 5 seconds and 30
+times in all. A token from a Hedge before status messages writes no status.
+When the command says the outcome is unknown, Slack may already show the
+status: read the Slack thread before you send it again.
+
+The trigger enforces the setting at its reply socket, not only in the
+prompt: at `quiet` it refuses reactions and status messages, and at
+`updates` it refuses status messages. The prompt offers only what the
+setting allows and the router takes. A router of the release before takes
+neither, so the trigger refuses both and sends the router nothing. A value
+that is not `quiet`, `updates` or `live` counts as `quiet`, and the trigger
+logs that. The trigger reads the setting when it starts.
+
 ## Upgrade from the old per-user app
 
 An engine before this one made each person a Slack app of their own. This

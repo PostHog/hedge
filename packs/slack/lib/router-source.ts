@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { SlackTrouble } from "./slack.ts";
-import { fromBase64Url, toBase64Url, type HubToRouter, type UserPermissions, type WriteAction, type WriteErrorCode, type Written } from "../../../slack-router/wire.ts";
+import { fromBase64Url, toBase64Url, type HubToRouter, type RouterWriteAction, type UserPermissions, type WriteAction, type WriteErrorCode, type Written } from "../../../slack-router/wire.ts";
+import type { AgentAbilities } from "./reply.ts";
 
 export type RouterPairing = { router: string; team: string; credential: string; signingKey: string; signingPrivateKey: string };
 export type RouterFollow = {
@@ -18,6 +19,7 @@ export type RouterFollow = {
 };
 export type RouterEnd = "stopped" | "refused" | "re-pair" | "superseded" | "no-claims";
 export type RouterWrite = (eventId: string, write: WriteAction) => Promise<Written | undefined>;
+export type AgentRouterWrite = (eventId: string, write: RouterWriteAction) => Promise<Written | undefined>;
 export type RouterLink = ReturnType<typeof routerLink>;
 
 export const writeWaitMs = 18_000;
@@ -25,12 +27,21 @@ export const claimSettleMs = 5_000;
 const unknownOutcome: Written = { ok: false, code: "unavailable", unknown: true };
 const notConnected: Written = { ok: false, code: "unavailable", message: "the hub is not connected to the router" };
 const writeErrors: WriteErrorCode[] = ["denied", "not_in_channel", "rate_limited", "invalid", "unavailable"];
+const noAbilities: AgentAbilities = { agentReactions: false, status: false };
+const tooOld = (what: string): Written => ({ ok: false, code: "unavailable", message: `the router is too old to take ${what}, so Hedge sent nothing; its operator must update it` });
+
+function unsupported(action: RouterWriteAction, can: AgentAbilities): Written | undefined {
+  if (action.action === "agent-react" && !can.agentReactions) return tooOld("reactions from T3 threads");
+  if (action.action === "status" && !can.status) return tooOld("status messages");
+  return undefined;
+}
 
 export function routerLink() {
   let send: ((frame: string) => boolean) | undefined;
   let takesWrites = false;
   let visibleReplies = false;
   let toldOld = false;
+  let abilities = noAbilities;
   const waiting = new Map<string, { resolve: (written: Written) => void; limit: ReturnType<typeof setTimeout> }>();
   const settle = (requestId: string, written: Written) => {
     const waiter = waiting.get(requestId);
@@ -39,10 +50,12 @@ export function routerLink() {
     clearTimeout(waiter.limit);
     waiter.resolve(written);
   };
-  const write: RouterWrite = (eventId, action) => {
+  const write: AgentRouterWrite = (eventId, action) => {
     if (send && !takesWrites) return Promise.resolve(undefined);
     const sending = send;
     if (!sending) return Promise.resolve(notConnected);
+    const refused = unsupported(action, abilities);
+    if (refused) return Promise.resolve(refused);
     const requestId = randomUUID();
     return new Promise((resolve) => {
       waiting.set(requestId, { resolve, limit: setTimeout(() => settle(requestId, unknownOutcome), writeWaitMs) });
@@ -53,19 +66,20 @@ export function routerLink() {
     write,
     takesWrites: () => takesWrites,
     visibleReplies: () => takesWrites && visibleReplies,
+    abilities: (): AgentAbilities => abilities,
     permitted(permissions: UserPermissions) {
       const changed = visibleReplies !== permissions.visibleReplies;
       visibleReplies = permissions.visibleReplies;
       return changed;
     },
-    opened(sender: (frame: string) => boolean, writes: boolean) {
-      [send, takesWrites, visibleReplies] = [sender, writes, false];
+    opened(sender: (frame: string) => boolean, writes: boolean, can: AgentAbilities = noAbilities) {
+      [send, takesWrites, visibleReplies, abilities] = [sender, writes, false, writes ? can : noAbilities];
       const tell = !writes && !toldOld;
       toldOld ||= !writes;
       return tell;
     },
     closed() {
-      [send, takesWrites] = [undefined, false];
+      [send, takesWrites, abilities] = [undefined, false, noAbilities];
       for (const requestId of [...waiting.keys()]) settle(requestId, unknownOutcome);
     },
     answered: (requestId: string, written: Written) => settle(requestId, written),
@@ -185,8 +199,8 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
     settle();
   };
   const stopWatching = deps.every(watch, 30_000);
-  const opened = (writes: boolean) => {
-    if (deps.link?.opened((frame) => socket.readyState === WebSocket.OPEN && (socket.send(frame), true), writes)) log("shared Slack app: the router is too old to send Hedge's feedback, so this hub takes its marks without :eyes: or replies until the router is updated");
+  const opened = (writes: boolean, can: AgentAbilities) => {
+    if (deps.link?.opened((frame) => socket.readyState === WebSocket.OPEN && (socket.send(frame), true), writes, can)) log("shared Slack app: the router is too old to send Hedge's feedback, so this hub takes its marks without :eyes: or replies until the router is updated");
   };
   const stopped = () => {
     fenced = true;
@@ -214,7 +228,7 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
       }, bytes);
     }
     if (frame.type === "ready" && proved && !session.ready && frame.claims !== true) return void ((session.end = "no-claims"), end());
-    if (frame.type === "ready" && proved && !session.ready) return void ((session.ready = true), (readyAt = now()), log(`shared Slack app: connected to the shared Slack app at ${new URL(pairing.router).origin}`), opened(frame.writes === true));
+    if (frame.type === "ready" && proved && !session.ready) return void ((session.ready = true), (readyAt = now()), log(`shared Slack app: connected to the shared Slack app at ${new URL(pairing.router).origin}`), opened(frame.writes === true, { agentReactions: frame.agentReactions === true, status: frame.status === true }));
     if (frame.type === "claimed" && session.ready && frame.id === claiming?.id && frame.granted === false && frame.retryable === true) return answerClaim(new Error("the router could not record the mark's claim, so it hands the mark over again"));
     if (frame.type === "claimed" && session.ready && frame.id === claiming?.id && typeof frame.granted === "boolean") return answerClaim(frame.granted);
     if (frame.type === "written" && session.ready && isText(frame.requestId)) return deps.link?.answered(frame.requestId, writtenOf(frame));

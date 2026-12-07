@@ -1,9 +1,10 @@
-import { optionalStringSetting } from "../../base/lib/settings.ts";
+import { optionalStringSetting, resolvedSettings } from "../../base/lib/settings.ts";
 import { fromBase64Url } from "../../../slack-router/wire.ts";
 import type { Secrets } from "../../../src/sdk/index.ts";
 import { isReadOnlyUserGrant } from "../../../slack-router/scopes.ts";
 import { isCredentialFor, routerAddress } from "./router-client.ts";
 import { serveReplies } from "./reply-socket.ts";
+import { effectiveVerbosity, isVerbosity, type Verbosity } from "./reply.ts";
 import { followRouter, routerLink, type RouterPairing } from "./router-source.ts";
 import { markSource } from "./shared.ts";
 import { authTest, slackApi, slackApiBase, wait, type Sleep } from "./slack.ts";
@@ -152,6 +153,14 @@ class StalePairing extends Error {
   }
 }
 
+export function verbosityOf(env: Record<string, string | undefined>, log: (line: string) => void): Verbosity {
+  const value = resolvedSettings(env)["slack.verbosity"];
+  if (value === undefined) return "quiet";
+  if (isVerbosity(value)) return value;
+  log("shared Slack app: slack.verbosity is not quiet, updates or live, so T3 threads stay quiet in Slack: set it with hedge set slack.verbosity=quiet");
+  return "quiet";
+}
+
 export type Link = { changed: () => Promise<boolean>; retry: boolean; minute: (count: number) => void; done: Promise<void> };
 
 export async function sharedLink(deps: SharedLinkDeps, retrying = false): Promise<Link> {
@@ -172,10 +181,11 @@ export async function sharedLink(deps: SharedLinkDeps, retrying = false): Promis
   const stale = new AbortController();
   const stop = AbortSignal.any([deps.stop, stale.signal]);
   const link = routerLink();
+  const verbosity = verbosityOf(deps.env, log);
   const slack = slackApi(pairing.userToken, deps.slackBase, deps.sleep);
   let serving = false;
   const activePairing = () => pairingOwner(() => deps.secrets.read(sharedSecret), saved, pairing);
-  const live = markSource({ ...trigger, slack, router: { write: link.write, readThread: mcpThreads(deps.slackMcp, pairing.user), visibleReplies: () => serving && link.visibleReplies() }, paired: { team: pairing.team, user: pairing.user, botId }, activePairing });
+  const live = markSource({ ...trigger, slack, router: { write: link.write, readThread: mcpThreads(deps.slackMcp, pairing.user), visibleReplies: () => serving && link.visibleReplies(), verbosity: () => effectiveVerbosity(verbosity, link.abilities()) }, paired: { team: pairing.team, user: pairing.user, botId }, activePairing });
   const leaveStale = () => {
     if (!stale.signal.aborted) {
       log("shared Slack app: this hub was paired again, so the old connection takes no more marks and leaves them to the new pairing");
@@ -214,7 +224,7 @@ export async function sharedLink(deps: SharedLinkDeps, retrying = false): Promis
   };
   const replies = stop.aborted
     ? undefined
-    : await serveReplies({ home: deps.home, stateDir: deps.stateDir, statePath: trigger.statePath, paired: { team: pairing.team, user: pairing.user }, stillPaired: async () => !(await changed()), link, now: trigger.now, log }).catch((error: Error) => void log(`shared Slack app: T3 threads cannot reply in Slack: ${error.message}`));
+    : await serveReplies({ home: deps.home, stateDir: deps.stateDir, statePath: trigger.statePath, paired: { team: pairing.team, user: pairing.user }, stillPaired: async () => !(await changed()), link, now: trigger.now, log, verbosity }).catch((error: Error) => void log(`shared Slack app: T3 threads cannot reply in Slack: ${error.message}`));
   serving = replies !== undefined;
   const done = followRouter({ pairing, admit, link, renew, grant: regrant, log, now: trigger.now, every: deps.every, sleep: deps.sleep ?? wait, stop, halt: deps.halt })
     .then(() => {})
