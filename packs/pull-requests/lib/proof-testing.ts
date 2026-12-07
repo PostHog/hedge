@@ -167,11 +167,6 @@ case "$*" in
 esac
 printf '{"number":42,"url":"https://github.com/example/product/pull/42","baseRefName":"%s","headRefOid":"%s","title":"Greet new members","body":%s}\\n' "$base" "$head" "$body"
 `, { mode: 0o755 });
-  writeFileSync(join(bin, "ssh"), `#!/bin/sh
-shift 4
-[ -p "${github}/ssh-hang" ] && { sh -c 'exec 3> "$1"; echo stalled >&3; exec sleep 30' sh "${github}/ssh-hang" & wait; exit 255; }
-HOME="${home}/hub-home" exec bash -c "$2"
-`, { mode: 0o755 });
   writeFileSync(join(github, "attach.js"), attachScript);
   for (const model of ["claude", "codex"]) writeFileSync(join(bin, model), `#!/bin/sh\necho "the test ran the real ${model}" >&2\nexit 97\n`, { mode: 0o755 });
   const runs: Record<string, { status: string; conclusion: string | null }> = { pass: { status: "completed", conclusion: "success" }, fail: { status: "completed", conclusion: "failure" }, cancel: { status: "completed", conclusion: "cancelled" }, pending: { status: "in_progress", conclusion: null } };

@@ -1,9 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { mergeCardGate } from "../../guards/hooks/merge-gate.ts";
 import { ledgerPath, mergeCardQuestion, type LedgerEvent } from "./decision-ledger.ts";
-import { sshStoppedBy } from "./proof-cli.ts";
 import { checkout, cleanFixtures, graded, hubAt, inMode, inRepoMode, reviewHead, verdict, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
@@ -205,70 +204,23 @@ test("the merge question reuses the T3 lineage the gate read, and makes no T3 ca
   expect(afterCard(gate.output)).toEqual([`merge question (thread thread-1): ${mergeCardQuestion(ref, head)}`]);
 });
 
-const holdOpen = (fifo: string) => {
-  Bun.spawnSync(["mkfifo", fifo]);
-  const holder = Bun.spawn(["cat", fifo], { stdout: "pipe" });
-  return { holder, stalled: holder.stdout.getReader() };
-};
-
-const proxyHolding = (fifo: string) => `sh -c 'exec 3> "${fifo}"; echo stalled >&3; exec sleep 30' & wait`;
-
-test("a hub read that stalls in a child of ssh is killed with its whole process group when the deadline fires", async () => {
+test("the merge question reads the ledger the gate judged plus the pass it shared, with no hub read after the pass", async () => {
   const pr = await checkout();
-  const fifo = githubFile(pr, "proxy-hold");
-  const { holder, stalled } = holdOpen(fifo);
-  try {
-    const stopped = new AbortController();
-    const read = sshStoppedBy(stopped.signal, {}, () => ["sh", "-c", proxyHolding(fifo)])("hub", "cat ledger");
-    await stalled.read();
-    stopped.abort();
-    expect((await read).code).toBe(124);
-    expect(await holder.exited).toBe(0);
-  } finally { holder.kill(); }
-});
-
-test("a gate whose hub ledger read stalls in a child of ssh passes with the merge question unavailable, and the child dies at the deadline", async () => {
-  const pr = await checkout();
-  hubAt(pr);
-  inRepoMode(join(pr.home, "hub-home"), "auto");
+  const { remote, state } = hubAt(pr);
   await passing(pr);
   await pr.hedge("require", "--none", "--reason", "docs only");
   const head = await pr.git("rev-parse", "HEAD");
-  const { holder, stalled } = holdOpen(githubFile(pr, "ssh-hang"));
-  try {
-    pr.deadlines.mergeQuestion = async (_ms, signal) => {
-      signal.addEventListener("abort", () => void stalled.cancel(), { once: true });
-      await stalled.read();
-    };
-    const gate = await pr.hedge("gate");
-    expect(gate.code).toBe(0);
-    expect(afterCard(gate.output)).toEqual(["merge question: unavailable (no answer within 8 seconds)"]);
-    expect(readFileSync(ledgerPath(join(pr.home, "hub-home")), "utf8")).toContain(`"commit":"${head}","passed":true`);
-    expect(await holder.exited).toBe(0);
-  } finally { holder.kill(); }
-});
-
-test("Ctrl-C during the merge question kills the stalled ssh child's process group and still ends the command", async () => {
-  const pr = await checkout();
-  const fifo = githubFile(pr, "proxy-hold");
-  const { holder, stalled } = holdOpen(fifo);
-  const script = githubFile(pr, "interrupted.ts");
-  writeFileSync(script, `import { abortOnSignals, sshStoppedBy } from ${JSON.stringify(join(import.meta.dir, "proof-cli.ts"))};
-const done = new AbortController();
-abortOnSignals(done);
-await sshStoppedBy(done.signal, {}, () => ["sh", "-c", process.argv.at(-1)!])("hub", "cat ledger");
-`);
-  const command = Bun.spawn([process.execPath, script, proxyHolding(fifo)], { stdout: "ignore", stderr: "ignore" });
-  try {
-    await stalled.read();
-    command.kill("SIGINT");
-    await command.exited;
-    expect(command.signalCode).toBe("SIGINT");
-    expect(await holder.exited).toBe(0);
-  } finally {
-    command.kill();
-    holder.kill();
-  }
+  const ssh = pr.hub.ssh!;
+  let shared = false;
+  state.afterAppend = () => { shared = true; };
+  pr.hub.ssh = (host, command, stdin) => {
+    if (shared && stdin === undefined) throw new Error("the merge question read the hub after the pass");
+    return ssh(host, command, stdin);
+  };
+  const gate = await pr.hedge("gate");
+  expect(gate.code).toBe(0);
+  expect(afterCard(gate.output)).toEqual([`merge question (thread thread-1): ${mergeCardQuestion(ref, head)}`]);
+  expect(readFileSync(ledgerPath(remote), "utf8")).toContain(`"commit":"${head}","passed":true`);
 });
 
 test("a PR head that moves while the judge reads fails the gate and prints no merge question", async () => {
@@ -281,28 +233,6 @@ test("a PR head that moves while the judge reads fails the gate and prints no me
   expect(gate.output).not.toContain("merge question");
 });
 
-test("a settings snapshot that is not a regular file prints the merge question as unavailable at once, without a read that waits", async () => {
-  const { pr } = await withoutGaps();
-  const settings = join(pr.home, ".local/state/hedge/settings.json");
-  mkdirSync(dirname(settings), { recursive: true });
-  Bun.spawnSync(["mkfifo", settings]);
-  const gate = await pr.hedge("gate");
-  expect(gate.code).toBe(0);
-  expect(afterCard(gate.output)).toEqual([`merge question: unavailable (${settings} is not a regular file)`]);
-});
-
-test("a settings snapshot that is not a JSON object prints the merge question as unavailable, as the merge hook refuses it", async () => {
-  const { pr } = await withoutGaps();
-  const settings = join(pr.home, ".local/state/hedge/settings.json");
-  mkdirSync(dirname(settings), { recursive: true });
-  for (const text of ["null", "[]", "7"]) {
-    writeFileSync(settings, text);
-    const gate = await pr.hedge("gate");
-    expect(gate.code).toBe(0);
-    expect(afterCard(gate.output)).toEqual([`merge question: unavailable (${settings} is not a JSON object)`]);
-  }
-});
-
 test("a stack list GitHub answers 404 for prints the merge question as unavailable, not as a stack without lower layers", async () => {
   const { pr, head } = await withHeldGap();
   await stackOnLower(pr);
@@ -311,19 +241,6 @@ test("a stack list GitHub answers 404 for prints the merge question as unavailab
   expect(gate.code).toBe(0);
   expect(afterCard(gate.output)).toEqual(["merge question: unavailable (GitHub answered 404 for repos/example/product/pulls?state=open&per_page=2&head=example:topic)"]);
   sharedPass(pr, head);
-});
-
-test("a lower layer in a repository guards.merge-gate-exempt lists needs no gate pass for the merge question", async () => {
-  const { pr, head } = await withoutGaps();
-  await stackOnLower(pr);
-  const notYet = await pr.hedge("gate");
-  expect(afterCard(notYet.output)).toEqual([`merge question: not yet: hedge proof gate has not passed at the head of example/product#41. Run \`hedge proof gate --repo example/product --pr 41 --commit ${lowerHead}\` until it exits 0, then run this gate again`]);
-  const settings = join(pr.home, ".local/state/hedge/settings.json");
-  mkdirSync(dirname(settings), { recursive: true });
-  writeFileSync(settings, JSON.stringify({ "guards.merge-gate-exempt": "example/*" }));
-  const gate = await pr.hedge("gate");
-  expect(gate.code).toBe(0);
-  expect(afterCard(gate.output)).toEqual([`merge question (thread thread-1): ${mergeCardQuestion(ref, head)}`]);
 });
 
 test("once this thread answered Merge on the top card, a lower layer that holds a gap prints only its own card", async () => {

@@ -1,11 +1,11 @@
-import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync } from "node:fs";
+import { closeSync, existsSync, openSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { askGap, clearFailure, confirmationCaptured, levelLockDirectory, pinnedLevel, pullRequestDirectory, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireChoice, requireNone, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewRecords, roundId, roundQuestion, runOption, saveProof, startReview, stopOption, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity, type ScopeCut } from "./proof.ts";
 import { answerNumbers, earlierAnswers, type FinishedRead } from "./proof-findings.ts";
 import { ledgerRoot, type PullHead } from "./proof-store.ts";
 import { AnswerTaken, appendHeard, appendOnce, decideAlone, hearUser, ledgerHolds, ledgerOf, modesOf } from "./decision-cli.ts";
-import { HubUnreachable, covers, fold, hubLedger, keptOwed, live, refText, usersAcceptance, thisMachine, type Decision, type Ssh } from "./decision-ledger.ts";
+import { HubUnreachable, covers, fold, keptOwed, live, refText, usersAcceptance, thisMachine, type Decision, type LedgerEvent, type Ssh } from "./decision-ledger.ts";
 import { autonomyOf, gradeOf, type Grade } from "./proof-autonomy.ts";
 import { NoMode, t3Threads, type Mode, type Modes, type ReadThreads } from "./mode.ts";
 import { ciOf, readComment, readPullRequest, restJson, runIn, type PullRequest } from "./pr-ci.ts";
@@ -25,9 +25,7 @@ import { leftOutNote, rangeIsEmpty, reviewRange } from "./proof-range.ts";
 import { quietCommitIn, sameTreeIn } from "./proof-delta.ts";
 import { baseRefs, baseTip, cleanBaseMerge, mergeBase, pullRequestDetails, topLevel } from "./proof-checkout.ts";
 import { finalGate, onlyHeadUnread, reviewLimit, type FinalGate } from "./proof-gate.ts";
-import { exemptList, githubApi, githubGateIO, mergeQuestionLines, settingsIn, type GateIO, type Pull } from "./merge-card-question.ts";
-import { spawnText, sshArgv, type Timer } from "../../hub/lib/hub-job.ts";
-import { snapshotFile } from "../../base/lib/settings-snapshot.ts";
+import { githubApi, githubGateIO, mergeQuestionLines, type GateIO, type Pull } from "./merge-card-question.ts";
 import { candidateMarks, candidateSetting, checkMarksRef, gatesOnCandidate, isCandidate, markCandidate, refusal } from "./proof-candidate.ts";
 import { anchorCheck } from "./finding-anchors.ts";
 import { answeredLevel, levelCardChoice, levelDecisionOf, lensesOf, levelLine, levelName, levelQuestion, levelValue, effectiveLevel, type Level, type ReviewLevel } from "./review-level.ts";
@@ -476,8 +474,10 @@ ready and from ready to now; --json carries it as mergeCard. When the merge need
 in mode supervised or auto, for a dream PR, and for the user's "Keep it open", in mode full too, with a "merge hold:" line
 after it. A thread granted mode full itself gets none. A lower layer of the stack that holds a gap gets a line before it, and
 a question longer than T3 keeps gets a line that says why it waits; once this thread answered "Merge" on the top card, only
-the lower line prints. A "Keep it open" whose time the hook cannot read gets a line that says to fix that time first. Lower
-layers in a repository guards.merge-gate-exempt lists need no gate pass. A failed read, or none within 8 seconds, which stops
+the lower line prints. A "Keep it open" whose time the hook cannot read gets a line that says to fix that time first. The
+question reads the ledger the gate judged plus the pass it just shared, with no hub read after the pass, and it does not read
+settings.json, so a lower layer needs a gate pass even in a repository guards.merge-gate-exempt lists; the merge hook still
+reads the live ledger and honors that setting at merge time. A failed GitHub read, or none within 8 seconds, which stops
 the read, prints "merge question: unavailable (<why>)" and leaves the pass as it is; --json leaves the question out. A pass records the gaps that 🤖 decisions accepted, here
 and in the ledger, and the merge-gate hook then holds that head until the user chooses "Merge" on a merge card that
 asks exactly "Merge [<owner/repo>#<n>](https://github.com/<owner/repo>/pull/<n>) at <full head sha>? An agent accepted <each held
@@ -604,7 +604,7 @@ code and the reason. The gate's lines and hedge decision report come from the sa
       const waitLine = waited?.failedRead ? `ci: --wait stopped early at a failed read of GitHub: ${waited.failedRead}` : undefined;
       const card = gate.code === 0 ? gate.cardOf?.() : undefined;
       if (flags.has("--json")) print(JSON.stringify({ ...gate.summary, reason: gate.reason, ...waitLine ? { wait: waitLine } : {}, ...shared ? { ledger: shared } : {}, ...card ? { mergeCard: card } : {} }));
-      else for (const line of [...gate.lines, ...waitLine ? [waitLine] : [], ...shared ? [shared] : [], ...card ? [card, ...await mergeQuestion(head, gate, context)] : [], gate.verdict]) print(line);
+      else for (const line of [...gate.lines, ...waitLine ? [waitLine] : [], ...shared ? [shared] : [], ...card ? [card, ...await mergeQuestion(head, gate, sharing, context)] : [], gate.verdict]) print(line);
       return gate.code;
     },
   },
@@ -1323,7 +1323,7 @@ async function untilCiFinishes(head: ProofIdentity, context: CommandContext, min
   return { ranOut: true };
 }
 
-type Shared = { line: string; failed: boolean; error?: string };
+type Shared = { line: string; failed: boolean; error?: string; event?: LedgerEvent };
 
 const ranOnEnd = async ({ modes }: CommandContext, repository: string): Promise<{ onEnd?: true }> => (await modes(repository)).mode !== "supervised" ? { onEnd: true } : {};
 
@@ -1339,29 +1339,6 @@ const timeLimit = (ms: number, signal: AbortSignal) => new Promise<void>((resolv
   signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
 });
 
-const stoppedBy = (signal: AbortSignal): Timer => (ms, fire) => {
-  if (signal.aborted) { fire(); return () => {}; }
-  const timer = setTimeout(fire, ms);
-  signal.addEventListener("abort", fire, { once: true });
-  return () => { clearTimeout(timer); signal.removeEventListener("abort", fire); };
-};
-
-const stoppable = (argv: string[], env: Record<string, string | undefined>, signal: AbortSignal, timeoutMs: number, stdin?: string) =>
-  spawnText(argv, { ...process.env, ...env }, { ...stdin === undefined ? {} : { stdin }, timeoutMs, after: stoppedBy(signal) });
-
-export const sshStoppedBy = (signal: AbortSignal, env: Record<string, string | undefined> = {}, argv = sshArgv): Ssh => (host, command, stdin, timeoutMs = 20_000) =>
-  stoppable(argv(host, command), env, signal, timeoutMs, stdin);
-
-export function abortOnSignals(done: AbortController) {
-  const forward = (signal: NodeJS.Signals) => { done.abort(); release(); process.kill(process.pid, signal); };
-  const onInterrupt = () => forward("SIGINT");
-  const onTerminate = () => forward("SIGTERM");
-  const release = () => { process.off("SIGINT", onInterrupt); process.off("SIGTERM", onTerminate); };
-  process.on("SIGINT", onInterrupt);
-  process.on("SIGTERM", onTerminate);
-  return release;
-}
-
 function rememberedThreads(read: ReadThreads) {
   const seen = new Map<string | undefined, ReturnType<ReadThreads>>();
   return {
@@ -1370,46 +1347,29 @@ function rememberedThreads(read: ReadThreads) {
   };
 }
 
-function gateIOOf(context: CommandContext, signal: AbortSignal): GateIO {
+function gateIOOf(context: CommandContext, signal: AbortSignal, events: LedgerEvent[]): GateIO {
   const read = githubApi(context.env, signal);
   const api = async (path: string) => {
     const found = await read(path);
     if (found === undefined) throw new Error(`GitHub answered 404 for ${path}`);
     return found;
   };
-  const ledger = hubLedger(context.home, context.env, sshStoppedBy(signal, context.env));
-  return githubGateIO(context.env, context.knownThreads, api, () => ledger.read());
-}
-
-const settingsReader = join(import.meta.dir, "settings-reader.ts");
-
-async function exemptOf(context: CommandContext, signal: AbortSignal) {
-  const file = snapshotFile(context.home);
-  const read = await stoppable(bunScript(settingsReader, file), context.env, signal, mergeQuestionMs);
-  if (read.code === 3) return [];
-  if (read.code === 4) throw new Error(`${file} is not a regular file`);
-  if (read.code !== 0) throw new Error(`cannot read ${file} (${read.stderr.trim().split("\n").at(-1) || `exit ${read.code}`})`);
-  return exemptList(settingsIn(file, read.stdout)["guards.merge-gate-exempt"]);
+  return githubGateIO(context.env, context.knownThreads, api, () => Promise.resolve(events));
 }
 
 const seedOf = (pull: PullRequest): Pull => ({ head: pull.head, base: pull.base, defaultBranch: pull.defaultBranch ?? "", open: pull.state === "open", labels: pull.labels, ...pull.branch ? { branch: pull.branch } : {}, ...pull.author ? { author: pull.author } : {} });
 
-async function mergeQuestion(head: ProofIdentity, { pull }: FinalGate, context: CommandContext): Promise<string[]> {
+async function mergeQuestion(head: ProofIdentity, { pull, events }: FinalGate, sharing: Shared | undefined, context: CommandContext): Promise<string[]> {
   if (!pull) return [];
-  if (pull.head !== head.commit) return [`merge question: unavailable (the PR's head moved to ${pull.head} during the gate, so run the gate again)`];
+  if (!events || !sharing?.event) return ["merge question: unavailable (the gate kept no ledger read with its pass)"];
   const done = new AbortController();
-  const release = abortOnSignals(done);
   const late = (context.mergeQuestionDeadline ?? timeLimit)(mergeQuestionMs, done.signal).then(() => {
     done.abort();
     throw new Error(`no answer within ${mergeQuestionMs / 1000} seconds`);
   });
-  const question = async () => mergeQuestionLines(head, seedOf(pull), gateIOOf(context, done.signal), await exemptOf(context, done.signal));
-  try { return await Promise.race([question(), late]); }
+  try { return await Promise.race([mergeQuestionLines(head, seedOf(pull), gateIOOf(context, done.signal, [...events, sharing.event])), late]); }
   catch (error) { return [`merge question: unavailable (${String((error as Error)?.message ?? error).split(/[\r\n]/)[0]})`]; }
-  finally {
-    release();
-    done.abort();
-  }
+  finally { done.abort(); }
 }
 
 function unsharedGate(gate: FinalGate, reason: string): FinalGate {
@@ -1418,8 +1378,9 @@ function unsharedGate(gate: FinalGate, reason: string): FinalGate {
 
 async function shareGateResult(head: ProofIdentity, passed: boolean, startedAt: Date, context: ProofContext, landed: boolean, held: { onEnd?: true; agentGaps?: string[]; seenGaps?: string[] } = {}): Promise<Shared | undefined> {
   try {
-    await ledgerOf(context).append({ type: "gate", repository: head.repository, pr: head.pr, commit: head.commit, passed, machine: thisMachine(context.env), at: startedAt.toISOString(), landed, ...passed ? held : {} });
-    return passed ? { line: "merge gate: pass recorded in the decision ledger", failed: false } : undefined;
+    const event: LedgerEvent = { type: "gate", repository: head.repository, pr: head.pr, commit: head.commit, passed, machine: thisMachine(context.env), at: startedAt.toISOString(), landed, ...passed ? held : {} };
+    await ledgerOf(context).append(event);
+    return passed ? { line: "merge gate: pass recorded in the decision ledger", failed: false, event } : undefined;
   } catch (failure) {
     const error = String((failure as Error).message ?? failure).split(/[\r\n]/)[0]!;
     const line = passed ? `merge gate: the decision ledger may not have taken the pass (${error}); no merge counts this pass unless the ledger kept it` : `merge gate: the decision ledger may not have taken the failure (${error}); a merge may still count an earlier pass at this head`;

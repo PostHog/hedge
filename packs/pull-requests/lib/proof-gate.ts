@@ -3,7 +3,7 @@ import { mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import type { ModelRow } from "../../base/lib/models.ts";
 import { numberSetting } from "../../base/lib/settings.ts";
-import { covers, hubLedger, refText, riskCalloutOf, tierOf, type Env, type Ledger, type PrRef, type Ssh } from "./decision-ledger.ts";
+import { covers, hubLedger, refText, riskCalloutOf, tierOf, type Env, type Ledger, type LedgerEvent, type PrRef, type Ssh } from "./decision-ledger.ts";
 import { ciOf, ciPolicyOf, freshPull, pullSnapshot, type PullReader, type PullRequest, type Run } from "./pr-ci.ts";
 import { ghThrough } from "./gh.ts";
 import { openBotFindings } from "./pr-threads.ts";
@@ -26,7 +26,7 @@ import { askModel, modelLabel, otherFamily, readRiskRubric, readRubric, reviewer
 
 export type GateContext = { home: string; cwd: string; env: Env; run: Run; now?: () => Date; ssh?: Ssh };
 export type JudgingContext = GateContext & { lock: () => Promise<RoundLock>; modes: Modes };
-export type FinalGate = { code: number; reason: string; lines: string[]; verdict: string; summary: ProofSummary; cardOf?: () => string; seenGaps?: string[]; pull?: PullRequest };
+export type FinalGate = { code: number; reason: string; lines: string[]; verdict: string; summary: ProofSummary; cardOf?: () => string; seenGaps?: string[]; pull?: PullRequest; events?: LedgerEvent[] };
 
 type Checked = Awaited<ReturnType<typeof proofGate>>;
 type Judged = { code: number; lines: string[]; covered: string; judge: JudgeSummary; reason?: string };
@@ -62,7 +62,9 @@ export async function finalGate(head: ProofIdentity, context: JudgingContext, { 
   const startedAt = now?.() ?? new Date();
   const initial = pullSnapshot(head, run);
   const files = await proofFiles(home, head);
-  const checked = await proofGate(home, head, { landed, ...liveChecks(head, context, initial), ledger: hubLedger(home, env, ssh), now: now?.() });
+  const ledger = hubLedger(home, env, ssh);
+  let events: LedgerEvent[] | undefined;
+  const checked = await proofGate(home, head, { landed, ...liveChecks(head, context, initial), ledger: { ...ledger, read: async () => events = await ledger.read() }, now: now?.() });
   const pull = readable(initial);
   const verdict: Judged = checked.code === 0 ? await judgeHead(head, checked, context, initial) : { code: checked.code, lines: [], covered: "", judge: { state: "skipped", lines: [] }, reason: checked.failure };
   let latest: PullRequest | undefined;
@@ -94,7 +96,7 @@ export async function finalGate(head: ProofIdentity, context: JudgingContext, { 
   if (gate.code !== 0) return gate;
   const seenGaps = Array.isArray(checked.decisions) ? checked.decisions.filter((decision) => decision.mark === "🤖" && decision.class === "proof-gap" && covers(decision, head)).map((decision) => decision.id) : [];
   const held = Array.isArray(checked.decisions) ? heldNames(gate.summary, checked.decisions) : [];
-  return { ...gate, seenGaps, pull: latest ?? pull, cardOf: () => mergeCardLine({ ref: head, summary: gate.summary, body: pull.body, timeline: readTimeline(head, pull, run), held }, now?.() ?? new Date()) };
+  return { ...gate, seenGaps, pull: latest ?? pull, ...events ? { events } : {}, cardOf: () => mergeCardLine({ ref: head, summary: gate.summary, body: pull.body, timeline: readTimeline(head, pull, run), held }, now?.() ?? new Date()) };
 }
 
 export async function onlyHeadUnread(head: ProofIdentity, context: GateContext) {

@@ -17,9 +17,12 @@
   that says why it waits.
 - A "Keep it open" whose time the merge hook cannot read gets a line that
   says to fix that time in the ledger first, since no answer lifts it.
-- Lower layers in a repository that `guards.merge-gate-exempt` lists need no
-  gate pass, as in the merge hook.
-- A failed read, or no answer within 8 seconds, prints
+- The question reads the ledger that the gate judged plus the pass it just
+  recorded. It makes no hub read after the pass and does not read
+  `settings.json`, so a lower layer needs a gate pass even in a repository
+  that `guards.merge-gate-exempt` lists. The merge hook still reads the live
+  ledger and honors that setting at merge time.
+- A failed GitHub read, or no answer within 8 seconds, prints
   `merge question: unavailable (<why>)` and stops the read. The pass and
   exit 0 stay as they are.
 

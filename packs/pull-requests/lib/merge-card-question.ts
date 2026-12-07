@@ -216,12 +216,12 @@ const layerName = ({ repository, pr }: Layer) => `${repository}#${pr}`;
 const recordCommand = (layer: Layer) => `\`hedge decision record --mark 👤 --class merge --pr ${layerName(layer)} --condition '${layer.head}: merge card'\``;
 const threadLabel = (thread: string | undefined) => thread ? `thread ${thread}` : "no thread: T3CODE_THREAD_ID is unset, and the merge hook refuses a merge without one";
 
-export async function mergeQuestionLines(ref: PrRef, seed: Pull, given: GateIO, exempt: string[]): Promise<string[]> {
+export async function mergeQuestionLines(ref: PrRef, seed: Pull, given: GateIO): Promise<string[]> {
   if (!seed.open) return [];
   const io: GateIO = { ...given, pull: (repository, pr) => sameRepo(repository, ref.repository) && pr === ref.pr ? Promise.resolve(seed) : given.pull(repository, pr) };
   const events = await io.ledger();
   const decisions = fold(events);
-  const layered = await cardLayers(ref, io, events, decisions, (repository) => isExempt(repository, exempt));
+  const layered = await cardLayers(ref, io, events, decisions, () => false);
   const { top, gaps, lower, ungated } = layered;
   if (ungated.length) return [`merge question: not yet: hedge proof gate has not passed at the head of ${ungated.map(layerName).join(", ")}. Run ${ungated.map((layer) => `\`${gateCommand(layer)}\``).join(", ")} until it exits 0, then run this gate again`];
   const need = await directNeed(top, seed, io, events, decisions);
