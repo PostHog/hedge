@@ -4,7 +4,7 @@ import { eventKey, type createRoutes, type Person } from "./routes.ts";
 import type { SlackCall } from "./slack-api.ts";
 import { isSignedBySlack } from "./slack-signature.ts";
 import type { After, Choice, Store } from "./store.ts";
-import { mayHaveSent, quiet, writeBudgetMs } from "./writes.ts";
+import { mayHaveSent, quiet, siteLink, writeBudgetMs } from "./writes.ts";
 
 export const introGapMs = 24 * 60 * 60_000;
 export const clickDeadlineMs = 2_500;
@@ -15,9 +15,10 @@ export const homeText = {
   offline: "Your hub is paired, but it is not connected right now.",
   connected: "Your hub is connected.",
   visibleReplies: "Allow Hedge to post visible replies in threads you react to or mention @Hedge in.",
+  links: `<${siteLink("slack/", "home")}|How the Hedge app works> · <${siteLink("", "home")}|What is Hedge?>`,
 };
 export const introText = {
-  unpaired: "Hedge is not set up for you yet. Open the Home tab of the Hedge app to see how to pair your hub.",
+  unpaired: `Hedge is not set up for you yet. Open the Home tab of the Hedge app, or <${siteLink("slack/", "intro")}|see how to pair your hub>.`,
   offline: "Your Hedge hub is not connected, so it did not get this mention. Check that your hub is running.",
 };
 
@@ -68,7 +69,9 @@ export function createHome({ signingSecret, allow, allowVisibleReplies, store, s
     }
   };
 
-  const viewFor = async (person: Person) => {
+  const viewFor = async (person: Person) => [...(await statusFor(person)), section(homeText.links)];
+
+  const statusFor = async (person: Person) => {
     if (!isAllowed(allow, person)) return [section(homeText.notEnabled)];
     const settings = await store.answered(store.settingsOf(person));
     if (settings.paired) permit(person, settings);

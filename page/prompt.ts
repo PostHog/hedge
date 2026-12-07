@@ -29,3 +29,9 @@ export function promptHtml(text: string, before: string[] = []) {
     })
     .join("\n");
 }
+
+export const slackPairPrompt = [
+  "Pair my Hedge hub with the shared @Hedge Slack app.",
+  "Follow the Slack pack's slack-pair skill: run `hedge slack-trigger pair` on my hub, and ask me for the six words from Slack's page on a secret card.",
+  "Then run `hedge slack-trigger check` on the hub, and tell me what it says.",
+].join("\n");

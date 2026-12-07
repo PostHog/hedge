@@ -74,8 +74,8 @@ function localTargets(path: string, html: string) {
 }
 
 describe("the site build", () => {
-  test("writes one page for the landing, one for the start route, one for the packs, one for every pack, one for the lessons, and one for every lesson", () => {
-    expect(pagesOf(files).map(([path]) => path)).toEqual(["index.html", "start/index.html", "packs/index.html", ...data.packs.map((pack) => `packs/${pack.name}/index.html`), "extend/index.html", "learn/index.html", "learn/tour/index.html"]);
+  test("writes one page for the landing, one for the start route, one for the packs, one for every pack, one for extending, one for Slack, one for the lessons, and one for every lesson", () => {
+    expect(pagesOf(files).map(([path]) => path)).toEqual(["index.html", "start/index.html", "packs/index.html", ...data.packs.map((pack) => `packs/${pack.name}/index.html`), "extend/index.html", "slack/index.html", "learn/index.html", "learn/tour/index.html"]);
     expect(data.packs.map((pack) => pack.name)).toEqual(["base", "pull-requests", "orchestration", "communication", "guards", "memory", "slack", "incident-io", "mcp-gateway", "security", "hub", "coder"]);
   });
 
@@ -585,7 +585,7 @@ describe("the site build", () => {
       const nav = parsePage(page(path, site), `${siteOrigin}/${path}`).document.querySelector('header nav[aria-label="Site"]')!;
       return [linksOf(path, nav), [...nav.querySelectorAll('[aria-current="page"]')].map(readText)];
     };
-    const marked: Record<string, string[]> = { "extend/index.html": ["Extend"], "packs/index.html": ["Packs"], "packs/memory/index.html": ["Packs"], "start/index.html": ["Get started"], "learn/index.html": ["Learn"], "index.html": [] };
+    const marked: Record<string, string[]> = { "extend/index.html": ["Extend"], "packs/index.html": ["Packs"], "packs/memory/index.html": ["Packs"], "start/index.html": ["Get started"], "learn/index.html": ["Learn"], "index.html": [], "slack/index.html": [] };
     for (const [path] of pagesOf(files)) {
       const [links, current] = navOf(files, path);
       expect([path, links]).toEqual([path, [["Learn", "learn/index.html"], ["Packs", "packs/index.html"], ["Extend", "extend/index.html"], ["GitHub", `https://github.com/${data.engineRepo}`], ["Get started", "start/index.html"]]]);
@@ -634,6 +634,33 @@ describe("the site build", () => {
     const contract = flat(rendered("extend/index.html").document.querySelector(".contract")!);
     expect(contract).toContain("every file has no executable bit and is .md, .markdown, .txt, an image (.png, .gif, .webp, .jpg, .jpeg), LICENSE, NOTICE, COPYING, .gitignore, .gitattributes, or packs/<name>/pack.json.");
     expect(contract).toContain("A commands/ folder of only Markdown stays content-only.");
+  });
+
+  test("the Slack route says what the Hedge app does, and gives two paths: a pair prompt with its T3 Code link and plain steps for a person who uses Hedge, and the install page for one who does not", () => {
+    const html = page("slack/index.html");
+    const document = rendered("slack/index.html").document;
+    expect(document.querySelector("h1")!.textContent.replace(/\s+/g, " ").trim()).toBe("Hedge in Slack.");
+    expect(linksOf("slack/index.html", document.querySelector(".slack-hero .cta")!)).toEqual([["I use Hedge", "slack/index.html#pair-hub"], ["What is Hedge?", "slack/index.html#what"]]);
+    expect([...document.querySelectorAll("#marks .fact h3")].map(readText)).toEqual(["Start a thread", "Save a thread", "Private by default", "Visible replies when you want them"]);
+    const marks = readText(document.getElementById("marks")!);
+    for (const words of ["Mention @Hedge in a message, or react to a message with your trigger emoji.", "With the context library of the Memory pack on, react with your capture emoji", "only you see its replies", "Home tab of the Hedge app in Slack and turn on visible replies"]) expect([words, marks.includes(words)]).toEqual([words, true]);
+    const prompt = promptOn(html, "pair");
+    expect(prompt).toBe("Pair my Hedge hub with the shared @Hedge Slack app.\nFollow the Slack pack's slack-pair skill: run `hedge slack-trigger pair` on my hub, and ask me for the six words from Slack's page on a secret card.\nThen run `hedge slack-trigger check` on the hub, and tell me what it says.");
+    const t3 = new URL(t3LinkOn(html, "pair"));
+    expect([t3.origin + t3.pathname, t3.searchParams.get("prompt")]).toEqual(["https://app.t3.codes/new", prompt]);
+    expect(document.querySelector('#pair button[data-copy="pair-text"]')?.textContent).toBe("Copy prompt");
+    expect([...document.querySelectorAll("#pair-hub .pair-steps li")].map((step) => step.textContent.replace(/\s+/g, " ").trim())).toEqual([
+      "On your hub, run hedge slack-trigger pair.",
+      "Open the link it shows, and sign in to Slack as yourself. The link lasts 10 minutes.",
+      "The page shows six words. Paste them into the terminal.",
+      "Run hedge slack-trigger check to check the pairing.",
+    ]);
+    expect(linksOf("slack/index.html", document.querySelector("#pair-hub .band-head")!)).toEqual([["set up the Slack pack", "packs/slack/index.html"]]);
+    const said = `${readText(document.querySelector(".slack-hero .lead")!)} ${document.querySelector('meta[name="description"]')!.getAttribute("content")}`;
+    expect([said.match(/saves the Slack thread to your context library/g)?.length, /saves? a T3 Code thread/.test(said)]).toEqual([2, false]);
+    expect([readText(document.querySelector("#what h2")!), linksOf("slack/index.html", document.getElementById("what")!)]).toEqual(["What is Hedge?", [["Install Hedge", "index.html"]]]);
+    expect(html).not.toMatch(/posthog\.com\/static|i\.posthog\.com|posthog-js|utm_/);
+    expect(visibleText(html)).not.toContain("—");
   });
 
   test("no page repeats an element id", () => {

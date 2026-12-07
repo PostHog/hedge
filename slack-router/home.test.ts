@@ -13,9 +13,10 @@ const homeText = {
   offline: "Your hub is paired, but it is not connected right now.",
   connected: "Your hub is connected.",
   visibleReplies: "Allow Hedge to post visible replies in threads you react to or mention @Hedge in.",
+  links: "<https://posthog.github.io/hedge/slack/?utm_source=slack&utm_content=home|How the Hedge app works> · <https://posthog.github.io/hedge/?utm_source=slack&utm_content=home|What is Hedge?>",
 };
 const introText = {
-  unpaired: "Hedge is not set up for you yet. Open the Home tab of the Hedge app to see how to pair your hub.",
+  unpaired: "Hedge is not set up for you yet. Open the Home tab of the Hedge app, or <https://posthog.github.io/hedge/slack/?utm_source=slack&utm_content=intro|see how to pair your hub>.",
   offline: "Your Hedge hub is not connected, so it did not get this mention. Check that your hub is running.",
 };
 
@@ -46,7 +47,11 @@ async function setup(settings: Parameters<typeof startTestRouter>[0] = {}) {
 
 type Block = { text?: { text: string }; accessory?: { action_id: string; value: string } };
 const viewsOf = (one: TestRouter) => one.slackApi.callsOf("views.publish").map((call) => ({ user: call.args.user_id, view: JSON.parse(call.args.view ?? "{}") as { type: string; blocks: Block[] } }));
-const textsOf = (view: { blocks: Block[] }) => view.blocks.map((block) => block.text?.text);
+const textsOf = (view: { blocks: Block[] }) => {
+  const texts = view.blocks.map((block) => block.text?.text);
+  expect(texts.at(-1)).toBe(homeText.links);
+  return texts.slice(0, -1);
+};
 const buttonOf = (view: { blocks: Block[] }) => view.blocks.find((block) => block.accessory)?.accessory;
 
 async function slackCall(one: TestRouter, method: string, trigger: () => Promise<unknown>) {
