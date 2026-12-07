@@ -395,10 +395,10 @@ describe("visible thread replies", () => {
     const id = await marked(one, hub, appMention(person.team, person.user));
     expect(await write(hub, id, { action: "post", text: "done <!here> & @here #general shipped" })).toEqual({ ok: true });
     const { blocks, ...args } = one.slackApi.callsOf("chat.postMessage")[0]?.args ?? {};
-    expect(args).toEqual({ channel: "C0000000001", thread_ts: "1700000000.000300", reply_broadcast: "false", ...quiet, text: `done &lt;!here&gt; &amp; @here #general shipped\nSent via Hedge for <@${person.user}>` });
+    expect(args).toEqual({ channel: "C0000000001", thread_ts: "1700000000.000300", reply_broadcast: "false", ...quiet, text: `done &lt;!here&gt; &amp; @here #general shipped\nSent from <@${person.user}>'s Hedge` });
     expect(JSON.parse(blocks ?? "[]")).toEqual([
       { type: "section", expand: true, text: { type: "mrkdwn", text: "done &lt;!here&gt; &amp; @here #general shipped", verbatim: true } },
-      { type: "context", elements: [{ type: "mrkdwn", text: `Sent via Hedge for <@${person.user}>`, verbatim: true }] },
+      { type: "context", elements: [{ type: "mrkdwn", text: `Sent from <@${person.user}>'s Hedge`, verbatim: true }] },
     ]);
   });
 
@@ -423,7 +423,7 @@ describe("visible thread replies", () => {
     const id = await marked(one, hub, appMention(person.team, person.user));
     expect(await write(hub, id, { action: "post", text: "done", link: threadLink })).toEqual({ ok: true });
     for (const link of badPostLinks) expect(await write(hub, id, { action: "post", text: "done", link })).toEqual({ ok: false, code: "invalid" });
-    const footer = `Sent via Hedge for <@${person.user}> · <https://app.t3.codes/threads/env-1/thread-1|Checkout ¦ breaks>`;
+    const footer = `Sent from <@${person.user}>'s Hedge · <https://app.t3.codes/threads/env-1/thread-1|Checkout ¦ breaks>`;
     const [post, ...more] = one.slackApi.callsOf("chat.postMessage");
     expect(more).toEqual([]);
     expect(post?.args.text).toBe(`done\n${footer}`);

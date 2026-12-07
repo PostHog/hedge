@@ -141,7 +141,7 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     if (typeof thread !== "string") return thread;
     const mark = await within(signal, store.answered(store.writeMark(writer, writer.generation, id)));
     if (!mark?.visibleReplies || !live(mark)) return denied;
-    const footer = `Sent via Hedge for <@${writer.user}>${link ? ` · ${link}` : ""}`;
+    const footer = `Sent from <@${writer.user}>'s Hedge${link ? ` · ${link}` : ""}`;
     const blocks = [
       { type: "section", expand: true, text: { type: "mrkdwn", text, verbatim: true } },
       { type: "context", elements: [{ type: "mrkdwn", text: footer, verbatim: true }] },
