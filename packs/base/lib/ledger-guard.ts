@@ -5,12 +5,15 @@ import { commandsIn, shellCommand, shellTools, type Command, type Scope } from "
 export type ToolCall = { tool_name: string; tool_input: Record<string, unknown>; cwd?: string };
 
 const stateFolder = ".local/state/hedge";
+const configFolder = ".config/hedge";
+const machineFile = "machine.json";
 const ledgerFiles = new Set(["decisions.jsonl", "approved-sources.jsonl", "approved-sources.lock"]);
 const hubMirror = /^approved-sources\.[0-9a-f]{64}\.jsonl(?:\.lock)?$/;
 const isLedgerFile = (name: string) => ledgerFiles.has(name) || hubMirror.test(name);
 const modeReadsFolder = "mode-ledger";
 const modeReads = `logs/${modeReadsFolder}`;
-const statePattern = /(?:^|\/)\.local\/state\/hedge\/(?:decisions\.jsonl|approved-sources\.(?:jsonl|lock)|approved-sources\.[0-9a-f]{64}\.jsonl(?:\.lock)?|logs\/mode-ledger(?:\/.*)?)$/;
+const machinePattern = /(?:^|\/)\.config\/+hedge\/+machine\.json$/;
+const statePattern = /(?:^|\/)(?:\.local\/state\/hedge\/(?:decisions\.jsonl|approved-sources\.(?:jsonl|lock)|approved-sources\.[0-9a-f]{64}\.jsonl(?:\.lock)?|logs\/mode-ledger(?:\/.*)?)|\.config\/hedge\/machine\.json)$/;
 const readers = new Set(["cat", "head", "tail", "grep", "jq", "wc", "diff", "stat", "ls"]);
 const removers = new Set(["rm", "rmdir", "mv", "unlink", "shred"]);
 const editPathField: Record<string, string> = { Write: "file_path", Edit: "file_path", MultiEdit: "file_path", NotebookEdit: "notebook_path" };
@@ -34,7 +37,7 @@ export const unseenPatchReason = `Hedge blocked this patch: the ledger guard can
 export const uncheckedReason = (error: unknown) => `Hedge blocked this command: the ledger guard could not read it (${error instanceof Error ? error.message : String(error)}). `
   + `Stop and report this to ${machinePerson}.`;
 
-const namesLedger = (word: string) => isLedgerFile(basename(word)) || word.split("/").includes(modeReadsFolder);
+const namesLedger = (word: string) => isLedgerFile(basename(word)) || word.split("/").includes(modeReadsFolder) || machinePattern.test(word);
 const mentionsLedger = (text: string) => text.split(/[\s;&|<>'"`()=]+/).some(namesLedger);
 
 function compact(path: string): string {
@@ -82,13 +85,26 @@ function stateRoots(home: string, state: ResolveState) {
   return [...new Set([root, resolvedPath(root, state)])];
 }
 
+function configRoots(home: string, state: ResolveState) {
+  const root = join(home, configFolder);
+  return [...new Set([root, resolvedPath(root, state)])];
+}
+
 const formsOf = (path: string, state: ResolveState) => [...new Set([path, resolve(path), resolvedPath(path, state)])];
 
 function isLedgerPath(path: string, home: string, state: ResolveState): boolean {
-  return formsOf(path, state).some((form) => statePattern.test(form) || stateRoots(home, state).some((root) => isLedgerEntry(inside(root, form))));
+  return formsOf(path, state).some(
+    (form) =>
+      statePattern.test(form) ||
+      stateRoots(home, state).some((root) => isLedgerEntry(inside(root, form))) ||
+      configRoots(home, state).some((root) => inside(root, form) === machineFile),
+  );
 }
 
-const ledgerPaths = (home: string, state: ResolveState) => stateRoots(home, state).flatMap((root) => [...ledgerFiles, modeReads].map((entry) => join(root, entry)));
+const ledgerPaths = (home: string, state: ResolveState) => [
+  ...stateRoots(home, state).flatMap((root) => [...ledgerFiles, modeReads].map((entry) => join(root, entry))),
+  ...configRoots(home, state).map((root) => join(root, machineFile)),
+];
 
 function holdsLedger(path: string, home: string, state: ResolveState): boolean {
   return formsOf(path, state).some((form) => ledgerPaths(home, state).some((ledger) => ledger === form || inside(form, ledger) !== undefined));
@@ -133,9 +149,16 @@ const reads = (command: Command, shadowed: ReadonlySet<string> = emptySet) => {
 const changesFolder = new Set(["cd", "pushd", "popd"]);
 const stateWord = /(?:^|[\/=])\.local\/state(?:\/+hedge(?:\/|$)|\/*$)/;
 const namesStateFolder = (word: string, home: string) => stateWord.test(expanded(word, home));
-const stateHolder = /(?:^|[\/=])\.local\/state(?:\/+hedge(?:\/+logs)?)?(?:\/+\.?)?$/;
+const configDirWord = /(?:^|[\/=])\.config\/+hedge\/*$/;
+const stateHolder = /(?:^|[\/=])(?:\.local\/state(?:\/+hedge(?:\/+logs)?)?|\.config(?:\/+hedge)?)(?:\/+\.?)?$/;
 const insideState = (folder: string, home: string, state: ResolveState) =>
-  formsOf(folder, state).some((form) => stateWord.test(form) || stateRoots(home, state).some((root) => form === root || inside(root, form) !== undefined));
+  formsOf(folder, state).some(
+    (form) =>
+      stateWord.test(form) ||
+      configDirWord.test(form) ||
+      stateRoots(home, state).some((root) => form === root || inside(root, form) !== undefined) ||
+      configRoots(home, state).some((root) => form === root),
+  );
 const pointsIntoState = (word: string, cwd: string, home: string, state: ResolveState) =>
   overPathLimit(expanded(word, home)) || namesStateFolder(word, home) || insideState(located(word, cwd, home), home, state);
 

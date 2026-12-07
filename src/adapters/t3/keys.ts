@@ -49,8 +49,10 @@ export function reconcileKeys(current: Document, previous: Field[], wanted: Fiel
       continue;
     }
     if (field.path[0] === "providerInstances") {
-      const turnedOff = isDocument(field.value) && field.value.enabled === false && same(get(document, field.path), field.value);
+      const currentValue = get(document, field.path);
+      const turnedOff = isDocument(field.value) && field.value.enabled === false && same(currentValue, field.value);
       if (isProviderInstance(field.path) && (options.outage || turnedOff)) result.record.push(field);
+      else if (isProviderInstance(field.path) && isDocument(currentValue) && currentValue.enabled !== false) result.record.push({ ...field, value: null });
       continue;
     }
     const matches = matchesOf(field);

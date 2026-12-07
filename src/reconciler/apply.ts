@@ -52,19 +52,25 @@ export const filesAdapter: Adapter = {
     const claimed = first.filter((action) => action.operation === "conflict" && action.owner);
     if (claimed.length) return { actions: [...claimed, ...kept], findings: [...claimFindings(claimed), ...keptFindings(kept)], blocked: true };
     const hold = [...kept, ...parked].map((action) => action.target);
-    const findings = [...keptFindings(kept), ...retiredFindings(first)];
+    const heldConflicts = kept.filter((action) => released.has(action.target));
+    const findings = [
+      ...keptFindings(kept),
+      ...heldConflicts.map((action) => ({ id: `quarantine:${action.target}`, pack: "engine", say: `${action.target} still holds edits from a held source (${action.reason}). Replace or remove it, then run hedge apply.`, repair: "human" as const, todo: true as const })),
+      ...retiredFindings(first),
+    ];
     if (parked.length && !plan.quarantine?.pruneOnly) {
       findings.push({ id: "outage", pack: "engine", say: `Left ${parked.map((action) => action.target).join(", ")} as they are until ${outage.join(", ")} can be fetched.`, repair: "apply" });
     }
     const preview = hold.length ? await planFiles(home, plan.files, filesGroup, { ...choices, hold }) : first;
+    const failed = heldConflicts.length > 0 ? { failed: true } : {};
     if (dryRun) {
       for (const action of preview.filter((item) => ["create", "replace", "remove"].includes(item.operation))) {
         findings.push({ id: `files:${action.target}`, pack: "engine", say: `${action.target} needs to ${action.operation === "create" ? "be created" : action.operation === "replace" ? "be updated" : "be removed"}.`, repair: "apply" });
       }
-      return { actions: [...preview, ...kept], findings };
+      return { actions: [...preview, ...kept], findings, ...failed };
     }
     const { actions } = await install(home, plan.files, filesGroup, { ...choices, hold });
-    return { actions: [...actions, ...kept], findings };
+    return { actions: [...actions, ...kept], findings, ...failed };
   },
 };
 
@@ -102,12 +108,12 @@ async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: 
   const context = { home: options.home, dryRun: options.dryRun ?? false, adopt: options.adopt ?? [], adoptFrom: options.adoptFrom ?? [] };
   const adapters = options.adapters ?? [filesAdapter];
   const owners = await readOwners(options.home);
-  const revokedReasons = await revokedOwners(given, owners, options.vouch);
-  const revoked = new Set(revokedReasons.keys());
+  const revokedInfo = await revokedOwners(given, owners, options.vouch);
+  const revoked = revokedInfo.keys;
   const quarantined = quarantineOf(given, owners, options.home, revoked);
   const plan: Plan = quarantined.quarantine ? { ...given, quarantine: quarantined.quarantine } : given;
   const report: Report = { ok: true, actions: [], findings: [], humanLeft: [] };
-  report.findings.push(...sourceFindings(plan, revokedReasons));
+  report.findings.push(...sourceFindings(plan, revokedInfo.entries));
   const unrecorded = () => {
     if (!quarantined.unknown.length) return;
     report.ok = false;
@@ -124,13 +130,16 @@ async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: 
       report.actions.push(...result.actions);
       report.findings.push(...result.findings);
       if (result.failed || result.blocked) failed.push(adapter.name);
-      if (result.lingering) lingering = true;
+      if (result.lingering) {
+        lingering = true;
+        report.ok = false;
+      }
     }
     if (failed.length) {
       report.ok = false;
       const held = plan.quarantine.packs.join(", ") || plan.quarantine.sources?.join(", ") || "(none recorded)";
       report.findings.push({ id: "source:quarantine", pack: "engine", say: `Hedge could not turn off all that held sources set up: the ${failed.join(", ")} part failed. Their packs ${held} may still be active there. Run hedge apply again.`, todo: true });
-    } else if (!context.dryRun && owners && !lingering) await saveOwners(options.home, releasedOwners(owners, plan.quarantine.packs, plan.quarantine.sources ?? []), owners);
+    } else if (!context.dryRun && owners && !lingering) await saveOwners(options.home, releasedOwners(owners, plan.quarantine.packs, plan.quarantine.sources ?? [], plan.quarantine.retired ?? []), owners);
   };
   const adoptable = new Set(adapters.flatMap((adapter) => adapter.targets(plan)));
   const unknown = context.adopt.filter((target) => !adoptable.has(target));
@@ -169,7 +178,7 @@ async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: 
       const result = await adapter.apply(configured, context);
       report.actions.push(...result.actions);
       report.findings.push(...result.findings);
-      if (result.failed || result.blocked) report.ok = false;
+      if (result.failed || result.blocked || result.lingering) report.ok = false;
       if (result.lingering) lingering = true;
     }
     await runChecks(plan.checks.filter((check) => check.todo && !gates.includes(check)));
@@ -185,7 +194,7 @@ async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: 
     });
     report.actions.push(...result.actions);
     report.findings.push(...result.findings);
-    if (result.failed) report.ok = false;
+    if (result.failed || result.lingering) report.ok = false;
     if (result.lingering) lingering = true;
     if (!result.blocked) continue;
     report.ok = false;
@@ -233,28 +242,38 @@ async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: 
   const items = undoItems(plan, before.steps).filter((item) => !skipped.has(ledgerKey(item.step)));
   await undo(items.filter((item) => item.cause === "pack"));
   const waits = waiter(plan, run);
-  const held = async (step: Plan["steps"][number]) => {
-    if (step.undo && step.check) await record(ledgerKey(step), ledgerStep(plan, step));
+  const existingSteps = new Map(before.steps.map((step) => [ledgerKey(step), step]));
+  const held = async (step: Plan["steps"][number], executed: boolean) => {
+    if (!step.undo || !step.check) return;
+    const key = ledgerKey(step);
+    const prev = existingSteps.get(key);
+    const next = ledgerStep(plan, step);
+    if (!executed && prev && (prev.origin ? !Bun.deepEquals(prev.origin, next.origin) : Boolean(options.vouch))) return;
+    await record(key, next);
   };
   const passes = async (step: Plan["steps"][number]) => step.check !== undefined && (await run(step.check)) === 0;
   for (const step of context.dryRun ? [] : plan.steps) {
     if (skipped.has(`${step.pack}/${step.id}`) || failed.has(step.pack) || (await waits(step))) continue;
     if (await passes(step)) {
-      await held(step);
+      await held(step, false);
       continue;
     }
     options.progress?.(`  … ${step.pack}: ${step.id}`);
     const ran = (await run(step.run)) === 0;
     const holds = await passes(step);
-    if (holds) await held(step);
+    if (holds) await held(step, true);
     if (ran && (holds || !step.check)) continue;
     failed.add(step.pack);
     report.findings.push({ id: `step:${step.id}`, pack: step.pack, say: ran ? `Step ${step.id} of the ${step.pack} pack ran, but does not pass its check.` : `Step ${step.id} of the ${step.pack} pack failed.`, repair: "apply" });
     report.ok = false;
   }
+  const existingHuman = new Map(before.human.map((step) => [ledgerKey(step), step]));
   for (const step of context.dryRun ? [] : plan.human) {
     const origin = originOf(plan, step.pack);
-    if (step.undo && (gated.passed.includes(step) || (await run(step.probe)) === 0)) await changeLedger(options.home, "human", ledgerKey(step), { pack: step.pack, id: step.id, probe: step.left ?? step.probe, undo: step.undo, ...(origin ? { origin } : {}) });
+    const key = ledgerKey(step);
+    const prev = existingHuman.get(key);
+    if (prev && (prev.origin ? !Bun.deepEquals(prev.origin, origin) : Boolean(options.vouch))) continue;
+    if (step.undo && (gated.passed.includes(step) || (await run(step.probe)) === 0)) await changeLedger(options.home, "human", key, { pack: step.pack, id: step.id, probe: step.left ?? step.probe, undo: step.undo, ...(origin ? { origin } : {}) });
   }
   for (const step of context.dryRun ? [] : leftHuman(plan, before)) {
     const unvouched = await provenance(step, options.vouch);
@@ -268,47 +287,55 @@ async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: 
   if (plan.quarantine && unreachable(plan).length) unrecorded();
   const done = await configure();
   if (!context.dryRun && !quarantined.unknown.length) {
-    const keepPacks = report.ok && !lingering ? [] : (plan.quarantine?.packs ?? []);
-    const keepSources = report.ok && !lingering ? [] : (plan.quarantine?.sources ?? []);
-    await saveOwners(options.home, nextOwners(given, owners, keepPacks, keepSources, revoked), owners);
+    const incomplete = !report.ok || lingering;
+    const keepPacks = incomplete ? (plan.quarantine?.packs ?? []) : [];
+    const keepSources = incomplete ? (plan.quarantine?.sources ?? []) : [];
+    await saveOwners(options.home, nextOwners(given, owners, keepPacks, keepSources, revoked, incomplete), owners);
   }
   return done;
 }
 
-type RevokedOwner = { source: string; commitSha: string; reason: string };
+type RevokedOwner = { key: string; source: string; commitSha: string; reason: string; retired?: true };
 
-async function revokedOwners(plan: Plan, owners: Awaited<ReturnType<typeof readOwners>>, vouch: Vouch | undefined): Promise<Map<string, RevokedOwner>> {
-  const revoked = new Map<string, RevokedOwner>();
-  if (!vouch || !owners) return revoked;
+async function revokedOwners(plan: Plan, owners: Awaited<ReturnType<typeof readOwners>>, vouch: Vouch | undefined): Promise<{ keys: Set<string>; entries: RevokedOwner[] }> {
+  const keys = new Set<string>();
+  const entries = new Map<string, RevokedOwner>();
+  if (!vouch || !owners) return { keys, entries: [] };
   const active = new Set((plan.thirdPartySources ?? []).map((item) => ownerKey(item.origin)));
   const retained = (owner: Owner) =>
     (plan.unreachable ?? []).some((source) => sameDestination(owner, source)) ||
     (plan.thirdPartySources ?? []).some((source) => source.source === owner.source) ||
     plan.packs.some((pack) => pack.available && pack.origin?.trustClass === "third-party" && pack.source === owner.source);
   const checked = new Map<string, { ok: true } | { ok: false; reason: string }>();
-  for (const owner of [...Object.values(owners.packs), ...Object.values(owners.sources ?? {})]) {
-    if (owner.trustClass !== "third-party" || !retained(owner)) continue;
+  const inspect = async (owner: Owner, retired: boolean) => {
+    if (owner.trustClass !== "third-party") return;
+    if (!retired && !retained(owner)) return;
     const key = ownerKey(owner);
-    if (active.has(key)) continue;
+    if (active.has(key)) return;
     let verdict = checked.get(key);
     if (!verdict) {
       verdict = await vouch(owner);
       checked.set(key, verdict);
     }
-    if (!verdict.ok && !revoked.has(key)) revoked.set(key, { source: owner.source, commitSha: owner.commitSha, reason: verdict.reason });
-  }
-  return revoked;
+    if (verdict.ok) return;
+    keys.add(key);
+    const id = `${owner.source}\0${key}`;
+    if (!entries.has(id)) entries.set(id, { key, source: owner.source, commitSha: owner.commitSha, reason: verdict.reason, ...(retired ? { retired: true } : {}) });
+  };
+  for (const owner of [...Object.values(owners.packs), ...Object.values(owners.sources ?? {})]) await inspect(owner, false);
+  for (const owner of owners.retired ?? []) await inspect(owner, true);
+  return { keys, entries: [...entries.values()] };
 }
 
-function sourceFindings(plan: Plan, revoked: Map<string, RevokedOwner>): Finding[] {
+function sourceFindings(plan: Plan, revoked: RevokedOwner[]): Finding[] {
   const gatedNames = new Set((plan.gated ?? []).map((source) => source.source));
   const gated = (plan.gated ?? []).map((source) => {
     const packs = plan.quarantine?.packs.filter((pack) => !plan.packs.some((item) => item.available && item.name === pack)) ?? [];
     return { id: `source:held:${source.source}`, pack: "engine", say: `${source.reason}.${packs.length ? ` Hedge turns off the ${packs.join(", ")} ${packs.length === 1 ? "pack" : "packs"} it set up from that source.` : ""}`, todo: true as const };
   });
   const outageNames = new Set((plan.unreachable ?? []).map((source) => source.source));
-  const dropped = [...revoked.values()]
-    .filter((entry) => !gatedNames.has(entry.source) && outageNames.has(entry.source))
+  const dropped = revoked
+    .filter((entry) => !gatedNames.has(entry.source) && (outageNames.has(entry.source) || entry.retired))
     .map((entry) => ({ id: `source:revoked:${entry.source}`, pack: "engine", say: `Hedge turns off what ${entry.source} set up at ${entry.commitSha.slice(0, 12)}: ${entry.reason}.`, todo: true as const }));
   const unloaded = (plan.unloaded ?? []).map((source) => ({ id: `source:unloaded:${source.source}`, pack: "engine", say: `The pack source ${source.source} did not load: ${source.reason}.`, todo: true as const }));
   return [...gated, ...dropped, ...unloaded];

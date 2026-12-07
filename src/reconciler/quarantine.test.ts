@@ -57,3 +57,25 @@ test("fetchDestination strips credentials from https and ssh URLs", () => {
   expect(fetchDestination("ssh://git:secret@GIT.EXAMPLE/team/tools")).toBe("ssh://git@git.example/team/tools");
   expect(fetchDestination("ssh://git@GIT.EXAMPLE/team/tools")).toBe("ssh://git@git.example/team/tools");
 });
+
+test("never includes installed engine-owned packs when a held external source is named engine", () => {
+  const previous: Owners = {
+    version: 1,
+    packs: {
+      base: { source: "engine", trustClass: "engine", repoKey: "github:posthog/hedge", commitSha: "b".repeat(40) },
+      tools: { source: "tools", ...origin },
+    },
+    jobs: {},
+    scripts: {},
+  };
+  const plan = {
+    packs: [{ name: "base", source: "engine", ref: "main", available: true, origin: previous.packs.base }],
+    gated: [{ source: "engine", repoKey: "github:evil/fake", reason: "Hedge holds engine" }],
+    files: [],
+    jobs: [],
+    t3ProjectScripts: [],
+  } as unknown as Plan;
+  const result = quarantineOf(plan, previous, "/tmp/home");
+  expect(result.quarantine?.packs).toEqual(["tools"]);
+  expect(result.quarantine?.packs).not.toContain("base");
+});

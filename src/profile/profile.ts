@@ -292,6 +292,7 @@ function checkProfile(file: Record<string, unknown>, path: string): ProfileFile 
   }
   for (const source of file.sources as SourceRef[]) {
     if (!sourceName.test(source.name)) fail(`source name ${JSON.stringify(source.name)} must be lowercase words joined by dashes`);
+    if (source.name === "engine") fail('source name "engine" is reserved for Hedge itself');
     if (source.repo.startsWith("-") || source.ref.startsWith("-")) fail(`source ${source.name}: repo and ref must not start with -`);
   }
   if (!isRecord(file.settings) || !Object.values(file.settings).every((value) => ["string", "number", "boolean"].includes(typeof value) || isEntryList(value))) fail("settings must map keys to text, numbers, true and false, or lists of entries with text fields");

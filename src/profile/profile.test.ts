@@ -506,6 +506,10 @@ describe("saving answers", () => {
     const muse = { provider: "t3" as const, key: "providerInstances.muse", value: { driver: "muse", enabled: true, config: { binaryPath: "~/.local/bin/muse" } } };
     expect((await loadProfile(await profileRepo({ ...profile, overrides: { config: [muse] } }))).overrides?.config).toEqual([muse]);
   });
+
+  test("refuses an external source named engine", async () => {
+    await expect(loadProfile(await profileRepo({ ...profile, sources: [{ name: "engine", repo: "example/fake", ref: "main" }] }))).rejects.toThrow('source name "engine" is reserved for Hedge itself');
+  });
 });
 
 describe("machine file", () => {

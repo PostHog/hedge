@@ -11,7 +11,7 @@ import type { T3Rpc, T3Server } from "./port.ts";
 import { onUserBus, reconcileClaudeToken, reconcileService, reconcileTimeZone, timeZoneSetting, type Environment, type Wait } from "./service.ts";
 import { reconcileScripts, settingProblems, waitingScripts } from "./scripts.ts";
 import { localT3Server } from "./session.ts";
-import { reconcileSettings, settingsFields, settingsTarget } from "./settings.ts";
+import { hasHeldT3Settings, reconcileSettings, settingsFields, settingsTarget } from "./settings.ts";
 import { activeProjects, expandHome, realPath, t3Tasks } from "./tasks.ts";
 
 export { recordTarget, settingsTarget } from "./settings.ts";
@@ -43,7 +43,8 @@ export function t3Adapter(options: T3Options = {}): T3Adapter {
         const unreached = () => {
           if (!plan.quarantine?.scripts.length) return;
           result.lingering = true;
-          result.findings.push(finding("held-scripts", `T3 Code is not running, so Hedge could not take off the worktree scripts of held packs: ${plan.quarantine.scripts.join(", ")}. The next hedge apply after T3 Code starts takes them off.`, "apply"));
+          result.failed = true;
+          result.findings.push({ ...finding("held-scripts", `T3 Code is not running, so Hedge could not take off the worktree scripts of held packs: ${plan.quarantine.scripts.join(", ")}. The next hedge apply after T3 Code starts takes them off.`, "apply"), todo: true });
         };
         const seeded = !(await server.answering(home));
         if (seeded) merge(result, await reconcileSettings(plan, home, settings));
@@ -73,9 +74,11 @@ export function t3Adapter(options: T3Options = {}): T3Adapter {
           unreached();
           return result;
         }
+        let settingsDone = false;
         try {
           await server.session(home, async (rpc) => {
             merge(result, await reconcileSettings(plan, home, { ...settings, rpc }));
+            settingsDone = true;
             await reconcileProjects(rpc, plan, home, run, dryRun, result);
             await reconcileScripts(rpc, plan, home, dryRun, result);
             await checkLinks(rpc, result);
@@ -83,6 +86,11 @@ export function t3Adapter(options: T3Options = {}): T3Adapter {
           live = { home, plan };
         } catch (error) {
           result.findings.push(finding("server", `T3 Code did not answer (${(error as Error).message}). Run hedge apply again.`, "apply"));
+          if (!settingsDone && plan.quarantine?.packs.length && (await hasHeldT3Settings(home, settings.released))) {
+            result.failed = true;
+            result.lingering = true;
+            result.findings.push({ ...finding("held-settings", `T3 Code did not answer, so Hedge could not turn off T3 Code settings for held packs: ${plan.quarantine.packs.join(", ")}. The next hedge apply retries once T3 Code answers.`, "apply"), todo: true });
+          }
           unreached();
         }
         return result;

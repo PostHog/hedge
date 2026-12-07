@@ -1004,7 +1004,8 @@ describe("T3 project scripts", () => {
     for (const held of [{ ...withScripts([]), quarantine }, { ...withScripts([]), quarantine: { ...quarantine, pruneOnly: true as const } }]) {
       const result = await setup({ up: false }).adapter.apply(held, { home, dryRun: false, adopt: [] });
       expect(result.lingering).toBe(true);
-      expect(result.findings).toContainEqual({ id: "t3:held-scripts", pack: "engine", say: "T3 Code is not running, so Hedge could not take off the worktree scripts of held packs: hedge-team-prepare. The next hedge apply after T3 Code starts takes them off.", repair: "apply" });
+      expect(result.failed).toBe(true);
+      expect(result.findings).toContainEqual({ id: "t3:held-scripts", pack: "engine", say: "T3 Code is not running, so Hedge could not take off the worktree scripts of held packs: hedge-team-prepare. The next hedge apply after T3 Code starts takes them off.", repair: "apply", todo: true });
     }
     const ignoring = setup({ projects: ["/work/app"], settings: { projectSettingsOverrides: { "project-0": { defaultProjectScripts: [ours] } } }, ignorePatch: true });
     expect((await ignoring.adapter.apply({ ...withScripts([]), quarantine }, { home, dryRun: false, adopt: [] })).failed).toBe(true);
@@ -1032,6 +1033,48 @@ describe("T3 project scripts", () => {
     expect(second.ok).toBe(true);
     expect(accepting.server.state.settings.projectSettingsOverrides).toEqual({});
     expect((await readOwners(retryHome))?.packs).toEqual({});
+  });
+
+  test("retains ownership of an enabled provider instance after its workflow turns off, and retries after a T3 session failure during another source outage", async () => {
+    const home = temp.make("home-");
+    const teamOrigin = { source: "team", trustClass: "third-party" as const, repoKey: "github:example/team", commitSha: "a".repeat(40) };
+    const muse = { driver: "muse", enabled: true, config: { binaryPath: "/usr/local/bin/muse" } };
+    const live = setup({ settings: {} });
+    const withMuse: Plan = {
+      ...plan("darwin", [{ provider: "t3", key: "providerInstances.muse", value: muse, pack: "team" }]),
+      packs: [{ name: "base", source: "engine", ref: "main", available: true }, { name: "team", source: "team", ref: teamOrigin.commitSha, available: true, origin: teamOrigin }],
+    };
+    expect((await apply(withMuse, { home, adapters: [live.adapter] })).ok).toBe(true);
+    expect((live.server.state.settings.providerInstances as Record<string, { enabled: boolean }>).muse?.enabled).toBe(true);
+
+    const workflowOff: Plan = { ...withMuse, config: [] };
+    expect((await apply(workflowOff, { home, adapters: [live.adapter] })).ok).toBe(true);
+    expect((live.server.state.settings.providerInstances as Record<string, { enabled: boolean }>).muse?.enabled).toBe(true);
+
+    const flaky = t3Adapter({
+      server: {
+        answering: async () => true,
+        session: async () => {
+          throw new Error("socket closed");
+        },
+      },
+      run: async () => ({ code: 0, stdout: "" }),
+      wait: async () => {},
+    });
+    const held: Plan = { ...plan("darwin", []), gated: [{ source: "team", repoKey: teamOrigin.repoKey, reason: "revoked" }] };
+    const dropped = await apply(held, { home, adapters: [flaky] });
+    expect(dropped.ok).toBe(false);
+    expect((await readOwners(home))?.packs.team).toMatchObject({ commitSha: teamOrigin.commitSha });
+
+    const recovered = setup({ settings: structuredClone(live.server.state.settings) });
+    const duringOutage: Plan = {
+      ...held,
+      packs: [...held.packs, { name: "other", source: "", ref: "", available: false, reason: "not found; unreachable sources: other" }],
+      unreachable: [{ source: "other", repoKey: "github:example/other", destination: "github:example/other" }],
+    };
+    expect((await apply(duringOutage, { home, adapters: [recovered.adapter] })).ok).toBe(true);
+    expect((recovered.server.state.settings.providerInstances as Record<string, { enabled: boolean }>).muse?.enabled).toBe(false);
+    expect((await readOwners(home))?.packs.team).toBeUndefined();
   });
 
   test("waits while T3 Code is not running, and doctor names the missing script without writing", async () => {

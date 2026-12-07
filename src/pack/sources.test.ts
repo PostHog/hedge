@@ -283,13 +283,16 @@ describe("fetchSource", () => {
     expect([offline1.packs[0]?.manifest.summary, offline1.stale]).toEqual(["Team rules v1.", undefined]);
 
     const offline2 = await fetchSource({ name: "team", repo, ref: sha2 }, cache);
-    if ("error" in offline2) throw new Error(offline2.error);
-    expect([offline2.packs[0]?.manifest.summary, offline2.stale]).toEqual(["Team rules v2.", undefined]);
+    expect("error" in offline2).toBe(true);
 
     rmSync(join(cache, "team", ".git", "refs", "hedge"), { recursive: true, force: true });
-    const preUpgrade = await fetchSource({ name: "team", repo, ref: sha2 }, cache);
+    const preUpgrade = await fetchSource({ name: "team", repo, ref: sha1 }, cache);
     if ("error" in preUpgrade) throw new Error(preUpgrade.error);
-    expect([preUpgrade.packs[0]?.manifest.summary, preUpgrade.stale]).toEqual(["Team rules v2.", undefined]);
+    expect([preUpgrade.packs[0]?.manifest.summary, preUpgrade.stale]).toEqual(["Team rules v1.", undefined]);
+
+    rmSync(join(cache, "team", ".git", "hedge-source.json"));
+    const noReceipt = await fetchSource({ name: "team", repo, ref: sha1 }, cache);
+    expect("error" in noReceipt).toBe(true);
 
     const otherRepo = await fetchSource({ name: "team", repo: join(temp.make(), "other"), ref: sha1 }, cache);
     expect(otherRepo).toMatchObject({ error: expect.stringContaining(`could not fetch ${sha1}`) });

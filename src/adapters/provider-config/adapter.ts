@@ -68,7 +68,9 @@ async function reconcileFiles(plan: Plan, home: string, dryRun: boolean, adopt: 
   const released = quarantinedPack(plan);
   for (const target of configTargets) {
     const old = previous[target.path] ?? [];
-    const hasHeld = old.some((field) => released(field.pack));
+    const heldFields = old.filter((field) => released(field.pack)).map((field) => field.path.join("."));
+    const hasHeld = heldFields.length > 0;
+    const heldNote = hasHeld ? ` Held entries (${heldFields.join(", ")}) may still be active there.` : "";
     const keepOld = () => void (old.length && (next[target.path] = old));
     const before = await optional(inside(home, target.path));
     const link = await linkOnPath(home, target.path);
@@ -79,13 +81,13 @@ async function reconcileFiles(plan: Plan, home: string, dryRun: boolean, adopt: 
     } catch (error) {
       keepOld();
       if (hasHeld) result.failed = true;
-      result.findings.push({ id: `kept:${target.path}`, pack: "engine", say: `Kept ${target.path} as it is: Hedge cannot read it (${(error as Error).message}). Fix the file, then run hedge apply.`, repair: "human" });
+      result.findings.push({ id: `kept:${target.path}`, pack: "engine", say: `Kept ${target.path} as it is: Hedge cannot read it (${(error as Error).message}).${heldNote} Fix the file, then run hedge apply.`, repair: "human", ...(hasHeld ? { todo: true as const } : {}) });
       continue;
     }
     if (merged.after !== undefined && link) {
       keepOld();
       if (hasHeld) result.failed = true;
-      result.findings.push({ id: `kept:${target.path}`, pack: "engine", say: `Kept ${target.path} because ${link === inside(home, target.path) ? "it is a link" : `${link} is a link`}. Hedge would ${merged.reason} there. Make it a plain file in a plain folder to let Hedge change it.` });
+      result.findings.push({ id: `kept:${target.path}`, pack: "engine", say: `Kept ${target.path} because ${link === inside(home, target.path) ? "it is a link" : `${link} is a link`}. Hedge would ${merged.reason} there.${heldNote} Make it a plain file in a plain folder to let Hedge change it.`, ...(hasHeld ? { todo: true as const } : {}) });
       continue;
     }
     if (merged.record.length) next[target.path] = merged.record;

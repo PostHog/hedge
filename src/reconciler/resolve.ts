@@ -195,6 +195,10 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
   plan.jobs = plan.jobs.flatMap((job) => withProject(job, plan, settings));
   const whole = order.map((candidate) => (byOldName.has(candidate.manifest.name) ? { ...candidate, manifest: { ...candidate.manifest, instructions: undefined, guides: undefined, skills: undefined } } : candidate));
   const otherFiles = [...instructionFiles(whole, profile, plan.models, active), ...packFiles, ...guideFiles(whole, settings, plan, oldLoopValues(profile.settings, settings.map((setting) => setting.key)))];
+  if (plan.thirdPartySources?.length) {
+    const composite = compositeOwners(whole, order, settings, active);
+    if (Object.keys(composite).length) plan.packComposite = composite;
+  }
   plan.files = checkTargets([...otherFiles, ...skillFiles(whole, profile, sources, plan, new Set(otherFiles.map((item) => item.target)))]);
   plan.commands = packCommands(order, plan.dropped);
   return plan;
@@ -609,6 +613,22 @@ function renderModels(rows: ModelRow[]) {
   return ["## Model selection", "", "| Work | Model | Effort |", "| --- | --- | --- |", ...lines].join("\n");
 }
 
+const instructionTargets = [".agents/AGENTS.md", ".codex/AGENTS.md", ".claude/rules/hedge.md", ".gemini/AGENTS.md"];
+
+function compositeOwners(whole: Candidate[], order: Candidate[], settings: Array<PackSetting & { pack: string }>, active: Set<string>): Record<string, string[]> {
+  const byPack: Record<string, string[]> = {};
+  const add = (pack: string, targets: string[]) => (byPack[pack] ??= []).push(...targets);
+  const thirdPartyPacks = new Set(order.filter((candidate) => candidate.source.origin?.trustClass === "third-party").map((candidate) => candidate.manifest.name));
+  for (const { manifest } of whole) {
+    if (!thirdPartyPacks.has(manifest.name)) continue;
+    if (manifest.instructions || (manifest.workflows ?? []).some((workflow) => workflow.instructions && active.has(workflow.id))) add(manifest.name, instructionTargets);
+    for (const guide of manifest.guides ?? []) add(manifest.name, [`.agents/guides/${guide.guide}.md`]);
+  }
+  for (const setting of settings) if (thirdPartyPacks.has(setting.pack)) add(setting.pack, [".agents/guides/skill-settings.md"]);
+  for (const pack of Object.keys(byPack)) byPack[pack] = [...new Set(byPack[pack])].sort();
+  return byPack;
+}
+
 function instructionFiles(order: Candidate[], profile: Profile, models: ModelRow[], active: Set<string>): DesiredFile[] {
   const fragments = order.flatMap(({ manifest, dir }) => [
     ...(manifest.instructions ? [read(dir, manifest.instructions, manifest.name)] : []),
@@ -617,7 +637,7 @@ function instructionFiles(order: Candidate[], profile: Profile, models: ModelRow
   ]);
   if (profile.aboutMe?.trim()) fragments.push(`## About me\n\n${profile.aboutMe.trim()}\n`);
   const content = fragments.map((fragment) => fragment.trim()).join("\n\n") + "\n";
-  return [".agents/AGENTS.md", ".codex/AGENTS.md", ".claude/rules/hedge.md", ".gemini/AGENTS.md"].map((target) => ({ target, content }));
+  return instructionTargets.map((target) => ({ target, content }));
 }
 
 function guideFiles(order: Candidate[], settings: Array<PackSetting & { pack: string }>, plan: Plan, oldLoops: ReadonlyArray<readonly [string, string]>): DesiredFile[] {
