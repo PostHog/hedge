@@ -16,7 +16,7 @@ const engineRoot = join(import.meta.dir, "..");
 const artDir = join(engineRoot, "page/art");
 const videoDir = join(engineRoot, "page/video");
 
-export const needPacks: Partial<Record<Need, string>> = { hub: "hub", coder: "posthog", "posthog-org": "posthog" };
+export const needPacks: Partial<Record<Need, string>> = { hub: "hub", coder: "coder", "posthog-org": "posthog" };
 
 const needLabels: Record<Need, string> = {
   gh: "GitHub",

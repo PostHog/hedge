@@ -1,8 +1,8 @@
 # <img src="docs/hedge-logo.svg" alt="" width="30" height="30"> PostHog Hedge
 
-<img src="docs/hedge.svg" alt="Start on your Mac: Hedge and T3 Code run there, and agent threads work in their own worktrees. Grow to any Linux VM, such as AWS EC2, Hetzner, a Coder workspace, or a box at home, where agents keep working while your Mac sleeps. One always-on Linux VM can be your hub: it adds the other VMs and keeps the secrets of your packs. Every machine reads the same private profile repo on GitHub." width="760">
+<img src="docs/hedge.svg" alt="Start on your Mac: Hedge and T3 Code run there, and agent threads work in their own worktrees. Grow to multiple machines, such as a Linux VM on AWS EC2 or Hetzner, a Coder workspace, or a box at home, where agents keep working while your Mac sleeps. One always-on Linux VM can be your hub: it adds the other VMs and keeps the secrets of your packs. Every machine reads the same private profile repo on GitHub." width="760">
 
-**Start on your Mac. Grow to any Linux VM.**
+**Start on your Mac. Grow to multiple machines.**
 
 PostHog Hedge sets up your coding agents, Claude Code and Codex, with the
 rules, skills, and workflows you pick, so every thread starts the same way.
@@ -41,7 +41,7 @@ Lessons: [What Hedge is](https://posthog.github.io/hedge/learn/what-hedge-is/) Â
    and do your own sign-ins. With the Orchestration pack, type `/build` in a
    new thread and say what you want. When something breaks,
    `hedge triage` reports it.
-3. **Grow to any Linux VM** when you want agents that keep working while
+3. **Grow to multiple machines** when you want agents that keep working while
    your Mac sleeps. Any Linux VM that you reach over SSH works: AWS EC2,
    Hetzner, a Coder workspace, or a box at home. It needs x86_64 or arm64, a
    login as your own user, not root, and systemd with lingering on for that

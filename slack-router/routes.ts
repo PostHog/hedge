@@ -9,14 +9,15 @@ export type Person = { team: string; user: string };
 export type EventFrame = Extract<RouterToHub, { type: "event" }>;
 
 type Outstanding = { id: string; text: string; bytes: number; receivedAt: number };
-type Route = { generation: number; socket?: FrameSocket; disconnectedAt: number; buffer: Outstanding[] };
+type Route = { generation: number; doubts: Set<{ generation: number }>; fences: Set<{ generation: number }>; socket?: FrameSocket; disconnectedAt: number; buffer: Outstanding[] };
 
 const keyOf = ({ team, user }: Person) => JSON.stringify([team, user]);
+export const eventKey = ({ team, user }: Person, id: string) => JSON.stringify([team, user, id]);
 const bytesOf = (buffer: Outstanding[]) => buffer.reduce((sum, outstanding) => sum + outstanding.bytes, 0);
 
-export function createRoutes(now: () => number, counts: Counts) {
+export function createRoutes(now: () => number, counts: Counts, highestStoredGeneration: number) {
   const routes = new Map<string, Route>();
-  let highestGeneration = 0;
+  let highestGeneration = Math.max(now(), highestStoredGeneration + 1);
 
   const takesEvents = (route: Route) => route.socket !== undefined || now() - route.disconnectedAt < graceMs;
   const isFresh = (outstanding: Outstanding) => now() - outstanding.receivedAt < graceMs;
@@ -26,23 +27,43 @@ export function createRoutes(now: () => number, counts: Counts) {
     route.buffer = fresh;
   };
 
+  const routeOf = (person: Person) => {
+    const key = keyOf(person);
+    const route = routes.get(key) ?? { generation: 0, doubts: new Set(), fences: new Set(), disconnectedAt: Number.NEGATIVE_INFINITY, buffer: [] };
+    routes.set(key, route);
+    return route;
+  };
+
+  const isFenced = (route: Route) => [...route.fences].some((fence) => route.generation < fence.generation);
+  const detach = (route: Route) => {
+    const previous = route.socket;
+    route.socket = undefined;
+    route.disconnectedAt = now();
+    return previous;
+  };
+
+  const raise = (route: Route, generation: number) => {
+    highestGeneration = Math.max(highestGeneration, generation);
+    if (generation <= route.generation) return;
+    route.generation = generation;
+    const previous = route.socket && detach(route);
+    if (!previous) return;
+    sendFrame(previous, { type: "superseded" });
+    previous.close(1000, "superseded");
+  };
+
   return {
-    attach(person: Person, generation: number, socket: FrameSocket, greet: () => void): "attached" | "superseded" {
-      const key = keyOf(person);
-      const route = routes.get(key) ?? { generation, disconnectedAt: now(), buffer: [] };
+    attach(person: Person, generation: number, socket: FrameSocket, greet: () => void): "attached" | "superseded" | "doubted" {
+      const route = routeOf(person);
       if (generation < route.generation) return "superseded";
-      highestGeneration = Math.max(highestGeneration, generation);
+      if ([...route.doubts, ...route.fences].some((newer) => generation < newer.generation)) return "doubted";
+      raise(route, generation);
       const previous = route.socket;
-      const supersedes = generation > route.generation;
-      route.generation = generation;
       route.socket = socket;
-      routes.set(key, route);
-      if (previous && previous !== socket) {
-        if (supersedes) sendFrame(previous, { type: "superseded" });
-        previous.close(supersedes ? 1000 : 4000, supersedes ? "superseded" : "replaced");
-      }
+      if (previous && previous !== socket) previous.close(4000, "replaced");
       greet();
       dropExpired(route);
+      if (isFenced(route)) return "attached";
       for (const outstanding of route.buffer) {
         if (!isFresh(outstanding)) continue;
         socket.send(outstanding.text);
@@ -50,19 +71,38 @@ export function createRoutes(now: () => number, counts: Counts) {
       }
       return "attached";
     },
+    raise(person: Person, generation: number) {
+      raise(routeOf(person), generation);
+    },
+    fence(person: Person, generation: number) {
+      const route = routeOf(person);
+      const fence = { generation };
+      route.fences.add(fence);
+      return () => void route.fences.delete(fence);
+    },
+    isFenced: (person: Person) => isFenced(routeOf(person)),
+    doubt(person: Person, generation: number) {
+      const route = routeOf(person);
+      if (generation <= route.generation) return () => undefined;
+      const doubt = { generation };
+      route.doubts.add(doubt);
+      if (route.socket) detach(route)?.close(1011, "store");
+      return () => void route.doubts.delete(doubt);
+    },
     nextGeneration() {
       highestGeneration = Math.max(now(), highestGeneration + 1);
       return highestGeneration;
     },
     disconnect(person: Person, socket: FrameSocket) {
       const route = routes.get(keyOf(person));
-      if (route?.socket !== socket) return;
-      route.socket = undefined;
-      route.disconnectedAt = now();
+      if (route?.socket === socket) detach(route);
     },
-    deliver(user: string, frame: EventFrame) {
+    deliver(user: string, frame: EventFrame): boolean {
       const route = routes.get(keyOf({ team: frame.team, user }));
-      if (!route || !takesEvents(route)) return counts.add("dropped");
+      if (!route || !takesEvents(route)) {
+        counts.add("dropped");
+        return false;
+      }
       dropExpired(route);
       const text = JSON.stringify(frame);
       const outstanding = { id: frame.id, text, bytes: Buffer.byteLength(text), receivedAt: now() };
@@ -71,15 +111,21 @@ export function createRoutes(now: () => number, counts: Counts) {
         route.buffer.shift();
         counts.add("dropped");
       }
-      if (route.buffer.at(-1) !== outstanding) return;
+      if (route.buffer.at(-1) !== outstanding) return false;
       counts.add("routed");
-      route.socket?.send(outstanding.text);
+      if (!isFenced(route)) route.socket?.send(outstanding.text);
+      return true;
+    },
+    isActive: (person: Person, socket: FrameSocket) => routes.get(keyOf(person))?.socket === socket,
+    isConnected: (person: Person) => routes.get(keyOf(person))?.socket !== undefined,
+    takesEventsFor(person: Person) {
+      const route = routes.get(keyOf(person));
+      return route !== undefined && takesEvents(route);
     },
     ack(person: Person, socket: FrameSocket, id: string) {
       const route = routes.get(keyOf(person));
-      if (route?.socket !== socket) return false;
+      if (route?.socket !== socket || isFenced(route)) return;
       route.buffer = route.buffer.filter((outstanding) => outstanding.id !== id);
-      return true;
     },
     sweep() {
       for (const route of routes.values()) dropExpired(route);

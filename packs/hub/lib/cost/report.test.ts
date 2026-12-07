@@ -7,7 +7,7 @@ import type { ShellSnapshot } from "../../../base/lib/t3/index.ts";
 import { costSessionHook } from "../../hooks/cost-session.ts";
 import { proxyUrl } from "../cli-proxy-balance.ts";
 import { roleHome } from "../run-testing.ts";
-import type { Result } from "../coder.ts";
+import type { Result } from "../process.ts";
 import { costCommand } from "./collect.ts";
 import shellFixture from "./t3-shell.fixture.json";
 import queueFixture from "./usage-queue.fixture.json";

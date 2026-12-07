@@ -1,5 +1,5 @@
 import { isAbsolute, resolve } from "node:path";
-import type { Command, Scope } from "./shell-words.ts";
+import type { Command, Scope } from "../../base/lib/shell-words.ts";
 
 export function changedDirectory(cwd: string | undefined, args: string[]): string | undefined {
   const target = args.find((arg) => !/^-[LPe@]+$/.test(arg));

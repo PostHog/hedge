@@ -1,0 +1,420 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tempDirs } from "../../../src/testing/git.ts";
+import { hook } from "./ledger-guard.ts";
+
+const temp = tempDirs();
+afterEach(() => temp.cleanup());
+
+const refusalOf = async (input: string, provider = "claude", home = temp.make("home-")) => {
+  const result = await hook(provider, async () => input, home);
+  expect(result.code).toBe(0);
+  if (!result.stdout) return undefined;
+  const answer = JSON.parse(result.stdout) as { hookSpecificOutput: { hookEventName: string; permissionDecision: string; permissionDecisionReason: string } };
+  expect(answer.hookSpecificOutput).toMatchObject({ hookEventName: "PreToolUse", permissionDecision: "deny" });
+  return answer.hookSpecificOutput.permissionDecisionReason;
+};
+
+const call = (tool_name: string, tool_input: Record<string, unknown>, cwd = "/") => JSON.stringify({ tool_name, tool_input, cwd });
+const bash = (command: string, cwd = "/") => call("Bash", { command }, cwd);
+const patch = (...lines: string[]) => ["*** Begin Patch", ...lines, "*** End Patch"].join("\n");
+const approvals = "~/.local/state/hedge/approved-sources.jsonl";
+const decisions = "~/.local/state/hedge/decisions.jsonl";
+const someoneState = "/home/someone/.local/state/hedge";
+
+function homeWithState() {
+  const home = temp.make("home-");
+  const state = join(home, ".local/state/hedge");
+  mkdirSync(join(state, "logs/mode-ledger"), { recursive: true });
+  writeFileSync(join(state, "decisions.jsonl"), "");
+  return { home, state };
+}
+
+const blocksCommand = "only Hedge's own commands write the decision ledger, the approvals ledger, and this machine's saved mode reads";
+
+describe("the Base ledger guard on shell calls", () => {
+  test.each([
+    `echo '{"type":"approve"}' >> ${approvals}`,
+    `tee -a "$HOME/.local/state/hedge/approved-sources.jsonl" < row.json`,
+    "sed -i 1d /home/someone/.local/state/hedge/approved-sources.jsonl",
+    `cp rows.jsonl ${approvals}`,
+    "cd ~/.local/state/hedge && printf x >> approved-sources.jsonl",
+    "rm ~/.local/state/hedge/approved-sources.lock",
+    "flock ~/.local/state/hedge/approved-sources.lock sleep 600",
+    "ssh hub 'cat >> .local/state/hedge/approved-sources.jsonl' < row.json",
+    "bash -c 'cat row.json >> $(echo ~/.local/state/hedge/approved-sources.jsonl)'",
+    `echo '{"type":"mode","mode":"full"}' >> ${decisions}`,
+    `cp grants.jsonl ${decisions}`,
+    "cd ~/.local/state/hedge/proof && printf x >> ../decisions.jsonl",
+    "mv /tmp/decisions.jsonl ~/.local/state/hedge",
+    'cd ~/.local/state/hedge && cp backup.jsonl "$PWD/decisions.jsonl"',
+    "cd ~/.local/state/hedge/logs/mode-ledger && cp /tmp/full.json 001796371200000-1-0.json",
+    "env -C ~/.local/state/hedge/logs/mode-ledger cp /tmp/full.json 001796371200000-1-0.json",
+    "sudo -D ~/.local/state/hedge/logs/mode-ledger cp /tmp/full.json 001796371200000-1-0.json",
+    "sh -c 'cd ~/.local/state/hedge/logs/mode-ledger; cp /tmp/full.json 001796371200000-1-0.json'",
+    `less -o ${approvals} -`,
+    `more ${approvals}`,
+    `rg --pre ./rewrite approve ${approvals}`,
+    "rm -rf ~/.local/state/hedge",
+    "rm -rf ~/.local/state/hedge/logs",
+    "mv ~/.local/state/hedge/logs /tmp/old-logs",
+    "cd ~/.local/state/hedge && rm -rf logs",
+    "cd ~/.local/state && cd hedge; rm approved-sources.lock",
+    "pushd ~/.local/state/hedge/logs && rm -rf mode-ledger",
+    "rm -rf ~/.local/state",
+    "rm -rf ~",
+    "mv ~/.local/state/hedge ~/old-state",
+  ])("refuses a write to a ledger: %s", async (command) => {
+    expect(await refusalOf(bash(command))).toContain(blocksCommand);
+  });
+
+  test("resolves a relative or linked write target against the call's folder", async () => {
+    const { home, state } = homeWithState();
+    expect(await refusalOf(bash("printf x > 001796371200000-1-0.json", join(state, "logs/mode-ledger")), "claude", home)).toContain(blocksCommand);
+    symlinkSync(join(state, "decisions.jsonl"), join(home, "notes.txt"));
+    expect(await refusalOf(bash("printf x >> notes.txt", home), "claude", home)).toContain(blocksCommand);
+    expect(await refusalOf(bash("cp grants.jsonl notes.txt", home), "claude", home)).toContain(blocksCommand);
+  });
+
+  test.each([
+    ["exec_command", { cmd: `printf x >> ${approvals}` }],
+    ["shell", { command: ["bash", "-lc", `printf x >> ${decisions}`] }],
+    ["local_shell", { command: ["cp", "rows.jsonl", `${someoneState}/approved-sources.jsonl`] }],
+  ])("refuses a Codex %s write to a ledger", async (tool, input) => {
+    expect(await refusalOf(call(tool, input), "codex")).toContain(blocksCommand);
+  });
+
+  test.each([
+    `cat ${approvals}`,
+    `grep revoke ${approvals}`,
+    `jq -c 'select(.type == "approve")' ${approvals}`,
+    `tail -n 5 ${decisions} | jq .`,
+    "ls ~/.local/state/hedge/logs/mode-ledger",
+    "cat ~/.local/state/hedge/logs/mode-ledger/*.json",
+    "hedge source list",
+    "git status",
+    "rm -rf build node_modules",
+    "rm -rf ~/.local/state/hedge/proof",
+    "mv notes.txt ~/",
+    "mkdir -p ~/.local/state/hedge/proof",
+    "ls -R ~/.local/state/hedge",
+    "find ~/.local/state/hedge -name notes.txt",
+    "(cd ~/.local/state/hedge && ls); printf done",
+    "printf %s /tmp/project.local/state",
+    "cd ~/.local/state/hedge && ls logs",
+    "cp report.md ~/.local/state/hedge/proof/",
+    "rm -rf ~/.local/state/hedge/proof/*",
+    'd=$(mktemp -d); cd "$d" && rm -rf logs',
+    'out=/tmp/build; rm -rf "$out"; cp -R dist/. "$out"',
+    "cp -R dist/. ./site",
+    "mv -t ./old a.txt b.txt",
+    "tar -xzf bundle.tgz -C ./vendor",
+    "(cd /tmp && rm -rf logs); rm -rf build",
+    "tar -tf export.tar",
+    "tar tvf export.tar",
+    "unzip -l archive.zip",
+    "rm -- 'draft[.md'",
+    "rm -f 'notes*.jsonl'",
+    "rm -f draft[.md",
+    "mv foo.txt ~",
+    "mv -f foo.txt ~",
+    'env -C "$HOME/.local/state/hedge" cat settings.json; printf ok > notes.txt',
+    'sudo -D "$HOME/.local/state/hedge" ls; printf ok > notes.txt',
+    'env -C "$HOME/.local/state/hedge/logs/mode-ledger" ls',
+    'env -C "$HOME/.local/state/hedge" cat settings.json > notes.txt',
+    "cd ~/.local/state/hedge && ls 2>/dev/null",
+    "cd ~/.local/state/hedge && cat decisions.jsonl > /tmp/out.txt",
+    "time -f '%e' cat /tmp/foo.txt",
+    'env -C /tmp/time cat "$HOME/.local/state/hedge/decisions.jsonl"',
+    'printf ok > notes.txt; cd "$HOME/.local/state/hedge"; ls',
+    'time cat "$HOME/.local/state/hedge/approved-sources.jsonl"',
+    'time -p cat "$HOME/.local/state/hedge/approved-sources.jsonl"',
+    'for i in 1 2; do printf "%s" "$i"; done; cd "$HOME/.local/state/hedge"; ls',
+  ])("allows a read and any other command: %s", async (command) => {
+    expect(await refusalOf(bash(command), "claude", homeWithState().home)).toBeUndefined();
+  });
+
+  test.each([
+    'cp -R ./backup/. "$HOME/.local/state/hedge/"',
+    "cp -a backup/. ~/.local/state/hedge",
+    "rsync -a backup/ ~/.local/state/hedge/",
+    'find "$HOME/.local/state/hedge" -delete',
+    "find ~/.local/state -name '*' -exec rm {} +",
+    "tar -xf backup.tar -C ~/.local/state/hedge",
+    "unzip -o backup.zip -d ~/.local/state/hedge",
+    'mv --target-directory=./old "$HOME/.local/state/hedge"',
+    "tar -xf backup.tar -C~/.local/state/hedge/logs",
+    "mv -t ./old ~/.local/state/hedge/logs",
+    "mv -t./old ~/.local/state/hedge/logs",
+    "mv --target-directory ./old ~/.local/state/hedge",
+    "mv --target-directory=./old ~/.local",
+    '/usr/bin/time -o "$HOME/.local/state/hedge/approved-sources.jsonl" true',
+    "time --output=$HOME/.local/state/hedge/decisions.jsonl true",
+    "mv -t./old ~/.local",
+    "mv -vt ./old ~/.local",
+    "mv -ft ./old ~/.local",
+    "mv --t=./old ~/.local",
+    "mv -- ~/.local -dest",
+    'env -C "$HOME/.local/state/hedge/logs/mode-ledger" /usr/bin/time -o "$HOME/.local/state/hedge/decisions.jsonl" ls',
+    'env -C "$HOME/.local/state/hedge/logs/mode-ledger" /usr/bin/time -o 0017.json ls',
+    'env -C "$HOME/.local/state/hedge/logs/mode-ledger" nohup ls',
+    'for i in 1 2; do rm x; cd "$HOME/.local/state/hedge"; done',
+    'ls() { rm -rf logs; }; cd "$HOME/.local/state/hedge"; ls',
+    'function cat { rm -rf logs; }; cd "$HOME/.local/state/hedge"; cat',
+    "cd ~/.local/state/./hedge && rm -rf logs",
+  ])("refuses any command but a read that names the state folder or its logs: %s", async (command) => {
+    expect(await refusalOf(bash(command))).toContain(blocksCommand);
+  });
+
+  test.each([
+    'env -C "$HOME/.local/state/hedge" sh -c "rm -rf logs"',
+    "sudo -D ~/.local/state/hedge bash -c 'rm -rf logs'",
+    "env -C ~/.local/state sh -c 'cd hedge && rm -rf logs'",
+    "cd ~/.local/state/hedge && (rm -rf logs)",
+    "cd ~/.local/state/hedge; sh -c 'rm -rf logs'",
+  ])("refuses a nested shell that inherits a folder holding a ledger: %s", async (command) => {
+    expect(await refusalOf(bash(command))).toContain(blocksCommand);
+  });
+
+  test("resolves a redirection against the shell's folder, before env -C, and a dd output through a link", async () => {
+    const { home, state } = homeWithState();
+    const reads = join(state, "logs/mode-ledger");
+    expect(await refusalOf(bash("env -C /tmp cat /tmp/row.json > 001796371200000-1-0.json", reads), "claude", home)).toContain(blocksCommand);
+    symlinkSync(join(state, "decisions.jsonl"), join(home, "notes.txt"));
+    expect(await refusalOf(bash("env -C /tmp cat /tmp/row.json > notes.txt", home), "claude", home)).toContain(blocksCommand);
+    expect(await refusalOf(bash("dd if=row.txt of=notes.txt", home), "claude", home)).toContain(blocksCommand);
+    expect(await refusalOf(bash('/usr/bin/time -o "notes.txt" ls', home), "claude", home)).toContain(blocksCommand);
+    expect(await refusalOf(bash("/usr/bin/time -aonotes.txt ls", home), "claude", home)).toContain(blocksCommand);
+    expect(await refusalOf(bash("/usr/bin/time --o notes.txt ls", home), "claude", home)).toContain(blocksCommand);
+    expect(await refusalOf(bash("/usr/bin/time --out notes.txt ls", home), "claude", home)).toContain(blocksCommand);
+  });
+
+  test("follows a link above a folder that does not exist yet", async () => {
+    const { home, state } = homeWithState();
+    symlinkSync(join(state, "logs/mode-ledger"), join(home, "read-alias"));
+    const command = "mkdir -p read-alias/new/sub; printf forged > read-alias/new/../001796371200000-1-0.json";
+    expect(await refusalOf(bash(command, home), "claude", home)).toContain(blocksCommand);
+    expect(await refusalOf(bash("cd read-alias && cat r > 0017.json", home), "claude", home)).toContain(blocksCommand);
+    expect(await refusalOf(bash("cd read-alias && cat r > '~/0017.json'", home), "claude", home)).toContain(blocksCommand);
+    expect(await refusalOf(bash("cd read-alias && cat r > '$HOME/0017.json'", home), "claude", home)).toContain(blocksCommand);
+    expect(await refusalOf(bash(`printf x > ${"./".repeat(2030)}read-alias/0017.json`, home), "claude", home)).toContain(blocksCommand);
+    const pad4200 = "./".repeat(2100);
+    expect(await refusalOf(bash(`cd ~/.local/${pad4200}state/hedge && rm -rf logs`, home), "claude", home)).toContain(blocksCommand);
+    expect(await refusalOf(bash(`cd ~/.local/${pad4200}state/hedge && truncate -s0 *.jsonl`, home), "claude", home)).toContain(blocksCommand);
+    expect(await refusalOf(call("Write", { file_path: `${home}/.local/${pad4200}state/hedge/logs/mode-ledger/0017.json`, content: "{}" }), "claude", home)).toContain("Hedge blocked this edit");
+    expect(await refusalOf(call("Write", { file_path: `${home}/.local/state/hedge/logs/mode-ledger/${pad4200}0017.json`, content: "{}" }), "claude", home)).toContain("Hedge blocked this edit");
+    expect(await refusalOf(call("apply_patch", { command: patch(`*** Add File: .local/${pad4200}state/hedge/logs/mode-ledger/0017.json`, "+{}") }, home), "codex", home)).toContain("Hedge blocked this edit");
+    expect(await refusalOf(call("Write", { file_path: `${home}/read-alias/${"x/../".repeat(1000)}0017.json`, content: "{}" }), "claude", home)).toContain("Hedge blocked this edit");
+    expect(await refusalOf(bash("env -C read-alias /usr/bin/time -o 0017.json env -C /tmp ls", home), "claude", home)).toContain(blocksCommand);
+    expect(await refusalOf(call("Write", { file_path: join(home, "read-alias/new/../001796371200000-1-0.json"), content: "{}" }), "claude", home)).toContain("Hedge blocked this edit");
+  });
+
+  test("handles a large inline shell payload with slashes quickly", async () => {
+    const payload = "https://example.com/a/b/c\n".repeat(5_000);
+    const started = performance.now();
+    expect(await refusalOf(bash(`printf '%s' '${payload}'`))).toBeUndefined();
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
+  test("handles nested parameter defaults quickly and fails closed past the expansion depth limit", async () => {
+    const nested28 = `${"${a:-".repeat(28)}x${"}".repeat(28)}`;
+    const t0 = performance.now();
+    expect(await refusalOf(bash(`printf '%s' "${nested28}"`))).toBeUndefined();
+    expect(performance.now() - t0).toBeLessThan(500);
+    const nested80 = `${"${a:-".repeat(80)}x${"}".repeat(80)}`;
+    const t1 = performance.now();
+    expect(await refusalOf(bash(`printf '%s' "${nested80}"`))).toContain("could not read it");
+    expect(performance.now() - t1).toBeLessThan(500);
+    let heredoc = "x";
+    for (let i = 0; i < 40; i++) heredoc = `$(cat <<EOF${i}\n${heredoc}\nEOF${i}\n)`;
+    expect(await refusalOf(bash(`printf '%s' "${heredoc}"`))).toContain("could not read it");
+  });
+
+  test("reads a patch line with a long run of spaces quickly", async () => {
+    const started = performance.now();
+    expect(await refusalOf(call("apply_patch", { command: patch("*** Add File: notes.md", `+${" ".repeat(200_000)}x`) }), "codex")).toBeUndefined();
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
+  test("refuses a command after a cd through a link into the state folder", async () => {
+    const { home, state } = homeWithState();
+    symlinkSync(state, join(home, "linked"));
+    expect(await refusalOf(bash("cd linked && touch notes.txt", home), "claude", home)).toContain(blocksCommand);
+  });
+
+  test("checks a command in the folder it leaves too, since its cd can fail", async () => {
+    const { home, state } = homeWithState();
+    expect(await refusalOf(bash("cd /nonexistent; rm -rf logs", state), "claude", home)).toContain(blocksCommand);
+    expect(await refusalOf(bash("pushd /nonexistent; rm -rf logs", state), "claude", home)).toContain(blocksCommand);
+    expect(await refusalOf(bash('f=$(mktemp); cd "$f"; rm -rf logs', state), "claude", home)).toContain(blocksCommand);
+    expect(await refusalOf(bash("cd build && rm -rf logs", home), "claude", home)).toBeUndefined();
+  });
+
+  test.each([
+    "find -delete",
+    "find -H . -delete",
+    "find -L -name '*.jsonl' -delete",
+    "find -D tree . -delete",
+    "touch notes.txt",
+  ])("refuses any command but a read inside the state folder: %s", async (command) => {
+    const { home, state } = homeWithState();
+    expect(await refusalOf(bash(command, state), "claude", home)).toContain(blocksCommand);
+  });
+
+  test.each(["find -L ~/.local/state/hedge -delete", "find -D tree -O3 ~/.local/state -exec rm {} +"])("refuses a find that names the state folder from another folder: %s", async (command) => {
+    const { home } = homeWithState();
+    mkdirSync(join(home, "repo"));
+    expect(await refusalOf(bash(command, join(home, "repo")), "claude", home)).toContain(blocksCommand);
+  });
+
+  test.each([
+    `apply_patch <<'EOF'\n${patch(`*** Add File: ${someoneState}/approved-sources.jsonl`, "+{}")}\nEOF`,
+    `applypatch <<'EOF'\n${patch("*** Update File: notes.md", `*** Move to: ${someoneState}/decisions.jsonl`, "@@", "-a", "+b")}\nEOF`,
+  ])("refuses a shell patch that touches a ledger: %s", async (command) => {
+    expect(await refusalOf(bash(command), "codex")).toContain("Hedge blocked this edit");
+  });
+
+  test.each(["apply_patch < change.patch", "cat change.patch | apply_patch", "applypatch"])("refuses a shell patch it cannot see: %s", async (command) => {
+    expect(await refusalOf(bash(command), "codex")).toContain("cannot see which files");
+  });
+
+  test("reads a patch target literally, without shell expansion", async () => {
+    const { home } = homeWithState();
+    expect(await refusalOf(call("apply_patch", { command: patch("*** Add File: docs/$(example).md", "+x") }, home), "codex", home)).toBeUndefined();
+    expect(await refusalOf(call("apply_patch", { command: patch("*** Add File: docs/*.md", "+x") }, home), "codex", home)).toBeUndefined();
+  });
+
+  test("allows a shell patch to any other file", async () => {
+    expect(await refusalOf(bash(`apply_patch <<'EOF'\n${patch("*** Update File: docs/ledger.md", "@@", "-old", "+approved-sources.jsonl")}\nEOF`), "codex")).toBeUndefined();
+  });
+});
+
+describe("the Base ledger guard on file edits", () => {
+  test.each([
+    ["Write", { file_path: `${someoneState}/approved-sources.jsonl`, content: "{}" }],
+    ["Edit", { file_path: `${someoneState}/decisions.jsonl`, old_string: "a", new_string: "b" }],
+    ["MultiEdit", { file_path: `${someoneState}/approved-sources.jsonl`, edits: [] }],
+    ["Write", { file_path: `${someoneState}/approved-sources.lock`, content: "" }],
+    ["Write", { file_path: `${someoneState}/logs/mode-ledger/001796371200000-1-0.json`, content: "{}" }],
+    ["NotebookEdit", { notebook_path: `${someoneState}/decisions.jsonl`, new_source: "" }],
+  ])("refuses a %s of a ledger file", async (tool, input) => {
+    expect(await refusalOf(call(tool, input))).toContain("Hedge blocked this edit");
+  });
+
+  test("refuses an edit through a link, a relative path, or a linked state folder", async () => {
+    const { home, state } = homeWithState();
+    symlinkSync(join(state, "logs/mode-ledger"), join(home, "notes"));
+    expect(await refusalOf(call("Write", { file_path: join(home, "notes/new.json"), content: "{}" }), "claude", home)).toContain("Hedge blocked this edit");
+    symlinkSync("notes/../../approved-sources.jsonl", join(home, "dangling.txt"));
+    rmSync(join(state, "approved-sources.jsonl"), { force: true });
+    expect(await refusalOf(call("Write", { file_path: join(home, "dangling.txt"), content: "{}" }), "claude", home)).toContain("Hedge blocked this edit");
+    symlinkSync(join(state, "approved-sources.jsonl"), join(home, "plain.txt"));
+    expect(await refusalOf(call("Edit", { file_path: join(home, "plain.txt"), old_string: "a", new_string: "b" }), "claude", home)).toContain("Hedge blocked this edit");
+    expect(await refusalOf(call("Write", { file_path: "decisions.jsonl", content: "{}" }, state), "claude", home)).toContain("Hedge blocked this edit");
+
+    const linked = temp.make("home-");
+    const elsewhere = temp.make("state-");
+    mkdirSync(join(linked, ".local"), { recursive: true });
+    mkdirSync(join(elsewhere, "hedge"), { recursive: true });
+    symlinkSync(elsewhere, join(linked, ".local/state"));
+    expect(await refusalOf(call("Write", { file_path: join(elsewhere, "hedge/approved-sources.jsonl"), content: "{}" }), "claude", linked)).toContain("Hedge blocked this edit");
+  });
+
+  test.each([
+    patch(`*** Add File: ${someoneState}/approved-sources.jsonl`, "+{}"),
+    patch("*** Update File: notes.md", `*** Move to: ${someoneState}/decisions.jsonl`, "@@", "-a", "+b"),
+    patch(`*** Delete File: ${someoneState}/approved-sources.lock`),
+  ])("refuses a Codex patch that touches a ledger", async (text) => {
+    expect(await refusalOf(call("apply_patch", { command: text }), "codex")).toContain("Hedge blocked this edit");
+  });
+
+  test.each([
+    patch(`  *** Add File: ${someoneState}/approved-sources.jsonl`, "+{}"),
+    patch(`\t*** Delete File: ${someoneState}/decisions.jsonl`),
+  ])("refuses a Codex patch with indented headers that touch a ledger", async (text) => {
+    expect(await refusalOf(call("apply_patch", { command: text }), "codex")).toContain("Hedge blocked this edit");
+  });
+
+  test.each([
+    patch("@@", "-a", "+b"),
+    patch("*** Update File: notes.md", "@@", "-a", "+b", `\u0085*** Rename File: ${someoneState}/decisions.jsonl`),
+    patch("*** Update File: notes.md", "@@", "-a", "+b", "*** Copy File: elsewhere"),
+  ])("refuses a Codex patch with a file line it cannot read", async (text) => {
+    expect(await refusalOf(call("apply_patch", { command: text }), "codex")).toContain("cannot see which files");
+  });
+
+  test("refuses a Codex patch whose header is indented with any white space Codex trims", async () => {
+    expect(await refusalOf(call("apply_patch", { command: patch(`\u0085*** Add File: ${someoneState}/approved-sources.jsonl`, "+{}") }), "codex")).toContain("Hedge blocked this edit");
+  });
+
+  test("allows a Codex patch to a document whose lines start with stars", async () => {
+    const text = patch("*** Update File: docs/notes.md", "@@", " ***", " *** Move to: the next section", "-old", "+*** new ***");
+    expect(await refusalOf(call("apply_patch", { command: text }), "codex")).toBeUndefined();
+  });
+
+  test("follows a link before a parent step, as the file system does", async () => {
+    const { home, state } = homeWithState();
+    symlinkSync(join(state, "logs/mode-ledger"), join(home, "notes"));
+    const climbed = `${home}/notes/../../decisions.jsonl`;
+    expect(await refusalOf(call("Write", { file_path: climbed, content: "{}" }), "claude", home)).toContain("Hedge blocked this edit");
+    expect(await refusalOf(bash("printf x >> notes/../../decisions.jsonl", home), "claude", home)).toContain(blocksCommand);
+    expect(await refusalOf(call("apply_patch", { command: patch("*** Update File: notes/../../decisions.jsonl", "@@", "-a", "+b") }, home), "codex", home)).toContain("Hedge blocked this edit");
+  });
+
+  test("refuses a Codex patch whose relative or linked target is a ledger", async () => {
+    const { home, state } = homeWithState();
+    expect(await refusalOf(call("apply_patch", { command: patch("*** Add File: 001796371200000-1-0.json", "+{}") }, join(state, "logs/mode-ledger")), "codex", home)).toContain("Hedge blocked this edit");
+    symlinkSync(join(state, "decisions.jsonl"), join(home, "notes.md"));
+    expect(await refusalOf(call("apply_patch", { command: patch("*** Update File: notes.md", "@@", "-a", "+b") }, home), "codex", home)).toContain("Hedge blocked this edit");
+    symlinkSync(join(state, "decisions.jsonl"), join(home, " lead.md"));
+    expect(await refusalOf(call("apply_patch", { command: patch("*** Add File:  lead.md", "+{}") }, home), "codex", home)).toContain("Hedge blocked this edit");
+    symlinkSync(join(state, "decisions.jsonl"), join(home, "trail.md "));
+    expect(await refusalOf(call("apply_patch", { command: patch("*** Add File: trail.md ", "+{}") }, home), "codex", home)).toContain("Hedge blocked this edit");
+    for (const name of ["a\u2028b", "a\u2029b", "\u2028"]) {
+      symlinkSync(join(state, "decisions.jsonl"), join(home, name));
+      expect(await refusalOf(call("apply_patch", { command: patch("*** Add File: ok.md", "+x", ` *** Add File: ${name}`, "+{}") }, home), "codex", home)).toContain("Hedge blocked this edit");
+    }
+  });
+
+  test("accepts Codex Environment ID immediately after Begin Patch and rejects misplaced metadata", async () => {
+    const valid = patch("*** Environment ID: env-123", "*** Add File: notes.md", "+hi");
+    expect(await refusalOf(call("apply_patch", { command: valid }, "/repo"), "codex")).toBeUndefined();
+    const writing = patch("*** Environment ID: env-123", `*** Update File: ${someoneState}/decisions.jsonl`, "@@", "-a", "+b");
+    expect(await refusalOf(call("apply_patch", { command: writing }, "/repo"), "codex")).toContain("Hedge blocked this edit");
+    const misplaced = patch("*** Add File: notes.md", "*** Environment ID: env-123", "+hi");
+    expect(await refusalOf(call("apply_patch", { command: misplaced }, "/repo"), "codex")).toContain("cannot see which files");
+  });
+
+  test.each([
+    ["Write", { file_path: "/repo/docs/approvals.md", content: "Hedge keeps approved-sources.jsonl and decisions.jsonl." }],
+    ["Write", { file_path: "/repo/tests/fixtures/approved-sources.jsonl", content: "{}" }],
+    ["Edit", { file_path: "/repo/fixtures/decisions.jsonl", old_string: "a", new_string: "b" }],
+    ["apply_patch", { command: patch("*** Update File: docs/mode-ledger/notes.md", "@@", "-old", "+approved-sources.jsonl and decisions.jsonl") }],
+    ["apply_patch", { command: patch("*** Update File: src/run.ts", "@@", "-old", "+gh auth token") }],
+    ["Read", { file_path: `${someoneState}/approved-sources.jsonl` }],
+  ])("allows a %s of any other file, even one that names a ledger", async (tool, input) => {
+    expect(await refusalOf(call(tool, input, "/repo"))).toBeUndefined();
+  });
+});
+
+describe("the Base ledger guard on input it cannot read", () => {
+  test.each(["{not json", "null", "[]", '"Bash"', JSON.stringify({ tool_input: {} })])("refuses hook input that is no tool call: %s", async (input) => {
+    expect(await refusalOf(input)).toContain("could not read this call");
+  });
+
+  test.each([
+    ["Bash", {}],
+    ["apply_patch", { input: patch("*** Add File: notes.md", "+x") }],
+    ["Write", { path: `${someoneState}/approved-sources.jsonl`, content: "{}" }],
+    ["NotebookEdit", { file_path: `${someoneState}/decisions.jsonl` }],
+  ])("refuses a %s call without the field it reads", async (tool, input) => {
+    expect(await refusalOf(call(tool, input))).toContain("could not read this call");
+  });
+
+  test("refuses a shell call it cannot parse, and says to report it", async () => {
+    const reason = await refusalOf(bash(`${"$(".repeat(400)}x${")".repeat(400)}`));
+    expect(reason).toContain("could not read it");
+    expect(reason).toContain("Stop and report");
+  });
+});

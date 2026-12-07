@@ -6,12 +6,9 @@ import { jobsAdapter } from "../../src/adapters/jobs/adapter.ts";
 import { providerConfigAdapter } from "../../src/adapters/provider-config/adapter.ts";
 import { packEnvironment } from "../../src/cli.ts";
 import { apply, check } from "../../src/reconciler/apply.ts";
-import { boxCommand } from "./lib/box-command.ts";
 import { cliProxy, codexProviderTable, proxyUrl, type ProxyMachine } from "./lib/cli-proxy.ts";
 import { clientKey, dataDir, hedgeApply, hedgeProxy, proxyMachine, proxyOnly, type Proxy } from "./lib/cli-proxy-testing.ts";
-import { Coder } from "./lib/coder.ts";
 import { proxyOn } from "./lib/machine.ts";
-import { fakeMachine } from "./lib/testing.ts";
 import type { AvailableSource, KnownMachine, MachineRole, Plan, Profile } from "../../src/pack/types.ts";
 import { tempDirs } from "../../src/testing/git.ts";
 import { devbox, engineSource, mac, resolveEngine, skillSources } from "../../src/testing/packs.ts";
@@ -28,11 +25,7 @@ beforeAll(async () => {
 
 const answers = { "hub.alias": "my-hub", "hub.coderUrl": "https://coder.example.com", "hub.boxTemplate": "linux" };
 const plan = (fields: Partial<Profile> = {}, machine: KnownMachine = devbox) => resolveEngine(sources, { settings: answers, ...fields }, machine);
-const withBoxes = (fields: Partial<Profile> = {}, machine: KnownMachine = devbox) => resolveEngine([...sources, coderTeam()], { settings: answers, ...fields, workflows: { boxes: true, ...fields.workflows }, packs: [...(fields.packs ?? ["hub"]), "posthog"] }, machine);
-function coderTeam(): AvailableSource {
-  const dir = temp.make("team-");
-  return { ref: { name: "team", repo: "example/team-packs", ref: "main" }, dir, packs: [{ dir, manifest: { schema: 1, name: "posthog", summary: "A team pack that brings Coder." } }] };
-}
+const withBoxes = (fields: Partial<Profile> = {}, machine: KnownMachine = devbox) => resolveEngine(sources, { settings: answers, ...fields, workflows: { boxes: true, ...fields.workflows }, packs: [...(fields.packs ?? ["hub"]), "coder"] }, machine);
 
 describe("without the Hub pack and the MCP gateway pack", () => {
   const pointsAtHub = /\bhub\b|tunnel|proxy|mcphub|ANTHROPIC_BASE_URL|127\.0\.0\.1|localhost/i;
@@ -75,21 +68,16 @@ describe("the Hub pack", () => {
     expect(plan({ packs: ["hub"] }).packs.find((pack) => pack.name === "hub")).toMatchObject({ available: true });
   });
 
-  test("asks setup for the hub's name, for the Coder address once a team pack brings Coder, and for the box template only while Boxes is on", () => {
+  test("asks setup for the hub's name alone without the Coder pack, also while Boxes is on", () => {
     expect(resolveEngine(sources, { packs: ["hub"] }, devbox).unanswered.map((setting) => setting.key)).toEqual(["hub.alias"]);
     expect(resolveEngine(sources, { packs: ["hub"], workflows: { boxes: true } }, devbox).unanswered.map((setting) => setting.key)).toEqual(["hub.alias"]);
-    const team = [...sources, coderTeam()];
-    expect(resolveEngine(team, { packs: ["hub", "posthog"] }, devbox).unanswered.map((setting) => setting.key)).toEqual(["hub.alias", "hub.coderUrl"]);
-    expect(resolveEngine(team, { packs: ["hub", "posthog"], workflows: { boxes: true } }, devbox).unanswered.map((setting) => setting.key)).toEqual(["hub.alias", "hub.coderUrl", "hub.boxTemplate"]);
-    expect(resolveEngine(team, { packs: ["hub", "posthog"], workflows: { boxes: true }, settings: answers }, devbox).unanswered).toEqual([]);
   });
 
-  test("keeps Boxes off by default, even when a team pack brings Coder, says why when someone turns it on, and turns it on only with Coder", () => {
+  test("keeps Boxes off by default, even with the Coder pack, says why when someone turns it on, and turns it on only with Coder", () => {
     const boxes = (result: Plan) => result.workflows.find((workflow) => workflow.pack === "hub" && workflow.id === "boxes")?.active;
-    const team = [...sources, coderTeam()];
-    expect(boxes(resolveEngine(team, { packs: ["hub", "posthog"], settings: answers }, devbox))).toBe(false);
+    expect(boxes(plan({ packs: ["hub", "coder"] }))).toBe(false);
     expect(boxes(plan({ packs: ["hub"], workflows: { boxes: true } }))).toBe(false);
-    expect(boxes(resolveEngine(team, { packs: ["hub", "posthog"], settings: answers, workflows: { boxes: true } }, devbox))).toBe(true);
+    expect(boxes(plan({ packs: ["hub", "coder"], workflows: { boxes: true } }))).toBe(true);
     const workflow = sources[0]!.packs.find((pack) => pack.manifest.name === "hub")!.manifest.workflows!.find((item) => item.id === "boxes")!;
     expect(workflow.risk).toContain("quota");
   });
@@ -97,7 +85,7 @@ describe("the Hub pack", () => {
   test("declares every value the old hub code hardcoded as a setting with no default value", async () => {
     const manifest = sources[0]!.packs.find((pack) => pack.manifest.name === "hub")!.manifest;
     const declared = Object.fromEntries((manifest.settings ?? []).map((setting) => [setting.key, setting]));
-    for (const key of ["hub.alias", "hub.coderUrl", "hub.boxTemplate", "hub.httpsHost", "hub.boxWarmCommand"]) {
+    for (const key of ["hub.alias", "hub.httpsHost", "hub.boxWarmCommand"]) {
       expect([key, key in declared, declared[key]?.default]).toEqual([key, true, undefined]);
     }
     const listed = new Set((manifest.workflows ?? []).flatMap((workflow) => workflow.settings ?? []));
@@ -120,44 +108,11 @@ describe("the Hub pack", () => {
     expect(plan({ packs: ["hub"] }, hub).jobs.filter((job) => job.pack === "hub" && job.workflow === "boxes")).toEqual([]);
   });
 
-  test("plans the devbox token grants and the Coder session check on the hub whenever a team pack brings Coder, with Boxes off too", () => {
-    const hub: KnownMachine = { schema: 1, role: "hub", os: "linux" };
-    const items = (result: Plan) => [
-      ...result.jobs.filter((job) => job.pack === "hub" && job.workflow === "devbox-tokens").map((job) => `job ${job.id}: ${job.command.join(" ")} every ${job.schedule.every} at ${job.schedule.at}`),
-      ...result.checks.filter((item) => item.pack === "hub").map((item) => `check ${item.id}: ${item.run.join(" ")}`),
-    ];
-    const team = (fields: Partial<Profile>, machine: KnownMachine) => resolveEngine([...sources, coderTeam()], { settings: answers, packs: ["hub", "posthog"], ...fields }, machine);
-    const planned = ["job devbox-grants: hedge box grants every 1d at 02:47", "check coder-session: hedge box session"];
-    expect(items(team({}, hub))).toEqual(planned);
-    expect(items(team({ workflows: { boxes: false } }, hub))).toEqual(planned);
-    expect(items(withBoxes({}, hub))).toEqual(planned);
-    expect(items(team({ workflows: { "devbox-tokens": false } }, hub))).toEqual([]);
-    expect(items(team({}, devbox))).toEqual([]);
-    expect(items(plan({ packs: ["hub"] }, hub))).toEqual([]);
-    expect(withBoxes({}, hub).jobs.find((job) => job.id === "box-nightly")?.command).toEqual(["hedge", "box", "nightly"]);
-  });
-
   test("plans the nightly secret sweep on every machine, as a machine without a hub keeps its own store", () => {
     const sweeps = (machine: KnownMachine) => plan({ packs: ["hub"] }, machine).jobs.filter((job) => job.id === "secret-sweep").map((job) => `${job.command.join(" ")} every ${job.schedule.every} at ${job.schedule.at}`);
     expect(sweeps({ schema: 1, role: "hub", os: "linux" })).toEqual(["hedge secret sweep every 1d at 02:47"]);
     expect(sweeps(devbox)).toEqual(["hedge secret sweep every 1d at 02:47"]);
     expect(sweeps(mac)).toEqual(["hedge secret sweep every 1d at 02:47"]);
-  });
-
-  test("hedge doctor on the hub names the fix when Coder rejects the hub's Coder session", async () => {
-    const hub: KnownMachine = { schema: 1, role: "hub", os: "linux" };
-    const home = temp.make("hub-session-");
-    for (const dir of [".config/hedge", ".config/coderv2"]) mkdirSync(join(home, dir), { recursive: true });
-    writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "hub", os: "linux" }));
-    writeFileSync(join(home, ".config/coderv2/session"), `${["Ab3dE6gH9k", "x".repeat(22)].join("-")}\n`);
-    const rejecting = (async () => Response.json({ message: "API key expired." }, { status: 401 })) as unknown as typeof fetch;
-    const { machine } = fakeMachine(home, { self: "my-hub", isHub: true });
-    const coder = new Coder({ home, env: {}, coderUrl: "https://coder.example.com", template: "linux", fetch: rejecting });
-    const run = async (command: string[]) => (command.join(" ").endsWith("hedge box session") ? boxCommand(["session"], { machine: () => { throw new Error("Boxes is off."); }, coder: () => coder, tokens: () => ({ here: machine, hub: "my-hub", coder }), print: machine.print, readStdin: async () => "", hooks: {} }) : 0);
-    const report = await check(resolveEngine([...sources, coderTeam()], { settings: answers, packs: ["hub", "posthog"], workflows: { "linked-hub": false } }, hub), { home, adapters: [], run });
-    const finding = report.findings.find((item) => item.id === "check:coder-session");
-    expect(report.ok).toBe(false);
-    expect(finding?.say).toContain("coder login");
   });
 
   test("plans the disk watch job only on the hub and only while Disk watch is on, and the threads' folder defaults to home", () => {

@@ -364,7 +364,7 @@
       "key": "hooks.PreToolUse",
       "value": [
         {
-          "matcher": "^(Bash|Agent|Task|AskUserQuestion|mcp__.*)$",
+          "matcher": "^(Bash|Agent|Task|AskUserQuestion|Write|Edit|MultiEdit|NotebookEdit|mcp__.*)$",
           "hooks": [
             {
               "type": "command",
@@ -444,7 +444,7 @@
       "key": "hooks.PreToolUse",
       "value": [
         {
-          "matcher": "^(Bash|exec_command|shell|shell_command|local_shell|request_user_input|mcp__.*)$",
+          "matcher": "^(Bash|exec_command|shell|shell_command|local_shell|request_user_input|apply_patch|mcp__.*)$",
           "hooks": [
             {
               "type": "command",
@@ -688,6 +688,10 @@
     {
       "path": "hooks/secret-guard.ts",
       "target": ".config/hedge/hooks/PostToolUse/secret-guard.ts"
+    },
+    {
+      "path": "hooks/ledger-guard.ts",
+      "target": ".config/hedge/hooks/PreToolUse/ledger-guard.ts"
     },
     {
       "path": "hooks/name-a-model.ts",

@@ -1058,7 +1058,7 @@ describe("hedge slack-trigger manifest, check, and launch", () => {
     expect(manifest("Nora Example").settings.socket_mode_enabled).toBe(true);
   });
 
-  test("the shared router's Slack app is a person's own app but for its name, its events over HTTP, reactions alone as user events, and user scopes that only read", async () => {
+  test("the shared router's Slack app is a person's own app but for its name, its events over HTTP, reactions alone as user events, user scopes that only read, the bot's write scopes, App Home, and interactivity", async () => {
     const child = Bun.spawn([process.execPath, join(repoRoot, "slack-router", "manifest.ts"), "https://router.example"], { stdout: "pipe", stderr: "pipe" });
     const [exit, stdout] = await Promise.all([child.exited, new Response(child.stdout).text()]);
     expect(exit).toBe(0);
@@ -1067,11 +1067,12 @@ describe("hedge slack-trigger manifest, check, and launch", () => {
     expect(scopesAsSets(JSON.parse(stdout))).toEqual(scopesAsSets({
       ...own,
       display_information: { name: "Hedge", description: "Passes your Slack reactions and mentions to your own Hedge hub." },
-      features: { bot_user: { display_name: "Hedge", always_online: false } },
-      oauth_config: { ...own.oauth_config, scopes: { ...own.oauth_config.scopes, user: ["reactions:read"] }, redirect_urls: ["https://router.example/slack/oauth/callback"] },
+      features: { bot_user: { display_name: "Hedge", always_online: false }, app_home: { home_tab_enabled: true, messages_tab_enabled: true, messages_tab_read_only_enabled: true } },
+      oauth_config: { ...own.oauth_config, scopes: { bot: ["app_mentions:read", "reactions:read", "reactions:write", "chat:write"], user: ["reactions:read"] }, redirect_urls: ["https://router.example/slack/oauth/callback"] },
       settings: {
         ...own.settings,
-        event_subscriptions: { request_url: "https://router.example/slack/events", bot_events: own.settings.event_subscriptions.bot_events, user_events: ["reaction_added"] },
+        event_subscriptions: { request_url: "https://router.example/slack/events", bot_events: [...own.settings.event_subscriptions.bot_events, "app_home_opened"], user_events: ["reaction_added"] },
+        interactivity: { is_enabled: true, request_url: "https://router.example/slack/interactions" },
         socket_mode_enabled: false,
       },
     }));

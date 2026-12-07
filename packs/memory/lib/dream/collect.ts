@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Env, Result } from "../../../hub/lib/coder.ts";
+import type { Env, Result } from "../../../hub/lib/process.ts";
 import { peersOf, quote, remoteHedge } from "../../../hub/lib/machine.ts";
 import { readSeen, unreachedPath, type Unreached } from "./analyze.ts";
 import { digestLines, memoryCheckout, parseSince, sessionKeepDays, stateDir, type Digest } from "./digest.ts";

@@ -1,0 +1,76 @@
+{
+  "schema": 1,
+  "name": "coder",
+  "settingPrefixes": [
+    "hub"
+  ],
+  "summary": "Your devboxes are Coder workspaces, and the hub keeps each one signed in to Coder.",
+  "day": "You add a Coder workspace as a node, and it still reaches Coder a month later, because the hub gave it a fresh token while you slept.",
+  "cost": "You need a Coder deployment and a template for your devboxes. The hub signs in to Coder once.",
+  "risk": "The hub makes Coder tokens with your Coder session and writes one to each devbox. A token acts as you in Coder until it expires.",
+  "skills": [
+    "skills/coder-devbox"
+  ],
+  "settings": [
+    {
+      "key": "hub.coderUrl",
+      "question": "What is the address of your Coder deployment, such as https://coder.example.com?",
+      "type": "string"
+    },
+    {
+      "key": "hub.boxTemplate",
+      "question": "Which Coder template do new boxes start from?",
+      "type": "string"
+    }
+  ],
+  "workflows": [
+    {
+      "id": "devbox-tokens",
+      "name": "Devbox Coder tokens",
+      "default": true,
+      "needs": [
+        "hub",
+        "coder"
+      ],
+      "settings": [
+        "hub.alias",
+        "hub.coderUrl"
+      ],
+      "sentence": "Each night, the hub checks its Coder session and gives each Coder devbox a fresh Coder token when the devbox's token expires within a week, so the devboxes keep reaching Coder while Boxes is off.",
+      "risk": "The hub mints Coder tokens with your Coder session and writes each one to a devbox over SSH, where only you can read it. It removes the older tokens it made for that devbox."
+    }
+  ],
+  "jobs": [
+    {
+      "id": "devbox-grants",
+      "command": [
+        "hedge",
+        "box",
+        "grants"
+      ],
+      "schedule": {
+        "every": "1d",
+        "at": "02:47"
+      },
+      "roles": [
+        "hub"
+      ],
+      "workflow": "devbox-tokens"
+    }
+  ],
+  "checks": [
+    {
+      "id": "coder-session",
+      "run": [
+        "hedge",
+        "box",
+        "session"
+      ],
+      "say": "The hub's Coder session expires soon, has expired, or Coder did not answer, so devbox tokens and boxes stop working when it runs out. Run hedge box session on the hub to see which. Most often the fix is coder login <your Coder address> on the hub.",
+      "roles": [
+        "hub"
+      ],
+      "workflow": "devbox-tokens"
+    }
+  ]
+}

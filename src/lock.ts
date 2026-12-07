@@ -18,9 +18,9 @@ function openLibc() {
  * Takes an exclusive flock on the file at path without waiting.
  * The kernel drops the lock when its process ends, so a dead holder never blocks the next run.
  */
-export function tryLock(path: string): Held | undefined {
+export function tryLock(path: string, openFlags = 0): Held | undefined {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const fd = openSync(path, constants.O_RDWR | constants.O_CREAT, 0o600);
+  const fd = openSync(path, constants.O_RDWR | constants.O_CREAT | openFlags, 0o600);
   libc ??= openLibc();
   if (libc.symbols.flock(fd, exclusive | noWait) !== 0) {
     closeSync(fd);
@@ -42,9 +42,9 @@ export function holdLock(path: string): Held {
 }
 
 /** Waits up to limitMs for the lock, asking sleep for each pause. */
-export async function waitLock(path: string, sleep: (ms: number) => Promise<void>, limitMs: number): Promise<Held | undefined> {
+export async function waitLock(path: string, sleep: (ms: number) => Promise<void>, limitMs: number, openFlags = 0): Promise<Held | undefined> {
   for (let waited = 0; ; waited += pollMs) {
-    const held = tryLock(path);
+    const held = tryLock(path, openFlags);
     if (held || waited >= limitMs) return held;
     await sleep(pollMs);
   }

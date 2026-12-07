@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { isCoderName } from "../../../src/hub/names.ts";
 import { LockBusy, lockBox, tryLockBox, userWaitMs, withBoxLock, type HeldLock, type LockOptions } from "./box-lock.ts";
 import { assertBox, boxMarkerPath, boxNameFor, claudeTokenPath, handOver, hubForward, link, linkFile, recordedEnvironment, restoreForward, startUnit, stopUnit, t3Port, unitOf, unlink, type BoxCoder } from "./links.ts";
-import type { Box } from "./coder.ts";
+import type { Box } from "../../coder/lib/coder.ts";
 import { withoutMacNodes } from "./hub-transport.ts";
 import { quote, remoteHedge, type Machine } from "./machine.ts";
 import { writePrivateFile } from "../../mcp-gateway/lib/client.ts";
