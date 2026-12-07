@@ -1172,20 +1172,15 @@ WantedBy=default.target
     }
   });
 
-  test("stops a quarantined service whose saved copy remains only while it is active, activating, or reloading, as main does", async () => {
-    const { home, unit, owner, held } = await heldService();
-    writeFileSync(join(home, ".local/state/hedge/jobs/worker.service"), "saved\n");
-    for (const state of ["refreshing", "deactivating", "maintenance"]) {
+  test("stops a quarantined service whose saved copy remains as main does: an activating unit stops, and a refreshing one gets no stop", async () => {
+    for (const [state, after] of [["activating", "inactive"], ["refreshing", "refreshing"]] as const) {
+      const { home, unit, owner, held } = await heldService();
+      writeFileSync(join(home, ".local/state/hedge/jobs/worker.service"), "saved\n");
       unit.active = state;
-      const report = await held();
-      expect(report.findings).toContainEqual(expect.objectContaining({ id: "job:worker", repair: "human", say: expect.stringContaining(`systemd reports it ${state}, a state Hedge does not stop a unit in`) }));
-      expect(unit.active).toBe(state);
-      expect(owner()).toBe("tools");
+      expect((await held()).ok).toBe(true);
+      expect(unit.active).toBe(after);
+      expect(owner()).toBeUndefined();
     }
-    unit.active = "activating";
-    expect((await held()).ok).toBe(true);
-    expect(unit.active).toBe("inactive");
-    expect(owner()).toBeUndefined();
   });
 
   test("asks the person to stop a quarantined service in any state but inactive or failed", async () => {

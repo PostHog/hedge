@@ -310,15 +310,13 @@ async function reconcileSystemd(jobs: Array<Owned<PackJob>>, scripts: Scripts, {
   const foreign = (job: { id: string; pack: string } | string) => say(job, `Left ${unitTarget(typeof job === "string" ? job : job.id)} alone: Hedge did not write it, or it changed since. Move it away, then run hedge apply.`, "human");
   const unreachable = (output: { code: number; stderr?: string }) => (unreached(result, "service"), failed(result, { id: "jobs:systemd", pack: "engine", say: `Could not reach systemd's user manager (${reason(output)}), so services were not changed. Log in to this machine in a normal session, then run hedge apply.`, repair: "human" }), done);
   const notStopped = (id: string, output: { code: number; stderr?: string }) => (output.code === 0 ? undefined : finding(id, `systemd did not stop the ${id} job (${reason(output)}), so Hedge left its unit as it is.`, "apply"));
-  const stillRuns = async (id: string, copied: boolean): Promise<Finding | "stop" | undefined> => {
+  const stillRuns = async (id: string): Promise<Finding | undefined> => {
     const shown = await systemctl("show", "--property=ActiveState", unitName(id));
     if (shown.code !== 0) return unreached(result, "service"), finding(id, `Could not reach systemd's user manager (${reason(shown)}), so Hedge cannot tell whether the ${id} job still runs, and keeps it. Log in to this machine in a normal session, then run hedge apply.`, "human");
     const state = activeState(shown.stdout);
     if (!state) return finding(id, `systemd gave no clear answer about ${unitName(id)}, so Hedge cannot tell whether the ${id} job still runs, and keeps it. Run hedge apply again.`, "apply");
     if (["inactive", "failed"].includes(state)) return undefined;
-    if (copied && running.includes(state)) return "stop";
-    const cause = copied ? `systemd reports it ${state}, a state Hedge does not stop a unit in` : "its unit file and Hedge's saved copy are gone, so Hedge cannot tell it wrote the unit that runs";
-    return finding(id, `Left ${unitName(id)} running: ${cause}. Stop it with systemctl --user stop ${unitName(id)}, then run hedge apply.`, "human");
+    return finding(id, `Left ${unitName(id)} running: its unit file and Hedge's saved copy are gone, so Hedge cannot tell it wrote the unit that runs. Stop it with systemctl --user stop ${unitName(id)}, then run hedge apply.`, "human");
   };
   const linked = Boolean(await linkOnPath(home, jobsFolder));
   const copies = linked ? [] : (await readdir(inside(home, jobsFolder)).catch(() => [] as string[])).filter((name) => name.endsWith(".service")).map((name) => name.slice(0, -".service".length));
@@ -362,11 +360,10 @@ async function reconcileSystemd(jobs: Array<Owned<PackJob>>, scripts: Scripts, {
       } else foreign(id);
     }
     else if (!dryRun) (moving.has(id) ? later : leaving).push(id);
-    else if (current !== undefined) result.findings.push(needs(id, "removed"));
+    else if (current !== undefined || copy !== undefined) result.findings.push(needs(id, "removed"));
     else {
-      const state = await stillRuns(id, copy !== undefined);
-      if (typeof state === "object") result.findings.push(state);
-      else if (state || copy !== undefined || (await read(launcherTarget(id))) !== undefined) result.findings.push(needs(id, "removed"));
+      const running = await stillRuns(id);
+      if (running || (await read(launcherTarget(id))) !== undefined) result.findings.push(running ?? needs(id, "removed"));
     }
   }
   if (dryRun) return done;
@@ -380,7 +377,7 @@ async function reconcileSystemd(jobs: Array<Owned<PackJob>>, scripts: Scripts, {
     let removed = false;
     for (const id of ids) {
       const present = (await read(unitTarget(id))) !== undefined;
-      const problem = present ? notStopped(id, await systemctl("disable", "--now", unitName(id))) : await stopFileless(id);
+      const problem = present ? notStopped(id, await systemctl("disable", "--now", unitName(id))) : await stopLoaded(id);
       if (problem) {
         unreached(result, "service");
         failed(result, problem);
@@ -397,9 +394,10 @@ async function reconcileSystemd(jobs: Array<Owned<PackJob>>, scripts: Scripts, {
     }
     return removed;
   };
-  const stopFileless = async (id: string) => {
-    const state = await stillRuns(id, (await read(copyTarget(id))) !== undefined);
-    return state === "stop" ? notStopped(id, await systemctl("stop", unitName(id))) : state;
+  const stopLoaded = async (id: string) => {
+    if ((await read(copyTarget(id))) === undefined) return stillRuns(id);
+    const shown = await systemctl("show", "--property=ActiveState", unitName(id));
+    return notStopped(id, shown.code === 0 && running.some((state) => shown.stdout.includes(`ActiveState=${state}`)) ? await systemctl("stop", unitName(id)) : shown);
   };
   const reloadNow = async () => {
     const reloaded = await systemctl("daemon-reload");
