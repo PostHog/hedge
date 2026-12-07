@@ -65,6 +65,18 @@ describe("fetchSource", () => {
     }
   });
 
+  test("fetches a source through the SSH command the machine's Git config sets when the environment holds an empty SSH command", async () => {
+    const served = await servedOnlyThroughWrapper(await packRepo("Team rules v1."), temp.make("ssh-"), "git-config");
+    try {
+      process.env.GIT_SSH_COMMAND = "";
+      const fetched = await fetchSource({ name: "team", repo: served.url, ref: "v1" }, temp.make("cache-"));
+      if ("error" in fetched) throw new Error(fetched.error);
+      expect(fetched.packs[0]?.manifest.summary).toBe("Team rules v1.");
+    } finally {
+      served.restore();
+    }
+  });
+
   test("sends every prompt of a plain ssh to an askpass that refuses when the machine sets no SSH command", async () => {
     const served = await servedOnlyThroughWrapper(await packRepo("Team rules v1."), temp.make("ssh-"), "none");
     try {

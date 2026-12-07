@@ -59,4 +59,5 @@ test("other commands keep the hook's repository", async () => {
 test("promptless git leaves the SSH command to the machine and sends every SSH prompt to an askpass that refuses", () => {
   expect(promptlessGitEnv({ GIT_SSH_COMMAND: "/tmp/coder/coder gitssh --", GIT_DIR: "/hook/.git", PATH: "/bin" })).toEqual({ PATH: "/bin", GIT_SSH_COMMAND: "/tmp/coder/coder gitssh --", GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "true", SSH_ASKPASS: "false", SSH_ASKPASS_REQUIRE: "force" });
   expect(promptlessGitEnv({ PATH: "/bin" })).not.toHaveProperty("GIT_SSH_COMMAND");
+  expect(promptlessGitEnv({ PATH: "/bin", GIT_SSH_COMMAND: "" })).not.toHaveProperty("GIT_SSH_COMMAND");
 });
