@@ -1,7 +1,8 @@
 #!/bin/sh
-socket="$HOME/Library/Containers/com.maxgoedjen.Secretive.SecretAgent/Data/socket.ssh"
+SSH_AUTH_SOCK="$HOME/Library/Containers/com.maxgoedjen.Secretive.SecretAgent/Data/socket.ssh"
+export SSH_AUTH_SOCK
 if [ "${1:-}" = ssh ]; then
   shift
-  exec ssh -o IdentityAgent="$socket" -o IdentitiesOnly=yes "$@"
+  exec ssh -o IdentityAgent=SSH_AUTH_SOCK -o IdentitiesOnly=yes "$@"
 fi
-SSH_AUTH_SOCK=$socket exec ssh-keygen "$@"
+exec ssh-keygen "$@"

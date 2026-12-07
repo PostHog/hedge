@@ -4,11 +4,13 @@
 
 ### A Secretive signer for Git on a Mac
 
-- `identity.signer` takes `secretive`. Git then fetches, pushes, and signs
-  commits with the key you made in Secretive, through its agent socket, so
-  jobs that run while the Mac is locked keep working. Save the key's public
-  key to `~/.config/hedge/signing-key.pub`, then run `hedge apply`. On Linux
-  Hedge reports a finding and changes nothing.
+- `identity.signer` takes `secretive`. On a Mac, Git then fetches, pushes,
+  and signs commits through Secretive's agent socket, so jobs that run while
+  the Mac is locked keep working. Make the key in Secretive 4.0.1 or later
+  with the protection level "Allow While Locked and Notify", save its public
+  key to `~/.config/hedge/secretive-key.pub`, then run `hedge apply`. Linux
+  machines of the same profile keep their own signer: coder in a Coder
+  workspace, ssh elsewhere.
 
 ### `hedge proof gate` prints the exact merge question
 

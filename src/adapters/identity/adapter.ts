@@ -30,12 +30,12 @@ export function identityAdapter(options: IdentityOptions = {}): Adapter {
       const result: AdapterResult = { actions: [], findings: [] };
       const skipped = await skipOtherHome("identity", "your git identity", home, options);
       if (skipped) return skipped;
-      const name = String(plan.settings[signerSetting] ?? "ssh");
+      const setting = String(plan.settings[signerSetting] ?? "ssh");
+      const name = setting === "secretive" && plan.os !== "darwin" ? (plan.machine.coder ? "coder" : "ssh") : setting;
       if (!signerNames.includes(name as SignerName)) {
         result.findings.push(finding("signer", `${signerSetting} is ${name}. Use ${signerNames.slice(0, -1).join(", ")}, or ${signerNames.at(-1)}.`, "human"));
         return result;
       }
-      if (name === "secretive" && plan.os !== "darwin") return result.findings.push(finding("signer", `${signerSetting} is secretive, which runs only on a Mac. Use ssh or coder here.`, "human")), result;
       const context: Context = { home, dryRun, run, result, host, engineRoot };
       const reconcile = async () => (await reconcileIdentity(plan, signer(name as SignerName, home, plan.os, engineRoot), context), result);
       return dryRun ? reconcile() : withLock(home, reconcile);
@@ -108,7 +108,8 @@ async function signingKey(signer: Signer, { home, dryRun, run, result, engineRoo
   }
   const text = await readState(home, signer.publicKey);
   if (signer.name === "1password" || signer.name === "secretive") {
-    if (text === undefined) return result.findings.push(finding("key", `Save the public key of your ${signer.name === "1password" ? "1Password" : "Secretive"} SSH key to ~/${signer.publicKey}, then run hedge apply.`, "human")), null;
+    const source = signer.name === "1password" ? "your 1Password SSH key" : 'a key you made in Secretive 4.0.1 or later with the protection level "Allow While Locked and Notify"';
+    if (text === undefined) return result.findings.push(finding("key", `Save the public key of ${source} to ~/${signer.publicKey}, then run hedge apply.`, "human")), null;
     const fields = keyFields(text);
     if (!fields) return result.findings.push(finding("key", `~/${signer.publicKey} must hold one SSH public key. Hedge never reads private keys.`, "human")), null;
     return { fields };

@@ -402,23 +402,24 @@ describe("the 1Password signer", () => {
 });
 
 describe("the Secretive signer", () => {
-  test("signs and fetches through the Secretive agent socket with the saved public key, on a Mac only", async () => {
+  test("fetches and signs through the Secretive agent socket on a Mac, and keeps the machine's own signer on Linux", async () => {
     const home = temp.make("home-");
     mkdirSync(join(home, ".config/hedge"), { recursive: true });
-    writeFileSync(join(home, ".config/hedge/signing-key.pub"), `${sshKey} my secretive key\n`);
-    const linux = await apply(plan("linux", { "identity.signer": "secretive" }), { home, adapters: [github(home, octo).adapter] });
-    expect(linux.findings).toContainEqual({ id: "identity:signer", pack: "engine", say: "identity.signer is secretive, which runs only on a Mac. Use ssh or coder here.", repair: "human" });
-    expect(existsSync(join(home, ".config/hedge/gitconfig"))).toBe(false);
+    writeFileSync(join(home, ".config/hedge/secretive-key.pub"), `${sshKey} my secretive key\n`);
     const gh = github(home, octo);
 
     await apply(plan("darwin", { "identity.signer": "secretive" }), { home, adapters: [gh.adapter] });
 
     const script = `${engine}/scripts/secretive-git-key.sh`;
     const config = read(home, ".config/hedge/gitconfig");
-    expect(config).toContain(`\tsigningkey = "${home}/.config/hedge/signing-key.pub"\n`);
+    expect(config).toContain(`\tsigningkey = "${home}/.config/hedge/secretive-key.pub"\n`);
     expect(config).toContain(`\tprogram = "${script}"\n`);
-    expect(config).toContain(`\tsshCommand = "'${script}' ssh -i '${home}/.config/hedge/signing-key.pub'"\n`);
+    expect(config).toContain(`\tsshCommand = "'${script}' ssh -i '${home}/.config/hedge/secretive-key.pub'"\n`);
     expect(gh.keys).toEqual({ authentication: [sshKey], signing: [sshKey] });
+
+    const linux = temp.make("home-");
+    await apply(plan("linux", { "identity.signer": "secretive" }), { home: linux, adapters: [github(linux, octo).adapter] });
+    expect(read(linux, ".config/hedge/gitconfig")).toContain(`\tsigningkey = "${linux}/.ssh/hedge_ed25519.pub"\n`);
   });
 });
 
