@@ -1,4 +1,4 @@
-import { fetchDestination, normalizeRepoKey } from "../pack/source-policy.ts";
+import { fetchDestination, fetchedAsNamed, normalizeRepoKey } from "../pack/source-policy.ts";
 import type { ProfileSource } from "../pack/types.ts";
 import { withoutRepoEnv } from "../repo-env.ts";
 
@@ -24,8 +24,7 @@ export async function readProfileSource(dir: string): Promise<ProfileSource | un
 }
 
 export function profileSourceOf(url: string, branch: string): ProfileSource {
-  const destination = /^https?:\/\/[^/]*@/i.test(url.trim()) ? undefined : fetchDestination(url);
-  return { repoKey: normalizeRepoKey(url), ...(destination ? { destination } : {}), branch };
+  return { repoKey: normalizeRepoKey(url), ...(fetchedAsNamed(url.trim()) ? { destination: fetchDestination(url) } : {}), branch };
 }
 
 export async function anchoredProfileSource(saved: ProfileSource | undefined, dir: string): Promise<ProfileSource | undefined> {

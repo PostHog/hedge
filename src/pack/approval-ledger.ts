@@ -190,7 +190,7 @@ function approvalRow(input: ApprovalInput, epoch: number, approvedAt: string): A
   const { repoKey, commitSha, auditDigest, capability, verdict, approvedBy, threadId, messageId } = input;
   const row: ApprovalRow = {
     type: "approve", repoKey, commitSha: String(commitSha).toLowerCase(), auditDigest, capability, verdict, epoch, approvedAt, approvedBy,
-    ...(threadId === undefined ? {} : { threadId }), ...(messageId === undefined ? {} : { messageId }),
+    threadId, messageId,
   };
   if (!isApprovalRow(row) || row.verdict === "block") throw new Error(`This is not a valid approval for ${String(repoKey)}: check its commit, verdict, capability, digest, approver, and card.`);
   return row;

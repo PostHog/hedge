@@ -15,10 +15,12 @@ function checkout(url: string, branch = "main") {
 }
 
 describe("the profile's trust anchor", () => {
-  test("keeps the exact fetch address, and names none for an HTTPS address with an account in it", () => {
+  test("keeps the exact fetch address, and names none for an address Git would fetch from elsewhere, such as one with an account, a fragment, or a query", () => {
     expect(profileSourceOf("https://git.example/team/p.git", "main")).toEqual({ repoKey: "https://git.example/team/p", destination: "https://git.example/team/p.git", branch: "main" });
     expect(profileSourceOf("git@github.com:Me/Profile.git", "main")).toEqual({ repoKey: "github:me/profile", destination: "github:me/profile", branch: "main" });
     expect(profileSourceOf("https://someone@git.example/team/p", "main")).toEqual({ repoKey: "https://someone@git.example/team/p", branch: "main" });
+    expect(profileSourceOf("ssh://git@git.example/team/p#x", "main")).not.toHaveProperty("destination");
+    expect(profileSourceOf("https://git.example/team/p?x=1", "main")).not.toHaveProperty("destination");
   });
 
   test("a saved record with a fetch address wins over the checkout", async () => {

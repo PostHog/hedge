@@ -1,10 +1,10 @@
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, normalize } from "node:path";
+import { join } from "node:path";
 import { withoutCredentials } from "../credentials.ts";
 import { approvalIn, knownLedger, type ApprovalRow, type HubLedgerOptions, type KnownLedger } from "./approval-ledger.ts";
 import { loadPacks } from "./manifest.ts";
-import { fetchDestination, isFullCommitSha, normalizeRepoKey, validateRemoteRepo, validateSourceDirectory } from "./source-policy.ts";
+import { fetchDestination, fetchedAsNamed, isFullCommitSha, normalizeRepoKey, validateRemoteRepo, validateSourceDirectory } from "./source-policy.ts";
 import { materializeVerifiedSource, quarantinedFetch, verifiedSourceDir, verifyMaterializedSource } from "./source-stage.ts";
 import { branchRef, cachedSource, commitOnBranch, fetchSource, loadedCommit, type Clock } from "./sources.ts";
 import type { FetchedSource, ProfileSource, SourceOrigin, SourceRef, TrustClass } from "./types.ts";
@@ -15,8 +15,6 @@ export type Vouch = (origin: SourceOrigin) => Promise<{ ok: true; dir?: string }
 
 const branchOf = (ref: string) => ref.replace(/^refs\/heads\//, "");
 const sameRepo = (first: string, second: string) => fetchDestination(first) === fetchDestination(second);
-
-const fetchedAsNamed = (repo: string) => validateRemoteRepo(repo).ok || (isAbsolute(repo) && !/\s/.test(repo) && normalize(repo) === repo);
 
 export function trustClassOf(ref: SourceRef, exempt: ExemptSources): Exclude<TrustClass, "engine"> {
   if (!fetchedAsNamed(ref.repo)) return "third-party";
