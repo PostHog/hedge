@@ -1,6 +1,6 @@
-import { expect, test } from "bun:test";
-import { threadRead, ThreadTooLong } from "./lib/thread-read.ts";
-import { recordedThread } from "./testing.ts";
+import { afterEach, describe, expect, test } from "bun:test";
+import { mcpThreads, threadRead, ThreadTooLong } from "./lib/thread-read.ts";
+import { profileAnswer, recordedThread, startThreadGateway, type Message } from "./testing.ts";
 
 const recorded = () => JSON.parse(recordedThread()) as { messages: string; pagination_info: string };
 const answer = (messages: string) => JSON.stringify({ ...recorded(), messages });
@@ -33,6 +33,12 @@ test("refuses an answer that does not say the thread ends there, such as one wit
   }
 });
 
+test("keeps the hash when Slack adds a line it does not quote as message text, such as a reaction summary", () => {
+  const summarized = recorded().messages.replace("> Message 2 line 1 about the launch plan", "> Message 2 line 1 about the launch plan\nReactions: :+1: (3)\nEdited: yes");
+
+  expect(threadRead(answer(summarized)).hash).toBe(threadRead(recordedThread()).hash);
+});
+
 test("changes the hash when a message's text, author or time stamp changes, or a reply arrives", () => {
   const base = recorded().messages;
   const changed = [
@@ -59,4 +65,47 @@ test("refuses an answer it cannot read instead of hashing it", () => {
   for (const text of ["not json", JSON.stringify({ messages: 3 }), answer("=== THREAD PARENT MESSAGE ===\n> no author or time stamp"), answer("")]) {
     expect(() => threadRead(text)).toThrow("Slack answered the thread read in a form Hedge cannot read");
   }
+});
+
+describe("the gateway's own profile read before a thread read", () => {
+  const thread: Message[] = [{ user: "U0OTHER", ts: "1700000000.000100", text: "checkout is broken" }, { user: "U0OWNER", ts: "1700000000.000200", text: "looking" }];
+  const stops: Array<() => void> = [];
+  const gateway = () => {
+    const started = startThreadGateway({ "C1:1700000000.000100": thread });
+    stops.push(started.stop);
+    return started;
+  };
+  afterEach(() => stops.splice(0).forEach((stop) => stop()));
+
+  test.each(["not json", JSON.stringify({ result: 3 }), JSON.stringify({ result: "Username: nora" }), profileAnswer("U0OWNER").replace("User ID: U0OWNER", "Username: nora\\nUser ID: U0OWNER")])("reads no thread when Slack's answer names nobody Hedge can read: %s", async (profile) => {
+    const slack = gateway();
+    slack.person.answer = profile;
+
+    await expect(mcpThreads(slack.open, "U0OWNER")("C1", "1700000000.000100")).rejects.toThrow("Slack answered the gateway's profile read in a form Hedge cannot read");
+    expect(slack.reads).toEqual([]);
+  });
+
+  test("reads no thread when the gateway opens no session that ties the read to the checked person", async () => {
+    const slack = gateway();
+    slack.person.session = false;
+
+    await expect(mcpThreads(slack.open, "U0OWNER")("C1", "1700000000.000100")).rejects.toThrow("the MCP gateway opened no session, so Hedge cannot tie the thread read to the Slack person it checks, and reads nothing with it");
+    expect(slack.tools).toEqual([]);
+  });
+
+  test("reads the thread once Slack names the paired person, in the same session", async () => {
+    const slack = gateway();
+
+    const read = await mcpThreads(slack.open, "U0OWNER")("C1", "1700000000.000100");
+
+    expect([read.latestTs, slack.reads.length, slack.tools.map(([tool]) => tool), new Set(slack.tools.map(([, session]) => session)).size]).toEqual(["1700000000.000200", 1, ["slack-slack_read_user_profile", "slack-slack_read_thread", "slack-slack_read_user_profile"], 1]);
+  });
+
+  test("keeps nothing of a thread read when the gateway reads Slack as another person after it", async () => {
+    const slack = gateway();
+    slack.person.afterRead = "U0SOMEONE";
+
+    await expect(mcpThreads(slack.open, "U0OWNER")("C1", "1700000000.000100")).rejects.toThrow("the MCP gateway reads Slack as another person than the one this hub is paired as, so Hedge reads nothing with it");
+    expect(slack.reads).toHaveLength(1);
+  });
 });

@@ -574,6 +574,28 @@ describe("the hub's connection to the router, on", () => {
     await running;
   }
 
+  test.each([
+    ["only reads", ["identify", "reactions:read"], 1],
+    ["can also post", ["reactions:read", "chat:write"], 0],
+  ])("in shadow, a claimed mark whose launch failed is retried at the minute tick only when the pairing's token %s", async (_, scopes, launches) => {
+    const { router, slack, home, saved } = await paired([{ user: person.user, ts: "100.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [person.user] }] }]);
+    await failedLaunch(home, router, slack.base);
+    await secretStore(home, "slack").write("shared", JSON.stringify({ ...saved, scopes }));
+    const checks = slack.calls.filter((call) => call.method === "reactions.get").length;
+    const log = watchedLog();
+    const minutes: Array<() => void> = [];
+    const again = onDeps(home, router, slack.base, log, { sharedSource: "shadow", every: (work, ms) => (ms === 60_000 && minutes.push(work), () => {}) } as Partial<SlackCommandDeps>);
+    const running = listen(again.deps);
+    await log.until(ready);
+    minutes[0]!();
+    if (launches) await log.until(started);
+    again.stop.abort();
+    await running;
+
+    expect([again.launched.length, slack.calls.filter((call) => call.method === "reactions.get").length > checks]).toEqual([launches, launches > 0]);
+    expect(log.lines.some((line) => line.endsWith("so this hub retries no work the shared Slack app handed it: remove the shared app from your Slack apps, then run hedge slack-trigger pair on this hub"))).toBe(!launches);
+  });
+
   test.each(["on", "shadow"])("a claimed mark whose launch failed stays this hub's: after another pairing took over, the hub restarted in %s starts it at its minute tick, and the new hub never gets it", async (mode) => {
     const { router, slack, home } = await paired([{ user: person.user, ts: "100.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [person.user] }] }]);
     await failedLaunch(home, router, slack.base);
@@ -603,7 +625,7 @@ describe("the hub's connection to the router, on", () => {
     const parent = `${base}.000100`;
     const thread: Message[] = [{ user: "U0OTHER", ts: parent, text: "the launch plan", reactions: [{ name: "brain", users: [person.user] }] }];
     const { router, slack, home } = await paired(thread);
-    const gateway = startThreadGateway({ [`C1:${parent}`]: thread });
+    const gateway = startThreadGateway({ [`C1:${parent}`]: thread }, person.user);
     stops.push(gateway.stop);
     gateway.client(home);
     const captureScript = join(home, "capture.ts");
@@ -1038,18 +1060,22 @@ describe("the hub's connection to a router that misbehaves", () => {
     expect(log.lines.filter((line) => !connectedLine(line))).toEqual(["shared Slack app: a mark's check took more than 2 minutes; connecting again"]);
   });
 
-  test("drops a router whose permissions frame Hedge cannot read", async () => {
+  test.each([
+    ["Hedge cannot read", { writes: true }, { visibleReplies: "yes" }],
+    ["with a field Hedge does not know", { writes: true }, { visibleReplies: true, postsAs: "anyone" }],
+    ["on a connection that agreed no writes", {}, { visibleReplies: true }],
+  ])("drops a router whose permissions frame comes %s", async (_, ready, permissions) => {
     const router = scripted((frame, send) => {
       challenge(frame, send);
-      if (frame.type === "proof" && router.opened() === 1) [{ type: "ready" }, { type: "permissions", permissions: { visibleReplies: "yes" } }].forEach(send);
+      if (frame.type === "proof" && router.opened() === 1) [{ type: "ready", claims: true, ...ready }, { type: "permissions", permissions }].forEach(send);
     });
-    const { deps, stop, log } = await followDeps(router.router);
+    const { deps, stop, log } = await followDeps(router.router, { claims: true, link: routerLink() });
     const following = followRouter(deps);
     await router.until(() => router.opened() === 2);
     stop.abort();
     await following;
 
-    expect(log.lines.filter((line) => !connectedLine(line))[0]).toBe("shared Slack app: the router answered out of order; connecting again");
+    expect(log.lines).toContain("shared Slack app: the router answered out of order; connecting again");
   });
 
   test("drops a router that sends ready together with its challenge, before the hub sent its proof", async () => {

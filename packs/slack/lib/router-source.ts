@@ -47,6 +47,7 @@ export function routerLink() {
   };
   return {
     write,
+    takesWrites: () => takesWrites,
     opened(sender: (frame: string) => boolean, writes: boolean) {
       [send, takesWrites] = [sender, writes];
       const tell = !writes && !toldOld;
@@ -196,7 +197,7 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
     if (frame.type === "claimed" && session.ready && frame.id === claiming?.id && frame.granted === false && frame.retryable === true) return answerClaim(new Error("the router could not record the mark's claim, so it hands the mark over again"));
     if (frame.type === "claimed" && session.ready && frame.id === claiming?.id && typeof frame.granted === "boolean") return answerClaim(frame.granted);
     if (frame.type === "written" && session.ready && isText(frame.requestId)) return deps.link?.answered(frame.requestId, writtenOf(frame));
-    if (frame.type === "permissions" && session.ready && isRecord(frame.permissions) && typeof frame.permissions.visibleReplies === "boolean") return;
+    if (frame.type === "permissions" && session.ready && !!deps.link?.takesWrites() && isPermissions(frame.permissions)) return;
     if (frame.type === "event" && session.ready) return inOrder(() => onEvent(frame), bytes);
     if (frame.type === "renewed" && session.ready) return inOrder(() => onRenewed(frame), bytes);
     drop("the router answered out of order");
@@ -230,6 +231,8 @@ function pause(deps: RouterFollow, ms: number) {
     });
   });
 }
+
+const isPermissions = (value: unknown) => isRecord(value) && Object.keys(value).length === 1 && typeof value.visibleReplies === "boolean";
 
 export async function followRouter(deps: RouterFollow): Promise<RouterEnd> {
   const signing = await crypto.subtle.importKey("pkcs8", fromBase64Url(deps.pairing.signingPrivateKey), { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);

@@ -14,7 +14,11 @@ reaction count, and a message with the trigger emoji does not: see
 
 The trigger emoji is `:t3code:` by default. Only your own Slack member ID, the
 setting `slack.userId`, counts. A message or reaction from anyone else starts
-nothing.
+nothing. A message, mention or reaction on a message that Slack shows edited
+starts nothing, also when Slack shows the edit only after the trigger read
+the thread; a capture of it still runs. A capture of a thread that another
+person's follow saved takes neither that follow's link nor the threads it sent
+the note to: it asks Slack for the link and sends the note again.
 
 ## Choose the trigger emoji
 
@@ -33,7 +37,8 @@ colon inside it is not an emoji name: the trigger does not start, and its log
 and `hedge slack-trigger check` say why. The same goes for `eyes`, which Hedge
 puts on a message when it starts a thread there, and `hourglass_flowing_sand`,
 which it shows while it saves a capture. Neither can be `slack.emoji` or
-`slack.captureEmoji`.
+`slack.captureEmoji`. With `slack.sharedSource=on`, `white_check_mark` cannot
+be either, because the shared app puts it on a saved capture.
 
 `hedge set` applies the change, and the running trigger starts again with the
 new emoji. The hub takes the change at its next `hedge update`.
@@ -399,21 +404,23 @@ mention pager. Two marks count in `on`: your reaction with your trigger emoji
 or capture emoji, and your message that mentions the shared app. A message
 with the trigger emoji in its text does not count.
 
-For each mark, the trigger checks in Slack with your own app's token that you
-made it. The shared app can only read your reactions and the messages they
+For each mark, the trigger checks in Slack, with the token of your pairing,
+that you made it. The shared app can only read your reactions and the messages they
 are on: a router that could
 post or react as you could fake your marks, so `hedge slack-trigger pair`
 refuses a shared app that can do more. `on` takes no marks from a pairing
 that Hedge saved before it checked this: remove the shared app from your
 Slack apps, then run `hedge slack-trigger pair` again.
 
-A mark of a task starts nothing when Slack shows your `:eyes:` on the
-message: the trigger puts it there when a thread starts, so the router cannot
-start an old task again. A capture shows `:hourglass_flowing_sand:` while it
+A mark of a task starts nothing when Slack shows your own `:eyes:` on the
+message, which your own app put there when it started a thread, so the router
+cannot start an old task again. The trigger checks this again right before a
+start and before each retry. The shared app's `:eyes:` holds nothing back. A capture shows `:hourglass_flowing_sand:` while it
 runs, not `:eyes:`. To start a thread from that message again, remove your
 `:eyes:` and mark it again. The hub that started it remembers the start for
 31 days, so within that time it starts nothing from the message, also after
-you removed `:eyes:`.
+you removed `:eyes:`. When a retry finds your `:eyes:` on a mark that never
+reached T3, the hub forgets the mark, so a new mark starts it.
 
 Then the trigger claims the mark from the router. The router grants the claim
 only to the hub that holds your route, and then passes that mark to no other
@@ -423,11 +430,23 @@ Slack MCP tool `slack_read_thread`. The shared app's bot sends the reactions
 and the replies only you see, and only on a mark the router handed over in the
 last 25 hours. It retries a failed start every minute for a day. It reads a
 saved thread through the MCP gateway every 10 minutes, saves it again once it
-was quiet for 30 minutes, and stops 31 days after your mark. A thread your
+was quiet for 30 minutes, and stops 31 days after your mark. The hub keeps
+the newest 1,000 marks it saved, each with the person who put it on and the
+time Slack gives it, so the router can deliver a mark again without a second
+save. When a follow stops and its last mark has no record, such as after an
+older Hedge wrote the state, the hub adds that mark with its own Slack time,
+while it holds fewer than 1,000. A mark you
+put on later saves the thread again, and a mark of another person or an
+earlier pairing holds back none of yours. Before and after each read of a capture
+or a saved thread, the trigger asks Slack, in the same gateway session, who
+the gateway reads as. When the gateway opens no
+session, or Slack names someone other than you, it keeps nothing and logs
+why. A thread your
 own app saved last does not update in `on`: the hub names it when it starts,
 and it updates again with `slack.sharedSource=off`. It goes on with these after another pairing took
 over, because the router passed those marks to no other hub. In `shadow` it
-still retries the marks it claimed in `on`; in `off` it does not.
+still retries the marks it claimed in `on`, when the pairing's token only
+reads; in `off` it does not.
 After a switch to `off`, your own app starts nothing from a message whose
 claimed start is still waiting. That lasts a day, until the trigger gives the
 start up. When T3 may have started it, the trigger then keeps the message for

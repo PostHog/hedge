@@ -71,7 +71,10 @@ export function launchOnBox(hedge: string, run: Run): Launch {
     const failed = `hedge slack-trigger launch on ${claim.box}: ${answer.failed ?? why(ran)}`;
     return answer.reachedT3 ? { failed, claim, reachedT3: true } : answer.failed === undefined ? { failed, claim, unanswered: true } : { failed, claim };
   };
-  launch.release = async (claim) => void (await run([hedge, "box", "release", claim.box]));
+  launch.release = async (claim) => {
+    const released = await run([hedge, "box", "release", claim.box]);
+    if (released.code !== 0) throw new Error(`hedge box release ${claim.box}: ${why(released)}`);
+  };
   launch.title = async ({ threadId, where }) => titleOf(where, await run([hedge, "box", "run", where, "--", "hedge", "slack-trigger", "title"], JSON.stringify({ threadId }), { timeoutMs: titleWaitMs }));
   return launch;
 }

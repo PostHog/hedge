@@ -71,10 +71,10 @@ export function everyOn(sleep: Sleep): Every {
   };
 }
 
-export async function ownerOf(deps: Pick<SlackCommandDeps, "slackUserId" | "slackEmoji">, run: Run): Promise<Owner> {
+export async function ownerOf(deps: Pick<SlackCommandDeps, "slackUserId" | "slackEmoji">, run: Run, sharedOn = false): Promise<Owner> {
   const slackUserId = deps.slackUserId();
   if (!memberId.test(slackUserId)) throw new Error(`slack.userId is ${JSON.stringify(slackUserId)}, not a Slack member ID such as U012ABCDEF. Set it with hedge set slack.userId=<your member ID>.`);
-  const emoji = emojiName(deps.slackEmoji());
+  const emoji = emojiName(deps.slackEmoji(), "slack.emoji", sharedOn);
   const name = (await run(["git", "config", "--get", "user.name"])).stdout.trim();
   if (!name) throw new Error("Git has no user.name, which names your Slack app. Run hedge apply after gh auth login, so Hedge sets your Git identity.");
   return { name, slackUserId, emoji };
@@ -83,23 +83,23 @@ export async function ownerOf(deps: Pick<SlackCommandDeps, "slackUserId" | "slac
 const reservedEmoji = new Map([
   [capturingEmoji, "shows on a message while it saves a capture"],
   [ackEmoji, "puts on a message when it starts a thread there"],
-  [capturedEmoji, "puts on a message when it saved a capture"],
 ]);
+const reservedWhileShared = new Map([[capturedEmoji, "puts on a message when it saved a capture with slack.sharedSource on"]]);
 
-function notReserved(value: string, key: string): string {
+function notReserved(value: string, key: string, sharedOn = false): string {
   const name = value.trim().replace(/^:(.*):$/, "$1");
-  const reserved = reservedEmoji.get(name);
+  const reserved = reservedEmoji.get(name) ?? (sharedOn ? reservedWhileShared.get(name) : undefined);
   if (reserved) throw new Error(`${key} is ${name}, which Hedge ${reserved}, so it can't be a mark. Pick another emoji with hedge set ${key}=<name>.`);
   return name;
 }
 
-function emojiName(value: string, key = "slack.emoji"): string {
-  const name = notReserved(value, key);
+function emojiName(value: string, key: string, sharedOn = false): string {
+  const name = notReserved(value, key, sharedOn);
   if (!emojiNamePattern.test(name)) throw new Error(`${key} is ${JSON.stringify(value)}, not a Slack emoji name such as eye or +1. Set it with hedge set ${key}=<name>.`);
   return name;
 }
 
-const captureEmojiOf = (deps: SlackCommandDeps, capturing: boolean) => (capturing ? emojiName : notReserved)(deps.slackCaptureEmoji?.() ?? "brain", "slack.captureEmoji");
+const captureEmojiOf = (deps: SlackCommandDeps, capturing: boolean, sharedOn = false) => (capturing ? emojiName : notReserved)(deps.slackCaptureEmoji?.() ?? "brain", "slack.captureEmoji", sharedOn);
 
 const roomHere = (deps: SlackCommandDeps) => startRoom(deps.home, deps.env, deps.freeBytes ?? freeBytes);
 
@@ -119,7 +119,7 @@ export function launcher(deps: SlackCommandDeps, run: Run): Launch {
   return launchHere(deps.threads, roomHere(deps));
 }
 
-export async function slackTrigger(args: string[], deps: SlackCommandDeps): Promise<number> {
+export async function slackTrigger(args: string[], deps: SlackCommandDeps & { sharedSource?: unknown }): Promise<number> {
   const [mode = "", ...rest] = args;
   const agent = mode === "pair" && rest.length === 1 && rest[0] === "--agent";
   if ((rest.length && !agent) || !["manifest", "setup", "pair", "check", "launch", "title"].includes(mode)) return deps.print(usage), 2;
@@ -127,8 +127,9 @@ export async function slackTrigger(args: string[], deps: SlackCommandDeps): Prom
   if (mode === "launch") return launchFromStdin(deps);
   if (mode === "title") return titleFromStdin(deps);
   if (mode === "pair") return pairSharedApp(deps, agent);
-  if (mode === "check") captureEmojiOf(deps, !!captureHandler(deps.env, run));
-  const owner = await ownerOf(deps, run);
+  const sharedOn = deps.sharedSource === "on";
+  if (mode === "check") captureEmojiOf(deps, !!captureHandler(deps.env, run), sharedOn);
+  const owner = await ownerOf(deps, run, sharedOn);
   if (mode === "manifest") {
     deps.print(`Create the app: ${manifestLink(owner.name)}\n\n${JSON.stringify(manifest(owner.name), null, 2)}`);
     return 0;
@@ -195,8 +196,8 @@ export async function listen(deps: SlackCommandDeps & { sharedSource: unknown })
   const ownAppTriggers = mode !== "on";
   const handler = captureHandler(deps.env, run);
   const capture = handler?.capture;
-  const captureEmoji = captureEmojiOf(deps, !!capture);
-  const owner = { ...(await ownerOf(deps, run)), ...(capture ? { captureEmoji } : {}) };
+  const captureEmoji = captureEmojiOf(deps, !!capture, mode === "on");
+  const owner = { ...(await ownerOf(deps, run, mode === "on")), ...(capture ? { captureEmoji } : {}) };
   const now = deps.now ?? Date.now;
   const log = (line: string) => deps.print(`${new Date(now()).toISOString()} ${line}`);
   const saved = await deps.secrets.read(appSecret);
