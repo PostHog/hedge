@@ -366,6 +366,77 @@ describe("a sticky status", () => {
     expect(one.slackApi.callsOf("chat.update")).toHaveLength(2);
   });
 
+  test("a status write whose 12 seconds run out once Slack has the post or the edit is reported as unknown, and the post is never sent again", async () => {
+    const { one, hub, database } = await setup();
+    const id = await marked(one, hub);
+    const post = one.slackApi.holdBot("chat.postMessage");
+    send(hub, id, status("first"));
+    await post.callArrived;
+    one.clock.advance(12_000);
+    expect(await hub.nextOf("written")).toMatchObject(statusUnknown);
+    post.release();
+    expect(await write(hub, id, status("again"))).toEqual(statusUnknown);
+    expect(one.slackApi.callsOf("chat.postMessage")).toHaveLength(1);
+    expect(await rows(database)).toMatchObject([{ state: "ambiguous" }]);
+    expect(await write(hub, id, status("second", 2))).toEqual({ ok: true });
+    one.clock.advance(5_000);
+    const update = one.slackApi.holdBot("chat.update");
+    send(hub, id, status("edit", 2));
+    await update.callArrived;
+    one.clock.advance(12_000);
+    expect(await hub.nextOf("written")).toMatchObject({ ok: false, code: "unavailable", unknown: true });
+    update.release();
+  });
+
+  test("status text with a control character other than a tab or a line break is invalid", async () => {
+    const { one, hub } = await setup();
+    const id = await marked(one, hub);
+    for (const text of ["a\u0000b", "a\u0007b", "a\u000bb", "a\u000cb", "a\u001bb", "a\u007fb"]) expect(await write(hub, id, status(text))).toEqual({ ok: false, code: "invalid" });
+    expect(slackWrites(one)).toEqual([]);
+    expect(await write(hub, id, status("a\tb\r\nc"))).toEqual({ ok: true });
+  });
+
+  test("a deleted status whose tombstone the database cannot store is unavailable and counts the failure", async () => {
+    const lines: string[] = [];
+    const { one, hub, database } = await setup({ log: (line) => void lines.push(line) });
+    const id = await marked(one, hub);
+    expect(await write(hub, id, status("hi"))).toEqual({ ok: true });
+    one.clock.advance(5_000);
+    one.slackApi.answerBot("chat.update", { ok: false, error: "message_not_found" });
+    const update = one.slackApi.holdBot("chat.update");
+    send(hub, id, status("edit"));
+    await update.callArrived;
+    await database.unsafe("CREATE TRIGGER refuse_status_update BEFORE UPDATE ON mark_status BEGIN SELECT RAISE(ABORT, 'refused'); END");
+    update.release();
+    expect(await hub.nextOf("written")).toMatchObject({ ok: false, code: "unavailable" });
+    expect(await rows(database)).toMatchObject([{ state: "live" }]);
+    one.stop();
+    expect(JSON.parse(lines.at(-1) ?? "{}").storeFailed).toBe(1);
+  });
+
+  test("a first status whose reservation the database refuses uses none of the mark's 5 posts", async () => {
+    const { one, hub, database } = await setup();
+    const id = await marked(one, hub);
+    await database.unsafe("CREATE TRIGGER refuse_status_insert BEFORE INSERT ON mark_status BEGIN SELECT RAISE(ABORT, 'refused'); END");
+    for (let n = 1; n <= 6; n += 1) expect(await write(hub, id, status("hi", n))).toEqual({ ok: false, code: "unavailable" });
+    await database.unsafe("DROP TRIGGER refuse_status_insert");
+    for (let n = 1; n <= 5; n += 1) expect(await write(hub, id, status("hi", n))).toEqual({ ok: true });
+    expect(await write(hub, id, status("hi", 6))).toEqual({ ok: false, code: "rate_limited" });
+    expect(one.slackApi.callsOf("chat.postMessage")).toHaveLength(5);
+  });
+
+  test("an edit whose claim the database fails gives its slot in the router's minute budget back", async () => {
+    const { one, hub, database } = await setup({ statusLimits: { updatesPerMinute: 1 } });
+    const id = await marked(one, hub);
+    for (const n of [1, 2]) expect(await write(hub, id, status("start", n))).toEqual({ ok: true });
+    one.clock.advance(5_000);
+    await database.unsafe("CREATE TRIGGER refuse_status_update BEFORE UPDATE ON mark_status BEGIN SELECT RAISE(ABORT, 'refused'); END");
+    expect(await write(hub, id, status("edit", 1))).toEqual({ ok: false, code: "unavailable" });
+    await database.unsafe("DROP TRIGGER refuse_status_update");
+    expect(await write(hub, id, status("edit", 2))).toEqual({ ok: true });
+    expect(one.slackApi.callsOf("chat.update")).toHaveLength(1);
+  });
+
   test("the default status limits are 30 edits, a 5 second cooldown, and 30 edits a minute for the router", () => {
     expect(statusLimits).toEqual({ editsPerStatus: 30, editCooldownMs: 5_000, updatesPerMinute: 30 });
   });
@@ -393,10 +464,10 @@ describe("the status table on its own", () => {
 
   test("a reservation is taken once, and an edit claim needs a live row under its edit cap and past its cooldown", async () => {
     const { store, advance } = await open();
-    expect(await store.reserveStatus(place)).toBe(true);
-    expect(await store.reserveStatus(place)).toBe(false);
+    expect(await store.reserveStatus(place, "token")).toBe(true);
+    expect(await store.reserveStatus(place, "token")).toBe(false);
     expect(await store.claimStatusEdit(place, 2, 5_000)).toBeUndefined();
-    await store.postedStatus(place, "1700000001.000200");
+    await store.postedStatus(place, "token", "1700000001.000200");
     expect(await store.claimStatusEdit(place, 2, 5_000)).toBeUndefined();
     advance(5_000);
     expect(await store.claimStatusEdit(place, 2, 5_000)).toBe("1700000001.000200");
@@ -413,9 +484,9 @@ describe("the status table on its own", () => {
     const { store, advance } = await open();
     const ambiguous = { ...place, statusKey: statusKey(2) };
     const deleted = { ...place, statusKey: statusKey(3) };
-    for (const one of [place, ambiguous, deleted]) await store.reserveStatus(one);
-    await store.doubtStatus(ambiguous);
-    await store.postedStatus(deleted, "1700000001.000200");
+    for (const one of [place, ambiguous, deleted]) await store.reserveStatus(one, "token");
+    await store.doubtStatus(ambiguous, "token");
+    await store.postedStatus(deleted, "token", "1700000001.000200");
     advance(hour);
     await store.deletedStatus(deleted);
     advance(26 * hour);
@@ -427,6 +498,6 @@ describe("the status table on its own", () => {
     advance(hour);
     await store.sweep();
     expect(await store.statusOf(deleted)).toBeUndefined();
-    expect(await store.reserveStatus(deleted)).toBe(true);
+    expect(await store.reserveStatus(deleted, "token")).toBe(true);
   });
 });

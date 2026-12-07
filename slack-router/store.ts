@@ -57,6 +57,7 @@ const schema = [
     status_key TEXT NOT NULL,
     status_ts TEXT,
     state TEXT NOT NULL,
+    claim_token TEXT,
     edits INTEGER NOT NULL DEFAULT 0,
     updated_at BIGINT NOT NULL,
     expires_at BIGINT NOT NULL,
@@ -238,25 +239,25 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
         SELECT state, status_ts, edits, updated_at FROM mark_status WHERE ${statusWhere(sql, place)}`;
       return row && { state: row.state, statusTs: row.status_ts, edits: Number(row.edits), updatedAt: Number(row.updated_at) };
     },
-    async reserveStatus(place: StatusPlace) {
+    async reserveStatus(place: StatusPlace, token: string) {
       const inserted = await sql`
-        INSERT INTO mark_status (team, user_id, channel, root_ts, status_key, status_ts, state, edits, updated_at, expires_at)
-        VALUES (${place.team}, ${place.user}, ${place.channel}, ${place.rootTs}, ${place.statusKey}, NULL, 'posting', 0, CAST(${now()} AS BIGINT), CAST(${now() + statusLifetimeMs} AS BIGINT))
+        INSERT INTO mark_status (team, user_id, channel, root_ts, status_key, status_ts, state, claim_token, edits, updated_at, expires_at)
+        VALUES (${place.team}, ${place.user}, ${place.channel}, ${place.rootTs}, ${place.statusKey}, NULL, 'posting', ${token}, 0, CAST(${now()} AS BIGINT), CAST(${now() + statusLifetimeMs} AS BIGINT))
         ON CONFLICT (team, user_id, channel, root_ts, status_key) DO NOTHING
         RETURNING status_key`;
       return inserted.length === 1;
     },
-    async postedStatus(place: StatusPlace, statusTs: string) {
+    async postedStatus(place: StatusPlace, token: string, statusTs: string) {
       const updated = await sql`
         UPDATE mark_status SET state = 'live', status_ts = ${statusTs}, updated_at = CAST(${now()} AS BIGINT), expires_at = CAST(${now() + statusLifetimeMs} AS BIGINT)
-        WHERE ${statusWhere(sql, place)} AND state = 'posting' RETURNING status_key`;
+        WHERE ${statusWhere(sql, place)} AND state = 'posting' AND claim_token = ${token} RETURNING status_key`;
       if (updated.length !== 1) throw new Error("the status reservation is gone");
     },
-    async unreserveStatus(place: StatusPlace) {
-      await sql`DELETE FROM mark_status WHERE ${statusWhere(sql, place)} AND state = 'posting'`;
+    async unreserveStatus(place: StatusPlace, token: string) {
+      await sql`DELETE FROM mark_status WHERE ${statusWhere(sql, place)} AND state = 'posting' AND claim_token = ${token}`;
     },
-    async doubtStatus(place: StatusPlace) {
-      await sql`UPDATE mark_status SET state = 'ambiguous', updated_at = CAST(${now()} AS BIGINT), expires_at = CAST(${now() + statusLifetimeMs} AS BIGINT) WHERE ${statusWhere(sql, place)} AND state = 'posting'`;
+    async doubtStatus(place: StatusPlace, token: string) {
+      await sql`UPDATE mark_status SET state = 'ambiguous', updated_at = CAST(${now()} AS BIGINT), expires_at = CAST(${now() + statusLifetimeMs} AS BIGINT) WHERE ${statusWhere(sql, place)} AND state = 'posting' AND claim_token = ${token}`;
     },
     async claimStatusEdit(place: StatusPlace, editsPerStatus: number, cooldownMs: number) {
       const [row] = await sql<{ status_ts: string }[]>`

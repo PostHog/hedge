@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { Counts } from "./counts.ts";
 import { eventKey, type createRoutes, type Person } from "./routes.ts";
 import type { SlackAnswer, SlackCall } from "./slack-api.ts";
@@ -41,7 +42,9 @@ type Live = (mark: WriteMark) => boolean;
 type Quota = "feedback" | "posts" | "agentReactions";
 type Used = Record<Quota, number> & { expiresAt: number; since: number; ended: boolean };
 type Message = { text: string; blocks: Record<string, unknown>[] };
+type Attempt = { sent?: Failure };
 
+const controlInStatus = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 const quotas: Record<Quota, number> = { feedback: writeLimits.feedbackPerMark, posts: writeLimits.postsPerMark, agentReactions: writeLimits.agentReactionsPerMark };
 const quotaOf = (prepared: Prepared): Quota => (prepared.action === "post" ? "posts" : prepared.action === "agent-react" ? "agentReactions" : "feedback");
 
@@ -112,7 +115,7 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     }
     const text = renderPost(write.text);
     const link = write.link ? renderPostLink(write.link, linkHosts) : "";
-    if (text === undefined || link === undefined) return undefined;
+    if (text === undefined || link === undefined || (write.action === "status" && controlInStatus.test(write.text))) return undefined;
     return write.action === "status" ? { action: "status", statusKey: write.statusKey, text, link } : { action: "post", text, link };
   };
 
@@ -133,10 +136,12 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
 
   const unused = (mark: WriteMark): Used => ({ feedback: 0, posts: 0, agentReactions: 0, expiresAt: mark.expiresAt, since: monotonic(), ended: false });
 
+  const hasRoom = (writer: Writer, id: string, mark: WriteMark, quota: Quota) => (perMark.get(eventKey(writer, id)) ?? unused(mark))[quota] < quotas[quota];
+
   const charge = (writer: Writer, id: string, mark: WriteMark, quota: Quota) => {
     const key = eventKey(writer, id);
     const used = perMark.get(key) ?? unused(mark);
-    if (used[quota] >= quotas[quota]) return false;
+    if (!hasRoom(writer, id, mark, quota)) return false;
     perMark.set(key, { ...used, [quota]: used[quota] + 1 });
     return true;
   };
@@ -203,66 +208,92 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     return messageOf(text, `Sent from <@${writer.user}>'s Hedge${link ? ` · ${link}` : ""} · as of ${asOf}${statusGrowYourOwn}`);
   };
 
-  const postStatus = async (place: StatusPlace, message: Message, signal: AbortSignal): Promise<Written> => {
+  const confirmed = async (writer: Writer, id: string, signal: AbortSignal, live: Live) => {
+    const again = await within(signal, store.answered(store.writeMark(writer, writer.generation, id)));
+    return again?.visibleReplies && !signal.aborted && live(again) ? again : undefined;
+  };
+
+  const firstStatus = async (writer: Writer, id: string, place: StatusPlace, message: Message, signal: AbortSignal, live: Live, attempt: Attempt, mark: WriteMark): Promise<Written | undefined> => {
+    if (!hasRoom(writer, id, mark, "posts")) return rateLimited;
+    const token = randomUUID();
+    const unreserve = () => store.answered(store.unreserveStatus(place, token)).catch(() => undefined);
+    const reserving = store.reserveStatus(place, token);
+    const reserved = await within(signal, store.answered(reserving)).catch((error: unknown) => {
+      void reserving.then(unreserve, unreserve);
+      throw error;
+    });
+    if (!reserved) return undefined;
+    const again = await confirmed(writer, id, signal, live).catch(async (error: unknown) => {
+      await unreserve();
+      throw error;
+    });
+    if (!again || !charge(writer, id, again, "posts")) {
+      await unreserve();
+      return again ? rateLimited : denied;
+    }
+    attempt.sent = statusUnknown;
     const answer = await slack("chat.postMessage", { channel: place.channel, thread_ts: place.rootTs, reply_broadcast: false, ...quiet, ...message }, signal);
     if (!answer.ok && !maybeSent.has(answer.error)) {
-      await store.answered(store.unreserveStatus(place)).catch(() => undefined);
+      await unreserve();
       return failureOf(answer);
     }
     const statusTs = answer.ok ? answer.body.ts : undefined;
-    const saved = isSlackTs(statusTs) && (await store.answered(store.postedStatus(place, statusTs)).then(() => true, () => false));
+    const saved = isSlackTs(statusTs) && (await store.answered(store.postedStatus(place, token, statusTs)).then(() => true, () => false));
     if (saved) return ok;
-    await store.answered(store.doubtStatus(place)).catch(() => undefined);
+    await store.answered(store.doubtStatus(place, token)).catch(() => undefined);
     return statusUnknown;
   };
 
-  const editStatus = async (place: StatusPlace, message: Message, signal: AbortSignal): Promise<Written> => {
+  const claimEdit = async (writer: Writer, id: string, place: StatusPlace, signal: AbortSignal, live: Live): Promise<string | Failure> => {
+    const statusTs = await within(signal, store.answered(store.claimStatusEdit(place, limits.editsPerStatus, limits.editCooldownMs)));
+    if (statusTs === undefined) return refusedEdit(await within(signal, store.answered(store.statusOf(place))), limits);
+    if (!(await confirmed(writer, id, signal, live))) return denied;
+    return monotonic() < statusBlockedUntil ? rateLimited : statusTs;
+  };
+
+  const editStatus = async (writer: Writer, id: string, place: StatusPlace, message: Message, signal: AbortSignal, live: Live, attempt: Attempt): Promise<Written> => {
     statusUpdates = statusUpdates.filter((update) => monotonic() - update.at < minute);
     if (monotonic() < statusBlockedUntil || statusUpdates.length >= limits.updatesPerMinute) return rateLimited;
     const update = { at: monotonic() };
     statusUpdates.push(update);
     const giveBack = () => (statusUpdates = statusUpdates.filter((one) => one !== update));
-    const statusTs = await within(signal, store.answered(store.claimStatusEdit(place, limits.editsPerStatus, limits.editCooldownMs))).catch((error: unknown) => {
+    const claimed = await claimEdit(writer, id, place, signal, live).catch((error: unknown) => {
       giveBack();
       throw error;
     });
-    if (statusTs === undefined) {
+    if (typeof claimed !== "string") {
       giveBack();
-      return refusedEdit(await within(signal, store.answered(store.statusOf(place))), limits);
+      return claimed;
     }
-    const answer = await slack("chat.update", { channel: place.channel, ts: statusTs, link_names: false, parse: "none", ...message }, signal);
-    if (!answer.ok && answer.error === "message_not_found") {
-      await store.answered(store.deletedStatus(place)).catch(() => undefined);
-      return statusDeleted;
-    }
+    update.at = monotonic();
+    attempt.sent = unknownDelivery;
+    const answer = await slack("chat.update", { channel: place.channel, ts: claimed, link_names: false, parse: "none", ...message }, signal);
+    if (!answer.ok && answer.error === "message_not_found") return store.answered(store.deletedStatus(place)).then(() => statusDeleted, () => unavailable);
     if (!answer.ok && answer.error === "ratelimited") statusBlockedUntil = Math.max(statusBlockedUntil, monotonic() + (Number(answer.retryAfter) || 5) * 1000);
     return sentOrNot(answer);
   };
 
-  const status = async (writer: Writer, id: string, mark: WriteMark, prepared: Extract<Prepared, { action: "status" }>, signal: AbortSignal, live: Live): Promise<Written> => {
+  const status = async (writer: Writer, id: string, mark: WriteMark, prepared: Extract<Prepared, { action: "status" }>, signal: AbortSignal, live: Live, attempt: Attempt): Promise<Written> => {
     if (!(allowVisibleReplies && mark.visibleReplies)) return denied;
     const thread = await threadOf(writer, id, mark, signal);
     if (typeof thread !== "string") return thread;
     if (!live(mark)) return denied;
     const place: StatusPlace = { team: writer.team, user: writer.user, channel: mark.channel, rootTs: thread || mark.ts, statusKey: prepared.statusKey };
     return inOrder(JSON.stringify(place), signal, async () => {
-      const fresh = await within(signal, store.answered(store.writeMark(writer, writer.generation, id)));
-      if (!fresh?.visibleReplies || !live(fresh)) return denied;
+      const fresh = await confirmed(writer, id, signal, live);
+      if (!fresh) return denied;
       const message = statusMessage(writer, prepared);
-      if (!(await within(signal, store.answered(store.statusOf(place))))) {
-        if (!charge(writer, id, fresh, "posts")) return rateLimited;
-        if (await within(signal, store.answered(store.reserveStatus(place)))) return postStatus(place, message, signal);
-      }
-      return editStatus(place, message, signal);
+      const first = (await within(signal, store.answered(store.statusOf(place)))) ? undefined : await firstStatus(writer, id, place, message, signal, live, attempt, fresh);
+      return first ?? editStatus(writer, id, place, message, signal, live, attempt);
     });
   };
 
-  const perform = async (socket: FrameSocket, writer: Writer, id: string, prepared: Prepared, signal: AbortSignal): Promise<Written> => {
+  const perform = async (socket: FrameSocket, writer: Writer, id: string, prepared: Prepared, signal: AbortSignal, attempt: Attempt): Promise<Written> => {
     const live: Live = (mark) => isLive(socket, writer) && now() < mark.expiresAt && !perMark.get(eventKey(writer, id))?.ended;
     if (perMark.get(eventKey(writer, id))?.ended) return denied;
     const mark = await within(signal, store.answered(store.writeMark(writer, writer.generation, id)));
     if (!mark || !live(mark)) return denied;
-    if (prepared.action === "status") return status(writer, id, mark, prepared, signal, live);
+    if (prepared.action === "status") return status(writer, id, mark, prepared, signal, live, attempt);
     if (prepared.action === "agent-react" && !(allowVisibleReplies && mark.visibleReplies)) return denied;
     if (!charge(writer, id, mark, quotaOf(prepared))) return rateLimited;
     if ("emoji" in prepared) {
@@ -289,8 +320,9 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
       if (!release) return answer(prepared.action, rateLimited);
       const budget = new AbortController();
       const stop = after(writeBudgetMs, () => budget.abort());
-      void perform(socket, writer, frame.id, prepared, budget.signal)
-        .catch(() => unavailable)
+      const attempt: Attempt = {};
+      void perform(socket, writer, frame.id, prepared, budget.signal, attempt)
+        .catch(() => attempt.sent ?? unavailable)
         .then((written) => {
           stop();
           release();

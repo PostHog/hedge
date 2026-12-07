@@ -4,6 +4,7 @@ import { appMention, homeClick, homeOpened, reactionAdded } from "./fake-slack.t
 import { markSweepIntervalMs } from "./router.ts";
 import { createCounts } from "./counts.ts";
 import { openStore, statusLifetimeMs, type StatusPlace } from "./store.ts";
+import type { StatusLimits } from "./writes.ts";
 import { connectPairedHub, createHubKeys, credentialFor as credentialOf, pairThroughSlack, startTestRouter, TestHub, type HubKeys, type TestRouter } from "./test-hub.ts";
 
 const databaseUrl = process.env.TEST_DATABASE_URL ?? "";
@@ -944,8 +945,8 @@ describe("sticky statuses on Postgres", () => {
 
   test("of two reservations at once exactly one wins, and of ten edit claims at once only the cap and the cooldown let through", async () => {
     const { store, advance } = await openStatusStore();
-    expect((await Promise.all(Array.from({ length: 10 }, () => store.reserveStatus(place)))).filter(Boolean)).toHaveLength(1);
-    await store.postedStatus(place, "1700000001.000200");
+    expect((await Promise.all(Array.from({ length: 10 }, () => store.reserveStatus(place, "token")))).filter(Boolean)).toHaveLength(1);
+    await store.postedStatus(place, "token", "1700000001.000200");
     advance(5_000);
     const cooled = await Promise.all(Array.from({ length: 10 }, () => store.claimStatusEdit(place, 30, 5_000)));
     expect(cooled.filter((ts) => ts !== undefined)).toEqual(["1700000001.000200"]);
@@ -959,9 +960,9 @@ describe("sticky statuses on Postgres", () => {
     const { store, advance } = await openStatusStore();
     const ambiguous = { ...place, statusKey: statusKey(2) };
     const deleted = { ...place, statusKey: statusKey(3) };
-    for (const one of [place, ambiguous, deleted]) expect(await store.reserveStatus(one)).toBe(true);
-    await store.doubtStatus(ambiguous);
-    await store.postedStatus(deleted, "1700000001.000200");
+    for (const one of [place, ambiguous, deleted]) expect(await store.reserveStatus(one, "token")).toBe(true);
+    await store.doubtStatus(ambiguous, "token");
+    await store.postedStatus(deleted, "token", "1700000001.000200");
     advance(day);
     await store.deletedStatus(deleted);
     advance(26 * 60 * 60_000);
@@ -1013,6 +1014,103 @@ describe("sticky statuses on Postgres", () => {
     expect([await writer.hub.nextOf("written"), await writer.hub.nextOf("written")]).toMatchObject([{ ok: true }, { ok: true }]);
     expect(one.slackApi.callsOf("chat.update")).toHaveLength(2);
     expect([...(await admin`SELECT edits FROM mark_status ORDER BY status_key`)].map((row) => Number(row.edits)).toSorted()).toEqual([0, 1, 1]);
+  });
+
+  const statusRouter = async (statusLimits?: Partial<StatusLimits>) => {
+    const one = await startTestRouter({ databaseUrl, allowVisibleReplies: true, statusLimits });
+    started.push(one);
+    const writer = await connectPairedHub(one, { ...person, writes: true });
+    await admin`UPDATE user_settings SET visible_replies = 1 WHERE user_id = ${person.user}`;
+    const id = await marked(one, writer.hub, onMessage("1700000000.000100"));
+    writer.hub.ack(id);
+    return { one, hub: writer.hub, id };
+  };
+  const shareLockStatuses = (sql: SQL) => sql`LOCK TABLE mark_status IN SHARE MODE`;
+
+  test("an opt-out that lands while the first status's reservation waits on a lock stops the post and removes the reservation", async () => {
+    const { one, hub, id } = await statusRouter();
+    await lockedRow(shareLockStatuses, async () => {
+      hub.send({ type: "write", requestId: "first", id, ...status("one") });
+      await waitForLock();
+      await admin`UPDATE user_settings SET visible_replies = 0 WHERE user_id = ${person.user}`;
+    });
+    expect(await hub.nextOf("written")).toEqual({ type: "written", requestId: "first", ok: false, code: "denied" });
+    expect(one.slackApi.callsOf("chat.postMessage")).toEqual([]);
+    expect([...(await admin`SELECT state FROM mark_status`)]).toEqual([]);
+  });
+
+  test("a first status whose reservation outlasts its 5 seconds removes the reservation once it commits, so the next write posts", async () => {
+    const { one, hub, id } = await statusRouter();
+    await lockedRow(shareLockStatuses, async () => {
+      hub.send({ type: "write", requestId: "slow", id, ...status("one") });
+      await waitForLock();
+      one.clock.advance(5_000);
+      expect(await hub.nextOf("written")).toEqual({ type: "written", requestId: "slow", ok: false, code: "unavailable" });
+    });
+    await until(async () => (await admin`SELECT state FROM mark_status`).length === 0);
+    expect(await written(hub, "again", id, status("one"))).toEqual({ ok: true });
+    expect(one.slackApi.callsOf("chat.postMessage")).toHaveLength(1);
+  });
+
+  test("a route fence that lands while an edit claim waits on a lock stops the edit and gives its minute slot back", async () => {
+    const { one, hub, id } = await statusRouter({ updatesPerMinute: 1 });
+    expect(await written(hub, "first", id, status("one"))).toEqual({ ok: true });
+    one.clock.advance(5_000);
+    const newerKeys = await createHubKeys();
+    let newer: Promise<TestHub> | undefined;
+    await lockedRow(lockSettings, async () => {
+      await lockedRow(shareLockStatuses, async () => {
+        hub.send({ type: "write", requestId: "fenced", id, ...status("two") });
+        await waitForLock();
+        newer = TestHub.connect(one.router.url, newerKeys).then(async (next) => {
+          await next.reconnect(credentialFor(one, newerKeys, 2), { writes: true });
+          await next.nextOf("permissions");
+          return next;
+        });
+        await waitForLock(2);
+      });
+      expect(await hub.nextOf("written")).toEqual({ type: "written", requestId: "fenced", ok: false, code: "denied" });
+    });
+    expect(one.slackApi.callsOf("chat.update")).toEqual([]);
+    const next = await newer!;
+    const later = await marked(one, next, onMessage("1700000000.000100"));
+    one.clock.advance(5_000);
+    expect(await written(next, "newer", later, status("three"))).toEqual({ ok: true });
+    expect(one.slackApi.callsOf("chat.update")).toHaveLength(1);
+  });
+
+  test("an edit whose claim waits on a lock while another edit gets Slack's Retry-After makes no Slack call", async () => {
+    const { one, hub, id } = await statusRouter();
+    for (const n of [1, 2]) expect(await written(hub, `start-${n}`, id, status("start", n))).toEqual({ ok: true });
+    one.clock.advance(5_000);
+    one.slackApi.answerBot("chat.update", { ok: false, error: "ratelimited" }, 429, { "retry-after": "20" });
+    const update = one.slackApi.holdBot("chat.update");
+    hub.send({ type: "write", requestId: "limited", id, ...status("edit", 1) });
+    await update.callArrived;
+    await lockedRow(shareLockStatuses, async () => {
+      hub.send({ type: "write", requestId: "waiting", id, ...status("edit", 2) });
+      await waitForLock();
+      update.release();
+      expect(await hub.nextOf("written")).toEqual({ type: "written", requestId: "limited", ok: false, code: "rate_limited", message: "Slack asked to wait 20 seconds" });
+    });
+    expect(await hub.nextOf("written")).toEqual({ type: "written", requestId: "waiting", ok: false, code: "rate_limited" });
+    expect(one.slackApi.callsOf("chat.update")).toHaveLength(1);
+  });
+
+  test("an edit's minute slot counts from when it reaches Slack, not from before its claim waited on the database", async () => {
+    const { one, hub, id } = await statusRouter({ updatesPerMinute: 1 });
+    for (const n of [1, 2]) expect(await written(hub, `start-${n}`, id, status("start", n))).toEqual({ ok: true });
+    one.clock.advance(5_000);
+    await lockedRow(shareLockStatuses, async () => {
+      hub.send({ type: "write", requestId: "slow", id, ...status("edit", 1) });
+      await waitForLock();
+      one.clock.advance(4_000);
+    });
+    expect(await hub.nextOf("written")).toEqual({ type: "written", requestId: "slow", ok: true });
+    one.clock.advance(57_000);
+    expect(await written(hub, "inside", id, status("edit", 2))).toEqual({ ok: false, code: "rate_limited" });
+    one.clock.advance(4_000);
+    expect(await written(hub, "after", id, status("edit", 2))).toEqual({ ok: true });
   });
 
   test("a status write that waits behind another write of the same status is denied when a newer hub's reconnect fences the route before its own mark lookup answers", async () => {
