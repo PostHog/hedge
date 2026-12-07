@@ -24,7 +24,10 @@ A pack repo can hold more than one pack. Each pack lives in its own folder,
 and its `name` equals the folder name. A pack name can not be one that
 another source of the person already ships.
 
-Hedge never links a skill from a `deprecated` or `in-progress` folder.
+When Hedge searches a source for a skill, such as a skill that another
+skill names in `metadata.requires`, it skips every `deprecated` and
+`in-progress` folder. An explicit skill link, in a pack's `skills` or in
+`overrides.skills`, follows the path it names.
 
 ## The pack.json contract
 
@@ -87,9 +90,29 @@ Keep `.vscode/` out of the repository you publish: a `.json` file other
 than `pack.json` makes the source `executable`.
 
 The schema checks the shape of each field. `hedge source validate` checks
-the rest, such as rules that compare two fields: a setting key that starts
-with the pack name, a file target under the pack's own folder, a workflow
-id that exists, and every path that names a real file of the pack.
+the rest:
+
+- Rules that compare two fields: a setting key that starts with the pack
+  name, a file target under the pack's own folder, a workflow id that
+  exists, and every path that names a real file of the pack.
+- Each MCP server URL, parsed with the URL standard. The schema accepts a
+  host name whose last label starts with a letter, an IPv4 address in four
+  parts, and a port from 0 to 65535. The gate also accepts some forms
+  that the schema refuses, such as an IPv6 address in brackets, a
+  punycode (`xn--`) host name, or a port with leading zeros. When you use
+  one of these, trust `hedge source validate`, not your editor.
+
+`oncePerFleet` is the older name of `oncePerHedge`. Hedge reads both the
+same way. Use `oncePerHedge` in a new pack.
+
+The schema is stricter than the engine in a few places on purpose. It
+refuses these forms, which the source gate still lets through:
+
+- An empty job `id`.
+- A setting key that is only the pack name and a dot, such as `starter.`.
+- The workflow need `posthog-org`. Only PostHog's own packs use it.
+- A `subcommands` key that is not letters, digits, `_`, and `-`. The key
+  is the `<name>` of a `commands/<name>.ts` file, such as `show_notes`.
 
 ## content-only and executable
 
@@ -105,11 +128,15 @@ A source is `content-only` only when both of these hold:
   `.gif`, `.webp`, `.jpg`, `.jpeg`), `LICENSE`, `NOTICE`, `COPYING`,
   `.gitignore`, `.gitattributes`, or a `packs/<name>/pack.json`.
 
-Everything else is `executable`, such as a `.ts` or `.sh` file, a
-`commands/` folder, or any `config`, `files`, `jobs`, `steps`, `checks`,
+Everything else is `executable`, such as a `.ts` or `.sh` file, a file
+with the executable bit, or any `config`, `files`, `jobs`, `steps`, `checks`,
 `human`, `codexRules`, `t3ProjectScripts`, or `subcommands` field. An
 executable source can run code on every machine of the person once they
 approve it. The question card says which capability the source has.
+
+A `commands/` folder does not make a source executable on its own. A
+`commands/` folder that holds only Markdown files keeps the source
+`content-only`. A `commands/<name>.ts` file makes it `executable`.
 
 ## Hard limits
 
@@ -127,7 +154,9 @@ under one of these folders:
 - `.config/hedge/mcp-gateway/upstreams/`
 
 `<pack>` is the name of the pack that declares the file. `<Event>` is one
-word of letters and digits. A target can not be the folder itself.
+word that starts with a letter, then holds letters and digits. A target
+can not be the folder itself. It is at most 255 characters and 16 folders
+deep, counted from the home folder.
 
 ### Which provider settings a pack can write
 
@@ -187,8 +216,10 @@ zero-width characters, and every outside URL and domain the files name.
 
 1. Copy [`examples/starter-pack/`](../examples/starter-pack/) into a new
    repository.
-2. Rename `packs/starter/` and its `name`. Start each setting key with the
-   new name and a dot.
+2. Rename `packs/starter/` and its `name`. Then rename the setting
+   `starter.team-name` to start with the new name and a dot, in all three
+   places: the `settings` entry in `pack.json`, the workflow's `settings`
+   list in `pack.json`, and `skills/standup-notes/SKILL.md`.
 3. Edit the instructions, skills, and summary.
 4. Run the same static checks the source gate runs:
 
@@ -220,10 +251,14 @@ The agent follows these steps, and stops when one fails:
 2. **Audit.** An AI model reads every file. It runs in an empty folder,
    so the source's `CLAUDE.md`, `AGENTS.md`, settings, and hooks never
    load, and each file reaches it as untrusted data. With Claude, the
-   model has no tools at all. With a Codex-only plan, the audit needs a
-   Codex runner that keeps both the person's files and the provider sign-in
-   out of the model's reach. Without one, the audit ends `incomplete`, and
-   the person gives the `security` row of their model table a Claude model.
+   model has no tools at all. A Codex audit needs a Codex runner that keeps
+   both the person's files and the provider sign-in out of the model's
+   reach, and the `hedge` CLI has no such runner today. So the audit needs
+   an AI plan of `claude` or `both`, and a `security` row in the model
+   table that names a Claude model. With no `security` row, Hedge uses the
+   engine's default Claude model for it. With the plan
+   `codex`, or a `security` row that names a Codex model, the audit ends
+   `incomplete`.
    The audit looks for code risks, such as stolen credentials, persistence,
    and remote code, and for text that tries to steer an agent.
 3. **Ask.** The agent shows the capability card and the findings, then
@@ -234,15 +269,35 @@ The agent follows these steps, and stops when one fails:
 4. **Approve.** `hedge source approve <owner/repo> --ref <sha> --name <name> --thread <id>`
    checks in T3 that the person chose `Approve pack source` on that exact
    card, after the inspection. It then writes the approval to the
-   **approvals ledger**, `~/.local/state/hedge/approved-sources.jsonl`, and
-   pins the source in the profile's `hedge.json` as
-   `{ "name": "<name>", "repo": "<owner/repo>", "ref": "<sha>" }`.
-5. **Turn it on.** `hedge packs --add <pack>`, or for a skills-only repo,
-   `<source>:<path>` in `overrides.skills` and `hedge apply`.
-6. **Set it up.** Only now does the agent read the source's `SETUP.md`.
+   **approvals ledger** and pins the source in the profile's `hedge.json`
+   as `{ "name": "<name>", "repo": "<owner/repo>", "ref": "<sha>" }`.
+   Approval only records the approved commit. It turns nothing on and
+   runs nothing.
+5. **Ask again.** Turning the pack on also applies it, and that can run
+   its steps and set up its jobs, hooks, and MCP servers on this machine.
+   So the agent asks the person a second time, and goes on only when the
+   person says yes.
+6. **Turn it on.** For a pack, `hedge packs --add <pack>`, which also
+   applies it. For a skills-only repo, the person adds the
+   `<source>:<path>` that approve printed to `overrides.skills`, and the
+   agent runs `hedge apply`.
+7. **Set it up.** Only now does the agent read the source's `SETUP.md`.
 
 Approval is needed in every mode, mode `full` included. Before step 4,
 the agent reads no `README.md`, `SETUP.md`, or script of the source.
+
+### The approvals ledger
+
+Without a hub, the ledger is
+`~/.local/state/hedge/approved-sources.jsonl` on the machine.
+
+With a hub, the hub holds the ledger, and the hub's copy decides. Each
+machine keeps a copy of the hub's ledger. When a machine can not reach
+the hub, it uses that copy, and `hedge apply` there can load a source
+from an approval that the hub has since revoked. So a local
+`hedge apply` while the hub is out of reach does not prove that the
+machine has seen a revoke. The machine reads the revoke once it reaches
+the hub again.
 
 ### Verdicts
 
@@ -267,6 +322,8 @@ agent that has a shell.
   commits. The pin moves only after a new approval.
 - `hedge source list [--json]` shows each source with its trust class,
   its pin, and its state: `exempt`, `approved`, `revoked`, or `held`.
+  When Hedge can not read the ledger, the state is `unknown`, followed by
+  the reason.
 - `hedge source remove <name> [--reason <text>]` revokes every approval of
   the source and unpins it. It refuses while the profile still uses the
   source, and lists what to turn off first.
@@ -287,17 +344,17 @@ included.
 
 ## Share your pack
 
-Give people a link to the add page with your repository and the commit you
-want them to add:
+Give people the prompt with your repository and the commit you want them
+to add, such as in your README:
 
 ```
-https://posthog.github.io/hedge/extend/?repo=<owner/repo>&ref=<sha>
+/hedge add pack <owner/repo> --ref <sha>
 ```
 
-You can put it in your README as a link or a badge. The page builds the
-`/hedge add pack <owner/repo> --ref <sha>` prompt for the person. The link
-is a convenience. The source gate in the engine is what protects the
-person: it audits the commit and asks them, wherever the prompt came from.
+The person pastes it into a T3 Code thread. For `<sha>`, use the full
+commit SHA that `git rev-parse HEAD` prints. The source gate in the engine
+is what protects the person: it audits the commit and asks them, wherever
+the prompt came from.
 
 ## What the source gate protects against
 
