@@ -582,7 +582,7 @@ describe("service jobs", () => {
       const unit = rest.at(-1)!;
       if (verb === options.refuse) return { code: 1, stdout: "", stderr: `Failed to ${verb}\n` };
       const state = units.get(unit) ?? { active: false, enabled: false };
-      if (verb === "show") return { code: 0, stdout: `ActiveState=${state.active ? "active" : "inactive"}\nUnitFileState=${state.enabled ? "enabled" : ""}\nNeedDaemonReload=${manager.stale ? "yes" : "no"}\n` };
+      if (verb === "show") return { code: 0, stdout: `ActiveState=${state.active ? "active" : "inactive"}\nUnitFileState=${state.enabled ? "enabled" : ""}\nNeedDaemonReload=${manager.stale ? "yes" : "no"}\nFragmentPath=\n` };
       if (verb === "daemon-reload") manager.stale = false;
       if (verb === "enable") units.set(unit, { ...state, enabled: true });
       if (verb === "restart" && units.get(unit.replace(/^hedge-/, "fleet-"))?.active) throw new Error(`systemd started ${unit} while its fleet- unit still runs`);
@@ -1066,7 +1066,7 @@ WantedBy=default.target
         const target = rest.filter((arg) => !arg.startsWith("--"));
         if (target.length !== 1) return { code: 1, stdout: "", stderr: `${verb} takes one unit\n` };
         if (target[0] === "hedge-spare.service") {
-          if (verb === "show") return { code: 0, stdout: `ActiveState=${spare.active}\nUnitFileState=enabled\nNeedDaemonReload=no\n` };
+          if (verb === "show") return { code: 0, stdout: `ActiveState=${spare.active}\nUnitFileState=enabled\nNeedDaemonReload=no\nFragmentPath=\n` };
           if (verb === "enable" || verb === "disable") reload();
           spare.active = verb === "restart" || verb === "start" ? "active" : verb === "stop" || rest.includes("--now") ? "inactive" : spare.active;
           return { code: 0, stdout: "" };
@@ -1104,7 +1104,7 @@ WantedBy=default.target
     const next = { ...origin, commitSha: "b".repeat(40) };
     const replacedPlan: Plan = { ...plan("linux", []), packs: [{ name: "base", source: "engine", ref: "main", available: true }, { name: "tools", source: "tools", ref: next.commitSha, available: true, origin: next }] };
     const replaced = () => apply(replacedPlan, { home, adapters: [sys], vouch: async (given) => (given.commitSha === next.commitSha ? { ok: true } : { ok: false, reason: "revoked" }) });
-    return { unit, spare, owner, held, preview, replaced };
+    return { home, unit, spare, owner, held, preview, replaced };
   }
 
   test("stops a quarantined systemd service that stays loaded after its unit file and saved copy are gone, before another removal reloads systemd", async () => {
@@ -1156,15 +1156,18 @@ WantedBy=default.target
     expect(owner()).toBe("tools");
   });
 
-  test("keeps ownership when systemd answers without a state", async () => {
+  test("keeps ownership when systemd answers without a state or without the unit's file", async () => {
     const { unit, owner, held } = await heldService();
-    unit.broken = { code: 0, stdout: "FragmentPath=\n", stderr: "" };
-    const report = await held();
-    expect(report.ok).toBe(false);
-    expect(report.findings).toContainEqual(expect.objectContaining({ id: "job:worker", say: expect.stringContaining("systemd named no state") }));
-    expect(unit.active).toBe("active");
-    expect(owner()).toBe("tools");
+    for (const stdout of ["FragmentPath=\n", "ActiveState=refreshing\n"]) {
+      unit.broken = { code: 0, stdout, stderr: "" };
+      const report = await held();
+      expect(report.ok).toBe(false);
+      expect(report.findings).toContainEqual(expect.objectContaining({ id: "job:worker", say: expect.stringContaining("systemd gave no full answer") }));
+      expect(unit.active).toBe("active");
+      expect(owner()).toBe("tools");
+    }
   });
+
 
   test("stops a quarantined service in any state but inactive or failed", async () => {
     const { unit, owner, held } = await heldService();
@@ -1174,14 +1177,18 @@ WantedBy=default.target
     expect(owner()).toBeUndefined();
   });
 
-  test("releases a quarantined service that already stopped, and a preview reports nothing to remove", async () => {
-    const { unit, owner, held, preview } = await heldService();
+  test("releases a quarantined service that already stopped, and a preview reports its removal only while its launcher remains", async () => {
+    const { home, unit, owner, held, preview } = await heldService();
     unit.active = "failed";
-    expect((await preview()).findings.filter((item) => item.id === "job:worker")).toEqual([]);
+    const removal = expect.objectContaining({ id: "job:worker", say: expect.stringContaining("needs to be removed") });
+    expect((await preview()).findings).toContainEqual(removal);
+    rmSync(join(home, ".local/state/hedge/jobs/worker.sh"));
+    expect((await preview()).findings).not.toContainEqual(removal);
     expect((await held()).ok).toBe(true);
     expect(unit.active).toBe("failed");
     expect(owner()).toBeUndefined();
   });
+
 
   test("leaves a loaded service running that systemd loads from another file or from no named file", async () => {
     const { unit, owner, held, preview } = await heldService();
@@ -1218,7 +1225,7 @@ WantedBy=default.target
       run: async (command) => {
         calls.push(command.join(" "));
         if (command[0] === "crontab") return { code: 1, stdout: "", stderr: "no crontab for user\n" };
-        if (command[0] === "systemctl" && command[2] === "show") return { code: 0, stdout: "ActiveState=inactive\nUnitFileState=disabled\nNeedDaemonReload=no\n" };
+        if (command[0] === "systemctl" && command[2] === "show") return { code: 0, stdout: "ActiveState=inactive\nUnitFileState=disabled\nNeedDaemonReload=no\nFragmentPath=\n" };
         return { code: 0, stdout: "" };
       },
       engineRoot: engine,
