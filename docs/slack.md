@@ -578,9 +578,13 @@ member ID, such as `<@U0123456789>`, notifies that person, for at most 5
 people in each reply. Every other Slack syntax, such as `<!here>`, a channel,
 or a link, shows as plain text. Below the reply, the line "Sent from <you>'s
 Hedge" mentions you, links the T3 thread, and links the Hedge site so others
-can get started. The link uses the thread's first
-title until T3 gives the thread its own. Only the trigger adds this link,
-never the reply. A thread without an `app.t3.codes` link gets no link.
+can get started. Only the trigger adds the thread's link, never the reply.
+The trigger adds it once T3 answers the start, so a reply sent before that
+has no link. The link uses the thread's first title until T3 gives the thread
+its own; the trigger waits up to 60 seconds for that title. A title that
+looks like it holds a secret or a reply token shows as "Open thread", and a
+link whose URL does is left out. A thread whose link is not on
+`app.t3.codes` gets no link. The reply posts in each case.
 
 Hedge tries each post once. `Posted the reply in the Slack thread.` confirms
 the post, and a line that starts with `Hedge did not post the reply` means
