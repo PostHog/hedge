@@ -36,7 +36,7 @@ export type ApprovalRow = {
 };
 export type RevokeRow = { type: "revoke"; repoKey: string; epoch: number; revokedAt: string; reason?: string };
 export type LedgerRow = ApprovalRow | RevokeRow;
-export type ApprovalInput = Omit<ApprovalRow, "type" | "epoch" | "approvedAt" | "approvedBy"> & { approvedBy: "t3-card" };
+export type ApprovalInput = Omit<ApprovalRow, "type" | "epoch" | "approvedAt" | "approvedBy" | "verdict" | "threadId" | "messageId"> & { verdict: Exclude<Verdict, "block">; approvedBy: "t3-card"; threadId: string; messageId: string };
 
 export type SourceApprovals = { epoch: number; approvals: Map<string, ApprovalRow> };
 export type FoldedApprovals = Map<string, SourceApprovals>;
@@ -188,8 +188,8 @@ type AppendRequest = ApproveRequest | RevokeRequest;
 
 function approvalRow(input: ApprovalInput, epoch: number, approvedAt: string): ApprovalRow {
   const { repoKey, commitSha, auditDigest, capability, verdict, approvedBy, threadId, messageId } = input;
-  const row = {
-    type: "approve" as const, repoKey, commitSha: String(commitSha).toLowerCase(), auditDigest, capability, verdict, epoch, approvedAt, approvedBy,
+  const row: ApprovalRow = {
+    type: "approve", repoKey, commitSha: String(commitSha).toLowerCase(), auditDigest, capability, verdict, epoch, approvedAt, approvedBy,
     ...(threadId === undefined ? {} : { threadId }), ...(messageId === undefined ? {} : { messageId }),
   };
   if (!isApprovalRow(row) || row.verdict === "block") throw new Error(`This is not a valid approval for ${String(repoKey)}: check its commit, verdict, capability, digest, approver, and card.`);

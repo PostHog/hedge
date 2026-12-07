@@ -85,7 +85,7 @@ describe("the local approvals ledger", () => {
   test("the hub refuses an older node's terminal approval of a blocked commit and keeps its ledger as it was", async () => {
     const home = temp.make("home-");
     writeLedger(home, [approveRow()]);
-    const terminal = { type: "approve", expectedEpoch: 0, input: { ...input({ commitSha: otherSha, verdict: "block" }), approvedBy: "tty-allow-blocked", threadId: undefined, messageId: undefined } };
+    const terminal = { type: "approve", expectedEpoch: 0, input: { ...input({ commitSha: otherSha }), verdict: "block", approvedBy: "tty-allow-blocked", threadId: undefined, messageId: undefined } };
     const reply = await answerHubLedgerCall(home, "append", JSON.stringify(terminal), local());
     expect(reply).toMatchObject({ code: 1, stdout: "", stderr: expect.stringContaining("not a valid approval") });
     expect(ledgerLines(home)).toEqual([approveRow()]);
@@ -217,7 +217,6 @@ describe("the local approvals ledger", () => {
 
   test("refuses to write an approval it could not read back", async () => {
     const home = temp.make("home-");
-    await expect(appendApproval(home, input({ verdict: "block" }), 0, local())).rejects.toThrow("not a valid approval");
     await expect(appendApproval(home, input({ verdict: "fine" as "safe" }), 0, local())).rejects.toThrow("not a valid approval");
     expect(existsSync(ledgerFile(home))).toBe(false);
   });
