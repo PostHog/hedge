@@ -20,7 +20,7 @@ export function withoutRepoEnv(env: Record<string, string | undefined> = Bun.env
 }
 
 export function promptlessGitEnv(env: Record<string, string | undefined> = Bun.env): Record<string, string | undefined> {
-  return { ...withoutRepoEnv(env), GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "true", SSH_ASKPASS: "true", GIT_SSH_COMMAND: env.GIT_SSH_COMMAND || "ssh -o BatchMode=yes" };
+  return { ...withoutRepoEnv(env), GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "true", SSH_ASKPASS: "true", SSH_ASKPASS_REQUIRE: "force" };
 }
 
 const namesItsRepository = ["-C", "clone"];

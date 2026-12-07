@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, relative } from "node:path";
 import { repoUrl } from "../pack/sources.ts";
@@ -44,17 +44,28 @@ export async function servedOnlyThroughWrapper(repo: string, root: string) {
   await spawnGit(root, "clone", "-q", "--bare", repo, join(served, user, "example", "repo.git"));
   const bin = join(root, "bin");
   mkdirSync(bin);
-  writeFileSync(join(bin, "ssh"), "#!/bin/sh\necho 'ssh: connect to host github.com port 22: Network is unreachable' >&2\nexit 255\n", { mode: 0o755 });
+  const sshCalls = join(root, "ssh-calls");
+  writeFileSync(join(bin, "ssh"), `#!/bin/sh\necho "SSH_ASKPASS_REQUIRE=$SSH_ASKPASS_REQUIRE $*" >> "${sshCalls}"\necho 'ssh: connect to host github.com port 22: Network is unreachable' >&2\nexit 255\n`, { mode: 0o755 });
   const wrapper = join(root, "coder");
   writeFileSync(wrapper, `#!/bin/sh\n[ "$1" = gitssh ] && [ "$2" = -- ] || exit 255\nshift 2\ncase "$1" in *@github.com) ;; *) exit 255;; esac\ncd "${served}/\${1%@*}" || exit 128\nexec sh -c "git \${2#git-}"\n`, { mode: 0o755 });
-  const saved = { PATH: process.env.PATH, GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND };
-  Object.assign(process.env, { PATH: `${bin}:${saved.PATH}`, GIT_SSH_COMMAND: `${wrapper} gitssh --` });
+  const saved = { PATH: process.env.PATH, GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND, GIT_SSH_VARIANT: process.env.GIT_SSH_VARIANT, GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL };
+  delete process.env.GIT_SSH_VARIANT;
+  const sshCommand = `${wrapper} gitssh --`;
+  Object.assign(process.env, { PATH: `${bin}:${saved.PATH}`, GIT_SSH_COMMAND: sshCommand });
   return {
     url: `${user}@github.com:example/repo.git`,
+    useGitConfig() {
+      const config = join(root, "gitconfig");
+      writeFileSync(config, `[include]\n\tpath = ${saved.GIT_CONFIG_GLOBAL ?? "/dev/null"}\n[core]\n\tsshCommand = ${sshCommand}\n`);
+      delete process.env.GIT_SSH_COMMAND;
+      process.env.GIT_CONFIG_GLOBAL = config;
+    },
+    plainSshCalls: () => (existsSync(sshCalls) ? readFileSync(sshCalls, "utf8").trim().split("\n") : []),
     restore() {
-      process.env.PATH = saved.PATH;
-      if (saved.GIT_SSH_COMMAND === undefined) delete process.env.GIT_SSH_COMMAND;
-      else process.env.GIT_SSH_COMMAND = saved.GIT_SSH_COMMAND;
+      for (const [name, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
     },
   };
 }

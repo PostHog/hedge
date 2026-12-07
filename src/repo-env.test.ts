@@ -56,10 +56,7 @@ test("other commands keep the hook's repository", async () => {
   expect((await realMachine.exec(command)).stdout).toBe(join(caller, ".git"));
 });
 
-test.each([
-  ["keeps the SSH command the machine sets", { GIT_SSH_COMMAND: "/tmp/coder/coder gitssh --" }, "/tmp/coder/coder gitssh --"],
-  ["runs SSH in batch mode when the machine sets no SSH command", {}, "ssh -o BatchMode=yes"],
-  ["runs SSH in batch mode when the machine sets an empty SSH command", { GIT_SSH_COMMAND: "" }, "ssh -o BatchMode=yes"],
-])("promptless git %s", (_, env: Record<string, string>, sshCommand) => {
-  expect(promptlessGitEnv({ ...env, GIT_DIR: "/hook/.git", PATH: "/bin" })).toEqual({ PATH: "/bin", GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "true", SSH_ASKPASS: "true", GIT_SSH_COMMAND: sshCommand });
+test("promptless git leaves the SSH command to the machine and sends every SSH prompt to an askpass that answers nothing", () => {
+  expect(promptlessGitEnv({ GIT_SSH_COMMAND: "/tmp/coder/coder gitssh --", GIT_DIR: "/hook/.git", PATH: "/bin" })).toEqual({ PATH: "/bin", GIT_SSH_COMMAND: "/tmp/coder/coder gitssh --", GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "true", SSH_ASKPASS: "true", SSH_ASKPASS_REQUIRE: "force" });
+  expect(promptlessGitEnv({ PATH: "/bin" })).not.toHaveProperty("GIT_SSH_COMMAND");
 });

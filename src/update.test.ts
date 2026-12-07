@@ -504,6 +504,28 @@ describe("hedge update", () => {
     }
   });
 
+  test("fast-forwards the profile through the SSH command the machine's Git config sets, as Hedge sets it for cron on a Coder devbox", async () => {
+    const remote = await engineRemote(["v0.1.0"]);
+    const profileRemote = temp.make("profile-remote-");
+    await spawnGit(profileRemote, "init", "-q", "-b", "main");
+    writeFileSync(join(profileRemote, "hedge.json"), "{}\n");
+    await spawnGit(profileRemote, "add", ".");
+    await spawnGit(profileRemote, "commit", "-q", "-m", "start");
+    const profileDir = temp.make("profile-");
+    await spawnGit(profileDir, "clone", "-q", profileRemote, ".");
+    writeFileSync(join(profileRemote, "hedge.json"), '{"plan":"claude"}\n');
+    await spawnGit(profileRemote, "commit", "-q", "-am", "answers");
+    const served = await servedOnlyThroughWrapper(profileRemote, temp.make("ssh-"));
+    await spawnGit(profileDir, "remote", "set-url", "origin", served.url);
+    served.useGitConfig();
+    try {
+      const result = await run(await engineCheckout(remote, "v0.1.0"), { repo: remote, ref: "v0.1.0", channel: "release" }, profileDir);
+      expect(result).toMatchObject({ code: 0, appliedProfile: '{"plan":"claude"}\n' });
+    } finally {
+      served.restore();
+    }
+  });
+
   test("applies the last profile but fails when the profile does not fast-forward", async () => {
     const remote = await engineRemote(["v0.1.0"]);
     const profileRemote = temp.make("profile-remote-");

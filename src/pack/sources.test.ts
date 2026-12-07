@@ -62,6 +62,29 @@ describe("fetchSource", () => {
     }
   });
 
+  test("fetches a source through the SSH command the machine's Git config sets, as Hedge sets it for cron on a Coder devbox", async () => {
+    const served = await servedOnlyThroughWrapper(await packRepo("Team rules v1."), temp.make("ssh-"));
+    served.useGitConfig();
+    try {
+      const fetched = await fetchSource({ name: "team", repo: served.url, ref: "v1" }, temp.make("cache-"));
+      if ("error" in fetched) throw new Error(fetched.error);
+      expect(fetched.packs[0]?.manifest.summary).toBe("Team rules v1.");
+    } finally {
+      served.restore();
+    }
+  });
+
+  test("sends every prompt of a plain ssh to an askpass that answers nothing when the machine sets no SSH command", async () => {
+    const served = await servedOnlyThroughWrapper(await packRepo("Team rules v1."), temp.make("ssh-"));
+    delete process.env.GIT_SSH_COMMAND;
+    try {
+      expect(await fetchSource({ name: "team", repo: served.url, ref: "v1" }, temp.make("cache-"))).toMatchObject({ error: expect.stringContaining("could not fetch v1") });
+      expect(served.plainSshCalls()).toEqual([expect.stringMatching(/^SSH_ASKPASS_REQUIRE=force .*github\.com git-upload-pack /)]);
+    } finally {
+      served.restore();
+    }
+  });
+
   test("keeps the last fetched packs when the source is unreachable", async () => {
     const repo = await packRepo("Team rules v1.");
     const cache = temp.make("cache-");
