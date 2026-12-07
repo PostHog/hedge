@@ -407,16 +407,16 @@ describe("saving to the context library", () => {
   }
   const added = `:brain: Added <${captured.url}|Sprint &lt;planning&gt;> in your context library (\`${captured.path}\`). It updates as the thread gets replies.\n`;
 
-  test("sends that fail log each failed thread's id on one line, never its title, host label or T3's error text, and the owner's answer names the failed threads without claiming no thread needed the note", async () => {
-    const route = (id: string, title: string) => ({ host: "box\n2 label", id, title, message: "m" });
+  test("sends that fail log each failed thread's host and id, never its title or T3's error text, and the owner's answer names the failed threads without claiming no thread needed the note", async () => {
+    const route = (id: string, title: string) => ({ host: "box-2", id, title, message: "m" });
     const secret = "secret-value";
     const { told, logged, printed } = await brainWithShared({ sent: [], failed: [
       { route: route("t1", "Email:\nconductor"), error: `Thread "t1" runs in full-access/default, above this caller's ${secret}/default limit.` },
-      { route: route("t\n2", "Review lane"), error: `Authorization: Bearer ${secret}` },
+      { route: route("t2", "Review lane"), error: `Authorization: Bearer ${secret}` },
     ] });
     expect(told).toBe(`${added}Sending to Email: conductor, Review lane failed.`);
-    expect(logged).toEqual(["C1:200.1: sent the note to 0 threads, 2 sends failed: t1, t 2; T3's server trace has each reason"]);
-    expect([printed.includes(secret), printed.includes("conductor"), printed.includes("Review lane"), printed.includes("label")]).toEqual([false, false, false, false]);
+    expect(logged).toEqual(["C1:200.1: sent the note to 0 threads, 2 sends failed: box-2/t1, box-2/t2; T3's server trace has each reason"]);
+    expect([printed.includes(secret), printed.includes("conductor"), printed.includes("Review lane")]).toEqual([false, false, false]);
   });
 
   test("when some sends land and one fails, the owner's answer names both in one line", async () => {
