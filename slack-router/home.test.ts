@@ -232,7 +232,7 @@ describe("the visible-replies button", () => {
     await hub.close();
     await one.slack.send(reactionAdded(team, person.user));
     const again = await connectPairedHub(one, { ...person, writes: true });
-    expect([again.first, again.permissions, (await again.hub.next()).type]).toEqual([{ type: "ready", claims: true, writes: true }, { visibleReplies: true }, "event"]);
+    expect([again.first, again.permissions, (await again.hub.next()).type]).toEqual([{ type: "ready", claims: true, writes: true, agentReactions: true, status: true }, { visibleReplies: true }, "event"]);
     const legacy = await connectPairedHub(one, { ...other });
     expect((await one.slack.interact(homeClick(team, other.user, "on", "1700000001.000001"))).status).toBe(200);
     await one.slack.send(reactionAdded(team, other.user));

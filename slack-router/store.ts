@@ -7,6 +7,7 @@ export const storeIdleInTransactionMs = 10_000;
 export const markLifetimeMs = 25 * 60 * 60_000;
 export const unmarkedLifetimeMs = 30 * 24 * 60 * 60_000;
 export const unmarkedWriteMs = 500;
+export const statusLifetimeMs = 32 * 24 * 60 * 60_000;
 
 export type MarkPlace = { channel: string; ts: string; threadTs: string | null };
 export type WriteMark = MarkPlace & { visibleReplies: boolean; expiresAt: number };
@@ -15,6 +16,9 @@ export type Choice = { visibleReplies: boolean; actionTs: number };
 export type Settings = Choice & { paired: boolean; issued: boolean };
 type StoreOptions = { now: () => number; after: After; counts: Counts; unmarkedWriteMs?: number };
 type Claim = "inserted" | "held" | "refused";
+export type StatusPlace = Person & { channel: string; rootTs: string; statusKey: string };
+export type StatusState = "posting" | "live" | "ambiguous" | "deleted";
+export type StatusRow = { state: StatusState; statusTs: string | null; edits: number; updatedAt: number };
 
 const schema = [
   `CREATE TABLE IF NOT EXISTS user_settings (
@@ -45,12 +49,27 @@ const schema = [
     paired_at BIGINT NOT NULL,
     PRIMARY KEY (team, user_id)
   )`,
+  `CREATE TABLE IF NOT EXISTS mark_status (
+    team TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    channel TEXT NOT NULL,
+    root_ts TEXT NOT NULL,
+    status_key TEXT NOT NULL,
+    status_ts TEXT,
+    state TEXT NOT NULL,
+    edits INTEGER NOT NULL DEFAULT 0,
+    updated_at BIGINT NOT NULL,
+    expires_at BIGINT NOT NULL,
+    PRIMARY KEY (team, user_id, channel, root_ts, status_key)
+  )`,
 ];
 
 export const isDatabaseUrl = (url: string) => url === ":memory:" || /^(postgres|postgresql|sqlite):\/\/./.test(url);
 
 type ChoiceRow = { visible_replies: unknown; visible_replies_action_ts: unknown };
 const choiceOf = (row: ChoiceRow): Choice => ({ visibleReplies: Number(row.visible_replies) === 1, actionTs: Number(row.visible_replies_action_ts) });
+
+const statusWhere = (sql: SQL, { team, user, channel, rootTs, statusKey }: StatusPlace) => sql`team = ${team} AND user_id = ${user} AND channel = ${channel} AND root_ts = ${rootTs} AND status_key = ${statusKey}`;
 
 const unanswered = () => new Error("the database at DATABASE_URL did not answer");
 
@@ -214,11 +233,47 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
     async endMark({ team, user }: Person, id: string) {
       await sql`UPDATE marks SET expires_at = 0 WHERE id = ${id} AND team = ${team} AND user_id = ${user}`;
     },
+    async statusOf(place: StatusPlace): Promise<StatusRow | undefined> {
+      const [row] = await sql<{ state: StatusState; status_ts: string | null; edits: unknown; updated_at: unknown }[]>`
+        SELECT state, status_ts, edits, updated_at FROM mark_status WHERE ${statusWhere(sql, place)}`;
+      return row && { state: row.state, statusTs: row.status_ts, edits: Number(row.edits), updatedAt: Number(row.updated_at) };
+    },
+    async reserveStatus(place: StatusPlace) {
+      const inserted = await sql`
+        INSERT INTO mark_status (team, user_id, channel, root_ts, status_key, status_ts, state, edits, updated_at, expires_at)
+        VALUES (${place.team}, ${place.user}, ${place.channel}, ${place.rootTs}, ${place.statusKey}, NULL, 'posting', 0, CAST(${now()} AS BIGINT), CAST(${now() + statusLifetimeMs} AS BIGINT))
+        ON CONFLICT (team, user_id, channel, root_ts, status_key) DO NOTHING
+        RETURNING status_key`;
+      return inserted.length === 1;
+    },
+    async postedStatus(place: StatusPlace, statusTs: string) {
+      const updated = await sql`
+        UPDATE mark_status SET state = 'live', status_ts = ${statusTs}, updated_at = CAST(${now()} AS BIGINT), expires_at = CAST(${now() + statusLifetimeMs} AS BIGINT)
+        WHERE ${statusWhere(sql, place)} AND state = 'posting' RETURNING status_key`;
+      if (updated.length !== 1) throw new Error("the status reservation is gone");
+    },
+    async unreserveStatus(place: StatusPlace) {
+      await sql`DELETE FROM mark_status WHERE ${statusWhere(sql, place)} AND state = 'posting'`;
+    },
+    async doubtStatus(place: StatusPlace) {
+      await sql`UPDATE mark_status SET state = 'ambiguous', updated_at = CAST(${now()} AS BIGINT), expires_at = CAST(${now() + statusLifetimeMs} AS BIGINT) WHERE ${statusWhere(sql, place)} AND state = 'posting'`;
+    },
+    async claimStatusEdit(place: StatusPlace, editsPerStatus: number, cooldownMs: number) {
+      const [row] = await sql<{ status_ts: string }[]>`
+        UPDATE mark_status SET edits = edits + 1, updated_at = CAST(${now()} AS BIGINT), expires_at = CAST(${now() + statusLifetimeMs} AS BIGINT)
+        WHERE ${statusWhere(sql, place)} AND state = 'live' AND edits < ${editsPerStatus} AND updated_at <= CAST(${now() - cooldownMs} AS BIGINT)
+        RETURNING status_ts`;
+      return row?.status_ts;
+    },
+    async deletedStatus(place: StatusPlace) {
+      await sql`UPDATE mark_status SET state = 'deleted', updated_at = CAST(${now()} AS BIGINT), expires_at = CAST(${now() + statusLifetimeMs} AS BIGINT) WHERE ${statusWhere(sql, place)}`;
+    },
     sweep() {
       if (sweeping) return Promise.resolve();
       sweeping = true;
       return failOpen(sql`DELETE FROM marks WHERE claimed_at <= CAST(${now() - markLifetimeMs} AS BIGINT)`, [])
         .then(() => failOpen(sql`DELETE FROM unmarked_pairings WHERE paired_at <= CAST(${now() - unmarkedLifetimeMs} AS BIGINT)`, []))
+        .then(() => failOpen(sql`DELETE FROM mark_status WHERE expires_at <= CAST(${now()} AS BIGINT)`, []))
         .then(() => undefined)
         .finally(() => (sweeping = false));
     },

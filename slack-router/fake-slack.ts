@@ -83,7 +83,7 @@ export const grantedScopes = sharedUserScopes;
 
 export type BotCall = { method: string; args: Record<string, string>; authorization: string | null };
 type BotAnswer = { status: number; body: Record<string, unknown>; headers?: Record<string, string> };
-export const botMethods = ["auth.test", "reactions.get", "reactions.add", "reactions.remove", "chat.postEphemeral", "chat.postMessage", "views.publish"];
+export const botMethods = ["auth.test", "reactions.get", "reactions.add", "reactions.remove", "chat.postEphemeral", "chat.postMessage", "chat.update", "views.publish"];
 
 function botAnswerOf(method: string, args: Record<string, string>, team: string): Record<string, unknown> {
   if (method === "auth.test") return { ok: true, url: "https://test-team.slack.com/", team: "Test team", user: "hedge", team_id: team, user_id: "U0000000BOT", bot_id: "B0000000BOT", is_enterprise_install: false };
@@ -91,6 +91,7 @@ function botAnswerOf(method: string, args: Record<string, string>, team: string)
   if (method === "views.publish") return { ok: true, view: { id: "V0000000001", type: "home" } };
   if (method === "chat.postEphemeral") return { ok: true, message_ts: "1700000001.000100" };
   if (method === "chat.postMessage") return { ok: true, channel: args.channel, ts: "1700000001.000200", message: { type: "message", text: args.text, ts: "1700000001.000200" } };
+  if (method === "chat.update") return { ok: true, channel: args.channel, ts: args.ts, text: args.text, message: { type: "message", text: args.text, ts: args.ts } };
   return { ok: true };
 }
 

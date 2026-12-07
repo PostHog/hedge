@@ -2,16 +2,21 @@ import type { Counts } from "./counts.ts";
 import { eventKey, type createRoutes, type Person } from "./routes.ts";
 import type { SlackAnswer, SlackCall } from "./slack-api.ts";
 import { renderEphemeral, renderPost, renderPostLink } from "./slack-text.ts";
-import { type After, markLifetimeMs, type Store, type WriteMark } from "./store.ts";
-import type { BotReaction, FrameSocket, WriteAction, WriteFrame, Written } from "./wire.ts";
+import { type After, markLifetimeMs, type StatusPlace, type StatusRow, type Store, type WriteMark } from "./store.ts";
+import type { AgentReaction, BotReaction, FrameSocket, RouterWriteAction, WriteFrame, Written } from "./wire.ts";
 
 export const writeBudgetMs = 12_000;
-export const writeLimits = { perSocket: 5, app: 20, perPersonPerMinute: 20, feedbackPerMark: 10, postsPerMark: 5 };
+export const writeLimits = { perSocket: 5, app: 20, perPersonPerMinute: 20, feedbackPerMark: 10, postsPerMark: 5, agentReactionsPerMark: 10 };
+export const statusLimits = { editsPerStatus: 30, editCooldownMs: 5_000, updatesPerMinute: 30 };
+export type StatusLimits = typeof statusLimits;
 export const hedgeSite = "https://posthog.github.io/hedge/";
 export const siteLink = (path: "" | "slack/", content: "intro" | "home" | "reply") => `${hedgeSite}${path}?utm_source=slack&utm_content=${content}`;
 export const growYourOwn = `. Grow your own <${siteLink("slack/", "reply")}|Hedge>.`;
 export const inviteHint = "\n_Invite Hedge to that channel for in-channel feedback._";
 export const unknownDelivery: Failure = { ok: false, code: "unavailable", unknown: true, message: "Slack did not answer cleanly; check the thread before posting again" };
+export const statusUnknown: Failure = { ok: false, code: "unavailable", unknown: true, message: "Slack may hold this status message already, so the router does not post it again" };
+export const statusDeleted: Failure = { ok: false, code: "denied", message: "the status message is gone from Slack, so the router does not post it again" };
+const statusGrowYourOwn = growYourOwn.replaceAll("&", "&amp;");
 
 const minute = 60_000;
 const ok: Written = { ok: true };
@@ -23,11 +28,22 @@ const maybeSent = new Set(["ambiguous", "internal_error", "fatal_error"]);
 export const mayHaveSent = (answer: SlackAnswer) => answer.ok || maybeSent.has(answer.error);
 
 type Writer = Person & { generation: number };
-type WriteOptions = { store: Store; slack: SlackCall; counts: Counts; routes: ReturnType<typeof createRoutes>; now: () => number; monotonic: () => number; after: After; allowVisibleReplies: boolean; linkHosts: readonly string[] };
+type WriteOptions = { store: Store; slack: SlackCall; counts: Counts; routes: ReturnType<typeof createRoutes>; now: () => number; monotonic: () => number; after: After; allowVisibleReplies: boolean; linkHosts: readonly string[]; statusLimits: StatusLimits };
 type Failure = Extract<Written, { ok: false }>;
 type Thread = string | Failure;
-type Prepared = { action: "react" | "unreact"; emoji: BotReaction } | { action: "ephemeral"; text: string } | { action: "post"; text: string; link: string };
+type Prepared =
+  | { action: "react" | "unreact"; emoji: BotReaction }
+  | { action: "agent-react"; emoji: AgentReaction }
+  | { action: "ephemeral"; text: string }
+  | { action: "post"; text: string; link: string }
+  | { action: "status"; statusKey: string; text: string; link: string };
 type Live = (mark: WriteMark) => boolean;
+type Quota = "feedback" | "posts" | "agentReactions";
+type Used = Record<Quota, number> & { expiresAt: number; since: number; ended: boolean };
+type Message = { text: string; blocks: Record<string, unknown>[] };
+
+const quotas: Record<Quota, number> = { feedback: writeLimits.feedbackPerMark, posts: writeLimits.postsPerMark, agentReactions: writeLimits.agentReactionsPerMark };
+const quotaOf = (prepared: Prepared): Quota => (prepared.action === "post" ? "posts" : prepared.action === "agent-react" ? "agentReactions" : "feedback");
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const isNotInChannel = (answer: SlackAnswer) => !answer.ok && (answer.error === "not_in_channel" || answer.error === "channel_not_found");
@@ -39,6 +55,22 @@ function failureOf(answer: Extract<SlackAnswer, { ok: false }>): Failure {
 }
 
 const sentOrNot = (answer: SlackAnswer): Written => (answer.ok ? ok : maybeSent.has(answer.error) ? unknownDelivery : failureOf(answer));
+
+const messageOf = (text: string, footer: string): Message => ({
+  text: `${text}\n${footer}`,
+  blocks: [
+    { type: "section", expand: true, text: { type: "mrkdwn", text, verbatim: true } },
+    { type: "context", elements: [{ type: "mrkdwn", text: footer, verbatim: true }] },
+  ],
+});
+
+function refusedEdit(row: StatusRow | undefined, limits: StatusLimits): Failure {
+  if (!row) return unavailable;
+  if (row.state === "posting" || row.state === "ambiguous") return statusUnknown;
+  if (row.state === "deleted") return statusDeleted;
+  if (row.edits >= limits.editsPerStatus) return { ok: false, code: "rate_limited", message: `the status took its ${limits.editsPerStatus} edits` };
+  return { ok: false, code: "rate_limited", message: `wait ${limits.editCooldownMs / 1000} seconds between status edits` };
+}
 
 const isSlackTs = (value: unknown): value is string => typeof value === "string" && /^\d{1,13}\.\d{6}$/.test(value);
 const notAfter = (earlier: string, later: string) => earlier.padStart(20, "0") <= later.padStart(20, "0");
@@ -59,25 +91,29 @@ function within<T>(signal: AbortSignal, work: Promise<T>) {
   });
 }
 
-export function createWrites({ store, slack, counts, routes, now, monotonic, after, allowVisibleReplies, linkHosts }: WriteOptions) {
+export function createWrites({ store, slack, counts, routes, now, monotonic, after, allowVisibleReplies, linkHosts, statusLimits: limits }: WriteOptions) {
   const running = new Map<FrameSocket, number>();
   let runningInApp = 0;
   const recent = new Map<string, number[]>();
-  const perMark = new Map<string, { feedback: number; posts: number; expiresAt: number; since: number; ended: boolean }>();
+  const perMark = new Map<string, Used>();
   const resolving = new Map<string, Promise<Thread>>();
+  const statusQueues = new Map<string, Promise<void>>();
+  let statusUpdates: { at: number }[] = [];
+  let statusBlockedUntil = 0;
 
   const isLive = (socket: FrameSocket, writer: Writer) => routes.isActive(writer, socket) && !routes.isFenced(writer);
 
-  const prepare = (write: WriteAction | undefined): Prepared | undefined => {
+  const prepare = (write: RouterWriteAction | undefined): Prepared | undefined => {
     if (!write) return undefined;
-    if (write.action === "react" || write.action === "unreact") return write;
+    if (write.action === "react" || write.action === "unreact" || write.action === "agent-react") return write;
     if (write.action === "ephemeral") {
       const text = renderEphemeral(write.parts, linkHosts);
       return text === undefined ? undefined : { action: "ephemeral", text };
     }
     const text = renderPost(write.text);
     const link = write.link ? renderPostLink(write.link, linkHosts) : "";
-    return text === undefined || link === undefined ? undefined : { action: "post", text, link };
+    if (text === undefined || link === undefined) return undefined;
+    return write.action === "status" ? { action: "status", statusKey: write.statusKey, text, link } : { action: "post", text, link };
   };
 
   const admit = (socket: FrameSocket, writer: Writer) => {
@@ -95,17 +131,19 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     };
   };
 
-  const charge = (writer: Writer, id: string, mark: WriteMark, isPost: boolean) => {
+  const unused = (mark: WriteMark): Used => ({ feedback: 0, posts: 0, agentReactions: 0, expiresAt: mark.expiresAt, since: monotonic(), ended: false });
+
+  const charge = (writer: Writer, id: string, mark: WriteMark, quota: Quota) => {
     const key = eventKey(writer, id);
-    const used = perMark.get(key) ?? { feedback: 0, posts: 0, expiresAt: mark.expiresAt, since: monotonic(), ended: false };
-    if (isPost ? used.posts >= writeLimits.postsPerMark : used.feedback >= writeLimits.feedbackPerMark) return false;
-    perMark.set(key, isPost ? { ...used, posts: used.posts + 1 } : { ...used, feedback: used.feedback + 1 });
+    const used = perMark.get(key) ?? unused(mark);
+    if (used[quota] >= quotas[quota]) return false;
+    perMark.set(key, { ...used, [quota]: used[quota] + 1 });
     return true;
   };
 
   const end = async (writer: Writer, id: string, mark: WriteMark, signal: AbortSignal) => {
     const key = eventKey(writer, id);
-    perMark.set(key, { ...(perMark.get(key) ?? { feedback: 0, posts: 0, expiresAt: mark.expiresAt, since: monotonic() }), ended: true });
+    perMark.set(key, { ...(perMark.get(key) ?? unused(mark)), ended: true });
     await within(signal, store.answered(store.endMark(writer, id))).catch(() => undefined);
   };
 
@@ -144,12 +182,79 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     if (typeof thread !== "string") return thread;
     const mark = await within(signal, store.answered(store.writeMark(writer, writer.generation, id)));
     if (!mark?.visibleReplies || !live(mark)) return denied;
-    const footer = `Sent from <@${writer.user}>'s Hedge${link ? ` · ${link}` : ""}${growYourOwn}`;
-    const blocks = [
-      { type: "section", expand: true, text: { type: "mrkdwn", text, verbatim: true } },
-      { type: "context", elements: [{ type: "mrkdwn", text: footer, verbatim: true }] },
-    ];
-    return sentOrNot(await slack("chat.postMessage", { channel: mark.channel, thread_ts: thread || mark.ts, reply_broadcast: false, ...quiet, text: `${text}\n${footer}`, blocks }, signal));
+    const message = messageOf(text, `Sent from <@${writer.user}>'s Hedge${link ? ` · ${link}` : ""}${growYourOwn}`);
+    return sentOrNot(await slack("chat.postMessage", { channel: mark.channel, thread_ts: thread || mark.ts, reply_broadcast: false, ...quiet, ...message }, signal));
+  };
+
+  const inOrder = <T>(key: string, signal: AbortSignal, work: () => Promise<T>) => {
+    const run = (statusQueues.get(key) ?? Promise.resolve()).then(() => (signal.aborted ? Promise.reject(new Error("the write ran out of time")) : work()));
+    const settled = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    statusQueues.set(key, settled);
+    void settled.then(() => statusQueues.get(key) === settled && statusQueues.delete(key));
+    return within(signal, run);
+  };
+
+  const statusMessage = (writer: Writer, { text, link }: Extract<Prepared, { action: "status" }>) => {
+    const seconds = Math.floor(now() / 1000);
+    const asOf = `<!date^${seconds}^{time}|${new Date(seconds * 1000).toISOString()}>`;
+    return messageOf(text, `Sent from <@${writer.user}>'s Hedge${link ? ` · ${link}` : ""} · as of ${asOf}${statusGrowYourOwn}`);
+  };
+
+  const postStatus = async (place: StatusPlace, message: Message, signal: AbortSignal): Promise<Written> => {
+    const answer = await slack("chat.postMessage", { channel: place.channel, thread_ts: place.rootTs, reply_broadcast: false, ...quiet, ...message }, signal);
+    if (!answer.ok && !maybeSent.has(answer.error)) {
+      await store.answered(store.unreserveStatus(place)).catch(() => undefined);
+      return failureOf(answer);
+    }
+    const statusTs = answer.ok ? answer.body.ts : undefined;
+    const saved = isSlackTs(statusTs) && (await store.answered(store.postedStatus(place, statusTs)).then(() => true, () => false));
+    if (saved) return ok;
+    await store.answered(store.doubtStatus(place)).catch(() => undefined);
+    return statusUnknown;
+  };
+
+  const editStatus = async (place: StatusPlace, message: Message, signal: AbortSignal): Promise<Written> => {
+    statusUpdates = statusUpdates.filter((update) => monotonic() - update.at < minute);
+    if (monotonic() < statusBlockedUntil || statusUpdates.length >= limits.updatesPerMinute) return rateLimited;
+    const update = { at: monotonic() };
+    statusUpdates.push(update);
+    const giveBack = () => (statusUpdates = statusUpdates.filter((one) => one !== update));
+    const statusTs = await within(signal, store.answered(store.claimStatusEdit(place, limits.editsPerStatus, limits.editCooldownMs))).catch((error: unknown) => {
+      giveBack();
+      throw error;
+    });
+    if (statusTs === undefined) {
+      giveBack();
+      return refusedEdit(await within(signal, store.answered(store.statusOf(place))), limits);
+    }
+    const answer = await slack("chat.update", { channel: place.channel, ts: statusTs, link_names: false, parse: "none", ...message }, signal);
+    if (!answer.ok && answer.error === "message_not_found") {
+      await store.answered(store.deletedStatus(place)).catch(() => undefined);
+      return statusDeleted;
+    }
+    if (!answer.ok && answer.error === "ratelimited") statusBlockedUntil = Math.max(statusBlockedUntil, monotonic() + (Number(answer.retryAfter) || 5) * 1000);
+    return sentOrNot(answer);
+  };
+
+  const status = async (writer: Writer, id: string, mark: WriteMark, prepared: Extract<Prepared, { action: "status" }>, signal: AbortSignal, live: Live): Promise<Written> => {
+    if (!(allowVisibleReplies && mark.visibleReplies)) return denied;
+    const thread = await threadOf(writer, id, mark, signal);
+    if (typeof thread !== "string") return thread;
+    if (!live(mark)) return denied;
+    const place: StatusPlace = { team: writer.team, user: writer.user, channel: mark.channel, rootTs: thread || mark.ts, statusKey: prepared.statusKey };
+    return inOrder(JSON.stringify(place), signal, async () => {
+      const fresh = await within(signal, store.answered(store.writeMark(writer, writer.generation, id)));
+      if (!fresh?.visibleReplies || !live(fresh)) return denied;
+      const message = statusMessage(writer, prepared);
+      if (!(await within(signal, store.answered(store.statusOf(place))))) {
+        if (!charge(writer, id, fresh, "posts")) return rateLimited;
+        if (await within(signal, store.answered(store.reserveStatus(place)))) return postStatus(place, message, signal);
+      }
+      return editStatus(place, message, signal);
+    });
   };
 
   const perform = async (socket: FrameSocket, writer: Writer, id: string, prepared: Prepared, signal: AbortSignal): Promise<Written> => {
@@ -157,10 +262,13 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     if (perMark.get(eventKey(writer, id))?.ended) return denied;
     const mark = await within(signal, store.answered(store.writeMark(writer, writer.generation, id)));
     if (!mark || !live(mark)) return denied;
-    if (!charge(writer, id, mark, prepared.action === "post")) return rateLimited;
+    if (prepared.action === "status") return status(writer, id, mark, prepared, signal, live);
+    if (prepared.action === "agent-react" && !(allowVisibleReplies && mark.visibleReplies)) return denied;
+    if (!charge(writer, id, mark, quotaOf(prepared))) return rateLimited;
     if ("emoji" in prepared) {
-      const answer = await slack(prepared.action === "react" ? "reactions.add" : "reactions.remove", { channel: mark.channel, timestamp: mark.ts, name: prepared.emoji }, signal);
-      return answer.ok || answer.error === (prepared.action === "react" ? "already_reacted" : "no_reaction") ? ok : failureOf(answer);
+      const adds = prepared.action !== "unreact";
+      const answer = await slack(adds ? "reactions.add" : "reactions.remove", { channel: mark.channel, timestamp: mark.ts, name: prepared.emoji }, signal);
+      return answer.ok || answer.error === (adds ? "already_reacted" : "no_reaction") ? ok : failureOf(answer);
     }
     if (prepared.action === "post" && !(allowVisibleReplies && mark.visibleReplies)) return denied;
     const thread = await threadOf(writer, id, mark, signal);
