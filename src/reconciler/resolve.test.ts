@@ -813,6 +813,27 @@ describe("resolve", () => {
       for (const packs of [["team", "relay"], ["relay", "team"]]) expect([packs, relaySettings(packs, { workflows: { "relay-flow": false } })]).toEqual([packs, { "relay.address": "https://team.example.invalid" }]);
     });
 
+    test("keeps the owning pack's default over a borrowing pack's declaration without one, in either list order", () => {
+      const bare = withPack({ schema: 1, name: "bare", summary: "Bare.", settingPrefixes: ["relay"], settings: [{ ...emoji, ask: "never" }] });
+      for (const packs of [["bare", "relay"], ["relay", "bare"]]) expect([packs, plan({ packs }, mac, [engine, relay, bare]).settings["relay.emoji"]]).toEqual([packs, "wave"]);
+    });
+
+    test("keeps the last declaration of an engine setting, whichever pack names its prefix", () => {
+      const repo = (name: string, value: string, prefixes: string[] = []) => withPack({ schema: 1, name, summary: `${name}.`, settingPrefixes: prefixes, settings: [{ key: "context.repo", question: "Which repo?", type: "string", default: value }] });
+      const sources = () => [engine, repo("lead", "team/repo", ["context"]), repo("local", "me/repo")];
+      expect(plan({ packs: ["lead", "local"] }, mac, sources()).settings["context.repo"]).toBe("me/repo");
+      expect(plan({ packs: ["local", "lead"] }, mac, sources()).settings["context.repo"]).toBe("team/repo");
+    });
+
+    test("counts a pack's own prefix and its old names as its own, also when settingPrefixes repeats them", () => {
+      const self = withPack({ schema: 1, name: "self", summary: "Self.", settingPrefixes: ["self"], settings: [{ key: "self.value", question: "Which value?", type: "string", default: "own" }] });
+      expect(plan({ packs: ["self"] }, mac, [engine, self]).settings["self.value"]).toBe("own");
+      const renamed = withPack({ schema: 1, name: "renamed", summary: "Renamed.", aliases: [{ name: "old", workflows: [] }], settings: [{ key: "old.value", question: "Which value?", type: "string", default: "own" }] });
+      const lead = withPack({ schema: 1, name: "lead", summary: "Lead.", settingPrefixes: ["old"], settings: [{ key: "old.value", question: "Which value?", type: "string", default: "team" }] });
+      expect(plan({ packs: ["lead"] }, mac, [engine, renamed, lead]).settings["old.value"]).toBeUndefined();
+      for (const packs of [["lead", "renamed"], ["renamed", "lead"]]) expect([packs, plan({ packs }, mac, [engine, renamed, lead]).settings["old.value"]]).toEqual([packs, "team"]);
+    });
+
     test("keeps a borrowed setting that no owning pack declares", () => {
       const solo = withPack({ schema: 1, name: "solo", summary: "Solo.", settingPrefixes: ["absent"], settings: [{ key: "absent.value", question: "Which value?", type: "string", default: "kept" }] });
       expect(plan({ packs: ["solo"] }, mac, [engine, solo]).settings["absent.value"]).toBe("kept");

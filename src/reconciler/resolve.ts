@@ -302,8 +302,9 @@ const codexPlans: AiPlan[] = ["codex", "both"];
 
 type OwnerSettings = { listed: Set<string>; declared: Set<string> };
 
-const ownsSetting = (manifest: PackManifest, key: string) => key.startsWith(`${manifest.name}.`);
-const borrowsSetting = (manifest: PackManifest, key: string) => (manifest.settingPrefixes ?? []).some((prefix) => key.startsWith(`${prefix}.`));
+const hasPrefix = (key: string, prefixes: string[]) => prefixes.some((prefix) => key.startsWith(`${prefix}.`));
+const ownsSetting = (manifest: PackManifest, key: string) => hasPrefix(key, [manifest.name, ...(manifest.aliases ?? []).map((alias) => alias.name)]);
+const borrowsSetting = (manifest: PackManifest, key: string) => !engineSettings.includes(key) && !ownsSetting(manifest, key) && hasPrefix(key, manifest.settingPrefixes ?? []);
 
 function ownerSettings(sources: FetchedSource[]): OwnerSettings {
   const manifests = sources.flatMap((source) => ("error" in source ? [] : source.packs.map(({ manifest }) => manifest)));
@@ -544,8 +545,12 @@ function activeSettings(order: Candidate[], active: Set<string>, owners: OwnerSe
   const kept = order.flatMap(({ manifest }) => (manifest.settings ?? []).filter((setting) => keeps(manifest, setting.key)).map((setting) => ({ setting: { ...setting, pack: manifest.name }, borrowed: borrowsSetting(manifest, setting.key) })));
   const ownerKept = new Set(kept.filter((item) => !item.borrowed).map((item) => item.setting.key));
   const live = kept.filter((item) => !item.borrowed || ownerKept.has(item.setting.key) || !owners.declared.has(item.setting.key));
+  const weight = (item: (typeof live)[number]) => (!item.borrowed ? 1 : item.setting.default === undefined ? 0 : 2);
   const winner = new Map<string, (typeof live)[number]>();
-  for (const item of live) if (item.borrowed || !winner.get(item.setting.key)?.borrowed) winner.set(item.setting.key, item);
+  for (const item of live) {
+    const held = winner.get(item.setting.key);
+    if (!held || weight(item) >= weight(held)) winner.set(item.setting.key, item);
+  }
   return live.filter((item) => winner.get(item.setting.key) === item).map((item) => item.setting);
 }
 
