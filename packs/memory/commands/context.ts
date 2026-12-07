@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import { runCommand } from "../../base/lib/command.ts";
@@ -25,17 +25,32 @@ export const usage = `usage:
   hedge context related <prompt>            Show what the prompt hook would show for this prompt
   hedge context catalog                     Rewrite CATALOG.md in the library checkout
   hedge context topics                      List topics with three or more documents and whether their hub is stale
+  hedge context --root <dir> search|related|catalog|topics ...
+                                            Read a worktree of main in place of the library checkout
   hedge context sync                        Clone the library, or fast-forward it; fails while local changes block that
   hedge context upstream install|doctor|remove  Declare the library's search to the hub's MCP gateway`;
 
-export async function contextCommand(args: string[], deps: ContextDeps): Promise<number> {
-  const [mode, ...rest] = args;
+const rootModes = new Set(["search", "related", "catalog", "topics"]);
+
+function rootOption(args: string[]): { args: string[]; root?: string } | undefined {
+  if (args[0] !== "--root") return { args };
+  const [, root, mode] = args;
+  if (!root || !rootModes.has(mode ?? "")) return undefined;
+  return { args: args.slice(2), root };
+}
+
+export async function contextCommand(given: string[], deps: ContextDeps): Promise<number> {
+  const option = rootOption(given);
+  if (!option) return deps.print(usage), 2;
+  if (option.root && !(existsSync(option.root) && statSync(option.root).isDirectory())) return deps.print(`${option.root} is not a folder.`), 2;
+  if (option.root) option.root = realpathSync.native(option.root);
+  const [mode, ...rest] = option.args;
   const undone = mode === "upstream" && rest.length === 1 && (rest[0] === "remove" || deps.env.HEDGE_UNDO) ? undoUpstream(rest[0], deps.home, deps.print) : undefined;
   if (undone !== undefined) return undone;
   const library = librarySettings(deps.env, deps.home);
   writePointer(deps.home, library);
-  const root = library.path;
-  const docs = () => readLibrary(root, cacheFile(deps.home));
+  const root = option.root ?? library.path;
+  const docs = () => readLibrary(root, option.root ? undefined : cacheFile(deps.home));
   if (mode === "sync" && !rest.length) return syncLibrary(library, deps.git, deps.print);
   if (mode === "upstream" && rest.length === 1) {
     const code = upstreamCommand(rest[0], library, deps.home, deps.print);
