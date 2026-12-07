@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { t3Threads } from "../../src/integrations/t3/index.ts";
 import { startT3Stub } from "../../src/integrations/t3/testing.ts";
@@ -9,7 +9,7 @@ import { slackTrigger, type SlackCommandDeps } from "./lib/command.ts";
 import { launchHere, launchOnBox, launchOnNodes } from "./lib/launch.ts";
 import { markSource, type Admission } from "./lib/shared.ts";
 import { slackApi } from "./lib/slack.ts";
-import { type Capture, type Route, type Share } from "./lib/trigger.ts";
+import { UnsafeTriggerState, type Capture, type Route, type Share } from "./lib/trigger.ts";
 import { mcpThreads, type OpenSlack, type ReadThread } from "./lib/thread-read.ts";
 import { ToolRefusal } from "../mcp-gateway/lib/route.ts";
 import type { WriteAction } from "../../slack-router/wire.ts";
@@ -130,6 +130,19 @@ describe("the shared source acts only on a mark Slack confirms the owner made", 
     { user: ownerId, ts: "100.3", text: "<@U0OTHERBOT> look at this" },
     { user: ownerId, ts: "100.4", text: `the bot reads \`&lt;@${botId}&gt;\` as a mention` },
   ];
+
+  test("a confirmed mark is not claimed from the router while the saved state is behind a link", async () => {
+    const dir = temp.make("state-");
+    const statePath = join(dir, "slack-trigger.json");
+    writeFileSync(join(dir, "elsewhere"), "{}");
+    symlinkSync(join(dir, "elsewhere"), statePath);
+    const { source, launched } = await rig([{ user: "U0OTHER", ts: "100.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [ownerId] }] }], { statePath });
+    let claims = 0;
+
+    const refused = await source.admit(reaction(ownerId, "t3code", "100.1"), async () => (claims += 1) > 0).catch((error: Error) => error);
+
+    expect([refused instanceof UnsafeTriggerState, claims, launched(), readFileSync(join(dir, "elsewhere"), "utf8")]).toEqual([true, 0, [], "{}"]);
+  });
 
   test("a forged reaction or mention that Slack does not confirm starts nothing, captures nothing, and writes nothing to Slack", async () => {
     const { admit, slack, launched, captured, writes, pending } = await rig(thread());

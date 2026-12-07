@@ -12,7 +12,7 @@ export type RouterFollow = {
   log: (line: string) => void;
   now: () => number;
   every: (work: () => void, ms: number) => () => void;
-  sleep: (ms: number) => Promise<void>;
+  sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
   stop: AbortSignal;
   halt?: AbortSignal;
 };
@@ -125,7 +125,6 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
     claiming = undefined;
     if (granted instanceof Error) held?.refuse(granted);
     else held?.answer(granted);
-    if (fenced) end();
   };
   ended.signal.addEventListener("abort", () => answerClaim(false));
   const claim = (id: string) => () =>
@@ -139,6 +138,11 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
     ended.abort();
     socket.close();
   }
+  const drain = new AbortController();
+  const terminate = () => {
+    ended.abort();
+    (socket as WebSocket & { terminate(): void }).terminate();
+  };
   const drop = (why: string) => {
     if (!ended.signal.aborted) log(`shared Slack app: ${why}; connecting again`);
     end();
@@ -168,6 +172,7 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
     const afterAck = frame.team === pairing.team ? await deps.admit(frame.event, ended.signal, claim(frame.id), frame.id) : undefined;
     send({ type: "ack", id: frame.id });
     afterAck?.();
+    if (fenced) end();
   };
   const onRenewed = async (frame: Record<string, unknown>) => {
     if (isText(frame.credential) && (await deps.renew(frame.credential))) return renewed(frame.credential);
@@ -185,9 +190,10 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
   };
   const stopped = () => {
     fenced = true;
-    if (!claiming || deps.halt?.aborted) return end();
-    deps.halt?.addEventListener("abort", end, { once: true });
-    void deps.sleep(claimSettleMs).then(end);
+    if (deps.halt?.aborted) return terminate();
+    deps.halt?.addEventListener("abort", terminate, { once: true });
+    deps.sleep(claimSettleMs, drain.signal).then(terminate, () => {});
+    if (!claiming) end();
   };
   deps.stop.addEventListener("abort", stopped);
   socket.addEventListener("ping" as keyof WebSocketEventMap, () => void (heard = now()));
@@ -228,7 +234,8 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
       deps.link?.closed();
       session.healthy = readyAt !== undefined && now() - readyAt >= healthyAfterMs;
       deps.stop.removeEventListener("abort", stopped);
-      deps.halt?.removeEventListener("abort", end);
+      deps.halt?.removeEventListener("abort", terminate);
+      drain.abort();
       if (!ended.signal.aborted && session.ready) log("shared Slack app: the router closed the connection; connecting again");
       ended.abort();
       closed = true;

@@ -686,8 +686,7 @@ Investigate first and report what you found. Ask ${owner.name} before anything o
 
 function writeState(path: string, state: State): void {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  writeFileSync(`${path}.tmp`, `${JSON.stringify(state)}\n`, { mode: 0o600 });
-  renameSync(`${path}.tmp`, path);
+  keepPrivately(path, Buffer.from(`${JSON.stringify(state)}\n`));
 }
 
 export function takeTurn(path: string): number {
@@ -716,11 +715,11 @@ export class UnsafeTriggerState extends Error {
   }
 }
 
-const openFailure = (error: unknown) => {
+const shownCode = (error: unknown) => {
   const code = (error as NodeJS.ErrnoException).code;
-  if (code === "ELOOP") return "is a link";
-  return `cannot be opened${typeof code === "string" && /^E[A-Z]{2,15}$/.test(code) ? ` (${code})` : ""}`;
+  return typeof code === "string" && /^E[A-Z]{2,15}$/.test(code) ? ` (${code})` : "";
 };
+const openFailure = (error: unknown) => ((error as NodeJS.ErrnoException).code === "ELOOP" ? "is a link" : `cannot be opened${shownCode(error)}`);
 
 function savedState(path: string): { state: Record<string, unknown>; unreadable?: Buffer } {
   let fd: number;
@@ -734,6 +733,8 @@ function savedState(path: string): { state: Record<string, unknown>; unreadable?
   try {
     if (!fstatSync(fd).isFile()) throw new UnsafeTriggerState(path, "is not a regular file");
     bytes = readFileSync(fd);
+  } catch (error) {
+    throw error instanceof UnsafeTriggerState ? error : new UnsafeTriggerState(path, `cannot be read${shownCode(error)}`);
   } finally {
     closeSync(fd);
   }
@@ -743,6 +744,8 @@ function savedState(path: string): { state: Record<string, unknown>; unreadable?
   } catch {}
   return { state: {}, unreadable: bytes };
 }
+
+export const checkTriggerState = (path: string) => void savedState(path);
 
 function keepPrivately(path: string, bytes: Buffer): void {
   const temp = `${path}.${randomUUID()}.tmp`;

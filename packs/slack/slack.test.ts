@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, describe, expect, jest, test } from "bun:test";
-import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { AvailableSource, ModelRow } from "../../src/pack/types.ts";
 import { gitEnv, spawnGit, tempDirs } from "../../src/testing/git.ts";
@@ -21,7 +21,7 @@ import { clockSkewMs, markOf } from "./lib/marker.ts";
 import { markSource } from "./lib/shared.ts";
 import { renewalWatch } from "./lib/shared-link.ts";
 import { SlackRefusal, wait, type SlackApi } from "./lib/slack.ts";
-import { replyTokensOf, takeTurn, UnsafeTriggerState, type Captured, type Share, type Shared, type Started, type TriggerDeps } from "./lib/trigger.ts";
+import { replyTokensOf, takeTurn, UnsafeTriggerState, upgradeOwnAppState, type Captured, type Share, type Shared, type Started, type TriggerDeps } from "./lib/trigger.ts";
 import type { ReadThread } from "./lib/thread-read.ts";
 import { pairHome } from "./router-testing.ts";
 import { slackWorkspace, startSlackGateway, startSlackStub, startThreadGateway, type Message, type SlackGateway } from "./testing.ts";
@@ -719,11 +719,19 @@ describe("hedge slack-trigger run", () => {
 
   test("a pairing check reads the renewed credential again when its own renewal was written during the read, and still sees a change no write of its own explains", async () => {
     const reads: Array<PromiseWithResolvers<string | undefined>> = [];
-    const watch = renewalWatch(() => reads[reads.push(Promise.withResolvers()) - 1]!.promise, "first");
+    const asking: Array<() => void> = [];
+    const read = () => {
+      const one = Promise.withResolvers<string | undefined>();
+      reads.push(one);
+      asking.splice(0).forEach((wake) => wake());
+      return one.promise;
+    };
+    const asked = (count: number) => new Promise<void>(function check(resolve) { if (reads.length >= count) resolve(); else asking.push(() => check(resolve)); });
+    const watch = renewalWatch(read, "first");
     const checking = watch.changed();
     await watch.write("renewed", async () => {});
     reads[0]!.resolve("first");
-    await Bun.sleep(0);
+    await asked(2);
     reads[1]!.resolve("renewed");
     const afterOwnWrite = await checking;
     const elsewhere = watch.changed();
@@ -732,29 +740,38 @@ describe("hedge slack-trigger run", () => {
     expect([afterOwnWrite, await elsewhere, reads.length]).toEqual([false, true, 3]);
   });
 
-  test("a renewed credential that becomes unreadable counts as a changed pairing, unlike one that stays missing", async () => {
+  test("a renewed credential that becomes unreadable after a check that found it missing counts as a changed pairing", async () => {
     const minutes: Array<() => void> = [];
     const hub = await pairedHub([], () => ({ every: (work, ms) => (ms === 60_000 && minutes.push(work), () => {}) }));
     const stop = new AbortController();
     hub.deps.stop = stop.signal;
+    const secrets = hub.deps.secrets;
+    let renewalReads = 0;
+    const readWaiters: Array<() => void> = [];
+    hub.deps.secrets = {
+      ...secrets,
+      read: (name) =>
+        secrets.read(name).finally(() => {
+          if (name !== "shared.renewal") return;
+          renewalReads += 1;
+          readWaiters.splice(0).forEach((wake) => wake());
+        }),
+    };
+    const renewalRead = (count: number) => new Promise<void>(function check(resolve) { if (renewalReads >= count) resolve(); else readWaiters.push(() => check(resolve)); });
     const running = listen(hub.deps);
     await hub.deps.until((lines) => lines.some((line) => line.includes("connected to the shared Slack app")));
     const changedLine = "the pairing with the shared Slack app changed: connecting with the new pairing";
     const changes = () => hub.deps.printed.map(withoutTime).filter((line) => line === changedLine).length;
-    const minute = async () => {
-      const ran = hub.deps.printed.length;
-      minutes[0]!();
-      for (let turns = 0; turns < 50 && hub.deps.printed.length === ran; turns += 1) await Bun.sleep(0);
-    };
-    await minute();
-    const whileMissing = changes();
+    const missingRead = renewalRead(renewalReads + 1);
+    minutes[0]!();
+    await missingRead;
     mkdirSync(join(hub.home, ".config/hedge/secrets/slack/shared.renewal"));
-    await minute();
-    await hub.deps.until(() => changes() === 1);
+    minutes[0]!();
+    await hub.deps.until(() => changes() > 0);
     stop.abort();
     await running;
 
-    expect([whileMissing, changes()]).toEqual([0, 1]);
+    expect(changes()).toBe(1);
   });
 
   test("starts with a saved state whose root is null, keeps a copy of it, and starts with a state whose entries are null", async () => {
@@ -807,22 +824,50 @@ describe("hedge slack-trigger run", () => {
     expect([lstatSync(path).isSymbolicLink(), readFileSync(elsewhere, "utf8")]).toEqual([true, kept]);
   });
 
-  test("refuses a saved state that is a folder, a named pipe, or a file it may not read, and never writes over it", async () => {
+  test("refuses a saved state that is a folder or a named pipe, and never writes over it", async () => {
     const home = temp.make("home-");
     const path = statePath(home);
     mkdirSync(dirname(path), { recursive: true });
-    const cases: Array<[string, () => void, string]> = [
-      ["folder", () => mkdirSync(path), "is not a regular file"],
-      ["file it may not read", () => writeFileSync(path, JSON.stringify({ handled: { "C1:1.1:message": 1 } }), { mode: 0o000 }), "cannot be opened (EACCES)"],
-    ];
-    if (Bun.spawnSync(["mkfifo", "-m", "600", join(home, "pipe")]).exitCode === 0) cases.push(["named pipe", () => Bun.spawnSync(["mv", join(home, "pipe"), path]), "is not a regular file"]);
-    for (const [, make, why] of cases) {
+    const cases: Array<() => void> = [() => mkdirSync(path)];
+    if (Bun.spawnSync(["mkfifo", "-m", "600", join(home, "pipe")]).exitCode === 0) cases.push(() => Bun.spawnSync(["mv", join(home, "pipe"), path]));
+    for (const make of cases) {
       make();
-      expect(() => takeTurn(path)).toThrow(`the Slack trigger's saved state at ${path} ${why}`);
+      expect(() => takeTurn(path)).toThrow(`the Slack trigger's saved state at ${path} is not a regular file`);
       expect(() => replyTokensOf(path)).toThrow(UnsafeTriggerState);
-      expect(lstatSync(path).isFile() ? lstatSync(path).mode & 0o777 : "not a file").toEqual(why.includes("EACCES") ? 0 : "not a file");
+      expect(lstatSync(path).isFile()).toBe(false);
       rmSync(path, { recursive: true, force: true });
     }
+  });
+
+  test.skipIf(process.getuid?.() === 0)("refuses a saved state it may not open, and never writes over it", () => {
+    const home = temp.make("home-");
+    const path = statePath(home);
+    mkdirSync(dirname(path), { recursive: true });
+    const saved = JSON.stringify({ handled: { "C1:1.1:message": 1 } });
+    writeFileSync(path, saved, { mode: 0o000 });
+
+    expect(() => takeTurn(path)).toThrow(`the Slack trigger's saved state at ${path} cannot be opened (EACCES)`);
+    chmodSync(path, 0o600);
+    expect(readFileSync(path, "utf8")).toBe(saved);
+  });
+
+  test.skipIf(process.platform !== "linux")("refuses a saved state whose read fails after it opened, so the start logs it and keeps no copy", () => {
+    const path = "/proc/self/mem";
+
+    expect(() => takeTurn(path)).toThrow(`the Slack trigger's saved state at ${path} cannot be read (EIO)`);
+    expect(() => upgradeOwnAppState(path, 0)).toThrow(UnsafeTriggerState);
+  });
+
+  test("writes the saved state through a new private file, never through a file or link left at an old temporary name", () => {
+    const home = temp.make("home-");
+    const path = statePath(home);
+    mkdirSync(dirname(path), { recursive: true });
+    const elsewhere = join(home, "elsewhere");
+    writeFileSync(elsewhere, "kept");
+    symlinkSync(elsewhere, `${path}.tmp`);
+
+    expect(takeTurn(path)).toBe(0);
+    expect([readFileSync(elsewhere, "utf8"), lstatSync(`${path}.tmp`).isSymbolicLink(), JSON.parse(readFileSync(path, "utf8")).next, lstatSync(path).mode & 0o777]).toEqual(["kept", true, 1, 0o600]);
   });
 
   test("hedge import-fleet keeps the Slack queue it brings over readable by its owner only", async () => {

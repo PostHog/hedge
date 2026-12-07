@@ -6,7 +6,7 @@ import { isCredentialFor, routerAddress } from "./router-client.ts";
 import { serveReplies } from "./reply-socket.ts";
 import { followRouter, routerLink, type RouterPairing } from "./router-source.ts";
 import { markSource } from "./shared.ts";
-import { authTest, slackApi, slackApiBase, type Sleep } from "./slack.ts";
+import { authTest, slackApi, slackApiBase, wait, type Sleep } from "./slack.ts";
 import { mcpThreads, type OpenSlack } from "./thread-read.ts";
 import { followMinutes, type TriggerDeps } from "./trigger.ts";
 
@@ -203,7 +203,7 @@ export async function sharedLink(deps: SharedLinkDeps, retrying = false): Promis
     ? undefined
     : await serveReplies({ home: deps.home, stateDir: deps.stateDir, statePath: trigger.statePath, paired: { team: pairing.team, user: pairing.user }, stillPaired: async () => !(await changed()), link, now: trigger.now, log }).catch((error: Error) => void log(`shared Slack app: T3 threads cannot reply in Slack: ${error.message}`));
   serving = replies !== undefined;
-  const done = followRouter({ pairing, admit, link, renew, grant: regrant, log, now: trigger.now, every: deps.every, sleep: deps.sleep ?? Bun.sleep, stop, halt: deps.halt })
+  const done = followRouter({ pairing, admit, link, renew, grant: regrant, log, now: trigger.now, every: deps.every, sleep: deps.sleep ?? wait, stop, halt: deps.halt })
     .then(() => {})
     .catch(() => log("shared Slack app: the connection to the router stopped on an unexpected error"))
     .finally(() => replies?.stop());

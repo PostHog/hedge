@@ -791,7 +791,7 @@ describe("the hub's marks through the router", () => {
     stop.abort();
     await running;
 
-    expect(router.heard.filter((frame) => frame.type === "claim").map((frame) => frame.id)).toEqual(["Ev1"]);
+    expect(router.heard.filter((frame) => frame.type === "claim" || frame.type === "ack").map((frame) => `${frame.type} ${frame.id}`)).toEqual(["claim Ev1", "ack Ev1"]);
     expect([launched.length, settling]).toEqual([1, [claimSettleMs]]);
   });
 
@@ -930,6 +930,59 @@ describe("the hub's connection to a router that misbehaves", () => {
 
   const challenge = (frame: Record<string, any>, send: (frame: unknown) => void) => frame.type === "hello" && send({ type: "challenge", nonce: toBase64Url(crypto.getRandomValues(new Uint8Array(32))) });
   const event = (id: string, team = person.team) => ({ type: "event", id, team, event: reaction(id).event });
+
+  function silentCloses() {
+    const Real = globalThis.WebSocket;
+    const cut = { closes: 0, terminates: 0 };
+    globalThis.WebSocket = class extends Real {
+      override close() {
+        cut.closes += 1;
+      }
+      terminate() {
+        cut.terminates += 1;
+        (Real.prototype as WebSocket & { terminate(): void }).terminate.call(this);
+      }
+    } as typeof WebSocket;
+    stops.push(() => (globalThis.WebSocket = Real));
+    return cut;
+  }
+
+  async function drainRig() {
+    const router = scripted((frame, send) => {
+      challenge(frame, send);
+      if (frame.type === "proof") [{ type: "ready", claims: true }, event("Ev1")].forEach(send);
+    });
+    const cut = silentCloses();
+    const drains: Array<{ signal?: AbortSignal; fire: () => void }> = [];
+    const halt = new AbortController();
+    const sleep = (ms: number, signal?: AbortSignal) => (ms === claimSettleMs ? new Promise<void>((fire) => void drains.push({ signal, fire })) : Promise.resolve());
+    const answers: boolean[] = [];
+    const { deps, stop } = await followDeps(router.router, { sleep, halt: halt.signal, admit: async (_event, _ended, claim) => void answers.push(await claim()) });
+    const following = followRouter(deps);
+    await router.until(() => router.heard.some((frame) => frame.type === "claim"));
+    return { router, cut, drains, halt, stop, answers, following };
+  }
+
+  test("a granted claim during a pairing change is acked before the old connection closes, and a peer that ignores the close is cut off at the drain deadline", async () => {
+    const { router, cut, drains, stop, answers, following } = await drainRig();
+    stop.abort();
+    router.sendLast({ type: "claimed", id: "Ev1", granted: true });
+    await router.until(() => router.heard.some((frame) => frame.type === "ack"));
+    const beforeDeadline = { ...cut };
+    drains[0]!.fire();
+
+    expect(await following).toBe("stopped");
+    expect([answers, beforeDeadline, cut, drains[0]!.signal?.aborted]).toEqual([[true], { closes: 1, terminates: 0 }, { closes: 1, terminates: 1 }, true]);
+  });
+
+  test("a service stop during a pairing change's drain cuts the connection off at once and leaves no drain timer armed", async () => {
+    const { router, cut, drains, halt, stop, answers, following } = await drainRig();
+    stop.abort();
+    halt.abort();
+
+    expect(await following).toBe("stopped");
+    expect([answers, cut.terminates, drains.map((drain) => drain.signal?.aborted), router.heard.some((frame) => frame.type === "ack")]).toEqual([[false], 1, [true], false]);
+  });
 
   test("acks a mark for another Slack team and neither checks it nor records it", async () => {
     const router = scripted((frame, send) => {
