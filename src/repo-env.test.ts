@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { spawnRunner } from "./adapters/run.ts";
-import { promptlessGitEnv, withoutRepoEnv } from "./repo-env.ts";
+import { withoutRepoEnv } from "./repo-env.ts";
 import { realMachine } from "./setup/commands.ts";
 import { isolateGit, spawnGit, tempDirs } from "./testing/git.ts";
 
@@ -54,10 +54,4 @@ test("other commands keep the hook's repository", async () => {
   const command = ["sh", "-c", 'printf %s "$GIT_DIR"'];
   expect((await spawnRunner(command)).stdout).toBe(join(caller, ".git"));
   expect((await realMachine.exec(command)).stdout).toBe(join(caller, ".git"));
-});
-
-test("promptless git leaves the SSH command to the machine and sends every SSH prompt to an askpass that refuses", () => {
-  expect(promptlessGitEnv({ GIT_SSH_COMMAND: "/tmp/coder/coder gitssh --", GIT_DIR: "/hook/.git", PATH: "/bin" })).toEqual({ PATH: "/bin", GIT_SSH_COMMAND: "/tmp/coder/coder gitssh --", GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "true", SSH_ASKPASS: "false", SSH_ASKPASS_REQUIRE: "force" });
-  expect(promptlessGitEnv({ PATH: "/bin" })).not.toHaveProperty("GIT_SSH_COMMAND");
-  expect(promptlessGitEnv({ PATH: "/bin", GIT_SSH_COMMAND: "" })).not.toHaveProperty("GIT_SSH_COMMAND");
 });

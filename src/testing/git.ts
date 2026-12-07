@@ -46,8 +46,19 @@ export async function servedOnlyThroughWrapper(repo: string, root: string, route
   await spawnGit(root, "clone", "-q", "--bare", repo, join(served, user, "example", "repo.git"));
   const bin = join(root, "bin");
   mkdirSync(bin);
-  const sshCalls = join(root, "ssh-calls");
-  writeFileSync(join(bin, "ssh"), `#!/bin/sh\necho "SSH_ASKPASS=$SSH_ASKPASS SSH_ASKPASS_REQUIRE=$SSH_ASKPASS_REQUIRE $*" >> "${sshCalls}"\necho 'ssh: connect to host github.com port 22: Network is unreachable' >&2\nexit 255\n`, { mode: 0o755 });
+  const askpassCalls = join(root, "askpass-calls");
+  if (route === "none") {
+    const realSsh = Bun.which("ssh");
+    if (!realSsh) throw new Error("the route none needs OpenSSH's ssh on PATH");
+    Bun.spawnSync(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", join(root, "host-key")]);
+    writeFileSync(join(root, "sshd_config"), `HostKey ${join(root, "host-key")}\nUsePAM no\nPidFile none\nStrictModes no\n`);
+    writeFileSync(join(root, "known_hosts"), "");
+    writeFileSync(join(root, "ssh_config"), `Host github.com\n\tProxyCommand /usr/sbin/sshd -i -f ${join(root, "sshd_config")}\n\tUserKnownHostsFile ${join(root, "known_hosts")}\n\tGlobalKnownHostsFile /dev/null\n\tStrictHostKeyChecking ask\n`);
+    writeFileSync(join(bin, "ssh"), `#!/bin/sh\nexec "${realSsh}" -F "${join(root, "ssh_config")}" "$@"\n`, { mode: 0o755 });
+    writeFileSync(join(bin, "false"), `#!/bin/sh\necho "$*" >> "${askpassCalls}"\nexit 1\n`, { mode: 0o755 });
+  } else {
+    writeFileSync(join(bin, "ssh"), "#!/bin/sh\necho 'ssh: connect to host github.com port 22: Network is unreachable' >&2\nexit 255\n", { mode: 0o755 });
+  }
   const wrapper = join(root, "coder");
   writeFileSync(wrapper, `#!/bin/sh\n[ "$1" = gitssh ] && [ "$2" = -- ] || exit 255\nshift 2\ncase "$1" in *@github.com) ;; *) exit 255;; esac\ncd "${served}/\${1%@*}" || exit 128\nexec sh -c "git \${2#git-}"\n`, { mode: 0o755 });
   const sshCommand = `${wrapper} gitssh --`;
@@ -60,7 +71,7 @@ export async function servedOnlyThroughWrapper(repo: string, root: string, route
   if (route === "git-config") process.env.GIT_CONFIG_GLOBAL = config;
   return {
     url: `${user}@github.com:example/repo.git`,
-    plainSshCalls: () => (existsSync(sshCalls) ? readFileSync(sshCalls, "utf8").trim().split("\n") : []),
+    askpassPrompts: () => (existsSync(askpassCalls) ? readFileSync(askpassCalls, "utf8") : ""),
     restore() {
       for (const [name, value] of Object.entries(saved)) {
         if (value === undefined) delete process.env[name];

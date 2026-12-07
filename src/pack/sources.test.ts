@@ -77,11 +77,11 @@ describe("fetchSource", () => {
     }
   });
 
-  test("sends every prompt of a plain ssh to an askpass that refuses when the machine sets no SSH command", async () => {
+  test("refuses the host key question of a real OpenSSH through the askpass when the machine sets no SSH command, without waiting for input", async () => {
     const served = await servedOnlyThroughWrapper(await packRepo("Team rules v1."), temp.make("ssh-"), "none");
     try {
       expect(await fetchSource({ name: "team", repo: served.url, ref: "v1" }, temp.make("cache-"))).toMatchObject({ error: expect.stringContaining("could not fetch v1") });
-      expect(served.plainSshCalls()).toEqual([expect.stringMatching(/^SSH_ASKPASS=false SSH_ASKPASS_REQUIRE=force .*github\.com git-upload-pack /)]);
+      expect(served.askpassPrompts()).toContain("The authenticity of host 'github.com");
     } finally {
       served.restore();
     }
