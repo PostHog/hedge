@@ -516,6 +516,16 @@ describe("provider config", () => {
     expect(read(home, claude)).toEqual({ env: { A: "1", B: "2" } });
   });
 
+  test("removes a Codex MCP server of a held pack, though the user added a field to it", async () => {
+    const home = temp.make("home-");
+    await apply(plan([{ provider: "codex", key: "mcp_servers.tools", value: { command: "tools-mcp" }, pack: "tools" }]), { home, adapters: adapters() });
+    writeFileSync(join(home, codex), `[mcp_servers.tools]\ncommand = "tools-mcp"\nstartup_timeout_sec = 30\n`);
+
+    await apply({ ...plan(), quarantine: { packs: ["tools"], dirs: [], jobs: [], scripts: [] } }, { home, adapters: adapters() });
+
+    expect(readFileSync(join(home, codex), "utf8")).not.toContain("tools-mcp");
+  });
+
   test("keeps a released Codex table when a pack narrows to a field the user added, then drops it", async () => {
     const home = temp.make("home-");
     const sample = { name: "Sample", wire_api: "responses" };
