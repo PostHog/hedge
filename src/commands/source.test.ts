@@ -918,6 +918,23 @@ describe("hedge source remove while a source does not load", () => {
     expect(refused.output).toContain("Turn off the pack kit, whose skills name its skill Notes in metadata.requires: hedge packs --remove kit");
   });
 
+  test("ignores an uppercase name in metadata.requires, as hedge apply drops it", async () => {
+    const box = await machine("safe", { "skills/Notes/SKILL.md": "---\nname: notes\ndescription: Keep notes.\n---\nNotes.\n" });
+    await approved(box);
+    await approveAnother(box, "kit", {
+      "packs/kit/pack.json": JSON.stringify({ schema: 1, name: "kit", summary: "A kit.", skills: ["skills/helper"] }),
+      "packs/kit/skills/helper/SKILL.md": "---\nname: helper\ndescription: Helps.\nmetadata:\n  requires: Notes\n---\nHelp.\n",
+    });
+    await editProfile(box.profile.dir, (file) => {
+      file.packs = ["kit"];
+    });
+    expect((await box.hedge(["remove", "tools", "--revoke-only"])).code).toBe(0);
+    const removed = await box.hedge(["remove", "tools"]);
+    expect(removed.output).not.toContain("metadata.requires");
+    expect(removed.code).toBe(0);
+    expect(box.profile.sources().map((source) => source.name)).toEqual(["kit"]);
+  });
+
   test("refuses while a skill names one of its skills in metadata.requires after a revoke, also without its copy", async () => {
     const box = await machine("safe", notesSkill);
     const sha = await approved(box);

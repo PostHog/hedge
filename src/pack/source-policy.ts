@@ -639,6 +639,9 @@ function requiredSkillText(text: string): string | undefined {
 
 export const requiredSkillNames = (text: string) => (requiredSkillText(text) ?? "").split(/\s+/).filter(Boolean);
 
+const skillName = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export const isSkillName = (name: string) => skillName.test(name);
+
 const hiddenCharacters = /[؜​-‏‪-‮⁠-⁤⁦-⁩﻿]/g;
 
 const codepointOf = (char: string) => `U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}`;

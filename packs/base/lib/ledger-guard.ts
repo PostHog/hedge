@@ -899,6 +899,9 @@ const noInput: Input = { unknown: false };
 const unknownInput: Input = { unknown: true };
 
 const hasSshToken = (program: string) => /%/.test(program.replaceAll("%%", ""));
+const sessionTypes = new Set(["none", "subsystem", "default"]);
+const stdinNullValues = new Map([["yes", true], ["true", true], ["no", false], ["false", false]]);
+const sessionFlags = new Map([["N", "none"], ["s", "subsystem"]]);
 
 function unquoted(raw: string, chars: string): boolean {
   let quote = "";
@@ -925,15 +928,29 @@ function sshCall(command: Command): SshCall | undefined {
   const call: SshCall = { programs: [], hidden: false, session: true, forwardsStdin: true };
   let index = 0;
   let terminated = false;
+  let sessionType: string | undefined;
+  let stdinNull: boolean | undefined;
+  let nulled = false;
+  const sessionFlag = (type: string) => {
+    if (sessionType !== undefined && sessionType !== type) call.hidden = true;
+    sessionType ??= type;
+  };
   const option = (value: string, expands: boolean) => {
     const pair = optionPair.exec(value);
     const key = pair?.[1]?.toLowerCase();
     const setting = pair?.[2]?.trim() ?? "";
+    const lower = setting.toLowerCase();
     if (key === undefined || key === "remotecommand") {
       if (expands || hasSshToken(setting)) call.hidden = true;
-      else if (key !== undefined && setting.toLowerCase() !== "none") call.programs.push(setting);
-    } else if (key === "sessiontype" && setting.toLowerCase() === "none") call.session = false;
-    else if (key === "stdinnull" && setting.toLowerCase() === "yes") call.forwardsStdin = false;
+      else if (key !== undefined && lower !== "none") call.programs.push(setting.replaceAll("%%", "%"));
+    } else if (key === "sessiontype") {
+      if (expands || !sessionTypes.has(lower)) call.hidden = true;
+      sessionType ??= lower;
+    } else if (key === "stdinnull") {
+      const yes = stdinNullValues.get(lower);
+      if (expands || yes === undefined) call.hidden = true;
+      stdinNull ??= yes;
+    }
   };
   const options = () => {
     for (; index < args.length; index++) {
@@ -948,8 +965,9 @@ function sshCall(command: Command): SshCall | undefined {
       const letters = arg.slice(1);
       const valuedAt = [...letters].findIndex((letter) => valued.includes(letter));
       for (const letter of valuedAt < 0 ? letters : letters.slice(0, valuedAt)) {
-        if (letter === "N") call.session = false;
-        if (letter === "n") call.forwardsStdin = false;
+        const type = sessionFlags.get(letter);
+        if (type !== undefined) sessionFlag(type);
+        if (letter === "n") nulled = true;
       }
       if (valuedAt < 0) continue;
       const separate = valuedAt === letters.length - 1;
@@ -971,6 +989,8 @@ function sshCall(command: Command): SshCall | undefined {
   const remote = args.slice(index);
   if (remote.some((_, at) => dynamicArg(command, index + at))) call.hidden = true;
   if (remote.length) call.programs.unshift(remote.join(" "));
+  call.session = sessionType !== "none";
+  call.forwardsStdin = !nulled && stdinNull !== true;
   return call;
 }
 
@@ -1032,6 +1052,18 @@ const runsShellOnStdin = (program: string) => commandsIn(program).some((inner) =
 });
 
 const dynamicName = (command: Command) => /[$`]/.test(command.name);
+
+const spellers = new Set(["echo", "printf"]);
+const passesStdin = (command: Command) => !command.stdin && (command.name === "tee" || (command.name === "cat" && command.args.every((arg) => arg === "-")));
+
+function pipesUnreadText(pipeline: Command[], index: number, inherited: Input): boolean {
+  const command = pipeline[index]!;
+  const input = shellInput(command);
+  if (index === 0 || command.stdin || !input || !("stdin" in input)) return false;
+  let origin = index - 1;
+  while (origin > 0 && passesStdin(pipeline[origin]!)) origin--;
+  return spellers.has(pipeline[origin]!.name) && exactOutput(pipeline, index - 1, inherited).unknown;
+}
 
 function remoteRisk(pipeline: Command[], index: number, home: string, depth: number, inherited: Input): string | undefined {
   const call = sshCall(pipeline[index]!);
@@ -1343,6 +1375,7 @@ function shellRisk(program: string, cwd: string, home: string, depth = 0, inheri
   if (commands.some((command) => expandsLedgerCall(command, globOpts) || (depth > 0 && dynamicName(command)))) return commandReason;
   for (const pipeline of pipelines) {
     for (let index = 0; index < pipeline.length; index++) {
+      if (pipesUnreadText(pipeline, index, inherited)) return commandReason;
       const risk = remoteRisk(pipeline, index, home, depth, inherited);
       if (risk) return risk;
     }

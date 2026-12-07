@@ -13,7 +13,7 @@ import { trustClassOf, type ExemptSources } from "../pack/source-gate.ts";
 import {
   approvalQuestion, approveOption, auditRequest, cancelOption, longestQuestion, readInspection, saveInspection, skillFolders, treeDigest, type Inspected, type Inspection,
 } from "../pack/source-inspection.ts";
-import { inspectStaticSource, isFullCommitSha, readNoFollow, repoHash, requiredSkillNames, validateRemoteRepo, validateSourceDirectory, type CapabilityCard, type SourceFile } from "../pack/source-policy.ts";
+import { inspectStaticSource, isFullCommitSha, isSkillName, readNoFollow, repoHash, requiredSkillNames, validateRemoteRepo, validateSourceDirectory, type CapabilityCard, type SourceFile } from "../pack/source-policy.ts";
 import { diffSourceFiles, materializeVerifiedSource, quarantinedFetch, verifiedManifestPath, verifiedSourceDir, verifyMaterializedSource } from "../pack/source-stage.ts";
 import { sourceCache } from "../pack/sources.ts";
 import type { Plan, ProfileFile, SourceRef } from "../pack/types.ts";
@@ -544,9 +544,9 @@ function linkedSkills(dir: string | undefined, offered: string[] | undefined, re
     const skills = [...new Set(plan.files.flatMap((file) => (fromSource(file, dir) ? [file.target.match(skillTarget)?.[1]].filter((skill) => skill !== undefined) : [])))];
     return { skills, callers: (skill) => Object.entries(plan.packSkills ?? {}).filter(([, targets]) => targets.some((target) => target.endsWith(`/${skill}`))).map(([pack]) => pack) };
   }
-  const missing = plan.dropped.filter((entry) => entry.item.startsWith("skill ") && needsSkill.test(entry.reason));
+  const missing = plan.dropped.filter((entry) => entry.item.startsWith("skill ") && isSkillName(entry.item.slice("skill ".length)) && needsSkill.test(entry.reason));
   if (offered === undefined) return missing.length ? `Hedge has no copy of ${ref.name} to tell whether a skill your profile uses needs one of its skills in metadata.requires.` : { skills: [], callers: () => [] };
-  return { skills: offered, callers: (skill) => [...new Set(missing.filter((entry) => entry.item.toLowerCase() === `skill ${skill.toLowerCase()}`).map((entry) => entry.pack))] };
+  return { skills: offered, callers: (skill) => [...new Set(missing.filter((entry) => entry.item === `skill ${skill.toLowerCase()}`).map((entry) => entry.pack))] };
 }
 
 async function requiredSkillUses(ctx: SourceContext, ref: SourceRef, dir: string | undefined, packs: string[], named: Set<string>): Promise<string[]> {
@@ -575,12 +575,12 @@ async function requiredSkillUses(ctx: SourceContext, ref: SourceRef, dir: string
 }
 
 async function heldRequirements(ctx: SourceContext, ref: SourceRef, requirers: HeldSkills["requirers"], packs: string[]): Promise<string[]> {
-  const callers = requirers.filter((item) => !packs.includes(item.pack));
+  const callers = requirers.filter((item) => !packs.includes(item.pack) && isSkillName(item.skill));
   if (!callers.length) return [];
   const offered = await sourceSkills(ctx, ref);
   if (offered === undefined) return [`Hedge has no copy of ${ref.name} to tell whether a skill your profile uses needs one of its skills in metadata.requires.`];
   return callers.flatMap(({ pack, skill }) => offered
-    .filter((name) => name.toLowerCase() === skill.toLowerCase())
+    .filter((name) => name.toLowerCase() === skill)
     .map((name) => `Turn off the pack ${pack}, whose skills name its skill ${name} in metadata.requires: hedge packs --remove ${pack}`));
 }
 
