@@ -269,7 +269,7 @@ async function branchVerdict(commit: string, shownBranch: string, history: strin
     if (ancestry.ok) return { state: "on" };
     if (ancestry.code !== 1) return unchecked(ancestry);
   } else if (present.code !== 1) return unchecked(present);
-  else if (!fetched) return unseen;
+  if (!fetched) return unseen;
   const walked = await git(history, "rev-list", "--quiet", tip.stdout);
   if (walked.ok) return { state: "off", say: `${commit.slice(0, 12)} is not on ${shownBranch}` };
   return { state: "unknown", say: `Hedge could not read its history of ${shownBranch} in ${history}: ${walked.stderr}. Stop and report it` };
