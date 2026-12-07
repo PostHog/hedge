@@ -287,6 +287,15 @@ async function reconcileLaunchd(jobs: Array<Owned<PackJob>>, scripts: Scripts, {
 }
 
 const running = ["active", "activating", "reloading"];
+const activeStates = ["active", "reloading", "inactive", "failed", "activating", "deactivating", "maintenance", "refreshing"];
+const unitState = (stdout: string): { ActiveState: string; FragmentPath: string } | undefined => {
+  const lines = stdout.split("\n").filter(Boolean);
+  if (lines.some((line) => !line.includes("="))) return undefined;
+  const pairs = lines.map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]);
+  const only = (key: string) => (pairs.filter(([name]) => name === key).length === 1 ? pairs.find(([name]) => name === key)![1] : undefined);
+  const [ActiveState, FragmentPath] = [only("ActiveState"), only("FragmentPath")];
+  return ActiveState !== undefined && FragmentPath !== undefined && activeStates.includes(ActiveState) ? { ActiveState, FragmentPath } : undefined;
+};
 const properties = (stdout: string): Record<string, string> => Object.fromEntries(stdout.split("\n").filter((line) => line.includes("=")).map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]));
 type Systemd = { running: Set<string>; removeMoved(): Promise<void> };
 
@@ -307,8 +316,8 @@ async function reconcileSystemd(jobs: Array<Owned<PackJob>>, scripts: Scripts, {
   const probe = async (id: string, copied: boolean): Promise<"stopped" | "ours" | Finding> => {
     const shown = await systemctl("show", "--property=ActiveState,FragmentPath", unitName(id));
     if (shown.code !== 0) return unreached(result, "service"), finding(id, `Could not reach systemd's user manager (${reason(shown)}), so Hedge cannot tell whether the ${id} job still runs, and keeps it. Log in to this machine in a normal session, then run hedge apply.`, "human");
-    const state = properties(shown.stdout);
-    if (!state.ActiveState || !Object.hasOwn(state, "FragmentPath")) return finding(id, `systemd gave no full answer about ${unitName(id)}, so Hedge cannot tell whether the ${id} job still runs, and keeps it. Run hedge apply again.`, "apply");
+    const state = unitState(shown.stdout);
+    if (!state) return finding(id, `systemd gave no clear answer about ${unitName(id)}, so Hedge cannot tell whether the ${id} job still runs, and keeps it. Run hedge apply again.`, "apply");
     if (["inactive", "failed"].includes(state.ActiveState)) return "stopped";
     if (state.FragmentPath === inside(home, unitTarget(id)) || (!state.FragmentPath && copied)) return "ours";
     const loaded = state.FragmentPath ? `systemd loads it from ${state.FragmentPath}, which Hedge did not write` : "systemd no longer names the file it loaded it from, so Hedge cannot tell it wrote it";
@@ -350,7 +359,7 @@ async function reconcileSystemd(jobs: Array<Owned<PackJob>>, scripts: Scripts, {
     const [current, copy] = [await read(unitTarget(id)), await read(copyTarget(id))];
     if (current !== undefined || copy === null) continue;
     const state = await probe(id, copy !== undefined);
-    loaded.set(id, !dryRun && state === "ours" && !moving.has(id) ? (notStopped(id, await systemctl("stop", unitName(id))) ?? "stopped") : state);
+    loaded.set(id, !dryRun && state === "ours" ? (notStopped(id, await systemctl("stop", unitName(id))) ?? "stopped") : state);
   }
   for (const id of gone) {
     const [current, copy] = [await read(unitTarget(id)), await read(copyTarget(id))];

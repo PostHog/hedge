@@ -4,7 +4,7 @@ import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join, relative, resolve, sep } from "node:path";
 import { loadPacks, sourceName } from "./manifest.ts";
-import { fetchDestination, fetchedAsNamed, normalizeRepoKey } from "./source-policy.ts";
+import { normalizeRepoKey } from "./source-policy.ts";
 import { tryLock, waitLock } from "../lock.ts";
 import type { AvailableSource, FetchedSource, Finding, LoadedPack, SourceRef } from "./types.ts";
 import { bunScript } from "../runner/bun.ts";
@@ -131,7 +131,7 @@ async function loadClean(ref: SourceRef, dir: string, limitMs: number) {
 
 const trusted = (good: Good | undefined, ref: SourceRef, repo: string): good is Good =>
   good !== undefined &&
-  (good.repo === repo || (fetchedAsNamed(good.repo) && fetchedAsNamed(repo) && fetchDestination(good.repo) === fetchDestination(repo))) &&
+  good.repo === repo &&
   gitHash.test(good.commit) &&
   (isCommitPin(ref.ref) ? good.ref.toLowerCase() === ref.ref.toLowerCase() && good.commit.toLowerCase() === ref.ref.toLowerCase() : good.ref === ref.ref) &&
   (!isBranchRef(ref.ref) || good.fetchedRef === ref.ref);
