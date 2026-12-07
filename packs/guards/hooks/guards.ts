@@ -7,9 +7,9 @@ import { encodedCodeRisk } from "../lib/encoded.ts";
 import { allowRuleList, ghRisk, ownerList } from "../lib/gh.ts";
 import { gitRisk, repoList } from "../lib/git.ts";
 import { killRisk } from "../lib/kill.ts";
-import { ledgerRisk } from "../lib/ledger.ts";
+import { guardSettingRisk } from "../lib/guard-setting.ts";
 import { roundRisk } from "../lib/round.ts";
-import { shellRefusal, shellTools } from "../lib/shell-words.ts";
+import { shellCommand, shellRefusal, shellTools } from "../../base/lib/shell-words.ts";
 
 export type ToolCall = { tool_name?: string; tool_input?: Record<string, unknown>; cwd?: string };
 export type Answer = {
@@ -35,12 +35,6 @@ function guardSettings(home: string): Settings {
   }
 }
 
-function shellCommand(input: Record<string, unknown> = {}) {
-  const command = input.command ?? input.cmd;
-  if (Array.isArray(command)) return /(?:^|\/)(?:ba)?sh$/.test(String(command[0])) && /^-l?c$/.test(String(command[1])) ? String(command[2] ?? "") : command.join(" ");
-  return typeof command === "string" ? command : "";
-}
-
 const deny = (reason: string): Answer => ({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } });
 
 const unreadableReason = (problem: string, person: string) => `Hedge blocked this call: the shell guards could not read their settings in ${problem}, `
@@ -55,7 +49,7 @@ function check(call: ToolCall, home: string, { person, owners, mainPushRepos, al
   const command = shellCommand(call.tool_input);
   const cwd = call.cwd ?? "/";
   return shellRefusal(command) ?? downloadRisk(command, cwd, person) ?? encodedCodeRisk(command, person) ?? ghRisk(command, owners, person, process.env.GH_REPO, allowRules) ?? killRisk(command, person)
-    ?? gitRisk(command, cwd, person, mainPushRepos) ?? ledgerRisk(command, person) ?? roundRisk(command, cwd, person, home);
+    ?? gitRisk(command, cwd, person, mainPushRepos) ?? guardSettingRisk(command, person) ?? roundRisk(command, cwd, person, home);
 }
 
 export function guard(call: ToolCall, home: string, root = "/"): Answer | undefined {

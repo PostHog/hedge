@@ -183,5 +183,5 @@ This ADR ships without engine changes. Follow-up work splits into vertical slice
 - `src/integrations/t3/threads.ts`, `src/hub/ssh.ts`
 - `packs/base/lib/models.ts`, `packs/base/hooks/run.ts`, `packs/slack/lib/pager-judge.ts`
 - `packs/pull-requests/lib/proof-judge.ts`, `packs/pull-requests/lib/proof-models.ts`, `packs/pull-requests/lib/proof-cli.ts`
-- `packs/guards/lib/ledger.ts`, `packs/guards/lib/shell-words.ts`
+- `packs/base/lib/ledger-guard.ts`, `packs/base/lib/shell-words.ts`
 - `page/views.ts`, `page/app.ts`, `page/model.ts`, `page/prompt.ts`
