@@ -314,8 +314,21 @@ describe("the Base ledger guard on file edits", () => {
     ["Write", { file_path: `${someoneState}/source-inspections/${"d".repeat(64)}-${"e".repeat(40)}.json`, content: "{}" }],
     ["Edit", { file_path: `${someoneState}/source-inspections/${"d".repeat(64)}-${"e".repeat(40)}.json`, old_string: "block", new_string: "safe" }],
     ["NotebookEdit", { notebook_path: `${someoneState}/decisions.jsonl`, new_source: "" }],
+    ["Write", { file_path: `${someoneState.replace("/.local/state/hedge", "")}/.config/hedge/machine.json`, content: "{}" }],
+    ["Edit", { file_path: `${someoneState.replace("/.local/state/hedge", "")}/.config/hedge/machine.json`, old_string: "a", new_string: "b" }],
   ])("refuses a %s of a ledger file", async (tool, input) => {
     expect(await refusalOf(call(tool, input))).toContain("Hedge blocked this edit");
+  });
+
+  test("refuses shell and patch writes to machine.json while allowing reads and unrelated machine.json files", async () => {
+    const { home } = homeWithState();
+    mkdirSync(join(home, ".config/hedge"), { recursive: true });
+    writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "linux" }));
+    expect(await refusalOf(bash(`echo '{}' > ~/.config/hedge/machine.json`), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`cd ~/.config/hedge && echo '{}' > machine.json`), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(call("apply_patch", { command: patch(`*** Update File: ${home}/.config/hedge/machine.json`, "@@", "-a", "+b") }), "codex", home)).toContain("Hedge blocked this edit");
+    expect(await refusalOf(bash(`cat ~/.config/hedge/machine.json`), "claude", home)).toBeUndefined();
+    expect(await refusalOf(call("Write", { file_path: join(home, "repo/machine.json"), content: "{}" }), "claude", home)).toBeUndefined();
   });
 
   test("refuses an edit through a link, a relative path, or a linked state folder", async () => {

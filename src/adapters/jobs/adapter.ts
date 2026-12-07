@@ -51,7 +51,16 @@ export function jobsAdapter(options: JobsOptions = {}): Adapter {
       const skipped = await skipOtherHome("jobs", "your scheduled jobs", home, options);
       if (skipped) return skipped;
       const command = (job: PackJob) => engineCommand(job.command, engineRoot);
-      const context = { home, dryRun, run, result, outage: sourceOutage(plan), gated: new Set([...plan.dropped.filter((entry) => entry.check && entry.item.startsWith("job ")).map((entry) => entry.item.slice("job ".length)), ...(plan.quarantine?.jobs ?? [])]) };
+      const cronHeld = plan.quarantine ? (plan.quarantine.cronJobs ?? plan.quarantine.jobs) : [];
+      const context = {
+        home,
+        dryRun,
+        run,
+        result,
+        outage: sourceOutage(plan),
+        gated: new Set([...plan.dropped.filter((entry) => entry.check && entry.item.startsWith("job ")).map((entry) => entry.item.slice("job ".length)), ...(plan.quarantine?.jobs ?? [])]),
+        quarantined: cronHeld.length > 0,
+      };
       const reconcile = async () => {
         const path = [`${home}/.local/bin`, `${home}/.bun/bin`, ...(plan.os === "darwin" ? ["/opt/homebrew/bin"] : []), "/usr/local/bin", "/usr/bin", "/bin"].join(":");
         const scripts = await launchers(home, osJobs, (job) => launcherScript(command(job), path, inside(home, logTarget(job.id)), isService(job) ? packSettingsStamp(plan, job.pack) : undefined));
@@ -71,7 +80,7 @@ export function jobsAdapter(options: JobsOptions = {}): Adapter {
   };
 }
 
-type Context = { home: string; dryRun: boolean; run: CommandRunner; result: AdapterResult; outage: boolean; gated: Set<string> };
+type Context = { home: string; dryRun: boolean; run: CommandRunner; result: AdapterResult; outage: boolean; gated: Set<string>; quarantined: boolean };
 type Scripts = Map<string, Write>;
 
 function failed(result: AdapterResult, finding: Finding) {
@@ -109,14 +118,14 @@ async function removeLauncher(home: string, id: string) {
   if (!(await linkOnPath(home, launcherTarget(id)))) await rm(inside(home, launcherTarget(id)), { force: true });
 }
 
-async function reconcileCron(jobs: TimedJob[], scripts: Scripts, { home, dryRun, run, result, outage, gated }: Context, keep: Set<string> = new Set(), hold: Set<string> = new Set()): Promise<boolean> {
+async function reconcileCron(jobs: TimedJob[], scripts: Scripts, { home, dryRun, run, result, outage, gated, quarantined }: Context, keep: Set<string> = new Set(), hold: Set<string> = new Set()): Promise<boolean> {
   const listed = await run(["crontab", "-l"]);
   const empty = listed.code !== 0 && /no crontab/i.test(listed.stderr ?? "");
   if (listed.code !== 0 && !empty) {
-    if (!jobs.length && !gated.size) return true;
+    if (!jobs.length && (listed.code === 127 || !quarantined)) return true;
     const reason = listed.code === 127 ? "cron is not installed" : (listed.stderr ?? "").trim() || `exit ${listed.code}`;
-    const finding: Finding = { id: "jobs:cron", pack: "engine", say: `Could not read your crontab (${reason}), so jobs were not changed.`, repair: "human" };
-    if (listed.code === 127 && !gated.size) result.findings.push(finding);
+    const finding: Finding = { id: "jobs:cron", pack: "engine", say: `Could not read your crontab (${reason}), so jobs were not changed.`, repair: "human", ...(quarantined ? { todo: true as const } : {}) };
+    if (listed.code === 127) result.findings.push(finding);
     else failed(result, finding);
     return false;
   }
@@ -324,9 +333,10 @@ async function reconcileSystemd(jobs: Array<Owned<PackJob>>, scripts: Scripts, {
 async function reconcileTasks(plan: Plan, client: T3Tasks | undefined, { home, dryRun, result, outage, gated }: Context) {
   const jobs = plan.jobs.filter(isTimed).filter((job) => job.runner === "t3" && job.task);
   if (!client) {
-    if (plan.quarantine?.jobs.length) {
+    const heldTasks = plan.quarantine ? (plan.quarantine.taskJobs ?? plan.quarantine.jobs) : [];
+    if (heldTasks.length) {
       result.lingering = true;
-      result.findings.push({ id: "tasks:held", pack: "engine", say: `T3 Code is not running, so any T3 Code task of a held pack stays until the next hedge apply after T3 Code starts.`, repair: "apply" });
+      failed(result, { id: "tasks:held", pack: "engine", say: `T3 Code is not running, so any T3 Code task of held jobs (${heldTasks.join(", ")}) stays until the next hedge apply after T3 Code starts.`, repair: "apply", todo: true });
     }
     for (const job of jobs) result.findings.push({ id: `task:${job.id}`, pack: job.pack, say: `The ${job.id} task waits for T3 Code to run. The next hedge apply after T3 Code starts adds it.`, repair: "apply" });
     return;

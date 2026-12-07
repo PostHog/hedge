@@ -34,6 +34,12 @@ export async function readT3Settings(rpc: T3Rpc): Promise<Document> {
   return (await rpc.call<{ settings: Document }>("server.getConfig", {})).settings;
 }
 
+export async function hasHeldT3Settings(home: string, released: (pack: string | undefined) => boolean): Promise<boolean> {
+  const previous = await readFieldRecord(home, recordTarget).catch(() => undefined);
+  if (!previous) return true;
+  return (previous[settingsTarget] ?? []).some((field) => released(field.pack));
+}
+
 export async function reconcileSettings(plan: Plan, home: string, options: Options): Promise<AdapterResult> {
   const result: AdapterResult = { actions: [], findings: [] };
   const previous = await readFieldRecord(home, recordTarget);
@@ -62,7 +68,9 @@ async function reconcileSettingsFile(plan: Plan, home: string, old: Field[], opt
     before = await readState(home, settingsTarget);
     current = before === undefined ? {} : json.decode(before);
   } catch (error) {
-    result.findings.push(finding(`kept:${settingsTarget}`, `Kept ${settingsTarget} as it is: Hedge cannot read it (${(error as Error).message}). Fix the file, then run hedge apply.`, "human"));
+    const held = old.some((field) => options.released?.(field.pack));
+    if (held) result.failed = true;
+    result.findings.push({ ...finding(`kept:${settingsTarget}`, `Kept ${settingsTarget} as it is: Hedge cannot read it (${(error as Error).message}). Fix the file, then run hedge apply.`, "human"), ...(held ? { todo: true as const } : {}) });
     return { record: old };
   }
   const adopt = options.adopt.includes(settingsTarget);

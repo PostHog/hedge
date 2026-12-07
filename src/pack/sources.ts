@@ -75,18 +75,14 @@ async function fetchLocked(ref: SourceRef, dir: string, loadLimitMs: number): Pr
   const edits = await localEdits(dir);
   if (edits.length) return { ref, error: editsReason(ref, dir, edits), todo: true };
   const good = await lastGood(dir);
-  const hit = await cachedPin(dir, repo, ref.ref, good);
-  if (hit) {
-    const head = await headCommit(dir);
-    const moved = head === hit || ((await git(dir, "checkout", "-q", "--detach", `${hit}^{commit}`)).ok && (await headCommit(dir)) === hit);
-    if (moved) {
-      const loaded = await loadClean(ref, dir, loadLimitMs);
-      if (!("error" in loaded)) {
-        await saveGood(dir, { repo, ref: ref.ref, commit: hit });
-        return { ref, dir, packs: loaded.packs };
-      }
-      return fallBack(ref, dir, repo, good, `${shown(ref)} from ${ref.repo} does not load: ${loaded.error}`, loadLimitMs);
+  const hit = trusted(good, ref, repo) ? await cachedPin(dir, repo, ref.ref, good) : undefined;
+  if (hit && (await headCommit(dir)) === hit) {
+    const loaded = await loadClean(ref, dir, loadLimitMs);
+    if (!("error" in loaded)) {
+      await saveGood(dir, { repo, ref: ref.ref, commit: hit });
+      return { ref, dir, packs: loaded.packs };
     }
+    return fallBack(ref, dir, repo, good, `${shown(ref)} from ${ref.repo} does not load: ${loaded.error}`, loadLimitMs);
   }
   const fetchError = await checkout(dir, repo, ref.ref);
   if (!fetchError) {

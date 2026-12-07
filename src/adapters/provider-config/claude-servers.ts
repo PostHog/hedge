@@ -31,11 +31,15 @@ export async function reconcileServers(plan: Plan, home: string, options: { dryR
   const recordText = await readState(home, serversTarget);
   const previous = parseOwned(recordText);
   if (!wanted.length && !previous.length) return result;
+  const heldServers = () => previous.filter((item) => options.released?.(item.pack)).map((item) => item.name);
   let servers: Record<string, unknown>;
   try {
     servers = await currentServers(home);
   } catch (error) {
-    result.findings.push(finding(`kept:${claudeJson}`, `Kept ${claudeJson} as it is: Hedge cannot read it (${(error as Error).message}). Fix the file, then run hedge apply.`, "human"));
+    const held = heldServers();
+    if (held.length) result.failed = true;
+    const extra = held.length ? ` Held MCP servers (${held.join(", ")}) may still be active there.` : "";
+    result.findings.push({ ...finding(`kept:${claudeJson}`, `Kept ${claudeJson} as it is: Hedge cannot read it (${(error as Error).message}).${extra} Fix the file, then run hedge apply.`, "human"), ...(held.length ? { todo: true as const } : {}) });
     return result;
   }
   const next: Owned[] = [];
@@ -57,13 +61,16 @@ export async function reconcileServers(plan: Plan, home: string, options: { dryR
   for (const old of previous) {
     if (wanted.some((server) => server.name === old.name)) continue;
     if (options.outage && !options.gated(["mcpServers", old.name]) && !options.released?.(old.pack)) next.push(old);
-    else if (same(servers[old.name], old.stored)) remove.push(old.name);
+    else if (same(servers[old.name], old.stored) || (servers[old.name] !== undefined && options.released?.(old.pack))) remove.push(old.name);
   }
   if (kept.length) result.findings.push(finding(`kept:${claudeJson}`, `Kept your ${kept.join(", ")} in ${claudeJson}. Run hedge apply --adopt ${claudeJson} to take Hedge's value.`));
   const removedOnly = remove.filter((name) => !add.some((server) => server.name === name));
   const reason = [add.length ? `set ${add.map((server) => `mcpServers.${server.name}`).join(", ")}` : "", removedOnly.length ? `remove ${removedOnly.map((name) => `mcpServers.${name}`).join(", ")}` : ""].filter(Boolean).join("; ");
   if (reason && (await linkOnPath(home, claudeJson))) {
-    result.findings.push(finding(`kept:${claudeJson}`, `Kept ${claudeJson} because it is a link or sits in a linked folder. Hedge would ${reason} there. Make it a plain file in a plain folder to let Hedge change it.`));
+    const held = heldServers();
+    if (held.length) result.failed = true;
+    const extra = held.length ? ` Held MCP servers (${held.join(", ")}) may still be active there.` : "";
+    result.findings.push({ ...finding(`kept:${claudeJson}`, `Kept ${claudeJson} because it is a link or sits in a linked folder. Hedge would ${reason} there.${extra} Make it a plain file in a plain folder to let Hedge change it.`), ...(held.length ? { todo: true as const } : {}) });
     return result;
   }
   if (options.dryRun) {
@@ -75,7 +82,12 @@ export async function reconcileServers(plan: Plan, home: string, options: { dryR
   for (const name of remove) {
     const removed = await claude(["remove", name]);
     if (removed.code === 127) {
-      if (remove.some((left) => options.released?.(previous.find((item) => item.name === left)?.pack))) result.lingering = true;
+      const held = remove.filter((left) => options.released?.(previous.find((item) => item.name === left)?.pack));
+      if (held.length) {
+        result.lingering = true;
+        result.failed = true;
+        result.findings.push({ id: "claude-servers:held", pack: "engine", say: `Claude Code is not installed, so held MCP servers (${held.join(", ")}) stay in ${claudeJson} until the next hedge apply after Claude Code is available.`, repair: "apply", todo: true });
+      }
       return waiting(result, wanted);
     }
     if (removed.code === 0) continue;
