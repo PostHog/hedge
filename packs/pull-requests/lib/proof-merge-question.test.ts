@@ -3,6 +3,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import { dirname, join } from "node:path";
 import { mergeCardGate } from "../../guards/hooks/merge-gate.ts";
 import { ledgerPath, mergeCardQuestion, type LedgerEvent } from "./decision-ledger.ts";
+import { sshStoppedBy } from "./proof-cli.ts";
 import { checkout, cleanFixtures, graded, inMode, inRepoMode, reviewHead, verdict, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
@@ -188,23 +189,38 @@ test("a stack lookup that stalls is killed at the deadline, and the gate passes 
   } finally { holder.kill(); }
 });
 
-test("a T3 thread read that stalls after the judge ends at the deadline, and the gate passes with the merge question unavailable", async () => {
-  const { pr, head } = await withHeldGap();
+test("the merge question reuses the T3 lineage the gate read, and reads T3 no more after the judge", async () => {
+  const { pr, head } = await withoutGaps();
+  underInheritedFull(pr);
+  pr.pullRequestState({ headRef: "dream/nightly-notes" });
   const judged = githubFile(pr, "judged");
   pr.env.HEDGE_PROOF_JUDGE = `cat >/dev/null; : > "${judged}"; echo '${verdict()}'`;
   const threads = pr.t3.threads;
-  let stall = () => {};
-  const stalled = new Promise<void>((resolve) => { stall = resolve; });
+  let late = 0;
   pr.t3.threads = (thread) => {
-    if (!existsSync(judged)) return threads(thread);
-    stall();
-    return new Promise(() => {});
+    if (existsSync(judged)) late += 1;
+    return threads(thread);
   };
-  pr.deadlines.mergeQuestion = () => stalled;
   const gate = await pr.hedge("gate");
   expect(gate.code).toBe(0);
-  expect(afterCard(gate.output)).toEqual(["merge question: unavailable (no answer within 8 seconds)"]);
-  sharedPass(pr, head);
+  expect(afterCard(gate.output)).toEqual([`merge question (thread thread-1): ${mergeCardQuestion(ref, head)}`]);
+  expect(late).toBe(0);
+});
+
+test("a hub read that stalls in a child of ssh is killed with its whole process group when the deadline fires", async () => {
+  const pr = await checkout();
+  const fifo = githubFile(pr, "proxy-hold");
+  Bun.spawnSync(["mkfifo", fifo]);
+  const holder = Bun.spawn(["cat", fifo], { stdout: "pipe" });
+  try {
+    const stopped = new AbortController();
+    const proxy = `sh -c 'exec 3> "${fifo}"; echo stalled >&3; exec sleep 30' & wait`;
+    const read = sshStoppedBy(stopped.signal, () => ["sh", "-c", proxy])("hub", "cat ledger");
+    await holder.stdout.getReader().read();
+    stopped.abort();
+    expect((await read).code).toBe(124);
+    expect(await holder.exited).toBe(0);
+  } finally { holder.kill(); }
 });
 
 test("a PR head that moves while the judge reads prints the merge question as unavailable, and the gate passes for the head it checked", async () => {
@@ -215,6 +231,16 @@ test("a PR head that moves while the judge reads prints the merge question as un
   expect(gate.code).toBe(0);
   expect(afterCard(gate.output)).toEqual([`merge question: unavailable (the PR's head moved to ${moved} during the gate, so run the gate again)`]);
   sharedPass(pr, head);
+});
+
+test("a settings snapshot that is not a regular file prints the merge question as unavailable at once, without a read that waits", async () => {
+  const { pr } = await withoutGaps();
+  const settings = join(pr.home, ".local/state/hedge/settings.json");
+  mkdirSync(dirname(settings), { recursive: true });
+  Bun.spawnSync(["mkfifo", settings]);
+  const gate = await pr.hedge("gate");
+  expect(gate.code).toBe(0);
+  expect(afterCard(gate.output)).toEqual([`merge question: unavailable (${settings} is not a regular file)`]);
 });
 
 test("a settings snapshot that is not a JSON object prints the merge question as unavailable, as the merge hook refuses it", async () => {

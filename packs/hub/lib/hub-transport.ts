@@ -13,13 +13,11 @@ export type SshResult = { code: number; stdout: string; stderr: string };
 export type Ssh = (host: string, command: string, stdin?: string, timeoutMs?: number) => Promise<SshResult>;
 export type Env = Record<string, string | undefined>;
 
-export const sshUntil = (signal?: AbortSignal): Ssh => async (host, command, stdin, timeoutMs = 20_000) => {
-  const child = Bun.spawn(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, command], { stdin: stdin === undefined ? "ignore" : new Blob([stdin]), stdout: "pipe", stderr: "pipe", timeout: timeoutMs, ...signal ? { signal } : {} });
+export const runSsh: Ssh = async (host, command, stdin, timeoutMs = 20_000) => {
+  const child = Bun.spawn(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, command], { stdin: stdin === undefined ? "ignore" : new Blob([stdin]), stdout: "pipe", stderr: "pipe", timeout: timeoutMs });
   const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
   return { code: code ?? 255, stdout, stderr };
 };
-
-export const runSsh: Ssh = sshUntil();
 
 export function profileFileOf(env: Env): Record<string, unknown> {
   const path = env.HEDGE_PROFILE_DIR ? profileFile(env.HEDGE_PROFILE_DIR) : undefined;

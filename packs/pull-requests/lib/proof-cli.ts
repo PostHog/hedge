@@ -1,4 +1,4 @@
-import { closeSync, existsSync, openSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { askGap, clearFailure, confirmationCaptured, levelLockDirectory, pinnedLevel, pullRequestDirectory, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireChoice, requireNone, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewRecords, roundId, roundQuestion, runOption, saveProof, startReview, stopOption, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity, type ScopeCut } from "./proof.ts";
@@ -26,7 +26,7 @@ import { quietCommitIn, sameTreeIn } from "./proof-delta.ts";
 import { baseRefs, baseTip, cleanBaseMerge, mergeBase, pullRequestDetails, topLevel } from "./proof-checkout.ts";
 import { finalGate, onlyHeadUnread, reviewLimit, type FinalGate } from "./proof-gate.ts";
 import { exemptList, githubApi, githubGateIO, mergeQuestionLines, settingsIn, type GateIO, type Pull } from "./merge-card-question.ts";
-import { sshUntil } from "../../hub/lib/hub-transport.ts";
+import { spawnText, sshArgv, type Timer } from "../../hub/lib/hub-job.ts";
 import { snapshotFile } from "../../base/lib/settings-snapshot.ts";
 import { candidateMarks, candidateSetting, checkMarksRef, gatesOnCandidate, isCandidate, markCandidate, refusal } from "./proof-candidate.ts";
 import { anchorCheck } from "./finding-anchors.ts";
@@ -46,7 +46,7 @@ export type ProofContext = {
 type Result = { code: number; stdout: string; stderr: string };
 type Run = (command: string[]) => Result;
 type Parsed = { options: Map<string, string>; lists: Map<string, string[]>; flags: Set<string>; files: string[]; command?: string[] };
-type CommandContext = ProofContext & { run: Run; lock: () => Promise<RoundLock>; modes: Modes };
+type CommandContext = ProofContext & { run: Run; lock: () => Promise<RoundLock>; modes: Modes; knownThreads: ReadThreads };
 type Subcommand = {
   usage: string; summary: string; examples: string[]; options?: string[]; repeatable?: string[]; flags?: string[]; hidden?: boolean; takesCommand?: boolean;
   run: (parsed: Parsed, identity: () => ProofIdentity, context: CommandContext) => Promise<number>;
@@ -1275,14 +1275,15 @@ export async function proofCommand(args: string[], context: ProofContext): Promi
   const own = split < 0 ? args : args.slice(0, split);
   if (own.includes("--help") || own.includes("-h")) { context.print(help(name, command)); return 0; }
   const json = own.includes("--json");
-  const modes = modesOf(context);
+  const { threads, known } = rememberedThreads(context.threads ?? t3Threads(context.home));
+  const modes = modesOf({ ...context, threads });
   const execute = () => {
     if (split >= 0 && !command.takesCommand) throw usageError(name, "Unknown option --");
     const run = runIn(context.cwd, context.env);
     const parsed = { ...parse(name, command, own), ...split >= 0 ? { command: args.slice(split + 1) } : {} };
     let identity: ProofIdentity | undefined;
     let lock: Promise<RoundLock> | undefined;
-    return command.run(parsed, () => identity ??= resolveIdentity(parsed.options, run), { ...context, run, lock: () => lock ??= roundLock(lockOwner(context)), modes });
+    return command.run(parsed, () => identity ??= resolveIdentity(parsed.options, run), { ...context, threads, run, lock: () => lock ??= roundLock(lockOwner(context)), modes, knownThreads: known });
   };
   return name === "gate" ? gateReporting(json, context, execute) : execute();
 }
@@ -1338,21 +1339,44 @@ const timeLimit = (ms: number, signal: AbortSignal) => new Promise<void>((resolv
   signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
 });
 
+const stoppedBy = (signal: AbortSignal): Timer => (ms, fire) => {
+  if (signal.aborted) { fire(); return () => {}; }
+  const timer = setTimeout(fire, ms);
+  signal.addEventListener("abort", fire, { once: true });
+  return () => { clearTimeout(timer); signal.removeEventListener("abort", fire); };
+};
+
+export const sshStoppedBy = (signal: AbortSignal, argv = sshArgv): Ssh => (host, command, stdin, timeoutMs = 20_000) =>
+  spawnText(argv(host, command), process.env, { ...stdin === undefined ? {} : { stdin }, timeoutMs, after: stoppedBy(signal) });
+
+function rememberedThreads(read: ReadThreads) {
+  const seen = new Map<string | undefined, ReturnType<ReadThreads>>();
+  return {
+    threads: (thread?: string) => { const known = seen.get(thread) ?? read(thread); seen.set(thread, known); return known; },
+    known: (thread?: string) => seen.get(thread) ?? Promise.reject(new Error("the gate did not read the T3 lineage of this thread")),
+  };
+}
+
 function gateIOOf(context: CommandContext, signal: AbortSignal): GateIO {
   const read = githubApi(context.env, signal);
   const api = async (path: string) => {
     const found = await read(path);
-    if (found === undefined && !/^repos\/[^/]+\/[^/]+\/pulls\/\d+$/.test(path)) throw new Error(`GitHub answered 404 for ${path}`);
+    if (found === undefined) throw new Error(`GitHub answered 404 for ${path}`);
     return found;
   };
-  const ledger = hubLedger(context.home, context.env, context.ssh ?? sshUntil(signal));
-  return githubGateIO(context.env, context.threads ?? t3Threads(context.home, signal), api, () => ledger.read());
+  const ledger = hubLedger(context.home, context.env, context.ssh ?? sshStoppedBy(signal));
+  return githubGateIO(context.env, context.knownThreads, api, () => ledger.read());
 }
 
-async function exemptOf(home: string) {
+function exemptOf(home: string) {
   const file = snapshotFile(home);
-  const text = await readFile(file, "utf8").catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return undefined; throw error; });
-  return text === undefined ? [] : exemptList(settingsIn(file, text)["guards.merge-gate-exempt"]);
+  let fd: number;
+  try { fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return []; throw error; }
+  try {
+    if (!fstatSync(fd).isFile()) throw new Error(`${file} is not a regular file`);
+    return exemptList(settingsIn(file, readFileSync(fd, "utf8"))["guards.merge-gate-exempt"]);
+  } finally { closeSync(fd); }
 }
 
 const seedOf = (pull: PullRequest): Pull => ({ head: pull.head, base: pull.base, defaultBranch: pull.defaultBranch ?? "", open: pull.state === "open", labels: pull.labels, ...pull.branch ? { branch: pull.branch } : {}, ...pull.author ? { author: pull.author } : {} });
@@ -1365,7 +1389,7 @@ async function mergeQuestion(head: ProofIdentity, { pull }: FinalGate, context: 
     done.abort();
     throw new Error(`no answer within ${mergeQuestionMs / 1000} seconds`);
   });
-  const question = async () => mergeQuestionLines(head, seedOf(pull), gateIOOf(context, done.signal), await exemptOf(context.home));
+  const question = async () => mergeQuestionLines(head, seedOf(pull), gateIOOf(context, done.signal), exemptOf(context.home));
   try { return await Promise.race([question(), late]); }
   catch (error) { return [`merge question: unavailable (${String((error as Error)?.message ?? error).split(/[\r\n]/)[0]})`]; }
   finally { done.abort(); }
