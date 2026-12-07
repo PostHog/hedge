@@ -51,28 +51,27 @@ async function gather(since: number, run: string, io: CollectIo) {
   const unreached: Unreached[] = [];
   const ask = async (machine: string, call: () => Promise<Result>, failure: (answer: Result) => string) => {
     const saved = join(collectedDir(run), `${machine}.jsonl`);
-    const earlier = existsSync(saved) ? parseAnswer(readFileSync(saved, "utf8"), machine, io.say) : undefined;
-    let answer: Answer;
-    if (earlier && !earlier.cut) {
-      answer = earlier;
+    let text: string;
+    if (existsSync(saved)) {
+      text = readFileSync(saved, "utf8");
       io.say(`Hedge dream: ${machine} was read earlier in this run.`);
     } else {
-      if (earlier) gathered.push(...earlier.digests);
-      const result = await call();
-      if (result.code !== 0) {
-        failed.push(failure(result));
-        unreached.push({ machine, reason: `exit ${result.code}` });
+      const answer = await call();
+      if (answer.code !== 0) {
+        failed.push(failure(answer));
+        unreached.push({ machine, reason: `exit ${answer.code}` });
         return;
       }
-      answer = parseAnswer(result.stdout, machine, io.say);
-      if (!answer.cut) writeFileSync(saved, result.stdout, { mode: 0o600 });
+      writeFileSync(saved, answer.stdout, { mode: 0o600 });
+      text = answer.stdout;
     }
-    gathered.push(...answer.digests);
-    if (answer.cut) {
+    const { digests, cut } = parseAnswer(text, machine, io.say);
+    gathered.push(...digests);
+    if (cut) {
       failed.push(`${machine} (cut answer)`);
       unreached.push({ machine, reason: "cut answer" });
     } else {
-      reached.push({ machine, sessions: answer.digests.length });
+      reached.push({ machine, sessions: digests.length });
     }
   };
   for (const alias of io.peers) {
