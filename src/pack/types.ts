@@ -286,6 +286,7 @@ export type Plan = {
   dropped: Array<{ pack: string; item: string; reason: string; check?: string; shown?: true }>;
   repeatedHeadings?: Array<{ pack: string; guide: string; section: string; heading: string; owner: string }>;
   gated?: GatedSource[];
+  unreachable?: Array<{ source: string; repoKey: string }>;
   unloaded?: Array<{ source: string; reason: string }>;
   quarantine?: Quarantine;
   engine?: { origin: SourceOrigin; packs: string[] };

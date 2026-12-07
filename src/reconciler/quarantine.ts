@@ -36,10 +36,8 @@ export async function saveOwners(home: string, owners: Owners, previous: Owners 
   await writePrivateFile(inside(home, ownersPath), JSON.stringify(owners, null, 2) + "\n");
 }
 
-const unreachablePrefix = "not found; unreachable sources: ";
-
-const present = (plan: Plan, name: string, source: string) =>
-  plan.packs.some((pack) => pack.name === name && (pack.available || (pack.reason ?? "").startsWith(unreachablePrefix) && pack.reason!.slice(unreachablePrefix.length).split(", ").includes(source)));
+const present = (plan: Plan, name: string, owner: Owner) =>
+  plan.packs.some((pack) => pack.name === name && (pack.available || (plan.unreachable ?? []).some((source) => source.source === owner.source && source.repoKey === owner.repoKey)));
 
 const outOfReach = (plan: Plan) => new Set(plan.packs.filter((pack) => !pack.available && (pack.reason ?? "").startsWith("not found; unreachable")).map((pack) => pack.name));
 
@@ -64,7 +62,7 @@ export type Quarantined = { quarantine?: Quarantine; unknown: string[] };
 export function quarantineOf(plan: Plan, owners: Owners | undefined, home: string): Quarantined {
   const gated = plan.gated ?? [];
   const cache = sourceCache(home);
-  const departed = Object.entries(owners?.packs ?? {}).filter(([name, owner]) => owner.trustClass === "third-party" && !present(plan, name, owner.source) && !gated.some((source) => owner.source === source.source || owner.repoKey === source.repoKey));
+  const departed = Object.entries(owners?.packs ?? {}).filter(([name, owner]) => owner.trustClass === "third-party" && !present(plan, name, owner) && !gated.some((source) => owner.source === source.source || owner.repoKey === source.repoKey));
   if (!gated.length && !departed.length) return { unknown: [] };
   const dirs = [
     ...gated.flatMap((source) => [join(cache, source.source), join(cache, ".verified", repoHash(source.repoKey))]),

@@ -318,14 +318,17 @@ export async function knownApproval(home: string, repoKey: string, commitSha: st
   const pick = (folded: FoldedApprovals) => folded.get(repoKey)?.approvals.get(commitSha.toLowerCase());
   if (!hub) return { row: pick(foldText(await lockedRead(home, options))), mirror: false };
   if (!options.offline) {
-    try {
-      const ledger = await callHub(hub, "read");
-      const folded = hubFold(hub.host, ledger);
-      const newest = await publishMirror(home, hub.host, ledger, options);
-      return { row: pick(newest === ledger ? folded : foldText(newest)), mirror: false };
-    } catch (error) {
-      if (!(error instanceof HubUnreachableError)) throw error;
-    }
+    const newest = await underMirrorLock(home, hub.host, options, async (mirrored) => {
+      try {
+        const ledger = await callHub(hub, "read");
+        hubFold(hub.host, ledger);
+        return newerOf(hub.host, mirrored, ledger);
+      } catch (error) {
+        if (!(error instanceof HubUnreachableError)) throw error;
+        return undefined;
+      }
+    });
+    if (newest !== undefined) return { row: pick(foldText(newest)), mirror: false };
   }
   const mirrored = await readLedgerFile(home, hubMirrorPath(hub.host));
   return { row: mirrored === undefined ? undefined : pick(foldText(mirrored)), mirror: true };
@@ -337,15 +340,15 @@ function newerOf(host: string, mirrored: string | undefined, ledger: string): st
   throw new HubLedgerError(`The hub ${host} answered with an approvals ledger that does not continue the copy this machine keeps at ${hubMirrorPath(host)}, so Hedge trusts neither and keeps that copy as it is. Check the ledger on the hub against the copy.`);
 }
 
-async function publishMirror(home: string, host: string, ledger: string, options: LedgerOptions): Promise<string> {
+async function underMirrorLock(home: string, host: string, options: LedgerOptions, read: (mirrored: string | undefined) => Promise<string | undefined>): Promise<string | undefined> {
   await makeStateFolder(home);
   await checkParents(home, hubMirrorPath(host));
   const held = await waitLock(join(home, `${hubMirrorPath(host)}.lock`), options.sleep ?? Bun.sleep, options.lockWaitMs ?? 10_000, constants.O_NOFOLLOW);
-  if (!held) throw new HubLedgerError(`Another Hedge run held this machine's copy of the hub's approvals at ${hubMirrorPath(host)} too long, so Hedge could not save what the hub ${host} answered and trusts none of it. Run hedge apply again.`);
+  if (!held) throw new HubLedgerError(`Another Hedge run held this machine's copy of the hub's approvals at ${hubMirrorPath(host)} too long, so Hedge asked the hub ${host} nothing and trusts no approval. Run hedge apply again.`);
   try {
     const mirrored = await readLedgerFile(home, hubMirrorPath(host));
-    const newest = newerOf(host, mirrored, ledger);
-    if (newest !== mirrored) await writePrivateFile(join(home, hubMirrorPath(host)), newest);
+    const newest = await read(mirrored);
+    if (newest !== undefined && newest !== mirrored) await writePrivateFile(join(home, hubMirrorPath(host)), newest);
     return newest;
   } finally {
     held.release();

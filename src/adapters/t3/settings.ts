@@ -74,7 +74,7 @@ async function reconcileSettingsFile(plan: Plan, home: string, old: Field[], opt
     if (refused.some((field) => merged.disabled.includes(field))) result.failed = true;
     return {
       record: merged.record.flatMap((field) => {
-        if (!refused.includes(field)) return [field];
+        if (!refused.some((item) => samePath(item.path, field.path))) return [field];
         return isProviderInstance(field.path) ? old.filter((item) => samePath(item.path, field.path)) : heldBefore(field, effective);
       }),
     };

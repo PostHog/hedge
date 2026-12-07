@@ -665,6 +665,19 @@ describe("T3 provider instances", () => {
     expect(written()).toEqual(instance(stopped, "antigravity", "agy"));
   });
 
+  test("still owns an instance whose turn-off T3 refused, so a pack that comes back with a new value sets it", async () => {
+    const home = temp.make("home-");
+    const { server, adapter } = setup();
+    await apply(plan("linux", [agy]), { home, adapters: [adapter] });
+    server.state.refuseInstances = ["antigravity"];
+    await apply({ ...plan("linux", []), quarantine: { packs: ["agents"], dirs: [], jobs: [], scripts: [] } }, { home, adapters: [adapter] });
+    server.state.refuseInstances = [];
+    const moved = entry("providerInstances.antigravity", { driver: "antigravity", enabled: true, config: { binaryPath: "~/.local/bin/agy2" } }, "agents");
+
+    expect(await apply(plan("linux", [moved]), { home, adapters: [adapter] })).toMatchObject({ ok: true, findings: [] });
+    expect(instancesOf(server).antigravity).toEqual(instance(home, "antigravity", "agy2"));
+  });
+
   test("fails the apply when T3 refuses an instance, reports the one it took, and still owns that one on the next apply", async () => {
     const home = temp.make("home-");
     const { server, adapter } = setup({ refuseInstances: ["muse"] });
@@ -993,7 +1006,7 @@ describe("T3 project scripts", () => {
       expect(result.findings).toContainEqual({ id: "t3:held-scripts", pack: "engine", say: "T3 Code is not running, so Hedge could not take off the worktree scripts of held packs: hedge-team-prepare. The next hedge apply after T3 Code starts takes them off.", repair: "apply" });
     }
     const ignoring = setup({ projects: ["/work/app"], settings: { projectSettingsOverrides: { "project-0": { defaultProjectScripts: [ours] } } }, ignorePatch: true });
-    expect((await ignoring.adapter.apply({ ...withScripts([]), quarantine }, { home, dryRun: false, adopt: [] })).lingering).toBe(true);
+    expect((await ignoring.adapter.apply({ ...withScripts([]), quarantine }, { home, dryRun: false, adopt: [] })).failed).toBe(true);
     expect((await setup({ up: false }).adapter.apply(withScripts([]), { home, dryRun: false, adopt: [] })).lingering).toBeUndefined();
   });
 

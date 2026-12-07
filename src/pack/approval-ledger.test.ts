@@ -444,17 +444,16 @@ describe("the known approval of a source", () => {
     expect(await knownApproval(node, repoKey, sha, options)).toEqual({ row: undefined, mirror: true });
   });
 
-  test("a read that answers while another read holds the mirror too long is trusted for nothing", async () => {
-    const { hub, node, options } = setup();
+  test("a read asks the hub only under the mirror lock, and trusts nothing while another read holds it too long", async () => {
+    const { node, options } = setup();
     await appendApproval(node, input(), 0, options);
-    const hubLedger = join(hub.home, ".local/state/hedge/approved-sources.jsonl");
-    const before = readFileSync(hubLedger, "utf8");
-    await appendRevoke(temp.make("other-"), repoKey, options);
     await knownApproval(node, repoKey, sha, options);
-    writeFileSync(hubLedger, before);
+    const asked: string[] = [];
+    const counting = { ...options, lockWaitMs: 0, hub: { host: "hub.example", run: (async (argv, runOptions) => (asked.push(argv.join(" ")), options.hub!.run!(argv, runOptions))) as LedgerRunner } };
     const held = tryLock(`${mirrorFile(node)}.lock`)!;
     try {
-      await expect(knownApproval(node, repoKey, sha, { ...options, lockWaitMs: 0 })).rejects.toThrow("trusts none of it");
+      await expect(knownApproval(node, repoKey, sha, counting)).rejects.toThrow("trusts no approval");
+      expect(asked).toEqual([]);
     } finally {
       held.release();
     }

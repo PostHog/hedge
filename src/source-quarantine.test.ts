@@ -153,6 +153,21 @@ describe("a third-party source on a machine", () => {
     expect(box.has(skill)).toBe(false);
   });
 
+  test("a pack whose source name now points at another repository that cannot be fetched is turned off", async () => {
+    const box = await machine();
+    await box.approve();
+    expect((await box.hedge("apply")).code).toBe(0);
+    const profile = JSON.parse(readFileSync(join(box.home, ".config/hedge/machine.json"), "utf8")).profileDir as string;
+    const answers = JSON.parse(readFileSync(join(profile, "hedge.json"), "utf8"));
+    writeFileSync(join(profile, "hedge.json"), JSON.stringify({ ...answers, sources: [{ ...answers.sources[0], repo: "git@github.com:example/elsewhere.git" }] }));
+    await appendApproval(box.home, { repoKey: "github:example/elsewhere", commitSha: box.sha, auditDigest: `sha256:${"c".repeat(64)}`, capability: "content-only", verdict: "safe", approvedBy: "t3-card", threadId: "thread-1", messageId: "message-1" }, 0, ledger);
+
+    const applied = await box.hedge("apply");
+
+    expect(applied.output).toContain("unreachable sources: tools");
+    expect(box.has(skill)).toBe(false);
+  });
+
   test("without a record of what it set up, while another source is out of reach, the apply fails with a To do for a person", async () => {
     const box = await machine();
     await box.approve();
