@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### The judge keeps its verdict when an optional check finishes passing
+
+- The judge now reads CI without the count of optional checks that still
+  run, and lists only the required checks, the optional checks that fail,
+  and on a draft the passing checks that withhold a required check.
+  An optional check that finishes passing no longer changes the judge's
+  input, so `hedge proof gate` reuses the judge's verdict on the same head. A
+  failing optional check still reaches the judge. The gate prints CI as
+  before.
+- The risk question fails a grade lower than the judge's, a two-way door
+  where the judge finds a one-way door, a wrong Tier, a block without
+  Verification or Rollback cost, or a worse verdict for either that the PR
+  does not disclose. When the
+  repository keeps a critical-path list, a risk block without a critical Tier
+  still fails on a path on that list. Another category graded differently or
+  left out of the block no longer fails the question on its own: the judge
+  names it in its reason.
+
 ### A tripwire stops plain agent writes to Hedge's ledgers, also without the guards pack
 
 - The Base pack refuses an agent's shell command or file edit that plainly
