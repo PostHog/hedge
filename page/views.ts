@@ -4,6 +4,7 @@ import { brandIcons, packIcon, uiIcons } from "./icons.ts";
 import { clock, minutes, shelves, type BuiltLesson } from "./lessons.ts";
 import { logoMark } from "./logo.ts";
 import { firstStart, heldOnStart, installLine, installPrompt, promptData, startPacksOn, startPrompt, type PageData, type PagePack } from "./model.ts";
+import { addPackTemplate, buildPackPrompt, engineFile, engineFolder, pagesUrl } from "./extend.ts";
 import { esc, fmt, promptHtml, promptToggleLabel, t3Link } from "./prompt.ts";
 
 export type ArtSizes = Record<string, { width: number; height: number }>;
@@ -12,7 +13,7 @@ export type Route = { path: string; html: string };
 
 export type Assets = { script: string; styles: string };
 
-type Frame = { root: string; title: string; description: string; current?: "packs" | "learn" | "start"; body: string; data?: unknown };
+type Frame = { root: string; title: string; description: string; current?: "packs" | "learn" | "start" | "extend"; body: string; data?: unknown };
 
 type Place = { title: string; line: string; href: string; art: Art; tone: Tone; more?: string };
 
@@ -81,14 +82,14 @@ export function site(data: PageData, sizes: ArtSizes, assets: Assets, lessons: B
 <header class="top"><div class="wrap top-in">
   <a class="brand" href="${root}"><span class="mark" aria-hidden="true">${logoMark}</span><span>Hedge</span></a>
   <span class="byline"><span>a side project at</span>${posthogLogo(root)}</span>
-  <nav aria-label="Site">${lessons.length ? `<a href="${root}learn/"${current === "learn" ? ' aria-current="page"' : ""}>Learn</a>` : ""}<a href="${root}packs/"${current === "packs" ? ' aria-current="page"' : ""}>Packs</a><a href="${repoUrl}">GitHub</a><button type="button" class="theme-toggle" id="theme-toggle" aria-label="Switch color theme" title="Switch color theme"><span class="theme-moon">${uiIcons.moon}</span><span class="theme-sun">${uiIcons.sun}</span></button><a class="btn btn-yellow small" href="${root}start/"${current === "start" ? ' aria-current="page"' : ""}>Get started</a></nav>
+  <nav aria-label="Site">${lessons.length ? `<a href="${root}learn/"${current === "learn" ? ' aria-current="page"' : ""}>Learn</a>` : ""}<a href="${root}packs/"${current === "packs" ? ' aria-current="page"' : ""}>Packs</a><a href="${root}extend/"${current === "extend" ? ' aria-current="page"' : ""}>Extend</a><a href="${repoUrl}">GitHub</a><button type="button" class="theme-toggle" id="theme-toggle" aria-label="Switch color theme" title="Switch color theme"><span class="theme-moon">${uiIcons.moon}</span><span class="theme-sun">${uiIcons.sun}</span></button><a class="btn btn-yellow small" href="${root}start/"${current === "start" ? ' aria-current="page"' : ""}>Get started</a></nav>
 </div></header>
 <main id="main" tabindex="-1">
 ${body}
 </main>
 <footer class="foot"><div class="wrap foot-in">
   <div class="foot-brand"><a class="brand" href="${root}"><span class="mark" aria-hidden="true">${logoMark}</span><span>Hedge</span></a><p>${tagline}</p></div>
-  <nav aria-label="More"><a href="${root}start/">Get started</a>${lessons.length ? `<a href="${root}learn/">Learn</a>` : ""}<a href="${root}packs/">Packs</a><a href="${repoUrl}">GitHub</a><a href="${repoUrl}#set-it-up-by-hand">Set it up by hand</a></nav>
+  <nav aria-label="More"><a href="${root}start/">Get started</a>${lessons.length ? `<a href="${root}learn/">Learn</a>` : ""}<a href="${root}packs/">Packs</a><a href="${root}extend/">Extend</a><a href="${repoUrl}">GitHub</a><a href="${repoUrl}#set-it-up-by-hand">Set it up by hand</a></nav>
   <p class="foot-note"><span>A side project at</span>${posthogLogo(root)}<span>The hedgehogs and the PostHog logo belong to PostHog.</span><a href="${repoUrl}/tree/main/page/art">Credits</a></p>
 </div></footer>
 ${pageJson ? `<script id="hedge-data" type="application/json">${JSON.stringify(pageJson).replaceAll("<", "\\u003c")}</script>\n` : ""}<script>${assets.script.replace(/<\/script/gi, "<\\/script")}</script>
@@ -394,9 +395,10 @@ ${videoBand(root)}
     const defaultCount = data.packs.filter((pack) => pack.always || onByDefault(pack)).length;
     const body = `<section class="hero hero-small packs-hero"><div class="wrap hero-in">
   <div class="hero-text">
-    <h1>Extend your <mark>Hedge</mark>.</h1>
+    <h1>Choose packs for your <mark>Hedge</mark>.</h1>
     <p class="lead">Select packs and copy one prompt. Your agent adds them to the Hedge you already run.</p>
     <p class="cta packs-hero-start"><a class="link-arrow" href="${root}start/">No Hedge yet? Get started${uiIcons.arrow}</a></p>
+    <p class="cta packs-hero-extend"><a class="btn btn-line" href="${root}extend/">Add or build a pack${uiIcons.arrow}</a><span class="muted">From another repository, or your own</span></p>
   </div>
   ${stage(root, scenes.packs, "yellow", true)}
 </div></section>
@@ -420,6 +422,12 @@ ${videoBand(root)}
     </aside>
     <a class="btn btn-yellow jump" id="install-jump" href="#install" hidden></a>
   </form>
+</div></section>
+<section class="band band-ink finale" aria-labelledby="packs-extend-h"><div class="wrap">
+  <div class="stage tone-mint finale-stage">${image(root, scenes.packsFinale)}</div>
+  <h2 id="packs-extend-h">Need a pack that is not here?</h2>
+  <p class="lead">Add a pack from another repository, or build your own. Hedge checks every outside pack before it loads anything from it.</p>
+  <p class="cta"><a class="btn btn-yellow big" href="${root}extend/">Add or build a pack</a></p>
 </div></section>
 ${player}`;
     return frame({
@@ -513,6 +521,103 @@ ${pager}`;
     return frame({ root, current: "packs", title: `${pack.title}: a Hedge pack`, description: pack.summary, body });
   };
 
+  const extend = () => {
+    const root = "../";
+    const extendUrl = `${pagesUrl(data.engineRepo)}extend/`;
+    const field = (name: string, label: string, hint: string, attrs: string) => `<div class="field">
+        <label for="source-${name}">${label}</label>
+        <input id="source-${name}" name="${name}" type="text" ${attrs} autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="source-${name}-hint source-${name}-error">
+        <p class="field-hint" id="source-${name}-hint">${hint}</p>
+        <p class="field-error" id="source-${name}-error" hidden></p>
+      </div>`;
+    const gate = [
+      ["Fetch without running code", "`hedge source inspect` fetches one commit into a quarantined bare repository. Without `--ref`, it takes the newest commit on the remote's default branch. No hook, filter, or script runs, and nothing loads."],
+      ["Build the capability card", "Hedge reads every file, `pack.json` too, as data and without a model. It labels the source `content-only` or `executable`, and refuses `pack.ts`, symlinks, submodules, unknown fields, targets, and config keys, and files over the size limits."],
+      ["Audit it with AI", "A Claude run with no tools reads every file as untrusted data, and answers `safe`, `caution`, or `block`. The audit needs a Claude model for now: Hedge has no confined Codex runner yet, so a Codex audit ends `incomplete`. A static refusal is `refused`."],
+      ["Ask you on a question card", "You approve one exact commit on a T3 question card, also in mode `full`. Hedge records that commit in the approvals ledger, `approved-sources.jsonl`. The approval turns nothing on."],
+      ["Turn it on", "Your agent asks you again first, because turning it on runs the source's setup. Then it runs `hedge packs --add <pack>`, or you link skills through `overrides.skills` and it runs `hedge apply`. `hedge source update` moves to a new commit. After `hedge source remove`, each machine removes what the source set up on its next `hedge apply` after it receives the removal."],
+    ];
+    const contract = [
+      ["Pack repository", "`packs/<name>/pack.json` with `\"schema\": 1`, beside its skills, guides, and files. A person turns it on with `hedge packs --add <name>`."],
+      ["Skills-only repository", "`skills/<name>/SKILL.md` or `skills/<group>/<name>/SKILL.md`, and no `packs/` folder. A profile links its skills through `overrides.skills`."],
+      ["Content-only or executable", "A source is `content-only` when each `pack.json` uses only content fields, such as instructions, guides, skills, workflows, and settings, and every file has no executable bit and is `.md`, `.markdown`, `.txt`, an image (`.png`, `.gif`, `.webp`, `.jpg`, `.jpeg`), `LICENSE`, `NOTICE`, `COPYING`, `.gitignore`, `.gitattributes`, or `packs/<name>/pack.json`. Any other field, such as `files`, `config`, `jobs`, `steps`, or `checks`, any other file (such as a script or another `.json` file), or an executable bit makes it `executable`. A `commands/` folder of only Markdown stays `content-only`."],
+      ["Where files may go", "Only under `.config/hedge/packs/<name>/`, `.local/share/hedge/packs/<name>/`, `.config/hedge/hooks/<Event>/`, and `.config/hedge/mcp-gateway/upstreams/`."],
+      ["Provider config", "Only `mcpServers.<name>` for Claude, `mcp_servers.<name>` for Codex, and `providerInstances.<id>` for T3. Hedge refuses every other key."],
+      ["Check it before you push", "`hedge source validate <dir>` runs the same static checks as `hedge source inspect`, and prints each problem it finds."],
+    ];
+    const docs = [
+      ["The pack guide", engineFile(data.engineRepo, "docs/packs.md")],
+      ["The pack.json schema", engineFile(data.engineRepo, "docs/pack.schema.json")],
+      ["The starter pack", engineFolder(data.engineRepo, "examples/starter-pack")],
+      ["Why Hedge checks packs (ADR 0002)", engineFile(data.engineRepo, "docs/adr/0002-custom-packs-and-source-gate.md")],
+    ];
+    const body = `<section class="hero hero-small extend-hero"><div class="wrap hero-in">
+  <div class="hero-text">
+    <h1>Add or build a <mark>pack</mark>.</h1>
+    <p class="lead">A pack source is a GitHub repository with packs, each a <code>pack.json</code>, or a skills-only repo with <code>SKILL.md</code> files. Hedge checks each one before it loads anything from it.</p>
+    <p class="cta"><a class="btn btn-yellow" href="#add">Add a custom pack</a><a class="btn btn-line" href="#build">Build a pack</a></p>
+  </div>
+  ${stage(root, scenes.extend, "sky", true)}
+</div></section>
+<section class="band band-pick band-tight" id="add" aria-labelledby="add-h"><div class="wrap">
+  <header class="band-head"><h2 id="add-h">Add a custom pack</h2><p class="lead">Name the repository, and pin a commit when you have one. Paste the prompt into a T3 Code thread on a machine that runs Hedge.</p></header>
+  <div class="add-grid">
+    <div class="source-main">
+      <form id="source-form" class="source-form" autocomplete="off" novalidate data-share="${esc(extendUrl)}">
+        ${field("repo", "Repository", "owner/repo on GitHub", 'placeholder="acme/hedge-packs"')}
+        ${field("ref", 'Commit SHA <span class="optional">optional</span>', "The full 40 or 64 character SHA. Leave it empty, and Hedge takes the newest commit on the default branch.", 'placeholder="0123abcd…"')}
+        <p class="source-note" id="source-note" role="alert" hidden></p>
+      </form>
+      <div class="prompt" id="source" data-empty="true">
+        <div class="prompt-head"><span class="prompt-dots" aria-hidden="true"><i></i><i></i><i></i></span><h3 id="source-title">Add pack prompt</h3></div>
+        <div class="prompt-body"><pre id="source-text" tabindex="0" aria-labelledby="source-title">${esc(addPackTemplate)}</pre></div>
+        <div class="prompt-foot"><button type="button" class="btn btn-yellow" data-copy="source-text" disabled>Copy prompt</button><a class="btn btn-ghost" id="source-t3" target="_blank" rel="noopener" aria-disabled="true">Open in T3 Code${uiIcons.arrow}</a><span class="sr" role="status" id="source-status"></span></div>
+      </div>
+    </div>
+    <aside class="add-aside share-aside" aria-labelledby="share-h">
+      <p class="eyebrow" id="share-h">For pack authors</p>
+      <p>Link your README here. The link fills in this form, and nothing more: Hedge's source gate does every check.</p>
+      <div class="share-line"><pre id="share-text" tabindex="0" data-empty="true">${esc(`${extendUrl}?repo=<owner/repo>&ref=<sha>`)}</pre><button type="button" class="btn small" data-copy="share-text" disabled>Copy link</button></div>
+      <div class="share-line"><pre id="readme-text" tabindex="0" data-empty="true">${esc(`[Add <owner/repo> to Hedge](${extendUrl}?repo=<owner/repo>&ref=<sha>)`)}</pre><button type="button" class="btn small" data-copy="readme-text" disabled>Copy Markdown</button></div>
+      <span class="sr" role="status" aria-live="polite" id="share-status"></span>
+      <span class="sr" role="status" aria-live="polite" id="readme-status"></span>
+    </aside>
+  </div>
+</div></section>
+<section class="band band-tight band-gate" id="gate" aria-labelledby="gate-h"><div class="wrap">
+  <div class="gate-head">
+    <header class="band-head"><p class="eyebrow">The source gate</p><h2 id="gate-h">How Hedge checks a pack</h2><p class="lead">Every pack source from outside your Hedge passes five steps before anything from it loads. Hedge refuses by default, and a check that cannot finish stops the source.</p></header>
+    ${stage(root, scenes.gate, "lilac")}
+  </div>
+  <ol class="gate-steps">${gate.map(([title, text]) => `<li><h3>${esc(title!)}</h3><p>${fmt(text!)}</p></li>`).join("")}</ol>
+  <p class="note gate-note">${fmt("Hedge never lets anyone approve a `refused` or `incomplete` source. A `block` gets no approval card in a thread. The share link above is a convenience, and the gate is the check.")}</p>
+</div></section>
+<section class="band band-tight" id="build" aria-labelledby="build-h"><div class="wrap">
+  <header class="band-head"><p class="eyebrow">For pack authors</p><h2 id="build-h">Build a pack</h2><p class="lead">A pack is a declarative <code>pack.json</code>. Hedge reads it as data when it checks a source, and runs nothing from it. Only when a person turns the pack on does <code>hedge apply</code> set up its files, hooks, and jobs. Use the same contract for a pack repository and a skills-only repository.</p></header>
+  <ul class="contract">${contract.map(([title, text]) => `<li class="fact"><h3>${esc(title!)}</h3><p>${fmt(text!)}</p></li>`).join("")}</ul>
+  <div class="add-grid build-grid">
+    ${promptCard("author", "Build a pack prompt", buildPackPrompt(data.engineRepo), undefined, true)}
+    <aside class="add-aside" aria-labelledby="docs-h">
+      <p class="eyebrow" id="docs-h">Read the contract</p>
+      <ul class="doc-links">${docs.map(([label, href]) => `<li><a class="link-arrow" href="${esc(href!)}">${esc(label!)}${uiIcons.arrow}</a></li>`).join("")}</ul>
+    </aside>
+  </div>
+</div></section>
+<section class="band band-ink finale" aria-labelledby="extend-packs-h"><div class="wrap">
+  <div class="stage tone-mint finale-stage">${image(root, scenes.packsFinale)}</div>
+  <h2 id="extend-packs-h">Start with a ready-made pack.</h2>
+  <p class="lead">${data.teamPacks.length ? "Every pack on the Packs page comes with the engine or your team's own pack source, so it skips the source gate." : "Every pack on the Packs page comes with the engine, so it skips the source gate."}</p>
+  <p class="cta"><a class="btn btn-yellow big" href="${root}packs/">Browse the packs</a></p>
+</div></section>`;
+    return frame({
+      root,
+      current: "extend",
+      title: "Extend Hedge: add or build a pack",
+      description: "Add a pack from another repository with one safe prompt, or build your own pack.json pack. Hedge checks every outside pack source before it loads anything from it.",
+      body,
+    });
+  };
+
   const learn = lessons.length ? [{ path: "learn/index.html", html: library() }, ...lessons.map((lesson) => ({ path: `learn/${lesson.id}/index.html`, html: lessonPage(lesson) }))] : [];
-  return [{ path: "index.html", html: landing() }, { path: "start/index.html", html: startRoute() }, { path: "packs/index.html", html: packs() }, ...data.packs.map((pack) => ({ path: `packs/${pack.name}/index.html`, html: packPage(pack) })), ...learn];
+  return [{ path: "index.html", html: landing() }, { path: "start/index.html", html: startRoute() }, { path: "packs/index.html", html: packs() }, ...data.packs.map((pack) => ({ path: `packs/${pack.name}/index.html`, html: packPage(pack) })), { path: "extend/index.html", html: extend() }, ...learn];
 }
