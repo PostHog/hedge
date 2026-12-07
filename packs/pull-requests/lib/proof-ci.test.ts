@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
-import { checkout, cleanFixtures, reviewHead, settings } from "./proof-testing.ts";
+import { checkout, cleanFixtures, fakeModel, reviewHead, settings, verdict } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -33,6 +33,59 @@ test("only the base branch's required checks decide CI, and the rest print as no
   const missing = await pr.hedge("gate");
   expect(missing.code).toBe(75);
   expect(ciLine(missing.output)).toBe("ci: pending, required not reported yet: test");
+});
+
+const ciSection = (prompt: string) => /<untrusted source="CI on HEAD">\n([^]*?)\n<\/untrusted>/.exec(prompt)?.[1];
+const ledgerCiLine = (prompt: string) => /<untrusted source="the gate's lines">\n[^]*?^(ci: .*)$/m.exec(prompt)?.[1];
+
+test("an optional check that finishes passing leaves the judge's input as it was, so the gate reuses the judge's verdict, while the gate still prints the running check", async () => {
+  const { pr } = await reviewed();
+  const judge = fakeModel(pr, "JUDGE", verdict());
+  pr.required("main", [{ context: "test" }]);
+  pr.ci([{ name: "test", bucket: "pass" }, { name: "preview", bucket: "pending" }]);
+  const running = await pr.hedge("gate", "--json");
+  pr.ci([{ name: "test", bucket: "pass" }, { name: "preview", bucket: "pass" }]);
+  const finished = await pr.hedge("gate", "--json");
+  const [before, after] = [running, finished].map(({ output }) => JSON.parse(output));
+  expect([before.code, before.ci.line, before.ci.checks]).toEqual([0, "ci: green, 1 required check(s) pass; not required: 1 still running", ["preview (app 1): pending", "test (app 1): pass"]]);
+  expect([after.code, after.ci.line, after.ci.checks]).toEqual([0, "ci: green, 1 required check(s) pass", ["preview (app 1): pass", "test (app 1): pass"]]);
+  const prompts = judge.prompts();
+  expect(prompts).toHaveLength(1);
+  expect([ciSection(prompts[0]!), ledgerCiLine(prompts[0]!)]).toEqual(["green, 1 required check(s) pass\nChecks: test (app 1): pass", "ci: green, 1 required check(s) pass"]);
+});
+
+test("an optional check that finishes failing reaches the judge, in the CI detail, the check list, and the ledger's CI line", async () => {
+  const { pr } = await reviewed();
+  const judge = fakeModel(pr, "JUDGE", verdict());
+  pr.required("main", [{ context: "test" }]);
+  pr.ci([{ name: "test", bucket: "pass" }, { name: "preview", bucket: "pending" }]);
+  expect((await pr.hedge("gate")).code).toBe(0);
+  pr.ci([{ name: "test", bucket: "pass" }, { name: "preview", bucket: "fail" }]);
+  expect((await pr.hedge("gate")).code).toBe(0);
+  const prompts = judge.prompts();
+  expect(prompts).toHaveLength(2);
+  expect([ciSection(prompts[1]!), ledgerCiLine(prompts[1]!)]).toEqual([
+    "green, 1 required check(s) pass; not required: failing: preview\nChecks: preview (app 1): fail; test (app 1): pass",
+    "ci: green, 1 required check(s) pass; not required: failing: preview",
+  ]);
+});
+
+test("without required checks, the judge sees every check, since every check counts", async () => {
+  const { pr, head } = await reviewed();
+  const judge = fakeModel(pr, "JUDGE", verdict());
+  pr.ci([{ name: "test", bucket: "pass" }, { name: "preview", bucket: "pass" }]);
+  expect((await pr.hedge("gate")).code).toBe(0);
+  expect(ciSection(judge.prompts()[0]!)).toBe(`green, 2 check(s) on ${head.slice(0, 7)}\nChecks: preview (app 1): pass; test (app 1): pass`);
+});
+
+test("on a draft, the judge sees the passing checks whose workflow withholds a required check, beside the waiver they establish", async () => {
+  const { pr } = await reviewed();
+  const judge = fakeModel(pr, "JUDGE", verdict());
+  pr.required("main", [{ context: "Backend / Test results" }]);
+  pr.pullRequestState({ draft: true });
+  pr.ci([{ name: "Backend / Unit (1)", bucket: "pass" }, { name: "Backend / Unit (2)", bucket: "pass" }, { name: "preview", bucket: "pass" }]);
+  expect((await pr.hedge("gate")).code).toBe(0);
+  expect(ciSection(judge.prompts()[0]!)).toBe("green, 0 required check(s) pass; withheld from drafts, required once ready: Backend / Test results (its workflow finished without posting it)\nChecks: Backend / Unit (1) (app 1): pass; Backend / Unit (2) (app 1): pass");
 });
 
 test("classic branch protection adds required checks, and a check from another app does not count for a pinned one", async () => {

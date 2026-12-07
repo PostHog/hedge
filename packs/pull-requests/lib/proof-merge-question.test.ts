@@ -271,14 +271,14 @@ await sshStoppedBy(done.signal, {}, () => ["sh", "-c", process.argv.at(-1)!])("h
   }
 });
 
-test("a PR head that moves while the judge reads prints the merge question as unavailable, and the gate passes for the head it checked", async () => {
-  const { pr, head } = await withHeldGap();
+test("a PR head that moves while the judge reads fails the gate and prints no merge question", async () => {
+  const { pr } = await withHeldGap();
   const moved = "b".repeat(40);
   pr.env.HEDGE_PROOF_JUDGE = `cat >/dev/null; echo ${moved} > "${githubFile(pr, "head")}"; echo '${verdict()}'`;
   const gate = await pr.hedge("gate");
-  expect(gate.code).toBe(0);
-  expect(afterCard(gate.output)).toEqual([`merge question: unavailable (the PR's head moved to ${moved} during the gate, so run the gate again)`]);
-  sharedPass(pr, head);
+  expect(gate.code).toBe(1);
+  expect(gate.output).toContain("while the judge ran");
+  expect(gate.output).not.toContain("merge question");
 });
 
 test("a settings snapshot that is not a regular file prints the merge question as unavailable at once, without a read that waits", async () => {

@@ -14,6 +14,8 @@ export const runIn = (cwd: string, env: Record<string, string | undefined>): Run
   }
 };
 export type PullRequest = { title: string; body: string; draft: boolean; state: "open" | "closed" | "merged"; head: string; base: string; baseSha: string; defaultBranch?: string; createdAt?: string; mergedAt?: string; labels: string[]; branch?: string; author?: string };
+export type PullReader = () => PullRequest;
+export type CiPolicy = { base: string; draft: boolean; state: PullRequest["state"]; mergedAt?: string; defaultBranch?: string; noCi: boolean };
 
 type CheckRun = { id: number; name: string; status: string; conclusion: string | null; app?: number | null };
 type CommitStatus = { context: string; state: string; creator?: { login?: string; type?: string } | null };
@@ -28,9 +30,24 @@ const cacheVersion = 2;
 const short = (commit: string) => commit.slice(0, 7);
 const firstLine = (text: string) => text.trim().split("\n")[0] || "no output";
 
+const rateLimited = (stderr: string) => /\bAPI rate limit exceeded\b/i.test(stderr) && /\(HTTP (?:403|429)\)/.test(stderr);
+
+function quotaNote(run: Run) {
+  const answer = run(["gh", "api", "rate_limit"]);
+  if (answer.code !== 0) return "";
+  try {
+    const core = (JSON.parse(answer.stdout) as { resources?: { core?: { remaining?: unknown; reset?: unknown } } }).resources?.core;
+    if (typeof core?.remaining === "number" && core.remaining > 0) return "; GitHub's REST rate limit has requests again";
+    return core?.remaining === 0 && typeof core.reset === "number" ? `; GitHub's REST rate limit resets at ${new Date(core.reset * 1000).toISOString()}` : "";
+  } catch { return ""; }
+}
+
+const failure = (stderr: string, run: Run) => `${firstLine(stderr)}${rateLimited(stderr) ? quotaNote(run) : ""}`;
+const failedRead = (endpoint: string, stderr: string, run: Run) => new Error(`gh api ${endpoint} failed (${failure(stderr, run)})`);
+
 export function restJson<T>(path: string, run: Run): T {
   const result = run(["gh", "api", path]);
-  if (result.code !== 0) throw new Error(`gh api ${path.split("?")[0]} failed (${firstLine(result.stderr)})`);
+  if (result.code !== 0) throw failedRead(path.split("?")[0]!, result.stderr, run);
   return JSON.parse(result.stdout) as T;
 }
 
@@ -39,6 +56,17 @@ export function readPullRequest(identity: ProofIdentity, run: Run): PullRequest 
   const raw = restJson<Raw>(`repos/${identity.repository}/pulls/${identity.pr}`, run);
   const state = raw.merged_at ? "merged" : raw.state === "closed" ? "closed" : "open";
   return { title: raw.title ?? "", body: raw.body ?? "", draft: raw.draft === true, state, head: raw.head?.sha ?? "", base: raw.base?.ref ?? "", baseSha: raw.base?.sha ?? "", defaultBranch: raw.base?.repo?.default_branch, labels: (raw.labels ?? []).flatMap((label) => label.name ? [label.name] : []), ...raw.created_at ? { createdAt: raw.created_at } : {}, ...raw.merged_at ? { mergedAt: raw.merged_at } : {}, ...raw.head?.ref ? { branch: raw.head.ref } : {}, ...raw.user?.login ? { author: raw.user.login } : {} };
+}
+
+export const freshPull = (identity: ProofIdentity, run: Run): PullReader => () => readPullRequest(identity, run);
+
+export function pullSnapshot(identity: ProofIdentity, run: Run): PullReader {
+  let read: { pull: PullRequest } | { error: unknown } | undefined;
+  return () => {
+    if (!read) try { read = { pull: readPullRequest(identity, run) }; } catch (error) { read = { error }; }
+    if ("error" in read) throw read.error;
+    return read.pull;
+  };
 }
 
 const commentPattern = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/(?:issues|pull)\/([1-9]\d*)#issuecomment-(\d+)$/;
@@ -75,7 +103,7 @@ function readRequired(repository: string, branch: string, run: Run): RequiredChe
     const rules = run(["gh", "api", `repos/${repository}/rules/branches/${encoded}?per_page=100&page=${page}`]);
     if (rules.code !== 0) {
       if (page === 1 && /HTTP 404|Upgrade to GitHub/.test(rules.stderr)) break;
-      throw new Error(`cannot read the rulesets of ${branch} over REST (${firstLine(rules.stderr)})`);
+      throw new Error(`cannot read the rulesets of ${branch} over REST (${failure(rules.stderr, run)})`);
     }
     const list = JSON.parse(rules.stdout) as Rule[];
     for (const rule of list) if (rule.type === "required_status_checks") for (const check of rule.parameters?.required_status_checks ?? []) add(check.context, check.integration_id, rule.ruleset_id);
@@ -83,7 +111,7 @@ function readRequired(repository: string, branch: string, run: Run): RequiredChe
   }
   type Branch = { protection?: { required_status_checks?: { enforcement_level?: string; contexts?: string[]; checks?: { context: string; app_id?: number | null }[] } } };
   const branchView = run(["gh", "api", `repos/${repository}/branches/${encoded}`]);
-  if (branchView.code !== 0) throw new Error(`cannot read the protection of ${branch} over REST (${firstLine(branchView.stderr)})`);
+  if (branchView.code !== 0) throw new Error(`cannot read the protection of ${branch} over REST (${failure(branchView.stderr, run)})`);
   const classic = (JSON.parse(branchView.stdout) as Branch).protection?.required_status_checks;
   if (classic && classic.enforcement_level !== "off") {
     for (const check of classic.checks ?? []) add(check.context, check.app_id);
@@ -127,7 +155,7 @@ function markChangedAfterMerge(required: RequiredCheck[], repository: string, me
 
 function commitRecords<T>(identity: ProofIdentity, run: Run, path: string, jq: string): T[] {
   const result = run(["gh", "api", "--paginate", `repos/${identity.repository}/commits/${identity.commit}/${path}?per_page=100`, "--jq", jq]);
-  if (result.code !== 0) throw new Error(`gh api ${path} failed (${firstLine(result.stderr)})`);
+  if (result.code !== 0) throw failedRead(path, result.stderr, run);
   try { return result.stdout.split("\n").filter((line) => line.trim()).map((line) => JSON.parse(line) as T); }
   catch { throw new Error(`gh api ${path} printed no JSON lines`); }
 }
@@ -157,7 +185,7 @@ function appOfBot(bot: string, run: Run): number | undefined {
     return typeof id === "number" ? id : undefined;
   }
   if (/HTTP 404/.test(result.stderr)) return undefined;
-  throw new Error(`cannot read the app behind ${bot} over REST (${firstLine(result.stderr)})`);
+  throw new Error(`cannot read the app behind ${bot} over REST (${failure(result.stderr, run)})`);
 }
 
 const workflowOf = (context: string) => {
@@ -192,11 +220,11 @@ function listOf(names: string[], limit = 8) {
 
 const reportedBy = (check: RequiredCheck, entry: Entry) => check.appId === undefined || entry.appId === check.appId;
 
-function withheldFromDraft(check: RequiredCheck, entries: Entry[]) {
+function draftWaiver(check: RequiredCheck, entries: Entry[]): Entry[] {
   const workflow = workflowOf(check.context);
-  if (!workflow || entries.some((entry) => entry.name === check.context)) return false;
+  if (!workflow || entries.some((entry) => entry.name === check.context)) return [];
   const siblings = entries.filter((entry) => entry.name.startsWith(workflow) && reportedBy(check, entry));
-  return siblings.length > 0 && siblings.every((entry) => entry.outcome === "pass") && (check.appId === undefined || siblings.some((entry) => !entry.status));
+  return siblings.length > 0 && siblings.every((entry) => entry.outcome === "pass") && (check.appId === undefined || siblings.some((entry) => !entry.status)) ? siblings : [];
 }
 
 function everyCheck(entries: Entry[], commit: string): CiResult {
@@ -208,7 +236,7 @@ function everyCheck(entries: Entry[], commit: string): CiResult {
   return { state: "green", detail: `${entries.length} check(s) on ${short(commit)}` };
 }
 
-function notRequired(entries: Entry[], { countRunning = true } = {}) {
+function notRequired(entries: Entry[], countRunning: boolean) {
   const failing = entries.filter((entry) => entry.outcome === "fail").map((entry) => entry.name);
   const running = countRunning ? new Set(entries.filter((entry) => entry.outcome === "pending").map((entry) => entry.name)).size : 0;
   const parts = [failing.length ? `failing: ${listOf(failing)}` : "", running ? `${running} still running` : ""].filter(Boolean);
@@ -226,7 +254,7 @@ function personPassed(required: RequiredCheck[], entries: Entry[], listed: Set<s
   return required.filter((check) => check.appId !== undefined && listed.has(check.context) && alone(check) && onlyItsOwn(check));
 }
 
-function requiredVerdict(entries: Entry[], required: RequiredCheck[], draft: boolean): CiResult {
+function requiredVerdict(entries: Entry[], required: RequiredCheck[], draft: boolean): CiResult & { optional: Entry[] } {
   const counted = new Set<Entry>();
   const [failing, pending, missing, withheld, listed, later]: string[][] = [[], [], [], [], [], []];
   for (const check of required) {
@@ -234,7 +262,13 @@ function requiredVerdict(entries: Entry[], required: RequiredCheck[], draft: boo
     const own = named.filter((entry) => reportedBy(check, entry));
     const matches = own.some((entry) => entry.status) ? [...new Set([...own, ...named.filter((entry) => !entry.status)])] : own;
     matches.forEach((entry) => counted.add(entry));
-    if (!matches.length) { (check.changedAfterMerge ? later : !draft ? missing : check.postedOnceReady && !entries.some((entry) => entry.name.toLowerCase() === check.context.toLowerCase()) ? listed : withheldFromDraft(check, entries) ? withheld : missing).push(check.context); continue; }
+    if (!matches.length) {
+      const waiver = draftWaiver(check, entries);
+      const unreported = check.changedAfterMerge ? later : !draft ? missing : check.postedOnceReady && !entries.some((entry) => entry.name.toLowerCase() === check.context.toLowerCase()) ? listed : waiver.length ? withheld : missing;
+      if (unreported === withheld) waiver.forEach((entry) => counted.add(entry));
+      unreported.push(check.context);
+      continue;
+    }
     const worst = matches.reduce((a, b) => rank[b.outcome] > rank[a.outcome] ? b : a).outcome;
     if (worst === "fail") failing.push(check.context);
     else if (worst === "pending") pending.push(check.context);
@@ -245,8 +279,7 @@ function requiredVerdict(entries: Entry[], required: RequiredCheck[], draft: boo
   if (withheld.length) verdict.detail += `; withheld from drafts, required once ready: ${listOf(withheld)} (its workflow finished without posting it)`;
   if (listed.length) verdict.detail += `; withheld from drafts, required once ready: ${listOf(listed)} (pull-requests.draftSkippedChecks lists it)`;
   if (later.length) verdict.detail += `; not judged, never reported and its ruleset changed after the merge: ${listOf(later)}`;
-  verdict.detail += notRequired(entries.filter((entry) => !counted.has(entry)), { countRunning: verdict.state === "green" });
-  return verdict;
+  return { ...verdict, optional: entries.filter((entry) => !counted.has(entry)) };
 }
 
 const sourceOf = (entry: Entry) => [entry.status ? "status" : "", entry.appId === undefined ? "" : `app ${entry.appId}`].filter(Boolean).join(", ");
@@ -260,12 +293,14 @@ function listedChecks(key: string, repository: string, env: Record<string, strin
   }));
 }
 
-const skipsCi = (pr: PullRequest) => pr.state === "open" && pr.labels.some((label) => label.toLowerCase() === "no-ci");
+const labeledNoCi = (pr: PullRequest) => pr.labels.some((label) => label.toLowerCase() === "no-ci");
+const skipsCi = (pr: PullRequest) => pr.state === "open" && labeledNoCi(pr);
+export const ciPolicyOf = (pr: PullRequest): CiPolicy => ({ base: pr.base, draft: pr.draft, state: pr.state, mergedAt: pr.mergedAt, defaultBranch: pr.defaultBranch, noCi: labeledNoCi(pr) });
 const skippedCi: CiResult = { state: "red", detail: "the PR carries the no-ci label, so CI may skip its head; remove no-ci and get a full CI run on the head before the gate" };
 
-export function ciOf(home: string, identity: ProofIdentity, run: Run, now: Date, env: Record<string, string | undefined>): CiResult {
+export function ciOf(home: string, identity: ProofIdentity, run: Run, now: Date, env: Record<string, string | undefined>, read = freshPull(identity, run)): CiResult {
   try {
-    const pr = readPullRequest(identity, run);
+    const pr = read();
     if (skipsCi(pr)) return skippedCi;
     const fresh = pr.mergedAt !== undefined;
     let required = requiredChecks(home, identity.repository, pr.base, run, now, fresh);
@@ -280,9 +315,13 @@ export function ciOf(home: string, identity: ProofIdentity, run: Run, now: Date,
     required = required.map((check) => readyOnly.has(check.context) ? { ...check, postedOnceReady: true as const } : check);
     if (pr.mergedAt) required = markChangedAfterMerge(required, identity.repository, pr.mergedAt, run);
     const counted = withPinnedStatuses(entries, required, pr.draft, run);
-    const verdict = requiredVerdict(counted, required, pr.draft);
-    if (byPerson.length) verdict.detail += `; a person passes it on GitHub, so the gate does not wait on it: ${listOf(byPerson.map((check) => check.context))}`;
-    return { ...stacked ? { ...verdict, detail: `${verdict.detail} (required by ${pr.defaultBranch}; the base ${pr.base} requires none)` } : verdict, checks: checksOf(counted) };
+    const { optional, ...verdict } = requiredVerdict(counted, required, pr.draft);
+    const byPersonNote = byPerson.length ? `; a person passes it on GitHub, so the gate does not wait on it: ${listOf(byPerson.map((check) => check.context))}` : "";
+    const stackedNote = stacked ? ` (required by ${pr.defaultBranch}; the base ${pr.base} requires none)` : "";
+    const detailWith = (countRunning: boolean) => `${verdict.detail}${notRequired(optional, countRunning)}${byPersonNote}${stackedNote}`;
+    const notCounted = new Set(optional);
+    const steady = counted.filter((entry) => !notCounted.has(entry) || entry.outcome === "fail");
+    return { ...verdict, detail: detailWith(verdict.state === "green"), checks: checksOf(counted), forJudge: { detail: detailWith(false), checks: checksOf(steady) } };
   } catch (error) {
     return { state: "unknown", detail: (error as Error).message };
   }
