@@ -1127,6 +1127,28 @@ describe("T3 project scripts", () => {
     expect((await apply(held, { home: projHome, adapters: [projServer.adapter] })).ok).toBe(true);
     expect(projServer.server.state.settings.projectSettingsOverrides).toEqual({ "proj-1": { theme: "dark", providerInstances: { muse: { enabled: false } } } });
 
+    const reuseHome = temp.make("home-");
+    expect((await apply(withMuse, { home: reuseHome, adapters: [setup({ settings: {} }).adapter] })).ok).toBe(true);
+    const editedMuse = { ...muse, displayName: "Custom", config: { binaryPath: "/custom/muse" } };
+    const replacementMuse = { ...muse, config: { binaryPath: "/usr/local/bin/new-muse" } };
+    const refusedServer = setup({ settings: { providerInstances: { muse: editedMuse } }, refuseInstances: ["muse"] });
+    const replaced: Plan = { ...held, config: [{ provider: "t3", key: "providerInstances.muse", value: replacementMuse, pack: "profile" }] };
+    expect((await apply(replaced, { home: reuseHome, adapters: [refusedServer.adapter] })).ok).toBe(false);
+    expect((refusedServer.server.state.settings.providerInstances as Record<string, unknown>).muse).toEqual(editedMuse);
+    const reuseServer = setup({ settings: { providerInstances: { muse: editedMuse }, projectSettingsOverrides: { "proj-1": { providerInstances: { muse: { enabled: true } } } } } });
+    expect((await apply(replaced, { home: reuseHome, adapters: [reuseServer.adapter] })).ok).toBe(true);
+    expect((reuseServer.server.state.settings.providerInstances as Record<string, unknown>).muse).toEqual(replacementMuse);
+    expect(reuseServer.server.state.settings.projectSettingsOverrides).toEqual({ "proj-1": { providerInstances: { muse: { enabled: false } } } });
+
+    const retiredHome = temp.make("home-");
+    const offlineAdapter = setup({ up: false }).adapter;
+    expect((await apply(withMuse, { home: retiredHome, adapters: [offlineAdapter] })).ok).toBe(true);
+    expect((await apply(plan("linux", []), { home: retiredHome, adapters: [offlineAdapter] })).ok).toBe(true);
+    expect((await apply(held, { home: retiredHome, adapters: [offlineAdapter] })).ok).toBe(true);
+    expect((read(retiredHome, settingsFile).providerInstances as Record<string, Record<string, unknown>>).muse?.enabled).toBe(false);
+    expect((await apply(withMuse, { home: retiredHome, adapters: [offlineAdapter] })).ok).toBe(true);
+    expect((read(retiredHome, settingsFile).providerInstances as Record<string, Record<string, unknown>>).muse?.enabled).toBe(true);
+
     const scriptHome = temp.make("home-");
     const v1 = { source: "team", trustClass: "third-party" as const, repoKey: "github:example/team", commitSha: "a".repeat(40) };
     const v2 = { ...v1, commitSha: "b".repeat(40) };

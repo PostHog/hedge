@@ -335,6 +335,26 @@ describe("fetchSource", () => {
     expect("error" in fallback).toBe(true);
     expect(existsSync(marker)).toBe(false);
   });
+
+  test("bounds dirty-checkout error messages for ignored directories and many untracked files", async () => {
+    const repo = await packRepo("Team rules v1.");
+    writeFileSync(join(repo, ".gitignore"), "node_modules/\n");
+    await spawnGit(repo, "add", ".gitignore");
+    await spawnGit(repo, "commit", "-q", "-m", "ignore");
+    const cache = temp.make("cache-");
+    const ref = { name: "team", repo, ref: "main" };
+    await fetchSource(ref, cache);
+    const checkout = join(cache, "team");
+    mkdirSync(join(checkout, "node_modules/pkg"), { recursive: true });
+    for (let i = 0; i < 30; i++) writeFileSync(join(checkout, `node_modules/pkg/f${i}.js`), "x");
+    for (let i = 0; i < 25; i++) writeFileSync(join(checkout, `extra-${i}.txt`), "x");
+    const dirty = await cachedSource(ref, cache);
+    expect("error" in dirty).toBe(true);
+    if ("error" in dirty) {
+      expect(dirty.error).not.toContain("node_modules/pkg/f0.js");
+      expect(dirty.error).toContain("and 6 more");
+    }
+  });
 });
 
 describe("inside a Git hook of another repository", () => {

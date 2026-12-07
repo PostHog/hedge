@@ -1,6 +1,6 @@
 import { readlinkSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { commandsIn, pipelinesIn, shellCommand, shellInput, shellTools, type Command, type Scope } from "./shell-words.ts";
+import { commandsIn, pipelinesIn, shellCommand, shellInput, shells, shellTools, type Command, type Scope } from "./shell-words.ts";
 
 export type ToolCall = { tool_name: string; tool_input: Record<string, unknown>; cwd?: string };
 
@@ -123,7 +123,7 @@ function operands(args: string[]): string[] {
   const separator = args.indexOf("--");
   const before = separator < 0 ? args : args.slice(0, separator);
   const after = separator < 0 ? [] : args.slice(separator + 1);
-  return [...before.filter((arg) => !arg.startsWith("-")), ...after];
+  return [...before.filter((arg) => arg === "-" || !arg.startsWith("-")), ...after];
 }
 
 function namesTarget(args: string[]): boolean {
@@ -238,7 +238,9 @@ export const writesLedger = (command: Command, shadowed: ReadonlySet<string> = e
   || callsLedgerAppend(command, shadowed);
 
 type CharTest = (ch: string) => boolean;
-type GlobToken = { kind: "lit"; ch: string } | { kind: "any" } | { kind: "star" } | { kind: "class"; test: CharTest };
+type BracketTest = (ch: string, nocase: boolean) => boolean;
+type GlobOptions = { dotglob: boolean; nocaseglob: boolean };
+type GlobToken = { kind: "lit"; ch: string } | { kind: "any" } | { kind: "star" } | { kind: "class"; test: BracketTest };
 type GlobSegment = { kind: "globstar" } | { kind: "tokens"; tokens: GlobToken[]; literal?: string; explicitDot: boolean };
 type TargetSegment = { kind: "literal"; text: string } | { kind: "template"; slots: string[] } | { kind: "subtree" };
 type TargetPath = TargetSegment[];
@@ -381,49 +383,162 @@ function afterUnquotedEquals(raw: string): string | undefined {
   return undefined;
 }
 
-function parseBracket(raw: string, start: number): { end: number; test: CharTest } | undefined {
+type BracketChar = { ch: string; quoted: boolean };
+type BracketItem = { kind: "char"; ch: string; quoted: boolean } | { kind: "class"; fn: CharTest };
+
+const matchChar = (fn: CharTest, ch: string, nocase: boolean) =>
+  fn(ch) || (nocase && (fn(ch.toLowerCase()) || fn(ch.toUpperCase())));
+
+function parseBracket(raw: string, start: number, light: boolean): { end: number; test: BracketTest } | { failUntil: number } {
   let i = start + 1;
-  if (i >= raw.length) return undefined;
+  if (i >= raw.length) return { failUntil: raw.length };
   let negate = false;
   if (raw[i] === "!" || raw[i] === "^") {
     negate = true;
     i++;
   }
-  const tests: CharTest[] = [];
-  let first = true;
-  while (i < raw.length) {
-    const ch = raw[i]!;
-    if (ch === "]" && !first) {
-      const inner: CharTest = (candidate) => candidate !== "/" && tests.some((fn) => fn(candidate));
-      return { end: i, test: negate ? (candidate) => candidate !== "/" && !inner(candidate) : inner };
+  let single = false;
+  let double = false;
+  let buffered: string[] = [];
+  const items: BracketItem[] = [];
+  let count = 0;
+  const pull = (): BracketChar | "end" | "slash" | "any" => {
+    if (buffered.length > 0) {
+      const ch = buffered.shift()!;
+      return ch === "/" ? "slash" : { ch, quoted: true };
     }
-    first = false;
-    if (ch === "[" && raw[i + 1] === ":") {
-      const close = raw.indexOf(":]", i + 2);
+    while (i < raw.length) {
+      const ch = raw[i]!;
+      if (single) {
+        i++;
+        if (ch === "'") {
+          single = false;
+          continue;
+        }
+        return ch === "/" ? "slash" : { ch, quoted: true };
+      }
+      if (double) {
+        if (ch === '"') {
+          double = false;
+          i++;
+          continue;
+        }
+        if (ch === "\\" && i + 1 < raw.length && '"\\$`'.includes(raw[i + 1]!)) {
+          const esc = raw[i + 1]!;
+          i += 2;
+          return esc === "/" ? "slash" : { ch: esc, quoted: true };
+        }
+        i++;
+        return ch === "/" ? "slash" : { ch, quoted: true };
+      }
+      if (ch === "$" && raw[i + 1] === "'") {
+        const decoded = decodeAnsiC(raw, i);
+        if (!decoded) return "any";
+        i = decoded.end + 1;
+        if (!decoded.text.length) continue;
+        buffered = [...decoded.text];
+        const firstCh = buffered.shift()!;
+        return firstCh === "/" ? "slash" : { ch: firstCh, quoted: true };
+      }
+      if (ch === "$" && raw[i + 1] === '"') {
+        double = true;
+        i += 2;
+        continue;
+      }
+      if (ch === "'") {
+        single = true;
+        i++;
+        continue;
+      }
+      if (ch === '"') {
+        double = true;
+        i++;
+        continue;
+      }
+      if (ch === "\\" && i + 1 < raw.length) {
+        const esc = raw[i + 1]!;
+        i += 2;
+        return esc === "/" ? "slash" : { ch: esc, quoted: true };
+      }
+      i++;
+      return ch === "/" ? "slash" : { ch, quoted: false };
+    }
+    return single || double ? "any" : "end";
+  };
+  while (i < raw.length || buffered.length > 0) {
+    if (!single && !double && buffered.length === 0 && raw[i] === "[" && (raw[i + 1] === ":" || raw[i + 1] === "=" || raw[i + 1] === ".")) {
+      const marker = raw[i + 1]!;
+      const close = raw.indexOf(`${marker}]`, i + 2);
       if (close > i + 2) {
+        if (marker !== ":") return { end: raw.length, test: () => true };
         const mapped = posixTests[raw.slice(i + 2, close)];
         if (!mapped) return { end: raw.length, test: () => true };
-        tests.push(mapped);
+        if (!light) items.push({ kind: "class", fn: mapped });
+        count++;
         i = close + 2;
         continue;
       }
     }
-    const lo = ch === "\\" && i + 1 < raw.length ? raw[++i]! : ch;
-    if (raw[i + 1] === "-" && i + 2 < raw.length && raw[i + 2] !== "]") {
-      i += 2;
-      const hi = raw[i] === "\\" && i + 1 < raw.length ? raw[++i]! : raw[i]!;
-      tests.push((candidate) => candidate >= lo && candidate <= hi);
-    } else {
-      tests.push((candidate) => candidate === lo);
+    const next = pull();
+    if (next === "any") return { end: raw.length, test: () => true };
+    if (next === "slash") return { failUntil: i };
+    if (next === "end") return { failUntil: raw.length };
+    if (!next.quoted && next.ch === "]" && count > 0) {
+      if (light) return { end: i - 1, test: () => true };
+      const tests: CharTest[] = [];
+      for (let k = 0; k < items.length; k++) {
+        const cur = items[k]!;
+        if (cur.kind === "class") {
+          tests.push(cur.fn);
+          continue;
+        }
+        const dash = items[k + 1];
+        const hi = items[k + 2];
+        if (dash?.kind === "char" && !dash.quoted && dash.ch === "-" && hi?.kind === "char") {
+          tests.push((candidate) => candidate >= cur.ch && candidate <= hi.ch);
+          k += 2;
+        } else {
+          tests.push((candidate) => candidate === cur.ch);
+        }
+      }
+      const inner: BracketTest = (candidate, nocase) => candidate !== "/" && tests.some((fn) => matchChar(fn, candidate, nocase));
+      return { end: i - 1, test: negate ? (candidate, nocase) => candidate !== "/" && !inner(candidate, nocase) : inner };
     }
-    i++;
+    if (!light) items.push({ kind: "char", ch: next.ch, quoted: next.quoted });
+    count++;
   }
-  return undefined;
+  return single || double ? { end: raw.length, test: () => true } : { failUntil: raw.length };
+}
+
+function literalSegments(path: string): GlobSegment[] {
+  return compact(path).split("/").filter(Boolean).map((part) => ({
+    kind: "tokens",
+    tokens: [...part].map((ch) => ({ kind: "lit" as const, ch })),
+    literal: part,
+    explicitDot: part.startsWith("."),
+  }));
+}
+
+function collapseParents(segments: GlobSegment[]): GlobSegment[] {
+  const out: GlobSegment[] = [];
+  for (const seg of segments) {
+    if (seg.kind === "tokens" && seg.literal === ".." && out.length > 0) {
+      const last = out.at(-1)!;
+      if (last.kind === "tokens" && last.literal !== undefined && last.literal !== "..") {
+        out.pop();
+        continue;
+      }
+    }
+    out.push(seg);
+  }
+  return out;
 }
 
 function parseGlob(raw: string, base: string, home: string): GlobSegment[] | "any" | undefined {
   if (!raw || !/[*?[]/.test(raw)) return undefined;
   const tooLong = Buffer.byteLength(raw) > maxPathBytes;
+  const lastClose = raw.lastIndexOf("]");
+  let noBracketUntil = lastClose < 0 ? raw.length : -1;
   const segments: GlobSegment[] = [];
   let tokens: GlobToken[] = [];
   let literal: string | undefined = "";
@@ -439,10 +554,6 @@ function parseGlob(raw: string, base: string, home: string): GlobSegment[] | "an
   const flush = () => {
     if (globstar) segments.push({ kind: "globstar" });
     else if (literal === ".") {
-    } else if (literal === ".." && segments.length > 0) {
-      const last = segments.at(-1)!;
-      if (last.kind === "tokens" && last.literal !== undefined && last.literal !== "..") segments.pop();
-      else segments.push({ kind: "tokens", tokens, literal, explicitDot: true });
     } else if (tokens.length > 0) {
       const first = tokens[0]!;
       const explicitDot = first.kind === "lit" && first.ch === ".";
@@ -526,9 +637,11 @@ function parseGlob(raw: string, base: string, home: string): GlobSegment[] | "an
       tokens.push({ kind: "any" });
       literal = undefined;
     } else if (ch === "[") {
-      const bracket = parseBracket(raw, i);
-      if (!bracket) addLit(ch);
-      else {
+      const bracket = i < noBracketUntil || i >= lastClose ? undefined : parseBracket(raw, i, tooLong);
+      if (!bracket || "failUntil" in bracket) {
+        if (bracket && bracket.failUntil > noBracketUntil) noBracketUntil = bracket.failUntil;
+        addLit(ch);
+      } else {
         if (tooLong) return "any";
         hasGlob = true;
         started = true;
@@ -542,43 +655,47 @@ function parseGlob(raw: string, base: string, home: string): GlobSegment[] | "an
   }
   flush();
   if (!hasGlob) return undefined;
-  const prefix: GlobSegment[] = absolute
-    ? []
-    : compact(base).split("/").filter(Boolean).map((part) => ({
-        kind: "tokens",
-        tokens: [...part].map((ch) => ({ kind: "lit" as const, ch })),
-        literal: part,
-        explicitDot: part.startsWith("."),
-      }));
-  const all = [...prefix];
-  for (const seg of segments) {
-    if (seg.kind === "tokens" && seg.literal === ".." && all.length > 0) {
-      const last = all.at(-1)!;
-      if (last.kind === "tokens" && last.literal !== undefined) {
-        all.pop();
-        continue;
-      }
-    }
-    all.push(seg);
-  }
-  return all;
+  return absolute ? segments : [...literalSegments(base), ...segments];
 }
 
-function tokenMatchesSlot(token: GlobToken, chars: string): boolean {
-  if (token.kind === "lit") return chars.includes(token.ch);
+function globVariants(raw: string, base: string, home: string, state: ResolveState): Array<GlobSegment[] | "any"> {
+  const parsed = parseGlob(raw, base, home);
+  if (parsed === undefined) return [];
+  if (parsed === "any") return ["any"];
+  const logical = collapseParents(parsed);
+  let litCount = 0;
+  const parts: string[] = [];
+  while (litCount < parsed.length) {
+    const seg = parsed[litCount]!;
+    if (seg.kind !== "tokens" || seg.literal === undefined) break;
+    parts.push(seg.literal);
+    litCount++;
+  }
+  if (!litCount) return [logical];
+  const rawPrefix = `/${parts.join("/")}`;
+  const physical = resolvedPath(rawPrefix, state);
+  const collapsedPrefix = resolve(rawPrefix);
+  if (physical === collapsedPrefix) return [logical];
+  return [logical, collapseParents([...literalSegments(physical), ...parsed.slice(litCount)])];
+}
+
+function tokenMatchesSlot(token: GlobToken, chars: string, nocase: boolean): boolean {
+  if (token.kind === "lit") return nocase ? chars.toLowerCase().includes(token.ch.toLowerCase()) : chars.includes(token.ch);
   if (token.kind === "any") return chars.length > 0;
   if (token.kind === "class") {
-    for (const ch of chars) if (token.test(ch)) return true;
+    for (const ch of chars) if (token.test(ch, nocase)) return true;
     return false;
   }
   return true;
 }
 
-function segmentMatches(pattern: GlobSegment, target: TargetSegment, dotglob: boolean): boolean {
+function segmentMatches(pattern: GlobSegment, target: TargetSegment, options: GlobOptions): boolean {
   if (pattern.kind === "globstar" || target.kind === "subtree") return true;
   const slots = target.kind === "literal" ? [...target.text] : target.slots;
-  if (!dotglob && slots[0] === "." && !pattern.explicitDot) return false;
-  if (pattern.literal !== undefined && target.kind === "literal") return pattern.literal === target.text;
+  if (!options.dotglob && slots[0] === "." && !pattern.explicitDot) return false;
+  if (pattern.literal !== undefined && target.kind === "literal") {
+    return options.nocaseglob ? pattern.literal.toLowerCase() === target.text.toLowerCase() : pattern.literal === target.text;
+  }
   const m = pattern.tokens.length;
   const n = slots.length;
   let prev = new Uint8Array(n + 1);
@@ -594,7 +711,7 @@ function segmentMatches(pattern: GlobSegment, target: TargetSegment, dotglob: bo
       }
     } else {
       for (let j = 1; j <= n; j++) {
-        if (prev[j - 1] && tokenMatchesSlot(token, slots[j - 1]!)) curr[j] = 1;
+        if (prev[j - 1] && tokenMatchesSlot(token, slots[j - 1]!, options.nocaseglob)) curr[j] = 1;
       }
     }
     prev = curr;
@@ -602,7 +719,7 @@ function segmentMatches(pattern: GlobSegment, target: TargetSegment, dotglob: bo
   return prev[n] === 1;
 }
 
-function globMatchesPath(pattern: GlobSegment[] | "any", target: TargetPath, dotglob: boolean): boolean {
+function globMatchesPath(pattern: GlobSegment[] | "any", target: TargetPath, options: GlobOptions): boolean {
   if (pattern === "any") return true;
   const m = pattern.length;
   const n = target.length;
@@ -615,7 +732,7 @@ function globMatchesPath(pattern: GlobSegment[] | "any", target: TargetPath, dot
       let seen = 0;
       for (let j = 0; j <= n; j++) {
         if (prev[j]) seen = 1;
-        else if (seen && !dotglob) {
+        else if (seen && !options.dotglob) {
           const item = target[j - 1]!;
           const startsDot = item.kind === "literal" ? item.text.startsWith(".") : item.kind === "template" && item.slots[0] === ".";
           if (startsDot) seen = 0;
@@ -627,7 +744,7 @@ function globMatchesPath(pattern: GlobSegment[] | "any", target: TargetPath, dot
         const item = target[j - 1]!;
         if (item.kind === "subtree") {
           if (prev[j - 1] || prev[j]) curr[j] = 1;
-        } else if (prev[j - 1] && segmentMatches(seg, item, dotglob)) curr[j] = 1;
+        } else if (prev[j - 1] && segmentMatches(seg, item, options)) curr[j] = 1;
       }
     }
     prev = curr;
@@ -635,30 +752,78 @@ function globMatchesPath(pattern: GlobSegment[] | "any", target: TargetPath, dot
   return prev[n] === 1;
 }
 
-function globMatches(raw: string, base: string, home: string, targets: TargetPath[], dotglob: boolean): boolean {
+function globMatches(raw: string, base: string, home: string, state: ResolveState, targets: TargetPath[], options: GlobOptions): boolean {
   const after = afterUnquotedEquals(raw);
   const parts = after === undefined ? [raw] : [raw, after];
-  return parts.some((part) => {
-    const parsed = parseGlob(part, base, home);
-    return parsed !== undefined && targets.some((target) => globMatchesPath(parsed, target, dotglob));
-  });
+  return parts.some((part) => globVariants(part, base, home, state).some((parsed) => targets.some((target) => globMatchesPath(parsed, target, options))));
 }
 
-const enablesDotglob = (commands: Command[]) =>
-  commands.some(
-    (command) =>
-      (basename(command.name) === "shopt" && command.args.includes("dotglob")) ||
+const normOpt = (value: string) => value.toLowerCase().replaceAll("_", "");
+
+function shellGlobOptions(commands: Command[]): GlobOptions {
+  let dotglob = false;
+  let nocaseglob = false;
+  const note = (opt: string) => {
+    const normalized = normOpt(opt);
+    if (normalized === "dotglob" || normalized === "globdots") dotglob = true;
+    if (normalized === "nocaseglob") nocaseglob = true;
+  };
+  for (const command of commands) {
+    const name = basename(command.name);
+    if (name === "shopt" || name === "setopt") {
+      if (command.argExpands.some(Boolean)) {
+        dotglob = true;
+        nocaseglob = true;
+      }
+      for (const arg of command.args) note(arg);
+    }
+    if (shells.has(name)) {
+      for (let i = 0; i < command.args.length; i++) {
+        const arg = command.args[i]!;
+        if (arg === "--" || arg === "-") break;
+        if (arg === "-O" || arg === "-o") {
+          if (command.argExpands[i + 1]) {
+            dotglob = true;
+            nocaseglob = true;
+          } else if (command.args[i + 1] !== undefined) note(command.args[i + 1]!);
+          i++;
+        } else if (/^-[Oo].+/.test(arg)) {
+          if (command.argExpands[i]) {
+            dotglob = true;
+            nocaseglob = true;
+          } else note(arg.slice(2));
+        } else if (arg === "--rcfile" || arg === "--init-file") {
+          i++;
+        } else if (!arg.startsWith("-") && !arg.startsWith("+")) {
+          break;
+        }
+      }
+    }
+    if (
       command.env.has("GLOBIGNORE") ||
       command.rawPrefix.some((word) => word.startsWith("GLOBIGNORE=")) ||
-      (basename(command.name) === "export" && command.args.some((arg) => arg.startsWith("GLOBIGNORE="))),
-  );
+      (name === "export" && command.args.some((arg) => arg.startsWith("GLOBIGNORE=")))
+    ) {
+      dotglob = true;
+    }
+    if (
+      command.env.has("BASHOPTS") ||
+      command.rawPrefix.some((word) => word.startsWith("BASHOPTS=")) ||
+      (name === "export" && command.args.some((arg) => arg.startsWith("BASHOPTS=")))
+    ) {
+      dotglob = true;
+      nocaseglob = true;
+    }
+  }
+  return { dotglob, nocaseglob };
+}
 
-function writesLedgerAt(command: Command, cwd: string, home: string, state: ResolveState, shadowed: ReadonlySet<string>, dotglob: boolean): boolean {
+function writesLedgerAt(command: Command, cwd: string, home: string, state: ResolveState, shadowed: ReadonlySet<string>, globOpts: GlobOptions): boolean {
   const base = baseOf(command, cwd, home);
   const name = basename(command.name);
   const targets = globWriteTargets(home, state);
   if (command.writes.some((target) => overPathLimit(expanded(target, home)) || isLedgerPath(located(target, cwd, home), home, state))) return true;
-  if (rawWriteTargets(command.redirects).some((raw) => globMatches(raw, cwd, home, targets, dotglob))) return true;
+  if (rawWriteTargets(command.redirects).some((raw) => globMatches(raw, cwd, home, state, targets, globOpts))) return true;
   if (hasWritingWrapper(command) && prefixValues(command).some((arg) =>
     stateHolder.test(arg)
     || isLedgerPath(located(arg, cwd, home), home, state)
@@ -668,18 +833,17 @@ function writesLedgerAt(command: Command, cwd: string, home: string, state: Reso
   if (removers.has(name)) {
     if (removed(name, command.args).some((arg) => overPathLimit(expanded(arg, home)) || holdsLedger(located(arg, base, home), home, state))) return true;
     const rawRemoved = removed(name, command.rawArgs);
-    if (rawRemoved.length && rawRemoved.some((raw) => globMatches(raw, base, home, ancestorsOf(ledgerPaths(home, state)).map(toTargetPath), dotglob))) return true;
+    if (rawRemoved.length && rawRemoved.some((raw) => globMatches(raw, base, home, state, ancestorsOf(ledgerPaths(home, state)).map(toTargetPath), globOpts))) return true;
   }
   if (reads(command, shadowed) || changesFolder.has(name)) return false;
   if ([...command.args, command.chdir ?? ""]
     .flatMap((arg) => [arg, arg.slice(arg.indexOf("=") + 1)])
     .some((arg) => stateHolder.test(arg) || isLedgerPath(located(arg, base, home), home, state))) return true;
-  return command.rawArgs.some((raw) => globMatches(raw, base, home, targets, dotglob));
+  return command.rawArgs.some((raw) => globMatches(raw, base, home, state, targets, globOpts));
 }
 
 const writesRelativeFile = (command: Command) => command.writes.some((target) => !isAbsolute(target));
 const runsSomething = (command: Command, shadowed: ReadonlySet<string>) => command.name !== "" && !reads(command, shadowed) && !changesFolder.has(basename(command.name));
-const within = (scope: Scope, outer: Scope): boolean => scope === outer || (scope.parent !== undefined && within(scope.parent, outer));
 
 const blank = /[\s\u0085]/u;
 
@@ -894,17 +1058,17 @@ const scriptEntries = ["hedge", "fleet", "cli.ts", "cli.js", "cli.mjs", "cli.cjs
 const scriptShells = new Set(["sh", "bash", "zsh", "dash", "ksh", "ash", "mksh", "fish"]);
 const runtimes = new Set(["bun", "node", "deno", "tsx", "ts-node"]);
 
-function mayName(raw: string, text: string, names: string[]): boolean {
+function mayName(raw: string, text: string, names: string[], globOpts: GlobOptions): boolean {
   if (names.includes(basename(text))) return true;
   if (!unquotedPattern(raw)) return false;
   const parsed = parseGlob(raw, "/", "/");
   if (parsed === undefined) return unquoted(raw, "{");
   if (parsed === "any") return true;
   const last = parsed.at(-1);
-  return last === undefined || names.some((name) => segmentMatches(last, { kind: "literal", text: name }, true));
+  return last === undefined || names.some((name) => segmentMatches(last, { kind: "literal", text: name }, globOpts));
 }
 
-function scriptAt(command: Command): number | undefined {
+function scriptAt(command: Command, globOpts: GlobOptions): number | undefined {
   const { name, args, rawArgs } = command;
   if (name === "source" || name === ".") return args.length ? 0 : undefined;
   if (scriptShells.has(name)) {
@@ -912,21 +1076,21 @@ function scriptAt(command: Command): number | undefined {
     return input && "script" in input ? input.index : undefined;
   }
   if (!runtimes.has(name)) return undefined;
-  const found = args.findIndex((arg, at) => !arg.startsWith("-") && (mayName(rawArgs[at]!, arg, scriptEntries) || command.argExpands[at] === true));
+  const found = args.findIndex((arg, at) => !arg.startsWith("-") && (mayName(rawArgs[at]!, arg, scriptEntries, globOpts) || command.argExpands[at] === true));
   return found < 0 ? undefined : found;
 }
 
-function hedgeArgsAt(command: Command): number | "dynamic" | undefined {
-  if (mayName(command.rawName, command.name, hedgeEntries)) return 0;
+function hedgeArgsAt(command: Command, globOpts: GlobOptions): number | "dynamic" | undefined {
+  if (mayName(command.rawName, command.name, hedgeEntries, globOpts)) return 0;
   if (dynamicName(command)) return "dynamic";
-  const script = scriptAt(command);
+  const script = scriptAt(command, globOpts);
   if (script === undefined) return undefined;
-  if (mayName(command.rawArgs[script]!, command.args[script]!, runtimes.has(command.name) ? scriptEntries : hedgeEntries)) return script + 1;
+  if (mayName(command.rawArgs[script]!, command.args[script]!, runtimes.has(command.name) ? scriptEntries : hedgeEntries, globOpts)) return script + 1;
   return dynamicArg(command, script) ? "dynamic" : undefined;
 }
 
-function expandsLedgerCall(command: Command): boolean {
-  const at = hedgeArgsAt(command);
+function expandsLedgerCall(command: Command, globOpts: GlobOptions): boolean {
+  const at = hedgeArgsAt(command, globOpts);
   if (at === undefined) return false;
   if (at === "dynamic") return command.args.some((arg) => arg.includes("ledger"));
   return dynamicArg(command, at) || (command.args[at] === "source" && dynamicArg(command, at + 1));
@@ -937,9 +1101,10 @@ function shellRisk(program: string, cwd: string, home: string, depth = 0, inheri
   const pipelines = pipelinesIn(program);
   const commands = pipelines.flat();
   const shadowed = definedFunctions(commands);
-  const dotglob = enablesDotglob(commands);
+  const globOpts = shellGlobOptions(commands);
   const dirTargets = globDirTargets(home, state).map((dir) => ({ dir, path: toTargetPath(dir) }));
-  const seenDirs = new Set<string>([cwd]);
+  const startDirs = [...new Set([resolve(cwd), resolvedPath(cwd, state)])];
+  const seenDirs = new Set<string>(startDirs);
   const noteDir = (target: Set<string>, dir: string) => {
     if (!seenDirs.has(dir)) {
       if (seenDirs.size >= maxTrackedDirs) throw new Error("too many directory changes");
@@ -949,28 +1114,60 @@ function shellRisk(program: string, cwd: string, home: string, depth = 0, inheri
     target.add(dir);
     return !had;
   };
-  const stepCd = (command: Command, bases: Iterable<string>) => {
+  const stepCd = (command: Command, bases: Iterable<string>, saved: Iterable<string>, savedIn: boolean, prev: Iterable<string>, prevIn: boolean) => {
     const next = new Set<string>();
     let hitState = false;
+    const name = basename(command.name);
     const words = operands(command.args).filter(Boolean);
     const rawWords = operands(command.rawArgs).filter(Boolean);
-    if (!words.length && basename(command.name) === "cd") {
+    if (name === "popd") {
+      for (const dir of bases) noteDir(next, dir);
+      for (const dir of saved) {
+        if (insideState(dir, home, state)) hitState = true;
+        noteDir(next, dir);
+      }
+      if (savedIn) hitState = true;
+      return { next, hitState };
+    }
+    if (name === "pushd" && (!words.length || command.args.some((word) => /^[+-]\d+$/.test(word)))) {
+      for (const dir of saved) {
+        if (insideState(dir, home, state)) hitState = true;
+        noteDir(next, dir);
+      }
+      if (savedIn) hitState = true;
+    }
+    if (!words.length && name === "cd") {
       if (insideState(home, home, state)) hitState = true;
-      noteDir(next, home);
+      noteDir(next, resolve(home));
+      noteDir(next, resolvedPath(home, state));
       return { next, hitState };
     }
     for (const base of bases) {
       for (const word of words) {
+        if (name === "pushd" && /^[+-]\d+$/.test(word)) continue;
         if (pointsIntoState(word, base, home, state)) hitState = true;
-        if (word !== "-") noteDir(next, located(word, base, home));
+        if (word === "-") {
+          for (const dir of prev) {
+            if (insideState(dir, home, state)) hitState = true;
+            noteDir(next, dir);
+          }
+          if (prevIn) hitState = true;
+          continue;
+        }
+        const target = located(word, base, home);
+        const logical = resolve(target);
+        const physical = resolvedPath(target, state);
+        if (insideState(logical, home, state) || insideState(physical, home, state)) hitState = true;
+        noteDir(next, logical);
+        if (physical !== logical) noteDir(next, physical);
       }
       for (const raw of rawWords) {
-        const parsed = parseGlob(raw, base, home);
-        if (!parsed) continue;
-        for (const target of dirTargets) {
-          if (!globMatchesPath(parsed, target.path, dotglob)) continue;
-          if (insideState(target.dir, home, state)) hitState = true;
-          noteDir(next, target.dir);
+        for (const parsed of globVariants(raw, base, home, state)) {
+          for (const target of dirTargets) {
+            if (!globMatchesPath(parsed, target.path, globOpts)) continue;
+            if (insideState(target.dir, home, state)) hitState = true;
+            noteDir(next, target.dir);
+          }
         }
       }
     }
@@ -978,17 +1175,29 @@ function shellRisk(program: string, cwd: string, home: string, depth = 0, inheri
   };
   const commandBases: Array<Set<string>> = commands.map(() => new Set<string>());
   const commandEntered = new Array<boolean>(commands.length).fill(false);
-  type ScopeState = { ok: Set<string>; fail: Set<string>; all: Set<string>; okIn: boolean; failIn: boolean; anyIn: boolean };
-  const makeScopeState = (dirs: Iterable<string>, entered: boolean): ScopeState => {
+  type ScopeState = {
+    ok: Set<string>;
+    fail: Set<string>;
+    all: Set<string>;
+    saved: Set<string>;
+    prev: Set<string>;
+    okIn: boolean;
+    failIn: boolean;
+    anyIn: boolean;
+    savedIn: boolean;
+    prevIn: boolean;
+    lastAfter?: string;
+  };
+  const makeScopeState = (dirs: Iterable<string>, entered: boolean, saved: Iterable<string> = [], savedIn = false, prev: Iterable<string> = [], prevIn = false): ScopeState => {
     const ok = new Set(dirs);
-    return { ok, fail: new Set(ok), all: new Set(ok), okIn: entered, failIn: entered, anyIn: entered };
+    return { ok, fail: new Set(ok), all: new Set(ok), saved: new Set(saved), prev: new Set(prev), okIn: entered, failIn: entered, anyIn: entered, savedIn, prevIn };
   };
   const scopeStates = new Map<Scope, ScopeState>();
   const ensureScope = (scope: Scope): ScopeState => {
     const existing = scopeStates.get(scope);
     if (existing) return existing;
     if (!scope.parent) {
-      const root = makeScopeState([cwd], insideState(cwd, home, state));
+      const root = makeScopeState(startDirs, startDirs.some((dir) => insideState(dir, home, state)));
       scopeStates.set(scope, root);
       return root;
     }
@@ -998,12 +1207,14 @@ function shellRisk(program: string, cwd: string, home: string, depth = 0, inheri
     for (const base of parent.all) {
       if (scope.chdir !== undefined) {
         if (pointsIntoState(scope.chdir, base, home, state)) entered = true;
-        noteDir(dirs, located(scope.chdir, base, home));
+        const target = located(scope.chdir, base, home);
+        noteDir(dirs, resolve(target));
+        noteDir(dirs, resolvedPath(target, state));
       } else {
         dirs.add(base);
       }
     }
-    const created = makeScopeState(dirs, entered);
+    const created = makeScopeState(dirs, entered, parent.saved, parent.savedIn, parent.prev, parent.prevIn);
     scopeStates.set(scope, created);
     return created;
   };
@@ -1012,19 +1223,55 @@ function shellRisk(program: string, cwd: string, home: string, depth = 0, inheri
     for (const dir of source) if (noteDir(target, dir)) grew = true;
     return grew;
   };
+  const loopBack = new Map<Scope, { dirs: Set<string>; saved: Set<string>; prev: Set<string>; entered: boolean; savedIn: boolean; prevIn: boolean }>();
+  const ancestorsOfScope = (scope: Scope) => {
+    const set = new Set<Scope>();
+    for (let cur: Scope | undefined = scope; cur; cur = cur.parent) set.add(cur);
+    return set;
+  };
+  const resetBranch = (scope: Scope) => {
+    const entry = scopeStates.get(scope);
+    if (!entry) return;
+    const merged = new Set([...entry.ok, ...entry.fail]);
+    entry.ok = new Set(merged);
+    entry.fail = merged;
+    entry.okIn = entry.okIn || entry.failIn;
+    entry.failIn = entry.okIn;
+    entry.lastAfter = undefined;
+  };
   const propagate = () => {
     let grew = false;
     scopeStates.clear();
+    let prevScope: Scope | undefined;
     for (let index = 0; index < commands.length; index++) {
       const command = commands[index]!;
+      if (prevScope && prevScope !== command.scope) {
+        const curAncestors = ancestorsOfScope(command.scope);
+        if (!curAncestors.has(prevScope)) {
+          for (let exited: Scope | undefined = prevScope.parent; exited; exited = exited.parent) {
+            resetBranch(exited);
+            if (curAncestors.has(exited)) break;
+          }
+        }
+      }
+      prevScope = command.scope;
       const st = ensureScope(command.scope);
-      const incoming = command.after === "&&" ? st.ok : command.after === "||" ? st.fail : new Set([...st.ok, ...st.fail]);
-      const incomingIn = command.after === "&&" ? st.okIn : command.after === "||" ? st.failIn : st.okIn || st.failIn;
+      const prevOp = st.lastAfter;
+      const incoming = prevOp === "&&" ? st.ok : prevOp === "||" ? st.fail : new Set([...st.ok, ...st.fail]);
+      const incomingIn = prevOp === "&&" ? st.okIn : prevOp === "||" ? st.failIn : st.okIn || st.failIn;
       const active = new Set<string>(incoming);
       let activeIn = incomingIn;
-      if (command.inLoop) {
-        for (const dir of commandBases[index]!) active.add(dir);
-        if (commandEntered[index]) activeIn = true;
+      const isLoopHead = command.inLoop && prevOp !== "&&" && prevOp !== "||";
+      if (isLoopHead) {
+        const back = loopBack.get(command.scope);
+        if (back) {
+          for (const dir of back.dirs) active.add(dir);
+          for (const dir of back.saved) st.saved.add(dir);
+          for (const dir of back.prev) st.prev.add(dir);
+          if (back.entered) activeIn = true;
+          if (back.savedIn) st.savedIn = true;
+          if (back.prevIn) st.prevIn = true;
+        }
       }
       if (mergeInto(commandBases[index]!, active)) grew = true;
       if (activeIn && !commandEntered[index]) {
@@ -1033,35 +1280,56 @@ function shellRisk(program: string, cwd: string, home: string, depth = 0, inheri
       }
       mergeInto(st.all, active);
       if (activeIn) st.anyIn = true;
-      if (changesFolder.has(basename(command.name))) {
-        const stepped = stepCd(command, active);
-        const failSet = new Set(active);
-        const okSet = stepped.next.size ? stepped.next : new Set(active);
-        st.fail = failSet;
-        st.failIn = activeIn;
-        st.ok = okSet;
-        st.okIn = activeIn || stepped.hitState;
-        if (command.inLoop) {
-          for (const dir of okSet) st.fail.add(dir);
-          if (st.okIn) st.failIn = true;
-          for (let j = 0; j < commands.length; j++) {
-            const peer = commands[j]!;
-            if (peer.inLoop && within(peer.scope, command.scope)) {
-              if (mergeInto(commandBases[j]!, okSet)) grew = true;
-              if (st.okIn && !commandEntered[j]) {
-                commandEntered[j] = true;
-                grew = true;
-              }
-            }
-          }
+      const priorOk = prevOp === "||" ? st.ok : new Set<string>();
+      const priorOkIn = prevOp === "||" ? st.okIn : false;
+      const priorFail = prevOp === "&&" ? st.fail : new Set<string>();
+      const priorFailIn = prevOp === "&&" ? st.failIn : false;
+      const name = basename(command.name);
+      if (changesFolder.has(name)) {
+        const stepped = stepCd(command, active, st.saved, st.savedIn, st.prev, st.prevIn);
+        if (name === "pushd") {
+          for (const dir of active) st.saved.add(dir);
+          if (activeIn) st.savedIn = true;
         }
+        for (const dir of active) st.prev.add(dir);
+        if (activeIn) st.prevIn = true;
+        const words = operands(command.args).filter(Boolean);
+        const isParentCd = words.length > 0 && words.every((word) => word === "..");
+        const okSet = stepped.next.size ? stepped.next : new Set(active);
+        st.fail = command.inLoop && prevOp === "&&" && isParentCd ? new Set([...priorFail, ...okSet]) : new Set([...priorFail, ...active]);
+        st.failIn = command.inLoop && prevOp === "&&" && isParentCd ? priorFailIn || activeIn || stepped.hitState : priorFailIn || activeIn;
+        st.ok = new Set([...priorOk, ...okSet]);
+        st.okIn = priorOkIn || activeIn || stepped.hitState;
         mergeInto(st.all, okSet);
         if (st.okIn) st.anyIn = true;
       } else {
-        st.ok = new Set(active);
-        st.fail = new Set(active);
-        st.okIn = activeIn;
-        st.failIn = activeIn;
+        st.ok = new Set([...priorOk, ...active]);
+        st.fail = new Set([...priorFail, ...active]);
+        st.okIn = priorOkIn || activeIn;
+        st.failIn = priorFailIn || activeIn;
+      }
+      st.lastAfter = command.after;
+      if (command.inLoop && command.after !== "&&" && command.after !== "||") {
+        let back = loopBack.get(command.scope);
+        if (!back) {
+          back = { dirs: new Set<string>(), saved: new Set<string>(), prev: new Set<string>(), entered: false, savedIn: false, prevIn: false };
+          loopBack.set(command.scope, back);
+        }
+        if (mergeInto(back.dirs, [...st.ok, ...st.fail])) grew = true;
+        if (mergeInto(back.saved, st.saved)) grew = true;
+        if (mergeInto(back.prev, st.prev)) grew = true;
+        if ((st.okIn || st.failIn) && !back.entered) {
+          back.entered = true;
+          grew = true;
+        }
+        if (st.savedIn && !back.savedIn) {
+          back.savedIn = true;
+          grew = true;
+        }
+        if (st.prevIn && !back.prevIn) {
+          back.prevIn = true;
+          grew = true;
+        }
       }
     }
     return grew;
@@ -1071,8 +1339,8 @@ function shellRisk(program: string, cwd: string, home: string, depth = 0, inheri
     if (pass === maxTrackedDirs) throw new Error("too many directory changes");
   }
   const basesFor = (index: number) => [...commandBases[index]!];
-  if (commands.some((command, index) => writesLedger(command, shadowed) || basesFor(index).some((base) => writesLedgerAt(command, base, home, state, shadowed, dotglob)))) return commandReason;
-  if (commands.some((command) => expandsLedgerCall(command) || (depth > 0 && dynamicName(command)))) return commandReason;
+  if (commands.some((command, index) => writesLedger(command, shadowed) || basesFor(index).some((base) => writesLedgerAt(command, base, home, state, shadowed, globOpts)))) return commandReason;
+  if (commands.some((command) => expandsLedgerCall(command, globOpts) || (depth > 0 && dynamicName(command)))) return commandReason;
   for (const pipeline of pipelines) {
     for (let index = 0; index < pipeline.length; index++) {
       const risk = remoteRisk(pipeline, index, home, depth, inherited);

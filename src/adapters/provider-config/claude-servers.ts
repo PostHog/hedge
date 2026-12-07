@@ -106,7 +106,28 @@ export async function reconcileServers(plan: Plan, home: string, options: { dryR
     else result.findings.push(finding(`claude-server:${server.name}`, `Claude Code did not add the MCP server ${server.name}: ${firstLine(outcome)}. Check its value in the ${server.pack} pack.`, "apply"));
   }
   const after = await currentServers(home);
-  for (const server of added) if (after[server.name] !== undefined) next.push({ ...server, stored: after[server.name] });
+  const addedNames = new Set<string>();
+  const staleReplacement = new Set<string>();
+  for (const server of added) {
+    const old = previous.find((item) => item.name === server.name && options.released?.(item.pack));
+    if (old && after[server.name] !== undefined && (same(after[server.name], old.stored) || same(after[server.name], servers[server.name])) && !same(after[server.name], server.value)) {
+      staleReplacement.add(server.name);
+      continue;
+    }
+    if (after[server.name] !== undefined) {
+      next.push({ ...server, stored: after[server.name] });
+      addedNames.add(server.name);
+    }
+  }
+  for (const name of remove) {
+    if (blocked.has(name) || addedNames.has(name)) continue;
+    const old = previous.find((item) => item.name === name);
+    if (!old || !options.released?.(old.pack)) continue;
+    if (after[name] === undefined && !staleReplacement.has(name)) continue;
+    next.push(old);
+    result.failed = true;
+    result.findings.push({ ...finding(`claude-server:${name}`, `Claude Code still lists the held MCP server ${name} in ${claudeJson} after removal. Run hedge apply again.`, "apply"), todo: true });
+  }
   if (reason) result.actions.push({ target: claudeJson, operation: "replace", reason });
   const text = `${JSON.stringify({ servers: next }, null, 2)}\n`;
   if (text !== recordText && (next.length || recordText !== undefined)) await writeWithBackups(home, [{ target: serversTarget, before: recordText, after: text }]);

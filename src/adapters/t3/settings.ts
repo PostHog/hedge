@@ -44,6 +44,9 @@ export async function reconcileSettings(plan: Plan, home: string, options: Optio
   const result: AdapterResult = { actions: [], findings: [] };
   const previous = await readFieldRecord(home, recordTarget);
   const { record, write } = await reconcileSettingsFile(plan, home, previous[settingsTarget] ?? [], options, result);
+  if (record.some((field) => isProviderInstance(field.path) && field.value === null && plan.packs.some((pack) => pack.name === field.pack && pack.origin?.trustClass === "third-party"))) {
+    result.unconfirmed = true;
+  }
   const next: FieldRecord = record.length ? { [settingsTarget]: record } : {};
   if (options.dryRun) {
     if (write) result.findings.push(finding(`t3:${settingsTarget}`, `${settingsTarget} needs an update: ${write.reason}.`, "apply"));
@@ -79,7 +82,10 @@ async function reconcileSettingsFile(plan: Plan, home: string, old: Field[], opt
     const merged = reconcileKeys(effectiveView(current, old, effective), old, fields, { adopt, outage: options.outage, ...(options.released ? { released: options.released } : {}), matches: holds });
     keptFinding(settingsTarget, merged, result);
     const refused = await throughServer(options.rpc, merged, effective, options.dryRun, result);
-    if (refused.some((field) => merged.disabled.includes(field))) result.failed = true;
+    const refusedReleased = (field: Field) =>
+      merged.disabled.includes(field) ||
+      (isProviderInstance(field.path) && old.some((item) => samePath(item.path, field.path) && options.released?.(item.pack)));
+    if (refused.some(refusedReleased)) result.failed = true;
     const refusedInstance = (id: string) =>
       refused.some((field) => (isProviderInstance(field.path) && field.path[1] === id) || (isProjectProviderOverride(field.path) && field.path[3] === id));
     const retained = merged.record.flatMap((field) => {

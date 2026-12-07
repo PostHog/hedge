@@ -38,7 +38,9 @@ export function reconcileKeys(current: Document, previous: Field[], wanted: Fiel
     const matches = matchesOf(field);
     const value = get(document, field.path);
     const old = previous.find((item) => samePath(item.path, field.path));
-    if (value !== undefined && !matches(value, field.value) && !(old && matches(value, old.value)) && !options.adopt) {
+    const oldReleased = old !== undefined && Boolean(options.released?.(old.pack));
+    if (oldReleased && isProviderInstance(field.path)) disableProjectOverrides(document, old, result);
+    if (value !== undefined && !oldReleased && !matches(value, field.value) && !(old && matches(value, old.value)) && !options.adopt) {
       result.kept.push(name(field));
       if (old) result.record.push(old);
       continue;
@@ -66,7 +68,7 @@ export function reconcileKeys(current: Document, previous: Field[], wanted: Fiel
         result.changed.push(name(field));
         result.applied.push(disabled);
         result.disabled.push(disabled);
-        if (isDocument(field.value)) result.record.push({ ...field, value: { ...field.value, enabled: false } });
+        result.record.push({ ...field, value: isDocument(field.value) ? { ...field.value, enabled: false } : disabled.value });
         continue;
       }
       if (value === undefined) continue;
