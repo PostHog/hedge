@@ -488,12 +488,14 @@ why. A retry of the same start keeps its token. The trigger keeps the tokens
 in `~/.local/state/hedge/slack/slack-trigger.json` and drops each one once it
 ends, and every token of another Slack person.
 
-The thread writes its reply to a file with its file tool, not with the shell,
-and sends the file on standard input. The reply never goes in an argument or
-a heredoc:
+The thread writes its reply with its file tool, not with the shell, to the
+new file that its prompt names, such as `slack-reply-<16 hexadecimal
+characters>.md`. Each prompt names its own file, so two threads never send
+each other's text. The thread sends that file on standard input. The reply
+never goes in an argument or a heredoc:
 
 ```sh
-hedge slack-reply --token <token> < reply.md
+hedge slack-reply --token <token> < slack-reply-<from the prompt>.md
 ```
 
 On a node of `slack.nodes`, the command runs on the hub over SSH. On the hub,
@@ -506,8 +508,8 @@ holds a secret. Right before the post, the trigger checks the token, its
 owner and its end, that the hub was not paired again since, and that visible
 replies are still on for you. The router checks again before it posts.
 
-Hedge tries each post once. The reply is posted only when the command prints
-`Posted the reply in the Slack thread.`, and it is not posted when the command
-prints a line that starts with `Hedge did not post the reply`. After any other
-answer, such as `outcome unknown` or an SSH error from a node, Slack may show
-the reply: read the thread before you post again.
+Hedge tries each post once. `Posted the reply in the Slack thread.` confirms
+the post, and a line that starts with `Hedge did not post the reply` means
+Slack got nothing. After any other answer, such as `outcome unknown` or an SSH
+error from a node, Slack may show the reply: read the thread before you post
+again.

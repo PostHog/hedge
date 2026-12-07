@@ -756,7 +756,7 @@ Write the reply to the new file ${file} with your file tool, not with the shell,
 hedge slack-reply --token ${token} < ${file}
 \`\`\`
 
-The token works until ${new Date(expiresAt).toISOString()}. The reply is posted only when the command prints "Posted the reply in the Slack thread.", and it is not posted when the command prints a line that starts with "Hedge did not post the reply". After any other answer, read the Slack thread before you post again.`;
+The token works until ${new Date(expiresAt).toISOString()}. "Posted the reply in the Slack thread." confirms the post, and a line that starts with "Hedge did not post the reply" means Slack got nothing. After any other answer, Slack may show the reply, so read the Slack thread before you post again.`;
 }
 
 export function prompt(owner: Owner, trigger: Trigger, text: string, permalink: string, thread: string | { channel: string; threadTs: string }, reply?: ReplyGrant): string {

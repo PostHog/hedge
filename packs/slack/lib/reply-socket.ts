@@ -52,6 +52,7 @@ async function clearStale(path: string) {
 
 const refusal = (status: number, message: string) => Response.json({ ok: false, code: "invalid", message }, { status });
 const refused = (code: WriteErrorCode, message: string): Written => ({ ok: false, code, message });
+const noWrites = refused("unavailable", "the hub is not connected to a router that takes writes");
 
 type Asked = { token: string; text: string };
 
@@ -96,10 +97,10 @@ async function posted({ token, text }: Asked, ended: AbortSignal, deps: ReplySer
   const entry = tokenEntry(replyTokensOf(deps.statePath), token);
   if (!entry || entry.team !== deps.paired.team || entry.user !== deps.paired.user || deps.now() >= entry.expiresAt) return refused("denied", "the token is unknown, expired, or from another pairing");
   if (!paired) return refused("denied", "the hub was paired again since this token was made");
-  if (!deps.link.takesWrites()) return refused("unavailable", "the hub is not connected to a router that takes writes");
+  if (!deps.link.takesWrites()) return noWrites;
   if (!deps.link.visibleReplies()) return refused("denied", "visible replies are off for you");
   if (ended.aborted || stopping()) return refused("unavailable", "the request ended before Hedge sent it");
-  return (await deps.link.write(entry.eventId, { action: "post", text })) ?? refused("unavailable", "the router is too old to post replies");
+  return (await deps.link.write(entry.eventId, { action: "post", text })) ?? noWrites;
 }
 
 export async function serveReplies(deps: ReplyServerDeps): Promise<ReplyServer> {
