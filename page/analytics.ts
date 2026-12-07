@@ -24,8 +24,11 @@ const settings = {
   advanced_disable_flags: true,
   disable_external_dependency_loading: true,
   respect_dnt: true,
+  before_send: cleanEvent,
 };
 
+type Fields = Record<string, unknown>;
+type Captured = { properties?: Fields; $set?: Fields; $set_once?: Fields };
 type Config = typeof settings & { bootstrap: { distinctID: string } };
 type Properties = Record<string, string>;
 type Options = { send_instantly: true; transport: "sendBeacon" };
@@ -48,6 +51,38 @@ const publicPath = "/hedge/";
 
 const optOutKey = `__ph_opt_in_out_${hedgeProject}`;
 const campaignFields = ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term"];
+const keywordFields = ["ph_keyword", "$initial_ph_keyword", "$session_entry_ph_keyword"];
+const relativeBase = "https://relative.invalid";
+const addressFields = ["$current_url", "$referrer", "$initial_current_url", "$initial_referrer", "$session_entry_url", "$session_entry_referrer"];
+
+function cleanUrl(raw: string) {
+  let url: URL;
+  try {
+    url = new URL(raw, raw.startsWith("/") ? relativeBase : undefined);
+  } catch {
+    return raw;
+  }
+  url.search = new URLSearchParams([...url.searchParams].filter(([field]) => campaignFields.includes(field))).toString();
+  url.hash = "";
+  url.username = "";
+  url.password = "";
+  return url.origin === relativeBase ? `${url.pathname}${url.search}` : url.href;
+}
+
+function cleanFields(found: unknown) {
+  if (typeof found !== "object" || !found) return;
+  const fields = found as Fields;
+  for (const field of keywordFields) delete fields[field];
+  for (const field of addressFields) {
+    const value = fields[field];
+    if (typeof value === "string") fields[field] = cleanUrl(value);
+  }
+}
+
+function cleanEvent(event: Captured | null) {
+  if (event) [event.properties, event.properties?.$set, event.properties?.$set_once, event.$set, event.$set_once].forEach(cleanFields);
+  return event;
+}
 
 const activeSignals: unknown[] = [true, "true", 1, "1", "yes"];
 const optOutValues = ["false", "0", "no"];
@@ -108,10 +143,10 @@ function sendEarly(event: string, properties: Properties) {
       ...properties,
       ...campaign(),
       distinct_id: pageLoad,
-      $current_url: location.href,
+      $current_url: cleanUrl(location.href),
       $host: location.host,
       $pathname: location.pathname,
-      ...(document.referrer ? { $referrer: document.referrer } : {}),
+      ...(document.referrer ? { $referrer: cleanUrl(document.referrer) } : {}),
       $lib: "hedge-site",
       $process_person_profile: false,
     },
