@@ -249,11 +249,14 @@ describe("a team source pinned to a commit", () => {
     Object.assign(process.env, { GIT_SSH_COMMAND: served.env.GIT_SSH_COMMAND, GIT_SSH_VARIANT: served.env.GIT_SSH_VARIANT });
     const bare = join(dirname(served.work), "github.com", "git", "example/tools.git");
     git(bare, "config", "uploadpack.allowAnySHA1InWant", "true");
-    const commit = (message: string, target: string, ...flags: string[]) => {
-      writeFileSync(join(served.work, "note.md"), `${message}\n`);
+    const commit = (message: string, target: string, files: Record<string, string> = {}) => {
+      for (const [path, content] of Object.entries({ ...files, "note.md": `${message}\n` })) {
+        mkdirSync(dirname(join(served.work, path)), { recursive: true });
+        writeFileSync(join(served.work, path), content);
+      }
       git(served.work, "add", "-A");
       git(served.work, "commit", "-q", "-m", message);
-      git(served.work, "push", "-q", ...flags, bare, `HEAD:${target}`);
+      git(served.work, "push", "-q", bare, `HEAD:${target}`);
       return git(served.work, "rev-parse", "HEAD");
     };
     const gate: SourceGate = { home, exempt: teams, fetch: true, env: served.env, tempRoot: temp.make("quarantine-") };
@@ -294,6 +297,14 @@ describe("a team source pinned to a commit", () => {
     const held = await gatedSource(pinned(outside), cache, gate);
     expect(held).toMatchObject({ gated: { repoKey: "github:example/tools" }, error: expect.stringMatching(new RegExp(`nobody approved .* ${outside.slice(0, 12)} is not on main of`)) });
     expect(existsSync(join(cache, "posthog"))).toBe(false);
+  });
+
+  test("loads an approved commit that is not on the team's branch as a third-party source, also offline", async () => {
+    const { gate, commit, pinned, cache } = team();
+    const outside = commit("outside", "refs/heads/next", toolsPack);
+    await appendApproval(gate.home, approval(outside), 0, ledger);
+    expect(loaded(await gatedSource(pinned(outside), cache, gate)).origin).toEqual({ trustClass: "third-party", repoKey, commitSha: outside });
+    expect(loaded(await gatedSource(pinned(outside), cache, { ...gate, fetch: false })).origin?.trustClass).toBe("third-party");
   });
 
   test("holds a short commit SHA of a team repository as a third-party source", async () => {

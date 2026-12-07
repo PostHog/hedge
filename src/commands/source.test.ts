@@ -5,6 +5,7 @@ import { main } from "../cli.ts";
 import type { CommandRunner } from "../adapters/run.ts";
 import { answerHubLedgerCall, appendRevoke } from "../pack/approval-ledger.ts";
 import { repoHash } from "../pack/source-policy.ts";
+import { commitOnBranch, sourceCache } from "../pack/sources.ts";
 import { startT3Stub, type T3Stub } from "../integrations/t3/testing.ts";
 import type { TurnItem } from "../integrations/t3/threads.ts";
 import type { Terminal } from "../setup/terminal.ts";
@@ -606,6 +607,27 @@ describe("hedge source checks before it pins", () => {
     expect(shown.code).toBe(0);
     expect(JSON.parse(shown.output)).toEqual([expect.objectContaining({ name: "team", repoKey: "<redacted-url>" })]);
     expect(shown.output).not.toContain(part);
+  });
+
+  test("list shows a team source pinned to a commit as a team source once Hedge saw that commit on the team's branch", async () => {
+    const box = await machine();
+    const root = dirname(box.served.work);
+    git(root, "clone", "-q", "--bare", box.served.work, join(root, "github.com", "git", "PostHog/fleet-posthog.git"));
+    const ref = { name: "posthog", repo: "git@github.com:PostHog/fleet-posthog.git", ref: box.sha() };
+    await editProfile(box.profile.dir, (file) => void (file.sources = [ref]));
+    const listed = async () => JSON.parse((await box.hedge(["list", "--json"])).output) as unknown;
+    expect(await listed()).toEqual([expect.objectContaining({ name: "posthog", trustClass: "third-party", status: "held" })]);
+    const saved = { GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND, GIT_SSH_VARIANT: process.env.GIT_SSH_VARIANT };
+    Object.assign(process.env, { GIT_SSH_COMMAND: box.served.env.GIT_SSH_COMMAND, GIT_SSH_VARIANT: box.served.env.GIT_SSH_VARIANT });
+    try {
+      expect(await commitOnBranch(ref, "main", sourceCache(box.home), true)).toEqual({ state: "on" });
+    } finally {
+      for (const [name, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
+    expect(await listed()).toEqual([{ name: "posthog", trustClass: "team", repoKey: "github:posthog/fleet-posthog", ref: ref.ref, status: "exempt" }]);
   });
 
   test("the name engine stays the name of Hedge's own packs", async () => {

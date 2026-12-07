@@ -9,13 +9,13 @@ import {
 } from "../pack/approval-ledger.ts";
 import { sourceName } from "../pack/manifest.ts";
 import { auditSource, escapeUntrustedText, formatUntrustedAuditReport, showUntrusted, showUntrustedLines, type AuditFinding, type AuditOptions } from "../pack/source-audit.ts";
-import { trustClassOf, type ExemptSources } from "../pack/source-gate.ts";
+import { pinnedTeamBranch, trustClassOf, type ExemptSources } from "../pack/source-gate.ts";
 import {
   approvalQuestion, approveOption, auditRequest, cancelOption, longestQuestion, readInspection, saveInspection, skillFolders, treeDigest, type Inspected, type Inspection,
 } from "../pack/source-inspection.ts";
 import { inspectStaticSource, isFullCommitSha, isSkillName, readNoFollow, repoHash, requiredSkillNames, validateRemoteRepo, validateSourceDirectory, type CapabilityCard, type SourceFile } from "../pack/source-policy.ts";
 import { diffSourceFiles, materializeVerifiedSource, quarantinedFetch, verifiedManifestPath, verifiedSourceDir, verifyMaterializedSource } from "../pack/source-stage.ts";
-import { sourceCache } from "../pack/sources.ts";
+import { commitOnBranch, sourceCache } from "../pack/sources.ts";
 import type { Plan, ProfileFile, SourceRef } from "../pack/types.ts";
 import { saveAnswers } from "../profile/profile.ts";
 import { readLedger, referencedThirdParty } from "../reconciler/ledger.ts";
@@ -646,8 +646,10 @@ async function list(args: string[], ctx: SourceContext) {
   const flags = parse(args, [], ["--json"]);
   if (flags.positional.length) throw new UsageError("hedge source list takes no source");
   const known = await knownLedger(ctx.home, ledgerOf(ctx)).then((ledger) => ({ ledger }), (error: Error) => ({ error: error.message }));
-  const rows = (await readProfileSources(ctx)).map((ref) => {
-    const trustClass = trustClassOf(ref, ctx.exempt);
+  const rows = await Promise.all((await readProfileSources(ctx)).map(async (ref) => {
+    const branch = pinnedTeamBranch(ref, ctx.exempt);
+    const onBranch = branch && (await commitOnBranch(ref, branch, sourceCache(ctx.home), false)).state === "on";
+    const trustClass = onBranch ? "team" : trustClassOf(ref, ctx.exempt);
     const repoKey = repoKeyOf(ref);
     const shown = { name: ref.name, trustClass, repoKey: withoutCredentials(repoKey), ref: ref.ref };
     if (trustClass !== "third-party") return { ...shown, status: "exempt" };
@@ -656,7 +658,7 @@ async function list(args: string[], ctx: SourceContext) {
     const row = source?.approvals.get(ref.ref.toLowerCase());
     const status = row ? "approved" : (source?.epoch ?? 0) > 0 ? "revoked" : "held";
     return { ...shown, status, epoch: source?.epoch ?? 0, ...(row ? { capability: row.capability, verdict: row.verdict } : {}), ...(known.ledger.mirror ? { fromMirror: true } : {}) };
-  });
+  }));
   if (flags.switches.has("--json")) return ctx.print(JSON.stringify(rows)), 0;
   if (!rows.length) ctx.print("Your profile has no pack sources.");
   for (const row of rows) ctx.print([row.name, row.trustClass, row.repoKey, row.ref, row.status, ..."capability" in row ? [row.capability, row.verdict] : [], ..."epoch" in row ? [`epoch ${row.epoch}`] : []].join("  "));

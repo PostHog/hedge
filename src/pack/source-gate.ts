@@ -48,9 +48,9 @@ async function sourceOf(ref: SourceRef, cacheRoot: string, gate: SourceGate): Pr
   if (!branch) return thirdParty(ref, cacheRoot, gate);
   const onBranch = await commitOnBranch(ref, branch, cacheRoot, gate.fetch, gate.clock);
   if (onBranch.state === "on") return exempt(ref, "team", cacheRoot, gate);
-  if (onBranch.state === "unknown") return { ref, error: `Hedge loads none of ${ref.name}: ${onBranch.say}` };
   const held = await thirdParty(ref, cacheRoot, gate);
-  return "error" in held ? { ...held, error: `${held.error}. It is no team source at this commit: ${onBranch.say}` } : held;
+  if (!("error" in held)) return held;
+  return onBranch.state === "unknown" ? { ref, error: `Hedge loads none of ${ref.name}: ${onBranch.say}` } : { ...held, error: `${held.error}. It is no team source at this commit: ${onBranch.say}` };
 }
 
 async function exempt(ref: SourceRef, trustClass: Exclude<TrustClass, "third-party" | "engine">, cacheRoot: string, gate: SourceGate): Promise<FetchedSource> {
