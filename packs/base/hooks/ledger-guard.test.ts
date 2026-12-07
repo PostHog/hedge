@@ -356,6 +356,8 @@ describe("the Base ledger guard on file edits", () => {
     symlinkSync(packsDir, join(home, "packs-link"));
     expect(await refusalOf(bash(`cp replacement.json "$HOME/packs-link"/../machine.jso[n]`), "claude", home)).toContain("Hedge blocked this command");
     expect(await refusalOf(bash(`cd "$HOME/missing"; cd ../.. && cp "$HOME/replacement.json" hedge/machine.json`, packsDir), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`cd "$HOME/missing" && (cd /tmp; true); cp "$HOME/replacement.json" ../machine.json`, packsDir), "claude", home)).toContain("Hedge blocked this command");
+    expect(await refusalOf(bash(`cd "$HOME/.config/hedge/packs" && (cd /tmp; false) || cp "$HOME/replacement.json" ../machine.json`, home), "claude", home)).toContain("Hedge blocked this command");
     expect(await refusalOf(bash(`cd "$HOME/.config/hedge/packs" || cd "$HOME/project" || true; cp "$HOME/replacement.json" ../machine.json`, home), "claude", home)).toContain("Hedge blocked this command");
     expect(await refusalOf(bash(`pushd "$HOME/.config" && pushd "$HOME/project" && popd && cp "$HOME/replacement.json" hedge/machine.json`, home), "claude", home)).toContain("Hedge blocked this command");
     expect(await refusalOf(bash(`cd "$HOME/.config" && cd /tmp && cd - && cp "$HOME/replacement.json" hedge/machine.json`, home), "claude", home)).toContain("Hedge blocked this command");

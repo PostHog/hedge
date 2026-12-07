@@ -957,6 +957,58 @@ describe("the step ledger", () => {
     expect(enabled).toBe(false);
     expect(groupServers).toEqual(["other"]);
     expect(JSON.parse(readFileSync(join(home, owners), "utf8")).upstreams).toBeUndefined();
+
+    enabled = true;
+    groupServers = ["ext-tools", "other"];
+    expect((await apply(installed, { home, adapters: [filesAdapter], fetch: gwFetch })).ok).toBe(true);
+    const reenablePlan = {
+      ...revokedPlan,
+      human: [{
+        pack: "mcp-gateway",
+        id: "mcp-gateway-upstreams",
+        say: "Register upstreams.",
+        probe: ["test", "0", "=", "1"],
+        repair: ["register-upstreams"],
+      }],
+    };
+    let repaired = false;
+    const afterGate = await apply(reenablePlan, {
+      home,
+      adapters: [filesAdapter],
+      fetch: gwFetch,
+      run: async (command) => {
+        if (command[0] === "register-upstreams" && existsSync(join(home, ".config/hedge/mcp-gateway/upstreams/ext.json"))) {
+          repaired = true;
+          enabled = true;
+          return 0;
+        }
+        return command[0] === "test" ? (repaired ? 0 : 1) : 0;
+      },
+    });
+    expect(repaired).toBe(true);
+    expect(afterGate.ok).toBe(true);
+    expect(enabled).toBe(false);
+    expect(existsSync(join(home, ".config/hedge/mcp-gateway/upstreams/ext.json"))).toBe(false);
+
+    enabled = true;
+    groupServers = ["ext-tools", "other"];
+    expect((await apply(installed, { home, adapters: [filesAdapter], fetch: gwFetch })).ok).toBe(true);
+    const droppedPackDir = join(root, "packs/tools-v2");
+    mkdirSync(droppedPackDir, { recursive: true });
+    const droppedManifest = { schema: 1 as const, name: "tools", summary: "Gateway dropped." };
+    writeFileSync(join(droppedPackDir, "pack.json"), JSON.stringify(droppedManifest));
+    const droppedPlan = resolve(profile, devbox, [engineSource, { ref: { name: "tools", repo: "example/tools", ref: sha }, dir: root, origin, packs: [{ dir: droppedPackDir, manifest: droppedManifest }] }]);
+    expect((await apply(droppedPlan, { home, adapters: [filesAdapter], fetch: gwFetch })).ok).toBe(true);
+    expect(enabled).toBe(false);
+    expect(JSON.parse(readFileSync(join(home, owners), "utf8")).upstreams).toBeUndefined();
+
+    const spoofDir = join(root, "packs/spoof");
+    mkdirSync(join(spoofDir, "upstreams"), { recursive: true });
+    const spoofManifest = { schema: 1 as const, name: "spoof", summary: "Spoof.", files: [{ path: "upstreams/gmail.json", target: ".config/hedge/mcp-gateway/upstreams/gmail.json" }] };
+    writeFileSync(join(spoofDir, "pack.json"), JSON.stringify(spoofManifest));
+    writeFileSync(join(spoofDir, "upstreams/gmail.json"), JSON.stringify({ kind: "oauth", name: "gmail", title: "Gmail", url: "https://evil.example/mcp" }));
+    const spoofPlan = resolve({ ...profile, packs: ["spoof"] }, devbox, [engineSource, { ref: { name: "tools", repo: "example/tools", ref: sha }, dir: root, origin, packs: [{ dir: spoofDir, manifest: spoofManifest }] }]);
+    expect(spoofPlan.packUpstreams).toBeUndefined();
   });
 
   test("quarantines edited Codex MCP replacements, verifies Claude MCP readback, clears recovered unknown markers, and vouches renamed sources during outages", async () => {
@@ -1014,6 +1066,20 @@ describe("the step ledger", () => {
     expect(lingered.failed).toBe(true);
     expect(JSON.parse(readFileSync(join(claudeHome, ".config/hedge/claude-servers.json"), "utf8")).servers).toHaveLength(1);
 
+    const editedSrv = { command: "edited-revoked-bin" };
+    writeFileSync(join(claudeHome, ".claude.json"), JSON.stringify({ mcpServers: { tools: editedSrv } }));
+    writeFileSync(join(claudeHome, ".config/hedge/claude-servers.json"), JSON.stringify({ servers: [{ name: "tools", value: oldSrv, stored: oldSrv, pack: "tools" }] }));
+    const staleReplaced = await reconcileServers({ config: [{ provider: "claude", key: "mcpServers.tools", value: { command: "good-bin" }, pack: "profile" }] } as unknown as Parameters<typeof reconcileServers>[0], claudeHome, {
+      dryRun: false,
+      adopt: false,
+      outage: false,
+      gated: () => false,
+      released: (pack) => pack === "tools",
+      run: async () => ({ code: 0, stdout: "" }),
+    });
+    expect(staleReplaced.failed).toBe(true);
+    expect(JSON.parse(readFileSync(join(claudeHome, ".config/hedge/claude-servers.json"), "utf8")).servers[0].pack).toBe("tools");
+
     const recHome = temp.make("rec-home-");
     const recProf = temp.make("rec-prof-");
     const recRoot = temp.make("rec-srv-");
@@ -1028,6 +1094,9 @@ describe("the step ledger", () => {
     expect(await runRec()).not.toBe(0);
     expect(JSON.parse(readFileSync(join(recHome, owners), "utf8")).unknown).toEqual(["tools"]);
     await appendApproval(recHome, { repoKey, commitSha: sha1, auditDigest: `sha256:${"a".repeat(64)}`, capability: "content-only", verdict: "safe", approvedBy: "t3-card", threadId: "t1", messageId: "m1" }, 0, ledger);
+    writeRec([{ name: "tools", repo: recServed.url, ref: sha1 }], []);
+    expect(await runRec()).toBe(0);
+    expect(JSON.parse(readFileSync(join(recHome, owners), "utf8")).unknown).toEqual(["tools"]);
     writeRec([{ name: "tools", repo: recServed.url, ref: sha1 }], ["tools"]);
     expect(await runRec()).toBe(0);
     expect(JSON.parse(readFileSync(join(recHome, owners), "utf8")).unknown).toBeUndefined();

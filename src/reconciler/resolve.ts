@@ -91,7 +91,13 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
   if (unreachable.length) plan.unreachable = unreachable;
   const thirdPartySources = sources.flatMap((source) =>
     !("error" in source) && source.origin?.trustClass === "third-party"
-      ? [{ source: source.ref.name, dir: source.dir, origin: source.origin, ...(!source.origin.repoKey.startsWith("github:") ? { destination: fetchDestination(source.ref.repo) } : {}) }]
+      ? [{
+          source: source.ref.name,
+          dir: source.dir,
+          origin: source.origin,
+          ...(!source.origin.repoKey.startsWith("github:") ? { destination: fetchDestination(source.ref.repo) } : {}),
+          ...(source.packs.length === 0 ? { skillsOnly: true as const } : {}),
+        }]
       : [],
   );
   if (thirdPartySources.length) plan.thirdPartySources = thirdPartySources;
@@ -129,6 +135,7 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
   plan.catalog = serviceCatalog(order, profile, activeIds(settledWorkflows(profile, { ...machine, role: "hub" }, order, names, byOldName, ownerListed)), byOldName, hubSystem(profile, machine));
   const packFiles: DesiredFile[] = [];
   const packUpstreams: Record<string, string[]> = {};
+  const claimedUpstreams = new Map<string, string>();
   const unfit: Plan["config"] = [];
   for (const { manifest, dir, source } of order) {
     const pack = manifest.name;
@@ -138,9 +145,18 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
       if (!fits(pack, entry, `file ${entry.target}`) || (outside && !allowed(isAllowedThirdPartyTarget(pack, entry.target), `file ${entry.target}`))) continue;
       const fileSource = within(dir, entry.path, pack);
       packFiles.push({ target: entry.target, source: fileSource });
-      if (outside && isUpstreamDeclaration(entry.target) && existsSync(fileSource)) {
+      if (isUpstreamDeclaration(entry.target) && existsSync(fileSource)) {
         const upstream = upstreamNameFromText(readFileSync(fileSource, "utf8"));
-        if (upstream) packUpstreams[pack] = [...new Set([...(packUpstreams[pack] ?? []), upstream])].sort();
+        if (upstream) {
+          const owner = claimedUpstreams.get(upstream);
+          if (!owner) {
+            claimedUpstreams.set(upstream, pack);
+            if (outside) packUpstreams[pack] = [...new Set([...(packUpstreams[pack] ?? []), upstream])].sort();
+          } else if (owner !== pack && packUpstreams[owner]) {
+            packUpstreams[owner] = packUpstreams[owner]!.filter((item) => item !== upstream);
+            if (!packUpstreams[owner]!.length) delete packUpstreams[owner];
+          }
+        }
       }
     }
     const rules = (manifest.codexRules ?? []).filter((entry) => fits(pack, { ...entry, plans: entry.plans ?? codexPlans }, `codex rules ${entry.path}`));

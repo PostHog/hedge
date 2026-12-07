@@ -110,7 +110,7 @@ export async function reconcileServers(plan: Plan, home: string, options: { dryR
   const staleReplacement = new Set<string>();
   for (const server of added) {
     const old = previous.find((item) => item.name === server.name && options.released?.(item.pack));
-    if (old && after[server.name] !== undefined && same(after[server.name], old.stored) && !same(old.value, server.value)) {
+    if (old && after[server.name] !== undefined && (same(after[server.name], old.stored) || same(after[server.name], servers[server.name])) && !same(after[server.name], server.value)) {
       staleReplacement.add(server.name);
       continue;
     }

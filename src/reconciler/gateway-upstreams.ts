@@ -1,5 +1,5 @@
-import { lstat, readFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { lstat, readdir, readFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { checkParents, inside } from "../files/install.ts";
 import type { Action, Finding } from "../pack/types.ts";
 
@@ -10,27 +10,42 @@ const apiTimeoutMs = 15_000;
 const gatewayGroup = "hedge";
 const hedgeMarkers = new Set(["Added by Hedge", "Added by Fleet"]);
 const bridgeFiles = new Set(["/app/data/hedge-bridge.mjs", "/app/data/fleet-bridge.mjs"]);
+const builtInUpstreams = new Set(["slack", "gmail", "google-calendar", "google-drive"]);
+const nonEmpty = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
 
 type FetchFn = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 type Config = Record<string, unknown>;
 type GroupEntry = string | ({ name: string } & Record<string, unknown>);
 type Group = { id: string; name: string; servers: GroupEntry[] };
 type Settings = { bearerKeys?: Array<{ id?: unknown; token?: unknown }> };
+export type UpstreamRef =
+  | { kind: "oauth"; name: string; url: string }
+  | { kind: "local"; name: string; script: string }
+  | { kind: "codex-app"; name: string; app: string };
 
 export type GatewayResult = { actions: Action[]; findings: Finding[]; failed?: boolean };
 
 export const isUpstreamDeclaration = (target: string) => dirname(target) === upstreamsPrefix && target.endsWith(".json");
+export const isBuiltInUpstream = (name: string) => builtInUpstreams.has(name);
 
-export function upstreamNameFromText(text: string): string | undefined {
+export function parseUpstreamRef(text: string): UpstreamRef | undefined {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
     return undefined;
   }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
-  const name = (parsed as { name?: unknown }).name;
-  return typeof name === "string" && name.trim().length > 0 ? name.trim() : undefined;
+  if (!isRecord(parsed) || !nonEmpty(parsed.name) || !nonEmpty(parsed.title)) return undefined;
+  const name = parsed.name.trim();
+  if (builtInUpstreams.has(name)) return undefined;
+  if (parsed.kind === "oauth" && nonEmpty(parsed.url)) return { kind: "oauth", name, url: parsed.url };
+  if (parsed.kind === "local" && nonEmpty(parsed.script)) return { kind: "local", name, script: parsed.script };
+  if (parsed.kind === "codex-app" && nonEmpty(parsed.app)) return { kind: "codex-app", name, app: parsed.app };
+  return undefined;
+}
+
+export function upstreamNameFromText(text: string): string | undefined {
+  return parseUpstreamRef(text)?.name;
 }
 
 const isRecord = (value: unknown): value is Config => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -40,6 +55,32 @@ const isManagedServer = (config: Config) =>
   (config.command === "node" && Array.isArray(config.args) && typeof config.args[0] === "string" && bridgeFiles.has(config.args[0]));
 
 const entryName = (entry: GroupEntry) => (typeof entry === "string" ? entry : entry.name);
+
+function matchesLiveConfig(ref: UpstreamRef, config: Config): boolean {
+  if (ref.kind === "oauth") return config.type === "streamable-http" && config.url === ref.url;
+  if (ref.kind === "local") return config.type === "stdio" && config.command === "node" && Array.isArray(config.args) && typeof config.args[0] === "string" && !bridgeFiles.has(config.args[0]);
+  if (!isRecord(config.env) || typeof config.env.HEDGE_APP !== "string") return false;
+  try {
+    const app = JSON.parse(config.env.HEDGE_APP) as { app?: unknown; name?: unknown };
+    return app?.app === ref.app && app?.name === ref.name;
+  } catch {
+    return false;
+  }
+}
+
+async function activeDeclaredRefs(home: string, skipTargets?: ReadonlySet<string>): Promise<Map<string, UpstreamRef>> {
+  const dir = inside(home, upstreamsPrefix);
+  const files = await readdir(dir).catch(() => [] as string[]);
+  const found = new Map<string, UpstreamRef>();
+  for (const file of files.filter((item) => item.endsWith(".json")).sort()) {
+    if (skipTargets?.has(`${upstreamsPrefix}/${file}`)) continue;
+    const text = await readFile(join(dir, file), "utf8").catch(() => undefined);
+    if (text === undefined) continue;
+    const ref = parseUpstreamRef(text);
+    if (ref && !found.has(ref.name)) found.set(ref.name, ref);
+  }
+  return found;
+}
 
 async function readManagementToken(home: string): Promise<{ installed: false } | { installed: true; token?: string; error?: string }> {
   try {
@@ -76,9 +117,17 @@ export async function collectDeclaredUpstreams(home: string, targets: Iterable<s
       unreadable.push(target);
       continue;
     }
-    const name = upstreamNameFromText(text);
-    if (!name) unreadable.push(target);
-    else names.add(name);
+    let raw: unknown;
+    try {
+      raw = JSON.parse(text);
+    } catch {
+      unreadable.push(target);
+      continue;
+    }
+    const rawName = isRecord(raw) && nonEmpty(raw.name) ? raw.name.trim() : undefined;
+    if (rawName && builtInUpstreams.has(rawName)) continue;
+    const ref = parseUpstreamRef(text);
+    if (ref) names.add(ref.name);
   }
   return { names: [...names].sort(), unreadable: unreadable.sort() };
 }
@@ -91,9 +140,9 @@ export async function disableQuarantinedUpstreams(
   home: string,
   names: string[],
   unreadable: string[],
-  options: { dryRun: boolean; fetch?: FetchFn },
+  options: { dryRun: boolean; fetch?: FetchFn; skipTargets?: ReadonlySet<string> },
 ): Promise<GatewayResult> {
-  const unique = [...new Set(names)].sort();
+  const unique = [...new Set(names.filter((name) => !builtInUpstreams.has(name)))].sort();
   if (!unique.length && !unreadable.length) return { actions: [], findings: [] };
   const state = await readManagementToken(home);
   if (!state.installed) return { actions: [], findings: [] };
@@ -112,6 +161,7 @@ export async function disableQuarantinedUpstreams(
     result.findings.push({ id: "mcp-gateway:disable", pack: "engine", say: `MCP gateway would disable held upstreams: ${unique.join(", ")}.`, repair: "apply" });
     return result;
   }
+  const active = await activeDeclaredRefs(home, options.skipTargets);
   const fetchFn = options.fetch ?? globalThis.fetch;
   const call = async <T>(path: string, method = "GET", body?: unknown): Promise<T> => {
     const response = await fetchFn(`${loopback}/mcphub/api/${path}`, {
@@ -141,6 +191,8 @@ export async function disableQuarantinedUpstreams(
     try {
       const detail = await call<{ config?: unknown }>(path);
       const config = isRecord(detail?.config) ? detail.config : {};
+      const keptRef = active.get(name);
+      if (keptRef && matchesLiveConfig(keptRef, config)) continue;
       if (config.enabled === false) {
         disabled.push(name);
         continue;
@@ -174,6 +226,13 @@ export async function disableQuarantinedUpstreams(
         const next = group.servers.filter((entry) => !drop.has(entryName(entry)));
         if (next.length !== group.servers.length) {
           await call(`groups/${encodeURIComponent(group.id)}`, "PUT", { servers: next });
+          const afterGroups = await call<Group[]>("groups");
+          const afterGroup = Array.isArray(afterGroups) ? afterGroups.find((item) => item.name === gatewayGroup) : undefined;
+          const stillListed = (afterGroup?.servers ?? []).map(entryName).filter((name) => drop.has(name));
+          if (stillListed.length) {
+            result.failed = true;
+            result.findings.push(failureFinding("mcp-gateway:group", `The MCP gateway kept held upstreams (${stillListed.join(", ")}) in the ${gatewayGroup} group after removal. Run hedge apply again.`));
+          }
         }
       }
     } catch (error) {

@@ -132,7 +132,8 @@ async function groupGap(call: Api) {
   const servers = (await call<ServerState[]>("servers"));
   const group = (await call<Group[]>("groups")).find((item) => item.name === gatewayGroup);
   const members = new Set((group?.servers ?? []).map((server) => (typeof server === "string" ? server : server.name)));
-  return { servers, group, missing: servers.map((server) => server.name).filter((name) => !members.has(name)) };
+  const enabled = servers.filter((server) => server.enabled !== false);
+  return { servers, group, missing: enabled.map((server) => server.name).filter((name) => !members.has(name)) };
 }
 
 type Entry = Group["servers"][number];
@@ -151,7 +152,7 @@ export async function syncGatewayGroup(call: Api, home: string) {
     const allowed = tools.get(entryName(server));
     return allowed ? narrowed(server, allowed) : server;
   };
-  if (!group) return void (await call("groups", "POST", { name: gatewayGroup, description: "Every server, for Hedge's machine keys", servers: servers.map((server) => entry(server.name)) }));
+  if (!group) return void (await call("groups", "POST", { name: gatewayGroup, description: "Every server, for Hedge's machine keys", servers: servers.filter((server) => server.enabled !== false).map((server) => entry(server.name)) }));
   const kept = group.servers.map(entry);
   if (missing.length || kept.some((server, index) => !Bun.deepEquals(server, group.servers[index]))) await call(`groups/${encodeURIComponent(group.id)}`, "PUT", { servers: [...kept, ...missing.map(entry)] });
 }

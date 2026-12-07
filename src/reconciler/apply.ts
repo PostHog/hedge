@@ -126,14 +126,20 @@ async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: 
   let gatewaysDone = false;
   let gatewayFailed = false;
   const unreachedRunners = new Set<JobRunner>();
+  let pendingGateways: { names: string[]; unreadable: string[] } | undefined;
+  const snapshotGateways = async () => {
+    if (!plan.quarantine || pendingGateways) return;
+    const targets = await quarantinedTargets(options.home, filesGroup, plan.quarantine);
+    const declared = await collectDeclaredUpstreams(options.home, targets);
+    pendingGateways = { names: [...new Set([...(plan.quarantine.upstreams ?? []), ...declared.names])], unreadable: declared.unreadable };
+  };
   const disableGateways = async () => {
     if (!plan.quarantine) return false;
     if (gatewaysDone) return gatewayFailed;
+    await snapshotGateways();
     gatewaysDone = true;
-    const targets = await quarantinedTargets(options.home, filesGroup, plan.quarantine);
-    const declared = await collectDeclaredUpstreams(options.home, targets);
-    const names = [...new Set([...(plan.quarantine.upstreams ?? []), ...declared.names])];
-    const outcome = await disableQuarantinedUpstreams(options.home, names, declared.unreadable, { dryRun: context.dryRun, ...(options.fetch ? { fetch: options.fetch } : {}) });
+    const remainingHeld = await quarantinedTargets(options.home, filesGroup, plan.quarantine);
+    const outcome = await disableQuarantinedUpstreams(options.home, pendingGateways?.names ?? [], pendingGateways?.unreadable ?? [], { dryRun: context.dryRun, skipTargets: remainingHeld, ...(options.fetch ? { fetch: options.fetch } : {}) });
     report.actions.push(...outcome.actions);
     report.findings.push(...outcome.findings);
     if (outcome.failed) {
@@ -170,9 +176,9 @@ async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: 
     if (!plan.quarantine) return;
     unrecorded();
     await reportHeldLedger(currentNames(await readLedger(options.home), packOf(plan)));
+    await snapshotGateways();
     const pruned = pruneOnly(plan, plan.quarantine);
     const failed: string[] = [];
-    if (await disableGateways()) failed.push("mcp-gateway");
     for (const adapter of adapters.filter((each) => pruning.includes(each.name))) {
       const result: AdapterResult = await adapter.apply(pruned, { ...context, adopt: [], adoptFrom: [] }).catch((error: unknown) => ({
         actions: [],
@@ -187,6 +193,7 @@ async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: 
         report.ok = false;
       }
     }
+    if (await disableGateways()) failed.push("mcp-gateway");
     if (failed.length) {
       report.ok = false;
       const held = [...plan.quarantine.packs, ...(plan.quarantine.retiredPacks ?? [])].join(", ") || plan.quarantine.sources?.join(", ") || "(none recorded)";
@@ -233,7 +240,7 @@ async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: 
     await prune();
     return { report, checks: [] };
   }
-  await disableGateways();
+  await snapshotGateways();
   const run = viaEngine(plan, options.run ?? spawnRunner(options.home, plan.machine.profileDir));
   const node = plan.onHub || plan.pullsFromHub ? plan.machine.name : undefined;
   const issue = !context.dryRun && node && options.issue ? (ready: CatalogEntry[]) => options.issue!(ready, node) : undefined;
@@ -290,6 +297,7 @@ async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: 
     report.ok = false;
     if (!context.dryRun) return await prune(), { report, checks: [] };
   }
+  await disableGateways();
   const before = context.dryRun ? currentNames(await readLedger(options.home), packOf(plan)) : await renameLedger(options.home, packOf(plan));
   const record = async (key: string, step?: LedgerStep) => {
     if (!context.dryRun) await changeLedger(options.home, "steps", key, step);

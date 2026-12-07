@@ -996,11 +996,37 @@ function shellRisk(program: string, cwd: string, home: string): string | undefin
     return grew;
   };
   const loopBack = new Map<Scope, { dirs: Set<string>; saved: Set<string>; prev: Set<string>; entered: boolean; savedIn: boolean; prevIn: boolean }>();
+  const ancestorsOfScope = (scope: Scope) => {
+    const set = new Set<Scope>();
+    for (let cur: Scope | undefined = scope; cur; cur = cur.parent) set.add(cur);
+    return set;
+  };
+  const resetBranch = (scope: Scope) => {
+    const entry = scopeStates.get(scope);
+    if (!entry) return;
+    const merged = new Set([...entry.ok, ...entry.fail]);
+    entry.ok = new Set(merged);
+    entry.fail = merged;
+    entry.okIn = entry.okIn || entry.failIn;
+    entry.failIn = entry.okIn;
+    entry.lastAfter = undefined;
+  };
   const propagate = () => {
     let grew = false;
     scopeStates.clear();
+    let prevScope: Scope | undefined;
     for (let index = 0; index < commands.length; index++) {
       const command = commands[index]!;
+      if (prevScope && prevScope !== command.scope) {
+        const curAncestors = ancestorsOfScope(command.scope);
+        if (!curAncestors.has(prevScope)) {
+          for (let exited: Scope | undefined = prevScope.parent; exited; exited = exited.parent) {
+            resetBranch(exited);
+            if (curAncestors.has(exited)) break;
+          }
+        }
+      }
+      prevScope = command.scope;
       const st = ensureScope(command.scope);
       const prevOp = st.lastAfter;
       const incoming = prevOp === "&&" ? st.ok : prevOp === "||" ? st.fail : new Set([...st.ok, ...st.fail]);
