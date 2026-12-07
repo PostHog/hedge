@@ -56,7 +56,7 @@ async function sourceOf(ref: SourceRef, cacheRoot: string, gate: SourceGate): Pr
   if (onBranch.state === "on") return exempt(ref, "team", cacheRoot, gate);
   const held = await thirdParty(ref, cacheRoot, gate);
   if (!("error" in held)) return held;
-  if (onBranch.state === "unknown" && !gate.fetch && !(await ledgerKnows(gate, held))) return { ref, error: `Hedge loads none of ${ref.name}: ${onBranch.say}` };
+  if (onBranch.state === "unknown" && !(await ledgerKnows(gate, held))) return { ref, error: `Hedge loads none of ${ref.name}: ${onBranch.say}` };
   return { ...held, error: `${held.error}. Hedge counts it as no team source: ${onBranch.say}` };
 }
 

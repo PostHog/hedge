@@ -337,15 +337,17 @@ describe("a team source pinned to a commit", () => {
     expect(await gatedSource(pinned(first), cache, { ...gate, fetch: false })).not.toHaveProperty("origin");
   });
 
-  test("loads nothing as a team source when it never saw the branch, and keeps the branch it saw through an outage", async () => {
+  test("loads nothing and holds nothing while it cannot fetch the team's branch, and offline keeps the branch it saw last", async () => {
     const { gate, pinned, cache, first } = team();
+    const unchecked = (source: FetchedSource) => expect(source).toEqual({ ref: pinned(first), error: expect.stringContaining("so Hedge cannot check that") });
     expect(await gatedSource(pinned(first), cache, { ...gate, fetch: false })).toEqual({ ref: pinned(first), error: expect.stringContaining("run hedge apply") });
     const working = process.env.GIT_SSH_COMMAND;
     process.env.GIT_SSH_COMMAND = "false";
-    expect(await gatedSource(pinned(first), cache, gate)).toMatchObject({ gated: { repoKey: "github:example/tools" }, error: expect.stringContaining("could not fetch main of") });
+    unchecked(await gatedSource(pinned(first), cache, gate));
     process.env.GIT_SSH_COMMAND = working;
     loaded(await gatedSource(pinned(first), cache, gate));
     process.env.GIT_SSH_COMMAND = "false";
-    expect(loaded(await gatedSource(pinned(first), cache, gate)).origin?.trustClass).toBe("team");
+    unchecked(await gatedSource(pinned(first), cache, gate));
+    expect(loaded(await gatedSource(pinned(first), cache, { ...gate, fetch: false })).origin?.trustClass).toBe("team");
   });
 });

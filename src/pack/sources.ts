@@ -267,7 +267,7 @@ async function branchVerdict(commit: string, shownBranch: string, history: strin
   const unseen = { state: "unknown" as const, say: fetched?.state === "failed" ? `${fetched.say}, so Hedge cannot check that ${commit.slice(0, 12)} is on it` : `Hedge has not seen ${commit.slice(0, 12)} on ${shownBranch}; run hedge apply` };
   const tip = existsSync(join(history, "HEAD")) ? await git(history, "rev-parse", "--verify", "--quiet", `${seenBranch}^{commit}`) : undefined;
   if (!tip?.ok) return fresh ? { state: "off", say: `${shownBranch} does not exist` } : unseen;
-  if ((await git(history, "merge-base", "--is-ancestor", commit, tip.stdout)).ok) return { state: "on" };
+  if ((await git(history, "merge-base", "--is-ancestor", commit, tip.stdout)).ok) return fetched?.state === "failed" ? unseen : { state: "on" };
   if (fresh || (await git(history, "cat-file", "-e", `${commit}^{commit}`)).ok) return { state: "off", say: `${commit.slice(0, 12)} is not on ${shownBranch}` };
   return unseen;
 }
