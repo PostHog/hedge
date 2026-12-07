@@ -49,7 +49,7 @@ export async function servedOnlyThroughWrapper(repo: string, root: string, route
   const askpassCalls = join(root, "askpass-calls");
   if (route === "none") {
     const realSsh = Bun.which("ssh");
-    if (!realSsh || !existsSync("/usr/sbin/sshd")) throw new Error("the route none needs OpenSSH's ssh on PATH and its sshd at /usr/sbin/sshd");
+    if (!realSsh) throw new Error("the route none needs OpenSSH's ssh on PATH");
     Bun.spawnSync(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", join(root, "host-key")]);
     writeFileSync(join(root, "sshd_config"), `HostKey ${join(root, "host-key")}\nUsePAM no\nPidFile none\nStrictModes no\n`);
     writeFileSync(join(root, "known_hosts"), "");
@@ -63,9 +63,9 @@ export async function servedOnlyThroughWrapper(repo: string, root: string, route
   writeFileSync(wrapper, `#!/bin/sh\n[ "$1" = gitssh ] && [ "$2" = -- ] || exit 255\nshift 2\ncase "$1" in *@github.com) ;; *) exit 255;; esac\ncd "${served}/\${1%@*}" || exit 128\nexec sh -c "git \${2#git-}"\n`, { mode: 0o755 });
   const sshCommand = `${wrapper} gitssh --`;
   const config = join(root, "gitconfig");
-  const saved = { PATH: process.env.PATH, GIT_SSH: process.env.GIT_SSH, GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND, GIT_SSH_VARIANT: process.env.GIT_SSH_VARIANT, GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL, DISPLAY: process.env.DISPLAY, WAYLAND_DISPLAY: process.env.WAYLAND_DISPLAY };
+  const saved = { PATH: process.env.PATH, GIT_SSH: process.env.GIT_SSH, GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND, GIT_SSH_VARIANT: process.env.GIT_SSH_VARIANT, GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL };
   writeFileSync(config, `[include]\n\tpath = ${saved.GIT_CONFIG_GLOBAL ?? "/dev/null"}\n[core]\n\tsshCommand = ${sshCommand}\n`);
-  for (const name of ["GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT", "DISPLAY", "WAYLAND_DISPLAY"]) delete process.env[name];
+  for (const name of ["GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT"]) delete process.env[name];
   process.env.PATH = `${bin}:${saved.PATH}`;
   if (route === "inherited") process.env.GIT_SSH_COMMAND = sshCommand;
   if (route === "git-config") process.env.GIT_CONFIG_GLOBAL = config;
