@@ -117,7 +117,7 @@ test("a nightly job fetches GitHub over https with the gh token, ahead of a glob
   const job = join(box.home, "job.ts");
   writeFileSync(job, `import { promptlessGitEnv } from ${JSON.stringify(join(import.meta.dir, "../../src/repo-env.ts"))};
 const git = (args: string[], stdin = "") => Bun.spawnSync(["git", ...args], { env: promptlessGitEnv() as Record<string, string>, stdin: Buffer.from(stdin) }).stdout.toString().trim();
-console.log(JSON.stringify([git(["ls-remote", "--get-url", "https://github.com/o/r.git"]), git(["ls-remote", "--get-url", "git@github.com:o/r.git"]), git(["config", "merge.verifySignatures"]), git(["credential", "fill"], "protocol=https\\nhost=github.com\\n\\n").split("\\n").at(-1)]));`);
+console.log(JSON.stringify([git(["ls-remote", "--get-url", "https://github.com/o/r.git"]), git(["ls-remote", "--get-url", "git@github.com:o/r.git"]), git(["config", "merge.verifySignatures"]), git(["config", "protocol.https.allow"]), git(["credential", "fill"], "protocol=https\\nhost=github.com\\n\\n").split("\\n").at(-1)]));`);
   const saved = { HOME: process.env.HOME, PATH: process.env.PATH, GIT_CONFIG_SYSTEM: process.env.GIT_CONFIG_SYSTEM, GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME, GIT_CONFIG_NOSYSTEM: process.env.GIT_CONFIG_NOSYSTEM };
   Object.assign(process.env, { HOME: box.home, PATH: `${bin}:${process.env.PATH}`, GIT_CONFIG_SYSTEM: join(box.home, "system.gitconfig") });
   delete process.env.GIT_CONFIG_GLOBAL;
@@ -129,5 +129,5 @@ console.log(JSON.stringify([git(["ls-remote", "--get-url", "https://github.com/o
   } finally {
     for (const [name, value] of Object.entries(saved)) value === undefined ? delete process.env[name] : (process.env[name] = value);
   }
-  expect(JSON.parse(readFileSync(out, "utf8"))).toEqual(["https://github.com/o/r.git", "https://github.com/o/r.git", "true", "password=gh-token"]);
+  expect(JSON.parse(readFileSync(out, "utf8"))).toEqual(["https://github.com/o/r.git", "https://github.com/o/r.git", "true", "always", "password=gh-token"]);
 });
