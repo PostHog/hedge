@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { fromBase64Url, toBase64Url, type HubToRouter, type WriteAction, type WriteErrorCode, type Written } from "../../../slack-router/wire.ts";
+import { fromBase64Url, toBase64Url, type HubToRouter, type UserPermissions, type WriteAction, type WriteErrorCode, type Written } from "../../../slack-router/wire.ts";
 
 export type RouterPairing = { router: string; team: string; credential: string; signingKey: string; signingPrivateKey: string };
 export type RouterFollow = {
@@ -26,6 +26,7 @@ const writeErrors: WriteErrorCode[] = ["denied", "not_in_channel", "rate_limited
 export function routerLink() {
   let send: ((frame: string) => boolean) | undefined;
   let takesWrites = false;
+  let visibleReplies = false;
   let toldOld = false;
   const waiting = new Map<string, { resolve: (written: Written) => void; limit: ReturnType<typeof setTimeout> }>();
   const settle = (requestId: string, written: Written) => {
@@ -48,8 +49,14 @@ export function routerLink() {
   return {
     write,
     takesWrites: () => takesWrites,
+    visibleReplies: () => takesWrites && visibleReplies,
+    permitted(permissions: UserPermissions) {
+      const changed = visibleReplies !== permissions.visibleReplies;
+      visibleReplies = permissions.visibleReplies;
+      return changed;
+    },
     opened(sender: (frame: string) => boolean, writes: boolean) {
-      [send, takesWrites] = [sender, writes];
+      [send, takesWrites, visibleReplies] = [sender, writes, false];
       const tell = !writes && !toldOld;
       toldOld ||= !writes;
       return tell;
@@ -63,7 +70,7 @@ export function routerLink() {
 }
 
 function writtenOf(frame: Record<string, unknown>): Written {
-  if (frame.ok === true) return { ok: true };
+  if (frame.ok === true && frame.unknown !== true) return { ok: true };
   const code = writeErrors.find((known) => known === frame.code);
   if (frame.ok !== false || !code) return unknownOutcome;
   return { ok: false, code, ...(typeof frame.message === "string" ? { message: frame.message } : {}), ...(frame.unknown === true ? { unknown: true } : {}) };
@@ -197,7 +204,7 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
     if (frame.type === "claimed" && session.ready && frame.id === claiming?.id && frame.granted === false && frame.retryable === true) return answerClaim(new Error("the router could not record the mark's claim, so it hands the mark over again"));
     if (frame.type === "claimed" && session.ready && frame.id === claiming?.id && typeof frame.granted === "boolean") return answerClaim(frame.granted);
     if (frame.type === "written" && session.ready && isText(frame.requestId)) return deps.link?.answered(frame.requestId, writtenOf(frame));
-    if (frame.type === "permissions" && session.ready && !!deps.link?.takesWrites() && isPermissions(frame.permissions)) return;
+    if (frame.type === "permissions" && session.ready && !!deps.link?.takesWrites() && isPermissions(frame.permissions)) return void (deps.link?.permitted(frame.permissions) && log(`shared Slack app: replies from T3 threads in Slack are ${frame.permissions.visibleReplies ? "on" : "off"}`));
     if (frame.type === "event" && session.ready) return inOrder(() => onEvent(frame), bytes);
     if (frame.type === "renewed" && session.ready) return inOrder(() => onRenewed(frame), bytes);
     drop("the router answered out of order");
@@ -232,7 +239,7 @@ function pause(deps: RouterFollow, ms: number) {
   });
 }
 
-const isPermissions = (value: unknown) => isRecord(value) && Object.keys(value).length === 1 && typeof value.visibleReplies === "boolean";
+const isPermissions = (value: unknown): value is UserPermissions => isRecord(value) && Object.keys(value).length === 1 && typeof value.visibleReplies === "boolean";
 
 export async function followRouter(deps: RouterFollow): Promise<RouterEnd> {
   const signing = await crypto.subtle.importKey("pkcs8", fromBase64Url(deps.pairing.signingPrivateKey), { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);

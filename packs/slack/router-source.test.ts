@@ -891,6 +891,24 @@ describe("the hub's connection to a router that misbehaves", () => {
     expect(log.lines.filter((line) => line.includes("out of order"))).toEqual([]);
   });
 
+  test("a write the router answers as both posted and unknown counts as maybe shown", async () => {
+    const router = scripted((frame, send) => {
+      challenge(frame, send);
+      if (frame.type === "proof") send({ type: "ready", claims: true, writes: true });
+      if (frame.type === "write") send({ type: "written", requestId: frame.requestId, ok: true, unknown: true });
+    });
+    const link = routerLink();
+    const { deps, stop, log } = await followDeps(router.router, { claims: true, link });
+    const following = followRouter(deps);
+    await log.until(connected);
+
+    const written = await link.write("Ev1", { action: "react", emoji: "eyes" });
+    stop.abort();
+    await following;
+
+    expect(written).toEqual({ ok: false, code: "unavailable", unknown: true });
+  });
+
   test("drops an event that names no Slack team without acking it", async () => {
     const router = scripted((frame, send) => {
       challenge(frame, send);

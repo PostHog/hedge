@@ -470,3 +470,47 @@ Read the trigger's log before you mark the message again: when it says
 `launch failed`, the trigger retries the mark, and a new mark can start a
 second thread. Set `slack.sharedSource` back to `shadow` or `off` to let
 your own app start your threads again.
+
+## Reply in Slack from a T3 thread
+
+In `on`, a thread that a mark started can post one or more replies in the
+marked Slack thread. Everyone in the channel sees them, posted by the shared
+app's bot for you. This works only when the router's operator allows visible
+replies and you turned them on in the Home tab of the shared app in Slack.
+
+When visible replies are on as the trigger starts the thread, the trigger
+gives the thread a reply token and puts it in the thread's prompt, with the
+command and the time the token ends. The token works for that mark only, and
+ends 25 hours after your mark, as the mark does in the router. A thread that a
+capture, your own app, or a box started gets no token. A thread gets no token
+either when the trigger could not open its reply socket; the hub log says
+why. A retry of the same start keeps its token. The trigger keeps the tokens
+in `~/.local/state/hedge/slack/slack-trigger.json` and drops each one once it
+ends, and every token of another Slack person.
+
+The thread writes its reply with its file tool, not with the shell, to the
+new file that its prompt names, such as `slack-reply-<16 hexadecimal
+characters>.md`. Each prompt names its own file, so two threads never send
+each other's text. The thread sends that file on standard input. The file
+stays in the thread's workspace. The reply never goes in an argument or a
+heredoc:
+
+```sh
+hedge slack-reply --token <token> < slack-reply-<from the prompt>.md
+```
+
+On a node of `slack.nodes`, the command runs on the hub over SSH. On the hub,
+it sends the reply to the trigger through the socket
+`~/.local/state/hedge/slack/reply.sock`, which only you can open. The
+command and the trigger refuse a reply that is empty, holds control
+characters, holds more than 16 KiB, is longer than 3,000 characters once
+Slack's `&`, `<` and `>` are escaped, holds a reply token, or looks like it
+holds a secret. Right before the post, the trigger checks the token, its
+owner and its end, that the hub was not paired again since, and that visible
+replies are still on for you. The router checks again before it posts.
+
+Hedge tries each post once. `Posted the reply in the Slack thread.` confirms
+the post, and a line that starts with `Hedge did not post the reply` means
+Slack got nothing. After any other answer, such as `outcome unknown` or an SSH
+error from a node, Slack may show the reply: read the thread before you post
+again.
