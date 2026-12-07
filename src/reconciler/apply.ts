@@ -144,13 +144,13 @@ async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: 
     const merged = [...new Set([...(base.pendingUpstreams ?? []), ...failedUpstreams])].sort();
     await saveOwners(options.home, { ...base, pendingUpstreams: merged }, owners);
   };
-  const disableGateways = async (isPrune = false) => {
+  const disableGateways = async () => {
     if (!plan.quarantine) return false;
     if (gatewaysDone) return gatewayFailed;
     await snapshotGateways();
     gatewaysDone = true;
     const skipTargets = new Set<string>([...(pendingGateways?.targets ?? []), ...(await quarantinedTargets(options.home, filesGroup, plan.quarantine))]);
-    if (!isPrune && !plan.unreachable?.length) {
+    if (!plan.unreachable?.length) {
       const wantedFiles = new Set(plan.files.map((file) => file.target));
       for (const entry of await ownedTargets(options.home, filesGroup)) {
         if (isUpstreamDeclaration(entry.target) && !wantedFiles.has(entry.target)) skipTargets.add(entry.target);
@@ -164,6 +164,7 @@ async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: 
       lingering = true;
       report.ok = false;
       failedUpstreams = [...new Set([...(owners?.pendingUpstreams ?? []), ...(pendingGateways?.names ?? [])])].sort();
+      await persistPendingUpstreams();
     } else {
       failedUpstreams = [];
     }
@@ -213,7 +214,7 @@ async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: 
         report.ok = false;
       }
     }
-    if (await disableGateways(true)) failed.push("mcp-gateway");
+    if (await disableGateways()) failed.push("mcp-gateway");
     if (failed.length) {
       report.ok = false;
       const held = [...plan.quarantine.packs, ...(plan.quarantine.retiredPacks ?? [])].join(", ") || plan.quarantine.sources?.join(", ") || "(none recorded)";

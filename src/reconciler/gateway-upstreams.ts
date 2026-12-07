@@ -24,7 +24,7 @@ type Group = { id: string; name: string; servers: GroupEntry[] };
 type Settings = { bearerKeys?: Array<{ id?: unknown; token?: unknown }> };
 
 export type UpstreamRef =
-  | { kind: "oauth"; name: string; url: string; scopes?: string[]; tools?: string[] }
+  | { kind: "oauth"; name: string; url: string; loopback?: true; scopes?: string[]; tools?: string[] }
   | { kind: "local"; name: string; script: string; env: Record<string, string> }
   | { kind: "codex-app"; name: string; raw: Config };
 
@@ -63,7 +63,7 @@ export function parseUpstreamRef(text: string): UpstreamRef | undefined {
     if (parsed.tools !== undefined && (!stringList(parsed.tools) || !parsed.tools.every((tool) => toolName.test(tool)))) return undefined;
     if (parsed.loopback !== undefined && parsed.loopback !== true) return undefined;
     if (parsed.scopes !== undefined && (!stringList(parsed.scopes) || !parsed.scopes.every((scope) => scopeName.test(scope)))) return undefined;
-    return { kind: "oauth", name: parsed.name, url: parsed.url, ...(parsed.scopes ? { scopes: parsed.scopes } : {}), ...(parsed.tools ? { tools: parsed.tools } : {}) };
+    return { kind: "oauth", name: parsed.name, url: parsed.url, ...(parsed.loopback ? { loopback: true as const } : {}), ...(parsed.scopes ? { scopes: parsed.scopes } : {}), ...(parsed.tools ? { tools: parsed.tools } : {}) };
   }
   if (parsed.kind === "local") {
     if (!nonEmpty(parsed.script) || !validLocalMounts(parsed.mounts)) return undefined;
@@ -76,7 +76,7 @@ export function parseUpstreamRef(text: string): UpstreamRef | undefined {
     if (typeof parsed.prefix !== "string" || !/^[a-z0-9_]+\.$/.test(parsed.prefix)) return undefined;
     if (!stringList(parsed.tools) || !parsed.tools.every((tool) => toolName.test(tool.replace(/\*$/, "")))) return undefined;
     if (!nonEmpty(parsed.refusal)) return undefined;
-    if (parsed.renames !== undefined && (!isRecord(parsed.renames) || !Object.values(parsed.renames).every(nonEmpty))) return undefined;
+    if (parsed.renames !== undefined && !(typeof parsed.renames === "object" && parsed.renames !== null && Object.values(parsed.renames).every(nonEmpty))) return undefined;
     if (parsed.skinTones !== undefined && typeof parsed.skinTones !== "boolean") return undefined;
     if (parsed.account !== undefined && (typeof parsed.account !== "string" || !slug.test(parsed.account))) return undefined;
     return { kind: "codex-app", name: parsed.name, raw: parsed };
@@ -97,7 +97,7 @@ const entryName = (entry: GroupEntry) => (typeof entry === "string" ? entry : en
 function matchesLiveConfig(ref: UpstreamRef, config: Config): boolean {
   if (ref.kind === "oauth") {
     const scopes = isRecord(config.oauth) ? config.oauth.scopes : undefined;
-    return config.type === "streamable-http" && config.url === ref.url && Bun.deepEquals(scopes, ref.scopes);
+    return config.type === "streamable-http" && config.url === ref.url && (!ref.loopback || Bun.deepEquals(scopes, ref.scopes));
   }
   if (ref.kind === "local") {
     return (

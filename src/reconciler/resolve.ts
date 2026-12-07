@@ -171,7 +171,8 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
             claimedUpstreams.set(upstream, { pack, outside, target: entry.target });
             if (outside) packUpstreams[pack] = [...new Set([...(packUpstreams[pack] ?? []), upstream])].sort();
           } else if (outside) {
-            packUpstreams[pack] = [...new Set([...(packUpstreams[pack] ?? []), upstream])].sort();
+            plan.dropped.push({ pack, item: `file ${entry.target}`, reason: `MCP gateway upstream ${upstream} is declared twice`, shown: true });
+            continue;
           }
         }
       }
