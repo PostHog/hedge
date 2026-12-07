@@ -35,7 +35,7 @@ const reaction = (ts: string) => ({ type: "reaction_added", user: ownerId, react
 const said = (ts: string, text: string): Message => ({ user: ownerId, ts, text: `<@${botId}> ${text}` });
 
 type State = {
-  pending: Record<string, { commandId: string; operation?: string; dispatched?: true; since: number }>;
+  pending: Record<string, { commandId: string; operation?: string; dispatched?: true; since: number; trigger: Record<string, unknown> }>;
   handled: Record<string, number>;
   threads?: Record<string, { threadId: string; where: string; title: string; url?: string; statusKey: string; updatedAt: number }>;
   replyTokens?: Record<string, { threadUrl?: string; threadTitle?: string; statusKey?: string }>;
@@ -522,6 +522,401 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
     expect(hub.state().pending[`C1:${second}:message`]).not.toHaveProperty("replyToken");
     expect(hub.state().pending[`C1:${second}:message`]).not.toHaveProperty("dispatched");
     expect(Object.keys(hub.state().replyTokens!).sort()).toEqual([...before, "c".repeat(64)].sort());
+  });
+
+  test("grants no token and drops none when the owner marked a newer revision before Hedge granted it, so the newer revision's linked token survives", async () => {
+    let armed = false;
+    const newest = "c".repeat(64);
+    const pendingKey = `C1:${second}:message`;
+    const hub = rig([said(root, "why?"), said(second, "and this?")], {
+      active: () => {
+        if (armed) {
+          armed = false;
+          const saved = JSON.parse(readFileSync(hub.statePath, "utf8"));
+          saved.pending[pendingKey].trigger.seen = "a newer revision";
+          saved.pending[pendingKey].replyToken = newest;
+          saved.replyTokens = { ...saved.replyTokens, [newest]: { eventId: "EvNew", team, user: ownerId, expiresAt: 1_800_000_000_000 } };
+          writeFileSync(hub.statePath, JSON.stringify(saved));
+        }
+        return { team, user: ownerId };
+      },
+    });
+    await hub.admit(mention(root));
+    const before = Object.keys(hub.state().replyTokens!);
+    armed = true;
+
+    await hub.admit(mention(second));
+
+    expect(hub.sent).toEqual([]);
+    expect(hub.state().pending[pendingKey]).toMatchObject({ replyToken: newest });
+    expect(Object.keys(hub.state().replyTokens!).sort()).toEqual([...before, newest].sort());
+  });
+
+  test("a grant that finds a newer revision leaves every saved token as it is, even one that ran out", async () => {
+    let armed = false;
+    const spent = "d".repeat(64);
+    const pendingKey = `C1:${second}:message`;
+    const hub = rig([said(root, "why?"), said(second, "and this?")], {
+      active: () => {
+        if (armed) {
+          armed = false;
+          const saved = JSON.parse(readFileSync(hub.statePath, "utf8"));
+          saved.pending[pendingKey].trigger.seen = "a newer revision";
+          saved.replyTokens = { ...saved.replyTokens, [spent]: { eventId: "EvOld", team, user: ownerId, expiresAt: 1 } };
+          writeFileSync(hub.statePath, JSON.stringify(saved));
+        }
+        return { team, user: ownerId };
+      },
+    });
+    await hub.admit(mention(root));
+    armed = true;
+
+    await hub.admit(mention(second));
+
+    expect(hub.sent).toEqual([]);
+    expect(Object.keys(hub.state().replyTokens!)).toContain(spent);
+  });
+
+  type Saved = { pending: Record<string, { trigger: { seen: string }; replyToken?: string }>; replyTokens: Record<string, Record<string, unknown>> };
+
+  function onceGranted(statePath: string, change: (saved: Saved) => void): { changed: () => boolean } {
+    const before = readFileSync(statePath, "utf8");
+    let changed = false;
+    let ticks = 0;
+    const look = () => {
+      const now = readFileSync(statePath, "utf8");
+      if (now === before) return void (++ticks < 10_000 && queueMicrotask(look));
+      const saved = JSON.parse(now) as Saved;
+      change(saved);
+      writeFileSync(statePath, JSON.stringify(saved));
+      changed = true;
+    };
+    queueMicrotask(look);
+    return { changed: () => changed };
+  }
+
+  test("drops only its own new token when the owner marks a newer revision just after Hedge granted it, and keeps the newer revision's linked token", async () => {
+    let arm: (() => void) | undefined;
+    let race: { changed: () => boolean } | undefined;
+    const newest = "c".repeat(64);
+    const pendingKey = `C1:${second}:message`;
+    const hub = rig([said(root, "why?"), said(second, "and this?")], { active: () => (arm?.(), (arm = undefined), { team, user: ownerId }) });
+    await hub.admit(mention(root));
+    const before = Object.keys(hub.state().replyTokens!);
+    arm = () => void (race = onceGranted(hub.statePath, (saved) => {
+      saved.pending[pendingKey]!.trigger.seen = "a newer revision";
+      saved.pending[pendingKey]!.replyToken = newest;
+      saved.replyTokens[newest] = { eventId: "EvNew", team, user: ownerId, expiresAt: 1_800_000_000_000 };
+    }));
+
+    await hub.admit(mention(second));
+
+    expect(race?.changed()).toBe(true);
+    expect(hub.sent).toEqual([]);
+    expect(hub.state().pending[pendingKey]).toMatchObject({ replyToken: newest });
+    expect(Object.keys(hub.state().replyTokens!).sort()).toEqual([...before, newest].sort());
+  });
+
+  test("drops its new token and launches nothing when the owner marks a newer revision just after Hedge granted the launch its token", async () => {
+    let arm: (() => void) | undefined;
+    let race: { changed: () => boolean } | undefined;
+    const pendingKey = `C1:${root}:message`;
+    const hub = rig([said(root, "why?")], { active: () => (arm?.(), (arm = undefined), { team, user: ownerId }) });
+    arm = () => void (race = onceGranted(hub.statePath, (saved) => void (saved.pending[pendingKey]!.trigger.seen = "a newer revision")));
+
+    await hub.admit(mention(root));
+
+    expect(race?.changed()).toBe(true);
+    expect(hub.launches).toEqual([]);
+    expect(hub.state().pending[pendingKey]).not.toHaveProperty("replyToken");
+    expect(hub.state().replyTokens ?? {}).toEqual({});
+  });
+
+  test("keeps a token it reused from an earlier try of the same follow-up when the owner marks a newer revision just after Hedge granted it", async () => {
+    let calls = 0;
+    let arm: (() => void) | undefined;
+    let race: { changed: () => boolean } | undefined;
+    const pendingKey = `C1:${second}:message`;
+    const hub = rig([said(root, "why?"), said(second, "and this?")], { sends: [{ failed: "T3 did not answer" }], active: () => (++calls === 3 && arm?.(), { team, user: ownerId }) });
+    await hub.admit(mention(root));
+    await hub.admit(mention(second));
+    const reused = (hub.state().pending[pendingKey] as { replyToken?: string }).replyToken!;
+    arm = () => {
+      const saved = JSON.parse(readFileSync(hub.statePath, "utf8")) as Saved;
+      saved.replyTokens[reused]!.statusKey = "b".repeat(32);
+      writeFileSync(hub.statePath, JSON.stringify(saved));
+      race = onceGranted(hub.statePath, (granted) => void (granted.pending[pendingKey]!.trigger.seen = "a newer revision"));
+    };
+    calls = 0;
+    hub.later(60_000);
+
+    await hub.source.retry();
+
+    expect(race?.changed()).toBe(true);
+    expect(hub.sent).toHaveLength(1);
+    expect(hub.state().pending[pendingKey]).toMatchObject({ replyToken: reused });
+    expect(Object.keys(hub.state().replyTokens!)).toContain(reused);
+  });
+
+  const notYetInT3 = { retry: "Thread thread-1 is still preparing its worktree. Send the message once its worktree is set up." } as const;
+
+  test("a mark whose owner took it away before T3 got its follow-up no longer holds back a newer mark in the same Slack thread, and still waits for its own mark", async () => {
+    const marked: Message = { user: otherId, ts: second, text: "it fails on mobile too", reactions: [{ name: "t3code", users: [ownerId] }] };
+    const hub = rig([said(root, "why?"), marked, said(third, "and this?")], { sends: [notYetInT3] });
+    await hub.admit(mention(root));
+    await hub.admit(reaction(second));
+    marked.reactions = [];
+    await hub.admit(mention(third));
+    const held = hub.sent.length;
+    hub.later(60_000);
+
+    await hub.source.retry();
+
+    expect(held).toBe(1);
+    expect(hub.logged).toContain(`C1:${third}:message: waits for an earlier mark in the same Slack thread`);
+    expect(hub.logged).toContain(`C1:${second}:reaction: the owner's mark is gone, so it waits for the next check of the mark`);
+    expect(hub.sent.map((request) => request.text.includes("and this?"))).toEqual([false, true]);
+    expect(hub.state().pending[`C1:${second}:reaction`]).toMatchObject({ away: true });
+    expect(hub.state().pending[`C1:${second}:reaction`]).not.toHaveProperty("dispatched");
+  });
+
+  test("a mark whose owner took it away after T3 may have got its follow-up still holds back a newer mark in the same Slack thread", async () => {
+    const marked: Message = { user: otherId, ts: second, text: "it fails on mobile too", reactions: [{ name: "t3code", users: [ownerId] }] };
+    const hub = rig([said(root, "why?"), marked, said(third, "and this?")], { sends: [{ failed: "T3 did not answer" }] });
+    await hub.admit(mention(root));
+    await hub.admit(reaction(second));
+    marked.reactions = [];
+    await hub.admit(mention(third));
+    hub.later(60_000);
+
+    await hub.source.retry();
+
+    expect(hub.sent).toHaveLength(1);
+    expect(hub.state().pending[`C1:${second}:reaction`]).toMatchObject({ away: true, dispatched: true });
+    expect(hub.logged.filter((line) => line === `C1:${third}:message: waits for an earlier mark in the same Slack thread`)).toHaveLength(2);
+  });
+
+  test.each([["a count above the names it lists", { count: 2 }], ["no count", {}]])("a mark that Slack lists with %s still holds back a newer mark, and is not taken as away", async (_, counted) => {
+    const marked: Message = { user: otherId, ts: second, text: "it fails on mobile too", reactions: [{ name: "t3code", users: [ownerId] }] };
+    const hub = rig([said(root, "why?"), marked, said(third, "and this?")], { sends: [notYetInT3] });
+    await hub.admit(mention(root));
+    await hub.admit(reaction(second));
+    await hub.admit(mention(third));
+    hub.slack.answering.set("reactions.get", (args) => (args.timestamp === second ? Response.json({ ok: true, type: "message", channel: "C1", message: { type: "message", ...marked, thread_ts: root, reactions: [{ name: "t3code", users: [otherId], ...counted }] } }) : undefined));
+    hub.later(60_000);
+
+    await hub.source.retry();
+
+    expect(hub.sent).toHaveLength(1);
+    expect(hub.logged).toContain(`C1:${second}:reaction: could not check the owner's mark: Slack listed only some of the people who reacted, so it waits for the next check of the mark`);
+    expect(hub.state().pending[`C1:${second}:reaction`]).not.toHaveProperty("away");
+  });
+
+  test("an edited message that Slack lists only some reactions of is taken as edited, and its old revision steps aside", async () => {
+    const marked: Message = { user: otherId, ts: second, text: "it fails on mobile too", reactions: [{ name: "t3code", users: [ownerId] }] };
+    const hub = rig([said(root, "why?"), marked, said(third, "and this?")], { sends: [notYetInT3] });
+    await hub.admit(mention(root));
+    await hub.admit(reaction(second));
+    await hub.admit(mention(third));
+    hub.slack.answering.set("reactions.get", (args) => (args.timestamp === second ? Response.json({ ok: true, type: "message", channel: "C1", message: { type: "message", ...marked, edited: { user: otherId, ts: "1700000200.000100" }, thread_ts: root, reactions: [{ name: "t3code", users: [otherId], count: 2 }] } }) : undefined));
+    hub.later(60_000);
+
+    await hub.source.retry();
+
+    expect(hub.logged).toContain(`C1:${second}:reaction: the message changed after the owner marked it, so it waits for the next check of the mark`);
+    expect(hub.state().pending[`C1:${second}:reaction`]).toMatchObject({ away: true });
+    expect(hub.sent.map((request) => request.text.includes("and this?"))).toEqual([false, true]);
+  });
+
+  test.each([["with event IDs", true], ["without event IDs, as from an older router", false]])("a late Slack read that found the mark gone sets no away on the mark the owner added again meanwhile on the same text, %s", async (_, withIds) => {
+    const marked: Message = { user: otherId, ts: second, text: "it fails on mobile too", reactions: [{ name: "t3code", users: [ownerId] }] };
+    const hub = rig([said(root, "why?"), marked], { sends: [notYetInT3] });
+    const mark = async (event: Record<string, unknown>) => {
+      if (withIds) return hub.admit(event);
+      const admitted = await hub.source.admit(event, async () => true);
+      if (admitted.outcome === "accepted") await admitted.work;
+      return admitted.outcome;
+    };
+    await hub.admit(mention(root));
+    await mark(reaction(second));
+    const reached = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const gone = Response.json({ ok: true, type: "message", channel: "C1", message: { type: "message", ...marked, thread_ts: root, reactions: [] } });
+    hub.slack.answering.set("reactions.get", (args) => {
+      if (args.timestamp !== second) return undefined;
+      hub.slack.answering.delete("reactions.get");
+      reached.resolve();
+      return release.promise.then(() => gone) as unknown as Response;
+    });
+    hub.later(60_000);
+    const retried = hub.source.retry();
+    await reached.promise;
+    const before = hub.state().pending[`C1:${second}:reaction`]!.trigger;
+
+    expect(await mark({ ...reaction(second), event_ts: withIds ? second : "1700000050.000100" })).toBe("duplicate");
+    release.resolve();
+    await retried;
+
+    expect(hub.state().pending[`C1:${second}:reaction`]!.trigger).not.toEqual(before);
+    expect(hub.logged).toContain(`C1:${second}:reaction: the owner's mark is gone, so it waits for the next check of the mark`);
+    expect(hub.state().pending[`C1:${second}:reaction`]).not.toHaveProperty("away");
+  });
+
+  test("an edited message that still holds the owner's reaction is not taken as a removed mark, and its old revision steps aside", async () => {
+    const marked: Message = { user: otherId, ts: second, text: "it fails on mobile too", reactions: [{ name: "t3code", users: [ownerId] }] };
+    const hub = rig([said(root, "why?"), marked, said(third, "and this?")], { sends: [notYetInT3] });
+    await hub.admit(mention(root));
+    await hub.admit(reaction(second));
+    marked.edited = { user: otherId, ts: "1700000200.000100" };
+    await hub.admit(mention(third));
+    hub.later(60_000);
+
+    await hub.source.retry();
+
+    expect(hub.logged).toContain(`C1:${second}:reaction: the message changed after the owner marked it, so it waits for the next check of the mark`);
+    expect(hub.logged).not.toContain(`C1:${second}:reaction: the owner's mark is gone, so it waits for the next check of the mark`);
+    expect(hub.state().pending[`C1:${second}:reaction`]).toMatchObject({ away: true });
+    expect(hub.sent.map((request) => request.text.includes("and this?"))).toEqual([false, true]);
+  });
+
+  test("a reaction the owner adds again clears away as soon as Slack sends it", async () => {
+    const marked: Message = { user: otherId, ts: second, text: "it fails on mobile too", reactions: [{ name: "t3code", users: [ownerId] }] };
+    const hub = rig([said(root, "why?"), marked], { sends: [notYetInT3] });
+    await hub.admit(mention(root));
+    await hub.admit(reaction(second));
+    marked.reactions = [];
+    hub.later(60_000);
+    await hub.source.retry();
+    const away = hub.state().pending[`C1:${second}:reaction`];
+    marked.reactions = [{ name: "t3code", users: [ownerId] }];
+    const sends = hub.sent.length;
+
+    expect(await hub.admit(reaction(second))).toBe("duplicate");
+
+    expect(away).toMatchObject({ away: true });
+    expect(hub.sent).toHaveLength(sends);
+    expect(hub.state().pending[`C1:${second}:reaction`]).not.toHaveProperty("away");
+  });
+
+  test("a returning launch mark whose pre-T3 refusal kept a claim releases that claim and sends into the thread a newer mark started", async () => {
+    const first: Message = { user: otherId, ts: root, text: "first report", reactions: [{ name: "t3code", users: [ownerId] }] };
+    const calls: LaunchRequest[] = [];
+    const released: Array<{ box: string }> = [];
+    const launch: Launch = async (request) => {
+      calls.push(request);
+      if (calls.length === 1) return { failed: "pre-start check failed", claim: { box: "devbox-1" } };
+      return { threadId: "thread-2", url: urlOf("thread-2"), where: "devbox-2" };
+    };
+    launch.release = async (claim) => {
+      released.push(claim);
+    };
+    const hub = rig([first, said(second, "follow up")], { launch });
+    await hub.admit(reaction(root));
+    first.reactions = [];
+    await hub.admit(mention(second));
+    hub.later(60_000);
+    await hub.source.retry();
+    expect(calls).toHaveLength(2);
+    expect(hub.state().threads?.[`${team}:${ownerId}:C1:${root}`]?.threadId).toBe("thread-2");
+
+    first.reactions = [{ name: "t3code", users: [ownerId] }];
+    await hub.admit(reaction(root));
+    hub.later(60_000);
+    await hub.source.retry();
+
+    expect(calls).toHaveLength(2);
+    expect(released).toEqual([{ box: "devbox-1" }]);
+    expect(hub.sent.map((request) => ({ where: request.where, threadId: request.threadId }))).toEqual([{ where: "devbox-2", threadId: "thread-2" }]);
+    expect(hub.state().threads?.[`${team}:${ownerId}:C1:${root}`]?.threadId).toBe("thread-2");
+    expect(hub.state().handled[`C1:${root}:reaction`]).toBeDefined();
+  });
+
+  test("a mark with an unrefused claim still holds back a newer mark even after the owner takes the reaction away", async () => {
+    const first: Message = { user: otherId, ts: root, text: "first report", reactions: [{ name: "t3code", users: [ownerId] }] };
+    const calls: LaunchRequest[] = [];
+    const launch: Launch = async (request) => {
+      calls.push(request);
+      if (calls.length === 1) return { failed: "pre-start check failed", claim: { box: "devbox-1" } };
+      return { threadId: "thread-2", url: urlOf("thread-2"), where: "devbox-2" };
+    };
+    const hub = rig([first, said(second, "follow up")], { launch });
+    await hub.admit(reaction(root));
+    const saved = JSON.parse(readFileSync(hub.statePath, "utf8"));
+    delete saved.pending[`C1:${root}:reaction`].refused;
+    writeFileSync(hub.statePath, JSON.stringify(saved));
+    first.reactions = [];
+    await hub.admit(mention(second));
+    hub.later(60_000);
+
+    await hub.source.retry();
+
+    expect(calls).toHaveLength(1);
+    expect(hub.state().pending[`C1:${root}:reaction`]).toMatchObject({ away: true, claim: { box: "devbox-1" } });
+    expect(hub.logged.filter((line) => line === `C1:${second}:message: waits for an earlier mark in the same Slack thread`)).toHaveLength(2);
+  });
+
+  test("a returning refused launch claim stays attached when the hub cannot send follow-ups to existing threads", async () => {
+    const first: Message = { user: otherId, ts: root, text: "first report", reactions: [{ name: "t3code", users: [ownerId] }] };
+    const calls: LaunchRequest[] = [];
+    const released: Array<{ box: string }> = [];
+    const launch: Launch = async (request) => {
+      calls.push(request);
+      if (calls.length === 1) return { failed: "pre-start check failed", claim: { box: "box-1" } };
+      const id = `thread-${calls.length}`;
+      return { threadId: id, url: urlOf(id), where: request.claim?.box ?? "box-2" };
+    };
+    launch.release = async (claim) => {
+      released.push(claim);
+    };
+    const hub = rig([first, said(second, "follow up")], { launch });
+    delete launch.send;
+    await hub.admit(reaction(root));
+    first.reactions = [];
+    await hub.admit(mention(second));
+    hub.later(60_000);
+    await hub.source.retry();
+    first.reactions = [{ name: "t3code", users: [ownerId] }];
+    await hub.admit(reaction(root));
+    hub.later(60_000);
+
+    await hub.source.retry();
+
+    expect(released).toEqual([]);
+    expect(calls.at(-1)?.claim).toEqual({ box: "box-1" });
+  });
+
+  test("a mark that Slack could not check for a moment still holds back a newer mark in the same Slack thread", async () => {
+    const marked: Message = { user: otherId, ts: second, text: "it fails on mobile too", reactions: [{ name: "t3code", users: [ownerId] }] };
+    const hub = rig([said(root, "why?"), marked, said(third, "and this?")], { sends: [{ failed: "T3 did not answer" }] });
+    await hub.admit(mention(root));
+    await hub.admit(reaction(second));
+    await hub.admit(mention(third));
+    hub.slack.answering.set("reactions.get", (args) => (args.timestamp === second ? Response.json({ ok: false, error: "fatal_error" }) : undefined));
+    hub.later(60_000);
+
+    await hub.source.retry();
+
+    expect(hub.sent).toHaveLength(1);
+    expect(hub.state().pending[`C1:${second}:reaction`]).not.toHaveProperty("away");
+    expect(hub.logged.filter((line) => line === `C1:${third}:message: waits for an earlier mark in the same Slack thread`)).toHaveLength(2);
+  });
+
+  test("a mark that comes back after it was away holds back newer marks again", async () => {
+    const marked: Message = { user: otherId, ts: second, text: "it fails on mobile too", reactions: [{ name: "t3code", users: [ownerId] }] };
+    const hub = rig([said(root, "why?"), marked], { sends: [{ failed: "T3 did not answer" }, { failed: "T3 did not answer" }] });
+    await hub.admit(mention(root));
+    await hub.admit(reaction(second));
+    marked.reactions = [];
+    hub.later(60_000);
+    await hub.source.retry();
+    const away = hub.state().pending[`C1:${second}:reaction`];
+    marked.reactions = [{ name: "t3code", users: [ownerId] }];
+    hub.later(60_000);
+
+    await hub.source.retry();
+
+    expect(away).toMatchObject({ away: true });
+    expect(hub.state().pending[`C1:${second}:reaction`]).not.toHaveProperty("away");
   });
 
   test("saves the title T3 confirmed once the thread's first reply ends", async () => {

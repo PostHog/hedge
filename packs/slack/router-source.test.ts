@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { credentialClaims, fingerprintOf, issueCredential } from "../../slack-router/credential.ts";
 import { reactionAdded } from "../../slack-router/fake-slack.ts";
 import { startTestRouter, TestHub } from "../../slack-router/test-hub.ts";
-import { toBase64Url } from "../../slack-router/wire.ts";
+import { parseHubFrame, toBase64Url } from "../../slack-router/wire.ts";
 import { secretStore } from "../../src/runner/context.ts";
 import { tempDirs } from "../../src/testing/git.ts";
 import { listen, type SlackCommandDeps } from "./lib/command.ts";
@@ -1241,6 +1241,60 @@ describe("the hub's connection to a router that misbehaves", () => {
     await following;
 
     expect(log.lines.filter((line) => !connectedLine(line))).toEqual(["shared Slack app: a mark's check took more than 2 minutes; connecting again"]);
+  });
+
+  test.each([
+    ["an older router, which names neither on ready, refuses both before it sends a frame and keeps the connection", {}, false],
+    ["a router that names both on ready takes both, in the frames the router reads", { agentReactions: true, status: true }, true],
+    ["a router that names only reactions takes no status", { agentReactions: true }, false],
+  ])("reactions and status messages from T3 threads: %s", async (_, flags, takes) => {
+    const writes: Array<Record<string, any>> = [];
+    const router = scripted((frame, send) => {
+      challenge(frame, send);
+      if (frame.type === "proof") [{ type: "ready", claims: true, writes: true, ...flags }, { type: "permissions", permissions: { visibleReplies: true } }].forEach(send);
+      if (frame.type === "write") writes.push(frame), send({ type: "written", requestId: frame.requestId, ok: true });
+    });
+    const link = routerLink();
+    const { deps, stop, log } = await followDeps(router.router, { link });
+    const following = followRouter(deps);
+    await log.until(connected);
+    const statusWrite = { action: "status", statusKey: "a".repeat(32), text: "Found the cause\tin checkout", link: { url: "https://app.t3.codes/threads/env-1/thread-1", label: "Fix checkout" } } as const;
+
+    const reacted = await link.write("Ev1", { action: "agent-react", emoji: "rocket" });
+    const status = await link.write("Ev1", statusWrite);
+    const posted = await link.write("Ev1", { action: "post", text: "hi" });
+    const opened = router.opened();
+    const abilities = link.abilities();
+    stop.abort();
+    await following;
+
+    const tooOld = (what: string) => ({ ok: false as const, code: "unavailable" as const, message: `the router is too old to take ${what}, so Hedge sent nothing; its operator must update it` });
+    const reactions = "agentReactions" in flags;
+    expect([reacted, status, posted, opened]).toEqual([reactions ? { ok: true } : tooOld("reactions from T3 threads"), takes ? { ok: true } : tooOld("status messages"), { ok: true }, 1]);
+    expect(abilities).toEqual({ agentReactions: reactions, status: takes });
+    expect(writes.map(({ requestId, ...rest }) => rest)).toEqual([
+      ...(reactions ? [{ type: "write", id: "Ev1", action: "agent-react", emoji: "rocket" }] : []),
+      ...(takes ? [{ type: "write", id: "Ev1", ...statusWrite }] : []),
+      { type: "write", id: "Ev1", action: "post", text: "hi" },
+    ]);
+    expect(writes.map((frame) => parseHubFrame(JSON.stringify(frame)))).toEqual(writes.map(({ type, requestId, id, ...write }) => ({ type, requestId, id, write })) as never);
+    expect(log.lines.filter((line) => line.includes("connecting again"))).toEqual([]);
+  });
+
+  test("a router that names reactions and status messages on ready, on a connection that agreed no writes, gets neither", async () => {
+    const router = scripted((frame, send) => {
+      challenge(frame, send);
+      if (frame.type === "proof") send({ type: "ready", claims: true, agentReactions: true, status: true });
+    });
+    const link = routerLink();
+    const { deps, stop, log } = await followDeps(router.router, { link });
+    const following = followRouter(deps);
+    await log.until(connected);
+    const abilities = link.abilities();
+    stop.abort();
+    await following;
+
+    expect(abilities).toEqual({ agentReactions: false, status: false });
   });
 
   test.each([

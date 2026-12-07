@@ -339,7 +339,11 @@ async function runPackCommand(name: string, args: string[], options: CliOptions)
     return 2;
   }
   if (name !== "usage") trackCommand(options.home, name, args, command.subcommands ?? [], options.env ?? {}, options.interactive);
-  if (command.on === "hub" && !plan.onHub) return runOnHub(name, args, plan, options);
+  if (command.on === "hub" && !plan.onHub) {
+    const refused = await loadedPack(sources, command.pack)?.code?.commands[name]?.checkArgs?.(args);
+    if (refused) return options.print(refused), 2;
+    return runOnHub(name, args, plan, options);
+  }
   const workflow = command.workflow ? plan.workflows.find((entry) => entry.id === command.workflow) : undefined;
   if (workflow && !workflow.active) throw new Error(`hedge ${name} belongs to the ${workflow.id} workflow, which ${workflow.reason === "turned off" ? `is off. Turn it on with hedge packs --workflows ${workflow.id}=on.` : `is off on this machine: it ${workflow.reason}.`}`);
   const loaded = loadedPack(sources, command.pack);

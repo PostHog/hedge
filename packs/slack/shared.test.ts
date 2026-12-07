@@ -269,7 +269,7 @@ describe("the shared source takes the kind of work from what Slack shows", () =>
     await source.retry();
 
     expect([admitted.outcome, redelivered, marked]).toEqual(["accepted", "rejected", "rejected"]);
-    expect(logged).toContainEqual("C1:200.2:message: the owner's mark is gone, so it waits for the next check of the mark");
+    expect(logged).toContainEqual("C1:200.2:message: the message changed after the owner marked it, so it waits for the next check of the mark");
     expect(launched()).toEqual([]);
   });
 
