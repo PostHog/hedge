@@ -11,8 +11,9 @@ import { shadowSource, sharedSource, type Admission } from "./lib/shared.ts";
 import { slackApi } from "./lib/slack.ts";
 import { handleTrigger, retryPending, syncFollowed, triggerOf, type Capture, type Route, type Share, type TriggerDeps } from "./lib/trigger.ts";
 import { mcpThreads, type OpenSlack, type ReadThread } from "./lib/thread-read.ts";
+import { ToolRefusal } from "../mcp-gateway/lib/route.ts";
 import type { WriteAction } from "../../slack-router/wire.ts";
-import { profileAnswer, startSlackStub, startThreadGateway, threadAnswer, type Message } from "./testing.ts";
+import { failedAnswersNaming, profileAnswer, startSlackStub, startThreadGateway, threadAnswer, type Message } from "./testing.ts";
 
 const temp = tempDirs();
 
@@ -74,8 +75,8 @@ async function rig(thread: Message[], { readThread: reader, auth = ownerId, team
       reading.count += 1;
       reading.waiters.splice(0).forEach((wake) => wake());
       await reading.stalls.shift();
-      if (reading.failing) throw new Error(`slack slack_read_thread: ${reading.failing}`);
-      if (channel !== "C1" || thread[0]?.ts !== threadTs) throw new Error("slack slack_read_thread: thread_not_found");
+      if (reading.failing) throw new ToolRefusal("slack", "slack_read_thread", reading.failing);
+      if (channel !== "C1" || thread[0]?.ts !== threadTs) throw new ToolRefusal("slack", "slack_read_thread", "thread_not_found");
       return { text: threadAnswer(thread) };
     },
   });
@@ -649,20 +650,26 @@ describe("a capture through the shared source", () => {
     expect(latest.captured).toHaveLength(1);
   });
 
-  test("keeps a capture whose mark Slack could not check right before the save, and saves it on the next retry", async () => {
+  test.each([
+    ["ratelimited", () => Response.json({ ok: false, error: "ratelimited" }), 1],
+    ...["message_not_found", "channel_not_found", "bad_timestamp"].flatMap((code) => [
+      ...failedAnswersNaming(code).map(([name, answer]) => [name, answer, 1] as const),
+      [`HTTP 200 with ${code}`, () => Response.json({ ok: false, error: code }), 0] as const,
+    ]),
+  ] as const)("a capture whose mark check right before the save Slack answers with %s saves on the next retry only when Slack did not say the message is gone", async (_, answer, saves) => {
     const { source, slack, captured, later } = await rig(replies());
     const release = slack.stall("chat.getPermalink");
     const admitted = await source.admit(reaction(ownerId, "brain", "1700000000.000100"), granted);
     await slack.until(() => slack.method("chat.getPermalink").length > 0);
-    slack.failing.set("reactions.get", "ratelimited");
+    slack.answering.set("reactions.get", answer);
     release();
     await workOf(admitted);
-    const whileFailing = [...captured];
-    slack.failing.delete("reactions.get");
+    const whileFailing = captured.length;
+    slack.answering.clear();
     later(60_000);
     await source.retry();
 
-    expect([whileFailing, captured]).toEqual([[], ["https://example.slack.com/archives/C1/p1700000000.000100"]]);
+    expect([whileFailing, captured.length]).toEqual([0, saves]);
   });
 
   test("retires a capture whose mark Slack shows gone right before the save, so a fresh mark near the end of its day saves", async () => {
@@ -1003,6 +1010,21 @@ describe("a saved thread the hub follows through the router", () => {
   const recordOf = (statePath: string, ts: string) => Object.entries(JSON.parse(readFileSync(statePath, "utf8")).saved as Record<string, { at: number }>).find(([key]) => key.endsWith(`:${ts}:capture`))!;
   const seedsLike = ([key, record]: [string, { at: number }], ts: string, count: number) => Array.from({ length: count }, (_, at) => [key.replace(ts, markOf(at)), { ...record, at: (1_700_000_091 + at) * 1000 }] as const);
 
+  test("a follow that stops with no saved marks left restores only its last mark, so the reply stays a duplicate and a root mark made between the two saves starts", async () => {
+    const statePath = join(temp.make("state-"), "slack-trigger.json");
+    const { source, admit, later } = await rig(twoMarks(), { statePath });
+    await admit({ ...reaction(ownerId, "brain", "1700000000.000100"), event_ts: "1700000060.000000" });
+    await admit({ ...reaction(ownerId, "brain", "1700000000.000200"), event_ts: "1700000080.000000" });
+    writeFileSync(statePath, JSON.stringify({ ...JSON.parse(readFileSync(statePath, "utf8")), saved: {} }));
+    later(32 * day);
+    await source.sync();
+
+    const reply = await admit({ ...reaction(ownerId, "brain", "1700000000.000200"), event_ts: "1700000080.000000" });
+    const root = await admit({ ...reaction(ownerId, "brain", "1700000000.000100"), event_ts: "1700000070.000000" });
+
+    expect([reply, root]).toEqual(["duplicate", "accepted"]);
+  });
+
   test("after an older engine dropped the saved marks, a stopped follow restores only its last mark, with that mark's time, as the oldest record", async () => {
     const statePath = join(temp.make("state-"), "slack-trigger.json");
     const { source, admit, later } = await rig(twoMarks(), { statePath });
@@ -1140,6 +1162,31 @@ describe("a saved thread the hub follows through the router", () => {
     const outcomes = [await replay(statePath, markOf(1), seedAt(1)), await replay(statePath, markOf(0), seedAt(0))];
 
     expect([newest, ...outcomes]).toEqual(["accepted", "duplicate", "accepted"]);
+  });
+
+  const sse = (text: string) => new Response(`event: message\ndata: ${text}\n\n`, { headers: { "content-type": "text/event-stream" } });
+
+  test.each([
+    ["HTTP 503 with a JSON thread_not_found", () => Response.json({ ok: false, error: "thread_not_found" }, { status: 503 }), 1],
+    ["malformed JSON that names thread_not_found", (id?: number) => sse(`{"jsonrpc":"2.0","id":${id},"result":thread_not_found}`), 1],
+    ["a JSON-RPC internal error that names thread_not_found", (id?: number) => sse(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32603, message: "upstream failed: thread_not_found" } })), 1],
+    ["a tool error thread_not_found", (id?: number) => sse(JSON.stringify({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: "thread_not_found" }], isError: true } })), 0],
+  ])("a followed thread whose read the MCP gateway answers with %s keeps its note following once the gateway recovers only when Slack did not say the thread is gone", async (_, reading, follows) => {
+    const thread = replies();
+    const gateway = startThreadGateway({ "C1:1700000000.000100": thread });
+    stops.push(gateway.stop);
+    const { source, admit, captured, later } = await rig(thread, { readThread: mcpThreads(gateway.open, ownerId) });
+    await admit(reaction(ownerId, "brain", "1700000000.000100"));
+    thread.push({ user: "U0OTHER", ts: "1700000060.000300", text: "fixed" });
+    gateway.person.reading = reading;
+
+    await source.sync();
+    gateway.person.reading = undefined;
+    await source.sync();
+    later(31 * 60_000);
+    await source.sync();
+
+    expect(captured).toHaveLength(1 + follows);
   });
 
   test("a follow the own app saved last is left to it: on reads nothing and takes no new mark on it, and the own app updates it again", async () => {
@@ -1676,6 +1723,93 @@ describe("a retry of shared work", () => {
 
     expect(answers).toEqual([expect.stringContaining('"noRoom":true')]);
     expect(t3.threads).toHaveLength(0);
+  });
+
+  const markedByBoth = (emoji: string): Message[] => [{ user: "U0OTHER", ts: "300.1", text: "why does checkout fail?", reactions: [{ name: emoji, users: [ownerId, "U0THIRD"] }] }];
+  const dropped = { code: 255, stdout: "", stderr: "Connection to box-1 closed by remote host." };
+  const refused = { code: 1, stdout: `${JSON.stringify({ failed: "T3 refused the launch" })}\n`, stderr: "" };
+  const onBox = (box: string, ran: (input?: string) => Promise<{ code: number; stdout: string; stderr: string }>, released: string[], releasing = { code: 0, stdout: "", stderr: "" }) =>
+    launchOnBox("hedge", async (argv, input) => {
+      if (argv.slice(1).join(" ") === "box spawn") return { code: 0, stdout: `${box} env-${box}\n`, stderr: "" };
+      if (argv[2] === "release") return released.push(argv[3]!), releasing;
+      return ran(input);
+    });
+
+  test.each([
+    ["frees", { code: 0, stdout: "", stderr: "" }, []],
+    ["cannot free", { code: 1, stdout: "", stderr: "box-1 is not this hub's\n" }, ["C1:300.1:reaction: could not release box-1: Error: hedge box release box-1: box-1 is not this hub's"]],
+  ])("a mark after the hub pairs with another Slack person starts before the next retry in place of a launch a box refused for the former person, and %s that box", async (_, releasing, logs) => {
+    const statePath = join(temp.make("state-"), "slack-trigger.json");
+    const released: string[] = [];
+    const former = await rig(markedByBoth("t3code"), { statePath });
+    former.source.trigger.launch = onBox("box-1", async () => refused, released, releasing);
+    await former.admit(reaction(ownerId, "t3code", "300.1"));
+    const latest = await rig(markedByBoth("t3code"), { auth: "U0THIRD", statePath });
+    latest.source.trigger.launch = onBox("box-2", (input) => launchOnMachine(latest.t3.home, input), released, releasing);
+
+    const again = await latest.admit(reaction("U0THIRD", "t3code", "300.1"));
+
+    expect([again, latest.t3.threads.length, released]).toEqual(["accepted", 1, ["box-1"]]);
+    expect(latest.logged.filter((line) => line.includes("release"))).toEqual(logs);
+  });
+
+  test.each([
+    ["answers non-zero", (held: PromiseWithResolvers<{ code: number; stdout: string; stderr: string }>) => held.resolve({ code: 1, stdout: "", stderr: "box-1 is not this hub's\n" }), "C1:300.1:reaction: could not release box-1: Error: hedge box release box-1: box-1 is not this hub's"],
+    ["fails", (held: PromiseWithResolvers<{ code: number; stdout: string; stderr: string }>) => held.reject(new Error("the hub stopped")), "C1:300.1:reaction: could not release box-1: Error: the hub stopped"],
+  ])("a mark after the hub pairs with another Slack person, and a later mark, are admitted while the former person's box release still runs, and a release that %s is logged once it ends", async (_, end, logs) => {
+    const statePath = join(temp.make("state-"), "slack-trigger.json");
+    const thread: Message[] = [...markedByBoth("t3code"), { user: "U0OTHER", ts: "300.2", text: "and the cart too", reactions: [{ name: "t3code", users: ["U0THIRD"] }] }];
+    const former = await rig(thread, { statePath });
+    former.source.trigger.launch = onBox("box-1", async () => refused, []);
+    await former.admit(reaction(ownerId, "t3code", "300.1"));
+    const latest = await rig(thread, { auth: "U0THIRD", statePath });
+    const [releasing, released] = [Promise.withResolvers<{ code: number; stdout: string; stderr: string }>(), [] as string[]];
+    latest.source.trigger.launch = launchOnBox("hedge", async (argv, input) => {
+      if (argv.slice(1).join(" ") === "box spawn") return { code: 0, stdout: "box-2 env-box-2\n", stderr: "" };
+      if (argv[2] === "release") return released.push(argv[3]!), releasing.promise;
+      return launchOnMachine(latest.t3.home, input);
+    });
+    const releaseLogs = () => latest.logged.filter((line) => line.includes("release"));
+
+    const first = await latest.source.admit(reaction("U0THIRD", "t3code", "300.1"), granted);
+    const next = await latest.source.admit(reaction("U0THIRD", "t3code", "300.2"), granted);
+    await workOf(next);
+    const whileReleasing = [first.outcome, next.outcome, released, releaseLogs()];
+    end(releasing);
+    await workOf(first);
+
+    expect(whileReleasing).toEqual(["accepted", "accepted", ["box-1"], []]);
+    expect([latest.t3.threads.length, releaseLogs()]).toEqual([2, [logs]]);
+  });
+
+  test("a mark after the hub pairs with another Slack person keeps a former person's box launch that never answered, and its box", async () => {
+    const statePath = join(temp.make("state-"), "slack-trigger.json");
+    const released: string[] = [];
+    const former = await rig(markedByBoth("t3code"), { statePath });
+    former.source.trigger.launch = onBox("box-1", async (input) => (await launchOnMachine(former.t3.home, input), dropped), released);
+    await former.admit(reaction(ownerId, "t3code", "300.1"));
+    const latest = await rig(markedByBoth("t3code"), { auth: "U0THIRD", statePath });
+    latest.source.trigger.launch = onBox("box-2", (input) => launchOnMachine(latest.t3.home, input), released);
+
+    const again = await latest.admit(reaction("U0THIRD", "t3code", "300.1"));
+
+    expect([again, former.t3.threads.length, latest.t3.threads.length, released]).toEqual(["duplicate", 1, 0, []]);
+  });
+
+  test("a mark after the hub pairs with another Slack person keeps a capture the former person's mark is still saving", async () => {
+    const statePath = join(temp.make("state-"), "slack-trigger.json");
+    const [reached, saving] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    const saved = { path: "notes/checkout.md", title: "Checkout", url: "https://github.com/example/notes/blob/main/notes/checkout.md", updated: false };
+    const former = await rig(markedByBoth("brain"), { statePath, capture: async () => (reached.resolve(), await saving.promise, saved) });
+    const admitted = await former.source.admit(reaction(ownerId, "brain", "300.1"), granted);
+    await reached.promise;
+    const latest = await rig(markedByBoth("brain"), { auth: "U0THIRD", statePath });
+
+    const again = await latest.admit(reaction("U0THIRD", "brain", "300.1"));
+    saving.resolve();
+    await workOf(admitted);
+
+    expect([again, latest.captured]).toEqual(["duplicate", []]);
   });
 
   test("a launch T3 refused all day starts again when the owner marks it again", async () => {

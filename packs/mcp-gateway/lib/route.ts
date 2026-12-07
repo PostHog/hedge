@@ -6,6 +6,12 @@ export type RouteReach = { gateway: { url: string; credential: string }; fetch: 
 export type RouteAnswer = { text: string; structured?: unknown };
 export type Route = { call(tool: string, args: Record<string, unknown>): Promise<RouteAnswer>; close(): Promise<void>; session?: string };
 
+export class ToolRefusal extends Error {
+  constructor(readonly route: string, readonly tool: string, readonly said: string) {
+    super(`${route} ${tool}: ${said.slice(0, 300)}`);
+  }
+}
+
 export async function openRoute({ gateway, fetch, signal }: RouteReach, route: string, client: string): Promise<Route> {
   const endpoint = `${gateway.url}/mcphub/mcp/${gatewayGroup}`;
   const base = { authorization: `Bearer ${gateway.credential}`, accept: "application/json, text/event-stream" };
@@ -35,7 +41,7 @@ export async function openRoute({ gateway, fetch, signal }: RouteReach, route: s
       };
       if (body.error) throw new Error(`${route} ${tool}: ${body.error.message}`);
       const text = body.result?.content?.map((part) => part.text ?? "").join("") ?? "";
-      if (body.result?.isError) throw new Error(`${route} ${tool}: ${text.slice(0, 300)}`);
+      if (body.result?.isError) throw new ToolRefusal(route, tool, text);
       return { text, structured: body.result?.structuredContent };
     },
     close,

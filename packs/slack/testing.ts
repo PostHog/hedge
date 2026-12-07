@@ -6,9 +6,17 @@ type Envelope = Record<string, unknown>;
 
 const modeledReads = new Set(["auth.test", "reactions.get", "conversations.replies", "chat.getPermalink", "users.info"]);
 
+export const failedAnswersNaming = (code: string): Array<[string, () => Response]> => [
+  [`HTTP 503 with a JSON ${code}`, () => Response.json({ ok: false, error: code }, { status: 503 })],
+  [`${code} as a one-element array`, () => Response.json({ ok: false, error: [code] })],
+  [`HTTP 200 with ${code} and no ok`, () => Response.json({ error: code })],
+  [`malformed JSON that names ${code}`, () => new Response(`{"ok":false,"error":${code}}`, { headers: { "content-type": "application/json" } })],
+];
+
 export function startSlackStub(thread: Message[], ownerId: string, appTokens?: Set<string>, userToken?: string, team = "T0TEAM") {
   const calls: Array<{ method: string; args: Record<string, string>; token: string | null }> = [];
   const failing = new Map<string, string>();
+  const answering = new Map<string, (args: Record<string, string>) => Response | undefined>();
   const stalled = new Map<string, Promise<void>>();
   const held = new Map<string, Promise<void>>();
   const acked: string[] = [];
@@ -28,6 +36,8 @@ export function startSlackStub(thread: Message[], ownerId: string, appTokens?: S
         const stall = stalled.get(method);
         stalled.delete(method);
         await stall;
+        const answer = answering.get(method)?.(args);
+        if (answer) return answer;
         if (failing.has(method)) return Response.json({ ok: false, error: failing.get(method) });
         if (!request.headers.get("authorization")?.startsWith("Bearer ")) return Response.json({ ok: false, error: "not_authed" });
         if (userToken && method !== "apps.connections.open" && request.headers.get("authorization") !== `Bearer ${userToken}`) return Response.json({ ok: false, error: "invalid_auth" });
@@ -92,6 +102,7 @@ export function startSlackStub(thread: Message[], ownerId: string, appTokens?: S
     calls,
     acked,
     failing,
+    answering,
     stall(name: string) {
       const { promise, resolve } = Promise.withResolvers<void>();
       stalled.set(name, promise);
@@ -206,7 +217,7 @@ const readArgs: Record<string, string> = { channel_id: "string", message_ts: "st
 
 export function startThreadGateway(threads: Record<string, Message[]>, signedIn = "U0OWNER") {
   const key = "gateway-key";
-  const person = { signedIn, answer: undefined as string | undefined, session: true, afterRead: undefined as string | undefined };
+  const person = { signedIn, answer: undefined as string | undefined, session: true, afterRead: undefined as string | undefined, reading: undefined as ((id?: number) => Response) | undefined };
   const tools: Array<[string, string]> = [];
   const reads: Array<Record<string, unknown>> = [];
   const failing = new Map<string, string>();
@@ -238,6 +249,7 @@ export function startThreadGateway(threads: Record<string, Message[]>, signedIn 
       tools.push([name, session]);
       if (name === "slack-slack_read_user_profile" && !Object.keys(args).length) return sse(body.id, { content: [{ type: "text", text: person.answer ?? profileAnswer(person.signedIn) }], isError: false });
       reads.push(args);
+      if (name === "slack-slack_read_thread" && person.reading) return person.reading(body.id);
       if (person.afterRead) person.signedIn = person.afterRead;
       const misfit = Object.entries(args).find(([arg, value]) => readArgs[arg] !== typeOf(value));
       const thread = threads[`${args.channel_id}:${args.message_ts}`];

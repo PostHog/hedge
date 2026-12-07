@@ -15,7 +15,7 @@ import { manifest, serve } from "./lib/slack.ts";
 import { sharedSource } from "./lib/shared.ts";
 import { slackApi } from "./lib/slack.ts";
 import { followMinutes, handleTrigger, retryPending, syncFollowed, takeTurn, triggerOf, type Started, type TriggerDeps } from "./lib/trigger.ts";
-import { startSlackGateway, startSlackStub, type Message } from "./testing.ts";
+import { failedAnswersNaming, startSlackGateway, startSlackStub, type Message } from "./testing.ts";
 import { remoteLauncher } from "../../src/hub/ssh.ts";
 import { main, packEnvironment } from "../../src/cli.ts";
 import { repoRoot } from "../../src/testing/cli.ts";
@@ -584,8 +584,6 @@ describe("saving to the context library", () => {
     ["edited", (message: Record<string, unknown>) => ({ ...message, edited: { user: ownerId, ts: "1794830001.000100" } }), 0, 0],
     ["rewritten", (message: Record<string, unknown>) => ({ ...message, text: "drop the staging database :t3code:" }), 0, 0],
     ["deleted from its thread", () => undefined, 0, 0],
-    ["gone with its whole thread", () => new Error("conversations.replies: thread_not_found"), 0, 0],
-    ["unreadable for a moment, in a body that names thread_not_found", () => new SyntaxError('JSON Parse error: Unexpected identifier "thread_not_found"'), 0, 1],
     ["posted by someone else", (message: Record<string, unknown>) => ({ ...message, user: "U0OTHER" }), 0, 0],
   ])("the owner's message that Slack shows %s once Hedge read its thread starts a thread only when it is unchanged, and a failed read stays a failure", async (_, change, starts, tells) => {
     const message = { user: ownerId, ts: "1794830000.000100", text: "fix the login :t3code:" };
@@ -608,6 +606,49 @@ describe("saving to the context library", () => {
     await handleTrigger({ kind: "message", channel: "C1", ts: "1794830000.000100" }, deps);
 
     expect([launched.length, told.length]).toEqual([starts, tells]);
+  });
+
+  const goneAndFailedAnswers = (code: string) => [
+    ...failedAnswersNaming(code).map(([name, answer]) => [name, answer, 1] as const),
+    [`HTTP 200 with ${code}`, () => Response.json({ ok: false, error: code }), 0] as const,
+  ];
+
+  test.each([...goneAndFailedAnswers("thread_not_found"), ...goneAndFailedAnswers("channel_not_found")])("the recheck of the owner's message answered with %s starts the thread once Slack recovers only when Slack did not say the thread is gone", async (_, answer, starts) => {
+    const message = { user: ownerId, ts: "1794830000.000100", text: "fix the login :t3code:" };
+    const slack = slackStub([message]);
+    const launched: string[] = [];
+    const { deps } = savedThread([], { now: 1_794_830_700_000 });
+    deps.slack = slackApi(userToken, slack.base, async () => {});
+    deps.launch = async (request) => (launched.push(request.title), { threadId: "t1", where: "here" });
+    const exact = (args: Record<string, string>) => args.channel === "C1" && args.ts === message.ts && args.oldest === message.ts && args.latest === message.ts && args.inclusive === "true";
+    const checked = (args: Record<string, string>, failing: boolean) => (!args.inclusive ? undefined : !exact(args) ? Response.json({ ok: false, error: "invalid_arguments" }) : failing ? answer() : undefined);
+    slack.answering.set("conversations.replies", (args) => checked(args, true));
+
+    await handleTrigger({ kind: "message", channel: "C1", ts: message.ts }, deps);
+    const whileFailing = launched.length;
+    slack.answering.set("conversations.replies", (args) => checked(args, false));
+    await retryPending(deps);
+
+    expect([whileFailing, launched.length]).toEqual([0, starts]);
+  });
+
+  test.each([...goneAndFailedAnswers("thread_not_found"), ...goneAndFailedAnswers("channel_not_found")])("a followed thread whose read Slack answers with %s keeps its note following once Slack recovers only when Slack did not say the thread is gone", async (_, answer, follows) => {
+    const thread: Message[] = [{ user: ownerId, ts: "1794830407.564399", text: "A huddle started" }];
+    const slack = slackStub(thread);
+    const clock = { now: 1_794_830_700_000 };
+    const { deps, captures } = savedThread(["none", "none"], clock);
+    deps.slack = slackApi(userToken, slack.base, async () => {});
+    await handleTrigger({ kind: "capture", channel: "C1", ts: "1794830407.564399" }, deps);
+    thread.push({ user: "U0OTHER", ts: "1794830800.000000", text: "moved to Friday" });
+    clock.now = 1_794_830_800_000 + 31 * 60_000;
+    slack.answering.set("conversations.replies", (args) => (args.oldest ? answer() : undefined));
+
+    await syncFollowed(deps);
+    const whileFailing = captures.length;
+    slack.answering.clear();
+    await syncFollowed(deps);
+
+    expect([whileFailing, captures.length]).toEqual([1, 1 + follows]);
   });
 
   async function importedFleetQueue() {
