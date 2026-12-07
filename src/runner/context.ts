@@ -62,7 +62,7 @@ export function secretStore(home: string, pack: string): Secrets {
       const shown = `~/.config/hedge/secrets/${pack}/${name}`;
       let file;
       try {
-        file = await open(path(name), constants.O_RDONLY | constants.O_NOFOLLOW);
+        file = await open(path(name), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
         if (code === "ENOENT") return undefined;

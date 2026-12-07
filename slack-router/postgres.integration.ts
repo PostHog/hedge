@@ -737,6 +737,21 @@ describe("a database that does not answer within 5 seconds", () => {
     expect(await admin`SELECT setting FROM timeouts_seen`).toEqual([{ setting: "5s" }]);
   });
 
+  test("every transaction of the router ends once it stays idle for 10 seconds, so a connection whose client stalls cannot hold a row lock longer, and the setting is not a startup parameter", async () => {
+    const one = await router();
+    await admin.unsafe("CREATE TABLE timeouts_seen (setting TEXT NOT NULL)");
+    await admin.unsafe("CREATE FUNCTION note_timeout() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO timeouts_seen VALUES (TG_TABLE_NAME || ' ' || current_setting('idle_in_transaction_session_timeout')); RETURN NEW; END $$");
+    await admin.unsafe("CREATE TRIGGER note_timeout BEFORE INSERT ON marks FOR EACH ROW EXECUTE FUNCTION note_timeout()");
+    await admin.unsafe("CREATE TRIGGER note_timeout BEFORE INSERT ON user_settings FOR EACH ROW EXECUTE FUNCTION note_timeout()");
+    const store = await openStore(databaseUrl, { now: one.clock.now, after: () => () => undefined, counts: createCounts(one.clock.now, () => undefined) });
+    const generation = await store.issueGeneration(person, one.clock.now());
+    await store.resume(person, generation);
+    await store.claim(person, generation, "Ev1", { channel: "C1", ts: "100.1", threadTs: null });
+    await store.close();
+
+    expect(await admin`SELECT setting FROM timeouts_seen`).toEqual([{ setting: "user_settings 10s" }, { setting: "user_settings 0" }, { setting: "marks 10s" }]);
+  });
+
   test("a reconnect that waits on a locked row closes with 1011 and no terminal frame once 5 seconds pass", async () => {
     const one = await router();
     const { hub, credential } = await connectPairedHub(one, person);

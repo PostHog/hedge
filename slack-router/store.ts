@@ -3,6 +3,7 @@ import type { Counts } from "./counts.ts";
 import type { Person } from "./routes.ts";
 
 export const storeDeadlineMs = 5_000;
+export const storeIdleInTransactionMs = 10_000;
 export const markLifetimeMs = 25 * 60 * 60_000;
 export const unmarkedLifetimeMs = 30 * 24 * 60 * 60_000;
 export const unmarkedWriteMs = 500;
@@ -98,6 +99,12 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
     throw unanswered();
   });
 
+  const begin = <T>(work: (tx: TransactionSQL) => Promise<T>) =>
+    sql.begin(async (tx) => {
+      if (isPostgres) await tx`SELECT set_config('idle_in_transaction_session_timeout', ${`${storeIdleInTransactionMs}ms`}, true)`;
+      return work(tx);
+    });
+
   let sweeping = false;
   const failOpen = <T>(work: Promise<T>, fallback: T) =>
     work.catch(() => {
@@ -144,7 +151,7 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
       return row && choiceOf(row);
     },
     issueGeneration: ({ team, user }: Person, candidate: number) =>
-      sql.begin(async (tx) => {
+      begin(async (tx) => {
         const [row] = await tx<{ issued_generation: unknown }[]>`
         INSERT INTO user_settings (team, user_id, issued_generation, updated_at)
         VALUES (${team}, ${user}, CAST(${candidate} AS BIGINT), CAST(${now()} AS BIGINT))
@@ -168,7 +175,7 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
         return generation;
       }),
     async claim({ team, user }: Person, generation: number, id: string, place: MarkPlace | undefined): Promise<Claim> {
-      const { claim, first } = await sql.begin(async (tx) => {
+      const { claim, first } = await begin(async (tx) => {
         const inserted = place
           ? await tx<{ id: string }[]>`
               INSERT INTO marks (id, team, user_id, channel, ts, thread_ts, generation, claimed_at, expires_at)
