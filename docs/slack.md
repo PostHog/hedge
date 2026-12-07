@@ -482,18 +482,18 @@ When visible replies are on as the trigger starts the thread, the trigger
 gives the thread a reply token and puts it in the thread's prompt, with the
 command and the time the token ends. The token works for that mark only, and
 ends 25 hours after your mark, as the mark does in the router. A thread that a
-capture, your own app, or a box started gets no token. A retry of the same
-start keeps its token. The trigger keeps the tokens in
-`~/.local/state/hedge/slack/slack-trigger.json` and drops each one once it
-ends, and every token of another Slack person, such as after you pair the hub
-again.
+capture, your own app, or a box started gets no token. A thread gets no token
+either when the trigger could not open its reply socket; the hub log says
+why. A retry of the same start keeps its token. The trigger keeps the tokens
+in `~/.local/state/hedge/slack/slack-trigger.json` and drops each one once it
+ends, and every token of another Slack person.
 
-The thread pipes its reply on standard input, never as an argument:
+The thread writes its reply to a file with its file tool, not with the shell,
+and sends the file on standard input. The reply never goes in an argument or
+a heredoc:
 
 ```sh
-hedge slack-reply --token <token> <<'REPLY'
-The text of the reply
-REPLY
+hedge slack-reply --token <token> < reply.md
 ```
 
 On a node of `slack.nodes`, the command runs on the hub over SSH. On the hub,
@@ -501,11 +501,13 @@ it sends the reply to the trigger through the socket
 `~/.local/state/hedge/slack/reply.sock`, which only you can open. The
 command and the trigger refuse a reply that is empty, holds control
 characters, holds more than 16 KiB, is longer than 3,000 characters once
-Slack's `&`, `<` and `>` are escaped, or looks like it holds a secret. Right
-before the post, the trigger checks the token, its owner and its end, and
-that visible replies are still on for you. The router checks again before it
-posts.
+Slack's `&`, `<` and `>` are escaped, holds a reply token, or looks like it
+holds a secret. Right before the post, the trigger checks the token, its
+owner and its end, that the hub was not paired again since, and that visible
+replies are still on for you. The router checks again before it posts.
 
-Hedge tries each post once. When the command prints `outcome unknown — check
-the Slack thread before posting again`, Slack may show the reply: read the
-thread before you post again.
+Hedge tries each post once. The reply is posted only when the command prints
+`Posted the reply in the Slack thread.`, and it is not posted when the command
+prints a line that starts with `Hedge did not post the reply`. After any other
+answer, such as `outcome unknown` or an SSH error from a node, Slack may show
+the reply: read the thread before you post again.

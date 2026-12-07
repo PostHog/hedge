@@ -81,7 +81,8 @@ export async function sharedLink(deps: SharedLinkDeps) {
     return () => (started ??= start().catch((error) => ((started = undefined), Promise.reject(error))));
   };
   const shadow = once(() => shadowSource({ botId, owner: trigger.owner, slack, log, now: trigger.now, statePath: join(deps.stateDir, "slack-shadow.json"), captures: false }));
-  const live = sharedSource({ ...trigger, slack, router: { write: link.write, readThread: mcpThreads(deps.slackMcp, pairing.user), visibleReplies: link.visibleReplies }, paired: { team: pairing.team, user: pairing.user, botId } });
+  let serving = false;
+  const live = sharedSource({ ...trigger, slack, router: { write: link.write, readThread: mcpThreads(deps.slackMcp, pairing.user), visibleReplies: () => serving && link.visibleReplies() }, paired: { team: pairing.team, user: pairing.user, botId } });
   const admit = async (event: Record<string, unknown>, signal: AbortSignal, claim: () => Promise<boolean>, eventId: string) => {
     if (mode === "shadow") return void (await (await shadow()).admit(event, signal));
     const admitted = await live.admit(event, claim, eventId);
@@ -96,12 +97,13 @@ export async function sharedLink(deps: SharedLinkDeps) {
   if (!readsOnly) log("slack.sharedSource is shadow, but Hedge did not check that the saved pairing's Slack token only reads, so this hub retries no work the shared Slack app handed it: remove the shared app from your Slack apps, then run hedge slack-trigger pair on this hub");
   const credential = await renewedCredential(deps.secrets, pairing);
   const replies = mode === "on" && !deps.stop.aborted
-    ? await serveReplies({ home: deps.home, stateDir: deps.stateDir, statePath: trigger.statePath, paired: { team: pairing.team, user: pairing.user }, link, now: trigger.now, log }).catch((error: Error) => void log(`shared Slack app: T3 threads cannot reply in Slack: ${error.message}`))
+    ? await serveReplies({ home: deps.home, stateDir: deps.stateDir, statePath: trigger.statePath, paired: { team: pairing.team, user: pairing.user }, stillPaired: async () => !(await changed()), link, now: trigger.now, log }).catch((error: Error) => void log(`shared Slack app: T3 threads cannot reply in Slack: ${error.message}`))
     : undefined;
+  serving = replies !== undefined;
   const done = followRouter({ pairing: { ...pairing, credential }, admit, claims: mode === "on", ...(mode === "on" ? { link } : {}), renew, log, now: trigger.now, every: deps.every, sleep: deps.sleep ?? Bun.sleep, stop: deps.stop })
     .then(() => {})
     .catch((error: Error) => log(`shared Slack app: stopped: ${error.message}`))
-    .finally(() => replies?.stop());
+    .finally(() => ((serving = false), replies?.stop()));
   return {
     changed,
     minute(count: number) {

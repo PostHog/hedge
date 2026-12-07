@@ -62,7 +62,7 @@ export function routerLink() {
       return tell;
     },
     closed() {
-      [send, takesWrites, visibleReplies] = [undefined, false, false];
+      [send, takesWrites] = [undefined, false];
       for (const requestId of [...waiting.keys()]) settle(requestId, unknownOutcome);
     },
     answered: (requestId: string, written: Written) => settle(requestId, written),

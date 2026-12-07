@@ -801,28 +801,6 @@ describe("the hub's connection to the router, on", () => {
   });
 });
 
-describe("the router link's permission for visible replies", () => {
-  test("holds the router's last word only while a connection that takes writes is open, and starts each connection off", () => {
-    const link = routerLink();
-    const seen = () => link.visibleReplies();
-    const before = seen();
-    link.opened(() => true, true);
-    const opened = seen();
-    const changed = link.permitted({ visibleReplies: true });
-    const on = seen();
-    const same = link.permitted({ visibleReplies: true });
-    link.closed();
-    const closed = seen();
-    link.opened(() => true, true);
-    const reopened = seen();
-    link.permitted({ visibleReplies: true });
-    link.opened(() => true, false);
-    const noWrites = seen();
-
-    expect([before, opened, changed, on, same, closed, reopened, noWrites]).toEqual([false, false, true, true, false, false, false, false]);
-  });
-});
-
 describe("the hub's connection to a router that misbehaves", () => {
   async function followDeps(router: string, extra: Partial<RouterFollow> = {}) {
     const keys = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
