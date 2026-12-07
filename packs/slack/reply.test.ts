@@ -7,7 +7,7 @@ import { startTestRouter } from "../../slack-router/test-hub.ts";
 import type { Written } from "../../slack-router/wire.ts";
 import { secretStore } from "../../src/runner/context.ts";
 import { tempDirs } from "../../src/testing/git.ts";
-import { launcher, listen, type SlackCommandDeps } from "./lib/command.ts";
+import { listen, type SlackCommandDeps } from "./lib/command.ts";
 import type { Failed, Launch } from "./lib/launch.ts";
 import { replySocketPath, unknownOutcome, type ReplyToken, type ReplyTokens, type SecretScan } from "./lib/reply.ts";
 import { slackReply, type ReplyCommandDeps } from "./lib/reply-command.ts";
@@ -117,13 +117,6 @@ describe("a reply token for a T3 thread", () => {
     if (admitted.outcome === "accepted") await admitted.work;
 
     expect(rig.seen.map((one) => one.prompt.includes("slack-reply"))).toEqual([false]);
-  });
-
-  test("only launchers whose threads reach the hub can reply: the hub and slack.nodes, never a box", () => {
-    const deps = (settings: Record<string, unknown>) => ({ env: { HEDGE_SETTINGS: JSON.stringify(settings), HEDGE_ENGINE_DIR: "/opt/hedge" }, home: temp.make("home-"), stateDir: temp.make("state-"), threads: {}, freeBytes: () => 1e12 }) as unknown as SlackCommandDeps;
-    const run = async () => ({ code: 0, stdout: "", stderr: "" });
-
-    expect([launcher(deps({}), run).canReply, launcher(deps({ "slack.nodes": "devbox-1" }), run).canReply, launcher(deps({ "hub.boxTemplate": "box" }), run).canReply]).toEqual([true, true, undefined]);
   });
 
   test("a retry of the same mark reuses its token", async () => {
@@ -491,7 +484,7 @@ describe("a reply from a T3 thread through the real router", () => {
   const person = { team: "T0000000001", user: "U0000000001" };
   const ready = (lines: string[]) => lines.some((line) => line.includes("connected to the shared Slack app")) && lines.some((line) => line.endsWith(" connected"));
 
-  async function hub() {
+  async function hub(settings: Record<string, unknown> = {}) {
     const router = await startTestRouter({ start: Date.now(), allowVisibleReplies: true });
     stops.push(router.stop);
     const slack = startSlackStub([{ user: person.user, ts: "100.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [person.user] }] }], person.user, undefined, undefined, person.team);
@@ -506,10 +499,16 @@ describe("a reply from a T3 thread through the real router", () => {
     const stop = new AbortController();
     const stateDir = join(home, ".local/state/hedge/slack");
     const deps: SlackCommandDeps & { sharedSource: unknown } = {
-      env: { HEDGE_SETTINGS: JSON.stringify({ "slack.userId": person.user, "slack.sharedBotId": "U0000000BOT", "slack.router": router.router.url.href, "base.startFloorGigabytes": 0 }), HEDGE_ENGINE_DIR: "/opt/hedge" },
+      env: { HEDGE_SETTINGS: JSON.stringify({ "slack.userId": person.user, "slack.sharedBotId": "U0000000BOT", "slack.router": router.router.url.href, "base.startFloorGigabytes": 0, ...settings }), HEDGE_ENGINE_DIR: "/opt/hedge" },
       home, freeBytes: () => 1e12, slackUserId: () => person.user, slackEmoji: () => "t3code", secrets: secretStore(home, "slack"), stateDir,
       threads: { start: async (request) => (prompts.push(request.prompt), { id: "thread-1" }), send: async () => true, title: async () => "Checkout breaks" },
-      run: async (argv) => (argv.join(" ") === "git config --get user.name" ? { code: 0, stdout: "Nora Example\n", stderr: "" } : { code: 1, stdout: "", stderr: "no program runs" }),
+      run: async (argv, request) => {
+        if (argv.join(" ") === "git config --get user.name") return { code: 0, stdout: "Nora Example\n", stderr: "" };
+        if (argv.includes("spawn")) return { code: 0, stdout: "box-1 env-1\n", stderr: "" };
+        if (argv.some((arg) => arg.includes("launch"))) return prompts.push(JSON.parse(request ?? "{}").prompt), { code: 0, stdout: `${JSON.stringify({ threadId: "thread-1" })}\n`, stderr: "" };
+        if (argv.some((arg) => arg.includes("title"))) return { code: 0, stdout: `${JSON.stringify({ title: "Checkout breaks" })}\n`, stderr: "" };
+        return { code: 1, stdout: "", stderr: "no program runs" };
+      },
       print: (line) => (lines.push(line), waiters.splice(0).forEach((wake) => wake())), readStdin: async () => "", every: () => () => {}, sleep: async () => {}, onHub: true, now: router.clock.now, slackBase: slack.base, stop: stop.signal, sharedSource: "on",
     };
     const running = listen(deps);
@@ -564,6 +563,20 @@ describe("a reply from a T3 thread through the real router", () => {
     await rig.stop();
     expect(existsSync(replySocketPath(rig.stateDir))).toBe(false);
     expect(rig.lines.join("\n")).not.toContain(token);
+  });
+
+  test.each([
+    ["on a node of slack.nodes", { "slack.nodes": "devbox-1" }, true],
+    ["on a box", { "hub.boxTemplate": "box" }, false],
+  ])("a thread started %s while visible replies are on gets a token only when it can reach the hub", async (_, settings, replies) => {
+    const rig = await hub(settings);
+    expect((await rig.router.slack.interact(homeClick(person.team, person.user, "on", "1700000001.000001"))).status).toBe(200);
+    await rig.until((lines) => lines.some((line) => line.endsWith("replies from T3 threads in Slack are on")));
+    await rig.router.slack.send(reaction(String(rig.router.clock.now() / 1000)));
+    await rig.until((lines) => lines.some((line) => line.includes(": started thread-1")));
+
+    expect(rig.prompts.map((prompt) => !!tokenIn(prompt))).toEqual([replies]);
+    expect(Object.keys(replyTokensOf(join(rig.stateDir, "slack-trigger.json"))).length).toBe(replies ? 1 : 0);
   });
 
   test("a thread started while visible replies are off gets no token and no reply section", async () => {
