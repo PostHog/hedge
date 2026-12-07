@@ -499,7 +499,7 @@ async function shareSaved(channel: string, threadTs: string, saved: Captured, de
       const entry = state.followed[key];
       if (entry) entry.shared = [...before, ...shared.sent.map(({ host, id, title, message }) => ({ host, id, title, message }))];
     });
-    deps.log(`${key}: sent the note to ${shared.sent.length} threads${shared.failed.length ? `, ${shared.failed.length} sends failed: ${shared.failed.map(({ route }) => `${route.host}/${route.id}`).join(", ")}; T3's server trace has each reason` : ""}`);
+    deps.log(`${key}: sent the note to ${shared.sent.length} threads${shared.failed.length ? `, ${shared.failed.length} sends failed: ${shared.failed.map(({ route }) => oneLine(route.id)).join(", ")}; T3's server trace has each reason` : ""}`);
     return shareLine(shared);
   } catch (error) {
     deps.log(`${key}: sending the note failed: ${(error as Error).message}`);
