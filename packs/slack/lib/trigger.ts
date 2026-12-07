@@ -499,7 +499,7 @@ async function shareSaved(channel: string, threadTs: string, saved: Captured, de
       const entry = state.followed[key];
       if (entry) entry.shared = [...before, ...shared.sent.map(({ host, id, title, message }) => ({ host, id, title, message }))];
     });
-    deps.log(`${key}: sent the note to ${shared.sent.length} threads${shared.failed.length ? `, ${shared.failed.length} sends failed` : ""}`);
+    deps.log(`${key}: sent the note to ${shared.sent.length} threads${shared.failed.length ? `, ${shared.failed.length} sends failed: ${shared.failed.map(({ route }) => `${route.host}/${route.id}`).join(", ")}; T3's server trace has each reason` : ""}`);
     return shareLine(shared);
   } catch (error) {
     deps.log(`${key}: sending the note failed: ${(error as Error).message}`);
@@ -509,10 +509,13 @@ async function shareSaved(channel: string, threadTs: string, saved: Captured, de
 
 function shareLine(shared: Shared): Parts {
   const names = shared.sent.flatMap((route, at): Parts => [...(at ? [{ text: ", " }] : []), route.link ? { url: route.link, label: route.title } : { text: `${route.title} (${route.host})` }]);
-  const failed: Parts = shared.failed.length ? [{ text: ` Sending to ${shared.failed.map((item) => item.route.title).join(", ")} failed.` }] : [];
   const count = shared.sent.length;
-  return [...(count ? [{ text: `Sent the context to ${count} open ${count === 1 ? "thread" : "threads"}: ` }, ...names, { text: "." }] : [{ text: "No open thread needed it." }]), ...failed];
+  const sent: Parts = count ? [{ text: `Sent the context to ${count} open ${count === 1 ? "thread" : "threads"}: ` }, ...names, { text: "." }] : [];
+  if (!shared.failed.length) return count ? sent : [{ text: "No open thread needed it." }];
+  return [...sent, { text: `${count ? " " : ""}Sending to ${shared.failed.map((item) => oneLine(item.route.title)).join(", ")} failed.` }];
 }
+
+const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
 type Material = { permalink: string; material: string; canvases: string[]; latestTs: string; hash?: string };
 

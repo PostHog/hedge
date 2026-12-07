@@ -358,13 +358,13 @@ describe("saving to the context library", () => {
   const handlers = JSON.stringify({ "slack-capture": captureScript });
   const captured = { path: "notes/sprint-planning-2026-11-11.md", title: "Sprint <planning>", url: "https://notes.example.com/blob/main/notes/sprint-planning-2026-11-11.md", updated: false, text: "# Sprint planning" };
 
-  async function listening(answer: (input: string) => { code: number; stdout: string }, extra: Partial<SlackCommandDeps> = {}) {
+  async function listening(answer: (input: string) => { code: number; stdout: string }, extra: Partial<SlackCommandDeps> = {}, shared: unknown = nobodyNeedsIt) {
     const slack = slackStub(thread);
     const home = await homeWithTokens();
     const stop = new AbortController();
     const ran = processes((argv, input) => {
       if (argv.at(-1) !== captureScript) return undefined;
-      return "note" in JSON.parse(input ?? "{}") ? { code: 0, stdout: `${JSON.stringify(nobodyNeedsIt)}\n` } : answer(input ?? "");
+      return "note" in JSON.parse(input ?? "{}") ? { code: 0, stdout: `${JSON.stringify(shared)}\n` } : answer(input ?? "");
     });
     const deps = commandDeps(home, { env: { HEDGE_SETTINGS: settings(), HEDGE_HANDLERS: handlers }, slackBase: slack.base, stop: stop.signal, run: ran.run, ...extra });
     const running = listen(deps);
@@ -394,6 +394,37 @@ describe("saving to the context library", () => {
     const told = slack.method("chat.postEphemeral")[0]!.args;
     expect(told).toMatchObject({ channel: "C1", user: ownerId, thread_ts: "200.1" });
     expect(told.text).toBe(`:brain: Added <${captured.url}|Sprint &lt;planning&gt;> in your context library (\`${captured.path}\`). It updates as the thread gets replies.\nNo open thread needed it.`);
+  });
+
+  async function brainWithShared(shared: unknown) {
+    const { slack, deps, end } = await listening(() => ({ code: 0, stdout: `${JSON.stringify(captured)}\n` }), {}, shared);
+    slack.send({ type: "reaction_added", user: ownerId, reaction: "brain", item: { type: "message", channel: "C1", ts: "200.2" } });
+    await slack.until(() => slack.method("chat.postEphemeral").length === 1);
+    await end();
+    const reply = slack.method("chat.postEphemeral")[0]!;
+    expect([reply.token, reply.args.channel, reply.args.user, reply.args.thread_ts]).toEqual([`Bearer ${userToken}`, "C1", ownerId, "200.1"]);
+    return { told: reply.args.text, printed: deps.printed.join("\n"), logged: deps.printed.filter((line) => line.includes("sent the note")).map((line) => line.replace(/^\S+ /, "")) };
+  }
+  const added = `:brain: Added <${captured.url}|Sprint &lt;planning&gt;> in your context library (\`${captured.path}\`). It updates as the thread gets replies.\n`;
+
+  test("sends that fail log each failed thread's host and id, never its title or T3's error text, and the owner's answer names the failed threads without claiming no thread needed the note", async () => {
+    const route = (id: string, title: string) => ({ host: "box-2", id, title, message: "m" });
+    const secret = "secret-value";
+    const { told, logged, printed } = await brainWithShared({ sent: [], failed: [
+      { route: route("t1", "Email:\nconductor"), error: `Thread "t1" runs in full-access/default, above this caller's ${secret}/default limit.` },
+      { route: route("t2", "Review lane"), error: `Authorization: Bearer ${secret}` },
+    ] });
+    expect(told).toBe(`${added}Sending to Email: conductor, Review lane failed.`);
+    expect(logged).toEqual(["C1:200.1: sent the note to 0 threads, 2 sends failed: box-2/t1, box-2/t2; T3's server trace has each reason"]);
+    expect([printed.includes(secret), printed.includes("conductor"), printed.includes("Review lane")]).toEqual([false, false, false]);
+  });
+
+  test("when some sends land and one fails, the owner's answer names both in one line", async () => {
+    const { told } = await brainWithShared({
+      sent: [{ host: "box-2", id: "t1", title: "Email: conductor", message: "m", link: "https://app.t3.codes/threads/env-2/t1" }],
+      failed: [{ route: { host: "box-3", id: "t2", title: "Review lane", message: "m" }, error: "thread t2 is gone or archived" }],
+    });
+    expect(told).toBe(`${added}Sent the context to 1 open thread: <https://app.t3.codes/threads/env-2/t1|Email: conductor>. Sending to Review lane failed.`);
   });
 
   async function brainWith(profile: { packs: string[]; workflows?: Record<string, boolean> }) {
