@@ -9,13 +9,13 @@ import {
 } from "../pack/approval-ledger.ts";
 import { sourceName } from "../pack/manifest.ts";
 import { auditSource, escapeUntrustedText, formatUntrustedAuditReport, showUntrusted, showUntrustedLines, type AuditFinding, type AuditOptions } from "../pack/source-audit.ts";
-import { pinnedTeamBranch, trustClassOf, type ExemptSources } from "../pack/source-gate.ts";
+import { effectiveTrustClass, type ExemptSources } from "../pack/source-gate.ts";
 import {
   approvalQuestion, approveOption, auditRequest, cancelOption, longestQuestion, readInspection, saveInspection, skillFolders, treeDigest, type Inspected, type Inspection,
 } from "../pack/source-inspection.ts";
 import { inspectStaticSource, isFullCommitSha, isSkillName, readNoFollow, repoHash, requiredSkillNames, validateRemoteRepo, validateSourceDirectory, type CapabilityCard, type SourceFile } from "../pack/source-policy.ts";
 import { diffSourceFiles, materializeVerifiedSource, quarantinedFetch, verifiedManifestPath, verifiedSourceDir, verifyMaterializedSource } from "../pack/source-stage.ts";
-import { commitOnBranch, sourceCache } from "../pack/sources.ts";
+import { sourceCache } from "../pack/sources.ts";
 import type { Plan, ProfileFile, SourceRef } from "../pack/types.ts";
 import { saveAnswers } from "../profile/profile.ts";
 import { readLedger, referencedThirdParty } from "../reconciler/ledger.ts";
@@ -306,7 +306,8 @@ async function verifiedFiles(ctx: SourceContext, repoKey: string, commitSha: str
 async function thirdPartySource(ctx: SourceContext, name: string) {
   const ref = (await readProfileSources(ctx)).find((source) => source.name === name);
   if (!ref) throw new UsageError(`your profile has no source ${name}`);
-  if (trustClassOf(ref, ctx.exempt) !== "third-party") throw new UsageError(`${name} is one of your ${trustClassOf(ref, ctx.exempt)} sources, and hedge source handles third-party sources only`);
+  const trustClass = await effectiveTrustClass(ref, ctx.exempt, sourceCache(ctx.home));
+  if (trustClass !== "third-party") throw new UsageError(`${name} is one of your ${trustClass} sources, and hedge source handles third-party sources only`);
   return ref;
 }
 
@@ -647,9 +648,7 @@ async function list(args: string[], ctx: SourceContext) {
   if (flags.positional.length) throw new UsageError("hedge source list takes no source");
   const known = await knownLedger(ctx.home, ledgerOf(ctx)).then((ledger) => ({ ledger }), (error: Error) => ({ error: error.message }));
   const rows = await Promise.all((await readProfileSources(ctx)).map(async (ref) => {
-    const branch = pinnedTeamBranch(ref, ctx.exempt);
-    const onBranch = branch && (await commitOnBranch(ref, branch, sourceCache(ctx.home), false)).state === "on";
-    const trustClass = onBranch ? "team" : trustClassOf(ref, ctx.exempt);
+    const trustClass = await effectiveTrustClass(ref, ctx.exempt, sourceCache(ctx.home));
     const repoKey = repoKeyOf(ref);
     const shown = { name: ref.name, trustClass, repoKey: withoutCredentials(repoKey), ref: ref.ref };
     if (trustClass !== "third-party") return { ...shown, status: "exempt" };

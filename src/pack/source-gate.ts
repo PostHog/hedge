@@ -28,7 +28,7 @@ export function trustClassOf(ref: SourceRef, exempt: ExemptSources): Exclude<Tru
   return "third-party";
 }
 
-export function pinnedTeamBranch(ref: SourceRef, exempt: ExemptSources): string | undefined {
+function pinnedTeamBranch(ref: SourceRef, exempt: ExemptSources): string | undefined {
   if (!fetchedAsNamed(ref.repo) || !isFullCommitSha(ref.ref)) return undefined;
   const team = exempt.teams.find((known) => sameRepo(known.repo, ref.repo) && !isFullCommitSha(known.ref));
   return team && branchOf(team.ref);
@@ -41,6 +41,12 @@ export async function gatedSource(ref: SourceRef, cacheRoot: string, gate: Sourc
   return { ...source, error: source.gated ? error.replace(/\s*[\r\n\u2028\u2029]+\s*/g, " ") : error };
 }
 
+export async function effectiveTrustClass(ref: SourceRef, exempt: ExemptSources, cacheRoot: string): Promise<Exclude<TrustClass, "engine">> {
+  const trustClass = trustClassOf(ref, exempt);
+  const branch = trustClass === "third-party" ? pinnedTeamBranch(ref, exempt) : undefined;
+  return branch && (await commitOnBranch(ref, branch, cacheRoot, false)).state === "on" ? "team" : trustClass;
+}
+
 async function sourceOf(ref: SourceRef, cacheRoot: string, gate: SourceGate): Promise<FetchedSource> {
   const trustClass = trustClassOf(ref, gate.exempt);
   if (trustClass !== "third-party") return exempt(ref, trustClass, cacheRoot, gate);
@@ -50,7 +56,8 @@ async function sourceOf(ref: SourceRef, cacheRoot: string, gate: SourceGate): Pr
   if (onBranch.state === "on") return exempt(ref, "team", cacheRoot, gate);
   const held = await thirdParty(ref, cacheRoot, gate);
   if (!("error" in held)) return held;
-  return onBranch.state === "unknown" ? { ref, error: `Hedge loads none of ${ref.name}: ${onBranch.say}` } : { ...held, error: `${held.error}. It is no team source at this commit: ${onBranch.say}` };
+  if (onBranch.state === "unknown" && !gate.fetch) return { ref, error: `Hedge loads none of ${ref.name}: ${onBranch.say}` };
+  return { ...held, error: `${held.error}. Hedge counts it as no team source: ${onBranch.say}` };
 }
 
 async function exempt(ref: SourceRef, trustClass: Exclude<TrustClass, "third-party" | "engine">, cacheRoot: string, gate: SourceGate): Promise<FetchedSource> {

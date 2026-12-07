@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { git, isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
 import { serveSource } from "../testing/served-source.ts";
 import { appendApproval, appendRevoke, approvalLedgerPath, hubMirrorPath, type ApprovalInput, type LedgerOptions } from "./approval-ledger.ts";
-import { gatedSource, pinnedTeamBranch, trustClassOf, vouchFor, type ExemptSources, type SourceGate } from "./source-gate.ts";
+import { gatedSource, trustClassOf, vouchFor, type ExemptSources, type SourceGate } from "./source-gate.ts";
 import { normalizeRepoKey } from "./source-policy.ts";
 import { verifiedSourceDir } from "./source-stage.ts";
 import { sourceCache } from "./sources.ts";
@@ -264,15 +264,6 @@ describe("a team source pinned to a commit", () => {
     return { served, gate, commit, pinned, cache: sourceCache(home), first: git(served.work, "rev-parse", "HEAD") };
   }
 
-  test("names the team's branch only for a full commit SHA of a team repository", () => {
-    expect(pinnedTeamBranch({ name: "posthog", repo: "example/tools", ref: "a".repeat(40) }, teams)).toBe("main");
-    expect(pinnedTeamBranch({ name: "posthog", repo: "example/tools", ref: "a".repeat(12) }, teams)).toBeUndefined();
-    expect(pinnedTeamBranch({ name: "posthog", repo: "example/tools", ref: "main" }, teams)).toBeUndefined();
-    expect(pinnedTeamBranch({ name: "posthog", repo: "someone/tools", ref: "a".repeat(40) }, teams)).toBeUndefined();
-    expect(pinnedTeamBranch({ name: "posthog", repo: "github:example/tools", ref: "a".repeat(40) }, teams)).toBeUndefined();
-    expect(trustClassOf({ name: "posthog", repo: "example/tools", ref: "a".repeat(40) }, teams)).toBe("third-party");
-  });
-
   test("loads as a team source when its commit is on the team's branch, also an older commit and offline", async () => {
     const { served, gate, commit, pinned, cache, first } = team();
     commit("second", "refs/heads/main");
@@ -296,7 +287,6 @@ describe("a team source pinned to a commit", () => {
     const outside = commit("outside", target);
     const held = await gatedSource(pinned(outside), cache, gate);
     expect(held).toMatchObject({ gated: { repoKey: "github:example/tools" }, error: expect.stringMatching(new RegExp(`nobody approved .* ${outside.slice(0, 12)} is not on main of`)) });
-    expect(existsSync(join(cache, "posthog"))).toBe(false);
   });
 
   test("loads an approved commit that is not on the team's branch as a third-party source, also offline", async () => {
@@ -321,17 +311,23 @@ describe("a team source pinned to a commit", () => {
     git(served.work, "commit", "-q", "-m", "rewritten");
     git(served.work, "push", "-q", "--force", join(dirname(served.work), "github.com", "git", "example/tools.git"), "HEAD:refs/heads/main");
     expect(await gatedSource(pinned(first), cache, gate)).toMatchObject({ gated: { repoKey: "github:example/tools" }, error: expect.stringContaining(`${first.slice(0, 12)} is not on main of`) });
-    expect(await gatedSource(pinned(first), cache, { ...gate, fetch: false })).toMatchObject({ error: expect.stringContaining("run hedge apply") });
+    expect(await gatedSource(pinned(first), cache, { ...gate, fetch: false })).toMatchObject({ gated: { repoKey: "github:example/tools" }, error: expect.stringContaining(`${first.slice(0, 12)} is not on main of`) });
   });
 
-  test("loads nothing when it never saw the branch, and keeps the branch it saw through an outage", async () => {
+  test("holds its commit once the team's branch is gone, and keeps no trust from the branch it saw before", async () => {
+    const { served, gate, pinned, cache, first } = team();
+    loaded(await gatedSource(pinned(first), cache, gate));
+    git(join(dirname(served.work), "github.com", "git", "example/tools.git"), "update-ref", "-d", "refs/heads/main");
+    expect(await gatedSource(pinned(first), cache, gate)).toMatchObject({ gated: { repoKey: "github:example/tools" }, error: expect.stringContaining("main of git@github.com:example/tools.git does not exist") });
+    expect(await gatedSource(pinned(first), cache, { ...gate, fetch: false })).toEqual({ ref: pinned(first), error: expect.stringContaining("run hedge apply") });
+  });
+
+  test("loads nothing as a team source when it never saw the branch, and keeps the branch it saw through an outage", async () => {
     const { gate, pinned, cache, first } = team();
     expect(await gatedSource(pinned(first), cache, { ...gate, fetch: false })).toEqual({ ref: pinned(first), error: expect.stringContaining("run hedge apply") });
     const working = process.env.GIT_SSH_COMMAND;
     process.env.GIT_SSH_COMMAND = "false";
-    const down = await gatedSource(pinned(first), cache, gate);
-    expect(down).not.toHaveProperty("gated");
-    expect(down).toMatchObject({ error: expect.stringContaining("could not fetch main of") });
+    expect(await gatedSource(pinned(first), cache, gate)).toMatchObject({ gated: { repoKey: "github:example/tools" }, error: expect.stringContaining("could not fetch main of") });
     process.env.GIT_SSH_COMMAND = working;
     loaded(await gatedSource(pinned(first), cache, gate));
     process.env.GIT_SSH_COMMAND = "false";

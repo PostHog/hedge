@@ -5,7 +5,9 @@ import { main } from "../cli.ts";
 import type { CommandRunner } from "../adapters/run.ts";
 import { answerHubLedgerCall, appendRevoke } from "../pack/approval-ledger.ts";
 import { repoHash } from "../pack/source-policy.ts";
-import { commitOnBranch, sourceCache } from "../pack/sources.ts";
+import { gatedSource } from "../pack/source-gate.ts";
+import { sourceCache } from "../pack/sources.ts";
+import { teamSources } from "../setup/signins.ts";
 import { startT3Stub, type T3Stub } from "../integrations/t3/testing.ts";
 import type { TurnItem } from "../integrations/t3/threads.ts";
 import type { Terminal } from "../setup/terminal.ts";
@@ -609,7 +611,7 @@ describe("hedge source checks before it pins", () => {
     expect(shown.output).not.toContain(part);
   });
 
-  test("list shows a team source pinned to a commit as a team source once Hedge saw that commit on the team's branch", async () => {
+  test("list shows a team source pinned to a commit as a team source once Hedge loaded it from the team's branch, and no command treats it as third-party", async () => {
     const box = await machine();
     const root = dirname(box.served.work);
     git(root, "clone", "-q", "--bare", box.served.work, join(root, "github.com", "git", "PostHog/fleet-posthog.git"));
@@ -617,17 +619,25 @@ describe("hedge source checks before it pins", () => {
     await editProfile(box.profile.dir, (file) => void (file.sources = [ref]));
     const listed = async () => JSON.parse((await box.hedge(["list", "--json"])).output) as unknown;
     expect(await listed()).toEqual([expect.objectContaining({ name: "posthog", trustClass: "third-party", status: "held" })]);
+    const histories = join(sourceCache(box.home), ".branches");
+    expect(existsSync(histories)).toBe(false);
     const saved = { GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND, GIT_SSH_VARIANT: process.env.GIT_SSH_VARIANT };
     Object.assign(process.env, { GIT_SSH_COMMAND: box.served.env.GIT_SSH_COMMAND, GIT_SSH_VARIANT: box.served.env.GIT_SSH_VARIANT });
     try {
-      expect(await commitOnBranch(ref, "main", sourceCache(box.home), true)).toEqual({ state: "on" });
+      const source = await gatedSource(ref, sourceCache(box.home), { home: box.home, exempt: { defaults: [], teams: teamSources.map((team) => team.source) }, fetch: true });
+      expect(source).toMatchObject({ origin: { trustClass: "team" } });
     } finally {
       for (const [name, value] of Object.entries(saved)) {
         if (value === undefined) delete process.env[name];
         else process.env[name] = value;
       }
     }
+    expect(readdirSync(histories).sort().map((name) => statSync(join(histories, name)).mode & 0o777)).toEqual([0o700, 0o600]);
     expect(await listed()).toEqual([{ name: "posthog", trustClass: "team", repoKey: "github:posthog/fleet-posthog", ref: ref.ref, status: "exempt" }]);
+    for (const args of [["remove", "posthog", "--revoke-only"], ["update", "posthog"]]) {
+      expect(await box.hedge(args)).toMatchObject({ code: 2, output: expect.stringContaining("posthog is one of your team sources") });
+    }
+    expect(box.ledger()).toEqual([]);
   });
 
   test("the name engine stays the name of Hedge's own packs", async () => {

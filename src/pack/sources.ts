@@ -199,7 +199,7 @@ async function git(dir: string, ...args: string[]) {
   const process = Bun.spawn(["git", "-C", dir, ...args], { stdin: "ignore", stdout: "pipe", stderr: "pipe", env, timeout: fetchTimeoutMs });
   const [code, stdout, stderr] = await Promise.all([process.exited, new Response(process.stdout).text(), new Response(process.stderr).text()]);
   const message = process.signalCode ? `git timed out after ${fetchTimeoutMs / 1000} seconds` : (stderr.trim().split("\n").at(-1) ?? "");
-  return { ok: code === 0, stdout: stdout.trim(), stderr: message };
+  return { ok: code === 0, code, stdout: stdout.trim(), stderr: message };
 }
 
 export function sourceCache(home: string) {
@@ -229,32 +229,43 @@ export async function unpinnedSources(sources: SourceRef[], profileDir: string):
 
 export type OnBranch = { state: "on" } | { state: "off" | "unknown"; say: string };
 
+const seenBranch = "refs/hedge/branch";
+
 export async function commitOnBranch(ref: SourceRef, branch: string, cacheRoot: string, fetch: boolean, clock: Clock = realClock): Promise<OnBranch> {
   if (!isCommitPin(ref.ref)) return { state: "unknown", say: `${ref.ref} is not a full commit SHA` };
-  const repo = repoUrl(ref.repo);
-  const histories = join(cacheRoot, ".branches");
-  const history = join(histories, repoDigest(`${repo}\n${branch}`));
-  await mkdir(histories, { recursive: true });
+  const history = join(cacheRoot, ".branches", repoDigest(`${repoUrl(ref.repo)}\n${branch}`));
+  const shownBranch = `${branch} of ${ref.repo}`;
+  const fetched = fetch ? await fetchBranch(repoUrl(ref.repo), `refs/heads/${branch}`, shownBranch, history, clock) : undefined;
+  return branchVerdict(ref.ref.toLowerCase(), shownBranch, history, fetched);
+}
+
+async function fetchBranch(repo: string, head: string, shownBranch: string, history: string, clock: Clock): Promise<{ ok: true } | { ok: false; say: string }> {
   const lock = await waitLock(`${history}.lock`, clock.sleep, cacheWaitMs);
-  if (!lock) return { state: "unknown", say: `another Hedge run kept working in ${history} for over ${cacheWaitMs / 60_000} minutes` };
+  if (!lock) return { ok: false, say: `another Hedge run kept working in ${history} for over ${cacheWaitMs / 60_000} minutes` };
   try {
-    return await onBranchLocked(ref.ref.toLowerCase(), repo, `${branch} of ${ref.repo}`, `refs/heads/${branch}`, history, fetch);
+    if (!existsSync(join(history, "HEAD"))) {
+      await mkdir(history, { recursive: true, mode: 0o700 });
+      const made = await git(history, "init", "-q", "--bare");
+      if (!made.ok) return { ok: false, say: `could not keep the history of ${shownBranch}: ${made.stderr}` };
+    }
+    const fetched = await git(history, "fetch", "-q", "--no-tags", repo, `+${head}:${seenBranch}`);
+    if (fetched.ok) return { ok: true };
+    if ((await git(history, "ls-remote", "--exit-code", repo, head)).code !== 2) return { ok: false, say: `could not fetch ${shownBranch}: ${fetched.stderr}` };
+    const forgotten = await git(history, "update-ref", "-d", seenBranch);
+    return forgotten.ok ? { ok: true } : { ok: false, say: `${shownBranch} is gone, but Hedge could not forget its last commit: ${forgotten.stderr}` };
   } finally {
     lock.release();
   }
 }
 
-async function onBranchLocked(commit: string, repo: string, shownBranch: string, head: string, history: string, fetch: boolean): Promise<OnBranch> {
-  const seen = "refs/hedge/branch";
-  if (!existsSync(join(history, "HEAD"))) {
-    await mkdir(history, { recursive: true });
-    const made = await git(history, "init", "-q", "--bare");
-    if (!made.ok) return { state: "unknown", say: `could not keep the history of ${shownBranch}: ${made.stderr}` };
-  }
-  const fetched = fetch ? await git(history, "fetch", "-q", "--no-tags", repo, `+${head}:${seen}`) : undefined;
-  if ((await git(history, "merge-base", "--is-ancestor", commit, seen)).ok) return { state: "on" };
-  if (fetched?.ok) return { state: "off", say: `${commit.slice(0, 12)} is not on ${shownBranch}` };
-  return { state: "unknown", say: fetched ? `could not fetch ${shownBranch} to check that ${commit.slice(0, 12)} is on it: ${fetched.stderr}` : `Hedge has not seen ${commit.slice(0, 12)} on ${shownBranch}; run hedge apply` };
+async function branchVerdict(commit: string, shownBranch: string, history: string, fetched: { ok: true } | { ok: false; say: string } | undefined): Promise<OnBranch> {
+  const fresh = fetched?.ok === true;
+  const unseen = { state: "unknown" as const, say: fetched && !fetched.ok ? `${fetched.say}, so Hedge cannot check that ${commit.slice(0, 12)} is on it` : `Hedge has not seen ${commit.slice(0, 12)} on ${shownBranch}; run hedge apply` };
+  const tip = existsSync(join(history, "HEAD")) ? await git(history, "rev-parse", "--verify", "--quiet", `${seenBranch}^{commit}`) : undefined;
+  if (!tip?.ok) return fresh ? { state: "off", say: `${shownBranch} does not exist` } : unseen;
+  if ((await git(history, "merge-base", "--is-ancestor", commit, tip.stdout)).ok) return { state: "on" };
+  if (fresh || (await git(history, "cat-file", "-e", `${commit}^{commit}`)).ok) return { state: "off", say: `${commit.slice(0, 12)} is not on ${shownBranch}` };
+  return unseen;
 }
 
 export async function loadedCommit(ref: SourceRef, cacheRoot: string) {
