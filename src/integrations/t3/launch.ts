@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
-import type { ModelRow } from "../../pack/types.ts";
+import type { ModelRow, RuntimeMode } from "../../pack/types.ts";
 import { T3Refusal, type T3Client } from "./session.ts";
 
-export type ThreadLaunch = { title: string; prompt: string; row: ModelRow; commandId?: string; generateTitle?: boolean };
+export type ThreadLaunch = { title: string; prompt: string; row: ModelRow; commandId?: string; generateTitle?: boolean; runtimeMode?: RuntimeMode };
 
 const instances = new Map([["claude", { instanceId: "claudeAgent", effort: "effort" }], ["codex", { instanceId: "codex", effort: "reasoningEffort" }]]);
 const launchTimeoutMs = 120_000;
@@ -31,7 +31,7 @@ export async function launchScratchThread(client: Pick<T3Client, "call">, launch
     title: launch.title,
     generateTitle: launch.generateTitle === true,
     modelSelection: { instanceId, model: launch.row.model, ...(options.length ? { options } : {}) },
-    runtimeMode: "full-access",
+    runtimeMode: launch.runtimeMode ?? "full-access",
     interactionMode: "default",
     workspaceStrategy: { type: "root" },
     initialMessage: { text: launch.prompt, attachments: [] },

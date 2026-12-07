@@ -49,12 +49,14 @@ export type Workflow = {
  * schedule are the task's: the Jobs adapter owns the task as hedge:<job id>
  * and maps { every, at } to T3's interval or fixed_time trigger.
  */
+export type RuntimeMode = "full-access" | "auto" | "approval-required";
+
 export type T3Task = {
   prompt: string;
   projectSetting: string;
   modelRole: string;
   workspaceStrategy: "worktree";
-  runtimeMode: "full-access" | "auto" | "approval-required";
+  runtimeMode: RuntimeMode;
   /** Set by resolve from the projectSetting's value; packs leave it out. */
   project?: string;
 };

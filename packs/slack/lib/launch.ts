@@ -45,7 +45,7 @@ export function launchHere(threads: Threads, room: () => DiskStatus): Launch {
     const disk = replay ? undefined : room();
     if (disk?.critical) return { failed: disk.message.replaceAll("\n", " "), noRoom: true };
     try {
-      const { id, url } = await threads.start({ key: commandId, title, prompt, modelRole, generateTitle: true });
+      const { id, url } = await threads.start({ key: commandId, title, prompt, modelRole, generateTitle: true, runtimeMode: "auto" });
       return { threadId: id, url, where: "this machine" };
     } catch (error) {
       return error instanceof UnansweredLaunch ? { failed: error.message, reachedT3: true } : { failed: (error as Error).message };

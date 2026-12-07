@@ -160,6 +160,14 @@ test("a start asks T3 to write the thread's title from its first message only wh
   expect(stub.rpcCalls.filter((call) => call.tag === "orchestration.launchThread").map((call) => (call.payload as { generateTitle: boolean }).generateTitle)).toEqual([false, true]);
 });
 
+test("a start runs the thread in full access unless the caller names another runtime mode", async () => {
+  const stub = await t3();
+  const threads = t3Threads(models, { home: stub.home });
+  await threads.start({ ...request, key: "k1" });
+  await threads.start({ ...request, key: "k2", runtimeMode: "auto" });
+  expect(stub.rpcCalls.filter((call) => call.tag === "orchestration.launchThread").map((call) => (call.payload as { runtimeMode: string }).runtimeMode)).toEqual(["full-access", "auto"]);
+});
+
 describe("title", () => {
   const fixture = (name: string) => Bun.file(join(import.meta.dir, "fixtures", name)).json();
   const id = "thread:project:00000000-0000-4000-8000-00000000000a:00000000-0000-4000-8000-0000000000b1";
