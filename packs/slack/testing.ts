@@ -2,7 +2,6 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { openRoute } from "../mcp-gateway/lib/route.ts";
 export type Message = { user: string; ts: string; text: string; edited?: { user: string; ts: string }; files?: Array<{ id: string; title?: string; filetype?: string; permalink?: string }>; reactions?: Array<{ name: string; users: string[] }> };
-type Envelope = Record<string, unknown>;
 
 const modeledReads = new Set(["auth.test", "reactions.get", "conversations.replies", "chat.getPermalink", "users.info"]);
 
@@ -13,22 +12,19 @@ export const failedAnswersNaming = (code: string): Array<[string, () => Response
   [`malformed JSON that names ${code}`, () => new Response(`{"ok":false,"error":${code}}`, { headers: { "content-type": "application/json" } })],
 ];
 
-export function startSlackStub(thread: Message[], ownerId: string, appTokens?: Set<string>, userToken?: string, team = "T0TEAM") {
+export function startSlackStub(thread: Message[], ownerId: string, userToken?: string, team = "T0TEAM") {
   const calls: Array<{ method: string; args: Record<string, string>; token: string | null }> = [];
   const failing = new Map<string, string>();
   const answering = new Map<string, (args: Record<string, string>) => Response | undefined>();
   const stalled = new Map<string, Promise<void>>();
   const held = new Map<string, Promise<void>>();
-  const acked: string[] = [];
-  const sockets: Array<{ send(text: string): void; close(): void }> = [];
   const waiters: Array<{ until: () => boolean; resolve: () => void }> = [];
   const settle = () => waiters.splice(0).forEach((waiter) => (waiter.until() ? waiter.resolve() : waiters.push(waiter)));
   const server = Bun.serve({
     port: 0,
-    async fetch(request, server) {
-      const respond = async (): Promise<Response | undefined> => {
+    async fetch(request) {
+      const respond = async (): Promise<Response> => {
         const url = new URL(request.url);
-        if (url.pathname === "/socket") return server.upgrade(request) ? undefined : new Response(null, { status: 400 });
         const method = url.pathname.replace(/^\/api\//, "");
         const args = Object.fromEntries(new URLSearchParams(await request.text()));
         calls.push({ method, args, token: request.headers.get("authorization") });
@@ -40,11 +36,7 @@ export function startSlackStub(thread: Message[], ownerId: string, appTokens?: S
         if (answer) return answer;
         if (failing.has(method)) return Response.json({ ok: false, error: failing.get(method) });
         if (!request.headers.get("authorization")?.startsWith("Bearer ")) return Response.json({ ok: false, error: "not_authed" });
-        if (userToken && method !== "apps.connections.open" && request.headers.get("authorization") !== `Bearer ${userToken}`) return Response.json({ ok: false, error: "invalid_auth" });
-        if (method === "apps.connections.open") {
-          const token = request.headers.get("authorization")?.replace(/^Bearer /, "") ?? "";
-          return Response.json(!appTokens || appTokens.has(token) ? { ok: true, url: `ws://127.0.0.1:${server.port}/socket` } : { ok: false, error: "invalid_auth" });
-        }
+        if (userToken && request.headers.get("authorization") !== `Bearer ${userToken}`) return Response.json({ ok: false, error: "invalid_auth" });
         if (method === "auth.test") return Response.json({ ok: true, user_id: ownerId, team_id: team }, { headers: { "x-oauth-scopes": "reactions:read" } });
         if ((method === "reactions.get" || method === "conversations.replies" || method.startsWith("reactions.")) && args.channel !== "C1") return Response.json({ ok: false, error: "channel_not_found" });
         if (method === "reactions.get") {
@@ -84,23 +76,10 @@ export function startSlackStub(thread: Message[], ownerId: string, appTokens?: S
       await hold;
       return response;
     },
-    websocket: {
-      open(socket) {
-        sockets.push(socket);
-        socket.send(JSON.stringify({ type: "hello" }));
-        queueMicrotask(settle);
-      },
-      message(_socket, raw) {
-        acked.push(JSON.parse(String(raw)).envelope_id);
-        settle();
-      },
-    },
   });
-  let id = 0;
   return {
     base: `http://127.0.0.1:${server.port}/api`,
     calls,
-    acked,
     failing,
     answering,
     stall(name: string) {
@@ -113,11 +92,6 @@ export function startSlackStub(thread: Message[], ownerId: string, appTokens?: S
       held.set(name, promise);
       return () => resolve();
     },
-    send(event: Envelope) {
-      const envelope_id = `envelope-${++id}`;
-      sockets.at(-1)!.send(JSON.stringify({ type: "events_api", envelope_id, payload: { event } }));
-      return envelope_id;
-    },
     until(check: () => boolean) {
       return new Promise<void>((resolve) => {
         waiters.push({ until: check, resolve });
@@ -126,9 +100,6 @@ export function startSlackStub(thread: Message[], ownerId: string, appTokens?: S
     },
     method: (name: string) => calls.filter((call) => call.method === name),
     notReads: () => calls.map((call) => call.method).filter((method) => !modeledReads.has(method)),
-    connected(count = 1) {
-      return this.until(() => sockets.length >= count);
-    },
     stop: () => void server.stop(true),
   };
 }

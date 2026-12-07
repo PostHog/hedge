@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { loadPacks, parseManifest } from "../pack/manifest.ts";
 import type { AvailableSource, FetchedSource, KnownMachine, MachineRole, PackManifest, Plan, Profile } from "../pack/types.ts";
 import { tempDirs } from "../testing/git.ts";
+import { engineSource, resolveEngine, skillSources } from "../testing/packs.ts";
 import { apply, check } from "./apply.ts";
 import { resolve, ResolveError } from "./resolve.ts";
 
@@ -627,6 +628,13 @@ describe("resolve", () => {
         expect(await doctor(result)).toEqual(["Hedge leaves out the metadata.requires of skill caller: its SKILL.md is a link, and Hedge reads requires only from a plain file."]);
       }
     });
+  });
+
+  test("ignores a slack.sharedSource that a profile from before the shared Slack app still sets", async () => {
+    const real = await engineSource();
+    const result = resolveEngine([real, ...skillSources(temp.make("skills-"), real)], { packs: ["slack"], settings: { "slack.userId": "U0OWNER", "slack.sharedSource": "on" }, workflows: { "slack-thread": true } }, { schema: 1, role: "linux", os: "linux" });
+    expect(result.settings).not.toHaveProperty("slack.sharedSource");
+    expect([result.unanswered, result.jobs.some((job) => job.id === "slack-trigger")]).toEqual([[], true]);
   });
 
   test("gives each config key one owner and throws on a clash", () => {

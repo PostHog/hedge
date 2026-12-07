@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { defaultLinkHosts, ephemeralLengthLimit, ephemeralPartsLimit, renderEphemeral } from "../../slack-router/slack-text.ts";
-import { ownMrkdwn, routerParts, type Parts } from "./lib/feedback.ts";
+import { routerParts, type Parts } from "./lib/feedback.ts";
 
 const rendered = (parts: Parts) => renderEphemeral(parts, defaultLinkHosts);
 
@@ -42,8 +42,4 @@ test("sends a reply of more parts than the router takes as its plain text", () =
 
   expect(shown).toStartWith(", #1, #3");
   expect(shown).not.toContain("<https://");
-});
-
-test("the own app shows the same reply as Slack mrkdwn with its links", () => {
-  expect(ownMrkdwn([{ text: "Started <x> | " }, { url: "https://notes.example.com/a", label: "A | <b>" }])).toBe("Started &lt;x&gt; ¦ <https://notes.example.com/a|A ¦ &lt;b&gt;>");
 });

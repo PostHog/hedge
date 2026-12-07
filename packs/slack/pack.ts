@@ -1,10 +1,17 @@
 import { homedir } from "node:os";
 import type { Context, Pack, Setting, Workflow } from "../../src/sdk/index.ts";
-import { sharedSourceChoices, sharedSourceDefault } from "./lib/source-mode.ts";
 
 type PagerHandles = { flow: Workflow; timeZone: Setting<string>; from: Setting<number>; until: Setting<number>; ignoredUsers: Setting<string>; ignoredChannels: Setting<string>; githubLogin: Setting<string>; githubRepo: Setting<string> };
 
 const words = (text: string) => text.split(/[\s,]+/).filter(Boolean);
+
+function optional(ctx: Context, setting: Setting<string>): string | undefined {
+  try {
+    return ctx.get(setting) || undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 function pagerSettings(ctx: Context, pager?: PagerHandles) {
   if (!pager || !ctx.isOn(pager.flow)) return {};
@@ -13,11 +20,12 @@ function pagerSettings(ctx: Context, pager?: PagerHandles) {
 
 async function commandDeps(ctx: Context, userId: Setting<string>, emoji: Setting<string>, captureEmoji: Setting<string>, pager?: PagerHandles) {
   const { everyOn } = await import("./lib/command.ts");
+  const { wait } = await import("./lib/slack.ts");
   return {
     ...pagerSettings(ctx, pager),
     env: process.env, home: homedir(), slackUserId: () => ctx.get(userId), slackEmoji: () => ctx.get(emoji),
     slackCaptureEmoji: () => ctx.get(captureEmoji), secrets: ctx.secrets, stateDir: ctx.stateDir, threads: ctx.threads,
-    print: ctx.print, now: ctx.now, sleep: ctx.sleep, every: everyOn(ctx.sleep), readStdin: () => Bun.stdin.text(), onHub: ctx.onHub,
+    print: ctx.print, now: ctx.now, sleep: (ms: number, signal?: AbortSignal) => (signal ? wait(ms, signal) : ctx.sleep(ms)), every: everyOn(ctx.sleep), readStdin: () => Bun.stdin.text(), onHub: ctx.onHub,
   };
 }
 
@@ -25,10 +33,10 @@ export default {
   sdk: 1,
   name: "slack",
   title: "Slack",
-  summary: "Your own message, reaction, or mention in Slack starts a T3 thread about it.",
-  day: "A teammate reports a bug in a Slack thread. You react with your trigger emoji (default :t3code:), and a thread starts to find the cause, with the whole Slack thread as its context.",
-  cost: "You need your own Slack app, which you make from a manifest in a few minutes. One small process stays connected to Slack.",
-  risk: "Your Slack messages and the threads they belong to become agent prompts. Only your own messages, reactions, and mentions start a thread, and the prompt treats the rest of the Slack thread as data.",
+  summary: "Your own reaction or mention in Slack starts a T3 thread about it, through the shared Hedge Slack app.",
+  day: "A teammate reports a bug in a Slack thread. You react with your trigger emoji (default :t3code:), and a thread starts to find the cause, and reads the whole Slack thread as its context.",
+  cost: "You pair your hub with the shared Hedge Slack app once, with a Slack sign-in. One small process on the hub stays connected to the app's router.",
+  risk: "Your Slack messages and the threads they belong to become agent prompts. Only your own reactions and mentions start a thread, and the prompt treats the rest of the Slack thread as data. The shared app's router passes your marks to your hub.",
   skills: ["skills/slack-pair"],
   register(hedge) {
     const userId = hedge.setting({
@@ -49,14 +57,6 @@ export default {
       ask: "never",
       question: "Which Slack emoji saves a message and its thread to your context library? Give its name, such as brain. It works while the context library of the Memory pack is on.",
     });
-    const sharedSource = hedge.setting({
-      key: "slack.sharedSource",
-      type: "choice",
-      choices: [...sharedSourceChoices],
-      default: sharedSourceDefault,
-      ask: "never",
-      question: "Does the shared Slack app start your threads? On stops your own app from starting threads at once, so set it only once the shared app runs on this hub.",
-    });
     const nodes = hedge.setting({
       key: "slack.nodes",
       type: "string",
@@ -64,14 +64,14 @@ export default {
       ask: "never",
       question: "Which nodes start the threads that Slack asks for, as SSH names separated by spaces, such as devbox-1 devbox-2? Hedge takes them in turn. Leave it empty to start them on the hub, or on a box while Boxes is on.",
     });
-    hedge.setting({
+    const router = hedge.setting({
       key: "slack.router",
       type: "string",
       optional: true,
       ask: "never",
       question: "Which https:// address does the shared Hedge Slack app's router have? hedge slack-trigger pair pairs this hub with it.",
     });
-    hedge.setting({
+    const sharedBotId = hedge.setting({
       key: "slack.sharedBotId",
       type: "string",
       optional: true,
@@ -82,9 +82,9 @@ export default {
       id: "slack-thread",
       name: "Start a thread from Slack",
       default: true,
-      settings: [userId, emoji, captureEmoji, nodes, sharedSource],
-      sentence: "Your own Slack message or reaction with your trigger emoji (default :t3code:), or a mention of your Slack app starts a T3 thread, and Slack shows you its link. With the context library of the Memory pack on, your :brain: reaction saves the thread to your notes.",
-      risk: "Your Slack messages and the threads they belong to become agent prompts. Only your own messages, reactions, and mentions start a thread.",
+      settings: [userId, emoji, captureEmoji, nodes],
+      sentence: "Your reaction with your trigger emoji (default :t3code:), or your mention of the shared Hedge Slack app, starts a T3 thread, and Slack shows you its link. With the context library of the Memory pack on, your :brain: reaction saves the thread to your notes.",
+      risk: "Your Slack messages and the threads they belong to become agent prompts. Only your own reactions and mentions start a thread.",
     });
     const pagerTimeZone = hedge.setting({
       key: "slack.pagerTimeZone",
@@ -133,25 +133,22 @@ export default {
     });
     const pager = { flow: pagerFlow, timeZone: pagerTimeZone, from: pagerFrom, until: pagerUntil, ignoredUsers: pagerIgnoredUsers, ignoredChannels: pagerIgnoredChannels, githubLogin: pagerGithubLogin, githubRepo: pagerGithubRepo };
     const hub = { on: "hub", when: threads } as const;
-    const app = hedge.check({
+    hedge.check({
       ...hub,
-      id: "slack-app",
-      say: "Make your own Slack app for Start a thread from Slack, then paste its two tokens. Hedge keeps them where only you can read them.",
+      id: "slack-pair",
+      say: "Pair this machine with the shared Hedge Slack app, so your Slack marks start threads here. Set slack.router and slack.sharedBotId first.",
       test: async (ctx) => {
-        const [{ appSecret }, { slackApp }] = await Promise.all([import("./lib/command.ts"), import("./lib/slack.ts")]);
-        const saved = await ctx.secrets.read(appSecret);
-        try {
-          return slackApp(saved), true;
-        } catch {
-          return false;
-        }
+        const { checkedPairing, sharedSecret } = await import("./lib/shared-link.ts");
+        const settings = { router: optional(ctx, router), userId: optional(ctx, userId) ?? "", botId: optional(ctx, sharedBotId) };
+        const renewal = await ctx.secrets.read("shared.renewal").catch(() => undefined);
+        return !("problem" in (await checkedPairing(await ctx.secrets.read(sharedSecret), settings, renewal)));
       },
-      repair: { ask: "Run this command and follow its steps.", command: "hedge slack-trigger setup", interactive: true },
+      repair: { ask: "Run this command and follow its steps.", command: "hedge slack-trigger pair", interactive: true },
     });
     hedge.command("slack-trigger", {
-      summary: "Set up or check your Slack app",
-      subcommands: ["manifest", "setup", "pair", "check", "launch", "title"],
-      run: async (args, ctx) => (await import("./lib/command.ts")).slackTrigger(args, { ...(await commandDeps(ctx, userId, emoji, captureEmoji)), sharedSource: args.length === 1 && args[0] === "check" ? ctx.get(sharedSource) : undefined }),
+      summary: "Pair with the shared Slack app, or check the pairing",
+      subcommands: ["pair", "check", "launch", "title"],
+      run: async (args, ctx) => (await import("./lib/command.ts")).slackTrigger(args, await commandDeps(ctx, userId, emoji, captureEmoji)),
     });
     hedge.command("slack-reply", {
       ...hub,
@@ -160,9 +157,8 @@ export default {
     });
     hedge.service({
       ...hub,
-      after: app,
       id: "slack-trigger",
-      run: async (ctx) => (await import("./lib/command.ts")).listen({ ...(await commandDeps(ctx, userId, emoji, captureEmoji, pager)), sharedSource: ctx.get(sharedSource) }),
+      run: async (ctx) => (await import("./lib/command.ts")).listenUntilSignalled(await commandDeps(ctx, userId, emoji, captureEmoji, pager)),
     });
   },
 } satisfies Pack;

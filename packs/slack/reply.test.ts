@@ -12,7 +12,7 @@ import type { Failed, Launch } from "./lib/launch.ts";
 import { replySocketPath, unknownOutcome, type ReplyToken, type ReplyTokens, type SecretScan } from "./lib/reply.ts";
 import { slackReply, type ReplyCommandDeps } from "./lib/reply-command.ts";
 import { ReplySocketRefused, serveReplies, type ReplyServer } from "./lib/reply-socket.ts";
-import { sharedSource } from "./lib/shared.ts";
+import { markSource } from "./lib/shared.ts";
 import { slackApi } from "./lib/slack.ts";
 import type { Started } from "./lib/trigger.ts";
 import { pairHome } from "./router-testing.ts";
@@ -49,7 +49,7 @@ type Rig = { visible?: () => boolean; canReply?: boolean; answers?: Array<Starte
 
 async function issuing({ visible = () => true, canReply = true, answers = [], older, probe = false, title, text = "checkout is broken" }: Rig = {}) {
   const slackToken = ["xoxp", "test", "reply"].join("-");
-  const slack = startSlackStub([{ user: "U0OTHER", ts: "100.1", text, reactions: [{ name: "t3code", users: [ownerId] }, { name: "brain", users: [ownerId] }] }], ownerId, undefined, slackToken);
+  const slack = startSlackStub([{ user: "U0OTHER", ts: "100.1", text, reactions: [{ name: "t3code", users: [ownerId] }, { name: "brain", users: [ownerId] }] }], ownerId, slackToken);
   stops.push(slack.stop);
   const home = temp.make("home-");
   const stateDir = stateDirOf(home);
@@ -73,7 +73,7 @@ async function issuing({ visible = () => true, canReply = true, answers = [], ol
   if (canReply) launch.canReply = true;
   if (title) launch.title = title;
   const captured: string[] = [];
-  const source = sharedSource({
+  const source = markSource({
     owner, paired: { team, user: ownerId, botId: "U0HEDGEBOT" }, statePath, now: () => now, log: () => {},
     slack: slackApi(slackToken, slack.base, async () => {}),
     router: { write: async () => ({ ok: true }), readThread: async () => ({ material: "Sam: checkout is broken", hash: "hash-1", latestTs: "100.1" }), visibleReplies: visible },
@@ -253,7 +253,7 @@ describe("a reply token for a T3 thread", () => {
     const older = {
       handled: { "C1:99.1:reaction": start - 1000 },
       pending: {},
-      followed: { "C1:98.1": { channel: "C1", threadTs: "98.1", latestTs: "98.2", failures: 0, markedBy: ownerId, markedTeam: team } },
+      followed: { "C1:98.1": { channel: "C1", threadTs: "98.1", latestTs: "98.2", failures: 0, markedBy: ownerId, markedTeam: team, startedAt: start - 2000, source: "https://example.slack.com/archives/C1/p981", capturedHash: "a".repeat(64) } },
       saved: { [`${team}:${ownerId}:C1:97.1:capture`]: { team, user: ownerId, at: start - 5000 } },
       next: 3,
     };
@@ -671,7 +671,7 @@ describe("hedge slack-reply", () => {
     const linked = command(linkedHome, stateDirOf(linkedHome), "hi");
     const linkedCode = await linked.run(["--token", token]);
 
-    const notServing = "Hedge did not post the reply: the Slack trigger on the hub takes no replies right now. Check that slack.sharedSource is on and the hub is paired with the shared Slack app.";
+    const notServing = "Hedge did not post the reply: the Slack trigger on the hub takes no replies right now. Check that the Slack trigger runs on the hub and the hub is paired with the shared Slack app.";
     expect([missingCode, missing.printed, staleCode, stale.printed]).toEqual([1, [notServing], 1, [notServing]]);
     expect([linkedCode, linked.printed]).toEqual([1, [`Hedge did not post the reply: ${stateDirOf(linkedHome)} is a link.`]]);
   });
@@ -737,17 +737,16 @@ describe("hedge slack-reply", () => {
 
 describe("a reply from a T3 thread through the real router", () => {
   const person = { team: "T0000000001", user: "U0000000001" };
-  const ready = (lines: string[]) => lines.some((line) => line.includes("connected to the shared Slack app")) && lines.some((line) => line.endsWith(" connected"));
+  const ready = (lines: string[]) => lines.some((line) => line.includes("connected to the shared Slack app"));
 
   type Thread = { url?: string; title?: () => Promise<string> };
 
   async function hub(settings: Record<string, unknown> = {}, before?: (stateDir: string) => void, thread: Thread = {}) {
     const router = await startTestRouter({ start: Date.now(), allowVisibleReplies: true });
     stops.push(router.stop);
-    const slack = startSlackStub([{ user: person.user, ts: "100.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [person.user] }] }], person.user, undefined, undefined, person.team);
+    const slack = startSlackStub([{ user: person.user, ts: "100.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [person.user] }] }], person.user, undefined, person.team);
     stops.push(slack.stop);
     const home = temp.make("home-");
-    await secretStore(home, "slack").write("app", JSON.stringify({ appToken: ["xapp", "own", "app"].join("-"), userToken: ["xoxp", "own", "user"].join("-") }));
     await pairHome(home, router, slack.base, person);
     const lines: string[] = [];
     const waiters: Array<() => void> = [];
@@ -757,7 +756,7 @@ describe("a reply from a T3 thread through the real router", () => {
     const stateDir = stateDirOf(home);
     mkdirSync(stateDir, { recursive: true });
     before?.(stateDir);
-    const deps: SlackCommandDeps & { sharedSource: unknown } = {
+    const deps: SlackCommandDeps = {
       env: { HEDGE_SETTINGS: JSON.stringify({ "slack.userId": person.user, "slack.sharedBotId": "U0000000BOT", "slack.router": router.router.url.href, "base.startFloorGigabytes": 0, ...settings }), HEDGE_ENGINE_DIR: "/opt/hedge" },
       home, freeBytes: () => 1e12, slackUserId: () => person.user, slackEmoji: () => "t3code", secrets: secretStore(home, "slack"), stateDir,
       threads: { start: async (request) => (prompts.push(request.prompt), { id: "thread-1", ...(thread.url ? { url: thread.url } : {}) }), send: async () => true, title: thread.title ?? (async () => "Checkout breaks") },
@@ -768,7 +767,7 @@ describe("a reply from a T3 thread through the real router", () => {
         if (argv.some((arg) => arg.includes("title"))) return { code: 0, stdout: `${JSON.stringify({ title: "Checkout breaks" })}\n`, stderr: "" };
         return { code: 1, stdout: "", stderr: "no program runs" };
       },
-      print: (line) => (lines.push(line), waiters.splice(0).forEach((wake) => wake())), readStdin: async () => "", every: () => () => {}, sleep: async () => {}, onHub: true, now: router.clock.now, slackBase: slack.base, stop: stop.signal, sharedSource: "on",
+      print: (line) => (lines.push(line), waiters.splice(0).forEach((wake) => wake())), readStdin: async () => "", every: () => () => {}, sleep: async () => {}, onHub: true, now: router.clock.now, slackBase: slack.base, stop: stop.signal,
     };
     const running = listen(deps);
     stops.push(async () => (stop.abort(), await running));
@@ -793,7 +792,7 @@ describe("a reply from a T3 thread through the real router", () => {
 
     expect(await posted.run(["--token", rig.token!])).toBe(0);
     const [post] = rig.router.slackApi.callsOf("chat.postMessage");
-    expect([post?.args.channel, post?.args.thread_ts, post?.args.text]).toEqual(["C1", "100.1", `Found it: the card form drops the CVC &amp; retries &lt;twice&gt;.\nSent from <@${person.user}>'s Hedge. Grow your own <https://posthog.github.io/hedge/|Hedge>.`]);
+    expect([post?.args.channel, post?.args.thread_ts, post?.args.text]).toEqual(["C1", "100.1", `Found it: the card form drops the CVC &amp; retries &lt;twice&gt;.\nSent from <@${person.user}>'s Hedge. Grow your own <https://posthog.github.io/hedge/slack/?utm_source=slack&utm_content=reply|Hedge>.`]);
     await rig.stop();
     expect(existsSync(replySocketPath(rig.stateDir))).toBe(false);
     expect(rig.lines.join("\n")).not.toContain(rig.token!);
@@ -808,7 +807,7 @@ describe("a reply from a T3 thread through the real router", () => {
     named.resolve("Checkout breaks");
     await rig.stop();
     const [post] = rig.router.slackApi.callsOf("chat.postMessage");
-    expect(post?.args.text).toBe(`Found it, <@U0000000002>. &lt;!here&gt;\nSent from <@${person.user}>'s Hedge · <${threadUrl}|Slack: checkout is broken>. Grow your own <https://posthog.github.io/hedge/|Hedge>.`);
+    expect(post?.args.text).toBe(`Found it, <@U0000000002>. &lt;!here&gt;\nSent from <@${person.user}>'s Hedge · <${threadUrl}|Slack: checkout is broken>. Grow your own <https://posthog.github.io/hedge/slack/?utm_source=slack&utm_content=reply|Hedge>.`);
   });
 
   test("a post that Slack holds past the router's wait, or past the command's own deadline, is called unknown", async () => {

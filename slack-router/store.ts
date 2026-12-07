@@ -1,16 +1,18 @@
-import { SQL } from "bun";
+import { SQL, type TransactionSQL } from "bun";
 import type { Counts } from "./counts.ts";
 import type { Person } from "./routes.ts";
 
 export const storeDeadlineMs = 5_000;
 export const markLifetimeMs = 25 * 60 * 60_000;
+export const unmarkedLifetimeMs = 30 * 24 * 60 * 60_000;
+export const unmarkedWriteMs = 500;
 
 export type MarkPlace = { channel: string; ts: string; threadTs: string | null };
 export type WriteMark = MarkPlace & { visibleReplies: boolean; expiresAt: number };
 export type After = (ms: number, run: () => void) => () => void;
 export type Choice = { visibleReplies: boolean; actionTs: number };
 export type Settings = Choice & { paired: boolean; issued: boolean };
-type StoreOptions = { now: () => number; after: After; counts: Counts };
+type StoreOptions = { now: () => number; after: After; counts: Counts; unmarkedWriteMs?: number };
 type Claim = "inserted" | "held" | "refused";
 
 const schema = [
@@ -35,6 +37,13 @@ const schema = [
     claimed_at BIGINT NOT NULL,
     expires_at BIGINT NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS unmarked_pairings (
+    team TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    generation BIGINT NOT NULL,
+    paired_at BIGINT NOT NULL,
+    PRIMARY KEY (team, user_id)
+  )`,
 ];
 
 export const isDatabaseUrl = (url: string) => url === ":memory:" || /^(postgres|postgresql|sqlite):\/\/./.test(url);
@@ -44,7 +53,8 @@ const choiceOf = (row: ChoiceRow): Choice => ({ visibleReplies: Number(row.visib
 
 const unanswered = () => new Error("the database at DATABASE_URL did not answer");
 
-export async function openStore(url: string, { now, after, counts }: StoreOptions) {
+export async function openStore(url: string, { now, after, counts, unmarkedWriteMs: optionalMs = unmarkedWriteMs }: StoreOptions) {
+  const isPostgres = /^postgres(ql)?:\/\//.test(url);
   let sql: SQL;
   try {
     sql = new SQL(url, { connection: { statement_timeout: String(storeDeadlineMs) } });
@@ -78,6 +88,8 @@ export async function openStore(url: string, { now, after, counts }: StoreOption
   const boot = async () => {
     await answered(sql`SELECT 1`);
     for (const statement of schema) await answered(sql.unsafe(statement));
+    if (isPostgres) await answered(sql`ALTER TABLE unmarked_pairings ADD COLUMN IF NOT EXISTS paired_at BIGINT NOT NULL DEFAULT 0`);
+    if (isPostgres) await answered(sql`UPDATE unmarked_pairings SET paired_at = CAST(${now()} AS BIGINT) WHERE paired_at = 0`);
     const [settings] = await answered<{ highest: unknown }[]>(sql`SELECT MAX(min_generation) AS highest FROM user_settings`);
     return Number(settings?.highest ?? 0);
   };
@@ -87,6 +99,25 @@ export async function openStore(url: string, { now, after, counts }: StoreOption
   });
 
   let sweeping = false;
+  const failOpen = <T>(work: Promise<T>, fallback: T) =>
+    work.catch(() => {
+      counts.add("storeFailed");
+      return fallback;
+    });
+  const unmarkedWrite = <T>(tx: TransactionSQL, write: (point: SQL) => Promise<T[]>) =>
+    failOpen(
+      tx.savepoint(async (point) => {
+        if (!isPostgres) return write(point);
+        const limit = `${optionalMs}ms`;
+        const [before] = await point<{ lock: string; statement: string }[]>`
+          WITH before AS MATERIALIZED (SELECT current_setting('lock_timeout') AS lock, current_setting('statement_timeout') AS statement)
+          SELECT lock, statement, set_config('lock_timeout', ${limit}, true), set_config('statement_timeout', ${limit}, true) FROM before`;
+        const rows = await write(point);
+        await point`SELECT set_config('lock_timeout', ${before!.lock}, true), set_config('statement_timeout', ${before!.statement}, true)`;
+        return rows;
+      }),
+      [] as T[],
+    );
 
   return {
     highestGeneration,
@@ -112,8 +143,9 @@ export async function openStore(url: string, { now, after, counts }: StoreOption
         RETURNING visible_replies, visible_replies_action_ts`;
       return row && choiceOf(row);
     },
-    async issueGeneration({ team, user }: Person, candidate: number) {
-      const [row] = await sql<{ issued_generation: unknown }[]>`
+    issueGeneration: ({ team, user }: Person, candidate: number) =>
+      sql.begin(async (tx) => {
+        const [row] = await tx<{ issued_generation: unknown }[]>`
         INSERT INTO user_settings (team, user_id, issued_generation, updated_at)
         VALUES (${team}, ${user}, CAST(${candidate} AS BIGINT), CAST(${now()} AS BIGINT))
         ON CONFLICT (team, user_id) DO UPDATE
@@ -124,25 +156,40 @@ export async function openStore(url: string, { now, after, counts }: StoreOption
             END,
             updated_at = EXCLUDED.updated_at
         RETURNING issued_generation`;
-      return Number(row?.issued_generation);
-    },
+        const generation = Number(row?.issued_generation);
+        await unmarkedWrite(
+          tx,
+          (point) => point`
+            INSERT INTO unmarked_pairings (team, user_id, generation, paired_at)
+            VALUES (${team}, ${user}, CAST(${generation} AS BIGINT), CAST(${now()} AS BIGINT))
+            ON CONFLICT (team, user_id) DO UPDATE SET generation = EXCLUDED.generation, paired_at = EXCLUDED.paired_at
+              WHERE unmarked_pairings.generation < EXCLUDED.generation`,
+        );
+        return generation;
+      }),
     async claim({ team, user }: Person, generation: number, id: string, place: MarkPlace | undefined): Promise<Claim> {
-      if (place) {
-        const inserted = await sql<{ id: string }[]>`
-          INSERT INTO marks (id, team, user_id, channel, ts, thread_ts, generation, claimed_at, expires_at)
-          SELECT ${id}, ${team}, ${user}, ${place.channel}, ${place.ts}, ${place.threadTs}, CAST(${generation} AS BIGINT), CAST(${now()} AS BIGINT), CAST(${now() + markLifetimeMs} AS BIGINT)
-          WHERE EXISTS (SELECT 1 FROM user_settings WHERE team = ${team} AND user_id = ${user} AND min_generation <= CAST(${generation} AS BIGINT))
-          ON CONFLICT (id) DO NOTHING
-          RETURNING id`;
-        if (inserted.length === 1) return "inserted";
-      }
-      const [mark] = await sql<{ generation: unknown }[]>`
-        SELECT marks.generation FROM marks
-        JOIN user_settings ON user_settings.team = marks.team AND user_settings.user_id = marks.user_id
-        WHERE marks.id = ${id} AND marks.team = ${team} AND marks.user_id = ${user}
-          AND marks.expires_at > CAST(${now()} AS BIGINT)
-          AND user_settings.min_generation <= CAST(${generation} AS BIGINT)`;
-      return mark !== undefined && Number(mark.generation) === generation ? "held" : "refused";
+      const { claim, first } = await sql.begin(async (tx) => {
+        const inserted = place
+          ? await tx<{ id: string }[]>`
+              INSERT INTO marks (id, team, user_id, channel, ts, thread_ts, generation, claimed_at, expires_at)
+              SELECT ${id}, ${team}, ${user}, ${place.channel}, ${place.ts}, ${place.threadTs}, CAST(${generation} AS BIGINT), CAST(${now()} AS BIGINT), CAST(${now() + markLifetimeMs} AS BIGINT)
+              WHERE EXISTS (SELECT 1 FROM user_settings WHERE team = ${team} AND user_id = ${user} AND min_generation <= CAST(${generation} AS BIGINT))
+              ON CONFLICT (id) DO NOTHING
+              RETURNING id`
+          : [];
+        const [mark] = inserted.length === 1 ? [] : await tx<{ generation: unknown }[]>`
+          SELECT marks.generation FROM marks
+          JOIN user_settings ON user_settings.team = marks.team AND user_settings.user_id = marks.user_id
+          WHERE marks.id = ${id} AND marks.team = ${team} AND marks.user_id = ${user}
+            AND marks.expires_at > CAST(${now()} AS BIGINT)
+            AND user_settings.min_generation <= CAST(${generation} AS BIGINT)`;
+        const claim: Claim = inserted.length === 1 ? "inserted" : mark !== undefined && Number(mark.generation) === generation ? "held" : "refused";
+        if (claim === "refused") return { claim, first: false };
+        const removed = await unmarkedWrite(tx, (point) => point`DELETE FROM unmarked_pairings WHERE team = ${team} AND user_id = ${user} AND generation = CAST(${generation} AS BIGINT) RETURNING generation`);
+        return { claim, first: removed.length === 1 };
+      });
+      if (first) counts.add("firstMarks");
+      return claim;
     },
     async writeMark({ team, user }: Person, generation: number, id: string): Promise<WriteMark | undefined> {
       const [mark] = await sql<{ channel: string; ts: string; thread_ts: string | null; visible_replies: unknown; expires_at: unknown }[]>`
@@ -163,11 +210,9 @@ export async function openStore(url: string, { now, after, counts }: StoreOption
     sweep() {
       if (sweeping) return Promise.resolve();
       sweeping = true;
-      return sql`DELETE FROM marks WHERE claimed_at <= CAST(${now() - markLifetimeMs} AS BIGINT)`
-        .then(
-          () => undefined,
-          () => counts.add("storeFailed"),
-        )
+      return failOpen(sql`DELETE FROM marks WHERE claimed_at <= CAST(${now() - markLifetimeMs} AS BIGINT)`, [])
+        .then(() => failOpen(sql`DELETE FROM unmarked_pairings WHERE paired_at <= CAST(${now() - unmarkedLifetimeMs} AS BIGINT)`, []))
+        .then(() => undefined)
         .finally(() => (sweeping = false));
     },
     close: () => sql.close({ timeout: 0 }).catch(() => undefined),

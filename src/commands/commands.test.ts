@@ -498,14 +498,14 @@ describe("hedge settings and hedge set", () => {
     expect((await pushed()).settings).toEqual({ "pull-requests.reviewCeiling": 4, "memory.repo": "me/notes" });
   });
 
-  test("refuses a mistyped slack.sharedSource and keeps the saved value", async () => {
-    const { home, pushed } = await machineWithProfile({ "slack.sharedSource": "shadow" });
+  test("refuses a mistyped choice and keeps the saved value", async () => {
+    const { home, pushed } = await machineWithProfile({ "pull-requests.commentApproval": "all" });
 
-    const refused = await hedge(home, ["set", "slack.sharedSource=shadwo"]);
+    const refused = await hedge(home, ["set", "pull-requests.commentApproval=al"]);
 
     expect(refused.code).toBe(2);
-    expect(refused.output).toStartWith("hedge set: slack.sharedSource takes one of off, shadow, on");
-    expect((await pushed()).settings).toEqual({ "slack.sharedSource": "shadow" });
+    expect(refused.output).toStartWith("hedge set: pull-requests.commentApproval takes one of people, all, none");
+    expect((await pushed()).settings).toEqual({ "pull-requests.commentApproval": "all" });
   });
 
   test("saves a list of loop entries as JSON, and refuses an entry that misses a field or has one no entry takes", async () => {

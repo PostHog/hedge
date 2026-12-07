@@ -18,7 +18,7 @@ const help = `${replyUsage}
 Posts the reply in the Slack thread that started this T3 thread, visible to everyone in the channel, sent by Hedge for you.
 The prompt of the thread names the token and how long it works. Hedge refuses a reply that looks like it holds a secret or a reply token.
 "Posted the reply in the Slack thread." confirms the post, and a line that starts with "Hedge did not post the reply" means Slack got nothing. After any other answer, Slack may show the reply, so read the Slack thread before you post again.`;
-const notServing = "Hedge did not post the reply: the Slack trigger on the hub takes no replies right now. Check that slack.sharedSource is on and the hub is paired with the shared Slack app.";
+const notServing = "Hedge did not post the reply: the Slack trigger on the hub takes no replies right now. Check that the Slack trigger runs on the hub and the hub is paired with the shared Slack app.";
 
 const said: Record<string, string> = {
   denied: "the router refused it: the mark is older than 25 hours, the hub was paired again, or visible replies are off for you",
