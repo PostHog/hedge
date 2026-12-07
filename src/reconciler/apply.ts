@@ -14,7 +14,7 @@ import { wholeRoutes } from "../adapters/provider-config/proxy-route.ts";
 import { withLegacyNames } from "../legacy.ts";
 
 export type AdapterContext = { home: string; dryRun: boolean; adopt: string[]; adoptFrom?: string[] };
-export type AdapterResult = { actions: Action[]; findings: Finding[]; blocked?: boolean; failed?: boolean; lingering?: boolean; unreachedRunners?: JobRunner[] };
+export type AdapterResult = { actions: Action[]; findings: Finding[]; blocked?: boolean; failed?: boolean; lingering?: boolean; unconfirmed?: boolean; unreachedRunners?: JobRunner[] };
 export type Adapter = {
   name: "files" | "config" | "jobs" | "identity" | "t3" | "fleet";
   /** The targets that --adopt may name for this adapter. */
@@ -120,6 +120,7 @@ async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: 
     report.findings.push(...quarantined.unknown.map((source) => ({ id: `source:unrecorded:${source}`, pack: "engine", say: `Hedge holds ${source}, but this machine has no record of the packs it set up, so their provider settings, MCP servers, jobs, and T3 Code scripts may still be active. Remove what ${source} added by hand, or run hedge apply once every source can be fetched and every setting is answered.`, todo: true as const })));
   };
   let lingering = false;
+  let unconfirmed = false;
   const unreachedRunners = new Set<JobRunner>();
   const prune = async () => {
     if (!plan.quarantine) return;
@@ -145,7 +146,22 @@ async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: 
       const held = [...plan.quarantine.packs, ...(plan.quarantine.retiredPacks ?? [])].join(", ") || plan.quarantine.sources?.join(", ") || "(none recorded)";
       report.findings.push({ id: "source:quarantine", pack: "engine", say: `Hedge could not turn off all that held sources set up: the ${failed.join(", ")} part failed. Their packs ${held} may still be active there. Run hedge apply again.`, todo: true });
     } else if (!context.dryRun && owners && !lingering) {
-      await saveOwners(options.home, releasedOwners(owners, plan.quarantine.packs, plan.quarantine.sources ?? [], plan.quarantine.retired ?? [], plan.quarantine.retiredPacks ?? []), owners);
+      const released = releasedOwners(owners, plan.quarantine.packs, plan.quarantine.sources ?? [], plan.quarantine.retired ?? [], plan.quarantine.retiredPacks ?? []);
+      const writtenComposite = new Set(pruned.files.map((file) => file.target));
+      if (writtenComposite.size && given.packComposite) {
+        for (const pack of given.packs) {
+          if (!pack.available || !pack.origin) continue;
+          const targets = (given.packComposite[pack.name] ?? []).filter((target) => writtenComposite.has(target));
+          if (!targets.length) continue;
+          if (!released.packs[pack.name]) {
+            const destination = given.thirdPartySources?.find((source) => source.source === pack.source)?.destination;
+            released.packs[pack.name] = { source: pack.source, ...pack.origin, ...(destination ? { destination } : {}) };
+          }
+          const prev = released.composite?.[pack.name] ?? [];
+          released.composite = { ...released.composite, [pack.name]: [...new Set([...prev, ...targets])].sort() };
+        }
+      }
+      await saveOwners(options.home, released, owners);
     }
   };
   const adoptable = new Set(adapters.flatMap((adapter) => adapter.targets(plan)));
@@ -165,6 +181,13 @@ async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: 
   const node = plan.onHub || plan.pullsFromHub ? plan.machine.name : undefined;
   const issue = !context.dryRun && node && options.issue ? (ready: CatalogEntry[]) => options.issue!(ready, node) : undefined;
   const gated = await gate(plan, run, !context.dryRun, issue);
+  if (!context.dryRun) {
+    for (const step of gated.repaired) {
+      if (!step.undo) continue;
+      const origin = originOf(plan, step.pack);
+      await changeLedger(options.home, "human", ledgerKey(step), { pack: step.pack, id: step.id, probe: step.left ?? step.probe, undo: step.undo, ...(origin ? { origin } : {}) });
+    }
+  }
   report.findings.push(...gated.issued, ...gated.failed.map((step) => humanFinding(step, context.dryRun)));
   if (!context.dryRun && gated.failed.some(repairedByHedge)) report.ok = false;
   const afterSteps = adapters.filter((adapter) => adapter.name === "config");
@@ -203,6 +226,7 @@ async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: 
     report.findings.push(...result.findings);
     if (result.failed || result.lingering) report.ok = false;
     if (result.lingering) lingering = true;
+    if (result.unconfirmed) unconfirmed = true;
     for (const runner of result.unreachedRunners ?? []) unreachedRunners.add(runner);
     if (!result.blocked) continue;
     report.ok = false;
@@ -292,14 +316,35 @@ async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: 
     if (!heldCodes.includes(await run(step.probe, { [undoVariable]: ledgerKey(step) }))) await changeLedger(options.home, "human", ledgerKey(step));
   }
   await undo(items.filter((item) => item.cause !== "pack"));
+  if (plan.quarantine?.packs.length && options.vouch) {
+    const heldSet = new Set(plan.quarantine.packs);
+    const seenSteps = new Set(items.map((item) => ledgerKey(item.step)));
+    for (const step of before.steps) {
+      if (!heldSet.has(step.pack) || seenSteps.has(ledgerKey(step))) continue;
+      const unvouched = await provenance(step, options.vouch);
+      if (unvouched) {
+        report.ok = false;
+        report.findings.push(unvouched);
+      }
+    }
+    const seenHuman = new Set(leftHuman(plan, before).map(ledgerKey));
+    for (const step of before.human) {
+      if (!heldSet.has(step.pack) || seenHuman.has(ledgerKey(step))) continue;
+      const unvouched = await provenance(step, options.vouch);
+      if (unvouched) {
+        report.ok = false;
+        report.findings.push(unvouched);
+      }
+    }
+  }
   if (plan.quarantine && unreachable(plan).length) unrecorded();
   const done = await configure();
   if (!context.dryRun) {
     const incomplete = !report.ok || lingering;
     const keepPacks = incomplete ? (plan.quarantine?.packs ?? []) : [];
     const keepSources = incomplete ? (plan.quarantine?.sources ?? []) : [];
-    const keepUnknown = incomplete || unreachable(plan).length > 0 ? [...new Set([...(owners?.unknown ?? []), ...quarantined.unknown])] : [];
-    await saveOwners(options.home, nextOwners(given, owners, keepPacks, keepSources, revoked, incomplete, unreachedRunners, keepUnknown), owners);
+    const keepUnknown = [...new Set([...(owners?.unknown ?? []), ...quarantined.unknown])];
+    await saveOwners(options.home, nextOwners(given, owners, keepPacks, keepSources, revoked, incomplete, unreachedRunners, keepUnknown, unconfirmed || unreachedRunners.size > 0), owners);
   }
   return done;
 }
