@@ -16,6 +16,7 @@ export type Command = {
   writes: string[];
   redirects: string[];
   bare: string[];
+  rawName: string;
   rawArgs: string[];
   rawPrefix: string[];
   prefix: string[];
@@ -607,10 +608,11 @@ export function parse(program: string, context: Context = { env: new Map(), inLo
     const argSubstitutions = kept.slice(index + 1).map((word) => word.substitutions);
     const argExpands = kept.slice(index + 1).map((word) => expandsHere(word.expands, word.raw));
     const bare = kept.slice(index).map((word) => word.bare);
+    const rawName = kept[index]?.raw ?? "";
     const rawArgs = kept.slice(index + 1).map((word) => word.raw);
     const rawPrefix = kept.slice(0, index).map((word) => word.raw);
     const prefix = kept.slice(0, index).map((word) => basename(word.text));
-    pipeline.push({ name, args, env: commandEnv, substitutions, leadingSubstitutions, argSubstitutions, argExpands, fromExpansion: context.expands === true, stdin, outputs, writes, redirects, bare, rawArgs, rawPrefix, prefix, ...(wrapperNames.length > 0 && { wrappers: wrapperNames }), keywords: stripped, processSubstitutions: words.flatMap((word) => word.processes), inLoop, tested, ...(after && { after, afterAt }), scope, chdir, ...(heavy && { heavy: true as const }) });
+    pipeline.push({ name, args, env: commandEnv, substitutions, leadingSubstitutions, argSubstitutions, argExpands, fromExpansion: context.expands === true, stdin, outputs, writes, redirects, bare, rawName, rawArgs, rawPrefix, prefix, ...(wrapperNames.length > 0 && { wrappers: wrapperNames }), keywords: stripped, processSubstitutions: words.flatMap((word) => word.processes), inLoop, tested, ...(after && { after, afterAt }), scope, chdir, ...(heavy && { heavy: true as const }) });
     words = [];
     stdin = undefined;
   };
@@ -670,7 +672,7 @@ export function shellInput(command: Command): { program: string; index: number }
   return inline ? { program: "", index: command.args.length } : { stdin: true };
 }
 
-const conversion = /%(?:%|[-+ #0]*\d*(?:\.\d*)?[A-Za-z])/g;
+const formatPiece = /\\[^%]|%(?:%|[-+ #0]*\d*(?:\.\d*)?[A-Za-z])/gs;
 const unescaped = (text: string) => text.replace(/\\(.)/gs, (_, letter: string) => ({ n: "\n", t: "\t" })[letter] ?? letter);
 
 /** What `printf FORMAT ARGS` writes: the format, repeated while arguments are left, with each conversion taking one. */
@@ -678,8 +680,13 @@ function printed([format = "", ...values]: string[]): string {
   let text = "";
   for (;;) {
     const left = values.length;
-    text += format.replace(conversion, (spec) => (spec === "%%" ? "%" : values.shift() ?? ""));
-    if (values.length === 0 || values.length === left) return unescaped(text);
+    text += format.replace(formatPiece, (part) => {
+      if (part.startsWith("\\")) return unescaped(part);
+      if (part === "%%") return "%";
+      const value = values.shift() ?? "";
+      return part.endsWith("b") ? unescaped(value) : value;
+    });
+    if (values.length === 0 || values.length === left) return text;
   }
 }
 

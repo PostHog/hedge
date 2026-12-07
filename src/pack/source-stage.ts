@@ -4,7 +4,7 @@ import { chmod, lstat, mkdir, mkdtemp, open, opendir, readdir, rename, rm } from
 import { dirname, join, relative, resolve } from "node:path";
 import { checkParents } from "../files/install.ts";
 import { waitLock } from "../lock.ts";
-import { withoutRepoEnv } from "../repo-env.ts";
+import { promptlessGitEnv } from "../repo-env.ts";
 import { isFullCommitSha, readNoFollow, repoHash, sourceLimits, validateRemoteRepo, validateTreeEntries, validateTreeLayout, type FileMode, type SourceFile, type TreeEntry } from "./source-policy.ts";
 
 export type FetchedFile = SourceFile & { sha256: string };
@@ -33,15 +33,12 @@ const passedEnv = ["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR"
 function quarantineEnv(base: Env) {
   const passed = Object.fromEntries(passedEnv.flatMap((name) => (base[name] === undefined ? [] : [[name, base[name]]])));
   return {
-    ...withoutRepoEnv(passed),
-    GIT_TERMINAL_PROMPT: "0",
-    GIT_ASKPASS: "true",
-    SSH_ASKPASS: "true",
+    ...promptlessGitEnv(passed),
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_ALLOW_PROTOCOL: "https:ssh",
     GIT_NO_LAZY_FETCH: "1",
-    GIT_SSH_COMMAND: base.GIT_SSH_COMMAND ?? "ssh -o BatchMode=yes",
+    GIT_SSH_COMMAND: base.GIT_SSH_COMMAND || "ssh -o BatchMode=yes",
   };
 }
 
@@ -513,7 +510,7 @@ async function listTree(root: string, expectedFiles: ReadonlySet<string>, expect
       }
     }
   } finally {
-    await handle.close().catch(() => undefined);
+    await Promise.resolve(handle.close()).catch(() => undefined);
   }
   return found;
 }

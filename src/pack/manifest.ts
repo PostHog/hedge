@@ -9,6 +9,7 @@ export class PackError extends Error {}
 
 const settingTypes = ["string", "number", "boolean", "choice", "entries"];
 export const packName = /^[a-z][a-z0-9-]*$/;
+export const sourceName = /^[a-z0-9][a-z0-9-]*$/;
 
 /** Settings the engine reads, which any pack may declare to set their default. */
 export const engineSettings = ["identity.signer", "context.repo", "context.path"];
@@ -58,6 +59,7 @@ export function parseManifest(raw: unknown, where: string): PackManifest {
   if (!isRecord(raw)) return fail("not a JSON object");
   if (raw.schema !== 1) return fail(`unknown schema ${String(raw.schema)}`);
   if (typeof raw.name !== "string" || !packName.test(raw.name)) return fail("name must be lowercase words joined by dashes");
+  if (raw.name === "profile") return fail("profile is reserved by the engine");
   if (raw.title !== undefined && !filled(raw.title)) return fail("title must be the name people read");
   if (typeof raw.summary !== "string" || raw.summary === "") return fail("summary must be one plain sentence");
   for (const field of ["aliases", "settingPrefixes", "requires", "guides", "skills", "config", "settings", "workflows", "jobs", "human", "steps", "checks", "files", "codexRules", "t3ProjectScripts", "handlers", "served"]) {

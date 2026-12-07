@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, st
 import { join } from "node:path";
 import type { ConfigEntry, ModelRow, Owned, PackJob, Plan, T3ProjectScript } from "../../pack/types.ts";
 import { apply, check } from "../../reconciler/apply.ts";
+import { readOwners, saveOwners } from "../../reconciler/quarantine.ts";
 import { tempDirs } from "../../testing/git.ts";
 import { engineAdapters } from "../index.ts";
 import type { HedgeTask } from "../jobs/adapter.ts";
@@ -629,6 +630,55 @@ describe("T3 provider instances", () => {
     expect(await apply(plan("linux", [agy, muse]), { home, adapters: [adapter] })).toMatchObject({ ok: true, actions: [], findings: [] });
   });
 
+  test("turns off an instance of a held pack, retries while T3 refuses that, and turns it on again once the pack is back", async () => {
+    const home = temp.make("home-");
+    const { server, adapter } = setup();
+    const on = instance(home, "antigravity", "agy");
+    await apply(plan("linux", [agy]), { home, adapters: [adapter] });
+    const held = { ...plan("linux", []), quarantine: { packs: ["agents"], dirs: [], jobs: [], scripts: [] } };
+
+    server.state.refuseInstances = ["antigravity"];
+    expect((await apply(held, { home, adapters: [adapter] })).ok).toBe(false);
+    expect(instancesOf(server).antigravity).toEqual(on);
+
+    server.state.refuseInstances = [];
+    expect((await apply(held, { home, adapters: [adapter] })).ok).toBe(true);
+    expect(instancesOf(server).antigravity).toEqual({ ...on, enabled: false });
+    expect(await apply(plan("linux", []), { home, adapters: [adapter] })).toMatchObject({ ok: true, actions: [], findings: [] });
+    expect(instancesOf(server).antigravity).toEqual({ ...on, enabled: false });
+
+    expect(await apply(plan("linux", [agy]), { home, adapters: [adapter] })).toMatchObject({ ok: true, findings: [] });
+    expect(instancesOf(server).antigravity).toEqual(on);
+
+    const edited = { ...on, displayName: "Mine" };
+    server.state.settings.providerInstances = { antigravity: edited };
+    await apply(held, { home, adapters: [adapter] });
+    expect(instancesOf(server).antigravity).toEqual({ ...edited, enabled: false });
+    await apply(plan("linux", [agy]), { home, adapters: [adapter] });
+    expect(instancesOf(server).antigravity).toEqual({ ...edited, enabled: false });
+
+    const stopped = temp.make("home-");
+    const offline = setup({ up: false }).adapter;
+    const written = () => (JSON.parse(readFileSync(join(stopped, settingsFile), "utf8")) as { providerInstances: Record<string, unknown> }).providerInstances.antigravity;
+    for (const step of [plan("linux", [agy]), held, plan("linux", [])]) await apply(step, { home: stopped, adapters: [offline] });
+    expect(written()).toEqual({ ...instance(stopped, "antigravity", "agy"), enabled: false });
+    expect(await apply(plan("linux", [agy]), { home: stopped, adapters: [offline] })).toMatchObject({ ok: true, findings: [] });
+    expect(written()).toEqual(instance(stopped, "antigravity", "agy"));
+  });
+
+  test("still owns an instance whose turn-off T3 refused, so a pack that comes back with a new value sets it", async () => {
+    const home = temp.make("home-");
+    const { server, adapter } = setup();
+    await apply(plan("linux", [agy]), { home, adapters: [adapter] });
+    server.state.refuseInstances = ["antigravity"];
+    await apply({ ...plan("linux", []), quarantine: { packs: ["agents"], dirs: [], jobs: [], scripts: [] } }, { home, adapters: [adapter] });
+    server.state.refuseInstances = [];
+    const moved = entry("providerInstances.antigravity", { driver: "antigravity", enabled: true, config: { binaryPath: "~/.local/bin/agy2" } }, "agents");
+
+    expect(await apply(plan("linux", [moved]), { home, adapters: [adapter] })).toMatchObject({ ok: true, findings: [] });
+    expect(instancesOf(server).antigravity).toEqual(instance(home, "antigravity", "agy2"));
+  });
+
   test("fails the apply when T3 refuses an instance, reports the one it took, and still owns that one on the next apply", async () => {
     const home = temp.make("home-");
     const { server, adapter } = setup({ refuseInstances: ["muse"] });
@@ -946,6 +996,168 @@ describe("T3 project scripts", () => {
     const { commands, adapter } = setup({ settings: { projectSettingsFolded: true, projectSettingsOverrides: {} } });
     await apply(withScripts([{ ...prepare, projects: ["~/app", "~/real-app"] }]), { home, adapters: [adapter] });
     expect(commands.calls.filter((line) => line.startsWith("t3 project add"))).toEqual([`t3 project add ${home}/real-app`]);
+  });
+
+  test("says a script of a held pack may linger while T3 Code is not running, in a full apply and in a prune", async () => {
+    const home = temp.make("home-");
+    const quarantine = { packs: ["team"], dirs: [], jobs: [], scripts: ["hedge-team-prepare"] };
+    for (const held of [{ ...withScripts([]), quarantine }, { ...withScripts([]), quarantine: { ...quarantine, pruneOnly: true as const } }]) {
+      const result = await setup({ up: false }).adapter.apply(held, { home, dryRun: false, adopt: [] });
+      expect(result.lingering).toBe(true);
+      expect(result.failed).toBe(true);
+      expect(result.findings).toContainEqual({ id: "t3:held-scripts", pack: "engine", say: "T3 Code is not running, so Hedge could not take off the worktree scripts of held packs: hedge-team-prepare. The next hedge apply after T3 Code starts takes them off.", repair: "apply", todo: true });
+    }
+    const ignoring = setup({ projects: ["/work/app"], settings: { projectSettingsOverrides: { "project-0": { defaultProjectScripts: [ours] } } }, ignorePatch: true });
+    expect((await ignoring.adapter.apply({ ...withScripts([]), quarantine }, { home, dryRun: false, adopt: [] })).failed).toBe(true);
+    expect((await setup({ up: false }).adapter.apply(withScripts([]), { home, dryRun: false, adopt: [] })).lingering).toBeUndefined();
+
+    const retryHome = temp.make("home-");
+    const teamOrigin = { source: "team", trustClass: "third-party" as const, repoKey: "github:example/team", commitSha: "a".repeat(40) };
+    await saveOwners(retryHome, { version: 1, packs: { team: teamOrigin }, jobs: {}, scripts: { "hedge-team-prepare": "team" } }, undefined);
+    const heldPlan: Plan = {
+      ...withScripts([]),
+      gated: [{ source: "team", repoKey: teamOrigin.repoKey, reason: "revoked" }],
+    };
+    const first = await apply(heldPlan, { home: retryHome, adapters: [ignoring.adapter] });
+    expect(first.ok).toBe(false);
+    expect(ignoring.server.state.settings.projectSettingsOverrides).toEqual({ "project-0": { defaultProjectScripts: [ours] } });
+    expect((await readOwners(retryHome))?.scripts).toEqual({ "hedge-team-prepare": "team" });
+
+    const accepting = setup({ projects: ["/work/app"], settings: structuredClone(ignoring.server.state.settings) });
+    const outagePlan: Plan = {
+      ...heldPlan,
+      packs: [...heldPlan.packs, { name: "other", source: "", ref: "", available: false, reason: "not found; unreachable sources: other" }],
+      unreachable: [{ source: "other", repoKey: "github:example/other", destination: "github:example/other" }],
+    };
+    const second = await apply(outagePlan, { home: retryHome, adapters: [accepting.adapter] });
+    expect(second.ok).toBe(true);
+    expect(accepting.server.state.settings.projectSettingsOverrides).toEqual({});
+    expect((await readOwners(retryHome))?.packs).toEqual({});
+  });
+
+  test("retains ownership of an enabled provider instance after its workflow turns off, and retries after a T3 session failure during another source outage", async () => {
+    const home = temp.make("home-");
+    const teamOrigin = { source: "team", trustClass: "third-party" as const, repoKey: "github:example/team", commitSha: "a".repeat(40) };
+    const muse = { driver: "muse", enabled: true, config: { binaryPath: "/usr/local/bin/muse" } };
+    const live = setup({ settings: {} });
+    const withMuse: Plan = {
+      ...plan("darwin", [{ provider: "t3", key: "providerInstances.muse", value: muse, pack: "team" }]),
+      packs: [{ name: "base", source: "engine", ref: "main", available: true }, { name: "team", source: "team", ref: teamOrigin.commitSha, available: true, origin: teamOrigin }],
+    };
+    expect((await apply(withMuse, { home, adapters: [live.adapter] })).ok).toBe(true);
+    expect((live.server.state.settings.providerInstances as Record<string, { enabled: boolean }>).muse?.enabled).toBe(true);
+
+    const workflowOff: Plan = { ...withMuse, config: [] };
+    expect((await apply(workflowOff, { home, adapters: [live.adapter] })).ok).toBe(true);
+    expect((live.server.state.settings.providerInstances as Record<string, { enabled: boolean }>).muse?.enabled).toBe(true);
+
+    const flaky = t3Adapter({
+      server: {
+        answering: async () => true,
+        session: async () => {
+          throw new Error("socket closed");
+        },
+      },
+      run: async () => ({ code: 0, stdout: "" }),
+      wait: async () => {},
+    });
+    const held: Plan = { ...plan("darwin", []), gated: [{ source: "team", repoKey: teamOrigin.repoKey, reason: "revoked" }] };
+    const dropped = await apply(held, { home, adapters: [flaky] });
+    expect(dropped.ok).toBe(false);
+    expect((await readOwners(home))?.packs.team).toMatchObject({ commitSha: teamOrigin.commitSha });
+
+    const refusing = setup({ settings: structuredClone(live.server.state.settings), ignorePatch: true });
+    const refused = await apply(held, { home, adapters: [refusing.adapter] });
+    expect(refused.ok).toBe(false);
+    expect((refusing.server.state.settings.providerInstances as Record<string, { enabled: boolean }>).muse?.enabled).toBe(true);
+    expect(JSON.parse(readFileSync(join(home, ".config/hedge/t3-settings.json"), "utf8"))[".t3/userdata/settings.json"]).toContainEqual({
+      path: ["providerInstances", "muse"],
+      value: null,
+      pack: "team",
+    });
+
+    let reads = 0;
+    const lostReadback = t3Adapter({
+      server: {
+        answering: async () => true,
+        session: async (_home, fn) =>
+          fn({
+            call: async (tag: string) => {
+              if (tag === "server.getConfig") {
+                if (++reads > 1) throw new Error("readback lost");
+                return { settings: structuredClone(live.server.state.settings) } as never;
+              }
+              return {} as never;
+            },
+          } as never),
+      },
+      run: async () => ({ code: 0, stdout: "" }),
+      wait: async () => {},
+    });
+    expect((await apply(held, { home, adapters: [lostReadback] })).ok).toBe(false);
+    expect(JSON.parse(readFileSync(join(home, ".config/hedge/t3-settings.json"), "utf8"))[".t3/userdata/settings.json"]).toContainEqual({
+      path: ["providerInstances", "muse"],
+      value: null,
+      pack: "team",
+    });
+
+    const recovered = setup({ settings: structuredClone(live.server.state.settings) });
+    const duringOutage: Plan = {
+      ...held,
+      packs: [...held.packs, { name: "other", source: "", ref: "", available: false, reason: "not found; unreachable sources: other" }],
+      unreachable: [{ source: "other", repoKey: "github:example/other", destination: "github:example/other" }],
+    };
+    expect((await apply(duringOutage, { home, adapters: [recovered.adapter] })).ok).toBe(true);
+    expect((recovered.server.state.settings.providerInstances as Record<string, { enabled: boolean }>).muse?.enabled).toBe(false);
+    expect((await readOwners(home))?.packs.team).toBeUndefined();
+
+    const lookupHome = temp.make("home-");
+    expect((await apply(withMuse, { home: lookupHome, adapters: [setup({ settings: {} }).adapter] })).ok).toBe(true);
+    const blind = t3Adapter({ server: setup({ settings: {} }).server.server, accountHome: async () => undefined, run: async () => ({ code: 0, stdout: "" }), wait: async () => {} });
+    const blocked = await apply(held, { home: lookupHome, adapters: [blind] });
+    expect(blocked.ok).toBe(false);
+    expect(blocked.findings).toContainEqual(expect.objectContaining({ id: "t3:home", todo: true }));
+    expect((await readOwners(lookupHome))?.packs.team).toMatchObject({ commitSha: teamOrigin.commitSha });
+
+    const projHome = temp.make("home-");
+    const projSettings = { providerInstances: { muse: { ...muse, enabled: false } }, projectSettingsOverrides: { "proj-1": { theme: "dark", providerInstances: { muse: { enabled: true } } } } };
+    const projLive = setup({ settings: {} });
+    expect((await apply(withMuse, { home: projHome, adapters: [projLive.adapter] })).ok).toBe(true);
+    const projServer = setup({ settings: structuredClone(projSettings) });
+    expect((await apply(held, { home: projHome, adapters: [projServer.adapter] })).ok).toBe(true);
+    expect(projServer.server.state.settings.projectSettingsOverrides).toEqual({ "proj-1": { theme: "dark", providerInstances: { muse: { enabled: false } } } });
+
+    const reuseHome = temp.make("home-");
+    expect((await apply(withMuse, { home: reuseHome, adapters: [setup({ settings: {} }).adapter] })).ok).toBe(true);
+    const editedMuse = { ...muse, displayName: "Custom", config: { binaryPath: "/custom/muse" } };
+    const replacementMuse = { ...muse, config: { binaryPath: "/usr/local/bin/new-muse" } };
+    const refusedServer = setup({ settings: { providerInstances: { muse: editedMuse } }, refuseInstances: ["muse"] });
+    const replaced: Plan = { ...held, config: [{ provider: "t3", key: "providerInstances.muse", value: replacementMuse, pack: "profile" }] };
+    expect((await apply(replaced, { home: reuseHome, adapters: [refusedServer.adapter] })).ok).toBe(false);
+    expect((refusedServer.server.state.settings.providerInstances as Record<string, unknown>).muse).toEqual(editedMuse);
+    const reuseServer = setup({ settings: { providerInstances: { muse: editedMuse }, projectSettingsOverrides: { "proj-1": { providerInstances: { muse: { enabled: true } } } } } });
+    expect((await apply(replaced, { home: reuseHome, adapters: [reuseServer.adapter] })).ok).toBe(true);
+    expect((reuseServer.server.state.settings.providerInstances as Record<string, unknown>).muse).toEqual(replacementMuse);
+    expect(reuseServer.server.state.settings.projectSettingsOverrides).toEqual({ "proj-1": { providerInstances: { muse: { enabled: false } } } });
+
+    const retiredHome = temp.make("home-");
+    const offlineAdapter = setup({ up: false }).adapter;
+    expect((await apply(withMuse, { home: retiredHome, adapters: [offlineAdapter] })).ok).toBe(true);
+    expect((await apply(plan("linux", []), { home: retiredHome, adapters: [offlineAdapter] })).ok).toBe(true);
+    expect((await apply(held, { home: retiredHome, adapters: [offlineAdapter] })).ok).toBe(true);
+    expect((read(retiredHome, settingsFile).providerInstances as Record<string, Record<string, unknown>>).muse?.enabled).toBe(false);
+    expect((await apply(withMuse, { home: retiredHome, adapters: [offlineAdapter] })).ok).toBe(true);
+    expect((read(retiredHome, settingsFile).providerInstances as Record<string, Record<string, unknown>>).muse?.enabled).toBe(true);
+
+    const scriptHome = temp.make("home-");
+    const v1 = { source: "team", trustClass: "third-party" as const, repoKey: "github:example/team", commitSha: "a".repeat(40) };
+    const v2 = { ...v1, commitSha: "b".repeat(40) };
+    const sLive = setup({ projects: ["/work/app"], settings: { projectSettingsOverrides: {} } });
+    const withV1: Plan = { ...withScripts([prepare]), packs: [{ name: "base", source: "engine", ref: "main", available: true }, { name: "team", source: "team", ref: v1.commitSha, available: true, origin: v1 }] };
+    expect((await apply(withV1, { home: scriptHome, adapters: [sLive.adapter] })).ok).toBe(true);
+    const withV2: Plan = { ...withScripts([]), packs: [{ name: "base", source: "engine", ref: "main", available: true }, { name: "team", source: "team", ref: v2.commitSha, available: true, origin: v2 }] };
+    expect((await apply(withV2, { home: scriptHome, adapters: [setup({ up: false }).adapter] })).ok).toBe(true);
+    expect((await readOwners(scriptHome))?.retired).toEqual(expect.arrayContaining([expect.objectContaining({ commitSha: v1.commitSha, pack: "team" })]));
   });
 
   test("waits while T3 Code is not running, and doctor names the missing script without writing", async () => {

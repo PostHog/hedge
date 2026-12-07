@@ -744,6 +744,8 @@ describe("audit digest and report", () => {
     expect(computeAuditDigest({ ...base, findings: [findings[1]!, { ...findings[0]!, summary: ` ${findings[0]!.summary}  ` }] })).toBe(digest);
     expect(computeAuditDigest({ ...base, verdict: "block", findings })).not.toBe(digest);
     expect(computeAuditDigest({ ...base, commitSha: "b".repeat(40), findings })).not.toBe(digest);
+    expect(computeAuditDigest({ ...base, findings, fromCommitSha: "c".repeat(40) })).not.toBe(digest);
+    expect(computeAuditDigest({ ...base, findings, fromCommitSha: "c".repeat(40) })).not.toBe(computeAuditDigest({ ...base, findings, fromCommitSha: "d".repeat(40) }));
     expect(computeAuditDigest({ ...base, findings: [findings[0]!, { ...findings[1]!, path: "b.ts " }] })).not.toBe(digest);
   });
 

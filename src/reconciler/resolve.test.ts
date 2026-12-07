@@ -192,6 +192,42 @@ describe("resolve", () => {
     expect(result.dropped).toContainEqual({ pack: "pull-requests", item: "skill agent-skills:communication/writing-voice", reason: "its source is unreachable" });
   });
 
+  describe("a third-party source", () => {
+    const origin = { trustClass: "third-party" as const, repoKey: "github:example/tools", commitSha: "a".repeat(40) };
+    const outside = (source: AvailableSource): AvailableSource => ({ ...source, origin });
+
+    test("drops a skill of a held source apart from an unreachable one, and names who holds it", () => {
+      const result = plan({}, mac, [engine, { ref: agentSkills.ref, error: "nobody approved it", gated: { repoKey: "github:silthus/agent-skills" } }]);
+      expect(result.files.some((item) => item.target.endsWith("writing-voice"))).toBe(false);
+      expect(result.dropped).toContainEqual({ pack: "pull-requests", item: "skill agent-skills:communication/writing-voice", reason: "Hedge holds its source agent-skills until you approve it", shown: true });
+      expect(result.gated).toEqual([{ source: "agent-skills", repoKey: "github:silthus/agent-skills", reason: "nobody approved it" }]);
+    });
+
+    test("names the held sources a listed pack waits for, not an outage", () => {
+      const result = plan({ packs: ["tools"] }, mac, [engine, { ref: { name: "tools", repo: "example/tools", ref: "a".repeat(40) }, error: "nobody approved it", gated: { repoKey: origin.repoKey } }]);
+      expect(result.packs.find((pack) => pack.name === "tools")).toMatchObject({ available: false, reason: "not found; Hedge holds the sources tools until you approve them" });
+    });
+
+    test("writes only under its own folders and MCP keys, and drops every other target and config key", () => {
+      const tools = outside(validPack({ schema: 1, name: "tools", summary: "Tools.", files: [{ target: ".config/hedge/packs/tools/notes.md", path: "notes.md" }, { target: ".bashrc", path: "notes.md" }], config: [{ provider: "claude", key: "mcpServers.tools", value: { command: "tools" } }, { provider: "claude", key: "permissions.defaultMode", value: "plan" }] }));
+      writeFileSync(join(tools.dir, "packs/tools/notes.md"), "Notes.\n");
+      const result = plan({ packs: ["tools"] }, mac, [engine, tools]);
+      expect(result.files.map((item) => item.target)).toContain(".config/hedge/packs/tools/notes.md");
+      expect(result.files.map((item) => item.target)).not.toContain(".bashrc");
+      expect(result.config.map((entry) => `${entry.provider}:${entry.key}`)).toContain("claude:mcpServers.tools");
+      expect(result.owners["claude:permissions.defaultMode"]).toBe("base");
+      expect(result.dropped).toContainEqual({ pack: "tools", item: "file .bashrc", reason: "a third-party pack may not write there", shown: true });
+      expect(result.dropped).toContainEqual({ pack: "tools", item: "config claude:permissions.defaultMode", reason: "a third-party pack may not write there", shown: true });
+    });
+
+    test("runs no pack.ts", () => {
+      const tools = outside(validPack({ schema: 1, name: "tools", summary: "Tools." }));
+      const code = { settingKey: () => "", serviceId: () => "", workflowId: () => "", repairs: {}, commands: {} } as unknown as NonNullable<AvailableSource["packs"][number]["code"]>;
+      const result = plan({ packs: ["tools"] }, mac, [engine, { ...tools, packs: tools.packs.map((pack) => ({ ...pack, code })) }]);
+      expect(result.packs.find((pack) => pack.name === "tools")).toMatchObject({ available: false, reason: "a third-party pack runs no pack.ts", origin });
+    });
+  });
+
   describe("skills a linked skill requires", () => {
     function skillSource(name: string, skills: Record<string, string | undefined>): AvailableSource {
       const dir = temp.make(`${name}-`);

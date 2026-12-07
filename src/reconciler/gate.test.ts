@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { jobsAdapter } from "../adapters/jobs/adapter.ts";
 import { main, type CliOptions } from "../cli.ts";
 import type { CommandRunner } from "../adapters/run.ts";
-import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
+import { isolateGit, spawnGit, tempDirs, tracksAsProfile } from "../testing/git.ts";
 import { engineSteps } from "../testing/packs.ts";
 import { fakeSystemd } from "../testing/systemd.ts";
 import { filesAdapter } from "./apply.ts";
@@ -113,6 +113,7 @@ test.each(["linux", "darwin"] as const)("on %s, a check that stops passing remov
   await spawnGit(repo, "init", "-q", "-b", "main");
   await spawnGit(repo, "add", ".");
   await spawnGit(repo, "commit", "-q", "-m", "team");
+  await tracksAsProfile(profile, repo);
   writeFileSync(join(profile, "hedge.json"), JSON.stringify({ schema: 1, engine: { repo: "example/engine", ref: "main", channel: "track" }, sources: [{ name: "team", repo, ref: "main" }], packs: ["gated", "team"], plan: "claude", settings: {}, workflows: {} }));
   await hedge("apply", "--profile", profile);
   await hedge("gated", "setup");

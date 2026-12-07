@@ -1,16 +1,21 @@
 import { existsSync } from "node:fs";
-import { homedir, hostname } from "node:os";
-import { join, resolve as resolvePath } from "node:path";
+import { homedir, hostname, tmpdir } from "node:os";
+import { dirname, join, resolve as resolvePath } from "node:path";
 import { explainTopics } from "./explain/topics.ts";
 import { loadPacks } from "./pack/manifest.ts";
-import { cachedSource, fetchSource, sourceCache, unpinnedSources, withoutUserinfo } from "./pack/sources.ts";
+import { branchRef, sourceCache, unpinnedSources, withoutUserinfo } from "./pack/sources.ts";
+import { gatedSource, trustClassOf, vouchFor, type ExemptSources, type SourceGate, type Vouch } from "./pack/source-gate.ts";
+import { normalizeRepoKey } from "./pack/source-policy.ts";
+import { gitValue, readProfileSource } from "./profile/profile-source.ts";
+import { defaultSources } from "./setup/defaults.ts";
+import { teamSources } from "./setup/signins.ts";
 import { cannotTell } from "./pack/types.ts";
-import type { AvailableSource, CatalogEntry, FetchedSource, Finding, KnownMachine, LoadedPack, Plan, Report, SourceRef } from "./pack/types.ts";
-import { loadMachine, loadProfile, pullProfile, saveMachine, thisMachine } from "./profile/profile.ts";
+import type { AvailableSource, CatalogEntry, FetchedSource, Finding, KnownMachine, LoadedPack, Plan, Profile, ProfileFile, Report, SourceOrigin, SourceRef } from "./pack/types.ts";
+import { isTheHub, loadMachine, loadProfile, pullProfile, saveMachine, thisMachine } from "./profile/profile.ts";
 import { engineAdapters } from "./adapters/index.ts";
 import { apply, check, filesAdapter, humanStepsLeft, type Adapter, type Issuer, type Runner } from "./reconciler/apply.ts";
 import { refresh } from "./refresh.ts";
-import { listedPack, resolve } from "./reconciler/resolve.ts";
+import { listedPack, resolve, undoSettings } from "./reconciler/resolve.ts";
 import { undoingPack, undoVariable } from "./reconciler/ledger.ts";
 import { readNotice, update } from "./update.ts";
 import { setup, type SetupOptions } from "./setup/setup.ts";
@@ -18,6 +23,7 @@ import { ttyTerminal, type Terminal } from "./setup/terminal.ts";
 import { FlagError } from "./setup/flags.ts";
 import type { ChangeContext } from "./commands/change.ts";
 import { packsCommand } from "./commands/packs.ts";
+import { sourceCommand, type SourceIo } from "./commands/source.ts";
 import { setCommand, settingsCommand } from "./commands/settings.ts";
 import { asksAddress, devboxCommand, printAddress } from "./commands/devbox.ts";
 import { hubCommand } from "./commands/hub.ts";
@@ -38,7 +44,7 @@ import { importFleet, isCopyOf } from "./import-fleet.ts";
 import { fleetAdapter, type FleetAdapter } from "./adapters/fleet/adapter.ts";
 
 /** env: the environment that tells a Coder workspace apart; tests pass their own. */
-export type CliOptions = { home: string; engineRoot: string; launchedFrom?: string; platform: NodeJS.Platform; env?: Record<string, string | undefined>; print: (line: string) => void; fail?: (line: string) => void; run?: Runner; terminal?: Terminal; apply?: (profileDir: string, skip?: string[]) => Promise<number>; setup?: Pick<SetupOptions, "machine" | "fetchSource" | "doctor" | "env" | "timeZone" | "clock">; clock?: Clock; adapters?: () => Adapter[]; hostname?: () => string; stdin?: () => ReadableStream<Uint8Array>; capture?: CommandRunner; become?: Become; interactive?: boolean; tty?: boolean };
+export type CliOptions = { home: string; engineRoot: string; launchedFrom?: string; platform: NodeJS.Platform; env?: Record<string, string | undefined>; print: (line: string) => void; fail?: (line: string) => void; run?: Runner; terminal?: Terminal; apply?: (profileDir: string, skip?: string[]) => Promise<number>; setup?: Pick<SetupOptions, "machine" | "fetchSource" | "doctor" | "env" | "timeZone" | "clock">; clock?: Clock; adapters?: () => Adapter[]; hostname?: () => string; stdin?: () => ReadableStream<Uint8Array>; capture?: CommandRunner; become?: Become; interactive?: boolean; tty?: boolean; out?: (text: string) => void | Promise<void>; now?: () => Date };
 
 const usage = `Hedge: one setup for T3 Code, agents, and your workflows
 
@@ -72,6 +78,15 @@ const usage = `Hedge: one setup for T3 Code, agents, and your workflows
                      Run a pack's service, test one of its checks, or run its repair
   hedge credential <pack>/<id> <node>
                      On the hub, print a served service's credential for a node
+  hedge source inspect <owner/repo | name> [--ref <ref>] [--json]
+                     Fetch a pack source without running it, check it, and audit it
+  hedge source approve <owner/repo> --ref <sha> --name <name> [--thread <id>] [--allow-blocked]
+                     Approve an inspected source after the person answered its question card
+  hedge source update <name> [--ref <ref>] [--json]
+  hedge source remove <name> [--reason <text>] [--revoke-only]
+  hedge source list [--json]
+  hedge source validate <dir> [--json]
+                     Inspect a new commit, revoke a source, list sources, or check a pack folder
   hedge triage [--note <text>] [--print | --save <file> | --send]
                      Show a report of this machine's setup, then send it to the Hedge maintainer
   hedge explain packs [<pack>...] [--card]
@@ -81,7 +96,7 @@ const usage = `Hedge: one setup for T3 Code, agents, and your workflows
   hedge <command>    Run a command that one of your packs ships`;
 
 const changes = { packs: packsCommand, settings: settingsCommand, set: setCommand };
-export const builtins: Record<string, string[]> = { apply: [], doctor: [], update: [], packs: [], settings: [], set: [], hub: ["here", "status"], devbox: ["add", "remove", "address"], machine: ["add", "remove", "address"], run: [], credential: [], setup: [], triage: [] };
+export const builtins: Record<string, string[]> = { apply: [], doctor: [], update: [], packs: [], settings: [], set: [], hub: ["here", "status"], devbox: ["add", "remove", "address"], machine: ["add", "remove", "address"], run: [], credential: [], setup: [], triage: [], source: ["inspect", "approve", "update", "remove", "list", "validate"] };
 
 
 export async function main(argv: string[], options: CliOptions): Promise<number> {
@@ -103,6 +118,7 @@ export async function main(argv: string[], options: CliOptions): Promise<number>
     if (command === "credential") return await credential(rest, options);
     if (command === "setup") return await runSetup(rest, options);
     if (command === "triage") return await triage(rest, options);
+    if (command === "source") return await source(rest, options);
     if (command === "explain" && explainTopics.includes(rest[0]!)) return await (await import("./commands/explain.ts")).explainCommand(rest, { engineRoot: options.engineRoot, color: colorTerminal(options), print: options.print, fail: options.fail ?? options.print });
     return await runPackCommand(command, rest, options);
   } catch (error) {
@@ -198,7 +214,7 @@ async function reconcile(command: "apply" | "doctor", args: string[], options: C
   const holds = () => fleetOf(options).holds(options.home, options.platform);
   const held = await holds();
   if (held.length && !preview) return printReport({ ok: false, actions: [], findings: held, humanLeft: [] }, command, options.print, false), 1;
-  const { plan, sources, remember } = await loadPlan(options, flags.profile, { fetch: !preview, inherit: preview }).catch((error: unknown) => {
+  const { plan, sources, vouch, remember } = await loadPlan(options, flags.profile, { fetch: !preview, inherit: preview }).catch((error: unknown) => {
     printFindings(held, options.print);
     throw error;
   });
@@ -207,7 +223,7 @@ async function reconcile(command: "apply" | "doctor", args: string[], options: C
   if (!preview) await remember();
   const adapters = (options.adapters ?? engineAdapters)();
   const issue: Issuer = (entries, node) => issueCredentials(entries, node, plan, sources, options);
-  const report = doctor ? await check(plan, { home: options.home, adapters, run: options.run }) : await apply(plan, { home: options.home, adopt: flags.adopt, adoptFrom: flags.adoptFrom, skip: flags.skip, dryRun: flags.dryRun, adapters, run: options.run, issue, progress: options.print });
+  const report = doctor ? await check(plan, { home: options.home, adapters, run: options.run, vouch }) : await apply(plan, { home: options.home, adopt: flags.adopt, adoptFrom: flags.adoptFrom, skip: flags.skip, dryRun: flags.dryRun, adapters, run: options.run, issue, progress: options.print, vouch });
   if (flags.toDo) return printToDo(report, held, options.print);
   if (doctor) {
     const drifted = await drift(plan, report.humanLeft);
@@ -294,8 +310,8 @@ async function runRefresh(args: string[], options: CliOptions) {
   if (!machine?.profileDir) throw new Error(noProfile("hedge apply --profile <dir>"));
   const profileDir = hedgeProfile(options, machine.profileDir);
   const profile = await loadProfile(profileDir);
-  const applyFiles = async (moved: FetchedSource[]) => {
-    const { plan } = await loadPlan(options, profileDir, { fetch: false, fetched: moved });
+  const applyFiles = async () => {
+    const { plan } = await loadPlan(options, profileDir, { fetch: false });
     if (plan.unanswered.length) {
       for (const setting of plan.unanswered) options.print(`To do: ${setting.question} Answer it with hedge set ${setting.key}=<value>.`);
       return false;
@@ -304,7 +320,9 @@ async function runRefresh(args: string[], options: CliOptions) {
     printReport({ ok: !result.blocked, actions: result.actions, findings: result.findings, humanLeft: [] }, "apply", options.print);
     return !result.blocked;
   };
-  return refresh({ home: options.home, cache: sourceCache(options.home), sources: profile.sources, print: options.print, apply: applyFiles });
+  const exempt = exemptSources((machine.profileDir === profileDir ? machine.profileSource : undefined) ?? (await readProfileSource(profileDir)));
+  const branches = profile.sources.filter((ref) => trustClassOf(ref, exempt) !== "third-party" && trustClassOf(ref, exempt) !== "default").map(branchRef);
+  return refresh({ home: options.home, cache: sourceCache(options.home), sources: branches, print: options.print, apply: applyFiles });
 }
 
 async function runPackCommand(name: string, args: string[], options: CliOptions) {
@@ -335,24 +353,106 @@ async function runPackCommand(name: string, args: string[], options: CliOptions)
 /** Runs the undo, check or prerequisite of a ledger step whose pack is off, with that pack's own command on this machine, or returns undefined for another command line. When Hedge cannot run it here, it exits cannotTell, so the ledger keeps the step for a later apply. */
 async function runUndo(name: string, args: string[], options: CliOptions): Promise<number | undefined> {
   let pack = "";
+  let id = "";
   const cannot = (why: string) => (options.print(`hedge ${name}: cannot run ${pack ? `the ${pack} pack's command` : "the command"} to undo its step: ${why}`), cannotTell);
-  let loaded: Awaited<ReturnType<typeof loadPlan>>;
+  let loaded: Loaded;
+  let origin: SourceOrigin | undefined;
   try {
     const current = await loadPlan(options, undefined, { fetch: false, inherit: true });
-    pack = (await undoingPack(options.home, options.env ?? {}, ["hedge", name, ...args], (old) => listedPack(current.plan, old))) ?? "";
-    if (!pack) return undefined;
-    loaded = await loadPlan(options, undefined, { fetch: false, inherit: true, withPack: pack });
+    const row = await undoingPack(options.home, options.env ?? {}, ["hedge", name, ...args], (old) => listedPack(current.plan, old));
+    if (!row) return undefined;
+    ({ pack, id, origin } = row);
+    loaded = origin?.trustClass === "third-party" ? current : await loadPlan(options, undefined, { fetch: false, inherit: true, withPack: pack });
   } catch (error) {
     return cannot((error as Error).message);
   }
-  const { plan, sources } = loaded;
+  const { plan, profile, sources, vouch } = loaded;
+  if (!origin) return cannot("its ledger row names no source it came from, so Hedge runs none of its code");
+  const vouched = await vouch(origin);
+  if (!vouched.ok) return cannot(vouched.reason);
+  if (vouched.dir) return undoFromVerified(name, args, pack, id, vouched.dir, plan, profile, options, cannot);
   const command = plan.commands[name];
   const owner = command?.pack === pack ? loadedPack(sources, pack) : undefined;
   if (!command || !owner) return cannot(`the ${pack} pack has no command ${name} here`);
+  if (sourceOf(sources, pack)?.origin?.repoKey !== origin.repoKey) return cannot(`the ${pack} pack loads from another source than the one its step came from`);
   if (command.on === "hub" && !plan.onHub) return cannot("it runs on the hub");
   const run = owner.code?.commands[name]?.run;
   return run ? await inPack(plan, owner, options, (ctx) => run(args, ctx)) : await spawnPackCommand(command.path, args, plan, options);
 }
+
+async function undoFromVerified(name: string, args: string[], pack: string, id: string, dir: string, plan: Plan, profile: Profile, options: CliOptions, cannot: (why: string) => number) {
+  const owner = (await loadPacks(dir).catch(() => [])).find((item) => item.manifest.name === pack);
+  const commandsDir = owner ? resolvePath(owner.dir, "commands") : "";
+  const path = owner ? resolvePath(commandsDir, `${name}.ts`) : "";
+  if (!owner || owner.code || dirname(path) !== commandsDir || !existsSync(path)) return cannot(`the approved copy of the ${pack} pack has no command ${name}`);
+  const resolved = undoSettings(owner.manifest, profile, plan.machine, plan.settings, id);
+  if (!resolved.ok) return cannot(resolved.reason);
+  return spawnPackCommand(path, args, { ...plan, settings: resolved.settings }, options);
+}
+
+const sourceOf = (sources: FetchedSource[], pack: string) => sources.find((source): source is AvailableSource => !("error" in source) && source.packs.some((item) => item.manifest.name === pack));
+
+async function source(args: string[], options: CliOptions) {
+  const isHub = async () => {
+    const found = await machineProfile(options, undefined, {}).catch(() => undefined);
+    return found !== undefined && isTheHub(found.loaded, found.machine);
+  };
+  const io: SourceIo = { home: options.home, print: options.print, fail: options.fail ?? options.print, out: options.out ?? writeStdout, stdin: options.stdin ?? (() => Bun.stdin.stream()), isHub };
+  return sourceCommand(args, io, async (pull) => {
+    const { profileDir, profileSource, machine, loaded: profile } = await machineProfile(options, undefined, { inherit: true, pull });
+    const hubOf = (loaded: typeof profile) => (loaded.hub && !isTheHub(loaded, machine) ? { hub: { host: loaded.hub, ...(options.capture ? { run: options.capture } : {}) } } : {});
+    const reload = async () => {
+      await pullProfile(profileDir);
+      const next = await loadProfile(profileDir);
+      return { profile: next, ...hubOf(next) };
+    };
+    const resolvesWith = async (candidate: SourceRef, origin: { repoKey: string; dir: string }) => {
+      const current = await loadProfile(profileDir);
+      const attempt = async (refs: SourceRef[], swap?: AvailableSource): Promise<{ error: string } | { down: Map<string, string> }> => {
+        const next = { ...current, sources: refs };
+        const { sources } = await planSources(options, next, machine, profileSource, { fetch: false });
+        try {
+          const resolved = resolve(next, machine, sources.map((source) => (swap && source.ref.name === swap.ref.name ? swap : source)));
+          return { down: new Map(resolved.packs.filter((pack) => !pack.available).map((pack) => [pack.name, pack.reason ?? "not available"])) };
+        } catch (error) {
+          return { error: error instanceof Error ? error.message : String(error) };
+        }
+      };
+      const before = await attempt(current.sources);
+      const refs = current.sources.some((ref) => ref.name === candidate.name) ? current.sources.map((ref) => (ref.name === candidate.name ? candidate : ref)) : [...current.sources, candidate];
+      let packs: LoadedPack[];
+      try {
+        packs = await loadPacks(origin.dir);
+      } catch (error) {
+        return error instanceof Error ? error.message : String(error);
+      }
+      const after = await attempt(refs, { ref: candidate, dir: origin.dir, packs, origin: { trustClass: "third-party", repoKey: origin.repoKey, commitSha: candidate.ref } });
+      if ("error" in after) return "error" in before && before.error === after.error ? undefined : after.error;
+      if ("error" in before) return undefined;
+      const lost = [...after.down].filter(([name]) => !before.down.has(name));
+      return lost.length ? lost.map(([name, reason]) => `the pack ${name} would not be available: ${reason}`).join("\n") : undefined;
+    };
+    const plan = async () => (await loadPlan(options, undefined, { fetch: false, inherit: true })).plan;
+    const fetched = async () => (await planSources(options, profile, machine, profileSource, { fetch: false })).sources;
+    const loadedSources = async () => (await fetched()).map((source) => ("error" in source ? { name: source.ref.name } : { name: source.ref.name, dir: source.dir, packs: source.packs.map((pack) => pack.manifest.name) }));
+    const packSkills = async () => (await fetched())
+      .flatMap((source) => ("error" in source ? [] : source.packs))
+      .filter((pack) => profile.packs.includes(pack.manifest.name))
+      .flatMap((pack) => (pack.manifest.skills ?? []).map((skill) => ({ pack: pack.manifest.name, skill })));
+    const claudeSecurityRow = (await loadPacks(options.engineRoot)).flatMap((pack) => pack.manifest.models?.claude ?? []).find((row) => row.role === "security" && row.provider === "claude");
+    return {
+      ...io, plan, packSkills, loadedSources, reload, resolvesWith, profileDir, profile, exempt: exemptSources(profileSource), env: { ...Bun.env, ...options.env, HOME: options.home },
+      ...(claudeSecurityRow ? { claudeSecurityRow: { provider: "claude" as const, model: claudeSecurityRow.model, effort: claudeSecurityRow.effort } } : {}),
+      ...hubOf(profile),
+      terminal: options.terminal ?? ttyTerminal(), interactive: options.interactive ?? Boolean(process.stdin.isTTY && process.stdout.isTTY),
+      now: options.now ?? (() => new Date()), tempRoot: join(tmpdir(), `hedge-sources-${process.getuid?.() ?? "user"}`),
+    };
+  });
+}
+
+const writeStdout = async (text: string) => {
+  await Bun.write(Bun.stdout, text);
+};
 
 /** A node of the profile, or a Mac on a profile with a hub, runs a hub command on the hub over the one SSH path, with this terminal. Any other machine is told where it runs. When ssh exits 255, it exits 1, so a caller can fall back to another way. */
 async function runOnHub(name: string, args: string[], plan: Plan, options: CliOptions) {
@@ -549,27 +649,46 @@ function hedgeCopy({ home, platform }: CliOptions, dir: string): string {
 }
 
 /** withPack resolves the plan as if the profile also had that pack on, for the undo of one of its steps. */
-async function loadPlan(options: CliOptions, profileFlag: string | undefined, mode: { fetch: boolean; inherit?: boolean; pull?: boolean; withPack?: string; fetched?: FetchedSource[]; engineOnly?: boolean }): Promise<{ plan: Plan; sources: FetchedSource[]; remember: () => Promise<void> }> {
+type Loaded = { plan: Plan; profile: Profile; sources: FetchedSource[]; vouch: Vouch; remember: () => Promise<void> };
+
+async function machineProfile(options: CliOptions, profileFlag: string | undefined, mode: { inherit?: boolean; pull?: boolean }) {
   const saved = await loadMachine(options.home);
   const inherited = mode.inherit && !profileFlag ? options.env?.HEDGE_PROFILE_DIR : undefined;
   const given = profileFlag ? resolvePath(profileFlag) : inherited ? resolvePath(inherited) : saved?.profileDir;
   if (!given) throw new Error(noProfile("pass --profile <dir>"));
   const profileDir = hedgeProfile(options, given);
-  const machine: KnownMachine = { ...thisMachine(saved, options.platform, options.env ?? {}, (options.hostname ?? hostname)()), profileDir };
+  const { profileSource: _saved, ...known } = thisMachine(saved, options.platform, options.env ?? {}, (options.hostname ?? hostname)());
+  const profileSource = (saved?.profileDir === profileDir ? saved.profileSource : undefined) ?? (await readProfileSource(profileDir));
+  const machine: KnownMachine = { ...known, profileDir, ...(profileSource ? { profileSource } : {}) };
   if (mode.pull) await pullProfile(profileDir), refuseLinkedProfile(profileDir, options.platform);
-  const loaded = await loadProfile(profileDir);
+  return { saved, profileDir, profileSource, machine, loaded: await loadProfile(profileDir) };
+}
+
+async function loadPlan(options: CliOptions, profileFlag: string | undefined, mode: { fetch: boolean; inherit?: boolean; pull?: boolean; withPack?: string; engineOnly?: boolean }): Promise<Loaded> {
+  const { saved, profileDir, profileSource, machine, loaded } = await machineProfile(options, profileFlag, mode);
   const profile = mode.withPack && !loaded.packs.includes(mode.withPack) ? { ...loaded, packs: [...loaded.packs, mode.withPack] } : loaded;
-  const cache = sourceCache(options.home);
-  const known = (ref: SourceRef) => mode.fetched?.find((source) => source.ref.name === ref.name && !("error" in source));
-  const engine: AvailableSource = { ref: { name: "engine", repo: profile.engine.repo, ref: profile.engine.ref }, dir: options.engineRoot, packs: await loadPacks(options.engineRoot) };
-  const external = mode.engineOnly ? profile.sources.map((ref) => ({ ref, error: "left out: the proxy key helper reads only the engine's packs" })) : await Promise.all(profile.sources.map((ref) => known(ref) ?? (mode.fetch ? fetchSource(ref, cache, undefined, options.clock) : cachedSource(ref, cache, options.clock))));
-  const sources = [engine, ...external];
+  const { cache, gate, sources } = await planSources(options, profile, machine, profileSource, mode);
   const plan = resolve(profile, machine, sources);
-  const changed = saved?.profileDir !== profileDir || saved.role !== plan.machine.role || saved.os !== plan.machine.os || saved.coder !== plan.machine.coder || saved.name !== plan.machine.name;
+  const origins = sources.flatMap((source) => ("error" in source || !source.origin ? [] : [source.origin]));
+  const changed = saved?.profileDir !== profileDir || saved.role !== plan.machine.role || saved.os !== plan.machine.os || saved.coder !== plan.machine.coder || saved.name !== plan.machine.name || !Bun.deepEquals(saved.profileSource, plan.machine.profileSource);
   const remember = async () => {
     if (changed) await saveMachine(options.home, plan.machine);
   };
-  return { plan, sources, remember };
+  return { plan, profile, sources, vouch: vouchFor(cache, gate, origins), remember };
+}
+
+async function planSources(options: CliOptions, profile: ProfileFile, machine: KnownMachine, profileSource: KnownMachine["profileSource"], mode: { fetch: boolean; engineOnly?: boolean }) {
+  const cache = sourceCache(options.home);
+  const gate = sourceGate(options, exemptSources(profileSource), profile.hub && !isTheHub(profile, machine) ? profile.hub : undefined, mode.fetch);
+  const engine: AvailableSource = { ref: { name: "engine", repo: profile.engine.repo, ref: profile.engine.ref }, dir: options.engineRoot, packs: await loadPacks(options.engineRoot), origin: { trustClass: "engine", repoKey: normalizeRepoKey(profile.engine.repo), commitSha: ((await gitValue(options.engineRoot, "rev-parse", "--verify", "-q", "HEAD")) ?? "").toLowerCase() } };
+  const external = mode.engineOnly ? profile.sources.map((ref) => ({ ref, error: "left out: the proxy key helper reads only the engine's packs" })) : await Promise.all(profile.sources.map((ref) => gatedSource(ref, cache, gate)));
+  return { cache, gate, sources: [engine, ...external] as FetchedSource[] };
+}
+
+const exemptSources = (profile: ExemptSources["profile"]): ExemptSources => ({ defaults: defaultSources, teams: teamSources.map((team) => team.source), ...(profile ? { profile } : {}) });
+
+function sourceGate(options: CliOptions, exempt: ExemptSources, hub: string | undefined, fetch: boolean): SourceGate {
+  return { home: options.home, exempt, fetch, env: { ...Bun.env, ...options.env, HOME: options.home }, ...(hub ? { hub: { host: hub, ...(options.capture ? { run: options.capture } : {}) } } : {}), ...(options.clock ? { clock: options.clock } : {}) };
 }
 
 function parseFlags(args: string[]) {
