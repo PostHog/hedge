@@ -1066,13 +1066,13 @@ WantedBy=default.target
         if (verb === "daemon-reload") return reload(), { code: 0, stdout: "" };
         const target = rest.filter((arg) => !arg.startsWith("--"));
         if (target.length !== 1) return { code: 1, stdout: "", stderr: `${verb} takes one unit\n` };
+        const flags = rest.filter((arg) => arg.startsWith("--"));
+        const allowed: Record<string, string[]> = { show: ["--property=ActiveState,UnitFileState,NeedDaemonReload", "--property=ActiveState"], enable: [], disable: ["--now"], start: [], restart: [], stop: [] };
+        if (!allowed[verb] || flags.some((option) => !allowed[verb].includes(option)) || flags.length > 1) return { code: 1, stdout: "", stderr: `unexpected command ${command.join(" ")}\n` };
         if (target[0] === "hedge-spare.service") {
-          const options = rest.filter((arg) => arg.startsWith("--"));
-          const allowed: Record<string, string[]> = { show: ["--property=ActiveState,UnitFileState,NeedDaemonReload", "--property=ActiveState"], enable: [], disable: ["--now"], start: [], restart: [], stop: [] };
-          if (!allowed[verb] || options.some((option) => !allowed[verb].includes(option)) || options.length > 1) return { code: 1, stdout: "", stderr: `unexpected command ${command.join(" ")}\n` };
           if (verb === "show") return { code: 0, stdout: `ActiveState=${spare.active}\nUnitFileState=enabled\nNeedDaemonReload=no\nFragmentPath=\n` };
           if (verb === "enable" || verb === "disable") reload();
-          spare.active = verb === "restart" || verb === "start" ? "active" : verb === "stop" || options.includes("--now") ? "inactive" : spare.active;
+          spare.active = verb === "restart" || verb === "start" ? "active" : verb === "stop" || flags.includes("--now") ? "inactive" : spare.active;
           return { code: 0, stdout: "" };
         }
         const known = target[0] === name;
@@ -1083,7 +1083,7 @@ WantedBy=default.target
         }
         if (!known) return { code: 5, stdout: "", stderr: `Unit ${target[0]} not loaded.\n` };
         if (verb === "enable" || verb === "disable") reload();
-        if (verb === "stop" || (verb === "disable" && rest.includes("--now"))) unit.active = "inactive";
+        if (verb === "stop" || (verb === "disable" && flags.includes("--now"))) unit.active = "inactive";
         if (verb === "restart" || verb === "start") Object.assign(unit, { active: "active", fragment: ours });
         return { code: 0, stdout: "" };
       },
