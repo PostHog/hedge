@@ -3,11 +3,13 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { agentReactions, botReactions, parseHubFrame, type Written } from "../../slack-router/wire.ts";
 import { tempDirs } from "../../src/testing/git.ts";
-import { effectiveVerbosity, replySocketPath, verbosityAllows, type AgentAbilities, type Verbosity } from "./lib/reply.ts";
+import { effectiveVerbosity, isStatusKey, replySocketPath, verbosityAllows, type AgentAbilities, type Verbosity } from "./lib/reply.ts";
 import { slackReply, type ReplyCommandDeps } from "./lib/reply-command.ts";
 import { serveReplies } from "./lib/reply-socket.ts";
 import { routerLink } from "./lib/router-source.ts";
 import { verbosityOf } from "./lib/shared-link.ts";
+import { recordPack } from "../../src/pack/register.ts";
+import slackPack from "./pack.ts";
 
 const temp = tempDirs();
 const stops: Array<() => unknown> = [];
@@ -263,4 +265,29 @@ describe("a status message from a T3 thread", () => {
     expect(printed).toEqual(["Hedge did not write the status: the Slack trigger on the hub takes no status messages right now. Check that the Slack trigger runs on the hub and the hub is paired with the shared Slack app."]);
     expect(replySocketPath(stateDir)).toEndWith("reply.sock");
   });
+});
+
+describe("slack-reply arguments, checked where they are typed before a node sends them to the hub", () => {
+  const token = "a".repeat(64);
+  const checkArgs = recordPack(slackPack).code.commands["slack-reply"]!.checkArgs!;
+
+  test.each([
+    [["status", "--token", token, "half done"], "Hedge did not write the status: the status goes on standard input, never in an argument. Usage: hedge slack-reply status --token <token>, with the status on standard input"],
+    [["status", "half done", "--token", token], "Hedge did not write the status: the status goes on standard input, never in an argument. Usage: hedge slack-reply status --token <token>, with the status on standard input"],
+    [["status", "--token", "short"], "Hedge did not write the status: the token is not the 64-character token from the prompt of your thread."],
+    [["react", "smile", "--token", token], `Hedge did not add the reaction: the emoji must be one of ${agentReactions.join(", ")}.`],
+    [["react", "rocket", "--token", token, "extra"], "Usage: hedge slack-reply react <emoji> --token <token>"],
+    [["--token", token, "hello"], "Usage: hedge slack-reply --token <token>, with the reply on standard input"],
+  ])("refuses %j", async (args, refusal) => {
+    expect(await checkArgs(args)).toBe(refusal);
+  });
+
+  test.each([[["status", "--token", token]], [["react", "rocket", "--token", token]], [["--token", token]], [["status", "--help"]], [["react", "-h"]], [["--help"]]])("passes %j to the hub", async (args) => {
+    expect(await checkArgs(args)).toBeUndefined();
+  });
+});
+
+test.each([["a".repeat(16), true], ["0f".repeat(32), true], ["a".repeat(15), false], ["a".repeat(65), false], ["A".repeat(32), false], ["g".repeat(32), false]])("takes %s as a status key only when the router does too: %p", (key, taken) => {
+  expect(isStatusKey(key)).toBe(taken);
+  expect(parseHubFrame(JSON.stringify({ type: "write", requestId: "r1", id: "Ev1", action: "status", statusKey: key, text: "half done" }))).toMatchObject({ write: taken ? { action: "status", statusKey: key } : undefined });
 });

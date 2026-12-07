@@ -4,7 +4,7 @@ import { dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { realTimer, titleWaitMs, type Claim, type Launch, type SendAnswer, type Timer } from "./launch.ts";
 import { feedbackFor, type Parts } from "./feedback.ts";
-import { ackEmoji, capturedEmoji, capturingEmoji, clockSkewMs, confirmed, type Confirmed, type Mark, type Marked, type MarkedMessage, type Paired } from "./marker.ts";
+import { ackEmoji, capturedEmoji, capturingEmoji, clockSkewMs, lookUpMark, type Confirmed, type Mark, type Marked, type MarkedMessage, type Paired } from "./marker.ts";
 import type { RouterWrite } from "./router-source.ts";
 import type { SlackApi } from "./slack.ts";
 import { ThreadTooLong, type ReadThread, type ThreadRead } from "./thread-read.ts";
@@ -124,7 +124,10 @@ function ranBeforeUpgrade(state: State, trigger: Marked & Confirmed, key: string
 
 function admit(state: State, trigger: Marked & Confirmed, key: string, now: number, threadTs?: string): boolean {
   const held = state.pending[key];
-  if (held && sameOwner(held.trigger.mark, trigger.mark)) pin(held, trigger, now);
+  if (held && sameOwner(held.trigger.mark, trigger.mark)) {
+    pin(held, trigger, now);
+    delete held.away;
+  }
   if (held || recent(state.handled[key], now) || Object.values(state.followed).some((entry) => entry.marks?.includes(key) && markedByOwner(entry, trigger.mark))) return false;
   if (ranBeforeUpgrade(state, trigger, key, now, threadTs)) return false;
   if (savedBefore(state.saved?.[savedKeyOf(trigger.mark, key)], trigger.mark)) return false;
@@ -362,9 +365,12 @@ const uncheckedMark = "could not check the owner's mark";
 
 async function markShown(trigger: Trigger, deps: TriggerDeps): Promise<{ gone: string; done?: true; away?: true } | { message: MarkedMessage }> {
   try {
-    const shown = await confirmed(trigger, deps.owner, deps.paired, deps.slack);
-    if (shown?.kind !== trigger.kind) return { gone: "the owner's mark is gone", away: true };
-    return trigger.kind !== "capture" && shown.seen !== trigger.seen ? { gone: "the message changed after the owner marked it" } : { message: shown.message };
+    const looked = await lookUpMark(trigger, deps.owner, deps.paired, deps.slack);
+    if ("removed" in looked) return { gone: "the owner's mark is gone", away: true };
+    if ("edited" in looked) return { gone: "the message changed after the owner marked it", away: true };
+    if ("unsure" in looked) return { gone: `${uncheckedMark}: ${looked.unsure}` };
+    if ("unconfirmed" in looked || looked.shown.kind !== trigger.kind) return { gone: "the owner's mark is gone" };
+    return trigger.kind !== "capture" && looked.shown.seen !== trigger.seen ? { gone: "the message changed after the owner marked it" } : { message: looked.shown.message };
   } catch (error) {
     return { gone: `${uncheckedMark}: ${(error as Error).message}` };
   }
@@ -430,7 +436,7 @@ function olderInThread(state: State, key: string, rootTs: string): boolean {
     && (entry.since < mine.since || (entry.since === mine.since && other < key)) && (entry.rootTs === rootTs || entry.trigger.ts === rootTs) && !leftBehind(entry));
 }
 
-const leftBehind = (entry: Pending) => !!entry.away && (entry.operation === "send" || !mayHaveStarted(entry));
+const leftBehind = (entry: Pending) => !!entry.away && !mayHaveStarted(entry);
 
 async function checkedMark(trigger: Trigger, key: string, deps: TriggerDeps) {
   const shown = await markShown(trigger, deps);
@@ -490,7 +496,10 @@ async function start(trigger: Trigger, key: string, pending: Pending, deps: Trig
   if (statusKey) place(key, deps);
   const launching = readState(deps.statePath).pending[key] ?? pending;
   const reply = await grantReply(key, trigger, deps, statusKey);
-  if (!statusKey || !markSent(key, deps, true, trigger)) return { gone: "the owner marked a newer revision of the message" };
+  if (!statusKey || !markSent(key, deps, true, trigger)) {
+    updateState(deps.statePath, (state) => dropFreshGrant(state, key, reply));
+    return { gone: "the owner marked a newer revision of the message" };
+  }
   return launchWith(key, launching, deps, { name: title(message.text ?? "", deps.owner.emoji), text: prompt(deps.owner, trigger, message.text ?? "", permalink, read, reply, levelOf(deps)), thread: message.thread_ts, incident: isIncident(message, deps.owner), threadKey, statusKey });
 }
 
@@ -514,9 +523,7 @@ async function sendTo(trigger: Trigger, key: string, deps: TriggerDeps, { messag
     const current = updateState(deps.statePath, (state) => {
       const entry = state.pending[key];
       if (entry?.trigger.seen === trigger.seen) return (entry.dispatched = true);
-      if (!reply?.fresh) return false;
-      dropToken(state, reply.token);
-      if (entry?.replyToken === reply.token) delete entry.replyToken;
+      dropFreshGrant(state, key, reply);
       return false;
     });
     if (!current) return { gone: "the owner marked a newer revision of the message" };
@@ -597,6 +604,12 @@ function pruneReplyTokens(deps: Pick<TriggerDeps, "statePath" | "now" | "paired"
 
 export const replyTokensOf = (statePath: string): ReplyTokens => readState(statePath).replyTokens ?? {};
 
+function dropFreshGrant(state: State, key: string, reply: ReplyGrant | undefined) {
+  if (!reply?.fresh) return;
+  dropToken(state, reply.token);
+  if (state.pending[key]?.replyToken === reply.token) delete state.pending[key].replyToken;
+}
+
 async function grantReply(key: string, trigger: Trigger, deps: TriggerDeps, statusKey?: string): Promise<ReplyGrant | undefined> {
   const pairing = await pairingNow(deps);
   if (pairing === "other") return undefined;
@@ -604,9 +617,9 @@ async function grantReply(key: string, trigger: Trigger, deps: TriggerDeps, stat
   const expiresAt = mayReply(trigger, deps, now);
   const owner = pairing === "match" ? deps.paired : undefined;
   return updateState(deps.statePath, (state) => {
-    pruneTokens(state, owner, now);
     const entry = state.pending[key];
     if (!entry || entry.trigger.seen !== trigger.seen) return undefined;
+    pruneTokens(state, owner, now);
     const heldToken = entry.replyToken;
     const held = heldToken ? state.replyTokens?.[heldToken] : undefined;
     if (expiresAt && heldToken && held && held.eventId === trigger.eventId) {

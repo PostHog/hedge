@@ -74,6 +74,13 @@ test("a command of a workflow that is chosen but cannot run on this machine name
   expect(await solo("issued-extra-admin", "here")).toEqual({ code: 1, output: "hedge: hedge issued-extra-admin belongs to the issued-extra workflow, which is off on this machine: it needs devbox." });
 });
 
+test("a node runs a hub command's argument check before ssh, so refused words never reach a command line", async () => {
+  const { node, hosts } = linkedHedges(temp);
+  hosts["hub-1"] = "down";
+  expect(await node("issued-admin", "typed-secret")).toEqual({ code: 2, output: "hedge issued-admin: that belongs on standard input." });
+  expect((await node("issued-admin", "here")).output).toContain("ssh: connect to host hub-1 port 22: Connection refused");
+});
+
 test("the hub runs its own hub command", async () => {
   const { hub } = linkedHedges(temp);
   await hub("apply");

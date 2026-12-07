@@ -97,20 +97,43 @@ const isAgentReaction = (value: string): value is AgentReaction => agentReaction
 const wantsHelp = (args: string[]) => args.length === 1 && (args[0] === "--help" || args[0] === "-h");
 const badToken = (words: Words) => `${words.failed}: the token is not the 64-character token from the prompt of your thread.`;
 
+function reactArgsProblem(args: string[]): string | undefined {
+  if (args.length !== 3 || args[1] !== "--token") return reactUsage;
+  const [emoji, , token] = args as [string, string, string];
+  if (!isAgentReaction(emoji)) return `${reactWords.failed}: the emoji must be one of ${agentReactions.join(", ")}.`;
+  if (!isReplyToken(token)) return badToken(reactWords);
+}
+
+function statusArgsProblem(args: string[]): string | undefined {
+  if (args.length !== 2 || args[0] !== "--token") return `${statusWords.failed}: the status goes on standard input, never in an argument. ${statusUsage}`;
+  if (!isReplyToken(args[1]!)) return badToken(statusWords);
+}
+
+function replyArgsProblem(args: string[]): string | undefined {
+  if (args.length !== 2 || args[0] !== "--token") return replyUsage;
+  if (!isReplyToken(args[1]!)) return badToken(replyWords);
+}
+
+export function slackReplyArgsProblem(args: string[]): string | undefined {
+  const [first, ...rest] = args;
+  if (first === "react") return wantsHelp(rest) ? undefined : reactArgsProblem(rest);
+  if (first === "status") return wantsHelp(rest) ? undefined : statusArgsProblem(rest);
+  return wantsHelp(args) ? undefined : replyArgsProblem(args);
+}
+
 async function react(args: string[], deps: ReplyCommandDeps): Promise<number> {
   if (wantsHelp(args)) return deps.print(reactHelp), 0;
-  if (args.length !== 3 || args[1] !== "--token") return deps.print(reactUsage), 2;
-  const [emoji, , token] = args as [string, string, string];
-  if (!isAgentReaction(emoji)) return deps.print(`${reactWords.failed}: the emoji must be one of ${agentReactions.join(", ")}.`), 2;
-  if (!isReplyToken(token)) return deps.print(badToken(reactWords)), 2;
+  const problem = reactArgsProblem(args);
+  if (problem) return deps.print(problem), 2;
+  const [emoji, , token] = args as [AgentReaction, string, string];
   return sendToHub("/react", { token, emoji }, reactWords, deps);
 }
 
 async function status(args: string[], deps: ReplyCommandDeps): Promise<number> {
   if (wantsHelp(args)) return deps.print(statusHelp), 0;
-  if (args.length !== 2 || args[0] !== "--token") return deps.print(`${statusWords.failed}: the status goes on standard input, never in an argument. ${statusUsage}`), 2;
+  const refused = statusArgsProblem(args);
+  if (refused) return deps.print(refused), 2;
   const token = args[1]!;
-  if (!isReplyToken(token)) return deps.print(badToken(statusWords)), 2;
   const text = await stdinText(statusWords, deps);
   if (typeof text === "number") return text;
   const problem = holdsToken(text, [token]) ? "it holds the reply token" : statusProblem(text, deps.scan);
@@ -122,9 +145,9 @@ export async function slackReply(args: string[], deps: ReplyCommandDeps): Promis
   if (args[0] === "react") return react(args.slice(1), deps);
   if (args[0] === "status") return status(args.slice(1), deps);
   if (wantsHelp(args)) return deps.print(help), 0;
-  if (args.length !== 2 || args[0] !== "--token") return deps.print(replyUsage), 2;
+  const refused = replyArgsProblem(args);
+  if (refused) return deps.print(refused), 2;
   const token = args[1]!;
-  if (!isReplyToken(token)) return deps.print(badToken(replyWords)), 2;
   const reply = await stdinText(replyWords, deps);
   if (typeof reply === "number") return reply;
   const problem = holdsToken(reply, [token]) ? "it holds the reply token" : replyProblem(reply, deps.scan);

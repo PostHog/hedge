@@ -11,7 +11,7 @@ export type Marked = { channel: string; ts: string; mark: Mark };
 export type Confirmed = { kind: Trigger["kind"]; seen: string; revision: string };
 export type MarkedMessage = { ts: string; text?: string; user?: string; thread_ts?: string; permalink?: string };
 export type Shown = Confirmed & { message: MarkedMessage };
-type Reaction = { name?: string; users?: string[] };
+type Reaction = { name?: string; users?: string[]; count?: number };
 type Found = { user?: string; text?: string; thread_ts?: unknown; permalink?: unknown; edited?: { ts?: string }; reactions?: Reaction[] };
 
 const withoutSkinTone = (reaction: string) => reaction.split("::")[0];
@@ -41,23 +41,37 @@ export function markOf(event: Record<string, unknown>, owner: Owner, paired: Pai
   return isOwnersEmoji(emoji, owner) ? { channel, ts, mark: { team, user, at, marker: "reaction", emoji } } : undefined;
 }
 
-export async function confirmed({ channel, ts, mark }: Marked, owner: Owner, paired: Paired, slack: SlackApi): Promise<Shown | undefined> {
-  if (!isPaired(mark, paired) || (mark.marker === "reaction" && !isOwnersEmoji(mark.emoji, owner))) return undefined;
+export type MarkLookup = { shown: Shown } | { removed: true } | { edited: true } | { unsure: string } | { unconfirmed: true };
+
+const listsEveryone = (reaction: Reaction) => Array.isArray(reaction.users) && (typeof reaction.count !== "number" || reaction.users.length >= reaction.count);
+
+export async function lookUpMark({ channel, ts, mark }: Marked, owner: Owner, paired: Paired, slack: SlackApi): Promise<MarkLookup> {
+  if (!isPaired(mark, paired) || (mark.marker === "reaction" && !isOwnersEmoji(mark.emoji, owner))) return { unconfirmed: true };
+  let found: Record<string, unknown>;
   try {
-    const found = await slack("reactions.get", { channel, timestamp: ts, full: "true" });
-    const message = found.message as Found | undefined;
-    if (found.type !== "message" || !message) return undefined;
-    const seen = seenOf(message.text);
-    const revision = message.edited?.ts ?? "0";
-    const shown = { ts, text: message.text, user: message.user, ...(typeof message.thread_ts === "string" && slackTs.test(message.thread_ts) ? { thread_ts: message.thread_ts } : {}), ...(isHttps(message.permalink) ? { permalink: message.permalink } : {}) };
-    if (mark.marker === "mention") return !message.edited && message.user === paired.user && mentions(message.text, mark.botId) ? { kind: "message", seen, revision, message: shown } : undefined;
-    const marked = (message.reactions ?? []).some((reaction) => withoutSkinTone(String(reaction.name ?? "")) === mark.emoji && (reaction.users ?? []).includes(paired.user));
-    if (!marked) return undefined;
-    if (mark.emoji === owner.captureEmoji) return { kind: "capture", seen, revision, message: shown };
-    if (message.edited) return undefined;
-    return { kind: message.user === paired.user ? "message" : "reaction", seen, revision, message: shown };
+    found = await slack("reactions.get", { channel, timestamp: ts, full: "true" });
   } catch (error) {
-    if (refusedWith(error, "reactions.get", goneFromSlack)) return undefined;
+    if (refusedWith(error, "reactions.get", ["message_not_found"])) return { removed: true };
+    if (refusedWith(error, "reactions.get", goneFromSlack)) return { unconfirmed: true };
     throw error;
   }
+  const message = found.message as Found | undefined;
+  if (found.type !== "message" || !message) return { unconfirmed: true };
+  const seen = seenOf(message.text);
+  const revision = message.edited?.ts ?? "0";
+  const shown = { ts, text: message.text, user: message.user, ...(typeof message.thread_ts === "string" && slackTs.test(message.thread_ts) ? { thread_ts: message.thread_ts } : {}), ...(isHttps(message.permalink) ? { permalink: message.permalink } : {}) };
+  if (mark.marker === "mention") {
+    if (message.edited) return { edited: true };
+    return message.user === paired.user && mentions(message.text, mark.botId) ? { shown: { kind: "message", seen, revision, message: shown } } : { unconfirmed: true };
+  }
+  const listed = (message.reactions ?? []).filter((reaction) => withoutSkinTone(String(reaction.name ?? "")) === mark.emoji);
+  if (!listed.some((reaction) => (reaction.users ?? []).includes(paired.user))) return listed.every(listsEveryone) ? { removed: true } : { unsure: "Slack listed only some of the people who reacted" };
+  if (mark.emoji === owner.captureEmoji) return { shown: { kind: "capture", seen, revision, message: shown } };
+  if (message.edited) return { edited: true };
+  return { shown: { kind: message.user === paired.user ? "message" : "reaction", seen, revision, message: shown } };
+}
+
+export async function confirmed(marked: Marked, owner: Owner, paired: Paired, slack: SlackApi): Promise<Shown | undefined> {
+  const looked = await lookUpMark(marked, owner, paired, slack);
+  return "shown" in looked ? looked.shown : undefined;
 }

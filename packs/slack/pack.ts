@@ -166,6 +166,7 @@ export default {
       ...hub,
       summary: "Post a reply, a reaction, or a status in the Slack thread that started this T3 thread",
       subcommands: ["react", "status"],
+      checkArgs: async (args) => (await import("./lib/reply-command.ts")).slackReplyArgsProblem(args),
       run: async (args, ctx) => (await import("./lib/reply-command.ts")).slackReply(args, { home: homedir(), stateDir: ctx.stateDir, stdin: ctx.stdin(), print: ctx.print }),
     });
     hedge.service({

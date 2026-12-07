@@ -44,6 +44,7 @@ export default {
     hedge.command("issued-admin", {
       on: "hub",
       summary: "Show what the hub holds",
+      checkArgs: async (args) => (args.includes("typed-secret") ? "hedge issued-admin: that belongs on standard input." : undefined),
       run: async (args, ctx) => (ctx.print(`${(await ctx.secrets.read("installed")) ?? "not installed"} ${JSON.stringify(args)}`), args.includes("fail") ? 3 : 0),
     });
     hedge.command("issued-extra-admin", {

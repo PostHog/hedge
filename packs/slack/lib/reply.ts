@@ -22,7 +22,7 @@ export const unknownOutcome = "outcome unknown — check the Slack thread before
 export const untitledThread = "Open thread";
 
 const tokenPattern = /^[0-9a-f]{64}$/;
-const statusKeyPattern = /^[0-9a-f]{32}$/;
+const statusKeyPattern = /^[a-f0-9]{16,64}$/;
 const controlCharacters = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/;
 const allControlCharacters = /[\x00-\x1f\x7f]/g;
 const anyControlCharacter = /[\x00-\x1f\x7f]/;
