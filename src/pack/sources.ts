@@ -262,9 +262,12 @@ async function branchVerdict(commit: string, shownBranch: string, history: strin
   const tip = existsSync(join(history, "HEAD")) ? await git(history, "rev-parse", "--verify", "--quiet", `${seenBranch}^{commit}`) : undefined;
   const unseen = { state: "unknown" as const, say: `Hedge has not seen ${commit.slice(0, 12)} on ${shownBranch}; run hedge apply` };
   if (!tip?.ok) return unseen;
-  if ((await git(history, "merge-base", "--is-ancestor", commit, tip.stdout)).ok) return { state: "on" };
-  if (fetched || (await git(history, "cat-file", "-e", `${commit}^{commit}`)).ok) return { state: "off", say: `${commit.slice(0, 12)} is not on ${shownBranch}` };
-  return unseen;
+  const present = (await git(history, "cat-file", "-e", `${commit}^{commit}`)).ok;
+  if (!present && !fetched) return unseen;
+  if (present && (await git(history, "merge-base", "--is-ancestor", commit, tip.stdout)).ok) return { state: "on" };
+  const walked = await git(history, "rev-list", "--quiet", tip.stdout);
+  if (walked.ok) return { state: "off", say: `${commit.slice(0, 12)} is not on ${shownBranch}` };
+  return { state: "unknown", say: `Hedge could not read its history of ${shownBranch} in ${history}: ${walked.stderr}. Delete that folder, then run hedge apply` };
 }
 
 export async function loadedCommit(ref: SourceRef, cacheRoot: string) {

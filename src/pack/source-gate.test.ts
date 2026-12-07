@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { git, isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
 import { serveSource } from "../testing/served-source.ts";
@@ -295,8 +295,20 @@ describe("a team source pinned to a commit", () => {
     await appendApproval(gate.home, approval(outside), 0, ledger);
     expect(loaded(await gatedSource(pinned(outside), cache, gate)).origin).toEqual({ trustClass: "third-party", repoKey, commitSha: outside });
     expect(loaded(await gatedSource(pinned(outside), cache, { ...gate, fetch: false })).origin?.trustClass).toBe("third-party");
+    process.env.GIT_SSH_COMMAND = "false";
+    expect(loaded(await gatedSource(pinned(outside), cache, gate)).origin?.trustClass).toBe("third-party");
     await appendRevoke(gate.home, repoKey, ledger);
     expect(await gatedSource(pinned(outside), cache, { ...gate, fetch: false })).toMatchObject({ gated: { repoKey } });
+  });
+
+  test("holds nothing offline when its saved branch history misses a commit between the pin and the tip", async () => {
+    const { gate, commit, pinned, cache, first } = team();
+    const middle = commit("middle", "refs/heads/main");
+    commit("last", "refs/heads/main");
+    loaded(await gatedSource(pinned(first), cache, gate));
+    const histories = join(cache, ".branches");
+    for (const history of readdirSync(histories).filter((name) => !name.endsWith(".lock"))) rmSync(join(histories, history, "objects", middle.slice(0, 2), middle.slice(2)));
+    expect(await gatedSource(pinned(first), cache, { ...gate, fetch: false })).toEqual({ ref: pinned(first), error: expect.stringContaining("could not read its history of main") });
   });
 
   test("holds a short commit SHA of a team repository as a third-party source", async () => {

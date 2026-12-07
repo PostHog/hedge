@@ -419,7 +419,7 @@ describe("a team source pinned to a commit on a machine", () => {
     const histories = join(home, ".local/share/hedge/sources/.branches");
     try {
       expect(await listed()).toEqual([expect.objectContaining({ name: "posthog", trustClass: "third-party", status: "held" })]);
-      expect(existsSync(histories)).toBe(false);
+      expect(existsSync(join(home, ".local/share/hedge/sources"))).toBe(false);
       expect(await hedge("apply")).toMatchObject({ code: 0 });
       expect(await listed()).toEqual([{ name: "posthog", trustClass: "team", repoKey: "github:posthog/fleet-posthog", ref: sha, status: "exempt" }]);
       for (const args of [["remove", "posthog", "--revoke-only"], ["update", "posthog"]]) {
