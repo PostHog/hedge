@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { checkout, cleanFixtures, reviewHead, settings, type Checkout } from "./proof-testing.ts";
+import { checkout, cleanFixtures, reviewHead, settings, verdict, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -106,24 +106,48 @@ test.each(drifts)("%s on GitHub while the gate reads CI fails the gate at the sa
   expect(lastLine(gate.output)).toBe(`gate: fail (exit 1): pr: the PR's ${fields} changed on GitHub while the gate read CI; run the gate again`);
 });
 
+function whileJudging(pr: Checkout, change: string) {
+  pr.env.HEDGE_PROOF_JUDGE = `cat >/dev/null; ${change}; echo '${verdict()}'`;
+}
+
 test("a new base branch on GitHub while the judge runs fails the gate at the same head", async () => {
   const pr = await reviewed();
-  onPullRead(pr, 3, `echo release > "${githubOf(pr)}/base"`);
+  whileJudging(pr, `echo release > "${githubOf(pr)}/base"`);
 
-  const gate = await pr.hedge("gate");
+  const gate = await pr.hedge("gate", "--json");
 
   expect(gate.code).toBe(1);
-  expect(lastLine(gate.output)).toBe("gate: fail (exit 1): pr: the PR's base branch changed on GitHub while the judge ran; run the gate again");
+  expect(JSON.parse(gate.output)).toMatchObject({
+    reason: "pr: the PR's base branch changed on GitHub while the judge ran; run the gate again",
+    head: { state: "pushed" },
+  });
+  expect(JSON.parse(gate.output).decisions).toBeUndefined();
 });
 
-test("a push while the judge runs fails the gate", async () => {
+test("a push while the judge runs fails the gate and marks the head as moved", async () => {
   const pr = await reviewed();
-  onPullRead(pr, 3, `echo ${"b".repeat(40)} > "${githubOf(pr)}/head"`);
+  whileJudging(pr, `echo ${"b".repeat(40)} > "${githubOf(pr)}/head"`);
+  const line = "head: the PR head moved to bbbbbbb while the judge ran; run the gate again";
 
-  const gate = await pr.hedge("gate");
+  const gate = await pr.hedge("gate", "--json");
 
   expect(gate.code).toBe(1);
-  expect(lastLine(gate.output)).toBe("gate: fail (exit 1): head: the PR head moved to bbbbbbb while the judge ran; run the gate again");
+  expect(JSON.parse(gate.output)).toMatchObject({ reason: line, head: { state: "missing", line } });
+  expect(JSON.parse(gate.output).decisions).toBeUndefined();
+});
+
+test("a gate that cannot read the PR forgets an earlier pass at the same head", async () => {
+  const pr = await reviewed();
+  const report = async () => (await pr.decide("report", "--pr", "example/product#42")).output;
+  expect((await pr.hedge("gate")).code).toBe(0);
+  const passed = await report();
+  pr.pullRequestState({ unreadable: "gh: Bad Gateway (HTTP 502)" });
+
+  expect((await pr.hedge("gate")).code).toBe(1);
+  rmSync(join(githubOf(pr), "pull-error-42"));
+
+  expect(passed).not.toContain("the gate has not run at HEAD");
+  expect(await report()).toContain("the gate has not run at HEAD");
 });
 
 test("a merge of the base at HEAD fails on its head when the gate's first read of the PR fails, though a later read would pass", async () => {

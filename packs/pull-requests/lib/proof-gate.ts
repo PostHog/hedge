@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import type { ModelRow } from "../../base/lib/models.ts";
 import { numberSetting } from "../../base/lib/settings.ts";
@@ -65,8 +65,11 @@ export async function finalGate(head: ProofIdentity, context: JudgingContext, { 
   const pull = readable(initial);
   const verdict: Judged = checked.code === 0 ? await judgeHead(head, checked, context, initial) : { code: checked.code, lines: [], covered: "", judge: { state: "skipped", lines: [] }, reason: checked.failure };
   const reread = verdict.code === 0 ? pushedHeadOf(freshPull(head, run))() : undefined;
-  const removed = reread && ("error" in reread ? { line: `decisions: cannot read the PR body again after the judge (${reread.error}); run the gate again` } : movedStatus(head, pushedHeadOf(initial)(), reread, "while the judge ran") ?? decisionsStatus(head, reread));
-  const judged: Judged = removed ? { ...verdict, code: 1, lines: [...verdict.lines, removed.line], reason: removed.line } : verdict;
+  const moved = reread && !("error" in reread) ? movedStatus(head, pushedHeadOf(initial)(), reread, "while the judge ran") : undefined;
+  const removed = moved || !reread ? undefined : "error" in reread ? { line: `decisions: cannot read the PR body again after the judge (${reread.error}); run the gate again` } : decisionsStatus(head, reread);
+  const failed = moved ?? removed;
+  const judged: Judged = failed ? { ...verdict, code: 1, lines: [...verdict.lines, failed.line], reason: failed.line } : verdict;
+  const headMoved = moved && reread && "commit" in reread && reread.commit !== head.commit ? { head: { state: "missing" as const, line: moved.line } } : {};
   const shown = pull === undefined ? undefined : receiptMarker(pull.body);
   const stale = shown && shown.head !== head.commit ? [`receipt: the PR body shows the receipt of ${shown.head.slice(0, 7)}, not HEAD ${head.commit.slice(0, 7)}. Refresh it with hedge proof receipt`] : [];
   const growth = await measureGrowth(home, head, run, pull?.baseSha);
@@ -77,9 +80,12 @@ export async function finalGate(head: ProofIdentity, context: JudgingContext, { 
     reason,
     lines: [level ? levelLine(level) : "Review level: unknown: the decision ledger cannot be read, so hedge cannot tell whether a level is set", ...checked.lines, ...judged.lines, ...stale, ...unmeasured(head, run, pull, growth, landed)],
     verdict: verdictOf(judged.code, reason, `${checked.summary}; judge: ${judged.covered}`),
-    summary: { ...checked.proofSummary, ...removed ? { decisions: removed.line } : {}, code: judged.code, judge: judged.judge, growth, reviewLevel: level ? levelValue(level) : "unknown", reads: await readsOf(home, head), gatedAt: (now?.() ?? new Date()).toISOString() },
+    summary: { ...checked.proofSummary, ...headMoved, ...removed ? { decisions: removed.line } : {}, code: judged.code, judge: judged.judge, growth, reviewLevel: level ? levelValue(level) : "unknown", reads: await readsOf(home, head), gatedAt: (now?.() ?? new Date()).toISOString() },
   };
-  if (!pull) return gate;
+  if (!pull) {
+    await rm(savedPath(home, head, head.commit), { force: true });
+    return gate;
+  }
   await writeJson(savedPath(home, head, head.commit), { key: keyOf(pull, landed, await fingerprintOf(home, head, files, checked.decisions)), gate, conditions: checked.conditions } satisfies SavedGate);
   if (gate.code !== 0) return gate;
   const seenGaps = Array.isArray(checked.decisions) ? checked.decisions.filter((decision) => decision.mark === "🤖" && decision.class === "proof-gap" && covers(decision, head)).map((decision) => decision.id) : [];
