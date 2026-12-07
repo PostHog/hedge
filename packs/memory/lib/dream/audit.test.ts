@@ -278,6 +278,7 @@ test("audit takes the writer only from a session on the syncing machine that ran
   commitAt(writer, "2026-11-04T14:00:00Z", "memory: devbox-3", { "README.md": "# Notes, from devbox-3\n" });
   commitAt(writer, "2026-11-04T15:40:00Z", "memory: devbox-30", { "README.md": "# Notes, from devbox-30\n" });
   commitAt(writer, "2026-11-04T15:45:00Z", "Condense: notes\n\nmemory: devbox-3", { "README.md": "# Notes, condensed\n" });
+  commitAt(writer, "2026-11-04T15:50:00Z", "memory: devbox-3\x1f and a tool's note", { "README.md": "# Notes, with a tool's note\n" });
   commitAt(writer, "2026-11-04T16:00:00Z", "memory: devbox-3", {
     "memory/tech/late.md": note("late", { originSessionId: "s-now" }, "The late trap."),
     "memory/tech/stale.md": note("stale", { originSessionId: "s-old" }, "A stale origin."),
@@ -289,13 +290,13 @@ test("audit takes the writer only from a session on the syncing machine that ran
   expect(await dreamCommand(["audit"], quietIo(home, { git: realGit, checker: () => check }).io)).toBe(0);
 
   expect(asked.find((input) => input.startsWith("Memory: tech/late.md\n"))).toContain("[user] Note the late trap.");
-  expect(named(asked)).not.toContain("tech/tied.md");
   expect(named(asked)).not.toContain("tech/stale.md");
   expect(asked.join("\n")).not.toContain("An older task.");
   expect(asked.join("\n")).not.toContain("Another machine's task.");
   const records = readdirSync(join(run, "audit")).map((file) => JSON.parse(readFileSync(join(run, "audit", file), "utf8")));
   const saved = (memory: string) => records.find((record) => record.memory === memory);
   expect(saved("tech/late.md").session).toBe("devbox-3.lan claude s-now");
+  expect(saved("tech/tied.md").verdict.verdict).toBe("no session");
   expect(saved("tech/stale.md")).toEqual({ memory: "tech/stale.md", verdict: expect.objectContaining({ verdict: "no session" }) });
 });
 
