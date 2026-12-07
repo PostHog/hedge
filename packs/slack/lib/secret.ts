@@ -3,7 +3,7 @@ export type ReadSecret = (prompt: string) => Promise<string>;
 
 export class Interrupted extends Error {
   constructor() {
-    super("stopped before the Slack app was saved");
+    super("stopped before the pairing was saved");
   }
 }
 

@@ -1,20 +1,21 @@
 import { randomUUID } from "node:crypto";
+import { SlackTrouble } from "./slack.ts";
 import { fromBase64Url, toBase64Url, type HubToRouter, type UserPermissions, type WriteAction, type WriteErrorCode, type Written } from "../../../slack-router/wire.ts";
 
 export type RouterPairing = { router: string; team: string; credential: string; signingKey: string; signingPrivateKey: string };
 export type RouterFollow = {
   pairing: RouterPairing;
-  admit: (event: Record<string, unknown>, ended: AbortSignal, claim: () => Promise<boolean>, eventId: string) => Promise<unknown>;
-  claims: boolean;
+  admit: (event: Record<string, unknown>, ended: AbortSignal, claim: () => Promise<boolean>, eventId: string) => Promise<(() => void) | void>;
   link?: RouterLink;
   renew: (credential: string) => Promise<boolean>;
+  grant?: () => Promise<"ok" | "retry" | "refused">;
   log: (line: string) => void;
   now: () => number;
   every: (work: () => void, ms: number) => () => void;
   sleep: (ms: number) => Promise<void>;
   stop: AbortSignal;
 };
-export type RouterEnd = "stopped" | "re-pair" | "superseded" | "no-claims";
+export type RouterEnd = "stopped" | "refused" | "re-pair" | "superseded" | "no-claims";
 export type RouterWrite = (eventId: string, write: WriteAction) => Promise<Written | undefined>;
 export type RouterLink = ReturnType<typeof routerLink>;
 
@@ -85,7 +86,7 @@ const lastRetryMs = 5 * 60_000;
 const terminal = {
   "re-pair": "the router no longer accepts this hub's pairing, so this hub stops taking its marks. Run hedge slack-trigger pair on this hub to pair it again.",
   superseded: "another pairing of your Slack account took over, so this hub stops taking its marks. Run hedge slack-trigger pair on this hub to pair it again.",
-  "no-claims": "the router is too old to hand each mark to one hub, so this hub starts nothing from it. Set slack.sharedSource=shadow until the router is updated.",
+  "no-claims": "the router is too old to hand each mark to one hub, so this hub starts nothing from it until the router is updated.",
 } as const;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -150,7 +151,7 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
         busySince = now();
         await work();
       })
-      .catch((error) => drop(`${(error as Error).message}`))
+      .catch((error) => drop(error instanceof SlackTrouble ? error.message : "Hedge could not check a mark"))
       .finally(() => {
         waiting -= 1;
         waitingBytes -= bytes;
@@ -160,8 +161,9 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
   };
   const onEvent = async (frame: Record<string, unknown>) => {
     if (!isText(frame.id) || !isText(frame.team) || !isRecord(frame.event)) return drop("the router sent an event Hedge cannot read");
-    if (frame.team === pairing.team) await deps.admit(frame.event, ended.signal, claim(frame.id), frame.id);
+    const afterAck = frame.team === pairing.team ? await deps.admit(frame.event, ended.signal, claim(frame.id), frame.id) : undefined;
     send({ type: "ack", id: frame.id });
+    afterAck?.();
   };
   const onRenewed = async (frame: Record<string, unknown>) => {
     if (isText(frame.credential) && (await deps.renew(frame.credential))) return renewed(frame.credential);
@@ -199,7 +201,7 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
         proved = true;
       }, bytes);
     }
-    if (frame.type === "ready" && proved && !session.ready && deps.claims && frame.claims !== true) return void ((session.end = "no-claims"), end());
+    if (frame.type === "ready" && proved && !session.ready && frame.claims !== true) return void ((session.end = "no-claims"), end());
     if (frame.type === "ready" && proved && !session.ready) return void ((session.ready = true), (readyAt = now()), log(`shared Slack app: connected to the shared Slack app at ${new URL(pairing.router).origin}`), opened(frame.writes === true));
     if (frame.type === "claimed" && session.ready && frame.id === claiming?.id && frame.granted === false && frame.retryable === true) return answerClaim(new Error("the router could not record the mark's claim, so it hands the mark over again"));
     if (frame.type === "claimed" && session.ready && frame.id === claiming?.id && typeof frame.granted === "boolean") return answerClaim(frame.granted);
@@ -246,7 +248,17 @@ export async function followRouter(deps: RouterFollow): Promise<RouterEnd> {
   let credential = deps.pairing.credential;
   let failures = 0;
   let unreachable = false;
+  let checked = true;
   while (!deps.stop.aborted) {
+    const grant = checked ? "ok" : ((await deps.grant?.()) ?? "ok");
+    if (grant === "refused") return "refused";
+    if (deps.stop.aborted) break;
+    checked = false;
+    if (grant === "retry") {
+      failures += 1;
+      await pause(deps, Math.min(lastRetryMs, firstRetryMs * 2 ** (failures - 1)));
+      continue;
+    }
     const session = await connect(deps, signing, () => credential, (renewed) => void (credential = renewed));
     if (session.end) {
       deps.log(`shared Slack app: ${terminal[session.end]}`);

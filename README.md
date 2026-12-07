@@ -75,7 +75,7 @@ Base is in every Hedge. You pick the rest.
 ### Needs an always-on Linux hub
 
 - [Hub](https://posthog.github.io/hedge/packs/hub/): the hub links your machines, cleans their disks, and keeps your pack secrets. Turn on recovery, and threads go on after a usage limit.
-- [Slack](https://posthog.github.io/hedge/packs/slack/): your own Slack message or reaction with your trigger emoji, or a mention of your Slack app, starts a T3 thread about it.
+- [Slack](https://posthog.github.io/hedge/packs/slack/): your own reaction with your trigger emoji, or a mention of the shared Hedge Slack app, starts a T3 thread about it.
 - [Paging (incident.io)](https://posthog.github.io/hedge/packs/incident-io/): an agent that watches a risky change pages you, and only you, when it goes wrong.
 - [MCP gateway](https://posthog.github.io/hedge/packs/mcp-gateway/): the hub signs in to your MCP servers once, and agents on every Linux machine reach them through it. A Mac reaches it only when the hub is a Coder workspace.
 

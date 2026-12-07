@@ -3,7 +3,7 @@ export const packFlows: Record<string, string[]> = {
   orchestration: ["A large change", "Map of tickets", "Shaped with you", "One subthread per ticket", "Back with the result"],
   memory: ["Agents learn, or you save a note", "Your private memory repo", "Every machine pulls it", "Your next session loads it"],
   guards: ["Agent's shell command", "Guard hook", "The command runs or stops"],
-  slack: ["Your Slack message or reaction", "Your Slack app", "T3 thread", "Link in Slack"],
+  slack: ["Your Slack reaction or mention", "Shared Slack app", "T3 thread", "Link in Slack"],
   "incident-io": ["Agent watching your change", "Tripwire fires", "Your incident.io alert route", "Your phone rings"],
   "mcp-gateway": ["Agent on any machine", "Tunnel to the hub", "MCP gateway", "Your MCP servers"],
   security: ["Agent on any machine", "MCP gateway on the hub", "Read-only Wiz sign-in", "Your Wiz findings"],
