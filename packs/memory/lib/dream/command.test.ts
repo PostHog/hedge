@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDirs } from "../../../../src/testing/git.ts";
 import { writeHome } from "../../../hub/lib/testing.ts";
@@ -532,6 +532,7 @@ test("collect names a machine whose answer ends in a cut line as not reached, ke
     return { said, asked: peerCalls.map((call) => call.split(":")[0]) };
   };
   for (const asked of [["devbox-1", "devbox-2"], []]) {
+    rmSync(join(run, "digests"), { recursive: true, force: true });
     const run1 = await collect();
     expect(run1.asked).toEqual(asked);
     expect(JSON.parse(readFileSync(join(run, "unreached.json"), "utf8"))).toEqual([{ machine: "devbox-2", reason: "cut answer" }]);
