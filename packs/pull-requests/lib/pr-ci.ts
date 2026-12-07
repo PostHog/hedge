@@ -192,11 +192,11 @@ function listOf(names: string[], limit = 8) {
 
 const reportedBy = (check: RequiredCheck, entry: Entry) => check.appId === undefined || entry.appId === check.appId;
 
-function withheldFromDraft(check: RequiredCheck, entries: Entry[]) {
+function draftWaiver(check: RequiredCheck, entries: Entry[]): Entry[] {
   const workflow = workflowOf(check.context);
-  if (!workflow || entries.some((entry) => entry.name === check.context)) return false;
+  if (!workflow || entries.some((entry) => entry.name === check.context)) return [];
   const siblings = entries.filter((entry) => entry.name.startsWith(workflow) && reportedBy(check, entry));
-  return siblings.length > 0 && siblings.every((entry) => entry.outcome === "pass") && (check.appId === undefined || siblings.some((entry) => !entry.status));
+  return siblings.length > 0 && siblings.every((entry) => entry.outcome === "pass") && (check.appId === undefined || siblings.some((entry) => !entry.status)) ? siblings : [];
 }
 
 function everyCheck(entries: Entry[], commit: string): CiResult {
@@ -234,7 +234,13 @@ function requiredVerdict(entries: Entry[], required: RequiredCheck[], draft: boo
     const own = named.filter((entry) => reportedBy(check, entry));
     const matches = own.some((entry) => entry.status) ? [...new Set([...own, ...named.filter((entry) => !entry.status)])] : own;
     matches.forEach((entry) => counted.add(entry));
-    if (!matches.length) { (check.changedAfterMerge ? later : !draft ? missing : check.postedOnceReady && !entries.some((entry) => entry.name.toLowerCase() === check.context.toLowerCase()) ? listed : withheldFromDraft(check, entries) ? withheld : missing).push(check.context); continue; }
+    if (!matches.length) {
+      const waiver = draftWaiver(check, entries);
+      const unreported = check.changedAfterMerge ? later : !draft ? missing : check.postedOnceReady && !entries.some((entry) => entry.name.toLowerCase() === check.context.toLowerCase()) ? listed : waiver.length ? withheld : missing;
+      if (unreported === withheld) waiver.forEach((entry) => counted.add(entry));
+      unreported.push(check.context);
+      continue;
+    }
     const worst = matches.reduce((a, b) => rank[b.outcome] > rank[a.outcome] ? b : a).outcome;
     if (worst === "fail") failing.push(check.context);
     else if (worst === "pending") pending.push(check.context);
@@ -283,7 +289,8 @@ export function ciOf(home: string, identity: ProofIdentity, run: Run, now: Date,
     const byPersonNote = byPerson.length ? `; a person passes it on GitHub, so the gate does not wait on it: ${listOf(byPerson.map((check) => check.context))}` : "";
     const stackedNote = stacked ? ` (required by ${pr.defaultBranch}; the base ${pr.base} requires none)` : "";
     const detailWith = (countRunning: boolean) => `${verdict.detail}${notRequired(optional, countRunning)}${byPersonNote}${stackedNote}`;
-    const steady = counted.filter((entry) => !optional.includes(entry) || entry.outcome === "fail");
+    const notCounted = new Set(optional);
+    const steady = counted.filter((entry) => !notCounted.has(entry) || entry.outcome === "fail");
     return { ...verdict, detail: detailWith(verdict.state === "green"), checks: checksOf(counted), forJudge: { detail: detailWith(false), checks: checksOf(steady) } };
   } catch (error) {
     return { state: "unknown", detail: (error as Error).message };

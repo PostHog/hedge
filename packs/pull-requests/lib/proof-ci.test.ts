@@ -78,6 +78,16 @@ test("without required checks, the judge sees every check, since every check cou
   expect(ciSection(judge.prompts()[0]!)).toBe(`green, 2 check(s) on ${head.slice(0, 7)}\nChecks: preview (app 1): pass; test (app 1): pass`);
 });
 
+test("on a draft, the judge sees the passing checks whose workflow withholds a required check, beside the waiver they establish", async () => {
+  const { pr } = await reviewed();
+  const judge = fakeModel(pr, "JUDGE", verdict());
+  pr.required("main", [{ context: "Backend / Test results" }]);
+  pr.pullRequestState({ draft: true });
+  pr.ci([{ name: "Backend / Unit (1)", bucket: "pass" }, { name: "Backend / Unit (2)", bucket: "pass" }, { name: "preview", bucket: "pass" }]);
+  expect((await pr.hedge("gate")).code).toBe(0);
+  expect(ciSection(judge.prompts()[0]!)).toBe("green, 0 required check(s) pass; withheld from drafts, required once ready: Backend / Test results (its workflow finished without posting it)\nChecks: Backend / Unit (1) (app 1): pass; Backend / Unit (2) (app 1): pass");
+});
+
 test("classic branch protection adds required checks, and a check from another app does not count for a pinned one", async () => {
   const { pr } = await reviewed();
   pr.required("main", [{ context: "build", integration_id: 7 }], { classic: ["deploy"] });
