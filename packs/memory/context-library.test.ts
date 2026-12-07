@@ -275,7 +275,7 @@ describe("finding documents", () => {
   });
 
   test("--root counts only before the command, so a search word or prompt text can be --root, first or later", async () => {
-    const machine = await library({ ...docs, "notes/flags.md": "---\ntitle: Root flags\n---\n\nPass --root to read a worktree.\n", "notes/other-flags.md": "---\ntitle: Other flags\n---\n\nPass --all to see more.\n" });
+    const machine = await library({ ...docs, "notes/flags.md": "---\ntitle: Root flags\n---\n\nPass --root to read a worktree.\n", "notes/other-flags.md": "---\ntitle: Other flags\n---\n\nPass --all to see more.\n", "notes/outage.md": "---\ntitle: Outage review\ntopics: [root-cause]\n---\n" });
     await hedgeContext(machine, ["sync"]);
     for (const words of [["flags", "--root"], ["--root"], ["--root", "flags"]]) {
       const flag = await hedgeContext(machine, ["search", ...words]);
@@ -283,11 +283,12 @@ describe("finding documents", () => {
       expect(flag.out).toContain(join(machine.checkout, "notes/flags.md"));
       expect(flag.out).not.toContain("other-flags.md");
     }
-    for (const prompt of [["transactional", "email", "--root", "load", "testing"], ["--root", "transactional", "email", "load", "testing"]]) {
+    for (const prompt of [["--root", "cause"], ["find", "the", "--root", "cause"]]) {
       const prompted = await hedgeContext(machine, ["related", ...prompt]);
       expect(prompted.code).toBe(0);
-      expect(prompted.out).toContain(join(machine.checkout, "notes/sprint-planning-2026-11-11.md"));
+      expect(prompted.out).toContain(join(machine.checkout, "notes/outage.md"));
     }
+    expect((await hedgeContext(machine, ["related", "find", "the", "cause"])).out).not.toContain("outage.md");
   });
 
   test("--root follows a symlink before .., as the shell does", async () => {
