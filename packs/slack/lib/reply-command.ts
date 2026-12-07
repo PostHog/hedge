@@ -67,7 +67,7 @@ export async function slackReply(args: string[], deps: ReplyCommandDeps): Promis
   }
   if (text === undefined) return deps.print(`Hedge did not post the reply: standard input holds more than ${replyBodyLimit / 1024} KiB.`), 1;
   const reply = text.replace(/\r?\n$/, "");
-  const problem = holdsToken(reply, (run) => run === token) ? "it holds the reply token" : replyProblem(reply, deps.scan);
+  const problem = holdsToken(reply, [token]) ? "it holds the reply token" : replyProblem(reply, deps.scan);
   if (problem) return deps.print(`Hedge did not post the reply: ${problem}.`), 1;
   const path = replySocketPath(deps.stateDir);
   try {

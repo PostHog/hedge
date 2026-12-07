@@ -83,8 +83,7 @@ async function answer(request: Request, deps: ReplyServerDeps, stopping: () => b
   if (mediaType(request) !== "application/json") return refusal(415, "the request must be application/json");
   const asked = await askedOf(request);
   if (typeof asked === "string") return refusal(400, asked);
-  const tokens = replyTokensOf(deps.statePath);
-  const problem = holdsToken(asked.text, (run) => run === asked.token || tokenEntry(tokens, run) !== undefined) ? "it holds a reply token" : replyProblem(asked.text, deps.scan);
+  const problem = holdsToken(asked.text, [asked.token, ...Object.keys(replyTokensOf(deps.statePath))]) ? "it holds a reply token" : replyProblem(asked.text, deps.scan);
   if (problem) return refusal(400, problem);
   const written = await posted(asked, request.signal, deps, stopping);
   deps.log(`slack-reply: ${written.ok ? "posted" : `${written.code}${written.unknown ? ", outcome unknown" : ""}`}`);
@@ -93,9 +92,10 @@ async function answer(request: Request, deps: ReplyServerDeps, stopping: () => b
 
 async function posted({ token, text }: Asked, ended: AbortSignal, deps: ReplyServerDeps, stopping: () => boolean): Promise<Written> {
   if (stopping()) return refused("unavailable", "the Slack trigger on the hub is stopping");
+  const paired = await deps.stillPaired();
   const entry = tokenEntry(replyTokensOf(deps.statePath), token);
   if (!entry || entry.team !== deps.paired.team || entry.user !== deps.paired.user || deps.now() >= entry.expiresAt) return refused("denied", "the token is unknown, expired, or from another pairing");
-  if (!(await deps.stillPaired())) return refused("denied", "the hub was paired again since this token was made");
+  if (!paired) return refused("denied", "the hub was paired again since this token was made");
   if (!deps.link.takesWrites()) return refused("unavailable", "the hub is not connected to a router that takes writes");
   if (!deps.link.visibleReplies()) return refused("denied", "visible replies are off for you");
   if (ended.aborted || stopping()) return refused("unavailable", "the request ended before Hedge sent it");

@@ -17,7 +17,6 @@ export const replyWaitMs = 20_000;
 export const unknownOutcome = "outcome unknown — check the Slack thread before posting again";
 
 const tokenPattern = /^[0-9a-f]{64}$/;
-const tokenRuns = /[0-9a-f]{64}/gi;
 const controlCharacters = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/;
 
 export const isReplyToken = (value: unknown): value is string => typeof value === "string" && tokenPattern.test(value);
@@ -62,7 +61,7 @@ export function tokenEntry(tokens: ReplyTokens, token: string): ReplyToken | und
   return found;
 }
 
-export const holdsToken = (text: string, held: (token: string) => boolean) => (text.match(tokenRuns) ?? []).some((run) => held(run.toLowerCase()));
+export const holdsToken = (text: string, tokens: string[]) => tokens.some((token) => text.toLowerCase().includes(token));
 
 function secretsIn(text: string, scan: SecretScan): string[] | undefined {
   try {
