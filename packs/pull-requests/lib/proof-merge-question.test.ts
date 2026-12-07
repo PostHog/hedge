@@ -169,22 +169,64 @@ test("a failed read after the pass is shared prints the merge question as unavai
   sharedPass(pr, head);
 });
 
-test("a stack lookup that stalls is stopped at the deadline, and the gate passes at once with the merge question unavailable", async () => {
+test("a stack lookup that stalls is killed at the deadline, and the gate passes with the merge question unavailable", async () => {
   const { pr, head } = await withHeldGap();
   await stackOnLower(pr);
   pr.pullRequestState({ number: lower.pr, hangs: true });
-  const hung = githubFile(pr, "hung-pid");
-  pr.deadlines.mergeQuestion = async () => { while (!existsSync(hung)) await Bun.sleep(5); };
-  const started = performance.now();
+  const holder = Bun.spawn(["cat", githubFile(pr, "pull-hang-41")], { stdout: "pipe" });
+  try {
+    const stalled = holder.stdout.getReader();
+    pr.deadlines.mergeQuestion = async (_ms, signal) => {
+      signal.addEventListener("abort", () => void stalled.cancel(), { once: true });
+      await stalled.read();
+    };
+    const gate = await pr.hedge("gate");
+    expect(gate.code).toBe(0);
+    expect(afterCard(gate.output)).toEqual(["merge question: unavailable (no answer within 8 seconds)"]);
+    sharedPass(pr, head);
+    expect(await holder.exited).toBe(0);
+  } finally { holder.kill(); }
+});
+
+test("a T3 thread read that stalls after the judge ends at the deadline, and the gate passes with the merge question unavailable", async () => {
+  const { pr, head } = await withHeldGap();
+  const judged = githubFile(pr, "judged");
+  pr.env.HEDGE_PROOF_JUDGE = `cat >/dev/null; : > "${judged}"; echo '${verdict()}'`;
+  const threads = pr.t3.threads;
+  let stall = () => {};
+  const stalled = new Promise<void>((resolve) => { stall = resolve; });
+  pr.t3.threads = (thread) => {
+    if (!existsSync(judged)) return threads(thread);
+    stall();
+    return new Promise(() => {});
+  };
+  pr.deadlines.mergeQuestion = () => stalled;
   const gate = await pr.hedge("gate");
-  expect(performance.now() - started).toBeLessThan(10_000);
   expect(gate.code).toBe(0);
   expect(afterCard(gate.output)).toEqual(["merge question: unavailable (no answer within 8 seconds)"]);
   sharedPass(pr, head);
-  const pid = Number(readFileSync(hung, "utf8"));
-  const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
-  for (let tick = 0; tick < 200 && alive(); tick++) await Bun.sleep(10);
-  expect(alive()).toBe(false);
+});
+
+test("a PR head that moves while the judge reads prints the merge question as unavailable, and the gate passes for the head it checked", async () => {
+  const { pr, head } = await withHeldGap();
+  const moved = "b".repeat(40);
+  pr.env.HEDGE_PROOF_JUDGE = `cat >/dev/null; echo ${moved} > "${githubFile(pr, "head")}"; echo '${verdict()}'`;
+  const gate = await pr.hedge("gate");
+  expect(gate.code).toBe(0);
+  expect(afterCard(gate.output)).toEqual([`merge question: unavailable (the PR's head moved to ${moved} during the gate, so run the gate again)`]);
+  sharedPass(pr, head);
+});
+
+test("a settings snapshot that is not a JSON object prints the merge question as unavailable, as the merge hook refuses it", async () => {
+  const { pr } = await withoutGaps();
+  const settings = join(pr.home, ".local/state/hedge/settings.json");
+  mkdirSync(dirname(settings), { recursive: true });
+  for (const text of ["null", "[]", "7"]) {
+    writeFileSync(settings, text);
+    const gate = await pr.hedge("gate");
+    expect(gate.code).toBe(0);
+    expect(afterCard(gate.output)).toEqual([`merge question: unavailable (${settings} is not a JSON object)`]);
+  }
 });
 
 test("a stack list GitHub answers 404 for prints the merge question as unavailable, not as a stack without lower layers", async () => {
@@ -240,7 +282,7 @@ test("a dream label added while the judge reads still prints the merge question 
   expect(afterCard(gate.output)).toEqual([`merge question (thread thread-1): ${mergeCardQuestion(ref, head)}`]);
 });
 
-test("under a mode full grant for the repository, a PR by the signed-in GitHub user prints no merge question, and one by someone else prints it", async () => {
+test("under a mode full grant for the repository, a PR by the signed-in GitHub user prints no merge question, one by someone else prints it, and an unread login prints it as unavailable", async () => {
   const { pr, head } = await withoutGaps();
   inRepoMode(pr.home, "full");
   pr.pullRequestState({ author: "the-user" });
@@ -252,4 +294,9 @@ test("under a mode full grant for the repository, a PR by the signed-in GitHub u
   const other = await pr.hedge("gate");
   expect(other.code).toBe(0);
   expect(afterCard(other.output)).toEqual([`merge question (thread thread-1): ${mergeCardQuestion(ref, head)}`]);
+  pr.pullRequestState({ author: "the-user" });
+  writeFileSync(githubFile(pr, "user-error"), "gh: Not Found (HTTP 404)");
+  const unread = await pr.hedge("gate");
+  expect(unread.code).toBe(0);
+  expect(afterCard(unread.output)).toEqual(["merge question: unavailable (GitHub answered 404 for user)"]);
 });

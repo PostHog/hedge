@@ -66,7 +66,7 @@ export async function checkout(prefix = "hedge-proof-checkout-") {
   writeFileSync(join(bin, "gh"), `#!/bin/sh
 if [ "$1 $2" = "api -i" ]; then
   shift 2; all="$*"; n=\${all##*/pulls/}; n=\${n%%[!0-9]*}
-  [ -f "${github}/pull-hang-$n" ] && { echo "api -i $*" >> "${github}/calls"; echo $$ > "${github}/hung-pid"; exec sleep 30; }
+  [ -p "${github}/pull-hang-$n" ] && { echo "api -i $*" >> "${github}/calls"; exec 3> "${github}/pull-hang-$n"; echo stalled >&3; exec sleep 30; }
   out=$("${bin}/gh" api "$@" 2>"${github}/stderr-$$"); code=$?
   status=200; [ $code -eq 0 ] || status=$(sed -n 's/.*(HTTP \\([0-9][0-9][0-9]\\)).*/\\1/p' "${github}/stderr-$$" | head -n 1)
   cat "${github}/stderr-$$" >&2; rm -f "${github}/stderr-$$"
@@ -127,6 +127,7 @@ case "$*" in
     all="$*"; id=\${all##*/rulesets/}
     cat "${github}/ruleset-$id" 2>/dev/null || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }; exit 0;;
   "api user")
+    [ -f "${github}/user-error" ] && { cat "${github}/user-error" >&2; exit 1; }
     printf '{"login":"%s"}\\n' "$(cat "${github}/user" 2>/dev/null || echo the-user)"; exit 0;;
   "pr comment "*)
     exec "${process.execPath}" "${github}/attach.js" "${github}" "$@";;
@@ -170,7 +171,7 @@ printf '{"number":42,"url":"https://github.com/example/product/pull/42","baseRef
   };
   const pullRequestState = ({ draft, base, baseSha, body, number, merged, closed, unreadable, headRef, headRepository, labels, author, hangs }: { draft?: boolean; base?: string; baseSha?: string | number; body?: string; number?: number; merged?: boolean; closed?: boolean; unreadable?: string; headRef?: string; headRepository?: string | null; labels?: string[]; author?: string; hangs?: boolean }) => {
     if (author !== undefined) writeFileSync(join(github, `author-${number ?? 42}`), author);
-    if (hangs) writeFileSync(join(github, `pull-hang-${number ?? 42}`), "");
+    if (hangs) Bun.spawnSync(["mkfifo", join(github, `pull-hang-${number ?? 42}`)]);
     if (headRef !== undefined) writeFileSync(join(github, "head-ref"), headRef);
     if (headRepository !== undefined) writeFileSync(join(github, "head-repo"), JSON.stringify(headRepository === null ? null : { full_name: headRepository }));
     if (labels !== undefined) writeFileSync(join(github, `labels-${number ?? 42}`), JSON.stringify(labels.map((name, index) => ({ id: 1000 + index, name, color: "ededed", default: false }))));

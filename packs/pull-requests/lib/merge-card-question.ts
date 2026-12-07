@@ -151,6 +151,12 @@ export function exemptList(value: unknown): string[] {
   return typeof value === "string" ? value.split(/[\s,]+/).map((entry) => entry.trim().toLowerCase()).filter(Boolean) : [];
 }
 
+export function settingsIn(file: string, text: string): Record<string, unknown> {
+  const settings = JSON.parse(text) as unknown;
+  if (typeof settings !== "object" || settings === null || Array.isArray(settings)) throw new Error(`${file} is not a JSON object`);
+  return settings as Record<string, unknown>;
+}
+
 export const isExempt = (repository: string, exempt: string[]) => {
   const slug = repository.toLowerCase();
   return exempt.some((entry) => entry === slug || (entry.endsWith("/*") && slug.startsWith(entry.slice(0, -1))));

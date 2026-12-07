@@ -1,11 +1,11 @@
-import { closeSync, existsSync, openSync, readFileSync } from "node:fs";
+import { closeSync, existsSync, openSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { askGap, clearFailure, confirmationCaptured, levelLockDirectory, pinnedLevel, pullRequestDirectory, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireChoice, requireNone, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewRecords, roundId, roundQuestion, runOption, saveProof, startReview, stopOption, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity, type ScopeCut } from "./proof.ts";
 import { answerNumbers, earlierAnswers, type FinishedRead } from "./proof-findings.ts";
 import { ledgerRoot, type PullHead } from "./proof-store.ts";
 import { AnswerTaken, appendHeard, appendOnce, decideAlone, hearUser, ledgerHolds, ledgerOf, modesOf } from "./decision-cli.ts";
-import { HubUnreachable, covers, fold, keptOwed, live, refText, usersAcceptance, thisMachine, type Decision, type Ssh } from "./decision-ledger.ts";
+import { HubUnreachable, covers, fold, hubLedger, keptOwed, live, refText, usersAcceptance, thisMachine, type Decision, type Ssh } from "./decision-ledger.ts";
 import { autonomyOf, gradeOf, type Grade } from "./proof-autonomy.ts";
 import { NoMode, t3Threads, type Mode, type Modes, type ReadThreads } from "./mode.ts";
 import { ciOf, readComment, readPullRequest, restJson, runIn, type PullRequest } from "./pr-ci.ts";
@@ -25,7 +25,8 @@ import { leftOutNote, rangeIsEmpty, reviewRange } from "./proof-range.ts";
 import { quietCommitIn, sameTreeIn } from "./proof-delta.ts";
 import { baseRefs, baseTip, cleanBaseMerge, mergeBase, pullRequestDetails, topLevel } from "./proof-checkout.ts";
 import { finalGate, onlyHeadUnread, reviewLimit, type FinalGate } from "./proof-gate.ts";
-import { exemptList, githubApi, githubGateIO, mergeQuestionLines, type GateIO, type Pull } from "./merge-card-question.ts";
+import { exemptList, githubApi, githubGateIO, mergeQuestionLines, settingsIn, type GateIO, type Pull } from "./merge-card-question.ts";
+import { sshUntil } from "../../hub/lib/hub-transport.ts";
 import { snapshotFile } from "../../base/lib/settings-snapshot.ts";
 import { candidateMarks, candidateSetting, checkMarksRef, gatesOnCandidate, isCandidate, markCandidate, refusal } from "./proof-candidate.ts";
 import { anchorCheck } from "./finding-anchors.ts";
@@ -1341,17 +1342,17 @@ function gateIOOf(context: CommandContext, signal: AbortSignal): GateIO {
   const read = githubApi(context.env, signal);
   const api = async (path: string) => {
     const found = await read(path);
-    if (found === undefined && path.includes("?")) throw new Error(`GitHub answered 404 for ${path}`);
+    if (found === undefined && !/^repos\/[^/]+\/[^/]+\/pulls\/\d+$/.test(path)) throw new Error(`GitHub answered 404 for ${path}`);
     return found;
   };
-  return githubGateIO(context.env, context.threads ?? t3Threads(context.home), api, () => ledgerOf(context).read());
+  const ledger = hubLedger(context.home, context.env, context.ssh ?? sshUntil(signal));
+  return githubGateIO(context.env, context.threads ?? t3Threads(context.home, signal), api, () => ledger.read());
 }
 
-function exemptOf(home: string) {
+async function exemptOf(home: string) {
   const file = snapshotFile(home);
-  if (!existsSync(file)) return [];
-  const settings = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
-  return exemptList(settings?.["guards.merge-gate-exempt"]);
+  const text = await readFile(file, "utf8").catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return undefined; throw error; });
+  return text === undefined ? [] : exemptList(settingsIn(file, text)["guards.merge-gate-exempt"]);
 }
 
 const seedOf = (pull: PullRequest): Pull => ({ head: pull.head, base: pull.base, defaultBranch: pull.defaultBranch ?? "", open: pull.state === "open", labels: pull.labels, ...pull.branch ? { branch: pull.branch } : {}, ...pull.author ? { author: pull.author } : {} });
@@ -1364,7 +1365,8 @@ async function mergeQuestion(head: ProofIdentity, { pull }: FinalGate, context: 
     done.abort();
     throw new Error(`no answer within ${mergeQuestionMs / 1000} seconds`);
   });
-  try { return await Promise.race([mergeQuestionLines(head, seedOf(pull), gateIOOf(context, done.signal), exemptOf(context.home)), late]); }
+  const question = async () => mergeQuestionLines(head, seedOf(pull), gateIOOf(context, done.signal), await exemptOf(context.home));
+  try { return await Promise.race([question(), late]); }
   catch (error) { return [`merge question: unavailable (${String((error as Error)?.message ?? error).split(/[\r\n]/)[0]})`]; }
   finally { done.abort(); }
 }

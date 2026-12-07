@@ -1,7 +1,7 @@
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { resolvedSettings } from "../../base/lib/settings.ts";
-import { answeredCap, matchThread, t3CliRunner, withT3Session, type ShellThread } from "../../base/lib/t3/index.ts";
+import { answeredCap, matchThread, t3CliRunner, withT3Session, type ShellThread, type T3Deadline } from "../../base/lib/t3/index.ts";
 import { sameThread, validEvent, type Env, type LedgerEvent, type ModeGrant, type RepoGrant } from "./decision-ledger.ts";
 import { normalized } from "./proof-answers.ts";
 
@@ -123,12 +123,19 @@ const listOf = (snapshot: { threads?: unknown } | undefined, which: string): She
   return snapshot.threads;
 };
 
-export const t3Threads = (home: string): ReadThreads => (thread) =>
+const stoppedBy = (signal: AbortSignal): T3Deadline => (_what, ms, expire) => {
+  if (signal.aborted) { expire(); return () => {}; }
+  const timer = setTimeout(expire, ms);
+  signal.addEventListener("abort", expire, { once: true });
+  return () => { clearTimeout(timer); signal.removeEventListener("abort", expire); };
+};
+
+export const t3Threads = (home: string, signal?: AbortSignal): ReadThreads => (thread) =>
   withT3Session(async (client) => {
     const active = listOf(await client.getShell<{ threads: ShellThread[] }>(), "active");
     if (thread && whole(active, thread)) return active;
     return [...active, ...listOf(await client.call<{ threads: ShellThread[] }>("orchestration.getArchivedShellSnapshot", {}), "archived").filter((item) => typeof item?.id === "string")];
-  }, { home, ttl: "1m", timeoutMs: t3CallMs, runCli: t3CliRunner({ timeoutMs: t3CallMs }) });
+  }, { home, ttl: "1m", timeoutMs: t3CallMs, runCli: t3CliRunner({ timeoutMs: t3CallMs }), ...signal ? { deadline: stoppedBy(signal) } : {} });
 
 export function lineage(threads: ShellThread[], thread: string): string[] {
   const chain: string[] = [];
