@@ -1,11 +1,11 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { copyFile, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { AiPlan, PackManifest, Profile, ProfileFile, SettingValue } from "../pack/types.ts";
 import { bothChanged, loadProfile, pullProfile, pushedBehind, pushedFirst, pushFailed, rebaseNonProfileChanges, saveAnswers, type GitRunner } from "../profile/profile.ts";
 import type { Machine } from "./commands.ts";
 import { defaultSources, engineRepo } from "./defaults.ts";
-import { profileFile } from "../legacy.ts";
+import { legacyProfileFileName, profileFile, profileFileName } from "../legacy.ts";
 import { knowGitHub } from "./known-hosts.ts";
 import { withoutCredentials } from "../credentials.ts";
 import { releaseIn, releaseRefsAtHead } from "../update.ts";
@@ -35,6 +35,7 @@ export type ProfileContext = {
   answer(fields: Draft): Promise<void>;
   /** Called once hedge.json holds every answer and is pushed: the draft is no longer needed. */
   saved(dir: string): Promise<void>;
+  adopted(dir: string): Promise<void>;
 };
 
 export function profileSteps(context: ProfileContext): Step[] {
@@ -79,7 +80,16 @@ function github(machine: Machine) {
     throw new Error(`could not look up ${repo}: ${lastLine(view.output)}`);
   };
   const exists = async (repo: string) => (await visibility(repo)) !== undefined;
-  return { gh, exists, visibility, login: () => gh("api", "user", "--jq", ".login") };
+  const canPush = async (repo: string) => ["ADMIN", "MAINTAIN", "WRITE"].includes(await gh("repo", "view", repo, "--json", "isArchived,viewerPermission", "--jq", 'if .isArchived then "ARCHIVED" else .viewerPermission end'));
+  const holdsProfile = async (repo: string) => {
+    for (const name of [profileFileName, legacyProfileFileName]) {
+      const file = await machine.exec(["gh", "api", `repos/${repo}/contents/${name}`, "--jq", 'if type == "object" then .type else "dir" end']);
+      if (file.code === 0) return file.output.trim() === "file";
+      if (!/\(HTTP 404\)$/.test(file.output.trim())) throw new Error(`could not look up ${repo}: ${lastLine(file.output)}`);
+    }
+    return false;
+  };
+  return { gh, exists, visibility, holdsProfile, canPush, login: () => gh("api", "user", "--jq", ".login") };
 }
 
 const kinds = {
@@ -206,12 +216,14 @@ const same = (a: string | undefined, b: string | undefined) => a !== undefined &
 
 export async function existingProfile(machine: Machine, home: string, packs: PackManifest[], picked: string[]): Promise<Profile | undefined> {
   const { found, dir } = await lookUp(machine, home, packs, picked);
+  if (found) refuseLinks(dir, found);
   return found && existsSync(profileFile(dir)) ? loadProfile(dir) : undefined;
 }
 
-async function makeProfile(context: ProfileContext) {
+async function makeProfile(context: ProfileContext): Promise<void> {
   const { terminal, machine, home, draft } = context;
   const { gh, login, exists, name, org, team, dir, found, movable } = await lookUp(machine, home, context.packs(), draft.packs ?? [], context.current);
+  if (found) refuseLinks(dir, found);
   const create = (repo: string) => machine.exec(["gh", "repo", "create", repo, "--private", "--description", "My Hedge profile"]);
   const saved = found ? savedSettings(dir) : {};
   const owned = { ...saved, ...draft.settings }[ownerSetting];
@@ -228,8 +240,9 @@ async function makeProfile(context: ProfileContext) {
   const others = [...(found || !inOrg ? [] : [inOrg]), ...(memory?.missing ? [memory.slug ?? memory.repo] : [])];
   const sharesAtConfirm = shareProfile || Boolean(memory && same(memory.slug, proposed ?? inOrg));
   const shareOrg = shareProfile && found && !same(owner(found), login) ? found : undefined;
-  const typed = await confirm(context, proposed, others, inOrg && !found ? org : undefined, exists, sharesAtConfirm, shareOrg);
-  let profileRepo = found ?? inOrg ?? typed ?? own;
+  const choice = await confirm(context, proposed, others, inOrg && !found ? org : undefined, github(machine), sharesAtConfirm, owned === "own", shareOrg);
+  if (choice.existing && choice.profile) return adoptProfile(context, choice.profile, dir);
+  let profileRepo = found ?? inOrg ?? choice.profile ?? own;
   if (!found) {
     await refuseOtherClone(machine, dir, profileRepo);
     const made = await create(profileRepo);
@@ -283,6 +296,26 @@ async function makeProfile(context: ProfileContext) {
   await pushAnswers(machine, dir, target, answered || started.length > 0);
   terminal.print(`  ✓ Saved your answers in ${profileRepo}. Every machine of yours reads it.`);
   await context.saved(dir);
+}
+
+async function adoptProfile({ terminal, machine, home, adopted }: ProfileContext, repo: string, dir: string): Promise<void> {
+  const fresh = !existsSync(dir);
+  try {
+    await checkout(machine, home, dir, repo);
+    refuseLinks(dir, repo);
+    await loadProfile(dir);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw fresh && existsSync(dir) ? new Error(`${message} Setup left the clone in ${dir}. Move it away before you run hedge setup again.`) : error;
+  }
+  await adopted(dir);
+  terminal.print(`  ✓ Hedge uses ${repo} from now on, cloned to ${dir}. The next run asks your questions again with its answers and sets this machine up from it.`);
+  throw new Stopped();
+}
+
+export function refuseLinks(dir: string, repo: string) {
+  const linked = [profileFileName, legacyProfileFileName, ...startFileNames].find((name) => lstatSync(join(dir, name), { throwIfNoEntry: false })?.isSymbolicLink());
+  if (linked) throw new Error(`${repo} holds ${linked} as a link. Hedge writes that file, so it takes no link there. Replace the link with a file, then run hedge setup again.`);
 }
 
 export async function saveSettings(machine: Machine, dir: string, settings: Record<string, SettingValue>) {
@@ -389,12 +422,21 @@ function profileOrg(packs: PackManifest[], picked: string[]) {
   return packs.find((pack) => pack.profileOrg && picked.includes(pack.name))?.profileOrg;
 }
 
-async function confirm({ terminal, nonInteractive }: ProfileContext, proposed: string | undefined, others: string[], org: string | undefined, exists: (repo: string) => Promise<boolean>, sharesMemory: boolean, shareOrg?: string) {
-  if ((!proposed && !others.length && !shareOrg) || nonInteractive) return proposed;
+const isOwnerAndName = (text: string) => /^(?=[^/]{1,39}\/)[A-Za-z0-9](?:-?[A-Za-z0-9])*\/[\w.-]{1,100}$/.test(text) && !/\/\.+$/.test(text);
+
+type PickedProfile = { profile: string | undefined; existing: boolean };
+
+async function confirm({ terminal, nonInteractive }: ProfileContext, proposed: string | undefined, others: string[], org: string | undefined, { visibility, holdsProfile, canPush }: Pick<ReturnType<typeof github>, "visibility" | "holdsProfile" | "canPush">, sharesMemory: boolean, ownAccountOnly: boolean, shareOrg?: string): Promise<PickedProfile> {
+  if ((!proposed && !others.length && !shareOrg) || nonInteractive) return { profile: proposed, existing: false };
   let profile = proposed;
+  let existing = false;
   const where = org ? `in the ${org} GitHub org, private to the org,` : "in your GitHub account";
   const show = () => {
     const missing = [...(profile ? [profile] : []), ...others].filter((repo, index, all) => all.findIndex((item) => same(item, repo)) === index);
+    if (existing) {
+      terminal.print(`  Hedge uses ${profile}, which exists already, with its own packs, workflows and settings. Setup clones it and stops, and the next run goes on from it.`);
+      return;
+    }
     if (!missing.length && shareOrg) {
       terminal.print(`  Hedge stores your memory and context in ${shareOrg}, where teammates in ${owner(shareOrg)} can read them.`);
       return;
@@ -404,19 +446,31 @@ async function confirm({ terminal, nonInteractive }: ProfileContext, proposed: s
   };
   show();
   for (;;) {
-    const reply = (await terminal.ask(proposed ? "  Go ahead? (Y/n, or type another name for your profile repo) " : "  Go ahead? (Y/n) ")).trim();
-    if (["", "y", "yes"].includes(reply.toLowerCase())) return profile;
+    const reply = (await terminal.ask(proposed ? "  Go ahead? (Y/n, or type another name, or owner/name of a profile repo that exists) " : "  Go ahead? (Y/n) ")).trim();
+    if (["", "y", "yes"].includes(reply.toLowerCase())) return { profile, existing };
     if (["n", "no"].includes(reply.toLowerCase())) {
       terminal.print(shareOrg && !proposed && !others.length ? "  Nothing was changed." : "  Nothing was created.");
       throw new Stopped();
     }
     if (!proposed) continue;
+    if (reply.includes("/")) {
+      const outside = ownAccountOnly && !same(owner(reply), owner(proposed));
+      const seen = isOwnerAndName(reply) && !outside ? await visibility(reply) : undefined;
+      if (!isOwnerAndName(reply)) terminal.print("  Type owner/name: a GitHub owner of letters, digits and single dashes, then a repo name of letters, digits, -, _ and dots.");
+      else if (outside) terminal.print(`  ${reply} is not in your own account, where ${ownerSetting}=own puts your profile. Type a repo in your account, or press ↵ for ${profile}.`);
+      else if (seen === undefined) terminal.print(`  ${reply} does not exist, or you cannot read it. Type the owner/name of a profile repo that exists, or a name for a new repo, or press ↵ for ${profile}.`);
+      else if (!isPrivate(seen)) terminal.print(`  ${reply} is not private. Make it private, or type another name, or press ↵ for ${profile}.`);
+      else if (!(await holdsProfile(reply))) terminal.print(`  ${reply} holds no hedge.json, so it is not a Hedge profile. Type the owner/name of a profile repo, or a name for a new repo, or press ↵ for ${profile}.`);
+      else if (!(await canPush(reply))) terminal.print(`  You cannot push to ${reply}, because it is archived or you may only read it, and Hedge saves your answers there. Type another name, or press ↵ for ${profile}.`);
+      else (profile = reply), (existing = true), show();
+      continue;
+    }
     const typed = `${owner(proposed)}/${reply}`;
     const clash = others.find((other) => !same(other, proposed) && same(other.split("/")[1], reply));
     if (!/^[\w.-]+$/.test(reply) || /^\.+$/.test(reply)) terminal.print("  A repo name has only letters, digits, -, _ and dots.");
     else if (clash) terminal.print(`  ${clash} is the memory repo. Type another name, or press ↵ for ${profile}.`);
-    else if (await exists(typed)) terminal.print(`  ${typed} exists already. Type another name, or press ↵ for ${profile}.`);
-    else (profile = typed), show();
+    else if ((await visibility(typed)) !== undefined) terminal.print(`  ${typed} exists already. Type another name, or press ↵ for ${profile}.`);
+    else (profile = typed), (existing = false), show();
   }
 }
 
