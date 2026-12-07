@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "./cli.ts";
 import { appendApproval, appendRevoke, type LedgerOptions } from "./pack/approval-ledger.ts";
@@ -393,6 +393,62 @@ describe("a third-party source on a machine", () => {
     expect(readFileSync(join(home, ".agents/AGENTS.md"), "utf8")).not.toContain("SECRET_REVOKED_INSTRUCTION");
     expect(existsSync(join(home, ".agents/guides/tools-only.md"))).toBe(false);
     expect(readFileSync(join(home, ".agents/guides/coding-standards.md"), "utf8")).not.toContain("REVOKED_SECTION_BODY");
+  });
+});
+
+describe("a team source pinned to a commit on a machine", () => {
+  test("loads with team trust while its commit is on the team's branch, shows as team to hedge source, and is removed once the branch moves away from it", async () => {
+    const home = temp.make("home-");
+    const teamPack = { ...toolsPack, "packs/tools/pack.json": JSON.stringify({ schema: 1, name: "tools", summary: "Tools for the team.", skills: ["skills/jot"], audience: "posthog" }) };
+    const served = serveSource(temp.make("served-"), teamPack);
+    const bare = join(served.work, "..", "github.com", "git", "PostHog/fleet-posthog.git");
+    git(join(served.work, ".."), "clone", "-q", "--bare", served.work, bare);
+    git(bare, "config", "uploadpack.allowAnySHA1InWant", "true");
+    const sha = git(served.work, "rev-parse", "HEAD");
+    const profile = temp.make("profile-");
+    writeFileSync(join(profile, "hedge.json"), JSON.stringify({ schema: 1, engine: { repo: "PostHog/hedge", ref: "main", channel: "track" }, sources: [{ name: "posthog", repo: "git@github.com:PostHog/fleet-posthog.git", ref: sha }], packs: ["tools"], plan: "both", settings: {}, workflows: {} }));
+    const saved = { GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND, GIT_SSH_VARIANT: process.env.GIT_SSH_VARIANT };
+    Object.assign(process.env, { GIT_SSH_COMMAND: served.env.GIT_SSH_COMMAND, GIT_SSH_VARIANT: served.env.GIT_SSH_VARIANT });
+    const hedge = async (...args: string[]) => {
+      const lines: string[] = [];
+      let out = "";
+      const code = await main(args[0] === "source" ? args : [...args, "--profile", profile], { home, engineRoot: repoRoot, platform: "linux", env: { ...served.env, HEDGE_PROFILE_DIR: profile } as Record<string, string>, print: (line) => lines.push(line), out: (text) => void (out += text), run: async () => 0, adapters: () => [filesAdapter] });
+      return { code, output: lines.join("\n") + out };
+    };
+    const listed = async () => JSON.parse((await hedge("source", "list", "--json")).output) as unknown;
+    const histories = join(home, ".local/share/hedge/sources/.branches");
+    try {
+      expect(await listed()).toEqual([expect.objectContaining({ name: "posthog", trustClass: "third-party", status: "held" })]);
+      expect(existsSync(join(home, ".local/share/hedge/sources"))).toBe(false);
+      expect(await hedge("apply")).toMatchObject({ code: 0 });
+      expect(await listed()).toEqual([{ name: "posthog", trustClass: "team", repoKey: "github:posthog/fleet-posthog", ref: sha, status: "exempt" }]);
+      for (const args of [["remove", "posthog", "--revoke-only"], ["update", "posthog"]]) {
+        expect(await hedge("source", ...args)).toMatchObject({ code: 2, output: expect.stringContaining("posthog is one of your team sources") });
+      }
+      expect(existsSync(join(home, ".local/state/hedge/approved-sources.jsonl"))).toBe(false);
+      expect(new Set(readdirSync(histories, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => statSync(join(histories, entry.name)).mode & 0o077))).toEqual(new Set([0]));
+      expect(readFileSync(join(home, skill), "utf8")).toContain("Jot it.");
+      expect(JSON.parse(readFileSync(join(home, owners), "utf8")).packs.tools).toEqual({ source: "posthog", trustClass: "team", repoKey: "github:posthog/fleet-posthog", commitSha: sha });
+
+      git(served.work, "checkout", "-q", "--orphan", "rewritten");
+      git(served.work, "commit", "-q", "-m", "rewritten");
+      git(served.work, "push", "-q", "--force", bare, "HEAD:refs/heads/main");
+      const moved = await hedge("apply");
+      expect(moved.output).toContain(`${sha.slice(0, 12)} is not on main of`);
+      expect(existsSync(join(home, skill))).toBe(false);
+      await appendApproval(home, { repoKey: "github:posthog/fleet-posthog", commitSha: sha, auditDigest: `sha256:${"c".repeat(64)}`, capability: "content-only", verdict: "safe", approvedBy: "t3-card", threadId: "thread-1", messageId: "message-1" }, 0, ledger);
+      const approvals = readFileSync(join(home, ".local/state/hedge/approved-sources.jsonl"), "utf8");
+      expect(await listed()).toEqual([expect.objectContaining({ name: "posthog", trustClass: "third-party", status: "held" })]);
+      for (const args of [["update", "posthog"], ["approve", "git@github.com:PostHog/fleet-posthog.git", "--ref", sha, "--name", "posthog"]]) {
+        expect(await hedge("source", ...args)).toMatchObject({ code: expect.any(Number), output: expect.stringContaining("is one of your team repositories") });
+      }
+      expect(readFileSync(join(home, ".local/state/hedge/approved-sources.jsonl"), "utf8")).toBe(approvals);
+    } finally {
+      for (const [name, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
   });
 });
 

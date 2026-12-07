@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { git, isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
 import { serveSource } from "../testing/served-source.ts";
 import { appendApproval, appendRevoke, approvalLedgerPath, hubMirrorPath, type ApprovalInput, type LedgerOptions } from "./approval-ledger.ts";
 import { gatedSource, trustClassOf, vouchFor, type ExemptSources, type SourceGate } from "./source-gate.ts";
@@ -229,5 +229,149 @@ describe("an exempt source", () => {
 
     expect(await vouchFor(cache, { ...gate, fetch: false, hub }, [])(origin)).toEqual({ ok: true, dir: verifiedSourceDir(cache, repoKey, sha) });
     expect(await vouchFor(cache, { ...gate, hub }, [])(origin)).toMatchObject({ ok: false, reason: expect.stringContaining("nobody approved") });
+  });
+});
+
+describe("a team source pinned to a commit", () => {
+  const teamPack = { "packs/tools/pack.json": JSON.stringify({ schema: 1, name: "tools", summary: "Tools for the team.", audience: "posthog" }) };
+  const teams: ExemptSources = { ...exempt, teams: [{ name: "posthog", repo: "Example/Tools", ref: "main" }] };
+  const saved = { GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND, GIT_SSH_VARIANT: process.env.GIT_SSH_VARIANT, PATH: process.env.PATH };
+  afterEach(() => {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+
+  function team() {
+    const home = temp.make("home-");
+    const served = serveSource(temp.make("served-"), teamPack);
+    Object.assign(process.env, { GIT_SSH_COMMAND: served.env.GIT_SSH_COMMAND, GIT_SSH_VARIANT: served.env.GIT_SSH_VARIANT });
+    const bare = join(dirname(served.work), "github.com", "git", "example/tools.git");
+    git(bare, "config", "uploadpack.allowAnySHA1InWant", "true");
+    const commit = (message: string, target: string, files: Record<string, string> = {}) => {
+      for (const [path, content] of Object.entries({ ...files, "note.md": `${message}\n` })) {
+        mkdirSync(dirname(join(served.work, path)), { recursive: true });
+        writeFileSync(join(served.work, path), content);
+      }
+      git(served.work, "add", "-A");
+      git(served.work, "commit", "-q", "-m", message);
+      git(served.work, "push", "-q", bare, `HEAD:${target}`);
+      return git(served.work, "rev-parse", "HEAD");
+    };
+    const gate: SourceGate = { home, exempt: teams, fetch: true, env: served.env, tempRoot: temp.make("quarantine-") };
+    const pinned = (sha: string): SourceRef => ({ name: "posthog", repo: served.url, ref: sha });
+    return { served, gate, commit, pinned, cache: sourceCache(home), first: git(served.work, "rev-parse", "HEAD") };
+  }
+
+  test("loads as a team source when its commit is on the team's branch, also an older commit and offline", async () => {
+    const { served, gate, commit, pinned, cache, first } = team();
+    commit("second", "refs/heads/main");
+    const source = loaded(await gatedSource(pinned(first), cache, gate));
+    expect(source.origin).toEqual({ trustClass: "team", repoKey: "github:example/tools", commitSha: first });
+    expect(source.packs.map((pack) => pack.manifest.audience)).toEqual(["posthog"]);
+    rmSync(dirname(served.work), { recursive: true });
+    expect(loaded(await gatedSource(pinned(first), cache, { ...gate, fetch: false })).origin?.trustClass).toBe("team");
+  });
+
+  test("loads a commit in capitals as the same team commit", async () => {
+    const { gate, pinned, cache, first } = team();
+    expect(loaded(await gatedSource(pinned(first.toUpperCase()), cache, gate)).origin).toEqual({ trustClass: "team", repoKey: "github:example/tools", commitSha: first });
+  });
+
+  test.each([
+    ["a commit the remote serves only as a fork's pull request", "refs/pull/1/head"],
+    ["a commit on another branch", "refs/heads/next"],
+  ])("holds %s as a third-party source", async (_, target) => {
+    const { gate, commit, pinned, cache } = team();
+    const outside = commit("outside", target);
+    const held = await gatedSource(pinned(outside), cache, gate);
+    expect(held).toMatchObject({ gated: { repoKey: "github:example/tools" }, error: expect.stringMatching(new RegExp(`^Hedge holds posthog: ${outside.slice(0, 12)} is not on main of .*Pin a commit on main$`)) });
+  });
+
+  test("holds an approved commit with a verified copy that is not on the team's branch, and loads nothing of it offline or in an outage", async () => {
+    const { gate, commit, pinned, cache } = team();
+    const outside = commit("outside", "refs/heads/next", toolsPack);
+    await appendApproval(gate.home, approval(outside), 0, ledger);
+    expect(loaded(await gatedSource(pinned(outside), cache, { ...gate, exempt })).origin?.trustClass).toBe("third-party");
+    expect(await gatedSource(pinned(outside), cache, gate)).toMatchObject({ gated: { repoKey }, error: expect.stringContaining("is not on main of") });
+    expect(await gatedSource(pinned(outside), cache, { ...gate, fetch: false })).toEqual({ ref: pinned(outside), error: expect.stringContaining("run hedge apply") });
+    process.env.GIT_SSH_COMMAND = "false";
+    expect(await gatedSource(pinned(outside), cache, gate)).toEqual({ ref: pinned(outside), error: expect.stringContaining("so Hedge cannot check that") });
+  });
+
+  test.each(["merge-base", "cat-file"])("loads nothing and holds nothing when git %s fails for another reason than its answer", async (failing) => {
+    const { gate, pinned, cache, first } = team();
+    loaded(await gatedSource(pinned(first), cache, gate));
+    const bin = temp.make("bin-");
+    writeFileSync(join(bin, "git"), `#!/bin/sh\nfor arg; do [ "$arg" = ${failing} ] && { echo "fatal: ${failing} broke" >&2; exit 128; }; done\nexec ${Bun.which("git")} "$@"\n`, { mode: 0o755 });
+    process.env.PATH = `${bin}:${process.env.PATH}`;
+    const unchecked = { ref: pinned(first), error: expect.stringContaining(`could not check ${first.slice(0, 12)} against its history of main`) };
+    expect(await gatedSource(pinned(first), cache, { ...gate, fetch: false })).toEqual(unchecked);
+    expect(await gatedSource(pinned(first), cache, gate)).toEqual(unchecked);
+  });
+
+  test("holds nothing when its saved branch history misses a commit between the pin and the tip, even with a revoke on record", async () => {
+    const { gate, commit, pinned, cache, first } = team();
+    const middle = commit("middle", "refs/heads/main");
+    commit("last", "refs/heads/main");
+    loaded(await gatedSource(pinned(first), cache, gate));
+    const histories = join(cache, ".branches");
+    for (const history of readdirSync(histories).filter((name) => !name.endsWith(".lock"))) rmSync(join(histories, history, "objects", middle.slice(0, 2), middle.slice(2)));
+    const unreadable = { ref: pinned(first), error: expect.stringMatching(/could not (read|check \w+ against) its history of main/) };
+    expect(await gatedSource(pinned(first), cache, { ...gate, fetch: false })).toEqual({ ref: pinned(first), error: expect.any(String) });
+    await appendRevoke(gate.home, repoKey, ledger);
+    expect(await gatedSource(pinned(first), cache, gate)).toEqual(unreadable);
+  });
+
+  test("holds a short commit SHA of a team repository as a third-party source", async () => {
+    const { gate, pinned, cache, first } = team();
+    expect(await gatedSource(pinned(first.slice(0, 12)), cache, gate)).toMatchObject({ gated: { repoKey: "github:example/tools" }, error: expect.stringContaining("needs a full commit SHA") });
+  });
+
+  test("holds its commit once the team's branch is forced away from it, and offline loads nothing and holds nothing", async () => {
+    const { served, gate, pinned, cache, first } = team();
+    loaded(await gatedSource(pinned(first), cache, gate));
+    git(served.work, "checkout", "-q", "--orphan", "rewritten");
+    writeFileSync(join(served.work, "note.md"), "rewritten\n");
+    git(served.work, "add", "-A");
+    git(served.work, "commit", "-q", "-m", "rewritten");
+    git(served.work, "push", "-q", "--force", join(dirname(served.work), "github.com", "git", "example/tools.git"), "HEAD:refs/heads/main");
+    const held = { gated: { repoKey: "github:example/tools" }, error: expect.stringContaining(`${first.slice(0, 12)} is not on main of`) };
+    expect(await gatedSource(pinned(first), cache, gate)).toMatchObject(held);
+    expect(await gatedSource(pinned(first), cache, { ...gate, fetch: false })).toEqual({ ref: pinned(first), error: expect.stringContaining("run hedge apply") });
+  });
+
+  test("offline loads nothing and holds nothing for a newer commit on the team's branch that it has not fetched", async () => {
+    const { gate, commit, pinned, cache, first } = team();
+    loaded(await gatedSource(pinned(first), cache, gate));
+    const newer = commit("newer", "refs/heads/main");
+    expect(await gatedSource(pinned(newer), cache, { ...gate, fetch: false })).toEqual({ ref: pinned(newer), error: expect.stringContaining("run hedge apply") });
+    expect(loaded(await gatedSource(pinned(newer), cache, gate)).origin?.trustClass).toBe("team");
+  });
+
+  test.each([
+    ["deleted", (bare: string) => git(bare, "update-ref", "-d", "refs/heads/main")],
+    ["renamed to a name that ends in its own", (bare: string) => (git(bare, "update-ref", "refs/heads/archive/refs/heads/main", "refs/heads/main"), git(bare, "update-ref", "-d", "refs/heads/main"))],
+  ])("loads nothing online once the team's branch is %s", async (_, change) => {
+    const { served, gate, pinned, cache, first } = team();
+    loaded(await gatedSource(pinned(first), cache, gate));
+    change(join(dirname(served.work), "github.com", "git", "example/tools.git"));
+    expect(await gatedSource(pinned(first), cache, gate)).toEqual({ ref: pinned(first), error: expect.stringContaining("could not fetch main of git@github.com:example/tools.git") });
+  });
+
+  test("loads nothing and holds nothing while it cannot fetch the team's branch, even with a revoke on record, and offline keeps the branch it saw last", async () => {
+    const { gate, pinned, cache, first } = team();
+    const working = process.env.GIT_SSH_COMMAND;
+    const unchecked = { ref: pinned(first), error: expect.stringContaining("so Hedge cannot check that") };
+    expect(await gatedSource(pinned(first), cache, { ...gate, fetch: false })).toEqual({ ref: pinned(first), error: expect.stringContaining("run hedge apply") });
+    process.env.GIT_SSH_COMMAND = "false";
+    expect(await gatedSource(pinned(first), cache, gate)).toEqual(unchecked);
+    process.env.GIT_SSH_COMMAND = working;
+    loaded(await gatedSource(pinned(first), cache, gate));
+    await appendRevoke(gate.home, repoKey, ledger);
+    process.env.GIT_SSH_COMMAND = "false";
+    expect(await gatedSource(pinned(first), cache, gate)).toEqual(unchecked);
+    expect(loaded(await gatedSource(pinned(first), cache, { ...gate, fetch: false })).origin?.trustClass).toBe("team");
   });
 });

@@ -9,7 +9,7 @@ import {
 } from "../pack/approval-ledger.ts";
 import { sourceName } from "../pack/manifest.ts";
 import { auditSource, escapeUntrustedText, formatUntrustedAuditReport, showUntrusted, showUntrustedLines, type AuditFinding, type AuditOptions } from "../pack/source-audit.ts";
-import { trustClassOf, type ExemptSources } from "../pack/source-gate.ts";
+import { effectiveTrustClass, pinnedTeamBranch, type ExemptSources } from "../pack/source-gate.ts";
 import {
   approvalQuestion, approveOption, auditRequest, cancelOption, longestQuestion, readInspection, saveInspection, skillFolders, treeDigest, type Inspected, type Inspection,
 } from "../pack/source-inspection.ts";
@@ -306,9 +306,14 @@ async function verifiedFiles(ctx: SourceContext, repoKey: string, commitSha: str
 async function thirdPartySource(ctx: SourceContext, name: string) {
   const ref = (await readProfileSources(ctx)).find((source) => source.name === name);
   if (!ref) throw new UsageError(`your profile has no source ${name}`);
-  if (trustClassOf(ref, ctx.exempt) !== "third-party") throw new UsageError(`${name} is one of your ${trustClassOf(ref, ctx.exempt)} sources, and hedge source handles third-party sources only`);
+  const trustClass = await effectiveTrustClass(ref, ctx.exempt, sourceCache(ctx.home));
+  if (trustClass !== "third-party") throw new UsageError(`${name} is one of your ${trustClass} sources, and hedge source handles third-party sources only`);
+  const branch = pinnedTeamBranch(ref, ctx.exempt);
+  if (branch) throw new UsageError(teamCommit(ref.repo, branch));
   return ref;
 }
+
+const teamCommit = (repo: string, branch: string) => `${repo} is one of your team repositories: Hedge loads a commit of it only from ${branch}, and no approval loads one. Pin a commit on ${branch} in your profile`;
 
 async function update(args: string[], ctx: SourceContext) {
   const flags = parse(args, ["--ref"], ["--json"]);
@@ -396,6 +401,8 @@ async function approve(args: string[], ctx: SourceContext) {
   const remote = validateRemoteRepo(repo);
   if (!remote.ok) return ctx.fail(`hedge source: ${notARepository}`), 1;
   const { repoKey } = remote;
+  const teamBranch = pinnedTeamBranch({ name, repo, ref: commitSha }, ctx.exempt);
+  if (teamBranch) return ctx.fail(`hedge source: ${teamCommit(repo, teamBranch)}`), 1;
   const inspection = await readInspection(ctx.home, repoKey, commitSha);
   const first = pinCheck(await readProfileSources(ctx), name, repoKey, inspection, repo, commitSha);
   if (first !== undefined || inspection === undefined) return ctx.fail(`hedge source: ${first}`), 1;
@@ -646,17 +653,18 @@ async function list(args: string[], ctx: SourceContext) {
   const flags = parse(args, [], ["--json"]);
   if (flags.positional.length) throw new UsageError("hedge source list takes no source");
   const known = await knownLedger(ctx.home, ledgerOf(ctx)).then((ledger) => ({ ledger }), (error: Error) => ({ error: error.message }));
-  const rows = (await readProfileSources(ctx)).map((ref) => {
-    const trustClass = trustClassOf(ref, ctx.exempt);
+  const rows = await Promise.all((await readProfileSources(ctx)).map(async (ref) => {
+    const trustClass = await effectiveTrustClass(ref, ctx.exempt, sourceCache(ctx.home));
     const repoKey = repoKeyOf(ref);
     const shown = { name: ref.name, trustClass, repoKey: withoutCredentials(repoKey), ref: ref.ref };
     if (trustClass !== "third-party") return { ...shown, status: "exempt" };
+    if (pinnedTeamBranch(ref, ctx.exempt)) return { ...shown, status: "held" };
     if ("error" in known) return { ...shown, status: `unknown: ${known.error}` };
     const source = known.ledger.folded?.get(repoKey);
     const row = source?.approvals.get(ref.ref.toLowerCase());
     const status = row ? "approved" : (source?.epoch ?? 0) > 0 ? "revoked" : "held";
     return { ...shown, status, epoch: source?.epoch ?? 0, ...(row ? { capability: row.capability, verdict: row.verdict } : {}), ...(known.ledger.mirror ? { fromMirror: true } : {}) };
-  });
+  }));
   if (flags.switches.has("--json")) return ctx.print(JSON.stringify(rows)), 0;
   if (!rows.length) ctx.print("Your profile has no pack sources.");
   for (const row of rows) ctx.print([row.name, row.trustClass, row.repoKey, row.ref, row.status, ..."capability" in row ? [row.capability, row.verdict] : [], ..."epoch" in row ? [`epoch ${row.epoch}`] : []].join("  "));

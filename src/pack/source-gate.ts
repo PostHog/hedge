@@ -6,7 +6,7 @@ import { approvalIn, knownLedger, type ApprovalRow, type HubLedgerOptions, type 
 import { loadPacks } from "./manifest.ts";
 import { isFullCommitSha, normalizeRepoKey, validateRemoteRepo, validateSourceDirectory } from "./source-policy.ts";
 import { materializeVerifiedSource, quarantinedFetch, verifiedSourceDir, verifyMaterializedSource } from "./source-stage.ts";
-import { branchRef, cachedSource, fetchSource, loadedCommit, type Clock } from "./sources.ts";
+import { branchRef, cachedSource, commitOnBranch, fetchSource, loadedCommit, type Clock } from "./sources.ts";
 import type { FetchedSource, ProfileSource, SourceOrigin, SourceRef, TrustClass } from "./types.ts";
 
 export type ExemptSources = { defaults: SourceRef[]; teams: SourceRef[]; profile?: ProfileSource };
@@ -28,12 +28,39 @@ export function trustClassOf(ref: SourceRef, exempt: ExemptSources): Exclude<Tru
   return "third-party";
 }
 
+export function pinnedTeamBranch(ref: SourceRef, exempt: ExemptSources): string | undefined {
+  if (!fetchedAsNamed(ref.repo) || !isFullCommitSha(ref.ref)) return undefined;
+  const team = exempt.teams.find((known) => sameRepo(known.repo, ref.repo) && !isFullCommitSha(known.ref));
+  return team && branchOf(team.ref);
+}
+
 export async function gatedSource(ref: SourceRef, cacheRoot: string, gate: SourceGate): Promise<FetchedSource> {
-  const trustClass = trustClassOf(ref, gate.exempt);
-  const source = trustClass === "third-party" ? await thirdParty(ref, cacheRoot, gate) : await exempt(ref, trustClass, cacheRoot, gate);
+  const source = await sourceOf(ref, cacheRoot, gate);
   if (!("error" in source)) return source;
   const error = withoutCredentials(source.error);
   return { ...source, error: source.gated ? error.replace(/\s*[\r\n\u2028\u2029]+\s*/g, " ") : error };
+}
+
+export async function effectiveTrustClass(ref: SourceRef, exempt: ExemptSources, cacheRoot: string): Promise<Exclude<TrustClass, "engine">> {
+  const trustClass = trustClassOf(ref, exempt);
+  const branch = trustClass === "third-party" ? pinnedTeamBranch(ref, exempt) : undefined;
+  return branch && (await commitOnBranch(ref, branch, cacheRoot, false)).state === "on" ? "team" : trustClass;
+}
+
+async function sourceOf(ref: SourceRef, cacheRoot: string, gate: SourceGate): Promise<FetchedSource> {
+  const trustClass = trustClassOf(ref, gate.exempt);
+  if (trustClass !== "third-party") return exempt(ref, trustClass, cacheRoot, gate);
+  const branch = pinnedTeamBranch(ref, gate.exempt);
+  if (!branch) return thirdParty(ref, cacheRoot, gate);
+  const onBranch = await commitOnBranch(ref, branch, cacheRoot, gate.fetch, gate.clock);
+  if (onBranch.state === "on") return exempt(ref, "team", cacheRoot, gate);
+  if (onBranch.state === "unknown") return { ref, error: `Hedge loads none of ${ref.name}: ${onBranch.say}` };
+  return held(ref, repoKeyOf(ref), `Hedge holds ${ref.name}: ${onBranch.say}. Pin a commit on ${branch}`);
+}
+
+function repoKeyOf(ref: SourceRef): string {
+  const remote = validateRemoteRepo(ref.repo);
+  return remote.ok ? remote.repoKey : normalizeRepoKey(ref.repo);
 }
 
 async function exempt(ref: SourceRef, trustClass: Exclude<TrustClass, "third-party" | "engine">, cacheRoot: string, gate: SourceGate): Promise<FetchedSource> {
@@ -49,7 +76,7 @@ const held = (ref: SourceRef, repoKey: string, reason: string): FetchedSource =>
 
 async function thirdParty(ref: SourceRef, cacheRoot: string, gate: SourceGate): Promise<FetchedSource> {
   const remote = validateRemoteRepo(ref.repo);
-  const repoKey = remote.ok ? remote.repoKey : normalizeRepoKey(ref.repo);
+  const repoKey = repoKeyOf(ref);
   if (!remote.ok) return held(ref, repoKey, `Hedge holds ${ref.name}: ${remote.reason}. A source outside your defaults, team, and profile needs a repository Hedge can fetch`);
   if (!isFullCommitSha(ref.ref)) return held(ref, repoKey, `Hedge holds ${ref.name}: ${ref.repo} is not one of your default, team, or profile sources, so it needs a full commit SHA, not ${ref.ref}. Pin it to a commit, then approve it`);
   const commitSha = ref.ref.toLowerCase();
