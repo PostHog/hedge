@@ -5,7 +5,7 @@ import { fromBase64Url, toBase64Url, type HubToRouter, type UserPermissions, typ
 export type RouterPairing = { router: string; team: string; credential: string; signingKey: string; signingPrivateKey: string };
 export type RouterFollow = {
   pairing: RouterPairing;
-  admit: (event: Record<string, unknown>, ended: AbortSignal, claim: () => Promise<boolean>, eventId: string) => Promise<unknown>;
+  admit: (event: Record<string, unknown>, ended: AbortSignal, claim: () => Promise<boolean>, eventId: string) => Promise<(() => void) | void>;
   link?: RouterLink;
   renew: (credential: string) => Promise<boolean>;
   grant?: () => Promise<"ok" | "retry" | "refused">;
@@ -161,8 +161,9 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
   };
   const onEvent = async (frame: Record<string, unknown>) => {
     if (!isText(frame.id) || !isText(frame.team) || !isRecord(frame.event)) return drop("the router sent an event Hedge cannot read");
-    if (frame.team === pairing.team) await deps.admit(frame.event, ended.signal, claim(frame.id), frame.id);
+    const afterAck = frame.team === pairing.team ? await deps.admit(frame.event, ended.signal, claim(frame.id), frame.id) : undefined;
     send({ type: "ack", id: frame.id });
+    afterAck?.();
   };
   const onRenewed = async (frame: Record<string, unknown>) => {
     if (isText(frame.credential) && (await deps.renew(frame.credential))) return renewed(frame.credential);

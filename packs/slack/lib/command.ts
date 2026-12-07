@@ -189,11 +189,11 @@ const appName = (name: string) => `T3Code - ${name}`.slice(0, 35);
 const messageKey = /^[A-Z0-9]{1,24}:\d{1,12}\.\d{1,9}(:(?:message|reaction|capture))?$/;
 const shownKey = (key: string) => (messageKey.test(key) ? key : "(invalid message key)");
 const shownKeys = (keys: string[]) => keys.map(shownKey).join(", ");
-const cooldown = `${clockSkewMs / 60_000} minutes`;
-const followsDropped = (keys: string[]) => `stopped following ${keys.length === 1 ? "1 saved thread" : `${keys.length} saved threads`} that your old Slack app saved, since only the shared Slack app updates saved threads now: wait ${cooldown} after this upgrade, then react with your capture emoji on ${keys.length === 1 ? "it" : "each"} again to follow ${keys.length === 1 ? "it" : "them"}: ${shownKeys(keys)}`;
+const cooldown = `wait ${clockSkewMs / 60_000} minutes after this upgrade, or up to ${(2 * clockSkewMs) / 60_000} when this hub's clock runs ahead of Slack's`;
+const followsDropped = (keys: string[]) => `stopped following ${keys.length === 1 ? "1 saved thread" : `${keys.length} saved threads`} that your old Slack app saved, since only the shared Slack app updates saved threads now: ${cooldown}, then react with your capture emoji on ${keys.length === 1 ? "it" : "each"} again to follow ${keys.length === 1 ? "it" : "them"}: ${shownKeys(keys)}`;
 const startsDropped = (keys: string[]) => `dropped ${keys.length === 1 ? "1 start" : `${keys.length} starts`} that your old Slack app queued, since only the shared Slack app starts threads now: mark ${keys.length === 1 ? "it" : "each"} again to start ${keys.length === 1 ? "it" : "them"}: ${shownKeys(keys)}`;
 
-const mayRun = ({ key, box }: { key: string; box?: string }) => `${shownKey(key)}: your old Slack app may have started a T3 thread for this mark${box ? ` on ${box}` : ""}, but it lost T3's answer. Check T3 for that thread before you mark the message again, and wait ${cooldown} after this upgrade before you do`;
+const mayRun = ({ key, box }: { key: string; box?: string }) => `${shownKey(key)}: your old Slack app may have started a T3 thread for this mark${box ? ` on ${box}` : ""}, but it lost T3's answer. Check T3 for that thread before you mark the message again. Before you do, ${cooldown}`;
 
 function tellOwnAppLeftovers(deps: SlackCommandDeps, { owner, now, log }: Logged, statePath: string) {
   if (existsSync(join(deps.home, oldAppSecret))) log(`Your old per-user Slack app secret is no longer used. Uninstall your ${appName(owner.name)} app in Slack to revoke its token, then delete ~/${oldAppSecret}.`);
@@ -243,6 +243,8 @@ export async function listen(deps: SlackCommandDeps): Promise<void> {
   let linkStop = new AbortController();
   let shared: Link | undefined;
   let reloading: Promise<void> | undefined;
+  let attempt: { own: AbortController; seen: string } | undefined;
+  const pairingNow = async () => JSON.stringify([await deps.secrets.read(sharedSecret).catch(() => "unreadable"), await deps.secrets.read("shared.renewal").catch(() => "unreadable")]);
   const linkDeps = (): SharedLinkDeps => {
     const own = linkStop;
     return { home: deps.home, secrets: deps.secrets, env: deps.env, stateDir: deps.stateDir, slackBase: deps.slackBase, sleep: deps.sleep, every: deps.every, trigger, track, stop: AbortSignal.any([stop, own.signal]), slackMcp, repaired: () => void (own === linkStop && startReload(false)) };
@@ -250,18 +252,37 @@ export async function listen(deps: SlackCommandDeps): Promise<void> {
   const reload = async (retrying: boolean) => {
     linkStop.abort();
     await shared?.done;
+    shared = undefined;
     if (stop.aborted) return;
     linkStop = new AbortController();
-    shared = await sharedLink(linkDeps(), retrying);
+    const held = { own: linkStop, seen: await pairingNow() };
+    attempt = held;
+    try {
+      shared = await sharedLink(linkDeps(), retrying);
+    } finally {
+      if (attempt === held) attempt = undefined;
+    }
   };
-  const startReload = (retrying: boolean) => (reloading ??= reload(retrying).finally(() => (reloading = undefined)));
+  const startReload = (retrying: boolean) =>
+    (reloading ??= reload(retrying)
+      .catch(() => log("the shared Slack app passes no marks to this hub yet, because Hedge stopped on an unexpected error: it tries again every minute"))
+      .finally(() => (reloading = undefined)));
+  const interruptChanged = async () => {
+    const held = attempt;
+    if (!held || held.own.signal.aborted || (await pairingNow()) === held.seen || stop.aborted) return;
+    log("the pairing with the shared Slack app changed: connecting with the new pairing");
+    held.own.abort();
+    await reloading;
+    await startReload(false);
+  };
   let minutes = 0;
   const minute = async () => {
     if (stop.aborted) return;
     if (pager) track(pager.check(), (error) => log(`mention pager: check failed: ${error}`));
     minutes += 1;
+    if (reloading) return interruptChanged();
     const current = shared;
-    if (reloading || !current) return;
+    if (!current) return void (await startReload(false));
     if (!current.retry && !(await current.changed())) return current.minute(minutes);
     if (reloading || stop.aborted) return;
     if (!current.retry) log("the pairing with the shared Slack app changed: connecting with the new pairing");
@@ -269,15 +290,12 @@ export async function listen(deps: SlackCommandDeps): Promise<void> {
   };
   const stopMinutes = deps.every(() => track(minute(), (error) => log(`minute failed: ${error}`)), 60_000);
   try {
-    reloading = sharedLink(linkDeps())
-      .then((link) => void (shared = link))
-      .finally(() => (reloading = undefined));
-    await reloading;
+    await startReload(false);
     await untilAborted(stop);
   } finally {
     stopMinutes();
     linkStop.abort();
-    await reloading?.catch(() => {});
+    await reloading;
     await shared?.done;
     while (active.size) await Promise.all(active);
   }
@@ -399,7 +417,7 @@ async function checkPairing(deps: SlackCommandDeps): Promise<number> {
   const checked = await checkedPairing(saved, pairingSettings(deps), await readRenewal(deps));
   if ("problem" in checked) return deps.print(`The shared Slack app passes no marks to this hub, because ${checked.problem}.`), 1;
   const grant = await liveGrant(checked.pairing, deps.slackBase, deps.sleep);
-  if ("unreachable" in grant) return deps.print("Hedge could not reach Slack to check the pairing's token. Run hedge slack-trigger check again later."), 1;
+  if ("unreachable" in grant) return deps.print("Hedge could not verify the pairing's token with Slack. Run hedge slack-trigger check again later."), 1;
   if ("refused" in grant) return deps.print(`${grant.refused}. Run hedge slack-trigger pair on this hub.`), 1;
   const user = shownUser(checked.pairing.user);
   const team = shownTeam(checked.pairing.team);

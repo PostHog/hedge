@@ -734,28 +734,62 @@ describe("the hub's marks through the router", () => {
     expect(launched).toHaveLength(1);
   });
 
-  test("a mark whose claim the router grants after this hub was paired again starts nothing on the old connection and is not acked", async () => {
+  test("a mark whose claim the router granted while this hub was paired again still starts once and is acked, then the old connection closes and the new pairing takes the next mark", async () => {
     const home = temp.make("home-");
+    const events = { Ev1: reaction("100.1").event, Ev2: reaction("100.2").event };
+    const event = (id: keyof typeof events) => ({ type: "event", id, team: person.team, event: events[id] });
+    let claims = 0;
     const router = scripted((frame, send) => {
       if (frame.type === "hello") send({ type: "challenge", nonce: toBase64Url(crypto.getRandomValues(new Uint8Array(32))) });
-      if (frame.type === "proof") [{ type: "ready", claims: true }, ...(router.opened() === 1 ? [{ type: "event", id: "Ev1", team: person.team, event: reaction("100.1").event }] : [])].forEach(send);
-      if (frame.type === "claim") void scriptedPairing(home, router.router).then(() => send({ type: "claimed", id: frame.id, granted: true }));
+      if (frame.type === "proof") [{ type: "ready", claims: true }, event(router.opened() === 1 ? "Ev1" : "Ev2")].forEach(send);
+      if (frame.type === "claim" && ++claims === 1) void scriptedPairing(home, router.router).then(() => send({ type: "claimed", id: frame.id, granted: true }));
+      else if (frame.type === "claim") send({ type: "claimed", id: frame.id, granted: true });
     });
-    const { router: clockRouter, slack } = await rig([{ user: person.user, ts: "100.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [person.user] }] }]);
+    const { router: clockRouter, slack } = await rig([
+      { user: person.user, ts: "100.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [person.user] }] },
+      { user: person.user, ts: "100.2", text: "search is slow", reactions: [{ name: "t3code", users: [person.user] }] },
+    ]);
     await scriptedPairing(home, router.router);
     const log = watchedLog();
     const { deps, stop, launched } = onDeps(home, clockRouter, slack.base, log);
     const running = listen(deps);
-    await router.until(() => router.heard.filter((frame) => frame.type === "proof").length === 2);
+    await router.until(() => router.heard.filter((frame) => frame.type === "ack").length === 2);
     stop.abort();
     await running;
 
-    expect(router.heard.filter((frame) => frame.type === "claim" || frame.type === "ack").map((frame) => `${frame.type} ${frame.id}`)).toEqual(["claim Ev1"]);
-    expect(launched).toEqual([]);
-    expect(log.lines.filter((line) => line.includes("C1:100.1"))).toEqual([]);
-    const state = join(deps.stateDir, "slack-trigger.json");
-    expect(existsSync(state) ? JSON.parse(readFileSync(state, "utf8")).pending : {}).toEqual({});
+    expect(router.heard.filter((frame) => ["hello", "claim", "ack"].includes(frame.type)).map((frame) => (frame.type === "hello" ? "hello" : `${frame.type} ${frame.id}`))).toEqual(["hello", "claim Ev1", "ack Ev1", "hello", "claim Ev2", "ack Ev2"]);
+    expect(launched).toHaveLength(2);
   });
+
+  for (const outcome of ["ignored", "unconfirmed", "denied"] as const) {
+    test(`a mark that is ${outcome} on a connection whose pairing changed is not acked, and the old connection closes so the router hands it to the new one`, async () => {
+      const home = temp.make("home-");
+      const event = { type: "event", id: "Ev1", team: person.team, event: outcome === "ignored" ? { ...reaction("100.1").event, user: "U0OTHER000" } : reaction(outcome === "unconfirmed" ? "100.2" : "100.1").event };
+      const router = scripted((frame, send) => {
+        if (frame.type === "hello") send({ type: "challenge", nonce: toBase64Url(crypto.getRandomValues(new Uint8Array(32))) });
+        if (frame.type === "proof") send({ type: "ready", claims: true });
+        if (frame.type === "claim") void scriptedPairing(home, router.router).then(() => send({ type: "claimed", id: frame.id, granted: false }));
+      });
+      const { router: clockRouter, slack } = await rig([
+        { user: person.user, ts: "100.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [person.user] }] },
+        { user: person.user, ts: "100.2", text: "search is slow" },
+      ]);
+      await scriptedPairing(home, router.router);
+      const log = watchedLog();
+      const { deps, stop, launched } = onDeps(home, clockRouter, slack.base, log);
+      const running = listen(deps);
+      await log.until(ready);
+      if (outcome !== "denied") await scriptedPairing(home, router.router);
+      router.sendLast(event);
+      await router.until(() => router.heard.filter((frame) => frame.type === "proof").length === 2);
+      stop.abort();
+      await running;
+
+      expect(router.heard.filter((frame) => frame.type === "claim" || frame.type === "ack").map((frame) => `${frame.type} ${frame.id}`)).toEqual(outcome === "denied" ? ["claim Ev1"] : []);
+      expect(launched).toEqual([]);
+      expect(log.lines.filter((line) => line.includes("the old connection takes no more marks"))).toHaveLength(1);
+    });
+  }
 
   test("checks the pairing's token with Slack again before it connects again, and stops connecting once Slack refuses the token", async () => {
     const router = scripted((frame, send) => {

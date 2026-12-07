@@ -137,20 +137,29 @@ export async function sharedLink(deps: SharedLinkDeps, retrying = false): Promis
     }
     return new StalePairing();
   };
-  const claimWhilePaired = (claim: () => Promise<boolean>) => async () => {
-    if (await changed()) throw leaveStale();
-    const granted = await claim();
-    if (granted && (await changed())) throw leaveStale();
-    return granted;
-  };
   const admit = async (event: Record<string, unknown>, _signal: AbortSignal, claim: () => Promise<boolean>, eventId: string) => {
-    const admitted = await live.admit(event, claimWhilePaired(claim), eventId);
+    let granted = false;
+    const claimWhilePaired = async () => {
+      if (await changed()) throw leaveStale();
+      granted = await claim();
+      return granted;
+    };
+    const admitted = await live.admit(event, claimWhilePaired, eventId);
     if (admitted.outcome === "accepted") track(admitted.work, (error) => log(`shared Slack app: failed: ${error}`));
+    if (!(await changed())) return;
+    if (!granted) throw leaveStale();
+    return () => void leaveStale();
   };
   const renew = async (credential: string) => {
     if (!isCredentialFor(credential, pairing.team, pairing.user, pairing.signingKey)) return false;
-    await deps.secrets.write(renewalSecret, `${JSON.stringify({ credential }, null, 2)}\n`);
-    renewal = await readRenewal(deps.secrets);
+    const before = renewal;
+    renewal = `${JSON.stringify({ credential }, null, 2)}\n`;
+    try {
+      await deps.secrets.write(renewalSecret, renewal);
+    } catch (error) {
+      renewal = before;
+      throw error;
+    }
     log("shared Slack app: saved the router's renewed credential");
     return true;
   };

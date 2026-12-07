@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { AvailableSource, ModelRow } from "../../src/pack/types.ts";
@@ -19,7 +19,7 @@ import { EventEmitter } from "node:events";
 import { launchHere, launchOnBox, launchOnNodes, spawnRunner, type Run } from "./lib/launch.ts";
 import { clockSkewMs, markOf } from "./lib/marker.ts";
 import { markSource } from "./lib/shared.ts";
-import { SlackRefusal, type SlackApi } from "./lib/slack.ts";
+import { SlackRefusal, wait, type SlackApi } from "./lib/slack.ts";
 import { takeTurn, type Captured, type Share, type Shared, type Started, type TriggerDeps } from "./lib/trigger.ts";
 import type { ReadThread } from "./lib/thread-read.ts";
 import { pairHome } from "./router-testing.ts";
@@ -513,11 +513,11 @@ describe("hedge slack-trigger run", () => {
       "1",
       `The shared Slack app passes no marks to this hub, because the pairing is for another Slack account, not slack.userId ${person.user}: run hedge slack-trigger pair on this hub as yourself.`,
       "1",
-      "Hedge could not reach Slack to check the pairing's token. Run hedge slack-trigger check again later.",
+      "Hedge could not verify the pairing's token with Slack. Run hedge slack-trigger check again later.",
       "1",
       "Slack did not accept the pairing's token. Run hedge slack-trigger pair on this hub.",
       "1",
-      "Hedge could not reach Slack to check the pairing's token. Run hedge slack-trigger check again later.",
+      "Hedge could not verify the pairing's token with Slack. Run hedge slack-trigger check again later.",
     ]);
   });
 
@@ -569,9 +569,9 @@ describe("hedge slack-trigger run", () => {
 
     const oldApp = (lines: string[]) => lines.filter((line) => line.includes("old Slack app"));
     expect(oldApp(first)).toEqual([
-      "stopped following 2 saved threads that your old Slack app saved, since only the shared Slack app updates saved threads now: wait 5 minutes after this upgrade, then react with your capture emoji on each again to follow them: C1:600.1, C1:650.1",
+      "stopped following 2 saved threads that your old Slack app saved, since only the shared Slack app updates saved threads now: wait 5 minutes after this upgrade, or up to 10 when this hub's clock runs ahead of Slack's, then react with your capture emoji on each again to follow them: C1:600.1, C1:650.1",
       "dropped 3 starts that your old Slack app queued, since only the shared Slack app starts threads now: mark each again to start them: C1:5.5, C1:6.6, (invalid message key)",
-      "C1:1.1: your old Slack app may have started a T3 thread for this mark on box-8, but it lost T3's answer. Check T3 for that thread before you mark the message again, and wait 5 minutes after this upgrade before you do",
+      "C1:1.1: your old Slack app may have started a T3 thread for this mark on box-8, but it lost T3's answer. Check T3 for that thread before you mark the message again. Before you do, wait 5 minutes after this upgrade, or up to 10 when this hub's clock runs ahead of Slack's",
     ]);
     expect(oldApp(again)).toEqual([]);
     expect(first.join("\n")).not.toContain("leaky-secret-value");
@@ -629,9 +629,69 @@ describe("hedge slack-trigger run", () => {
 
       expect(replayedLaunches).toBe(1);
       expect(boxLaunches(hedge)).toEqual([expect.stringContaining("message 500.1"), expect.stringContaining("message 1.1")]);
-      expect(JSON.parse(readFileSync(statePath(hub.home), "utf8")).upgraded).toEqual({ "C1:1.1:reaction": upgradedAt - slowMs + clockSkewMs });
+      expect(JSON.parse(readFileSync(statePath(hub.home), "utf8")).upgraded).toEqual({ "C1:1.1:message": upgradedAt - slowMs + clockSkewMs, "C1:1.1:reaction": upgradedAt - slowMs + clockSkewMs });
     });
   }
+
+  test("a fresh capture on one reply leaves the upgrade's note on the thread, so the old app's capture on a sibling reply still starts nothing", async () => {
+    const hedge = boxRun();
+    const handler = "/opt/context/slack-capture.ts";
+    const hub = await pairedHub([ownMark("400.1"), ownMark("400.2", "brain"), ownMark("400.3", "brain"), ownMark("500.1")], () => ({ run: hedge.run }));
+    hub.deps.env = { ...hub.env({ "hub.boxTemplate": "devbox" }), HEDGE_HANDLERS: JSON.stringify({ "slack-capture": handler }) };
+    let ahead = 0;
+    hub.deps.now = () => hub.router.clock.now() + ahead;
+    const path = statePath(hub.home);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, JSON.stringify({ handled: {}, pending: {}, followed: { "C1:400.1": { channel: "C1", threadTs: "400.1", latestTs: "400.1", failures: 0, shared: [] } } }));
+    const upgradedAt = hub.router.clock.now();
+    const end = await hub.start();
+    ahead = clockSkewMs + 1_000;
+    await hub.markAt("400.2", upgradedAt + clockSkewMs + 500, "brain");
+    await hub.markAt("400.3", upgradedAt - 500, "brain");
+    await hub.markAt("500.1", upgradedAt + clockSkewMs + 600);
+    await hub.deps.until((lines) => lines.some((line) => line.endsWith("C1:500.1:message: started thread-on-box on box-7")));
+    await end();
+
+    const captures = (ts: string) => hub.deps.printed.map(withoutTime).filter((line) => line.startsWith(`C1:${ts}:capture:`));
+    expect([captures("400.2").length, captures("400.3")]).toEqual([1, []]);
+    expect(JSON.parse(readFileSync(path, "utf8")).upgraded).toEqual({ "C1:400.1:capture": upgradedAt + clockSkewMs });
+  });
+
+  for (const held of ["auth.test answer", "429 wait"] as const) {
+    test(`a new pairing at the next minute stops the ${held} of the old one and connects at once`, async () => {
+      const asked = Promise.withResolvers<void>();
+      const answer = Promise.withResolvers<Response>();
+      const slackHolds = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => (asked.resolve(), held === "429 wait" ? new Response(null, { status: 429, headers: { "retry-after": "3600" } }) : answer.promise) });
+      stops.push(() => (answer.resolve(Response.json({ ok: true })), slackHolds.stop(true)));
+      const minutes: Array<() => void> = [];
+      const waits: number[] = [];
+      const sleep = (ms: number, signal?: AbortSignal) => (waits.push(ms), new Promise<void>((_, reject) => signal?.addEventListener("abort", () => reject(new Error("stopped")), { once: true })));
+      const hub = await pairedHub([], () => ({ slackBase: `http://127.0.0.1:${slackHolds.port}/api`, sleep, every: (work, ms) => (ms === 60_000 && minutes.push(work), () => {}) }));
+      const stop = new AbortController();
+      hub.deps.stop = stop.signal;
+      const running = listen(hub.deps);
+      await asked.promise;
+      while (held === "429 wait" && !waits.length) await Bun.sleep(0);
+      hub.deps.slackBase = hub.slack.base;
+      await hub.deps.secrets.write("shared", `${(await hub.deps.secrets.read("shared"))!.trimEnd()}\n\n`);
+      await minutesUntilConnected(hub.deps, minutes[0]!);
+      stop.abort();
+      await running;
+
+      expect(hub.deps.printed.map(withoutTime)).toContain("the pairing with the shared Slack app changed: connecting with the new pairing");
+    });
+  }
+
+  test("a Slack retry wait clears its timer when it stops", async () => {
+    const cleared = spyOn(globalThis, "clearTimeout");
+    stops.push(() => cleared.mockRestore());
+    const stop = new AbortController();
+    const waiting = wait(3_600_000, stop.signal);
+    stop.abort();
+
+    expect(await waiting.catch((error: Error) => error.message)).toBe("stopped");
+    expect(cleared).toHaveBeenCalledTimes(1);
+  });
 
   test("starts with a saved state whose root is null, keeps a copy of it, and starts with a state whose entries are null", async () => {
     for (const [saved, kept] of [["null", true], [JSON.stringify({ handled: null, pending: { "C1:1.1": null }, followed: { "C1:2.2": null }, saved: null }), false]] as const) {

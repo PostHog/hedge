@@ -100,18 +100,13 @@ export function admitTrigger(trigger: Marked & Confirmed, deps: TriggerDeps, thr
 }
 
 function ranBeforeUpgrade(state: State, trigger: Marked & Confirmed, key: string, now: number, threadTs?: string): boolean {
-  const upgraded = state.upgraded ?? {};
-  for (const [old, at] of Object.entries(upgraded)) if (now - at > keepFor) delete upgraded[old];
-  const keys = [key, ...(trigger.kind === "capture" && threadTs ? [`${trigger.channel}:${threadTs}:capture`] : [])];
-  let before = false;
-  for (const upgradedKey of keys) {
-    const at = upgraded[upgradedKey];
-    if (at === undefined) continue;
-    if (Number(trigger.mark.at) * 1000 <= at) before = true;
-    else delete upgraded[upgradedKey];
-  }
+  for (const [old, at] of Object.entries(state.upgraded ?? {})) if (now - at > keepFor) delete state.upgraded![old];
   if (state.upgraded && !Object.keys(state.upgraded).length) delete state.upgraded;
-  return before;
+  const keys = [key, ...(trigger.kind === "capture" && threadTs ? [`${trigger.channel}:${threadTs}:capture`] : [])];
+  return keys.some((upgradedKey) => {
+    const at = state.upgraded?.[upgradedKey];
+    return at !== undefined && Number(trigger.mark.at) * 1000 <= at;
+  });
 }
 
 function admit(state: State, trigger: Marked & Confirmed, key: string, now: number, threadTs?: string): boolean {

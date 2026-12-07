@@ -20,11 +20,12 @@ function pagerSettings(ctx: Context, pager?: PagerHandles) {
 
 async function commandDeps(ctx: Context, userId: Setting<string>, emoji: Setting<string>, captureEmoji: Setting<string>, pager?: PagerHandles) {
   const { everyOn } = await import("./lib/command.ts");
+  const { wait } = await import("./lib/slack.ts");
   return {
     ...pagerSettings(ctx, pager),
     env: process.env, home: homedir(), slackUserId: () => ctx.get(userId), slackEmoji: () => ctx.get(emoji),
     slackCaptureEmoji: () => ctx.get(captureEmoji), secrets: ctx.secrets, stateDir: ctx.stateDir, threads: ctx.threads,
-    print: ctx.print, now: ctx.now, sleep: ctx.sleep, every: everyOn(ctx.sleep), readStdin: () => Bun.stdin.text(), onHub: ctx.onHub,
+    print: ctx.print, now: ctx.now, sleep: (ms: number, signal?: AbortSignal) => (signal ? wait(ms, signal) : ctx.sleep(ms)), every: everyOn(ctx.sleep), readStdin: () => Bun.stdin.text(), onHub: ctx.onHub,
   };
 }
 

@@ -537,8 +537,9 @@ you mark the message again. The router can pass a mark again that the old
 app already started or saved. The trigger keeps a note of that work, so such
 a mark starts nothing. The note allows for 5 minutes of clock difference
 between Slack and the hub. So when you mark a lost start or a saved thread
-again, wait 5 minutes after the upgrade. A mark that you make after that
-still counts.
+again, wait 5 minutes after the upgrade, or up to about 10 minutes when the
+hub's clock runs ahead of Slack's. A mark that you make after that still
+counts.
 
 When the trigger's saved state is not a JSON object, the trigger keeps a
 private copy as `slack-trigger.json.unreadable`, logs that, and starts with an
