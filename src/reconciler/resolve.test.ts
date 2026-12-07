@@ -841,6 +841,12 @@ describe("resolve", () => {
       expect(address(["host", "typed"])).toBe(7);
       expect(address(["mixed", "host"])).toBe("fixed");
       expect(address(["host", "mixed"])).toBe("acme/context");
+      const zoned = validPack({ schema: 1, name: "zoned", summary: "Zoned.", settingPrefixes: ["host"], settings: [{ key: "host.address", question: "Which address?", type: "string", ask: "setup", default: "team", defaultByTimeZone: { "Europe/": "europe" } }] });
+      const zonedPlan = (packs: string[]) => plan({ packs }, mac, [engine, host, zoned]);
+      expect(zonedPlan(["zoned", "host"]).settings["host.address"]).toBe("fixed");
+      expect(zonedPlan(["zoned", "host"]).ask.map((setting) => setting.key)).not.toContain("host.address");
+      expect(zonedPlan(["host", "zoned"]).settings["host.address"]).toBe("team");
+      expect(zonedPlan(["host", "zoned"]).ask.map((setting) => setting.key)).toContain("host.address");
     });
 
     test("keeps the last declaration of an engine setting, whichever pack names its prefix", () => {
