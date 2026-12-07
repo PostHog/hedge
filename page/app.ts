@@ -1,5 +1,5 @@
 /// <reference lib="dom" />
-import { addPackPrompt, addPackTemplate, checkSource, readmeLink, refusedFromLink, shareLink, type SourceField } from "./extend.ts";
+import { addPackPrompt, addPackTemplate, checkSource, readmeLink, readSourceLink, refusedFromLink, shareLink, type SourceField } from "./extend.ts";
 import { uiIcons } from "./icons.ts";
 import { installNames, installPrompt, startPacksOn, startPrompt, startStatus, toggleSelected, toggleStart, type PromptData, type Start } from "./model.ts";
 import { promptHtml, promptToggleLabel, t3Link } from "./prompt.ts";
@@ -363,14 +363,12 @@ function sourceForm(form: HTMLFormElement) {
   const readme = document.getElementById("readme-text")!;
   const emptyShare = share.textContent!;
   const emptyReadme = readme.textContent!;
-  const refused = new Set<SourceField>();
-  const query = new URLSearchParams(location.search);
+  const linked = readSourceLink(location.search);
+  const refused = new Map<SourceField, string>();
   for (const field of fields) {
-    const value = query.get(field);
-    if (value === null || value.trim() === "") continue;
-    const alone = checkSource({ repo: field === "repo" ? value : "", ref: field === "ref" ? value : "" });
-    if (alone.problems[field]) refused.add(field);
-    else inputOf(field).value = value.trim();
+    inputOf(field).value = linked.input[field];
+    const why = linked.refused[field];
+    if (why) refused.set(field, refusedFromLink[field][why]);
   }
 
   const show = () => {
@@ -382,7 +380,7 @@ function sourceForm(form: HTMLFormElement) {
       error.hidden = !problem;
       inputOf(field).setAttribute("aria-invalid", String(Boolean(problem) || refused.has(field)));
     }
-    const notes = fields.flatMap((field) => (refused.has(field) ? [refusedFromLink[field]] : []));
+    const notes = [...refused.values()];
     note.textContent = notes.join(" ");
     note.hidden = notes.length === 0;
     const pick = refused.size ? undefined : check.pick;

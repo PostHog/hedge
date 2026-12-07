@@ -301,7 +301,7 @@ describe("the site build", () => {
 
   test("the packs page lets a visitor select every pack but Base, and links each pack's own page", () => {
     const html = page("packs/index.html");
-    expect(html).toContain("<h1>Extend your <mark>Hedge</mark>.</h1>");
+    expect(html).toContain("<h1>Choose packs for your <mark>Hedge</mark>.</h1>");
     expect([...html.matchAll(/<input class="sr" type="checkbox" name="pack" id="pick-[^"]+" value="([^"]+)">/g)].map((match) => match[1])).toEqual(data.packs.filter((pack) => !pack.always).map((pack) => pack.name));
     expect(localTargets("packs/index.html", html).filter((target) => /^packs\/.+\//.test(target))).toEqual(data.packs.map((pack) => `packs/${pack.name}/index.html`));
     const everyPack = data.packs.reduce((selected, pack) => (selected.includes(pack.name) ? selected : toggleSelected(data, selected, pack.name)), [] as string[]);
@@ -615,8 +615,31 @@ describe("the site build", () => {
       expect(document.getElementById("source-form")!.getAttribute("data-share")).toBe("https://posthog.github.io/hedge/extend/");
       expect([...document.querySelectorAll(".gate-steps h3")].map(readText)).toEqual(["Fetch without running code", "Build the capability card", "Audit it with AI", "Ask you on a question card", "Turn it on"]);
       expect(readText(document.getElementById("gate")!)).toContain("approved-sources.jsonl");
+      const finale = readText([...document.querySelectorAll("main > section")].at(-1)!.querySelector(".lead")!);
+      expect(finale).toBe(site === team ? "Every pack on the Packs page comes with the engine or your team's own pack source, so it skips the source gate." : "Every pack on the Packs page comes with the engine, so it skips the source gate.");
       expect(visibleText(html)).not.toContain("—");
       expect(`${document.title} ${document.querySelector('meta[name="description"]')!.getAttribute("content")}`).not.toContain("—");
+    }
+  });
+
+  test("the source gate says that approval records a commit and a second ask turns it on, that the AI audit needs Claude, that no ref takes the default branch, and that a removal lands at each machine's next apply", () => {
+    const flat = (node: Element) => node.textContent!.replace(/\s+/g, " ").trim();
+    const steps = [...rendered("extend/index.html").document.querySelectorAll(".gate-steps li p")].map(flat);
+    expect(steps[0]).toContain("Without --ref, it takes the newest commit on the remote's default branch.");
+    expect(steps[2]).toContain("Hedge has no confined Codex runner yet, so a Codex audit ends incomplete.");
+    expect(steps[2]).not.toContain("Claude or Codex");
+    expect(steps[3]).toContain("The approval turns nothing on.");
+    expect(steps[4]).toContain("Your agent asks you again first, because turning it on runs the source's setup.");
+    expect(steps[4]).toContain("each machine removes what the source set up at its next hedge apply.");
+    const contract = flat(rendered("extend/index.html").document.querySelector(".contract")!);
+    expect(contract).toContain("every file is Markdown, text, or an image without an executable bit");
+    expect(contract).toContain("A commands/ folder of only Markdown stays content-only.");
+  });
+
+  test("no page repeats an element id", () => {
+    for (const [path] of pagesOf(files)) {
+      const ids = [...rendered(path).document.querySelectorAll("[id]")].map((element) => element.id);
+      expect([path, ids.filter((id, index) => ids.indexOf(id) !== index)]).toEqual([path, []]);
     }
   });
 
@@ -630,10 +653,10 @@ describe("the site build", () => {
 
   test("the build-a-pack prompt points the agent at the pack guide, the schema, and the starter pack, and has it run hedge source validate, in its copy box and its T3 Code link", () => {
     const html = page("extend/index.html");
-    const prompt = promptOn(html, "build");
+    const prompt = promptOn(html, "author");
     expect(prompt.split("\n")[0]).toBe(`Build a Hedge pack with me. Read https://raw.githubusercontent.com/${data.engineRepo}/main/docs/packs.md and follow it.`);
     for (const words of [`https://raw.githubusercontent.com/${data.engineRepo}/main/docs/pack.schema.json`, `https://github.com/${data.engineRepo}/tree/main/examples/starter-pack`, "`hedge source validate <dir>`", "mcpServers.<name>", "mcp_servers.<name>", "providerInstances.<id>", "https://posthog.github.io/hedge/extend/?repo=<owner/repo>&ref=<sha>"]) expect([words, prompt.includes(words)]).toEqual([words, true]);
-    expect(new URL(t3LinkOn(html, "build")).searchParams.get("prompt")).toBe(prompt);
+    expect(new URL(t3LinkOn(html, "author")).searchParams.get("prompt")).toBe(prompt);
     const docs = rendered("extend/index.html").document.querySelector(".doc-links")!;
     expect(linksOf("extend/index.html", docs).map(([, href]) => href)).toEqual([
       `https://github.com/${data.engineRepo}/blob/main/docs/packs.md`,

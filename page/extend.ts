@@ -6,27 +6,64 @@ export type SourcePick = { repo: string; ref?: string };
 
 export type SourceCheck = { pick?: SourcePick; problems: Partial<Record<SourceField, string>> };
 
-const repoForm = /^[A-Za-z0-9_][A-Za-z0-9._-]*\/[A-Za-z0-9_][A-Za-z0-9._-]*$/;
+const ownerForm = /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/;
+const nameForm = /^[A-Za-z0-9_][A-Za-z0-9._-]*$/;
 const commitForm = /^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$/;
-const longestRepo = 140;
+const longestOwner = 39;
+const longestName = 100;
+const sourceFields: SourceField[] = ["repo", "ref"];
 
 export const sourceProblems: Record<SourceField, string> = {
-  repo: "Use owner/repo, such as acme/hedge-packs, with only letters, digits, dots, dashes, and underscores.",
-  ref: "Use a full commit SHA of 40 or 64 hex characters. A branch, a tag, or a short SHA does not pin a commit.",
+  repo: "Use owner/repo, such as acme/hedge-packs, with no spaces. The owner takes letters, digits, and single dashes. The repo takes letters, digits, dots, dashes, and underscores, and does not end in .git.",
+  ref: "Use a full commit SHA of 40 or 64 hex characters, with no spaces. A branch, a tag, or a short SHA does not pin a commit.",
 };
 
-export const refusedFromLink: Record<SourceField, string> = {
-  repo: "The link held a repository that is not owner/repo, so this page left it out. Type the repository yourself.",
-  ref: "The link held a commit that is not a full commit SHA, so this page left it out. Type the full SHA yourself, or leave it empty.",
+export type LinkRefusal = "invalid" | "empty" | "repeated";
+
+export const refusedFromLink: Record<SourceField, Record<LinkRefusal, string>> = {
+  repo: {
+    invalid: "The link held a repository that is not owner/repo, so this page left it out. Type the repository yourself.",
+    empty: "The link held an empty repository, so this page left it out. Type the repository yourself.",
+    repeated: "The link held more than one repository, so this page left them all out. Type the repository yourself.",
+  },
+  ref: {
+    invalid: "The link held a commit that is not a full commit SHA, so this page left it out. Type the full SHA yourself, or leave it empty.",
+    empty: "The link held an empty commit, so this page left it out. Type the full SHA yourself, or leave it empty.",
+    repeated: "The link held more than one commit, so this page left them all out. Type the full SHA yourself, or leave it empty.",
+  },
 };
 
-export const isRepo = (value: string) => value.length <= longestRepo && repoForm.test(value) && value.split("/").every((segment) => segment !== "." && segment !== "..");
+export function isRepo(value: string) {
+  const parts = value.split("/");
+  if (parts.length !== 2) return false;
+  const [owner, name] = parts as [string, string];
+  return owner.length <= longestOwner && ownerForm.test(owner) && name.length <= longestName && nameForm.test(name) && !/\.git$/i.test(name);
+}
 
 export const isCommit = (value: string) => commitForm.test(value);
 
+const fits = (field: SourceField, value: string) => (field === "repo" ? isRepo(value) : isCommit(value));
+
+export type LinkedSource = { input: SourceInput; refused: Partial<Record<SourceField, LinkRefusal>> };
+
+export function readSourceLink(search: string): LinkedSource {
+  const query = new URLSearchParams(search);
+  const input: SourceInput = { repo: "", ref: "" };
+  const refused: LinkedSource["refused"] = {};
+  for (const field of sourceFields) {
+    const values = query.getAll(field);
+    if (values.length === 0) continue;
+    const value = values[0]!;
+    if (values.length > 1) refused[field] = "repeated";
+    else if (value === "") refused[field] = "empty";
+    else if (!fits(field, value)) refused[field] = "invalid";
+    else input[field] = value;
+  }
+  return { input, refused };
+}
+
 export function checkSource(input: SourceInput): SourceCheck {
-  const repo = input.repo.trim();
-  const ref = input.ref.trim();
+  const { repo, ref } = input;
   const problems: SourceCheck["problems"] = {};
   if (repo && !isRepo(repo)) problems.repo = sourceProblems.repo;
   if (ref && !isCommit(ref)) problems.ref = sourceProblems.ref;
@@ -40,7 +77,9 @@ export const addPackTemplate = "/hedge add pack <owner/repo>";
 
 export const shareLink = (extendUrl: string, { repo, ref }: SourcePick) => `${extendUrl}?repo=${repo}${ref ? `&ref=${ref}` : ""}`;
 
-export const readmeLink = (extendUrl: string, pick: SourcePick) => `[Add ${pick.repo} to Hedge](${shareLink(extendUrl, pick)})`;
+export const markdownText = (value: string) => value.replace(/[\\`*_[\]<>]/g, "\\$&");
+
+export const readmeLink = (extendUrl: string, pick: SourcePick) => `[Add ${markdownText(pick.repo)} to Hedge](${shareLink(extendUrl, pick)})`;
 
 export function pagesUrl(engineRepo: string) {
   const [owner, name] = engineRepo.split("/");
@@ -58,10 +97,10 @@ export function buildPackPrompt(engineRepo: string) {
   return [
     `Build a Hedge pack with me. Read ${rawFile(engineRepo, "docs/packs.md")} and follow it.`,
     "",
-    "1. Ask me what the pack should do. Then tell me if it stays content-only, with only instructions, guides, skills, workflows, and settings, or if it is executable because it runs code, such as a hook, a command, a job, or an MCP server.",
+    "1. Ask me what the pack should do. Then tell me if it stays content-only or is executable. It stays content-only when every pack.json uses only schema, name, title, summary, day, cost, risk, requires, instructions, guides, skills, workflows, and settings, and every file is Markdown, text, or an image without an executable bit. Any other pack.json field, such as files, config, jobs, steps, or checks, any other file, such as a script, or an executable bit makes it executable.",
     `2. Make a public GitHub repository. For a pack, write packs/<name>/pack.json with "schema": 1. For skills only, write skills/<name>/SKILL.md and no packs/ folder. Start from ${engineFolder(engineRepo, "examples/starter-pack")}.`,
     `3. Keep pack.json to the fields of ${rawFile(engineRepo, "docs/pack.schema.json")}. Use no pack.ts, no symlinks, and no submodules. Put each file target under .config/hedge/packs/<name>/, .local/share/hedge/packs/<name>/, .config/hedge/hooks/<Event>/, or .config/hedge/mcp-gateway/upstreams/. Set config keys only as mcpServers.<name> for Claude, mcp_servers.<name> for Codex, or providerInstances.<id> for T3.`,
-    "4. Run `hedge source validate <dir>` on the repository, and fix each problem that it prints.",
+    "4. Run `hedge source validate <dir>` on the repository, and fix each problem that it prints. It reads pack.json as data and runs nothing from the repository.",
     `5. Commit and push. Then give me the full commit SHA and the share link ${extendUrl}?repo=<owner/repo>&ref=<sha> for the README.`,
   ].join("\n");
 }

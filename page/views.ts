@@ -395,7 +395,7 @@ ${videoBand(root)}
     const defaultCount = data.packs.filter((pack) => pack.always || onByDefault(pack)).length;
     const body = `<section class="hero hero-small packs-hero"><div class="wrap hero-in">
   <div class="hero-text">
-    <h1>Extend your <mark>Hedge</mark>.</h1>
+    <h1>Choose packs for your <mark>Hedge</mark>.</h1>
     <p class="lead">Select packs and copy one prompt. Your agent adds them to the Hedge you already run.</p>
     <p class="cta packs-hero-start"><a class="link-arrow" href="${root}start/">No Hedge yet? Get started${uiIcons.arrow}</a></p>
     <p class="cta packs-hero-extend"><a class="btn btn-line" href="${root}extend/">Add or build a pack${uiIcons.arrow}</a><span class="muted">From another repository, or your own</span></p>
@@ -531,16 +531,16 @@ ${pager}`;
         <p class="field-error" id="source-${name}-error" hidden></p>
       </div>`;
     const gate = [
-      ["Fetch without running code", "`hedge source inspect` fetches one commit into a quarantined bare repository. No hook, filter, or script runs, and nothing loads."],
-      ["Build the capability card", "Hedge reads every file without a model. It labels the source `content-only` or `executable`, and refuses `pack.ts`, symlinks, submodules, unknown fields, targets, and config keys, and files over the size limits."],
-      ["Audit it with AI", "An isolated Claude or Codex run with no tools reads every file as untrusted data. It answers `safe`, `caution`, or `block`. A static refusal is `refused`, and a failed audit is `incomplete`."],
-      ["Ask you on a question card", "You approve one exact commit on a T3 question card, also in mode `full`. Hedge records it in the approvals ledger, `approved-sources.jsonl`."],
-      ["Turn it on", "Add a pack with `hedge packs --add <pack>`, or link skills through `overrides.skills`. Move to a new commit with `hedge source update`, and stop a source with `hedge source remove`."],
+      ["Fetch without running code", "`hedge source inspect` fetches one commit into a quarantined bare repository. Without `--ref`, it takes the newest commit on the remote's default branch. No hook, filter, or script runs, and nothing loads."],
+      ["Build the capability card", "Hedge reads every file, `pack.json` too, as data and without a model. It labels the source `content-only` or `executable`, and refuses `pack.ts`, symlinks, submodules, unknown fields, targets, and config keys, and files over the size limits."],
+      ["Audit it with AI", "A Claude run with no tools reads every file as untrusted data, and answers `safe`, `caution`, or `block`. The audit needs a Claude model for now: Hedge has no confined Codex runner yet, so a Codex audit ends `incomplete`. A static refusal is `refused`."],
+      ["Ask you on a question card", "You approve one exact commit on a T3 question card, also in mode `full`. Hedge records that commit in the approvals ledger, `approved-sources.jsonl`. The approval turns nothing on."],
+      ["Turn it on", "Your agent asks you again first, because turning it on runs the source's setup. Then it runs `hedge packs --add <pack>`, or you link skills through `overrides.skills` and it runs `hedge apply`. `hedge source update` moves to a new commit. After `hedge source remove`, each machine removes what the source set up at its next `hedge apply`."],
     ];
     const contract = [
       ["Pack repository", "`packs/<name>/pack.json` with `\"schema\": 1`, beside its skills, guides, and files. A person turns it on with `hedge packs --add <name>`."],
       ["Skills-only repository", "`skills/<name>/SKILL.md` or `skills/<group>/<name>/SKILL.md`, and no `packs/` folder. A profile links its skills through `overrides.skills`."],
-      ["Content-only or executable", "`content-only` brings instructions, guides, skills, workflows, and settings. Hooks, `commands/*.ts`, jobs, steps, checks, `files`, and `config` make it `executable`."],
+      ["Content-only or executable", "A source is `content-only` when each `pack.json` uses only content fields, such as instructions, guides, skills, workflows, and settings, and every file is Markdown, text, or an image without an executable bit. Any other field, such as `files`, `config`, `jobs`, `steps`, or `checks`, any other file, such as a script, or an executable bit makes it `executable`. A `commands/` folder of only Markdown stays `content-only`."],
       ["Where files may go", "Only under `.config/hedge/packs/<name>/`, `.local/share/hedge/packs/<name>/`, `.config/hedge/hooks/<Event>/`, and `.config/hedge/mcp-gateway/upstreams/`."],
       ["Provider config", "Only `mcpServers.<name>` for Claude, `mcp_servers.<name>` for Codex, and `providerInstances.<id>` for T3. Hedge refuses every other key."],
       ["Check it before you push", "`hedge source validate <dir>` runs the same static checks as `hedge source inspect`, and prints each problem it finds."],
@@ -564,8 +564,8 @@ ${pager}`;
   <div class="add-grid">
     <div class="source-main">
       <form id="source-form" class="source-form" autocomplete="off" novalidate data-share="${esc(extendUrl)}">
-        ${field("repo", "Repository", "owner/repo on GitHub", 'placeholder="acme/hedge-packs" maxlength="140"')}
-        ${field("ref", 'Commit SHA <span class="optional">optional</span>', "The full 40 or 64 character SHA. Leave it empty for the newest commit.", 'placeholder="0123abcd…" maxlength="64"')}
+        ${field("repo", "Repository", "owner/repo on GitHub", 'placeholder="acme/hedge-packs"')}
+        ${field("ref", 'Commit SHA <span class="optional">optional</span>', "The full 40 or 64 character SHA. Leave it empty, and Hedge takes the newest commit on the default branch.", 'placeholder="0123abcd…"')}
         <p class="source-note" id="source-note" role="alert" hidden></p>
       </form>
       <div class="prompt" id="source" data-empty="true">
@@ -579,7 +579,8 @@ ${pager}`;
       <p>Link your README here. The link fills in this form, and nothing more: Hedge's source gate does every check.</p>
       <div class="share-line"><pre id="share-text" tabindex="0" data-empty="true">${esc(`${extendUrl}?repo=<owner/repo>&ref=<sha>`)}</pre><button type="button" class="btn small" data-copy="share-text" disabled>Copy link</button></div>
       <div class="share-line"><pre id="readme-text" tabindex="0" data-empty="true">${esc(`[Add <owner/repo> to Hedge](${extendUrl}?repo=<owner/repo>&ref=<sha>)`)}</pre><button type="button" class="btn small" data-copy="readme-text" disabled>Copy Markdown</button></div>
-      <span class="sr" role="status" id="share-status"></span>
+      <span class="sr" role="status" aria-live="polite" id="share-status"></span>
+      <span class="sr" role="status" aria-live="polite" id="readme-status"></span>
     </aside>
   </div>
 </div></section>
@@ -592,10 +593,10 @@ ${pager}`;
   <p class="note gate-note">${fmt("Hedge never lets anyone approve a `refused` or `incomplete` source. A `block` gets no approval card in a thread. The share link above is a convenience, and the gate is the check.")}</p>
 </div></section>
 <section class="band band-tight" id="build" aria-labelledby="build-h"><div class="wrap">
-  <header class="band-head"><p class="eyebrow">For pack authors</p><h2 id="build-h">Build a pack</h2><p class="lead">A pack is a declarative <code>pack.json</code> that runs no code when Hedge loads it. Use the same contract for a pack repository and a skills-only repository.</p></header>
+  <header class="band-head"><p class="eyebrow">For pack authors</p><h2 id="build-h">Build a pack</h2><p class="lead">A pack is a declarative <code>pack.json</code>. Hedge reads it as data when it checks a source, and runs nothing from it. Only when a person turns the pack on does <code>hedge apply</code> set up its files, hooks, and jobs. Use the same contract for a pack repository and a skills-only repository.</p></header>
   <ul class="contract">${contract.map(([title, text]) => `<li class="fact"><h3>${esc(title!)}</h3><p>${fmt(text!)}</p></li>`).join("")}</ul>
   <div class="add-grid build-grid">
-    ${promptCard("build", "Build a pack prompt", buildPackPrompt(data.engineRepo), undefined, true)}
+    ${promptCard("author", "Build a pack prompt", buildPackPrompt(data.engineRepo), undefined, true)}
     <aside class="add-aside" aria-labelledby="docs-h">
       <p class="eyebrow" id="docs-h">Read the contract</p>
       <ul class="doc-links">${docs.map(([label, href]) => `<li><a class="link-arrow" href="${esc(href!)}">${esc(label!)}${uiIcons.arrow}</a></li>`).join("")}</ul>
@@ -604,8 +605,8 @@ ${pager}`;
 </div></section>
 <section class="band band-ink finale" aria-labelledby="extend-packs-h"><div class="wrap">
   <div class="stage tone-mint finale-stage">${image(root, scenes.packsFinale)}</div>
-  <h2 id="extend-packs-h">Start with the packs Hedge ships.</h2>
-  <p class="lead">Every pack on the Packs page comes with the engine, so it skips the source gate.</p>
+  <h2 id="extend-packs-h">Start with a ready-made pack.</h2>
+  <p class="lead">${data.teamPacks.length ? "Every pack on the Packs page comes with the engine or your team's own pack source, so it skips the source gate." : "Every pack on the Packs page comes with the engine, so it skips the source gate."}</p>
   <p class="cta"><a class="btn btn-yellow big" href="${root}packs/">Browse the packs</a></p>
 </div></section>`;
     return frame({

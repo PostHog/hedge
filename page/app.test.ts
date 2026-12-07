@@ -1339,10 +1339,8 @@ describe("the progressive disclosure and polish controls", () => {
 describe("the add-pack builder of the extend route in a browser", () => {
   const sha40 = "0123456789abcdef0123456789abcdef01234567";
   const sha64 = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
-  const extend = (query: Record<string, string> = {}) => {
-    const search = Object.keys(query).length ? `?${new URLSearchParams(query)}` : "";
-    return visit("extend/index.html", { url: `https://hedge.test/hedge-engine/extend/${search}` });
-  };
+  const extendRaw = (search: string) => visit("extend/index.html", { url: `https://hedge.test/hedge-engine/extend/${search}` });
+  const extend = (query: Record<string, string> = {}) => extendRaw(Object.keys(query).length ? `?${new URLSearchParams(query)}` : "");
   const anchor = (window: Window, id: string) => window.document.getElementById(id) as unknown as HTMLAnchorElement;
   const copyButton = (window: Window, id: string) => window.document.querySelector(`[data-copy="${id}"]`) as unknown as HTMLButtonElement;
   const state = (window: Window) => ({
@@ -1406,12 +1404,19 @@ describe("the add-pack builder of the extend route in a browser", () => {
     type(window, "repo", "acme/hedge-packs");
     expect(state(window)).toMatchObject({ prompt: "/hedge add pack acme/hedge-packs", t3: t3Link("/hedge add pack acme/hedge-packs"), share: "https://posthog.github.io/hedge/extend/?repo=acme/hedge-packs", copies: [true, true, true] });
     type(window, "ref", "main");
-    expect(state(window)).toMatchObject({ ...closed, errors: ["", "Use a full commit SHA of 40 or 64 hex characters. A branch, a tag, or a short SHA does not pin a commit."] });
+    expect(state(window)).toMatchObject({ ...closed, errors: ["", "Use a full commit SHA of 40 or 64 hex characters, with no spaces. A branch, a tag, or a short SHA does not pin a commit."] });
     expect(input(window, "#source-ref").getAttribute("aria-invalid")).toBe("true");
-    type(window, "ref", ` ${sha64} `);
+    for (const ref of [" ", ` ${sha64}`, `${sha64} `, `${sha64}\t`, `${sha64}0`]) {
+      type(window, "ref", ref);
+      expect([ref, state(window)]).toMatchObject([ref, { ...closed, errors: ["", "Use a full commit SHA of 40 or 64 hex characters, with no spaces. A branch, a tag, or a short SHA does not pin a commit."] }]);
+    }
+    expect(input(window, "#source-ref").value).toBe(`${sha64}0`);
+    type(window, "ref", "");
+    expect(state(window)).toMatchObject({ prompt: "/hedge add pack acme/hedge-packs", copies: [true, true, true], errors: ["", ""] });
+    type(window, "ref", sha64);
     expect(state(window)).toMatchObject({ prompt: `/hedge add pack acme/hedge-packs --ref ${sha64}`, t3: t3Link(`/hedge add pack acme/hedge-packs --ref ${sha64}`), copies: [true, true, true], errors: ["", ""] });
     type(window, "repo", "acme/hedge packs");
-    expect(state(window)).toMatchObject({ ...closed, errors: ["Use owner/repo, such as acme/hedge-packs, with only letters, digits, dots, dashes, and underscores.", ""] });
+    expect(state(window)).toMatchObject({ ...closed, errors: [expect.stringContaining("Use owner/repo, such as acme/hedge-packs, with no spaces."), ""] });
     type(window, "repo", "");
     expect(state(window)).toMatchObject({ ...closed, errors: ["", ""] });
   });
@@ -1431,14 +1436,62 @@ describe("the add-pack builder of the extend route in a browser", () => {
       expect([id, await window.navigator.clipboard.readText()]).toEqual([id, text(window, id)]);
     }
     expect(copyButton(window, "source-text").textContent).toBe("Copied");
+    expect(["source-status", "share-status", "readme-status"].map((id) => [id, text(window, id)])).toEqual([["source-status", "Copied to clipboard"], ["share-status", "Copied to clipboard"], ["readme-status", "Copied to clipboard"]]);
     expect(await window.navigator.clipboard.readText()).toBe(`[Add acme/tools to Hedge](https://posthog.github.io/hedge/extend/?repo=acme/tools&ref=${sha40})`);
+  });
+
+  test("a raw link that repeats the repository or the commit, or holds an empty one, fills in that field with nothing, says why, and keeps the prompt closed", () => {
+    const repeatedRepo = "The link held more than one repository";
+    const repeatedRef = "The link held more than one commit";
+    const cases: Array<[string, string, string, string]> = [
+      ["?repo=acme/tools&repo=bad", "", "", repeatedRepo],
+      ["?repo=bad&repo=acme/tools", "", "", repeatedRepo],
+      ["?repo=acme/tools&repo=acme/tools", "", "", repeatedRepo],
+      [`?repo=acme/tools&ref=${sha40}&ref=main`, "acme/tools", "", repeatedRef],
+      [`?repo=acme/tools&ref=main&ref=${sha40}`, "acme/tools", "", repeatedRef],
+      [`?repo=acme/tools&ref=${sha40}&ref=${sha40}`, "acme/tools", "", repeatedRef],
+      ["?repo=", "", "", "The link held an empty repository"],
+      ["?repo=acme/tools&ref=", "acme/tools", "", "The link held an empty commit"],
+    ];
+    for (const [search, repo, ref, note] of cases) {
+      const window = extendRaw(search);
+      expect([search, input(window, "#source-repo").value, input(window, "#source-ref").value, state(window)]).toMatchObject([search, repo, ref, { ...closed, note: expect.stringContaining(note) }]);
+    }
+  });
+
+  test("a raw link with a space, a line break, or a carriage return in the repository or the commit fills in nothing for that field and keeps the prompt closed", () => {
+    for (const search of ["?repo=acme/tools&ref=%20", "?repo=acme/tools&ref=%0A", "?repo=acme/tools&ref=%0D", `?repo=acme/tools&ref=${sha40}%0A`, `?repo=acme/tools&ref=%20${sha40}`, `?repo=acme/tools&ref=${sha64}0`]) {
+      const window = extendRaw(search);
+      expect([search, input(window, "#source-ref").value, state(window)]).toMatchObject([search, "", { ...closed, note: expect.stringContaining("not a full commit SHA") }]);
+    }
+    for (const search of ["?repo=acme/pack%0A", "?repo=acme/pack%0D", "?repo=%20acme/pack", "?repo=%20"]) {
+      const window = extendRaw(search);
+      expect([search, input(window, "#source-repo").value, state(window)]).toMatchObject([search, "", { ...closed, note: expect.stringContaining("not owner/repo") }]);
+    }
+  });
+
+  test("a raw link with a repository and no commit adds the newest commit with no --ref", () => {
+    const window = extendRaw("?repo=acme/pack");
+    expect(state(window)).toMatchObject({ prompt: "/hedge add pack acme/pack", t3: t3Link("/hedge add pack acme/pack"), copies: [true, true, true], note: "" });
+  });
+
+  test("the fields have no length cap, so a 65 character commit stays whole and closes the prompt", () => {
+    const window = extend({ repo: "acme/tools" });
+    expect(["#source-repo", "#source-ref"].map((selector) => input(window, selector).hasAttribute("maxlength"))).toEqual([false, false]);
+    type(window, "ref", `${sha64}a`);
+    expect([input(window, "#source-ref").value.length, state(window)]).toMatchObject([65, { ...closed, errors: ["", expect.stringContaining("40 or 64 hex characters")] }]);
+  });
+
+  test("the README link escapes Markdown in the repository name", () => {
+    const window = extend({ repo: "acme/my_cool_pack" });
+    expect(text(window, "readme-text")).toBe("[Add acme/my\\_cool\\_pack to Hedge](https://posthog.github.io/hedge/extend/?repo=acme/my_cool_pack)");
   });
 
   test("Copy prompt of Build a pack copies the prompt that shows, and Open in T3 Code carries the same prompt", async () => {
     const window = extend();
-    copyButton(window, "build-text").click();
+    copyButton(window, "author-text").click();
     const copiedText = await window.navigator.clipboard.readText();
     expect(copiedText).toStartWith("Build a Hedge pack with me.");
-    expect([copiedText, t3Prompt(window, "build")]).toEqual([text(window, "build-text"), copiedText]);
+    expect([copiedText, t3Prompt(window, "author")]).toEqual([text(window, "author-text"), copiedText]);
   });
 });
