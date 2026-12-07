@@ -43,6 +43,7 @@ const denied = { ok: false, code: "denied", message: "the token is unknown, expi
 const threadUrl = "https://app.t3.codes/threads/env-1/thread-1";
 const percentEncoded = (text: string) => [...text].map((character) => `%${character.charCodeAt(0).toString(16).padStart(2, "0")}`).join("");
 const twiceEncoded = (text: string) => percentEncoded(text).replaceAll("%", "%25");
+const encodedTimes = (text: string, times: number): string => (times === 1 ? percentEncoded(text) : encodedTimes(text, times - 1).replaceAll("%", "%25"));
 
 type Rig = { visible?: () => boolean; canReply?: boolean; answers?: Array<Started | Failed>; older?: object; probe?: boolean; title?: () => Promise<string>; text?: string };
 
@@ -500,6 +501,38 @@ describe("the reply socket on the hub", () => {
       ...urls.map(() => ({ eventId: "Ev2", action: "post", text: "clean" })),
       { eventId: "Ev2", action: "post", text: "clean", link: { url: threadUrl, label: "100% passing, 5%2F5" } },
       { eventId: "Ev2", action: "post", text: "clean", link: { url: encodedThread, label: "Checkout" } },
+    ]);
+  });
+
+  test("drops a thread link whose URL hides a secret or a reply token behind a tab or a line break, and still posts the reply", async () => {
+    const rig = await socketRig();
+    const live = { eventId: "Ev2", team, user: ownerId, expiresAt: rig.now + 60_000, threadTitle: "Checkout" };
+    const split = (text: string, by: string) => `${text.slice(0, 20)}${by}${text.slice(20)}`;
+    const urls = [`${threadUrl}?k=${split(rig.token, "\t")}`, `${threadUrl}?k=${split(rig.token, "\n")}`, `${threadUrl}/${split(slackShaped, "\r")}`, `${threadUrl}/${split(slackShaped, "\t")}`];
+    const tokens = urls.map((_, at) => `${at}`.padStart(64, "2"));
+    rig.seed(Object.fromEntries(urls.map((url, at) => [tokens[at]!, { ...live, threadUrl: url }])));
+    const answers = await Promise.all(tokens.map((one) => rig.reply("clean", one)));
+
+    expect(answers.map(([, answer]) => answer)).toEqual(Array(urls.length).fill({ ok: true }));
+    expect(rig.writes).toEqual(urls.map(() => ({ eventId: "Ev2", action: "post", text: "clean" })));
+  });
+
+  test("keeps a thread link encoded 5 times over, and drops one encoded 6 times over", async () => {
+    const rig = await socketRig();
+    const live = { eventId: "Ev2", team, user: ownerId, expiresAt: rig.now + 60_000 };
+    const fiveTimes = `${threadUrl}?q=${encodedTimes("ok", 5)}`;
+    rig.seed({
+      ["3".repeat(64)]: { ...live, threadUrl: fiveTimes, threadTitle: `done ${encodedTimes("ok", 5)}` },
+      ["4".repeat(64)]: { ...live, threadUrl: `${threadUrl}?q=${encodedTimes("ok", 6)}`, threadTitle: "Checkout" },
+      ["5".repeat(64)]: { ...live, threadUrl, threadTitle: `done ${encodedTimes("ok", 6)}` },
+    });
+    const answers = await Promise.all(["3", "4", "5"].map((one) => rig.reply("clean", one.repeat(64))));
+
+    expect(answers.map(([, answer]) => answer)).toEqual(Array(3).fill({ ok: true }));
+    expect(rig.writes).toEqual([
+      { eventId: "Ev2", action: "post", text: "clean", link: { url: fiveTimes, label: `done ${encodedTimes("ok", 5)}` } },
+      { eventId: "Ev2", action: "post", text: "clean" },
+      { eventId: "Ev2", action: "post", text: "clean", link: { url: threadUrl, label: "Open thread" } },
     ]);
   });
 

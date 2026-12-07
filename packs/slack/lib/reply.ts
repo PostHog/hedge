@@ -20,6 +20,7 @@ export const untitledThread = "Open thread";
 const tokenPattern = /^[0-9a-f]{64}$/;
 const controlCharacters = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/;
 const allControlCharacters = /[\x00-\x1f\x7f]/g;
+const anyControlCharacter = /[\x00-\x1f\x7f]/;
 const loneSurrogates = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 const threadHosts = ["app.t3.codes"];
 const percentEscape = /%[0-9a-fA-F]{2}/;
@@ -52,7 +53,7 @@ function linkLabel(title: string | undefined) {
 
 function percentDecoded(text: string, strict: boolean): string[] | undefined {
   const forms = [text];
-  for (let pass = 0; pass < decodePasses; pass += 1) {
+  for (let pass = 0; pass <= decodePasses; pass += 1) {
     const current = forms.at(-1)!;
     if (!strict && !percentEscape.test(current)) return forms;
     let next: string;
@@ -69,9 +70,11 @@ function percentDecoded(text: string, strict: boolean): string[] | undefined {
 
 export function threadLink({ threadUrl, threadTitle }: ReplyToken, clean: (text: string) => boolean): PostLink | undefined {
   const safe = (text: string, strict = false) => percentDecoded(text, strict)?.every(clean) === true;
-  if (!threadUrl || !safe(threadUrl, true)) return undefined;
+  if (!threadUrl || anyControlCharacter.test(threadUrl)) return undefined;
+  const parsed = URL.parse(threadUrl);
+  if (!parsed || !safe(threadUrl, true) || !safe(parsed.href, true)) return undefined;
   const label = linkLabel(threadTitle);
-  const link = { url: threadUrl, label: threadTitle && safe(threadTitle) && safe(label) ? label : untitledThread };
+  const link = { url: parsed.href, label: threadTitle && safe(threadTitle) && safe(label) ? label : untitledThread };
   return renderPostLink(link, threadHosts) ? link : undefined;
 }
 
