@@ -214,7 +214,8 @@ async function socketRig({ tokens, scan, answer = () => ({ ok: true }) }: { toke
   stops.push(() => server.stop());
   const post = (body: unknown, init: RequestInit = {}) => fetch("http://localhost/reply", { unix: server.path, method: "POST", headers: { "content-type": "application/json" }, body: typeof body === "string" ? body : JSON.stringify(body), ...init });
   const reply = (text: string, asked = token) => post({ token: asked, text }).then(async (response) => [response.status, await response.json()]);
-  return { home, stateDir, statePath, token, server, post, reply, writes, logged, link };
+  const seed = (held: ReplyTokens) => writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: {}, replyTokens: held }));
+  return { home, stateDir, statePath, token, server, post, reply, writes, logged, link, seed, now };
 }
 
 describe("the reply socket on the hub", () => {
@@ -322,14 +323,13 @@ describe("the reply socket on the hub", () => {
     expect(rig.logged).toEqual(["slack-reply: posted", "slack-reply: unavailable, outcome unknown"]);
   });
 
-  test("denies a token it does not hold, one past its expiry, and one of another Slack person, before the router hears of it", async () => {
-    const rig = await socketRig({
-      tokens: (now) => ({
-        ["a".repeat(64)]: { eventId: "Ev1", team, user: ownerId, expiresAt: now },
-        ["b".repeat(64)]: { eventId: "Ev2", team, user: "U0SOMEONE", expiresAt: now + 60_000 },
-        ["c".repeat(64)]: { eventId: "Ev3", team: "T0OTHER", user: ownerId, expiresAt: now + 60_000 },
-        ["f".repeat(64)]: { eventId: "Ev4", team, user: ownerId, expiresAt: now + 60_000 },
-      }),
+  test("denies a token it does not hold, one past its expiry, and one of another Slack person that a state file holds after it started, before the router hears of it", async () => {
+    const rig = await socketRig();
+    rig.seed({
+      ["a".repeat(64)]: { eventId: "Ev1", team, user: ownerId, expiresAt: rig.now },
+      ["b".repeat(64)]: { eventId: "Ev2", team, user: "U0SOMEONE", expiresAt: rig.now + 60_000 },
+      ["c".repeat(64)]: { eventId: "Ev3", team: "T0OTHER", user: ownerId, expiresAt: rig.now + 60_000 },
+      ["f".repeat(64)]: { eventId: "Ev4", team, user: ownerId, expiresAt: rig.now + 60_000 },
     });
     const denied = await Promise.all(["0", "a", "b", "c"].map((one) => rig.reply("hi", one.repeat(64))));
 
