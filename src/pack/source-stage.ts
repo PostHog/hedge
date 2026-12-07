@@ -284,7 +284,10 @@ async function runBounded(argv: string[], ctx: RunContext, command: string, maxS
       throw new RefusalError(`git ${command} exceeded the ${Math.round(maxFetchMemoryKiB / 1024)} MB memory limit`);
     }
     if (child.signalCode) throw new Error(`git ${command} ended with signal ${child.signalCode}`);
-    if (ctx.credentialFor) throw new Error(`git ${command} failed. Hedge hides git's message because it sent your credential for ${ctx.credentialFor}. Run git ls-remote ${ctx.credentialFor} to see it.`);
+    if (ctx.credentialFor) {
+      const ownRun = command === "ls-remote" ? `Run git ls-remote ${ctx.credentialFor}` : "Fetch it with your own git";
+      throw new Error(`git ${command} failed. Hedge hides git's message because it sent your credential for ${ctx.credentialFor}. ${ownRun} to see the message.`);
+    }
     throw new Error(`git ${command} failed: ${stderr.lastError}`);
   }
   if (requireFilter && !stderr.sawFilter) throw new Error(`git ${command} does not offer partial fetches, so Hedge cannot bound what it downloads`);
@@ -293,7 +296,8 @@ async function runBounded(argv: string[], ctx: RunContext, command: string, maxS
 
 function quarantinedGit(dir: string, ctx: RunContext): Git {
   const { HEDGE_SOURCE_USERNAME: _username, HEDGE_SOURCE_PASSWORD: _password, ...withoutCredential } = ctx.env;
-  const offline: RunContext = { ...ctx, transportConfig: [], env: { ...withoutCredential, GIT_ALLOW_PROTOCOL: "", GIT_SSH_COMMAND: "false" } };
+  const { credentialFor: _sentTo, ...local } = ctx;
+  const offline: RunContext = { ...local, transportConfig: [], env: { ...withoutCredential, GIT_ALLOW_PROTOCOL: "", GIT_SSH_COMMAND: "false" } };
   return async (args, maxStdoutBytes) => (await runGit(dir, offline, args, maxStdoutBytes)).stdout;
 }
 
