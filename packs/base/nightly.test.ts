@@ -107,3 +107,26 @@ onLinux("an update that outlives its killed wrapper keeps the next hour out", as
   expect(box.calls()).toEqual(["update"]);
   await hold.release();
 });
+
+test("a nightly job fetches GitHub over https with the gh token, ahead of a global config that forces SSH, and keeps the rest of that config", async () => {
+  const box = machine();
+  const bin = temp.make("bin-");
+  writeFileSync(join(bin, "gh"), '#!/bin/sh\n[ "$3" = get ] && printf "username=x\\npassword=gh-token\\n"\nexit 0\n', { mode: 0o755 });
+  writeFileSync(join(box.home, ".gitconfig"), '[url "git@github.com:"]\n  insteadOf = https://github.com/\n[protocol "https"]\n  allow = never\n[merge]\n  verifySignatures = true\n');
+  writeFileSync(join(box.home, "system.gitconfig"), '[credential]\n  helper = "!f() { echo password=stale; }; f"\n');
+  const job = join(box.home, "job.ts");
+  writeFileSync(job, `import { promptlessGitEnv } from ${JSON.stringify(join(import.meta.dir, "../../src/repo-env.ts"))};
+const git = (args: string[], stdin = "") => Bun.spawnSync(["git", ...args], { env: promptlessGitEnv() as Record<string, string>, stdin: Buffer.from(stdin) }).stdout.toString().trim();
+console.log(JSON.stringify([git(["ls-remote", "--get-url", "https://github.com/o/r.git"]), git(["ls-remote", "--get-url", "git@github.com:o/r.git"]), git(["config", "merge.verifySignatures"]), git(["credential", "fill"], "protocol=https\\nhost=github.com\\n\\n").split("\\n").at(-1)]));`);
+  const saved = { HOME: process.env.HOME, PATH: process.env.PATH, GIT_CONFIG_SYSTEM: process.env.GIT_CONFIG_SYSTEM, GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME };
+  Object.assign(process.env, { HOME: box.home, PATH: `${bin}:${process.env.PATH}`, GIT_CONFIG_SYSTEM: join(box.home, "system.gitconfig") });
+  delete process.env.GIT_CONFIG_GLOBAL;
+  delete process.env.XDG_CONFIG_HOME;
+  const out = join(box.home, "out.json");
+  try {
+    expect(await nightlyCommand(["github", "--", "sh", "-c", '"$0" "$1" > "$2"', process.execPath, job, out], { home: box.home, engineRoot: undefined, now: () => new Date("2026-11-10T00:17:00Z") })).toBe(0);
+  } finally {
+    for (const [name, value] of Object.entries(saved)) value === undefined ? delete process.env[name] : (process.env[name] = value);
+  }
+  expect(JSON.parse(readFileSync(out, "utf8"))).toEqual(["https://github.com/o/r.git", "https://github.com/o/r.git", "true", "password=gh-token"]);
+});

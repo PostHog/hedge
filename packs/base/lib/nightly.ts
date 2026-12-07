@@ -1,4 +1,4 @@
-import { mkdir } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { engineCommand } from "../../../src/reconciler/engine-command.ts";
 
@@ -27,8 +27,20 @@ export async function nightlyCommand(args: string[], context: NightlyContext): P
   const stamp = stampFile(context.home, id);
   await mkdir(dirname(stamp), { recursive: true });
   const once = ["/bin/sh", "-c", onceADay, "hedge-nightly", stamp, now.toISOString().slice(0, 10), ...engineCommand(command, context.engineRoot)];
-  const code = await Bun.spawn(oneAtATime(`${stamp}.lock`, once), { stdio: ["ignore", "inherit", "inherit"], env: { ...Bun.env, HEDGE_NIGHTLY: "1" } }).exited;
+  const code = await Bun.spawn(oneAtATime(`${stamp}.lock`, once), { stdio: ["ignore", "inherit", "inherit"], env: { ...Bun.env, ...(await githubOverHttps(context.home)) } }).exited;
   return code === stillRunning ? 0 : code;
+}
+
+/** A nightly job runs while the SSH agent may be locked, so its fetches reach GitHub over https with the gh token. The rewrite comes before the global config, because Git keeps the first of two equal insteadOf matches. */
+async function githubOverHttps(home: string) {
+  const gh = Bun.which("gh", { PATH: Bun.env.PATH ?? "" });
+  if (!gh) return {};
+  const globals = Bun.env.GIT_CONFIG_GLOBAL ? [Bun.env.GIT_CONFIG_GLOBAL] : [join(Bun.env.XDG_CONFIG_HOME || join(home, ".config"), "git", "config"), join(home, ".gitconfig")];
+  const sshUser = "git";
+  const config = join(home, ".local/state/hedge/nightly/github-over-https.gitconfig");
+  const lines = ['[url "https://github.com/"]', "  insteadOf = https://github.com/", `  insteadOf = ${sshUser}@github.com:`, `  insteadOf = ssh://${sshUser}@github.com/`, ...globals.map((path) => `[include]\n  path = ${JSON.stringify(path)}`), '[protocol "https"]', "  allow = always", '[credential "https://github.com"]', "  helper =", `  helper = ${JSON.stringify(`!'${gh}' auth git-credential`)}`];
+  await writeFile(config, lines.join("\n") + "\n");
+  return { HEDGE_NIGHTLY_GITCONFIG: config };
 }
 
 function oneAtATime(lock: string, command: string[]) {

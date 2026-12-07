@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
-import { chmodSync, realpathSync, writeFileSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { spawnRunner } from "./adapters/run.ts";
-import { promptlessGitEnv, withoutRepoEnv } from "./repo-env.ts";
+import { withoutRepoEnv } from "./repo-env.ts";
 import { realMachine } from "./setup/commands.ts";
 import { isolateGit, spawnGit, tempDirs } from "./testing/git.ts";
 
@@ -54,18 +54,4 @@ test("other commands keep the hook's repository", async () => {
   const command = ["sh", "-c", 'printf %s "$GIT_DIR"'];
   expect((await spawnRunner(command)).stdout).toBe(join(caller, ".git"));
   expect((await realMachine.exec(command)).stdout).toBe(join(caller, ".git"));
-});
-
-test("a nightly job fetches GitHub over https with the gh token when the global config forces SSH", () => {
-  const home = temp.make("home-");
-  writeFileSync(join(home, ".gitconfig"), '[url "git@github.com:"]\n  insteadOf = https://github.com/\n[protocol "https"]\n  allow = never\n');
-  writeFileSync(join(home, "gh"), "#!/bin/sh\n");
-  chmodSync(join(home, "gh"), 0o755);
-  const env = { HOME: home, PATH: `${home}:${process.env.PATH}`, GIT_CONFIG_NOSYSTEM: "1" };
-  const gitConfig = (extra: Record<string, string>, ...args: string[]) => Bun.spawnSync(["git", ...args], { env: promptlessGitEnv({ ...env, ...extra }) as Record<string, string> }).stdout.toString().trim();
-  const fetchUrls = (extra: Record<string, string>) => ["https://github.com/o/r.git", "git@github.com:o/r.git"].map((url) => gitConfig(extra, "ls-remote", "--get-url", url));
-  expect(fetchUrls({})).toEqual(["git@github.com:o/r.git", "git@github.com:o/r.git"]);
-  expect(fetchUrls({ HEDGE_NIGHTLY: "1" })).toEqual(["https://github.com/o/r.git", "https://github.com/o/r.git"]);
-  expect(gitConfig({ HEDGE_NIGHTLY: "1" }, "config", "--get", "protocol.https.allow")).toBe("");
-  expect(gitConfig({ HEDGE_NIGHTLY: "1" }, "config", "--get-urlmatch", "credential.helper", "https://github.com")).toBe(`!'${join(home, "gh")}' auth git-credential`);
 });
