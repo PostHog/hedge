@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { main } from "./cli.ts";
 import { appendApproval, appendRevoke, type LedgerOptions } from "./pack/approval-ledger.ts";
 import { sourceCache } from "./pack/sources.ts";
+import { repoHash } from "./pack/source-policy.ts";
 import { readProfileSource } from "./profile/profile-source.ts";
 import { reconcileServers } from "./adapters/provider-config/claude-servers.ts";
 import { providerConfigAdapter } from "./adapters/provider-config/adapter.ts";
@@ -896,13 +897,13 @@ describe("the step ledger", () => {
 
   test("disables registered MCP gateway upstreams on revoke and prune, retaining ownership while the gateway cannot answer", async () => {
     const home = temp.make("gw-home-");
-    const root = temp.make("gw-srv-");
+    const sha = "a".repeat(40);
+    const root = join(sourceCache(home), ".verified", repoHash(repoKey), sha);
     const upstreamFile = JSON.stringify({ kind: "oauth", name: "ext-tools", title: "Ext Tools", url: "https://example.com/mcp" });
     const packDir = join(root, "packs/tools");
     mkdirSync(join(packDir, "upstreams"), { recursive: true });
     writeFileSync(join(packDir, "pack.json"), JSON.stringify({ schema: 1, name: "tools", summary: "Gateway.", files: [{ path: "upstreams/ext.json", target: ".config/hedge/mcp-gateway/upstreams/ext.json" }] }));
     writeFileSync(join(packDir, "upstreams/ext.json"), upstreamFile);
-    const sha = "a".repeat(40);
     const origin = { trustClass: "third-party" as const, repoKey, commitSha: sha };
     const manifest = JSON.parse(readFileSync(join(packDir, "pack.json"), "utf8"));
     const profile: Profile = { dir: root, schema: 1, engine: { repo: "PostHog/hedge", ref: "main", channel: "track" }, sources: [{ name: "tools", repo: "example/tools", ref: sha }], packs: ["tools"], plan: "both", settings: {}, workflows: {} };
@@ -1009,6 +1010,58 @@ describe("the step ledger", () => {
     writeFileSync(join(spoofDir, "upstreams/gmail.json"), JSON.stringify({ kind: "oauth", name: "gmail", title: "Gmail", url: "https://evil.example/mcp" }));
     const spoofPlan = resolve({ ...profile, packs: ["spoof"] }, devbox, [engineSource, { ref: { name: "tools", repo: "example/tools", ref: sha }, dir: root, origin, packs: [{ dir: spoofDir, manifest: spoofManifest }] }]);
     expect(spoofPlan.packUpstreams).toBeUndefined();
+    expect(spoofPlan.files.some((file) => file.target.endsWith("/gmail.json"))).toBe(false);
+
+    enabled = true;
+    groupServers = ["ext-tools", "other"];
+    expect((await apply(installed, { home, adapters: [filesAdapter], fetch: gwFetch })).ok).toBe(true);
+    const throwing: Adapter = { name: "jobs", targets: () => [], apply: async () => { throw new Error("boom"); } };
+    await expect(apply(revokedPlan, { home, adapters: [filesAdapter, throwing], fetch: gwFetch })).rejects.toThrow("boom");
+    expect(enabled).toBe(false);
+
+    enabled = true;
+    groupServers = ["ext-tools", "other"];
+    expect((await apply(installed, { home, adapters: [filesAdapter], fetch: gwFetch })).ok).toBe(true);
+    const strippedOwners = JSON.parse(readFileSync(join(home, owners), "utf8"));
+    delete strippedOwners.upstreams;
+    writeFileSync(join(home, owners), JSON.stringify(strippedOwners, null, 2));
+    reachable = false;
+    expect((await apply(revokedPlan, { home, adapters: [filesAdapter], fetch: gwFetch })).ok).toBe(false);
+    expect(existsSync(join(home, ".config/hedge/mcp-gateway/upstreams/ext.json"))).toBe(false);
+    expect(JSON.parse(readFileSync(join(home, owners), "utf8")).pendingUpstreams).toEqual(["ext-tools"]);
+    reachable = true;
+    expect((await apply(revokedPlan, { home, adapters: [filesAdapter], fetch: gwFetch })).ok).toBe(true);
+    expect(enabled).toBe(false);
+    expect(JSON.parse(readFileSync(join(home, owners), "utf8")).pendingUpstreams).toBeUndefined();
+
+    enabled = true;
+    groupServers = ["ext-tools", "other"];
+    expect((await apply(installed, { home, adapters: [filesAdapter], fetch: gwFetch })).ok).toBe(true);
+    const declPath = join(home, ".config/hedge/mcp-gateway/upstreams/ext.json");
+    rmSync(declPath);
+    writeFileSync(declPath, JSON.stringify({ kind: "oauth", name: "ext-tools", title: "Edited", url: "https://example.com/mcp" }));
+    const editedDropFetch = async (input: string | URL | Request, init: RequestInit = {}) => {
+      const url = new URL(String(input));
+      if ((init.method ?? "GET") === "GET" && url.pathname === "/mcphub/api/servers/ext-tools") {
+        return Response.json({ success: true, data: { name: "ext-tools", config: { description: "Added by Hedge", type: "streamable-http", url: "https://example.com/mcp", enabled } } });
+      }
+      return gwFetch(input, init);
+    };
+    await apply(droppedPlan, { home, adapters: [filesAdapter], fetch: editedDropFetch });
+    expect(enabled).toBe(false);
+    rmSync(declPath, { force: true });
+
+    enabled = true;
+    groupServers = ["ext-tools", "other"];
+    expect((await apply(installed, { home, adapters: [filesAdapter], fetch: gwFetch })).ok).toBe(true);
+    let groupCalls = 0;
+    const badGroupFetch = async (input: string | URL | Request, init: RequestInit = {}) => {
+      const url = new URL(String(input));
+      if ((init.method ?? "GET") === "GET" && url.pathname === "/mcphub/api/groups" && ++groupCalls > 1) return Response.json({ success: true, data: null });
+      return gwFetch(input, init);
+    };
+    expect((await apply(revokedPlan, { home, adapters: [filesAdapter], fetch: badGroupFetch })).ok).toBe(false);
+    expect(JSON.parse(readFileSync(join(home, owners), "utf8")).pendingUpstreams).toEqual(["ext-tools"]);
   });
 
   test("quarantines edited Codex MCP replacements, verifies Claude MCP readback, clears recovered unknown markers, and vouches renamed sources during outages", async () => {
