@@ -35,13 +35,42 @@ type Loaded = { __loaded?: boolean; capture: (event: string, properties: Propert
 declare global {
   interface Window {
     posthog?: Snippet | Loaded;
+    doNotTrack?: string | null;
+  }
+  interface Navigator {
+    globalPrivacyControl?: boolean | string;
+    msDoNotTrack?: string | null;
   }
 }
 
 const publicHost = "posthog.github.io";
 const publicPath = "/hedge/";
 
-const sends = () => location.hostname === publicHost && location.pathname.startsWith(publicPath) && navigator.doNotTrack !== "1" && navigator.doNotTrack !== "yes";
+const optOutKey = `__ph_opt_in_out_${hedgeProject}`;
+const campaignFields = ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term"];
+
+const refuses = (signal: unknown) => signal === true || signal === "1" || signal === "yes";
+const optedOut = (stored: string | null | undefined) => ["false", "0", "no"].includes((stored ?? "").replace(/^"|"$/g, ""));
+
+function storedOptOut() {
+  try {
+    if (optedOut(localStorage.getItem(optOutKey))) return true;
+  } catch {}
+  try {
+    return document.cookie.split(/;\s*/).some((pair) => pair.startsWith(`${optOutKey}=`) && optedOut(decodeURIComponent(pair.slice(optOutKey.length + 1))));
+  } catch {
+    return false;
+  }
+}
+
+const privacyAsked = () => [navigator.globalPrivacyControl, navigator.doNotTrack, window.doNotTrack, navigator.msDoNotTrack].some(refuses) || storedOptOut();
+
+const sends = () => location.hostname === publicHost && location.pathname.startsWith(publicPath) && !privacyAsked();
+
+const campaign = () => {
+  const query = new URLSearchParams(location.search);
+  return Object.fromEntries(campaignFields.flatMap((field) => (query.get(field) ? [[field, query.get(field)!]] : [])));
+};
 
 let pageLoad = "";
 
@@ -65,6 +94,7 @@ function sendEarly(event: string, properties: Properties) {
     timestamp: new Date().toISOString(),
     properties: {
       ...properties,
+      ...campaign(),
       distinct_id: pageLoad,
       $current_url: location.href,
       $host: location.host,

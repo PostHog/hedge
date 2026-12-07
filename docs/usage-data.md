@@ -31,9 +31,13 @@ your light or dark choice in local storage under `hedge-theme`. When you
 click Open in T3 Code, the prompt goes to `app.t3.codes` in the link, as
 the page shows it.
 
-When your browser sends Do Not Track, the site loads no PostHog code and
-sends nothing, not even a click that happens before the page finishes
-loading.
+The site loads no PostHog code and sends nothing, not even a click that
+happens before the page finishes loading, when any of these is true:
+
+- Your browser sends Global Privacy Control.
+- Your browser sends Do Not Track, in any of the places browsers put it.
+- You opted out of PostHog on this site before, so local storage or a
+  cookie holds PostHog's opt-out entry for the Hedge project.
 
 ### Events
 
@@ -74,14 +78,18 @@ posthog-js loads after the page. When you click a tracked link or copy a
 prompt before it has loaded, the site does not wait for it, because the
 page you go to would drop the event. It sends the event itself, once, to
 `us.i.posthog.com/e/` with `navigator.sendBeacon`. When the browser refuses
-the beacon, it sends the same event with `fetch` and `keepalive`, so the
-request finishes after the page closes. posthog-js does not send that event
-again. Such an event carries only these fields:
+the beacon, it sends the same event with `fetch` and `keepalive`, which
+lets the browser try to finish the request after the page closes. Both are
+best effort: when you are offline, or the browser is over its limit for
+such requests, the event can still be lost. posthog-js does not send that
+event again. Such an event carries only these fields:
 
 - `place` or `prompt`, as the table shows.
 - `distinct_id`: the page-load ID.
 - `$current_url`: the page address, with its query, so with its campaign
   tags.
+- `utm_source`, `utm_medium`, `utm_campaign`, `utm_content`, and
+  `utm_term`: each campaign tag that the address has, as its own field.
 - `$host` and `$pathname`: the host and path of the page.
 - `$referrer`: the address of the page you came from, only when there is
   one.

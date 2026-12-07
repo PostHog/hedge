@@ -28,10 +28,10 @@ afterEach(async () => {
 
 const pages = () => Object.entries(site).flatMap(([path, content]) => (path.endsWith(".html") ? [[path, content as string] as const] : []));
 
-type Visit = { doNotTrack?: string; at?: string; query?: string; referrer?: string; beaconRefused?: boolean; preloaded?: { capture: (...call: unknown[]) => void } };
+type Visit = { doNotTrack?: string; at?: string; query?: string; referrer?: string; beaconRefused?: boolean; preloaded?: { capture: (...call: unknown[]) => void }; prepare?: (window: Window) => void };
 type Visited = Window & { sent: Sent[] };
 
-function visit(path: string, { doNotTrack, at = "https://posthog.github.io/hedge/", query = "", referrer, beaconRefused, preloaded }: Visit = {}) {
+function visit(path: string, { doNotTrack, at = "https://posthog.github.io/hedge/", query = "", referrer, beaconRefused, preloaded, prepare }: Visit = {}) {
   const window = new Window({ url: `${at}${path.replace(/index\.html$/, "")}${query}`, settings: { enableJavaScriptEvaluation: true, suppressInsecureJavaScriptEnvironmentWarning: true, disableJavaScriptFileLoading: true, disableCSSFileLoading: true } });
   open.push(window);
   const sent: Sent[] = [];
@@ -40,6 +40,7 @@ function visit(path: string, { doNotTrack, at = "https://posthog.github.io/hedge
   if (doNotTrack) Object.defineProperty(window.navigator, "doNotTrack", { value: doNotTrack, configurable: true });
   if (referrer) Object.defineProperty(window.document, "referrer", { value: referrer, configurable: true });
   if (preloaded) Object.assign(window, { posthog: preloaded });
+  prepare?.(window);
   window.document.write(site[path] as string);
   window.document.addEventListener("click", (event) => {
     if ((event.target as unknown as Element).closest("a")) event.preventDefault();
@@ -124,17 +125,49 @@ describe("site analytics", () => {
           api_key: hedgeProject,
           event: "get_started_clicked",
           timestamp: expect.stringMatching(/^\d{4}-\d\d-\d\dT/),
-          properties: { place: "header", distinct_id: distinctID, $current_url: "https://posthog.github.io/hedge/slack/?utm_source=slack&utm_content=intro", $host: "posthog.github.io", $pathname: "/hedge/slack/", $referrer: "https://app.slack.com/", $lib: "hedge-site", $process_person_profile: false },
+          properties: { place: "header", utm_source: "slack", utm_content: "intro", distinct_id: distinctID, $current_url: "https://posthog.github.io/hedge/slack/?utm_source=slack&utm_content=intro", $host: "posthog.github.io", $pathname: "/hedge/slack/", $referrer: "https://app.slack.com/", $lib: "hedge-site", $process_person_profile: false },
         },
       },
     ]);
     expect(queued(window)).toEqual([]);
   });
 
-  test("a page with no referrer sends no referrer field", () => {
-    const window = visit("index.html");
+  test("a page with no referrer and no campaign tags sends neither", () => {
+    const window = visit("index.html", { query: "?ref=elsewhere" });
     press(window, window.document.querySelector(".hero-ship a[data-event]"));
-    expect(Object.keys(window.sent[0]!.body.properties)).not.toContain("$referrer");
+    expect(Object.keys(window.sent[0]!.body.properties).toSorted()).toEqual(["$current_url", "$host", "$lib", "$pathname", "$process_person_profile", "distinct_id", "place"]);
+  });
+
+  test("an early click carries each of the five campaign tags it finds in the address", () => {
+    const window = visit("slack/index.html", { query: "?utm_source=slack&utm_medium=app&utm_campaign=pair&utm_content=home&utm_term=hub&gclid=x" });
+    press(window, window.document.querySelector('a[data-event="slack_pack_clicked"]'));
+    expect(events(window)).toEqual([["slack_pack_clicked", { place: "slack", utm_source: "slack", utm_medium: "app", utm_campaign: "pair", utm_content: "home", utm_term: "hub" }]]);
+  });
+
+  test("Global Privacy Control, Do Not Track on the window or as msDoNotTrack, and a PostHog opt-out stored in local storage or a cookie each load no library and send no early click or copy", async () => {
+    const optOutKey = `__ph_opt_in_out_${hedgeProject}`;
+    const signals: [string, (window: Window) => void][] = [
+      ["globalPrivacyControl true", (window) => Object.defineProperty(window.navigator, "globalPrivacyControl", { value: true, configurable: true })],
+      ["globalPrivacyControl 1", (window) => Object.defineProperty(window.navigator, "globalPrivacyControl", { value: "1", configurable: true })],
+      ["window.doNotTrack", (window) => Object.defineProperty(window, "doNotTrack", { value: "1", configurable: true })],
+      ["msDoNotTrack", (window) => Object.defineProperty(window.navigator, "msDoNotTrack", { value: "1", configurable: true })],
+      ["stored opt-out", (window) => window.localStorage.setItem(optOutKey, "0")],
+      ["stored opt-out as JSON", (window) => window.localStorage.setItem(optOutKey, '"false"')],
+      ["cookie opt-out", (window) => (window.document.cookie = `${optOutKey}=0; path=/`)],
+    ];
+    for (const [signal, prepare] of signals) {
+      const window = visit("slack/index.html", { prepare });
+      press(window, window.document.querySelector('header a[data-event="get_started_clicked"]'));
+      expect(await copy(window, "pair-text")).toBe("Copied");
+      expect([signal, snippetOf(window), libraryScripts(window), window.sent]).toEqual([signal, undefined, [], []]);
+    }
+    const optedIn = visit("index.html", { prepare: (window) => window.localStorage.setItem(optOutKey, "1") });
+    expect(libraryScripts(optedIn)).toEqual([library]);
+  });
+
+  test("storage that throws on read still lets the page count", () => {
+    const window = visit("index.html", { prepare: (window) => Object.defineProperty(window, "localStorage", { get: () => { throw new Error("blocked"); }, configurable: true }) });
+    expect(libraryScripts(window)).toEqual([library]);
   });
 
   test("when the browser refuses the beacon, the click goes out as a keepalive fetch to the same endpoint", () => {
