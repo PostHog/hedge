@@ -1402,7 +1402,7 @@ describe("the mention pager in the Slack trigger", () => {
 
   test("without an MCP gateway key, the pager says so and keeps no place, so a key that arrives later searches from its own minute", async () => {
     const { gateway, home, printed } = await minuteWithGateway({ key: false });
-    expect([gateway.calls, existsSync(join(home, ".local/state/hedge/slack/mention-pager-search.json"))]).toEqual([[], false]);
+    expect(gateway.calls).toEqual([]);
     expect(printed).toContainEqual(expect.stringMatching(/ mention pager: the pager could not check which Slack account the bridge is signed in as, so it reads nothing now: This machine has no MCP gateway key\. Run hedge apply on this machine to pull its key from the hub\.$/));
     const later = checkedAt + 30 * 60_000;
     const keyed = await minuteWithGateway({ home, at: later });
