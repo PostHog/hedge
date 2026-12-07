@@ -27,7 +27,7 @@ type Message = { user?: string; text?: string; ts: string; thread_ts?: string; e
 export type Captured = { path: string; title: string; url: string; updated: boolean; text?: string; wispr?: string };
 export type Capture = (input: { source: string; material: string; canvases: string[]; startedAt: string }) => Promise<Captured>;
 export type Route = { host: string; id: string; title: string; message: string };
-export type Shared = { sent: (Route & { link?: string })[]; failed: { route: Route; error: string }[] };
+export type Shared = { sent: (Route & { link?: string })[]; failed: { route: Route; error: string; code?: string }[] };
 export type Share = (note: { title: string; url: string; text: string }, sentBefore: Route[]) => Promise<Shared>;
 type Pending = { trigger: Trigger; since: number; commandId: string; told?: true; claim?: Claim; refused?: true; reachedT3?: true; dispatched?: true; next?: Trigger; nextSince?: number; replyToken?: string };
 type Followed = {
@@ -515,13 +515,26 @@ function shareLine(shared: Shared): Parts {
   return [...sent, { text: `${count ? " " : ""}Sending to ${shared.failed.map((item) => oneLine(item.route.title)).join(", ")} failed.` }];
 }
 
-const failureReasonLimit = 300;
-
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
-function sendFailure({ route, error }: Shared["failed"][number]): string {
-  const reason = oneLine(error);
-  return oneLine(`${route.title} (${route.host}, ${route.id})`) + `: ${reason.length > failureReasonLimit ? `${reason.slice(0, failureReasonLimit - 1)}…` : reason}`;
+const modes = "([a-z-]+/[a-z-]+)";
+const namedRefusals: [RegExp, (match: RegExpMatchArray) => string][] = [
+  [new RegExp(`runs in ${modes}, above this caller's ${modes} limit`), (match) => `the thread runs in ${match[1]}, above this caller's ${match[2]} limit`],
+  [/ is gone or archived$/, () => "the thread is gone or archived"],
+  [/^This environment is not linked to /, () => "this machine is not linked to the thread's environment"],
+];
+
+function failureReason({ error, code }: Shared["failed"][number]): string {
+  for (const [shape, explain] of namedRefusals) {
+    const match = error.match(shape);
+    if (match) return explain(match);
+  }
+  return code && /^[a-z_]+$/.test(code) ? `T3 refused it with code ${code}` : "a reason Hedge does not name; T3's server trace has it";
+}
+
+function sendFailure(failure: Shared["failed"][number]): string {
+  const { route } = failure;
+  return `${oneLine(`${route.title} (${route.host}, ${route.id})`)}: ${failureReason(failure)}`;
 }
 
 type Material = { permalink: string; material: string; canvases: string[]; latestTs: string; hash?: string };

@@ -11,6 +11,8 @@ import type { Agent } from "./lib/library/capture.ts";
 import type { Sources } from "./lib/library/source.ts";
 import { candidatesFrom, maxRecipients, parseRoutes, share, type Candidate, type OpenReport, type ShareDeps } from "./lib/library/share.ts";
 import { runGit } from "./lib/library/git.ts";
+import { T3ToolError } from "../base/lib/t3/index.ts";
+import { startT3Stub } from "../../src/integrations/t3/testing.ts";
 
 isolateGit();
 const temp = tempDirs();
@@ -864,6 +866,16 @@ describe("sending a note to the open threads that need it", () => {
     sent.length = 0;
     expect((await share(note, deps, [], true)).sent).toHaveLength(2);
     expect(sent).toEqual([]);
+  });
+
+  test("a send that T3 refuses keeps T3's error code beside its message", async () => {
+    const deps: ShareDeps = {
+      owner: "Sam",
+      openThreads: async () => candidates,
+      route: async () => JSON.stringify([{ thread: 0, message: "for a" }, { thread: 2, message: "for c" }]),
+      send: async (thread) => { throw thread.id === "a" ? new T3ToolError("invalid_request", "above the limit") : new Error("link down"); },
+    };
+    expect((await share(note, deps)).failed.map(({ route, error, code }) => [route.id, error, code])).toEqual([["a", "above the limit", "invalid_request"], ["c", "link down", undefined]]);
   });
 
   test("hedge context share --dry-run names the threads it would send a library note to, and sends nothing", async () => {

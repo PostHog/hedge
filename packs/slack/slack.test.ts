@@ -401,21 +401,29 @@ describe("saving to the context library", () => {
     slack.send({ type: "reaction_added", user: ownerId, reaction: "brain", item: { type: "message", channel: "C1", ts: "200.2" } });
     await slack.until(() => slack.method("chat.postEphemeral").length === 1);
     await end();
-    const told = slack.method("chat.postEphemeral")[0]!.args;
-    expect(told).toMatchObject({ channel: "C1", user: ownerId, thread_ts: "200.1" });
-    return { told: String(told.text).split("\n").at(-1), logged: deps.printed.filter((line) => line.includes("sent the note")).map((line) => line.replace(/^\S+ /, "")) };
+    const reply = slack.method("chat.postEphemeral")[0]!;
+    expect([reply.token, reply.args.channel, reply.args.user, reply.args.thread_ts]).toEqual([`Bearer ${userToken}`, "C1", ownerId, "200.1"]);
+    return { told: reply.args.text, logged: deps.printed.filter((line) => line.includes("sent the note")).map((line) => line.replace(/^\S+ /, "")) };
   }
+  const added = `:brain: Added <${captured.url}|Sprint &lt;planning&gt;> in your context library (\`${captured.path}\`). It updates as the thread gets replies.\n`;
 
-  test("sends that fail log each thread's reason on one line, and the owner's answer names the failed threads without claiming no thread needed the note", async () => {
-    const refusal = `Thread "t1" runs in full-access/default, above this caller's approval-required/default limit.\nThis call does not create an approval request.`;
+  test("sends that fail log each thread's named reason or code and never the raw error, and the owner's answer names the failed threads without claiming no thread needed the note", async () => {
+    const route = (id: string, title: string) => ({ host: "box-2", id, title, message: "m" });
     const { told, logged } = await brainWithShared({ sent: [], failed: [
-      { route: { host: "box-2", id: "t1", title: "Email:\nconductor", message: "m" }, error: refusal },
-      { route: { host: "box-3", id: "t2", title: "Review lane", message: "m" }, error: "x".repeat(500) },
+      { route: route("t1", "Email:\nconductor"), code: "invalid_request", error: `Thread "t1" runs in full-access/default, above this caller's approval-required/default limit.\nThis call does not create an approval request.` },
+      { route: route("t2", "Gone lane"), error: "thread t2 is gone or archived" },
+      { route: route("t3", "Linked lane"), code: "invalid_request", error: "This environment is not linked to env-9. t3_environment_links lists the linked ones." },
+      { route: route("t4", "Coded lane"), code: "thread_not_found", error: "Authorization: Bearer secret-value was rejected" },
+      { route: route("t5", "Odd lane"), code: "Bearer secret-value", error: "token=secret-value" },
     ] });
-    expect(told).toBe("Sending to Email: conductor, Review lane failed.");
-    expect(logged).toEqual([
-      `C1:200.1: sent the note to 0 threads, 2 sends failed: Email: conductor (box-2, t1): Thread "t1" runs in full-access/default, above this caller's approval-required/default limit. This call does not create an approval request.; Review lane (box-3, t2): ${"x".repeat(299)}…`,
-    ]);
+    expect(told).toBe(`${added}Sending to Email: conductor, Gone lane, Linked lane, Coded lane, Odd lane failed.`);
+    expect(logged).toEqual([[
+      "C1:200.1: sent the note to 0 threads, 5 sends failed: Email: conductor (box-2, t1): the thread runs in full-access/default, above this caller's approval-required/default limit",
+      "Gone lane (box-2, t2): the thread is gone or archived",
+      "Linked lane (box-2, t3): this machine is not linked to the thread's environment",
+      "Coded lane (box-2, t4): T3 refused it with code thread_not_found",
+      "Odd lane (box-2, t5): a reason Hedge does not name; T3's server trace has it",
+    ].join("; ")]);
   });
 
   test("when some sends land and one fails, the owner's answer names both in one line", async () => {
@@ -423,7 +431,7 @@ describe("saving to the context library", () => {
       sent: [{ host: "box-2", id: "t1", title: "Email: conductor", message: "m", link: "https://app.t3.codes/threads/env-2/t1" }],
       failed: [{ route: { host: "box-3", id: "t2", title: "Review lane", message: "m" }, error: "thread t2 is gone or archived" }],
     });
-    expect(told).toBe("Sent the context to 1 open thread: <https://app.t3.codes/threads/env-2/t1|Email: conductor>. Sending to Review lane failed.");
+    expect(told).toBe(`${added}Sent the context to 1 open thread: <https://app.t3.codes/threads/env-2/t1|Email: conductor>. Sending to Review lane failed.`);
   });
 
   async function brainWith(profile: { packs: string[]; workflows?: Record<string, boolean> }) {
