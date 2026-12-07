@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join, relative, resolve, sep } from "node:path";
 import { loadPacks, sourceName } from "./manifest.ts";
@@ -239,28 +239,32 @@ export async function commitOnBranch(ref: SourceRef, branch: string, cacheRoot: 
   return branchVerdict(ref.ref.toLowerCase(), shownBranch, history, fetched);
 }
 
-async function fetchBranch(repo: string, head: string, shownBranch: string, history: string, clock: Clock): Promise<{ ok: true } | { ok: false; say: string }> {
+type BranchFetch = { state: "fetched" | "gone" } | { state: "failed"; say: string };
+
+async function fetchBranch(repo: string, head: string, shownBranch: string, history: string, clock: Clock): Promise<BranchFetch> {
   const lock = await waitLock(`${history}.lock`, clock.sleep, cacheWaitMs);
-  if (!lock) return { ok: false, say: `another Hedge run kept working in ${history} for over ${cacheWaitMs / 60_000} minutes` };
+  if (!lock) return { state: "failed", say: `another Hedge run kept working in ${history} for over ${cacheWaitMs / 60_000} minutes` };
   try {
     if (!existsSync(join(history, "HEAD"))) {
       await mkdir(history, { recursive: true, mode: 0o700 });
       const made = await git(history, "init", "-q", "--bare");
-      if (!made.ok) return { ok: false, say: `could not keep the history of ${shownBranch}: ${made.stderr}` };
+      if (!made.ok) return { state: "failed", say: `could not keep the history of ${shownBranch}: ${made.stderr}` };
     }
     const fetched = await git(history, "fetch", "-q", "--no-tags", repo, `+${head}:${seenBranch}`);
-    if (fetched.ok) return { ok: true };
-    if ((await git(history, "ls-remote", "--exit-code", repo, head)).code !== 2) return { ok: false, say: `could not fetch ${shownBranch}: ${fetched.stderr}` };
-    const forgotten = await git(history, "update-ref", "-d", seenBranch);
-    return forgotten.ok ? { ok: true } : { ok: false, say: `${shownBranch} is gone, but Hedge could not forget its last commit: ${forgotten.stderr}` };
+    if (fetched.ok) return { state: "fetched" };
+    const listed = await git(history, "ls-remote", repo, head);
+    if (!listed.ok || listed.stdout.split("\n").some((line) => line.split("\t")[1] === head)) return { state: "failed", say: `could not fetch ${shownBranch}: ${fetched.stderr}` };
+    if (!(await git(history, "update-ref", "-d", seenBranch)).ok) await rm(history, { recursive: true, force: true });
+    return { state: "gone" };
   } finally {
     lock.release();
   }
 }
 
-async function branchVerdict(commit: string, shownBranch: string, history: string, fetched: { ok: true } | { ok: false; say: string } | undefined): Promise<OnBranch> {
-  const fresh = fetched?.ok === true;
-  const unseen = { state: "unknown" as const, say: fetched && !fetched.ok ? `${fetched.say}, so Hedge cannot check that ${commit.slice(0, 12)} is on it` : `Hedge has not seen ${commit.slice(0, 12)} on ${shownBranch}; run hedge apply` };
+async function branchVerdict(commit: string, shownBranch: string, history: string, fetched: BranchFetch | undefined): Promise<OnBranch> {
+  if (fetched?.state === "gone") return { state: "off", say: `${shownBranch} does not exist` };
+  const fresh = fetched?.state === "fetched";
+  const unseen = { state: "unknown" as const, say: fetched?.state === "failed" ? `${fetched.say}, so Hedge cannot check that ${commit.slice(0, 12)} is on it` : `Hedge has not seen ${commit.slice(0, 12)} on ${shownBranch}; run hedge apply` };
   const tip = existsSync(join(history, "HEAD")) ? await git(history, "rev-parse", "--verify", "--quiet", `${seenBranch}^{commit}`) : undefined;
   if (!tip?.ok) return fresh ? { state: "off", say: `${shownBranch} does not exist` } : unseen;
   if ((await git(history, "merge-base", "--is-ancestor", commit, tip.stdout)).ok) return { state: "on" };

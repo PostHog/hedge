@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { git, isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
 import { serveSource } from "../testing/served-source.ts";
@@ -295,6 +295,8 @@ describe("a team source pinned to a commit", () => {
     await appendApproval(gate.home, approval(outside), 0, ledger);
     expect(loaded(await gatedSource(pinned(outside), cache, gate)).origin).toEqual({ trustClass: "third-party", repoKey, commitSha: outside });
     expect(loaded(await gatedSource(pinned(outside), cache, { ...gate, fetch: false })).origin?.trustClass).toBe("third-party");
+    await appendRevoke(gate.home, repoKey, ledger);
+    expect(await gatedSource(pinned(outside), cache, { ...gate, fetch: false })).toMatchObject({ gated: { repoKey } });
   });
 
   test("holds a short commit SHA of a team repository as a third-party source", async () => {
@@ -314,12 +316,25 @@ describe("a team source pinned to a commit", () => {
     expect(await gatedSource(pinned(first), cache, { ...gate, fetch: false })).toMatchObject({ gated: { repoKey: "github:example/tools" }, error: expect.stringContaining(`${first.slice(0, 12)} is not on main of`) });
   });
 
-  test("holds its commit once the team's branch is gone, and keeps no trust from the branch it saw before", async () => {
+  test.each([
+    ["deleted", (bare: string) => git(bare, "update-ref", "-d", "refs/heads/main")],
+    ["renamed to a name that ends in its own", (bare: string) => (git(bare, "update-ref", "refs/heads/archive/refs/heads/main", "refs/heads/main"), git(bare, "update-ref", "-d", "refs/heads/main"))],
+  ])("holds its commit once the team's branch is %s, and keeps no trust from the branch it saw before", async (_, change) => {
     const { served, gate, pinned, cache, first } = team();
     loaded(await gatedSource(pinned(first), cache, gate));
-    git(join(dirname(served.work), "github.com", "git", "example/tools.git"), "update-ref", "-d", "refs/heads/main");
+    change(join(dirname(served.work), "github.com", "git", "example/tools.git"));
     expect(await gatedSource(pinned(first), cache, gate)).toMatchObject({ gated: { repoKey: "github:example/tools" }, error: expect.stringContaining("main of git@github.com:example/tools.git does not exist") });
     expect(await gatedSource(pinned(first), cache, { ...gate, fetch: false })).toEqual({ ref: pinned(first), error: expect.stringContaining("run hedge apply") });
+  });
+
+  test("holds its commit once the team's branch is gone, even when Hedge cannot clear the branch it saw", async () => {
+    const { served, gate, pinned, cache, first } = team();
+    loaded(await gatedSource(pinned(first), cache, gate));
+    const histories = join(cache, ".branches");
+    for (const name of readdirSync(histories).filter((name) => !name.endsWith(".lock"))) writeFileSync(join(histories, name, "refs", "hedge", "branch.lock"), "");
+    git(join(dirname(served.work), "github.com", "git", "example/tools.git"), "update-ref", "-d", "refs/heads/main");
+    expect(await gatedSource(pinned(first), cache, gate)).toMatchObject({ gated: { repoKey: "github:example/tools" }, error: expect.stringContaining("does not exist") });
+    expect(await gatedSource(pinned(first), cache, { ...gate, fetch: false })).not.toHaveProperty("origin");
   });
 
   test("loads nothing as a team source when it never saw the branch, and keeps the branch it saw through an outage", async () => {

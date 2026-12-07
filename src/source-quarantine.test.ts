@@ -396,6 +396,44 @@ describe("a third-party source on a machine", () => {
   });
 });
 
+describe("a team source pinned to a commit on a machine", () => {
+  test("loads with team trust while its commit is on the team's branch, and is removed once the branch moves away from it", async () => {
+    const home = temp.make("home-");
+    const teamPack = { ...toolsPack, "packs/tools/pack.json": JSON.stringify({ schema: 1, name: "tools", summary: "Tools for the team.", skills: ["skills/jot"], audience: "posthog" }) };
+    const served = serveSource(temp.make("served-"), teamPack);
+    const bare = join(served.work, "..", "github.com", "git", "PostHog/fleet-posthog.git");
+    git(join(served.work, ".."), "clone", "-q", "--bare", served.work, bare);
+    git(bare, "config", "uploadpack.allowAnySHA1InWant", "true");
+    const sha = git(served.work, "rev-parse", "HEAD");
+    const profile = temp.make("profile-");
+    writeFileSync(join(profile, "hedge.json"), JSON.stringify({ schema: 1, engine: { repo: "PostHog/hedge", ref: "main", channel: "track" }, sources: [{ name: "posthog", repo: "git@github.com:PostHog/fleet-posthog.git", ref: sha }], packs: ["tools"], plan: "both", settings: {}, workflows: {} }));
+    const saved = { GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND, GIT_SSH_VARIANT: process.env.GIT_SSH_VARIANT };
+    Object.assign(process.env, { GIT_SSH_COMMAND: served.env.GIT_SSH_COMMAND, GIT_SSH_VARIANT: served.env.GIT_SSH_VARIANT });
+    const hedge = async (...args: string[]) => {
+      const lines: string[] = [];
+      const code = await main([...args, "--profile", profile], { home, engineRoot: repoRoot, platform: "linux", env: served.env as Record<string, string>, print: (line) => lines.push(line), run: async () => 0, adapters: () => [filesAdapter] });
+      return { code, output: lines.join("\n") };
+    };
+    try {
+      expect(await hedge("apply")).toMatchObject({ code: 0 });
+      expect(readFileSync(join(home, skill), "utf8")).toContain("Jot it.");
+      expect(JSON.parse(readFileSync(join(home, owners), "utf8")).packs.tools).toEqual({ source: "posthog", trustClass: "team", repoKey: "github:posthog/fleet-posthog", commitSha: sha });
+
+      git(served.work, "checkout", "-q", "--orphan", "rewritten");
+      git(served.work, "commit", "-q", "-m", "rewritten");
+      git(served.work, "push", "-q", "--force", bare, "HEAD:refs/heads/main");
+      const moved = await hedge("apply");
+      expect(moved.output).toContain(`${sha.slice(0, 12)} is not on main of`);
+      expect(existsSync(join(home, skill))).toBe(false);
+    } finally {
+      for (const [name, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
+  });
+});
+
 describe("the step ledger", () => {
   test("runs no undo of a step that names no source it came from, and of one whose source no one approved", async () => {
     const box = await machine();
