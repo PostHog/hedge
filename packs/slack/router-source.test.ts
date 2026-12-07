@@ -8,7 +8,7 @@ import { toBase64Url } from "../../slack-router/wire.ts";
 import { secretStore } from "../../src/runner/context.ts";
 import { tempDirs } from "../../src/testing/git.ts";
 import { listen, type SlackCommandDeps } from "./lib/command.ts";
-import { followRouter, routerLink, type RouterFollow } from "./lib/router-source.ts";
+import { claimSettleMs, followRouter, routerLink, type RouterFollow } from "./lib/router-source.ts";
 import { pairHome, savedKeys } from "./router-testing.ts";
 import { startSlackStub, startThreadGateway, type Message } from "./testing.ts";
 
@@ -759,6 +759,59 @@ describe("the hub's marks through the router", () => {
 
     expect(router.heard.filter((frame) => ["hello", "claim", "ack"].includes(frame.type)).map((frame) => (frame.type === "hello" ? "hello" : `${frame.type} ${frame.id}`))).toEqual(["hello", "claim Ev1", "ack Ev1", "hello", "claim Ev2", "ack Ev2"]);
     expect(launched).toHaveLength(2);
+  });
+
+  test("a claim in flight when the minute finds a new pairing still starts the mark once the router grants it, while the old connection takes no new claim and then closes", async () => {
+    const home = temp.make("home-");
+    const events = { Ev1: reaction("100.1").event, Ev2: reaction("100.2").event };
+    const router = scripted((frame, send) => {
+      if (frame.type === "hello") send({ type: "challenge", nonce: toBase64Url(crypto.getRandomValues(new Uint8Array(32))) });
+      if (frame.type === "proof") [{ type: "ready", claims: true }, ...(router.opened() === 1 ? [{ type: "event", id: "Ev1", team: person.team, event: events.Ev1 }] : [])].forEach(send);
+    });
+    const { router: clockRouter, slack } = await rig([
+      { user: person.user, ts: "100.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [person.user] }] },
+      { user: person.user, ts: "100.2", text: "search is slow", reactions: [{ name: "t3code", users: [person.user] }] },
+    ]);
+    await scriptedPairing(home, router.router);
+    const log = watchedLog();
+    const minutes: Array<() => void> = [];
+    const settling: number[] = [];
+    const { deps, stop, launched } = onDeps(home, clockRouter, slack.base, log, {
+      every: (work, ms) => (ms === 60_000 && minutes.push(work), () => {}),
+      sleep: (ms) => (ms === claimSettleMs ? (settling.push(ms), new Promise<void>(() => {})) : Promise.resolve()),
+    });
+    const running = listen(deps);
+    await router.until(() => router.heard.some((frame) => frame.type === "claim"));
+    await scriptedPairing(home, router.router);
+    minutes[0]!();
+    await log.until((lines) => lines.some((line) => line.includes("the pairing with the shared Slack app changed")));
+    router.sendLast({ type: "event", id: "Ev2", team: person.team, event: events.Ev2 });
+    router.sendLast({ type: "claimed", id: "Ev1", granted: true });
+    await router.until(() => router.opened() === 2 && router.heard.filter((frame) => frame.type === "proof").length === 2);
+    stop.abort();
+    await running;
+
+    expect(router.heard.filter((frame) => frame.type === "claim").map((frame) => frame.id)).toEqual(["Ev1"]);
+    expect([launched.length, settling]).toEqual([1, [claimSettleMs]]);
+  });
+
+  test("a claim in flight does not hold the service when it stops: it ends at once and starts nothing", async () => {
+    const home = temp.make("home-");
+    const router = scripted((frame, send) => {
+      if (frame.type === "hello") send({ type: "challenge", nonce: toBase64Url(crypto.getRandomValues(new Uint8Array(32))) });
+      if (frame.type === "proof") [{ type: "ready", claims: true }, { type: "event", id: "Ev1", team: person.team, event: reaction("100.1").event }].forEach(send);
+    });
+    const { router: clockRouter, slack } = await rig([{ user: person.user, ts: "100.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [person.user] }] }]);
+    await scriptedPairing(home, router.router);
+    const log = watchedLog();
+    const settling: number[] = [];
+    const { deps, stop, launched } = onDeps(home, clockRouter, slack.base, log, { sleep: (ms) => (ms === claimSettleMs ? (settling.push(ms), new Promise<void>(() => {})) : Promise.resolve()) });
+    const running = listen(deps);
+    await router.until(() => router.heard.some((frame) => frame.type === "claim"));
+    stop.abort();
+    await running;
+
+    expect([launched, settling]).toEqual([[], []]);
   });
 
   for (const outcome of ["ignored", "unconfirmed", "denied"] as const) {

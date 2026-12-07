@@ -93,6 +93,7 @@ export function admitTrigger(trigger: Marked & Confirmed, deps: TriggerDeps, thr
   const [freed, admitted] = updateState(deps.statePath, (state) => {
     const stale = state.pending[key];
     const evicted = evictable(stale, key, trigger.mark);
+    if (evicted && stale?.replyToken) dropToken(state, stale.replyToken);
     if (evicted) delete state.pending[key];
     return [evicted ? stale?.claim : undefined, admit(state, trigger, key, now, threadTs)] as const;
   });
@@ -709,16 +710,29 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 const recordsIn = (value: unknown): Record<string, Record<string, unknown>> => (isRecord(value) ? Object.fromEntries(Object.entries(value).filter((entry): entry is [string, Record<string, unknown>] => isRecord(entry[1]))) : {});
 const numbersIn = (value: unknown): Record<string, number> => (isRecord(value) ? Object.fromEntries(Object.entries(value).filter((entry): entry is [string, number] => typeof entry[1] === "number")) : {});
 
+export class UnsafeTriggerState extends Error {
+  constructor(path: string, why: string) {
+    super(`the Slack trigger's saved state at ${path} ${why}, so Hedge leaves it as it is and starts nothing from Slack marks until you move it away`);
+  }
+}
+
+const openFailure = (error: unknown) => {
+  const code = (error as NodeJS.ErrnoException).code;
+  if (code === "ELOOP") return "is a link";
+  return `cannot be opened${typeof code === "string" && /^E[A-Z]{2,15}$/.test(code) ? ` (${code})` : ""}`;
+};
+
 function savedState(path: string): { state: Record<string, unknown>; unreadable?: Buffer } {
   let fd: number;
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  } catch {
-    return { state: {} };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { state: {} };
+    throw new UnsafeTriggerState(path, openFailure(error));
   }
   let bytes: Buffer;
   try {
-    if (!fstatSync(fd).isFile()) return { state: {} };
+    if (!fstatSync(fd).isFile()) throw new UnsafeTriggerState(path, "is not a regular file");
     bytes = readFileSync(fd);
   } finally {
     closeSync(fd);

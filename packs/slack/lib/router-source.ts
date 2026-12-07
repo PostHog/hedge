@@ -14,12 +14,14 @@ export type RouterFollow = {
   every: (work: () => void, ms: number) => () => void;
   sleep: (ms: number) => Promise<void>;
   stop: AbortSignal;
+  halt?: AbortSignal;
 };
 export type RouterEnd = "stopped" | "refused" | "re-pair" | "superseded" | "no-claims";
 export type RouterWrite = (eventId: string, write: WriteAction) => Promise<Written | undefined>;
 export type RouterLink = ReturnType<typeof routerLink>;
 
 export const writeWaitMs = 18_000;
+export const claimSettleMs = 5_000;
 const unknownOutcome: Written = { ok: false, code: "unavailable", unknown: true };
 const notConnected: Written = { ok: false, code: "unavailable", message: "the hub is not connected to the router" };
 const writeErrors: WriteErrorCode[] = ["denied", "not_in_channel", "rate_limited", "invalid", "unavailable"];
@@ -117,24 +119,26 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
   let waitingBytes = 0;
   let queue = Promise.resolve();
   let claiming: { id: string; answer: (granted: boolean) => void; refuse: (error: Error) => void } | undefined;
+  let fenced = false;
   const answerClaim = (granted: boolean | Error) => {
     const held = claiming;
     claiming = undefined;
     if (granted instanceof Error) held?.refuse(granted);
     else held?.answer(granted);
+    if (fenced) end();
   };
   ended.signal.addEventListener("abort", () => answerClaim(false));
   const claim = (id: string) => () =>
     new Promise<boolean>((resolve, reject) => {
-      if (ended.signal.aborted || claiming) return resolve(false);
+      if (ended.signal.aborted || claiming || fenced) return resolve(false);
       claiming = { id, answer: resolve, refuse: reject };
       send({ type: "claim", id });
     });
   const send = (frame: HubToRouter) => socket.readyState === WebSocket.OPEN && socket.send(JSON.stringify(frame));
-  const end = () => {
+  function end() {
     ended.abort();
     socket.close();
-  };
+  }
   const drop = (why: string) => {
     if (!ended.signal.aborted) log(`shared Slack app: ${why}; connecting again`);
     end();
@@ -180,8 +184,10 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
     if (deps.link?.opened((frame) => socket.readyState === WebSocket.OPEN && (socket.send(frame), true), writes)) log("shared Slack app: the router is too old to send Hedge's feedback, so this hub takes its marks without :eyes: or replies until the router is updated");
   };
   const stopped = () => {
-    ended.abort();
-    socket.close();
+    fenced = true;
+    if (!claiming || deps.halt?.aborted) return end();
+    deps.halt?.addEventListener("abort", end, { once: true });
+    void deps.sleep(claimSettleMs).then(end);
   };
   deps.stop.addEventListener("abort", stopped);
   socket.addEventListener("ping" as keyof WebSocketEventMap, () => void (heard = now()));
@@ -222,6 +228,7 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
       deps.link?.closed();
       session.healthy = readyAt !== undefined && now() - readyAt >= healthyAfterMs;
       deps.stop.removeEventListener("abort", stopped);
+      deps.halt?.removeEventListener("abort", end);
       if (!ended.signal.aborted && session.ready) log("shared Slack app: the router closed the connection; connecting again");
       ended.abort();
       closed = true;

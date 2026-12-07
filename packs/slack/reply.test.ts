@@ -14,7 +14,7 @@ import { slackReply, type ReplyCommandDeps } from "./lib/reply-command.ts";
 import { ReplySocketRefused, serveReplies, type ReplyServer } from "./lib/reply-socket.ts";
 import { markSource } from "./lib/shared.ts";
 import { slackApi } from "./lib/slack.ts";
-import type { Started } from "./lib/trigger.ts";
+import { admitTrigger, type Started, type TriggerDeps } from "./lib/trigger.ts";
 import { pairHome } from "./router-testing.ts";
 import { startSlackStub } from "./testing.ts";
 
@@ -181,6 +181,23 @@ describe("a reply token for a T3 thread", () => {
 
     expect(await unstarted.replyWith(tokenIn(unstarted.seen[0]!.prompt))).toEqual(denied);
     expect(await reached.replyWith(tokenIn(reached.seen[0]!.prompt))).toEqual({ ok: true });
+  });
+
+  test("a refused node launch of another Slack person that a new mark takes over drops its reply token at once", () => {
+    const statePath = join(temp.make("state-"), "slack-trigger.json");
+    const former = { team, user: "U0FORMER" };
+    const token = "f".repeat(64);
+    const kept = "e".repeat(64);
+    const mark = (user: string) => ({ team, user, at: "1700000090.1", marker: "reaction" as const, emoji: "t3code" });
+    writeState(statePath, {
+      pending: { "C1:300.1:reaction": { trigger: { kind: "reaction", channel: "C1", ts: "300.1", mark: mark(former.user) }, since: start, commandId: "c1", refused: true, claim: { box: "node-1" }, replyToken: token } },
+      replyTokens: { [token]: { eventId: "Ev1", ...former, expiresAt: start + 60_000 }, [kept]: { eventId: "Ev0", ...former, expiresAt: start + 60_000 } },
+    });
+    const deps = { statePath, now: () => start, launch: Object.assign(async () => ({ failed: "never" }), { release: async () => {} }) } as unknown as TriggerDeps;
+
+    const { admitted } = admitTrigger({ kind: "reaction", channel: "C1", ts: "300.1", seen: "seen", revision: "1", mark: mark(ownerId) }, deps);
+
+    expect([admitted, Object.keys(JSON.parse(readFileSync(statePath, "utf8")).replyTokens)]).toEqual([true, [kept]]);
   });
 
   test("each minute drops tokens past their expiry and tokens of another Slack person from the state file", async () => {
