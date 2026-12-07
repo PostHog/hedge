@@ -235,6 +235,41 @@ describe("finding documents", () => {
     expect((await hedgeContext(machine, ["topics"])).out).toContain("transactional-email: 3 documents, hub missing");
   });
 
+  test("topics and catalog read and write a worktree of main given by --root, and leave a checkout on another branch as it is", async () => {
+    const email = (day: string) => `---\ntopics: [transactional-email]\ndate: 2026-11-${day}\n---\n# Email ${day}\n`;
+    const machine = await library(docs);
+    await hedgeContext(machine, ["sync"]);
+    await spawnGit(machine.checkout, "checkout", "-q", "-b", "someone-elses-work");
+    writeFileSync(join(machine.checkout, "draft.md"), "# Their draft\n");
+    await pushToLibrary(machine, { "notes/email-a-2026-11-01.md": email("01"), "notes/email-b-2026-11-03.md": email("03") });
+    await spawnGit(machine.checkout, "fetch", "-q", "origin", "main");
+    const tend = join(machine.root, "tend");
+    await spawnGit(machine.checkout, "worktree", "add", "-q", "--detach", tend, "origin/main");
+
+    expect((await hedgeContext(machine, ["topics"])).out).not.toContain("transactional-email");
+    const topics = await hedgeContext(machine, ["topics", "--root", tend]);
+    expect(topics.code).toBe(0);
+    expect(topics.out).toContain("transactional-email: 3 documents, hub missing");
+    expect((await hedgeContext(machine, ["catalog", "--root", tend])).out).toBe(`Wrote ${join(tend, "CATALOG.md")}.`);
+    expect(readFileSync(join(tend, "CATALOG.md"), "utf8")).toContain("(notes/email-b-2026-11-03.md)");
+    expect((await hedgeContext(machine, ["search", "email", "--root", tend])).out).toContain(join(tend, "notes/email-b-2026-11-03.md"));
+    expect((await hedgeContext(machine, ["related", "--root", tend, "transactional email load testing"])).out).toContain(join(tend, "notes/sprint-planning-2026-11-11.md"));
+
+    expect(existsSync(join(machine.checkout, "CATALOG.md"))).toBe(false);
+    expect(await spawnGit(machine.checkout, "rev-parse", "--abbrev-ref", "HEAD")).toBe("someone-elses-work");
+    expect(await spawnGit(machine.checkout, "status", "--porcelain")).toBe("?? draft.md");
+  });
+
+  test("--root refuses a folder that does not exist and a command that writes to the shared checkout", async () => {
+    const machine = await library(docs);
+    await hedgeContext(machine, ["sync"]);
+    const missing = join(machine.root, "missing");
+    const refused = await hedgeContext(machine, ["topics", "--root", missing]);
+    expect(refused).toEqual({ code: 2, out: `${missing} is not a folder.` });
+    expect((await hedgeContext(machine, ["sync", "--root", machine.root])).code).toBe(2);
+    expect((await hedgeContext(machine, ["topics", "--root"])).code).toBe(2);
+  });
+
   test("search and catalog leave out the memory and packs folders at the library's root, but not a folder deeper down with the same name", async () => {
     const machine = await library({
       "memory/quokka-feedback.md": "---\nname: quokka-feedback\ntype: feedback\n---\n\nQuokka rule.\n",
