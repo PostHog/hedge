@@ -12,6 +12,8 @@ export type Checker = Ask<Verdict>;
 export type AuditIo = { home: string; env: Env; now(): number; limit: number; git(args: string[]): Promise<Result>; checker: Checker; say(line: string): void };
 type PendingNote = { path: string; since: string; last: string; syncedAt: string; waitingSince: string };
 type AuditState = { audited?: string; pending?: PendingNote[] };
+type SyncWindow = { from: number; to: number };
+type AddingSync = { commit: string; machine: string; at: number };
 type Checked = { memory: string; session?: string; verdict: Omit<Verdict, "verdict"> & { verdict: Verdict["verdict"] | "no session" } };
 
 const day = 86_400_000;
@@ -57,10 +59,19 @@ function sessionOf(digests: Digest[], session: string): Digest | undefined {
   return found;
 }
 
-function writerOf(digests: Digest[], note: PendingNote, origin: string | undefined): Digest | undefined {
-  const before = digests.filter((item) => item.memoryWrites.includes(note.path) && Date.parse(item.startedAt) <= Date.parse(note.syncedAt));
-  const latest = before.sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt)).at(-1);
-  return latest ? sessionOf(digests, latest.session) : origin ? sessionOf(digests, origin) : undefined;
+function ranDuring(digests: Digest[], session: string, windows: SyncWindow[]) {
+  const own = digests.filter((item) => item.session === session);
+  const started = Math.min(...own.map((item) => Date.parse(item.startedAt)));
+  const ended = Math.max(...own.map((item) => Date.parse(item.endedAt)));
+  return windows.some((window) => started <= window.to && ended >= window.from);
+}
+
+function writerOf(digests: Digest[], path: string, windows: SyncWindow[], origin: string | undefined): Digest | undefined {
+  const ran = (session: string) => ranDuring(digests, session, windows);
+  const latest = digests.filter((item) => item.memoryWrites.includes(path) && ran(item.session))
+    .sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt)).at(-1);
+  const session = latest?.session ?? (origin && ran(origin) ? origin : undefined);
+  return session ? sessionOf(digests, session) : undefined;
 }
 
 const isNote = (path: string) => path.endsWith(".md") && !isIndex(path) && !path.split("/").some((part) => part.startsWith("."));
@@ -119,17 +130,34 @@ function waiting(carried: PendingNote[], fresh: PendingNote[], present: Set<stri
 }
 
 async function linesAdded(git: (...args: string[]) => Promise<Result>, note: PendingNote, text: string) {
-  const log = await read(git, "log", "--format=%x1e%s", "-p", "-U0", "--no-renames", "--relative", note.since ? `${note.since}..${note.last}` : note.last, "--", note.path);
+  const log = await read(git, "log", "--format=%x1e%H%x1f%aI%x1f%s", "-p", "-U0", "--no-renames", "--relative", note.since ? `${note.since}..${note.last}` : note.last, "--", note.path);
+  const standing = new Set(text.split("\n").filter((line) => line.trim()));
   const added = new Set<string>();
-  for (const entry of log.split("\x1e").slice(1).filter((item) => item.startsWith("memory: "))) {
+  const syncs: AddingSync[] = [];
+  for (const entry of log.split("\x1e").slice(1)) {
+    const [header = "", ...body] = entry.split("\n");
+    const [commit = "", at = "", subject = ""] = header.split("\x1f");
+    if (!subject.startsWith("memory: ")) continue;
     let inHunk = false;
-    for (const line of entry.split("\n")) {
+    let kept = false;
+    for (const line of body) {
       if (line.startsWith("diff --git ")) inHunk = false;
       else if (line.startsWith("@@ ")) inHunk = true;
-      else if (inHunk && line.startsWith("+")) added.add(line.slice(1));
+      else if (inHunk && line.startsWith("+")) {
+        added.add(line.slice(1));
+        kept ||= standing.has(line.slice(1));
+      }
     }
+    if (kept) syncs.push({ commit, machine: subject.slice("memory: ".length).replace(/ kept a sync conflict$/, ""), at: Date.parse(at) });
   }
-  return text.split("\n").filter((line) => line.trim() && added.has(line)).join("\n");
+  return { lines: text.split("\n").filter((line) => line.trim() && added.has(line)).join("\n"), syncs };
+}
+
+const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+async function syncWindow(git: (...args: string[]) => Promise<Result>, sync: AddingSync): Promise<SyncWindow> {
+  const previous = await read(git, "log", "-1", "--skip=1", "--format=%aI", "-E", `--grep=^memory: ${escapeRegex(sync.machine)}( kept a sync conflict)?$`, sync.commit);
+  return { from: previous.trim() ? Date.parse(previous.trim()) : -Infinity, to: sync.at };
 }
 
 function question(memory: string, lines: string, text: string, writer: Digest) {
@@ -211,16 +239,17 @@ export async function audit(run: string, io: AuditIo): Promise<string> {
       const memory = note.path;
       try {
         const text = await read(git, "show", `${note.last}:./${memory}`);
-        const lines = await linesAdded(git, note, text);
+        const { lines, syncs } = await linesAdded(git, note, text);
         if (!lines) {
           empty++;
           done.add(memory);
           continue;
         }
-        const writer = writerOf(digests, note, frontmatterField(text, "originSessionId"));
+        const windows = await Promise.all(syncs.map((sync) => syncWindow(git, sync)));
+        const writer = writerOf(digests, memory, windows, frontmatterField(text, "originSessionId"));
         const verdict: Checked["verdict"] = writer
           ? redactValue(await io.checker(question(memory, lines, text, writer), run)) as Verdict
-          : { verdict: "no session", reason: "No digest of the writing session is on the hub: a Mac session, or one older than the runs.", evidence: "", correction: "" };
+          : { verdict: "no session", reason: "No digest on the hub is of a session that ran when the sync added these lines: a Mac session, one older than the runs, or one whose digest missed the write.", evidence: "", correction: "" };
         const session = writer && `${writer.machine} ${writer.provider} ${writer.session}`;
         writeFileSync(join(run, "audit", `${memory.replaceAll("/", "__")}.json`), JSON.stringify({ memory, session, verdict }), { mode: 0o600 });
         results.push({ memory, session, verdict });

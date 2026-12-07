@@ -27,7 +27,7 @@ function commitAt(dir: string, at: string, message: string, files: Record<string
 function digest(fields: Partial<Digest>): Digest {
   return {
     machine: "devbox-1", provider: "claude", session: "s-1", cwd: "/home/me/dev/app", repo: "app", model: "m", startedAt: "2026-11-04T10:00:00Z",
-    endedAt: "2026-11-04T11:00:00Z", toolCalls: 1, skills: [], memoryReads: [], memoryWrites: [], tokens: 10,
+    endedAt: "2026-11-05T03:00:00Z", toolCalls: 1, skills: [], memoryReads: [], memoryWrites: [], tokens: 10,
     entries: [{ at: "2026-11-04T10:00:00Z", role: "user", text: "Note the trap." }],
     ...fields,
   };
@@ -119,7 +119,7 @@ test("audit checks each note that the sync changed since the last audit against 
     "",
     "## no session (1)",
     "",
-    "- `projects/app/lone.md`: No digest of the writing session is on the hub: a Mac session, or one older than the runs.",
+    "- `projects/app/lone.md`: No digest on the hub is of a session that ran when the sync added these lines: a Mac session, one older than the runs, or one whose digest missed the write.",
     "",
     "## confirmed (1)",
     "",
@@ -263,6 +263,32 @@ test("audit asks about the last session that wrote the note before its sync comm
   expect(text).toContain("  Session: devbox-2 claude s-2");
   expect(text).toContain("  Session: devbox-3 claude s-4");
   expect(asked.join("\n")).not.toContain("Too late to write it.");
+});
+
+test("audit takes the writer only from a session that ran between the machine's sync before and the sync that added the lines", async () => {
+  const { home, run } = await hubWithSyncedNotes();
+  const writer = join(home, "writer");
+  const state = join(home, ".local/state/hedge/dream");
+  writeHome(state, {
+    "2026-11-04/digests/s-old.json": JSON.stringify(digest({ machine: "devbox-3", session: "s-old", startedAt: "2026-11-04T13:00:00Z", endedAt: "2026-11-04T13:30:00Z", memoryWrites: ["tech/late.md", "tech/stale.md"], entries: [{ at: "2026-11-04T13:00:00Z", role: "user", text: "An older task." }] })),
+    "2026-11-05/digests/s-now.json": JSON.stringify(digest({ machine: "devbox-3", session: "s-now", startedAt: "2026-11-04T15:00:00Z", endedAt: "2026-11-04T15:30:00Z", entries: [{ at: "2026-11-04T15:00:00Z", role: "user", text: "Note the late trap." }] })),
+  });
+  commitAt(writer, "2026-11-04T14:00:00Z", "memory: devbox-3", { "README.md": "# Notes, from devbox-3\n" });
+  commitAt(writer, "2026-11-04T15:40:00Z", "memory: devbox-30", { "README.md": "# Notes, from devbox-30\n" });
+  commitAt(writer, "2026-11-04T16:00:00Z", "memory: devbox-3", {
+    "memory/tech/late.md": note("late", { originSessionId: "s-now" }, "The late trap."),
+    "memory/tech/stale.md": note("stale", { originSessionId: "s-old" }, "A stale origin."),
+  });
+  const { asked, check } = checker();
+
+  expect(await dreamCommand(["audit"], quietIo(home, { git: realGit, checker: () => check }).io)).toBe(0);
+
+  expect(asked.find((input) => input.startsWith("Memory: tech/late.md\n"))).toContain("[user] Note the late trap.");
+  expect(named(asked)).not.toContain("tech/stale.md");
+  expect(asked.join("\n")).not.toContain("An older task.");
+  const saved = (memory: string) => JSON.parse(readFileSync(join(run, "audit", `${memory.replaceAll("/", "__")}.json`), "utf8"));
+  expect(saved("tech/late.md").session).toBe("devbox-3 claude s-now");
+  expect(saved("tech/stale.md")).toEqual({ memory: "tech/stale.md", verdict: expect.objectContaining({ verdict: "no session" }) });
 });
 
 test("audit finds a note whose name Git would quote", async () => {
