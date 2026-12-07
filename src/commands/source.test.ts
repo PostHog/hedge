@@ -59,7 +59,12 @@ type Run = { interactive?: boolean; terminal?: Terminal; stdin?: string; capture
 
 async function machine(verdict: Verdict = "safe", files: Record<string, string> = toolsPack, profileExtra: Record<string, unknown> = {}) {
   const items: TurnItem[] = [];
-  const t3 = await startT3Stub({ shell: { projects: [], threads: [{ id: thread, title: "Add a pack", projectId: "project", status: "idle" }] }, turnItems: { [thread]: items }, resolutions: [] });
+  const cardReads: Array<() => void> = [];
+  const turnItems = { get [thread]() {
+    for (const read of cardReads.splice(0)) read();
+    return items;
+  } };
+  const t3 = await startT3Stub({ shell: { projects: [], threads: [{ id: thread, title: "Add a pack", projectId: "project", status: "idle" }] }, turnItems, resolutions: [] });
   stubs.push(t3);
   const served = serveSource(temp.make("served-"), files);
   const claude = fakeClaude(verdict);
@@ -79,7 +84,8 @@ async function machine(verdict: Verdict = "safe", files: Record<string, string> 
     items.push(answered);
     t3.resolve({ thread, request: answered.item.requestId!, command: person, answers: answered.item.questionAnswer!.answers, resolvedAt: answered.item.completedAt! });
   };
-  return { home: t3.home, served, claude, profile, hedge, answer, sha: () => git(served.work, "rev-parse", "HEAD"), ledger: () => readLedger(t3.home) };
+  const whileCardIsRead = (change: () => void) => void cardReads.push(change);
+  return { home: t3.home, served, claude, profile, hedge, answer, whileCardIsRead, sha: () => git(served.work, "rev-parse", "HEAD"), ledger: () => readLedger(t3.home) };
 }
 
 function card(question: string, choice: string, id: string): TurnItem {
@@ -560,6 +566,15 @@ describe("hedge source checks before it pins", () => {
     expect(box.profile.sources().map((source) => source.name)).toEqual(["kit"]);
   });
 
+  test.each(["someone:not-a-real-token#x@example.invalid:team/tools.git", "someone:not-a-real-token?x@example.invalid:team/tools.git"])("a name clash never shows the credentials of a user@host:path address before a # or ?: %s", async (secret) => {
+    const box = await machine("safe", toolsPack, { sources: [{ name: "team", repo: secret, ref: "a".repeat(40) }] });
+    box.answer(questionOf((await box.hedge(["inspect", box.served.url])).output));
+    const clash = await box.hedge(["approve", box.served.url, "--ref", box.sha(), "--name", "team", "--thread", thread]);
+    expect(clash.code).toBe(1);
+    expect(clash.output).toContain("your source team is <redacted-url>");
+    expect(clash.output).not.toContain("not-a-real-token");
+  });
+
   test.each([
     ["https://user:not-a-real-token@example.invalid/team/tools.git", "not-a-real-token"],
     ["https://user:not-a@real-token@example.invalid/team/tools.git", "real-token"],
@@ -666,6 +681,14 @@ async function otherCheckout(box: Box) {
   return other;
 }
 
+function editNow(dir: string, change: (file: Record<string, unknown>) => void) {
+  const file = JSON.parse(readFileSync(join(dir, "hedge.json"), "utf8")) as Record<string, unknown>;
+  change(file);
+  writeFileSync(join(dir, "hedge.json"), JSON.stringify(file, null, 2));
+  git(dir, "commit", "-q", "-am", "edit");
+  git(dir, "push", "-q", "origin", "main");
+}
+
 describe("hedge source reads the shared profile before it writes a ledger", () => {
   test("remove --revoke-only takes the hub that another checkout added, and writes the revoke to the hub's ledger", async () => {
     const box = await machine();
@@ -699,6 +722,46 @@ describe("hedge source reads the shared profile before it writes a ledger", () =
     expect(refused.output).toContain(`your profile now pins ${moved}`);
     expect(box.ledger().filter((row) => row.type === "approve").map((row) => row.commitSha)).toEqual([first]);
     expect(box.profile.sources()).toEqual([{ name: "tools", repo: box.served.url, ref: moved }]);
+  });
+
+  test("approve approves nothing when another checkout moves the pin while Hedge reads the card", async () => {
+    const box = await machine("caution");
+    const first = await approved(box);
+    const second = pushCommit(box.served, { "packs/tools/skills/jot/notes.md": "two\n" });
+    box.answer(questionOf((await box.hedge(["update", "tools", "--ref", second])).output));
+    const moved = "c".repeat(40);
+    const other = await otherCheckout(box);
+    box.whileCardIsRead(() => editNow(other, (file) => {
+      file.sources = [{ name: "tools", repo: box.served.url, ref: moved }];
+    }));
+    const refused = await box.hedge(["approve", box.served.url, "--ref", second, "--name", "tools", "--thread", thread]);
+    expect(refused.code).toBe(1);
+    expect(refused.output).toContain("hedge source: Hedge approved nothing: ");
+    expect(refused.output).toContain(`your profile now pins ${moved}`);
+    expect(box.ledger().filter((row) => row.type === "approve").map((row) => row.commitSha)).toEqual([first]);
+  });
+
+  test("approve writes to the hub and names the packs of the profile that another checkout changed while Hedge reads the card", async () => {
+    const box = await machine();
+    const sha = box.sha();
+    box.answer(questionOf((await box.hedge(["inspect", box.served.url])).output));
+    const hubHome = temp.make("hub-");
+    const asked: string[] = [];
+    const capture: CommandRunner = async (argv, options = {}) => {
+      asked.push(argv.join(" "));
+      return answerHubLedgerCall(hubHome, argv.at(-1)!.includes("--ledger-append") ? "append" : "read", options.input ?? "");
+    };
+    const other = await otherCheckout(box);
+    box.whileCardIsRead(() => editNow(other, (file) => {
+      file.hub = "hub.example";
+      file.packs = ["tools"];
+    }));
+    const approve = await box.hedge(["approve", box.served.url, "--ref", sha, "--name", "tools", "--thread", thread], { capture });
+    expect(approve.code).toBe(0);
+    expect(asked.some((argv) => argv.includes("hub.example") && argv.includes("--ledger-append"))).toBe(true);
+    expect(readLedger(hubHome)).toEqual([expect.objectContaining({ type: "approve", repoKey, commitSha: sha })]);
+    expect(box.ledger()).toEqual([]);
+    expect(approve.output).not.toContain("Turn on its pack");
   });
 });
 
@@ -754,6 +817,23 @@ describe("hedge source approve checks the profile it would pin", () => {
   });
 });
 
+describe("hedge source approve keeps the packs the profile turns on", () => {
+  test("refuses a commit whose pack needs a pack the profile does not turn on, writes no approval, and keeps the pin", async () => {
+    const box = await machine();
+    const first = await approved(box);
+    await editProfile(box.profile.dir, (file) => {
+      file.packs = ["tools"];
+    });
+    const second = pushCommit(box.served, { "packs/tools/pack.json": JSON.stringify({ schema: 1, name: "tools", summary: "Tools for the team.", skills: ["skills/jot"], requires: ["missing"] }) });
+    box.answer(questionOf((await box.hedge(["update", "tools"])).output));
+    const refused = await box.hedge(["approve", box.served.url, "--ref", second, "--name", "tools", "--thread", thread]);
+    expect(refused.code).toBe(1);
+    expect(refused.output).toContain("the pack tools would not be available: requires missing");
+    expect(box.ledger().map((row) => row.commitSha)).toEqual([first]);
+    expect(box.profile.sources()).toEqual([{ name: "tools", repo: box.served.url, ref: first }]);
+  });
+});
+
 describe("hedge source inspect --json", () => {
   test("keeps the reason an audit did not complete inside an untrusted block", async () => {
     const box = await machine();
@@ -789,6 +869,53 @@ describe("hedge source remove while a source does not load", () => {
     expect(unread.output).toContain("hedge source remove tools --revoke-only");
     expect(box.ledger().filter((row) => row.type === "revoke" && row.repoKey === repoKey)).toEqual([]);
     expect(box.profile.sources().map((source) => source.name)).toEqual(["tools", "kit"]);
+  });
+
+  test("removes a source while a revoked pack without a skills list is on", async () => {
+    const box = await machine();
+    await approved(box);
+    await approveAnother(box, "kit", { "packs/kit/pack.json": JSON.stringify({ schema: 1, name: "kit", summary: "A kit." }) });
+    await editProfile(box.profile.dir, (file) => {
+      file.packs = ["kit"];
+    });
+    expect((await box.hedge(["remove", "kit", "--revoke-only"])).code).toBe(0);
+    const removed = await box.hedge(["remove", "tools"]);
+    expect(removed.output).not.toContain("cannot read which skills");
+    expect(removed.code).toBe(0);
+    expect(box.profile.sources().map((source) => source.name)).toEqual(["kit"]);
+  });
+
+  test("refuses while a skill of a revoked pack names one of its skills in metadata.requires", async () => {
+    const box = await machine("safe", notesSkill);
+    await approved(box);
+    await approveAnother(box, "kit", {
+      "packs/kit/pack.json": JSON.stringify({ schema: 1, name: "kit", summary: "A kit.", skills: ["skills/helper"] }),
+      "packs/kit/skills/helper/SKILL.md": "---\nname: helper\ndescription: Helps.\nmetadata:\n  requires: notes\n---\nHelp.\n",
+    });
+    await editProfile(box.profile.dir, (file) => {
+      file.packs = ["kit"];
+    });
+    expect((await box.hedge(["remove", "kit", "--revoke-only"])).code).toBe(0);
+    const refused = await box.hedge(["remove", "tools"]);
+    expect(refused.code).toBe(1);
+    expect(refused.output).toContain("Turn off the pack kit, whose skills name its skill notes in metadata.requires: hedge packs --remove kit");
+    expect(box.profile.sources().map((source) => source.name)).toEqual(["tools", "kit"]);
+  });
+
+  test("matches a skill folder to metadata.requires without regard to case", async () => {
+    const box = await machine("safe", { "skills/Notes/SKILL.md": "---\nname: notes\ndescription: Keep notes.\n---\nNotes.\n" });
+    await approved(box);
+    await approveAnother(box, "kit", {
+      "packs/kit/pack.json": JSON.stringify({ schema: 1, name: "kit", summary: "A kit.", skills: ["skills/helper"] }),
+      "packs/kit/skills/helper/SKILL.md": "---\nname: helper\ndescription: Helps.\nmetadata:\n  requires: notes\n---\nHelp.\n",
+    });
+    await editProfile(box.profile.dir, (file) => {
+      file.packs = ["kit"];
+    });
+    expect((await box.hedge(["remove", "tools", "--revoke-only"])).code).toBe(0);
+    const refused = await box.hedge(["remove", "tools"]);
+    expect(refused.code).toBe(1);
+    expect(refused.output).toContain("Turn off the pack kit, whose skills name its skill Notes in metadata.requires: hedge packs --remove kit");
   });
 
   test("refuses while a skill names one of its skills in metadata.requires after a revoke, also without its copy", async () => {

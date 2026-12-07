@@ -400,21 +400,22 @@ async function source(args: string[], options: CliOptions) {
   const io: SourceIo = { home: options.home, print: options.print, fail: options.fail ?? options.print, out: options.out ?? writeStdout, stdin: options.stdin ?? (() => Bun.stdin.stream()), isHub };
   return sourceCommand(args, io, async (pull) => {
     const { profileDir, profileSource, machine, loaded: profile } = await machineProfile(options, undefined, { inherit: true, pull });
-    const hub = profile.hub && !isTheHub(profile, machine) ? profile.hub : undefined;
+    const hubOf = (loaded: typeof profile) => (loaded.hub && !isTheHub(loaded, machine) ? { hub: { host: loaded.hub, ...(options.capture ? { run: options.capture } : {}) } } : {});
     const reload = async () => {
       await pullProfile(profileDir);
-      return loadProfile(profileDir);
+      const next = await loadProfile(profileDir);
+      return { profile: next, ...hubOf(next) };
     };
     const resolvesWith = async (candidate: SourceRef, origin: { repoKey: string; dir: string }) => {
       const current = await loadProfile(profileDir);
-      const attempt = async (refs: SourceRef[], swap?: AvailableSource) => {
+      const attempt = async (refs: SourceRef[], swap?: AvailableSource): Promise<{ error: string } | { down: Map<string, string> }> => {
         const next = { ...current, sources: refs };
         const { sources } = await planSources(options, next, machine, profileSource, { fetch: false });
         try {
-          resolve(next, machine, sources.map((source) => (swap && source.ref.name === swap.ref.name ? swap : source)));
-          return undefined;
+          const resolved = resolve(next, machine, sources.map((source) => (swap && source.ref.name === swap.ref.name ? swap : source)));
+          return { down: new Map(resolved.packs.filter((pack) => !pack.available).map((pack) => [pack.name, pack.reason ?? "not available"])) };
         } catch (error) {
-          return error instanceof Error ? error.message : String(error);
+          return { error: error instanceof Error ? error.message : String(error) };
         }
       };
       const before = await attempt(current.sources);
@@ -426,7 +427,10 @@ async function source(args: string[], options: CliOptions) {
         return error instanceof Error ? error.message : String(error);
       }
       const after = await attempt(refs, { ref: candidate, dir: origin.dir, packs, origin: { trustClass: "third-party", repoKey: origin.repoKey, commitSha: candidate.ref } });
-      return after !== undefined && after !== before ? after : undefined;
+      if ("error" in after) return "error" in before && before.error === after.error ? undefined : after.error;
+      if ("error" in before) return undefined;
+      const lost = [...after.down].filter(([name]) => !before.down.has(name));
+      return lost.length ? lost.map(([name, reason]) => `the pack ${name} would not be available: ${reason}`).join("\n") : undefined;
     };
     const plan = async () => (await loadPlan(options, undefined, { fetch: false, inherit: true })).plan;
     const fetched = async () => (await planSources(options, profile, machine, profileSource, { fetch: false })).sources;
@@ -439,7 +443,7 @@ async function source(args: string[], options: CliOptions) {
     return {
       ...io, plan, packSkills, loadedSources, reload, resolvesWith, profileDir, profile, exempt: exemptSources(profileSource), env: { ...Bun.env, ...options.env, HOME: options.home },
       ...(claudeSecurityRow ? { claudeSecurityRow: { provider: "claude" as const, model: claudeSecurityRow.model, effort: claudeSecurityRow.effort } } : {}),
-      ...(hub ? { hub: { host: hub, ...(options.capture ? { run: options.capture } : {}) } } : {}),
+      ...hubOf(profile),
       terminal: options.terminal ?? ttyTerminal(), interactive: options.interactive ?? Boolean(process.stdin.isTTY && process.stdout.isTTY),
       now: options.now ?? (() => new Date()), tempRoot: join(tmpdir(), `hedge-sources-${process.getuid?.() ?? "user"}`),
     };

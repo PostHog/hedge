@@ -1,6 +1,6 @@
 import { isUtf8 } from "node:buffer";
 import { readdir, readFile, rm } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { isAbsolute, join, normalize, relative, resolve } from "node:path";
 import { checkParents } from "../files/install.ts";
 import { answeredCap, t3StatePath, t3UserData, verifyAnsweredCard, withT3Session } from "../integrations/t3/index.ts";
 import { profileFile } from "../legacy.ts";
@@ -13,7 +13,7 @@ import { trustClassOf, type ExemptSources } from "../pack/source-gate.ts";
 import {
   approvalQuestion, approveOption, auditRequest, cancelOption, longestQuestion, readInspection, saveInspection, skillFolders, treeDigest, type Inspected, type Inspection,
 } from "../pack/source-inspection.ts";
-import { inspectStaticSource, isFullCommitSha, readNoFollow, repoHash, validateRemoteRepo, validateSourceDirectory, type CapabilityCard, type SourceFile } from "../pack/source-policy.ts";
+import { inspectStaticSource, isFullCommitSha, readNoFollow, repoHash, requiredSkillNames, validateRemoteRepo, validateSourceDirectory, type CapabilityCard, type SourceFile } from "../pack/source-policy.ts";
 import { diffSourceFiles, materializeVerifiedSource, quarantinedFetch, verifiedManifestPath, verifiedSourceDir, verifyMaterializedSource } from "../pack/source-stage.ts";
 import { sourceCache } from "../pack/sources.ts";
 import type { Plan, ProfileFile, SourceRef } from "../pack/types.ts";
@@ -26,7 +26,7 @@ export type SourceIo = { print(line: string): void; fail(line: string): void; ou
 export type LoadedSource = { name: string; dir?: string; packs?: string[] };
 export type SourceContext = SourceIo & {
   profileDir: string; profile: ProfileFile; plan(): Promise<Plan>; packSkills(): Promise<Array<{ pack: string; skill: string }>>; loadedSources(): Promise<LoadedSource[]>;
-  reload(): Promise<ProfileFile>; resolvesWith(candidate: SourceRef, origin: { repoKey: string; dir: string }): Promise<string | undefined>;
+  reload(): Promise<{ profile: ProfileFile; hub?: HubLedgerOptions }>; resolvesWith(candidate: SourceRef, origin: { repoKey: string; dir: string }): Promise<string | undefined>;
   exempt: ExemptSources; hub?: HubLedgerOptions; env: Record<string, string | undefined>; claudeSecurityRow?: { provider: "claude"; model: string; effort: string };
   terminal: Terminal; interactive: boolean; now(): Date; tempRoot: string;
 };
@@ -160,9 +160,8 @@ const hidesUser = (scheme: string, user: string) => /^https?:\/\/$/i.test(scheme
 function withoutCredentials(repo: string): string {
   const url = urlScheme.exec(repo);
   if (!url) {
-    const path = repo.replace(/[?#].*$/s, "");
-    const at = path.lastIndexOf("@");
-    return at >= 0 && path.slice(0, at).includes(":") ? redactedAddress : path;
+    const at = repo.lastIndexOf("@");
+    return at >= 0 && repo.slice(0, at).includes(":") ? redactedAddress : repo.replace(/[?#].*$/s, "");
   }
   const [, scheme, rest] = url as unknown as [string, string, string];
   const end = rest.search(/[/?#]/);
@@ -410,7 +409,7 @@ async function approve(args: string[], ctx: SourceContext) {
   await materializeVerifiedSource(ctx.home, sourceCache(ctx.home), repoKey, commitSha, fetched.files);
   const verified = await verifyMaterializedSource(ctx.home, sourceCache(ctx.home), repoKey, commitSha);
   if (!verified.ok) return ctx.fail(`hedge source: the verified copy does not check out: ${verified.reason}`), 1;
-  const profile = await ctx.reload();
+  const { profile, hub } = await ctx.reload();
   const sources = await readProfileSources(ctx);
   const moved = pinCheck(sources, name, repoKey, inspection, repo, commitSha);
   if (moved) return ctx.fail(`hedge source: Hedge approved nothing: ${moved}`), 1;
@@ -418,7 +417,7 @@ async function approve(args: string[], ctx: SourceContext) {
   if (broken) return ctx.fail(`hedge source: Hedge approved nothing and keeps your pin, because your profile would not resolve with ${name} at ${commitSha}:\n${showUntrusted("reason", broken)}`), 1;
   const { capability, verdict, auditDigest } = inspection;
   try {
-    await appendApproval(ctx.home, { repoKey, commitSha, auditDigest, capability, verdict, ...by }, inspection.epoch, ledgerOf(ctx));
+    await appendApproval(ctx.home, { repoKey, commitSha, auditDigest, capability, verdict, ...by }, inspection.epoch, hub ? { hub } : {});
   } catch (error) {
     if (error instanceof StaleEpochError) return ctx.fail(`hedge source: ${error.message}`), 1;
     throw error;
@@ -427,7 +426,7 @@ async function approve(args: string[], ctx: SourceContext) {
   const next = sources.some((ref) => ref.name === name) ? sources.map((ref) => (ref.name === name ? pinned : ref)) : [...sources, pinned];
   await saveAnswers(ctx.profileDir, { sources: next }, { push: true, decidedOn: { profile, keys: ["sources"] } });
   ctx.print(`✓ Approved ${repoKey} at ${commitSha} and pinned it as the source ${name} in your profile.`);
-  const off = inspection.packs.filter((pack) => !ctx.profile.packs.includes(pack));
+  const off = inspection.packs.filter((pack) => !profile.packs.includes(pack));
   for (const pack of off) ctx.print(`Turn on its pack: hedge packs --add ${pack}`);
   const skills = inspection.packs.length ? [] : inspection.skills;
   if (skills.length) ctx.print("Turn on its skills: add each of these to overrides.skills in your profile."), ctx.print(showUntrustedLines("skills", skills.map((skill) => `${name}:${skill}`)));
@@ -460,7 +459,7 @@ async function packUses(ctx: SourceContext, ref: SourceRef, repoKey: string, loa
   return { packs: [...new Set([...packs, ...owned])], lines: packs.filter((pack) => ctx.profile.packs.includes(pack)).map((pack) => `Turn off its pack: hedge packs --remove ${pack}`) };
 }
 
-type PackManifest = { name: string; skills?: string[] };
+type PackManifest = { name: string; folder: string; skills?: string[] };
 
 function manifestsIn(files: ReadonlyArray<SourceFile>): PackManifest[] {
   return files.flatMap((file) => {
@@ -470,11 +469,20 @@ function manifestsIn(files: ReadonlyArray<SourceFile>): PackManifest[] {
     try {
       manifest = JSON.parse(new TextDecoder().decode(file.bytes));
     } catch {
-      return [{ name: folder }];
+      return [{ name: folder, folder }];
     }
-    const record = typeof manifest === "object" && manifest !== null ? (manifest as Record<string, unknown>) : {};
+    if (typeof manifest !== "object" || manifest === null || Array.isArray(manifest)) return [{ name: folder, folder }];
+    const record = manifest as Record<string, unknown>;
     const name = typeof record.name === "string" ? record.name : folder;
-    return [Array.isArray(record.skills) && record.skills.every((skill) => typeof skill === "string") ? { name, skills: record.skills as string[] } : { name }];
+    if (record.skills === undefined) return [{ name, folder, skills: [] }];
+    return [Array.isArray(record.skills) && record.skills.every((skill) => typeof skill === "string") ? { name, folder, skills: record.skills as string[] } : { name, folder }];
+  });
+}
+
+function requiredBy(files: ReadonlyArray<SourceFile>, manifest: PackManifest): Array<{ pack: string; skill: string }> {
+  return (manifest.skills ?? []).filter((skill) => !skill.includes(":")).flatMap((skill) => {
+    const file = files.find((each) => each.path === normalize(join("packs", manifest.folder, skill, "SKILL.md")));
+    return file ? requiredSkillNames(new TextDecoder().decode(file.bytes)).map((name) => ({ pack: manifest.name, skill: name })) : [];
   });
 }
 
@@ -490,11 +498,14 @@ async function savedInspection(ctx: SourceContext, ref: SourceRef): Promise<Insp
   return readInspection(ctx.home, repoKeyOf(ref), commitSha).catch(() => undefined);
 }
 
-async function heldSkillLinks(ctx: SourceContext, ref: SourceRef, loaded: LoadedSource[], packs: string[]): Promise<{ linkers: Array<{ pack: string; skill: string }>; lines: string[] }> {
+type HeldSkills = { linkers: Array<{ pack: string; skill: string }>; requirers: Array<{ pack: string; skill: string }>; lines: string[] };
+
+async function heldSkillLinks(ctx: SourceContext, ref: SourceRef, loaded: LoadedSource[], packs: string[]): Promise<HeldSkills> {
   const refs = await readProfileSources(ctx);
   const enabled = (pack: string) => ctx.profile.packs.includes(pack);
   const known = new Set([...packs, ...loaded.flatMap((source) => source.packs ?? [])]);
   const linkers: Array<{ pack: string; skill: string }> = [];
+  const requirers: Array<{ pack: string; skill: string }> = [];
   const unread = new Set<string>();
   const unknown = new Set<string>();
   for (const source of loaded.filter((each) => each.dir === undefined && each.name !== ref.name)) {
@@ -506,6 +517,7 @@ async function heldSkillLinks(ctx: SourceContext, ref: SourceRef, loaded: Loaded
         if (!enabled(manifest.name)) continue;
         if (manifest.skills === undefined) unread.add(source.name);
         for (const skill of manifest.skills ?? []) linkers.push({ pack: manifest.name, skill });
+        requirers.push(...requiredBy(files, manifest));
       }
       continue;
     }
@@ -516,7 +528,7 @@ async function heldSkillLinks(ctx: SourceContext, ref: SourceRef, loaded: Loaded
   }
   if (ctx.profile.packs.some((pack) => !known.has(pack))) for (const name of unknown) unread.add(name);
   const lines = unread.size ? [`Hedge cannot read which skills your source ${[...unread].join(", ")} links while it does not load, so it cannot tell whether one of its packs links a skill of ${ref.name}.`] : [];
-  return { linkers, lines };
+  return { linkers, requirers, lines };
 }
 
 async function sourceSkills(ctx: SourceContext, ref: SourceRef): Promise<string[] | undefined> {
@@ -534,7 +546,7 @@ function linkedSkills(dir: string | undefined, offered: string[] | undefined, re
   }
   const missing = plan.dropped.filter((entry) => entry.item.startsWith("skill ") && needsSkill.test(entry.reason));
   if (offered === undefined) return missing.length ? `Hedge has no copy of ${ref.name} to tell whether a skill your profile uses needs one of its skills in metadata.requires.` : { skills: [], callers: () => [] };
-  return { skills: offered, callers: (skill) => [...new Set(missing.filter((entry) => entry.item === `skill ${skill}`).map((entry) => entry.pack))] };
+  return { skills: offered, callers: (skill) => [...new Set(missing.filter((entry) => entry.item.toLowerCase() === `skill ${skill.toLowerCase()}`).map((entry) => entry.pack))] };
 }
 
 async function requiredSkillUses(ctx: SourceContext, ref: SourceRef, dir: string | undefined, packs: string[], named: Set<string>): Promise<string[]> {
@@ -562,6 +574,16 @@ async function requiredSkillUses(ctx: SourceContext, ref: SourceRef, dir: string
   return [...new Set(lines)];
 }
 
+async function heldRequirements(ctx: SourceContext, ref: SourceRef, requirers: HeldSkills["requirers"], packs: string[]): Promise<string[]> {
+  const callers = requirers.filter((item) => !packs.includes(item.pack));
+  if (!callers.length) return [];
+  const offered = await sourceSkills(ctx, ref);
+  if (offered === undefined) return [`Hedge has no copy of ${ref.name} to tell whether a skill your profile uses needs one of its skills in metadata.requires.`];
+  return callers.flatMap(({ pack, skill }) => offered
+    .filter((name) => name.toLowerCase() === skill.toLowerCase())
+    .map((name) => `Turn off the pack ${pack}, whose skills name its skill ${name} in metadata.requires: hedge packs --remove ${pack}`));
+}
+
 async function remove(args: string[], ctx: SourceContext) {
   const flags = parse(args, ["--reason"], ["--revoke-only"]);
   const ref = await thirdPartySource(ctx, one(flags, "source"));
@@ -584,7 +606,8 @@ async function remove(args: string[], ctx: SourceContext) {
     ...(ctx.profile.overrides?.skills ?? []).filter((skill) => skill.startsWith(`${ref.name}:`)).map((skill) => `Remove "${skill}" from overrides.skills in your profile.`),
     ...linkers.map((item) => `Turn off the pack ${item.pack}, which links its skill ${item.skill}: hedge packs --remove ${item.pack}`),
     ...(await requiredSkillUses(ctx, ref, loaded.find((source) => source.name === ref.name)?.dir, packs, new Set(linkers.map((item) => item.pack)))),
-  ];
+    ...(await heldRequirements(ctx, ref, held.requirers, packs)),
+  ].filter((line, index, all) => all.indexOf(line) === index);
   if (inUse.length) {
     ctx.fail(`hedge source: Hedge removed nothing, because your profile still uses ${ref.name}. First:`);
     for (const line of inUse) ctx.fail(`- ${line}`);

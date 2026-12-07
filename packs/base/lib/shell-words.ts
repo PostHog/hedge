@@ -16,6 +16,7 @@ export type Command = {
   writes: string[];
   redirects: string[];
   bare: string[];
+  rawName: string;
   rawArgs: string[];
   rawPrefix: string[];
   prefix: string[];
@@ -607,10 +608,11 @@ export function parse(program: string, context: Context = { env: new Map(), inLo
     const argSubstitutions = kept.slice(index + 1).map((word) => word.substitutions);
     const argExpands = kept.slice(index + 1).map((word) => expandsHere(word.expands, word.raw));
     const bare = kept.slice(index).map((word) => word.bare);
+    const rawName = kept[index]?.raw ?? "";
     const rawArgs = kept.slice(index + 1).map((word) => word.raw);
     const rawPrefix = kept.slice(0, index).map((word) => word.raw);
     const prefix = kept.slice(0, index).map((word) => basename(word.text));
-    pipeline.push({ name, args, env: commandEnv, substitutions, leadingSubstitutions, argSubstitutions, argExpands, fromExpansion: context.expands === true, stdin, outputs, writes, redirects, bare, rawArgs, rawPrefix, prefix, ...(wrapperNames.length > 0 && { wrappers: wrapperNames }), keywords: stripped, processSubstitutions: words.flatMap((word) => word.processes), inLoop, tested, ...(after && { after, afterAt }), scope, chdir, ...(heavy && { heavy: true as const }) });
+    pipeline.push({ name, args, env: commandEnv, substitutions, leadingSubstitutions, argSubstitutions, argExpands, fromExpansion: context.expands === true, stdin, outputs, writes, redirects, bare, rawName, rawArgs, rawPrefix, prefix, ...(wrapperNames.length > 0 && { wrappers: wrapperNames }), keywords: stripped, processSubstitutions: words.flatMap((word) => word.processes), inLoop, tested, ...(after && { after, afterAt }), scope, chdir, ...(heavy && { heavy: true as const }) });
     words = [];
     stdin = undefined;
   };

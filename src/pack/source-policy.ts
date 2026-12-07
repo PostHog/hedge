@@ -637,7 +637,7 @@ function requiredSkillText(text: string): string | undefined {
   }
 }
 
-const requiredSkillNames = (text: string) => (requiredSkillText(text) ?? "").split(/\s+/).filter(Boolean);
+export const requiredSkillNames = (text: string) => (requiredSkillText(text) ?? "").split(/\s+/).filter(Boolean);
 
 const hiddenCharacters = /[؜​-‏‪-‮⁠-⁤⁦-⁩﻿]/g;
 
