@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import { runCommand } from "../../base/lib/command.ts";
@@ -91,10 +91,10 @@ export async function contextCommand(given: string[], deps: ContextDeps): Promis
     return 0;
   }
   if (mode === "catalog" && !rest.length) {
-    const partial = join(root, `.${catalogName}.${process.pid}.partial`);
-    writeFileSync(partial, renderCatalog(docs()), { flag: "wx" });
-    renameSync(partial, join(root, catalogName));
-    deps.print(`Wrote ${join(root, catalogName)}.`);
+    const catalog = join(root, catalogName);
+    if (lstatSync(catalog, { throwIfNoEntry: false })?.isSymbolicLink()) return deps.print(`${catalog} is a symlink. Remove it, then run hedge context catalog again.`), 1;
+    writeFileSync(catalog, renderCatalog(docs()));
+    deps.print(`Wrote ${catalog}.`);
     return 0;
   }
   if (mode === "topics" && !rest.length) {
