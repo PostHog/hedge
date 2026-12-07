@@ -10,7 +10,7 @@ import { Stopped, type Terminal } from "../setup/terminal.ts";
 import { recordedReleasesAtHead, releaseIn } from "../update.ts";
 import { duration, usableSeconds, type SetupFailure, type SetupTimings } from "./triage-record.ts";
 import { redact, type KnownName } from "./triage-redact.ts";
-import { namesOnlyPublicRepos, readSnapshot, type Snapshot } from "./triage-snapshot.ts";
+import { defaultProfileRepo, namesOnlyPublicRepos, readSnapshot, transcriptNamesOnlyPublicRepos, type Snapshot } from "./triage-snapshot.ts";
 
 export type TriageContext = {
   home: string;
@@ -71,13 +71,15 @@ const refusal = "Hedge cannot prove this report holds no private names, so it sa
 /** Everything a maintainer needs to fix a setup problem, with secrets and names removed. */
 export async function triageReport(context: TriageContext, snapshot: Snapshot, note?: string): Promise<TriageReport> {
   const { machine, profile, failure, timings } = snapshot;
-  const [versions, doctor, gitName, origin] = await Promise.all([
+  const [versions, doctor, gitName, origin, ownOrigin] = await Promise.all([
     versionLines(context, profile),
     context.doctor().catch((error: Error) => [`hedge doctor could not run: ${error.message}`]),
     firstLine(context, ["git", "config", "--global", "user.name"]),
     machine?.profileDir ? firstLine(context, ["git", "-C", machine.profileDir, "remote", "get-url", "origin"]) : Promise.resolve(undefined),
+    machine?.profileDir ? onlyOwnValue(context, ["git", "-C", machine.profileDir, "--git-dir", ".git", "config", "--null", "--show-origin", "--get-all", "remote.origin.url"]) : Promise.resolve(undefined),
   ]);
-  const known = knownNames(context.hostname, snapshot, gitName, origin);
+  const ownRepo = defaultProfileRepo(ownOrigin);
+  const known = knownNames(context.hostname, snapshot, gitName, origin, ownRepo);
   const clean = (text: string) => redact(text, context.home, known);
   const described = note?.trim() ? clean(note.trim()) : "Not described.";
   const facts = clean([...setupLines(machine, failure, timings), "", "## Versions", "", ...versions].join("\n"));
@@ -95,7 +97,7 @@ export async function triageReport(context: TriageContext, snapshot: Snapshot, n
   const tail = [`## Setup transcript${cut ? ` (newest ${shown.length} lines)` : ""}`, "", shown.length ? fence(shown) : lines.length ? "The setup transcript is too long to include." : "No setup transcript on this machine."].join("\n");
   const title = shortenTo(clean(`hedge triage: ${note?.trim() || (failure ? `setup failed: ${failure.error}` : "setup report")}`).split("\n")[0]!, 120);
   const unchanged = (await readSnapshot(context.home, context.engineRoot, context.env)).fingerprint === snapshot.fingerprint;
-  return { title, body: `${head}${tail}${ending}`, clean, teamFree: snapshot.teamFree && unchanged && namesOnlyPublicRepos(note ?? "") && namesOnlyPublicRepos(versions[0] ?? "") };
+  return { title, body: `${head}${tail}${ending}`, clean, teamFree: snapshot.teamFree && unchanged && transcriptNamesOnlyPublicRepos(snapshot.transcript, ownRepo) && [...snapshot.records, ownContextRepo(snapshot.contextRepo, ownRepo) ? "" : (snapshot.contextRepo ?? ""), note ?? "", versions[0] ?? ""].every(namesOnlyPublicRepos) };
 }
 
 function setupLines(machine: MachineFile | undefined, failure: SetupFailure | undefined, timings: SetupTimings | undefined) {
@@ -150,6 +152,14 @@ async function engineVersion(context: TriageContext) {
   return commit?.endsWith("-dirty") ? `${release}-dirty` : release;
 }
 
+const ownContextRepo = (contextRepo: string | undefined, ownRepo: string | undefined) => contextRepo !== undefined && ownRepo !== undefined && contextRepo.toLowerCase() === ownRepo.toLowerCase();
+
+async function onlyOwnValue(context: TriageContext, command: string[]) {
+  const answer = await context.capture(command, { signal: AbortSignal.timeout(10_000), home: context.home, clearEnv: Object.keys(Bun.env).filter((name) => name.startsWith("GIT_")) }).catch(() => undefined);
+  const [file, value, ...rest] = answer?.code === 0 ? answer.stdout.split("\0") : [];
+  return file === "file:.git/config" && rest.length === 1 && rest[0] === "" ? value : undefined;
+}
+
 async function firstLine(context: TriageContext, command: string[]) {
   const answer = await context.capture(command, { signal: AbortSignal.timeout(10_000) }).catch(() => undefined);
   const line = answer?.code === 0 ? answer.stdout.trim().split("\n")[0]?.trim() : undefined;
@@ -165,10 +175,10 @@ function scrubUnpinnedAdvisory(line: string): string {
   );
 }
 
-function knownNames(hostname: string, { machine, profile, sources }: Snapshot, gitName: string | undefined, origin: string | undefined): KnownName[] {
+function knownNames(hostname: string, { machine, profile, sources }: Snapshot, gitName: string | undefined, origin: string | undefined, ownRepo: string | undefined): KnownName[] {
   const names: KnownName[] = [];
   const profileRepo = origin?.match(/github\.com[:/]([^/\s]+\/[^/\s]+?)(?:\.git)?$/)?.[1];
-  if (profileRepo) names.push({ text: profileRepo, as: "<profile repo>" });
+  for (const repo of [profileRepo, ownRepo, ownRepo?.split("/")[1]]) if (repo) names.push({ text: repo, as: "<profile repo>" });
   const settings = { ...machine?.setup?.draft?.settings, ...profile?.settings };
   for (const value of Object.values(settings)) {
     const repo = typeof value === "string" ? value.match(/^(?:https:\/\/github\.com\/|git@github\.com:)?([\w.-]+\/[\w.-]+?)(?:\.git)?$/)?.[1] : undefined;
@@ -206,7 +216,7 @@ async function send(report: TriageReport, context: TriageContext) {
 
 async function save(report: TriageReport, context: TriageContext, chosen?: string) {
   const path = await write(report, context, chosen);
-  context.terminal.print(`✓ Saved the report to ${path}. ${report.teamFree ? `Send it to the Hedge maintainer, or open ${issueUrl} and paste it.` : "It may name private repos, so share it only with people who may see them."}`);
+  context.terminal.print(`✓ Saved the report to ${path}. ${report.teamFree ? `Send it to the Hedge maintainer, or open ${issueUrl} and paste it.` : "It may name private repos, so do not post it in a public issue. Send the file in a private message to the person who set up Hedge for your team. If you set up Hedge alone, or your team lets you share those names, send it to the Hedge maintainer in a private message."}`);
   return 0;
 }
 

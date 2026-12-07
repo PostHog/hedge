@@ -73,6 +73,6 @@ export function redact(text: string, home: string, known: KnownName[] = []): str
   return result;
 }
 
-function escape(text: string) {
+export function escape(text: string) {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }

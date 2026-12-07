@@ -1,12 +1,12 @@
-import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { afterAll, afterEach, describe, expect, test } from "bun:test";
+import { chmodSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../cli.ts";
-import type { CommandRunner } from "../adapters/run.ts";
+import { spawnRunner, type CommandRunner } from "../adapters/run.ts";
 import type { Clock } from "../runner/context.ts";
 import { git, gitEnv, isolateGit, tempDirs } from "../testing/git.ts";
 import { defaultSources } from "../setup/defaults.ts";
-import { engineRoot, fakeMachine, hedgeSetup, scripted } from "../setup/testing.ts";
+import { engineRoot, fakeMachine, githubRewrite, hedgeSetup, machineFile, scripted } from "../setup/testing.ts";
 
 isolateGit();
 const temp = tempDirs();
@@ -154,8 +154,7 @@ function writeRecords(home: string, ...lines: string[]) {
   writeJson(join(logs(home), "setup-timings.json"), { schema: 1, started: "2026-11-11T10:00:00.000Z", steps: [{ id: "apply", title: "Set up this Mac", kind: "apply", start: "2026-11-11T10:01:10.000Z", end: "2026-11-11T10:03:00.000Z", seconds: 110, blocked: false, outcome: "failed", error: "exit 1" }], usable: null, usableSeconds: null, blockedSteps: 0 });
 }
 
-function github(folder: string): CommandRunner {
-  const others = capture([]);
+function github(folder: string, others: CommandRunner = capture([])): CommandRunner {
   return async (command, options = {}) => {
     if (command[0] !== "gh") return others(command, options);
     const flags = new Map<string, string>();
@@ -170,15 +169,16 @@ function github(folder: string): CommandRunner {
   };
 }
 
-async function triageOn(home: string, args: string[], replies: string[] = [], env: Record<string, string> = {}, run: () => Promise<number> = async () => 0, clock?: Clock) {
+async function triageOn(home: string, args: string[], replies: string[] = [], env: Record<string, string> = {}, run: () => Promise<number> = async () => 0, clock?: Clock, others?: CommandRunner) {
   const issues = temp.make("github-");
   const io = scripted(replies);
-  const code = await main(["triage", ...args], { home, engineRoot, platform: "darwin", env, print: io.terminal.print, terminal: io.terminal, capture: github(issues), hostname: () => "noras-mbp.local", run, ...(clock ? { clock } : {}) });
+  const code = await main(["triage", ...args], { home, engineRoot, platform: "darwin", env, print: io.terminal.print, terminal: io.terminal, capture: github(issues, others), hostname: () => "noras-mbp.local", run, ...(clock ? { clock } : {}) });
   const opened = readdirSync(issues).map((name) => readFileSync(join(issues, name), "utf8"));
   return { code, output: io.output(), prompts: io.prompts, opened, saved: savedReports(home).map((name) => readFileSync(join(home, name), "utf8")) };
 }
 
 const refusal = "Hedge cannot prove this report holds no private names, so it saves it to a file.";
+const privateRoute = "It may name private repos, so do not post it in a public issue. Send the file in a private message to the person who set up Hedge for your team. If you set up Hedge alone, or your team lets you share those names, send it to the Hedge maintainer in a private message.";
 const teamSource = { name: "acme-tools", repo: "acme/acme-tools", ref: "main" };
 
 describe("hedge triage", () => {
@@ -714,7 +714,7 @@ describe("hedge triage opens a public issue only when it proves the report names
       expect(result.opened).toEqual([]);
       expect(result.code).toBe(1);
       expect(result.saved).toHaveLength(1);
-      expect(result.output).toContain(`${refusal}\n✓ Saved the report to ${join(home, savedReports(home)[0]!)}. It may name private repos, so share it only with people who may see them.`);
+      expect(result.output).toContain(`${refusal}\n✓ Saved the report to ${join(home, savedReports(home)[0]!)}. ${privateRoute}`);
       expect(result.output).not.toContain("paste");
       expect(statSync(join(home, savedReports(home)[0]!)).mode & 0o777).toBe(0o600);
     });
@@ -1285,7 +1285,7 @@ describe("hedge triage opens a public issue only when it proves the report names
     const path = join(home, "report.md");
     const result = await triageOn(home, ["--save", path]);
     expect(result.code).toBe(0);
-    expect(result.output).toEndWith(`✓ Saved the report to ${path}. It may name private repos, so share it only with people who may see them.`);
+    expect(result.output).toEndWith(`✓ Saved the report to ${path}. ${privateRoute}`);
     expect(readFileSync(path, "utf8")).toContain("## Setup transcript");
   });
 });
@@ -1334,5 +1334,252 @@ describe("hedge setup and triage", () => {
     expect(result.output).toContain("▶ Check everything");
     expect(result.output).toEndWith("Stuck? Run hedge triage. It shows a report of this setup that you can send to the Hedge maintainer.");
   });
+});
 
+describe("a newcomer on Hedge's defaults whose setup made a profile, answered its prompts and hit a Codex token timeout", () => {
+  const codexTimeout = "ERROR: Failed to refresh token: error sending request for url (https://auth.openai.com/oauth/token): operation timed out\n";
+  const realOrigin: CommandRunner = (command, options) => (command[0] === "git" && (command.includes("get-url") || command.includes("remote.origin.url")) ? spawnRunner(command, options) : capture([])(command, options));
+
+  const setupTemps = tempDirs();
+  afterAll(() => setupTemps.cleanup());
+  let setUpOnce: Promise<string> | undefined;
+
+  async function setUpTemplate() {
+    const home = setupTemps.make("home-");
+    const box = fakeMachine(home, { chatgpt: 99 }, { codexProbe: { output: codexTimeout, loggedIn: true } });
+    expect((await hedgeSetup(home, ["--preset", "everyday", "--plan", "codex"], ["", ""], box)).code).toBe(2);
+    git(machineFile(home).profileDir, "config", "--remove-section", githubRewrite(home).split("=")[0]!.replace(/\.insteadOf$/, ""));
+    return home;
+  }
+
+  async function setUp() {
+    const template = await (setUpOnce ??= setUpTemplate());
+    const home = temp.make("home-");
+    cpSync(template, home, { recursive: true, verbatimSymlinks: true });
+    const machinePath = join(home, ".config/hedge/machine.json");
+    writeFileSync(machinePath, readFileSync(machinePath, "utf8").replaceAll(template, home));
+    const profileDir: string = machineFile(home).profileDir;
+    expect(profileDir).toStartWith(home);
+    expect(git(profileDir, "remote", "get-url", "origin")).toBe("https://github.com/nora/nora-hedge.git");
+    expect(JSON.parse(readFileSync(join(profileDir, "hedge.json"), "utf8")).settings["context.repo"]).toBe("nora/nora-hedge");
+    const log = readFileSync(join(logs(home), "setup.log"), "utf8");
+    for (const line of ["  Hedge creates the private repo nora/nora-hedge in your GitHub account and pushes your answers, memory, and context there.", "  Go ahead? (Y/n, or type another name for your profile repo) ", "  ✓ Created the private repo nora/nora-hedge", "  ✓ Saved your answers in nora/nora-hedge. Every machine of yours reads it."]) expect(log.split("\n")).toContain(line);
+    expect(log).toContain("error sending request for url (https://auth.openai.com/oauth/token): operation timed out.");
+    return { home, profileDir, log };
+  }
+
+  test("opens the public issue with --send and with 1, and the issue names the profile repo only as <profile repo>", async () => {
+    const { home } = await setUp();
+    const sent = await triageOn(home, ["--send"], [], {}, undefined, undefined, realOrigin);
+    expect(sent.output).not.toContain(refusal);
+    expect(sent.code).toBe(0);
+    expect(sent.opened).toHaveLength(1);
+    expect(sent.opened[0]).toContain("Hedge creates the private repo <profile repo> in your GitHub account");
+    expect(sent.opened[0]).toContain(" sending request for url (https://auth.openai.com/oauth/token): operation timed out.");
+    expect(sent.opened[0]!.toLowerCase()).not.toContain("nora/nora-hedge");
+    const picked = await triageOn(home, [], ["", "1"], {}, undefined, undefined, realOrigin);
+    expect(picked.output).toContain("  1) Open a public issue on github.com/PostHog/hedge with it");
+    expect(picked.opened).toHaveLength(1);
+  });
+
+  test("a Codex refresh error that ends at the endpoint keeps the public route", async () => {
+    const { home, log } = await setUp();
+    writeFileSync(join(logs(home), "setup.log"), log.replace("(https://auth.openai.com/oauth/token): operation timed out.", "(https://auth.openai.com/oauth/token)."));
+    const sent = await triageOn(home, ["--send"], [], {}, undefined, undefined, realOrigin);
+    expect(sent.opened).toHaveLength(1);
+  });
+
+  test("a Codex refresh error that ends at the endpoint before a failed status check keeps the public route", async () => {
+    const { home, log } = await setUp();
+    const kept = log.split("\n").find((line) => line.startsWith("  Codex is signed in, but its test request failed: "))!;
+    const unsure = "  Codex's test request failed: Failed to refresh token: error sending request for url (https://auth.openai.com/oauth/token), and codex login status could not tell whether Codex is signed in: it printed nothing. Setup keeps the sign-in it may have and starts no new one.";
+    writeFileSync(join(logs(home), "setup.log"), log.replace(kept, unsure));
+    const sent = await triageOn(home, ["--send"], [], {}, undefined, undefined, realOrigin);
+    expect(sent.opened).toHaveLength(1);
+  });
+
+  test("the Codex endpoint keeps the public route only on setup's own sign-in line", async () => {
+    const { home, log } = await setUp();
+    const quoted = "Failed to refresh token: error sending request for url (https://auth.openai.com/oauth/token): operation timed out";
+    for (const line of [`  ✗ apply failed: ${quoted}`, `  ${quoted}`, `  note: Codex is signed in, but its test request failed: ${quoted}`]) {
+      writeFileSync(join(logs(home), "setup.log"), `${log}${line}\n`);
+      const result = await triageOn(home, ["--send"], [], {}, undefined, undefined, realOrigin);
+      expect({ line, opened: result.opened.length, refused: result.output.includes(refusal) }).toEqual({ line, opened: 0, refused: true });
+    }
+  });
+
+  test("the profile's context repo keeps the public route only when it is the verified profile repo itself", async () => {
+    const { home, profileDir } = await setUp();
+    const profilePath = join(profileDir, "hedge.json");
+    const profile = JSON.parse(readFileSync(profilePath, "utf8"));
+    for (const repo of ["acme/team-pack", "nora/nora-hedge/acme/team-pack", "https://github.com/acme/team-pack"]) {
+      writeJson(profilePath, { ...profile, settings: { ...profile.settings, "context.repo": repo } });
+      const result = await triageOn(home, ["--send"], [], {}, undefined, undefined, realOrigin);
+      expect({ repo, opened: result.opened.length, refused: result.output.includes(refusal) }).toEqual({ repo, opened: 0, refused: true });
+    }
+    writeJson(profilePath, { ...profile, settings: { ...profile.settings, "memory.repo": "nora/nora-hedge" } });
+    const memory = await triageOn(home, ["--send"], [], {}, undefined, undefined, realOrigin);
+    expect(memory.opened).toEqual([]);
+    expect(memory.output).toContain(refusal);
+    writeJson(profilePath, { ...profile, settings: { ...profile.settings, "context.repo": "Nora/Nora-Hedge" } });
+    expect((await triageOn(home, ["--send"], [], {}, undefined, undefined, realOrigin)).opened).toHaveLength(1);
+  });
+
+  test("records other than the transcript get none of its allowances", async () => {
+    const { home } = await setUp();
+    const refresh = "Failed to refresh token: error sending request for url (https://auth.openai.com/oauth/token): operation timed out";
+    for (const error of [refresh, "created nora/nora-hedge failed"]) {
+      writeJson(join(logs(home), "setup-failed.json"), { at: "2026-11-11T10:03:00.000Z", error });
+      const result = await triageOn(home, ["--send"], [], {}, undefined, undefined, realOrigin);
+      expect({ error, opened: result.opened.length, refused: result.output.includes(refusal) }).toEqual({ error, opened: 0, refused: true });
+    }
+  });
+
+  test("a note that names the profile repo by its bare name opens the issue without it", async () => {
+    const { home } = await setUp();
+    const sent = await triageOn(home, ["--send", "--note", "nora-hedge has no answers"], [], {}, undefined, undefined, realOrigin);
+    expect(sent.opened).toHaveLength(1);
+    expect(sent.opened[0]).toContain("# hedge triage: <profile repo> has no answers");
+    expect(sent.opened[0]!.toLowerCase()).not.toContain("nora-hedge");
+  });
+
+  test("a note gets none of the setup records' allowances", async () => {
+    const { home } = await setUp();
+    for (const note of ["nora/nora-hedge does not load", "Failed to refresh token: error sending request for url (https://auth.openai.com/oauth/token): operation timed out"]) {
+      const result = await triageOn(home, ["--send", "--note", note], [], {}, undefined, undefined, realOrigin);
+      expect({ note, opened: result.opened.length, refused: result.output.includes(refusal) }).toEqual({ note, opened: 0, refused: true });
+    }
+  });
+
+  const samePlace: Array<[string, string, string]> = [
+    ["a private repo where setup names the profile repo", "the private repo nora/nora-hedge in", "the private repo acme/team-pack in"],
+    ["a private repo after the profile repo and a slash", "✓ Created the private repo nora/nora-hedge\n", "✓ Created the private repo nora/nora-hedge/acme/team-pack\n"],
+    ["a private repo before the profile repo and a slash", "✓ Created the private repo nora/nora-hedge\n", "✓ Created the private repo acme/nora/nora-hedge\n"],
+    ["a private repo glued to the profile repo by a dot", "✓ Created the private repo nora/nora-hedge\n", "✓ Created the private repo nora/nora-hedge.acme/team-pack\n"],
+    ["a private repo after the profile repo and a comma", "in nora/nora-hedge. Every", "in nora/nora-hedge, acme/team-pack. Every"],
+    ["a private repo typed at the profile prompt", "for your profile repo) \n", "for your profile repo) acme/team-pack\n"],
+    ["another profile repo name typed at the profile prompt", "for your profile repo) \n", "for your profile repo) team-pack\n"],
+    ["a private Git URL where Codex names its endpoint", "(https://auth.openai.com/oauth/token)", "(https://git.example.org/acme/team-pack)"],
+    ["a private repo after the Codex endpoint", "(https://auth.openai.com/oauth/token)", "(https://auth.openai.com/oauth/token/acme/team-pack)"],
+    ["the Codex endpoint inside a private URL", "for url (https://auth.openai.com/oauth/token)", "for url https://git.example.org?repo=acme%2Fteam-pack&next=(https://auth.openai.com/oauth/token)"],
+    ["the Codex endpoint after another error", "Failed to refresh token: error sending request for url (https://auth.openai.com/oauth/token)", "Failed to fetch acme%2Fteam-pack: error sending request for url (https://auth.openai.com/oauth/token)"],
+  ];
+
+  test("refuses the public route for a private name in the place of each allowed token", async () => {
+    const { home, log } = await setUp();
+    for (const [, allowed, private_] of samePlace) {
+      expect(log).toContain(allowed);
+      writeFileSync(join(logs(home), "setup.log"), log.replace(allowed, private_));
+      const result = await triageOn(home, ["--send"], [], {}, undefined, undefined, realOrigin);
+      expect({ case: private_, opened: result.opened.length, refused: result.output.includes(refusal) }).toEqual({ case: private_, opened: 0, refused: true });
+    }
+  });
+
+  test("refuses the public route when the profile checkout's origin is not the HTTPS GitHub URL setup clones, not Hedge's default profile repo, only an enclosing checkout's, only a Git hook's repository's, only a rewritten URL, one of two URLs from any config file, a URL with spaces, Git variables that hide a URL, or gone with an origin in the global Git config", async () => {
+    const { home, profileDir } = await setUp();
+    for (const origin of ["https://notgithub.com/nora/nora-hedge.git", "https://git.example.org/github.com/nora/nora-hedge.git", "https://github.com/nora/nora-hedge/", "https://github.com/nora/nora-hedge", "git@github.com:nora/nora-hedge.git", "ssh://git@github.com/nora/nora-hedge.git", "https://github.com/nora/nora-hedge.git.git"]) {
+      git(profileDir, "remote", "set-url", "origin", origin);
+      const result = await triageOn(home, ["--send"], [], {}, undefined, undefined, realOrigin);
+      expect({ origin, opened: result.opened.length, refused: result.output.includes(refusal) }).toEqual({ origin, opened: 0, refused: true });
+    }
+    git(profileDir, "remote", "set-url", "origin", "https://git.example.org/nora/nora-hedge.git");
+    git(profileDir, "config", "url.https://github.com/.insteadOf", "https://git.example.org/");
+    expect(git(profileDir, "remote", "get-url", "origin")).toBe("https://github.com/nora/nora-hedge.git");
+    const rewritten = await triageOn(home, ["--send"], [], {}, undefined, undefined, realOrigin);
+    expect(rewritten.opened).toEqual([]);
+    expect(rewritten.output).toContain(refusal);
+    git(profileDir, "config", "--remove-section", "url.https://github.com/");
+    git(profileDir, "remote", "set-url", "origin", "https://github.com/acme/team-pack.git");
+    git(profileDir, "config", "--add", "remote.origin.url", "https://github.com/nora/nora-hedge.git");
+    const twoUrls = await triageOn(home, ["--send"], [], {}, undefined, undefined, realOrigin);
+    expect(twoUrls.opened).toEqual([]);
+    expect(twoUrls.output).toContain(refusal);
+    git(profileDir, "config", "--unset-all", "remote.origin.url");
+    git(profileDir, "config", "remote.origin.url", "https://github.com/nora/nora-hedge.git");
+    const extraUrl = join(home, "extra-url.gitconfig");
+    writeFileSync(extraUrl, '[remote "origin"]\n\turl = https://github.com/acme/team-pack.git\n');
+    const ownUrl = join(home, "own-url.gitconfig");
+    const extras: Array<[string, () => void, () => void]> = [
+      ["an empty second URL", () => git(profileDir, "config", "--add", "remote.origin.url", ""), () => git(profileDir, "config", "--unset", "remote.origin.url", "^$")],
+      ["a URL with a trailing space", () => git(profileDir, "config", "remote.origin.url", "https://github.com/nora/nora-hedge.git "), () => git(profileDir, "config", "remote.origin.url", "https://github.com/nora/nora-hedge.git")],
+      ["a second URL in an included file", () => git(profileDir, "config", "include.path", extraUrl), () => git(profileDir, "config", "--unset", "include.path")],
+      [
+        "the only URL in an included file",
+        () => {
+          writeFileSync(ownUrl, '[remote "origin"]\n\turl = https://github.com/nora/nora-hedge.git\n');
+          git(profileDir, "config", "--unset", "remote.origin.url");
+          git(profileDir, "config", "include.path", ownUrl);
+        },
+        () => {
+          git(profileDir, "config", "--unset", "include.path");
+          git(profileDir, "config", "remote.origin.url", "https://github.com/nora/nora-hedge.git");
+        },
+      ],
+      [
+        "a second URL in the worktree config",
+        () => {
+          git(profileDir, "config", "extensions.worktreeConfig", "true");
+          git(profileDir, "config", "--worktree", "remote.origin.url", "https://github.com/acme/team-pack.git");
+        },
+        () => {
+          git(profileDir, "config", "--worktree", "--unset", "remote.origin.url");
+          git(profileDir, "config", "--unset", "extensions.worktreeConfig");
+        },
+      ],
+    ];
+    for (const [extra, add, remove] of extras) {
+      add();
+      const result = await triageOn(home, ["--send"], [], {}, undefined, undefined, realOrigin);
+      remove();
+      expect({ extra, opened: result.opened.length, refused: result.output.includes(refusal) }).toEqual({ extra, opened: 0, refused: true });
+      expect((await triageOn(home, ["--send"], [], {}, undefined, undefined, realOrigin)).opened).toHaveLength(1);
+    }
+    git(profileDir, "remote", "set-url", "origin", "https://github.com/nora/team-pack.git");
+    writeFileSync(join(logs(home), "setup.log"), readFileSync(join(logs(home), "setup.log"), "utf8").replaceAll("nora/nora-hedge", "nora/team-pack"));
+    const renamed = await triageOn(home, ["--send"], [], {}, undefined, undefined, realOrigin);
+    expect(renamed.opened).toEqual([]);
+    expect(renamed.output).toContain(refusal);
+    writeFileSync(join(logs(home), "setup.log"), readFileSync(join(logs(home), "setup.log"), "utf8").replaceAll("nora/team-pack", "nora/nora-hedge"));
+    git(profileDir, "remote", "set-url", "origin", "https://github.com/nora/nora-hedge.git");
+    expect((await triageOn(home, ["--send"], [], {}, undefined, undefined, realOrigin)).opened).toHaveLength(1);
+    renameSync(join(profileDir, ".git"), join(home, ".git"));
+    git(home, "config", "core.worktree", home);
+    expect(git(profileDir, "remote", "get-url", "origin")).toBe("https://github.com/nora/nora-hedge.git");
+    const enclosing = await triageOn(home, ["--send"], [], {}, undefined, undefined, realOrigin);
+    expect(enclosing.opened).toEqual([]);
+    expect(enclosing.output).toContain(refusal);
+    renameSync(join(home, ".git"), join(profileDir, ".git"));
+    git(profileDir, "config", "--unset", "core.worktree");
+    const hook = join(home, "hook-repo");
+    git(home, "init", "-q", hook);
+    git(hook, "remote", "add", "origin", "https://github.com/nora/nora-hedge.git");
+    git(profileDir, "remote", "set-url", "origin", "https://github.com/nora/team-pack.git");
+    Object.assign(process.env, { GIT_DIR: join(hook, ".git"), GIT_COMMON_DIR: join(hook, ".git") });
+    const hooked = await triageOn(home, ["--send"], [], {}, undefined, undefined, realOrigin).finally(() => {
+      delete process.env.GIT_DIR;
+      delete process.env.GIT_COMMON_DIR;
+    });
+    expect(hooked.opened).toEqual([]);
+    expect(hooked.output).toContain(refusal);
+    git(profileDir, "remote", "set-url", "origin", "https://github.com/nora/nora-hedge.git");
+    git(profileDir, "config", "include.path", extraUrl);
+    process.env.GIT_CONFIG = join(profileDir, ".git", "config");
+    const narrowed = await triageOn(home, ["--send"], [], {}, undefined, undefined, realOrigin).finally(() => {
+      delete process.env.GIT_CONFIG;
+    });
+    git(profileDir, "config", "--unset", "include.path");
+    expect(narrowed.opened).toEqual([]);
+    expect(narrowed.output).toContain(refusal);
+    const homeConfig = join(home, ".gitconfig");
+    const keptHomeConfig = existsSync(homeConfig) ? readFileSync(homeConfig, "utf8") : "";
+    writeFileSync(homeConfig, `${keptHomeConfig}\n[remote "origin"]\n\turl = https://github.com/acme/team-pack.git\n`);
+    const hidden = await triageOn(home, ["--send"], [], {}, undefined, undefined, realOrigin);
+    expect(hidden.opened).toEqual([]);
+    expect(hidden.output).toContain(refusal);
+    writeFileSync(homeConfig, `${keptHomeConfig}\n[remote "origin"]\n\turl = https://github.com/nora/nora-hedge.git\n`);
+    git(profileDir, "remote", "remove", "origin");
+    const gone = await triageOn(home, ["--send"], [], {}, undefined, undefined, realOrigin);
+    expect(gone.opened).toEqual([]);
+    expect(gone.output).toContain(refusal);
+  });
 });
