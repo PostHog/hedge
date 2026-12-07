@@ -25,13 +25,13 @@ export type ShellProject = { id: string; title: string; workspaceRoot: string };
 export type ShellSnapshot = { projects: ShellProject[]; threads: ShellThread[] };
 
 type QuestionOption = { label: string; value?: string };
-type Question = { id: string; options?: QuestionOption[] };
+type Question = { id: string; question?: string; options?: QuestionOption[]; multiSelect?: boolean; allowCustomAnswer?: boolean };
 type QuestionAnswer = { questionTextById: Record<string, string>; answers: Record<string, string | string[]> };
 export type TurnItem = {
   item: {
     id?: string; type: string; createdBy?: string; creationSource?: string; messageId?: string; text?: string;
     startedAt: string; completedAt?: string | null; updatedAt?: string | null; requestId?: string;
-    questions?: Question[]; questionAnswer?: QuestionAnswer;
+    questions?: Question[]; questionAnswer?: QuestionAnswer; allowCustomAnswer?: boolean;
   };
 };
 type BoundedThread = { projection: { visibleTurnItems: TurnItem[] }; historyCursor: string | null; hasMoreHistory: boolean };
@@ -136,6 +136,60 @@ export async function readThreadWords(client: T3HttpClient, value: string, state
     }));
   }
   return words;
+}
+
+export type CardAsk = { question: string; approve: string; cancel: string; after: string };
+export type CardAnswer = { ok: true; threadId: string; messageId: string; answeredAt: string } | { ok: false; reason: string };
+
+type Item = TurnItem["item"];
+
+const questionTexts = (item: Item, question: Question) => [question.question, item.questionAnswer?.questionTextById[question.id]].filter((text) => text !== undefined);
+const asks = (item: Item, text: string) => item.type === "user_input_request" && (item.questions ?? []).some((question) => questionTexts(item, question).includes(text));
+const effectiveValue = (option: QuestionOption) => option.value ?? option.label;
+const customAllowed = (item: Item, question: Question) => [item.allowCustomAnswer, question.allowCustomAnswer].some((value) => value !== undefined && value !== false);
+
+function optionsProblem(options: QuestionOption[], ask: CardAsk): string | undefined {
+  const labels = options.map((option) => option.label).sort();
+  if (!Bun.deepEquals(labels, [ask.approve, ask.cancel].sort())) return `its options must be exactly "${ask.approve}" and "${ask.cancel}"`;
+  const values = options.map(effectiveValue);
+  if (values.some((value) => typeof value !== "string" || value.trim() === "") || new Set(values).size !== values.length) return "its two options must have distinct, non-empty values";
+  return undefined;
+}
+
+function answerProblem(item: Item, question: Question, ask: CardAsk, answeredInClient: () => Set<string>): string | undefined {
+  const answer = item.questionAnswer?.answers[question.id];
+  if (answer === undefined) return "nobody answered it yet";
+  if (!answeredInClient().has(item.requestId ?? "")) return "it was not answered by a person in T3";
+  const options = question.options!;
+  const valueOf = (label: string) => effectiveValue(options.find((option) => option.label === label)!);
+  if (typeof answer !== "string") return "its answer holds more than one choice";
+  if (answer === valueOf(ask.cancel)) return `the person chose "${ask.cancel}"`;
+  if (answer !== valueOf(ask.approve)) return `its answer is not "${ask.approve}"`;
+  const answeredAt = item.completedAt ?? item.updatedAt ?? "";
+  if (!(Date.parse(answeredAt) > Date.parse(ask.after))) return "it was answered before the inspection it names";
+  return undefined;
+}
+
+function cardProblem(item: Item, ask: CardAsk, answeredInClient: () => Set<string>): string | undefined {
+  const questions = item.questions ?? [];
+  if (questions.length !== 1) return "it asks more than one question";
+  const [question] = questions as [Question];
+  if (!questionTexts(item, question).every((text) => text === ask.question)) return "its question text differs from the one it was asked with";
+  if (question.multiSelect === true) return "it lets the person pick more than one option";
+  if (customAllowed(item, question)) return "it allows a custom answer";
+  return optionsProblem(question.options ?? [], ask) ?? answerProblem(item, question, ask, answeredInClient);
+}
+
+export async function verifyAnsweredCard(client: T3HttpClient, value: string, ask: CardAsk, statePath = t3StatePath(t3UserData(homedir()))): Promise<CardAnswer> {
+  if (ask.question.length >= answeredCap) return { ok: false, reason: `the question is ${ask.question.length} characters, and a card holds under ${answeredCap}` };
+  const thread = await findThread(client, value);
+  if (!thread) return { ok: false, reason: `no thread ${value} on this machine` };
+  const items = await readTurnItems(client, thread.id, (oldest) => (oldest?.item.startedAt ?? "") >= ask.after);
+  const card = items.map(({ item }) => item).findLast((item) => asks(item, ask.question));
+  if (!card) return { ok: false, reason: `no question card in thread ${thread.id} asks the exact question` };
+  const problem = cardProblem(card, ask, questionsAnsweredInClient(statePath, thread.id));
+  if (problem) return { ok: false, reason: `the question card in thread ${thread.id} does not approve: ${problem}` };
+  return { ok: true, threadId: thread.id, messageId: card.requestId ?? card.id ?? "", answeredAt: card.completedAt ?? card.updatedAt ?? "" };
 }
 
 export async function readLinkedThreadWords(client: Pick<T3HttpClient, "callTool">, environmentId: string, threadId: string): Promise<ThreadWord[]> {

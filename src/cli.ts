@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { homedir, hostname } from "node:os";
+import { homedir, hostname, tmpdir } from "node:os";
 import { join, resolve as resolvePath } from "node:path";
 import { explainTopics } from "./explain/topics.ts";
 import { loadPacks } from "./pack/manifest.ts";
@@ -23,6 +23,7 @@ import { ttyTerminal, type Terminal } from "./setup/terminal.ts";
 import { FlagError } from "./setup/flags.ts";
 import type { ChangeContext } from "./commands/change.ts";
 import { packsCommand } from "./commands/packs.ts";
+import { sourceCommand, type SourceIo } from "./commands/source.ts";
 import { setCommand, settingsCommand } from "./commands/settings.ts";
 import { asksAddress, devboxCommand, printAddress } from "./commands/devbox.ts";
 import { hubCommand } from "./commands/hub.ts";
@@ -43,7 +44,7 @@ import { importFleet, isCopyOf } from "./import-fleet.ts";
 import { fleetAdapter, type FleetAdapter } from "./adapters/fleet/adapter.ts";
 
 /** env: the environment that tells a Coder workspace apart; tests pass their own. */
-export type CliOptions = { home: string; engineRoot: string; launchedFrom?: string; platform: NodeJS.Platform; env?: Record<string, string | undefined>; print: (line: string) => void; fail?: (line: string) => void; run?: Runner; terminal?: Terminal; apply?: (profileDir: string, skip?: string[]) => Promise<number>; setup?: Pick<SetupOptions, "machine" | "fetchSource" | "doctor" | "env" | "timeZone" | "clock">; clock?: Clock; adapters?: () => Adapter[]; hostname?: () => string; stdin?: () => ReadableStream<Uint8Array>; capture?: CommandRunner; become?: Become; interactive?: boolean; tty?: boolean };
+export type CliOptions = { home: string; engineRoot: string; launchedFrom?: string; platform: NodeJS.Platform; env?: Record<string, string | undefined>; print: (line: string) => void; fail?: (line: string) => void; run?: Runner; terminal?: Terminal; apply?: (profileDir: string, skip?: string[]) => Promise<number>; setup?: Pick<SetupOptions, "machine" | "fetchSource" | "doctor" | "env" | "timeZone" | "clock">; clock?: Clock; adapters?: () => Adapter[]; hostname?: () => string; stdin?: () => ReadableStream<Uint8Array>; capture?: CommandRunner; become?: Become; interactive?: boolean; tty?: boolean; out?: (text: string) => void; now?: () => Date };
 
 const usage = `Hedge: one setup for T3 Code, agents, and your workflows
 
@@ -77,6 +78,15 @@ const usage = `Hedge: one setup for T3 Code, agents, and your workflows
                      Run a pack's service, test one of its checks, or run its repair
   hedge credential <pack>/<id> <node>
                      On the hub, print a served service's credential for a node
+  hedge source inspect <owner/repo | name> [--ref <ref>] [--json]
+                     Fetch a pack source without running it, check it, and audit it
+  hedge source approve <owner/repo> --ref <sha> --name <name> [--thread <id>] [--allow-blocked]
+                     Approve an inspected source after the person answered its question card
+  hedge source update <name> [--ref <ref>] [--json]
+  hedge source remove <name> [--reason <text>]
+  hedge source list [--json]
+  hedge source validate <dir> [--json]
+                     Inspect a new commit, revoke a source, list sources, or check a pack folder
   hedge triage [--note <text>] [--print | --save <file> | --send]
                      Show a report of this machine's setup, then send it to the Hedge maintainer
   hedge explain packs [<pack>...] [--card]
@@ -86,7 +96,7 @@ const usage = `Hedge: one setup for T3 Code, agents, and your workflows
   hedge <command>    Run a command that one of your packs ships`;
 
 const changes = { packs: packsCommand, settings: settingsCommand, set: setCommand };
-export const builtins: Record<string, string[]> = { apply: [], doctor: [], update: [], packs: [], settings: [], set: [], hub: ["here", "status"], devbox: ["add", "remove", "address"], machine: ["add", "remove", "address"], run: [], credential: [], setup: [], triage: [] };
+export const builtins: Record<string, string[]> = { apply: [], doctor: [], update: [], packs: [], settings: [], set: [], hub: ["here", "status"], devbox: ["add", "remove", "address"], machine: ["add", "remove", "address"], run: [], credential: [], setup: [], triage: [], source: ["inspect", "approve", "update", "remove", "list", "validate"] };
 
 
 export async function main(argv: string[], options: CliOptions): Promise<number> {
@@ -108,6 +118,7 @@ export async function main(argv: string[], options: CliOptions): Promise<number>
     if (command === "credential") return await credential(rest, options);
     if (command === "setup") return await runSetup(rest, options);
     if (command === "triage") return await triage(rest, options);
+    if (command === "source") return await source(rest, options);
     if (command === "explain" && explainTopics.includes(rest[0]!)) return await (await import("./commands/explain.ts")).explainCommand(rest, { engineRoot: options.engineRoot, color: colorTerminal(options), print: options.print, fail: options.fail ?? options.print });
     return await runPackCommand(command, rest, options);
   } catch (error) {
@@ -377,6 +388,21 @@ async function undoFromVerified(name: string, args: string[], pack: string, dir:
 }
 
 const sourceOf = (sources: FetchedSource[], pack: string) => sources.find((source): source is AvailableSource => !("error" in source) && source.packs.some((item) => item.manifest.name === pack));
+
+async function source(args: string[], options: CliOptions) {
+  const io: SourceIo = { home: options.home, print: options.print, fail: options.fail ?? options.print, out: options.out ?? ((text) => void process.stdout.write(text)), stdin: options.stdin ?? (() => Bun.stdin.stream()) };
+  return sourceCommand(args, io, async () => {
+    const { plan } = await loadPlan(options, undefined, { fetch: false, inherit: true });
+    const profileDir = plan.machine.profileDir!;
+    const hub = plan.hub && plan.machine.name !== plan.hub ? plan.hub : undefined;
+    return {
+      ...io, plan, profileDir, profile: await loadProfile(profileDir), exempt: exemptSources(plan.machine.profileSource), env: { ...Bun.env, ...options.env, HOME: options.home },
+      ...(hub ? { hub: { host: hub, ...(options.capture ? { run: options.capture } : {}) } } : {}),
+      terminal: options.terminal ?? ttyTerminal(), interactive: options.interactive ?? Boolean(process.stdin.isTTY && process.stdout.isTTY),
+      now: options.now ?? (() => new Date()), tempRoot: join(tmpdir(), `hedge-sources-${process.getuid?.() ?? "user"}`),
+    };
+  });
+}
 
 /** A node of the profile, or a Mac on a profile with a hub, runs a hub command on the hub over the one SSH path, with this terminal. Any other machine is told where it runs. When ssh exits 255, it exits 1, so a caller can fall back to another way. */
 async function runOnHub(name: string, args: string[], plan: Plan, options: CliOptions) {
