@@ -103,6 +103,24 @@ describe("a third-party source on a machine", () => {
     expect(box.has(skill)).toBe(false);
   });
 
+  test("keeps an approved source while another commit of its repository is held", async () => {
+    const box = await machine();
+    await box.approve();
+    expect((await box.hedge("apply")).code).toBe(0);
+    writeFileSync(join(box.served.work, "packs/tools/pack.json"), JSON.stringify({ schema: 1, name: "candidate", summary: "Tools to try." }));
+    git(box.served.work, "commit", "-qam", "candidate");
+    const candidate = git(box.served.work, "rev-parse", "HEAD");
+    const profile = JSON.parse(readFileSync(join(box.home, ".config/hedge/machine.json"), "utf8")).profileDir as string;
+    const answers = JSON.parse(readFileSync(join(profile, "hedge.json"), "utf8"));
+    writeFileSync(join(profile, "hedge.json"), JSON.stringify({ ...answers, sources: [...answers.sources, { name: "candidate", repo: answers.sources[0].repo, ref: candidate }], packs: ["tools", "memory"] }));
+
+    const applied = await box.hedge("apply");
+
+    expect(applied.output).toContain("Hedge holds candidate");
+    expect(applied.output).toContain("hedge set memory.");
+    expect(readFileSync(join(box.home, skill), "utf8")).toContain("Jot it.");
+  });
+
   test("a third-party pack that left the profile is turned off too, though an unanswered setting stops the apply", async () => {
     const box = await machine();
     await box.approve();

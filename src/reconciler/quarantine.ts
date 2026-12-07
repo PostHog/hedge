@@ -62,13 +62,15 @@ export type Quarantined = { quarantine?: Quarantine; unknown: string[] };
 export function quarantineOf(plan: Plan, owners: Owners | undefined, home: string): Quarantined {
   const gated = plan.gated ?? [];
   const cache = sourceCache(home);
-  const departed = Object.entries(owners?.packs ?? {}).filter(([name, owner]) => owner.trustClass === "third-party" && !present(plan, name, owner) && !gated.some((source) => owner.source === source.source || owner.repoKey === source.repoKey));
+  const departed = Object.entries(owners?.packs ?? {}).filter(([name, owner]) => owner.trustClass === "third-party" && !present(plan, name, owner) && !gated.some((source) => owner.source === source.source));
   if (!gated.length && !departed.length) return { unknown: [] };
+  const held = Object.entries(owners?.packs ?? {}).filter(([, owner]) => gated.some((source) => owner.source === source.source));
+  const packDir = ([name, owner]: [string, Owner]) => join(cache, ".verified", repoHash(owner.repoKey), owner.commitSha, "packs", name);
   const dirs = [
-    ...gated.flatMap((source) => [join(cache, source.source), join(cache, ".verified", repoHash(source.repoKey))]),
-    ...departed.map(([name, owner]) => join(cache, ".verified", repoHash(owner.repoKey), owner.commitSha, "packs", name)),
+    ...gated.flatMap((source) => [join(cache, source.source), ...(owners ? [] : [join(cache, ".verified", repoHash(source.repoKey))])]),
+    ...[...held, ...departed].map(packDir),
   ];
-  const packs = [...Object.entries(owners?.packs ?? {}).filter(([, owner]) => gated.some((source) => owner.source === source.source || owner.repoKey === source.repoKey)).map(([name]) => name), ...departed.map(([name]) => name)];
+  const packs = [...held, ...departed].map(([name]) => name);
   const owned = (record: Record<string, string> | undefined) => Object.entries(record ?? {}).filter(([, pack]) => packs.includes(pack)).map(([id]) => id);
   const unknown = owners ? [] : gated.filter((source) => existsSync(join(cache, source.source)) || existsSync(join(cache, ".verified", repoHash(source.repoKey)))).map((source) => source.source);
   return { quarantine: { packs, dirs, jobs: owned(owners?.jobs), scripts: owned(owners?.scripts) }, unknown };

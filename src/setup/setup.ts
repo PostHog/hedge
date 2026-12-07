@@ -1,3 +1,4 @@
+import { readProfileSource } from "../profile/profile-source.ts";
 import { join } from "node:path";
 import { loadPacks } from "../pack/manifest.ts";
 import { branchRef, cachedSource, fetchSource } from "../pack/sources.ts";
@@ -55,12 +56,13 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const box: Machine = { ...realMachine, ...options.machine };
   if (machine.profileDir) await fastForward(box, options.home, machine.profileDir, terminal.print);
   const progress = { done: machine.setup?.done ?? [], draft: machine.profileDir ? profileDraft(await loadProfile(machine.profileDir)) : withInferred(machine.setup ?? { done: [] }) };
-  const catalog = await loadCatalog(options.engineRoot, teamRefs(progress.draft, machine.profileSource), options.home);
+  const profileSource = machine.profileSource ?? (machine.profileDir ? await readProfileSource(machine.profileDir) : undefined);
+  const catalog = await loadCatalog(options.engineRoot, teamRefs(progress.draft, profileSource), options.home);
   const remember = () => saveMachine(options.home, { ...machine, setup: machine.profileDir ? { done: progress.done } : { done: progress.done, ...withoutInferred(progress.draft) } });
   const fetchTeam = async (ref: SourceRef): Promise<FetchedSource> => ({ ...(await (options.fetchSource ?? fetchSource)(branchRef(ref), sourceCache(options.home))), ref });
   if (progress.done.includes("github")) {
     catalog.teamsKnown = true;
-    for (const ref of teamRefs(progress.draft, machine.profileSource)) {
+    for (const ref of teamRefs(progress.draft, profileSource)) {
       if (catalog.sources.some((source) => source.ref.name === ref.name)) continue;
       const fetched = await fetchTeam(ref);
       if ("error" in fetched) terminal.print(`  · The ${ref.name} pack could not be fetched (${fetched.error}). Setup goes on without it.`);

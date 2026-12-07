@@ -93,7 +93,7 @@ async function verifiedCopy(ref: SourceRef, repoKey: string, commitSha: string, 
   const dir = verifiedSourceDir(cacheRoot, repoKey, commitSha);
   if (existsSync(dir)) return { ok: false, reason: `its verified copy at ${dir} does not match the approved commit: ${present.reason}. Hedge loads none of it and leaves the copy for you to inspect` };
   if (!gate.fetch) return { ok: false, reason: `its verified copy does not check out: ${present.reason}. Run hedge apply to fetch it` };
-  const fetched = await quarantinedFetch(ref.repo, commitSha, gate.tempRoot ?? join(tmpdir(), "hedge-sources"), gate.env ? { env: gate.env } : {});
+  const fetched = await quarantinedFetch(ref.repo, commitSha, gate.tempRoot ?? join(tmpdir(), `hedge-sources-${process.getuid?.() ?? "user"}`), gate.env ? { env: gate.env } : {});
   if (fetched.outcome === "failed") return { ok: false, reason: `could not fetch ${commitSha.slice(0, 12)} of ${ref.repo}: ${fetched.error}`, outage: true };
   if (fetched.outcome === "refused") return { ok: false, reason: fetched.reasons.join("; ") };
   try {
