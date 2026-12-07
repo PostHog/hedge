@@ -35,11 +35,11 @@ type Loaded = { __loaded?: boolean; capture: (event: string, properties: Propert
 declare global {
   interface Window {
     posthog?: Snippet | Loaded;
-    doNotTrack?: string | null;
+    doNotTrack?: unknown;
   }
   interface Navigator {
-    globalPrivacyControl?: boolean | string;
-    msDoNotTrack?: string | null;
+    globalPrivacyControl?: unknown;
+    msDoNotTrack?: unknown;
   }
 }
 
@@ -49,15 +49,27 @@ const publicPath = "/hedge/";
 const optOutKey = `__ph_opt_in_out_${hedgeProject}`;
 const campaignFields = ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term"];
 
-const refuses = (signal: unknown) => signal === true || signal === "1" || signal === "yes";
-const optedOut = (stored: string | null | undefined) => ["false", "0", "no"].includes((stored ?? "").replace(/^"|"$/g, ""));
+const activeSignals: unknown[] = [true, "true", 1, "1", "yes"];
+const optOutValues = ["false", "0", "no"];
+
+const refuses = (signal: unknown) => activeSignals.includes(signal);
+const unquoted = (stored: string) => stored.match(/^(["'])(.*)\1$/s)?.[2] ?? stored;
+const optedOut = (stored: string | null) => stored !== null && optOutValues.includes(unquoted(stored));
+
+function decoded(value: string) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return null;
+  }
+}
 
 function storedOptOut() {
   try {
     if (optedOut(localStorage.getItem(optOutKey))) return true;
   } catch {}
   try {
-    return document.cookie.split(/;\s*/).some((pair) => pair.startsWith(`${optOutKey}=`) && optedOut(decodeURIComponent(pair.slice(optOutKey.length + 1))));
+    return document.cookie.split(/;\s*/).some((pair) => pair.startsWith(`${optOutKey}=`) && optedOut(decoded(pair.slice(optOutKey.length + 1))));
   } catch {
     return false;
   }
@@ -69,7 +81,7 @@ const sends = () => location.hostname === publicHost && location.pathname.starts
 
 const campaign = () => {
   const query = new URLSearchParams(location.search);
-  return Object.fromEntries(campaignFields.flatMap((field) => (query.get(field) ? [[field, query.get(field)!]] : [])));
+  return Object.fromEntries(campaignFields.flatMap((field) => (query.has(field) ? [[field, query.get(field)!]] : [])));
 };
 
 let pageLoad = "";

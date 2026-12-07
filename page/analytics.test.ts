@@ -138,6 +138,12 @@ describe("site analytics", () => {
     expect(Object.keys(window.sent[0]!.body.properties).toSorted()).toEqual(["$current_url", "$host", "$lib", "$pathname", "$process_person_profile", "distinct_id", "place"]);
   });
 
+  test("an early click keeps a campaign tag that the address names with no value", () => {
+    const window = visit("slack/index.html", { query: "?utm_source=&utm_content=intro" });
+    press(window, window.document.querySelector('a[data-event="slack_pack_clicked"]'));
+    expect(events(window)).toEqual([["slack_pack_clicked", { place: "slack", utm_source: "", utm_content: "intro" }]]);
+  });
+
   test("an early click carries each of the five campaign tags it finds in the address", () => {
     const window = visit("slack/index.html", { query: "?utm_source=slack&utm_medium=app&utm_campaign=pair&utm_content=home&utm_term=hub&gclid=x" });
     press(window, window.document.querySelector('a[data-event="slack_pack_clicked"]'));
@@ -154,6 +160,11 @@ describe("site analytics", () => {
       ["stored opt-out", (window) => window.localStorage.setItem(optOutKey, "0")],
       ["stored opt-out as JSON", (window) => window.localStorage.setItem(optOutKey, '"false"')],
       ["cookie opt-out", (window) => (window.document.cookie = `${optOutKey}=0; path=/`)],
+      ["navigator.doNotTrack true", (window) => Object.defineProperty(window.navigator, "doNotTrack", { value: "true", configurable: true })],
+      ["globalPrivacyControl number 1", (window) => Object.defineProperty(window.navigator, "globalPrivacyControl", { value: 1, configurable: true })],
+      ["window.doNotTrack number 1", (window) => Object.defineProperty(window, "doNotTrack", { value: 1, configurable: true })],
+      ["stored opt-out in single quotes", (window) => window.localStorage.setItem(optOutKey, "'no'")],
+      ["malformed opt-out cookie, then one that opts out", (window) => Object.defineProperty(window.document, "cookie", { get: () => `${optOutKey}=%E0%A4%A; other=1; ${optOutKey}=0`, configurable: true })],
     ];
     for (const [signal, prepare] of signals) {
       const window = visit("slack/index.html", { prepare });
@@ -161,8 +172,15 @@ describe("site analytics", () => {
       expect(await copy(window, "pair-text")).toBe("Copied");
       expect([signal, snippetOf(window), libraryScripts(window), window.sent]).toEqual([signal, undefined, [], []]);
     }
-    const optedIn = visit("index.html", { prepare: (window) => window.localStorage.setItem(optOutKey, "1") });
-    expect(libraryScripts(optedIn)).toEqual([library]);
+    const counted: [string, (window: Window) => void][] = [
+      ["stored opt-in", (window) => window.localStorage.setItem(optOutKey, "1")],
+      ["stored value with an unmatched opening quote", (window) => window.localStorage.setItem(optOutKey, '"0')],
+      ["stored value with an unmatched closing quote", (window) => window.localStorage.setItem(optOutKey, "0'")],
+      ["stored value with mismatched quotes", (window) => window.localStorage.setItem(optOutKey, `"0'`)],
+      ...(["0", "false", "no", "unspecified", "TRUE"] as const).map((value) => [`navigator.doNotTrack ${value}`, (window: Window) => Object.defineProperty(window.navigator, "doNotTrack", { value, configurable: true })] as [string, (window: Window) => void]),
+      ...([false, 0, "0"] as const).map((value) => [`globalPrivacyControl ${JSON.stringify(value)}`, (window: Window) => Object.defineProperty(window.navigator, "globalPrivacyControl", { value, configurable: true })] as [string, (window: Window) => void]),
+    ];
+    for (const [signal, prepare] of counted) expect([signal, libraryScripts(visit("index.html", { prepare }))]).toEqual([signal, [library]]);
   });
 
   test("storage that throws on read still lets the page count", () => {
