@@ -8,10 +8,13 @@ import { withLessons } from "../src/testing/lessons.ts";
 const engineRoot = join(import.meta.dir, "..");
 const hedgeProject = "phc_vatpy5EiZbDrY3QfPsGc7mfsDZPPXevgxn9kDLd8Bc99";
 const captureHost = "https://us.i.posthog.com";
+const earlyCapture = `${captureHost}/e/`;
 const library = "https://us-assets.i.posthog.com/static/array.js";
 const usageDoc = "https://github.com/PostHog/hedge/blob/main/docs/usage-data.md";
 
-type Snippet = unknown[] & { _i: [string, Record<string, unknown>][] };
+type Snippet = unknown[] & { _i: [string, Record<string, unknown> & { bootstrap: { distinctID: string } }][] };
+type Early = { api_key: string; event: string; timestamp: string; properties: Record<string, unknown> };
+type Sent = { url: string; body: Early; keepalive?: boolean };
 
 let site: SiteFiles;
 beforeAll(async () => {
@@ -25,48 +28,79 @@ afterEach(async () => {
 
 const pages = () => Object.entries(site).flatMap(([path, content]) => (path.endsWith(".html") ? [[path, content as string] as const] : []));
 
-type Visit = { doNotTrack?: string; at?: string; preloaded?: { capture: (...call: unknown[]) => void } };
+type Visit = { doNotTrack?: string; at?: string; query?: string; referrer?: string; beaconRefused?: boolean; preloaded?: { capture: (...call: unknown[]) => void } };
+type Visited = Window & { sent: Sent[] };
 
-function visit(path: string, { doNotTrack, at = "https://posthog.github.io/hedge/", preloaded }: Visit = {}) {
-  const window = new Window({ url: `${at}${path.replace(/index\.html$/, "")}`, settings: { enableJavaScriptEvaluation: true, suppressInsecureJavaScriptEnvironmentWarning: true, disableJavaScriptFileLoading: true, disableCSSFileLoading: true } });
+function visit(path: string, { doNotTrack, at = "https://posthog.github.io/hedge/", query = "", referrer, beaconRefused, preloaded }: Visit = {}) {
+  const window = new Window({ url: `${at}${path.replace(/index\.html$/, "")}${query}`, settings: { enableJavaScriptEvaluation: true, suppressInsecureJavaScriptEnvironmentWarning: true, disableJavaScriptFileLoading: true, disableCSSFileLoading: true } });
   open.push(window);
+  const sent: Sent[] = [];
+  Object.defineProperty(window.navigator, "sendBeacon", { value: (url: string, body: string) => (beaconRefused ? false : (sent.push({ url, body: JSON.parse(body) }), true)), configurable: true });
+  Object.assign(window, { fetch: async (url: string, init: { body: string; keepalive: boolean }) => (sent.push({ url, body: JSON.parse(init.body), keepalive: init.keepalive }), new Response(null)) });
   if (doNotTrack) Object.defineProperty(window.navigator, "doNotTrack", { value: doNotTrack, configurable: true });
+  if (referrer) Object.defineProperty(window.document, "referrer", { value: referrer, configurable: true });
   if (preloaded) Object.assign(window, { posthog: preloaded });
   window.document.write(site[path] as string);
   window.document.addEventListener("click", (event) => {
     if ((event.target as unknown as Element).closest("a")) event.preventDefault();
   });
-  return window;
+  return Object.assign(window, { sent }) as Visited;
 }
 
 const press = (window: Window, link: unknown) => (link as EventTarget).dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true }) as unknown as Event);
 const snippetOf = (window: Window) => (window as unknown as { posthog?: Snippet }).posthog;
 const libraryScripts = (window: Window) => [...window.document.querySelectorAll("script[src]")].map((script) => script.getAttribute("src")).filter((src) => src === library);
-const captures = (window: Window) => [...(snippetOf(window) ?? [])].filter((call) => Array.isArray(call) && call[0] === "capture");
+const queued = (window: Window) => [...(snippetOf(window) ?? [])].filter((call) => Array.isArray(call) && call[0] === "capture");
+const events = (window: Visited) => window.sent.map(({ body }) => [body.event, Object.fromEntries(Object.entries(body.properties).filter(([key]) => !key.startsWith("$") && key !== "distinct_id"))]);
+
+function loadLibrary(window: Window) {
+  const calls: unknown[][] = [];
+  Object.assign(window, { posthog: { __loaded: true, capture: (...call: unknown[]) => calls.push(call) } });
+  return calls;
+}
+
+function copy(window: Window, id: string) {
+  const button = window.document.querySelector(`[data-copy="${id}"]`) as unknown as HTMLButtonElement;
+  const settled = new Promise<string>((resolve) => new window.MutationObserver(() => resolve(button.textContent!)).observe(button as never, { childList: true, characterData: true, subtree: true }));
+  button.click();
+  return settled;
+}
+
+const trackedLinks = [
+  ["get_started_clicked", /^(No Hedge yet\? )?Get started$/],
+  ["slack_pair_opened", /^Open in T3 Code$/],
+  ["slack_pack_clicked", /^set up the Slack pack$/],
+  ["install_clicked", /^Install Hedge$/],
+] as const;
 
 describe("site analytics", () => {
-  test("every built route starts PostHog with the Hedge project key, the US capture host, and no cookies, storage, profiles, autocapture, or replay", () => {
+  test("every built route starts PostHog with the Hedge project key, the US capture host, a page-load ID, and no cookies, storage, profiles, autocapture, or replay", () => {
     for (const [path] of pages()) {
       const window = visit(path);
       const [key, config] = snippetOf(window)!._i[0]!;
       expect([path, key, config.api_host, libraryScripts(window).length]).toEqual([path, hedgeProject, captureHost, 1]);
       expect([path, config]).toMatchObject([path, { persistence: "memory", person_profiles: "never", autocapture: false, capture_pageview: true, capture_pageleave: false, disable_session_recording: true, disable_surveys: true, advanced_disable_flags: true, disable_external_dependency_loading: true, respect_dnt: true }]);
+      expect(config.bootstrap.distinctID).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     }
+    expect(snippetOf(visit("index.html"))!._i[0]![1].bootstrap.distinctID).not.toBe(snippetOf(visit("index.html"))!._i[0]![1].bootstrap.distinctID);
   });
 
-  test("a browser that sends Do Not Track starts no PostHog and loads no library", () => {
+  test("a browser that sends Do Not Track starts no PostHog, loads no library, and sends no click or copy", async () => {
     for (const value of ["1", "yes"]) {
-      const window = visit("index.html", { doNotTrack: value });
-      expect([value, snippetOf(window), libraryScripts(window)]).toEqual([value, undefined, []]);
+      const window = visit("slack/index.html", { doNotTrack: value });
+      press(window, window.document.querySelector('header a[data-event="get_started_clicked"]'));
+      press(window, window.document.querySelector('a[data-event="slack_pair_opened"]'));
+      expect(await copy(window, "pair-text")).toBe("Copied");
+      expect([value, snippetOf(window), libraryScripts(window), window.sent]).toEqual([value, undefined, [], []]);
     }
     expect(libraryScripts(visit("index.html", { doNotTrack: "0" }))).toEqual([library]);
   });
 
-  test("a copy of the site anywhere but /hedge/ on posthog.github.io, such as a local build, a team build, or a preview under another path, starts no PostHog and loads no library", () => {
+  test("a copy of the site anywhere but /hedge/ on posthog.github.io, such as a local build, a team build, or a preview under another path, starts no PostHog, loads no library, and sends nothing", () => {
     for (const at of ["http://127.0.0.1:8080/hedge/", "http://localhost:3000/", "https://hedge.test/hedge/", "https://team.example.com/hedge/", "https://posthog.github.io.example.com/hedge/", "https://posthog.github.io/hedge-preview/", "https://posthog.github.io/"]) {
       const window = visit("index.html", { at });
       press(window, window.document.querySelector('header a[data-event="get_started_clicked"]'));
-      expect([at, snippetOf(window), libraryScripts(window)]).toEqual([at, undefined, []]);
+      expect([at, snippetOf(window), libraryScripts(window), window.sent]).toEqual([at, undefined, [], []]);
     }
   });
 
@@ -75,58 +109,98 @@ describe("site analytics", () => {
       const calls: unknown[][] = [];
       const window = visit("start/index.html", { at, doNotTrack, preloaded: { capture: (...call) => calls.push(call) } });
       press(window, window.document.querySelector('header a[data-event="get_started_clicked"]'));
-      const copy = window.document.querySelector('[data-copy="start-text"]') as unknown as HTMLButtonElement;
-      copy.click();
-      for (let turn = 0; turn < 50; turn++) await Promise.resolve();
-      expect([at, doNotTrack, copy.textContent, calls]).toEqual([at, doNotTrack, "Copied", []]);
+      expect([at, doNotTrack, await copy(window, "start-text"), calls, window.sent]).toEqual([at, doNotTrack, "Copied", [], []]);
     }
+  });
+
+  test("a click before PostHog's library loads goes straight to the capture endpoint with the page-load ID, the page address with its campaign tags, and the referrer, and stays out of the library's queue", () => {
+    const window = visit("slack/index.html", { query: "?utm_source=slack&utm_content=intro", referrer: "https://app.slack.com/" });
+    press(window, window.document.querySelector('header a[data-event="get_started_clicked"]'));
+    const distinctID = snippetOf(window)!._i[0]![1].bootstrap.distinctID;
+    expect(window.sent).toEqual([
+      {
+        url: earlyCapture,
+        body: {
+          api_key: hedgeProject,
+          event: "get_started_clicked",
+          timestamp: expect.stringMatching(/^\d{4}-\d\d-\d\dT/),
+          properties: { place: "header", distinct_id: distinctID, $current_url: "https://posthog.github.io/hedge/slack/?utm_source=slack&utm_content=intro", $host: "posthog.github.io", $pathname: "/hedge/slack/", $referrer: "https://app.slack.com/", $lib: "hedge-site", $process_person_profile: false },
+        },
+      },
+    ]);
+    expect(queued(window)).toEqual([]);
+  });
+
+  test("a page with no referrer sends no referrer field", () => {
+    const window = visit("index.html");
+    press(window, window.document.querySelector(".hero-ship a[data-event]"));
+    expect(Object.keys(window.sent[0]!.body.properties)).not.toContain("$referrer");
+  });
+
+  test("when the browser refuses the beacon, the click goes out as a keepalive fetch to the same endpoint", () => {
+    const window = visit("index.html", { beaconRefused: true });
+    press(window, window.document.querySelector(".finale a[data-event]"));
+    expect(window.sent.map(({ url, keepalive, body }) => [url, keepalive, body.event, body.properties.place])).toEqual([[earlyCapture, true, "get_started_clicked", "closing"]]);
+  });
+
+  test("once PostHog's library has loaded, a click goes through it as a beacon and never also straight to the endpoint", async () => {
+    const window = visit("slack/index.html");
+    const calls = loadLibrary(window);
+    press(window, window.document.querySelector('a[data-event="slack_pair_opened"]'));
+    await copy(window, "pair-text");
+    expect([calls, window.sent]).toEqual([
+      [
+        ["slack_pair_opened", { place: "slack" }, { send_instantly: true, transport: "sendBeacon" }],
+        ["prompt_copied", { prompt: "pair" }, { send_instantly: true, transport: "sendBeacon" }],
+      ],
+      [],
+    ]);
   });
 
   test("a middle click on Get started, which opens it in a new tab, sends get_started_clicked too, and other buttons send nothing", () => {
     const window = visit("index.html");
     const link = window.document.querySelector('header a[data-event="get_started_clicked"]')!;
     for (const button of [1, 2]) link.dispatchEvent(new window.MouseEvent("auxclick", { bubbles: true, button }));
-    expect(captures(window)).toEqual([["capture", "get_started_clicked", { place: "header" }, { send_instantly: true }]]);
+    expect(events(window)).toEqual([["get_started_clicked", { place: "header" }]]);
   });
 
-  test("every Get started link sends get_started_clicked with the place it sits in, and no other link sends an event", () => {
-    const sections = [["header", "header"], ["footer", "footer"], [".finale", "closing"], [".hero-ship", "hero"], [".hero-small", "packs"]] as const;
+  test("every Get started link sends get_started_clicked with the place it sits in, the Slack page sends its pair, pack, and install links, and no other link sends an event", () => {
+    const sections = [["header.top", "header"], ["footer.foot", "footer"], [".tray", "packs-tray"], [".lesson-rail", "lesson-rail"], [".lesson-end", "lesson-end"], [".hero-ship", "hero"], [".packs-hero", "packs"], ['[aria-labelledby="learn-start-h"]', "learn"], ['[aria-labelledby="finale-h"]', "closing"], ["#pair-hub, #what", "slack"]] as const;
     const placeOf = (link: Element) => sections.find(([selector]) => link.closest(selector))?.[1];
-    const places = new Set<string>();
+    const seen = new Set<string>();
     for (const [path] of pages()) {
       const window = visit(path);
       for (const link of window.document.querySelectorAll("a")) {
-        const before = captures(window).length;
+        const before = window.sent.length;
         press(window, link);
-        const sent = captures(window).slice(before);
-        const getStarted = /^(No Hedge yet\? )?Get started$/.test(link.textContent!.trim());
-        expect([path, link.textContent!.trim(), sent.length]).toEqual([path, link.textContent!.trim(), getStarted ? 1 : 0]);
-        if (!getStarted) continue;
-        const [, event, properties, options] = sent[0] as [string, string, { place: string }, unknown];
-        expect([path, event, properties.place, options]).toEqual([path, "get_started_clicked", placeOf(link as unknown as Element), { send_instantly: true }]);
-        places.add(properties.place);
+        const sent = events(window).slice(before);
+        const text = link.textContent!.trim();
+        const expected = trackedLinks.find(([event, pattern]) => pattern.test(text) && (event === "get_started_clicked" || path === "slack/index.html"))?.[0];
+        expect([path, text, sent.map(([event]) => event)]).toEqual([path, text, expected ? [expected] : []]);
+        if (!expected) continue;
+        expect([path, text, sent[0]![1]]).toEqual([path, text, { place: placeOf(link as unknown as Element) }]);
+        seen.add(`${expected}:${(sent[0]![1] as { place: string }).place}`);
       }
     }
-    expect([...places].toSorted()).toEqual(["closing", "footer", "header", "hero", "packs"]);
+    expect([...seen].toSorted()).toEqual(["get_started_clicked:closing", "get_started_clicked:footer", "get_started_clicked:header", "get_started_clicked:hero", "get_started_clicked:learn", "get_started_clicked:lesson-end", "get_started_clicked:lesson-rail", "get_started_clicked:packs", "get_started_clicked:packs-tray", "install_clicked:slack", "slack_pack_clicked:slack", "slack_pair_opened:slack"]);
   });
 
   test("each copy of a setup prompt or the Linux line sends prompt_copied with which one, and a refused copy sends nothing", async () => {
-    const copy = async (path: string, id: string, refuse = false) => {
+    const copied = async (path: string, id: string, refuse = false) => {
       const window = visit(path);
       if (refuse) window.navigator.clipboard.writeText = () => Promise.reject(new Error("refused"));
-      (window.document.querySelector(`[data-copy="${id}"]`) as unknown as HTMLButtonElement).click();
-      for (let turn = 0; turn < 5; turn++) await Promise.resolve();
-      return captures(window);
+      await copy(window, id);
+      return events(window);
     };
-    expect(await copy("start/index.html", "start-text")).toEqual([["capture", "prompt_copied", { prompt: "start" }, { send_instantly: true }]]);
-    expect(await copy("start/index.html", "by-hand-text")).toEqual([["capture", "prompt_copied", { prompt: "by-hand" }, { send_instantly: true }]]);
+    expect(await copied("start/index.html", "start-text")).toEqual([["prompt_copied", { prompt: "start" }]]);
+    expect(await copied("start/index.html", "by-hand-text")).toEqual([["prompt_copied", { prompt: "by-hand" }]]);
+    expect(await copied("slack/index.html", "pair-text")).toEqual([["prompt_copied", { prompt: "pair" }]]);
     const packs = visit("packs/index.html");
     (packs.document.querySelector('input[name="pack"]') as unknown as HTMLInputElement).click();
-    (packs.document.querySelector('[data-copy="install-text"]') as unknown as HTMLButtonElement).click();
-    for (let turn = 0; turn < 5; turn++) await Promise.resolve();
-    expect([await packs.navigator.clipboard.readText(), captures(packs)]).toEqual([packs.document.getElementById("install-text")!.textContent, [["capture", "prompt_copied", { prompt: "install" }, { send_instantly: true }]]]);
+    await copy(packs, "install-text");
+    expect([await packs.navigator.clipboard.readText(), events(packs)]).toEqual([packs.document.getElementById("install-text")!.textContent, [["prompt_copied", { prompt: "install" }]]]);
     expect(packs.document.getElementById("install-text")!.textContent).toContain("hedge packs --add");
-    expect(await copy("start/index.html", "start-text", true)).toEqual([]);
+    expect(await copied("start/index.html", "start-text", true)).toEqual([]);
   });
 
   test("the footer of every route links the usage data page, and the README links it too", () => {
@@ -137,11 +211,12 @@ describe("site analytics", () => {
     expect(readFileSync(join(engineRoot, "README.md"), "utf8")).toContain("(docs/usage-data.md)");
   });
 
-  test("the usage data page names every event and field the site sends, the campaign fields of a tagged link, the one host that sends, the host it sends to, and what the Packs page keeps in session storage", () => {
+  test("the usage data page names every event, place, copied prompt, and early-send field the site sends, the campaign fields, the hosts, and what the site keeps in browser storage", () => {
     const doc = readFileSync(join(engineRoot, "docs/usage-data.md"), "utf8");
     const html = pages().map(([, content]) => content).join("\n");
-    const events = new Set(["$pageview", "prompt_copied", ...[...html.matchAll(/data-event="([^"]+)"/g)].map((match) => match[1]!)]);
-    const fields = ["place", "prompt", ...[...html.matchAll(/data-place="([^"]+)"/g)].map((match) => match[1]!), "start", "install", "by-hand"];
-    expect([...[...events, ...fields].map((word) => `\`${word}\``), "`us.i.posthog.com`", "`posthog.github.io/hedge/`", "Do Not Track", "`utm_source`", "`gclid`", "`hedge-packs`", "`app.t3.codes`"].filter((word) => !doc.includes(word))).toEqual([]);
+    const sent = new Set(["$pageview", "prompt_copied", "place", "prompt", ...[...html.matchAll(/data-event="([^"]+)"/g)].map((match) => match[1]!), ...[...html.matchAll(/data-place="([^"]+)"/g)].map((match) => match[1]!), ...[...html.matchAll(/data-copy="([^"]+)-text"/g)].map((match) => match[1]!)]);
+    const early = ["distinct_id", "$current_url", "$host", "$pathname", "$referrer", "$lib", "hedge-site", "$process_person_profile", "timestamp"];
+    expect([...[...sent, ...early].map((word) => `\`${word}\``), "`us.i.posthog.com`", "`us.i.posthog.com/e/`", "`posthog.github.io/hedge/`", "Do Not Track", "`utm_source`", "`utm_content`", "`gclid`", "`hedge-packs`", "`hedge-theme`", "`app.t3.codes`", "sendBeacon", "keepalive", "IP address", "user agent"].filter((word) => !doc.includes(word))).toEqual([]);
+    expect(doc).not.toMatch(/cannot link|impossible to link/i);
   });
 });

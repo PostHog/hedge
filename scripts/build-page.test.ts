@@ -659,7 +659,7 @@ describe("the site build", () => {
     const said = `${readText(document.querySelector(".slack-hero .lead")!)} ${document.querySelector('meta[name="description"]')!.getAttribute("content")}`;
     expect([said.match(/saves the Slack thread to your context library/g)?.length, /saves? a T3 Code thread/.test(said)]).toEqual([2, false]);
     expect([readText(document.querySelector("#what h2")!), linksOf("slack/index.html", document.getElementById("what")!)]).toEqual(["What is Hedge?", [["Install Hedge", "index.html"]]]);
-    expect(html).not.toMatch(/posthog\.com\/static|i\.posthog\.com|posthog-js|utm_/);
+    expect(html).not.toMatch(/utm_/);
     expect(visibleText(html)).not.toContain("—");
   });
 

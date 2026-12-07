@@ -1,10 +1,12 @@
 /// <reference lib="dom" />
 
 const hedgeProject = "phc_vatpy5EiZbDrY3QfPsGc7mfsDZPPXevgxn9kDLd8Bc99";
+const captureHost = "https://us.i.posthog.com";
 const library = "https://us-assets.i.posthog.com/static/array.js";
+const earlyCapture = `${captureHost}/e/`;
 
-const config = {
-  api_host: "https://us.i.posthog.com",
+const settings = {
+  api_host: captureHost,
   persistence: "memory",
   person_profiles: "never",
   autocapture: false,
@@ -24,9 +26,11 @@ const config = {
   respect_dnt: true,
 };
 
-type Capture = [event: string, properties: Record<string, string>, options: { send_instantly: true }];
-type Snippet = unknown[] & { _i: [string, typeof config][]; people: unknown[] };
-type Loaded = { capture: (...call: Capture) => void };
+type Config = typeof settings & { bootstrap: { distinctID: string } };
+type Properties = Record<string, string>;
+type Options = { send_instantly: true; transport: "sendBeacon" };
+type Snippet = unknown[] & { _i: [string, Config][]; people: unknown[] };
+type Loaded = { __loaded?: boolean; capture: (event: string, properties: Properties, options: Options) => void };
 
 declare global {
   interface Window {
@@ -39,9 +43,12 @@ const publicPath = "/hedge/";
 
 const sends = () => location.hostname === publicHost && location.pathname.startsWith(publicPath) && navigator.doNotTrack !== "1" && navigator.doNotTrack !== "yes";
 
+let pageLoad = "";
+
 export function startAnalytics() {
   if (!sends()) return;
-  window.posthog = Object.assign([], { _i: [[hedgeProject, config]] as Snippet["_i"], people: [] });
+  pageLoad = crypto.randomUUID();
+  window.posthog = Object.assign([], { _i: [[hedgeProject, { ...settings, bootstrap: { distinctID: pageLoad } }]] as Snippet["_i"], people: [] });
   const script = document.createElement("script");
   script.async = true;
   script.crossOrigin = "anonymous";
@@ -49,12 +56,33 @@ export function startAnalytics() {
   document.head.append(script);
 }
 
-export function track(event: string, properties: Record<string, string>) {
-  if (!sends()) return;
-  const call: Capture = [event, properties, { send_instantly: true }];
+const loaded = (posthog: Window["posthog"]): posthog is Loaded => !!posthog && !Array.isArray(posthog) && posthog.__loaded === true;
+
+function sendEarly(event: string, properties: Properties) {
+  const body = JSON.stringify({
+    api_key: hedgeProject,
+    event,
+    timestamp: new Date().toISOString(),
+    properties: {
+      ...properties,
+      distinct_id: pageLoad,
+      $current_url: location.href,
+      $host: location.host,
+      $pathname: location.pathname,
+      ...(document.referrer ? { $referrer: document.referrer } : {}),
+      $lib: "hedge-site",
+      $process_person_profile: false,
+    },
+  });
+  if (navigator.sendBeacon?.(earlyCapture, body)) return;
+  fetch(earlyCapture, { method: "POST", body, keepalive: true, mode: "no-cors", credentials: "omit" }).catch(() => {});
+}
+
+export function track(event: string, properties: Properties) {
+  if (!sends() || !pageLoad) return;
   const posthog = window.posthog;
-  if (Array.isArray(posthog)) posthog.push(["capture", ...call]);
-  else posthog?.capture(...call);
+  if (loaded(posthog)) posthog.capture(event, properties, { send_instantly: true, transport: "sendBeacon" });
+  else sendEarly(event, properties);
 }
 
 export function trackClicks() {

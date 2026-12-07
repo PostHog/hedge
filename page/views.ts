@@ -23,6 +23,8 @@ const places: Place[] = [
   { title: "Always-on hub", line: "Links machines, keeps secrets.", href: "packs/hub/", art: scenes.hub, tone: "lilac" },
 ];
 
+const tracked = (event: string, place: string) => ` data-event="${event}" data-place="${place}"`;
+
 const tagline = "Turn Claude Code and Codex into a team that ships.";
 
 const themeInit = `document.documentElement.classList.add("js");try{const t=localStorage.getItem("hedge-theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t;}catch{}`;
@@ -82,14 +84,14 @@ export function site(data: PageData, sizes: ArtSizes, assets: Assets, lessons: B
 <header class="top"><div class="wrap top-in">
   <a class="brand" href="${root}"><span class="mark" aria-hidden="true">${logoMark}</span><span>Hedge</span></a>
   <span class="byline"><span>a side project at</span>${posthogLogo(root)}</span>
-  <nav aria-label="Site">${lessons.length ? `<a href="${root}learn/"${current === "learn" ? ' aria-current="page"' : ""}>Learn</a>` : ""}<a href="${root}packs/"${current === "packs" ? ' aria-current="page"' : ""}>Packs</a><a href="${root}extend/"${current === "extend" ? ' aria-current="page"' : ""}>Extend</a><a href="${repoUrl}">GitHub</a><button type="button" class="theme-toggle" id="theme-toggle" aria-label="Switch color theme" title="Switch color theme"><span class="theme-moon">${uiIcons.moon}</span><span class="theme-sun">${uiIcons.sun}</span></button><a class="btn btn-yellow small" href="${root}start/" data-event="get_started_clicked" data-place="header"${current === "start" ? ' aria-current="page"' : ""}>Get started</a></nav>
+  <nav aria-label="Site">${lessons.length ? `<a href="${root}learn/"${current === "learn" ? ' aria-current="page"' : ""}>Learn</a>` : ""}<a href="${root}packs/"${current === "packs" ? ' aria-current="page"' : ""}>Packs</a><a href="${root}extend/"${current === "extend" ? ' aria-current="page"' : ""}>Extend</a><a href="${repoUrl}">GitHub</a><button type="button" class="theme-toggle" id="theme-toggle" aria-label="Switch color theme" title="Switch color theme"><span class="theme-moon">${uiIcons.moon}</span><span class="theme-sun">${uiIcons.sun}</span></button><a class="btn btn-yellow small" href="${root}start/"${tracked("get_started_clicked", "header")}${current === "start" ? ' aria-current="page"' : ""}>Get started</a></nav>
 </div></header>
 <main id="main" tabindex="-1">
 ${body}
 </main>
 <footer class="foot"><div class="wrap foot-in">
   <div class="foot-brand"><a class="brand" href="${root}"><span class="mark" aria-hidden="true">${logoMark}</span><span>Hedge</span></a><p>${tagline}</p></div>
-  <nav aria-label="More"><a href="${root}start/" data-event="get_started_clicked" data-place="footer">Get started</a>${lessons.length ? `<a href="${root}learn/">Learn</a>` : ""}<a href="${root}packs/">Packs</a><a href="${root}extend/">Extend</a><a href="${repoUrl}">GitHub</a><a href="${repoUrl}#set-it-up-by-hand">Set it up by hand</a></nav>
+  <nav aria-label="More"><a href="${root}start/"${tracked("get_started_clicked", "footer")}>Get started</a>${lessons.length ? `<a href="${root}learn/">Learn</a>` : ""}<a href="${root}packs/">Packs</a><a href="${root}extend/">Extend</a><a href="${repoUrl}">GitHub</a><a href="${repoUrl}#set-it-up-by-hand">Set it up by hand</a></nav>
   <p class="foot-note"><span>A side project at</span>${posthogLogo(root)}<span>The hedgehogs and the PostHog logo belong to PostHog.</span><a href="${repoUrl}/tree/main/page/art">Credits</a><a href="${repoUrl}/blob/main/docs/usage-data.md">Usage data</a></p>
 </div></footer>
 ${pageJson ? `<script id="hedge-data" type="application/json">${JSON.stringify(pageJson).replaceAll("<", "\\u003c")}</script>\n` : ""}<script>${assets.script.replace(/<\/script/gi, "<\\/script")}</script>
@@ -99,10 +101,10 @@ ${pageJson ? `<script id="hedge-data" type="application/json">${JSON.stringify(p
 
   const nextStep = (step?: string) => (step ? ` data-next="${step}"` : "");
 
-  const promptCard = (id: string, title: string, text: string, next?: string, collapsible = false, compact = false) => `<div class="prompt" id="${id}"${collapsible ? ' data-collapsed="true"' : ""}>
+  const promptCard = (id: string, title: string, text: string, next?: string, collapsible = false, compact = false, t3Tracking = "") => `<div class="prompt" id="${id}"${collapsible ? ' data-collapsed="true"' : ""}>
     <div class="prompt-head"><span class="prompt-dots" aria-hidden="true"><i></i><i></i><i></i></span><h3 id="${id}-title">${title}</h3>${collapsible ? `<button type="button" class="prompt-toggle" data-expand="${id}"${compact ? ' data-compact="true"' : ""} aria-controls="${id}-text" aria-expanded="false">${esc(promptToggleLabel(text, true, compact))}</button>` : ""}</div>
     <div class="prompt-body"><pre id="${id}-text" tabindex="${collapsible ? "-1" : "0"}" aria-labelledby="${id}-title">${promptHtml(text)}</pre></div>
-    <div class="prompt-foot"><button type="button" class="btn btn-yellow" data-copy="${id}-text"${nextStep(next)}>Copy prompt</button><a class="btn btn-ghost" id="${id}-t3" href="${t3Link(text)}" target="_blank" rel="noopener"${nextStep(next)}>Open in T3 Code${uiIcons.arrow}</a><span class="sr" role="status" id="${id}-status"></span></div>
+    <div class="prompt-foot"><button type="button" class="btn btn-yellow" data-copy="${id}-text"${nextStep(next)}>Copy prompt</button><a class="btn btn-ghost" id="${id}-t3" href="${t3Link(text)}" target="_blank" rel="noopener"${nextStep(next)}${t3Tracking}>Open in T3 Code${uiIcons.arrow}</a><span class="sr" role="status" id="${id}-status"></span></div>
   </div>`;
 
   const packRow = (pack: PagePack, control: string, interactive = false) =>
@@ -167,7 +169,7 @@ ${shelves
   <div class="stage tone-mint finale-stage">${image(root, packCast.memory!.art)}</div>
   <h2 id="learn-start-h">Ready to set up your Hedge?</h2>
   <p class="lead">Download T3 Code, paste one prompt, and watch the first lesson while setup runs.</p>
-  <p class="cta"><a class="btn btn-yellow big" href="${root}start/">Get started</a></p>
+  <p class="cta"><a class="btn btn-yellow big" href="${root}start/"${tracked("get_started_clicked", "learn")}>Get started</a></p>
 </div></section>`;
     return frame({ root, current: "learn", title: "Learn Hedge: lessons with a narrator", description: "Video lessons that show how Hedge works: packs, your profile, building features, and shipping safely. Each lesson has its full text.", body });
   };
@@ -181,7 +183,7 @@ ${shelves
       ? `<div class="next-card"><span class="poster"><img src="${lessonPath(root, `${next.id}.jpg`)}" width="1280" height="720" alt="" loading="lazy" decoding="async"><span class="watch">${uiIcons.play}${minutes(next.cut.seconds)}</span></span><div class="next-copy"><a class="next-link" href="../${next.id}/">Next lesson: ${esc(next.title)}${uiIcons.arrow}</a><span>${esc(next.for)}</span></div></div>`
       : `<a class="link-arrow" href="../">All lessons${uiIcons.arrow}</a>`;
     const railAside = `<div class="rail-cards">
-      <div class="rail-start"><p class="eyebrow">Try it yourself</p><p>Set up Hedge on your Mac or a Linux VM in two steps.</p><a class="btn btn-yellow small" href="${root}start/">Get started</a></div>
+      <div class="rail-start"><p class="eyebrow">Try it yourself</p><p>Set up Hedge on your Mac or a Linux VM in two steps.</p><a class="btn btn-yellow small" href="${root}start/"${tracked("get_started_clicked", "lesson-rail")}>Get started</a></div>
     </div>`;
     const body = `<section class="hero hero-small lesson-hero"><div class="wrap">
   <a class="back" href="../">${uiIcons.arrow}All lessons</a>
@@ -198,7 +200,7 @@ ${shelves
   <article class="lesson-text" aria-labelledby="text-h">
     <h2 id="text-h">The lesson as text</h2>
     ${chapters.map((chapter) => `<section class="lesson-chapter"><span class="chapter-meta" aria-hidden="true">${clock(chapter.at)}</span><h3 id="${chapter.anchor}">${esc(chapter.headline)}</h3>${paragraphs(chapter.text)}</section>`).join("\n    ")}
-    <div class="lesson-end">${nextBlock}<div class="lesson-end-cta"><span class="lesson-end-hog">${image(root, packCast["pull-requests"]!.art)}</span><div><p>Ready to try it yourself?</p><span class="muted">Download T3 Code, paste one prompt, and let your agent set up the rest.</span></div><a class="btn btn-yellow" href="${root}start/">Get started</a></div></div>
+    <div class="lesson-end">${nextBlock}<div class="lesson-end-cta"><span class="lesson-end-hog">${image(root, packCast["pull-requests"]!.art)}</span><div><p>Ready to try it yourself?</p><span class="muted">Download T3 Code, paste one prompt, and let your agent set up the rest.</span></div><a class="btn btn-yellow" href="${root}start/"${tracked("get_started_clicked", "lesson-end")}>Get started</a></div></div>
   </article>
 </div></section>`;
     return frame({ root, current: "learn", title: `${lesson.title}: a Hedge lesson`, description: `${lesson.for} ${lesson.after}`, body });
@@ -220,7 +222,7 @@ ${shelves
   <div class="ship-head">
     <h1>Turn Claude Code and Codex into <mark>a&nbsp;team that ships.</mark></h1>
     <p class="lead">Every change comes back proven, reviewed by a second model, and ready to merge.</p>
-    <p class="cta"><a class="btn btn-yellow big" href="start/" data-event="get_started_clicked" data-place="hero">Get started</a><a class="btn btn-line big" href="packs/">Browse the packs</a></p>
+    <p class="cta"><a class="btn btn-yellow big" href="start/"${tracked("get_started_clicked", "hero")}>Get started</a><a class="btn btn-line big" href="packs/">Browse the packs</a></p>
   </div>
   <figure class="ship-stage" aria-label="How a change ships with Hedge">
     <ol class="loop">${scenes.loop.map(beat).join(`<li class="loop-arrow" aria-hidden="true">${uiIcons.arrow}</li>`)}</ol>
@@ -241,7 +243,7 @@ ${videoBand(root)}
   <div class="stage tone-yellow finale-stage finale-pair">${image(root, scenes.finale)}</div>
   <h2 id="finale-h">Start your Hedge with one prompt.</h2>
   <p class="lead">Download T3 Code, paste one prompt, and your agent sets up the rest.</p>
-  <p class="cta"><a class="btn btn-yellow big" href="start/" data-event="get_started_clicked" data-place="closing">Get started</a></p>
+  <p class="cta"><a class="btn btn-yellow big" href="start/"${tracked("get_started_clicked", "closing")}>Get started</a></p>
 </div></section>`;
     return frame({
       root,
@@ -397,7 +399,7 @@ ${videoBand(root)}
   <div class="hero-text">
     <h1>Choose packs for your <mark>Hedge</mark>.</h1>
     <p class="lead">Select packs and copy one prompt. Your agent adds them to the Hedge you already run.</p>
-    <p class="cta packs-hero-start"><a class="link-arrow" href="${root}start/" data-event="get_started_clicked" data-place="packs">No Hedge yet? Get started${uiIcons.arrow}</a></p>
+    <p class="cta packs-hero-start"><a class="link-arrow" href="${root}start/"${tracked("get_started_clicked", "packs")}>No Hedge yet? Get started${uiIcons.arrow}</a></p>
     <p class="cta packs-hero-extend"><a class="btn btn-line" href="${root}extend/">Add or build a pack${uiIcons.arrow}</a><span class="muted">From another repository, or your own</span></p>
   </div>
   ${stage(root, scenes.packs, "yellow", true)}
@@ -413,7 +415,7 @@ ${videoBand(root)}
   <form id="picker" class="picker" autocomplete="off">
     <div class="pack-groups">${groupedPacks().map((group, index) => packGroup(root, group, index)).join("")}</div>
     <aside class="tray" aria-label="Install prompt">
-      <div class="tray-empty" id="install-empty">${image(root, scenes.empty, true)}<p><b>Select a pack.</b> The install prompt appears here.</p><a class="link-arrow tray-start" href="${root}start/">No Hedge yet? Get started${uiIcons.arrow}</a></div>
+      <div class="tray-empty" id="install-empty">${image(root, scenes.empty, true)}<p><b>Select a pack.</b> The install prompt appears here.</p><a class="link-arrow tray-start" href="${root}start/"${tracked("get_started_clicked", "packs-tray")}>No Hedge yet? Get started${uiIcons.arrow}</a></div>
       <div id="install-full" hidden>
         <div class="tray-bar"><p class="tray-count" id="install-count"></p><button type="button" class="tray-clear" id="install-clear">Clear</button></div>
         <ul class="tray-chips" id="install-chips" aria-label="Selected packs"></ul>
@@ -641,9 +643,9 @@ ${pager}`;
   <ul class="contract contract-pairs">${marks.map(([title, text]) => `<li class="fact"><h3>${esc(title!)}</h3><p>${fmt(text!)}</p></li>`).join("")}</ul>
 </div></section>
 <section class="band band-pick band-tight" id="pair-hub" aria-labelledby="pair-h"><div class="wrap">
-  <header class="band-head"><p class="eyebrow">I use Hedge</p><h2 id="pair-h">Pair your hub</h2><p class="lead">Open the prompt in T3 Code, or paste it into a thread on a machine that runs Hedge. Your agent pairs your hub and asks you for the six words from Slack on a secret card. Your hub needs the Slack pack and its router settings first: <a href="${root}packs/slack/">set up the Slack pack</a>.</p></header>
+  <header class="band-head"><p class="eyebrow">I use Hedge</p><h2 id="pair-h">Pair your hub</h2><p class="lead">Open the prompt in T3 Code, or paste it into a thread on a machine that runs Hedge. Your agent pairs your hub and asks you for the six words from Slack on a secret card. Your hub needs the Slack pack and its router settings first: <a href="${root}packs/slack/"${tracked("slack_pack_clicked", "slack")}>set up the Slack pack</a>.</p></header>
   <div class="add-grid">
-    ${promptCard("pair", "Pair prompt", slackPairPrompt)}
+    ${promptCard("pair", "Pair prompt", slackPairPrompt, undefined, false, false, tracked("slack_pair_opened", "slack"))}
     <aside class="add-aside" aria-labelledby="pair-steps-h">
       <p class="eyebrow" id="pair-steps-h">Without T3 Code</p>
       <ol class="pair-steps">${steps.map((step) => `<li>${fmt(step)}</li>`).join("")}</ol>
@@ -654,7 +656,7 @@ ${pager}`;
   <div class="stage tone-mint finale-stage">${image(root, packCast.memory!.art)}</div>
   <h2 id="what-h">What is Hedge?</h2>
   <p class="lead">${esc(tagline)} Hedge sets up your agents, your machines, and an always-on hub with one prompt.</p>
-  <p class="cta"><a class="btn btn-yellow big" href="${root}">Install Hedge</a></p>
+  <p class="cta"><a class="btn btn-yellow big" href="${root}"${tracked("install_clicked", "slack")}>Install Hedge</a></p>
 </div></section>`;
     return frame({ root, title: "Hedge in Slack: pair your hub with the Hedge app", description: "Mention @Hedge or react to a message in Slack, and your own Hedge hub starts a T3 Code thread, or saves the Slack thread to your context library. Pair your hub with one prompt.", body });
   };
