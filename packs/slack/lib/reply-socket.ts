@@ -10,6 +10,7 @@ export type ReplyServerDeps = { home: string; stateDir: string; statePath: strin
 export type ReplyServer = { path: string; stop(): void };
 
 const socketPathLimit = 104;
+const idleSeconds = 25;
 
 export class ReplySocketRefused extends Error {}
 
@@ -33,12 +34,12 @@ function privateFolder(home: string, stateDir: string, path: string) {
   if (!folder.isDirectory() || folder.uid !== process.getuid?.() || (folder.mode & 0o777) !== 0o700) throw new ReplySocketRefused(`${stateDir} is not a folder only you can open`);
 }
 
-async function answers(path: string): Promise<boolean> {
+async function connectError(path: string): Promise<string | undefined> {
   try {
     (await Bun.connect({ unix: path, socket: { data() {} } })).end();
-    return true;
-  } catch {
-    return false;
+    return undefined;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code ?? String(error);
   }
 }
 
@@ -46,7 +47,10 @@ async function clearStale(path: string) {
   const found = lstatSync(path, { throwIfNoEntry: false });
   if (!found) return;
   if (!found.isSocket()) throw new ReplySocketRefused(`${path} is not a socket, so Hedge leaves it alone`);
-  if (await answers(path)) throw new ReplySocketRefused(`another program answers on ${path}`);
+  const error = await connectError(path);
+  if (error === undefined) throw new ReplySocketRefused(`another program answers on ${path}`);
+  if (error === "ENOENT") return;
+  if (error !== "ECONNREFUSED") throw new ReplySocketRefused(`Hedge could not tell whether a program answers on ${path} (${error}), so it leaves it alone`);
   unlinkSync(path);
 }
 
@@ -112,7 +116,7 @@ export async function serveReplies(deps: ReplyServerDeps): Promise<ReplyServer> 
   const mask = process.umask(0o177);
   let server: ReturnType<typeof Bun.serve>;
   try {
-    server = Bun.serve({ unix: path, maxRequestBodySize: 2 * replyBodyLimit, fetch: (request) => answer(request, deps, () => stopping) });
+    server = Bun.serve({ unix: path, maxRequestBodySize: 2 * replyBodyLimit, fetch: (request, listening) => (listening.timeout(request, idleSeconds), answer(request, deps, () => stopping)) });
   } finally {
     process.umask(mask);
   }

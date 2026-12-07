@@ -31,7 +31,7 @@ const said: Record<string, string> = {
 function outcomeOf(status: number, answer: unknown): string | undefined {
   if (typeof answer !== "object" || answer === null) return status >= 400 && status < 500 ? "Hedge did not post the reply: the hub refused the request." : unknownOutcome;
   const { ok, code, message, unknown } = answer as Record<string, unknown>;
-  if (status === 200 && ok === true) return undefined;
+  if (status === 200 && ok === true && unknown !== true) return undefined;
   if (unknown === true || status >= 500 || typeof code !== "string" || !Object.hasOwn(said, code)) return unknownOutcome;
   return `Hedge did not post the reply: ${typeof message === "string" && message ? message : said[code]}.`;
 }

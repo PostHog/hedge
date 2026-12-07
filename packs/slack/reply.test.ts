@@ -291,6 +291,23 @@ describe("the reply socket on the hub", () => {
     expect((await fetch("http://localhost/reply", { unix: path })).status).toBe(405);
   });
 
+  test.skipIf(process.getuid?.() === 0)("leaves a socket alone when connecting to it fails for any reason but a refused connection", async () => {
+    const home = temp.make("home-");
+    const stateDir = stateDirOf(home);
+    mkdirSync(stateDir, { recursive: true });
+    const path = replySocketPath(stateDir);
+    const other = Bun.serve({ unix: path, fetch: () => new Response("other") });
+    stops.push(() => other.stop(true));
+    chmodSync(path, 0o000);
+    try {
+      await expect(serveReplies({ home, stateDir, statePath: join(stateDir, "slack-trigger.json"), paired: { team, user: ownerId }, stillPaired: async () => true, now: () => start, log: () => {}, link: fixedLink })).rejects.toThrow(`Hedge could not tell whether a program answers on ${path} (EACCES), so it leaves it alone`);
+    } finally {
+      chmodSync(path, 0o600);
+    }
+
+    expect(await (await fetch("http://localhost/", { unix: path })).text()).toBe("other");
+  });
+
   test("answers only a POST /reply of JSON with a token and a text and nothing else, at most 16 KiB, and sends none of the rest to the router", async () => {
     const rig = await socketRig();
     const answers = await Promise.all([
@@ -554,6 +571,7 @@ describe("hedge slack-reply", () => {
     ["a 500 with a code", () => Response.json({ ok: false, code: "unavailable" }, { status: 500 })],
     ["a broken body", () => new Response("{", { status: 200 })],
     ["an answer it does not know", () => Response.json({ ok: "yes" })],
+    ["ok and unknown at once", () => Response.json({ ok: true, unknown: true })],
   ])("calls the outcome unknown when the socket answers with %s", async (_, answer) => {
     const hub = await oddHub(answer());
     const odd = command(hub.home, hub.stateDir, "hi");

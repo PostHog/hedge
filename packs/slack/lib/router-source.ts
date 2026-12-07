@@ -70,7 +70,7 @@ export function routerLink() {
 }
 
 function writtenOf(frame: Record<string, unknown>): Written {
-  if (frame.ok === true) return { ok: true };
+  if (frame.ok === true && frame.unknown !== true) return { ok: true };
   const code = writeErrors.find((known) => known === frame.code);
   if (frame.ok !== false || !code) return unknownOutcome;
   return { ok: false, code, ...(typeof frame.message === "string" ? { message: frame.message } : {}), ...(frame.unknown === true ? { unknown: true } : {}) };
