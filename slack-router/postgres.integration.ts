@@ -25,8 +25,8 @@ const restart = (one: TestRouter) => {
 };
 beforeEach(async () => {
   await admin`DROP TABLE IF EXISTS marks, user_settings, unmarked_pairings, mark_status`;
-  await admin`DROP FUNCTION IF EXISTS hold_mark(), note_timeout(), refuse_generation_two(), refuse_unmarked() CASCADE`;
-  await admin`DROP TABLE IF EXISTS timeouts_seen`;
+  await admin`DROP FUNCTION IF EXISTS hold_mark(), note_timeout(), refuse_generation_two(), refuse_unmarked(), note_status_change() CASCADE`;
+  await admin`DROP TABLE IF EXISTS timeouts_seen, status_changes`;
 });
 afterEach(() => {
   for (const one of started.splice(0)) one.stop();
@@ -1041,13 +1041,26 @@ describe("sticky statuses on Postgres", () => {
 
   test("a first status whose reservation outlasts its 5 seconds removes the reservation once it commits, so the next write posts", async () => {
     const { one, hub, id } = await statusRouter();
+    await admin`CREATE TABLE status_changes (seq SERIAL PRIMARY KEY, operation TEXT NOT NULL, state TEXT NOT NULL)`;
+    await admin.unsafe(`CREATE FUNCTION note_status_change() RETURNS trigger AS $$ BEGIN
+      INSERT INTO status_changes (operation, state) VALUES (TG_OP, CASE WHEN TG_OP = 'DELETE' THEN OLD.state ELSE NEW.state END);
+      RETURN NULL;
+    END $$ LANGUAGE plpgsql`);
+    await admin`CREATE TRIGGER note_status_change AFTER INSERT OR DELETE ON mark_status FOR EACH ROW EXECUTE FUNCTION note_status_change()`;
+    const changes = async () => [...(await admin`SELECT operation, state FROM status_changes ORDER BY seq`)];
     await lockedRow(shareLockStatuses, async () => {
       hub.send({ type: "write", requestId: "slow", id, ...status("one") });
       await waitForLock();
       one.clock.advance(5_000);
       expect(await hub.nextOf("written")).toEqual({ type: "written", requestId: "slow", ok: false, code: "unavailable" });
+      expect(await changes()).toEqual([]);
     });
-    await until(async () => (await admin`SELECT state FROM mark_status`).length === 0);
+    await until(async () => (await changes()).length === 2);
+    expect(await changes()).toEqual([
+      { operation: "INSERT", state: "posting" },
+      { operation: "DELETE", state: "posting" },
+    ]);
+    expect([...(await admin`SELECT state FROM mark_status`)]).toEqual([]);
     expect(await written(hub, "again", id, status("one"))).toEqual({ ok: true });
     expect(one.slackApi.callsOf("chat.postMessage")).toHaveLength(1);
   });

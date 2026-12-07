@@ -5,10 +5,12 @@ import { join } from "node:path";
 import { SQL } from "bun";
 import { createCounts } from "./counts.ts";
 import { homeClick, reactionAdded } from "./fake-slack.ts";
-import { openStore, statusLifetimeMs, type StatusPlace } from "./store.ts";
+import { openStore, statusLifetimeMs, type StatusPlace, type Store } from "./store.ts";
 import { connectPairedHub, startTestRouter, type TestHub, type TestRouter } from "./test-hub.ts";
 import { agentReactions, botReactions } from "./wire.ts";
-import { statusDeleted, statusLimits, statusUnknown } from "./writes.ts";
+import type { SlackCall } from "./slack-api.ts";
+import { createWrites, statusDeleted, statusLimits, statusUnknown } from "./writes.ts";
+import type { Written } from "./wire.ts";
 
 const folder = mkdtempSync(join(existsSync("/dev/shm") ? "/dev/shm" : tmpdir(), "slack-router-agent-writes-"));
 let databases = 0;
@@ -391,7 +393,7 @@ describe("a sticky status", () => {
   test("status text with a control character other than a tab or a line break is invalid", async () => {
     const { one, hub } = await setup();
     const id = await marked(one, hub);
-    for (const text of ["a\u0000b", "a\u0007b", "a\u000bb", "a\u000cb", "a\u001bb", "a\u007fb"]) expect(await write(hub, id, status(text))).toEqual({ ok: false, code: "invalid" });
+    for (const text of ["a\u0000b", "a\u0007b", "a\u000bb", "a\u000cb", "a\u001bb", "a\u007fb", "a\u0085b", "a\u009fb"]) expect(await write(hub, id, status(text))).toEqual({ ok: false, code: "invalid" });
     expect(slackWrites(one)).toEqual([]);
     expect(await write(hub, id, status("a\tb\r\nc"))).toEqual({ ok: true });
   });
@@ -499,5 +501,92 @@ describe("the status table on its own", () => {
     await store.sweep();
     expect(await store.statusOf(deleted)).toBeUndefined();
     expect(await store.reserveStatus(deleted, "token")).toBe(true);
+  });
+});
+
+describe("the status write checks the route in the same turn that calls Slack", () => {
+  const markId = "mark-1";
+  const writer = { ...person, generation: 1 };
+  const socket = { send: () => undefined, close: () => undefined };
+  const direct = async () => {
+    let time = Date.parse("2026-12-05T10:00:00Z");
+    const lines: string[] = [];
+    const counts = createCounts(() => time, (line) => void lines.push(line));
+    const databaseUrl = databaseFile();
+    const store = await openStore(databaseUrl, { now: () => time, after: () => () => undefined, counts });
+    closers.push(store.close);
+    const database = new SQL(databaseUrl);
+    opened.push(database);
+    await database`INSERT INTO user_settings (team, user_id, visible_replies, updated_at) VALUES (${person.team}, ${person.user}, 1, 0)`;
+    await database`INSERT INTO marks (id, team, user_id, channel, ts, thread_ts, generation, claimed_at, expires_at) VALUES (${markId}, ${person.team}, ${person.user}, 'C0000000001', '1700000000.000100', '', 1, ${time}, ${time + day})`;
+    const route: { fenced: boolean; fenceAfterCheck: boolean; unreserveFailures: number; onReserve?: "fence" | "fenceAfterCheck"; onClaim?: "fenceAfterCheck" } = { fenced: false, fenceAfterCheck: false, unreserveFailures: 0 };
+    const calls: { method: string; fenced: boolean }[] = [];
+    const slack: SlackCall = async (method) => {
+      calls.push({ method, fenced: route.fenced });
+      return { ok: true, body: { ts: "1700000000.000900" } };
+    };
+    const watched: Store = {
+      ...store,
+      reserveStatus: (place, token) =>
+        store.reserveStatus(place, token).finally(() => {
+          route.fenced ||= route.onReserve === "fence";
+          route.fenceAfterCheck ||= route.onReserve === "fenceAfterCheck";
+        }),
+      claimStatusEdit: (place, edits, cooldownMs) => store.claimStatusEdit(place, edits, cooldownMs).finally(() => (route.fenceAfterCheck ||= route.onClaim === "fenceAfterCheck")),
+      unreserveStatus: (place, token) => (route.unreserveFailures-- > 0 ? Promise.reject(new Error("refused")) : store.unreserveStatus(place, token)),
+    };
+    const routes = {
+      isActive: () => true,
+      isFenced: () => {
+        if (route.fenceAfterCheck) queueMicrotask(() => (route.fenced = true));
+        return route.fenced;
+      },
+    };
+    const writes = createWrites({ store: watched, slack, counts, routes, now: () => time, monotonic: () => time, after: () => () => undefined, allowVisibleReplies: true, linkHosts: [], statusLimits });
+    const run = (text: string) => new Promise<Written>((resolve) => writes.write(socket, writer, { type: "write", requestId: "request", id: markId, write: { action: "status", statusKey: statusKey(), text } }, resolve));
+    const storeFailed = () => {
+      counts.writeAllHours();
+      return JSON.parse(lines.at(-1) ?? "{}").storeFailed;
+    };
+    return { run, route, calls, database, storeFailed, advance: (ms: number) => (time += ms) };
+  };
+
+  test("a first post goes to Slack only while the route was live in that same turn", async () => {
+    const { run, route, calls } = await direct();
+    route.onReserve = "fenceAfterCheck";
+    expect(await run("hi")).toEqual({ ok: true });
+    expect(calls).toEqual([{ method: "chat.postMessage", fenced: false }]);
+  });
+
+  test("an edit goes to Slack only while the route was live in that same turn", async () => {
+    const { run, route, calls, advance } = await direct();
+    expect(await run("hi")).toEqual({ ok: true });
+    advance(5_000);
+    route.onClaim = "fenceAfterCheck";
+    expect(await run("edit")).toEqual({ ok: true });
+    expect(calls).toEqual([
+      { method: "chat.postMessage", fenced: false },
+      { method: "chat.update", fenced: false },
+    ]);
+  });
+
+  test("a refused first post whose reservation delete fails once deletes it on the retry and is denied", async () => {
+    const { run, route, calls, database, storeFailed } = await direct();
+    route.onReserve = "fence";
+    route.unreserveFailures = 1;
+    expect(await run("hi")).toEqual({ ok: false, code: "denied" });
+    expect(calls).toEqual([]);
+    expect(await rows(database)).toEqual([]);
+    expect(storeFailed()).toBe(1);
+  });
+
+  test("a refused first post whose reservation delete fails twice is unavailable and leaves the row posting", async () => {
+    const { run, route, calls, database, storeFailed } = await direct();
+    route.onReserve = "fence";
+    route.unreserveFailures = 2;
+    expect(await run("hi")).toEqual({ ok: false, code: "unavailable" });
+    expect(calls).toEqual([]);
+    expect(await rows(database)).toMatchObject([{ state: "posting" }]);
+    expect(storeFailed()).toBe(2);
   });
 });
