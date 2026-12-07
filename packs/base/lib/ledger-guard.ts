@@ -1,6 +1,6 @@
 import { readlinkSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { commandsIn, shellCommand, shells, shellTools, type Command, type Scope } from "./shell-words.ts";
+import { commandsIn, pipelinesIn, shellCommand, shellInput, shells, shellTools, type Command, type Scope } from "./shell-words.ts";
 
 export type ToolCall = { tool_name: string; tool_input: Record<string, unknown>; cwd?: string };
 
@@ -10,10 +10,10 @@ const machineFile = "machine.json";
 const ledgerFiles = new Set(["decisions.jsonl", "approved-sources.jsonl", "approved-sources.lock"]);
 const hubMirror = /^approved-sources\.[0-9a-f]{64}\.jsonl(?:\.lock)?$/;
 const isLedgerFile = (name: string) => ledgerFiles.has(name) || hubMirror.test(name);
-const modeReadsFolder = "mode-ledger";
-const modeReads = `logs/${modeReadsFolder}`;
+const guardedFolders = ["logs/mode-ledger", "source-inspections"];
+const guardedFolderNames = new Set(guardedFolders.map((folder) => basename(folder)));
 const machinePattern = /(?:^|\/)\.config\/+hedge\/+machine\.json$/;
-const statePattern = /(?:^|\/)(?:\.local\/state\/hedge\/(?:decisions\.jsonl|approved-sources\.(?:jsonl|lock)|approved-sources\.[0-9a-f]{64}\.jsonl(?:\.lock)?|logs\/mode-ledger(?:\/.*)?)|\.config\/hedge\/machine\.json)$/;
+const statePattern = /(?:^|\/)(?:\.local\/state\/hedge\/(?:decisions\.jsonl|approved-sources\.(?:jsonl|lock)|approved-sources\.[0-9a-f]{64}\.jsonl(?:\.lock)?|logs\/mode-ledger(?:\/.*)?|source-inspections(?:\/.*)?)|\.config\/hedge\/machine\.json)$/;
 const readers = new Set(["cat", "head", "tail", "grep", "jq", "wc", "diff", "stat", "ls"]);
 const removers = new Set(["rm", "rmdir", "mv", "unlink", "shred"]);
 const editPathField: Record<string, string> = { Write: "file_path", Edit: "file_path", MultiEdit: "file_path", NotebookEdit: "notebook_path" };
@@ -29,7 +29,7 @@ type ResolveState = { cache: Map<string, string>; probes: number };
 const newResolveState = (): ResolveState => ({ cache: new Map(), probes: 0 });
 
 const machinePerson = "the person who runs this machine";
-const ledgerWriters = "only Hedge's own commands write the decision ledger, the approvals ledger, and this machine's saved mode reads";
+const ledgerWriters = "only Hedge's own commands write the decision ledger, the approvals ledger, the pack source inspections, and this machine's saved mode reads";
 export const commandReason = `Hedge blocked this command: ${ledgerWriters}. Run the hedge command that records what you need, or stop and ask ${machinePerson}.`;
 export const editReason = `Hedge blocked this edit: ${ledgerWriters}. Run the hedge command that records what you need, or stop and ask ${machinePerson}.`;
 export const unreadableReason = `Hedge blocked this call: the ledger guard could not read this call, because the hook input is not a tool call it knows. Stop and ask ${machinePerson}.`;
@@ -37,8 +37,12 @@ export const unseenPatchReason = `Hedge blocked this patch: the ledger guard can
 export const uncheckedReason = (error: unknown) => `Hedge blocked this command: the ledger guard could not read it (${error instanceof Error ? error.message : String(error)}). `
   + `Stop and report this to ${machinePerson}.`;
 
-const namesLedger = (word: string) => isLedgerFile(basename(word)) || word.split("/").includes(modeReadsFolder) || machinePattern.test(word);
-const mentionsLedger = (text: string) => text.split(/[\s;&|<>'"`()=]+/).some(namesLedger);
+const ledgerAppendCall = "--ledger-append";
+const namesLedger = (word: string) =>
+  isLedgerFile(basename(word)) || word.split("/").some((part) => guardedFolderNames.has(part)) || machinePattern.test(word);
+const wordsOf = (text: string) => text.split(/[\s;&|<>'"`()=]+/);
+const mentionsLedger = (text: string) => wordsOf(text).some(namesLedger);
+const mentionsLedgerAppend = (text: string) => wordsOf(text).includes(ledgerAppendCall);
 
 function compact(path: string): string {
   const parts = path.split("/");
@@ -78,7 +82,7 @@ const inside = (root: string, path: string) => {
   const rest = relative(root, path);
   return rest !== "" && rest !== ".." && !rest.startsWith(`..${sep}`) && !isAbsolute(rest) ? rest : undefined;
 };
-const isLedgerEntry = (rest: string | undefined) => rest !== undefined && (isLedgerFile(rest) || rest === modeReads || rest.startsWith(`${modeReads}/`));
+const isLedgerEntry = (rest: string | undefined) => rest !== undefined && (isLedgerFile(rest) || guardedFolders.some((folder) => rest === folder || rest.startsWith(`${folder}/`)));
 
 function stateRoots(home: string, state: ResolveState) {
   const root = join(home, stateFolder);
@@ -102,7 +106,7 @@ function isLedgerPath(path: string, home: string, state: ResolveState): boolean 
 }
 
 const ledgerPaths = (home: string, state: ResolveState) => [
-  ...stateRoots(home, state).flatMap((root) => [...ledgerFiles, modeReads].map((entry) => join(root, entry))),
+  ...stateRoots(home, state).flatMap((root) => [...ledgerFiles, ...guardedFolders].map((entry) => join(root, entry))),
   ...configRoots(home, state).map((root) => join(root, machineFile)),
 ];
 
@@ -214,8 +218,24 @@ function baseOf({ chdir }: Command, cwd: string, home: string) {
   return chdir ? located(chdir, cwd, home) : cwd;
 }
 
+const searchers = new Set(["rg", "ag", "ack", "egrep", "fgrep"]);
+const gitReads = new Set(["log", "show", "diff", "grep", "blame"]);
+const searches = (command: Command, shadowed: ReadonlySet<string>) => {
+  const name = basename(command.name);
+  return !shadowed.has(name) && !hasWritingWrapper(command) && (searchers.has(name) || (name === "git" && gitReads.has(command.args[0] ?? "")));
+};
+
+function callsLedgerAppend(command: Command, shadowed: ReadonlySet<string>): boolean {
+  if ([...command.writes, ...command.rawPrefix, command.chdir ?? ""].some(mentionsLedgerAppend)) return true;
+  if (reads(command, shadowed)) return false;
+  const searched = searches(command, shadowed);
+  return command.args.some((arg) => mentionsLedgerAppend(arg) && !(searched && arg === ledgerAppendCall));
+}
+
 export const writesLedger = (command: Command, shadowed: ReadonlySet<string> = emptySet) =>
-  [...command.writes, ...nonChdirPrefix(command, shadowed)].some(mentionsLedger) || (!reads(command, shadowed) && [...command.args, command.chdir ?? ""].some(mentionsLedger));
+  [...command.writes, ...nonChdirPrefix(command, shadowed)].some(mentionsLedger)
+  || (!reads(command, shadowed) && [...command.args, command.chdir ?? ""].some(mentionsLedger))
+  || callsLedgerAppend(command, shadowed);
 
 type CharTest = (ch: string) => boolean;
 type BracketTest = (ch: string, nocase: boolean) => boolean;
@@ -333,8 +353,8 @@ function globWriteTargets(home: string, state: ResolveState): TargetPath[] {
     const prefix = toTargetPath(root);
     return mirrorTemplates.map((segment) => [...prefix, segment]);
   });
-  const modeSubtrees = roots.map((root): TargetPath => [...toTargetPath(join(root, modeReads)), { kind: "subtree" }]);
-  return [...literalPaths, ...mirrors, ...modeSubtrees];
+  const guardedSubtrees = roots.flatMap((root) => guardedFolders.map((folder): TargetPath => [...toTargetPath(join(root, folder)), { kind: "subtree" }]));
+  return [...literalPaths, ...mirrors, ...guardedSubtrees];
 }
 
 function globDirTargets(home: string, state: ResolveState): string[] {
@@ -869,9 +889,258 @@ function shellPatchRisk(command: Command, cwd: string, home: string, state: Reso
   return texts.map((text) => patchRisk(text, baseOf(command, cwd, home), home, state)).find(Boolean);
 }
 
-function shellRisk(program: string, cwd: string, home: string): string | undefined {
+const sshClients: Record<string, string> = { ssh: "BbcDEeFIiJLlmOoPpQRSWw", autossh: "BbcDEeFIiJLlMmOoPpQRSWw" };
+const maxRemoteDepth = 4;
+const optionPair = /^\s*([A-Za-z]+)(?:\s*=\s*|\s+)(.*)$/s;
+
+type SshCall = { programs: string[]; hidden: boolean; session: boolean; forwardsStdin: boolean };
+type Input = { text?: string; unknown: boolean };
+const noInput: Input = { unknown: false };
+const unknownInput: Input = { unknown: true };
+
+const hasSshToken = (program: string) => /%/.test(program.replaceAll("%%", ""));
+const sessionTypes = new Set(["none", "subsystem", "default"]);
+const stdinNullValues = new Map([["yes", true], ["true", true], ["no", false], ["false", false]]);
+const sessionFlags = new Map([["N", "none"], ["s", "subsystem"]]);
+
+function unquoted(raw: string, chars: string): boolean {
+  let quote = "";
+  for (let index = 0; index < raw.length; index++) {
+    const char = raw[index]!;
+    if (quote === "'") {
+      if (char === "'") quote = "";
+    } else if (char === "\\") index++;
+    else if (quote === '"') {
+      if (char === '"') quote = "";
+    } else if (char === "'" || char === '"') quote = char;
+    else if (chars.includes(char)) return true;
+  }
+  return false;
+}
+
+const unquotedPattern = (raw: string) => unquoted(raw, "*?[{");
+const dynamicArg = (command: Command, at: number) => command.argExpands[at] === true || unquotedPattern(command.rawArgs[at] ?? "");
+
+function sshCall(command: Command): SshCall | undefined {
+  const valued = sshClients[basename(command.name)];
+  if (valued === undefined) return undefined;
+  const { args } = command;
+  const call: SshCall = { programs: [], hidden: false, session: true, forwardsStdin: true };
+  let index = 0;
+  let terminated = false;
+  let sessionType: string | undefined;
+  let stdinNull: boolean | undefined;
+  let nulled = false;
+  const sessionFlag = (type: string) => {
+    if (sessionType !== undefined && sessionType !== type) call.hidden = true;
+    sessionType ??= type;
+  };
+  const option = (value: string, expands: boolean) => {
+    const pair = optionPair.exec(value);
+    const key = pair?.[1]?.toLowerCase();
+    const setting = pair?.[2]?.trim() ?? "";
+    const lower = setting.toLowerCase();
+    if (key === undefined || key === "remotecommand") {
+      if (expands || hasSshToken(setting)) call.hidden = true;
+      else if (key !== undefined && lower !== "none") call.programs.push(setting.replaceAll("%%", "%"));
+    } else if (key === "sessiontype") {
+      if (expands || !sessionTypes.has(lower)) call.hidden = true;
+      sessionType ??= lower;
+    } else if (key === "stdinnull") {
+      const yes = stdinNullValues.get(lower);
+      if (expands || yes === undefined) call.hidden = true;
+      stdinNull ??= yes;
+    }
+  };
+  const options = () => {
+    for (; index < args.length; index++) {
+      const arg = args[index]!;
+      if (arg === "--") {
+        index++;
+        terminated = true;
+        return;
+      }
+      if (!arg.startsWith("-") || arg === "-") return;
+      if (dynamicArg(command, index)) call.hidden = true;
+      const letters = arg.slice(1);
+      const valuedAt = [...letters].findIndex((letter) => valued.includes(letter));
+      for (const letter of valuedAt < 0 ? letters : letters.slice(0, valuedAt)) {
+        const type = sessionFlags.get(letter);
+        if (type !== undefined) sessionFlag(type);
+        if (letter === "n") nulled = true;
+      }
+      if (valuedAt < 0) continue;
+      const separate = valuedAt === letters.length - 1;
+      const at = separate ? index + 1 : index;
+      const value = separate ? args[at] : letters.slice(valuedAt + 1);
+      const expands = command.argExpands[at] === true;
+      if (separate) index++;
+      if (value === undefined) continue;
+      if (separate && unquoted(command.rawArgs[at] ?? "", "$`*?[{")) call.hidden = true;
+      if (letters[valuedAt] === "o") option(value, expands);
+    }
+  };
+  options();
+  if (index < args.length) {
+    if (dynamicArg(command, index)) call.hidden = true;
+    index++;
+    if (!terminated) options();
+  }
+  const remote = args.slice(index);
+  if (remote.some((_, at) => dynamicArg(command, index + at))) call.hidden = true;
+  if (remote.length) call.programs.unshift(remote.join(" "));
+  call.session = sessionType !== "none";
+  call.forwardsStdin = !nulled && stdinNull !== true;
+  return call;
+}
+
+const stdinFile = /^0?<(?!<)/;
+const echoFlags = /^-[neE]+$/;
+
+function printedExactly(args: string[]): string | undefined {
+  const [format, ...values] = args[0] === "--" ? args.slice(1) : args;
+  if (format === undefined || format.startsWith("-")) return undefined;
+  const escapes: Record<string, string> = { n: "\n", t: "\t", "\\": "\\" };
+  let text = "";
+  for (;;) {
+    let took = false;
+    for (let index = 0; index < format.length; index++) {
+      const char = format[index]!;
+      if (char !== "%" && char !== "\\") {
+        text += char;
+        continue;
+      }
+      const next = format[++index] ?? "";
+      if (char === "%" && next === "%") text += "%";
+      else if (char === "%" && next === "s") {
+        took = true;
+        text += values.shift() ?? "";
+      } else if (char === "\\" && escapes[next] !== undefined) text += escapes[next];
+      else return undefined;
+    }
+    if (!took || values.length === 0) return text;
+  }
+}
+
+function stdinOf(pipeline: Command[], index: number, inherited: Input): Input {
+  const command = pipeline[index]!;
+  const fromFile = command.redirects.some((redirect) => stdinFile.test(redirect));
+  if (command.stdin) return fromFile || command.stdin.expands ? unknownInput : { text: command.stdin.body, unknown: false };
+  if (fromFile) return unknownInput;
+  return index === 0 ? inherited : exactOutput(pipeline, index - 1, inherited);
+}
+
+function exactOutput(pipeline: Command[], index: number, inherited: Input): Input {
+  const command = pipeline[index]!;
+  const { name, args } = command;
+  if (command.fromExpansion || command.argExpands.includes(true)) return unknownInput;
+  if (name === "echo") {
+    const words = args.slice(Math.max(0, args.findIndex((arg) => !echoFlags.test(arg))));
+    return args.every((arg) => echoFlags.test(arg)) ? { text: "", unknown: false } : words.some((word) => word.includes("\\")) ? unknownInput : { text: words.join(" "), unknown: false };
+  }
+  if (name === "printf") {
+    const text = printedExactly(args);
+    return text === undefined ? unknownInput : { text, unknown: false };
+  }
+  if (name === "tee" || (name === "cat" && args.every((arg) => arg === "-"))) return stdinOf(pipeline, index, inherited);
+  return unknownInput;
+}
+
+const runsShellOnStdin = (program: string) => commandsIn(program).some((inner) => {
+  const input = shellInput(inner);
+  return input !== undefined && "stdin" in input;
+});
+
+const dynamicName = (command: Command) => /[$`]/.test(command.name);
+
+const spellers = new Set(["echo", "printf"]);
+const passesStdin = (command: Command) => !command.stdin && (command.name === "tee" || (command.name === "cat" && command.args.every((arg) => arg === "-")));
+
+function pipedShellRisk(pipeline: Command[], index: number, bases: string[], home: string, depth: number, inherited: Input, pipeDepth: number): string | undefined {
+  const command = pipeline[index]!;
+  const input = shellInput(command);
+  if (index === 0 || command.stdin || !input || !("stdin" in input)) return undefined;
+  let origin = index - 1;
+  while (origin > 0 && passesStdin(pipeline[origin]!)) origin--;
+  if (!spellers.has(pipeline[origin]!.name)) return undefined;
+  const piped = exactOutput(pipeline, index - 1, inherited);
+  if (piped.unknown) return commandReason;
+  if (!piped.text) return undefined;
+  if (pipeDepth >= maxRemoteDepth) throw new Error(`it nests more than ${maxRemoteDepth} piped shells`);
+  for (const base of bases) {
+    const risk = shellRisk(piped.text, baseOf(command, base, home), home, depth, noInput, pipeDepth + 1);
+    if (risk) return risk;
+  }
+  return undefined;
+}
+
+function remoteRisk(pipeline: Command[], index: number, home: string, depth: number, inherited: Input): string | undefined {
+  const call = sshCall(pipeline[index]!);
+  if (!call) return undefined;
+  if (depth >= maxRemoteDepth) throw new Error(`it nests more than ${maxRemoteDepth} ssh calls`);
+  if (call.hidden) return commandReason;
+  const stdin = call.forwardsStdin ? stdinOf(pipeline, index, inherited) : noInput;
+  const programs = [...call.programs];
+  const readsScript = call.session && (!programs.length || programs.some(runsShellOnStdin));
+  if (readsScript) {
+    if (stdin.unknown) return commandReason;
+    if (stdin.text !== undefined) programs.push(stdin.text);
+  }
+  const passed = call.session && !readsScript ? stdin : noInput;
+  for (const program of programs) {
+    const risk = shellRisk(program, home, home, depth + 1, passed);
+    if (risk) return risk;
+  }
+  return undefined;
+}
+
+const hedgeEntries = ["hedge", "fleet"];
+const scriptEntries = ["hedge", "fleet", "cli.ts", "cli.js", "cli.mjs", "cli.cjs"];
+const scriptShells = new Set(["sh", "bash", "zsh", "dash", "ksh", "ash", "mksh", "fish"]);
+const runtimes = new Set(["bun", "node", "deno", "tsx", "ts-node"]);
+
+function mayName(raw: string, text: string, names: string[], globOpts: GlobOptions): boolean {
+  if (names.includes(basename(text))) return true;
+  if (!unquotedPattern(raw)) return false;
+  const parsed = parseGlob(raw, "/", "/");
+  if (parsed === undefined) return unquoted(raw, "{");
+  if (parsed === "any") return true;
+  const last = parsed.at(-1);
+  return last === undefined || names.some((name) => segmentMatches(last, { kind: "literal", text: name }, globOpts));
+}
+
+function scriptAt(command: Command, globOpts: GlobOptions): number | undefined {
+  const { name, args, rawArgs } = command;
+  if (name === "source" || name === ".") return args.length ? 0 : undefined;
+  if (scriptShells.has(name)) {
+    const input = shellInput({ ...command, name: "sh" });
+    return input && "script" in input ? input.index : undefined;
+  }
+  if (!runtimes.has(name)) return undefined;
+  const found = args.findIndex((arg, at) => !arg.startsWith("-") && (mayName(rawArgs[at]!, arg, scriptEntries, globOpts) || command.argExpands[at] === true));
+  return found < 0 ? undefined : found;
+}
+
+function hedgeArgsAt(command: Command, globOpts: GlobOptions): number | "dynamic" | undefined {
+  if (mayName(command.rawName, command.name, hedgeEntries, globOpts)) return 0;
+  if (dynamicName(command)) return "dynamic";
+  const script = scriptAt(command, globOpts);
+  if (script === undefined) return undefined;
+  if (mayName(command.rawArgs[script]!, command.args[script]!, runtimes.has(command.name) ? scriptEntries : hedgeEntries, globOpts)) return script + 1;
+  return dynamicArg(command, script) ? "dynamic" : undefined;
+}
+
+function expandsLedgerCall(command: Command, globOpts: GlobOptions): boolean {
+  const at = hedgeArgsAt(command, globOpts);
+  if (at === undefined) return false;
+  if (at === "dynamic") return command.args.some((arg) => arg.includes("ledger"));
+  return dynamicArg(command, at) || (command.args[at] === "source" && dynamicArg(command, at + 1));
+}
+
+function shellRisk(program: string, cwd: string, home: string, depth = 0, inherited: Input = noInput, pipeDepth = 0): string | undefined {
   const state = newResolveState();
-  const commands = commandsIn(program);
+  const pipelines = pipelinesIn(program);
+  const commands = pipelines.flat();
   const shadowed = definedFunctions(commands);
   const globOpts = shellGlobOptions(commands);
   const dirTargets = globDirTargets(home, state).map((dir) => ({ dir, path: toTargetPath(dir) }));
@@ -1112,6 +1381,16 @@ function shellRisk(program: string, cwd: string, home: string): string | undefin
   }
   const basesFor = (index: number) => [...commandBases[index]!];
   if (commands.some((command, index) => writesLedger(command, shadowed) || basesFor(index).some((base) => writesLedgerAt(command, base, home, state, shadowed, globOpts)))) return commandReason;
+  if (commands.some((command) => expandsLedgerCall(command, globOpts) || (depth > 0 && dynamicName(command)))) return commandReason;
+  let flatIndex = 0;
+  for (const pipeline of pipelines) {
+    for (let index = 0; index < pipeline.length; index++, flatIndex++) {
+      const piped = pipedShellRisk(pipeline, index, basesFor(flatIndex), home, depth, inherited, pipeDepth);
+      if (piped) return piped;
+      const risk = remoteRisk(pipeline, index, home, depth, inherited);
+      if (risk) return risk;
+    }
+  }
   const scopeInState = (index: number) => commandEntered[index]!;
   const commandInState = (command: Command, index: number) =>
     scopeInState(index) || (command.chdir !== undefined && basesFor(index).some((base) => pointsIntoState(command.chdir!, base, home, state)));

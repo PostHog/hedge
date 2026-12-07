@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { homedir, hostname } from "node:os";
+import { homedir, hostname, tmpdir } from "node:os";
 import { dirname, join, resolve as resolvePath } from "node:path";
 import { explainTopics } from "./explain/topics.ts";
 import { loadPacks } from "./pack/manifest.ts";
@@ -10,7 +10,7 @@ import { gitValue, readProfileSource } from "./profile/profile-source.ts";
 import { defaultSources } from "./setup/defaults.ts";
 import { teamSources } from "./setup/signins.ts";
 import { cannotTell } from "./pack/types.ts";
-import type { AvailableSource, CatalogEntry, FetchedSource, Finding, KnownMachine, LoadedPack, Plan, Profile, Report, SourceOrigin, SourceRef } from "./pack/types.ts";
+import type { AvailableSource, CatalogEntry, FetchedSource, Finding, KnownMachine, LoadedPack, Plan, Profile, ProfileFile, Report, SourceOrigin, SourceRef } from "./pack/types.ts";
 import { isTheHub, loadMachine, loadProfile, pullProfile, saveMachine, thisMachine } from "./profile/profile.ts";
 import { engineAdapters } from "./adapters/index.ts";
 import { apply, check, filesAdapter, humanStepsLeft, type Adapter, type Issuer, type Runner } from "./reconciler/apply.ts";
@@ -23,6 +23,7 @@ import { ttyTerminal, type Terminal } from "./setup/terminal.ts";
 import { FlagError } from "./setup/flags.ts";
 import type { ChangeContext } from "./commands/change.ts";
 import { packsCommand } from "./commands/packs.ts";
+import { sourceCommand, type SourceIo } from "./commands/source.ts";
 import { setCommand, settingsCommand } from "./commands/settings.ts";
 import { asksAddress, devboxCommand, printAddress } from "./commands/devbox.ts";
 import { hubCommand } from "./commands/hub.ts";
@@ -43,7 +44,7 @@ import { importFleet, isCopyOf } from "./import-fleet.ts";
 import { fleetAdapter, type FleetAdapter } from "./adapters/fleet/adapter.ts";
 
 /** env: the environment that tells a Coder workspace apart; tests pass their own. */
-export type CliOptions = { home: string; engineRoot: string; launchedFrom?: string; platform: NodeJS.Platform; env?: Record<string, string | undefined>; print: (line: string) => void; fail?: (line: string) => void; run?: Runner; terminal?: Terminal; apply?: (profileDir: string, skip?: string[]) => Promise<number>; setup?: Pick<SetupOptions, "machine" | "fetchSource" | "doctor" | "env" | "timeZone" | "clock">; clock?: Clock; adapters?: () => Adapter[]; hostname?: () => string; stdin?: () => ReadableStream<Uint8Array>; capture?: CommandRunner; become?: Become; interactive?: boolean; tty?: boolean };
+export type CliOptions = { home: string; engineRoot: string; launchedFrom?: string; platform: NodeJS.Platform; env?: Record<string, string | undefined>; print: (line: string) => void; fail?: (line: string) => void; run?: Runner; terminal?: Terminal; apply?: (profileDir: string, skip?: string[]) => Promise<number>; setup?: Pick<SetupOptions, "machine" | "fetchSource" | "doctor" | "env" | "timeZone" | "clock">; clock?: Clock; adapters?: () => Adapter[]; hostname?: () => string; stdin?: () => ReadableStream<Uint8Array>; capture?: CommandRunner; become?: Become; interactive?: boolean; tty?: boolean; out?: (text: string) => void | Promise<void>; now?: () => Date };
 
 const usage = `Hedge: one setup for T3 Code, agents, and your workflows
 
@@ -77,6 +78,15 @@ const usage = `Hedge: one setup for T3 Code, agents, and your workflows
                      Run a pack's service, test one of its checks, or run its repair
   hedge credential <pack>/<id> <node>
                      On the hub, print a served service's credential for a node
+  hedge source inspect <owner/repo | name> [--ref <ref>] [--json]
+                     Fetch a pack source without running it, check it, and audit it
+  hedge source approve <owner/repo> --ref <sha> --name <name> [--thread <id>] [--allow-blocked]
+                     Approve an inspected source after the person answered its question card
+  hedge source update <name> [--ref <ref>] [--json]
+  hedge source remove <name> [--reason <text>] [--revoke-only]
+  hedge source list [--json]
+  hedge source validate <dir> [--json]
+                     Inspect a new commit, revoke a source, list sources, or check a pack folder
   hedge triage [--note <text>] [--print | --save <file> | --send]
                      Show a report of this machine's setup, then send it to the Hedge maintainer
   hedge explain packs [<pack>...] [--card]
@@ -86,7 +96,7 @@ const usage = `Hedge: one setup for T3 Code, agents, and your workflows
   hedge <command>    Run a command that one of your packs ships`;
 
 const changes = { packs: packsCommand, settings: settingsCommand, set: setCommand };
-export const builtins: Record<string, string[]> = { apply: [], doctor: [], update: [], packs: [], settings: [], set: [], hub: ["here", "status"], devbox: ["add", "remove", "address"], machine: ["add", "remove", "address"], run: [], credential: [], setup: [], triage: [] };
+export const builtins: Record<string, string[]> = { apply: [], doctor: [], update: [], packs: [], settings: [], set: [], hub: ["here", "status"], devbox: ["add", "remove", "address"], machine: ["add", "remove", "address"], run: [], credential: [], setup: [], triage: [], source: ["inspect", "approve", "update", "remove", "list", "validate"] };
 
 
 export async function main(argv: string[], options: CliOptions): Promise<number> {
@@ -108,6 +118,7 @@ export async function main(argv: string[], options: CliOptions): Promise<number>
     if (command === "credential") return await credential(rest, options);
     if (command === "setup") return await runSetup(rest, options);
     if (command === "triage") return await triage(rest, options);
+    if (command === "source") return await source(rest, options);
     if (command === "explain" && explainTopics.includes(rest[0]!)) return await (await import("./commands/explain.ts")).explainCommand(rest, { engineRoot: options.engineRoot, color: colorTerminal(options), print: options.print, fail: options.fail ?? options.print });
     return await runPackCommand(command, rest, options);
   } catch (error) {
@@ -381,6 +392,68 @@ async function undoFromVerified(name: string, args: string[], pack: string, id: 
 
 const sourceOf = (sources: FetchedSource[], pack: string) => sources.find((source): source is AvailableSource => !("error" in source) && source.packs.some((item) => item.manifest.name === pack));
 
+async function source(args: string[], options: CliOptions) {
+  const isHub = async () => {
+    const found = await machineProfile(options, undefined, {}).catch(() => undefined);
+    return found !== undefined && isTheHub(found.loaded, found.machine);
+  };
+  const io: SourceIo = { home: options.home, print: options.print, fail: options.fail ?? options.print, out: options.out ?? writeStdout, stdin: options.stdin ?? (() => Bun.stdin.stream()), isHub };
+  return sourceCommand(args, io, async (pull) => {
+    const { profileDir, profileSource, machine, loaded: profile } = await machineProfile(options, undefined, { inherit: true, pull });
+    const hubOf = (loaded: typeof profile) => (loaded.hub && !isTheHub(loaded, machine) ? { hub: { host: loaded.hub, ...(options.capture ? { run: options.capture } : {}) } } : {});
+    const reload = async () => {
+      await pullProfile(profileDir);
+      const next = await loadProfile(profileDir);
+      return { profile: next, ...hubOf(next) };
+    };
+    const resolvesWith = async (candidate: SourceRef, origin: { repoKey: string; dir: string }) => {
+      const current = await loadProfile(profileDir);
+      const attempt = async (refs: SourceRef[], swap?: AvailableSource): Promise<{ error: string } | { down: Map<string, string> }> => {
+        const next = { ...current, sources: refs };
+        const { sources } = await planSources(options, next, machine, profileSource, { fetch: false });
+        try {
+          const resolved = resolve(next, machine, sources.map((source) => (swap && source.ref.name === swap.ref.name ? swap : source)));
+          return { down: new Map(resolved.packs.filter((pack) => !pack.available).map((pack) => [pack.name, pack.reason ?? "not available"])) };
+        } catch (error) {
+          return { error: error instanceof Error ? error.message : String(error) };
+        }
+      };
+      const before = await attempt(current.sources);
+      const refs = current.sources.some((ref) => ref.name === candidate.name) ? current.sources.map((ref) => (ref.name === candidate.name ? candidate : ref)) : [...current.sources, candidate];
+      let packs: LoadedPack[];
+      try {
+        packs = await loadPacks(origin.dir);
+      } catch (error) {
+        return error instanceof Error ? error.message : String(error);
+      }
+      const after = await attempt(refs, { ref: candidate, dir: origin.dir, packs, origin: { trustClass: "third-party", repoKey: origin.repoKey, commitSha: candidate.ref } });
+      if ("error" in after) return "error" in before && before.error === after.error ? undefined : after.error;
+      if ("error" in before) return undefined;
+      const lost = [...after.down].filter(([name]) => !before.down.has(name));
+      return lost.length ? lost.map(([name, reason]) => `the pack ${name} would not be available: ${reason}`).join("\n") : undefined;
+    };
+    const plan = async () => (await loadPlan(options, undefined, { fetch: false, inherit: true })).plan;
+    const fetched = async () => (await planSources(options, profile, machine, profileSource, { fetch: false })).sources;
+    const loadedSources = async () => (await fetched()).map((source) => ("error" in source ? { name: source.ref.name } : { name: source.ref.name, dir: source.dir, packs: source.packs.map((pack) => pack.manifest.name) }));
+    const packSkills = async () => (await fetched())
+      .flatMap((source) => ("error" in source ? [] : source.packs))
+      .filter((pack) => profile.packs.includes(pack.manifest.name))
+      .flatMap((pack) => (pack.manifest.skills ?? []).map((skill) => ({ pack: pack.manifest.name, skill })));
+    const claudeSecurityRow = (await loadPacks(options.engineRoot)).flatMap((pack) => pack.manifest.models?.claude ?? []).find((row) => row.role === "security" && row.provider === "claude");
+    return {
+      ...io, plan, packSkills, loadedSources, reload, resolvesWith, profileDir, profile, exempt: exemptSources(profileSource), env: { ...Bun.env, ...options.env, HOME: options.home },
+      ...(claudeSecurityRow ? { claudeSecurityRow: { provider: "claude" as const, model: claudeSecurityRow.model, effort: claudeSecurityRow.effort } } : {}),
+      ...hubOf(profile),
+      terminal: options.terminal ?? ttyTerminal(), interactive: options.interactive ?? Boolean(process.stdin.isTTY && process.stdout.isTTY),
+      now: options.now ?? (() => new Date()), tempRoot: join(tmpdir(), `hedge-sources-${process.getuid?.() ?? "user"}`),
+    };
+  });
+}
+
+const writeStdout = async (text: string) => {
+  await Bun.write(Bun.stdout, text);
+};
+
 /** A node of the profile, or a Mac on a profile with a hub, runs a hub command on the hub over the one SSH path, with this terminal. Any other machine is told where it runs. When ssh exits 255, it exits 1, so a caller can fall back to another way. */
 async function runOnHub(name: string, args: string[], plan: Plan, options: CliOptions) {
   if (!plan.pullsFromHub) throw new Error(`hedge ${name} runs on the hub${plan.hub ? `, ${plan.hub}` : ""}. Run it there.`);
@@ -578,7 +651,7 @@ function hedgeCopy({ home, platform }: CliOptions, dir: string): string {
 /** withPack resolves the plan as if the profile also had that pack on, for the undo of one of its steps. */
 type Loaded = { plan: Plan; profile: Profile; sources: FetchedSource[]; vouch: Vouch; remember: () => Promise<void> };
 
-async function loadPlan(options: CliOptions, profileFlag: string | undefined, mode: { fetch: boolean; inherit?: boolean; pull?: boolean; withPack?: string; engineOnly?: boolean }): Promise<Loaded> {
+async function machineProfile(options: CliOptions, profileFlag: string | undefined, mode: { inherit?: boolean; pull?: boolean }) {
   const saved = await loadMachine(options.home);
   const inherited = mode.inherit && !profileFlag ? options.env?.HEDGE_PROFILE_DIR : undefined;
   const given = profileFlag ? resolvePath(profileFlag) : inherited ? resolvePath(inherited) : saved?.profileDir;
@@ -588,13 +661,13 @@ async function loadPlan(options: CliOptions, profileFlag: string | undefined, mo
   const profileSource = (saved?.profileDir === profileDir ? saved.profileSource : undefined) ?? (await readProfileSource(profileDir));
   const machine: KnownMachine = { ...known, profileDir, ...(profileSource ? { profileSource } : {}) };
   if (mode.pull) await pullProfile(profileDir), refuseLinkedProfile(profileDir, options.platform);
-  const loaded = await loadProfile(profileDir);
+  return { saved, profileDir, profileSource, machine, loaded: await loadProfile(profileDir) };
+}
+
+async function loadPlan(options: CliOptions, profileFlag: string | undefined, mode: { fetch: boolean; inherit?: boolean; pull?: boolean; withPack?: string; engineOnly?: boolean }): Promise<Loaded> {
+  const { saved, profileDir, profileSource, machine, loaded } = await machineProfile(options, profileFlag, mode);
   const profile = mode.withPack && !loaded.packs.includes(mode.withPack) ? { ...loaded, packs: [...loaded.packs, mode.withPack] } : loaded;
-  const cache = sourceCache(options.home);
-  const gate = sourceGate(options, exemptSources(profileSource), profile.hub && !isTheHub(profile, machine) ? profile.hub : undefined, mode.fetch);
-  const engine: AvailableSource = { ref: { name: "engine", repo: profile.engine.repo, ref: profile.engine.ref }, dir: options.engineRoot, packs: await loadPacks(options.engineRoot), origin: { trustClass: "engine", repoKey: normalizeRepoKey(profile.engine.repo), commitSha: ((await gitValue(options.engineRoot, "rev-parse", "--verify", "-q", "HEAD")) ?? "").toLowerCase() } };
-  const external = mode.engineOnly ? profile.sources.map((ref) => ({ ref, error: "left out: the proxy key helper reads only the engine's packs" })) : await Promise.all(profile.sources.map((ref) => gatedSource(ref, cache, gate)));
-  const sources = [engine, ...external];
+  const { cache, gate, sources } = await planSources(options, profile, machine, profileSource, mode);
   const plan = resolve(profile, machine, sources);
   const origins = sources.flatMap((source) => ("error" in source || !source.origin ? [] : [source.origin]));
   const changed = saved?.profileDir !== profileDir || saved.role !== plan.machine.role || saved.os !== plan.machine.os || saved.coder !== plan.machine.coder || saved.name !== plan.machine.name || !Bun.deepEquals(saved.profileSource, plan.machine.profileSource);
@@ -602,6 +675,14 @@ async function loadPlan(options: CliOptions, profileFlag: string | undefined, mo
     if (changed) await saveMachine(options.home, plan.machine);
   };
   return { plan, profile, sources, vouch: vouchFor(cache, gate, origins), remember };
+}
+
+async function planSources(options: CliOptions, profile: ProfileFile, machine: KnownMachine, profileSource: KnownMachine["profileSource"], mode: { fetch: boolean; engineOnly?: boolean }) {
+  const cache = sourceCache(options.home);
+  const gate = sourceGate(options, exemptSources(profileSource), profile.hub && !isTheHub(profile, machine) ? profile.hub : undefined, mode.fetch);
+  const engine: AvailableSource = { ref: { name: "engine", repo: profile.engine.repo, ref: profile.engine.ref }, dir: options.engineRoot, packs: await loadPacks(options.engineRoot), origin: { trustClass: "engine", repoKey: normalizeRepoKey(profile.engine.repo), commitSha: ((await gitValue(options.engineRoot, "rev-parse", "--verify", "-q", "HEAD")) ?? "").toLowerCase() } };
+  const external = mode.engineOnly ? profile.sources.map((ref) => ({ ref, error: "left out: the proxy key helper reads only the engine's packs" })) : await Promise.all(profile.sources.map((ref) => gatedSource(ref, cache, gate)));
+  return { cache, gate, sources: [engine, ...external] as FetchedSource[] };
 }
 
 const exemptSources = (profile: ExemptSources["profile"]): ExemptSources => ({ defaults: defaultSources, teams: teamSources.map((team) => team.source), ...(profile ? { profile } : {}) });

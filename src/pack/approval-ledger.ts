@@ -289,15 +289,24 @@ function readAnswer(host: string, request: AppendRequest, stdout: string): Appen
   throw new HubLedgerError(`The hub ${host} answered the approvals ledger append with text Hedge cannot read. Update Hedge on the hub, then try again.`);
 }
 
-async function appendOnHub(hub: HubLedgerOptions, request: AppendRequest): Promise<LedgerRow> {
-  const answer = readAnswer(hub.host, request, await callHub(hub, "append", JSON.stringify(request)));
+async function appendOnHub(home: string, hub: HubLedgerOptions, request: AppendRequest, options: LedgerOptions): Promise<LedgerRow> {
+  let answer: AppendAnswer | undefined;
+  const newest = await underMirrorLock(home, hub.host, options, async (mirrored) => {
+    answer = readAnswer(hub.host, request, await callHub(hub, "append", JSON.stringify(request)));
+    return newerOf(hub.host, mirrored, answer.ledger);
+  });
+  if (!answer || newest === undefined) throw new HubLedgerError(`The hub ${hub.host} gave no answer to the approvals ledger append.`);
   if (answer.outcome === "stale") throw staleError(request, answer.current);
+  if (request.type === "approve" && newest !== answer.ledger) {
+    const kept = foldText(newest).get(request.input.repoKey);
+    if (!Bun.deepEquals(kept?.approvals.get(answer.row.type === "approve" ? answer.row.commitSha : ""), answer.row)) throw staleError(request, kept?.epoch ?? 0);
+  }
   return answer.row;
 }
 
 async function append(home: string, request: AppendRequest, options: LedgerOptions): Promise<LedgerRow> {
   checkRequest(request);
-  return options.hub ? appendOnHub(options.hub, request) : appendHere(home, request, options);
+  return options.hub ? appendOnHub(home, options.hub, request, options) : appendHere(home, request, options);
 }
 
 async function readAuthoritative(home: string, options: LedgerOptions): Promise<FoldedApprovals> {

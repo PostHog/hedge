@@ -32,7 +32,7 @@ import { hubOnlySetting, wholeRoutes } from "../adapters/provider-config/proxy-r
 import { oldLoopValues, withLoopEntries } from "../profile/loop-entries.ts";
 import { entriesProblem, entryField } from "../pack/entries.ts";
 import { engineSettings } from "../pack/manifest.ts";
-import { fetchDestination, isAllowedThirdPartyConfigKey, isAllowedThirdPartyTarget, normalizeRepoKey } from "../pack/source-policy.ts";
+import { fetchDestination, isAllowedThirdPartyConfigKey, isAllowedThirdPartyTarget, isSkillName, normalizeRepoKey } from "../pack/source-policy.ts";
 import { oldNameOnly, packAliases, packNamed, packsNamed, type PackAliases } from "../pack/aliases.ts";
 import { besideTheHub, isMember, kindOf, linuxMembers, placedMachine } from "../profile/profile.ts";
 import { forwardId, hubForward } from "../hub/ssh.ts";
@@ -42,7 +42,7 @@ export class ResolveError extends Error {}
 
 const hubAlias = "hub.alias";
 
-export const engineCommands = ["setup", "apply", "doctor", "update", "packs", "settings", "set", "devbox", "machine", "hub", "run", "credential", "triage", "refresh", "import-fleet", "retire-fleet", "help", "--help"];
+export const engineCommands = ["setup", "apply", "doctor", "update", "packs", "settings", "set", "devbox", "machine", "hub", "run", "credential", "triage", "source", "refresh", "import-fleet", "retire-fleet", "help", "--help"];
 
 /** Why a machine leaves out an item of the hub while a profile with devboxes names no hub. */
 export const hublessReason = "your profile names no hub. Run hedge hub here on the machine that should be the hub.";
@@ -801,8 +801,6 @@ function skillFiles(order: Candidate[], profile: Profile, sources: FetchedSource
   return [...links].flatMap(([name, { dir }]) => skillLinkRoots.map((root) => ({ target: `${root}${name}`, source: dir })));
 }
 
-const skillName = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-
 const skillLinkRoots = [".agents/skills/", ".claude/skills/", ".gemini/config/skills/"];
 
 type SkillLink = { pack: string; dir: string; path: string };
@@ -826,7 +824,7 @@ function linkRequiredSkills(links: Map<string, SkillLink>, sources: FetchedSourc
       continue;
     }
     for (const name of required.names) {
-      if (!skillName.test(name)) {
+      if (!isSkillName(name)) {
         plan.dropped.push({ pack, item: `skill ${name}`, reason: `${caller} needs it, and a skill name has only lowercase letters, digits and hyphens`, shown: true });
         continue;
       }
