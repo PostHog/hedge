@@ -1,10 +1,12 @@
-import { fromBase64Url, toBase64Url, type HubToRouter } from "../../../slack-router/wire.ts";
+import { randomUUID } from "node:crypto";
+import { fromBase64Url, toBase64Url, type HubToRouter, type WriteAction, type WriteErrorCode, type Written } from "../../../slack-router/wire.ts";
 
 export type RouterPairing = { router: string; team: string; credential: string; signingKey: string; signingPrivateKey: string };
 export type RouterFollow = {
   pairing: RouterPairing;
-  admit: (event: Record<string, unknown>, ended: AbortSignal, claim: () => Promise<boolean>) => Promise<unknown>;
+  admit: (event: Record<string, unknown>, ended: AbortSignal, claim: () => Promise<boolean>, eventId: string) => Promise<unknown>;
   claims: boolean;
+  link?: RouterLink;
   renew: (credential: string) => Promise<boolean>;
   log: (line: string) => void;
   now: () => number;
@@ -13,6 +15,58 @@ export type RouterFollow = {
   stop: AbortSignal;
 };
 export type RouterEnd = "stopped" | "re-pair" | "superseded" | "no-claims";
+export type RouterWrite = (eventId: string, write: WriteAction) => Promise<Written | undefined>;
+export type RouterLink = ReturnType<typeof routerLink>;
+
+export const writeWaitMs = 18_000;
+const unknownOutcome: Written = { ok: false, code: "unavailable", unknown: true };
+const notConnected: Written = { ok: false, code: "unavailable", message: "the hub is not connected to the router" };
+const writeErrors: WriteErrorCode[] = ["denied", "not_in_channel", "rate_limited", "invalid", "unavailable"];
+
+export function routerLink() {
+  let send: ((frame: string) => boolean) | undefined;
+  let takesWrites = false;
+  let toldOld = false;
+  const waiting = new Map<string, { resolve: (written: Written) => void; limit: ReturnType<typeof setTimeout> }>();
+  const settle = (requestId: string, written: Written) => {
+    const waiter = waiting.get(requestId);
+    if (!waiter) return;
+    waiting.delete(requestId);
+    clearTimeout(waiter.limit);
+    waiter.resolve(written);
+  };
+  const write: RouterWrite = (eventId, action) => {
+    if (send && !takesWrites) return Promise.resolve(undefined);
+    const sending = send;
+    if (!sending) return Promise.resolve(notConnected);
+    const requestId = randomUUID();
+    return new Promise((resolve) => {
+      waiting.set(requestId, { resolve, limit: setTimeout(() => settle(requestId, unknownOutcome), writeWaitMs) });
+      if (!sending(JSON.stringify({ type: "write", requestId, id: eventId, ...action }))) settle(requestId, notConnected);
+    });
+  };
+  return {
+    write,
+    opened(sender: (frame: string) => boolean, writes: boolean) {
+      [send, takesWrites] = [sender, writes];
+      const tell = !writes && !toldOld;
+      toldOld ||= !writes;
+      return tell;
+    },
+    closed() {
+      [send, takesWrites] = [undefined, false];
+      for (const requestId of [...waiting.keys()]) settle(requestId, unknownOutcome);
+    },
+    answered: (requestId: string, written: Written) => settle(requestId, written),
+  };
+}
+
+function writtenOf(frame: Record<string, unknown>): Written {
+  if (frame.ok === true) return { ok: true };
+  const code = writeErrors.find((known) => known === frame.code);
+  if (frame.ok !== false || !code) return unknownOutcome;
+  return { ok: false, code, ...(typeof frame.message === "string" ? { message: frame.message } : {}), ...(frame.unknown === true ? { unknown: true } : {}) };
+}
 
 const quietLimitMs = 120_000;
 const queueLimit = 1_000;
@@ -53,16 +107,18 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
   let waiting = 0;
   let waitingBytes = 0;
   let queue = Promise.resolve();
-  let claiming: { id: string; answer: (granted: boolean) => void } | undefined;
-  const answerClaim = (granted: boolean) => {
-    claiming?.answer(granted);
+  let claiming: { id: string; answer: (granted: boolean) => void; refuse: (error: Error) => void } | undefined;
+  const answerClaim = (granted: boolean | Error) => {
+    const held = claiming;
     claiming = undefined;
+    if (granted instanceof Error) held?.refuse(granted);
+    else held?.answer(granted);
   };
   ended.signal.addEventListener("abort", () => answerClaim(false));
   const claim = (id: string) => () =>
-    new Promise<boolean>((resolve) => {
+    new Promise<boolean>((resolve, reject) => {
       if (ended.signal.aborted || claiming) return resolve(false);
-      claiming = { id, answer: resolve };
+      claiming = { id, answer: resolve, refuse: reject };
       send({ type: "claim", id });
     });
   const send = (frame: HubToRouter) => socket.readyState === WebSocket.OPEN && socket.send(JSON.stringify(frame));
@@ -96,7 +152,7 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
   };
   const onEvent = async (frame: Record<string, unknown>) => {
     if (!isText(frame.id) || !isText(frame.team) || !isRecord(frame.event)) return drop("the router sent an event Hedge cannot read");
-    if (frame.team === pairing.team) await deps.admit(frame.event, ended.signal, claim(frame.id));
+    if (frame.team === pairing.team) await deps.admit(frame.event, ended.signal, claim(frame.id), frame.id);
     send({ type: "ack", id: frame.id });
   };
   const onRenewed = async (frame: Record<string, unknown>) => {
@@ -110,13 +166,16 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
     settle();
   };
   const stopWatching = deps.every(watch, 30_000);
+  const opened = (writes: boolean) => {
+    if (deps.link?.opened((frame) => socket.readyState === WebSocket.OPEN && (socket.send(frame), true), writes)) log("shared Slack app: the router is too old to send Hedge's feedback, so this hub takes its marks without :eyes: or replies until the router is updated");
+  };
   const stopped = () => {
     ended.abort();
     socket.close();
   };
   deps.stop.addEventListener("abort", stopped);
   socket.addEventListener("ping" as keyof WebSocketEventMap, () => void (heard = now()));
-  socket.onopen = () => send({ type: "hello", credential: credential(), signingKey: pairing.signingKey });
+  socket.onopen = () => send({ type: "hello", credential: credential(), signingKey: pairing.signingKey, ...(deps.link ? { writes: true as const } : {}) });
   socket.onmessage = (message) => {
     heard = now();
     const text = String(message.data);
@@ -133,8 +192,11 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
       }, bytes);
     }
     if (frame.type === "ready" && proved && !session.ready && deps.claims && frame.claims !== true) return void ((session.end = "no-claims"), end());
-    if (frame.type === "ready" && proved && !session.ready) return void ((session.ready = true), (readyAt = now()), log(`shared Slack app: connected to the shared Slack app at ${new URL(pairing.router).origin}`));
+    if (frame.type === "ready" && proved && !session.ready) return void ((session.ready = true), (readyAt = now()), log(`shared Slack app: connected to the shared Slack app at ${new URL(pairing.router).origin}`), opened(frame.writes === true));
+    if (frame.type === "claimed" && session.ready && frame.id === claiming?.id && frame.granted === false && frame.retryable === true) return answerClaim(new Error("the router could not record the mark's claim, so it hands the mark over again"));
     if (frame.type === "claimed" && session.ready && frame.id === claiming?.id && typeof frame.granted === "boolean") return answerClaim(frame.granted);
+    if (frame.type === "written" && session.ready && isText(frame.requestId)) return deps.link?.answered(frame.requestId, writtenOf(frame));
+    if (frame.type === "permissions" && session.ready && isRecord(frame.permissions) && typeof frame.permissions.visibleReplies === "boolean") return;
     if (frame.type === "event" && session.ready) return inOrder(() => onEvent(frame), bytes);
     if (frame.type === "renewed" && session.ready) return inOrder(() => onRenewed(frame), bytes);
     drop("the router answered out of order");
@@ -147,6 +209,7 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
       resolve(session);
     };
     socket.onclose = () => {
+      deps.link?.closed();
       session.healthy = readyAt !== undefined && now() - readyAt >= healthyAfterMs;
       deps.stop.removeEventListener("abort", stopped);
       if (!ended.signal.aborted && session.ready) log("shared Slack app: the router closed the connection; connecting again");

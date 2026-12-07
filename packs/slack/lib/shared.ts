@@ -19,16 +19,16 @@ export function sharedSource({ paired, ...deps }: TriggerDeps & { paired: Paired
   const trigger: TriggerDeps = { ...deps, paired, owner: sourceOwner(deps.owner, paired, !!deps.capture) };
   return {
     trigger,
-    async admit(event: Record<string, unknown>, claim: () => Promise<boolean>): Promise<Admission> {
+    async admit(event: Record<string, unknown>, claim: () => Promise<boolean>, eventId?: string): Promise<Admission> {
       const found = markOf(event, trigger.owner, paired, trigger.now());
       if (!found) return { outcome: "ignored" };
       const at = `${found.channel}:${found.ts}`;
       const shown = await confirmed(found, trigger.owner, paired, trigger.slack);
       if (!shown) return trigger.log(`${at}: starts nothing: Slack does not show the owner's ${markName(found)} there`), { outcome: "rejected" };
-      const { acked, ...kept } = shown;
+      const { acked, message: _, ...kept } = shown;
       if (acked && kept.kind !== "capture") return trigger.log(`${at}: starts nothing: Slack shows the owner's :${ackEmoji}: from an earlier start there`), { outcome: "rejected" };
       if (!(await claim())) return trigger.log(`${at}: starts nothing: the router did not confirm that this connection holds the mark`), { outcome: "rejected" };
-      const marked = { ...kept, ...found };
+      const marked = { ...kept, ...found, ...(eventId ? { eventId } : {}) };
       if (!admitTrigger(marked, trigger)) return { outcome: "duplicate" };
       return { outcome: "accepted", work: handleTrigger(marked, trigger) };
     },

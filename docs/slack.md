@@ -418,9 +418,14 @@ you removed `:eyes:`.
 Then the trigger claims the mark from the router. The router grants the claim
 only to the hub that holds your route, and then passes that mark to no other
 hub, so a mark starts on one hub, also while another pairing takes over. The
-trigger starts it as your own app does, and Slack's replies come from your own
-app. It retries a failed start every minute for a day, and follows saved
-threads every 10 minutes. It goes on with these after another pairing took
+trigger starts it with the marked message, and T3 reads the thread with the
+Slack MCP tool `slack_read_thread`. The shared app's bot sends the reactions
+and the replies only you see, and only on a mark the router handed over in the
+last 25 hours. It retries a failed start every minute for a day. It reads a
+saved thread through the MCP gateway every 10 minutes, saves it again once it
+was quiet for 30 minutes, and stops 31 days after your mark. A thread your
+own app saved last does not update in `on`: the hub names it when it starts,
+and it updates again with `slack.sharedSource=off`. It goes on with these after another pairing took
 over, because the router passed those marks to no other hub. In `shadow` it
 still retries the marks it claimed in `on`; in `off` it does not.
 After a switch to `off`, your own app starts nothing from a message whose

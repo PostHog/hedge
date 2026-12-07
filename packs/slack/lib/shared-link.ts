@@ -4,9 +4,10 @@ import { fromBase64Url } from "../../../slack-router/wire.ts";
 import type { Secrets } from "../../../src/sdk/index.ts";
 import { isReadOnlyUserGrant } from "../../../slack-router/scopes.ts";
 import { isCredentialFor, routerAddress } from "./router-client.ts";
-import { followRouter, type RouterPairing } from "./router-source.ts";
+import { followRouter, routerLink, type RouterPairing } from "./router-source.ts";
 import { shadowSource, sharedSource } from "./shared.ts";
 import { slackApi, type Sleep } from "./slack.ts";
+import { mcpThreads, type OpenSlack } from "./thread-read.ts";
 import { followMinutes, type TriggerDeps } from "./trigger.ts";
 
 export const sharedSecret = "shared";
@@ -24,6 +25,7 @@ export type SharedLinkDeps = {
   trigger: TriggerDeps;
   track: (work: Promise<void>, failed: (error: unknown) => void) => void;
   stop: AbortSignal;
+  slackMcp: OpenSlack;
 };
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -59,10 +61,13 @@ export async function sharedLink(deps: SharedLinkDeps) {
   const { log } = trigger;
   const saved = await readSaved(deps.secrets);
   const changed = async () => (await readSaved(deps.secrets)) !== saved;
+  const link = routerLink();
   const off = (why: string) => (log(`slack.sharedSource is ${mode}, but ${why}, so the shared Slack app passes no marks to this hub`), { changed, minute: () => {}, done: Promise.resolve() });
   if (saved === undefined) return off("this hub is not paired with it: run hedge slack-trigger pair on this hub");
   const pairing = await usablePairing(saved);
   if (!pairing) return off("the saved pairing cannot be read: run hedge slack-trigger pair on this hub");
+  const router = routerAddress(optionalStringSetting("slack.router", deps.env) ?? "")?.origin;
+  if (routerAddress(pairing.router)?.origin !== router) return off(`the pairing is for the router at ${routerAddress(pairing.router)?.origin}, not slack.router ${router ?? "(no value)"}: run hedge slack-trigger pair on this hub`);
   if (pairing.user !== trigger.owner.slackUserId) return off(`the pairing is for ${pairing.user}, not slack.userId ${trigger.owner.slackUserId}: run hedge slack-trigger pair on this hub as yourself`);
   const botId = optionalStringSetting("slack.sharedBotId", deps.env);
   if (!botId) return off("slack.sharedBotId has no value: set it to the shared app's Slack member ID with hedge set slack.sharedBotId=<member ID>");
@@ -73,10 +78,10 @@ export async function sharedLink(deps: SharedLinkDeps) {
     return () => (started ??= start().catch((error) => ((started = undefined), Promise.reject(error))));
   };
   const shadow = once(() => shadowSource({ botId, owner: trigger.owner, slack, log, now: trigger.now, statePath: join(deps.stateDir, "slack-shadow.json"), captures: false }));
-  const live = sharedSource({ ...trigger, paired: { team: pairing.team, user: pairing.user, botId } });
-  const admit = async (event: Record<string, unknown>, signal: AbortSignal, claim: () => Promise<boolean>) => {
+  const live = sharedSource({ ...trigger, slack, router: { write: link.write, readThread: mcpThreads(deps.slackMcp) }, paired: { team: pairing.team, user: pairing.user, botId } });
+  const admit = async (event: Record<string, unknown>, signal: AbortSignal, claim: () => Promise<boolean>, eventId: string) => {
     if (mode === "shadow") return void (await (await shadow()).admit(event, signal));
-    const admitted = await live.admit(event, claim);
+    const admitted = await live.admit(event, claim, eventId);
     if (admitted.outcome === "accepted") track(admitted.work, (error) => log(`shared Slack app: failed: ${error}`));
   };
   const renew = async (credential: string) => {
@@ -86,7 +91,7 @@ export async function sharedLink(deps: SharedLinkDeps) {
     return true;
   };
   const credential = await renewedCredential(deps.secrets, pairing);
-  const done = followRouter({ pairing: { ...pairing, credential }, admit, claims: mode === "on", renew, log, now: trigger.now, every: deps.every, sleep: deps.sleep ?? Bun.sleep, stop: deps.stop })
+  const done = followRouter({ pairing: { ...pairing, credential }, admit, claims: mode === "on", ...(mode === "on" ? { link } : {}), renew, log, now: trigger.now, every: deps.every, sleep: deps.sleep ?? Bun.sleep, stop: deps.stop })
     .then(() => {})
     .catch((error: Error) => log(`shared Slack app: stopped: ${error.message}`));
   return {
