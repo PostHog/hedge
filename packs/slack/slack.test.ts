@@ -1185,13 +1185,16 @@ describe("a launch that fails", () => {
     expect(sshLaunches(hedge.calls).map((call) => call.argv.at(-2))).toEqual(["devbox-1", "devbox-2"]);
   });
 
-  test("on nodes, a claim left from box mode or from a node no longer listed does not hold", async () => {
+  test("on nodes, a claim left from box mode or from a node no longer listed does not hold, and a replay there starts nothing on another node", async () => {
     for (const box of ["box-7", "devbox-9"]) {
       const hedge = processes((argv) => (argv[0] === "ssh" ? { code: 0, stdout: `${JSON.stringify({ threadId: "thread-3" })}\n` } : undefined));
       const launch = launchOnNodes(["devbox-1", "devbox-2"], hedge.run, () => 0);
-      expect(await launch({ title: "Slack: hi", prompt: "Do it.", commandId: "c1", claim: { box }, replay: true })).toMatchObject({ threadId: "thread-3", where: "devbox-1" });
-      expect(JSON.parse(hedge.calls[0]!.input!).replay).toBeUndefined();
+      expect(await launch({ title: "Slack: hi", prompt: "Do it.", commandId: "c1", claim: { box } })).toMatchObject({ threadId: "thread-3", where: "devbox-1" });
       expect(hedge.calls.some((call) => call.argv.includes(box))).toBe(false);
+      for (const uncertain of [{ replay: true }, { pinned: true as const }]) {
+        expect(await launch({ title: "Slack: hi", prompt: "Do it.", commandId: "c1", claim: { box }, ...uncertain })).toEqual({ failed: `${box} is no longer one of slack.nodes`, lost: true });
+      }
+      expect(hedge.calls).toHaveLength(1);
     }
   });
 

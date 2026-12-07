@@ -125,8 +125,8 @@ export function launcher(deps: SlackCommandDeps, run: Run): Launch {
   return launchHere(deps.threads, roomHere(deps), sendHere(deps));
 }
 
-export const sendHere = (deps: Pick<SlackCommandDeps, "home">): Send => (request) =>
-  withT3Session((client) => steerThread(client, request), { home: deps.home, scopes: steerScopes }).catch((error: Error) => ({ failed: error.message }));
+export const sendHere = (deps: Pick<SlackCommandDeps, "home" | "print">): Send => (request) =>
+  withT3Session((client) => steerThread(client, request), { home: deps.home, scopes: steerScopes, revokeFailed: (failure) => deps.print(failure) }).catch((error: Error) => ({ failed: error.message }));
 
 export async function slackTrigger(args: string[], deps: SlackCommandDeps): Promise<number> {
   const [mode = "", ...rest] = args;

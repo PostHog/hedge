@@ -2,7 +2,7 @@ import { T3Refusal, type T3Client } from "./session.ts";
 
 export type SteerRequest = { threadId: string; commandId: string; text: string };
 export type SteerState = "accepted" | "queued" | "held" | "reopened" | "closed";
-export type Steered = { sent: SteerState; title?: string } | { gone: string } | { refused: string };
+export type Steered = { sent: SteerState; title?: string } | { gone: string } | { refused: string } | { retry: string };
 
 type Projection = {
   thread?: { title?: unknown; archivedAt?: string | null; deletedAt?: string | null; settledOverride?: string | null } | null;
@@ -51,9 +51,10 @@ export async function steerThread(client: Pick<T3Client, "call">, { threadId, co
   } catch (error) {
     if (refusedAs(error, "not_found")) return { gone: `T3 has no thread ${threadId}` };
     if (refusedAs(error, "invalid")) return { refused: (error as Error).message };
+    if (refusedAs(error, "retry")) return { retry: (error as Error).message };
     throw error;
   }
-  const after = await readProjection(client, threadId).then((read) => read ?? {}, () => projection);
-  const title = typeof after.thread?.title === "string" && after.thread.title.trim() ? after.thread.title : undefined;
-  return { sent: closed(after.thread) ? "closed" : stateOf(projection), ...(title ? { title } : {}) };
+  const after = await readProjection(client, threadId).then((read) => read ?? {}, () => undefined);
+  const title = typeof after?.thread?.title === "string" && after.thread.title.trim() ? after.thread.title : undefined;
+  return { sent: after && closed(after.thread) ? "closed" : stateOf(projection), ...(title ? { title } : {}) };
 }

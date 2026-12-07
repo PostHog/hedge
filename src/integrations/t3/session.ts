@@ -20,6 +20,7 @@ export type T3SessionOptions = {
   timeoutMs?: number;
   runCli?: RunT3Cli;
   deadline?: T3Deadline;
+  revokeFailed?: (failure: string) => void;
 };
 
 export type T3Deadline = (what: string, ms: number, expire: () => void) => () => void;
@@ -39,7 +40,7 @@ export async function readT3Settings<T>(client: Pick<T3Client, "call">): Promise
   return (await client.call<{ settings: T }>("server.getConfig", {})).settings;
 }
 
-export type RefusalKind = "not_found" | "invalid" | "failed";
+export type RefusalKind = "not_found" | "invalid" | "retry" | "failed";
 
 export class T3Refusal extends Error {
   constructor(message: string, readonly kind: RefusalKind = "failed") {
@@ -60,14 +61,16 @@ const causeNames = (error: unknown): string[] => {
 };
 
 const finalRefusals = ["OrchestratorCommandRejectedError", "OrchestratorCommandPreviouslyRejectedError", "OrchestratorCommandIdConflictError", "OrchestratorSubagentThreadReadOnlyError"];
-const schemaDefects = ["Expected ", "Missing key", "Unexpected key"];
+const schemaDefect = /^(?:Expected |Missing key)[\s\S]*?\n {2}at \[/;
+const preparingWorktree = /^Thread \S+ is still preparing its worktree\./;
 
 export function refusalKind(cause: unknown): RefusalKind {
   const failures = (Array.isArray(cause) ? cause : [cause]).filter((entry): entry is FailureCause => !!entry && typeof entry === "object");
   const failedAs = failures.flatMap((entry) => (entry._tag === "Fail" ? causeNames(entry.error) : []));
   if (failedAs.includes("ProjectionStoreThreadNotFoundError")) return "not_found";
   if (failedAs.some((name) => finalRefusals.includes(name))) return "invalid";
-  if (failures.some((entry) => entry._tag === "Die" && typeof entry.defect === "string" && schemaDefects.some((start) => (entry.defect as string).startsWith(start)))) return "invalid";
+  if (failures.some((entry) => entry._tag === "Die" && typeof entry.defect === "string" && schemaDefect.test(entry.defect))) return "invalid";
+  if (failures.some((entry) => entry._tag === "Fail" && causeNames(entry.error).includes("OrchestratorDispatchError") && preparingWorktree.test(String((entry.error as { message?: unknown }).message)))) return "retry";
   return "failed";
 }
 
@@ -212,7 +215,8 @@ export async function withT3Session<T>(run: (client: T3HttpClient) => Promise<T>
     if (revokeFailure && outcome.error instanceof Error) outcome.error.message += `; ${revokeFailure}`;
     throw outcome.error;
   }
-  if (revokeFailure) throw new Error(revokeFailure);
+  if (revokeFailure && !options.revokeFailed) throw new Error(revokeFailure);
+  if (revokeFailure) options.revokeFailed?.(revokeFailure);
   return outcome.value;
 }
 

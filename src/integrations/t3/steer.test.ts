@@ -17,6 +17,14 @@ function projection(change: (thread: Record<string, unknown>, value: NonNullable
   return exit;
 }
 
+const preparing: Exit = (() => {
+  const exit = exitOf("dispatchRejected");
+  const error = (exit.cause as Array<{ error: Record<string, unknown> }>)[0]!.error;
+  const said = "Thread thread-1 is still preparing its worktree. Send the message once its worktree is set up.";
+  Object.assign(error, { message: said, detail: said, cause: { name: "OrchestratorDispatchError", message: "Failed to dispatch orchestration command message.dispatch (00000000-0000-4000-8000-000000000020).", cause: said } });
+  return exit;
+})();
+
 const live = () => projection((thread) => Object.assign(thread, { settledAt: null, settledOverride: null }));
 
 const stubs: T3Stub[] = [];
@@ -24,16 +32,17 @@ afterEach(async () => {
   for (const stub of stubs.splice(0)) await stub.stop();
 });
 
-async function steerWith(answers: { projection?: Exit; after?: Exit; dispatch?: Exit[] }, request = { threadId, commandId: "command-1", text: "Also check the cart." }): Promise<{ steered: Steered | Error; stub: T3Stub }> {
+async function steerWith(answers: { projection?: Exit; after?: Exit; dispatch?: Exit[]; failRevoke?: true }, request = { threadId, commandId: "command-1", text: "Also check the cart." }, revokeFailed?: (failure: string) => void): Promise<{ steered: Steered | Error; stub: T3Stub }> {
   const dispatches = [...(answers.dispatch ?? [exitOf("dispatchAccepted")])];
   let reads = 0;
   const projectionNow = () => ((reads += 1) > 1 && answers.after ? answers.after : answers.projection ?? live());
   const stub = await startT3Stub({
     shell: { projects: [], threads: [] },
     exit: (tag) => (tag === "orchestration.getThreadProjection" ? projectionNow() : tag === "orchestration.dispatchCommand" ? dispatches.shift() : undefined),
+    ...(answers.failRevoke ? { failRevoke: true as const } : {}),
   });
   stubs.push(stub);
-  const steered = await withT3Session((client) => steerThread(client, request), { home: stub.home, scopes: steerScopes }).catch((error: Error) => error);
+  const steered = await withT3Session((client) => steerThread(client, request), { home: stub.home, scopes: steerScopes, ...(revokeFailed ? { revokeFailed } : {}) }).catch((error: Error) => error);
   return { steered, stub };
 }
 
@@ -52,6 +61,16 @@ describe("T3's refusals keep their kind", () => {
     ["dispatchCommandIdConflict", "invalid"],
   ])("the recorded %s answer is %s", (name, kind) => {
     expect(refusalKind(exitOf(name).cause)).toBe(kind as "not_found");
+  });
+
+  test("a defect that only reads like a schema error, without its path line, is transient", () => {
+    expect(refusalKind([{ _tag: "Die", defect: "Expected upstream to reconnect" }])).toBe("failed");
+    expect(refusalKind([{ _tag: "Die", defect: "Missing key in the cache" }])).toBe("failed");
+  });
+
+  test("T3's refusal of a message while the thread still prepares its worktree is retried with a new command ID", () => {
+    expect(refusalKind(preparing.cause)).toBe("retry");
+    expect(refusalKind([{ _tag: "Fail", error: { _tag: "OrchestrationV2DispatchCommandError", message: "Thread t is still preparing its worktree.", cause: { name: "ProjectionStoreError" } } }])).toBe("failed");
   });
 
   test("any other failure, such as an unknown method or a defect that is not a schema error, is transient", () => {
@@ -89,9 +108,21 @@ describe("a follow-up into an existing T3 thread", () => {
     expect(stub.rpcCalls.map((call) => call.tag)).toEqual(["orchestration.getThreadProjection", "orchestration.dispatchCommand", "orchestration.getThreadProjection"]);
   });
 
-  test("counts the follow-up as sent to a live thread when T3 cannot answer the second read", async () => {
+  test("counts the follow-up as sent to a live thread when T3 cannot answer the second read, and names no title from before the send", async () => {
     const { steered } = await steerWith({ after: { _tag: "Failure", cause: [{ _tag: "Die", defect: "boom" }] } });
+    expect(steered).toEqual({ sent: "accepted" });
+  });
+
+  test("answers retry when T3 refused the message while the thread prepares its worktree", async () => {
+    expect((await steerWith({ dispatch: [preparing] })).steered).toEqual({ retry: expect.stringContaining("is still preparing its worktree") });
+  });
+
+  test("keeps an acknowledged send when T3 cannot revoke the session, and reports the revoke", async () => {
+    const reported: string[] = [];
+    const { steered } = await steerWith({ failRevoke: true }, undefined, (failure) => void reported.push(failure));
     expect(steered).toEqual({ sent: "accepted", title: "probe" });
+    expect(reported).toEqual([expect.stringMatching(/^T3 auth session revoke failed: shell-session /)]);
+    expect((await steerWith({ failRevoke: true })).steered).toBeInstanceOf(Error);
   });
 
   test("names the thread by its title after the send, when T3 has renamed it", async () => {

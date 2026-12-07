@@ -18,6 +18,7 @@ export type T3Fixture = {
   rpc?: (tag: string, payload: unknown) => unknown;
   exit?: (tag: string, payload: unknown) => unknown;
   loseAnswer?: (tag: string, payload: unknown) => boolean;
+  failRevoke?: true;
   environmentId?: string;
 };
 
@@ -53,12 +54,13 @@ export const mcpOperateToken = "mcp-operate-token";
 
 const runningLine = "t3-stub-running";
 
-const fakeCli = `[ $# -eq 0 ] && { echo ${runningLine}; read -r _; exit 0; }
+const fakeCli = (failRevoke = false) => `[ $# -eq 0 ] && { echo ${runningLine}; read -r _; exit 0; }
 echo "$*" >> "$(dirname "$0")/cli.log"
 case "$*" in
   *"auth session issue"*mcp-client*orchestration:operate*) echo '{"sessionId":"mcp-session","token":"${mcpOperateToken}"}' ;;
   *"auth session issue"*mcp-client*) echo '{"sessionId":"mcp-session","token":"${mcpToken}"}' ;;
   *"auth session issue"*) echo 'issued {"sessionId":"shell-session","token":"${shellToken}"}' ;;
+  *"auth session revoke"*) ${failRevoke ? "echo 'revoke refused' >&2; exit 1" : ":"} ;;
 esac
 `;
 
@@ -149,7 +151,7 @@ export async function startT3Stub(fixture: T3Fixture): Promise<T3Stub> {
     },
   });
   const cli = join(home, "t3-server.js");
-  await writeFile(cli, fakeCli);
+  await writeFile(cli, fakeCli(fixture.failRevoke));
   const serverProcess = Bun.spawn(["sh", cli], { stdin: "pipe", stdout: "pipe", stderr: "ignore" });
   await untilRunning(serverProcess.stdout);
   const origin = `http://127.0.0.1:${server.port}`;

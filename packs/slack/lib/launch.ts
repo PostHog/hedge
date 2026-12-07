@@ -8,9 +8,9 @@ import type { Started } from "./trigger.ts";
 export type Run = (argv: string[], input?: string, options?: { timeoutMs?: number }) => Promise<{ code: number; stdout: string; stderr: string }>;
 export type Claim = { box: string; environmentId?: string };
 /** noRoom: the machine refused before it asked T3, because its disk is below the start floor. */
-export type Failed = { failed: string; claim?: Claim; reachedT3?: true; unanswered?: true; noRoom?: true };
+export type Failed = { failed: string; claim?: Claim; reachedT3?: true; unanswered?: true; noRoom?: true; lost?: true };
 export type Timer = (fire: () => void, ms: number) => { cancel(): void };
-export type LaunchRequest = { title: string; prompt: string; commandId: string; claim?: Claim; replay?: boolean; modelRole?: string };
+export type LaunchRequest = { title: string; prompt: string; commandId: string; claim?: Claim; replay?: boolean; pinned?: true; modelRole?: string };
 export type SendRequest = SteerRequest & { where: string };
 export type SendAnswer = Steered | { failed: string; upgrading?: true };
 export type Send = (request: SteerRequest) => Promise<SendAnswer>;
@@ -70,7 +70,7 @@ export function launchHere(threads: Threads, room: () => DiskStatus, send?: Send
 }
 
 export function launchOnBox(hedge: string, run: Run): Launch {
-  const launch: Launch = async ({ claim: held, ...request }) => {
+  const launch: Launch = async ({ claim: held, pinned: _, ...request }) => {
     let claim = held;
     if (!claim) {
       const spawned = await run([hedge, "box", "spawn"]);
@@ -104,14 +104,16 @@ const notConnected = /^ssh: (connect to host \S+ port \d+: |Could not resolve ho
  * A claim from another mode, such as a box, does not hold here.
  */
 export function launchOnNodes(nodes: string[], run: Run, turn: () => number): Launch {
-  const launch: Launch = async ({ claim, ...request }) => {
+  const launch: Launch = async ({ claim, pinned, ...request }) => {
+    const replay = request.replay === true || pinned === true;
     const held = claim && nodes.includes(claim.box) ? claim.box : undefined;
+    if (replay && !held) return { failed: `${claim?.box ?? "its node"} is no longer one of slack.nodes`, lost: true };
     const node = held ?? nodes[turn() % nodes.length]!;
-    const ran = await run(onHost(node, ["slack-trigger", "launch"], keepAlive), JSON.stringify(held ? request : { ...request, replay: undefined }), { timeoutMs: nodeLaunchLimitMs });
+    const ran = await run(onHost(node, ["slack-trigger", "launch"], keepAlive), JSON.stringify(held ? { ...request, ...(replay ? { replay: true } : {}) } : { ...request, replay: undefined }), { timeoutMs: nodeLaunchLimitMs });
     const answer = answerOf(lastLine(ran.stdout));
     if (ran.code === 0 && answer.threadId) return { threadId: answer.threadId, url: answer.url, where: node };
     const failed = `hedge slack-trigger launch on ${node}: ${answer.failed ?? why(ran)}`;
-    const replaying = held !== undefined && request.replay === true;
+    const replaying = held !== undefined && replay;
     if (!replaying && (answer.noRoom || (answer.failed === undefined && notConnected.test(ran.stderr)))) return { failed };
     return { failed, claim: { box: node }, ...(answer.reachedT3 || answer.failed === undefined ? { reachedT3: true as const } : {}) };
   };
@@ -138,10 +140,11 @@ const isSteerState = (value: unknown): value is SteerState => steerStates.includ
 
 function sendAnswerOf(line: string): SendAnswer | undefined {
   try {
-    const value = JSON.parse(line) as { sent?: unknown; title?: unknown; gone?: unknown; refused?: unknown; failed?: unknown };
+    const value = JSON.parse(line) as { sent?: unknown; title?: unknown; gone?: unknown; refused?: unknown; retry?: unknown; failed?: unknown };
     if (isSteerState(value.sent)) return { sent: value.sent, ...(typeof value.title === "string" && value.title.trim() ? { title: value.title } : {}) };
     if (typeof value.gone === "string") return { gone: value.gone };
     if (typeof value.refused === "string") return { refused: value.refused };
+    if (typeof value.retry === "string") return { retry: value.retry };
     return typeof value.failed === "string" ? { failed: value.failed } : undefined;
   } catch {
     return undefined;
