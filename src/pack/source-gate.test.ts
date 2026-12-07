@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
+import { dirname, join } from "node:path";
+import { git, isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
 import { serveSource } from "../testing/served-source.ts";
 import { appendApproval, appendRevoke, approvalLedgerPath, hubMirrorPath, type ApprovalInput, type LedgerOptions } from "./approval-ledger.ts";
-import { gatedSource, trustClassOf, vouchFor, type ExemptSources, type SourceGate } from "./source-gate.ts";
+import { gatedSource, pinnedTeamBranch, trustClassOf, vouchFor, type ExemptSources, type SourceGate } from "./source-gate.ts";
 import { normalizeRepoKey } from "./source-policy.ts";
 import { verifiedSourceDir } from "./source-stage.ts";
 import { sourceCache } from "./sources.ts";
@@ -229,5 +229,101 @@ describe("an exempt source", () => {
 
     expect(await vouchFor(cache, { ...gate, fetch: false, hub }, [])(origin)).toEqual({ ok: true, dir: verifiedSourceDir(cache, repoKey, sha) });
     expect(await vouchFor(cache, { ...gate, hub }, [])(origin)).toMatchObject({ ok: false, reason: expect.stringContaining("nobody approved") });
+  });
+});
+
+describe("a team source pinned to a commit", () => {
+  const teamPack = { "packs/tools/pack.json": JSON.stringify({ schema: 1, name: "tools", summary: "Tools for the team.", audience: "posthog" }) };
+  const teams: ExemptSources = { ...exempt, teams: [{ name: "posthog", repo: "Example/Tools", ref: "main" }] };
+  const saved = { GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND, GIT_SSH_VARIANT: process.env.GIT_SSH_VARIANT };
+  afterEach(() => {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+
+  function team() {
+    const home = temp.make("home-");
+    const served = serveSource(temp.make("served-"), teamPack);
+    Object.assign(process.env, { GIT_SSH_COMMAND: served.env.GIT_SSH_COMMAND, GIT_SSH_VARIANT: served.env.GIT_SSH_VARIANT });
+    const bare = join(dirname(served.work), "github.com", "git", "example/tools.git");
+    git(bare, "config", "uploadpack.allowAnySHA1InWant", "true");
+    const commit = (message: string, target: string, ...flags: string[]) => {
+      writeFileSync(join(served.work, "note.md"), `${message}\n`);
+      git(served.work, "add", "-A");
+      git(served.work, "commit", "-q", "-m", message);
+      git(served.work, "push", "-q", ...flags, bare, `HEAD:${target}`);
+      return git(served.work, "rev-parse", "HEAD");
+    };
+    const gate: SourceGate = { home, exempt: teams, fetch: true, env: served.env, tempRoot: temp.make("quarantine-") };
+    const pinned = (sha: string): SourceRef => ({ name: "posthog", repo: served.url, ref: sha });
+    return { served, gate, commit, pinned, cache: sourceCache(home), first: git(served.work, "rev-parse", "HEAD") };
+  }
+
+  test("names the team's branch only for a full commit SHA of a team repository", () => {
+    expect(pinnedTeamBranch({ name: "posthog", repo: "example/tools", ref: "a".repeat(40) }, teams)).toBe("main");
+    expect(pinnedTeamBranch({ name: "posthog", repo: "example/tools", ref: "a".repeat(12) }, teams)).toBeUndefined();
+    expect(pinnedTeamBranch({ name: "posthog", repo: "example/tools", ref: "main" }, teams)).toBeUndefined();
+    expect(pinnedTeamBranch({ name: "posthog", repo: "someone/tools", ref: "a".repeat(40) }, teams)).toBeUndefined();
+    expect(pinnedTeamBranch({ name: "posthog", repo: "github:example/tools", ref: "a".repeat(40) }, teams)).toBeUndefined();
+    expect(trustClassOf({ name: "posthog", repo: "example/tools", ref: "a".repeat(40) }, teams)).toBe("third-party");
+  });
+
+  test("loads as a team source when its commit is on the team's branch, also an older commit and offline", async () => {
+    const { served, gate, commit, pinned, cache, first } = team();
+    commit("second", "refs/heads/main");
+    const source = loaded(await gatedSource(pinned(first), cache, gate));
+    expect(source.origin).toEqual({ trustClass: "team", repoKey: "github:example/tools", commitSha: first });
+    expect(source.packs.map((pack) => pack.manifest.audience)).toEqual(["posthog"]);
+    rmSync(dirname(served.work), { recursive: true });
+    expect(loaded(await gatedSource(pinned(first), cache, { ...gate, fetch: false })).origin?.trustClass).toBe("team");
+  });
+
+  test("loads a commit in capitals as the same team commit", async () => {
+    const { gate, pinned, cache, first } = team();
+    expect(loaded(await gatedSource(pinned(first.toUpperCase()), cache, gate)).origin).toEqual({ trustClass: "team", repoKey: "github:example/tools", commitSha: first });
+  });
+
+  test.each([
+    ["a commit the remote serves only as a fork's pull request", "refs/pull/1/head"],
+    ["a commit on another branch", "refs/heads/next"],
+  ])("holds %s as a third-party source", async (_, target) => {
+    const { gate, commit, pinned, cache } = team();
+    const outside = commit("outside", target);
+    const held = await gatedSource(pinned(outside), cache, gate);
+    expect(held).toMatchObject({ gated: { repoKey: "github:example/tools" }, error: expect.stringMatching(new RegExp(`nobody approved .* ${outside.slice(0, 12)} is not on main of`)) });
+    expect(existsSync(join(cache, "posthog"))).toBe(false);
+  });
+
+  test("holds a short commit SHA of a team repository as a third-party source", async () => {
+    const { gate, pinned, cache, first } = team();
+    expect(await gatedSource(pinned(first.slice(0, 12)), cache, gate)).toMatchObject({ gated: { repoKey: "github:example/tools" }, error: expect.stringContaining("needs a full commit SHA") });
+  });
+
+  test("holds its commit once the team's branch is forced away from it", async () => {
+    const { served, gate, pinned, cache, first } = team();
+    loaded(await gatedSource(pinned(first), cache, gate));
+    git(served.work, "checkout", "-q", "--orphan", "rewritten");
+    writeFileSync(join(served.work, "note.md"), "rewritten\n");
+    git(served.work, "add", "-A");
+    git(served.work, "commit", "-q", "-m", "rewritten");
+    git(served.work, "push", "-q", "--force", join(dirname(served.work), "github.com", "git", "example/tools.git"), "HEAD:refs/heads/main");
+    expect(await gatedSource(pinned(first), cache, gate)).toMatchObject({ gated: { repoKey: "github:example/tools" }, error: expect.stringContaining(`${first.slice(0, 12)} is not on main of`) });
+    expect(await gatedSource(pinned(first), cache, { ...gate, fetch: false })).toMatchObject({ error: expect.stringContaining("run hedge apply") });
+  });
+
+  test("loads nothing when it never saw the branch, and keeps the branch it saw through an outage", async () => {
+    const { gate, pinned, cache, first } = team();
+    expect(await gatedSource(pinned(first), cache, { ...gate, fetch: false })).toEqual({ ref: pinned(first), error: expect.stringContaining("run hedge apply") });
+    const working = process.env.GIT_SSH_COMMAND;
+    process.env.GIT_SSH_COMMAND = "false";
+    const down = await gatedSource(pinned(first), cache, gate);
+    expect(down).not.toHaveProperty("gated");
+    expect(down).toMatchObject({ error: expect.stringContaining("could not fetch main of") });
+    process.env.GIT_SSH_COMMAND = working;
+    loaded(await gatedSource(pinned(first), cache, gate));
+    process.env.GIT_SSH_COMMAND = "false";
+    expect(loaded(await gatedSource(pinned(first), cache, gate)).origin?.trustClass).toBe("team");
   });
 });

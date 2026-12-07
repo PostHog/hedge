@@ -227,6 +227,41 @@ export async function unpinnedSources(sources: SourceRef[], profileDir: string):
     }));
 }
 
+export type OnBranch = { state: "on" } | { state: "off" | "unknown"; say: string };
+
+/**
+ * Says whether a pinned commit is on a branch of its repository. It keeps the
+ * branch's full history in its own repository, so a commit that the remote
+ * serves only by its SHA, such as a fork's pull request commit, is never on it.
+ */
+export async function commitOnBranch(ref: SourceRef, branch: string, cacheRoot: string, fetch: boolean, clock: Clock = realClock): Promise<OnBranch> {
+  const dir = cacheDir(ref, cacheRoot);
+  if (typeof dir !== "string") return { state: "unknown", say: dir.error };
+  if (!isCommitPin(ref.ref)) return { state: "unknown", say: `${ref.ref} is not a full commit SHA` };
+  const lock = await waitLock(cacheLock(cacheRoot, ref.name), clock.sleep, cacheWaitMs);
+  if (!lock) return { state: "unknown", say: `another Hedge run kept working in ${dir} for over ${cacheWaitMs / 60_000} minutes` };
+  try {
+    return await onBranchLocked(ref.ref.toLowerCase(), repoUrl(ref.repo), `${branch} of ${ref.repo}`, `refs/heads/${branch}`, join(cacheRoot, ".branches", repoDigest(repoUrl(ref.repo))), fetch);
+  } finally {
+    lock.release();
+  }
+}
+
+async function onBranchLocked(commit: string, repo: string, shownBranch: string, head: string, history: string, fetch: boolean): Promise<OnBranch> {
+  const seen = "refs/hedge/branch";
+  if (!existsSync(join(history, "HEAD"))) {
+    await mkdir(history, { recursive: true });
+    const made = await git(history, "init", "-q", "--bare");
+    if (!made.ok) return { state: "unknown", say: `could not keep the history of ${shownBranch}: ${made.stderr}` };
+  }
+  const fetched = fetch ? await git(history, "fetch", "-q", "--no-tags", repo, `+${head}:${seen}`) : undefined;
+  const tip = await git(history, "rev-parse", "--verify", "--quiet", `${seen}^{commit}`);
+  const on = tip.ok && (await git(history, "merge-base", "--is-ancestor", commit, tip.stdout)).ok;
+  if (on) return { state: "on" };
+  if (fetched?.ok) return { state: "off", say: `${commit.slice(0, 12)} is not on ${shownBranch}` };
+  return { state: "unknown", say: fetched ? `could not fetch ${shownBranch} to check that ${commit.slice(0, 12)} is on it: ${fetched.stderr}` : `Hedge has not seen ${commit.slice(0, 12)} on ${shownBranch}; run hedge apply` };
+}
+
 export async function loadedCommit(ref: SourceRef, cacheRoot: string) {
   return (await lastGood(join(cacheRoot, ref.name)))?.commit;
 }
