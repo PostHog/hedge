@@ -29,7 +29,7 @@ export function sharedSource({ paired, ...deps }: TriggerDeps & { paired: Paired
       if (acked && kept.kind !== "capture") return trigger.log(`${at}: starts nothing: Slack shows the owner's :${ackEmoji}: from an earlier start there`), { outcome: "rejected" };
       if (!(await claim())) return trigger.log(`${at}: starts nothing: the router did not confirm that this connection holds the mark`), { outcome: "rejected" };
       const marked = { ...kept, ...found, ...(eventId ? { eventId } : {}) };
-      if (!admitTrigger(marked, trigger)) return { outcome: "duplicate" };
+      if (!(await admitTrigger(marked, trigger))) return { outcome: "duplicate" };
       return { outcome: "accepted", work: handleTrigger(marked, trigger) };
     },
     retry: () => retryPending(trigger),

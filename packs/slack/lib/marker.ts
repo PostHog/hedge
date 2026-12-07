@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { SlackApi } from "./slack.ts";
+import { refusedWith, type SlackApi } from "./slack.ts";
 import type { Owner, Trigger } from "./trigger.ts";
 
 export const ackEmoji = "eyes";
@@ -22,7 +22,7 @@ const slackId = /^[A-Z0-9]{1,24}$/;
 const slackTs = /^\d{1,12}\.\d{1,9}$/;
 const clockSkewMs = 300_000;
 const isHttps = (value: unknown): value is string => typeof value === "string" && URL.parse(value)?.protocol === "https:";
-const goneFromSlack = /: (message_not_found|channel_not_found|bad_timestamp)$/;
+const goneFromSlack = ["message_not_found", "channel_not_found", "bad_timestamp"];
 const text = (value: unknown) => (typeof value === "string" ? value : undefined);
 const fields = (value: unknown): Record<string, unknown> => (typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {});
 const isOwnersEmoji = (emoji: string, owner: Owner) => emoji !== ackEmoji && (emoji === owner.emoji || emoji === owner.captureEmoji);
@@ -58,7 +58,7 @@ export async function confirmed({ channel, ts, mark }: Marked, owner: Owner, pai
     if (message.edited) return undefined;
     return { kind: message.user === paired.user ? "message" : "reaction", seen, revision, acked, message: shown };
   } catch (error) {
-    if (goneFromSlack.test((error as Error).message)) return undefined;
+    if (refusedWith(error, "reactions.get", goneFromSlack)) return undefined;
     throw error;
   }
 }

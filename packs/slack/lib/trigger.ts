@@ -6,7 +6,7 @@ import { realTimer, titleWaitMs, type Claim, type Launch, type Timer } from "./l
 import { feedbackFor, type Parts } from "./feedback.ts";
 import { ackEmoji, capturedEmoji, capturingEmoji, confirmed, seenOf, withoutSkinTone, type Confirmed, type Mark, type Marked, type MarkedMessage, type Paired } from "./marker.ts";
 import type { RouterWrite } from "./router-source.ts";
-import type { SlackApi } from "./slack.ts";
+import { refusedWith, type SlackApi } from "./slack.ts";
 import { ThreadTooLong, type ReadThread, type ThreadRead } from "./thread-read.ts";
 import { markLifetimeMs } from "../../../slack-router/store.ts";
 
@@ -27,7 +27,7 @@ export type Capture = (input: { source: string; material: string; canvases: stri
 export type Route = { host: string; id: string; title: string; message: string };
 export type Shared = { sent: (Route & { link?: string })[]; failed: { route: Route; error: string }[] };
 export type Share = (note: { title: string; url: string; text: string }, sentBefore: Route[]) => Promise<Shared>;
-type Pending = { trigger: Trigger; since: number; commandId: string; told?: true; claim?: Claim; reachedT3?: true; dispatched?: true; next?: Trigger; nextSince?: number };
+type Pending = { trigger: Trigger; since: number; commandId: string; told?: true; claim?: Claim; refused?: true; reachedT3?: true; dispatched?: true; next?: Trigger; nextSince?: number };
 type Followed = {
   channel: string; threadTs: string; latestTs: string; failures: number; wisprLookAt?: number; shared?: Route[]; marks?: string[]; markedBy?: string;
   markedTeam?: string; eventId?: string; startedAt?: number; source?: string; capturedHash?: string; lastHash?: string; changedAt?: number;
@@ -109,20 +109,30 @@ function sharedHolds(state: State, { channel, ts }: Trigger, now: number): boole
   return (["message", "reaction"] as const).some((kind) => state.pending[`${channel}:${ts}:${kind}`] || recent(state.handled[`${channel}:${ts}:${kind}`], now));
 }
 
-export function admitTrigger(trigger: Marked & Confirmed, deps: TriggerDeps): boolean {
+const runsNow = (key: string) => inFlight.has(key) || inFlight.has(`capture:${key}`);
+const evictable = (stale: Pending | undefined, key: string, mark: Mark) => !!stale?.trigger.mark && !sameOwner(stale.trigger.mark, mark) && !mayHaveStarted(stale) && (!stale.claim || !!stale.refused) && !runsNow(key);
+
+export async function admitTrigger(trigger: Marked & Confirmed, deps: TriggerDeps): Promise<boolean> {
   const key = markKeyOf(trigger);
   const now = deps.now();
-  return updateState(deps.statePath, (state) => {
+  const [freed, admitted] = updateState(deps.statePath, (state) => {
     const stale = state.pending[key];
-    if (stale?.trigger.mark && !sameOwner(stale.trigger.mark, trigger.mark) && !mayHaveStarted(stale) && !stale.claim) delete state.pending[key];
-    const held = state.pending[key];
-    if (held?.trigger.mark && sameOwner(held.trigger.mark, trigger.mark)) pin(held, trigger, now);
-    if (held || recent(state.handled[key], now) || Object.values(state.followed).some((entry) => entry.marks?.includes(key) && markedByOwner(entry, trigger.mark))) return false;
-    if (ownAppHolds(state, trigger, now) || savedBefore(state.saved?.[savedKeyOf(trigger.mark, key)], trigger.mark)) return false;
-    delete state.handled[key];
-    state.pending[key] = { trigger, since: now, commandId: randomUUID() };
-    return true;
+    const evicted = evictable(stale, key, trigger.mark);
+    if (evicted) delete state.pending[key];
+    return [evicted ? stale?.claim : undefined, admit(state, trigger, key, now)] as const;
   });
+  await release(key, freed, deps);
+  return admitted;
+}
+
+function admit(state: State, trigger: Marked & Confirmed, key: string, now: number): boolean {
+  const held = state.pending[key];
+  if (held?.trigger.mark && sameOwner(held.trigger.mark, trigger.mark)) pin(held, trigger, now);
+  if (held || recent(state.handled[key], now) || Object.values(state.followed).some((entry) => entry.marks?.includes(key) && markedByOwner(entry, trigger.mark))) return false;
+  if (ownAppHolds(state, trigger, now) || savedBefore(state.saved?.[savedKeyOf(trigger.mark, key)], trigger.mark)) return false;
+  delete state.handled[key];
+  state.pending[key] = { trigger, since: now, commandId: randomUUID() };
+  return true;
 }
 
 const markedByOwner = (entry: Followed, mark: Mark) => entry.markedBy === mark.user && (!entry.markedTeam || entry.markedTeam === mark.team);
@@ -184,6 +194,8 @@ async function launchTrigger(trigger: Trigger, deps: TriggerDeps): Promise<{ rep
         if (!entry) return false;
         if (outcome.claim) entry.claim = outcome.claim;
         else if (outcome.answered) delete entry.claim;
+        if (outcome.answered && !outcome.unanswered && !outcome.reachedT3) entry.refused = true;
+        else if (outcome.answered) delete entry.refused;
         if (outcome.reachedT3) entry.reachedT3 = true;
         else if (outcome.unanswered) delete entry.reachedT3;
         if (entry.told) return false;
@@ -319,6 +331,10 @@ async function forget(key: string, deps: TriggerDeps, keepAsHandled = false) {
     if (keepAsHandled) state.handled[key] = deps.now();
     return held;
   });
+  await release(key, claim, deps);
+}
+
+async function release(key: string, claim: Claim | undefined, deps: TriggerDeps) {
   if (claim) await deps.launch.release?.(claim).catch((error) => deps.log(`${key}: could not release ${claim.box}: ${error}`));
 }
 
@@ -340,7 +356,7 @@ async function start(trigger: Trigger, key: string, pending: Pending, deps: Trig
     deps.slack("chat.getPermalink", { channel: trigger.channel, message_ts: trigger.ts }).then((result) => String(result.permalink)),
   ]);
   const latest = await exactMessage(deps.slack, trigger, threadTs).catch((error: Error) => {
-    if (goneReplies.test(error.message)) return undefined;
+    if (refusedWith(error, "conversations.replies", goneThread)) return undefined;
     throw error;
   });
   if (!latest || latest.edited || latest.text !== message.text || (trigger.kind === "message" && latest.user !== deps.owner.slackUserId)) return { gone: "Slack shows the message changed while Hedge read its thread, so it starts nothing" };
@@ -535,13 +551,13 @@ export function unownedFollows(statePath: string): string[] {
   return Object.entries(readState(statePath).followed).filter(([, entry]) => !entry.markedBy).map(([key]) => key);
 }
 
-const goneThread = /thread_not_found|channel_not_found|not_in_channel|is_archived/;
-const goneReplies = /^conversations\.replies: (thread_not_found|channel_not_found|not_in_channel|is_archived)$/;
+const goneThread = ["thread_not_found", "channel_not_found", "not_in_channel", "is_archived"];
+const goneFromGateway = new RegExp(`^\\S+ slack_read_thread: .*\\b(?:${goneThread.join("|")})\\b`);
 
 async function ownDue(key: string, { channel, threadTs, latestTs }: Followed, deps: TriggerDeps): Promise<"stop" | boolean> {
   const page: Record<string, any> | undefined = await deps.slack("conversations.replies", { channel, ts: threadTs, oldest: latestTs, limit: "200" }).catch((error: Error) => {
     deps.log(`${key}: could not read the saved thread: ${error.message}`);
-    return goneThread.test(error.message) ? { gone: true, messages: [] } : undefined;
+    return refusedWith(error, "conversations.replies", goneThread) ? { gone: true, messages: [] } : undefined;
   });
   if (!page) return false;
   const newest = Math.max(Number(latestTs), ...((page.messages ?? []) as Message[]).map((message) => Number(message.ts)));
@@ -554,7 +570,7 @@ const expired = (entry: Followed, now: number) => entry.startedAt !== undefined 
 async function routerRead(key: string, inspected: Followed, readThread: ReadThread, deps: TriggerDeps): Promise<"stop" | false | ThreadRead> {
   const read = await readThread(inspected.channel, inspected.threadTs).catch((error: Error) => {
     deps.log(`${key}: could not read the saved thread: ${error.message}`);
-    return goneThread.test(error.message) || error instanceof ThreadTooLong ? ("stop" as const) : false;
+    return goneFromGateway.test(error.message) || error instanceof ThreadTooLong ? ("stop" as const) : false;
   });
   if (!read || read === "stop") return read;
   return expired(inspected, deps.now()) ? "stop" : read;
