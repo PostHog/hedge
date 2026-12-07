@@ -22,10 +22,11 @@ import { readLedger, referencedThirdParty } from "../reconciler/ledger.ts";
 import { readOwners } from "../reconciler/quarantine.ts";
 import type { Terminal } from "../setup/terminal.ts";
 
-export type SourceIo = { print(line: string): void; fail(line: string): void; out(text: string): void; stdin(): ReadableStream<Uint8Array>; home: string; isHub(): Promise<boolean> };
+export type SourceIo = { print(line: string): void; fail(line: string): void; out(text: string): void | Promise<void>; stdin(): ReadableStream<Uint8Array>; home: string; isHub(): Promise<boolean> };
 export type LoadedSource = { name: string; dir?: string; packs?: string[] };
 export type SourceContext = SourceIo & {
   profileDir: string; profile: ProfileFile; plan(): Promise<Plan>; packSkills(): Promise<Array<{ pack: string; skill: string }>>; loadedSources(): Promise<LoadedSource[]>;
+  reload(): Promise<ProfileFile>; resolvesWith(candidate: SourceRef, origin: { repoKey: string; dir: string }): Promise<string | undefined>;
   exempt: ExemptSources; hub?: HubLedgerOptions; env: Record<string, string | undefined>; claudeSecurityRow?: { provider: "claude"; model: string; effort: string };
   terminal: Terminal; interactive: boolean; now(): Date; tempRoot: string;
 };
@@ -64,16 +65,16 @@ function one(flags: Flags, what: string) {
 
 const ledgerCalls = { "--ledger-read": "read", "--ledger-append": "append" } as const;
 
-export async function sourceCommand(args: string[], io: SourceIo, load: () => Promise<SourceContext>): Promise<number> {
+export async function sourceCommand(args: string[], io: SourceIo, load: (pull: boolean) => Promise<SourceContext>): Promise<number> {
   const [sub, ...rest] = args;
   try {
     if (sub !== undefined && Object.hasOwn(ledgerCalls, sub)) return await ledgerCall(ledgerCalls[sub as keyof typeof ledgerCalls], rest, io);
     if (sub === "validate") return await validate(rest, io);
-    if (sub === "inspect") return await inspect(rest, await load());
-    if (sub === "approve") return await approve(rest, await load());
-    if (sub === "update") return await update(rest, await load());
-    if (sub === "remove") return await remove(rest, await load());
-    if (sub === "list") return await list(rest, await load());
+    if (sub === "inspect") return await inspect(rest, await load(true));
+    if (sub === "approve") return await approve(rest, await load(true));
+    if (sub === "update") return await update(rest, await load(true));
+    if (sub === "remove") return await remove(rest, await load(true));
+    if (sub === "list") return await list(rest, await load(false));
     throw new UsageError(sub === undefined ? "name a subcommand" : `unknown subcommand ${sub}`);
   } catch (error) {
     if (!(error instanceof UsageError)) throw error;
@@ -86,7 +87,7 @@ async function ledgerCall(call: "read" | "append", rest: string[], io: SourceIo)
   if (rest.length) throw new UsageError("the ledger calls take no arguments");
   if (!(await io.isHub())) return io.fail("hedge source: only the hub answers the ledger calls, because only the hub keeps the approvals ledger. This machine is not the hub."), 1;
   const reply = await answerHubLedgerCall(io.home, call, await new Response(io.stdin()).text());
-  io.out(reply.stdout);
+  await io.out(reply.stdout);
   if (reply.stderr) io.fail(reply.stderr.replace(/\n$/, ""));
   return reply.code;
 }
@@ -152,10 +153,28 @@ async function fetchCommit(ctx: SourceContext, repo: string, ref: string | undef
   return { ok: true, repoKey: fetched.repoKey, commitSha: fetched.commitSha, files: fetched.entries.map(({ path, mode, bytes }) => ({ path, mode, bytes })) };
 }
 
-const credentials = /^([a-z][a-z0-9+.-]*:\/\/)([^@/]*)@/i;
+const redactedAddress = "<redacted-url>";
+const urlScheme = /^([a-z][a-z0-9+.-]*:\/\/)(.*)$/is;
 const hidesUser = (scheme: string, user: string) => /^https?:\/\/$/i.test(scheme) || user.includes(":");
-const withoutCredentials = (repo: string) =>
-  repo.replace(credentials, (_, scheme: string, user: string) => `${scheme}${hidesUser(scheme, user) ? "<credentials>" : user}@`).replace(/[?#].*$/s, "");
+
+function withoutCredentials(repo: string): string {
+  const url = urlScheme.exec(repo);
+  if (!url) {
+    const path = repo.replace(/[?#].*$/s, "");
+    const at = path.lastIndexOf("@");
+    return at >= 0 && path.slice(0, at).includes(":") ? redactedAddress : path;
+  }
+  const [, scheme, rest] = url as unknown as [string, string, string];
+  const end = rest.search(/[/?#]/);
+  const authority = end < 0 ? rest : rest.slice(0, end);
+  const after = end < 0 ? "" : rest.slice(end);
+  if (after.includes("@")) return redactedAddress;
+  const at = authority.lastIndexOf("@");
+  const path = after.replace(/[?#].*$/s, "");
+  if (at < 0) return `${scheme}${authority}${path}`;
+  const user = authority.slice(0, at);
+  return `${scheme}${hidesUser(scheme, user) ? "<credentials>" : user}@${authority.slice(at + 1)}${path}`;
+}
 const refusalOf = (repo: string, reason: string) => reason.replaceAll(JSON.stringify(repo), JSON.stringify(withoutCredentials(repo))).replaceAll(repo, withoutCredentials(repo));
 const notARepository = "the repository is not owner/repo, an https:// or ssh:// URL, or user@host:path, or one of its segments is . or ..";
 const truncated = /^\.\.\. \d+ more lines$/m;
@@ -211,7 +230,7 @@ async function inspectTarget(ctx: SourceContext, target: Target, json: boolean, 
   const audit = await auditSource(auditRequest(repoKey, commitSha, inspected, diff, fromCommitSha), auditOptions(ctx, plan));
   const inspectedAt = ctx.now().toISOString();
   view.print(formatUntrustedAuditReport(audit));
-  if (audit.outcome === "incomplete") return stop("incomplete", ["the audit did not complete"]);
+  if (audit.outcome === "incomplete") return stop("incomplete", [`the audit did not complete: ${audit.reason}`]);
   const inspection: Inspection = {
     version: 1, repo: target.repo, repoKey, commitSha, capability: inspected.card.capability, verdict: audit.outcome, auditDigest: audit.auditDigest, epoch, inspectedAt,
     treeDigest: treeDigest(files), summary: audit.summary, findings: audit.findings, packs: inspected.packs.map((pack) => pack.name), skills: skillFolders(files),
@@ -295,16 +314,21 @@ async function thirdPartySource(ctx: SourceContext, name: string) {
 async function update(args: string[], ctx: SourceContext) {
   const flags = parse(args, ["--ref"], ["--json"]);
   const ref = await thirdPartySource(ctx, one(flags, "source"));
+  const json = flags.switches.has("--json");
   const repoKey = repoKeyOf(ref);
   const commitSha = ref.ref.toLowerCase();
+  if (!isFullCommitSha(commitSha)) {
+    if (!json) ctx.print(`Your profile pins ${ref.name} to ${ref.ref}, which is not a commit that Hedge approved, so Hedge audits the whole commit and not a diff.`);
+    return inspectTarget(ctx, { repo: ref.repo, name: ref.name, ref: flags.values["--ref"] ?? ref.ref }, json);
+  }
   let files = await verifiedFiles(ctx, repoKey, commitSha);
   if (!files) {
     const fetched = await fetchCommit(ctx, ref.repo, commitSha);
-    if (!fetched.ok) return stopped(ctx, fetched.outcome, [`the pinned commit ${commitSha} cannot be read for the diff`, ...fetched.reasons.map((reason) => refusalOf(ref.repo, reason))], flags.switches.has("--json"));
+    if (!fetched.ok) return stopped(ctx, fetched.outcome, [`the pinned commit ${commitSha} cannot be read for the diff`, ...fetched.reasons.map((reason) => refusalOf(ref.repo, reason))], json);
     files = fetched.files;
   }
   const previous = { commitSha, files, dir: verifiedSourceDir(sourceCache(ctx.home), repoKey, commitSha) };
-  return inspectTarget(ctx, { repo: ref.repo, name: ref.name, ...(flags.values["--ref"] ? { ref: flags.values["--ref"] } : {}) }, flags.switches.has("--json"), previous);
+  return inspectTarget(ctx, { repo: ref.repo, name: ref.name, ...(flags.values["--ref"] ? { ref: flags.values["--ref"] } : {}) }, json, previous);
 }
 
 function printBlocked(ctx: SourceContext, inspection: Inspection) {
@@ -330,11 +354,19 @@ async function approver(ctx: SourceContext, inspection: Inspection, flags: Flags
   return card.ok ? { approvedBy: "t3-card", threadId: card.threadId, messageId: card.messageId } : `Hedge approved nothing: ${card.reason}.`;
 }
 
+function pinCheck(sources: SourceRef[], name: string, repoKey: string, inspection: Inspection | undefined, repo: string, commitSha: string): string | undefined {
+  const clash = sources.find((ref) => (ref.name === name) !== (repoKeyOf(ref) === repoKey));
+  if (clash) return `your source ${clash.name} is ${withoutCredentials(clash.repo)}. Pick another --name, or run hedge source update ${clash.name}.`;
+  if (!inspection) return `no completed inspection of ${repoKey} at ${commitSha} on this machine. Run hedge source inspect ${repo} --ref ${commitSha} first.`;
+  return pinProblem(inspection, sources.find((ref) => ref.name === name)?.ref.toLowerCase(), name);
+}
+
 function pinProblem(inspection: Inspection, pinned: string | undefined, name: string) {
   const again = `Run hedge source update ${name} --ref ${inspection.commitSha}, ask its new question, and approve again.`;
   const from = inspection.fromCommitSha;
   if (pinned === undefined) return from === undefined ? undefined : `the inspection read an update of ${name} from ${from}, and your profile no longer pins ${name}. Run hedge source inspect again.`;
   if (pinned === inspection.commitSha || pinned === from) return undefined;
+  if (from === undefined && !isFullCommitSha(pinned)) return undefined;
   if (from === undefined) return `your profile pins ${name} to ${pinned}, so approving ${inspection.commitSha} needs the audit of the diff between them. ${again}`;
   return `the inspection read the update of ${name} from ${from}, and your profile now pins ${pinned}. ${again}`;
 }
@@ -365,13 +397,9 @@ async function approve(args: string[], ctx: SourceContext) {
   const remote = validateRemoteRepo(repo);
   if (!remote.ok) return ctx.fail(`hedge source: ${notARepository}`), 1;
   const { repoKey } = remote;
-  const sources = await readProfileSources(ctx);
-  const clash = sources.find((ref) => (ref.name === name) !== (repoKeyOf(ref) === repoKey));
-  if (clash) return ctx.fail(`hedge source: your source ${clash.name} is ${withoutCredentials(clash.repo)}. Pick another --name, or run hedge source update ${clash.name}.`), 1;
   const inspection = await readInspection(ctx.home, repoKey, commitSha);
-  if (!inspection) return ctx.fail(`hedge source: no completed inspection of ${repoKey} at ${commitSha} on this machine. Run hedge source inspect ${repo} --ref ${commitSha} first.`), 1;
-  const pinning = pinProblem(inspection, sources.find((ref) => ref.name === name)?.ref.toLowerCase(), name);
-  if (pinning) return ctx.fail(`hedge source: ${pinning}`), 1;
+  const first = pinCheck(await readProfileSources(ctx), name, repoKey, inspection, repo, commitSha);
+  if (first !== undefined || inspection === undefined) return ctx.fail(`hedge source: ${first}`), 1;
   const conflict = await packConflict(ctx, name, inspection.packs);
   if (conflict) return ctx.fail(`hedge source: ${conflict}`), 1;
   const by = await approver(ctx, inspection, flags);
@@ -382,6 +410,12 @@ async function approve(args: string[], ctx: SourceContext) {
   await materializeVerifiedSource(ctx.home, sourceCache(ctx.home), repoKey, commitSha, fetched.files);
   const verified = await verifyMaterializedSource(ctx.home, sourceCache(ctx.home), repoKey, commitSha);
   if (!verified.ok) return ctx.fail(`hedge source: the verified copy does not check out: ${verified.reason}`), 1;
+  const profile = await ctx.reload();
+  const sources = await readProfileSources(ctx);
+  const moved = pinCheck(sources, name, repoKey, inspection, repo, commitSha);
+  if (moved) return ctx.fail(`hedge source: Hedge approved nothing: ${moved}`), 1;
+  const broken = await ctx.resolvesWith({ name, repo, ref: commitSha }, { repoKey, dir: verified.dir });
+  if (broken) return ctx.fail(`hedge source: Hedge approved nothing and keeps your pin, because your profile would not resolve with ${name} at ${commitSha}:\n${showUntrusted("reason", broken)}`), 1;
   const { capability, verdict, auditDigest } = inspection;
   try {
     await appendApproval(ctx.home, { repoKey, commitSha, auditDigest, capability, verdict, ...by }, inspection.epoch, ledgerOf(ctx));
@@ -391,7 +425,7 @@ async function approve(args: string[], ctx: SourceContext) {
   }
   const pinned = { name, repo, ref: commitSha };
   const next = sources.some((ref) => ref.name === name) ? sources.map((ref) => (ref.name === name ? pinned : ref)) : [...sources, pinned];
-  await saveAnswers(ctx.profileDir, { sources: next }, { push: true, decidedOn: { profile: ctx.profile, keys: ["sources"] } });
+  await saveAnswers(ctx.profileDir, { sources: next }, { push: true, decidedOn: { profile, keys: ["sources"] } });
   ctx.print(`✓ Approved ${repoKey} at ${commitSha} and pinned it as the source ${name} in your profile.`);
   const off = inspection.packs.filter((pack) => !ctx.profile.packs.includes(pack));
   for (const pack of off) ctx.print(`Turn on its pack: hedge packs --add ${pack}`);
@@ -426,19 +460,98 @@ async function packUses(ctx: SourceContext, ref: SourceRef, repoKey: string, loa
   return { packs: [...new Set([...packs, ...owned])], lines: packs.filter((pack) => ctx.profile.packs.includes(pack)).map((pack) => `Turn off its pack: hedge packs --remove ${pack}`) };
 }
 
+type PackManifest = { name: string; skills?: string[] };
+
+function manifestsIn(files: ReadonlyArray<SourceFile>): PackManifest[] {
+  return files.flatMap((file) => {
+    const folder = file.path.match(/^packs\/([^/]+)\/pack\.json$/)?.[1];
+    if (folder === undefined) return [];
+    let manifest: unknown;
+    try {
+      manifest = JSON.parse(new TextDecoder().decode(file.bytes));
+    } catch {
+      return [{ name: folder }];
+    }
+    const record = typeof manifest === "object" && manifest !== null ? (manifest as Record<string, unknown>) : {};
+    const name = typeof record.name === "string" ? record.name : folder;
+    return [Array.isArray(record.skills) && record.skills.every((skill) => typeof skill === "string") ? { name, skills: record.skills as string[] } : { name }];
+  });
+}
+
+async function cachedFiles(ctx: SourceContext, ref: SourceRef): Promise<SourceFile[] | undefined> {
+  const commitSha = ref.ref.toLowerCase();
+  if (!isFullCommitSha(commitSha)) return undefined;
+  return verifiedFiles(ctx, repoKeyOf(ref), commitSha).catch(() => undefined);
+}
+
+async function savedInspection(ctx: SourceContext, ref: SourceRef): Promise<Inspection | undefined> {
+  const commitSha = ref.ref.toLowerCase();
+  if (!isFullCommitSha(commitSha)) return undefined;
+  return readInspection(ctx.home, repoKeyOf(ref), commitSha).catch(() => undefined);
+}
+
+async function heldSkillLinks(ctx: SourceContext, ref: SourceRef, loaded: LoadedSource[], packs: string[]): Promise<{ linkers: Array<{ pack: string; skill: string }>; lines: string[] }> {
+  const refs = await readProfileSources(ctx);
+  const enabled = (pack: string) => ctx.profile.packs.includes(pack);
+  const known = new Set([...packs, ...loaded.flatMap((source) => source.packs ?? [])]);
+  const linkers: Array<{ pack: string; skill: string }> = [];
+  const unread = new Set<string>();
+  const unknown = new Set<string>();
+  for (const source of loaded.filter((each) => each.dir === undefined && each.name !== ref.name)) {
+    const other = refs.find((each) => each.name === source.name);
+    const files = other && (await cachedFiles(ctx, other));
+    if (files) {
+      for (const manifest of manifestsIn(files)) {
+        known.add(manifest.name);
+        if (!enabled(manifest.name)) continue;
+        if (manifest.skills === undefined) unread.add(source.name);
+        for (const skill of manifest.skills ?? []) linkers.push({ pack: manifest.name, skill });
+      }
+      continue;
+    }
+    const inspected = other && (await savedInspection(ctx, other));
+    for (const pack of inspected?.packs ?? []) known.add(pack);
+    if (!inspected) unknown.add(source.name);
+    else if (inspected.packs.some(enabled)) unread.add(source.name);
+  }
+  if (ctx.profile.packs.some((pack) => !known.has(pack))) for (const name of unknown) unread.add(name);
+  const lines = unread.size ? [`Hedge cannot read which skills your source ${[...unread].join(", ")} links while it does not load, so it cannot tell whether one of its packs links a skill of ${ref.name}.`] : [];
+  return { linkers, lines };
+}
+
+async function sourceSkills(ctx: SourceContext, ref: SourceRef): Promise<string[] | undefined> {
+  const files = await cachedFiles(ctx, ref);
+  const folders = files ? skillFolders(files) : (await savedInspection(ctx, ref))?.skills;
+  return folders?.map((folder) => folder.split("/").at(-1)!);
+}
+
+const needsSkill = / needs it, /;
+
+function linkedSkills(dir: string | undefined, offered: string[] | undefined, ref: SourceRef, plan: Plan): { skills: string[]; callers: (skill: string) => string[] } | string {
+  if (dir !== undefined) {
+    const skills = [...new Set(plan.files.flatMap((file) => (fromSource(file, dir) ? [file.target.match(skillTarget)?.[1]].filter((skill) => skill !== undefined) : [])))];
+    return { skills, callers: (skill) => Object.entries(plan.packSkills ?? {}).filter(([, targets]) => targets.some((target) => target.endsWith(`/${skill}`))).map(([pack]) => pack) };
+  }
+  const missing = plan.dropped.filter((entry) => entry.item.startsWith("skill ") && needsSkill.test(entry.reason));
+  if (offered === undefined) return missing.length ? `Hedge has no copy of ${ref.name} to tell whether a skill your profile uses needs one of its skills in metadata.requires.` : { skills: [], callers: () => [] };
+  return { skills: offered, callers: (skill) => [...new Set(missing.filter((entry) => entry.item === `skill ${skill}`).map((entry) => entry.pack))] };
+}
+
 async function requiredSkillUses(ctx: SourceContext, ref: SourceRef, dir: string | undefined, packs: string[], named: Set<string>): Promise<string[]> {
-  if (dir === undefined) return [];
+  const offered = dir === undefined ? await sourceSkills(ctx, ref) : undefined;
+  if (dir === undefined && offered?.length === 0) return [];
   let plan: Plan;
   try {
     plan = await ctx.plan();
   } catch (error) {
     return [`Hedge cannot resolve your profile to check which skills need ${ref.name} (${(error as Error).message}). Fix the profile first.`];
   }
-  const linked = new Set(plan.files.flatMap((file) => (fromSource(file, dir) ? [file.target.match(skillTarget)?.[1]].filter((skill) => skill !== undefined) : [])));
+  const linked = linkedSkills(dir, offered, ref, plan);
+  if (typeof linked === "string") return [linked];
   const overridden = new Set((ctx.profile.overrides?.skills ?? []).filter((skill) => skill.startsWith(`${ref.name}:`)).map((skill) => skill.split("/").at(-1)!.split(":").at(-1)!));
   const lines: string[] = [];
-  for (const skill of linked) {
-    const callers = Object.entries(plan.packSkills ?? {}).filter(([pack, targets]) => !packs.includes(pack) && !named.has(pack) && targets.some((target) => target.endsWith(`/${skill}`))).map(([pack]) => pack);
+  for (const skill of linked.skills) {
+    const callers = linked.callers(skill).filter((pack) => !packs.includes(pack) && !named.has(pack));
     for (const caller of callers) {
       if (caller === "profile" && overridden.has(skill)) continue;
       lines.push(caller === "profile"
@@ -463,9 +576,11 @@ async function remove(args: string[], ctx: SourceContext) {
   }
   const loaded = await ctx.loadedSources();
   const { packs, lines } = await packUses(ctx, ref, repoKey, loaded);
-  const linkers = (await ctx.packSkills()).filter((item) => item.skill.startsWith(`${ref.name}:`) && !packs.includes(item.pack));
+  const held = await heldSkillLinks(ctx, ref, loaded, packs);
+  const linkers = [...(await ctx.packSkills()), ...held.linkers].filter((item) => item.skill.startsWith(`${ref.name}:`) && !packs.includes(item.pack));
   const inUse = [
     ...lines,
+    ...held.lines,
     ...(ctx.profile.overrides?.skills ?? []).filter((skill) => skill.startsWith(`${ref.name}:`)).map((skill) => `Remove "${skill}" from overrides.skills in your profile.`),
     ...linkers.map((item) => `Turn off the pack ${item.pack}, which links its skill ${item.skill}: hedge packs --remove ${item.pack}`),
     ...(await requiredSkillUses(ctx, ref, loaded.find((source) => source.name === ref.name)?.dir, packs, new Set(linkers.map((item) => item.pack)))),

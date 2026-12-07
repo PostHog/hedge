@@ -44,7 +44,7 @@ import { importFleet, isCopyOf } from "./import-fleet.ts";
 import { fleetAdapter, type FleetAdapter } from "./adapters/fleet/adapter.ts";
 
 /** env: the environment that tells a Coder workspace apart; tests pass their own. */
-export type CliOptions = { home: string; engineRoot: string; launchedFrom?: string; platform: NodeJS.Platform; env?: Record<string, string | undefined>; print: (line: string) => void; fail?: (line: string) => void; run?: Runner; terminal?: Terminal; apply?: (profileDir: string, skip?: string[]) => Promise<number>; setup?: Pick<SetupOptions, "machine" | "fetchSource" | "doctor" | "env" | "timeZone" | "clock">; clock?: Clock; adapters?: () => Adapter[]; hostname?: () => string; stdin?: () => ReadableStream<Uint8Array>; capture?: CommandRunner; become?: Become; interactive?: boolean; tty?: boolean; out?: (text: string) => void; now?: () => Date };
+export type CliOptions = { home: string; engineRoot: string; launchedFrom?: string; platform: NodeJS.Platform; env?: Record<string, string | undefined>; print: (line: string) => void; fail?: (line: string) => void; run?: Runner; terminal?: Terminal; apply?: (profileDir: string, skip?: string[]) => Promise<number>; setup?: Pick<SetupOptions, "machine" | "fetchSource" | "doctor" | "env" | "timeZone" | "clock">; clock?: Clock; adapters?: () => Adapter[]; hostname?: () => string; stdin?: () => ReadableStream<Uint8Array>; capture?: CommandRunner; become?: Become; interactive?: boolean; tty?: boolean; out?: (text: string) => void | Promise<void>; now?: () => Date };
 
 const usage = `Hedge: one setup for T3 Code, agents, and your workflows
 
@@ -397,10 +397,37 @@ async function source(args: string[], options: CliOptions) {
     const found = await machineProfile(options, undefined, {}).catch(() => undefined);
     return found !== undefined && isTheHub(found.loaded, found.machine);
   };
-  const io: SourceIo = { home: options.home, print: options.print, fail: options.fail ?? options.print, out: options.out ?? ((text) => void process.stdout.write(text)), stdin: options.stdin ?? (() => Bun.stdin.stream()), isHub };
-  return sourceCommand(args, io, async () => {
-    const { profileDir, profileSource, machine, loaded: profile } = await machineProfile(options, undefined, { inherit: true });
+  const io: SourceIo = { home: options.home, print: options.print, fail: options.fail ?? options.print, out: options.out ?? writeStdout, stdin: options.stdin ?? (() => Bun.stdin.stream()), isHub };
+  return sourceCommand(args, io, async (pull) => {
+    const { profileDir, profileSource, machine, loaded: profile } = await machineProfile(options, undefined, { inherit: true, pull });
     const hub = profile.hub && !isTheHub(profile, machine) ? profile.hub : undefined;
+    const reload = async () => {
+      await pullProfile(profileDir);
+      return loadProfile(profileDir);
+    };
+    const resolvesWith = async (candidate: SourceRef, origin: { repoKey: string; dir: string }) => {
+      const current = await loadProfile(profileDir);
+      const attempt = async (refs: SourceRef[], swap?: AvailableSource) => {
+        const next = { ...current, sources: refs };
+        const { sources } = await planSources(options, next, machine, profileSource, { fetch: false });
+        try {
+          resolve(next, machine, sources.map((source) => (swap && source.ref.name === swap.ref.name ? swap : source)));
+          return undefined;
+        } catch (error) {
+          return error instanceof Error ? error.message : String(error);
+        }
+      };
+      const before = await attempt(current.sources);
+      const refs = current.sources.some((ref) => ref.name === candidate.name) ? current.sources.map((ref) => (ref.name === candidate.name ? candidate : ref)) : [...current.sources, candidate];
+      let packs: LoadedPack[];
+      try {
+        packs = await loadPacks(origin.dir);
+      } catch (error) {
+        return error instanceof Error ? error.message : String(error);
+      }
+      const after = await attempt(refs, { ref: candidate, dir: origin.dir, packs, origin: { trustClass: "third-party", repoKey: origin.repoKey, commitSha: candidate.ref } });
+      return after !== undefined && after !== before ? after : undefined;
+    };
     const plan = async () => (await loadPlan(options, undefined, { fetch: false, inherit: true })).plan;
     const fetched = async () => (await planSources(options, profile, machine, profileSource, { fetch: false })).sources;
     const loadedSources = async () => (await fetched()).map((source) => ("error" in source ? { name: source.ref.name } : { name: source.ref.name, dir: source.dir, packs: source.packs.map((pack) => pack.manifest.name) }));
@@ -410,7 +437,7 @@ async function source(args: string[], options: CliOptions) {
       .flatMap((pack) => (pack.manifest.skills ?? []).map((skill) => ({ pack: pack.manifest.name, skill })));
     const claudeSecurityRow = (await loadPacks(options.engineRoot)).flatMap((pack) => pack.manifest.models?.claude ?? []).find((row) => row.role === "security" && row.provider === "claude");
     return {
-      ...io, plan, packSkills, loadedSources, profileDir, profile, exempt: exemptSources(profileSource), env: { ...Bun.env, ...options.env, HOME: options.home },
+      ...io, plan, packSkills, loadedSources, reload, resolvesWith, profileDir, profile, exempt: exemptSources(profileSource), env: { ...Bun.env, ...options.env, HOME: options.home },
       ...(claudeSecurityRow ? { claudeSecurityRow: { provider: "claude" as const, model: claudeSecurityRow.model, effort: claudeSecurityRow.effort } } : {}),
       ...(hub ? { hub: { host: hub, ...(options.capture ? { run: options.capture } : {}) } } : {}),
       terminal: options.terminal ?? ttyTerminal(), interactive: options.interactive ?? Boolean(process.stdin.isTTY && process.stdout.isTTY),
@@ -418,6 +445,10 @@ async function source(args: string[], options: CliOptions) {
     };
   });
 }
+
+const writeStdout = async (text: string) => {
+  await Bun.write(Bun.stdout, text);
+};
 
 /** A node of the profile, or a Mac on a profile with a hub, runs a hub command on the hub over the one SSH path, with this terminal. Any other machine is told where it runs. When ssh exits 255, it exits 1, so a caller can fall back to another way. */
 async function runOnHub(name: string, args: string[], plan: Plan, options: CliOptions) {

@@ -154,6 +154,26 @@ describe("an answered pack source card", () => {
     expect(stub.httpReads).toEqual([`${threadPath}/bounded`, `${threadPath}/history?cursor=page-1`, `${threadPath}/history?cursor=page-0`]);
   });
 
+  test("keeps reading older history until it has read every card that T3's event store shows answered after the inspection", async () => {
+    const at = (minute: number) => new Date(Date.parse("2026-12-07T10:00:00.000Z") + minute * 60_000).toISOString();
+    const note = (minute: number, id: string): TurnItem => ({ item: { id, type: "assistant_message", text: "Working.", startedAt: at(minute), updatedAt: at(minute) } });
+    const late = card("claude", (item) => {
+      item.startedAt = at(-50);
+      item.completedAt = at(6);
+      item.updatedAt = at(-50);
+    });
+    const stub = await startT3Stub({
+      shell: { projects: [], threads: [{ id: thread, title: "Add a pack", projectId: "project", status: "idle" }] },
+      turnItems: { [thread]: [note(40, "newest")] },
+      history: { [thread]: [[late], [note(-30, "before-1"), note(-20, "before-2")]] },
+      resolutions: [resolvedBy(late.item, person)],
+    });
+    stubs.push(stub);
+    const result = await withT3Session((client) => verifyAnsweredCard(client, thread, ask, t3StatePath(t3UserData(stub.home))), { home: stub.home });
+    expect(result).toEqual({ ok: true, threadId: thread, messageId: late.item.requestId!, answeredAt: at(6) });
+    expect(stub.httpReads).toEqual([`${threadPath}/bounded`, `${threadPath}/history?cursor=page-1`, `${threadPath}/history?cursor=page-0`]);
+  });
+
   test("a question of a thousand characters or more never fits a card", async () => {
     expect(await verify([card("claude")], undefined, { ...ask, question: "x".repeat(1000) })).toMatchObject({ ok: false, reason: expect.stringContaining("under 1000") });
   });

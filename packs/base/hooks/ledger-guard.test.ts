@@ -86,8 +86,32 @@ describe("the Base ledger guard on shell calls", () => {
     "hedge source --ledger-`echo append` < row.json",
     "L=--ledger-append; hedge source $L < row.json",
     "S=source; hedge $S --ledger-$A < row.json",
+    'hedge source "$subcommand" < row.json',
+    'S=source; A=append; fleet "$S" --ledger-"$A" < row.json',
+    "ssh hub 'S=source; A=append; fleet \"$S\" --ledger-\"$A\"' < row.json",
+    "fleet source --ledger-append < row.json",
+    "hedge source --ledger-app?nd < row.json",
+    "hedge source --ledger-app*d < row.json",
+    "hedge source --ledger-{append,read} < row.json",
+    "ssh hub 'hedge source --ledger-app?nd' < row.json",
+    `ssh -o 'RemoteCommand=hedge source --ledger-app""end' hub < row.json`,
+    `ssh -o'RemoteCommand=hedge source --ledger-app""end' hub < row.json`,
+    `ssh -qo "remotecommand hedge source --ledger-app''end" hub < row.json`,
+    'ssh -o "$OPTION" hub < row.json',
+    `autossh -M 0 hub 'hedge source --ledger-app""end' < row.json`,
+    `printf '%s\\n' 'hedge source --ledger-app""end < row.json' | ssh hub bash`,
+    "ssh hub < script.sh",
+    "ssh hub bash < script.sh",
+    "ssh hub 'sh -s' < script.sh",
+    `cat script.txt | ${["base64", "-d"].join(" ")} | ssh hub sh`,
+    'ssh hub "$CMD" < row.json',
   ])("refuses a write to a ledger: %s", async (command) => {
     expect(await refusalOf(bash(command))).toContain(blocksCommand);
+  });
+
+  test("refuses an ssh chain deeper than the guard reads", async () => {
+    expect(await refusalOf(bash("ssh a ssh b ssh c ssh d hedge source --ledger-read"))).toBeUndefined();
+    expect(await refusalOf(bash("ssh a ssh b ssh c ssh d ssh e hedge source --ledger-read"))).toContain("it nests more than 4 ssh calls");
   });
 
   test("resolves a relative or linked write target against the call's folder", async () => {
@@ -127,6 +151,16 @@ describe("the Base ledger guard on shell calls", () => {
     "hedge source remove tools --reason 'not needed'",
     "hedge source validate ./packs",
     'hedge source inspect "$REPO"',
+    'file=README.md; grep source "$file"',
+    'git diff -- source "$file"',
+    "ssh -o 'RemoteCommand=hedge source --ledger-read' hub",
+    "ssh hub 'hedge source --ledger-read'",
+    "ssh hub 'ls'",
+    "ssh hub 'cat' < file.txt",
+    'ssh host "echo $USER"',
+    "ssh -o BatchMode=yes -p 22 hub ls",
+    "printf 'ls\\n' | ssh hub bash",
+    "ssh hub bash <<'EOF'\nls\nEOF",
     "git status",
     "rm -rf build node_modules",
     "rm -rf ~/.local/state/hedge/proof",

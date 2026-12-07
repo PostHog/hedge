@@ -2,7 +2,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { main } from "../cli.ts";
-import { appendRevoke } from "../pack/approval-ledger.ts";
+import type { CommandRunner } from "../adapters/run.ts";
+import { answerHubLedgerCall, appendRevoke } from "../pack/approval-ledger.ts";
 import { repoHash } from "../pack/source-policy.ts";
 import { startT3Stub, type T3Stub } from "../integrations/t3/testing.ts";
 import type { TurnItem } from "../integrations/t3/threads.ts";
@@ -51,10 +52,10 @@ async function profileRepo(extra: Record<string, unknown> = {}) {
   await spawnGit(dir, "commit", "-q", "-m", "profile");
   await spawnGit(dir, "push", "-q", "origin", "main");
   const pushed = () => JSON.parse(git(remote, "show", "main:hedge.json")) as { sources: Array<{ name: string; repo: string; ref: string }>; packs: string[]; overrides?: { skills?: string[] } };
-  return { dir, pushed, sources: () => pushed().sources };
+  return { dir, remote, pushed, sources: () => pushed().sources };
 }
 
-type Run = { interactive?: boolean; terminal?: Terminal; stdin?: string };
+type Run = { interactive?: boolean; terminal?: Terminal; stdin?: string; capture?: CommandRunner };
 
 async function machine(verdict: Verdict = "safe", files: Record<string, string> = toolsPack, profileExtra: Record<string, unknown> = {}) {
   const items: TurnItem[] = [];
@@ -68,8 +69,8 @@ async function machine(verdict: Verdict = "safe", files: Record<string, string> 
     const lines: string[] = [];
     let out = "";
     const code = await main(["source", ...args], {
-      home: t3.home, engineRoot: repoRoot, platform: "linux", env, print: (line) => lines.push(line), out: (text) => (out += text), interactive: extra.interactive ?? false,
-      ...(extra.terminal ? { terminal: extra.terminal } : {}), ...(extra.stdin === undefined ? {} : { stdin: () => new Response(extra.stdin).body! }),
+      home: t3.home, engineRoot: repoRoot, platform: "linux", env, print: (line) => lines.push(line), out: (text) => void (out += text), interactive: extra.interactive ?? false,
+      ...(extra.terminal ? { terminal: extra.terminal } : {}), ...(extra.stdin === undefined ? {} : { stdin: () => new Response(extra.stdin).body! }), ...(extra.capture ? { capture: extra.capture } : {}),
     });
     return { code, output: lines.join("\n"), out };
   };
@@ -386,11 +387,34 @@ describe("hedge source without a profile", () => {
         const lines: string[] = [];
         let out = "";
         const stdin = JSON.stringify({ type: "revoke", repoKey, reason: "gone" });
-        const code = await main(["source", flag], { home, engineRoot: repoRoot, platform: "linux", env: {}, print: (line) => lines.push(line), out: (text) => (out += text), stdin: () => new Response(stdin).body! });
+        const code = await main(["source", flag], { home, engineRoot: repoRoot, platform: "linux", env: {}, print: (line) => lines.push(line), out: (text) => void (out += text), stdin: () => new Response(stdin).body! });
         expect({ code, out, said: lines.join("\n").includes("only the hub answers the ledger calls") }).toEqual({ code: 1, out: "", said: true });
       }
       expect(existsSync(join(home, ledgerPath))).toBe(false);
     }
+  });
+
+  test("the hub's ledger calls write a ledger larger than a pipe holds in full before the process exits", async () => {
+    const home = await onMachine("hub");
+    const rows = Array.from({ length: 1500 }, (_, index) => JSON.stringify({
+      type: "approve", repoKey: `github:example/r${index}`, commitSha: index.toString(16).padStart(40, "0"), auditDigest: `sha256:${"c".repeat(64)}`,
+      capability: "content-only", verdict: "safe", epoch: 0, approvedAt: "2026-12-06T10:00:00.000Z", approvedBy: "t3-card", threadId: thread, messageId: `card-${index}`,
+    }));
+    mkdirSync(dirname(join(home, ledgerPath)), { recursive: true });
+    writeFileSync(join(home, ledgerPath), `${rows.join("\n")}\n`);
+    expect(statSync(join(home, ledgerPath)).size).toBeGreaterThan(256 * 1024);
+    const env = { PATH: process.env.PATH ?? "", HOME: home };
+    const call = async (flag: string, stdin: string) => {
+      const child = Bun.spawn([process.execPath, join(repoRoot, "src/cli.ts"), "source", flag], { env, stdin: new Response(stdin), stdout: "pipe", stderr: "pipe" });
+      const [out, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+      return { out, code };
+    };
+    const read = await call("--ledger-read", "");
+    expect(read.code).toBe(0);
+    expect(read.out).toBe(readFileSync(join(home, ledgerPath), "utf8"));
+    const appended = await call("--ledger-append", JSON.stringify({ type: "revoke", repoKey, reason: "gone" }));
+    expect(appended.code).toBe(0);
+    expect((JSON.parse(appended.out) as { ledger: string }).ledger).toBe(readFileSync(join(home, ledgerPath), "utf8"));
   });
 
   test("the hub's ledger calls read and append the approvals ledger and take no other words", async () => {
@@ -398,7 +422,7 @@ describe("hedge source without a profile", () => {
     const call = async (args: string[], stdin = "") => {
       let out = "";
       const lines: string[] = [];
-      const code = await main(["source", ...args], { home, engineRoot: repoRoot, platform: "linux", env: {}, print: (line) => lines.push(line), out: (text) => (out += text), stdin: () => new Response(stdin).body! });
+      const code = await main(["source", ...args], { home, engineRoot: repoRoot, platform: "linux", env: {}, print: (line) => lines.push(line), out: (text) => void (out += text), stdin: () => new Response(stdin).body! });
       return { code, out, output: lines.join("\n") };
     };
     const appended = await call(["--ledger-append"], JSON.stringify({ type: "revoke", repoKey, reason: "gone" }));
@@ -536,20 +560,37 @@ describe("hedge source checks before it pins", () => {
     expect(box.profile.sources().map((source) => source.name)).toEqual(["kit"]);
   });
 
-  test("list and a name clash never show a URL's credentials", async () => {
-    const secret = "https://user:not-a-real-token@example.invalid/team/tools.git";
+  test.each([
+    ["https://user:not-a-real-token@example.invalid/team/tools.git", "not-a-real-token"],
+    ["https://user:not-a@real-token@example.invalid/team/tools.git", "real-token"],
+    ["https://user:p@ss@example.invalid/team/tools.git", "ss@"],
+  ])("list and a name clash never show a URL's credentials: %s", async (secret, part) => {
     const box = await machine("safe", toolsPack, { sources: [{ name: "team", repo: secret, ref: "a".repeat(40) }] });
     for (const args of [["list"], ["list", "--json"]]) {
       const shown = await box.hedge(args);
       expect(shown.code).toBe(0);
       expect(shown.output).toContain("https://<credentials>@example.invalid/team/tools");
-      expect(shown.output).not.toContain("not-a-real-token");
+      expect(shown.output).not.toContain(part);
+      expect(shown.output).not.toContain(":p@");
     }
     box.answer(questionOf((await box.hedge(["inspect", box.served.url])).output));
     const clash = await box.hedge(["approve", box.served.url, "--ref", box.sha(), "--name", "team", "--thread", thread]);
     expect(clash.code).toBe(1);
     expect(clash.output).toContain("your source team is https://<credentials>@example.invalid/team/tools.git");
-    expect(clash.output).not.toContain("not-a-real-token");
+    expect(clash.output).not.toContain(part);
+  });
+
+  test.each([
+    ["https://user:p/ss@example.invalid/team/tools.git", "ss@"],
+    ["https://user:p?ss@example.invalid/team/tools.git", "user:p"],
+    ["https://user:p#ss@example.invalid/team/tools.git", "user:p"],
+    ["user:p@ss@example.invalid:team/tools.git", "ss@"],
+  ])("list shows no part of an address whose credentials it cannot split off: %s", async (secret, part) => {
+    const box = await machine("safe", toolsPack, { sources: [{ name: "team", repo: secret, ref: "a".repeat(40) }] });
+    const shown = await box.hedge(["list", "--json"]);
+    expect(shown.code).toBe(0);
+    expect(JSON.parse(shown.output)).toEqual([expect.objectContaining({ name: "team", repoKey: "<redacted-url>" })]);
+    expect(shown.output).not.toContain(part);
   });
 
   test("the name engine stays the name of Hedge's own packs", async () => {
@@ -616,5 +657,157 @@ describe("hedge source remove", () => {
     });
     expect(await box.hedge(["remove", "tools"])).toMatchObject({ code: 0 });
     expect(box.profile.sources()).toEqual([]);
+  });
+});
+
+async function otherCheckout(box: Box) {
+  const other = temp.make("checkout-");
+  git(dirname(other), "clone", "-q", box.profile.remote, other);
+  return other;
+}
+
+describe("hedge source reads the shared profile before it writes a ledger", () => {
+  test("remove --revoke-only takes the hub that another checkout added, and writes the revoke to the hub's ledger", async () => {
+    const box = await machine();
+    await approved(box);
+    const hubHome = temp.make("hub-");
+    const asked: string[] = [];
+    const capture: CommandRunner = async (argv, options = {}) => {
+      asked.push(argv.join(" "));
+      return answerHubLedgerCall(hubHome, argv.at(-1)!.includes("--ledger-append") ? "append" : "read", options.input ?? "");
+    };
+    await editProfile(await otherCheckout(box), (file) => {
+      file.hub = "hub.example";
+    });
+    expect(await box.hedge(["remove", "tools", "--revoke-only"], { capture })).toMatchObject({ code: 0 });
+    expect(asked.some((argv) => argv.includes("hub.example") && argv.includes("--ledger-append"))).toBe(true);
+    expect(readLedger(hubHome)).toEqual([expect.objectContaining({ type: "revoke", repoKey, epoch: 1 })]);
+    expect(box.ledger().map((row) => row.type)).toEqual(["approve"]);
+  });
+
+  test("approve refuses before it writes an approval when another checkout moved the pin", async () => {
+    const box = await machine("caution");
+    const first = await approved(box);
+    const second = pushCommit(box.served, { "packs/tools/skills/jot/notes.md": "two\n" });
+    box.answer(questionOf((await box.hedge(["update", "tools", "--ref", second])).output));
+    const moved = "c".repeat(40);
+    await editProfile(await otherCheckout(box), (file) => {
+      file.sources = [{ name: "tools", repo: box.served.url, ref: moved }];
+    });
+    const refused = await box.hedge(["approve", box.served.url, "--ref", second, "--name", "tools", "--thread", thread]);
+    expect(refused.code).toBe(1);
+    expect(refused.output).toContain(`your profile now pins ${moved}`);
+    expect(box.ledger().filter((row) => row.type === "approve").map((row) => row.commitSha)).toEqual([first]);
+    expect(box.profile.sources()).toEqual([{ name: "tools", repo: box.served.url, ref: moved }]);
+  });
+});
+
+describe("hedge source with a source that follows a branch", () => {
+  const branchPinned = async () => {
+    const box = await machine();
+    await editProfile(box.profile.dir, (file) => {
+      file.sources = [{ name: "tools", repo: box.served.url, ref: "main" }];
+    });
+    return box;
+  };
+
+  test("inspect and approve replace the branch with the approved commit", async () => {
+    const box = await branchPinned();
+    const inspected = await box.hedge(["inspect", "tools"]);
+    expect(inspected.code).toBe(0);
+    expect(questionOf(inspected.output)).not.toContain("Update from commit");
+    box.answer(questionOf(inspected.output));
+    expect((await box.hedge(["approve", box.served.url, "--ref", box.sha(), "--name", "tools", "--thread", thread])).code).toBe(0);
+    expect(box.profile.sources()).toEqual([{ name: "tools", repo: box.served.url, ref: box.sha() }]);
+  });
+
+  test("update audits the whole commit, writes no branch as the commit it replaces, and approve pins the commit", async () => {
+    const box = await branchPinned();
+    const updated = await box.hedge(["update", "tools"]);
+    expect(updated.code).toBe(0);
+    expect(updated.output).toContain("audits the whole commit");
+    const question = questionOf(updated.output);
+    expect(question).not.toContain("Update from commit");
+    const folder = join(box.home, ".local/state/hedge/source-inspections");
+    for (const saved of readdirSync(folder)) expect(JSON.parse(readFileSync(join(folder, saved), "utf8"))).not.toHaveProperty("fromCommitSha");
+    box.answer(question);
+    expect((await box.hedge(["approve", box.served.url, "--ref", box.sha(), "--name", "tools", "--thread", thread])).code).toBe(0);
+    expect(box.profile.sources()).toEqual([{ name: "tools", repo: box.served.url, ref: box.sha() }]);
+    expect(box.ledger()).toEqual([expect.objectContaining({ type: "approve", commitSha: box.sha() })]);
+  });
+});
+
+describe("hedge source approve checks the profile it would pin", () => {
+  test("refuses an update that names an unknown source, writes no approval, and keeps the pin", async () => {
+    const box = await machine();
+    const first = await approved(box);
+    await editProfile(box.profile.dir, (file) => {
+      file.packs = ["tools"];
+    });
+    const second = pushCommit(box.served, { "packs/tools/pack.json": JSON.stringify({ schema: 1, name: "tools", summary: "Tools for the team.", skills: ["skills/jot", "ghost:jot"] }) });
+    box.answer(questionOf((await box.hedge(["update", "tools"])).output));
+    const refused = await box.hedge(["approve", box.served.url, "--ref", second, "--name", "tools", "--thread", thread]);
+    expect(refused.code).toBe(1);
+    expect(refused.output).toContain("names unknown source ghost");
+    expect(box.ledger().map((row) => row.commitSha)).toEqual([first]);
+    expect(box.profile.sources()).toEqual([{ name: "tools", repo: box.served.url, ref: first }]);
+  });
+});
+
+describe("hedge source inspect --json", () => {
+  test("keeps the reason an audit did not complete inside an untrusted block", async () => {
+    const box = await machine();
+    writeFileSync(join(box.claude.bin, "claude"), "#!/bin/sh\ncat > /dev/null\nexit 3\n");
+    const shown = await box.hedge(["inspect", box.served.url, "--json"]);
+    expect(shown.code).toBe(1);
+    const { outcome, reasons } = JSON.parse(shown.output) as { outcome: string; reasons: string[] };
+    expect(outcome).toBe("incomplete");
+    expect(reasons).toHaveLength(1);
+    expect(reasons[0]).toStartWith('<untrusted source="reason">\nthe audit did not complete: ');
+    expect(reasons[0]).toContain("the auditor exited with code 3");
+  });
+});
+
+describe("hedge source remove while a source does not load", () => {
+  test("refuses while a pack of a revoked source links one of its skills, and while Hedge cannot read that pack", async () => {
+    const box = await machine();
+    await approved(box);
+    const kit = await approveAnother(box, "kit", { "packs/kit/pack.json": JSON.stringify({ schema: 1, name: "kit", summary: "A kit.", skills: ["tools:jot"] }) });
+    await editProfile(box.profile.dir, (file) => {
+      file.packs = ["kit"];
+    });
+    expect((await box.hedge(["remove", "kit", "--revoke-only"])).code).toBe(0);
+    const refused = await box.hedge(["remove", "tools"]);
+    expect(refused.code).toBe(1);
+    expect(refused.output).toContain("Turn off the pack kit, which links its skill tools:jot: hedge packs --remove kit");
+    const kitKey = "github:example/kit";
+    rmSync(join(box.home, ".local/share/hedge/sources/.verified", repoHash(kitKey), kit.sha), { recursive: true });
+    rmSync(join(box.home, ".local/state/hedge/source-inspections", `${repoHash(kitKey)}-${kit.sha}.json`));
+    const unread = await box.hedge(["remove", "tools"]);
+    expect(unread.code).toBe(1);
+    expect(unread.output).toContain("cannot read which skills your source kit links");
+    expect(unread.output).toContain("hedge source remove tools --revoke-only");
+    expect(box.ledger().filter((row) => row.type === "revoke" && row.repoKey === repoKey)).toEqual([]);
+    expect(box.profile.sources().map((source) => source.name)).toEqual(["tools", "kit"]);
+  });
+
+  test("refuses while a skill names one of its skills in metadata.requires after a revoke, also without its copy", async () => {
+    const box = await machine("safe", notesSkill);
+    const sha = await approved(box);
+    await approveAnother(box, "kit", {
+      "packs/kit/pack.json": JSON.stringify({ schema: 1, name: "kit", summary: "A kit.", skills: ["skills/helper"] }),
+      "packs/kit/skills/helper/SKILL.md": "---\nname: helper\ndescription: Helps.\nmetadata:\n  requires: notes\n---\nHelp.\n",
+    });
+    await editProfile(box.profile.dir, (file) => {
+      file.packs = ["kit"];
+    });
+    expect((await box.hedge(["remove", "tools", "--revoke-only"])).code).toBe(0);
+    const line = "Turn off the pack kit, whose skills name its skill notes in metadata.requires: hedge packs --remove kit";
+    expect(await box.hedge(["remove", "tools"])).toMatchObject({ code: 1, output: expect.stringContaining(line) });
+    rmSync(verifiedDir(box.home, sha), { recursive: true });
+    const refused = await box.hedge(["remove", "tools"]);
+    expect(refused.code).toBe(1);
+    expect(refused.output).toContain(line);
+    expect(box.profile.sources().map((source) => source.name)).toEqual(["tools", "kit"]);
   });
 });
