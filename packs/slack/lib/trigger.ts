@@ -1,10 +1,10 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { chmodSync, copyFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { realTimer, titleWaitMs, type Claim, type Launch, type Timer } from "./launch.ts";
 import { feedbackFor, type Parts } from "./feedback.ts";
-import { ackEmoji, capturedEmoji, capturingEmoji, confirmed, type Confirmed, type Mark, type Marked, type MarkedMessage, type Paired } from "./marker.ts";
+import { ackEmoji, capturedEmoji, capturingEmoji, clockSkewMs, confirmed, type Confirmed, type Mark, type Marked, type MarkedMessage, type Paired } from "./marker.ts";
 import type { RouterWrite } from "./router-source.ts";
 import type { SlackApi } from "./slack.ts";
 import { ThreadTooLong, type ReadThread, type ThreadRead } from "./thread-read.ts";
@@ -100,13 +100,18 @@ export function admitTrigger(trigger: Marked & Confirmed, deps: TriggerDeps, thr
 }
 
 function ranBeforeUpgrade(state: State, trigger: Marked & Confirmed, key: string, now: number, threadTs?: string): boolean {
-  for (const [old, at] of Object.entries(state.upgraded ?? {})) if (now - at > keepFor) delete state.upgraded![old];
-  if (state.upgraded && !Object.keys(state.upgraded).length) delete state.upgraded;
+  const upgraded = state.upgraded ?? {};
+  for (const [old, at] of Object.entries(upgraded)) if (now - at > keepFor) delete upgraded[old];
   const keys = [key, ...(trigger.kind === "capture" && threadTs ? [`${trigger.channel}:${threadTs}:capture`] : [])];
-  return keys.some((upgradedKey) => {
-    const at = state.upgraded?.[upgradedKey];
-    return at !== undefined && Number(trigger.mark.at) * 1000 <= at;
-  });
+  let before = false;
+  for (const upgradedKey of keys) {
+    const at = upgraded[upgradedKey];
+    if (at === undefined) continue;
+    if (Number(trigger.mark.at) * 1000 <= at) before = true;
+    else delete upgraded[upgradedKey];
+  }
+  if (state.upgraded && !Object.keys(state.upgraded).length) delete state.upgraded;
+  return before;
 }
 
 function admit(state: State, trigger: Marked & Confirmed, key: string, now: number, threadTs?: string): boolean {
@@ -709,18 +714,41 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 const recordsIn = (value: unknown): Record<string, Record<string, unknown>> => (isRecord(value) ? Object.fromEntries(Object.entries(value).filter((entry): entry is [string, Record<string, unknown>] => isRecord(entry[1]))) : {});
 const numbersIn = (value: unknown): Record<string, number> => (isRecord(value) ? Object.fromEntries(Object.entries(value).filter((entry): entry is [string, number] => typeof entry[1] === "number")) : {});
 
-function savedState(path: string): { state: Record<string, unknown>; unreadable: boolean } {
-  let text: string;
+function savedState(path: string): { state: Record<string, unknown>; unreadable?: Buffer } {
+  let fd: number;
   try {
-    text = readFileSync(path, "utf8");
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch {
-    return { state: {}, unreadable: false };
+    return { state: {} };
+  }
+  let bytes: Buffer;
+  try {
+    if (!fstatSync(fd).isFile()) return { state: {} };
+    bytes = readFileSync(fd);
+  } finally {
+    closeSync(fd);
   }
   try {
-    const parsed: unknown = JSON.parse(text);
-    if (isRecord(parsed)) return { state: parsed, unreadable: false };
+    const parsed: unknown = JSON.parse(bytes.toString("utf8"));
+    if (isRecord(parsed)) return { state: parsed };
   } catch {}
-  return { state: {}, unreadable: true };
+  return { state: {}, unreadable: bytes };
+}
+
+function keepPrivately(path: string, bytes: Buffer): void {
+  const temp = `${path}.${randomUUID()}.tmp`;
+  try {
+    const fd = openSync(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+    try {
+      writeFileSync(fd, bytes);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(temp, path);
+  } catch (error) {
+    rmSync(temp, { force: true });
+    throw error;
+  }
 }
 
 const isMarked = (entry: Record<string, unknown>) => isRecord(entry.trigger) && isRecord(entry.trigger.mark);
@@ -754,15 +782,14 @@ const boxOf = (claim: unknown) => (isRecord(claim) && typeof claim.box === "stri
 function mayHaveRun(entry: Record<string, unknown>) {
   const trigger = isRecord(entry.trigger) ? entry.trigger : {};
   if (trigger.kind === "capture") return false;
-  return !!entry.dispatched || !!entry.reachedT3 || (isRecord(entry.claim) && !entry.refused);
+  return !!entry.dispatched || !!entry.reachedT3 || (!entry.refused && (isRecord(entry.claim) || (typeof entry.commandId === "string" && entry.commandId.length > 0)));
 }
 
 export function upgradeOwnAppState(path: string, now: number): Upgrade {
   const { state: saved, unreadable } = savedState(path);
   if (unreadable) {
     const kept = `${path}.unreadable`;
-    copyFileSync(path, kept);
-    chmodSync(kept, 0o600);
+    keepPrivately(kept, unreadable);
     return { starts: [], uncertain: [], follows: [], unreadable: kept };
   }
   const pending = recordsIn(saved.pending);
@@ -775,9 +802,14 @@ export function upgradeOwnAppState(path: string, now: number): Upgrade {
   if (!done.length && !droppedStarts.length && !follows.length && !malformed) return upgrade;
   const state = readState(path);
   const upgraded = (state.upgraded ??= {});
-  for (const key of done) delete state.handled[key];
-  for (const key of [...done, ...upgrade.uncertain.map(({ key }) => key)]) for (const kind of launchKinds) upgraded[`${messageOf(key)}:${kind}`] = now;
-  for (const key of follows) upgraded[`${messageOf(key)}:capture`] = now;
+  const cutoff = now + clockSkewMs;
+  for (const key of done) {
+    const at = state.handled[key]!;
+    delete state.handled[key];
+    for (const kind of launchKinds) state.handled[`${key}:${kind}`] = Math.max(state.handled[`${key}:${kind}`] ?? 0, at);
+  }
+  for (const { key } of upgrade.uncertain) for (const kind of launchKinds) upgraded[`${messageOf(key)}:${kind}`] = cutoff;
+  for (const key of follows) upgraded[`${messageOf(key)}:capture`] = cutoff;
   if (!Object.keys(upgraded).length) delete state.upgraded;
   writeState(path, state);
   return upgrade;

@@ -535,7 +535,11 @@ once in its log, so you can mark them again. For a start whose answer from T3
 was lost, it says that the thread may already run: look for it in T3 before
 you mark the message again. The router can pass a mark again that the old
 app already started or saved. The trigger keeps a note of that work, so such
-a mark starts nothing. A mark that you make after the upgrade still counts.
+a mark starts nothing. The note allows for 5 minutes of clock difference
+between Slack and the hub. So when you mark a lost start or a saved thread
+again, wait 5 minutes after the upgrade. A mark that you make after that
+still counts.
 
-When the trigger's saved state is not a JSON object, the trigger keeps a copy
-as `slack-trigger.json.unreadable`, logs that, and starts with an empty state.
+When the trigger's saved state is not a JSON object, the trigger keeps a
+private copy as `slack-trigger.json.unreadable`, logs that, and starts with an
+empty state. It reads neither file through a link.

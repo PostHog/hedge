@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { AvailableSource, ModelRow } from "../../src/pack/types.ts";
 import { gitEnv, spawnGit, tempDirs } from "../../src/testing/git.ts";
@@ -17,7 +17,7 @@ import { credentialClaims, fingerprintOf, issueCredential } from "../../slack-ro
 import { toBase64Url } from "../../slack-router/wire.ts";
 import { EventEmitter } from "node:events";
 import { launchHere, launchOnBox, launchOnNodes, spawnRunner, type Run } from "./lib/launch.ts";
-import { markOf } from "./lib/marker.ts";
+import { clockSkewMs, markOf } from "./lib/marker.ts";
 import { markSource } from "./lib/shared.ts";
 import { SlackRefusal, type SlackApi } from "./lib/slack.ts";
 import { takeTurn, type Captured, type Share, type Shared, type Started, type TriggerDeps } from "./lib/trigger.ts";
@@ -203,14 +203,15 @@ describe("hedge slack-trigger run", () => {
     const env = (more: Record<string, unknown> = {}) => ({ HEDGE_SETTINGS: settings({ "slack.userId": person.user, "slack.sharedBotId": sharedBot, "slack.router": router.router.url.href, ...more }), HEDGE_ENGINE_DIR: "/opt/fleet-engine" });
     const stop = new AbortController();
     const deps = commandDeps(home, { env: env(), slackUserId: () => person.user, slackBase: slack.base, now: router.clock.now, stop: stop.signal, run: processes().run, ...extra(home) });
-    const mark = (ts: string, emoji = "t3code") => router.slack.send(reactionAdded(person.team, person.user, { event: { type: "reaction_added", user: person.user, reaction: emoji, item: { type: "message", channel: "C1", ts }, event_ts: `${Math.floor(Date.now() / 1000) - 60}.000001` } }));
+    const markAt = (ts: string, atMs: number, emoji = "t3code") => router.slack.send(reactionAdded(person.team, person.user, { event: { type: "reaction_added", user: person.user, reaction: emoji, item: { type: "message", channel: "C1", ts }, event_ts: `${Math.floor(atMs / 1000)}.${String(atMs % 1000).padStart(3, "0")}001` } }));
+    const mark = (ts: string, emoji = "t3code") => markAt(ts, Date.now() - 60_000, emoji);
     const replies = () => router.slackApi.callsOf("chat.postEphemeral").map((call) => call.args.text);
     const start = async () => {
       const running = listen(deps);
       await deps.until((lines) => lines.some((line) => line.includes("connected to the shared Slack app")));
       return async () => (stop.abort(), await running);
     };
-    return { router, slack, home, deps, env, mark, replies, start };
+    return { router, slack, home, deps, env, mark, markAt, replies, start };
   }
 
   test("with the Boxes workflow on, a thread starts on the next box from the pool", async () => {
@@ -361,18 +362,31 @@ describe("hedge slack-trigger run", () => {
     expect(hub.router.slackApi.botCalls.filter((call) => ["300.1", "400.1"].includes(String(call.args.timestamp)))).toEqual([]);
   });
 
-  test("a mark that comes on the old connection right after this hub was paired again starts nothing", async () => {
+  test("a mark that comes on the old connection right after this hub was paired again is left to the new connection, which starts it once", async () => {
     const hedge = boxRun();
     const hub = await pairedHub([ownMark("600.1")], () => ({ run: hedge.run }));
     hub.deps.env = hub.env({ "hub.boxTemplate": "devbox" });
     const end = await hub.start();
     await hub.deps.secrets.write("shared", `${(await hub.deps.secrets.read("shared"))!.trimEnd()}\n\n`);
     await hub.mark("600.1");
-    await hub.deps.until((lines) => lines.some((line) => line.includes("C1:600.1") && line.includes("starts nothing")));
+    await hub.deps.until((lines) => lines.some((line) => line.endsWith("C1:600.1:message: started thread-on-box on box-7")));
     await end();
 
-    expect(hub.deps.printed.map(withoutTime).filter((line) => line.includes("old connection"))).toEqual(["shared Slack app: this hub was paired again, so the old connection claims no more marks"]);
-    expect(boxLaunches(hedge)).toEqual([]);
+    expect(hub.deps.printed.map(withoutTime).filter((line) => line.includes("old connection"))).toEqual(["shared Slack app: this hub was paired again, so the old connection takes no more marks and leaves them to the new pairing"]);
+    expect(hub.deps.printed.filter((line) => line.includes("connected to the shared Slack app"))).toHaveLength(2);
+    expect(boxLaunches(hedge)).toEqual([expect.stringContaining("message 600.1")]);
+  });
+
+  test("a renewed credential saved beside the pairing by hand wakes the trigger, which connects with it", async () => {
+    const minutes: Array<() => void> = [];
+    const hub = await pairedHub([], () => ({ every: (work, ms) => (ms === 60_000 && minutes.push(work), () => {}) }));
+    const end = await hub.start();
+    await hub.deps.secrets.write("shared.renewal", `${JSON.stringify({ credential: "not-a-credential" })}\n`);
+    minutes[0]!();
+    await hub.deps.until((lines) => lines.filter((line) => line.includes("connected to the shared Slack app")).length === 2);
+    await end();
+
+    expect(hub.deps.printed.map(withoutTime)).toContain("the pairing with the shared Slack app changed: connecting with the new pairing");
   });
 
   test("SIGTERM stops the trigger, which removes reply.sock and its signal handlers", async () => {
@@ -399,8 +413,7 @@ describe("hedge slack-trigger run", () => {
     while (!minutes.length) await Bun.sleep(0);
     const connectedBeforeSlack = hub.deps.printed.some((line) => line.includes("connected to the shared Slack app"));
     hub.deps.slackBase = hub.slack.base;
-    minutes[0]!();
-    await hub.deps.until((lines) => lines.some((line) => line.includes("connected to the shared Slack app")));
+    await minutesUntilConnected(hub.deps, minutes[0]!);
     const endedBeforeStop = ended;
     stop.abort();
     await running;
@@ -408,6 +421,57 @@ describe("hedge slack-trigger run", () => {
     expect([connectedBeforeSlack, endedBeforeStop]).toEqual([false, false]);
     expect(hub.deps.printed.map(withoutTime).filter((line) => line.includes("could not reach Slack"))).toEqual(["the shared Slack app passes no marks to this hub yet, because Hedge could not reach Slack to check the pairing's token: it tries again every minute"]);
   });
+
+  const minutesUntilConnected = async (deps: { printed: string[] }, minute: () => void) => {
+    while (!deps.printed.some((line) => line.includes("connected to the shared Slack app"))) {
+      minute();
+      await Bun.sleep(0);
+    }
+  };
+
+  for (const [name, answer] of [
+    ["a 503 whose body is Slack's JSON", () => Response.json({ ok: false, error: "invalid_auth" }, { status: 503 })],
+    ["a JSON null", () => Response.json(null)],
+    ["an error Slack does not name as a refused token", () => Response.json({ ok: false, error: "internal_error" })],
+  ] as const) {
+    test(`takes ${name} from auth.test as Slack not answering, and tries again at the next minute`, async () => {
+      const slackSays = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: answer });
+      stops.push(() => slackSays.stop(true));
+      const minutes: Array<() => void> = [];
+      const hub = await pairedHub([], () => ({ slackBase: `http://127.0.0.1:${slackSays.port}/api`, every: (work, ms) => (ms === 60_000 && minutes.push(work), () => {}) }));
+      const stop = new AbortController();
+      hub.deps.stop = stop.signal;
+      const running = listen(hub.deps);
+      await hub.deps.until((lines) => lines.some((line) => line.includes("could not reach Slack")));
+      hub.deps.slackBase = hub.slack.base;
+      await minutesUntilConnected(hub.deps, minutes[0]!);
+      stop.abort();
+      await running;
+
+      expect(hub.deps.printed.filter((line) => line.includes("passes no marks"))).toHaveLength(1);
+    });
+  }
+
+  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    test(`${signal} stops the trigger while Slack holds its auth.test, and the mention pager's minute already runs`, async () => {
+      const asked = Promise.withResolvers<void>();
+      const held = Promise.withResolvers<Response>();
+      const slackHolds = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => (asked.resolve(), held.promise) });
+      stops.push(() => (held.resolve(Response.json({ ok: true })), slackHolds.stop(true)));
+      const minutes: Array<() => void> = [];
+      const hub = await pairedHub([], () => ({ slackBase: `http://127.0.0.1:${slackHolds.port}/api`, every: (work, ms) => (ms === 60_000 && minutes.push(work), () => {}) }));
+      hub.deps.stop = undefined;
+      const signals = new EventEmitter();
+      const running = listenUntilSignalled(hub.deps, signals);
+      await asked.promise;
+      const minuteRuns = minutes.length;
+      signals.emit(signal);
+      await running;
+
+      expect([minuteRuns, signals.listenerCount(signal)]).toEqual([1, 0]);
+      expect(hub.deps.printed.filter((line) => line.includes("passes no marks"))).toEqual([]);
+    });
+  }
 
   test("hedge slack-trigger check passes a sound pairing, and fails a pairing whose keys or credential are damaged even while Slack accepts its token", async () => {
     const hub = await pairedHub([]);
@@ -427,7 +491,8 @@ describe("hedge slack-trigger run", () => {
 
   test("hedge slack-trigger check never prints a saved user that is not a Slack member ID, Slack's error text, or an exception", async () => {
     const secret = "leaky-secret-value";
-    const slackSaysSecret = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => Response.json({ ok: false, error: secret }) });
+    let refusal = secret;
+    const slackSaysSecret = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => Response.json({ ok: false, error: refusal }) });
     stops.push(() => slackSaysSecret.stop(true));
     const hub = await pairedHub([]);
     const saved = (await hub.deps.secrets.read("shared"))!;
@@ -439,12 +504,16 @@ describe("hedge slack-trigger run", () => {
     await hub.deps.secrets.write("shared", saved);
     hub.deps.slackBase = `http://127.0.0.1:${slackSaysSecret.port}/api`;
     await check();
+    refusal = "token_revoked";
+    await check();
     hub.deps.slackBase = "http://127.0.0.1:9/api";
     await check();
 
     expect(said).toEqual([
       "1",
       `The shared Slack app passes no marks to this hub, because the pairing is for another Slack account, not slack.userId ${person.user}: run hedge slack-trigger pair on this hub as yourself.`,
+      "1",
+      "Hedge could not reach Slack to check the pairing's token. Run hedge slack-trigger check again later.",
       "1",
       "Slack did not accept the pairing's token. Run hedge slack-trigger pair on this hub.",
       "1",
@@ -489,24 +558,80 @@ describe("hedge slack-trigger run", () => {
     const unowned = { channel: "C1", threadTs: "650.1", latestTs: "650.1", failures: 0, markedBy: ownerId, startedAt: 1, source: "https://example.slack.com/archives/C1/p6501" };
     const routed = { channel: "C1", threadTs: "700.1", latestTs: "700.1", failures: 0, markedBy: ownerId, markedTeam: "T0TEAM", startedAt: 1, source: "https://example.slack.com/archives/C1/p7001", capturedHash: "a".repeat(64) };
     mkdirSync(dirname(path), { recursive: true });
-    const neverRan = { trigger: { kind: "message", channel: "C1", ts: "5.5" }, since: 1700000000000, commandId: "c5" };
-    writeFileSync(path, JSON.stringify({ ...afterLostAnswer, pending: { ...afterLostAnswer.pending, "C1:5.5": neverRan }, followed: { ...ownFollows, "C1:650.1": unowned, "C1:700.1": routed } }));
+    const neverRan = { trigger: { kind: "message", channel: "C1", ts: "5.5" }, since: 1700000000000 };
+    const refused = { trigger: { kind: "message", channel: "C1", ts: "6.6" }, since: 1700000000000, commandId: "c6", refused: true };
+    const leaky = { trigger: { kind: "message", channel: "C1", ts: "7.7" }, since: 1700000000000 };
+    const doneAt = Date.now() - 60_000;
+    writeFileSync(path, JSON.stringify({ ...afterLostAnswer, handled: { "C1:2.2": doneAt }, pending: { ...afterLostAnswer.pending, "C1:5.5": neverRan, "C1:6.6": refused, "leaky-secret-value": leaky }, followed: { ...ownFollows, "C1:650.1": unowned, "C1:700.1": routed } }));
 
     const first = await runUnpaired(home);
     const again = await runUnpaired(home);
 
     const oldApp = (lines: string[]) => lines.filter((line) => line.includes("old Slack app"));
     expect(oldApp(first)).toEqual([
-      "stopped following 2 saved threads that your old Slack app saved, since only the shared Slack app updates saved threads now: react with your capture emoji on each again to follow them: C1:600.1, C1:650.1",
-      "dropped 1 start that your old Slack app queued, since only the shared Slack app starts threads now: mark it again to start it: C1:5.5",
-      "C1:1.1: your old Slack app may have started a T3 thread for this mark on box-8, but it lost T3's answer. Check T3 for that thread before you mark the message again",
+      "stopped following 2 saved threads that your old Slack app saved, since only the shared Slack app updates saved threads now: wait 5 minutes after this upgrade, then react with your capture emoji on each again to follow them: C1:600.1, C1:650.1",
+      "dropped 3 starts that your old Slack app queued, since only the shared Slack app starts threads now: mark each again to start them: C1:5.5, C1:6.6, (invalid message key)",
+      "C1:1.1: your old Slack app may have started a T3 thread for this mark on box-8, but it lost T3's answer. Check T3 for that thread before you mark the message again, and wait 5 minutes after this upgrade before you do",
     ]);
     expect(oldApp(again)).toEqual([]);
+    expect(first.join("\n")).not.toContain("leaky-secret-value");
     const state = JSON.parse(readFileSync(path, "utf8"));
-    expect([Object.keys(state.pending), Object.keys(state.followed), Object.keys(state.handled)]).toEqual([[], ["C1:700.1"], []]);
-    expect(Object.keys(state.upgraded).sort()).toEqual(["C1:1.1:message", "C1:1.1:reaction", "C1:2.2:message", "C1:2.2:reaction", "C1:600.1:capture", "C1:650.1:capture"]);
+    expect([Object.keys(state.pending), Object.keys(state.followed), state.handled]).toEqual([[], ["C1:700.1"], { "C1:2.2:message": doneAt, "C1:2.2:reaction": doneAt }]);
+    expect(Object.keys(state.upgraded).sort()).toEqual(["C1:1.1:message", "C1:1.1:reaction", "C1:600.1:capture", "C1:650.1:capture"]);
     expect(lstatSync(path).mode & 0o777).toBe(0o600);
   });
+
+  for (const fixture of ["atCall", "afterLostAnswer"] as const) {
+    test(`a mark the old Slack app lost T3's answer for (${fixture}) comes back from the router after the upgrade and starts no second thread`, async () => {
+      const hedge = boxRun();
+      const hub = await pairedHub([ownMark("1.1"), ownMark("500.1")], () => ({ run: hedge.run }));
+      hub.deps.env = hub.env({ "hub.boxTemplate": "devbox" });
+      writeLegacy(hub.home, fixture);
+      const told = hub.router.slackApi.holdBot("chat.postEphemeral");
+      const end = await hub.start();
+      await hub.mark("1.1");
+      await hub.mark("500.1");
+      await told.callArrived;
+      told.release();
+      await end();
+
+      expect(boxLaunches(hedge)).toEqual([expect.stringContaining("message 500.1")]);
+      expect(hub.deps.printed.filter((line) => line.includes("C1:1.1: your old Slack app may have started a T3 thread"))).toHaveLength(1);
+    });
+  }
+
+  const writeLegacy = (home: string, fixture: "atCall" | "afterLostAnswer") => {
+    const path = statePath(home);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, JSON.stringify(JSON.parse(readFileSync(join(import.meta.dir, "fixtures/main-box-launch-lost.json"), "utf8"))[fixture]));
+  };
+
+  for (const slowMs of [1_000, 299_000]) {
+    test(`with the hub's clock ${slowMs / 1000} s slow, a mark made before the upgrade comes back and starts nothing, and a mark made after the cooldown starts a thread`, async () => {
+      const hedge = boxRun();
+      const hub = await pairedHub([ownMark("1.1"), ownMark("500.1")], () => ({ run: hedge.run }));
+      hub.deps.env = hub.env({ "hub.boxTemplate": "devbox" });
+      let ahead = -slowMs;
+      hub.deps.now = () => hub.router.clock.now() + ahead;
+      writeLegacy(hub.home, "afterLostAnswer");
+      const upgradedAt = hub.router.clock.now();
+      const told = hub.router.slackApi.holdBot("chat.postEphemeral");
+      const end = await hub.start();
+      await hub.markAt("1.1", upgradedAt - 500);
+      await hub.markAt("500.1", upgradedAt - 400);
+      await told.callArrived;
+      told.release();
+      const replayedLaunches = boxLaunches(hedge).length;
+      ahead = clockSkewMs + 1_000;
+      await hub.markAt("1.1", upgradedAt + clockSkewMs + 500);
+      await hub.deps.until((lines) => lines.some((line) => line.endsWith("C1:1.1:message: started thread-on-box on box-7")));
+      await end();
+
+      expect(replayedLaunches).toBe(1);
+      expect(boxLaunches(hedge)).toEqual([expect.stringContaining("message 500.1"), expect.stringContaining("message 1.1")]);
+      expect(JSON.parse(readFileSync(statePath(hub.home), "utf8")).upgraded).toEqual({ "C1:1.1:reaction": upgradedAt - slowMs + clockSkewMs });
+    });
+  }
 
   test("starts with a saved state whose root is null, keeps a copy of it, and starts with a state whose entries are null", async () => {
     for (const [saved, kept] of [["null", true], [JSON.stringify({ handled: null, pending: { "C1:1.1": null }, followed: { "C1:2.2": null }, saved: null }), false]] as const) {
@@ -522,6 +647,24 @@ describe("hedge slack-trigger run", () => {
       if (kept) expect([readFileSync(`${path}.unreadable`, "utf8"), lstatSync(`${path}.unreadable`).mode & 0o777]).toEqual(["null", 0o600]);
       else expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ handled: {}, pending: {}, followed: {} });
     }
+  });
+
+  test("never follows a link at the saved state or at its kept copy", async () => {
+    const home = temp.make("home-");
+    const path = statePath(home);
+    mkdirSync(dirname(path), { recursive: true });
+    const elsewhere = join(home, "elsewhere");
+    writeFileSync(elsewhere, "leaky-secret-value");
+    symlinkSync(elsewhere, path);
+    await runUnpaired(home);
+    const linkedState = [existsSync(`${path}.unreadable`), readFileSync(elsewhere, "utf8")];
+    rmSync(path);
+    writeFileSync(path, "null");
+    symlinkSync(elsewhere, `${path}.unreadable`);
+    await runUnpaired(home);
+
+    expect(linkedState).toEqual([false, "leaky-secret-value"]);
+    expect([readFileSync(elsewhere, "utf8"), lstatSync(`${path}.unreadable`).isFile(), lstatSync(`${path}.unreadable`).mode & 0o777, readFileSync(`${path}.unreadable`, "utf8")]).toEqual(["leaky-secret-value", true, 0o600, "null"]);
   });
 
   test("hedge import-fleet keeps the Slack queue it brings over readable by its owner only", async () => {
@@ -1030,7 +1173,8 @@ describe("hedge slack-trigger check and launch", () => {
 
   test("refuses a member ID that is not one", async () => {
     const deps = commandDeps(temp.make("home-"), { run: processes().run, slackUserId: () => "nora" });
-    expect(slackTrigger(["check"], deps)).rejects.toThrow('slack.userId is "nora", not a Slack member ID');
+    const refused = await slackTrigger(["check"], deps).catch((error: Error) => error.message);
+    expect([String(refused).startsWith("slack.userId is not a Slack member ID"), String(refused).includes("nora")]).toEqual([true, false]);
   });
 
   test("names the subcommands it takes, and no longer takes setup or manifest", async () => {

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { SlackTrouble } from "./slack.ts";
 import { fromBase64Url, toBase64Url, type HubToRouter, type UserPermissions, type WriteAction, type WriteErrorCode, type Written } from "../../../slack-router/wire.ts";
 
 export type RouterPairing = { router: string; team: string; credential: string; signingKey: string; signingPrivateKey: string };
@@ -7,13 +8,14 @@ export type RouterFollow = {
   admit: (event: Record<string, unknown>, ended: AbortSignal, claim: () => Promise<boolean>, eventId: string) => Promise<unknown>;
   link?: RouterLink;
   renew: (credential: string) => Promise<boolean>;
+  grant?: () => Promise<"ok" | "retry" | "refused">;
   log: (line: string) => void;
   now: () => number;
   every: (work: () => void, ms: number) => () => void;
   sleep: (ms: number) => Promise<void>;
   stop: AbortSignal;
 };
-export type RouterEnd = "stopped" | "re-pair" | "superseded" | "no-claims";
+export type RouterEnd = "stopped" | "refused" | "re-pair" | "superseded" | "no-claims";
 export type RouterWrite = (eventId: string, write: WriteAction) => Promise<Written | undefined>;
 export type RouterLink = ReturnType<typeof routerLink>;
 
@@ -149,7 +151,7 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
         busySince = now();
         await work();
       })
-      .catch((error) => drop(`${(error as Error).message}`))
+      .catch((error) => drop(error instanceof SlackTrouble ? error.message : "Hedge could not check a mark"))
       .finally(() => {
         waiting -= 1;
         waitingBytes -= bytes;
@@ -245,7 +247,17 @@ export async function followRouter(deps: RouterFollow): Promise<RouterEnd> {
   let credential = deps.pairing.credential;
   let failures = 0;
   let unreachable = false;
+  let checked = true;
   while (!deps.stop.aborted) {
+    const grant = checked ? "ok" : ((await deps.grant?.()) ?? "ok");
+    if (grant === "refused") return "refused";
+    if (deps.stop.aborted) break;
+    checked = false;
+    if (grant === "retry") {
+      failures += 1;
+      await pause(deps, Math.min(lastRetryMs, firstRetryMs * 2 ** (failures - 1)));
+      continue;
+    }
     const session = await connect(deps, signing, () => credential, (renewed) => void (credential = renewed));
     if (session.end) {
       deps.log(`shared Slack app: ${terminal[session.end]}`);

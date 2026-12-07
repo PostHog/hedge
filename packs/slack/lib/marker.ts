@@ -20,7 +20,7 @@ const mentions = (text: string | undefined, botId: string) => (text ?? "").inclu
 
 const slackId = /^[A-Z0-9]{1,24}$/;
 const slackTs = /^\d{1,12}\.\d{1,9}$/;
-const clockSkewMs = 300_000;
+export const clockSkewMs = 300_000;
 const isHttps = (value: unknown): value is string => typeof value === "string" && URL.parse(value)?.protocol === "https:";
 const goneFromSlack = ["message_not_found", "channel_not_found", "bad_timestamp"];
 const text = (value: unknown) => (typeof value === "string" ? value : undefined);

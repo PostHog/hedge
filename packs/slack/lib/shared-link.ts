@@ -29,6 +29,7 @@ export type SharedLinkDeps = {
   track: (work: Promise<void>, failed: (error: unknown) => void) => void;
   stop: AbortSignal;
   slackMcp: OpenSlack;
+  repaired?: () => void;
 };
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -87,17 +88,23 @@ export async function checkedPairing(saved: string | undefined, settings: Pairin
   return { pairing: { ...pairing, credential }, botId: settings.botId };
 }
 
-const passingErrors: unknown[] = ["ratelimited", "service_unavailable", "internal_error", "fatal_error", "request_timeout"];
+const refusingErrors = new Set(["invalid_auth", "not_authed", "token_revoked", "token_expired", "account_inactive", "no_permission", "missing_scope", "team_access_not_granted", "user_not_found"]);
 
 export type Grant = { ok: true } | { refused: string } | { unreachable: true };
 
-export async function liveGrant(pairing: Pairing, slackBase: string | undefined, sleep: Sleep | undefined): Promise<Grant> {
-  const shown = await authTest(pairing.userToken, slackBase ?? slackApiBase, sleep).catch(() => undefined);
-  if (!shown || (shown.answer.ok !== true && passingErrors.includes(shown.answer.error))) return { unreachable: true };
-  if (shown.answer.ok !== true) return { refused: "Slack did not accept the pairing's token" };
+export async function liveGrant(pairing: Pairing, slackBase: string | undefined, sleep: Sleep | undefined, signal?: AbortSignal): Promise<Grant> {
+  const shown = await authTest(pairing.userToken, slackBase ?? slackApiBase, sleep, signal).catch(() => undefined);
+  if (!shown || shown.status < 200 || shown.status >= 300 || !shown.parsed) return { unreachable: true };
+  if (shown.answer.ok !== true) return shown.status === 200 && refusingErrors.has(shown.answer.error) ? { refused: "Slack did not accept the pairing's token" } : { unreachable: true };
   if (shown.answer.team_id !== pairing.team || shown.answer.user_id !== pairing.user) return { refused: "Slack says the pairing's token belongs to another Slack account" };
   if (!isReadOnlyUserGrant(shown.scopes)) return { refused: "Slack does not show that the pairing's token only reads" };
   return { ok: true };
+}
+
+class StalePairing extends Error {
+  constructor() {
+    super("this hub was paired again");
+  }
 }
 
 export type Link = { changed: () => Promise<boolean>; retry: boolean; minute: (count: number) => void; done: Promise<void> };
@@ -106,22 +113,35 @@ export async function sharedLink(deps: SharedLinkDeps, retrying = false): Promis
   const { trigger, track } = deps;
   const { log } = trigger;
   const saved = await readSaved(deps.secrets);
-  const changed = async () => (await readSaved(deps.secrets)) !== saved;
+  let renewal = await readRenewal(deps.secrets);
+  const changed = async () => (await readSaved(deps.secrets)) !== saved || (await readRenewal(deps.secrets)) !== renewal;
   const dormant = (retry = false): Link => ({ changed, retry, minute: () => {}, done: Promise.resolve() });
-  const checked = await checkedPairing(saved, { router: optionalStringSetting("slack.router", deps.env), userId: trigger.owner.slackUserId, botId: optionalStringSetting("slack.sharedBotId", deps.env) }, await readRenewal(deps.secrets));
+  const checked = await checkedPairing(saved, { router: optionalStringSetting("slack.router", deps.env), userId: trigger.owner.slackUserId, botId: optionalStringSetting("slack.sharedBotId", deps.env) }, renewal);
   if ("problem" in checked) return log(`the shared Slack app passes no marks to this hub, because ${checked.problem}`), dormant();
   const { pairing, botId } = checked;
-  const grant = await liveGrant(pairing, deps.slackBase, deps.sleep);
-  if ("unreachable" in grant) return retrying || log("the shared Slack app passes no marks to this hub yet, because Hedge could not reach Slack to check the pairing's token: it tries again every minute"), dormant(true);
+  const grant = await liveGrant(pairing, deps.slackBase, deps.sleep, deps.stop);
+  if (deps.stop.aborted) return dormant();
+  if ("unreachable" in grant) return retrying || log(unreachableSlack), dormant(true);
   if ("refused" in grant) return log(`the shared Slack app passes no marks to this hub, because ${grant.refused}: ${pairHere}`), dormant();
+  const stale = new AbortController();
+  const stop = AbortSignal.any([deps.stop, stale.signal]);
   const link = routerLink();
   const slack = slackApi(pairing.userToken, deps.slackBase, deps.sleep);
   let serving = false;
   const live = markSource({ ...trigger, slack, router: { write: link.write, readThread: mcpThreads(deps.slackMcp, pairing.user), visibleReplies: () => serving && link.visibleReplies() }, paired: { team: pairing.team, user: pairing.user, botId } });
+  const leaveStale = () => {
+    if (!stale.signal.aborted) {
+      log("shared Slack app: this hub was paired again, so the old connection takes no more marks and leaves them to the new pairing");
+      stale.abort();
+      deps.repaired?.();
+    }
+    return new StalePairing();
+  };
   const claimWhilePaired = (claim: () => Promise<boolean>) => async () => {
-    if (!(await changed())) return claim();
-    log("shared Slack app: this hub was paired again, so the old connection claims no more marks");
-    return false;
+    if (await changed()) throw leaveStale();
+    const granted = await claim();
+    if (granted && (await changed())) throw leaveStale();
+    return granted;
   };
   const admit = async (event: Record<string, unknown>, _signal: AbortSignal, claim: () => Promise<boolean>, eventId: string) => {
     const admitted = await live.admit(event, claimWhilePaired(claim), eventId);
@@ -130,14 +150,24 @@ export async function sharedLink(deps: SharedLinkDeps, retrying = false): Promis
   const renew = async (credential: string) => {
     if (!isCredentialFor(credential, pairing.team, pairing.user, pairing.signingKey)) return false;
     await deps.secrets.write(renewalSecret, `${JSON.stringify({ credential }, null, 2)}\n`);
+    renewal = await readRenewal(deps.secrets);
     log("shared Slack app: saved the router's renewed credential");
     return true;
   };
-  const replies = deps.stop.aborted
+  let toldUnreachable = false;
+  const regrant = async () => {
+    const again = await liveGrant(pairing, deps.slackBase, deps.sleep, stop);
+    if ("ok" in again) return (toldUnreachable = false), "ok" as const;
+    if ("refused" in again) return log(`shared Slack app: the shared Slack app passes no marks to this hub, because ${again.refused}: ${pairHere}`), "refused" as const;
+    if (!toldUnreachable && !stop.aborted) log(`shared Slack app: ${unreachableSlack}`);
+    toldUnreachable = true;
+    return "retry" as const;
+  };
+  const replies = stop.aborted
     ? undefined
     : await serveReplies({ home: deps.home, stateDir: deps.stateDir, statePath: trigger.statePath, paired: { team: pairing.team, user: pairing.user }, stillPaired: async () => !(await changed()), link, now: trigger.now, log }).catch((error: Error) => void log(`shared Slack app: T3 threads cannot reply in Slack: ${error.message}`));
   serving = replies !== undefined;
-  const done = followRouter({ pairing, admit, link, renew, log, now: trigger.now, every: deps.every, sleep: deps.sleep ?? Bun.sleep, stop: deps.stop })
+  const done = followRouter({ pairing, admit, link, renew, grant: regrant, log, now: trigger.now, every: deps.every, sleep: deps.sleep ?? Bun.sleep, stop })
     .then(() => {})
     .catch(() => log("shared Slack app: the connection to the router stopped on an unexpected error"))
     .finally(() => replies?.stop());
@@ -151,3 +181,5 @@ export async function sharedLink(deps: SharedLinkDeps, retrying = false): Promis
     done,
   };
 }
+
+const unreachableSlack = "the shared Slack app passes no marks to this hub yet, because Hedge could not reach Slack to check the pairing's token: it tries again every minute";
