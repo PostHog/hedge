@@ -75,12 +75,22 @@ describe("the local approvals ledger", () => {
     expect(ledgerLines(home)).toEqual([row]);
   });
 
-  test("approves a 64-character commit and an allowed block from the terminal", async () => {
+  test("approves a 64-character commit, and writes no terminal approval of a blocked commit", async () => {
     const home = temp.make("home-");
     const long = await appendApproval(home, input({ commitSha: longSha }), 0, local());
-    const blocked = await appendApproval(home, input({ commitSha: otherSha, verdict: "block", approvedBy: "tty-allow-blocked", threadId: undefined, messageId: undefined }), 0, local());
     expect(await lookupApproval(home, repoKey, longSha, local())).toEqual(long);
-    expect(await lookupApproval(home, repoKey, otherSha, local())).toEqual(blocked);
+    const terminal = { ...input({ commitSha: otherSha, verdict: "block" }), approvedBy: "tty-allow-blocked" as const, threadId: undefined, messageId: undefined };
+    await expect(appendApproval(home, terminal as unknown as ApprovalInput, 0, local())).rejects.toThrow("not a valid approval");
+    expect(ledgerLines(home)).toEqual([long]);
+  });
+
+  test("reads an older terminal approval of a blocked commit, which approves nothing and clears an earlier approval of that commit", async () => {
+    const home = temp.make("home-");
+    const card = approveRow({ commitSha: otherSha });
+    const terminal = approveRow({ commitSha: otherSha, verdict: "block", approvedBy: "tty-allow-blocked", threadId: undefined, messageId: undefined });
+    writeLedger(home, [approveRow(), card, terminal]);
+    expect(await lookupApproval(home, repoKey, otherSha, local())).toBeUndefined();
+    expect(await listApprovals(home, local())).toEqual([approveRow()]);
   });
 
   test("a revoke raises the epoch and drops every earlier approval of that source only", async () => {

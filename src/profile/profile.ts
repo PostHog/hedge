@@ -322,14 +322,18 @@ export function checkMachine(file: Record<string, unknown>, path: string): Machi
   if (file.coder !== undefined && file.coder !== true) fail("coder must be true or left out");
   if (file.profileDir !== undefined && typeof file.profileDir !== "string") fail("profileDir must be a path");
   const source = file.profileSource;
-  if (source !== undefined && !(isRecord(source) && typeof source.repoKey === "string" && source.repoKey !== "" && typeof source.branch === "string" && source.branch !== "")) fail("profileSource needs the repoKey and branch of your profile");
+  const named = (value: unknown): value is string => typeof value === "string" && value !== "";
+  if (source !== undefined && !(isRecord(source) && (named(source.destination) || named(source.repoKey)) && named(source.branch))) fail("profileSource needs the fetch address and branch of your profile");
   if (file.devboxes !== undefined && !(Array.isArray(file.devboxes) && file.devboxes.every((host) => typeof host === "string"))) fail("devboxes must list SSH hosts");
   if (file.t3Environments !== undefined && !(isRecord(file.t3Environments) && Object.values(file.t3Environments).every((id) => typeof id === "string"))) fail("t3Environments must map SSH hosts to T3 environment ids");
   const setup = file.setup;
   if (setup !== undefined && (!isRecord(setup) || !Array.isArray(setup.done) || !setup.done.every((step) => typeof step === "string") || (setup.draft !== undefined && !isRecord(setup.draft)))) {
     fail("setup needs a done list and an optional draft object");
   }
-  return file as MachineFile;
+  if (!isRecord(source) || named(source.destination)) return file as MachineFile;
+  const { profileSource: _older, ...rest } = file;
+  const exact = named(source.repoKey) && (source.repoKey.startsWith("github:") || source.repoKey.startsWith("/"));
+  return (exact ? { ...rest, profileSource: { destination: source.repoKey, branch: source.branch } } : rest) as MachineFile;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

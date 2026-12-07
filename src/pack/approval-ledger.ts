@@ -36,7 +36,7 @@ export type ApprovalRow = {
 };
 export type RevokeRow = { type: "revoke"; repoKey: string; epoch: number; revokedAt: string; reason?: string };
 export type LedgerRow = ApprovalRow | RevokeRow;
-export type ApprovalInput = Omit<ApprovalRow, "type" | "epoch" | "approvedAt">;
+export type ApprovalInput = Omit<ApprovalRow, "type" | "epoch" | "approvedAt" | "approvedBy"> & { approvedBy: "t3-card" };
 
 export type SourceApprovals = { epoch: number; approvals: Map<string, ApprovalRow> };
 export type FoldedApprovals = Map<string, SourceApprovals>;
@@ -119,7 +119,8 @@ export function foldApprovalLedger(rows: LedgerRow[], where = (index: number) =>
     if (row.type === "revoke") {
       source.epoch = row.epoch;
       source.approvals.clear();
-    } else source.approvals.set(row.commitSha, row);
+    } else if (row.verdict === "block") source.approvals.delete(row.commitSha);
+    else source.approvals.set(row.commitSha, row);
   });
   return folded;
 }
@@ -191,7 +192,7 @@ function approvalRow(input: ApprovalInput, epoch: number, approvedAt: string): A
     type: "approve" as const, repoKey, commitSha: String(commitSha).toLowerCase(), auditDigest, capability, verdict, epoch, approvedAt, approvedBy,
     ...(threadId === undefined ? {} : { threadId }), ...(messageId === undefined ? {} : { messageId }),
   };
-  if (!isApprovalRow(row)) throw new Error(`This is not a valid approval for ${String(repoKey)}: check its commit, verdict, capability, digest, approver, and card.`);
+  if (!isApprovalRow(row) || row.verdict === "block") throw new Error(`This is not a valid approval for ${String(repoKey)}: check its commit, verdict, capability, digest, approver, and card.`);
   return row;
 }
 

@@ -80,7 +80,7 @@ const usage = `Hedge: one setup for T3 Code, agents, and your workflows
                      On the hub, print a served service's credential for a node
   hedge source inspect <owner/repo | name> [--ref <ref>] [--json]
                      Fetch a pack source without running it, check it, and audit it
-  hedge source approve <owner/repo> --ref <sha> --name <name> [--thread <id>] [--allow-blocked]
+  hedge source approve <owner/repo> --ref <sha> --name <name> [--thread <id>]
                      Approve an inspected source after the person answered its question card
   hedge source update <name> [--ref <ref>] [--json]
   hedge source remove <name> [--reason <text>] [--revoke-only]
@@ -444,7 +444,6 @@ async function source(args: string[], options: CliOptions) {
       ...io, plan, packSkills, loadedSources, reload, resolvesWith, profileDir, profile, exempt: exemptSources(profileSource), env: { ...Bun.env, ...options.env, HOME: options.home },
       ...(claudeSecurityRow ? { claudeSecurityRow: { provider: "claude" as const, model: claudeSecurityRow.model, effort: claudeSecurityRow.effort } } : {}),
       ...hubOf(profile),
-      terminal: options.terminal ?? ttyTerminal(), interactive: options.interactive ?? Boolean(process.stdin.isTTY && process.stdout.isTTY),
       now: options.now ?? (() => new Date()), tempRoot: join(tmpdir(), `hedge-sources-${process.getuid?.() ?? "user"}`),
     };
   });

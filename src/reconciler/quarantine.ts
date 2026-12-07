@@ -313,6 +313,7 @@ export function quarantineOf(plan: Plan, owners: Owners | undefined, home: strin
   const jobs = owned(owners?.jobs);
   const runners = owners?.jobRunners;
   const cronJobs = runners ? jobs.filter((id) => !Object.hasOwn(runners, id) || runnersOf(runners[id]).includes("cron")) : undefined;
+  const serviceJobs = runners ? jobs.filter((id) => !Object.hasOwn(runners, id) || runnersOf(runners[id]).includes("service")) : undefined;
   const taskJobs = runners ? jobs.filter((id) => !Object.hasOwn(runners, id) || runnersOf(runners[id]).includes("t3")) : undefined;
   const legacyNames = owners ? new Set(owners.unknown ?? []) : undefined;
   const unknown = gated
@@ -332,6 +333,7 @@ export function quarantineOf(plan: Plan, owners: Owners | undefined, home: strin
       ...(upstreams.length ? { upstreams } : {}),
       jobs,
       ...(cronJobs ? { cronJobs } : {}),
+      ...(serviceJobs ? { serviceJobs } : {}),
       ...(taskJobs ? { taskJobs } : {}),
       scripts: owned(owners?.scripts),
     },

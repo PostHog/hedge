@@ -308,12 +308,13 @@ the hub again.
 | --- | --- | --- |
 | `safe` | The audit found nothing of concern. | Yes, on the question card. |
 | `caution` | The audit found something to read first. | Yes, on the question card. |
-| `block` | The audit found a serious risk. | No card. Only a person at their own terminal can run `hedge source approve ... --allow-blocked`. |
+| `block` | The audit found a serious risk. | Never. Fix the source and pin a commit that passes, or copy the packs you trust into your own profile. |
 | `refused` | The source broke a hard limit. | Never. |
 | `incomplete` | The audit did not finish, such as a timeout, bad output, an image it could not attach, or no isolated auditor. | Never. Inspect again once the cause is fixed. |
 
-`--allow-blocked` is a speed bump for a person, not a wall against an
-agent that has a shell.
+Hedge approves no blocked commit. A prompt at a terminal cannot tell a
+person from an agent that runs one, so a blocked commit has no way past
+the audit. An older approval of a blocked commit no longer counts.
 
 ### Pins, updates, and removal
 

@@ -72,6 +72,7 @@ export function jobsAdapter(options: JobsOptions = {}): Adapter {
         gated: new Set([...plan.dropped.filter((entry) => entry.check && entry.item.startsWith("job ")).map((entry) => entry.item.slice("job ".length)), ...(plan.quarantine?.jobs ?? [])]),
         quarantined: cronHeld.length > 0,
         quarantinedIds: new Set(plan.quarantine?.jobs ?? []),
+        quarantinedServices: new Set(plan.quarantine ? (plan.quarantine.serviceJobs ?? plan.quarantine.jobs) : []),
       };
       const reconcile = async () => {
         const path = [`${home}/.local/bin`, `${home}/.bun/bin`, ...(plan.os === "darwin" ? ["/opt/homebrew/bin"] : []), "/usr/local/bin", "/usr/bin", "/bin"].join(":");
@@ -92,7 +93,7 @@ export function jobsAdapter(options: JobsOptions = {}): Adapter {
   };
 }
 
-type Context = { home: string; dryRun: boolean; run: CommandRunner; result: AdapterResult; outage: boolean; gated: Set<string>; quarantined: boolean; quarantinedIds: ReadonlySet<string> };
+type Context = { home: string; dryRun: boolean; run: CommandRunner; result: AdapterResult; outage: boolean; gated: Set<string>; quarantined: boolean; quarantinedIds: ReadonlySet<string>; quarantinedServices: ReadonlySet<string> };
 type Scripts = Map<string, Write>;
 
 function unreached(result: AdapterResult, runner: JobRunner) {
@@ -288,7 +289,7 @@ async function reconcileLaunchd(jobs: Array<Owned<PackJob>>, scripts: Scripts, {
 const running = ["active", "activating", "reloading"];
 type Systemd = { running: Set<string>; removeMoved(): Promise<void> };
 
-async function reconcileSystemd(jobs: Array<Owned<PackJob>>, scripts: Scripts, { home, dryRun, run, result, outage, gated, quarantinedIds }: Context, moving: Set<string>): Promise<Systemd> {
+async function reconcileSystemd(jobs: Array<Owned<PackJob>>, scripts: Scripts, { home, dryRun, run, result, outage, gated, quarantinedIds, quarantinedServices }: Context, moving: Set<string>): Promise<Systemd> {
   const copyTarget = (id: string) => `${jobsFolder}/${id}.service`;
   const restartTarget = (id: string) => `${jobsFolder}/${id}.restart`;
   const read = (target: string): Promise<string | undefined | null> => readState(home, target).catch(() => null);
@@ -300,6 +301,8 @@ async function reconcileSystemd(jobs: Array<Owned<PackJob>>, scripts: Scripts, {
   const say = (job: { id: string; pack: string } | string, text: string, repair: Finding["repair"]) => result.findings.push(finding(job, text, repair));
   const fail = (job: { id: string; pack: string } | string, text: string) => failed(result, finding(job, text, "apply"));
   const foreign = (job: { id: string; pack: string } | string) => say(job, `Left ${unitTarget(typeof job === "string" ? job : job.id)} alone: Hedge did not write it, or it changed since. Move it away, then run hedge apply.`, "human");
+  const activeState = (id: string) => systemctl("show", "--property=ActiveState", unitName(id));
+  const isRunning = (shown: { stdout: string }) => running.some((state) => shown.stdout.includes(`ActiveState=${state}`));
   const unreachable = (output: { code: number; stderr?: string }) => (unreached(result, "service"), failed(result, { id: "jobs:systemd", pack: "engine", say: `Could not reach systemd's user manager (${reason(output)}), so services were not changed. Log in to this machine in a normal session, then run hedge apply.`, repair: "human" }), done);
   const linked = Boolean(await linkOnPath(home, jobsFolder));
   const copies = linked ? [] : (await readdir(inside(home, jobsFolder)).catch(() => [] as string[])).filter((name) => name.endsWith(".service")).map((name) => name.slice(0, -".service".length));
@@ -307,6 +310,10 @@ async function reconcileSystemd(jobs: Array<Owned<PackJob>>, scripts: Scripts, {
   for (const id of quarantinedIds) {
     if (!jobId.test(id) || gone.includes(id) || jobs.some((job) => job.id === id)) continue;
     if ((await read(unitTarget(id))) !== undefined) gone.push(id);
+    else if (quarantinedServices.has(id)) {
+      const shown = await activeState(id);
+      if (shown.code !== 0 || isRunning(shown)) gone.push(id);
+    }
   }
   if (jobs.length && !systemdSafe(home)) return result.findings.push({ id: "jobs:systemd", pack: "engine", say: `Left services alone: systemd cannot run scripts from ${JSON.stringify(home)}, which holds a line break.`, repair: "human" }), done;
   const plans: Array<{ job: Owned<PackJob>; script: Write; content: string; current?: string; copy?: string; reload: boolean; restart: boolean; enable: boolean; pending: boolean; marked?: string }> = [];
@@ -373,9 +380,8 @@ async function reconcileSystemd(jobs: Array<Owned<PackJob>>, scripts: Scripts, {
     return removed;
   };
   const stopLoaded = async (id: string) => {
-    const shown = await systemctl("show", "--property=ActiveState", unitName(id));
-    if (shown.code !== 0) return shown;
-    return running.some((state) => shown.stdout.includes(`ActiveState=${state}`)) ? systemctl("stop", unitName(id)) : shown;
+    const shown = await activeState(id);
+    return shown.code === 0 && isRunning(shown) ? systemctl("stop", unitName(id)) : shown;
   };
   const reloadNow = async () => {
     const reloaded = await systemctl("daemon-reload");

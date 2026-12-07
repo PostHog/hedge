@@ -1045,6 +1045,41 @@ WantedBy=default.target
     expect(JSON.parse(readFileSync(join(t3OnlyHome, ".local/state/hedge/source-owners.json"), "utf8")).jobs["daily-t3"]).toBeUndefined();
   });
 
+  test("stops a quarantined systemd service that stays loaded after its unit file and saved copy are gone, and keeps ownership while it cannot", async () => {
+    const home = temp.make("home-");
+    const origin = { trustClass: "third-party" as const, repoKey: "github:example/tools", commitSha: "a".repeat(40) };
+    const calls: string[] = [];
+    let stops = { code: 1, stdout: "", stderr: "Access denied\n" };
+    const sys = jobsAdapter({
+      run: async (command) => {
+        calls.push(command.join(" "));
+        if (command[0] === "crontab") return { code: 1, stdout: "", stderr: "no crontab for user\n" };
+        if (command[0] === "systemctl" && command[2] === "show") return { code: 0, stdout: "ActiveState=active\nUnitFileState=enabled\nNeedDaemonReload=no\n" };
+        if (command[0] === "systemctl" && command[2] === "stop") return stops;
+        return { code: 0, stdout: "" };
+      },
+      engineRoot: engine,
+      t3: async () => ({ list: async () => [], upsert: async () => {}, setEnabled: async () => {} }),
+    });
+    const installed: Plan = {
+      ...plan("linux", []),
+      packs: [{ name: "base", source: "engine", ref: "main", available: true }, { name: "tools", source: "tools", ref: origin.commitSha, available: true, origin }],
+      jobs: [{ id: "worker", command: ["hedge", "worker"], schedule: { every: "always" }, pack: "tools" }],
+    };
+    expect((await apply(installed, { home, adapters: [sys] })).ok).toBe(true);
+    rmSync(join(home, ".config/systemd/user/hedge-worker.service"));
+    rmSync(join(home, ".local/state/hedge/jobs/worker.service"));
+    const owner = () => JSON.parse(readFileSync(join(home, ".local/state/hedge/source-owners.json"), "utf8")).jobs.worker;
+    const held: Plan = { ...plan("linux", []), gated: [{ source: "tools", repoKey: origin.repoKey, reason: "revoked" }] };
+    const refused = await apply(held, { home, adapters: [sys] });
+    expect(calls).toContain("systemctl --user stop hedge-worker.service");
+    expect(refused.ok).toBe(false);
+    expect(owner()).toBe("tools");
+    stops = { code: 0, stdout: "", stderr: "" };
+    expect((await apply(held, { home, adapters: [sys] })).ok).toBe(true);
+    expect(owner()).toBeUndefined();
+  });
+
   test("stops and fails closed on an edited quarantined systemd unit, retains runner history across T3-to-cron migration while T3 is down, and holds ownership when account home lookup fails", async () => {
     const home = temp.make("home-");
     const origin = { trustClass: "third-party" as const, repoKey: "github:example/tools", commitSha: "a".repeat(40) };

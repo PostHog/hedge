@@ -4,8 +4,8 @@ import { dirname, join } from "node:path";
 import { git, isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
 import { serveSource } from "../testing/served-source.ts";
 import { appendApproval, appendRevoke, approvalLedgerPath, hubMirrorPath, type ApprovalInput, type LedgerOptions } from "./approval-ledger.ts";
-import { gatedSource, trustClassOf, vouchFor, type ExemptSources, type SourceGate } from "./source-gate.ts";
-import { normalizeRepoKey } from "./source-policy.ts";
+import { gatedSource, pinnedTeamBranch, trustClassOf, vouchFor, type ExemptSources, type SourceGate } from "./source-gate.ts";
+import { fetchDestination, normalizeRepoKey } from "./source-policy.ts";
 import { verifiedSourceDir } from "./source-stage.ts";
 import { sourceCache } from "./sources.ts";
 import type { AvailableSource, FetchedSource, SourceRef } from "./types.ts";
@@ -19,7 +19,7 @@ const defaultSha = "f".repeat(40);
 const exempt: ExemptSources = {
   defaults: [{ name: "skills", repo: "example/skills", ref: defaultSha }],
   teams: [{ name: "team", repo: "Example/Team", ref: "main" }],
-  profile: { repoKey: "github:me/profile", branch: "main" },
+  profile: { destination: "github:me/profile", branch: "main" },
 };
 const toolsPack = { "packs/tools/pack.json": JSON.stringify({ schema: 1, name: "tools", summary: "Tools for the team." }), "packs/tools/skills/jot/SKILL.md": "---\nname: jot\ndescription: Jot a note.\n---\nJot it.\n" };
 
@@ -69,9 +69,19 @@ describe("trust classes", () => {
   });
 
   test("a folder on this machine is the profile only under the exact path the profile was set up from", () => {
-    const local: ExemptSources = { ...exempt, profile: { repoKey: "/srv/git/mine", branch: "main" } };
+    const local: ExemptSources = { ...exempt, profile: { destination: "/srv/git/mine", branch: "main" } };
     expect(trustClassOf({ name: "mine", repo: "/srv/git/mine", ref: "main" }, local)).toBe("profile");
     expect(trustClassOf({ name: "mine", repo: "/srv/git/mine.git", ref: "main" }, local)).toBe("third-party");
+  });
+
+  test("a repository on another host is the profile or a team only at the exact address Git fetches", () => {
+    const hosted: ExemptSources = { ...exempt, teams: [{ name: "team", repo: "https://git.example/team/t", ref: "main" }], profile: { destination: "https://git.example/team/p", branch: "main" } };
+    expect(trustClassOf({ name: "mine", repo: "https://git.example/team/p", ref: "main" }, hosted)).toBe("profile");
+    expect(trustClassOf({ name: "mine", repo: "https://GIT.example/team/p", ref: "main" }, hosted)).toBe("profile");
+    expect(trustClassOf({ name: "mine", repo: "https://git.example/team/p.git", ref: "main" }, hosted)).toBe("third-party");
+    expect(trustClassOf({ name: "team", repo: "https://git.example/team/t", ref: "main" }, hosted)).toBe("team");
+    expect(trustClassOf({ name: "team", repo: "https://git.example/team/t.git", ref: "main" }, hosted)).toBe("third-party");
+    expect(pinnedTeamBranch({ name: "team", repo: "https://git.example/team/t.git", ref: "a".repeat(40) }, hosted)).toBeUndefined();
   });
 });
 
@@ -181,7 +191,7 @@ describe("an exempt source", () => {
     const { repo, commit } = await profileRepo();
     const home = temp.make("home-");
     const cache = sourceCache(home);
-    const gate: SourceGate = { home, fetch: true, exempt: { ...exempt, profile: { repoKey: normalizeRepoKey(repo), branch: "main" } } };
+    const gate: SourceGate = { home, fetch: true, exempt: { ...exempt, profile: { destination: fetchDestination(repo), branch: "main" } } };
     const ref = { name: "mine", repo, ref: "main" };
     const source = loaded(await gatedSource(ref, cache, gate));
     expect(source.ref).toEqual(ref);
