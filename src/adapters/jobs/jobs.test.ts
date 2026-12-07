@@ -551,6 +551,14 @@ describe("T3 scheduled tasks", () => {
     const report = await check(plan("linux", [loop]), { home, adapters: [adapter] });
     expect(report.findings).toContainEqual({ id: "task:quality-loop", pack: "base", say: "The quality-loop task waits for T3 Code to run. The next hedge apply after T3 Code starts adds it.", repair: "apply" });
   });
+
+  test("says a task of a held pack may linger when no T3 server answers", async () => {
+    const home = temp.make("home-");
+    const adapter = jobsAdapter({ run: async () => ({ code: 0, stdout: "" }), engineRoot: engine, t3: async () => undefined });
+    const held = { ...plan("linux", []), quarantine: { packs: ["base"], dirs: [], jobs: ["quality-loop"], scripts: [] } };
+    expect((await adapter.apply(held, { home, dryRun: false, adopt: [] })).lingering).toBe(true);
+    expect((await adapter.apply(plan("linux", []), { home, dryRun: false, adopt: [] })).lingering).toBeUndefined();
+  });
 });
 
 describe("service jobs", () => {

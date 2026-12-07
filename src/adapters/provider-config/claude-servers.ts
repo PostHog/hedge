@@ -10,7 +10,7 @@ export const serversTarget = ".config/hedge/claude-servers.json";
 /** value is what the pack asked for; stored is what Claude Code wrote for it, which can differ in shape. */
 type Owned = { name: string; value: unknown; stored: unknown; pack: string };
 type Wanted = { name: string; value: unknown; pack: string };
-type Result = { actions: Action[]; findings: Finding[]; failed?: true };
+type Result = { actions: Action[]; findings: Finding[]; failed?: true; lingering?: true };
 
 export const isMcpServer = (path: string[]) => path[0] === "mcpServers";
 
@@ -74,7 +74,10 @@ export async function reconcileServers(plan: Plan, home: string, options: { dryR
   const blocked = new Set<string>();
   for (const name of remove) {
     const removed = await claude(["remove", name]);
-    if (removed.code === 127) return waiting(result, wanted);
+    if (removed.code === 127) {
+      if (remove.some((left) => options.released?.(previous.find((item) => item.name === left)?.pack))) result.lingering = true;
+      return waiting(result, wanted);
+    }
     if (removed.code === 0) continue;
     blocked.add(name);
     const old = previous.find((item) => item.name === name);

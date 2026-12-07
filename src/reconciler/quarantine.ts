@@ -43,8 +43,7 @@ export function nextOwners(plan: Plan, previous: Owners | undefined, kept: strin
   const out = outOfReach(plan);
   for (const [name, owner] of Object.entries(previous?.packs ?? {})) if (out.has(name) || kept.includes(name)) packs[name] = owner;
   for (const pack of plan.packs) if (pack.available && pack.origin) packs[pack.name] = { source: pack.source, ...pack.origin };
-  const carried = (record: Record<string, string> | undefined, current: Array<readonly [string, string]>) =>
-    Object.fromEntries([...Object.entries(record ?? {}).filter(([, pack]) => Object.hasOwn(packs, pack) && !plan.packs.some((item) => item.available && item.name === pack)), ...current.filter(([, pack]) => Object.hasOwn(packs, pack))]);
+  const carried = (record: Record<string, string> | undefined, current: Array<readonly [string, string]>) => Object.fromEntries([...Object.entries(record ?? {}), ...current].filter(([, pack]) => Object.hasOwn(packs, pack)));
   const jobs = carried(previous?.jobs, plan.jobs.map((job) => [job.id, job.pack] as const));
   const scripts = carried(previous?.scripts, (plan.t3ProjectScripts ?? []).map((script) => [t3ScriptId(script.pack, script.id), script.pack] as const));
   return { version: 1, packs, jobs, scripts };
@@ -60,8 +59,8 @@ export type Quarantined = { quarantine?: Quarantine; unknown: string[] };
 export function quarantineOf(plan: Plan, owners: Owners | undefined, home: string): Quarantined {
   const gated = plan.gated ?? [];
   const cache = sourceCache(home);
-  const available = new Set(plan.packs.filter((pack) => pack.available).map((pack) => pack.name));
-  const departed = Object.entries(owners?.packs ?? {}).filter(([name, owner]) => owner.trustClass === "third-party" && !available.has(name) && !gated.some((source) => owner.source === source.source || owner.repoKey === source.repoKey));
+  const present = new Set([...plan.packs.filter((pack) => pack.available).map((pack) => pack.name), ...outOfReach(plan)]);
+  const departed = Object.entries(owners?.packs ?? {}).filter(([name, owner]) => owner.trustClass === "third-party" && !present.has(name) && !gated.some((source) => owner.source === source.source || owner.repoKey === source.repoKey));
   if (!gated.length && !departed.length) return { unknown: [] };
   const dirs = [
     ...gated.flatMap((source) => [join(cache, source.source), join(cache, ".verified", repoHash(source.repoKey))]),

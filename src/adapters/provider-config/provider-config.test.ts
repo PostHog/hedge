@@ -803,6 +803,21 @@ describe("Claude MCP servers", () => {
     expect(read(home, claudeJson).mcpServers.metabase).toEqual(metabase);
   });
 
+  test("remove a server of a held pack, and while Claude Code is missing say that it may linger, so Hedge keeps its owner", async () => {
+    const home = temp.make("home-");
+    await apply(plan([server]), { home, adapters: claudeMcp().adapters });
+    const held = { ...plan(), quarantine: { packs: ["posthog"], dirs: [], jobs: [], scripts: [] } };
+    const context = { home, dryRun: false, adopt: [] };
+
+    const waiting = await providerConfigAdapter({ run: claudeMcp({ missing: true }).run }).apply(held, context);
+    expect(waiting.lingering).toBe(true);
+    expect(read(home, claudeJson).mcpServers.metabase).toEqual(metabase);
+
+    const removed = await providerConfigAdapter({ run: claudeMcp().run }).apply(held, context);
+    expect(removed.lingering).toBeUndefined();
+    expect(read(home, claudeJson).mcpServers.metabase).toBeUndefined();
+  });
+
   test("while a source is out, remove a server whose check fails", async () => {
     const home = temp.make("home-");
     const cli = claudeMcp();

@@ -47,6 +47,7 @@ export function providerConfigAdapter(options: { run?: CommandRunner } = {}): Ad
           result.actions.push(...servers.actions);
           result.findings.push(...servers.findings);
           if (servers.failed) result.failed = true;
+          if (servers.lingering) result.lingering = true;
         } catch (error) {
           throw written.length ? new Error(`${(error as Error)?.message ?? error}${todoLines(written)}`) : error;
         }

@@ -331,16 +331,22 @@ export async function knownApproval(home: string, repoKey: string, commitSha: st
   return { row: mirrored === undefined ? undefined : pick(foldText(mirrored)), mirror: true };
 }
 
+function newerOf(host: string, mirrored: string | undefined, ledger: string): string {
+  if (mirrored === undefined || ledger.startsWith(mirrored)) return ledger;
+  if (mirrored.startsWith(ledger)) return mirrored;
+  throw new HubLedgerError(`The hub ${host} answered with an approvals ledger that does not continue the copy this machine keeps at ${hubMirrorPath(host)}, so Hedge trusts neither. Check the ledger on the hub, then remove that copy.`);
+}
+
 async function publishMirror(home: string, host: string, ledger: string, options: LedgerOptions): Promise<string> {
   await makeStateFolder(home);
   await checkParents(home, hubMirrorPath(host));
   const held = await waitLock(join(home, `${hubMirrorPath(host)}.lock`), options.sleep ?? Bun.sleep, options.lockWaitMs ?? 10_000, constants.O_NOFOLLOW);
-  if (!held) return ledger;
+  if (!held) return newerOf(host, await readLedgerFile(home, hubMirrorPath(host)), ledger);
   try {
     const mirrored = await readLedgerFile(home, hubMirrorPath(host));
-    if (mirrored !== undefined && mirrored.length > ledger.length && mirrored.startsWith(ledger)) return mirrored;
-    await writePrivateFile(join(home, hubMirrorPath(host)), ledger);
-    return ledger;
+    const newest = newerOf(host, mirrored, ledger);
+    if (newest !== mirrored) await writePrivateFile(join(home, hubMirrorPath(host)), newest);
+    return newest;
   } finally {
     held.release();
   }

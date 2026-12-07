@@ -14,7 +14,7 @@ import { wholeRoutes } from "../adapters/provider-config/proxy-route.ts";
 import { withLegacyNames } from "../legacy.ts";
 
 export type AdapterContext = { home: string; dryRun: boolean; adopt: string[]; adoptFrom?: string[] };
-export type AdapterResult = { actions: Action[]; findings: Finding[]; blocked?: boolean; failed?: boolean };
+export type AdapterResult = { actions: Action[]; findings: Finding[]; blocked?: boolean; failed?: boolean; lingering?: boolean };
 export type Adapter = {
   name: "files" | "config" | "jobs" | "identity" | "t3" | "fleet";
   /** The targets that --adopt may name for this adapter. */
@@ -111,6 +111,7 @@ async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: 
     report.ok = false;
     report.findings.push(...quarantined.unknown.map((source) => ({ id: `source:unrecorded:${source}`, pack: "engine", say: `Hedge holds ${source}, but this machine has no record of the packs it set up, so their provider settings, MCP servers, jobs, and T3 Code scripts may still be active. Remove what ${source} added by hand, or run hedge apply once every source can be fetched and every setting is answered.`, todo: true as const })));
   };
+  let lingering = false;
   const prune = async () => {
     if (!plan.quarantine) return;
     unrecorded();
@@ -121,11 +122,12 @@ async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: 
       report.actions.push(...result.actions);
       report.findings.push(...result.findings);
       if (result.failed || result.blocked) failed.push(adapter.name);
+      if (result.lingering) lingering = true;
     }
     if (failed.length) {
       report.ok = false;
       report.findings.push({ id: "source:quarantine", pack: "engine", say: `Hedge could not turn off all that held sources set up: the ${failed.join(", ")} part failed. Their packs ${plan.quarantine.packs.join(", ") || "(none recorded)"} may still be active there. Run hedge apply again.`, todo: true });
-    } else if (!context.dryRun && owners) await saveOwners(options.home, releasedOwners(owners, plan.quarantine.packs), owners);
+    } else if (!context.dryRun && owners && !lingering) await saveOwners(options.home, releasedOwners(owners, plan.quarantine.packs), owners);
   };
   const adoptable = new Set(adapters.flatMap((adapter) => adapter.targets(plan)));
   const unknown = context.adopt.filter((target) => !adoptable.has(target));
@@ -165,6 +167,7 @@ async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: 
       report.actions.push(...result.actions);
       report.findings.push(...result.findings);
       if (result.failed || result.blocked) report.ok = false;
+      if (result.lingering) lingering = true;
     }
     await runChecks(plan.checks.filter((check) => check.todo && !gates.includes(check)));
     return { report, checks };
@@ -180,6 +183,7 @@ async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: 
     report.actions.push(...result.actions);
     report.findings.push(...result.findings);
     if (result.failed) report.ok = false;
+    if (result.lingering) lingering = true;
     if (!result.blocked) continue;
     report.ok = false;
     if (!context.dryRun) return await prune(), { report, checks: [] };
@@ -256,7 +260,7 @@ async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: 
   await undo(items.filter((item) => item.cause !== "pack"));
   if (plan.quarantine && unreachable(plan).length) unrecorded();
   const done = await configure();
-  if (!context.dryRun && !quarantined.unknown.length) await saveOwners(options.home, nextOwners(given, owners, report.ok ? [] : (plan.quarantine?.packs ?? [])), owners);
+  if (!context.dryRun && !quarantined.unknown.length) await saveOwners(options.home, nextOwners(given, owners, report.ok && !lingering ? [] : (plan.quarantine?.packs ?? [])), owners);
   return done;
 }
 

@@ -71,6 +71,7 @@ async function reconcileSettingsFile(plan: Plan, home: string, old: Field[], opt
     const merged = reconcileKeys(effectiveView(current, old, effective), old, fields, { adopt, outage: options.outage, ...(options.released ? { released: options.released } : {}), matches: holds });
     keptFinding(settingsTarget, merged, result);
     const refused = await throughServer(options.rpc, merged, effective, options.dryRun, result);
+    if (refused.some((field) => merged.disabled.includes(field))) result.failed = true;
     return {
       record: merged.record.flatMap((field) => {
         if (!refused.includes(field)) return [field];

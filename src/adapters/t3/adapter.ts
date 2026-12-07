@@ -40,11 +40,17 @@ export function t3Adapter(options: T3Options = {}): T3Adapter {
       const reconcile = async () => {
         const settings = { adopt, dryRun, outage: sourceOutage(plan), released: quarantinedPack(plan) };
         const pruning = Boolean(plan.quarantine?.pruneOnly);
+        const unreached = () => {
+          if (plan.quarantine?.scripts.length) result.lingering = true;
+        };
         const seeded = !(await server.answering(home));
         if (seeded) merge(result, await reconcileSettings(plan, home, settings));
         if (pruning) {
-          if (!seeded && !(await server.answering(home))) merge(result, await reconcileSettings(plan, home, settings));
-          else if (!seeded) {
+          if (seeded) unreached();
+          else if (!(await server.answering(home))) {
+            merge(result, await reconcileSettings(plan, home, settings));
+            unreached();
+          } else {
             await server.session(home, async (rpc) => {
               merge(result, await reconcileSettings(plan, home, { ...settings, rpc }));
               await reconcileScripts(rpc, plan, home, dryRun, result);
@@ -62,6 +68,7 @@ export function t3Adapter(options: T3Options = {}): T3Adapter {
           const waiting = [...new Set(taskProjects(plan).map((item) => item.path))];
           if (waiting.length) result.findings.push(finding("projects", `T3 Code is not running, so ${waiting.join(", ")} ${waiting.length === 1 ? "waits to be added as a project" : "wait to be added as projects"}. The next hedge apply after T3 Code starts adds ${waiting.length === 1 ? "it" : "them"}.`, "apply"));
           result.findings.push(...waitingScripts(plan));
+          unreached();
           return result;
         }
         try {
@@ -74,6 +81,7 @@ export function t3Adapter(options: T3Options = {}): T3Adapter {
           live = { home, plan };
         } catch (error) {
           result.findings.push(finding("server", `T3 Code did not answer (${(error as Error).message}). Run hedge apply again.`, "apply"));
+          unreached();
         }
         return result;
       };

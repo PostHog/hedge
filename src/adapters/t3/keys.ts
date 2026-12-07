@@ -1,6 +1,6 @@
 import { get, isDocument, remove, same, samePath, set, type Document, type Field } from "../provider-config/fields.ts";
 
-export type Reconciled = { document: Document; record: Field[]; applied: Field[]; kept: string[]; changed: string[]; removed: string[] };
+export type Reconciled = { document: Document; record: Field[]; applied: Field[]; disabled: Field[]; kept: string[]; changed: string[]; removed: string[] };
 
 export const isProviderInstance = (path: string[]) => path.length === 2 && path[0] === "providerInstances";
 
@@ -9,7 +9,7 @@ const name = (field: Field) => field.path.join(".");
 export function reconcileKeys(current: Document, previous: Field[], wanted: Field[], options: { adopt: boolean; outage: boolean; released?: (pack: string | undefined) => boolean; matches?: (actual: unknown, wanted: unknown) => boolean }): Reconciled {
   const matchesOf = (field: Field) => (isProviderInstance(field.path) ? same : (options.matches ?? same));
   const document = structuredClone(current);
-  const result: Reconciled = { document, record: [], applied: [], kept: [], changed: [], removed: [] };
+  const result: Reconciled = { document, record: [], applied: [], disabled: [], kept: [], changed: [], removed: [] };
   for (const field of wanted) {
     const matches = matchesOf(field);
     const value = get(document, field.path);
@@ -32,11 +32,16 @@ export function reconcileKeys(current: Document, previous: Field[], wanted: Fiel
       const value = get(document, field.path);
       if (value === undefined) continue;
       if (isProviderInstance(field.path) && isDocument(value)) {
-        if (value.enabled === false) continue;
-        const disabled = { ...value, enabled: false };
-        set(document, field.path, disabled);
+        if (value.enabled === false) {
+          if (same(value, field.value)) result.record.push(field);
+          continue;
+        }
+        const disabled = { ...field, value: { ...value, enabled: false } };
+        set(document, field.path, disabled.value);
         result.changed.push(name(field));
-        result.applied.push({ ...field, value: disabled });
+        result.applied.push(disabled);
+        result.disabled.push(disabled);
+        result.record.push(disabled);
         continue;
       }
       remove(document, field.path);
@@ -44,7 +49,8 @@ export function reconcileKeys(current: Document, previous: Field[], wanted: Fiel
       continue;
     }
     if (field.path[0] === "providerInstances") {
-      if (options.outage && isProviderInstance(field.path)) result.record.push(field);
+      const turnedOff = isDocument(field.value) && field.value.enabled === false && same(get(document, field.path), field.value);
+      if (isProviderInstance(field.path) && (options.outage || turnedOff)) result.record.push(field);
       continue;
     }
     const matches = matchesOf(field);

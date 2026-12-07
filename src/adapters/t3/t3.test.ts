@@ -629,6 +629,35 @@ describe("T3 provider instances", () => {
     expect(await apply(plan("linux", [agy, muse]), { home, adapters: [adapter] })).toMatchObject({ ok: true, actions: [], findings: [] });
   });
 
+  test("turns off an instance of a held pack, retries while T3 refuses that, and turns it on again once the pack is back", async () => {
+    const home = temp.make("home-");
+    const { server, adapter } = setup();
+    const on = instance(home, "antigravity", "agy");
+    await apply(plan("linux", [agy]), { home, adapters: [adapter] });
+    const held = { ...plan("linux", []), quarantine: { packs: ["agents"], dirs: [], jobs: [], scripts: [] } };
+
+    server.state.refuseInstances = ["antigravity"];
+    expect((await apply(held, { home, adapters: [adapter] })).ok).toBe(false);
+    expect(instancesOf(server).antigravity).toEqual(on);
+
+    server.state.refuseInstances = [];
+    expect((await apply(held, { home, adapters: [adapter] })).ok).toBe(true);
+    expect(instancesOf(server).antigravity).toEqual({ ...on, enabled: false });
+    expect(await apply(plan("linux", []), { home, adapters: [adapter] })).toMatchObject({ ok: true, actions: [], findings: [] });
+    expect(instancesOf(server).antigravity).toEqual({ ...on, enabled: false });
+
+    expect(await apply(plan("linux", [agy]), { home, adapters: [adapter] })).toMatchObject({ ok: true, findings: [] });
+    expect(instancesOf(server).antigravity).toEqual(on);
+
+    const stopped = temp.make("home-");
+    const offline = setup({ up: false }).adapter;
+    const written = () => (JSON.parse(readFileSync(join(stopped, settingsFile), "utf8")) as { providerInstances: Record<string, unknown> }).providerInstances.antigravity;
+    for (const step of [plan("linux", [agy]), held, plan("linux", [])]) await apply(step, { home: stopped, adapters: [offline] });
+    expect(written()).toEqual({ ...instance(stopped, "antigravity", "agy"), enabled: false });
+    expect(await apply(plan("linux", [agy]), { home: stopped, adapters: [offline] })).toMatchObject({ ok: true, findings: [] });
+    expect(written()).toEqual(instance(stopped, "antigravity", "agy"));
+  });
+
   test("fails the apply when T3 refuses an instance, reports the one it took, and still owns that one on the next apply", async () => {
     const home = temp.make("home-");
     const { server, adapter } = setup({ refuseInstances: ["muse"] });
@@ -946,6 +975,15 @@ describe("T3 project scripts", () => {
     const { commands, adapter } = setup({ settings: { projectSettingsFolded: true, projectSettingsOverrides: {} } });
     await apply(withScripts([{ ...prepare, projects: ["~/app", "~/real-app"] }]), { home, adapters: [adapter] });
     expect(commands.calls.filter((line) => line.startsWith("t3 project add"))).toEqual([`t3 project add ${home}/real-app`]);
+  });
+
+  test("says a script of a held pack may linger while T3 Code is not running, in a full apply and in a prune", async () => {
+    const home = temp.make("home-");
+    const quarantine = { packs: ["team"], dirs: [], jobs: [], scripts: ["hedge-team-prepare"] };
+    for (const held of [{ ...withScripts([]), quarantine }, { ...withScripts([]), quarantine: { ...quarantine, pruneOnly: true as const } }]) {
+      expect((await setup({ up: false }).adapter.apply(held, { home, dryRun: false, adopt: [] })).lingering).toBe(true);
+    }
+    expect((await setup({ up: false }).adapter.apply(withScripts([]), { home, dryRun: false, adopt: [] })).lingering).toBeUndefined();
   });
 
   test("waits while T3 Code is not running, and doctor names the missing script without writing", async () => {

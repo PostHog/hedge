@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
 import { serveSource } from "../testing/served-source.ts";
-import { appendApproval, appendRevoke, type ApprovalInput, type LedgerOptions } from "./approval-ledger.ts";
+import { appendApproval, appendRevoke, approvalLedgerPath, hubMirrorPath, type ApprovalInput, type LedgerOptions } from "./approval-ledger.ts";
 import { gatedSource, trustClassOf, vouchFor, type ExemptSources, type SourceGate } from "./source-gate.ts";
 import { normalizeRepoKey } from "./source-policy.ts";
 import { verifiedSourceDir } from "./source-stage.ts";
@@ -67,6 +67,12 @@ describe("trust classes", () => {
   ] as const)("%s", (_, ref, trustClass) => {
     expect(trustClassOf(ref, exempt)).toBe(trustClass);
   });
+
+  test("a folder on this machine is the profile only under the exact path the profile was set up from", () => {
+    const local: ExemptSources = { ...exempt, profile: { repoKey: "/srv/git/mine", branch: "main" } };
+    expect(trustClassOf({ name: "mine", repo: "/srv/git/mine", ref: "main" }, local)).toBe("profile");
+    expect(trustClassOf({ name: "mine", repo: "/srv/git/mine.git", ref: "main" }, local)).toBe("third-party");
+  });
 });
 
 describe("a third-party source", () => {
@@ -80,6 +86,12 @@ describe("a third-party source", () => {
   test("is held when it follows a branch", async () => {
     const { gate, ref, cache } = setup();
     expect(await gatedSource({ ...ref, ref: "main" }, cache, gate)).toMatchObject({ gated: { repoKey }, error: expect.stringContaining("needs a full commit SHA") });
+  });
+
+  test("says why it is held on one line, whatever its ref holds", async () => {
+    const { gate, ref, cache } = setup();
+    const held = await gatedSource({ ...ref, ref: "main\n  private-name" }, cache, gate);
+    expect(held).toEqual({ ref: { ...ref, ref: "main\n  private-name" }, gated: { repoKey }, error: `Hedge holds tools: ${ref.repo} is not one of your default, team, or profile sources, so it needs a full commit SHA, not main private-name. Pin it to a commit, then approve it` });
   });
 
   test("loads from its verified copy once approved, and keeps loading offline", async () => {
@@ -187,5 +199,21 @@ describe("an exempt source", () => {
     expect(await vouch()({ trustClass: "third-party", repoKey, commitSha: sha })).toMatchObject({ ok: false, reason: expect.stringContaining("is missing") });
     loaded(await gatedSource(ref, cache, gate));
     expect(await vouch()({ trustClass: "third-party", repoKey, commitSha: sha })).toEqual({ ok: true, dir: verifiedSourceDir(cache, repoKey, sha) });
+  });
+
+  test("asks the hub, not this machine's copy of its approvals, before it vouches for an undo while it can fetch", async () => {
+    const { home, gate, ref, cache, sha } = setup();
+    const hubHome = temp.make("hub-");
+    await appendApproval(hubHome, approval(sha), 0, ledger);
+    const approved = readFileSync(join(hubHome, approvalLedgerPath), "utf8");
+    await appendRevoke(hubHome, repoKey, ledger);
+    const revoked = readFileSync(join(hubHome, approvalLedgerPath), "utf8");
+    loaded(await gatedSource(ref, cache, { ...gate, hub: { host: "hub.example", run: async () => ({ code: 0, stdout: approved, stderr: "" }) } }));
+    expect(readFileSync(join(home, hubMirrorPath("hub.example")), "utf8")).toBe(approved);
+    const hub = { host: "hub.example", run: async () => ({ code: 0, stdout: revoked, stderr: "" }) };
+    const origin = { trustClass: "third-party" as const, repoKey, commitSha: sha };
+
+    expect(await vouchFor(cache, { ...gate, fetch: false, hub }, [])(origin)).toEqual({ ok: true, dir: verifiedSourceDir(cache, repoKey, sha) });
+    expect(await vouchFor(cache, { ...gate, hub }, [])(origin)).toMatchObject({ ok: false, reason: expect.stringContaining("nobody approved") });
   });
 });

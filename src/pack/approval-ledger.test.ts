@@ -438,10 +438,40 @@ describe("the known approval of a source", () => {
     const before = readFileSync(hubLedger, "utf8");
     await appendRevoke(temp.make("other-"), repoKey, options);
     await knownApproval(node, repoKey, sha, options);
-    const revoked = readFileSync(mirrorFile(node), "utf8");
     writeFileSync(hubLedger, before);
     expect((await knownApproval(node, repoKey, sha, options)).row).toBeUndefined();
-    expect(readFileSync(mirrorFile(node), "utf8")).toBe(revoked);
+    hub.down = true;
+    expect(await knownApproval(node, repoKey, sha, options)).toEqual({ row: undefined, mirror: true });
+  });
+
+  test("a read that answers while another read holds the mirror is still checked against the mirror", async () => {
+    const { hub, node, options } = setup();
+    await appendApproval(node, input(), 0, options);
+    const hubLedger = join(hub.home, ".local/state/hedge/approved-sources.jsonl");
+    const before = readFileSync(hubLedger, "utf8");
+    await appendRevoke(temp.make("other-"), repoKey, options);
+    await knownApproval(node, repoKey, sha, options);
+    writeFileSync(hubLedger, before);
+    const held = tryLock(`${mirrorFile(node)}.lock`)!;
+    try {
+      expect((await knownApproval(node, repoKey, sha, { ...options, lockWaitMs: 0 })).row).toBeUndefined();
+    } finally {
+      held.release();
+    }
+  });
+
+  test("a hub whose ledger does not continue the mirror is trusted for nothing, and the mirror keeps the revoke", async () => {
+    const { hub, node, options } = setup();
+    await appendApproval(node, input(), 0, options);
+    const hubLedger = join(hub.home, ".local/state/hedge/approved-sources.jsonl");
+    const before = readFileSync(hubLedger, "utf8");
+    await appendRevoke(temp.make("other-"), repoKey, options);
+    await knownApproval(node, repoKey, sha, options);
+    writeFileSync(hubLedger, before);
+    await appendApproval(temp.make("other-"), input({ repoKey: "github.com/example/other" }), 0, options);
+    await expect(knownApproval(node, repoKey, sha, options)).rejects.toThrow("does not continue the copy");
+    hub.down = true;
+    expect(await knownApproval(node, repoKey, sha, options)).toEqual({ row: undefined, mirror: true });
   });
 
   test("fails closed without a mirror, and refuses a corrupt or linked mirror", async () => {

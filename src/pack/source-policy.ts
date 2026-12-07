@@ -65,7 +65,7 @@ export function normalizeRepoKey(value: string): string {
   const github =
     trimmed.match(/^(?:https?:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([^/\s]+\/[^/\s]+?)(?:\.git)?$/i)?.[1] ??
     (/^[\w.-]+\/[\w.-]+$/.test(trimmed) ? trimmed.replace(/\.git$/i, "") : undefined);
-  return github ? `github:${github.toLowerCase()}` : trimmed.replace(/\.git$/, "");
+  return github ? `github:${github.toLowerCase()}` : trimmed.startsWith("/") ? trimmed : trimmed.replace(/\.git$/, "");
 }
 
 export const repoHash = (repoKey: string) => createHash("sha256").update(repoKey).digest("hex");

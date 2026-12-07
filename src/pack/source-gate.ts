@@ -31,7 +31,9 @@ export function trustClassOf(ref: SourceRef, exempt: ExemptSources): Exclude<Tru
 export async function gatedSource(ref: SourceRef, cacheRoot: string, gate: SourceGate): Promise<FetchedSource> {
   const trustClass = trustClassOf(ref, gate.exempt);
   const source = trustClass === "third-party" ? await thirdParty(ref, cacheRoot, gate) : await exempt(ref, trustClass, cacheRoot, gate);
-  return "error" in source ? { ...source, error: withoutCredentials(source.error) } : source;
+  if (!("error" in source)) return source;
+  const error = withoutCredentials(source.error);
+  return { ...source, error: source.gated ? error.replace(/\s*[\r\n]+\s*/g, " ") : error };
 }
 
 async function exempt(ref: SourceRef, trustClass: Exclude<TrustClass, "third-party" | "engine">, cacheRoot: string, gate: SourceGate): Promise<FetchedSource> {

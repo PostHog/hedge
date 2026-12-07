@@ -96,6 +96,11 @@ describe("repository keys", () => {
     expect(normalizeRepoKey("https://git.example.org/team/tools.git")).toBe("https://git.example.org/team/tools");
   });
 
+  test("a repository on this machine keeps its whole path, since another folder may end in .git", () => {
+    expect(normalizeRepoKey("/srv/git/tools.git")).toBe("/srv/git/tools.git");
+    expect(normalizeRepoKey("/srv/git/tools/")).toBe("/srv/git/tools");
+  });
+
   test("a repository hash is the SHA-256 of its key", () => {
     expect(repoHash("github:owner/repo")).toBe(new Bun.CryptoHasher("sha256").update("github:owner/repo").digest("hex"));
   });
