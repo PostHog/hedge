@@ -205,7 +205,7 @@ const realClock: FetchClock = {
   },
 };
 
-type RunContext = { env: Env; transportConfig: string[]; timeoutMs: number; clock: FetchClock; onInterrupt: () => void };
+type RunContext = { env: Env; transportConfig: string[]; timeoutMs: number; clock: FetchClock; onInterrupt: () => void; credentialFor?: string };
 
 async function runGit(dir: string, ctx: RunContext, args: string[], maxStdoutBytes: number, trace = false, requireFilter = false, maxFileBytes?: number) {
   const gitArgv = ["git", ...quarantineConfig, ...ctx.transportConfig, ...(maxFileBytes ? fetchMemoryConfig : []), "-C", dir, ...args];
@@ -286,6 +286,7 @@ async function runBounded(argv: string[], ctx: RunContext, command: string, maxS
       throw new RefusalError(`git ${command} exceeded the ${Math.round(maxFetchMemoryKiB / 1024)} MB memory limit`);
     }
     if (child.signalCode) throw new Error(`git ${command} ended with signal ${child.signalCode}`);
+    if (ctx.credentialFor) throw new Error(`git ${command} failed. Hedge hides git's message because it sent your credential for ${ctx.credentialFor}. Run git ls-remote ${ctx.credentialFor} to see it.`);
     throw new Error(`git ${command} failed: ${stderr.lastError}`);
   }
   if (requireFilter && !stderr.sawFilter) throw new Error(`git ${command} does not offer partial fetches, so Hedge cannot bound what it downloads`);
@@ -394,7 +395,7 @@ async function userTransport(url: string, ctx: RunContext): Promise<UserTranspor
   const userCtx: RunContext = { ...ctx, env: { ...ctx.env, GIT_ASKPASS: "false" }, transportConfig: [] };
   const userGit = async (args: string[], input?: string) => text((await runBounded(["git", ...args], userCtx, args[0]!, maxControlBytes, { input, cwd: "/" })).stdout);
   if (!url.startsWith("https://")) {
-    const globalValue = async (key: string) => (await userGit(["config", "--global", "--includes", "--default", "", "--get", key]).catch(unlessStopped(""))).trim() || undefined;
+    const globalValue = async (key: string) => (await userGit(["config", "--global", "--includes", "--default", "", "--get", key])).trim() || undefined;
     return { sshCommand: await globalValue("core.sshCommand"), sshVariant: await globalValue("ssh.variant") };
   }
   const answer = await userGit(["credential", "fill"], `url=${url}\n\n`).catch(unlessStopped(""));
@@ -417,14 +418,12 @@ export async function quarantinedFetch(repo: string, ref: string | undefined, te
   const onInterrupt = () => {
     try { rmSync(quarantine, { recursive: true, force: true }); } catch {}
   };
-  let credential: UserTransport["credential"];
   try {
     await chmod(quarantine, 0o700);
     const base = options.env ?? Bun.env;
     const timing = { timeoutMs: options.timeoutMs ?? 120_000, clock: options.clock ?? realClock, onInterrupt };
     const user = await userTransport(remote.url, { ...timing, env: promptlessGitEnv(base), transportConfig: [] });
-    credential = user.credential;
-    const ctx: RunContext = { ...timing, env: quarantineEnv(base, user), transportConfig: user.credential ? ["-c", `credential.${remote.url}.helper=${replayCredential}`] : [] };
+    const ctx: RunContext = { ...timing, env: quarantineEnv(base, user), transportConfig: user.credential ? ["-c", `credential.${remote.url}.helper=${replayCredential}`] : [], ...(user.credential ? { credentialFor: remote.url } : {}) };
     await mkdir(join(quarantine, "resolve.git"), { mode: 0o700 });
     await mkdir(join(quarantine, "source.git"), { mode: 0o700 });
     await quarantinedGit(join(quarantine, "resolve.git"), ctx)(["init", "-q", "--bare"], maxControlBytes);
@@ -448,10 +447,8 @@ export async function quarantinedFetch(repo: string, ref: string | undefined, te
     return { outcome: "fetched", bareDir, repoKey: remote.repoKey, url: remote.url, commitSha, entries, cleanup };
   } catch (error) {
     await cleanup();
-    const message = error instanceof Error ? error.message : String(error);
-    const redacted = credential?.password ? message.replaceAll(credential.password, "<credential>") : message;
-    if (error instanceof RefusalError) return { outcome: "refused", reasons: [redacted] };
-    return { outcome: "failed", error: redacted };
+    if (error instanceof RefusalError) return { outcome: "refused", reasons: [error.message] };
+    return { outcome: "failed", error: error instanceof Error ? error.message : String(error) };
   }
 }
 
