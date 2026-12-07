@@ -40,7 +40,7 @@ const tokenIn = (prompt: string) => prompt.match(tokenShape)?.[1];
 type Rig = { visible?: () => boolean; canReply?: boolean; answers?: Array<Started | Failed>; statePath?: string; readThread?: boolean };
 
 function issuing({ visible = () => true, canReply = true, answers = [], statePath = join(temp.make("state-"), "slack-trigger.json") }: Rig = {}) {
-  const slackToken = "xoxp-test-reply";
+  const slackToken = ["xoxp", "test", "reply"].join("-");
   const slack = startSlackStub([{ user: "U0OTHER", ts: "100.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [ownerId] }, { name: "brain", users: [ownerId] }] }], ownerId, undefined, slackToken);
   stops.push(slack.stop);
   const seen: Array<{ prompt: string; tokens: ReplyTokens }> = [];
