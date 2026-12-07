@@ -829,6 +829,20 @@ describe("resolve", () => {
       expect(address(["derive", "host"], { "context.repo": "acme/context" })).toBe("fixed");
     });
 
+    test("keeps list order against the owner for a borrowed declaration of another type, or one that also derives its value", () => {
+      const host = withPack({ schema: 1, name: "host", summary: "Host.", settings: [{ key: "host.address", question: "Which address?", type: "string", default: "fixed" }] });
+      const typed = withPack({ schema: 1, name: "typed", summary: "Typed.", settingPrefixes: ["host"], settings: [{ key: "host.address", question: "Which address?", type: "number", default: 7 }] });
+      const mixed = withPack({ schema: 1, name: "mixed", summary: "Mixed.", settingPrefixes: ["host"], settings: [
+        { key: "context.repo", question: "Which context repo?", type: "string", optional: true, ask: "never" },
+        { key: "host.address", question: "Which address?", type: "string", default: "team", fromContext: { value: "{repo}" } },
+      ] });
+      const address = (packs: string[]) => plan({ packs, settings: { "context.repo": "acme/context" } }, mac, [engine, host, typed, mixed]).settings["host.address"];
+      expect(address(["typed", "host"])).toBe("fixed");
+      expect(address(["host", "typed"])).toBe(7);
+      expect(address(["mixed", "host"])).toBe("fixed");
+      expect(address(["host", "mixed"])).toBe("acme/context");
+    });
+
     test("keeps the last declaration of an engine setting, whichever pack names its prefix", () => {
       const repo = (name: string, value: string, prefixes: string[] = []) => withPack({ schema: 1, name, summary: `${name}.`, settingPrefixes: prefixes, settings: [{ key: "context.repo", question: "Which repo?", type: "string", default: value }] });
       const sources = () => [engine, repo("lead", "team/repo", ["context"]), repo("local", "me/repo")];

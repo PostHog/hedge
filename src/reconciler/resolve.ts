@@ -545,8 +545,10 @@ function activeSettings(order: Candidate[], active: Set<string>, owners: OwnerSe
   const kept = order.flatMap(({ manifest }) => (manifest.settings ?? []).filter((setting) => keeps(manifest, setting.key)).map((setting) => ({ setting: { ...setting, pack: manifest.name }, borrowed: borrowsSetting(manifest, setting.key) })));
   const ownerKept = new Set(kept.filter((item) => !item.borrowed).map((item) => item.setting.key));
   const live = kept.filter((item) => !item.borrowed || ownerKept.has(item.setting.key) || !owners.declared.has(item.setting.key));
+  const ownerType = new Map(live.filter((item) => !item.borrowed).map((item) => [item.setting.key, item.setting.type]));
   const derivesValue = ({ setting }: (typeof live)[number]) => setting.fromContext !== undefined || setting.defaultByTimeZone !== undefined;
-  const weight = (item: (typeof live)[number]) => (!item.borrowed || !ownerKept.has(item.setting.key) ? 1 : item.setting.default !== undefined ? 2 : derivesValue(item) ? 1 : 0);
+  const overrides = (item: (typeof live)[number]) => item.setting.default !== undefined && !derivesValue(item) && item.setting.type === ownerType.get(item.setting.key);
+  const weight = (item: (typeof live)[number]) => (!item.borrowed || !ownerKept.has(item.setting.key) ? 1 : overrides(item) ? 2 : item.setting.default !== undefined || derivesValue(item) ? 1 : 0);
   const winner = new Map<string, (typeof live)[number]>();
   for (const item of live) {
     const held = winner.get(item.setting.key);
