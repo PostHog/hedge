@@ -133,6 +133,28 @@ describe("quarantined fetch", () => {
     expect(home.seen().filter((line) => line.startsWith("source ")).slice(0, 2)).toEqual(["source username=token-as-user", "source password="]);
   });
 
+  test("a helper that declines with quit lets the fetch go on without a credential, and its text stays out of the error", async () => {
+    const secretHelper = `printf 'quit=1\\n' # ${["pretend", "pass", "x"].join("-")}`;
+    const home = credentialHome(`[ "$1" = get ] && ${secretHelper}`);
+    const result = await quarantinedFetch("example/tools", sha, temp.make(), { env: home.env });
+    expect(result).toEqual({ outcome: "failed", error: "git fetch failed: fatal: stopped by the test" });
+    expect(home.seen().some((line) => line.startsWith("source password=") && line !== "source password=")).toBe(false);
+  });
+
+  test("the credential lookup ignores the git config of the repository Hedge runs in", async () => {
+    const password = ["pretend", "pass", "x"].join("-");
+    const home = credentialHome(`[ "$1" = get ] && printf 'username=x-access-token\\npassword=${password}\\n'`);
+    const checkout = temp.make();
+    git(checkout, "init", "-q");
+    git(checkout, "config", "credential.helper", "");
+    const modulePath = join(import.meta.dir, "source-stage.ts");
+    const script = `import { quarantinedFetch } from ${JSON.stringify(modulePath)};
+console.log(JSON.stringify(await quarantinedFetch("example/tools", ${JSON.stringify(sha)}, ${JSON.stringify(temp.make())}, { env: ${JSON.stringify(home.env)} })));`;
+    const runner = Bun.spawn([process.execPath, "-e", script], { cwd: checkout, env: home.env, stdout: "pipe", stderr: "ignore", timeout: 5_000 });
+    expect(JSON.parse(await new Response(runner.stdout).text())).toEqual({ outcome: "failed", error: "git fetch failed: fatal: stopped by the test" });
+    expect(home.seen().filter((line) => line.startsWith("source password="))).toEqual([`source password=${password}`, `source password=${password}`]);
+  });
+
   test("a credential helper that hangs is stopped with its process group at the timeout, and the fetch fails", async () => {
     const root = temp.make();
     const ready = join(root, "ready");

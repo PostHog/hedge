@@ -69,6 +69,7 @@ const fetchMemoryConfig = [
 ].flatMap((setting) => ["-c", setting]);
 
 class RefusalError extends Error {}
+class StoppedError extends Error {}
 
 function killProcess(child: ReturnType<typeof Bun.spawn>) {
   try { process.kill(-child.pid, "SIGKILL"); } catch {}
@@ -211,11 +212,11 @@ async function runGit(dir: string, ctx: RunContext, args: string[], maxStdoutByt
   return await runBounded(maxFileBytes ? limitedArgv(gitArgv, maxFileBytes) : gitArgv, ctx, args[0]!, maxStdoutBytes, { trace, requireFilter, maxFileBytes });
 }
 
-type RunOptions = { trace?: boolean; requireFilter?: boolean; maxFileBytes?: number; input?: string };
+type RunOptions = { trace?: boolean; requireFilter?: boolean; maxFileBytes?: number; input?: string; cwd?: string };
 
-async function runBounded(argv: string[], ctx: RunContext, command: string, maxStdoutBytes: number, { trace = false, requireFilter = false, maxFileBytes, input }: RunOptions) {
+async function runBounded(argv: string[], ctx: RunContext, command: string, maxStdoutBytes: number, { trace = false, requireFilter = false, maxFileBytes, input, cwd }: RunOptions) {
   const childEnv = trace ? { ...ctx.env, GIT_TRACE_PACKET: "1" } : ctx.env;
-  const child = Bun.spawn(argv, { stdin: input === undefined ? "ignore" : new Blob([input]), stdout: "pipe", stderr: "pipe", env: childEnv, detached: true });
+  const child = Bun.spawn(argv, { stdin: input === undefined ? "ignore" : new Blob([input]), stdout: "pipe", stderr: "pipe", env: childEnv, detached: true, ...(cwd ? { cwd } : {}) });
   let settled = false;
   let timedOut = false;
   let interrupted: NodeJS.Signals | undefined;
@@ -271,8 +272,8 @@ async function runBounded(argv: string[], ctx: RunContext, command: string, maxS
     detachSignals();
     if (timedOut || interrupted) void finished.catch(() => undefined);
   }
-  if (interrupted || outcome === "interrupted") throw new Error(`git ${command} was interrupted by ${interrupted ?? "signal"}`);
-  if (outcome === "timeout" || timedOut) throw new Error(`git ${command} timed out after ${ctx.timeoutMs / 1000} seconds`);
+  if (interrupted || outcome === "interrupted") throw new StoppedError(`git ${command} was interrupted by ${interrupted ?? "signal"}`);
+  if (outcome === "timeout" || timedOut) throw new StoppedError(`git ${command} timed out after ${ctx.timeoutMs / 1000} seconds`);
   const [code, stdout, stderr] = outcome;
   if (stderr.filterRejected) throw new Error(`git ${command} does not offer partial fetches, so Hedge cannot bound what it downloads`);
   if (stdoutOverflow || stdout === undefined) throw new RefusalError(`git ${command} output exceeded the ${Math.round(maxStdoutBytes / 1024)} KB limit`);
@@ -386,11 +387,15 @@ const replayCredential = `!f() { test "$1" = get && printf 'username=%s\\npasswo
 
 async function userTransport(url: string, ctx: RunContext): Promise<UserTransport> {
   const userCtx: RunContext = { ...ctx, transportConfig: [] };
-  const userGit = async (args: string[], input?: string) => text((await runBounded(["git", ...args], userCtx, args[0]!, maxControlBytes, { input })).stdout);
+  const userGit = async (args: string[], input?: string) => text((await runBounded(["git", ...args], userCtx, args[0]!, maxControlBytes, { input, cwd: "/" })).stdout);
   const globalValue = async (key: string) => (await userGit(["config", "--global", "--includes", "--default", "", "--get", key])).trim() || undefined;
   const transport: UserTransport = { sshCommand: await globalValue("core.sshCommand"), sshVariant: await globalValue("ssh.variant") };
   if (!url.startsWith("https://")) return transport;
-  const filled = new Map((await userGit(["credential", "fill"], `url=${url}\n\n`)).split("\n").flatMap((line) => {
+  const answer = await userGit(["credential", "fill"], `url=${url}\n\n`).catch((error: unknown) => {
+    if (error instanceof StoppedError) throw error;
+    return "";
+  });
+  const filled = new Map(answer.split("\n").flatMap((line) => {
     const at = line.indexOf("=");
     return at > 0 ? [[line.slice(0, at), line.slice(at + 1)] as const] : [];
   }));
