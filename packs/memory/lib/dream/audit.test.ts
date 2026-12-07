@@ -274,6 +274,7 @@ test("audit takes the writer only from a session on the syncing machine that ran
     "2026-11-05/digests/s-away.json": JSON.stringify(digest({ machine: "devbox-4", session: "s-away", startedAt: "2026-11-04T15:10:00Z", endedAt: "2026-11-04T15:20:00Z", memoryWrites: ["tech/late.md"], entries: [{ at: "2026-11-04T15:10:00Z", role: "user", text: "Another machine's task." }] })),
     "2026-11-05/digests/s-gap.json": JSON.stringify(digest({ machine: "devbox_3", session: "s-gap", startedAt: "2026-11-04T16:30:00Z", endedAt: "2026-11-04T16:50:00Z", memoryWrites: ["tech/tied.md"], entries: [{ at: "2026-11-04T16:30:00Z", role: "user", text: "Before the tied syncs." }] })),
     "2026-11-05/digests/s-sep.json": JSON.stringify(digest({ machine: "devbox_3\x1ftool.example", session: "s-sep", startedAt: "2026-11-04T15:46:00Z", endedAt: "2026-11-04T15:49:00Z", memoryWrites: ["tech/tool.md"], entries: [{ at: "2026-11-04T15:46:00Z", role: "user", text: "A tool's task." }] })),
+    "2026-11-05/digests/s-zw.json": JSON.stringify(digest({ machine: "devbox_3\u200btool", session: "s-zw", startedAt: "2026-11-04T15:53:00Z", endedAt: "2026-11-04T15:54:00Z", memoryWrites: ["tech/zw.md"], entries: [{ at: "2026-11-04T15:53:00Z", role: "user", text: "A hidden name's task." }] })),
     "2026-11-05/digests/s-now.json": JSON.stringify(digest({ machine: "devbox_3.lan", session: "s-now", startedAt: "2026-11-04T15:00:00Z", endedAt: "2026-11-04T15:30:00Z", entries: [{ at: "2026-11-04T15:00:00Z", role: "user", text: "Note the late trap." }] })),
   });
   commitAt(writer, "2026-11-04T14:00:00Z", "memory: devbox_3", { "README.md": "# Notes, from devbox_3\n" });
@@ -281,6 +282,7 @@ test("audit takes the writer only from a session on the syncing machine that ran
   commitAt(writer, "2026-11-04T15:45:00Z", "Condense: notes\n\nmemory: devbox_3", { "README.md": "# Notes, condensed\n" });
   commitAt(writer, "2026-11-04T15:50:00Z", "memory: devbox_3\x1ftool", { "memory/tech/tool.md": note("tool", {}, "A maintenance edit.") });
   commitAt(writer, "2026-11-04T15:52:00Z", "memory: devbox_3.example", { "README.md": "# Notes, from a dotted name\n" });
+  commitAt(writer, "2026-11-04T15:55:00Z", "memory: devbox_3\u200btool", { "memory/tech/zw.md": note("zw", {}, "Another maintenance edit.") });
   commitAt(writer, "2026-11-04T16:00:00Z", "memory: devbox_3", {
     "memory/tech/late.md": note("late", { originSessionId: "s-now" }, "The late trap."),
     "memory/tech/stale.md": note("stale", { originSessionId: "s-old" }, "A stale origin."),
@@ -296,11 +298,13 @@ test("audit takes the writer only from a session on the syncing machine that ran
   expect(asked.join("\n")).not.toContain("An older task.");
   expect(asked.join("\n")).not.toContain("Another machine's task.");
   expect(asked.join("\n")).not.toContain("A tool's task.");
+  expect(asked.join("\n")).not.toContain("A hidden name's task.");
   const records = readdirSync(join(run, "audit")).map((file) => JSON.parse(readFileSync(join(run, "audit", file), "utf8")));
   const saved = (memory: string) => records.find((record) => record.memory === memory);
   expect(saved("tech/late.md").session).toBe("devbox_3.lan claude s-now");
   expect(saved("tech/tied.md").verdict.verdict).toBe("no session");
   expect(saved("tech/tool.md").verdict.verdict).toBe("no session");
+  expect(saved("tech/zw.md").verdict.verdict).toBe("no session");
   expect(saved("tech/stale.md")).toEqual({ memory: "tech/stale.md", verdict: expect.objectContaining({ verdict: "no session" }) });
 });
 
