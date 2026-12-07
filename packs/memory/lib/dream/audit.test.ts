@@ -272,10 +272,11 @@ test("audit takes the writer only from a session on the syncing machine that ran
   writeHome(state, {
     "2026-11-04/digests/s-old.json": JSON.stringify(digest({ machine: "devbox-3", session: "s-old", startedAt: "2026-11-04T13:00:00Z", endedAt: "2026-11-04T13:30:00Z", memoryWrites: ["tech/late.md", "tech/stale.md"], entries: [{ at: "2026-11-04T13:00:00Z", role: "user", text: "An older task." }] })),
     "2026-11-05/digests/s-away.json": JSON.stringify(digest({ machine: "devbox-4", session: "s-away", startedAt: "2026-11-04T15:10:00Z", endedAt: "2026-11-04T15:20:00Z", memoryWrites: ["tech/late.md"], entries: [{ at: "2026-11-04T15:10:00Z", role: "user", text: "Another machine's task." }] })),
-    "2026-11-05/digests/s-now.json": JSON.stringify(digest({ machine: "devbox-3", session: "s-now", startedAt: "2026-11-04T15:00:00Z", endedAt: "2026-11-04T15:30:00Z", entries: [{ at: "2026-11-04T15:00:00Z", role: "user", text: "Note the late trap." }] })),
+    "2026-11-05/digests/s-now.json": JSON.stringify(digest({ machine: "devbox-3.lan", session: "s-now", startedAt: "2026-11-04T15:00:00Z", endedAt: "2026-11-04T15:30:00Z", entries: [{ at: "2026-11-04T15:00:00Z", role: "user", text: "Note the late trap." }] })),
   });
   commitAt(writer, "2026-11-04T14:00:00Z", "memory: devbox-3", { "README.md": "# Notes, from devbox-3\n" });
   commitAt(writer, "2026-11-04T15:40:00Z", "memory: devbox-30", { "README.md": "# Notes, from devbox-30\n" });
+  commitAt(writer, "2026-11-04T15:45:00Z", "Condense: notes\n\nmemory: devbox-3", { "README.md": "# Notes, condensed\n" });
   commitAt(writer, "2026-11-04T16:00:00Z", "memory: devbox-3", {
     "memory/tech/late.md": note("late", { originSessionId: "s-now" }, "The late trap."),
     "memory/tech/stale.md": note("stale", { originSessionId: "s-old" }, "A stale origin."),
@@ -288,8 +289,9 @@ test("audit takes the writer only from a session on the syncing machine that ran
   expect(named(asked)).not.toContain("tech/stale.md");
   expect(asked.join("\n")).not.toContain("An older task.");
   expect(asked.join("\n")).not.toContain("Another machine's task.");
-  const saved = (memory: string) => JSON.parse(readFileSync(join(run, "audit", `${memory.replaceAll("/", "__")}.json`), "utf8"));
-  expect(saved("tech/late.md").session).toBe("devbox-3 claude s-now");
+  const records = readdirSync(join(run, "audit")).map((file) => JSON.parse(readFileSync(join(run, "audit", file), "utf8")));
+  const saved = (memory: string) => records.find((record) => record.memory === memory);
+  expect(saved("tech/late.md").session).toBe("devbox-3.lan claude s-now");
   expect(saved("tech/stale.md")).toEqual({ memory: "tech/stale.md", verdict: expect.objectContaining({ verdict: "no session" }) });
 });
 

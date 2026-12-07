@@ -10,10 +10,9 @@ import { mostRead, recordRuns } from "./scorecard.ts";
 export type Verdict = { verdict: "confirmed" | "wrong" | "unsupported"; reason: string; evidence: string; correction: string };
 export type Checker = Ask<Verdict>;
 export type AuditIo = { home: string; env: Env; now(): number; limit: number; git(args: string[]): Promise<Result>; checker: Checker; say(line: string): void };
-type PendingNote = { path: string; since: string; last: string; waitingSince: string };
+type PendingNote = { path: string; since: string; last: string; syncedAt: string; waitingSince: string };
 type AuditState = { audited?: string; pending?: PendingNote[] };
 type SyncWindow = { machine: string; from: number; to: number };
-type AddingSync = { commit: string; machine: string; at: number };
 type Checked = { memory: string; session?: string; verdict: Omit<Verdict, "verdict"> & { verdict: Verdict["verdict"] | "no session" } };
 
 const day = 86_400_000;
@@ -59,9 +58,11 @@ function sessionOf(digests: Digest[], session: string): Digest | undefined {
   return found;
 }
 
+const shortName = (machine: string) => machine.split(".")[0]!;
+
 function ranDuring(digests: Digest[], session: string, windows: SyncWindow[]) {
   return digests.some((item) => item.session === session && windows.some((window) =>
-    window.machine === item.machine && Date.parse(item.startedAt) <= window.to && Date.parse(item.endedAt) >= window.from));
+    window.machine === shortName(item.machine) && Date.parse(item.startedAt) <= window.to && Date.parse(item.endedAt) >= window.from));
 }
 
 function writerOf(digests: Digest[], path: string, windows: SyncWindow[], origin: string | undefined): Digest | undefined {
@@ -94,7 +95,7 @@ async function syncedNotes(git: (...args: string[]) => Promise<Result>, since: s
     if (!subject.startsWith("memory: ")) continue;
     for (const path of paths.map((name) => name.replace(/^\n/, "")).filter(isNote)) {
       const known = notes.get(path);
-      notes.set(path, known ? { ...known, waitingSince: syncedAt } : { path, since, last: commit, waitingSince: syncedAt });
+      notes.set(path, known ? { ...known, waitingSince: syncedAt } : { path, since, last: commit, syncedAt, waitingSince: syncedAt });
     }
   }
   return [...notes.values()];
@@ -128,13 +129,13 @@ function waiting(carried: PendingNote[], fresh: PendingNote[], present: Set<stri
 }
 
 async function linesAdded(git: (...args: string[]) => Promise<Result>, note: PendingNote, text: string) {
-  const log = await read(git, "log", "--format=%x1e%H%x1f%aI%x1f%s", "-p", "-U0", "--no-renames", "--relative", note.since ? `${note.since}..${note.last}` : note.last, "--", note.path);
+  const log = await read(git, "log", "--format=%x1e%H%x1f%s", "-p", "-U0", "--no-renames", "--relative", note.since ? `${note.since}..${note.last}` : note.last, "--", note.path);
   const standing = new Set(text.split("\n").filter((line) => line.trim()));
   const added = new Set<string>();
-  const syncs: AddingSync[] = [];
+  const syncs: string[] = [];
   for (const entry of log.split("\x1e").slice(1)) {
     const [header = "", ...body] = entry.split("\n");
-    const [commit = "", at = "", subject = ""] = header.split("\x1f");
+    const [commit = "", subject = ""] = header.split("\x1f");
     if (!subject.startsWith("memory: ")) continue;
     let inHunk = false;
     let kept = false;
@@ -146,16 +147,25 @@ async function linesAdded(git: (...args: string[]) => Promise<Result>, note: Pen
         kept ||= standing.has(line.slice(1));
       }
     }
-    if (kept) syncs.push({ commit, machine: subject.slice("memory: ".length), at: Date.parse(at) });
+    if (kept) syncs.push(commit);
   }
   return { lines: text.split("\n").filter((line) => line.trim() && added.has(line)).join("\n"), syncs };
 }
 
-const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-async function syncWindow(git: (...args: string[]) => Promise<Result>, sync: AddingSync): Promise<SyncWindow> {
-  const previous = await read(git, "log", "-1", "--skip=1", "--format=%aI", "-E", `--grep=^memory: ${escapeRegex(sync.machine)}$`, sync.commit);
-  return { machine: sync.machine, from: previous.trim() ? Date.parse(previous.trim()) : -Infinity, to: sync.at };
+async function syncWindows(git: (...args: string[]) => Promise<Result>, head: string) {
+  const log = await read(git, "log", "--format=%H%x1f%aI%x1f%s", "-E", "--grep=^memory: ", head);
+  const syncs = log.split("\n").flatMap((line) => {
+    const [commit = "", at = "", subject = ""] = line.split("\x1f");
+    const machine = /^memory: (\S+)$/.exec(subject)?.[1];
+    return machine ? [{ commit, machine: shortName(machine), at: Date.parse(at) }] : [];
+  }).sort((a, b) => a.at - b.at);
+  const previous = new Map<string, number>();
+  const windows = new Map<string, SyncWindow>();
+  for (const sync of syncs) {
+    windows.set(sync.commit, { machine: sync.machine, from: previous.get(sync.machine) ?? -Infinity, to: sync.at });
+    previous.set(sync.machine, sync.at);
+  }
+  return windows;
 }
 
 function question(memory: string, lines: string, text: string, writer: Digest) {
@@ -230,6 +240,7 @@ export async function audit(run: string, io: AuditIo): Promise<string> {
       break;
     }
   }
+  let windowsOnce: Promise<Map<string, SyncWindow>> | undefined;
   let next = 0;
   await Promise.all(Array.from({ length: jobs }, async () => {
     while (next < chosen.length) {
@@ -243,7 +254,8 @@ export async function audit(run: string, io: AuditIo): Promise<string> {
           done.add(memory);
           continue;
         }
-        const windows = await Promise.all(syncs.map((sync) => syncWindow(git, sync)));
+        const windowOf = await (windowsOnce ??= syncWindows(git, head));
+        const windows = syncs.flatMap((commit) => windowOf.get(commit) ?? []);
         const writer = writerOf(digests, memory, windows, frontmatterField(text, "originSessionId"));
         const verdict: Checked["verdict"] = writer
           ? redactValue(await io.checker(question(memory, lines, text, writer), run)) as Verdict
