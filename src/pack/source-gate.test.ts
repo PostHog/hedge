@@ -202,6 +202,20 @@ describe("an exempt source", () => {
     expect(await vouch()({ trustClass: "third-party", repoKey, commitSha: sha })).toEqual({ ok: true, dir: verifiedSourceDir(cache, repoKey, sha) });
   });
 
+  test("asks the hub once for all the sources an apply checks at the same time", async () => {
+    const { gate, ref, cache, sha } = setup();
+    const hubHome = temp.make("hub-");
+    await appendApproval(hubHome, approval(sha), 0, ledger);
+    const approved = readFileSync(join(hubHome, approvalLedgerPath), "utf8");
+    let asked = 0;
+    const once = { ...gate, hub: { host: "hub.example", run: async () => (asked++, { code: 0, stdout: approved, stderr: "" }) } };
+
+    const loads = await Promise.all([gatedSource(ref, cache, once), gatedSource({ ...ref, name: "tools-again" }, cache, once)]);
+
+    expect(loads.map((source) => "error" in source)).toEqual([false, false]);
+    expect(asked).toBe(1);
+  });
+
   test("asks the hub, not this machine's copy of its approvals, before it vouches for an undo while it can fetch", async () => {
     const { home, gate, ref, cache, sha } = setup();
     const hubHome = temp.make("hub-");

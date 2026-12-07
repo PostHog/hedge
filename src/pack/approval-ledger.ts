@@ -312,11 +312,17 @@ export async function lookupApproval(home: string, repoKey: string, commitSha: s
 export const hubMirrorPath = (host: string) => `.local/state/hedge/approved-sources.${createHash("sha256").update(host.trim().toLowerCase()).digest("hex")}.jsonl`;
 
 export type KnownApproval = { row?: ApprovalRow; mirror: boolean };
+export type KnownLedger = { folded?: FoldedApprovals; mirror: boolean };
+
+export const approvalIn = (known: KnownLedger, repoKey: string, commitSha: string): KnownApproval => ({ row: known.folded?.get(repoKey)?.approvals.get(commitSha.toLowerCase()), mirror: known.mirror });
 
 export async function knownApproval(home: string, repoKey: string, commitSha: string, options: LedgerOptions & { offline?: boolean } = {}): Promise<KnownApproval> {
+  return approvalIn(await knownLedger(home, options), repoKey, commitSha);
+}
+
+export async function knownLedger(home: string, options: LedgerOptions & { offline?: boolean } = {}): Promise<KnownLedger> {
   const { hub } = options;
-  const pick = (folded: FoldedApprovals) => folded.get(repoKey)?.approvals.get(commitSha.toLowerCase());
-  if (!hub) return { row: pick(foldText(await lockedRead(home, options))), mirror: false };
+  if (!hub) return { folded: foldText(await lockedRead(home, options)), mirror: false };
   if (!options.offline) {
     const newest = await underMirrorLock(home, hub.host, options, async (mirrored) => {
       try {
@@ -328,10 +334,10 @@ export async function knownApproval(home: string, repoKey: string, commitSha: st
         return undefined;
       }
     });
-    if (newest !== undefined) return { row: pick(foldText(newest)), mirror: false };
+    if (newest !== undefined) return { folded: foldText(newest), mirror: false };
   }
   const mirrored = await readLedgerFile(home, hubMirrorPath(hub.host));
-  return { row: mirrored === undefined ? undefined : pick(foldText(mirrored)), mirror: true };
+  return { ...(mirrored === undefined ? {} : { folded: foldText(mirrored) }), mirror: true };
 }
 
 function newerOf(host: string, mirrored: string | undefined, ledger: string): string {

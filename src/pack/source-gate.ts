@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, normalize } from "node:path";
 import { withoutCredentials } from "../credentials.ts";
-import { knownApproval, type ApprovalRow, type HubLedgerOptions } from "./approval-ledger.ts";
+import { approvalIn, knownLedger, type ApprovalRow, type HubLedgerOptions, type KnownLedger } from "./approval-ledger.ts";
 import { loadPacks } from "./manifest.ts";
 import { isFullCommitSha, normalizeRepoKey, validateRemoteRepo, validateSourceDirectory } from "./source-policy.ts";
 import { materializeVerifiedSource, quarantinedFetch, verifiedSourceDir, verifyMaterializedSource } from "./source-stage.ts";
@@ -67,10 +67,19 @@ async function thirdParty(ref: SourceRef, cacheRoot: string, gate: SourceGate): 
   }
 }
 
+const hubReads = new WeakMap<SourceGate, Promise<KnownLedger>>();
+
+function ledgerOf(gate: SourceGate): Promise<KnownLedger> {
+  const options = { ...(gate.hub ? { hub: gate.hub } : {}), offline: !gate.fetch };
+  if (!gate.hub || !gate.fetch) return knownLedger(gate.home, options);
+  const read = hubReads.get(gate) ?? knownLedger(gate.home, options);
+  hubReads.set(gate, read);
+  return read;
+}
+
 async function approvalOf(gate: SourceGate, repoKey: string, commitSha: string): Promise<{ ok: true; row?: ApprovalRow; mirror: boolean } | { ok: false; reason: string }> {
   try {
-    const known = await knownApproval(gate.home, repoKey, commitSha, { ...(gate.hub ? { hub: gate.hub } : {}), offline: !gate.fetch });
-    return { ok: true, ...known };
+    return { ok: true, ...approvalIn(await ledgerOf(gate), repoKey, commitSha) };
   } catch (error) {
     return { ok: false, reason: `Hedge could not read the approvals of ${repoKey}, so it loads none of it: ${error instanceof Error ? error.message : String(error)}` };
   }
