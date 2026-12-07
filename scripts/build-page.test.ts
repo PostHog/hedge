@@ -655,6 +655,9 @@ describe("the site build", () => {
       "The page shows six words. Paste them into the terminal.",
       "Run hedge slack-trigger check to check the pairing.",
     ]);
+    expect(linksOf("slack/index.html", document.querySelector("#pair-hub .band-head")!)).toEqual([["set up the Slack pack", "packs/slack/index.html"]]);
+    const said = `${readText(document.querySelector(".slack-hero .lead")!)} ${document.querySelector('meta[name="description"]')!.getAttribute("content")}`;
+    expect([said.match(/saves the Slack thread to your context library/g)?.length, /saves? a T3 Code thread/.test(said)]).toEqual([2, false]);
     expect([readText(document.querySelector("#what h2")!), linksOf("slack/index.html", document.getElementById("what")!)]).toEqual(["What is Hedge?", [["Install Hedge", "index.html"]]]);
     expect(html).not.toMatch(/posthog\.com\/static|i\.posthog\.com|posthog-js|utm_/);
     expect(visibleText(html)).not.toContain("—");

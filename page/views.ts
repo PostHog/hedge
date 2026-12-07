@@ -631,7 +631,7 @@ ${pager}`;
     const body = `<section class="hero hero-small slack-hero"><div class="wrap hero-in">
   <div class="hero-text">
     <h1>Hedge in <mark>Slack</mark>.</h1>
-    <p class="lead">The shared <code>@Hedge</code> Slack app passes your own mentions and reactions to your own Hedge hub. Your hub starts or saves a T3 Code thread for you.</p>
+    <p class="lead">The shared <code>@Hedge</code> Slack app passes your own mentions and reactions to your own Hedge hub. Your hub starts a T3 Code thread, or saves the Slack thread to your context library.</p>
     <p class="cta"><a class="btn btn-yellow" href="#pair-hub">I use Hedge</a><a class="btn btn-line" href="#what">What is Hedge?</a></p>
   </div>
   ${stage(root, role.art, role.tone, true)}
@@ -641,7 +641,7 @@ ${pager}`;
   <ul class="contract contract-pairs">${marks.map(([title, text]) => `<li class="fact"><h3>${esc(title!)}</h3><p>${fmt(text!)}</p></li>`).join("")}</ul>
 </div></section>
 <section class="band band-pick band-tight" id="pair-hub" aria-labelledby="pair-h"><div class="wrap">
-  <header class="band-head"><p class="eyebrow">I use Hedge</p><h2 id="pair-h">Pair your hub</h2><p class="lead">Open the prompt in T3 Code, or paste it into a thread on a machine that runs Hedge. Your agent pairs your hub and asks you for the six words from Slack on a secret card.</p></header>
+  <header class="band-head"><p class="eyebrow">I use Hedge</p><h2 id="pair-h">Pair your hub</h2><p class="lead">Open the prompt in T3 Code, or paste it into a thread on a machine that runs Hedge. Your agent pairs your hub and asks you for the six words from Slack on a secret card. Your hub needs the Slack pack and its router settings first: <a href="${root}packs/slack/">set up the Slack pack</a>.</p></header>
   <div class="add-grid">
     ${promptCard("pair", "Pair prompt", slackPairPrompt)}
     <aside class="add-aside" aria-labelledby="pair-steps-h">
@@ -656,7 +656,7 @@ ${pager}`;
   <p class="lead">${esc(tagline)} Hedge sets up your agents, your machines, and an always-on hub with one prompt.</p>
   <p class="cta"><a class="btn btn-yellow big" href="${root}">Install Hedge</a></p>
 </div></section>`;
-    return frame({ root, title: "Hedge in Slack: pair your hub with the Hedge app", description: "Mention @Hedge or react to a message in Slack, and your own Hedge hub starts or saves a T3 Code thread. Pair your hub with one prompt.", body });
+    return frame({ root, title: "Hedge in Slack: pair your hub with the Hedge app", description: "Mention @Hedge or react to a message in Slack, and your own Hedge hub starts a T3 Code thread, or saves the Slack thread to your context library. Pair your hub with one prompt.", body });
   };
 
   const learn = lessons.length ? [{ path: "learn/index.html", html: library() }, ...lessons.map((lesson) => ({ path: `learn/${lesson.id}/index.html`, html: lessonPage(lesson) }))] : [];

@@ -267,6 +267,66 @@ describe("Postgres keeps generations and marks as numbers", () => {
     expect(await storedGenerations()).toHaveLength(1);
   });
 
+  const unmarked = async () => (await admin`SELECT generation FROM unmarked_pairings`).map((row: { generation: unknown }) => Number(row.generation));
+  const firstMarksOf = (one: TestRouter) => {
+    one.clock.advance(60 * 60_000);
+    return one.logs.map((line) => JSON.parse(line) as { firstMarks: number; storeFailed: number }).reduce((sum, line) => ({ firstMarks: sum.firstMarks + line.firstMarks, storeFailed: sum.storeFailed + line.storeFailed }), { firstMarks: 0, storeFailed: 0 });
+  };
+  const claimOnce = async (one: TestRouter, hub: TestHub, event = reactionAdded(person.team, person.user)) => {
+    await one.slack.send(event);
+    hub.ack((await hub.nextOf("event")).id);
+    hub.claim(event.event_id);
+    expect(await hub.nextOf("claimed")).toMatchObject({ granted: true });
+    return event;
+  };
+
+  test("a mark of a higher generation that a router of the release before issued, on the same database, does not take a new router's pending first mark", async () => {
+    const one = await router();
+    await pairThroughSlack(one, person);
+    const [pending] = await unmarked();
+    const fromOlderRelease = await connectPairedHub(one, { ...person, generation: pending! + 1 });
+    await claimOnce(one, fromOlderRelease.hub);
+    expect([await unmarked(), firstMarksOf(one).firstMarks]).toEqual([[pending], 0]);
+  });
+
+  test("a pairing never moves the pending first mark back to an older generation", async () => {
+    const one = await router();
+    const newer = one.clock.now() + 30 * day;
+    await admin`INSERT INTO unmarked_pairings (team, user_id, generation, paired_at) VALUES (${person.team}, ${person.user}, ${newer}, ${one.clock.now()})`;
+    await pairThroughSlack(one, person);
+    expect(await unmarked()).toEqual([newer]);
+  });
+
+  test("a claim whose first-mark delete fails is still granted and counts the failure, and the same pairing's next claim of the event clears the row and counts the first mark once", async () => {
+    const one = await router();
+    const { keys, credential } = await pairThroughSlack(one, person);
+    const hub = await TestHub.connect(one.router.url, keys);
+    expect(await hub.reconnect(credential)).toMatchObject({ type: "ready" });
+    await admin.unsafe("CREATE FUNCTION refuse_unmarked() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$");
+    await admin.unsafe("CREATE TRIGGER refuse_unmarked BEFORE DELETE ON unmarked_pairings FOR EACH ROW EXECUTE FUNCTION refuse_unmarked()");
+    const event = await claimOnce(one, hub);
+    expect(await unmarked()).toHaveLength(1);
+    await admin.unsafe("DROP TRIGGER refuse_unmarked ON unmarked_pairings");
+    hub.claim(event.event_id);
+    expect(await hub.nextOf("claimed")).toMatchObject({ granted: true });
+    hub.claim(event.event_id);
+    expect(await hub.nextOf("claimed")).toMatchObject({ granted: true });
+    expect([await unmarked(), firstMarksOf(one)]).toEqual([[], { firstMarks: 1, storeFailed: 1 }]);
+  });
+
+  test("the hourly sweep drops a pending first mark 30 days after its pairing, and keeps a younger one", async () => {
+    const one = await router();
+    await pairThroughSlack(one, person);
+    const sweepAt = async (at: number) => {
+      const sweeper = await openStore(databaseUrl, { now: () => at, after: () => () => undefined, counts: createCounts(() => at, () => undefined) });
+      await sweeper.sweep();
+      await sweeper.close();
+      return unmarked();
+    };
+    expect(await sweepAt(one.clock.now() + 30 * day - 60_000)).toHaveLength(1);
+    expect(await sweepAt(one.clock.now() + 30 * day)).toEqual([]);
+  });
+
   test("a pairing still sends its credential when the database refuses to note that it has no mark yet, and counts the failure", async () => {
     const one = await router();
     await admin.unsafe("CREATE FUNCTION refuse_unmarked() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$");
@@ -528,7 +588,7 @@ describe("reconnects that race", () => {
     const event = reactionAdded(person.team, person.user);
     await one.slack.send(event);
     await older.hub.nextOf("event");
-    dropper.dropAfterCommitOf("INSERT 0 1");
+    dropper.dropAfterCommitOf("COMMIT");
     older.hub.claim(event.event_id);
     expect(await older.hub.next()).toEqual({ type: "claimed", id: event.event_id, granted: false, retryable: true });
     older.hub.claim(event.event_id);

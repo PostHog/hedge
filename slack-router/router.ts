@@ -48,11 +48,7 @@ export async function startRouter(options: RouterOptions & { hostname?: string; 
   const allowVisibleReplies = options.allowVisibleReplies === true;
   const home = createHome({ signingSecret: options.signingSecret, allow: options.allow, allowVisibleReplies, store, slack, counts, routes, now: options.now, monotonic: options.monotonic, after: once(options.every), permit: (person, choice) => hubs.permit(person, choice) });
   const events = createSlackEvents({ signingSecret: options.signingSecret, team: options.allow.team, now: options.now, monotonic: options.monotonic, counts, routes, home });
-  const pairing = createPairing({ slackApp: options.slackApp, allow: options.allow, credentialKey: options.credentialKey, now: options.now, after: once(options.every), counts, issueGeneration: async (person) => {
-      const generation = await store.answered(store.issueGeneration(person, routes.nextGeneration()));
-      await store.answered(store.awaitFirstMark(person, generation)).catch(() => undefined);
-      return generation;
-    } });
+  const pairing = createPairing({ slackApp: options.slackApp, allow: options.allow, credentialKey: options.credentialKey, now: options.now, after: once(options.every), counts, issueGeneration: (person) => store.answered(store.issueGeneration(person, routes.nextGeneration())) });
   const limit = createSourceLimit(options.monotonic, options.limitPerMinute ?? defaultLimitPerMinute);
   const writes = createWrites({ store, slack, counts, routes, now: options.now, monotonic: options.monotonic, after: once(options.every), allowVisibleReplies, linkHosts: [...defaultLinkHosts, ...(options.linkHosts ?? [])] });
   const hubs = createHubConnections({ credentialKey: options.credentialKey, allow: options.allow, now: options.now, after: once(options.every), routes, pairing, store, placeDeliveredTo: events.placeDeliveredTo, writes, allowVisibleReplies });
