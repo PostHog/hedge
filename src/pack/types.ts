@@ -188,6 +188,10 @@ export type PackHandler = Scope & { seam: HandlerSeam; path: string; /** The hed
 
 export type SourceRef = { name: string; repo: string; ref: string };
 
+export const trustClasses = ["engine", "default", "profile", "team", "third-party"] as const;
+export type TrustClass = (typeof trustClasses)[number];
+export type SourceOrigin = { trustClass: TrustClass; repoKey: string; commitSha: string };
+
 export type PackCode = {
   settingKey(handle: unknown): string;
   serviceId(handle: unknown): string;
@@ -201,9 +205,9 @@ export type PackCode = {
 
 export type LoadedPack = { manifest: PackManifest; dir: string; code?: PackCode };
 
-export type AvailableSource = { ref: SourceRef; dir: string; packs: LoadedPack[]; stale?: string };
+export type AvailableSource = { ref: SourceRef; dir: string; packs: LoadedPack[]; stale?: string; origin?: SourceOrigin };
 
-export type FetchedSource = AvailableSource | { ref: SourceRef; error: string };
+export type FetchedSource = AvailableSource | { ref: SourceRef; error: string; gated?: { repoKey: string }; todo?: true };
 
 export type ProfileFile = {
   schema: 1;
@@ -226,7 +230,9 @@ export type Profile = ProfileFile & { dir: string; aboutMe?: string };
 export type SetupProgress = { done: string[]; draft?: Partial<ProfileFile>; inferred?: Record<string, SettingValue> };
 
 /** coder: this machine is a Coder workspace. Saved once seen, because cron and services lack the Coder variables. name: this machine's SSH name, which the profile's hub names. */
-export type MachineFile = { schema: 1; role: MachineRole; os?: Os; name?: string; coder?: true; profileDir?: string; devboxes?: string[]; t3Environments?: Record<string, string>; setup?: SetupProgress };
+export type ProfileSource = { repoKey: string; branch: string };
+
+export type MachineFile = { schema: 1; role: MachineRole; os?: Os; name?: string; coder?: true; profileDir?: string; profileSource?: ProfileSource; devboxes?: string[]; t3Environments?: Record<string, string>; setup?: SetupProgress };
 
 export type KnownMachine = MachineFile & { os: Os };
 
@@ -237,7 +243,11 @@ export type { Action, DesiredFile };
 
 export type Owned<T> = T & { pack: string };
 
-export type ResolvedPack = { name: string; source: string; ref: string; available: boolean; reason?: string };
+export type ResolvedPack = { name: string; source: string; ref: string; available: boolean; reason?: string; origin?: SourceOrigin };
+
+export type GatedSource = { source: string; repoKey: string; reason: string };
+
+export type Quarantine = { packs: string[]; dirs: string[]; jobs: string[]; pruneOnly?: true };
 
 export type Plan = {
   machine: KnownMachine;
@@ -275,6 +285,10 @@ export type Plan = {
   ask: PackSetting[];
   dropped: Array<{ pack: string; item: string; reason: string; check?: string; shown?: true }>;
   repeatedHeadings?: Array<{ pack: string; guide: string; section: string; heading: string; owner: string }>;
+  gated?: GatedSource[];
+  unloaded?: Array<{ source: string; reason: string }>;
+  quarantine?: Quarantine;
+  engine?: { origin: SourceOrigin; packs: string[] };
 };
 
 export type Finding = { id: string; pack: string; say: string; repair?: "apply" | "human"; todo?: true };

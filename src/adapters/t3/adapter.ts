@@ -4,6 +4,7 @@ import type { Finding, Plan } from "../../pack/types.ts";
 import type { Adapter, AdapterResult } from "../../reconciler/apply.ts";
 import type { T3Tasks } from "../jobs/adapter.ts";
 import { sourceOutage } from "../provider-config/adapter.ts";
+import { quarantinedPack } from "../../reconciler/quarantine.ts";
 import { withLock } from "../provider-config/store.ts";
 import { skipOtherHome, spawnRunner, type CommandRunner } from "../run.ts";
 import type { T3Rpc, T3Server } from "./port.ts";
@@ -37,9 +38,18 @@ export function t3Adapter(options: T3Options = {}): T3Adapter {
       const skipped = await skipOtherHome("t3", "T3 Code", home, options);
       if (skipped) return skipped;
       const reconcile = async () => {
-        const settings = { adopt, dryRun, outage: sourceOutage(plan) };
+        const settings = { adopt, dryRun, outage: sourceOutage(plan), released: quarantinedPack(plan) };
+        const pruning = Boolean(plan.quarantine?.pruneOnly);
         const seeded = !(await server.answering(home));
         if (seeded) merge(result, await reconcileSettings(plan, home, settings));
+        if (pruning) {
+          if (!seeded && !(await server.answering(home))) merge(result, await reconcileSettings(plan, home, settings));
+          else if (!seeded) await server.session(home, async (rpc) => {
+            merge(result, await reconcileSettings(plan, home, { ...settings, rpc }));
+            await reconcileScripts(rpc, plan, home, dryRun, result);
+          });
+          return result;
+        }
         if (plan.os === "linux") await reconcileTimeZone(run, home, String(plan.settings[timeZoneSetting] ?? "").trim(), dryRun, result, options.zoneInfo);
         if (plan.os === "linux") await reconcileService(run, wait, user, dryRun, result);
         if (plan.os === "linux") await reconcileClaudeToken(run, home, options.env ?? process.env, dryRun, result);

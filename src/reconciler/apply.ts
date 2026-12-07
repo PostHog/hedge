@@ -4,10 +4,12 @@ import { join } from "node:path";
 import { install, plan as planFiles } from "../files/install.ts";
 import { packName } from "../pack/manifest.ts";
 import { cannotTell, waitsForPerson } from "../pack/types.ts";
-import type { Action, CatalogEntry, Finding, HumanStep, Owned, PackCheck, Plan, Report } from "../pack/types.ts";
+import type { Action, CatalogEntry, Finding, HumanStep, Owned, PackCheck, Plan, Report, SourceOrigin } from "../pack/types.ts";
 import { engineCommand } from "./engine-command.ts";
 import { changeLedger, currentNames, ledgerKey, readLedger, renameLedger, undoVariable, type Ledger, type LedgerStep } from "./ledger.ts";
 import { hublessReason, listedPack } from "./resolve.ts";
+import { nextOwners, pruneOnly, quarantinedTargets, quarantineOf, readOwners, saveOwners } from "./quarantine.ts";
+import type { Vouch } from "../pack/source-gate.ts";
 import { wholeRoutes } from "../adapters/provider-config/proxy-route.ts";
 import { withLegacyNames } from "../legacy.ts";
 
@@ -24,6 +26,8 @@ export type Runner = (command: string[], env?: Record<string, string>) => Promis
 export type Issuer = (entries: CatalogEntry[], node: string) => Promise<Finding[]>;
 
 export const filesGroup = "hedge";
+
+const pruning: Array<Adapter["name"]> = ["files", "config", "jobs", "t3"];
 
 /** Files the private Fleet wrote that a pack now replaces, which --adopt-from removes while they are unchanged. */
 const retiredTargets = [".codex/rules/fleet.rules"];
@@ -42,13 +46,14 @@ export const filesAdapter: Adapter = {
     const choices = { adopt: own, release: adoptFrom, retire: retiredTargets };
     const first = await planFiles(home, plan.files, filesGroup, choices);
     const outage = unreachable(plan);
-    const parked = outage.length ? first.filter((action) => action.operation === "remove" || action.operation === "replace") : [];
+    const released = await quarantinedTargets(home, filesGroup, plan.quarantine);
+    const parked = outage.length ? first.filter((action) => (action.operation === "remove" || action.operation === "replace") && !released.has(action.target)) : [];
     const kept = first.filter((action) => action.operation === "conflict" && !action.owner);
     const claimed = first.filter((action) => action.operation === "conflict" && action.owner);
     if (claimed.length) return { actions: [...claimed, ...kept], findings: [...claimFindings(claimed), ...keptFindings(kept)], blocked: true };
     const hold = [...kept, ...parked].map((action) => action.target);
     const findings = [...keptFindings(kept), ...retiredFindings(first)];
-    if (parked.length) {
+    if (parked.length && !plan.quarantine?.pruneOnly) {
       findings.push({ id: "outage", pack: "engine", say: `Left ${parked.map((action) => action.target).join(", ")} as they are until ${outage.join(", ")} can be fetched.`, repair: "apply" });
     }
     const preview = hold.length ? await planFiles(home, plan.files, filesGroup, { ...choices, hold }) : first;
@@ -85,7 +90,7 @@ function claimFindings(claimed: Action[]): Finding[] {
   }));
 }
 
-type ApplyOptions = { home: string; dryRun?: boolean; adopt?: string[]; adoptFrom?: string[]; skip?: string[]; adapters?: Adapter[]; run?: Runner; issue?: Issuer; progress?: (line: string) => void };
+type ApplyOptions = { home: string; dryRun?: boolean; adopt?: string[]; adoptFrom?: string[]; skip?: string[]; adapters?: Adapter[]; run?: Runner; issue?: Issuer; progress?: (line: string) => void; vouch?: Vouch };
 type Checked = Array<[Owned<PackCheck>, number]>;
 
 /** Skipped steps, named pack/id, wait for a later apply: this run neither runs nor undoes them. */
@@ -93,17 +98,45 @@ export async function apply(plan: Plan, options: ApplyOptions): Promise<Report> 
   return (await reconcile(plan, options)).report;
 }
 
-async function reconcile(plan: Plan, options: ApplyOptions): Promise<{ report: Report; checks: Checked }> {
+async function reconcile(given: Plan, options: ApplyOptions): Promise<{ report: Report; checks: Checked }> {
   const context = { home: options.home, dryRun: options.dryRun ?? false, adopt: options.adopt ?? [], adoptFrom: options.adoptFrom ?? [] };
   const adapters = options.adapters ?? [filesAdapter];
+  const owners = await readOwners(options.home);
+  const quarantined = quarantineOf(given, owners, options.home);
+  const plan: Plan = quarantined.quarantine ? { ...given, quarantine: quarantined.quarantine } : given;
+  const report: Report = { ok: true, actions: [], findings: [], humanLeft: [] };
+  report.findings.push(...sourceFindings(plan));
+  const unrecorded = () => {
+    if (!quarantined.unknown.length) return;
+    report.ok = false;
+    report.findings.push(...quarantined.unknown.map((source) => ({ id: `source:unrecorded:${source}`, pack: "engine", say: `Hedge holds ${source}, but this machine has no record of the packs it set up, so their provider settings, MCP servers, jobs, and T3 Code scripts may still be active. Remove what ${source} added by hand, or run hedge apply once every source can be fetched and every setting is answered.`, todo: true as const })));
+  };
+  const prune = async () => {
+    if (!plan.quarantine) return;
+    unrecorded();
+    const pruned = pruneOnly(plan, plan.quarantine);
+    const failed: string[] = [];
+    for (const adapter of adapters.filter((each) => pruning.includes(each.name))) {
+      const result: AdapterResult = await adapter.apply(pruned, { ...context, adopt: [], adoptFrom: [] }).catch(() => ({ actions: [], findings: [], failed: true }));
+      report.actions.push(...result.actions);
+      if (result.failed || result.blocked) failed.push(adapter.name);
+    }
+    if (failed.length) {
+      report.ok = false;
+      report.findings.push({ id: "source:quarantine", pack: "engine", say: `Hedge could not turn off all that held sources set up: the ${failed.join(", ")} part failed. Their packs ${plan.quarantine.packs.join(", ") || "(none recorded)"} may still be active there. Run hedge apply again.`, todo: true });
+    } else if (!context.dryRun) await saveOwners(options.home, nextOwners(given, owners, []), owners);
+  };
   const adoptable = new Set(adapters.flatMap((adapter) => adapter.targets(plan)));
   const unknown = context.adopt.filter((target) => !adoptable.has(target));
-  if (unknown.length) throw new Error(`nothing to adopt at ${unknown.join(", ")}: no part of your profile writes it`);
-  const report: Report = { ok: true, actions: [], findings: [], humanLeft: [] };
+  if (unknown.length) {
+    await prune();
+    throw new Error(`nothing to adopt at ${unknown.join(", ")}: no part of your profile writes it${todoLines(report.findings)}`);
+  }
   report.findings.push(...packFindings(plan), ...hubFindings(plan), ...waitingFindings(plan), ...repeatFindings(plan), ...shownDrops(plan));
   if (plan.unanswered.length) {
     report.ok = false;
     report.findings.push(...plan.unanswered.map((setting) => ({ id: `unanswered:${setting.key}`, pack: setting.key.split(".")[0] ?? "", say: `${setting.question} Answer it with hedge set ${setting.key}=<value>.`, repair: "human" as const })));
+    await prune();
     return { report, checks: [] };
   }
   const run = viaEngine(plan, options.run ?? spawnRunner(options.home, plan.machine.profileDir));
@@ -148,7 +181,7 @@ async function reconcile(plan: Plan, options: ApplyOptions): Promise<{ report: R
     if (result.failed) report.ok = false;
     if (!result.blocked) continue;
     report.ok = false;
-    if (!context.dryRun) return { report, checks: [] };
+    if (!context.dryRun) return await prune(), { report, checks: [] };
   }
   const before = context.dryRun ? currentNames(await readLedger(options.home), packOf(plan)) : await renameLedger(options.home, packOf(plan));
   const record = async (key: string, step?: LedgerStep) => {
@@ -158,6 +191,11 @@ async function reconcile(plan: Plan, options: ApplyOptions): Promise<{ report: R
   const undo = async (items: UndoItem[]) => {
     for (const { step, cause } of items) {
       if (failed.has(step.pack)) continue;
+      const unvouched = await provenance(plan, step, options.vouch);
+      if (unvouched) {
+        report.findings.push(unvouched);
+        continue;
+      }
       const undoing = undoRunner(run, step);
       const holds = await undoHeld(step, undoing);
       if (holds === "no") {
@@ -207,13 +245,27 @@ async function reconcile(plan: Plan, options: ApplyOptions): Promise<{ report: R
     report.ok = false;
   }
   for (const step of context.dryRun ? [] : plan.human) {
-    if (step.undo && (gated.passed.includes(step) || (await run(step.probe)) === 0)) await changeLedger(options.home, "human", ledgerKey(step), { pack: step.pack, id: step.id, probe: step.left ?? step.probe, undo: step.undo });
+    const origin = originOf(plan, step.pack);
+    if (step.undo && (gated.passed.includes(step) || (await run(step.probe)) === 0)) await changeLedger(options.home, "human", ledgerKey(step), { pack: step.pack, id: step.id, probe: step.left ?? step.probe, undo: step.undo, ...(origin ? { origin } : {}) });
   }
   for (const step of context.dryRun ? [] : leftHuman(plan, before)) {
+    if (await provenance(plan, step, options.vouch)) continue;
     if (!heldCodes.includes(await run(step.probe, { [undoVariable]: ledgerKey(step) }))) await changeLedger(options.home, "human", ledgerKey(step));
   }
   await undo(items.filter((item) => item.cause !== "pack"));
-  return configure();
+  if (plan.quarantine && unreachable(plan).length) unrecorded();
+  const done = await configure();
+  if (!context.dryRun) await saveOwners(options.home, nextOwners(given, owners, report.ok ? [] : (plan.quarantine?.packs ?? [])), owners);
+  return done;
+}
+
+function sourceFindings(plan: Plan): Finding[] {
+  const gated = (plan.gated ?? []).map((source) => {
+    const packs = plan.quarantine?.packs.filter((pack) => !plan.packs.some((item) => item.available && item.name === pack)) ?? [];
+    return { id: `source:held:${source.source}`, pack: "engine", say: `${source.reason}.${packs.length ? ` Hedge turns off the ${packs.join(", ")} ${packs.length === 1 ? "pack" : "packs"} it set up from that source.` : ""}`, todo: true as const };
+  });
+  const unloaded = (plan.unloaded ?? []).map((source) => ({ id: `source:unloaded:${source.source}`, pack: "engine", say: `The pack source ${source.source} did not load: ${source.reason}.`, todo: true as const }));
+  return [...gated, ...unloaded];
 }
 
 export const todoLines = (findings: Finding[]) => findings.filter((finding) => finding.todo).map((finding) => `\nTo do: ${finding.say}`).join("");
@@ -319,7 +371,7 @@ export async function humanStepsLeft(
   }
 }
 
-export async function check(plan: Plan, options: { home: string; adapters?: Adapter[]; run?: Runner }): Promise<Report> {
+export async function check(plan: Plan, options: { home: string; adapters?: Adapter[]; run?: Runner; vouch?: Vouch }): Promise<Report> {
   const run = viaEngine(plan, options.run ?? spawnRunner(options.home, plan.machine.profileDir));
   const { report, checks } = await reconcile(plan, { ...options, dryRun: true });
   for (const item of plan.checks) {
@@ -336,7 +388,7 @@ export async function check(plan: Plan, options: { home: string; adapters?: Adap
   for (const { step, cause } of undoItems(plan, ledger.steps)) {
     if (report.actions.some((action) => action.target === `step ${step.pack}/${step.id}`)) report.findings.push({ id: `undo:${step.id}`, pack: step.pack, say: `${stillHolds(step, cause)} Run hedge apply to undo it.`, repair: "apply" });
   }
-  report.findings.push(...(await leftByHand(plan, ledger, run)), ...secretsLeft(plan, options.home));
+  report.findings.push(...(await leftByHand(plan, ledger, run, options.vouch)), ...secretsLeft(plan, options.home));
   for (const step of plan.human) {
     const reported = report.findings.some((finding) => finding.id === `human:${step.id}` && finding.pack === step.pack);
     if (!reported && (await run(step.probe)) === 0) continue;
@@ -398,9 +450,22 @@ type Held = "yes" | "no" | "waits" | "unsure" | "unknown";
 
 const heldCodes = [0, cannotTell];
 
+const originOf = (plan: Plan, pack: string) => plan.packs.find((item) => item.name === pack)?.origin;
+
 function ledgerStep(plan: Plan, step: Plan["steps"][number]): LedgerStep {
   const prerequisite = step.after ? plan.human.find((human) => human.pack === step.pack && human.id === step.after)?.probe : undefined;
-  return { pack: step.pack, id: step.id, check: step.left ?? step.check!, undo: step.undo!, ...(step.after ? { after: step.after } : {}), ...(prerequisite ? { prerequisite } : {}) };
+  const origin = originOf(plan, step.pack);
+  return { pack: step.pack, id: step.id, check: step.left ?? step.check!, undo: step.undo!, ...(step.after ? { after: step.after } : {}), ...(prerequisite ? { prerequisite } : {}), ...(origin ? { origin } : {}) };
+}
+
+async function provenance(plan: Plan, row: { pack: string; id: string; origin?: SourceOrigin }, vouch: Vouch | undefined): Promise<Finding | undefined> {
+  if (!vouch) return undefined;
+  const current = originOf(plan, row.pack);
+  const origin = row.origin ?? (current?.trustClass === "engine" ? current : !current && plan.engine?.packs.includes(row.pack) ? plan.engine.origin : undefined);
+  const hold = (why: string): Finding => ({ id: `undo:${row.id}`, pack: row.pack, say: `Hedge runs no command of step ${row.id} of the ${row.pack} pack to undo it: ${why}. Undo what it set by hand if you no longer want it.`, todo: true });
+  if (!origin) return hold("the step ledger names no source it came from");
+  const vouched = await vouch(origin);
+  return vouched.ok ? undefined : hold(vouched.reason);
 }
 
 /** The steps to undo: those whose workflow is off while their pack is on, and those the ledger holds that left the plan, except in a pack the profile lists but cannot load. A step the ledger holds is undone with the commands it had when it last held. */
@@ -433,10 +498,15 @@ function leftHuman(plan: Plan, ledger: Ledger) {
 }
 
 /** The human steps of the ledger that left the plan and whose probe still passes, each with what a person does to remove it. */
-async function leftByHand(plan: Plan, ledger: Ledger, run: Runner): Promise<Finding[]> {
+async function leftByHand(plan: Plan, ledger: Ledger, run: Runner, vouch: Vouch | undefined): Promise<Finding[]> {
   const listed = new Set(plan.packs.map((pack) => pack.name));
   const findings: Finding[] = [];
   for (const step of leftHuman(plan, ledger)) {
+    const unvouched = await provenance(plan, step, vouch);
+    if (unvouched) {
+      findings.push(unvouched);
+      continue;
+    }
     if ((await run(step.probe, { [undoVariable]: ledgerKey(step) })) !== 0) continue;
     const cause = listed.has(step.pack) ? `This machine no longer plans the ${step.id} step of the ${step.pack} pack.` : `The ${step.pack} pack is off.`;
     findings.push({ id: `left:${step.id}`, pack: step.pack, say: `${cause} ${step.undo}` });

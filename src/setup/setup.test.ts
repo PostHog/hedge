@@ -27,6 +27,7 @@ describe("hedge setup questions", () => {
       os: "linux",
       name: hostname(),
       profileDir: profilePath(home),
+      profileSource: { repoKey: "github:nora/nora-hedge", branch: "main" },
       devboxes: [],
       setup: { done: ["bootstrap", "github", "packs", "plans", "profile", "apply", "devbox", "claude", "apply-codex", "chatgpt", "check"] },
     });

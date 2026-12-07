@@ -4,8 +4,7 @@ import { hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { KnownMachine, MachineFile, MachineRole, Os, PackManifest, Profile, ProfileFile, SourceRef } from "../pack/types.ts";
 import { isEntryList } from "../pack/entries.ts";
-import { configEntryProblem, isModelRow } from "../pack/manifest.ts";
-import { sourceName } from "../pack/sources.ts";
+import { configEntryProblem, isModelRow, sourceName } from "../pack/manifest.ts";
 import { withoutCredentials } from "../credentials.ts";
 import { writePrivateFile } from "../files/private.ts";
 import { isKeptForBoxes } from "../hub/names.ts";
@@ -321,6 +320,8 @@ export function checkMachine(file: Record<string, unknown>, path: string): Machi
   if (file.name !== undefined && !(typeof file.name === "string" && validHost(file.name))) fail("name must be this machine's SSH name");
   if (file.coder !== undefined && file.coder !== true) fail("coder must be true or left out");
   if (file.profileDir !== undefined && typeof file.profileDir !== "string") fail("profileDir must be a path");
+  const source = file.profileSource;
+  if (source !== undefined && !(isRecord(source) && typeof source.repoKey === "string" && source.repoKey !== "" && typeof source.branch === "string" && source.branch !== "")) fail("profileSource needs the repoKey and branch of your profile");
   if (file.devboxes !== undefined && !(Array.isArray(file.devboxes) && file.devboxes.every((host) => typeof host === "string"))) fail("devboxes must list SSH hosts");
   if (file.t3Environments !== undefined && !(isRecord(file.t3Environments) && Object.values(file.t3Environments).every((id) => typeof id === "string"))) fail("t3Environments must map SSH hosts to T3 environment ids");
   const setup = file.setup;

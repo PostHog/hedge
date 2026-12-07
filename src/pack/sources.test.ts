@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
 import { cachedSource, fetchSource, followsBranch } from "./sources.ts";
@@ -51,16 +51,66 @@ describe("fetchSource", () => {
     expect(fetched.stale).toBeUndefined();
   });
 
-  test("keeps the last fetched packs when the source is unreachable", async () => {
+  test("keeps the last fetched packs of the same branch when the source is unreachable", async () => {
+    const repo = await packRepo("Team rules v1.");
+    const cache = temp.make("cache-");
+    const main = { name: "team", repo, ref: "refs/heads/main" };
+    await fetchSource(main, cache);
+    rmSync(repo, { recursive: true, force: true });
+    const fetched = await fetchSource(main, cache);
+    if ("error" in fetched) throw new Error(fetched.error);
+    expect(fetched.packs[0]?.manifest.summary).toBe("Team rules v1.");
+    expect(fetched.stale).toContain("could not fetch main from");
+  });
+
+  test("never falls back to the checkout of another ref", async () => {
     const repo = await packRepo("Team rules v1.");
     const cache = temp.make("cache-");
     await fetchSource({ name: "team", repo, ref: "v1" }, cache);
     rmSync(repo, { recursive: true, force: true });
     const fetched = await fetchSource({ name: "team", repo, ref: "v2" }, cache);
-    if ("error" in fetched) throw new Error(fetched.error);
-    expect(fetched.packs[0]?.manifest.summary).toBe("Team rules v1.");
-    expect(fetched.stale).toContain("could not fetch v2");
+    expect(fetched).toMatchObject({ error: expect.stringContaining("could not fetch v2") });
   });
+
+  test("never falls back to a legacy receipt that does not name the branch it fetched", async () => {
+    const repo = await packRepo("Team rules v1.");
+    const cache = temp.make("cache-");
+    const main = { name: "team", repo, ref: "refs/heads/main" };
+    await fetchSource(main, cache);
+    const commit = (await spawnGit(repo, "rev-parse", "HEAD")).trim();
+    writeFileSync(join(cache, "team", ".git", "hedge-source.json"), JSON.stringify({ repo, ref: "refs/heads/main", commit }) + "\n");
+    rmSync(repo, { recursive: true, force: true });
+    expect(await fetchSource(main, cache)).toMatchObject({ error: expect.stringContaining("could not fetch main from") });
+    expect(await cachedSource(main, cache)).toMatchObject({ error: expect.stringContaining("the cached checkout is not main") });
+  });
+
+  test("writes the branch it fetched into the receipt", async () => {
+    const repo = await packRepo("Team rules v1.");
+    const cache = temp.make("cache-");
+    await fetchSource({ name: "team", repo, ref: "refs/heads/main" }, cache);
+    const receipt = JSON.parse(readFileSync(join(cache, "team", ".git", "hedge-source.json"), "utf8"));
+    expect(receipt).toMatchObject({ ref: "refs/heads/main", fetchedRef: "refs/heads/main" });
+    await fetchSource({ name: "team", repo, ref: "main" }, cache);
+    expect(JSON.parse(readFileSync(join(cache, "team", ".git", "hedge-source.json"), "utf8")).fetchedRef).toBeUndefined();
+  });
+
+  for (const [kind, change] of [
+    ["an edited file", (dir: string) => writeFileSync(join(dir, "packs", "team", "pack.json"), JSON.stringify({ schema: 1, name: "team", summary: "Edited." }))],
+    ["an untracked file", (dir: string) => writeFileSync(join(dir, "packs", "team", "extra.md"), "extra\n")],
+    ["an ignored file", (dir: string) => (writeFileSync(join(dir, ".git", "info", "exclude"), "*.local\n"), writeFileSync(join(dir, "packs", "team", "notes.local"), "x\n"))],
+    ["a changed file mode", (dir: string) => chmodSync(join(dir, "packs", "team", "pack.json"), 0o755)],
+  ] as const) {
+    test(`refuses to load a checkout with ${kind}`, async () => {
+      const repo = await packRepo("Team rules v1.");
+      const cache = temp.make("cache-");
+      const main = { name: "team", repo, ref: "refs/heads/main" };
+      await fetchSource(main, cache);
+      change(join(cache, "team"));
+      const fetched = await fetchSource(main, cache);
+      expect(fetched).toMatchObject({ error: expect.stringContaining("Hedge loads no pack source with local changes") });
+      expect(await cachedSource(main, cache)).toMatchObject({ error: expect.stringContaining("Hedge loads no pack source with local changes") });
+    });
+  }
 
   test("reports an error for an unreachable source never fetched before", async () => {
     const fetched = await fetchSource({ name: "team", repo: join(temp.make(), "missing"), ref: "v1" }, temp.make("cache-"));
@@ -78,22 +128,22 @@ describe("fetchSource", () => {
     expect(existsSync(join(victim, ".git"))).toBe(false);
   });
 
-  test("keeps the last good packs when a fetched ref does not load", async () => {
+  test("keeps the last good packs when the branch moves to a commit that does not load", async () => {
     const repo = await packRepo("Team rules v1.");
     const cache = temp.make("cache-");
-    await fetchSource({ name: "team", repo, ref: "v1" }, cache);
+    const main = { name: "team", repo, ref: "refs/heads/main" };
+    await fetchSource(main, cache);
     writeFileSync(join(repo, "packs", "team", "pack.json"), JSON.stringify({ schema: 2, name: "team", summary: "Broken." }));
     await spawnGit(repo, "commit", "-q", "-am", "v2");
-    await spawnGit(repo, "tag", "v2");
     for (const _ of [1, 2]) {
-      const fetched = await fetchSource({ name: "team", repo, ref: "v2" }, cache);
+      const fetched = await fetchSource(main, cache);
       if ("error" in fetched) throw new Error(fetched.error);
       expect(fetched.packs[0]?.manifest.summary).toBe("Team rules v1.");
       expect(fetched.stale).toContain("does not load");
     }
   });
 
-  test("keeps the last good pack.ts and the files it imports when a fetched ref does not load", async () => {
+  test("keeps the last good pack.ts and the files it imports when the branch moves to a commit that does not load", async () => {
     const repo = temp.make("pack-repo-");
     await spawnGit(repo, "init", "-q", "-b", "main");
     mkdirSync(join(repo, "packs", "team"), { recursive: true });
@@ -101,24 +151,24 @@ describe("fetchSource", () => {
     writeFileSync(join(repo, "packs", "team", "summary.ts"), `export const summary = "Team rules v1.";\n`);
     await spawnGit(repo, "add", ".");
     await spawnGit(repo, "commit", "-q", "-m", "v1");
-    await spawnGit(repo, "tag", "v1");
     const cache = temp.make("cache-");
-    await fetchSource({ name: "team", repo, ref: "v1" }, cache);
+    const main = { name: "team", repo, ref: "refs/heads/main" };
+    await fetchSource(main, cache);
     writeFileSync(join(repo, "packs", "team", "summary.ts"), `export const summary = "";\n`);
     await spawnGit(repo, "commit", "-q", "-am", "v2");
-    await spawnGit(repo, "tag", "v2");
-    const fetched = await fetchSource({ name: "team", repo, ref: "v2" }, cache);
+    const fetched = await fetchSource(main, cache);
     if ("error" in fetched) throw new Error(fetched.error);
     expect(fetched.packs[0]?.manifest.summary).toBe("Team rules v1.");
     expect(fetched.stale).toContain("does not load");
   });
 
-  test("keeps the last good pack.ts when a fetched pack.ts throws as it loads", async () => {
+  test("keeps the last good pack.ts when the branch moves to a pack.ts that throws as it loads", async () => {
     const repo = await tsRepo({ "packs/team/pack.ts": `export default { sdk: 1, name: "team", summary: "Team rules v1.", register() {} };\n` });
     const cache = temp.make("cache-");
-    await fetchSource({ name: "team", repo, ref: "v1" }, cache);
+    const main = { name: "team", repo, ref: "refs/heads/main" };
+    await fetchSource(main, cache);
     await commitTag(repo, "v2", { "packs/team/pack.ts": `throw new Error("broken on load");\n` });
-    const fetched = await fetchSource({ name: "team", repo, ref: "v2" }, cache);
+    const fetched = await fetchSource(main, cache);
     if ("error" in fetched) throw new Error(fetched.error);
     expect(fetched.packs[0]?.manifest.summary).toBe("Team rules v1.");
     expect(fetched.stale).toContain("broken on load");

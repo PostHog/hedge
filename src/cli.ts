@@ -3,10 +3,15 @@ import { homedir, hostname } from "node:os";
 import { join, resolve as resolvePath } from "node:path";
 import { explainTopics } from "./explain/topics.ts";
 import { loadPacks } from "./pack/manifest.ts";
-import { cachedSource, fetchSource, sourceCache, unpinnedSources, withoutUserinfo } from "./pack/sources.ts";
+import { branchRef, sourceCache, unpinnedSources, withoutUserinfo } from "./pack/sources.ts";
+import { gatedSource, trustClassOf, vouchFor, type ExemptSources, type SourceGate, type Vouch } from "./pack/source-gate.ts";
+import { normalizeRepoKey } from "./pack/source-policy.ts";
+import { gitValue, readProfileSource } from "./profile/profile-source.ts";
+import { defaultSources } from "./setup/defaults.ts";
+import { teamSources } from "./setup/signins.ts";
 import { cannotTell } from "./pack/types.ts";
-import type { AvailableSource, CatalogEntry, FetchedSource, Finding, KnownMachine, LoadedPack, Plan, Report, SourceRef } from "./pack/types.ts";
-import { loadMachine, loadProfile, pullProfile, saveMachine, thisMachine } from "./profile/profile.ts";
+import type { AvailableSource, CatalogEntry, FetchedSource, Finding, KnownMachine, LoadedPack, Plan, Report, SourceOrigin, SourceRef } from "./pack/types.ts";
+import { isTheHub, loadMachine, loadProfile, pullProfile, saveMachine, thisMachine } from "./profile/profile.ts";
 import { engineAdapters } from "./adapters/index.ts";
 import { apply, check, filesAdapter, humanStepsLeft, type Adapter, type Issuer, type Runner } from "./reconciler/apply.ts";
 import { refresh } from "./refresh.ts";
@@ -198,7 +203,7 @@ async function reconcile(command: "apply" | "doctor", args: string[], options: C
   const holds = () => fleetOf(options).holds(options.home, options.platform);
   const held = await holds();
   if (held.length && !preview) return printReport({ ok: false, actions: [], findings: held, humanLeft: [] }, command, options.print, false), 1;
-  const { plan, sources, remember } = await loadPlan(options, flags.profile, { fetch: !preview, inherit: preview }).catch((error: unknown) => {
+  const { plan, sources, vouch, remember } = await loadPlan(options, flags.profile, { fetch: !preview, inherit: preview }).catch((error: unknown) => {
     printFindings(held, options.print);
     throw error;
   });
@@ -207,7 +212,7 @@ async function reconcile(command: "apply" | "doctor", args: string[], options: C
   if (!preview) await remember();
   const adapters = (options.adapters ?? engineAdapters)();
   const issue: Issuer = (entries, node) => issueCredentials(entries, node, plan, sources, options);
-  const report = doctor ? await check(plan, { home: options.home, adapters, run: options.run }) : await apply(plan, { home: options.home, adopt: flags.adopt, adoptFrom: flags.adoptFrom, skip: flags.skip, dryRun: flags.dryRun, adapters, run: options.run, issue, progress: options.print });
+  const report = doctor ? await check(plan, { home: options.home, adapters, run: options.run, vouch }) : await apply(plan, { home: options.home, adopt: flags.adopt, adoptFrom: flags.adoptFrom, skip: flags.skip, dryRun: flags.dryRun, adapters, run: options.run, issue, progress: options.print, vouch });
   if (flags.toDo) return printToDo(report, held, options.print);
   if (doctor) {
     const drifted = await drift(plan, report.humanLeft);
@@ -294,8 +299,8 @@ async function runRefresh(args: string[], options: CliOptions) {
   if (!machine?.profileDir) throw new Error(noProfile("hedge apply --profile <dir>"));
   const profileDir = hedgeProfile(options, machine.profileDir);
   const profile = await loadProfile(profileDir);
-  const applyFiles = async (moved: FetchedSource[]) => {
-    const { plan } = await loadPlan(options, profileDir, { fetch: false, fetched: moved });
+  const applyFiles = async () => {
+    const { plan } = await loadPlan(options, profileDir, { fetch: false });
     if (plan.unanswered.length) {
       for (const setting of plan.unanswered) options.print(`To do: ${setting.question} Answer it with hedge set ${setting.key}=<value>.`);
       return false;
@@ -304,7 +309,9 @@ async function runRefresh(args: string[], options: CliOptions) {
     printReport({ ok: !result.blocked, actions: result.actions, findings: result.findings, humanLeft: [] }, "apply", options.print);
     return !result.blocked;
   };
-  return refresh({ home: options.home, cache: sourceCache(options.home), sources: profile.sources, print: options.print, apply: applyFiles });
+  const exempt = exemptSources((machine.profileDir === profileDir ? machine.profileSource : undefined) ?? (await readProfileSource(profileDir)));
+  const branches = profile.sources.filter((ref) => trustClassOf(ref, exempt) !== "third-party" && trustClassOf(ref, exempt) !== "default").map(branchRef);
+  return refresh({ home: options.home, cache: sourceCache(options.home), sources: branches, print: options.print, apply: applyFiles });
 }
 
 async function runPackCommand(name: string, args: string[], options: CliOptions) {
@@ -336,23 +343,40 @@ async function runPackCommand(name: string, args: string[], options: CliOptions)
 async function runUndo(name: string, args: string[], options: CliOptions): Promise<number | undefined> {
   let pack = "";
   const cannot = (why: string) => (options.print(`hedge ${name}: cannot run ${pack ? `the ${pack} pack's command` : "the command"} to undo its step: ${why}`), cannotTell);
-  let loaded: Awaited<ReturnType<typeof loadPlan>>;
+  let loaded: Loaded;
+  let origin: SourceOrigin | undefined;
   try {
     const current = await loadPlan(options, undefined, { fetch: false, inherit: true });
-    pack = (await undoingPack(options.home, options.env ?? {}, ["hedge", name, ...args], (old) => listedPack(current.plan, old))) ?? "";
-    if (!pack) return undefined;
+    const row = await undoingPack(options.home, options.env ?? {}, ["hedge", name, ...args], (old) => listedPack(current.plan, old));
+    if (!row) return undefined;
+    ({ pack, origin } = row);
     loaded = await loadPlan(options, undefined, { fetch: false, inherit: true, withPack: pack });
   } catch (error) {
     return cannot((error as Error).message);
   }
-  const { plan, sources } = loaded;
+  const { plan, sources, vouch } = loaded;
+  const from = origin ?? sources.find((source): source is AvailableSource => !("error" in source) && source.origin?.trustClass === "engine" && source.packs.some((item) => item.manifest.name === pack))?.origin;
+  if (!from) return cannot("its ledger row names no source it came from, so Hedge runs none of its code");
+  const vouched = await vouch(from);
+  if (!vouched.ok) return cannot(vouched.reason);
+  if (vouched.dir) return undoFromVerified(name, args, pack, vouched.dir, plan, options, cannot);
   const command = plan.commands[name];
   const owner = command?.pack === pack ? loadedPack(sources, pack) : undefined;
   if (!command || !owner) return cannot(`the ${pack} pack has no command ${name} here`);
+  if (sourceOf(sources, pack)?.origin?.repoKey !== from.repoKey) return cannot(`the ${pack} pack loads from another source than the one its step came from`);
   if (command.on === "hub" && !plan.onHub) return cannot("it runs on the hub");
   const run = owner.code?.commands[name]?.run;
   return run ? await inPack(plan, owner, options, (ctx) => run(args, ctx)) : await spawnPackCommand(command.path, args, plan, options);
 }
+
+async function undoFromVerified(name: string, args: string[], pack: string, dir: string, plan: Plan, options: CliOptions, cannot: (why: string) => number) {
+  const owner = (await loadPacks(dir).catch(() => [])).find((item) => item.manifest.name === pack);
+  const path = owner ? join(owner.dir, "commands", `${name}.ts`) : "";
+  if (!owner || owner.code || !existsSync(path)) return cannot(`the approved copy of the ${pack} pack has no command ${name}`);
+  return spawnPackCommand(path, args, plan, options);
+}
+
+const sourceOf = (sources: FetchedSource[], pack: string) => sources.find((source): source is AvailableSource => !("error" in source) && source.packs.some((item) => item.manifest.name === pack));
 
 /** A node of the profile, or a Mac on a profile with a hub, runs a hub command on the hub over the one SSH path, with this terminal. Any other machine is told where it runs. When ssh exits 255, it exits 1, so a caller can fall back to another way. */
 async function runOnHub(name: string, args: string[], plan: Plan, options: CliOptions) {
@@ -549,27 +573,38 @@ function hedgeCopy({ home, platform }: CliOptions, dir: string): string {
 }
 
 /** withPack resolves the plan as if the profile also had that pack on, for the undo of one of its steps. */
-async function loadPlan(options: CliOptions, profileFlag: string | undefined, mode: { fetch: boolean; inherit?: boolean; pull?: boolean; withPack?: string; fetched?: FetchedSource[]; engineOnly?: boolean }): Promise<{ plan: Plan; sources: FetchedSource[]; remember: () => Promise<void> }> {
+type Loaded = { plan: Plan; sources: FetchedSource[]; vouch: Vouch; remember: () => Promise<void> };
+
+async function loadPlan(options: CliOptions, profileFlag: string | undefined, mode: { fetch: boolean; inherit?: boolean; pull?: boolean; withPack?: string; engineOnly?: boolean }): Promise<Loaded> {
   const saved = await loadMachine(options.home);
   const inherited = mode.inherit && !profileFlag ? options.env?.HEDGE_PROFILE_DIR : undefined;
   const given = profileFlag ? resolvePath(profileFlag) : inherited ? resolvePath(inherited) : saved?.profileDir;
   if (!given) throw new Error(noProfile("pass --profile <dir>"));
   const profileDir = hedgeProfile(options, given);
-  const machine: KnownMachine = { ...thisMachine(saved, options.platform, options.env ?? {}, (options.hostname ?? hostname)()), profileDir };
+  const { profileSource: _saved, ...known } = thisMachine(saved, options.platform, options.env ?? {}, (options.hostname ?? hostname)());
+  const profileSource = (saved?.profileDir === profileDir ? saved.profileSource : undefined) ?? (await readProfileSource(profileDir));
+  const machine: KnownMachine = { ...known, profileDir, ...(profileSource ? { profileSource } : {}) };
   if (mode.pull) await pullProfile(profileDir), refuseLinkedProfile(profileDir, options.platform);
   const loaded = await loadProfile(profileDir);
   const profile = mode.withPack && !loaded.packs.includes(mode.withPack) ? { ...loaded, packs: [...loaded.packs, mode.withPack] } : loaded;
   const cache = sourceCache(options.home);
-  const known = (ref: SourceRef) => mode.fetched?.find((source) => source.ref.name === ref.name && !("error" in source));
-  const engine: AvailableSource = { ref: { name: "engine", repo: profile.engine.repo, ref: profile.engine.ref }, dir: options.engineRoot, packs: await loadPacks(options.engineRoot) };
-  const external = mode.engineOnly ? profile.sources.map((ref) => ({ ref, error: "left out: the proxy key helper reads only the engine's packs" })) : await Promise.all(profile.sources.map((ref) => known(ref) ?? (mode.fetch ? fetchSource(ref, cache, undefined, options.clock) : cachedSource(ref, cache, options.clock))));
+  const gate = sourceGate(options, exemptSources(profileSource), profile.hub && !isTheHub(profile, machine) ? profile.hub : undefined, mode.fetch);
+  const engine: AvailableSource = { ref: { name: "engine", repo: profile.engine.repo, ref: profile.engine.ref }, dir: options.engineRoot, packs: await loadPacks(options.engineRoot), origin: { trustClass: "engine", repoKey: normalizeRepoKey(profile.engine.repo), commitSha: ((await gitValue(options.engineRoot, "rev-parse", "--verify", "-q", "HEAD")) ?? "").toLowerCase() } };
+  const external = mode.engineOnly ? profile.sources.map((ref) => ({ ref, error: "left out: the proxy key helper reads only the engine's packs" })) : await Promise.all(profile.sources.map((ref) => gatedSource(ref, cache, gate)));
   const sources = [engine, ...external];
   const plan = resolve(profile, machine, sources);
-  const changed = saved?.profileDir !== profileDir || saved.role !== plan.machine.role || saved.os !== plan.machine.os || saved.coder !== plan.machine.coder || saved.name !== plan.machine.name;
+  const origins = sources.flatMap((source) => ("error" in source || !source.origin ? [] : [source.origin]));
+  const changed = saved?.profileDir !== profileDir || saved.role !== plan.machine.role || saved.os !== plan.machine.os || saved.coder !== plan.machine.coder || saved.name !== plan.machine.name || !Bun.deepEquals(saved.profileSource, plan.machine.profileSource);
   const remember = async () => {
     if (changed) await saveMachine(options.home, plan.machine);
   };
-  return { plan, sources, remember };
+  return { plan, sources, vouch: vouchFor(cache, gate, origins), remember };
+}
+
+const exemptSources = (profile: ExemptSources["profile"]): ExemptSources => ({ defaults: defaultSources, teams: teamSources.map((team) => team.source), ...(profile ? { profile } : {}) });
+
+function sourceGate(options: CliOptions, exempt: ExemptSources, hub: string | undefined, fetch: boolean): SourceGate {
+  return { home: options.home, exempt, fetch, env: { ...Bun.env, ...options.env, HOME: options.home }, ...(hub ? { hub: { host: hub, ...(options.capture ? { run: options.capture } : {}) } } : {}), ...(options.clock ? { clock: options.clock } : {}) };
 }
 
 function parseFlags(args: string[]) {

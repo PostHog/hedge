@@ -516,6 +516,14 @@ describe("machine file", () => {
     expect(loadMachine(home)).rejects.toThrow("role must be mac, devbox, linux, or hub");
   });
 
+  test("keeps the profile's repository and branch, and rejects a record without both", async () => {
+    const home = temp.make("home-");
+    await saveMachine(home, { schema: 1, role: "linux", profileSource: { repoKey: "github:me/profile", branch: "main" } });
+    expect((await loadMachine(home))?.profileSource).toEqual({ repoKey: "github:me/profile", branch: "main" });
+    writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "linux", profileSource: { repoKey: "github:me/profile" } }));
+    expect(loadMachine(home)).rejects.toThrow("profileSource needs the repoKey and branch of your profile");
+  });
+
   test("round-trips setup progress and draft answers", async () => {
     const home = temp.make("home-");
     expect(await loadMachine(home)).toBeUndefined();

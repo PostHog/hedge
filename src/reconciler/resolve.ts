@@ -31,6 +31,7 @@ import { hubOnlySetting, wholeRoutes } from "../adapters/provider-config/proxy-r
 import { oldLoopValues, withLoopEntries } from "../profile/loop-entries.ts";
 import { entriesProblem, entryField } from "../pack/entries.ts";
 import { engineSettings } from "../pack/manifest.ts";
+import { isAllowedThirdPartyConfigKey, isAllowedThirdPartyTarget } from "../pack/source-policy.ts";
 import { oldNameOnly, packAliases, packNamed, packsNamed, type PackAliases } from "../pack/aliases.ts";
 import { besideTheHub, isMember, kindOf, linuxMembers, placedMachine } from "../profile/profile.ts";
 import { forwardId, hubForward } from "../hub/ssh.ts";
@@ -83,6 +84,11 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
     ask: [],
     dropped: [],
   };
+  const gated = sources.flatMap((source) => ("error" in source && source.gated ? [{ source: source.ref.name, repoKey: source.gated.repoKey, reason: source.error }] : []));
+  if (gated.length) plan.gated = gated;
+  const unloaded = sources.flatMap((source) => ("error" in source && source.todo ? [{ source: source.ref.name, reason: source.error }] : []));
+  if (unloaded.length) plan.unloaded = unloaded;
+  if (engine?.origin?.trustClass === "engine") plan.engine = { origin: engine.origin, packs: engine.packs.flatMap((pack) => [pack.manifest.name, ...(pack.manifest.aliases ?? []).map((alias) => alias.name)]) };
   const names = new Set(order.map((pack) => pack.manifest.name).filter((name) => !byOldName.has(name)));
   const active = activateWorkflows(profile, machine, order, names, byOldName, ownerListed, plan);
   const solo = !profile.hub && machine.role !== "devbox" && !names.has("hub") && !profile.devboxes?.length && !machine.devboxes?.length;
@@ -115,9 +121,11 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
   plan.catalog = serviceCatalog(order, profile, activeIds(settledWorkflows(profile, { ...machine, role: "hub" }, order, names, byOldName, ownerListed)), byOldName, hubSystem(profile, machine));
   const packFiles: DesiredFile[] = [];
   const unfit: Plan["config"] = [];
-  for (const { manifest, dir } of order) {
+  for (const { manifest, dir, source } of order) {
     const pack = manifest.name;
-    for (const entry of manifest.files ?? []) if (fits(pack, entry, `file ${entry.target}`)) packFiles.push({ target: entry.target, source: within(dir, entry.path, pack) });
+    const outside = source.origin?.trustClass === "third-party";
+    const allowed = (allows: boolean, label: string) => allows || !plan.dropped.push({ pack, item: label, reason: "a third-party pack may not write there", shown: true });
+    for (const entry of manifest.files ?? []) if (fits(pack, entry, `file ${entry.target}`) && (!outside || allowed(isAllowedThirdPartyTarget(pack, entry.target), `file ${entry.target}`))) packFiles.push({ target: entry.target, source: within(dir, entry.path, pack) });
     const rules = (manifest.codexRules ?? []).filter((entry) => fits(pack, { ...entry, plans: entry.plans ?? codexPlans }, `codex rules ${entry.path}`));
     if (rules.length) packFiles.push({ target: `.codex/rules/hedge-${pack}.rules`, content: rules.map((entry) => readFileSync(within(dir, entry.path, pack), "utf8").replace(/\n?$/, "\n")).join("") });
     for (const job of manifest.jobs ?? []) if (fits(pack, job, `job ${job.id}`)) plan.jobs.push({ ...job, pack });
@@ -143,6 +151,7 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
     }
     for (const entry of manifest.config ?? []) {
       refuseProxySetting(pack, entry);
+      if (outside && !allowed(isAllowedThirdPartyConfigKey(entry.provider, entry.key), `config ${entry.provider}:${entry.key}`)) continue;
       if (!fits(pack, entry, `config ${entry.provider}:${entry.key}`)) {
         unfit.push({ ...entry, pack });
         continue;
@@ -281,7 +290,8 @@ function choosePacks(profile: Profile, sources: FetchedSource[]) {
   if (!byName.has("base")) throw new ResolveError("the base pack is missing");
   const aliases = namedAliases([...byName.values()].map((candidate) => candidate.manifest));
   const listed = packsNamed(aliases, profile.packs);
-  const unreachable = sources.filter((source) => "error" in source).map((source) => source.ref.name);
+  const unreachable = sources.filter((source) => "error" in source && !source.gated).map((source) => source.ref.name);
+  const held = sources.filter((source) => "error" in source && source.gated).map((source) => source.ref.name);
   const kept = keptPacks(profile);
   const carried = kept.filter((move) => !listed.includes(move.pack));
   const ahead = kept.filter((move) => move.ahead);
@@ -295,7 +305,7 @@ function choosePacks(profile: Profile, sources: FetchedSource[]) {
     if (visiting.has(name)) throw new ResolveError(`packs require each other in a cycle through ${name}`);
     const candidate = byName.get(name);
     if (!candidate) {
-      const reason = unreachable.length ? `not found; unreachable sources: ${unreachable.join(", ")}` : "not found in any source";
+      const reason = unreachable.length ? `not found; unreachable sources: ${unreachable.join(", ")}` : held.length ? `not found; Hedge holds the sources ${held.join(", ")} until you approve them` : "not found in any source";
       packs.push({ name, source: "", ref: "", available: false, reason });
       return false;
     }
@@ -305,7 +315,11 @@ function choosePacks(profile: Profile, sources: FetchedSource[]) {
     const missing = requires.filter((name) => name !== "base" && !chosen.includes(name) && !chosen.includes(packNamed(aliases, name)));
     const blocked = requires.filter((name) => !missing.includes(name) && !visit(packNamed(aliases, name)));
     visiting.delete(name);
-    const entry = { name, source: candidate.source.ref.name, ref: candidate.source.ref.ref };
+    const entry = { name, source: candidate.source.ref.name, ref: candidate.source.ref.ref, ...(candidate.source.origin ? { origin: candidate.source.origin } : {}) };
+    if (candidate.code && candidate.source.origin?.trustClass === "third-party") {
+      packs.push({ ...entry, available: false, reason: "a third-party pack runs no pack.ts" });
+      return false;
+    }
     if (missing.length || blocked.length) {
       packs.push({ ...entry, available: false, reason: `requires ${[...missing, ...blocked].join(", ")}` });
       return false;
@@ -626,6 +640,7 @@ function skillFiles(order: Candidate[], profile: Profile, sources: FetchedSource
   const add = (pack: string, packDir: string, path: string) => {
     const dir = skillDir(pack, packDir, path, sources);
     if (!dir) return plan.dropped.push({ pack, item: `skill ${path}`, reason: "its source is unreachable" });
+    if (typeof dir !== "string") return plan.dropped.push({ pack, item: `skill ${path}`, reason: `Hedge holds its source ${dir.held} until you approve it`, shown: true });
     const name = basename(dir);
     const other = links.get(name);
     if (other && (pack !== "profile" || other.pack === "profile")) throw new ResolveError(`skill ${name} comes from both ${other.pack} and ${pack}`);
@@ -734,7 +749,7 @@ function searchSkills(sources: FetchedSource[]): SkillSearch {
   };
   for (const source of sources) {
     if ("error" in source) {
-      unreachable.push(source.ref.name);
+      if (!source.gated) unreachable.push(source.ref.name);
       continue;
     }
     try {
@@ -754,7 +769,8 @@ function skillDir(pack: string, packDir: string, path: string, sources: FetchedS
   const name = path.slice(0, colon);
   const source = sources.find((item) => item.ref.name === name);
   if (!source) throw new ResolveError(`${pack}: skill ${path} names unknown source ${name}`);
-  return "error" in source ? undefined : within(join(source.dir, "skills"), path.slice(colon + 1), pack);
+  if ("error" in source) return source.gated ? { held: source.ref.name } : undefined;
+  return within(join(source.dir, "skills"), path.slice(colon + 1), pack);
 }
 
 function packCommands(order: Candidate[], dropped: Plan["dropped"]) {

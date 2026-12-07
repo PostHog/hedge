@@ -10,7 +10,7 @@ import type { T3Rpc } from "./port.ts";
 export const settingsTarget = ".t3/userdata/settings.json";
 export const recordTarget = ".config/hedge/t3-settings.json";
 
-type Options = { adopt: string[]; dryRun: boolean; outage: boolean; rpc?: T3Rpc };
+type Options = { adopt: string[]; dryRun: boolean; outage: boolean; released?: (pack: string | undefined) => boolean; rpc?: T3Rpc };
 
 const finding = (id: string, say: string, repair?: Finding["repair"]): Finding => ({ id, pack: "engine", say, ...(repair ? { repair } : {}) });
 
@@ -68,7 +68,7 @@ async function reconcileSettingsFile(plan: Plan, home: string, old: Field[], opt
   const adopt = options.adopt.includes(settingsTarget);
   if (options.rpc) {
     const effective = await readT3Settings(options.rpc);
-    const merged = reconcileKeys(effectiveView(current, old, effective), old, fields, { adopt, outage: options.outage, matches: holds });
+    const merged = reconcileKeys(effectiveView(current, old, effective), old, fields, { adopt, outage: options.outage, ...(options.released ? { released: options.released } : {}), matches: holds });
     keptFinding(settingsTarget, merged, result);
     const refused = await throughServer(options.rpc, merged, effective, options.dryRun, result);
     return {
@@ -78,7 +78,7 @@ async function reconcileSettingsFile(plan: Plan, home: string, old: Field[], opt
       }),
     };
   }
-  const merged = reconcileKeys(current, old, fields, { adopt, outage: options.outage });
+  const merged = reconcileKeys(current, old, fields, { adopt, outage: options.outage, ...(options.released ? { released: options.released } : {}) });
   keptFinding(settingsTarget, merged, result);
   const reason = [merged.changed.length ? `set ${merged.changed.join(", ")}` : "", merged.removed.length ? `remove ${merged.removed.join(", ")}` : ""].filter(Boolean).join("; ");
   return { record: merged.record, ...(reason ? { write: { target: settingsTarget, before, after: json.encode(merged.document), reason } } : {}) };

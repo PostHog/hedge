@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { spawnRunner } from "../adapters/run.ts";
@@ -13,6 +13,8 @@ import {
   currentRevokeEpoch,
   HubLedgerError,
   HubUnreachableError,
+  hubMirrorPath,
+  knownApproval,
   LedgerBusyError,
   listApprovals,
   lookupApproval,
@@ -389,5 +391,65 @@ describe("the approvals ledger on a hub", () => {
       expect(error).toBeInstanceOf(HubLedgerError);
       expect((error as Error).message).toContain("line 2");
     }
+  });
+});
+
+describe("the known approval of a source", () => {
+  const setup = () => {
+    const hub = makeHub();
+    const node = temp.make("node-");
+    const options: LedgerOptions = { hub: { host: "hub.example", run: sshTo(hub) }, now: clock(), sleep: noSleep };
+    return { hub, node, options };
+  };
+  const mirrorFile = (home: string) => join(home, hubMirrorPath("hub.example"));
+
+  test("reads the local ledger when the machine has no hub", async () => {
+    const home = temp.make("home-");
+    expect(await knownApproval(home, repoKey, sha, local())).toEqual({ row: undefined, mirror: false });
+    writeLedger(home, [approveRow()]);
+    expect(await knownApproval(home, repoKey, sha, local())).toEqual({ row: approveRow(), mirror: false });
+  });
+
+  test("keeps a private mirror of each hub read and answers from it while the hub is down", async () => {
+    const { hub, node, options } = setup();
+    const row = await appendApproval(node, input(), 0, options);
+    expect(await knownApproval(node, repoKey, sha, options)).toEqual({ row, mirror: false });
+    expect(statSync(mirrorFile(node)).mode & 0o777).toBe(0o600);
+    hub.down = true;
+    expect(await knownApproval(node, repoKey, sha, options)).toEqual({ row, mirror: true });
+    expect(await knownApproval(node, repoKey, otherSha, options)).toEqual({ row: undefined, mirror: true });
+    expect(await knownApproval(node, repoKey, sha, { ...options, hub: { host: "other.example", run: sshTo(hub, "other.example") } })).toEqual({ row: undefined, mirror: true });
+  });
+
+  test("a revoke the hub reports replaces the mirror, so a later outage keeps the source revoked", async () => {
+    const { hub, node, options } = setup();
+    await appendApproval(node, input(), 0, options);
+    await knownApproval(node, repoKey, sha, options);
+    await appendRevoke(temp.make("other-"), repoKey, options);
+    expect((await knownApproval(node, repoKey, sha, options)).row).toBeUndefined();
+    hub.down = true;
+    expect(await knownApproval(node, repoKey, sha, options)).toEqual({ row: undefined, mirror: true });
+  });
+
+  test("fails closed without a mirror, and refuses a corrupt or linked mirror", async () => {
+    const { hub, node, options } = setup();
+    hub.down = true;
+    expect(await knownApproval(node, repoKey, sha, options)).toEqual({ row: undefined, mirror: true });
+    mkdirSync(join(node, ".local/state/hedge"), { recursive: true });
+    writeFileSync(mirrorFile(node), "not json\n");
+    await expect(knownApproval(node, repoKey, sha, options)).rejects.toBeInstanceOf(CorruptLedgerError);
+    rmSync(mirrorFile(node));
+    const elsewhere = join(temp.make("elsewhere-"), "ledger.jsonl");
+    writeFileSync(elsewhere, `${JSON.stringify(approveRow())}\n`);
+    symlinkSync(elsewhere, mirrorFile(node));
+    await expect(knownApproval(node, repoKey, sha, options)).rejects.toThrow();
+  });
+
+  test("a hub that refuses the read is no outage, so the mirror stays unused", async () => {
+    const { hub, node, options } = setup();
+    await appendApproval(node, input(), 0, options);
+    await knownApproval(node, repoKey, sha, options);
+    rmSync(join(hub.home, ".local/share/hedge"), { recursive: true });
+    await expect(knownApproval(node, repoKey, sha, options)).rejects.toBeInstanceOf(HubLedgerError);
   });
 });

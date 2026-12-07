@@ -9,6 +9,7 @@ import { declaredMarketplaces, reconcilePlugins } from "./plugins.ts";
 import { anchorsRoute, hedgeRoute, proxyRoute } from "./proxy-route.ts";
 import { claudeJson, isMcpServer, reconcileServers, wantedServers } from "./claude-servers.ts";
 import { linkOnPath, optional, readState, withLock, writeWithBackups, type Write } from "./store.ts";
+import { quarantinedPack } from "../../reconciler/quarantine.ts";
 
 export type { CommandRunner } from "../run.ts";
 
@@ -42,7 +43,7 @@ export function providerConfigAdapter(options: { run?: CommandRunner } = {}): Ad
         const written = result.findings.filter((finding) => finding.todo);
         try {
           result.findings.push(...(await reconcilePlugins(plan, context.home, context.dryRun, run, { outage, accepted: plugins, claudeEnabled, marketplaces, acceptedCodex: codexPlugins })));
-          const servers = await reconcileServers(plan, context.home, { dryRun: context.dryRun, adopt: context.adopt.includes(claudeJson), outage, gated: gatedPath(gated, "claude"), run });
+          const servers = await reconcileServers(plan, context.home, { dryRun: context.dryRun, adopt: context.adopt.includes(claudeJson), outage, gated: gatedPath(gated, "claude"), released: quarantinedPack(plan), run });
           result.actions.push(...servers.actions);
           result.findings.push(...servers.findings);
         } catch (error) {
@@ -51,7 +52,7 @@ export function providerConfigAdapter(options: { run?: CommandRunner } = {}): Ad
         return result;
       };
       const result = context.dryRun ? await reconcile() : await withLock(context.home, reconcile);
-      if (outage) result.findings.push({ id: "config:outage", pack: "engine", say: "Kept every provider setting and plugin that Hedge would remove, except a part of its proxy route that the Hub pack no longer plans, until all your pack sources can be fetched.", repair: "apply" });
+      if (outage && !plan.quarantine?.pruneOnly) result.findings.push({ id: "config:outage", pack: "engine", say: "Kept every provider setting and plugin that Hedge would remove, except a part of its proxy route that the Hub pack no longer plans, until all your pack sources can be fetched.", repair: "apply" });
       return result;
     },
   };
@@ -216,7 +217,8 @@ function outageHolds(plan: Plan, provider: Provider, outage: boolean, gated: str
   const missing = new Set(plan.packs.filter((pack) => !pack.available).map((pack) => pack.name));
   const gatedOut = gatedPath(gated, provider);
   const routeOfKnownPack = (field: Field) => field.pack !== undefined && !missing.has(field.pack) && hedgeRoute(provider, field.path, field.value, field.pack);
-  return (field: Field) => outage && !gatedOut(field.path) && !routeOfKnownPack(field);
+  const released = quarantinedPack(plan);
+  return (field: Field) => outage && !gatedOut(field.path) && !routeOfKnownPack(field) && !released(field.pack);
 }
 
 /** Whether a path overlaps a config key of this provider that the gate dropped, so an outage does not keep it. */

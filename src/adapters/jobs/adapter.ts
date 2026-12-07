@@ -51,7 +51,7 @@ export function jobsAdapter(options: JobsOptions = {}): Adapter {
       const skipped = await skipOtherHome("jobs", "your scheduled jobs", home, options);
       if (skipped) return skipped;
       const command = (job: PackJob) => engineCommand(job.command, engineRoot);
-      const context = { home, dryRun, run, result, outage: sourceOutage(plan), gated: new Set(plan.dropped.filter((entry) => entry.check && entry.item.startsWith("job ")).map((entry) => entry.item.slice("job ".length))) };
+      const context = { home, dryRun, run, result, outage: sourceOutage(plan), gated: new Set([...plan.dropped.filter((entry) => entry.check && entry.item.startsWith("job ")).map((entry) => entry.item.slice("job ".length)), ...(plan.quarantine?.jobs ?? [])]) };
       const reconcile = async () => {
         const path = [`${home}/.local/bin`, `${home}/.bun/bin`, ...(plan.os === "darwin" ? ["/opt/homebrew/bin"] : []), "/usr/local/bin", "/usr/bin", "/bin"].join(":");
         const scripts = await launchers(home, osJobs, (job) => launcherScript(command(job), path, inside(home, logTarget(job.id)), isService(job) ? packSettingsStamp(plan, job.pack) : undefined));

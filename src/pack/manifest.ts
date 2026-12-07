@@ -9,6 +9,7 @@ export class PackError extends Error {}
 
 const settingTypes = ["string", "number", "boolean", "choice", "entries"];
 export const packName = /^[a-z][a-z0-9-]*$/;
+export const sourceName = /^[a-z0-9][a-z0-9-]*$/;
 
 /** Settings the engine reads, which any pack may declare to set their default. */
 export const engineSettings = ["identity.signer", "context.repo", "context.path"];

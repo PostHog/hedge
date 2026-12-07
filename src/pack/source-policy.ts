@@ -3,8 +3,7 @@ import { constants } from "node:fs";
 import { lstat, open, opendir } from "node:fs/promises";
 import { join } from "node:path";
 import { inflateSync } from "node:zlib";
-import { engineSettings, packName, parseManifest } from "./manifest.ts";
-import { sourceName } from "./sources.ts";
+import { engineSettings, packName, parseManifest, sourceName } from "./manifest.ts";
 import { isT3Slug } from "./t3-slug.ts";
 import type { PackManifest } from "./types.ts";
 

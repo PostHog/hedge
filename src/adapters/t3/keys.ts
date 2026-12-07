@@ -6,7 +6,7 @@ export const isProviderInstance = (path: string[]) => path.length === 2 && path[
 
 const name = (field: Field) => field.path.join(".");
 
-export function reconcileKeys(current: Document, previous: Field[], wanted: Field[], options: { adopt: boolean; outage: boolean; matches?: (actual: unknown, wanted: unknown) => boolean }): Reconciled {
+export function reconcileKeys(current: Document, previous: Field[], wanted: Field[], options: { adopt: boolean; outage: boolean; released?: (pack: string | undefined) => boolean; matches?: (actual: unknown, wanted: unknown) => boolean }): Reconciled {
   const matchesOf = (field: Field) => (isProviderInstance(field.path) ? same : (options.matches ?? same));
   const document = structuredClone(current);
   const result: Reconciled = { document, record: [], applied: [], kept: [], changed: [], removed: [] };
@@ -28,6 +28,12 @@ export function reconcileKeys(current: Document, previous: Field[], wanted: Fiel
   }
   for (const field of previous) {
     if (wanted.some((item) => samePath(item.path, field.path))) continue;
+    if (options.released?.(field.pack)) {
+      if (get(document, field.path) === undefined) continue;
+      remove(document, field.path);
+      result.removed.push(name(field));
+      continue;
+    }
     if (field.path[0] === "providerInstances") {
       if (options.outage && isProviderInstance(field.path)) result.record.push(field);
       continue;

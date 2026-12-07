@@ -4,6 +4,7 @@ import type { AdapterResult } from "../../reconciler/apply.ts";
 import { settingProject } from "../../reconciler/resolve.ts";
 import { engineShellCommand } from "../../reconciler/engine-command.ts";
 import { sourceOutage } from "../provider-config/adapter.ts";
+import { quarantinedScript } from "../../reconciler/quarantine.ts";
 import { same } from "../provider-config/fields.ts";
 import type { T3Rpc } from "./port.ts";
 import { readT3Settings } from "./settings.ts";
@@ -85,7 +86,7 @@ export async function reconcileScripts(rpc: T3Rpc, plan: Plan, home: string, dry
     const mine = wanted.filter((script) => script.projects.some((pattern) => matches(pattern, project.workspaceRoot, home)));
     const after = desired(before, mine, plan.engineRoot);
     if (same(before, after)) continue;
-    if (outage && before.some((script) => isHedge(script) && !after.some((item) => item.id === script.id))) continue;
+    if (outage && before.some((script) => isHedge(script) && !after.some((item) => item.id === script.id) && !quarantinedScript(plan)(script.id))) continue;
     const { defaultProjectScripts: _, ...rest } = settings.projectSettingsOverrides?.[project.id] ?? {};
     const { [project.id]: _derived, ...legacy } = settings.projectScriptOverrides ?? {};
     const inherited = effectiveScripts({ ...settings, projectSettingsOverrides: { ...settings.projectSettingsOverrides, [project.id]: rest }, projectScriptOverrides: legacy }, project);
