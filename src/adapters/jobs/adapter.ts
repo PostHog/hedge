@@ -291,7 +291,7 @@ const activeStates = ["active", "reloading", "inactive", "failed", "activating",
 const activeState = (stdout: string) => {
   const lines = stdout.split("\n").filter(Boolean);
   const states = lines.filter((line) => line.startsWith("ActiveState=")).map((line) => line.slice("ActiveState=".length));
-  return lines.every((line) => line.includes("=")) && states.length === 1 && activeStates.includes(states[0]!) ? states[0] : undefined;
+  return lines.every((line) => /^[A-Za-z]+=/.test(line)) && states.length === 1 && activeStates.includes(states[0]!) ? states[0] : undefined;
 };
 const properties = (stdout: string): Record<string, string> => Object.fromEntries(stdout.split("\n").filter((line) => line.includes("=")).map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]));
 type Systemd = { running: Set<string>; removeMoved(): Promise<void> };
@@ -316,7 +316,9 @@ async function reconcileSystemd(jobs: Array<Owned<PackJob>>, scripts: Scripts, {
     const state = activeState(shown.stdout);
     if (!state) return finding(id, `systemd gave no clear answer about ${unitName(id)}, so Hedge cannot tell whether the ${id} job still runs, and keeps it. Run hedge apply again.`, "apply");
     if (["inactive", "failed"].includes(state)) return undefined;
-    return copied ? "stop" : finding(id, `Left ${unitName(id)} running: its unit file and Hedge's saved copy are gone, so Hedge cannot tell it wrote the unit that runs. Stop it with systemctl --user stop ${unitName(id)}, then run hedge apply.`, "human");
+    if (copied && running.includes(state)) return "stop";
+    const cause = copied ? `systemd reports it ${state}, a state Hedge does not stop a unit in` : "its unit file and Hedge's saved copy are gone, so Hedge cannot tell it wrote the unit that runs";
+    return finding(id, `Left ${unitName(id)} running: ${cause}. Stop it with systemctl --user stop ${unitName(id)}, then run hedge apply.`, "human");
   };
   const linked = Boolean(await linkOnPath(home, jobsFolder));
   const copies = linked ? [] : (await readdir(inside(home, jobsFolder)).catch(() => [] as string[])).filter((name) => name.endsWith(".service")).map((name) => name.slice(0, -".service".length));

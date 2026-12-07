@@ -1137,12 +1137,12 @@ WantedBy=default.target
   });
 
   test("asks the person to stop a quarantined service that still runs when an approved commit moves its job to cron", async () => {
-    const { unit, spare, timed, cron } = await heldService();
+    const { home, unit, spare, timed, cron } = await heldService();
     const report = await timed();
     expect(report.findings).toContainEqual(expect.objectContaining({ id: "job:worker", repair: "human", say: expect.stringContaining("systemctl --user stop hedge-worker.service") }));
     expect(unit.active).toBe("active");
     expect(spare.active).toBe("inactive");
-    expect(cron.text).toContain("# hedge:worker");
+    expect(cron.text).toBe(`17 * * * * /bin/sh '${home}/.local/state/hedge/jobs/worker.sh' # hedge:worker\n`);
     unit.active = "inactive";
     const after = await timed();
     expect(after.findings.filter((item) => item.id.startsWith("job:"))).toEqual([]);
@@ -1162,7 +1162,7 @@ WantedBy=default.target
 
   test("keeps ownership when systemd's answer misses, repeats, or garbles the state", async () => {
     const { unit, owner, held } = await heldService();
-    for (const stdout of ["", "FragmentPath=\n", "ActiveState=\n", "ActiveState=active\nActiveState=inactive\n", "ActiveState=stopping\n", "ActiveState=inactive\ngarbled\n"]) {
+    for (const stdout of ["", "FragmentPath=\n", "ActiveState=\n", "ActiveState=active\nActiveState=inactive\n", "ActiveState=stopping\n", "ActiveState=inactive\ngarbled\n", "ActiveState=inactive\n=garbled\n"]) {
       unit.broken = { code: 0, stdout, stderr: "" };
       const report = await held();
       expect(report.ok).toBe(false);
@@ -1170,6 +1170,22 @@ WantedBy=default.target
       expect(unit.active).toBe("active");
       expect(owner()).toBe("tools");
     }
+  });
+
+  test("stops a quarantined service whose saved copy remains only while it is active, activating, or reloading, as main does", async () => {
+    const { home, unit, owner, held } = await heldService();
+    writeFileSync(join(home, ".local/state/hedge/jobs/worker.service"), "saved\n");
+    for (const state of ["refreshing", "deactivating", "maintenance"]) {
+      unit.active = state;
+      const report = await held();
+      expect(report.findings).toContainEqual(expect.objectContaining({ id: "job:worker", repair: "human", say: expect.stringContaining(`systemd reports it ${state}, a state Hedge does not stop a unit in`) }));
+      expect(unit.active).toBe(state);
+      expect(owner()).toBe("tools");
+    }
+    unit.active = "activating";
+    expect((await held()).ok).toBe(true);
+    expect(unit.active).toBe("inactive");
+    expect(owner()).toBeUndefined();
   });
 
   test("asks the person to stop a quarantined service in any state but inactive or failed", async () => {
