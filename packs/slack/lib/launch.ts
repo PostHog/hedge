@@ -1,5 +1,6 @@
+import { isNodeName } from "../../../src/hub/names.ts";
 import { onHost } from "../../../src/hub/ssh.ts";
-import { threadUrl, UnansweredLaunch } from "../../../src/integrations/t3/index.ts";
+import { threadUrl, UnansweredLaunch, type Steered, type SteerRequest, type SteerState } from "../../../src/integrations/t3/index.ts";
 import type { Threads } from "../../../src/sdk/index.ts";
 import type { DiskStatus } from "../../base/lib/disk.ts";
 import type { Started } from "./trigger.ts";
@@ -10,7 +11,17 @@ export type Claim = { box: string; environmentId?: string };
 export type Failed = { failed: string; claim?: Claim; reachedT3?: true; unanswered?: true; noRoom?: true };
 export type Timer = (fire: () => void, ms: number) => { cancel(): void };
 export type LaunchRequest = { title: string; prompt: string; commandId: string; claim?: Claim; replay?: boolean; modelRole?: string };
-export type Launch = ((request: LaunchRequest) => Promise<Started | Failed>) & { release?: (claim: Claim) => Promise<void>; title?: (started: Started) => Promise<string>; canReply?: true };
+export type SendRequest = SteerRequest & { where: string };
+export type SendAnswer = Steered | { failed: string; upgrading?: true };
+export type Send = (request: SteerRequest) => Promise<SendAnswer>;
+export type Launch = ((request: LaunchRequest) => Promise<Started | Failed>) & {
+  release?: (claim: Claim) => Promise<void>;
+  title?: (started: Started) => Promise<string>;
+  send?: (request: SendRequest) => Promise<SendAnswer>;
+  canReply?: true;
+};
+
+export const thisMachine = "this machine";
 
 export const titleWaitMs = 60_000;
 
@@ -40,18 +51,19 @@ export const spawnRun = spawnRunner();
 const lastLine = (text: string) => text.trim().split("\n").at(-1)?.trim() ?? "";
 const why = (result: { code: number; stderr: string; stdout: string }) => lastLine(result.stderr) || lastLine(result.stdout) || `exit ${result.code}`;
 
-export function launchHere(threads: Threads, room: () => DiskStatus): Launch {
+export function launchHere(threads: Threads, room: () => DiskStatus, send?: Send): Launch {
   const launch: Launch = async ({ title, prompt, commandId, replay, modelRole = "implementation" }) => {
     const disk = replay ? undefined : room();
     if (disk?.critical) return { failed: disk.message.replaceAll("\n", " "), noRoom: true };
     try {
       const { id, url } = await threads.start({ key: commandId, title, prompt, modelRole, generateTitle: true, runtimeMode: "auto" });
-      return { threadId: id, url, where: "this machine" };
+      return { threadId: id, url, where: thisMachine };
     } catch (error) {
       return error instanceof UnansweredLaunch ? { failed: error.message, reachedT3: true } : { failed: (error as Error).message };
     }
   };
   launch.title = ({ threadId }) => threads.title({ id: threadId, waitMs: titleWaitMs });
+  if (send) launch.send = async ({ where, ...request }) => (where === thisMachine ? send(request) : { gone: `${where} is not this machine` });
   launch.canReply = true;
   return launch;
 }
@@ -102,12 +114,36 @@ export function launchOnNodes(nodes: string[], run: Run, turn: () => number): La
     if (!replaying && (answer.noRoom || (answer.failed === undefined && notConnected.test(ran.stderr)))) return { failed };
     return { failed, claim: { box: node }, ...(answer.reachedT3 || answer.failed === undefined ? { reachedT3: true as const } : {}) };
   };
+  launch.send = async ({ where, ...request }) => {
+    if (!isNodeName(where) || !nodes.includes(where)) return { gone: `${where} is not one of slack.nodes` };
+    const ran = await run(onHost(where, ["slack-trigger", "send"], keepAlive), JSON.stringify(request), { timeoutMs: nodeLaunchLimitMs });
+    if (ran.code === 2 && `${ran.stdout}\n${ran.stderr}`.includes(usagePrefix)) return { failed: `${where} runs a Hedge without hedge slack-trigger send`, upgrading: true };
+    const answer = sendAnswerOf(lastLine(ran.stdout));
+    if (answer && !("failed" in answer) && ran.code === 0) return answer;
+    return { failed: `hedge slack-trigger send on ${where}: ${answer && "failed" in answer ? answer.failed : why(ran)}` };
+  };
   launch.title = async ({ threadId, where }) => {
     if (!nodes.includes(where)) throw new Error(`${where} is not one of slack.nodes`);
     return titleOf(where, await run(onHost(where, ["slack-trigger", "title"], keepAlive), JSON.stringify({ threadId }), { timeoutMs: titleWaitMs }));
   };
   launch.canReply = true;
   return launch;
+}
+
+export const usagePrefix = "Usage: hedge slack-trigger";
+const steerStates: SteerState[] = ["accepted", "queued", "reopened"];
+const isSteerState = (value: unknown): value is SteerState => steerStates.includes(value as SteerState);
+
+function sendAnswerOf(line: string): SendAnswer | undefined {
+  try {
+    const value = JSON.parse(line) as { sent?: unknown; gone?: unknown; refused?: unknown; failed?: unknown };
+    if (isSteerState(value.sent)) return { sent: value.sent };
+    if (typeof value.gone === "string") return { gone: value.gone };
+    if (typeof value.refused === "string") return { refused: value.refused };
+    return typeof value.failed === "string" ? { failed: value.failed } : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function titleOf(where: string, ran: { code: number; stdout: string; stderr: string }): string {

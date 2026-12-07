@@ -147,7 +147,7 @@ export default {
     });
     hedge.command("slack-trigger", {
       summary: "Pair with the shared Slack app, or check the pairing",
-      subcommands: ["pair", "check", "launch", "title"],
+      subcommands: ["pair", "check", "launch", "title", "send"],
       run: async (args, ctx) => (await import("./lib/command.ts")).slackTrigger(args, await commandDeps(ctx, userId, emoji, captureEmoji)),
     });
     hedge.command("slack-reply", {

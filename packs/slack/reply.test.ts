@@ -279,8 +279,9 @@ describe("a reply token for a T3 thread", () => {
     const unreadable = await rig.replyWith("e".repeat(64));
     await rig.admit(reaction("t3code"));
 
-    const { replyTokens, ...kept } = rig.state();
+    const { replyTokens, threads, ...kept } = rig.state();
     expect(kept).toEqual({ ...older, handled: { ...older.handled, "C1:100.1:reaction": start } });
+    expect(Object.keys(threads)).toEqual([`${team}:${ownerId}:C1:100.1`]);
     expect(unreadable).toEqual(denied);
     expect(Object.keys(replyTokens)).toEqual([tokenIn(rig.seen[0]!.prompt)!]);
     expect(await rig.replyWith(tokenIn(rig.seen[0]!.prompt))).toEqual({ ok: true });

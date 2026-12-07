@@ -245,7 +245,7 @@ describe("hedge slack-trigger run", () => {
       if (argv.at(-1)!.endsWith("slack-trigger title")) return { code: 0, stdout: `${JSON.stringify({ title: `Generated on ${argv.at(-2)} for ${JSON.parse(input!).threadId}` })}\n` };
       return { code: 0, stdout: `${JSON.stringify({ threadId: `t-${++launched}`, url: `https://app.t3.codes/threads/env-${argv.at(-2)}/t-${launched}` })}\n` };
     });
-    const said = (ts: string, text: string) => ({ user: person.user, ts, text, reactions: [{ name: "t3code", users: [person.user] }] });
+    const said = (ts: string, text: string): Message => ({ user: person.user, ts, text, alone: true, reactions: [{ name: "t3code", users: [person.user] }] });
     const hub = await pairedHub([said("210.1", "first :t3code:"), said("210.2", "second :t3code:"), said("210.3", "third :t3code:")], () => ({ run: hedge.run }));
     hub.deps.env = hub.env({ "slack.nodes": "devbox-1 devbox-2", "hub.boxTemplate": "devbox" });
     const end = await hub.start();
@@ -1384,7 +1384,7 @@ describe("hedge slack-trigger check and launch", () => {
     for (const subcommand of ["setup", "manifest"]) {
       const deps = commandDeps(temp.make("home-"), { run: processes().run });
       expect(await slackTrigger([subcommand], deps)).toBe(2);
-      expect(deps.printed).toEqual(["Usage: hedge slack-trigger pair [--agent] | check | launch | title"]);
+      expect(deps.printed).toEqual(["Usage: hedge slack-trigger pair [--agent] | check | launch | title | send"]);
     }
   });
 

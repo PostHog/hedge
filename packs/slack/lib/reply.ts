@@ -5,7 +5,7 @@ import { markLifetimeMs } from "../../../slack-router/store.ts";
 import { secretKinds } from "../../base/hooks/secret-guard.ts";
 import type { Mark } from "./marker.ts";
 
-export type ReplyToken = { eventId: string; team: string; user: string; expiresAt: number; threadUrl?: string; threadTitle?: string };
+export type ReplyToken = { eventId: string; team: string; user: string; expiresAt: number; threadUrl?: string; threadTitle?: string; statusKey?: string };
 export type ReplyTokens = Record<string, ReplyToken>;
 export type ReplyGrant = { token: string; expiresAt: number };
 export type Owned = { team: string; user: string };
@@ -18,6 +18,7 @@ export const unknownOutcome = "outcome unknown — check the Slack thread before
 export const untitledThread = "Open thread";
 
 const tokenPattern = /^[0-9a-f]{64}$/;
+const statusKeyPattern = /^[0-9a-f]{32}$/;
 const controlCharacters = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/;
 const allControlCharacters = /[\x00-\x1f\x7f]/g;
 const anyControlCharacter = /[\x00-\x1f\x7f]/;
@@ -29,6 +30,8 @@ const decodePasses = 5;
 
 export const isReplyToken = (value: unknown): value is string => typeof value === "string" && tokenPattern.test(value);
 export const newReplyToken = () => randomBytes(32).toString("hex");
+export const isStatusKey = (value: unknown): value is string => typeof value === "string" && statusKeyPattern.test(value);
+export const newStatusKey = () => randomBytes(16).toString("hex");
 export const replySocketPath = (stateDir: string) => join(stateDir, replySocketName);
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -40,6 +43,7 @@ function tokenOf(value: unknown): ReplyToken | undefined {
     eventId: value.eventId, team: value.team, user: value.user, expiresAt: value.expiresAt,
     ...(isText(value.threadUrl) ? { threadUrl: value.threadUrl } : {}),
     ...(isText(value.threadTitle) ? { threadTitle: value.threadTitle } : {}),
+    ...(isStatusKey(value.statusKey) ? { statusKey: value.statusKey } : {}),
   };
 }
 

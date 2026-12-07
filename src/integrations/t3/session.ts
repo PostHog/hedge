@@ -39,7 +39,38 @@ export async function readT3Settings<T>(client: Pick<T3Client, "call">): Promise
   return (await client.call<{ settings: T }>("server.getConfig", {})).settings;
 }
 
-export class T3Refusal extends Error {}
+export type RefusalKind = "not_found" | "invalid" | "failed";
+
+export class T3Refusal extends Error {
+  constructor(message: string, readonly kind: RefusalKind = "failed") {
+    super(message);
+  }
+}
+
+type FailureCause = { _tag?: unknown; error?: unknown; defect?: unknown };
+
+const causeNames = (error: unknown): string[] => {
+  const names: string[] = [];
+  for (let link = error, depth = 0; link && typeof link === "object" && depth < 8; depth += 1) {
+    const { _tag, name, cause } = link as { _tag?: unknown; name?: unknown; cause?: unknown };
+    names.push(...[_tag, name].filter((value): value is string => typeof value === "string"));
+    link = cause;
+  }
+  return names;
+};
+
+export function refusalKind(cause: unknown): RefusalKind {
+  const failures = (Array.isArray(cause) ? cause : [cause]).filter((entry): entry is FailureCause => !!entry && typeof entry === "object");
+  if (failures.some((entry) => entry._tag === "Fail" && causeNames(entry.error).includes("ProjectionStoreThreadNotFoundError"))) return "not_found";
+  if (failures.some((entry) => entry._tag === "Die" && typeof entry.defect === "string" && entry.defect.startsWith("Expected "))) return "invalid";
+  return "failed";
+}
+
+const refusalDetail = (cause: unknown): string => {
+  const first = (Array.isArray(cause) ? cause : [cause])[0] as FailureCause | undefined;
+  const said = first?._tag === "Die" ? first.defect : (first?.error as { message?: unknown } | undefined)?.message;
+  return typeof said === "string" ? `: ${said.split("\n")[0]}` : "";
+};
 
 class T3Rpc {
   private nextId = 1;
@@ -102,14 +133,14 @@ class T3Rpc {
     try { decoded = JSON.parse(raw); } catch { return; }
     for (const value of Array.isArray(decoded) ? decoded : [decoded]) {
       if (!value || typeof value !== "object") continue;
-      const message = value as { _tag?: string; requestId?: string; exit?: { _tag: string; value?: unknown } };
+      const message = value as { _tag?: string; requestId?: string; exit?: { _tag: string; value?: unknown; cause?: unknown } };
       if (message._tag === "Ping") this.socket.send(JSON.stringify({ _tag: "Pong" }));
       if (message._tag === "Chunk") this.socket.send(JSON.stringify({ _tag: "Ack", requestId: String(message.requestId) }));
       if (message._tag === "Exit") {
         const pending = this.pending.get(String(message.requestId));
         this.pending.delete(String(message.requestId));
         if (message.exit?._tag === "Success") pending?.resolve(message.exit.value);
-        else pending?.reject(new T3Refusal("T3 RPC request failed"));
+        else pending?.reject(new T3Refusal(`T3 RPC request failed${refusalDetail(message.exit?.cause)}`, refusalKind(message.exit?.cause)));
       }
       if (message._tag === "Defect" || message._tag === "ClientProtocolError") this.rejectPending("T3 RPC protocol failed");
     }

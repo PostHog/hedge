@@ -1,0 +1,108 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { refusalKind, steerScopes, steerThread, withT3Session, type Steered } from "./index.ts";
+import { startT3Stub, type T3Stub } from "./testing.ts";
+
+type Exit = { _tag: string; value?: { thread?: Record<string, unknown>; runtimeRequests?: unknown[] }; cause?: unknown };
+type Recorded = Record<string, { _tag: "Exit"; requestId: string; exit: Exit }>;
+
+const recorded = JSON.parse(readFileSync(join(import.meta.dir, "fixtures", "steer-rpc.json"), "utf8")) as Recorded;
+const exitOf = (name: string): Exit => structuredClone(recorded[name]!.exit);
+const threadId = "thread-1";
+
+function projection(change: (thread: Record<string, unknown>, value: NonNullable<Exit["value"]>) => void = () => {}): Exit {
+  const exit = exitOf("projectionSettled");
+  change(exit.value!.thread!, exit.value!);
+  return exit;
+}
+
+const live = () => projection((thread) => Object.assign(thread, { settledAt: null, settledOverride: null }));
+
+const stubs: T3Stub[] = [];
+afterEach(async () => {
+  for (const stub of stubs.splice(0)) await stub.stop();
+});
+
+async function steerWith(answers: { projection?: Exit; dispatch?: Exit[] }, request = { threadId, commandId: "command-1", text: "Also check the cart." }): Promise<{ steered: Steered | Error; stub: T3Stub }> {
+  const dispatches = [...(answers.dispatch ?? [exitOf("dispatchAccepted")])];
+  const stub = await startT3Stub({
+    shell: { projects: [], threads: [] },
+    exit: (tag) => (tag === "orchestration.getThreadProjection" ? answers.projection ?? live() : tag === "orchestration.dispatchCommand" ? dispatches.shift() : undefined),
+  });
+  stubs.push(stub);
+  const steered = await withT3Session((client) => steerThread(client, request), { home: stub.home, scopes: steerScopes }).catch((error: Error) => error);
+  return { steered, stub };
+}
+
+const dispatched = (stub: T3Stub) => stub.rpcCalls.filter((call) => call.tag === "orchestration.dispatchCommand").map((call) => call.payload);
+
+describe("T3's refusals keep their kind", () => {
+  test.each([
+    ["projectionNotFound", "not_found"],
+    ["projectionDeleted", "not_found"],
+    ["dispatchMissingThread", "not_found"],
+    ["dispatchInvalidMode", "invalid"],
+    ["dispatchInvalidDeliveryIntent", "invalid"],
+  ])("the recorded %s answer is %s", (name, kind) => {
+    expect(refusalKind(exitOf(name).cause)).toBe(kind as "not_found");
+  });
+
+  test("any other failure, such as an unknown method or a defect that is not a schema error, is transient", () => {
+    expect(refusalKind({ _tag: "Fail", error: { _tag: "UnknownMethod" } })).toBe("failed");
+    expect(refusalKind([{ _tag: "Die", defect: "boom" }])).toBe("failed");
+    expect(refusalKind([{ _tag: "Fail", error: { _tag: "OrchestrationV2DispatchCommandError", message: "Thread is still preparing its worktree." } }])).toBe("failed");
+  });
+});
+
+describe("a follow-up into an existing T3 thread", () => {
+  test("queues the message after the active run, never with a delivery intent, so an open question card stays open", async () => {
+    const { steered, stub } = await steerWith({});
+
+    expect(steered).toEqual({ sent: "accepted" });
+    expect(dispatched(stub)).toEqual([{
+      type: "message.dispatch", commandId: "command-1", messageId: "command-1", threadId, text: "Also check the cart.", attachments: [],
+      dispatchMode: { type: "queue_after_active" }, explicitQueue: true, createdBy: "user", creationSource: "server",
+    }]);
+  });
+
+  test("says it queued behind a question when the thread waits on a runtime request", async () => {
+    const waiting = projection((thread, value) => (Object.assign(thread, { settledAt: null, settledOverride: null }), (value.runtimeRequests = [{ id: "request-1", status: "pending" }])));
+    expect((await steerWith({ projection: waiting })).steered).toEqual({ sent: "queued" });
+  });
+
+  test("reopens a settled thread by sending to it, which T3 unsettles", async () => {
+    const { steered, stub } = await steerWith({ projection: projection() });
+    expect(steered).toEqual({ sent: "reopened" });
+    expect(dispatched(stub)).toHaveLength(1);
+  });
+
+  test.each([
+    ["archived", exitOf("projectionArchived")],
+    ["deleted, which T3 answers as not found", exitOf("projectionDeleted")],
+    ["unknown to T3", exitOf("projectionNotFound")],
+  ])("sends nothing to a thread that is %s, because T3 accepts a send to an archived or deleted thread", async (_, answer) => {
+    const { steered, stub } = await steerWith({ projection: answer });
+    expect(steered).toMatchObject({ gone: expect.any(String) });
+    expect(dispatched(stub)).toEqual([]);
+  });
+
+  test("counts T3's answer to a repeated command ID as delivered", async () => {
+    const first = await steerWith({ dispatch: [exitOf("dispatchDuplicate")] });
+    expect(first.steered).toEqual({ sent: "accepted" });
+  });
+
+  test("names a schema refusal so the caller stops sending it", async () => {
+    const { steered } = await steerWith({ dispatch: [exitOf("dispatchInvalidMode")] });
+    expect(steered).toEqual({ refused: expect.stringMatching(/^T3 RPC request failed: Expected /) });
+  });
+
+  test("calls a thread T3 no longer has at dispatch gone", async () => {
+    expect((await steerWith({ dispatch: [exitOf("dispatchMissingThread")] })).steered).toMatchObject({ gone: expect.any(String) });
+  });
+
+  test("throws on any other failure, so the caller retries with the same command ID", async () => {
+    const { steered } = await steerWith({ dispatch: [{ _tag: "Failure", cause: [{ _tag: "Fail", error: { _tag: "OrchestrationV2DispatchCommandError", message: "Thread is still preparing its worktree." } }] }] });
+    expect(steered).toBeInstanceOf(Error);
+  });
+});

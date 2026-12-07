@@ -734,7 +734,7 @@ describe("the hub's marks through the router", () => {
     expect(launched).toHaveLength(1);
   });
 
-  test("a mark whose claim the router granted while this hub was paired again still starts once and is acked, then the old connection closes and the new pairing takes the next mark", async () => {
+  test("a mark whose claim the router granted while this hub was paired again still starts once and is acked, then the old connection closes and the new pairing takes the next mark, a follow-up in the same Slack thread", async () => {
     const home = temp.make("home-");
     const events = { Ev1: reaction("100.1").event, Ev2: reaction("100.2").event };
     const event = (id: keyof typeof events) => ({ type: "event", id, team: person.team, event: events[id] });
@@ -758,7 +758,8 @@ describe("the hub's marks through the router", () => {
     await running;
 
     expect(router.heard.filter((frame) => ["hello", "claim", "ack"].includes(frame.type)).map((frame) => (frame.type === "hello" ? "hello" : `${frame.type} ${frame.id}`))).toEqual(["hello", "claim Ev1", "ack Ev1", "hello", "claim Ev2", "ack Ev2"]);
-    expect(launched).toHaveLength(2);
+    expect(launched).toHaveLength(1);
+    expect(log.lines.filter((line) => line.includes("C1:100.2:message: send failed: T3 is not running on this machine"))).toHaveLength(1);
   });
 
   test("a claim in flight when the minute finds a new pairing still starts the mark once the router grants it, while the old connection takes no new claim and then closes", async () => {
