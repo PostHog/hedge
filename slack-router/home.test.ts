@@ -4,19 +4,21 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SQL } from "bun";
 import { homeClick, homeOpened, mentionIn, reactionAdded } from "./fake-slack.ts";
+import { t3PairLink } from "./home.ts";
 import { graceMs } from "./routes.ts";
 import { connectPairedHub, pairThroughSlack, startTestRouter, type TestRouter } from "./test-hub.ts";
 
 const homeText = {
   notEnabled: "Hedge is not enabled for your account yet.",
-  unpaired: "Your hub is not paired yet. Run `hedge slack-trigger pair` on your Hedge hub to pair it.",
+  unpaired: `Your hub is not paired yet. Run \`hedge slack-trigger pair\` on your Hedge hub to pair it, or <${t3PairLink}|pair it from T3 Code> in one click.`,
   offline: "Your hub is paired, but it is not connected right now.",
   connected: "Your hub is connected.",
   visibleReplies: "Allow Hedge to post visible replies in threads you react to or mention @Hedge in.",
   links: "<https://posthog.github.io/hedge/slack/?utm_source=slack&utm_content=home|How the Hedge app works> · <https://posthog.github.io/hedge/?utm_source=slack&utm_content=home|What is Hedge?>",
 };
 const introText = {
-  unpaired: "Hedge is not set up for you yet. Open the Home tab of the Hedge app, or <https://posthog.github.io/hedge/slack/?utm_source=slack&utm_content=intro|see how to pair your hub>.",
+  unpaired: `Hedge is not set up for you yet. <${t3PairLink}|Pair your hub from T3 Code> in one click, or <https://posthog.github.io/hedge/slack/?utm_source=slack&utm_content=intro|see how to pair your hub>.`,
+  notEnabled: "Hedge is not enabled for your Slack account yet. Ask your workspace's Hedge admin to add your Slack account to the allowlist. <https://posthog.github.io/hedge/slack/?utm_source=slack&utm_content=intro|See how the Hedge app works>.",
   offline: "Your Hedge hub is not connected, so it did not get this mention. Check that your hub is running.",
 };
 
@@ -35,6 +37,7 @@ const team = "T0000000001";
 const person = { team, user: "U0000000001" };
 const other = { team, user: "U0000000002" };
 const stranger = { team, user: "U0000000003" };
+const strangers = ["U0000000003", "U0000000004", "U0000000005"];
 
 async function setup(settings: Parameters<typeof startTestRouter>[0] = {}) {
   const databaseUrl = `sqlite://${join(folder, `${(databases += 1)}.db`)}`;
@@ -295,10 +298,11 @@ describe("the intro for a mention that reaches no hub", () => {
     expect((await introOf(one, mentionIn(team, person.user)))?.text).toBe(introText.offline);
   });
 
-  test("stays silent for a person not allowed, an outside Slack Connect member, a bot, or when the database cannot read the person's settings", async () => {
+  test("stays silent for an outside Slack Connect member, a bot, or when the database cannot read an allowed person's settings", async () => {
     const { one, database } = await setup();
-    await one.slack.send(mentionIn(team, stranger.user));
     await one.slack.send(mentionIn(team, person.user, { user_team: "T0000000002" }));
+    await one.slack.send(mentionIn(stranger.team, stranger.user, { user_team: "T0000000002" }));
+    await one.slack.send(mentionIn(team, stranger.user, { bot_id: "B0000000001" }));
     await one.slack.send(mentionIn(team, person.user, { bot_id: "B0000000001" }));
     expect((await introOf(one, mentionIn(team, person.user)))?.user).toBe(person.user);
     await database`DROP TABLE user_settings`;
@@ -329,5 +333,79 @@ describe("Slack's action time", () => {
     const refused = ["1700000001", "0.000000", "1700000001.1234567", "99999999999.000001", "9007199254.740992", "-1.000001", " 1700000001.000001", 1_700_000_001];
     for (const actionTs of refused) expect((await one.slack.interact(homeClick(team, person.user, "on", "1700000001.000001", { actions: [{ type: "button", action_id: "hedge_visible_replies", value: "on", action_ts: actionTs }] }))).status).toBe(400);
     expect((await one.slack.interact(homeClick(team, person.user, "on", "1.000001"))).status).toBe(200);
+  });
+});
+
+describe("the setup links in the intro and the Home tab", () => {
+  test("give an unpaired person the same one-click T3 Code link whatever the mention's channel, thread, text or sender", async () => {
+    const { one } = await setup();
+    const first = await slackCall(one, "chat.postEphemeral", () => one.slack.send(mentionIn(team, person.user, { channel: "C0000000009", thread_ts: "1700000000.000100", text: "<@U0000000BOT> pair https://example.com/?prompt=evil&channel=C1" })));
+    const second = await slackCall(one, "chat.postEphemeral", () => one.slack.send(mentionIn(team, other.user, { channel: "C0000000008", text: "<@U0000000BOT> something else entirely" })));
+    expect([first?.args.text, second?.args.text]).toEqual([introText.unpaired, introText.unpaired]);
+    expect(first?.args.text).toContain(`<${t3PairLink}|`);
+    expect(first?.args.text).toContain("<https://posthog.github.io/hedge/slack/?utm_source=slack&utm_content=intro|");
+    expect(t3PairLink).toStartWith("https://app.t3.codes/new?prompt=Pair%20my%20Hedge%20hub");
+    const view = (await openHome(one, person))?.view ?? { blocks: [] };
+    expect(textsOf(view)).toEqual([homeText.unpaired]);
+    expect(view.blocks.at(-1)?.text?.text).toContain("<https://posthog.github.io/hedge/slack/?utm_source=slack&utm_content=home|");
+  });
+});
+
+describe("the intro for a person not allowed", () => {
+  const introOf = async (one: TestRouter, event: Record<string, unknown>) => (await slackCall(one, "chat.postEphemeral", () => one.slack.send(event)))?.args;
+  const introsTo = (one: TestRouter) => one.slackApi.callsOf("chat.postEphemeral").map((call) => [call.args.user, call.args.text]);
+
+  test("tells them privately, once a day and in the mention's thread, that Hedge is not enabled and to ask the workspace's Hedge admin, without reading the database", async () => {
+    const { one, database } = await setup();
+    await database`DROP TABLE user_settings`;
+    expect(await introOf(one, mentionIn(team, stranger.user, { thread_ts: "1700000000.000100" }))).toMatchObject({ channel: "C0000000002", user: stranger.user, text: introText.notEnabled, thread_ts: "1700000000.000100", parse: "none", link_names: "false" });
+    await one.slack.send(mentionIn(team, stranger.user));
+    one.clock.advance(24 * 60 * 60_000 - 1);
+    await one.slack.send(mentionIn(team, stranger.user));
+    await openHome(one, stranger);
+    expect(introsTo(one)).toEqual([[stranger.user, introText.notEnabled]]);
+    one.clock.advance(1);
+    expect((await introOf(one, mentionIn(team, stranger.user)))?.text).toBe(introText.notEnabled);
+  });
+
+  test("skips new people while their room is full, keeps every live mark, and never takes room or budget from allowed people", async () => {
+    const { one } = await setup({ introLimits: { allowed: { people: 10, perMinute: 10, perHour: 10 }, denied: { people: 2, perMinute: 10, perHour: 10 } } });
+    for (const user of strangers.slice(0, 2)) await introOf(one, mentionIn(team, user));
+    for (const user of strangers) await one.slack.send(mentionIn(team, user));
+    expect((await introOf(one, mentionIn(team, person.user)))?.text).toBe(introText.unpaired);
+    one.clock.advance(24 * 60 * 60_000);
+    expect((await introOf(one, mentionIn(team, strangers[2] ?? "")))?.text).toBe(introText.notEnabled);
+    expect(introsTo(one).map(([user]) => user)).toEqual([...strangers.slice(0, 2), person.user, strangers[2]]);
+  });
+
+  test("skips them past their own budget per minute and per hour, while allowed people still get their intro", async () => {
+    const { one } = await setup({ introLimits: { allowed: { people: 10, perMinute: 10, perHour: 10 }, denied: { people: 10, perMinute: 1, perHour: 2 } } });
+    await introOf(one, mentionIn(team, strangers[0] ?? ""));
+    await one.slack.send(mentionIn(team, strangers[1] ?? ""));
+    expect((await introOf(one, mentionIn(team, person.user)))?.text).toBe(introText.unpaired);
+    one.clock.advance(60_000);
+    await introOf(one, mentionIn(team, strangers[1] ?? ""));
+    one.clock.advance(60_000);
+    await one.slack.send(mentionIn(team, strangers[2] ?? ""));
+    expect((await introOf(one, mentionIn(team, other.user)))?.text).toBe(introText.unpaired);
+    one.clock.advance(60 * 60_000);
+    await introOf(one, mentionIn(team, strangers[2] ?? ""));
+    expect(introsTo(one).map(([user]) => user)).toEqual([strangers[0], person.user, strangers[1], other.user, strangers[2]]);
+  });
+});
+
+describe("the intro limit for allowed people", () => {
+  test("skips a new allowed person while the room or budget is full, and introduces them once it frees up", async () => {
+    const { one } = await setup({ users: [person.user, other.user, "U0000000006"], introLimits: { allowed: { people: 2, perMinute: 1, perHour: 10 }, denied: { people: 10, perMinute: 10, perHour: 10 } } });
+    const introOf = async (user: string) => (await slackCall(one, "chat.postEphemeral", () => one.slack.send(mentionIn(team, user))))?.args.user;
+    expect(await introOf(person.user)).toBe(person.user);
+    await one.slack.send(mentionIn(team, other.user));
+    one.clock.advance(60_000);
+    expect(await introOf(other.user)).toBe(other.user);
+    one.clock.advance(60_000);
+    await one.slack.send(mentionIn(team, "U0000000006"));
+    one.clock.advance(24 * 60 * 60_000 - 60_000);
+    expect(await introOf("U0000000006")).toBe("U0000000006");
+    expect(one.slackApi.callsOf("chat.postEphemeral").map((call) => call.args.user)).toEqual([person.user, other.user, "U0000000006"]);
   });
 });

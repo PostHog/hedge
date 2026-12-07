@@ -1,4 +1,5 @@
 import type { Counts } from "./counts.ts";
+import { createIntroLimit, type IntroLimits } from "./intro-limit.ts";
 import { isAllowed, type Allowlist } from "./pairing.ts";
 import { eventKey, type createRoutes, type Person } from "./routes.ts";
 import type { SlackCall } from "./slack-api.ts";
@@ -6,23 +7,29 @@ import { isSignedBySlack } from "./slack-signature.ts";
 import type { After, Choice, Store } from "./store.ts";
 import { mayHaveSent, quiet, siteLink, writeBudgetMs } from "./writes.ts";
 
-export const introGapMs = 24 * 60 * 60_000;
+export const slackPairPrompt = [
+  "Pair my Hedge hub with the shared @Hedge Slack app.",
+  "Follow the Slack pack's slack-pair skill: run `hedge slack-trigger pair` on my hub, and ask me for the six words from Slack's page on a secret card.",
+  "Then run `hedge slack-trigger check` on the hub, and tell me what it says.",
+].join("\n");
+export const t3PairLink = `https://app.t3.codes/new?prompt=${encodeURIComponent(slackPairPrompt)}`;
 export const clickDeadlineMs = 2_500;
 export const visibleRepliesAction = "hedge_visible_replies";
 export const homeText = {
   notEnabled: "Hedge is not enabled for your account yet.",
-  unpaired: "Your hub is not paired yet. Run `hedge slack-trigger pair` on your Hedge hub to pair it.",
+  unpaired: `Your hub is not paired yet. Run \`hedge slack-trigger pair\` on your Hedge hub to pair it, or <${t3PairLink}|pair it from T3 Code> in one click.`,
   offline: "Your hub is paired, but it is not connected right now.",
   connected: "Your hub is connected.",
   visibleReplies: "Allow Hedge to post visible replies in threads you react to or mention @Hedge in.",
   links: `<${siteLink("slack/", "home")}|How the Hedge app works> · <${siteLink("", "home")}|What is Hedge?>`,
 };
 export const introText = {
-  unpaired: `Hedge is not set up for you yet. Open the Home tab of the Hedge app, or <${siteLink("slack/", "intro")}|see how to pair your hub>.`,
+  unpaired: `Hedge is not set up for you yet. <${t3PairLink}|Pair your hub from T3 Code> in one click, or <${siteLink("slack/", "intro")}|see how to pair your hub>.`,
+  notEnabled: `Hedge is not enabled for your Slack account yet. Ask your workspace's Hedge admin to add your Slack account to the allowlist. <${siteLink("slack/", "intro")}|See how the Hedge app works>.`,
   offline: "Your Hedge hub is not connected, so it did not get this mention. Check that your hub is running.",
 };
 
-type HomeOptions = { signingSecret: string; allow: Allowlist; allowVisibleReplies: boolean; store: Store; slack: SlackCall; counts: Counts; routes: ReturnType<typeof createRoutes>; now: () => number; monotonic: () => number; after: After; permit: (person: Person, choice: Choice) => void };
+type HomeOptions = { signingSecret: string; allow: Allowlist; allowVisibleReplies: boolean; store: Store; slack: SlackCall; counts: Counts; routes: ReturnType<typeof createRoutes>; now: () => number; monotonic: () => number; after: After; permit: (person: Person, choice: Choice) => void; introLimits: IntroLimits };
 type Click = Person & { on: boolean; actionTs: number };
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -55,8 +62,9 @@ function clickOf(payload: unknown, team: string): Click | undefined {
   return actionTs === undefined ? undefined : { team, user: user.id, on: action.value === "on", actionTs };
 }
 
-export function createHome({ signingSecret, allow, allowVisibleReplies, store, slack, counts, routes, now, monotonic, after, permit }: HomeOptions) {
-  const introduced = new Map<string, number>();
+export function createHome({ signingSecret, allow, allowVisibleReplies, store, slack, counts, routes, now, monotonic, after, permit, introLimits }: HomeOptions) {
+  const allowedIntros = { limit: createIntroLimit(monotonic, introLimits.allowed), count: "intro" };
+  const deniedIntros = { limit: createIntroLimit(monotonic, introLimits.denied), count: "notEnabledIntro" };
   const publishing = new Map<string, { again: boolean }>();
 
   const withBudget = async <T>(work: (signal: AbortSignal) => Promise<T>) => {
@@ -111,13 +119,16 @@ export function createHome({ signingSecret, allow, allowVisibleReplies, store, s
     publish(person);
   };
 
+  const postIntro = async (person: Person, channel: string, threadTs: string | undefined, text: string, { limit, count }: typeof allowedIntros) => {
+    const sent = await withBudget((signal) => slack("chat.postEphemeral", { channel, user: person.user, text, ...(threadTs ? { thread_ts: threadTs } : {}), ...quiet }, signal));
+    if (!sent.ok && sent.error !== "ratelimited" && !mayHaveSent(sent)) limit.forget(eventKey(person, ""));
+    counts.wrote(count, sent.ok ? "ok" : "failed");
+  };
+
   const introduce = async (person: Person, channel: string, threadTs: string | undefined) => {
     const settings = await store.answered(store.settingsOf(person)).catch(() => undefined);
-    if (!settings) return introduced.delete(eventKey(person, ""));
-    const text = settings.paired || settings.issued ? introText.offline : introText.unpaired;
-    const sent = await withBudget((signal) => slack("chat.postEphemeral", { channel, user: person.user, text, ...(threadTs ? { thread_ts: threadTs } : {}), ...quiet }, signal));
-    if (!sent.ok && sent.error !== "ratelimited" && !mayHaveSent(sent)) introduced.delete(eventKey(person, ""));
-    counts.wrote("intro", sent.ok ? "ok" : "failed");
+    if (!settings) return allowedIntros.limit.forget(eventKey(person, ""));
+    await postIntro(person, channel, threadTs, settings.paired || settings.issued ? introText.offline : introText.unpaired, allowedIntros);
   };
 
   return {
@@ -125,11 +136,11 @@ export function createHome({ signingSecret, allow, allowVisibleReplies, store, s
       publish(person);
     },
     mentioned(person: Person, channel: string, threadTs: string | undefined) {
-      if (!isAllowed(allow, person) || routes.takesEventsFor(person)) return;
-      const key = eventKey(person, "");
-      const last = introduced.get(key);
-      if (last !== undefined && monotonic() - last < introGapMs) return;
-      introduced.set(key, monotonic());
+      if (!isAllowed(allow, person)) {
+        if (deniedIntros.limit.take(eventKey(person, ""))) void postIntro(person, channel, threadTs, introText.notEnabled, deniedIntros);
+        return;
+      }
+      if (routes.takesEventsFor(person) || !allowedIntros.limit.take(eventKey(person, ""))) return;
       void introduce(person, channel, threadTs);
     },
     async interact(request: Request) {
@@ -155,7 +166,8 @@ export function createHome({ signingSecret, allow, allowVisibleReplies, store, s
       return answer(500);
     },
     sweep() {
-      for (const [key, at] of introduced) if (monotonic() - at >= introGapMs) introduced.delete(key);
+      allowedIntros.limit.sweep();
+      deniedIntros.limit.sweep();
     },
   };
 }
