@@ -327,6 +327,38 @@ describe("Postgres keeps generations and marks as numbers", () => {
     expect(await sweepAt(one.clock.now() + 30 * day)).toEqual([]);
   });
 
+  test("a lock on a pending first mark fails its write within the short limit, and the pairing and the claim still commit and count the failure", async () => {
+    const at = Date.parse("2026-12-05T10:00:00Z");
+    const logs: string[] = [];
+    const counts = createCounts(() => at, (line) => logs.push(line));
+    const store = await openStore(databaseUrl, { now: () => at, after: () => () => undefined, counts, unmarkedWriteMs: 50 });
+    const first = await store.issueGeneration(person, at);
+    const [second, claim] = await lockedRow(
+      (sql) => sql`SELECT * FROM unmarked_pairings FOR UPDATE`,
+      async () => {
+        const issued = await store.issueGeneration(person, at);
+        await store.resume(person, first);
+        return [issued, await store.claim(person, first, "Ev0000000001", { channel: "C0000000001", ts: "1700000000.000100", threadTs: null })] as const;
+      },
+    );
+    await store.close();
+    counts.writeAllHours();
+    expect([second > first, claim]).toEqual([true, "inserted"]);
+    expect((await admin`SELECT issued_generation FROM user_settings`).map((row: { issued_generation: unknown }) => Number(row.issued_generation))).toEqual([second]);
+    expect(await admin`SELECT id FROM marks`).toEqual([{ id: "Ev0000000001" }]);
+    expect([await unmarked(), JSON.parse(logs[0]!).storeFailed]).toEqual([[first], 2]);
+  });
+
+  test("a router that starts on the first shape of the table of unmarked pairings adds the pairing time and stamps the rows it finds", async () => {
+    await admin`CREATE TABLE unmarked_pairings (team TEXT NOT NULL, user_id TEXT NOT NULL, generation BIGINT NOT NULL, PRIMARY KEY (team, user_id))`;
+    await admin`INSERT INTO unmarked_pairings (team, user_id, generation) VALUES (${person.team}, ${person.user}, 7)`;
+    const one = await router();
+    expect((await admin`SELECT generation, paired_at FROM unmarked_pairings`).map((row: { generation: unknown; paired_at: unknown }) => [Number(row.generation), Number(row.paired_at)])).toEqual([[7, one.clock.now()]]);
+    await pairThroughSlack(one, person);
+    expect(await unmarked()).toHaveLength(1);
+    expect(firstMarksOf(one).storeFailed).toBe(0);
+  });
+
   test("a pairing still sends its credential when the database refuses to note that it has no mark yet, and counts the failure", async () => {
     const one = await router();
     await admin.unsafe("CREATE FUNCTION refuse_unmarked() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$");

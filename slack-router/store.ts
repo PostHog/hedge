@@ -1,17 +1,18 @@
-import { SQL } from "bun";
+import { SQL, type TransactionSQL } from "bun";
 import type { Counts } from "./counts.ts";
 import type { Person } from "./routes.ts";
 
 export const storeDeadlineMs = 5_000;
 export const markLifetimeMs = 25 * 60 * 60_000;
 export const unmarkedLifetimeMs = 30 * 24 * 60 * 60_000;
+export const unmarkedWriteMs = 500;
 
 export type MarkPlace = { channel: string; ts: string; threadTs: string | null };
 export type WriteMark = MarkPlace & { visibleReplies: boolean; expiresAt: number };
 export type After = (ms: number, run: () => void) => () => void;
 export type Choice = { visibleReplies: boolean; actionTs: number };
 export type Settings = Choice & { paired: boolean; issued: boolean };
-type StoreOptions = { now: () => number; after: After; counts: Counts };
+type StoreOptions = { now: () => number; after: After; counts: Counts; unmarkedWriteMs?: number };
 type Claim = "inserted" | "held" | "refused";
 
 const schema = [
@@ -52,7 +53,8 @@ const choiceOf = (row: ChoiceRow): Choice => ({ visibleReplies: Number(row.visib
 
 const unanswered = () => new Error("the database at DATABASE_URL did not answer");
 
-export async function openStore(url: string, { now, after, counts }: StoreOptions) {
+export async function openStore(url: string, { now, after, counts, unmarkedWriteMs: optionalMs = unmarkedWriteMs }: StoreOptions) {
+  const isPostgres = /^postgres(ql)?:\/\//.test(url);
   let sql: SQL;
   try {
     sql = new SQL(url, { connection: { statement_timeout: String(storeDeadlineMs) } });
@@ -86,6 +88,8 @@ export async function openStore(url: string, { now, after, counts }: StoreOption
   const boot = async () => {
     await answered(sql`SELECT 1`);
     for (const statement of schema) await answered(sql.unsafe(statement));
+    if (isPostgres) await answered(sql`ALTER TABLE unmarked_pairings ADD COLUMN IF NOT EXISTS paired_at BIGINT NOT NULL DEFAULT 0`);
+    if (isPostgres) await answered(sql`UPDATE unmarked_pairings SET paired_at = CAST(${now()} AS BIGINT) WHERE paired_at = 0`);
     const [settings] = await answered<{ highest: unknown }[]>(sql`SELECT MAX(min_generation) AS highest FROM user_settings`);
     return Number(settings?.highest ?? 0);
   };
@@ -100,6 +104,20 @@ export async function openStore(url: string, { now, after, counts }: StoreOption
       counts.add("storeFailed");
       return fallback;
     });
+  const unmarkedWrite = <T>(tx: TransactionSQL, write: (point: SQL) => Promise<T[]>) =>
+    failOpen(
+      tx.savepoint(async (point) => {
+        if (!isPostgres) return write(point);
+        const limit = `${optionalMs}ms`;
+        const [before] = await point<{ lock: string; statement: string }[]>`
+          WITH before AS MATERIALIZED (SELECT current_setting('lock_timeout') AS lock, current_setting('statement_timeout') AS statement)
+          SELECT lock, statement, set_config('lock_timeout', ${limit}, true), set_config('statement_timeout', ${limit}, true) FROM before`;
+        const rows = await write(point);
+        await point`SELECT set_config('lock_timeout', ${before!.lock}, true), set_config('statement_timeout', ${before!.statement}, true)`;
+        return rows;
+      }),
+      [] as T[],
+    );
 
   return {
     highestGeneration,
@@ -139,15 +157,13 @@ export async function openStore(url: string, { now, after, counts }: StoreOption
             updated_at = EXCLUDED.updated_at
         RETURNING issued_generation`;
         const generation = Number(row?.issued_generation);
-        await failOpen(
-          tx.savepoint(
-            (point) => point`
-              INSERT INTO unmarked_pairings (team, user_id, generation, paired_at)
-              VALUES (${team}, ${user}, CAST(${generation} AS BIGINT), CAST(${now()} AS BIGINT))
-              ON CONFLICT (team, user_id) DO UPDATE SET generation = EXCLUDED.generation, paired_at = EXCLUDED.paired_at
-                WHERE unmarked_pairings.generation < EXCLUDED.generation`,
-          ),
-          [],
+        await unmarkedWrite(
+          tx,
+          (point) => point`
+            INSERT INTO unmarked_pairings (team, user_id, generation, paired_at)
+            VALUES (${team}, ${user}, CAST(${generation} AS BIGINT), CAST(${now()} AS BIGINT))
+            ON CONFLICT (team, user_id) DO UPDATE SET generation = EXCLUDED.generation, paired_at = EXCLUDED.paired_at
+              WHERE unmarked_pairings.generation < EXCLUDED.generation`,
         );
         return generation;
       }),
@@ -169,7 +185,7 @@ export async function openStore(url: string, { now, after, counts }: StoreOption
             AND user_settings.min_generation <= CAST(${generation} AS BIGINT)`;
         const claim: Claim = inserted.length === 1 ? "inserted" : mark !== undefined && Number(mark.generation) === generation ? "held" : "refused";
         if (claim === "refused") return { claim, first: false };
-        const removed = await failOpen(tx.savepoint((point) => point`DELETE FROM unmarked_pairings WHERE team = ${team} AND user_id = ${user} AND generation = CAST(${generation} AS BIGINT) RETURNING generation`), []);
+        const removed = await unmarkedWrite(tx, (point) => point`DELETE FROM unmarked_pairings WHERE team = ${team} AND user_id = ${user} AND generation = CAST(${generation} AS BIGINT) RETURNING generation`);
         return { claim, first: removed.length === 1 };
       });
       if (first) counts.add("firstMarks");
