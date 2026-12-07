@@ -43,7 +43,7 @@ export function markOf(event: Record<string, unknown>, owner: Owner, paired: Pai
 
 export type MarkLookup = { shown: Shown } | { removed: true } | { edited: true } | { unsure: string } | { unconfirmed: true };
 
-const listsEveryone = (reaction: Reaction) => Array.isArray(reaction.users) && (typeof reaction.count !== "number" || reaction.users.length >= reaction.count);
+const listsEveryone = (reaction: Reaction) => Array.isArray(reaction.users) && typeof reaction.count === "number" && reaction.users.length >= reaction.count;
 
 export async function lookUpMark({ channel, ts, mark }: Marked, owner: Owner, paired: Paired, slack: SlackApi): Promise<MarkLookup> {
   if (!isPaired(mark, paired) || (mark.marker === "reaction" && !isOwnersEmoji(mark.emoji, owner))) return { unconfirmed: true };
@@ -64,10 +64,11 @@ export async function lookUpMark({ channel, ts, mark }: Marked, owner: Owner, pa
     if (message.edited) return { edited: true };
     return message.user === paired.user && mentions(message.text, mark.botId) ? { shown: { kind: "message", seen, revision, message: shown } } : { unconfirmed: true };
   }
+  const capturing = mark.emoji === owner.captureEmoji;
+  if (!capturing && message.edited) return { edited: true };
   const listed = (message.reactions ?? []).filter((reaction) => withoutSkinTone(String(reaction.name ?? "")) === mark.emoji);
   if (!listed.some((reaction) => (reaction.users ?? []).includes(paired.user))) return listed.every(listsEveryone) ? { removed: true } : { unsure: "Slack listed only some of the people who reacted" };
-  if (mark.emoji === owner.captureEmoji) return { shown: { kind: "capture", seen, revision, message: shown } };
-  if (message.edited) return { edited: true };
+  if (capturing) return { shown: { kind: "capture", seen, revision, message: shown } };
   return { shown: { kind: message.user === paired.user ? "message" : "reaction", seen, revision, message: shown } };
 }
 

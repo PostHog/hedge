@@ -444,7 +444,7 @@ async function checkedMark(trigger: Trigger, key: string, deps: TriggerDeps) {
   const away = "gone" in shown;
   updateState(deps.statePath, (state) => {
     const entry = state.pending[key];
-    if (!entry || entry.trigger.seen !== trigger.seen) return;
+    if (!entry || entry.trigger.seen !== trigger.seen || entry.trigger.eventId !== trigger.eventId || entry.trigger.mark.at !== trigger.mark.at) return;
     if (away) entry.away = true;
     else delete entry.away;
   });

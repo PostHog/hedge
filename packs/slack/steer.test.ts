@@ -35,7 +35,7 @@ const reaction = (ts: string) => ({ type: "reaction_added", user: ownerId, react
 const said = (ts: string, text: string): Message => ({ user: ownerId, ts, text: `<@${botId}> ${text}` });
 
 type State = {
-  pending: Record<string, { commandId: string; operation?: string; dispatched?: true; since: number }>;
+  pending: Record<string, { commandId: string; operation?: string; dispatched?: true; since: number; trigger: Record<string, unknown> }>;
   handled: Record<string, number>;
   threads?: Record<string, { threadId: string; where: string; title: string; url?: string; statusKey: string; updatedAt: number }>;
   replyTokens?: Record<string, { threadUrl?: string; threadTitle?: string; statusKey?: string }>;
@@ -696,19 +696,69 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
     expect(hub.logged.filter((line) => line === `C1:${third}:message: waits for an earlier mark in the same Slack thread`)).toHaveLength(2);
   });
 
-  test("a mark that Slack lists only in part still holds back a newer mark, and is not taken as away", async () => {
+  test.each([["a count above the names it lists", { count: 2 }], ["no count", {}]])("a mark that Slack lists with %s still holds back a newer mark, and is not taken as away", async (_, counted) => {
     const marked: Message = { user: otherId, ts: second, text: "it fails on mobile too", reactions: [{ name: "t3code", users: [ownerId] }] };
     const hub = rig([said(root, "why?"), marked, said(third, "and this?")], { sends: [notYetInT3] });
     await hub.admit(mention(root));
     await hub.admit(reaction(second));
     await hub.admit(mention(third));
-    hub.slack.answering.set("reactions.get", (args) => (args.timestamp === second ? Response.json({ ok: true, type: "message", channel: "C1", message: { type: "message", ...marked, thread_ts: root, reactions: [{ name: "t3code", users: [otherId], count: 2 }] } }) : undefined));
+    hub.slack.answering.set("reactions.get", (args) => (args.timestamp === second ? Response.json({ ok: true, type: "message", channel: "C1", message: { type: "message", ...marked, thread_ts: root, reactions: [{ name: "t3code", users: [otherId], ...counted }] } }) : undefined));
     hub.later(60_000);
 
     await hub.source.retry();
 
     expect(hub.sent).toHaveLength(1);
     expect(hub.logged).toContain(`C1:${second}:reaction: could not check the owner's mark: Slack listed only some of the people who reacted, so it waits for the next check of the mark`);
+    expect(hub.state().pending[`C1:${second}:reaction`]).not.toHaveProperty("away");
+  });
+
+  test("an edited message that Slack lists only some reactions of is taken as edited, and its old revision steps aside", async () => {
+    const marked: Message = { user: otherId, ts: second, text: "it fails on mobile too", reactions: [{ name: "t3code", users: [ownerId] }] };
+    const hub = rig([said(root, "why?"), marked, said(third, "and this?")], { sends: [notYetInT3] });
+    await hub.admit(mention(root));
+    await hub.admit(reaction(second));
+    await hub.admit(mention(third));
+    hub.slack.answering.set("reactions.get", (args) => (args.timestamp === second ? Response.json({ ok: true, type: "message", channel: "C1", message: { type: "message", ...marked, edited: { user: otherId, ts: "1700000200.000100" }, thread_ts: root, reactions: [{ name: "t3code", users: [otherId], count: 2 }] } }) : undefined));
+    hub.later(60_000);
+
+    await hub.source.retry();
+
+    expect(hub.logged).toContain(`C1:${second}:reaction: the message changed after the owner marked it, so it waits for the next check of the mark`);
+    expect(hub.state().pending[`C1:${second}:reaction`]).toMatchObject({ away: true });
+    expect(hub.sent.map((request) => request.text.includes("and this?"))).toEqual([false, true]);
+  });
+
+  test.each([["with event IDs", true], ["without event IDs, as from an older router", false]])("a late Slack read that found the mark gone sets no away on the mark the owner added again meanwhile on the same text, %s", async (_, withIds) => {
+    const marked: Message = { user: otherId, ts: second, text: "it fails on mobile too", reactions: [{ name: "t3code", users: [ownerId] }] };
+    const hub = rig([said(root, "why?"), marked], { sends: [notYetInT3] });
+    const mark = async (event: Record<string, unknown>) => {
+      if (withIds) return hub.admit(event);
+      const admitted = await hub.source.admit(event, async () => true);
+      if (admitted.outcome === "accepted") await admitted.work;
+      return admitted.outcome;
+    };
+    await hub.admit(mention(root));
+    await mark(reaction(second));
+    const reached = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const gone = Response.json({ ok: true, type: "message", channel: "C1", message: { type: "message", ...marked, thread_ts: root, reactions: [] } });
+    hub.slack.answering.set("reactions.get", (args) => {
+      if (args.timestamp !== second) return undefined;
+      hub.slack.answering.delete("reactions.get");
+      reached.resolve();
+      return release.promise.then(() => gone) as unknown as Response;
+    });
+    hub.later(60_000);
+    const retried = hub.source.retry();
+    await reached.promise;
+    const before = hub.state().pending[`C1:${second}:reaction`]!.trigger;
+
+    expect(await mark({ ...reaction(second), event_ts: withIds ? second : "1700000050.000100" })).toBe("duplicate");
+    release.resolve();
+    await retried;
+
+    expect(hub.state().pending[`C1:${second}:reaction`]!.trigger).not.toEqual(before);
+    expect(hub.logged).toContain(`C1:${second}:reaction: the owner's mark is gone, so it waits for the next check of the mark`);
     expect(hub.state().pending[`C1:${second}:reaction`]).not.toHaveProperty("away");
   });
 
