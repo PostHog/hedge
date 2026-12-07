@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { main } from "../cli.ts";
 import type { AvailableSource, ProfileFile } from "../pack/types.ts";
 import { defaultSources } from "../setup/defaults.ts";
-import { cachedCheckout, isolateGit, spawnGit, template, tempDirs } from "../testing/git.ts";
+import { cachedCheckout, isolateGit, sealCheckout, spawnGit, template, tempDirs } from "../testing/git.ts";
 import { engineSource, resolveEngine } from "../testing/packs.ts";
 import { settingsCommand } from "./settings.ts";
 
@@ -13,6 +13,7 @@ const temp = tempDirs();
 afterEach(() => temp.cleanup());
 
 const engineRoot = join(import.meta.dir, "../..");
+const teamRepo = "PostHog/fleet-posthog";
 
 const profiles = new Map<string, (target: string) => Promise<string>>();
 
@@ -52,13 +53,14 @@ async function machineWithProfile(settings: Record<string, unknown> = {}) {
 /** Puts a fetched source with a pack whose first workflow yields to its second in this machine's cache, and turns that pack on in the profile. */
 async function withYieldingPack(home: string) {
   const source = join(home, ".local/share/hedge/sources/team");
-  await cachedCheckout(source, { name: "team", repo: "team/packs", ref: "main" });
+  await cachedCheckout(source, { name: "team", repo: teamRepo, ref: "main" });
   mkdirSync(join(source, "packs/team"), { recursive: true });
   const flow = (id: string, yields: string[] = []) => ({ id, name: id, sentence: `${id}.`, default: true, yields });
   writeFileSync(join(source, "packs/team/pack.json"), JSON.stringify({ schema: 1, name: "team", summary: "Team rules.", workflows: [flow("direct", ["routed"]), flow("routed")] }));
+  await sealCheckout(source);
   const dir = join(home, "profile");
   const file = JSON.parse(readFileSync(join(dir, "hedge.json"), "utf8")) as ProfileFile;
-  writeFileSync(join(dir, "hedge.json"), JSON.stringify({ ...file, sources: [...file.sources, { name: "team", repo: "team/packs", ref: "main" }], packs: [...file.packs, "team"] }, null, 2) + "\n");
+  writeFileSync(join(dir, "hedge.json"), JSON.stringify({ ...file, sources: [...file.sources, { name: "team", repo: teamRepo, ref: "main" }], packs: [...file.packs, "team"] }, null, 2) + "\n");
   await spawnGit(dir, "commit", "-q", "-am", "Team");
   await spawnGit(dir, "push", "-q");
 }
@@ -157,12 +159,13 @@ describe("hedge packs", () => {
   test("changes a stored profile that lists the posthog team pack without the Coder pack its new version requires", async () => {
     const { home, pushed } = await machineWithProfile();
     const source = join(home, ".local/share/hedge/sources/team");
-    await cachedCheckout(source, { name: "team", repo: "team/packs", ref: "main" });
+    await cachedCheckout(source, { name: "team", repo: teamRepo, ref: "main" });
     mkdirSync(join(source, "packs/posthog"), { recursive: true });
     writeFileSync(join(source, "packs/posthog/pack.json"), JSON.stringify({ schema: 1, name: "posthog", summary: "Team tools.", requires: ["coder"] }));
+    await sealCheckout(source);
     const dir = join(home, "profile");
     const file = JSON.parse(readFileSync(join(dir, "hedge.json"), "utf8")) as ProfileFile;
-    writeFileSync(join(dir, "hedge.json"), JSON.stringify({ ...file, sources: [...file.sources, { name: "team", repo: "team/packs", ref: "main" }], packs: [...file.packs, "posthog"] }, null, 2) + "\n");
+    writeFileSync(join(dir, "hedge.json"), JSON.stringify({ ...file, sources: [...file.sources, { name: "team", repo: teamRepo, ref: "main" }], packs: [...file.packs, "posthog"] }, null, 2) + "\n");
     await spawnGit(dir, "commit", "-q", "-am", "Team");
     await spawnGit(dir, "push", "-q");
     const result = await hedge(home, ["packs", "--add", "communication"]);
@@ -173,12 +176,13 @@ describe("hedge packs", () => {
   test("refuses to remove the Coder pack while the posthog team pack that keeps it stays on, and says how to stop its token grants", async () => {
     const { home, pushed } = await machineWithProfile();
     const source = join(home, ".local/share/hedge/sources/team");
-    await cachedCheckout(source, { name: "team", repo: "team/packs", ref: "main" });
+    await cachedCheckout(source, { name: "team", repo: teamRepo, ref: "main" });
     mkdirSync(join(source, "packs/posthog"), { recursive: true });
     writeFileSync(join(source, "packs/posthog/pack.json"), JSON.stringify({ schema: 1, name: "posthog", summary: "Team tools." }));
+    await sealCheckout(source);
     const dir = join(home, "profile");
     const file = JSON.parse(readFileSync(join(dir, "hedge.json"), "utf8")) as ProfileFile;
-    writeFileSync(join(dir, "hedge.json"), JSON.stringify({ ...file, sources: [...file.sources, { name: "team", repo: "team/packs", ref: "main" }], packs: [...file.packs, "posthog", "coder"] }, null, 2) + "\n");
+    writeFileSync(join(dir, "hedge.json"), JSON.stringify({ ...file, sources: [...file.sources, { name: "team", repo: teamRepo, ref: "main" }], packs: [...file.packs, "posthog", "coder"] }, null, 2) + "\n");
     await spawnGit(dir, "commit", "-q", "-am", "Team");
     await spawnGit(dir, "push", "-q");
     const result = await hedge(home, ["packs", "--remove", "coder"]);
@@ -225,7 +229,7 @@ describe("hedge packs", () => {
   test("marks a pack and its workflows as needing setup while a human probe fails, skips off workflows, and flips back when it passes", async () => {
     const { home } = await machineWithProfile();
     const source = join(home, ".local/share/hedge/sources/team");
-    await cachedCheckout(source, { name: "team", repo: "team/packs", ref: "main" });
+    await cachedCheckout(source, { name: "team", repo: teamRepo, ref: "main" });
     mkdirSync(join(source, "packs/team"), { recursive: true });
     writeFileSync(
       join(source, "packs/team/pack.json"),
@@ -245,9 +249,10 @@ describe("hedge packs", () => {
         steps: [{ id: "sync-step", run: ["true"], after: "auth", workflow: "sync" }],
       }),
     );
+    await sealCheckout(source);
     const dir = join(home, "profile");
     const file = JSON.parse(readFileSync(join(dir, "hedge.json"), "utf8")) as ProfileFile;
-    writeFileSync(join(dir, "hedge.json"), JSON.stringify({ ...file, sources: [...file.sources, { name: "team", repo: "team/packs", ref: "main" }], packs: [...file.packs, "team"] }, null, 2) + "\n");
+    writeFileSync(join(dir, "hedge.json"), JSON.stringify({ ...file, sources: [...file.sources, { name: "team", repo: teamRepo, ref: "main" }], packs: [...file.packs, "team"] }, null, 2) + "\n");
     await spawnGit(dir, "commit", "-q", "-am", "Team");
     await spawnGit(dir, "push", "-q");
 
@@ -268,7 +273,7 @@ describe("hedge packs", () => {
   test("marks hub-only served workflows only on the hub, renders CLI probe timeouts as not checked, and kills probes on SIGINT", async () => {
     const { home } = await machineWithProfile();
     const source = join(home, ".local/share/hedge/sources/team");
-    await cachedCheckout(source, { name: "team", repo: "team/packs", ref: "main" });
+    await cachedCheckout(source, { name: "team", repo: teamRepo, ref: "main" });
     mkdirSync(join(source, "packs/team"), { recursive: true });
     writeFileSync(
       join(source, "packs/team/pack.ts"),
@@ -298,9 +303,10 @@ export default {
 };
 `,
     );
+    await sealCheckout(source);
     const dir = join(home, "profile");
     const file = JSON.parse(readFileSync(join(dir, "hedge.json"), "utf8")) as ProfileFile;
-    writeFileSync(join(dir, "hedge.json"), JSON.stringify({ ...file, hub: "hub-box", devboxes: ["node-1"], sources: [...file.sources, { name: "team", repo: "team/packs", ref: "main" }], packs: [...file.packs, "team"] }, null, 2) + "\n");
+    writeFileSync(join(dir, "hedge.json"), JSON.stringify({ ...file, hub: "hub-box", devboxes: ["node-1"], sources: [...file.sources, { name: "team", repo: teamRepo, ref: "main" }], packs: [...file.packs, "team"] }, null, 2) + "\n");
     await spawnGit(dir, "commit", "-q", "-am", "Team");
     await spawnGit(dir, "push", "-q");
 
@@ -362,15 +368,16 @@ describe("a profile that turns on a pack with a command named machine", () => {
   async function withClashingPack() {
     const machine = await machineWithProfile();
     const source = join(machine.home, ".local/share/hedge/sources/team");
-    await cachedCheckout(source, { name: "team", repo: "team/packs", ref: "main" });
+    await cachedCheckout(source, { name: "team", repo: teamRepo, ref: "main" });
     mkdirSync(join(source, "packs/team/commands"), { recursive: true });
     writeFileSync(join(source, "packs/team/pack.json"), JSON.stringify({ schema: 1, name: "team", summary: "Team rules." }));
     const ran = join(machine.home, "pack-command-ran");
     writeFileSync(join(source, "packs/team/commands/machine.ts"), `require("node:fs").writeFileSync(${JSON.stringify(ran)}, "machine");\n`);
     writeFileSync(join(source, "packs/team/commands/team-tool.ts"), `require("node:fs").writeFileSync(${JSON.stringify(ran)}, "tool");\n`);
+    await sealCheckout(source);
     const dir = join(machine.home, "profile");
     const file = JSON.parse(readFileSync(join(dir, "hedge.json"), "utf8")) as ProfileFile;
-    writeFileSync(join(dir, "hedge.json"), JSON.stringify({ ...file, sources: [...file.sources, { name: "team", repo: "team/packs", ref: "main" }], packs: [...file.packs, "team"] }, null, 2) + "\n");
+    writeFileSync(join(dir, "hedge.json"), JSON.stringify({ ...file, sources: [...file.sources, { name: "team", repo: teamRepo, ref: "main" }], packs: [...file.packs, "team"] }, null, 2) + "\n");
     await spawnGit(dir, "commit", "-qam", "Add team");
     await spawnGit(dir, "push", "-q");
     return { ...machine, ran };
@@ -446,7 +453,7 @@ describe("hedge settings and hedge set", () => {
   test("lists an engine setting once when a pack overrides its default, with the value that wins", async () => {
     const engine = await engineSource();
     const signer = { key: "identity.signer", question: "Which key signs?", type: "choice" as const, choices: [{ value: "1password", label: "1Password" }], default: "1password", ask: "never" as const };
-    const team: AvailableSource = { ref: { name: "team", repo: "team/packs", ref: "main" }, dir: "/team", packs: [{ manifest: { schema: 1, name: "team", summary: "Team rules.", settings: [signer] }, dir: "/team/packs/team" }] };
+    const team: AvailableSource = { ref: { name: "team", repo: teamRepo, ref: "main" }, dir: "/team", packs: [{ manifest: { schema: 1, name: "team", summary: "Team rules.", settings: [signer] }, dir: "/team/packs/team" }] };
     const plan = resolveEngine([engine, team], { packs: ["team"] });
     const lines: string[] = [];
     const profile = { schema: 1, engine: { repo: "PostHog/hedge", ref: "main", channel: "track" }, sources: [team.ref], packs: ["team"], plan: "both", settings: {}, workflows: {} } satisfies ProfileFile;
@@ -459,7 +466,7 @@ describe("hedge settings and hedge set", () => {
   test("says Hedge needs an engine setting only when the declaration that wins needs it", async () => {
     const engine = await engineSource();
     const signer = { key: "identity.signer", question: "Which key signs?", type: "choice" as const, choices: [{ value: "1password", label: "1Password" }], optional: true as const, ask: "never" as const };
-    const team: AvailableSource = { ref: { name: "team", repo: "team/packs", ref: "main" }, dir: "/team", packs: [{ manifest: { schema: 1, name: "team", summary: "Team rules.", settings: [signer] }, dir: "/team/packs/team" }] };
+    const team: AvailableSource = { ref: { name: "team", repo: teamRepo, ref: "main" }, dir: "/team", packs: [{ manifest: { schema: 1, name: "team", summary: "Team rules.", settings: [signer] }, dir: "/team/packs/team" }] };
     const plan = resolveEngine([engine, team], { packs: ["team"] });
     expect(plan.settings["identity.signer"]).toBeUndefined();
     const lines: string[] = [];

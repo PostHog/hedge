@@ -74,6 +74,11 @@ async function readState(home: string): Promise<State> {
   return value;
 }
 
+export async function ownedTargets(home: string, group: string): Promise<Array<{ target: string; source?: string }>> {
+  const entries = (await readState(home)).groups[group] ?? {};
+  return Object.entries(entries).map(([target, entry]) => (entry.kind === "link" ? { target, source: entry.source } : { target }));
+}
+
 async function matches(path: string, entry: RecordEntry): Promise<boolean> {
   const info = await stat(path);
   if (!info) return false;

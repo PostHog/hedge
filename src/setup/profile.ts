@@ -1,7 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { copyFile, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { AiPlan, PackManifest, Profile, ProfileFile, SettingValue } from "../pack/types.ts";
+import type { AiPlan, PackManifest, Profile, ProfileFile, ProfileSource, SettingValue } from "../pack/types.ts";
+import { normalizeRepoKey } from "../pack/source-policy.ts";
 import { bothChanged, loadProfile, pullProfile, pushedBehind, pushedFirst, pushFailed, rebaseNonProfileChanges, saveAnswers, type GitRunner } from "../profile/profile.ts";
 import type { Machine } from "./commands.ts";
 import { defaultSources, engineRepo } from "./defaults.ts";
@@ -34,7 +35,7 @@ export type ProfileContext = {
   packs(): PackManifest[];
   answer(fields: Draft): Promise<void>;
   /** Called once hedge.json holds every answer and is pushed: the draft is no longer needed. */
-  saved(dir: string): Promise<void>;
+  saved(dir: string, source: ProfileSource): Promise<void>;
 };
 
 export function profileSteps(context: ProfileContext): Step[] {
@@ -282,7 +283,7 @@ async function makeProfile(context: ProfileContext) {
   const answered = await saveAnswers(dir, answers);
   await pushAnswers(machine, dir, target, answered || started.length > 0);
   terminal.print(`  ✓ Saved your answers in ${profileRepo}. Every machine of yours reads it.`);
-  await context.saved(dir);
+  await context.saved(dir, { repoKey: normalizeRepoKey(profileRepo), branch: target.remoteRef.replace(/^refs\/heads\//, "") });
 }
 
 export async function saveSettings(machine: Machine, dir: string, settings: Record<string, SettingValue>) {

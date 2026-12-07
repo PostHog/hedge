@@ -3,8 +3,7 @@ import { constants } from "node:fs";
 import { lstat, open, opendir } from "node:fs/promises";
 import { join } from "node:path";
 import { inflateSync } from "node:zlib";
-import { engineSettings, packName, parseManifest } from "./manifest.ts";
-import { sourceName } from "./sources.ts";
+import { engineSettings, packName, parseManifest, sourceName } from "./manifest.ts";
 import { isT3Slug } from "./t3-slug.ts";
 import type { PackManifest } from "./types.ts";
 
@@ -66,7 +65,24 @@ export function normalizeRepoKey(value: string): string {
   const github =
     trimmed.match(/^(?:https?:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([^/\s]+\/[^/\s]+?)(?:\.git)?$/i)?.[1] ??
     (/^[\w.-]+\/[\w.-]+$/.test(trimmed) ? trimmed.replace(/\.git$/i, "") : undefined);
-  return github ? `github:${github.toLowerCase()}` : trimmed.replace(/\.git$/, "");
+  return github ? `github:${github.toLowerCase()}` : trimmed.startsWith("/") ? trimmed : trimmed.replace(/\.git$/, "");
+}
+
+export function fetchDestination(value: string): string {
+  const trimmed = value.trim().replace(/\/+$/, "");
+  const key = normalizeRepoKey(trimmed);
+  if (key.startsWith("github:")) return key;
+  if (/^(?:https?|ssh):\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      const user = parsed.protocol.toLowerCase() === "ssh:" && parsed.username ? `${parsed.username}@` : "";
+      return `${parsed.protocol.toLowerCase()}//${user}${parsed.host.toLowerCase()}${parsed.pathname}${parsed.search}`;
+    } catch {
+      return trimmed.replace(/^((?:https?|ssh):\/\/)[^\s/?#]*@/i, "$1");
+    }
+  }
+  const scp = trimmed.match(/^([^@\s:/]+@)?([^:\s/]+):(.+)$/);
+  return scp ? `${scp[1] ?? ""}${scp[2]!.toLowerCase()}:${scp[3]}` : trimmed;
 }
 
 export const repoHash = (repoKey: string) => createHash("sha256").update(repoKey).digest("hex");

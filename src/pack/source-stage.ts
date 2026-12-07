@@ -510,7 +510,7 @@ async function listTree(root: string, expectedFiles: ReadonlySet<string>, expect
       }
     }
   } finally {
-    await handle.close().catch(() => undefined);
+    await Promise.resolve(handle.close()).catch(() => undefined);
   }
   return found;
 }

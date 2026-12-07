@@ -1,11 +1,13 @@
+import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { mkdir, open } from "node:fs/promises";
 import { join } from "node:path";
 import { spawnRunner, type CommandRunner } from "../adapters/run.ts";
 import { checkParents } from "../files/install.ts";
+import { writePrivateFile } from "../files/private.ts";
 import { onHub } from "../hub/ssh.ts";
 import { waitLock } from "../lock.ts";
-import { isCommitPin } from "./sources.ts";
+import { isFullCommitSha } from "./source-policy.ts";
 
 export const approvalLedgerPath = ".local/state/hedge/approved-sources.jsonl";
 export const approvalLockPath = ".local/state/hedge/approved-sources.lock";
@@ -72,7 +74,7 @@ const isFilled = (value: unknown): value is string => typeof value === "string" 
 const isOptionalFilled = (value: unknown) => value === undefined || isFilled(value);
 const isEpoch = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 const isTime = (value: unknown) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(value) && Number.isFinite(Date.parse(value));
-const isCommit = (value: unknown): value is string => typeof value === "string" && isCommitPin(value) && value === value.toLowerCase();
+const isCommit = (value: unknown): value is string => typeof value === "string" && isFullCommitSha(value) && value === value.toLowerCase();
 const isOneOf = <T extends string>(choices: readonly T[], value: unknown): value is T => choices.includes(value as T);
 
 function approverFits(value: Record<string, unknown>) {
@@ -128,13 +130,13 @@ function foldText(text: string): FoldedApprovals {
   return foldApprovalLedger(lines.map(({ row }) => row), (index) => `line ${lines[index]!.line}`);
 }
 
-async function readLedgerFile(home: string): Promise<string> {
-  await checkParents(home, approvalLedgerPath);
+async function readLedgerFile(home: string, path = approvalLedgerPath): Promise<string | undefined> {
+  await checkParents(home, path);
   let file;
   try {
-    file = await open(join(home, approvalLedgerPath), constants.O_RDONLY | constants.O_NOFOLLOW);
+    file = await open(join(home, path), constants.O_RDONLY | constants.O_NOFOLLOW);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "";
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw error;
   }
   try {
@@ -171,7 +173,7 @@ async function underLedgerLock<T>(home: string, options: LedgerOptions, work: (t
   const held = await waitLock(join(home, approvalLockPath), options.sleep ?? Bun.sleep, options.lockWaitMs ?? 10_000, constants.O_NOFOLLOW);
   if (!held) throw new LedgerBusyError();
   try {
-    return await work(await readLedgerFile(home));
+    return await work((await readLedgerFile(home)) ?? "");
   } finally {
     held.release();
   }
@@ -232,7 +234,10 @@ async function appendHere(home: string, request: AppendRequest, options: LedgerO
 
 const sshCouldNotConnect = 255;
 
-async function callHub({ host, run = spawnRunner, timeoutMs = 30_000 }: HubLedgerOptions, call: keyof typeof hubLedgerArgs, input = ""): Promise<string> {
+const defaultHubTimeoutMs = 30_000;
+const mirrorLockBufferMs = 5_000;
+
+async function callHub({ host, run = spawnRunner, timeoutMs = defaultHubTimeoutMs }: HubLedgerOptions, call: keyof typeof hubLedgerArgs, input = ""): Promise<string> {
   const signal = AbortSignal.timeout(timeoutMs);
   const reply = await run(onHub(host, [...hubLedgerArgs[call]]), { input, signal });
   const said = (reply.stderr ?? "").trim().split("\n").at(-1);
@@ -305,6 +310,59 @@ export async function currentRevokeEpoch(home: string, repoKey: string, options:
 
 export async function lookupApproval(home: string, repoKey: string, commitSha: string, options: LedgerOptions = {}): Promise<ApprovalRow | undefined> {
   return (await readAuthoritative(home, options)).get(repoKey)?.approvals.get(commitSha.toLowerCase());
+}
+
+export const hubMirrorPath = (host: string) => `.local/state/hedge/approved-sources.${createHash("sha256").update(host.trim().toLowerCase()).digest("hex")}.jsonl`;
+
+export type KnownApproval = { row?: ApprovalRow; mirror: boolean };
+export type KnownLedger = { folded?: FoldedApprovals; mirror: boolean };
+
+export const approvalIn = (known: KnownLedger, repoKey: string, commitSha: string): KnownApproval => ({ row: known.folded?.get(repoKey)?.approvals.get(commitSha.toLowerCase()), mirror: known.mirror });
+
+export async function knownApproval(home: string, repoKey: string, commitSha: string, options: LedgerOptions & { offline?: boolean } = {}): Promise<KnownApproval> {
+  return approvalIn(await knownLedger(home, options), repoKey, commitSha);
+}
+
+export async function knownLedger(home: string, options: LedgerOptions & { offline?: boolean } = {}): Promise<KnownLedger> {
+  const { hub } = options;
+  if (!hub) return { folded: foldText(await lockedRead(home, options)), mirror: false };
+  if (!options.offline) {
+    const newest = await underMirrorLock(home, hub.host, options, async (mirrored) => {
+      try {
+        const ledger = await callHub(hub, "read");
+        hubFold(hub.host, ledger);
+        return newerOf(hub.host, mirrored, ledger);
+      } catch (error) {
+        if (!(error instanceof HubUnreachableError)) throw error;
+        return undefined;
+      }
+    });
+    if (newest !== undefined) return { folded: foldText(newest), mirror: false };
+  }
+  const mirrored = await readLedgerFile(home, hubMirrorPath(hub.host));
+  return { ...(mirrored === undefined ? {} : { folded: foldText(mirrored) }), mirror: true };
+}
+
+function newerOf(host: string, mirrored: string | undefined, ledger: string): string {
+  if (mirrored === undefined || ledger.startsWith(mirrored)) return ledger;
+  if (mirrored.startsWith(ledger)) return mirrored;
+  throw new HubLedgerError(`The hub ${host} answered with an approvals ledger that does not continue the copy this machine keeps at ${hubMirrorPath(host)}, so Hedge trusts neither and keeps that copy as it is. Check the ledger on the hub against the copy.`);
+}
+
+async function underMirrorLock(home: string, host: string, options: LedgerOptions, read: (mirrored: string | undefined) => Promise<string | undefined>): Promise<string | undefined> {
+  await makeStateFolder(home);
+  await checkParents(home, hubMirrorPath(host));
+  const waitMs = options.lockWaitMs ?? (options.hub?.timeoutMs ?? defaultHubTimeoutMs) + mirrorLockBufferMs;
+  const held = await waitLock(join(home, `${hubMirrorPath(host)}.lock`), options.sleep ?? Bun.sleep, waitMs, constants.O_NOFOLLOW);
+  if (!held) throw new HubLedgerError(`Another Hedge run held this machine's copy of the hub's approvals at ${hubMirrorPath(host)} too long, so Hedge asked the hub ${host} nothing and trusts no approval. Run hedge apply again.`);
+  try {
+    const mirrored = await readLedgerFile(home, hubMirrorPath(host));
+    const newest = await read(mirrored);
+    if (newest !== undefined && newest !== mirrored) await writePrivateFile(join(home, hubMirrorPath(host)), newest);
+    return newest;
+  } finally {
+    held.release();
+  }
 }
 
 export async function listApprovals(home: string, options: LedgerOptions = {}): Promise<ApprovalRow[]> {
