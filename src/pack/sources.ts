@@ -227,7 +227,7 @@ export async function unpinnedSources(sources: SourceRef[], profileDir: string):
     }));
 }
 
-export type OnBranch = { state: "on" } | { state: "off" | "unconfirmed" | "unknown"; say: string };
+export type OnBranch = { state: "on" } | { state: "off" | "unknown"; say: string };
 
 const seenBranch = "refs/hedge/branch";
 
@@ -258,7 +258,7 @@ async function fetchBranch(repo: string, head: string, shownBranch: string, hist
 }
 
 async function branchVerdict(commit: string, shownBranch: string, history: string, fetched: BranchFetch | undefined): Promise<OnBranch> {
-  if (fetched?.state === "failed") return { state: "unconfirmed", say: `${fetched.say}, so Hedge cannot check that ${commit.slice(0, 12)} is on it` };
+  if (fetched?.state === "failed") return { state: "unknown", say: `${fetched.say}, so Hedge cannot check that ${commit.slice(0, 12)} is on it` };
   const tip = existsSync(join(history, "HEAD")) ? await git(history, "rev-parse", "--verify", "--quiet", `${seenBranch}^{commit}`) : undefined;
   const unseen = { state: "unknown" as const, say: `Hedge has not seen ${commit.slice(0, 12)} on ${shownBranch}; run hedge apply` };
   if (!tip?.ok) return unseen;
@@ -266,7 +266,7 @@ async function branchVerdict(commit: string, shownBranch: string, history: strin
   if (!fetched) return unseen;
   const walked = await git(history, "rev-list", "--quiet", tip.stdout);
   if (walked.ok) return { state: "off", say: `${commit.slice(0, 12)} is not on ${shownBranch}` };
-  return { state: "unconfirmed", say: `Hedge could not read its history of ${shownBranch} in ${history}: ${walked.stderr}. Stop and report it` };
+  return { state: "unknown", say: `Hedge could not read its history of ${shownBranch} in ${history}: ${walked.stderr}. Stop and report it` };
 }
 
 export async function loadedCommit(ref: SourceRef, cacheRoot: string) {

@@ -56,15 +56,8 @@ async function sourceOf(ref: SourceRef, cacheRoot: string, gate: SourceGate): Pr
   if (onBranch.state === "on") return exempt(ref, "team", cacheRoot, gate);
   const held = await thirdParty(ref, cacheRoot, gate);
   if (!("error" in held)) return held;
-  if (onBranch.state === "unconfirmed") return { ref, error: `Hedge loads none of ${ref.name}: ${onBranch.say}` };
-  if (onBranch.state === "unknown" && !(await ledgerKnows(gate, held))) return { ref, error: `Hedge loads none of ${ref.name}: ${onBranch.say}` };
+  if (onBranch.state !== "off") return { ref, error: `Hedge loads none of ${ref.name}: ${onBranch.say}` };
   return { ...held, error: `${held.error}. Hedge counts it as no team source: ${onBranch.say}` };
-}
-
-async function ledgerKnows(gate: SourceGate, held: FetchedSource): Promise<boolean> {
-  if (!("gated" in held) || !held.gated) return true;
-  const repoKey = held.gated.repoKey;
-  return ledgerOf(gate).then((known) => known.folded?.get(repoKey) !== undefined, () => true);
 }
 
 async function exempt(ref: SourceRef, trustClass: Exclude<TrustClass, "third-party" | "engine">, cacheRoot: string, gate: SourceGate): Promise<FetchedSource> {

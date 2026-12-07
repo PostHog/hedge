@@ -289,16 +289,19 @@ describe("a team source pinned to a commit", () => {
     expect(held).toMatchObject({ gated: { repoKey: "github:example/tools" }, error: expect.stringMatching(new RegExp(`nobody approved .* ${outside.slice(0, 12)} is not on main of`)) });
   });
 
-  test("loads an approved commit that is not on the team's branch as a third-party source, also offline", async () => {
+  test("loads an approved commit that is not on the team's branch as a third-party source, also offline, and holds it online once revoked", async () => {
     const { gate, commit, pinned, cache } = team();
     const outside = commit("outside", "refs/heads/next", toolsPack);
     await appendApproval(gate.home, approval(outside), 0, ledger);
     expect(loaded(await gatedSource(pinned(outside), cache, gate)).origin).toEqual({ trustClass: "third-party", repoKey, commitSha: outside });
     expect(loaded(await gatedSource(pinned(outside), cache, { ...gate, fetch: false })).origin?.trustClass).toBe("third-party");
+    const working = process.env.GIT_SSH_COMMAND;
     process.env.GIT_SSH_COMMAND = "false";
     expect(loaded(await gatedSource(pinned(outside), cache, gate)).origin?.trustClass).toBe("third-party");
     await appendRevoke(gate.home, repoKey, ledger);
-    expect(await gatedSource(pinned(outside), cache, { ...gate, fetch: false })).toMatchObject({ gated: { repoKey } });
+    expect(await gatedSource(pinned(outside), cache, { ...gate, fetch: false })).toEqual({ ref: pinned(outside), error: expect.stringContaining("run hedge apply") });
+    process.env.GIT_SSH_COMMAND = working;
+    expect(await gatedSource(pinned(outside), cache, gate)).toMatchObject({ gated: { repoKey }, error: expect.stringContaining("is not on main of") });
   });
 
   test("holds nothing when its saved branch history misses a commit between the pin and the tip, even with a revoke on record", async () => {
