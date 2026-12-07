@@ -64,15 +64,15 @@ async function gather(since: number, run: string, io: CollectIo) {
         return;
       }
       answer = parseAnswer(result.stdout, machine, io.say);
-      if (answer.cut) {
-        failed.push(`${machine} (cut answer)`);
-        unreached.push({ machine, reason: "cut answer" });
-        return;
-      }
-      writeFileSync(saved, result.stdout, { mode: 0o600 });
+      if (!answer.cut) writeFileSync(saved, result.stdout, { mode: 0o600 });
     }
     gathered.push(...answer.digests);
-    reached.push({ machine, sessions: answer.digests.length });
+    if (answer.cut) {
+      failed.push(`${machine} (cut answer)`);
+      unreached.push({ machine, reason: "cut answer" });
+    } else {
+      reached.push({ machine, sessions: answer.digests.length });
+    }
   };
   for (const alias of io.peers) {
     await ask(alias, () => io.onPeer(alias, remote), (answer) => `${alias} (exit ${answer.code}: ${answer.stderr.trim().split("\n").pop()})`);
