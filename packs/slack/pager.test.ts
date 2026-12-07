@@ -1580,3 +1580,66 @@ test("a lost sign-in in the structured answer of an error about a missing conver
   await run.every(2, 1);
   expect(run.kinds()).toContain("sign-in-lost");
 });
+
+test("an owner answer whose thread read returns after a later minute found another account does not withdraw the page", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1");
+  run.haiku.answers("page", "page", "page");
+  await run.checkAt(message, 5);
+  await run.ownerPosts("C1", { thread_ts: message.ts, unindexed: true });
+  let held = false;
+  run.slack.gateway.delivering(async (tool) => {
+    if (tool !== "slack_read_thread" || held) return;
+    held = true;
+    run.slack.gateway.workspace.signIn(sam);
+    run.clock.now += 2 * minute;
+    await run.pager.check();
+  });
+  run.clock.now += 2 * minute;
+  await run.pager.check();
+  expect([held, run.pages().map((event) => event.status), run.kinds().filter((kind) => kind !== "error")]).toEqual([true, ["firing"], ["mention", "check", "paged", "other-account"]]);
+});
+
+test("a search that loses the sign-in itself leaves the search to the next minute that signs in, and still says the loss", async () => {
+  const run = await pagerAt(Date.UTC(2026, 10, 24, 19, 58));
+  run.slack.gateway.fail("slack_search_public_and_private", "execution_failed: invalid_auth", 1);
+  await run.pager.check();
+  run.clock.now += minute;
+  await run.pager.check();
+  run.clock.now += minute;
+  await run.pager.check();
+  expect(run.slack.gateway.polls().map((call) => Number(call.args.after) - Date.UTC(2026, 10, 24, 19, 58) / 1000)).toEqual([-900, -900]);
+  expect(run.kinds()).toEqual(["sign-in-lost", "search-failed", "recovered"]);
+  expect(run.log().find((entry) => entry.kind === "search-failed")).toMatchObject({ error: "Slack answered slack_search_public_and_private with invalid_auth" });
+});
+
+test.each([
+  ["ends before the paging hours end", 20_000, 2],
+  ["ends after the paging hours end", 90_000, 1],
+])("a search tick at the last minute of the paging hours whose account check %s searches only inside them", async (_, setup, searches) => {
+  const run = await pagerAt(Date.UTC(2026, 10, 24, 19, 57));
+  await run.pager.check();
+  run.slack.gateway.delivering(async (tool, args) => {
+    if (tool === "slack_read_user_profile" && args.user_id === undefined) run.clock.now += setup;
+  });
+  run.clock.now = Date.UTC(2026, 10, 24, 19, 59);
+  await run.pager.check();
+  expect([run.slack.gateway.polls().length, run.kinds()]).toEqual([searches, []]);
+});
+
+test("an owner account check whose answer comes after a later minute found another account logs no recovery and reads nothing", async () => {
+  const run = await pagerAt(tuesday);
+  let held = false;
+  run.slack.gateway.delivering(async (tool, args) => {
+    if (tool !== "slack_read_user_profile" || args.user_id !== undefined || held) return;
+    held = true;
+    run.slack.gateway.workspace.signIn(sam);
+    run.clock.now += 2 * minute;
+    await run.pager.check();
+  });
+  await run.pager.check();
+  const stale = [run.slack.gateway.searches().length, run.kinds()];
+  run.clock.now += 2 * minute;
+  await run.pager.check();
+  expect([held, stale, run.kinds()]).toEqual([true, [0, ["other-account"]], ["other-account"]]);
+});

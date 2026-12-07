@@ -337,6 +337,7 @@ export function mentionPager(deps: PagerDeps): Pager {
   }
 
   async function sameAccount(slack: SlackReads): Promise<void> {
+    const mine = generation;
     const caller = await slack.caller();
     if (caller !== deps.ownerId) {
       generation++;
@@ -344,6 +345,7 @@ export function mentionPager(deps: PagerDeps): Pager {
       otherAccount = true;
       throw new OtherAccount();
     }
+    if (generation !== mine) throw new AccountUnchecked(lostThisMinute);
     if (otherAccount) note({ kind: "owner-account" }, "mention pager: the Slack bridge is signed in as the owner again, so the pager reads Slack again");
     otherAccount = false;
   }
@@ -358,7 +360,7 @@ export function mentionPager(deps: PagerDeps): Pager {
   }
 
   async function refused(refusal: unknown): Promise<boolean> {
-    if (refusal instanceof OtherAccount) return false;
+    if (refusal instanceof OtherAccount || refusal instanceof AccountUnchecked) return false;
     if (signInOf(refusal)) generation++;
     if (countsAsOutage(refusal)) health.failed(refusal);
     note({ kind: "account-check-failed", error: reasonOf(refusal) }, `mention pager: the pager could not check which Slack account the bridge is signed in as, so it reads nothing now: ${reasonOf(refusal)}`);
@@ -371,7 +373,9 @@ export function mentionPager(deps: PagerDeps): Pager {
     const call = async (tool: string, args: Record<string, unknown>) => {
       if (!intact()) throw new AccountUnchecked(lostThisMinute);
       try {
-        return await session.call(tool, args);
+        const response = await session.call(tool, args);
+        if (!intact()) throw new AccountUnchecked(lostThisMinute);
+        return response;
       } catch (error) {
         if (signInOf(error) && !lost) {
           lost = true;
