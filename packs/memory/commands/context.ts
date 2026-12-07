@@ -25,18 +25,18 @@ export const usage = `usage:
   hedge context related <prompt>            Show what the prompt hook would show for this prompt
   hedge context catalog                     Rewrite CATALOG.md in the library checkout
   hedge context topics                      List topics with three or more documents and whether their hub is stale
-                                            search, related, catalog and topics take --root <dir> right after
-                                            the command to read a worktree of main in place of the checkout
+  hedge context --root <dir> search|related|catalog|topics ...
+                                            Read a worktree of main in place of the library checkout
   hedge context sync                        Clone the library, or fast-forward it; fails while local changes block that
   hedge context upstream install|doctor|remove  Declare the library's search to the hub's MCP gateway`;
 
 const rootModes = new Set(["search", "related", "catalog", "topics"]);
 
 function rootOption(args: string[]): { args: string[]; root?: string } | undefined {
-  if (args[1] !== "--root") return { args };
-  const root = args[2];
-  if (!root || !rootModes.has(args[0]!)) return undefined;
-  return { args: args.toSpliced(1, 2), root };
+  if (args[0] !== "--root") return { args };
+  const [, root, mode] = args;
+  if (!root || !rootModes.has(mode ?? "")) return undefined;
+  return { args: args.slice(2), root };
 }
 
 export async function contextCommand(given: string[], deps: ContextDeps): Promise<number> {

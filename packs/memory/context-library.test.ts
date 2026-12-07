@@ -247,14 +247,17 @@ describe("finding documents", () => {
     const tend = realpathSync(join(machine.root, "tend"));
 
     expect((await hedgeContext(machine, ["topics"])).out).not.toContain("transactional-email");
-    const topics = await hedgeContext(machine, ["topics", "--root", tend]);
+    const cache = join(machine.home, ".local/state/hedge/context-library/catalog-cache.json");
+    const cached = readFileSync(cache, "utf8");
+    const topics = await hedgeContext(machine, ["--root", tend, "topics"]);
     expect(topics.code).toBe(0);
     expect(topics.out).toContain("transactional-email: 3 documents, hub missing");
-    expect((await hedgeContext(machine, ["catalog", "--root", tend])).out).toBe(`Wrote ${join(tend, "CATALOG.md")}.`);
+    expect((await hedgeContext(machine, ["--root", tend, "catalog"])).out).toBe(`Wrote ${join(tend, "CATALOG.md")}.`);
     expect(readFileSync(join(tend, "CATALOG.md"), "utf8")).toContain("(notes/email-b-2026-11-03.md)");
-    expect((await hedgeContext(machine, ["search", "--root", tend, "email"])).out).toContain(join(tend, "notes/email-b-2026-11-03.md"));
-    expect((await hedgeContext(machine, ["related", "--root", tend, "transactional email load testing"])).out).toContain(join(tend, "notes/sprint-planning-2026-11-11.md"));
+    expect((await hedgeContext(machine, ["--root", tend, "search", "email"])).out).toContain(join(tend, "notes/email-b-2026-11-03.md"));
+    expect((await hedgeContext(machine, ["--root", tend, "related", "transactional email load testing"])).out).toContain(join(tend, "notes/sprint-planning-2026-11-11.md"));
 
+    expect(readFileSync(cache, "utf8")).toBe(cached);
     expect(existsSync(join(machine.checkout, "CATALOG.md"))).toBe(false);
     expect(await spawnGit(machine.checkout, "rev-parse", "--abbrev-ref", "HEAD")).toBe("someone-elses-work");
     expect(await spawnGit(machine.checkout, "status", "--porcelain")).toBe("?? draft.md");
@@ -264,22 +267,27 @@ describe("finding documents", () => {
     const machine = await library(docs);
     await hedgeContext(machine, ["sync"]);
     const missing = join(machine.root, "missing");
-    const refused = await hedgeContext(machine, ["topics", "--root", missing]);
+    const refused = await hedgeContext(machine, ["--root", missing, "topics"]);
     expect(refused).toEqual({ code: 2, out: `${missing} is not a folder.` });
-    expect((await hedgeContext(machine, ["sync", "--root", machine.root])).code).toBe(2);
-    expect((await hedgeContext(machine, ["topics", "--root"])).code).toBe(2);
+    expect((await hedgeContext(machine, ["--root", machine.root, "sync"])).code).toBe(2);
+    expect((await hedgeContext(machine, ["--root", machine.root])).code).toBe(2);
+    expect((await hedgeContext(machine, ["--root"])).code).toBe(2);
   });
 
-  test("--root counts only right after the command, so a later --root stays a search word or prompt text", async () => {
+  test("--root counts only before the command, so a search word or prompt text can be --root, first or later", async () => {
     const machine = await library({ ...docs, "notes/flags.md": "---\ntitle: Root flags\n---\n\nPass --root to read a worktree.\n", "notes/other-flags.md": "---\ntitle: Other flags\n---\n\nPass --all to see more.\n" });
     await hedgeContext(machine, ["sync"]);
-    const flag = await hedgeContext(machine, ["search", "flags", "--root"]);
-    expect(flag.code).toBe(0);
-    expect(flag.out).toContain(join(machine.checkout, "notes/flags.md"));
-    expect(flag.out).not.toContain("other-flags.md");
-    const prompted = await hedgeContext(machine, ["related", "transactional", "email", "--root", "load", "testing"]);
-    expect(prompted.code).toBe(0);
-    expect(prompted.out).toContain(join(machine.checkout, "notes/sprint-planning-2026-11-11.md"));
+    for (const words of [["flags", "--root"], ["--root"], ["--root", "flags"]]) {
+      const flag = await hedgeContext(machine, ["search", ...words]);
+      expect(flag.code).toBe(0);
+      expect(flag.out).toContain(join(machine.checkout, "notes/flags.md"));
+      expect(flag.out).not.toContain("other-flags.md");
+    }
+    for (const prompt of [["transactional", "email", "--root", "load", "testing"], ["--root", "transactional", "email", "load", "testing"]]) {
+      const prompted = await hedgeContext(machine, ["related", ...prompt]);
+      expect(prompted.code).toBe(0);
+      expect(prompted.out).toContain(join(machine.checkout, "notes/sprint-planning-2026-11-11.md"));
+    }
   });
 
   test("--root follows a symlink before .., as the shell does", async () => {
@@ -289,7 +297,7 @@ describe("finding documents", () => {
     write(other, { "inner/keep.md": "# Keep\n", "main/notes/real.md": "# Real\n" });
     write(machine.root, { "main/notes/real.md": "# Real decoy\n" });
     symlinkSync(join(other, "inner"), join(machine.root, "alias"));
-    const found = await hedgeContext(machine, ["search", "--root", `${machine.root}/alias/../main`, "real"]);
+    const found = await hedgeContext(machine, ["--root", `${machine.root}/alias/../main`, "search", "real"]);
     expect(found.out).toContain(join(realpathSync(other), "main/notes/real.md"));
     expect(found.out).not.toContain("decoy");
   });
