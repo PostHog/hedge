@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { main } from "./cli.ts";
 import { appendApproval, appendRevoke, type LedgerOptions } from "./pack/approval-ledger.ts";
 import { filesAdapter } from "./reconciler/apply.ts";
+import { undoVariable } from "./reconciler/ledger.ts";
+import { git } from "./testing/git.ts";
 import { repoRoot } from "./testing/cli.ts";
 import { isolateGit, tempDirs, tracksAsProfile } from "./testing/git.ts";
 import { serveSource } from "./testing/served-source.ts";
@@ -133,5 +135,31 @@ describe("the step ledger", () => {
     expect(applied.output).toContain("Hedge runs no command of step outside of the gone pack to undo it: nobody approved");
     expect(existsSync(sentinel("legacy"))).toBe(true);
     expect(existsSync(sentinel("outside"))).toBe(true);
+  });
+
+  test("runs the undo of a third-party step from the approved copy of the commit that set it up, after the pin moved on", async () => {
+    const home = temp.make("home-");
+    const tidy = (word: string) => ({ "packs/tools/pack.json": JSON.stringify({ schema: 1, name: "tools", summary: "Tools for the team." }), "packs/tools/commands/tidy.ts": `await Bun.write(Bun.env.HOME + "/tidy.txt", ${JSON.stringify(word)});\n` });
+    const root = temp.make("served-");
+    const served = serveSource(root, tidy("first"));
+    const first = git(served.work, "rev-parse", "HEAD");
+    writeFileSync(join(served.work, "packs/tools/commands/tidy.ts"), `await Bun.write(Bun.env.HOME + "/tidy.txt", "second");\n`);
+    git(served.work, "commit", "-qam", "second");
+    git(served.work, "push", "-q", join(root, "github.com/git/example/tools.git"), "main");
+    git(join(root, "github.com/git/example/tools.git"), "config", "uploadpack.allowReachableSHA1InWant", "true");
+    const second = git(served.work, "rev-parse", "HEAD");
+    const profile = temp.make("profile-");
+    const pin = (sha: string) => writeFileSync(join(profile, "hedge.json"), JSON.stringify({ schema: 1, engine: { repo: "PostHog/hedge", ref: "main", channel: "track" }, sources: [{ name: "tools", repo: served.url, ref: sha }], packs: ["tools"], plan: "both", settings: {}, workflows: {} }));
+    const hedge = (args: string[], env: Record<string, string> = {}) => main(args, { home, engineRoot: repoRoot, platform: "linux", env: { ...(served.env as Record<string, string>), ...env }, print: () => {}, run: async () => 0, adapters: () => [filesAdapter] });
+    for (const sha of [first, second]) await appendApproval(home, { repoKey, commitSha: sha, auditDigest: `sha256:${"c".repeat(64)}`, capability: "executable", verdict: "safe", approvedBy: "t3-card", threadId: "thread-1", messageId: "message-1" }, 0, ledger);
+    pin(first);
+    expect(await hedge(["apply", "--profile", profile])).toBe(0);
+    pin(second);
+    expect(await hedge(["apply", "--profile", profile])).toBe(0);
+    writeFileSync(join(home, steps), JSON.stringify({ version: 1, steps: [{ pack: "tools", id: "setup", check: ["true"], undo: ["hedge", "tidy"], origin: { trustClass: "third-party", repoKey, commitSha: first } }], human: [] }));
+
+    expect(await hedge(["tidy"], { [undoVariable]: "tools/setup" })).toBe(0);
+
+    expect(readFileSync(join(home, "tidy.txt"), "utf8")).toBe("first");
   });
 });
