@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
+import { fetchDestination } from "../pack/source-policy.ts";
 import type { Plan } from "../pack/types.ts";
-import { nextOwners, type Owners } from "./quarantine.ts";
+import { nextOwners, quarantineOf, type Owners } from "./quarantine.ts";
 
 const origin = { trustClass: "third-party" as const, repoKey: "github:example/tools", commitSha: "a".repeat(40) };
 
@@ -10,4 +11,42 @@ test("keeps the scripts and jobs a pack set up earlier while it owns the pack, s
 
   expect(nextOwners(plan, previous, [])).toEqual(previous);
   expect(nextOwners({ ...plan, packs: [] }, previous, [])).toEqual({ version: 1, packs: {}, jobs: {}, scripts: {} });
+});
+
+test("quarantines a non-GitHub third-party pack when its unreachable source switches between URLs differing only by .git", () => {
+  const repoKey = "https://git.example/team/tools";
+  const previous: Owners = {
+    version: 1,
+    packs: { tools: { source: "tools", trustClass: "third-party", repoKey, commitSha: "a".repeat(40), destination: fetchDestination("https://git.example/team/tools") } },
+    jobs: { tidy: "tools" },
+    scripts: { "hedge-tools-setup": "tools" },
+  };
+  const basePack = { name: "tools", source: "", ref: "", available: false, reason: "not found; unreachable sources: tools" };
+  const sameHost = {
+    packs: [basePack],
+    unreachable: [{ source: "tools", repoKey, destination: fetchDestination("HTTPS://GIT.EXAMPLE/team/tools/") }],
+    jobs: [],
+    t3ProjectScripts: [],
+  } as unknown as Plan;
+  expect(quarantineOf(sameHost, previous, "/tmp/home")).toEqual({ unknown: [] });
+  expect(nextOwners(sameHost, previous, [])).toEqual(previous);
+
+  const swapped = {
+    packs: [basePack],
+    unreachable: [{ source: "tools", repoKey, destination: fetchDestination("https://git.example/team/tools.git") }],
+    jobs: [],
+    t3ProjectScripts: [],
+  } as unknown as Plan;
+  expect(quarantineOf(swapped, previous, "/tmp/home").quarantine).toMatchObject({ packs: ["tools"], jobs: ["tidy"], scripts: ["hedge-tools-setup"] });
+  expect(nextOwners(swapped, previous, [])).toEqual({ version: 1, packs: {}, jobs: {}, scripts: {} });
+  expect(nextOwners(swapped, previous, ["tools"])).toEqual(previous);
+
+  const githubPrevious: Owners = { version: 1, packs: { tools: { source: "tools", ...origin, destination: fetchDestination("example/tools") } }, jobs: {}, scripts: {} };
+  const githubOutage = {
+    packs: [basePack],
+    unreachable: [{ source: "tools", repoKey: origin.repoKey, destination: fetchDestination("https://github.com/EXAMPLE/tools.git") }],
+    jobs: [],
+    t3ProjectScripts: [],
+  } as unknown as Plan;
+  expect(quarantineOf(githubOutage, githubPrevious, "/tmp/home")).toEqual({ unknown: [] });
 });

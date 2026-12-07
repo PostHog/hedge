@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { isolateGit, tempDirs } from "../testing/git.ts";
+import { git, isolateGit, tempDirs } from "../testing/git.ts";
 import { profilePath } from "./profile.ts";
 import { fakeMachine, hedgeSetup, machineFile, pushedAnswers, savedAnswers } from "./testing.ts";
 
@@ -241,5 +241,28 @@ describe("hedge setup questions", () => {
     const again = await hedgeSetup(home, ["--set", "pull-requests.reviewCeiling=5"]);
     expect(again.code).toBe(0);
     expect((await pushedAnswers(home)).settings).toEqual({ "pull-requests.reviewCeiling": 5 });
+  });
+
+  test("rerunning setup without a saved profileSource reads it from the profile checkout and skips third-party sources", async () => {
+    const home = temp.make("home-");
+    expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter"])).code).toBe(0);
+    const saved = machine(home);
+    const { profileSource: _omitted, ...legacy } = saved;
+    writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify(legacy, null, 2) + "\n");
+    const answersPath = join(profilePath(home), "hedge.json");
+    const answers = JSON.parse(readFileSync(answersPath, "utf8"));
+    const ownRef = { name: "mine", repo: "nora/nora-hedge", ref: "main" };
+    const thirdPartyRef = { name: "outsider", repo: "outsider/tools", ref: "a".repeat(40) };
+    writeFileSync(answersPath, JSON.stringify({ ...answers, sources: [...(answers.sources ?? []), ownRef, thirdPartyRef] }, null, 2) + "\n");
+    git(profilePath(home), "add", "hedge.json");
+    git(profilePath(home), "commit", "-m", "add sources");
+    git(profilePath(home), "push");
+    const fetched: string[] = [];
+    const rerun = await hedgeSetup(home, ["--non-interactive", "--preset", "starter"], [], fakeMachine(home), async (ref) => {
+      fetched.push(`${ref.name}:${ref.ref}`);
+      return { ref, error: "offline" };
+    });
+    expect(rerun.code).toBe(0);
+    expect(fetched).toEqual(["mine:refs/heads/main"]);
   });
 });

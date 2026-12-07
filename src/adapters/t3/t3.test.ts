@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, st
 import { join } from "node:path";
 import type { ConfigEntry, ModelRow, Owned, PackJob, Plan, T3ProjectScript } from "../../pack/types.ts";
 import { apply, check } from "../../reconciler/apply.ts";
+import { readOwners, saveOwners } from "../../reconciler/quarantine.ts";
 import { tempDirs } from "../../testing/git.ts";
 import { engineAdapters } from "../index.ts";
 import type { HedgeTask } from "../jobs/adapter.ts";
@@ -1008,6 +1009,29 @@ describe("T3 project scripts", () => {
     const ignoring = setup({ projects: ["/work/app"], settings: { projectSettingsOverrides: { "project-0": { defaultProjectScripts: [ours] } } }, ignorePatch: true });
     expect((await ignoring.adapter.apply({ ...withScripts([]), quarantine }, { home, dryRun: false, adopt: [] })).failed).toBe(true);
     expect((await setup({ up: false }).adapter.apply(withScripts([]), { home, dryRun: false, adopt: [] })).lingering).toBeUndefined();
+
+    const retryHome = temp.make("home-");
+    const teamOrigin = { source: "team", trustClass: "third-party" as const, repoKey: "github:example/team", commitSha: "a".repeat(40) };
+    await saveOwners(retryHome, { version: 1, packs: { team: teamOrigin }, jobs: {}, scripts: { "hedge-team-prepare": "team" } }, undefined);
+    const heldPlan: Plan = {
+      ...withScripts([]),
+      gated: [{ source: "team", repoKey: teamOrigin.repoKey, reason: "revoked" }],
+    };
+    const first = await apply(heldPlan, { home: retryHome, adapters: [ignoring.adapter] });
+    expect(first.ok).toBe(false);
+    expect(ignoring.server.state.settings.projectSettingsOverrides).toEqual({ "project-0": { defaultProjectScripts: [ours] } });
+    expect((await readOwners(retryHome))?.scripts).toEqual({ "hedge-team-prepare": "team" });
+
+    const accepting = setup({ projects: ["/work/app"], settings: structuredClone(ignoring.server.state.settings) });
+    const outagePlan: Plan = {
+      ...heldPlan,
+      packs: [...heldPlan.packs, { name: "other", source: "", ref: "", available: false, reason: "not found; unreachable sources: other" }],
+      unreachable: [{ source: "other", repoKey: "github:example/other", destination: "github:example/other" }],
+    };
+    const second = await apply(outagePlan, { home: retryHome, adapters: [accepting.adapter] });
+    expect(second.ok).toBe(true);
+    expect(accepting.server.state.settings.projectSettingsOverrides).toEqual({});
+    expect((await readOwners(retryHome))?.packs).toEqual({});
   });
 
   test("waits while T3 Code is not running, and doctor names the missing script without writing", async () => {

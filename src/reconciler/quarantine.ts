@@ -9,12 +9,12 @@ import { trustClasses, type Plan, type Quarantine, type SourceOrigin } from "../
 
 const ownersPath = ".local/state/hedge/source-owners.json";
 
-export type Owner = SourceOrigin & { source: string };
+export type Owner = SourceOrigin & { source: string; destination?: string };
 export type Owners = { version: 1; packs: Record<string, Owner>; jobs: Record<string, string>; scripts?: Record<string, string> };
 
 const isOwner = (value: unknown): value is Owner => {
   const owner = value as Partial<Owner> | null;
-  return typeof owner === "object" && owner !== null && typeof owner.source === "string" && trustClasses.includes(owner.trustClass as never) && typeof owner.repoKey === "string" && typeof owner.commitSha === "string";
+  return typeof owner === "object" && owner !== null && typeof owner.source === "string" && trustClasses.includes(owner.trustClass as never) && typeof owner.repoKey === "string" && typeof owner.commitSha === "string" && (owner.destination === undefined || typeof owner.destination === "string");
 };
 
 export async function readOwners(home: string): Promise<Owners | undefined> {
@@ -36,16 +36,25 @@ export async function saveOwners(home: string, owners: Owners, previous: Owners 
   await writePrivateFile(inside(home, ownersPath), JSON.stringify(owners, null, 2) + "\n");
 }
 
+const sameDestination = (owner: Owner, source: { source: string; repoKey: string; destination?: string }) =>
+  source.source === owner.source && source.repoKey === owner.repoKey && (owner.repoKey.startsWith("github:") || (owner.destination !== undefined && source.destination === owner.destination));
+
 const present = (plan: Plan, name: string, owner: Owner) =>
-  plan.packs.some((pack) => pack.name === name && (pack.available || (plan.unreachable ?? []).some((source) => source.source === owner.source && source.repoKey === owner.repoKey)));
+  plan.packs.some((pack) => pack.name === name && (pack.available || (plan.unreachable ?? []).some((source) => sameDestination(owner, source))));
 
 const outOfReach = (plan: Plan) => new Set(plan.packs.filter((pack) => !pack.available && (pack.reason ?? "").startsWith("not found; unreachable")).map((pack) => pack.name));
 
 export function nextOwners(plan: Plan, previous: Owners | undefined, kept: string[]): Owners {
   const packs: Record<string, Owner> = {};
   const out = outOfReach(plan);
-  for (const [name, owner] of Object.entries(previous?.packs ?? {})) if (out.has(name) || kept.includes(name)) packs[name] = owner;
-  for (const pack of plan.packs) if (pack.available && pack.origin) packs[pack.name] = { source: pack.source, ...pack.origin };
+  for (const [name, owner] of Object.entries(previous?.packs ?? {})) {
+    if ((owner.trustClass === "third-party" ? present(plan, name, owner) : out.has(name)) || kept.includes(name)) packs[name] = owner;
+  }
+  for (const pack of plan.packs) {
+    if (!pack.available || !pack.origin) continue;
+    const destination = plan.sourceDestinations?.[pack.source];
+    packs[pack.name] = { source: pack.source, ...pack.origin, ...(destination ? { destination } : {}) };
+  }
   const carried = (record: Record<string, string> | undefined, current: Array<readonly [string, string]>) => Object.fromEntries([...Object.entries(record ?? {}), ...current].filter(([, pack]) => Object.hasOwn(packs, pack)));
   const jobs = carried(previous?.jobs, plan.jobs.map((job) => [job.id, job.pack] as const));
   const scripts = carried(previous?.scripts, (plan.t3ProjectScripts ?? []).map((script) => [t3ScriptId(script.pack, script.id), script.pack] as const));

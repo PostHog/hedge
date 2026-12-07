@@ -68,6 +68,23 @@ export function normalizeRepoKey(value: string): string {
   return github ? `github:${github.toLowerCase()}` : trimmed.startsWith("/") ? trimmed : trimmed.replace(/\.git$/, "");
 }
 
+export function fetchDestination(value: string): string {
+  const trimmed = value.trim().replace(/\/+$/, "");
+  const key = normalizeRepoKey(trimmed);
+  if (key.startsWith("github:")) return key;
+  if (/^(?:https?|ssh):\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      const auth = parsed.username ? `${parsed.username}${parsed.password ? `:${parsed.password}` : ""}@` : "";
+      return `${parsed.protocol.toLowerCase()}//${auth}${parsed.host.toLowerCase()}${parsed.pathname}${parsed.search}`;
+    } catch {
+      return trimmed;
+    }
+  }
+  const scp = trimmed.match(/^([^@\s:/]+@)?([^:\s/]+):(.+)$/);
+  return scp ? `${scp[1] ?? ""}${scp[2]!.toLowerCase()}:${scp[3]}` : trimmed;
+}
+
 export const repoHash = (repoKey: string) => createHash("sha256").update(repoKey).digest("hex");
 
 export const isFullCommitSha = (ref: string) => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(ref);

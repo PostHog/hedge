@@ -31,7 +31,7 @@ import { hubOnlySetting, wholeRoutes } from "../adapters/provider-config/proxy-r
 import { oldLoopValues, withLoopEntries } from "../profile/loop-entries.ts";
 import { entriesProblem, entryField } from "../pack/entries.ts";
 import { engineSettings } from "../pack/manifest.ts";
-import { isAllowedThirdPartyConfigKey, isAllowedThirdPartyTarget, normalizeRepoKey } from "../pack/source-policy.ts";
+import { fetchDestination, isAllowedThirdPartyConfigKey, isAllowedThirdPartyTarget, normalizeRepoKey } from "../pack/source-policy.ts";
 import { oldNameOnly, packAliases, packNamed, packsNamed, type PackAliases } from "../pack/aliases.ts";
 import { besideTheHub, isMember, kindOf, linuxMembers, placedMachine } from "../profile/profile.ts";
 import { forwardId, hubForward } from "../hub/ssh.ts";
@@ -86,8 +86,10 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
   };
   const gated = sources.flatMap((source) => ("error" in source && source.gated ? [{ source: source.ref.name, repoKey: source.gated.repoKey, reason: source.error }] : []));
   if (gated.length) plan.gated = gated;
-  const unreachable = sources.flatMap((source) => ("error" in source && !source.gated ? [{ source: source.ref.name, repoKey: normalizeRepoKey(source.ref.repo) }] : []));
+  const unreachable = sources.flatMap((source) => ("error" in source && !source.gated ? [{ source: source.ref.name, repoKey: normalizeRepoKey(source.ref.repo), destination: fetchDestination(source.ref.repo) }] : []));
   if (unreachable.length) plan.unreachable = unreachable;
+  const sourceDestinations = Object.fromEntries(sources.flatMap((source) => (!("error" in source) && source.origin?.trustClass === "third-party" && !source.origin.repoKey.startsWith("github:") ? [[source.ref.name, fetchDestination(source.ref.repo)]] : [])));
+  if (Object.keys(sourceDestinations).length) plan.sourceDestinations = sourceDestinations;
   const unloaded = sources.flatMap((source) => ("error" in source && source.todo ? [{ source: source.ref.name, reason: source.error }] : []));
   if (unloaded.length) plan.unloaded = unloaded;
   if (engine?.origin?.trustClass === "engine") plan.engine = { origin: engine.origin, packs: engine.packs.flatMap((pack) => [pack.manifest.name, ...(pack.manifest.aliases ?? []).map((alias) => alias.name)]) };
