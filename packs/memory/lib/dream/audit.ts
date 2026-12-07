@@ -156,8 +156,8 @@ async function syncWindows(git: (...args: string[]) => Promise<Result>, head: st
   const log = await read(git, "log", "--topo-order", "--reverse", "--format=%H%x1f%aI%x1f%s", "-E", "--grep=^memory: ", head);
   const syncs = log.split("\n").flatMap((line) => {
     const [commit = "", at = "", ...subject] = line.split("\x1f");
-    const machine = /^memory: ([A-Za-z0-9.-]+)$/.exec(subject.join("\x1f"))?.[1];
-    return machine ? [{ commit, machine: shortName(machine), at: Date.parse(at) }] : [];
+    const machine = /^memory: ([A-Za-z0-9-]+)$/.exec(subject.join("\x1f"))?.[1];
+    return machine ? [{ commit, machine, at: Date.parse(at) }] : [];
   });
   const previous = new Map<string, number>();
   const windows = new Map<string, SyncWindow>();

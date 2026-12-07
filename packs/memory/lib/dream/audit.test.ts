@@ -279,6 +279,7 @@ test("audit takes the writer only from a session on the syncing machine that ran
   commitAt(writer, "2026-11-04T15:40:00Z", "memory: devbox-30", { "README.md": "# Notes, from devbox-30\n" });
   commitAt(writer, "2026-11-04T15:45:00Z", "Condense: notes\n\nmemory: devbox-3", { "README.md": "# Notes, condensed\n" });
   commitAt(writer, "2026-11-04T15:50:00Z", "memory: devbox-3.example\x1ftool", { "README.md": "# Notes, with a tool's note\n" });
+  commitAt(writer, "2026-11-04T15:52:00Z", "memory: devbox-3.example", { "README.md": "# Notes, from a dotted name\n" });
   commitAt(writer, "2026-11-04T16:00:00Z", "memory: devbox-3", {
     "memory/tech/late.md": note("late", { originSessionId: "s-now" }, "The late trap."),
     "memory/tech/stale.md": note("stale", { originSessionId: "s-old" }, "A stale origin."),
