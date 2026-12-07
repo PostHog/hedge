@@ -28,6 +28,6 @@ export const secretiveScript = (engineRoot: string) => join(engineRoot, "scripts
 export function signer(name: SignerName, home: string, os: Os, engineRoot: string): Signer {
   if (name === "coder") return { name, publicKey: coderKeyTarget, register: ["signing"], program: coderScript(engineRoot), sshCommand: `${quote(coderScript(engineRoot))} ssh` };
   if (name === "1password") return { name, publicKey: onePasswordKeyTarget, register: ["authentication", "signing"], program: onePasswordPrograms[os] };
-  if (name === "secretive") return { name, publicKey: secretiveKeyTarget, register: ["authentication", "signing"], program: secretiveScript(engineRoot), sshCommand: `${quote(secretiveScript(engineRoot))} ssh -i ${quote(join(home, secretiveKeyTarget))}` };
+  if (name === "secretive") return { name, publicKey: secretiveKeyTarget, register: ["authentication", "signing"], program: secretiveScript(engineRoot), sshCommand: `${quote(secretiveScript(engineRoot))} ssh` };
   return { name, publicKey: `${sshKeyTarget}.pub`, register: ["authentication", "signing"], program: "ssh-keygen", sshCommand: `ssh -i ${quote(join(home, sshKeyTarget))}` };
 }
