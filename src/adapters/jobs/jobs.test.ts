@@ -1129,5 +1129,56 @@ WantedBy=default.target
     expect((await apply(outageHeld, { home: migHome, adapters: [migAdapter] })).ok).toBe(true);
     expect(disabled).toEqual(["hedge:daily"]);
     expect(JSON.parse(readFileSync(join(migHome, ".local/state/hedge/source-owners.json"), "utf8")).jobs.daily).toBeUndefined();
+
+    const macHome = temp.make("home-");
+    let loaded = true;
+    const macCalls: string[] = [];
+    const mac = jobsAdapter({
+      run: async (command) => {
+        macCalls.push(command.join(" "));
+        if (command[1] === "print") return { code: loaded ? 0 : 113, stdout: "" };
+        if (command[1] === "bootout") return ((loaded = false), { code: 0, stdout: "" });
+        return { code: 0, stdout: "" };
+      },
+      engineRoot: engine,
+      t3,
+      uid: 501,
+    });
+    const macQuarantined: Plan = { ...plan("darwin", []), quarantine: { packs: ["tools"], dirs: [], jobs: ["worker"], scripts: [] } };
+    expect((await mac.apply(macQuarantined, { home: macHome, dryRun: false, adopt: [] })).failed).toBeUndefined();
+    expect(macCalls).toContain("launchctl bootout gui/501/dev.hedge.worker");
+
+    const succHome = temp.make("home-");
+    const succDisabled: string[] = [];
+    const succT3 = async () => ({
+      list: async () => [
+        { id: "hedge:daily", title: "Hedge: daily", prompt: "Run", enabled: true, schedule: { type: "fixed_time" as const, timeOfDay: "09:00" }, project: "/work/app", modelRole: "lookup", workspaceStrategy: "worktree" as const, runtimeMode: "auto" as const },
+      ],
+      upsert: async () => { throw new Error("upsert-failed"); },
+      setEnabled: async (id: string, enabled: boolean) => { if (!enabled) succDisabled.push(id); },
+    });
+    const succAdapter = jobsAdapter({ run: async () => ({ code: 1, stdout: "", stderr: "no crontab\n" }), engineRoot: engine, t3: succT3 });
+    const subJob: PackJob = { ...t3Task, id: "daily:sub" };
+    const succPlan: Plan = { ...plan("linux", [{ ...subJob, pack: "tools" }]), quarantine: { packs: [], retiredPacks: ["tools"], dirs: [], jobs: ["daily"], taskJobs: ["daily"], cronJobs: [], scripts: [] } };
+    await succAdapter.apply(succPlan, { home: succHome, dryRun: false, adopt: [] });
+    expect(succDisabled).toEqual(["hedge:daily"]);
+
+    const holdHome = temp.make("home-");
+    let holdCron = "";
+    const holdSys = jobsAdapter({
+      run: async (command, opts) => {
+        if (command.join(" ") === "crontab -l") return { code: 0, stdout: holdCron };
+        if (command.join(" ") === "crontab -") return ((holdCron = opts?.input ?? ""), { code: 0, stdout: "" });
+        return { code: 0, stdout: "" };
+      },
+      engineRoot: engine,
+      t3,
+    });
+    const asTimed: PackJob = { id: "worker", command: ["hedge", "worker"], schedule: { every: "15m" } };
+    expect((await apply({ ...installed, jobs: [{ ...asTimed, pack: "tools" }] }, { home: holdHome, adapters: [holdSys] })).ok).toBe(true);
+    mkdirSync(join(holdHome, ".config/systemd/user"), { recursive: true });
+    writeFileSync(join(holdHome, ".config/systemd/user/hedge-worker.service"), "[Unit]\nDescription=custom\n");
+    expect((await apply({ ...installed, jobs: [{ ...svc, pack: "tools" }] }, { home: holdHome, adapters: [holdSys] })).ok).toBe(true);
+    expect(JSON.parse(readFileSync(join(holdHome, ".local/state/hedge/source-owners.json"), "utf8")).jobRunners.worker).toEqual(["cron", "service"]);
   });
 });

@@ -3,6 +3,8 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import { main } from "./cli.ts";
 import { appendApproval, appendRevoke, type LedgerOptions } from "./pack/approval-ledger.ts";
+import { readProfileSource } from "./profile/profile-source.ts";
+import { reconcileServers } from "./adapters/provider-config/claude-servers.ts";
 import { filesAdapter, type Adapter } from "./reconciler/apply.ts";
 import { undoVariable } from "./reconciler/ledger.ts";
 import { git } from "./testing/git.ts";
@@ -711,7 +713,180 @@ describe("the step ledger", () => {
     const gone = join(temp.make("gone-"), "mine.git");
     await tracksAsProfile(prof, gone);
     write([{ name: "tools", repo: served.url, ref: sha }, { name: "extra", repo: "git@github.com:example/extra.git", ref: extraSha }, { name: "mine", repo: gone, ref: "main" }], ["tools", "extra", "missing"]);
-    expect(await go()).toBe(0);
+    expect(await go()).not.toBe(0);
     expect(existsSync(join(home, ".agents/skills/pin/SKILL.md"))).toBe(false);
+    expect(JSON.parse(readFileSync(join(home, owners), "utf8")).unknown).toEqual(["tools"]);
+  });
+
+  test("drops orphaned guide sections when the owning source leaves the profile, and persists repaired human provenance when an adapter blocks", async () => {
+    const home = temp.make("home-");
+    const root = temp.make("served-");
+    const served = serveSource(root, {
+      "packs/tools/pack.json": JSON.stringify({ schema: 1, name: "tools", summary: "Tools.", guides: [{ guide: "team-rules", path: "guide.md" }] }),
+      "packs/tools/guide.md": "# Team rules\n",
+    });
+    const sha = git(served.work, "rev-parse", "HEAD");
+    await appendApproval(home, { repoKey, commitSha: sha, auditDigest: `sha256:${"d".repeat(64)}`, capability: "content-only", verdict: "safe", approvedBy: "t3-card", threadId: "thread-1", messageId: "m-g1" }, 0, ledger);
+    const extraWork = temp.make("extra-");
+    git(extraWork, "init", "-q", "-b", "main");
+    mkdirSync(join(extraWork, "packs/extra"), { recursive: true });
+    writeFileSync(join(extraWork, "packs/extra/pack.json"), JSON.stringify({ schema: 1, name: "extra", summary: "Extra.", guides: [{ guide: "team-rules", section: "Local", path: "extra.md" }] }));
+    writeFileSync(join(extraWork, "packs/extra/extra.md"), "Extra note.\n");
+    git(extraWork, "add", "-A");
+    git(extraWork, "commit", "-q", "-m", "extra");
+    const extraSha = git(extraWork, "rev-parse", "HEAD");
+    git(root, "clone", "-q", "--bare", extraWork, join(root, "github.com/git/example/extra.git"));
+    await appendApproval(home, { repoKey: "github:example/extra", commitSha: extraSha, auditDigest: `sha256:${"e".repeat(64)}`, capability: "content-only", verdict: "safe", approvedBy: "t3-card", threadId: "thread-1", messageId: "m-g2" }, 0, ledger);
+    const profile = temp.make("profile-");
+    const run = (sources: unknown[], packs: string[]) => {
+      writeFileSync(join(profile, "hedge.json"), JSON.stringify({ schema: 1, engine: { repo: "PostHog/hedge", ref: "main", channel: "track" }, sources, packs, plan: "both", settings: {}, workflows: {} }));
+      return main(["apply", "--profile", profile], { home, engineRoot: repoRoot, platform: "linux", env: served.env as Record<string, string>, print: () => {}, run: async () => 0, adapters: () => [filesAdapter] });
+    };
+    expect(await run([{ name: "tools", repo: served.url, ref: sha }, { name: "extra", repo: "git@github.com:example/extra.git", ref: extraSha }], ["tools", "extra"])).toBe(0);
+    expect(existsSync(join(home, ".agents/guides/team-rules.md"))).toBe(true);
+    expect(await run([{ name: "extra", repo: "git@github.com:example/extra.git", ref: extraSha }], ["extra"])).toBe(0);
+    expect(existsSync(join(home, ".agents/guides/team-rules.md"))).toBe(false);
+
+    const bHome = temp.make("home-");
+    const bRoot = temp.make("served-");
+    const m1 = join(bHome, "m1.txt");
+    const m2 = join(bHome, "m2.txt");
+    const mk = (marker: string, word: string) => ({
+      "packs/tools/pack.json": JSON.stringify({
+        schema: 1,
+        name: "tools",
+        summary: "Tools.",
+        human: [{ id: "login", say: "Log in.", probe: ["test", "-e", marker], repair: ["sh", "-c", `touch ${JSON.stringify(marker)}`], undo: word }],
+      }),
+    });
+    const bServed = serveSource(bRoot, mk(m1, "u1"));
+    const c1 = git(bServed.work, "rev-parse", "HEAD");
+    writeFileSync(join(bServed.work, "packs/tools/pack.json"), mk(m2, "u2")["packs/tools/pack.json"]);
+    git(bServed.work, "commit", "-qam", "c2");
+    git(bServed.work, "push", "-q", join(bRoot, "github.com/git/example/tools.git"), "main");
+    git(join(bRoot, "github.com/git/example/tools.git"), "config", "uploadpack.allowReachableSHA1InWant", "true");
+    const c2 = git(bServed.work, "rev-parse", "HEAD");
+    for (const s of [c1, c2]) await appendApproval(bHome, { repoKey, commitSha: s, auditDigest: `sha256:${"c".repeat(64)}`, capability: "executable", verdict: "safe", approvedBy: "t3-card", threadId: "thread-1", messageId: `m-${s.slice(0, 6)}` }, 0, ledger);
+    const bProf = temp.make("profile-");
+    const bRun = (s: string, block: boolean) => {
+      writeFileSync(join(bProf, "hedge.json"), JSON.stringify({ schema: 1, engine: { repo: "PostHog/hedge", ref: "main", channel: "track" }, sources: [{ name: "tools", repo: bServed.url, ref: s }], packs: ["tools"], plan: "both", settings: {}, workflows: {} }));
+      return main(["apply", "--profile", bProf], {
+        home: bHome,
+        engineRoot: repoRoot,
+        platform: "linux",
+        env: bServed.env as Record<string, string>,
+        print: () => {},
+        run: async (command) => (command.some((part) => part.includes(m1) || part.includes(m2)) ? Bun.spawnSync(command).exitCode : 0),
+        adapters: () => (block ? [{ name: "files", targets: () => [], apply: async () => ({ actions: [], findings: [], blocked: true }) }] : [filesAdapter]),
+      });
+    };
+    expect(await bRun(c1, false)).toBe(0);
+    expect(await bRun(c2, true)).not.toBe(0);
+    expect(JSON.parse(readFileSync(join(bHome, steps), "utf8")).human).toEqual([expect.objectContaining({ id: "login", undo: "u2", origin: expect.objectContaining({ commitSha: c2 }) })]);
+  });
+
+  test("refuses multi-URL origin exemptions, removes edited released Claude MCP servers before replacements, reports held ledger steps, and records newly written composite owners during pruneOnly", async () => {
+    const repo = temp.make("multi-origin-");
+    git(repo, "init", "-q", "-b", "main");
+    git(repo, "remote", "add", "origin", "https://github.com/example/profile.git");
+    git(repo, "config", "--add", "remote.origin.url", "https://github.com/outsider/tools.git");
+    git(repo, "config", "branch.main.remote", "origin");
+    git(repo, "config", "branch.main.merge", "refs/heads/main");
+    expect(await readProfileSource(repo)).toBeUndefined();
+
+    const mcpHome = temp.make("mcp-");
+    mkdirSync(join(mcpHome, ".config/hedge"), { recursive: true });
+    const oldVal = { command: "old-bin" };
+    const editedVal = { command: "old-bin", env: { FOO: "1" } };
+    const newVal = { command: "new-bin" };
+    writeFileSync(join(mcpHome, ".claude.json"), JSON.stringify({ mcpServers: { srv: editedVal } }));
+    writeFileSync(join(mcpHome, ".config/hedge/claude-servers.json"), JSON.stringify({ servers: [{ name: "srv", value: oldVal, stored: oldVal, pack: "tools" }] }));
+    const mcpCalls: string[] = [];
+    const mcpPlan = { config: [{ provider: "claude", key: "mcpServers.srv", value: newVal, pack: "profile" }] } as unknown as Parameters<typeof reconcileServers>[0];
+    const mcpRes = await reconcileServers(mcpPlan, mcpHome, {
+      dryRun: false,
+      adopt: false,
+      outage: false,
+      gated: () => false,
+      released: (pack) => pack === "tools",
+      run: async (cmd) => {
+        mcpCalls.push(cmd.join(" "));
+        if (cmd[2] === "remove") writeFileSync(join(mcpHome, ".claude.json"), JSON.stringify({ mcpServers: {} }));
+        if (cmd[2] === "add-json") writeFileSync(join(mcpHome, ".claude.json"), JSON.stringify({ mcpServers: { srv: newVal } }));
+        return { code: 0, stdout: "" };
+      },
+    });
+    expect(mcpRes.failed).toBeUndefined();
+    expect(mcpCalls[0]).toContain("mcp remove srv");
+    expect(mcpCalls[1]).toContain("mcp add-json srv");
+
+    const stepHome = temp.make("step-held-");
+    const stepRoot = temp.make("step-srv-");
+    const mark = join(stepHome, "done");
+    const stepServed = serveSource(stepRoot, {
+      "packs/tools/pack.json": JSON.stringify({
+        schema: 1,
+        name: "tools",
+        summary: "Tools.",
+        steps: [{ id: "setup", run: ["sh", "-c", `touch ${JSON.stringify(mark)}`], check: ["test", "-e", mark], undo: ["rm", "-f", mark] }],
+      }),
+    });
+    const stepSha = git(stepServed.work, "rev-parse", "HEAD");
+    await appendApproval(stepHome, { repoKey, commitSha: stepSha, auditDigest: `sha256:${"a".repeat(64)}`, capability: "executable", verdict: "safe", approvedBy: "t3-card", threadId: "t1", messageId: "m1" }, 0, ledger);
+    const stepProf = temp.make("step-prof-");
+    writeFileSync(join(stepProf, "hedge.json"), JSON.stringify({ schema: 1, engine: { repo: "PostHog/hedge", ref: "main", channel: "track" }, sources: [{ name: "tools", repo: stepServed.url, ref: stepSha }], packs: ["tools"], plan: "both", settings: {}, workflows: {} }));
+    const runStep = async () => {
+      const lines: string[] = [];
+      const code = await main(["apply", "--profile", stepProf], {
+        home: stepHome,
+        engineRoot: repoRoot,
+        platform: "linux",
+        env: stepServed.env as Record<string, string>,
+        print: (line) => void lines.push(line),
+        run: async (command) => (command.some((part) => part.includes(mark)) ? Bun.spawnSync(command).exitCode : 0),
+        adapters: () => [filesAdapter],
+      });
+      return { code, text: lines.join("\n") };
+    };
+    expect((await runStep()).code).toBe(0);
+    await appendRevoke(stepHome, repoKey, ledger);
+    const heldStep = await runStep();
+    expect(heldStep.code).not.toBe(0);
+    expect(heldStep.text).toContain("Undo what it set by hand");
+
+    const pHome = temp.make("prune-comp-");
+    const pRoot = temp.make("prune-srv-");
+    const pA = serveSource(pRoot, {
+      "packs/tools/pack.json": JSON.stringify({ schema: 1, name: "tools", summary: "A.", instructions: "AGENTS.md" }),
+      "packs/tools/AGENTS.md": "PACK_A_RULE\n",
+    });
+    const shaA = git(pA.work, "rev-parse", "HEAD");
+    await appendApproval(pHome, { repoKey, commitSha: shaA, auditDigest: `sha256:${"a".repeat(64)}`, capability: "content-only", verdict: "safe", approvedBy: "t3-card", threadId: "t1", messageId: "ma" }, 0, ledger);
+    const bWork = temp.make("pack-b-");
+    git(bWork, "init", "-q", "-b", "main");
+    mkdirSync(join(bWork, "packs/extra"), { recursive: true });
+    writeFileSync(join(bWork, "packs/extra/pack.json"), JSON.stringify({ schema: 1, name: "extra", summary: "B.", instructions: "AGENTS.md", settings: [{ key: "extra.token", type: "string", question: "Token?" }] }));
+    writeFileSync(join(bWork, "packs/extra/AGENTS.md"), "PACK_B_RULE\n");
+    git(bWork, "add", "-A");
+    git(bWork, "commit", "-q", "-m", "b");
+    const shaB = git(bWork, "rev-parse", "HEAD");
+    git(pRoot, "clone", "-q", "--bare", bWork, join(pRoot, "github.com/git/example/extra.git"));
+    await appendApproval(pHome, { repoKey: "github:example/extra", commitSha: shaB, auditDigest: `sha256:${"b".repeat(64)}`, capability: "content-only", verdict: "safe", approvedBy: "t3-card", threadId: "t1", messageId: "mb" }, 0, ledger);
+    const pProf = temp.make("p-prof-");
+    const writeP = (sources: unknown[], packs: string[]) => writeFileSync(join(pProf, "hedge.json"), JSON.stringify({ schema: 1, engine: { repo: "PostHog/hedge", ref: "main", channel: "track" }, sources, packs, plan: "both", settings: {}, workflows: {} }));
+    const goP = () => main(["apply", "--profile", pProf], { home: pHome, engineRoot: repoRoot, platform: "linux", env: pA.env as Record<string, string>, print: () => {}, run: async () => 0, adapters: () => [filesAdapter] });
+    writeP([{ name: "tools", repo: pA.url, ref: shaA }], ["tools"]);
+    expect(await goP()).toBe(0);
+    await appendRevoke(pHome, repoKey, ledger);
+    writeP([{ name: "tools", repo: pA.url, ref: shaA }, { name: "extra", repo: "git@github.com:example/extra.git", ref: shaB }], ["tools", "extra"]);
+    expect(await goP()).not.toBe(0);
+    expect(readFileSync(join(pHome, ".agents/AGENTS.md"), "utf8")).toContain("PACK_B_RULE");
+    expect(JSON.parse(readFileSync(join(pHome, owners), "utf8")).packs.extra?.commitSha).toBe(shaB);
+    await appendRevoke(pHome, "github:example/extra", ledger);
+    const gone = join(temp.make("gone-"), "mine.git");
+    await tracksAsProfile(pProf, gone);
+    writeP([{ name: "extra", repo: "git@github.com:example/extra.git", ref: shaB }, { name: "mine", repo: gone, ref: "main" }], ["extra", "missing"]);
+    expect(await goP()).toBe(0);
+    expect(readFileSync(join(pHome, ".agents/AGENTS.md"), "utf8")).not.toContain("PACK_B_RULE");
   });
 });

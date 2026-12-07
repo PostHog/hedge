@@ -660,11 +660,8 @@ function guideFiles(order: Candidate[], settings: Array<PackSetting & { pack: st
   for (const [guide, added] of sections) {
     const owner = owners.get(guide);
     if (!owner) {
-      if (plan.gated?.length || plan.unreachable?.length || plan.unloaded?.length) {
-        for (const section of added) plan.dropped.push({ pack: section.pack, item: `guide ${guide} section ${section.title}`, reason: `no available pack owns guide ${guide}`, shown: true });
-        continue;
-      }
-      throw new ResolveError(`guide ${guide} has sections but no owning pack`);
+      for (const section of added) plan.dropped.push({ pack: section.pack, item: `guide ${guide} section ${section.title}`, reason: `no available pack owns guide ${guide}`, shown: true });
+      continue;
     }
     for (const section of added) noteRepeatedHeadings(plan, guide, owner, section);
   }

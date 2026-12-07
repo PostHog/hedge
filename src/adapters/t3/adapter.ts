@@ -75,7 +75,9 @@ export function t3Adapter(options: T3Options = {}): T3Adapter {
         if (plan.os === "linux") await reconcileService(run, wait, user, dryRun, result);
         if (plan.os === "linux") await reconcileClaudeToken(run, home, options.env ?? process.env, dryRun, result);
         result.findings.push(...settingProblems(plan));
+        const tracksThirdParty = () => plan.packs.some((pack) => pack.origin?.trustClass === "third-party") || Boolean(plan.thirdPartySources?.length) || Boolean(plan.quarantine);
         if (!(await server.answering(home))) {
+          if (tracksThirdParty()) result.unconfirmed = true;
           if (!seeded) merge(result, await reconcileSettings(plan, home, settings));
           const waiting = [...new Set(taskProjects(plan).map((item) => item.path))];
           if (waiting.length) result.findings.push(finding("projects", `T3 Code is not running, so ${waiting.join(", ")} ${waiting.length === 1 ? "waits to be added as a project" : "wait to be added as projects"}. The next hedge apply after T3 Code starts adds ${waiting.length === 1 ? "it" : "them"}.`, "apply"));
@@ -94,6 +96,7 @@ export function t3Adapter(options: T3Options = {}): T3Adapter {
           });
           live = { home, plan };
         } catch (error) {
+          if (tracksThirdParty()) result.unconfirmed = true;
           result.findings.push(finding("server", `T3 Code did not answer (${(error as Error).message}). Run hedge apply again.`, "apply"));
           const heldPacks = [...(plan.quarantine?.packs ?? []), ...(plan.quarantine?.retiredPacks ?? [])];
           if (!settingsDone && heldPacks.length && (await hasHeldT3Settings(home, settings.released))) {

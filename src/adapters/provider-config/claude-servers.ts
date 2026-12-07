@@ -49,8 +49,9 @@ export async function reconcileServers(plan: Plan, home: string, options: { dryR
   for (const server of wanted) {
     const old = previous.find((item) => item.name === server.name);
     const current = servers[server.name];
-    if (old && same(old.value, server.value) && same(current, old.stored)) next.push({ ...old, pack: server.pack });
-    else if (current !== undefined && !(old && same(current, old.stored)) && !same(current, server.value) && !options.adopt) {
+    const oldReleased = old !== undefined && Boolean(options.released?.(old.pack));
+    if (old && !oldReleased && same(old.value, server.value) && same(current, old.stored)) next.push({ ...old, pack: server.pack });
+    else if (current !== undefined && !oldReleased && !(old && same(current, old.stored)) && !same(current, server.value) && !options.adopt) {
       kept.push(`mcpServers.${server.name}`);
       if (old) next.push(old);
     } else {

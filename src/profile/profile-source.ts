@@ -13,7 +13,9 @@ export async function gitValue(dir: string, ...args: string[]) {
 }
 
 export async function readProfileSource(dir: string): Promise<ProfileSource | undefined> {
-  const url = await gitValue(dir, "config", "--get", "remote.origin.url");
+  const all = await gitValue(dir, "remote", "get-url", "--all", "origin");
+  const urls = all ? [...new Set(all.split("\n").map((line) => line.trim()).filter(Boolean))] : [];
+  const url = urls.length === 1 ? urls[0] : undefined;
   const branch = await gitValue(dir, "symbolic-ref", "--short", "-q", "HEAD");
   const merge = branch && (await gitValue(dir, "config", "--get", `branch.${branch}.merge`));
   const remote = branch && (await gitValue(dir, "config", "--get", `branch.${branch}.remote`));

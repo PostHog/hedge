@@ -105,8 +105,10 @@ export function nextOwners(
   keepRetired = false,
   unreachedRunners?: ReadonlySet<JobRunner>,
   unknownSources: string[] = [],
+  unconfirmedCleanup = false,
 ): Owners {
   const hasOutage = Boolean(plan.unreachable?.length);
+  const retainPrior = hasOutage || unconfirmedCleanup;
   const gatedRepos = new Set((plan.gated ?? []).map((source) => source.repoKey));
   const packs: Record<string, Owner> = {};
   const out = outOfReach(plan);
@@ -119,13 +121,13 @@ export function nextOwners(
   const cleanedRetired = new Set<string>();
   for (const owner of previous?.retired ?? []) {
     const revoked = unapproved?.has(ownerKey(owner)) || gatedRepos.has(owner.repoKey);
-    if ((hasOutage || keepRetired) && (keepRetired || !revoked)) addRetired(owner);
+    if ((retainPrior || keepRetired) && (keepRetired || !revoked)) addRetired(owner);
     else if (!keepRetired && revoked && owner.pack && availablePacks.has(owner.pack)) cleanedRetired.add(owner.pack);
   }
   for (const pack of plan.packs) {
     if (!pack.available || !pack.origin) continue;
     const prev = previous?.packs[pack.name];
-    if (hasOutage && prev?.trustClass === "third-party" && !sameCommit(prev, pack.origin)) {
+    if (retainPrior && prev?.trustClass === "third-party" && !sameCommit(prev, pack.origin)) {
       const revoked = unapproved?.has(ownerKey(prev)) || gatedRepos.has(prev.repoKey);
       if (keepRetired || !revoked) addRetired({ ...prev, pack: pack.name });
     }
@@ -138,7 +140,7 @@ export function nextOwners(
   }
   for (const source of plan.thirdPartySources ?? []) {
     const prev = previous?.sources?.[source.source];
-    if (hasOutage && prev?.trustClass === "third-party" && !sameCommit(prev, source.origin)) {
+    if (retainPrior && prev?.trustClass === "third-party" && !sameCommit(prev, source.origin)) {
       const revoked = unapproved?.has(ownerKey(prev)) || gatedRepos.has(prev.repoKey);
       if (keepRetired || !revoked) addRetired(prev);
     }

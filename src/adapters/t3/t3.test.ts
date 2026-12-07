@@ -1076,6 +1076,31 @@ describe("T3 project scripts", () => {
       pack: "team",
     });
 
+    let reads = 0;
+    const lostReadback = t3Adapter({
+      server: {
+        answering: async () => true,
+        session: async (_home, fn) =>
+          fn({
+            call: async (tag: string) => {
+              if (tag === "server.getConfig") {
+                if (++reads > 1) throw new Error("readback lost");
+                return { settings: structuredClone(live.server.state.settings) } as never;
+              }
+              return {} as never;
+            },
+          } as never),
+      },
+      run: async () => ({ code: 0, stdout: "" }),
+      wait: async () => {},
+    });
+    expect((await apply(held, { home, adapters: [lostReadback] })).ok).toBe(false);
+    expect(JSON.parse(readFileSync(join(home, ".config/hedge/t3-settings.json"), "utf8"))[".t3/userdata/settings.json"]).toContainEqual({
+      path: ["providerInstances", "muse"],
+      value: null,
+      pack: "team",
+    });
+
     const recovered = setup({ settings: structuredClone(live.server.state.settings) });
     const duringOutage: Plan = {
       ...held,
@@ -1093,6 +1118,24 @@ describe("T3 project scripts", () => {
     expect(blocked.ok).toBe(false);
     expect(blocked.findings).toContainEqual(expect.objectContaining({ id: "t3:home", todo: true }));
     expect((await readOwners(lookupHome))?.packs.team).toMatchObject({ commitSha: teamOrigin.commitSha });
+
+    const projHome = temp.make("home-");
+    const projSettings = { providerInstances: { muse: { ...muse, enabled: false } }, projectSettingsOverrides: { "proj-1": { theme: "dark", providerInstances: { muse: { enabled: true } } } } };
+    const projLive = setup({ settings: {} });
+    expect((await apply(withMuse, { home: projHome, adapters: [projLive.adapter] })).ok).toBe(true);
+    const projServer = setup({ settings: structuredClone(projSettings) });
+    expect((await apply(held, { home: projHome, adapters: [projServer.adapter] })).ok).toBe(true);
+    expect(projServer.server.state.settings.projectSettingsOverrides).toEqual({ "proj-1": { theme: "dark", providerInstances: { muse: { enabled: false } } } });
+
+    const scriptHome = temp.make("home-");
+    const v1 = { source: "team", trustClass: "third-party" as const, repoKey: "github:example/team", commitSha: "a".repeat(40) };
+    const v2 = { ...v1, commitSha: "b".repeat(40) };
+    const sLive = setup({ projects: ["/work/app"], settings: { projectSettingsOverrides: {} } });
+    const withV1: Plan = { ...withScripts([prepare]), packs: [{ name: "base", source: "engine", ref: "main", available: true }, { name: "team", source: "team", ref: v1.commitSha, available: true, origin: v1 }] };
+    expect((await apply(withV1, { home: scriptHome, adapters: [sLive.adapter] })).ok).toBe(true);
+    const withV2: Plan = { ...withScripts([]), packs: [{ name: "base", source: "engine", ref: "main", available: true }, { name: "team", source: "team", ref: v2.commitSha, available: true, origin: v2 }] };
+    expect((await apply(withV2, { home: scriptHome, adapters: [setup({ up: false }).adapter] })).ok).toBe(true);
+    expect((await readOwners(scriptHome))?.retired).toEqual(expect.arrayContaining([expect.objectContaining({ commitSha: v1.commitSha, pack: "team" })]));
   });
 
   test("waits while T3 Code is not running, and doctor names the missing script without writing", async () => {

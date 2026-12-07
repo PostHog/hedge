@@ -151,11 +151,14 @@ async function reconcileCron(jobs: TimedJob[], scripts: Scripts, { home, dryRun,
     return false;
   }
   if (jobs.length && !cronSafe(home)) {
+    unreached(result, "cron");
     result.findings.push({ id: "jobs:cron", pack: "engine", say: `Left jobs alone: cron cannot run scripts from ${JSON.stringify(home)}, which holds a percent sign or a line break.`, repair: "human" });
     return false;
   }
   const wanted = new Map(jobs.map((job) => [job.id, cronLine(job.id, cronExpression(job.schedule), inside(home, launcherTarget(job.id)))]));
   const changes = reconcileCrontab(empty ? "" : listed.stdout, wanted, (id) => (outage && !gated.has(id)) || hold.has(id));
+  const kept = new Set([...changes.text.matchAll(/# hedge:([A-Za-z0-9._-]+)$/gm)].map((match) => match[1]!));
+  if ([...hold].some((id) => kept.has(id))) unreached(result, "cron");
   const owner = (id: string) => jobs.find((job) => job.id === id) ?? id;
   const rewritten = jobs.filter((job) => stale(scripts.get(job.id)) && !changes.added.includes(job.id) && !changes.changed.includes(job.id)).map((job) => job.id);
   const all = [...changes.added.map((id) => needs(owner(id), "added")), ...[...changes.changed, ...rewritten].map((id) => needs(owner(id), "updated")), ...changes.removed.map((id) => needs(id, "removed"))];
@@ -165,7 +168,6 @@ async function reconcileCron(jobs: TimedJob[], scripts: Scripts, { home, dryRun,
   if (!changes.added.length && !changes.changed.length && !changes.removed.length) return true;
   const written = await run(["crontab", "-"], { input: changes.text });
   if (written.code !== 0) return unreached(result, "cron"), failed(result, { id: "jobs:cron", pack: "engine", say: `Could not write your crontab (exit ${written.code}).`, repair: "apply" }), false;
-  const kept = new Set([...changes.text.matchAll(/# hedge:([A-Za-z0-9._-]+)$/gm)].map((match) => match[1]!));
   for (const id of new Set(changes.removed)) if (!kept.has(id) && !keep.has(id)) await removeLauncher(home, id);
   result.actions.push({ target: "crontab", operation: "replace", reason: all.map((finding) => finding.say).join(" ") });
   return true;
@@ -250,6 +252,27 @@ async function reconcileLaunchd(jobs: Array<Owned<PackJob>>, scripts: Scripts, {
     if (!(await stop(id, label))) continue;
     await rm(join(agents, name), { force: true });
     if (jobId.test(id)) await Promise.all([removeLauncher(home, id), removeCopy(id)]);
+    result.actions.push({ target: `Library/LaunchAgents/${name}`, operation: "remove" });
+  }
+  for (const id of quarantinedIds) {
+    const name = `${labelPrefix}${id}.plist`;
+    if (!jobId.test(id) || jobs.some((job) => job.id === id) || present.includes(name)) continue;
+    const label = `${labelPrefix}${id}`;
+    if ((await state(label)) === "absent") {
+      if (!dryRun) await Promise.all([removeLauncher(home, id), removeCopy(id)]);
+      continue;
+    }
+    if (dryRun) {
+      result.findings.push(needs(id, "removed"));
+      continue;
+    }
+    if (!(await stop(id, label))) {
+      unreached(result, "service");
+      unreached(result, "cron");
+      result.lingering = true;
+      continue;
+    }
+    await Promise.all([removeLauncher(home, id), removeCopy(id)]);
     result.actions.push({ target: `Library/LaunchAgents/${name}`, operation: "remove" });
   }
   if (outage || dryRun || (await linkOnPath(home, jobsFolder))) return;
@@ -374,7 +397,7 @@ async function reconcileSystemd(jobs: Array<Owned<PackJob>>, scripts: Scripts, {
   return done;
 }
 
-async function reconcileTasks(plan: Plan, client: T3Tasks | undefined, { home, dryRun, result, outage, gated }: Context) {
+async function reconcileTasks(plan: Plan, client: T3Tasks | undefined, { home, dryRun, result, outage, gated, quarantinedIds }: Context) {
   const jobs = plan.jobs.filter(isTimed).filter((job) => job.runner === "t3" && job.task);
   if (!client) {
     unreached(result, "t3");
@@ -428,12 +451,13 @@ async function reconcileTasks(plan: Plan, client: T3Tasks | undefined, { home, d
     if (!task.id.startsWith(taskPrefix) || !task.enabled || jobs.some((job) => `${taskPrefix}${job.id}` === task.id)) continue;
     const successor = jobs.find((job) => job.id.startsWith(`${task.id.slice(taskPrefix.length)}:`) && job.task!.project === task.project);
     const id = task.id.slice(taskPrefix.length);
-    if (!successor && !id.includes(":") && jobs.some((job) => job.id.startsWith(`${id}:`) && !placed.has(job.id))) continue;
-    if (!id.includes(":") && !jobs.some((job) => job.id.startsWith(`${id}:`) && placed.has(job.id)) && plan.dropped.some((item) => item.shown && (item.item === `job ${id}` || item.item.startsWith(`job ${id}:`)))) {
+    const isQuarantined = quarantinedIds.has(id);
+    if (!isQuarantined && !successor && !id.includes(":") && jobs.some((job) => job.id.startsWith(`${id}:`) && !placed.has(job.id))) continue;
+    if (!isQuarantined && !id.includes(":") && !jobs.some((job) => job.id.startsWith(`${id}:`) && placed.has(job.id)) && plan.dropped.some((item) => item.shown && (item.item === `job ${id}` || item.item.startsWith(`job ${id}:`)))) {
       result.findings.push({ id: `task:${id}`, pack: "engine", say: `Hedge keeps the ${id} task on, because no entry task replaces it: fix the entry that hedge apply leaves out.` });
       continue;
     }
-    if (successor ? !placed.has(successor.id) : outage && !gated.has(task.id.slice(taskPrefix.length))) continue;
+    if (!isQuarantined && (successor ? !placed.has(successor.id) : outage && !gated.has(id))) continue;
     if (dryRun) {
       result.findings.push(needs(task.id.slice(taskPrefix.length), "turned off", "task"));
       continue;
