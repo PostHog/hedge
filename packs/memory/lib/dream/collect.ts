@@ -21,19 +21,16 @@ export function dreamPeers(hub: string, devboxes: string[], self: string): strin
   return peersOf(hub, devboxes, self).filter((alias) => alias !== hub);
 }
 
-function parseDigests(text: string, source: string, say: (line: string) => void): Digest[] {
-  const found: Digest[] = [];
-  for (const line of text.split("\n")) {
-    if (!line.trim()) continue;
-    try { found.push(JSON.parse(line)); } catch { say(`Hedge dream: skipped a broken digest line from ${source}`); }
-  }
-  return found;
-}
+type Answer = { digests: Digest[]; cut: boolean };
 
-function endsCut(text: string): boolean {
-  const last = text.trimEnd().split("\n").pop();
-  if (!last) return false;
-  try { JSON.parse(last); return false; } catch { return true; }
+function parseAnswer(text: string, source: string, say: (line: string) => void): Answer {
+  const lines = text.split("\n").filter((line) => line.trim());
+  const digests: Digest[] = [];
+  let cut = false;
+  for (const line of lines) {
+    try { digests.push(JSON.parse(line)); cut = false; } catch { say(`Hedge dream: skipped a broken digest line from ${source}`); cut = true; }
+  }
+  return { digests, cut };
 }
 
 export function unseenPart(item: Digest, seen: Record<string, string>): Digest | undefined {
@@ -48,34 +45,34 @@ export const collectedDir = (run: string) => join(run, "collected");
 
 async function gather(since: number, run: string, io: CollectIo) {
   const remote = remoteHedge(`dream digest --since ${quote(new Date(since).toISOString())}`);
-  const gathered = parseDigests(digestLines(io.home, io.self, since, io.now(), io.env), io.self, io.say);
+  const gathered = parseAnswer(digestLines(io.home, io.self, since, io.now(), io.env), io.self, io.say).digests;
   const reached: Reached[] = [{ machine: io.self, sessions: gathered.length }];
   const failed: string[] = [];
   const unreached: Unreached[] = [];
   const ask = async (machine: string, call: () => Promise<Result>, failure: (answer: Result) => string) => {
     const saved = join(collectedDir(run), `${machine}.jsonl`);
-    let text: string;
-    if (existsSync(saved)) {
-      text = readFileSync(saved, "utf8");
+    const earlier = existsSync(saved) ? parseAnswer(readFileSync(saved, "utf8"), machine, io.say) : undefined;
+    let answer: Answer;
+    if (earlier && !earlier.cut) {
+      answer = earlier;
       io.say(`Hedge dream: ${machine} was read earlier in this run.`);
     } else {
-      const answer = await call();
-      if (answer.code !== 0) {
-        failed.push(failure(answer));
-        unreached.push({ machine, reason: `exit ${answer.code}` });
+      const result = await call();
+      if (result.code !== 0) {
+        failed.push(failure(result));
+        unreached.push({ machine, reason: `exit ${result.code}` });
         return;
       }
-      text = answer.stdout;
-      if (endsCut(text)) {
+      answer = parseAnswer(result.stdout, machine, io.say);
+      if (answer.cut) {
         failed.push(`${machine} (cut answer)`);
         unreached.push({ machine, reason: "cut answer" });
         return;
       }
-      writeFileSync(saved, text, { mode: 0o600 });
+      writeFileSync(saved, result.stdout, { mode: 0o600 });
     }
-    const found = parseDigests(text, machine, io.say);
-    gathered.push(...found);
-    reached.push({ machine, sessions: found.length });
+    gathered.push(...answer.digests);
+    reached.push({ machine, sessions: answer.digests.length });
   };
   for (const alias of io.peers) {
     await ask(alias, () => io.onPeer(alias, remote), (answer) => `${alias} (exit ${answer.code}: ${answer.stderr.trim().split("\n").pop()})`);

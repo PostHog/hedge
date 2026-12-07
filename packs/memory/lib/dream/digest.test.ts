@@ -477,13 +477,23 @@ test("recheck finding 3: token counts that are not a finite, non-negative number
   expect([digest.tokens, digest.effort.tokens]).toEqual([25, 25]);
 });
 
-test("hedge dream digest writes every digest whole to a pipe before it exits", async () => {
+test("hedge dream digest writes the same digests to a pipe as to a file", async () => {
   const home = temp.make("hedge-dream-");
-  const lines = Array.from({ length: 40 }, (_, index) => `${JSON.stringify({ machine: "box-a", session: `s-${index}`, text: "x".repeat(10_000) })}\n`);
-  writeHome(home, { ".local/state/hedge/dream/inbox/box-a.jsonl": lines.join("") });
-  const child = Bun.spawn(["bash", "-o", "pipefail", "-c", 'bun "$0" digest --since 1d | cat', join(import.meta.dir, "../../commands/dream.ts")], { env: { PATH: process.env.PATH, HOME: home }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  const cwd = join(home, "dev/app");
+  const at = new Date().toISOString();
+  for (let index = 0; index < 20; index++) {
+    const said = Array.from({ length: 10 }, (_, turn) => ({ type: "user", sessionId: `s-${index}`, cwd, timestamp: at, message: { role: "user", content: `turn ${turn} ${"word ".repeat(380)}` } }));
+    claudeSession(home, cwd, said, `s-${index}`);
+  }
+  const command = [join(import.meta.dir, "../../commands/dream.ts"), "digest", "--since", "1d"];
+  const env = { PATH: process.env.PATH, HOME: home };
+  const toFile = join(home, "digest.jsonl");
+  expect(await Bun.spawn(["bun", ...command], { env, stdin: "ignore", stdout: Bun.file(toFile) }).exited).toBe(0);
+  const child = Bun.spawn(["bash", "-o", "pipefail", "-c", 'bun "$@" | cat', "bash", ...command], { env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
   const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
   expect({ code, stderr }).toEqual({ code: 0, stderr: "" });
-  expect(stdout.length).toBe(lines.join("").length);
-  expect(stdout === lines.join("")).toBe(true);
+  const written = readFileSync(toFile, "utf8");
+  expect(written.trimEnd().split("\n").map((line) => JSON.parse(line).session).sort()).toEqual(Array.from({ length: 20 }, (_, index) => `s-${index}`).sort());
+  expect(stdout.length).toBe(written.length);
+  expect(stdout === written).toBe(true);
 });

@@ -521,7 +521,7 @@ test("a collect killed part way asks only the machines it has not read yet in th
   expect(readdirSync(join(run, "collected")).sort()).toEqual(["devbox-1.jsonl", "devbox-2.jsonl"]);
 });
 
-test("collect counts a machine whose answer ends in a cut line as not reached, keeps none of its sessions, and asks it again on the next collect of the run", async () => {
+test("collect counts a machine whose answer ends in a cut line as not reached, keeps none of its sessions, and asks it again on the next collect of the run, also when an older collect saved the cut answer", async () => {
   const home = hubHome();
   const run = join(home, ".local/state/hedge/dream/2026-11-05");
   const cut = `${line(digest({ machine: "devbox-2", session: "s-2" }))}${line(digest({ machine: "devbox-2", session: "s-3" })).slice(0, 40)}`;
@@ -531,8 +531,11 @@ test("collect counts a machine whose answer ends in a cut line as not reached, k
   expect(readFileSync(join(run, "collect.md"), "utf8")).toBe("# Dream collect 2026-11-05\n\nReached: hub-host (0 sessions), devbox-1 (1 sessions).\nNot reached: devbox-2 (cut answer).\n");
   expect(readdirSync(join(run, "digests"))).toEqual(["devbox-1-claude-s-1-20261104110000.json"]);
   expect(said.at(-1)).toContain("Not reached: devbox-2 (cut answer).");
+  expect(existsSync(join(run, "collected/devbox-2.jsonl"))).toBe(false);
+  writeHome(home, { [".local/state/hedge/dream/2026-11-05/collected/devbox-2.jsonl"]: cut });
   const { io: again, peerCalls } = io(home, { onPeer: async (alias, command) => (peerCalls.push(`${alias}: ${command}`), ok(line(digest({ machine: alias, session: "s-2" })))) });
   expect(await dreamCommand(["collect"], again)).toBe(0);
   expect(peerCalls.map((call) => call.split(":")[0])).toEqual(["devbox-2"]);
   expect(JSON.parse(readFileSync(join(run, "unreached.json"), "utf8"))).toEqual([]);
+  expect(readFileSync(join(run, "collected/devbox-2.jsonl"), "utf8")).toBe(line(digest({ machine: "devbox-2", session: "s-2" })));
 });
