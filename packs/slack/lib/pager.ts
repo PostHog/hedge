@@ -160,7 +160,7 @@ export function mentionPager(deps: PagerDeps): Pager {
       const state = JSON.parse(readFileSync(statePath, "utf8")) as Partial<State> & Legacy;
       const mentions = state.mentions ?? {};
       for (const [channel, page] of Object.entries(state.lastPage ?? {})) {
-        if (typeof page?.at !== "number") continue;
+        if (typeof page?.at !== "number" || typeof page.ts !== "string") continue;
         const paged = mentions[`${channel}:${page.ts}`];
         if (paged) paged.sentAt ??= page.at;
       }

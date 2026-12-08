@@ -89,13 +89,21 @@ const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const stamp = (ts: string) => `${new Date(Number(ts) * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 const fullStamp = (ts: string) => `${weekdays[new Date(Number(ts) * 1000).getUTCDay()]} ${stamp(ts)}`;
 
+function headOf(talk: Conversation): Line[] {
+  const beforeTs = new Set(talk.before.map((message) => message.ts));
+  return talk.head.filter((message) => !beforeTs.has(message.ts));
+}
+
+function recipientPosts(talk: Conversation): { mine: number[]; since: number[] } {
+  const by = (messages: Line[]) => messages.filter((message) => message.authorId === talk.recipient.id).map((message) => Number(message.ts));
+  return { mine: by([...(talk.threadReply ? [] : headOf(talk)), ...talk.before]), since: by(talk.after) };
+}
+
 function render(talk: Conversation, checkpoint: number, facts?: PrFacts): string {
   const { recipient, ts } = talk;
-  const beforeTs = new Set(talk.before.map((message) => message.ts));
-  const head = talk.head.filter((message) => !beforeTs.has(message.ts));
+  const head = headOf(talk);
   const line = (message: Line, mark = "") => `${mark}[${stamp(message.ts)}] ${tagOf(message, recipient)} ${oneLine(message.author)}: ${oneLine(clean(message.text))}`;
-  const mine = [...(talk.threadReply ? [] : head), ...talk.before].filter((message) => message.authorId === recipient.id).map((message) => Number(message.ts));
-  const since = talk.after.filter((message) => message.authorId === recipient.id).map((message) => Number(message.ts));
+  const { mine, since } = recipientPosts(talk);
   return [
     `Recipient: ${recipient.name}${recipient.title ? ` (${recipient.title})` : ""}`,
     `Channel: #${talk.channelName}`,
@@ -122,6 +130,7 @@ function render(talk: Conversation, checkpoint: number, facts?: PrFacts): string
 export async function renderMention(slack: SlackReads, mention: Mentioned, checkpoint: number, names: Names, factsFor?: FactsFor): Promise<{ prompt: string; excerpt: string; recipientPosted: boolean }> {
   const talk = await conversation(slack, mention, checkpoint, names);
   const facts = await factsFor?.([...talk.head, ...talk.before, ...talk.after].map((message) => message.text).join("\n"));
-  const recipientPosted = [...talk.head, ...talk.before, ...talk.after].some((message) => message.authorId === talk.recipient.id);
+  const { mine, since } = recipientPosts(talk);
+  const recipientPosted = mine.length + since.length > 0;
   return { prompt: render(talk, checkpoint, facts), excerpt: clean(talk.mentionText).replace(/\s+/g, " ").trim(), recipientPosted };
 }
