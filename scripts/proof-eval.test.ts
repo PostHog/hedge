@@ -141,8 +141,11 @@ test("a read that fails, or answers in prose with no finding list, is reported a
   expect(report.summary.failed.sort()).toEqual([`heading-refusal: ${unread}`, `listed-refusal: ${unread}`, `refusal: ${unread}`, "silent: empty answer", `tests-refusal: ${unread}`]);
 });
 
-test("--prompt verify sends the real verify prompt with the fixes of the case's last read", async () => {
+test("--prompt verify sends the real verify prompt with the fixes of the case's last read only", async () => {
   evalCase("verify-prompt", { verdict: "clean" });
+  const file = join(fixtures, "verify-prompt.json");
+  const stored = JSON.parse(readFileSync(file, "utf8"));
+  writeFileSync(file, JSON.stringify({ ...stored, reads: [{ name: "2", findings: "- major | src/old.ts:5 | An earlier finding | anchor: x", responses: "1. fixed: earlier fix" }, ...stored.reads] }));
   answer("verify-prompt", "VERIFY:\n- closed 3.1");
 
   const { code, report } = await evaluate({}, "verify");
@@ -152,6 +155,7 @@ test("--prompt verify sends the real verify prompt with the fixes of the case's 
   expect(prompt).toContain("You verify the fixes of a pull request");
   expect(prompt).toContain("3.1: - major | src/parse.ts:11 | Spaces stay around each part");
   expect(prompt).toContain("answer: 1. fixed: parts are trimmed now");
+  expect(prompt).not.toContain("An earlier finding");
   expect(prompt).toContain('+  return input.split(",").map((part) => part.trim());');
   expect(report).toMatchObject({ prompt: "verify", summary: { cleanRate: 1, falseBlocks: 0 } });
 });
