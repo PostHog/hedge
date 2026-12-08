@@ -10,9 +10,9 @@
   reads the ledger on the hub, or on the machine without one, the same way
   `hedge decision list` does, and writes nothing.
 - `--since` keeps the rows whose `at` is at or after that UTC time, and
-  refuses a time it cannot compare exactly. `--repo` keeps one `owner/repo`
-  with a GitHub owner name, compared in lower case. Neither error repeats the
-  value. `--json` prints each row as one JSON line with every
+  refuses a time it cannot compare exactly, without repeating it. `--repo`
+  keeps one `owner/repo`, compared in lower case, and fails when no gate row
+  in the ledger names it, so a misspelled repository never counts as zero. `--json` prints each row as one JSON line with every
   field it holds. A row without `landed` still prints, as `landed=unset`:
   rows from older builds, and the failed rows that `hedge proof level set`
   writes to end a gate pass.

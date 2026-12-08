@@ -59,7 +59,8 @@ gates prints the gate rows of the ledger, one per line: at, repository#pr, commi
 machine. landed is true, false, or unset where the row has no landed field: rows from older builds, and the failed rows
 that hedge proof level set writes to end a gate pass. It reads the ledger the way list does and writes nothing.
 --since keeps the rows whose at is at or after that UTC time, such as 2026-12-01T18:24Z, 2026-12-01T18:24:00Z or
-+00:00, with at most three digits after the seconds. --repo keeps one owner/repo with a GitHub owner name, compared in lower case. --json prints each row as one JSON line with every field it holds. Use it to count the
++00:00, with at most three digits after the seconds. --repo keeps one owner/repo, compared in lower case, and fails when no gate row
+in the ledger names it. --json prints each row as one JSON line with every field it holds. Use it to count the
 pull-requests.gateOnCandidate trial: hedge proof candidate --help says how.
 void ends a decision whose condition HEAD no longer meets, such as when the judge fails it; then decide or ask again.
 It refuses the user's keep-owed: only their acceptance lifts it.
@@ -491,7 +492,7 @@ function sinceTime(value: string | undefined) {
 
 function repoFilter(value: string | undefined) {
   if (value === undefined) return undefined;
-  if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?\/[\w.-]{1,100}$/.test(value) || !isScope(value)) throw new Error("--repo takes owner/repo, such as PostHog/hedge. Run hedge decision --help");
+  if (!/^[\w.-]+\/[\w.-]+$/.test(value) || !isScope(value) || value.startsWith(".")) throw new Error("--repo takes owner/repo, such as PostHog/hedge. Run hedge decision --help");
   return value.toLowerCase();
 }
 
@@ -499,8 +500,10 @@ async function gates(parsed: Parsed, context: DecisionContext, ledger: Ledger) {
   if (parsed.positional.length) throw new Error(`Unexpected argument ${parsed.positional[0]}. Run hedge decision --help`);
   const since = sinceTime(parsed.options.get("--since"));
   const repo = repoFilter(parsed.options.get("--repo"));
-  const shown = (await reachHub(() => ledger.read())).filter((event): event is GateResult =>
-    event.type === "gate" && Date.parse(event.at) >= since && (repo === undefined || event.repository.toLowerCase() === repo));
+  const rows = (await reachHub(() => ledger.read())).filter((event): event is GateResult =>
+    event.type === "gate" && (repo === undefined || event.repository.toLowerCase() === repo));
+  if (repo !== undefined && !rows.length) throw new Error(`No gate row in the ledger names ${parsed.options.get("--repo")}. Check the spelling of --repo`);
+  const shown = rows.filter((row) => Date.parse(row.at) >= since);
   if (!shown.length && !parsed.flags.has("--json")) context.print("No gate rows.");
   for (const row of shown) context.print(parsed.flags.has("--json") ? JSON.stringify(row) : gateLine(row));
   return 0;

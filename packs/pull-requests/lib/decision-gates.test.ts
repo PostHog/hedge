@@ -57,11 +57,14 @@ test("--since keeps rows at or after the time, by at", async () => {
 
 test("--json prints every field of each row, a row without landed included, and --repo matches in lower case", async () => {
   const held = gate("2026-12-02T11:00:00Z", { repository: "Example/Product", onEnd: true, agentGaps: ["d-2"] } as Partial<LedgerEvent>);
-  const home = homeWith([decide, held, unlanded, gate("2026-12-04T08:00:00Z", { repository: "example/other" })]);
+  const managed = gate("2026-12-04T09:00:00Z", { repository: "alice_acme/project" });
+  const home = homeWith([decide, held, unlanded, gate("2026-12-04T08:00:00Z", { repository: "example/other" }), managed]);
   const { lines } = await gates(home, ["--json", "--repo", "example/product"]);
-  expect((await gates(home, ["--repo", `${"a".repeat(39)}/product`])).lines).toEqual(["No gate rows."]);
+  await expect(gates(home, ["--repo", "example/missing"])).rejects.toThrow("No gate row in the ledger names example/missing");
+  expect((await gates(home, ["--repo", "example/other", "--since", "2026-12-05T00:00:00Z"])).lines).toEqual(["No gate rows."]);
   expect(lines.map((line) => JSON.parse(line))).toEqual([held, unlanded]);
-  for (const repo of ["", "product", "example/product#42", "../product", "example/*", "https://example.invalid/example/product", `${"a".repeat(40)}/product`, "-example/product", "example-/product"]) {
+  expect((await gates(home, ["--json", "--repo", "Alice_Acme/Project"])).lines.map((line) => JSON.parse(line))).toEqual([managed]);
+  for (const repo of ["", "product", "example/product#42", "example/*", "https://example.invalid/example/product", "../product", "./product"]) {
     await expect(gates(home, ["--repo", repo])).rejects.toThrow(new Error("--repo takes owner/repo, such as PostHog/hedge. Run hedge decision --help"));
   }
 });
