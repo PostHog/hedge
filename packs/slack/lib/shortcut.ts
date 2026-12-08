@@ -448,7 +448,7 @@ export function shortcutAdmission(deps: ShortcutDeps, link: ShortcutLink): Short
     };
     try {
       if (link.revoked.aborted) return void (await halted());
-      if (!entry.messageHash) return await end("sent nothing: the request holds no digest of the chosen text", [{ text: failures.unchecked }]);
+      if (!entry.messageHash) return (await halted()) ? undefined : await end("sent nothing: the request holds no digest of the chosen text", [{ text: failures.unchecked }]);
       const found = await deps.catalog.find(entry.target);
       if (!("thread" in found)) {
         if (("unavailable" in found || "unreachable" in found) && (await halted())) return;
