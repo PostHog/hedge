@@ -459,7 +459,7 @@ command instead, unless the PR is ungraded or the user keeps the gap owed.`,
     summary: `Check the owed proofs, the review and the answers to its findings, and the CI of the commit on GitHub, then let
 the judge weigh them. With --preview-judge, it asks the judge now, whatever the other checks show, such as after review round 1,
 and prints their lines, the judge's lines, and a last line "judge preview: <pass|fail|stale|unavailable>". It is
-unavailable until hedge proof require records the owed proofs, while HEAD is not the PR's head on GitHub (push it
+unavailable when the judge gives no verdict, until hedge proof require records the owed proofs, while HEAD is not the PR's head on GitHub (push it
 first), and while the decision ledger cannot be read; stale means the PR's head moved while the judge ran, so preview
 again. It takes no other gate option. It saves no gate result and shares nothing to the decision ledger. Its verdicts
 live apart from the gate's, so a failed preview spends no judge budget, and the gate asks the judge again. It exits 0

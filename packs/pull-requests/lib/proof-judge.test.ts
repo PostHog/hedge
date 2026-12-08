@@ -1096,11 +1096,25 @@ test("gate --preview-judge carries a review without writing the carried record",
   expect(existsSync(carried)).toBe(true);
 });
 
-test("gate --preview-judge keeps its verdicts under the lowercased repository", async () => {
+test("gate --preview-judge reuses one verdict across spellings of the repository", async () => {
   const pr = await previewable();
-  fakeModel(pr, "JUDGE", verdict());
+  const judge = fakeModel(pr, "JUDGE", verdict());
   expect((await pr.hedge("gate", "--preview-judge", "--repo", "Example/Product", "--pr", "42")).code).toBe(0);
-  expect(readdirSync(join(pr.home, ".local/state/hedge/proof-preview/example/product/42")).length).toBeGreaterThan(0);
+  expect((await pr.hedge("gate", "--preview-judge", "--repo", "example/product", "--pr", "42")).code).toBe(0);
+  expect(judge.prompts()).toHaveLength(1);
+});
+
+test("gate --preview-judge is unavailable when the judge gives no verdict, even with an accepted judge gap", async () => {
+  const pr = await previewable();
+  const judge = fakeModel(pr, "JUDGE", verdict());
+  await pr.hedge("gap", "--kind", "judge", "--reason", "The judge reads feature.txt as code");
+  pr.chooseGap("judge", "The judge reads feature.txt as code");
+  await acceptGap(pr, "judge");
+  judge.answer("not json");
+  const preview = await pr.hedge("gate", "--preview-judge");
+  expect(preview.code).toBe(1);
+  expect(preview.output).toContain("judge: unavailable (unparseable answer: not json)");
+  expect(lastLine(preview.output)).toBe(`judge preview: unavailable. ${previewNote}`);
 });
 
 test("gate --preview-judge is stale when the PR's head moves while the judge runs", async () => {

@@ -116,7 +116,7 @@ export async function previewJudge(head: ProofIdentity, context: JudgingContext)
   const judged = await judgeHead(head, checked, context, initial, previewDirectory(context.home, head), Infinity);
   const reread = pushedHeadOf(freshPull(head, context.run))();
   const moved = "error" in reread ? { line: `head: cannot read the PR head on GitHub again after the judge (${reread.error})` } : movedStatus(head, pushedHeadOf(initial)(), reread, "while the judge ran");
-  const state = moved ? "stale" : judged.code === 0 ? "pass" : "fail";
+  const state = moved ? "stale" : judged.judge.state === "unavailable" ? "unavailable" : judged.code === 0 ? "pass" : "fail";
   const movedLines = moved ? [`${moved.line.replace(/; run the gate again$/, "")}; preview again`] : [];
   return { code: state === "pass" ? 0 : 1, lines: [...checked.lines, ...judged.lines, ...movedLines, `judge preview: ${state}. ${previewNote}`] };
 }
