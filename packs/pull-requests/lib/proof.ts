@@ -15,7 +15,7 @@ import { answeredFindings, answerNumbers, fenceLine, fieldsOutsideCode, knownBlo
 import type { Growth } from "./proof-end-table.ts";
 import type { Thread } from "./pr-threads.ts";
 import type { CiPolicy } from "./pr-ci.ts";
-import { capOf, confirmationReads, extraFinalReads, finalCeilingOf, isPin, type Pin, type ReadLimits } from "./review-level.ts";
+import { capOf, confirmationReads, extraFinalReads, finalCeilingOf, isPin, type Level, type Pin, type ReadLimits } from "./review-level.ts";
 import { endTableNote, gradeOf, shellQuoted, type Autonomy } from "./proof-autonomy.ts";
 import type { Mode } from "./mode.ts";
 
@@ -1169,6 +1169,17 @@ function gateCarry(identity: ProofIdentity, finished: FinishedReview[], cleanBas
   const latest = counted.at(-1)?.commit;
   const latestTree: SameTree | undefined = sameTree && latest ? (start, _, limit) => sameTree(start, new Set([latest]), limit) : undefined;
   return { counted, found: reviewedThrough(identity.commit, new Set(counted.map((review) => review.commit)), cleanBaseMerge, quietCommit, carryLimits, latestTree) };
+}
+
+export type CarryChecks = { cleanBaseMerge: CleanBaseMerge; quietCommit: QuietCommit; sameTree: SameTree };
+export type PushCarry = { level: Level; cap: number; spent: number; reviewed: string[]; carried: boolean };
+
+export async function pushCarry(home: string, identity: ProofIdentity, { cleanBaseMerge, quietCommit, sameTree }: CarryChecks): Promise<PushCarry | undefined> {
+  const pin = await pinnedLevel(home, identity);
+  if (!pin) return undefined;
+  const { spent } = await readsSpent(home, identity);
+  const { counted, found } = gateCarry(identity, await finishedReviews(home, identity), cleanBaseMerge, quietCommit, sameTree);
+  return { level: pin.level, cap: capOf({ level: pin.level }), spent, reviewed: counted.map((review) => review.commit), carried: found !== undefined };
 }
 
 async function carryForward(home: string, identity: ProofIdentity, found: ReturnType<typeof reviewedThrough>, readOnly = false) {

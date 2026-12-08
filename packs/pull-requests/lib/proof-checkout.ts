@@ -131,12 +131,16 @@ export function remotesOf(repository: string, run: Run) {
 }
 
 export function cleanBaseMerge(identity: ProofIdentity, run: Run, conflicted = false, read?: PullReader): CleanBaseMerge {
+  return baseMergeOnto(run, () => baseRefs(identity, run, read), conflicted);
+}
+
+export function baseMergeOnto(run: Run, baseRefsOf: () => string[], conflicted = false): CleanBaseMerge {
   let bases: string[] | undefined;
   return (commit) => {
     const parents = run(["git", "rev-list", "--parents", "-n", "1", commit]);
     const [, reviewedSide, baseSide, ...more] = parents.code === 0 ? parents.stdout.trim().split(" ") : [];
     if (!reviewedSide || !baseSide || more.length) return undefined;
-    bases ??= baseRefs(identity, run, read);
+    bases ??= baseRefsOf();
     if (!bases.some((ref) => run(["git", "merge-base", "--is-ancestor", baseSide, ref]).code === 0)) return undefined;
     const remerge = run(["env", "LC_ALL=C", "git", "show", "--no-color", "--remerge-diff", "--format=", "--no-relative", "--no-ext-diff", "--no-textconv", commit]);
     if (remerge.code !== 0) return undefined;
