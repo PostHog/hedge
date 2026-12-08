@@ -18,7 +18,8 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   itself. A push within the budget, and a push that the walk carries, pass
   as before.
 - A push in the same command as a Git command that moves a branch, such as
-  `git commit … && git push`, is refused past the budget: run the push in a
+  `git commit … && git push`, is refused while any PR of that repository is
+  past its budget and its last read has not landed: run the push in a
   command of its own.
 - A push with a merge since the last read goes unchecked, and the gate
   judges it, so the guard never remerges and runs no merge driver. The
