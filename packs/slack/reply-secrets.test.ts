@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { startTestRouter } from "../../slack-router/test-hub.ts";
@@ -113,6 +113,7 @@ describe("the reply socket refuses the hub's own secrets by value", () => {
     ["an 8-character value", "s3cr3t-8"],
     ["a value with letters outside ASCII", "pässwörd-ünïcode"],
     ["a value whose literal quotes are part of it", '"abc123"'],
+    ["a value whose base64url form uses - and _", "~~~???>>>"],
   ])("%s from a secret file is refused plain and encoded", async (_, value) => {
     const rig = await hub((home) => writeFileSync(join(home, ".config/hedge/secrets/ci/short"), `SHORT=${value}\n`, { mode: 0o600 }));
     for (const form of [value, base64(value), Buffer.from(value).toString("base64url"), hex(value)]) expect(await rig.reply(`value ${form} end`)).toEqual(heldSecret);
@@ -141,6 +142,30 @@ describe("the reply socket refuses the hub's own secrets by value", () => {
     expect(await rig.reply(`deploy key ${envSecret}`)).toEqual(heldSecret);
     expect(await rig.reply("the password is short-pw-1")).toEqual(heldSecret);
     expect(await rig.reply("pin 12345678901234567890123")).toEqual(heldSecret);
+  });
+
+  test("a comment line in an env file holds no secret, so its words go out", async () => {
+    const rig = await hub((home) => writeFileSync(join(home, ".config/hedge/secrets/ci/notes"), "# Deployment target=staging environment\nNOTE_TOKEN=note-token-value-1\n", { mode: 0o600 }));
+    expect(await rig.reply("Deployed to the staging environment.")).toEqual([200, { ok: true, ts: "1700000001.000100" }]);
+    expect(await rig.reply("token note-token-value-1")).toEqual(heldSecret);
+  });
+
+  test("a scope list that holds more than Slack scopes is read for secrets", async () => {
+    const rig = await hub((home) => {
+      const shared = join(home, ".config/hedge/secrets/slack/shared");
+      const pairing = JSON.parse(readFileSync(shared, "utf8"));
+      writeFileSync(shared, JSON.stringify({ ...pairing, scopes: [...(pairing.scopes ?? []), "stray-scope-secret-1"] }), { mode: 0o600 });
+    });
+    expect(await rig.reply("The app has reactions:read and chat:write.")).toEqual([200, { ok: true, ts: "1700000001.000100" }]);
+    expect(await rig.reply("scope stray-scope-secret-1")).toEqual(heldSecret);
+  });
+
+  test("a URL password with bytes that are not UTF-8 is matched by its bytes, and other text goes out", async () => {
+    const rig = await hub((home) => writeFileSync(join(home, ".config/hedge/secrets/ci/bytes"), "BYTES_URL=postgres://app:pw%FF-bytes-9@db.example.com/app\n", { mode: 0o600 }));
+    const bytes = Buffer.concat([Buffer.from("pw"), Buffer.from([0xff]), Buffer.from("-bytes-9")]);
+    expect(await rig.reply(`blob ${bytes.toString("base64")}`)).toEqual(heldSecret);
+    expect(await rig.reply(`blob ${bytes.toString("hex")}`)).toEqual(heldSecret);
+    expect(await rig.reply("Found the cause.")).toEqual([200, { ok: true, ts: "1700000001.000100" }]);
   });
 
   test("a value that shares only the middle of a held value goes out", async () => {

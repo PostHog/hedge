@@ -2,7 +2,9 @@ import { closeSync, constants, fstatSync, openSync, readdirSync, readFileSync } 
 import { join } from "node:path";
 import { minimumLength, parseEnvFile, valuesDir } from "../../hub/lib/secret-store.ts";
 
-const pairingPublicFields = new Set(["router", "team", "user", "signingKey", "scopes"]);
+const pairingPublicFields = new Set(["router", "team", "user", "signingKey"]);
+const slackScope = /^[a-z]+(?:[._][a-z]+)*:[a-z]+(?:[._][a-z]+)*$/;
+const storeAssignment = /^[A-Za-z_][A-Za-z0-9_]*=(.*)$/;
 const largestSecretFile = 1 << 20;
 
 function leaves(value: unknown): string[] {
@@ -13,10 +15,28 @@ function leaves(value: unknown): string[] {
 
 const isPairingFile = (home: string, path: string) => path === join(valuesDir(home), "slack", "shared");
 
+const pairingLeaves = (field: string, value: unknown) => {
+  if (pairingPublicFields.has(field)) return [];
+  if (field === "scopes") return leaves(value).filter((scope) => !slackScope.test(scope));
+  return leaves(value);
+};
+
 function jsonValues(parsed: object, pairing: boolean): string[] {
   if (!pairing || Array.isArray(parsed)) return leaves(parsed);
-  return Object.entries(parsed).flatMap(([field, value]) => (pairingPublicFields.has(field) ? [] : leaves(value)));
+  return Object.entries(parsed).flatMap(([field, value]) => pairingLeaves(field, value));
 }
+
+const percentBytes = (text: string) => {
+  const bytes: number[] = [];
+  for (let at = 0; at < text.length; at++) {
+    const escaped = text[at] === "%" ? /^[0-9a-fA-F]{2}$/.exec(text.slice(at + 1, at + 3)) : null;
+    if (escaped) {
+      bytes.push(parseInt(escaped[0], 16));
+      at += 2;
+    } else bytes.push(...Buffer.from(text[at]!));
+  }
+  return Buffer.from(bytes).toString("latin1");
+};
 
 function urlPassword(value: string): string[] {
   const password = URL.parse(value)?.password;
@@ -24,11 +44,11 @@ function urlPassword(value: string): string[] {
   try {
     return [password, decodeURIComponent(password)];
   } catch {
-    return [password];
+    return [password, percentBytes(password)];
   }
 }
 
-const assignedValues = (text: string) => text.split("\n").filter((line) => line.includes("=")).map((line) => line.slice(line.indexOf("=") + 1));
+const assignedValues = (text: string) => text.split("\n").flatMap((line) => storeAssignment.exec(line)?.slice(1) ?? []);
 
 function valuesIn(text: string, pairing: boolean): string[] {
   let parsed: unknown;
