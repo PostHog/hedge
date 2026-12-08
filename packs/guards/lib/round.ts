@@ -1,8 +1,11 @@
 import { openRounds, type OpenRound, type PullHead } from "../../pull-requests/lib/proof-store.ts";
 import { pushesIn, type Pushed } from "./git.ts";
 
-export const updates = (pushed: Pushed) => (head: PullHead) => pushed.destinations.includes(head.branch)
-  && (pushed.unplaced || head.repository === null || pushed.repositories.some((repository) => repository.toLowerCase() === head.repository?.toLowerCase()));
+const named = (pushed: Pushed, head: PullHead) => pushed.repositories.some((repository) => repository.toLowerCase() === head.repository?.toLowerCase());
+
+export const updates = (pushed: Pushed) => (head: PullHead) => pushed.destinations.includes(head.branch) && (pushed.unplaced || head.repository === null || named(pushed, head));
+
+export const pushesTo = (pushed: Pushed) => (head: PullHead) => !pushed.unplaced && named(pushed, head);
 
 const target = (round: OpenRound) => `--repo ${round.repository} --pr ${round.pr}`;
 

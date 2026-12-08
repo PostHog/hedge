@@ -90,15 +90,26 @@ describe("a push to a pull request past its review budget", () => {
     expect(await refusal(pr, "HEDGE_PUSH_UNREAD= git push origin feature")).toContain("Hedge blocked this push");
     expect(await refusal(pr, "HEDGE_PUSH_UNREAD=\"$reason\" git push origin feature")).toContain("Hedge blocked this push");
     expect(await refusal(pr, "export HEDGE_PUSH_UNREAD='An earlier reason.'; git push origin feature")).toContain("Hedge blocked this push");
+    expect(await refusal(pr, "HEDGE_PUSH_UNREAD='A reason.' env -u HEDGE_PUSH_UNREAD git push origin feature")).toContain("Hedge blocked this push");
   });
 
   test("is refused when the same command also moves the branch, since the commit it pushes does not exist yet", async () => {
     await fresh();
     writeFileSync(join(pr.repository, "feature.txt"), "greet each member\n");
-    const moving = "this command also runs a Git command that moves a branch, so Hedge cannot check that the pushed commit carries the last read. Run the push in a command of its own.";
+    const moving = "this command also runs a Git command that moves a branch, so Hedge cannot tell which commit it pushes to feature or whether that commit carries the last read. Run the push in a command of its own.";
     expect(await refusal(pr, "git commit -qam 'Greet each member' && git push origin feature")).toContain(moving);
     expect(await refusal(pr, "git checkout -qb scratch && git commit -qam 'Greet each member' && git push origin scratch:feature")).toContain(moving);
     expect(await refusal(pr, "git checkout -- feature.txt && git push origin feature")).toBeUndefined();
+    await pr.git("checkout", "-qf", "-B", "other", "main");
+    expect(await refusal(pr, "git switch -q feature && git push origin HEAD")).toContain(moving);
+    expect(await refusal(pr, "git branch -f feature main && git push origin feature")).toContain(moving);
+  });
+
+  test("lets a command that moves a branch push once the last read landed in the base", async () => {
+    await fresh();
+    await pr.git("update-ref", "refs/remotes/origin/main", read);
+    writeFileSync(join(pr.repository, "feature.txt"), "greet each member\n");
+    expect(await refusal(pr, "git commit -qam 'Greet each member' && git push origin feature")).toBeUndefined();
   });
 
   test("keeps a secret-shaped file name out of the refusal", async () => {

@@ -630,7 +630,9 @@ function updatedBranches(push: Push, repo: Repo, remote: string | undefined): La
 const refMovers = new Set(["am", "checkout", "cherry-pick", "commit", "merge", "pull", "rebase", "reset", "revert", "switch", "update-ref"]);
 const pathForms = new Set(["checkout", "reset"]);
 
-const movesRef = ({ sub = "", args }: GitCall) => refMovers.has(sub) && !(pathForms.has(sub) && args.includes("--"));
+const branchMoves = (args: string[]) => args.some((arg) => /^-[a-zA-Z]*[fMmCc]/.test(arg) || ["--force", "--move", "--copy"].includes(arg));
+
+const movesRef = ({ sub = "", args }: GitCall) => (refMovers.has(sub) && !(pathForms.has(sub) && args.includes("--"))) || (sub === "branch" && branchMoves(args));
 
 export const movesRefs = (command: string, cwd: string) => withDirectories(commandsIn(command), cwd)
   .some(([call, directory]) => call.name === "git" && movesRef(gitCall(call.args, directory, call.env)));
@@ -647,7 +649,8 @@ export function pushesIn(command: string, cwd: string): Pushed[] {
     const repo = withSettings(found, settings);
     const remote = remoteOf(push, repo);
     const landing = updatedBranches(push, repo, remote.name);
-    const prefixed = new Set(call.rawPrefix.flatMap((word) => word.match(/^([A-Za-z_]\w*)=/)?.[1] ?? []));
+    const assigned = call.rawPrefix.map((word) => word.match(/^([A-Za-z_]\w*)=/)?.[1]);
+    const prefixed = new Set(assigned.every((name) => name !== undefined) ? assigned : []);
     pushes.push({ ...pushedRepositories(remote.urls), destinations: landing.map(({ branch }) => branch), landing, dir, selectors, env: call.env, prefixed });
   }
   return pushes;
