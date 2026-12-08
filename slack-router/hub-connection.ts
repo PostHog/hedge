@@ -1,7 +1,7 @@
 import { createPublicKey, randomBytes, verify, type KeyObject } from "node:crypto";
 import type { ServerWebSocket } from "bun";
 import { credentialClaims, fingerprintOf, isRenewalDue, issueCredential, readCredential, type CredentialClaims } from "./credential.ts";
-import { isAllowed, type Allowlist, type createPairing } from "./pairing.ts";
+import type { createPairing } from "./pairing.ts";
 import { eventKey, type createRoutes, type Person } from "./routes.ts";
 import { storeDeadlineMs, type After, type Choice, type MarkPlace, type Store } from "./store.ts";
 import { fromBase64Url, parseHubFrame, sendFrame, toBase64Url, type HubRegistration, type HubToRouter, type WriteFrame } from "./wire.ts";
@@ -23,7 +23,7 @@ export type HubSocketData = { stage: Stage; openedAt: number; closed: boolean; w
 type HubSocket = ServerWebSocket<HubSocketData>;
 type HubOptions = {
   credentialKey: string;
-  allow: Allowlist;
+  team: string;
   now: () => number;
   after: After;
   routes: ReturnType<typeof createRoutes>;
@@ -51,7 +51,7 @@ function signs(key: KeyObject, nonce: Uint8Array, signature: string) {
   }
 }
 
-export function createHubConnections({ credentialKey, allow, now, after, routes, pairing, store, placeDeliveredTo, writes, allowVisibleReplies }: HubOptions) {
+export function createHubConnections({ credentialKey, team: allowedTeam, now, after, routes, pairing, store, placeDeliveredTo, writes, allowVisibleReplies }: HubOptions) {
   const open = new Set<HubSocket>();
   const latest = new Map<string, Choice>();
   const newest = (person: Person, stored: Choice) => {
@@ -110,7 +110,7 @@ export function createHubConnections({ credentialKey, allow, now, after, routes,
   };
 
   const resume = async (socket: HubSocket, claims: CredentialClaims) => {
-    if (claims.expiresAt <= now() || !isAllowed(allow, claims)) return end(socket, "re-pair");
+    if (claims.expiresAt <= now() || claims.team !== allowedTeam) return end(socket, "re-pair");
     socket.data.stage = { name: "resuming" };
     const lift = routes.fence(claims, claims.generation);
     const doubt = () => {

@@ -27,7 +27,6 @@ const settings = {
   SLACK_REDIRECT_URI: "https://router.example/slack/oauth/callback",
   HEDGE_ROUTER_CREDENTIAL_KEY: `${crypto.randomUUID()}${crypto.randomUUID()}`,
   HEDGE_ROUTER_ALLOWED_TEAM: team,
-  HEDGE_ROUTER_ALLOWED_USERS: "U0000000001",
   DATABASE_URL: ":memory:",
   SLACK_BOT_TOKEN: botToken,
   HEDGE_ROUTER_SLACK_API_URL: `http://127.0.0.1:${slackApi.port}/api/`,
