@@ -18,9 +18,15 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   the conflict merge's own final read, or push anyway with
   `HEDGE_PUSH_UNREAD='<why>' git push …`. A push within the budget, and a
   push that the walk carries, pass as before.
+- A push in the same command as a Git command that moves a branch, such as
+  `git commit … && git push`, is refused past the budget: run the push in a
+  command of its own.
 - Each review round now records the PR's base branch, so the guard checks
   base merges and reverts without asking GitHub. Rounds from an older Hedge
   name no base branch, and the guard skips their PRs.
+- The guard runs no program of the repository: it skips a repository that
+  sets a merge driver, a filter or `merge.renormalize`. It also lets the push
+  go when Git fails, or when the saved base no longer explains a merge.
 
 ### `hedge proof gate --preview-judge` reads the judge early
 
