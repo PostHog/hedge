@@ -134,6 +134,7 @@ export function parseChangelogEntry(date: string, raw: unknown): ChangelogEntry 
     if (kind === "list") {
       const parsed = shape<Extract<ChangelogScene, { kind: "list"; rows: unknown }>>({ kind: text, rows: sized(1, 5, shape({ title: text }, { sub: text })) }, { prompt: shape({ prefix: text, text }), modes: sized(2, 5, shape({ label: text, note: text, states: sized(1, 5, status) })), defaultIndex: between(0, 4), panelLabel: text })(value, where);
       parsed.modes?.forEach((mode, index) => mode.states.length === parsed.rows.length || fail(`${where}.modes[${index}].states`, "must hold one state for each row"));
+      if (parsed.panelLabel !== undefined && !parsed.modes) fail(`${where}.panelLabel`, "needs modes, because it names the mode choice");
       pick(parsed.modes ? parsed.modes.length : 0, parsed.defaultIndex, `${where}.defaultIndex`);
       return parsed;
     }

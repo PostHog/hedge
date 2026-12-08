@@ -90,7 +90,7 @@ There are six kinds. Pick one with `scene.kind`:
 | `nodes` | One machine in the middle, joined by dashed lines to 2 to 4 others. Each other machine opens to show its `detail`. | `center`: `title`, `sub`; `targets` (2 to 4): `title`, `sub`, `detail` |
 | `stops` with `mode: "sliders"` | 1 to 3 sliders. Each stop shows its `detail` under the slider. | `tracks`: `label`, `hint`, `defaultIndex`, `stops` (2 to 5): `label`, `detail` |
 | `stops` with `mode: "cap"` | A row of steps with a stop wall. The chosen level moves the wall to after step `cap`, and strikes out the steps after it. | `steps` (2 to 8), `levels` (2 to 5): `label`, `cap`, `detail`; `defaultIndex`, `doneLabel`, `checks?` |
-| `list` with `rows` | Rows with a status pill each. `modes` adds radio buttons that change every row's pill. | `rows` (1 to 5): `title`, `sub?`; `prompt?`: `prefix`, `text`; `modes?` (2 to 5): `label`, `note`, `states` (one for each row); `defaultIndex?`; `panelLabel?` (the label over the radio buttons) |
+| `list` with `rows` | Rows with a status pill each. `modes` adds radio buttons that change every row's pill. | `rows` (1 to 5): `title`, `sub?`; `prompt?`: `prefix`, `text`; `modes?` (2 to 5): `label`, `note`, `states` (one for each row); `defaultIndex?`; `panelLabel?` (the label over the radio buttons, only with `modes`) |
 | `list` with `tiles` | Tiles over a panel of checks, with an optional badge. | `tiles` (1 to 4): `label`, `accent?`; `checks`; `panelLabel?`; `badge?` |
 | `bars` | Bars of different lengths, with no numbers. | `heading`, `caption`, `rows` (1 to 6): `label`, `width` (5 to 100), `tone?` (`yellow`, `orange`, `blue`, or `ok`); `badge?` |
 | `preview` | A small browser window with a headline, a button, and up to three cards. | `url`, `headline`, `cta?`, `cards?` (1 to 3): `eyebrow`, `title`, `link?`: `to`, `fallbackTo?` |
@@ -100,11 +100,12 @@ There are six kinds. Pick one with `scene.kind`:
 - `checks` holds 1 to 4 short lines, each with a check mark.
 - `defaultIndex` counts from 0 and names the option that shows first.
 - A `list` has either `rows` or `tiles`, never both. The build refuses
-  `checks` or `badge` next to `rows`.
+  `checks` or `badge` next to `rows`, and `panelLabel` next to `rows`
+  without `modes`.
 - `cta` in a `preview` is a link like `link`. A card `link` has no `label`,
   because the card shows its `title`. Both get the same route check, the same
   `fallbackTo`, and the same `#anchor` check as `link`.
-- In a browser without `:has()`, a scene shows only its first state, and its
+- In a browser without `:has()`, a scene shows only its default state, and its
   radio buttons are hidden.
 - `bars` shows a shape, never real spend. Use made-up rows, and say so in
   `caption`.

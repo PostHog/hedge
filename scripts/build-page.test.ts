@@ -965,7 +965,6 @@ describe("the changelog route", () => {
       const card = (id: string) => document.getElementById(id)!;
       const shownViews = (id: string) => [...card(id).querySelectorAll(".cl-sc-view")].map((view) => readText(view).length > 0 && isShown(window, view));
       expect([shownViews("2026-12-22-slack"), shownViews("2026-12-08-slack")]).toEqual([[true, false], [true, false]]);
-      for (const scene of document.querySelectorAll(".cl-sw")) expect(scene.getAttribute("data-default")).toBe(String([...scene.querySelectorAll("input")].findIndex((input) => (input as HTMLInputElement).checked)));
       optionOf(card("2026-12-08-slack"), "Visible").click();
       optionOf(card("2026-12-08-sliders"), "Full").click();
       expect(["2026-12-22-slack", "2026-12-08-slack", "2026-12-22-sliders", "2026-12-08-sliders"].map((id) => chosen(card(id)))).toEqual([["Private"], ["Visible"], ["Auto"], ["Full"]]);

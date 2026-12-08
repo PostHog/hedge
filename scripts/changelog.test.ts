@@ -211,6 +211,7 @@ describe("parsing a scene", () => {
       [{ kind: "list", tiles: [{ label: "Base" }] }, "highlights[0].scene misses keys: checks"],
       [{ ...list, checks: ["Checked"], badge: { tone: "ok", text: "Approved" } }, "highlights[0].scene has unknown keys: checks, badge"],
       [{ kind: "list", rows: [{ title: "PR 1" }], badge: { tone: "ok", text: "Approved" } }, "highlights[0].scene has unknown keys: badge"],
+      [{ kind: "list", rows: [{ title: "PR 1" }], panelLabel: "Say where it stops" }, "highlights[0].scene.panelLabel needs modes, because it names the mode choice"],
       [{ kind: "list", tiles: [{ label: "Base" }], checks: ["Checked"], rows: [{ title: "PR 1" }] }, "highlights[0].scene has unknown keys: rows"],
       [{ ...list, modes: [list.modes[0], { ...list.modes[1], states: Array(6).fill({ tone: "ok", text: "x" }) }] }, "highlights[0].scene.modes[1].states must hold 1 to 5 items"],
       [{ ...chat, views: [{ ...chat.views[0], messages: Array(7).fill(1) }] }, "highlights[0].scene.views[0].messages must hold 1 to 6 items"],

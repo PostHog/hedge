@@ -144,7 +144,6 @@ code.cl-cmd { display: inline-block; padding: 8px 14px; border: 0; border-radius
 .cl-sc-stopnames { display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; margin-top: 12px; }
 .cl-sc-stopnames .cl-sc-opt { padding: 6px 2px; border: 0; border-radius: 8px; background: none; box-shadow: none; color: var(--muted); font-size: 1rem; }
 .cl-sc-stopnames .cl-sc-opt:hover { color: var(--fg); background: var(--sunk); }
-.cl-sc-stopnames input:checked + span { color: var(--fg); text-decoration: underline 3px var(--yellow); text-underline-offset: 6px; }
 .cl-sc-track .cl-sc-detail { margin-top: 6px; text-align: center; }
 .cl-sc-capped { display: grid; gap: 18px; padding: 22px 20px; }
 .cl-sc-reads { display: flex; min-height: 64px; flex-wrap: wrap; align-items: center; gap: 10px 6px; padding: 0; list-style: none; }
@@ -207,6 +206,7 @@ a.cl-sc-lesson:hover { color: var(--fg); transform: translateY(-2px); }
   .cl-sw:has([data-opt="4"]:checked) { --at: 4; }
   .cl-sc-opt:has(input:checked) { background: var(--yellow); color: var(--ink); border-color: var(--yellow-edge); box-shadow: 0 3px 0 var(--yellow-edge); }
   .cl-sc-stopnames .cl-sc-opt:has(input:checked) { background: none; box-shadow: none; }
+  .cl-sc-stopnames input:checked + span { color: var(--fg); text-decoration: underline 3px var(--yellow); text-underline-offset: 6px; }
   .cl-sc-opt:has(input:focus-visible) { outline: 3px solid var(--accent); outline-offset: 3px; }
 }
 @supports not selector(:has(*)) {
@@ -216,7 +216,12 @@ a.cl-sc-lesson:hover { color: var(--fg); transform: translateY(-2px); }
   .cl-sw[data-default="3"] [data-show]:not([data-show~="3"]),
   .cl-sw[data-default="4"] [data-show]:not([data-show~="4"]),
   .cl-sc-opts, .cl-sc-demo, .cl-sc-opt input { display: none; }
-  .cl-sc-opt { cursor: default; }
+  .cl-sc-opt { cursor: default; pointer-events: none; }
+  .cl-sw[data-default="0"] .cl-sc-stopnames .cl-sc-opt:nth-child(1) span,
+  .cl-sw[data-default="1"] .cl-sc-stopnames .cl-sc-opt:nth-child(2) span,
+  .cl-sw[data-default="2"] .cl-sc-stopnames .cl-sc-opt:nth-child(3) span,
+  .cl-sw[data-default="3"] .cl-sc-stopnames .cl-sc-opt:nth-child(4) span,
+  .cl-sw[data-default="4"] .cl-sc-stopnames .cl-sc-opt:nth-child(5) span { color: var(--fg); text-decoration: underline 3px var(--yellow); text-underline-offset: 6px; }
 }
 @media (max-width: 62em) {
   .cl-card-scene { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "head art" "body body" "scene scene"; grid-template-rows: none; row-gap: 18px; }
