@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isolateGit } from "../../src/testing/git.ts";
@@ -102,6 +102,9 @@ describe("a push to a pull request past its review budget", () => {
     expect(await refusal(pr, "git restore feature.txt && git push origin feature")).toBeUndefined();
     expect(await refusal(pr, "git reset --soft HEAD -- && git push origin feature")).toContain(moving);
     expect(await refusal(pr, "git stash -q && git push origin feature")).toContain(moving);
+    expect(await refusal(pr, "git fetch -q . main:feature && git push origin feature")).toContain(moving);
+    expect(await refusal(pr, "git config branch.feature.pushRemote origin && git push")).toContain(moving);
+    expect(await refusal(pr, "git remote set-url origin ../elsewhere && git push origin feature")).toContain(moving);
     await pr.git("checkout", "-qf", "-B", "other", "main");
     expect(await refusal(pr, "git switch -q feature && git push origin HEAD")).toContain(moving);
     expect(await refusal(pr, "git branch -f feature main && git push origin feature")).toContain(moving);
@@ -130,6 +133,37 @@ describe("a push to a pull request past its review budget", () => {
     await pr.git("config", "--unset", "log.showSignature");
     await pr.git("config", "--unset", "gpg.program");
     expect([denied?.includes(`- ${short(signed)}: a change to a non-test file: feature.txt`), existsSync(marker)]).toEqual([true, false]);
+  });
+
+  const withRounds = async (change: (round: { pullHead: Record<string, unknown> }) => void, check: () => Promise<void>) => {
+    const reviews = join(pr.pullRequest, "reviews");
+    const files = readdirSync(reviews).map((round) => join(reviews, round, "round.json")).filter((file) => existsSync(file));
+    const saved = files.map((file) => readFileSync(file, "utf8"));
+    files.forEach((file, at) => {
+      const round = JSON.parse(saved[at]!);
+      change(round);
+      writeFileSync(file, JSON.stringify(round));
+    });
+    try { await check(); } finally { files.forEach((file, at) => writeFileSync(file, saved[at]!)); }
+  };
+
+  test("skips a pull request whose rounds an older Hedge wrote without a base branch", async () => {
+    await fresh();
+    await pr.commit("feature.txt", "greet each member\n");
+    await withRounds((round) => { delete round.pullHead.baseRef; }, async () => {
+      expect(await refusal(pr, "git push origin feature")).toBeUndefined();
+      expect(await refusal(pr, "git commit --allow-empty -qm 'Empty' && git push origin feature")).toBeUndefined();
+    });
+  });
+
+  test("keeps a secret-shaped branch name out of the refusal of a same-command push", async () => {
+    await fresh();
+    const name = ["gh", "p_", "b2".repeat(18)].join("");
+    await withRounds((round) => { round.pullHead.branch = name; }, async () => {
+      const denied = await refusal(pr, "git commit --allow-empty -qm 'Empty' && git push origin feature");
+      expect(denied).toContain("whether that commit carries the last read");
+      expect(denied).not.toContain(name);
+    });
   });
 
   test("keeps a secret-shaped file name out of the refusal", async () => {
