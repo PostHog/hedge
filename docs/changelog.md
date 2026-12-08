@@ -30,7 +30,8 @@ newest first:
   `## [v0.1.0]` keeps its first text and has no such lines.
 - The reference links at the bottom compare each release with the one before
   it. A window uses the `throughCommit` of its file. `[Unreleased]` compares
-  the newest release with `HEAD`.
+  the newest release with `HEAD`. `[v0.1.0]` links to the `v0.1.0-engine-core`
+  tree.
 - Never change the text of a `### ` heading. `src/whats-new.ts` reads the
   headings, and a changed heading counts as a new entry on every machine.
 
@@ -141,7 +142,7 @@ A recurring job, or a person, adds a release this way:
    `(last throughCommit, pinned head]`.
 2. Check that the last `throughCommit` is an ancestor of the pinned head.
    When it is not, stop and ask a person.
-3. Leave out commits that change only `changelog/`.
+3. Leave out commits that change only `changelog/` or `CHANGELOG.md`.
 4. When an open changelog pull request already exists, continue it. Do not
    open a second one.
 5. When nothing notable landed, do nothing: make no branch and no pull
