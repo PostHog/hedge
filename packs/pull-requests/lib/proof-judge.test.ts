@@ -990,8 +990,12 @@ test("failed previews spend no judge budget", async () => {
   pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 2 });
   fakeModel(pr, "JUDGE", verdict({ owed: { verdict: "fail", reason: "feature.txt is code, not docs", citations: ["feature.txt"] } }));
   expect((await pr.hedge("gate", "--preview-judge")).code).toBe(1);
-  await pr.commit("feature.txt", "greet new members by name\n");
-  expect((await pr.hedge("gate", "--preview-judge")).code).toBe(1);
+  for (const text of ["greet new members by name\n", "greet new members by first name\n"]) {
+    await pr.commit("feature.txt", text);
+    const preview = await pr.hedge("gate", "--preview-judge");
+    expect(preview.output).toContain("judge owed: fail: feature.txt is code, not docs");
+    expect(preview.output).not.toContain("budget spent");
+  }
   fakeModel(pr, "JUDGE", verdict());
   await pr.commit("README.md", "Greets new members by name.\n");
   await reviewHead(pr);
