@@ -28,7 +28,8 @@ export type CommitReader = {
 
 const pythonImporter = (file: string) => /\.py[ix]?$/.test(file) || !file.split("/").at(-1)!.includes(".");
 const proseOrData = /\.(?:md|markdown|rst|adoc|txt|xml|json|jsonl|ndjson|ya?ml|toml|csv|tsv|log)$/i;
-const canImport = (test: string, file: string) => test.endsWith(".py") ? pythonImporter(file) : !proseOrData.test(file);
+const moduleManifest = /(?:^|\/)(?:package|deno|jsr|import_?map|[jt]sconfig[^/]*)\.jsonc?$/i;
+const canImport = (test: string, file: string) => test.endsWith(".py") ? pythonImporter(file) : moduleManifest.test(file) || !proseOrData.test(file);
 const importName = (path: string) => /_test\.go$/.test(path) ? undefined : path.endsWith(".snap") ? path.split("/").at(-1)! : path.split("/").at(-1)!.replace(/\.[cm]?[jt]sx?$|\.py$/, "");
 
 function importedByCode(reader: CommitReader, commit: string, path: string) {
