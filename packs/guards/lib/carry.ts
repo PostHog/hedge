@@ -61,7 +61,7 @@ const spent = ({ pull, budget }: Unread) => `Hedge blocked this push: ${pull.rep
 
 function refusal(unread: Unread) {
   const { branch = "", commit = "", from = "", breaks = [] } = unread;
-  if (unread.moving) return `${spent(unread)}and this command also runs another Git command, which can move a branch or change where the push goes, so Hedge cannot tell which commit the push sends or whether it carries that PR's last read. Run the push in a command of its own.`;
+  if (unread.moving) return redactSecrets(`${spent(unread)}and this command also runs another Git command, which can move a branch or change where the push goes, so Hedge cannot tell which commit the push sends or whether it carries that PR's last read. Run the push in a command of its own.`);
   const lead = `${spent(unread)}and pushing ${short(commit)} to ${branch} does not carry the last read of ${short(from)}, so hedge proof gate will hold the PR with "HEAD not reviewed".`;
   const named = breaks.length
     ? `The commits that break the carry:\n${breaks.map(({ commit: at, why }) => `- ${short(at)}: ${why}`).join("\n")}`
