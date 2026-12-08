@@ -699,6 +699,8 @@ describe("the gh guard", () => {
     "gh -R acme/app issue edit 9 -b Done --title Map",
     "gh issue edit 23 34 --repo acme/app --body-file \"map draft.md\"",
     "gh issue edit 12 --body-file -",
+    "gh issue edit 603 --repo acme/app --body \"Map update\" --parent --attach --parent=",
+    "gh issue edit 603 --repo acme/app --body-file map.md --attach=",
   ])("refuses a gh issue edit of the body and names the REST form as a template: %s", (command) => {
     const reason = refusal(command);
     expect(reason).toContain("GraphQL");

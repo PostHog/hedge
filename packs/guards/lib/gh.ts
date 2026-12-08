@@ -35,7 +35,7 @@ const valuedFlags: Record<string, string> = {
   "pr list": "-A --author -a --assignee -B --base -H --head -l --label -L --limit -S --search -s --state --app --json -q --jq -t --template",
   "issue create": "-a --assignee -b --body -F --body-file -l --label -m --milestone -p --project -T --template -t --title --recover",
   "issue comment": "-b --body -F --body-file",
-  "issue edit": "--add-assignee --add-label --add-project --remove-assignee --remove-label --remove-project -b --body -F --body-file -m --milestone -t --title",
+  "issue edit": "--add-assignee --add-blocked-by --add-blocking --add-label --add-project --add-sub-issue --attach --parent --remove-assignee --remove-blocked-by --remove-blocking --remove-label --remove-project --remove-sub-issue --type -b --body -F --body-file -m --milestone -t --title",
   "issue view": "--json -q --jq -t --template",
   "issue close": "-c --comment -r --reason",
   "issue reopen": "-c --comment",
@@ -185,7 +185,7 @@ const issueBodyReason = "Hedge blocked this command: gh issue edit changes the b
   + "Then send it: `gh api -X PATCH repos/<owner>/<repo>/issues/<number> --hostname <host> --input <payload file>`, naming each issue's own host, github.com included, once for each issue the edit named. "
   + "Edit the title, labels and assignees with gh issue edit as before.";
 
-const editsIssueBody = (gh: Gh) => gh.group === "issue" && gh.action === "edit" && !gh.flags.has("--attach") && ["-b", "--body", "-F", "--body-file"].some((flag) => gh.flags.has(flag));
+const editsIssueBody = (gh: Gh) => gh.group === "issue" && gh.action === "edit" && !values(gh, "--attach").some((file) => file.trim()) && ["-b", "--body", "-F", "--body-file"].some((flag) => gh.flags.has(flag));
 
 const destinationFields = new Set(["owner", "new_owner", "organization", "org"]);
 const placeholders = new Set(["{owner}", ":owner"]);
