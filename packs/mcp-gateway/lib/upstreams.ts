@@ -3,11 +3,12 @@ import { join } from "node:path";
 import { builtInApps, type CodexApp, type Upstream } from "./apps.ts";
 import { declaredUpstreams } from "./declared.ts";
 import { browserGatewayUrl } from "./client.ts";
-import { account, appHome, dataDir, managementApi, syncGatewayGroup, type Api, type Hub } from "./hub.ts";
+import { dataDir, managementApi, syncGatewayGroup, type Api, type Hub } from "./hub.ts";
 import { bridgeFile, codexMount, codexPackage, gatewayCurrent, install, legacyBridgeFile, localEntry, missingMount, waitingNote } from "./install.ts";
 import { handCallback, loopbackClientOf, registerLoopbackClient } from "./loopback.ts";
 
-export { appHome };
+const account = (app: CodexApp) => `${app.account ?? app.name}-codex`;
+export const appHome = (home: string, app: CodexApp) => join(dataDir(home), "data", account(app));
 export const hubCodex = (home: string) => join(codexPackage(home), "current/bin/codex");
 
 type Config = Record<string, unknown>;
@@ -72,13 +73,13 @@ export async function registerUpstream(hub: Hub, upstream: Upstream) {
   if (upstream.kind === "local" && waitsFor) return hub.print(waitingNote(upstream, waitsFor));
   const call = await managementApi(hub);
   refuseTheirs(await current(call, upstream.name), upstream);
+  if (upstream.kind !== "oauth") await install(hub);
+  const config = await current(call, upstream.name);
+  refuseTheirs(config, upstream);
   if (upstream.kind === "codex-app") {
     await mkdir(appHome(hub.home, upstream), { recursive: true, mode: 0o700 });
     await chmod(appHome(hub.home, upstream), 0o700);
   }
-  if (upstream.kind !== "oauth") await install(hub);
-  const config = await current(call, upstream.name);
-  refuseTheirs(config, upstream);
   const want = wanted(upstream, hub);
   const path = `servers/${encodeURIComponent(upstream.name)}`;
   const newClient = upstream.kind === "oauth" && upstream.loopback && !loopbackClientOf(config);
@@ -90,6 +91,7 @@ export async function registerUpstream(hub: Hub, upstream: Upstream) {
   await syncGatewayGroup(call, hub.home);
   const kept = (await current(call, upstream.name)) ?? {};
   if (!holds(kept, want) || !(await groupServes(call, upstream))) throw new Error(`The MCP gateway did not keep the settings of ${upstream.title}. Run: hedge mcp-gateway doctor`);
+  if (upstream.kind === "codex-app" && !(await gatewayCurrent(hub))) await install(hub);
   if (upstream.kind === "oauth") {
     const signIn = upstream.loopback ? (newClient ? `hedge mcp-gateway sign-in ${upstream.name}` : undefined) : config ? undefined : "hedge mcp-gateway sign-in";
     return hub.print(`${upstream.title} is in the MCP gateway.${signIn ? ` To sign in to it, on the hub, run: ${signIn}` : ""}`);

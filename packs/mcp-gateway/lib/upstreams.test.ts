@@ -79,6 +79,18 @@ test("a Codex app upstream that a pack declares runs Hedge's app bridge with its
   expect(await upstreamsRegistered(hub)).toBe(true);
 });
 
+test("registering the Slack bridge restarts the gateway with the Slack secrets mounted read-only, and a second run keeps it", async () => {
+  const { api, home } = hubWith({});
+  api.home = home;
+  const host = dockerHost(home, olderGateway);
+  const gateway = fakeHub(home, { fetch: mcphubFetch(api), run: fakeRun(host).run });
+  await registerUpstream(gateway, slack);
+  const registered = host.container()!;
+  await registerUpstream(gateway, slack);
+  expect(registered.Mounts.filter((mount) => mount.Destination.startsWith("/hedge-secrets"))).toEqual([{ Source: join(home, ".config/hedge/secrets/slack"), Destination: "/hedge-secrets/.config/hedge/secrets/slack", RW: false }]);
+  expect(host.container()).toBe(registered);
+});
+
 test("a local upstream runs its script, bundled for node, in the gateway with each folder mounted read-only, and a moved folder or a changed script restarts the gateway", async () => {
   const outside = temp.make("local-upstream-");
   const script = join(outside, "server.ts");

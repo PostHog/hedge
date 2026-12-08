@@ -1,7 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { chmod, mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { CodexApp } from "./apps.ts";
 import { declaredUpstreams } from "./declared.ts";
 import { loopbackSignedIn } from "./loopback.ts";
 import { browserGatewayUrl, gatewayGroup, gatewayPort, isGatewayUrl, localGatewayUrl, refuseLinks, writePrivateFile, type Fetch, type GatewaySettings } from "./client.ts";
@@ -34,8 +33,6 @@ const loopback = "http://127.0.0.1:3317";
 const secret = () => randomBytes(32).toString("base64url");
 
 export const dataDir = (home: string) => join(home, ".local/share/hedge-mcphub");
-export const account = (app: Pick<CodexApp, "name" | "account">) => `${app.account ?? app.name}-codex`;
-export const appHome = (home: string, app: Pick<CodexApp, "name" | "account">) => join(dataDir(home), "data", account(app));
 const settingsPath = (home: string) => join(dataDir(home), "data/mcp_settings.json");
 
 export async function must(hub: Pick<Hub, "run">, command: string[], options?: { cwd?: string; input?: string }) {
@@ -97,7 +94,7 @@ export async function prepareMcpHub(home: string, baseUrl: string, gateway: Gate
   return { directory, settings, environment };
 }
 
-async function readSettings(home: string): Promise<McpHubSettings | undefined> {
+export async function readSettings(home: string): Promise<McpHubSettings | undefined> {
   try { return JSON.parse(await readFile(settingsPath(home), "utf8")); }
   catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined; throw error; }
 }

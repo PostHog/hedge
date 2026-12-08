@@ -4,7 +4,7 @@ import { existsSync, linkSync, mkdirSync, readFileSync, statSync, symlinkSync, w
 import { join } from "node:path";
 import { tempDirs } from "../../../src/testing/git.ts";
 import { bridgeBundle, buildImage, install, mcphubImage } from "./install.ts";
-import { dockerHost, environmentOf, fakeHub, fakeMcpHub, fakeRun, mcphubFetch, writeMachineFile, type FakeContainer, type RunCall } from "./testing.ts";
+import { dockerHost, environmentOf, fakeHub, fakeMcpHub, fakeRun, mcphubFetch, writeMachineFile, writeMcpHubSettings, type FakeContainer, type RunCall } from "./testing.ts";
 
 const temp = tempDirs();
 afterEach(() => temp.cleanup());
@@ -31,7 +31,9 @@ const startCommand = (home: string, image: string) => ["docker", "run", "-d", "-
   "-p", "127.0.0.1:3317:3000", "-v", `${join(home, ".local/share/hedge-mcphub")}/data:/app/data`, "-v", `${join(home, ".local/share/hedge-mcphub")}/logs:/app/logs`,
   "-v", `${join(home, ".local/share/hedge/codex")}:/opt/hedge-codex:ro`, "--entrypoint", "node", image, "dist/index.js"];
 const codexMounted = [{ Destination: "/opt/hedge-codex" }];
-const bridgeSlack = (home: string) => mkdirSync(join(home, ".local/share/hedge-mcphub/data/slack-codex"), { recursive: true });
+const slackServer = { type: "stdio", command: "node", args: ["/app/hedge-app-bridge.mjs"], description: "Added by Hedge" };
+const bridgeSlack = (home: string, server: Record<string, unknown> = slackServer) => writeMcpHubSettings(home, { mcpServers: { tickets: {}, slack: server } });
+const secretsMountOf = (container: FakeContainer) => container.Mounts.filter((mount) => mount.Destination === "/hedge-secrets/.config/hedge/secrets/slack");
 
 test("install runs only on Linux", async () => {
   await expect(install(fakeHub(hubHome(), { platform: "darwin" }))).rejects.toThrow("Install MCPHub on the Linux hub.");
@@ -96,7 +98,7 @@ test("on a hub with the Slack bridge, install mounts the Slack secrets folder re
     first.Mounts = change(first.Mounts);
     await install(fakeHub(home, { run: fakeRun(host).run }));
     const after = host.container()!;
-    return { home, replaced: after !== first, running: after.State.Running, secrets: after.Mounts.filter((mount) => mount.Destination === destination) };
+    return { home, replaced: after !== first, running: after.State.Running, secrets: secretsMountOf(after) };
   };
   const results = [
     await installedAgain((mounts) => mounts.filter((mount) => mount.Destination !== destination)),
@@ -109,6 +111,19 @@ test("on a hub with the Slack bridge, install mounts the Slack secrets folder re
     expect(statSync(slackSecretsFolder(home)).mode & 0o777).toBe(0o700);
   }
   expect(results.map((result) => result.replaced)).toEqual([true, true, false]);
+});
+
+test.each([
+  ["a Slack bridge folder that a sign-in left without a registered bridge", (home: string) => mkdirSync(join(home, ".local/share/hedge-mcphub/data/slack-codex"), { recursive: true })],
+  ["a Slack bridge that is turned off", (home: string) => bridgeSlack(home, { ...slackServer, enabled: false })],
+  ["a server named slack that is not Hedge's bridge", (home: string) => bridgeSlack(home, { type: "streamable-http", url: "https://slack.example/mcp" })],
+])("with %s, install mounts no Slack secrets", async (_, arrange) => {
+  const home = hubHome();
+  arrange(home);
+  const host = dockerHost(home);
+  await install(fakeHub(home, { run: fakeRun(host).run }));
+  expect(secretsMountOf(host.container()!)).toEqual([]);
+  expect(existsSync(slackSecretsFolder(home))).toBe(false);
 });
 
 test("install refuses a linked Slack secrets folder, so the gateway never mounts another folder in its place", async () => {

@@ -62,7 +62,13 @@ export function mcphubFetch(state: FakeMcpHub) {
     if (method === "PUT" && path.startsWith("auth/keys/")) return Response.json({ success: true, data: body });
     if (method === "POST" && /^servers\/[^/]+\/reload$/.test(path)) return Response.json({ success: true });
     const toggle = path.match(/^servers\/([^/]+)\/toggle$/);
-    if (method === "POST" && toggle) return (state.configs[decodeURIComponent(toggle[1]!)]!.enabled = body!.enabled), Response.json({ success: true });
+    const persist = () => {
+      if (!state.home) return;
+      const path = join(state.home, ".local/share/hedge-mcphub/data/mcp_settings.json");
+      const settings = JSON.parse(readFileSync(path, "utf8")) as { mcpServers: Record<string, unknown> };
+      writeFileSync(path, JSON.stringify({ ...settings, mcpServers: { ...settings.mcpServers, ...state.configs } }));
+    };
+    if (method === "POST" && toggle) return (state.configs[decodeURIComponent(toggle[1]!)]!.enabled = body!.enabled), persist(), Response.json({ success: true });
     const server = path.match(/^servers\/([^/]+)$/);
     const name = server ? decodeURIComponent(server[1]!) : String(body?.name);
     const stored = (config: Record<string, any>) => {
@@ -70,6 +76,7 @@ export function mcphubFetch(state: FakeMcpHub) {
       const kept = { ...options };
       delete kept.startOnDemand;
       state.configs[name] = state.keepsConfig ? { ...rest, type: rest.type ?? "stdio", ...(Object.keys(kept).length && { options: kept }), ...(startOnDemand === true && { startOnDemand: true }) } : { type: "stdio" };
+      persist();
     };
     if (method === "POST" && path === "servers") {
       if (state.servers.includes(name)) return new Response(null, { status: 400 });

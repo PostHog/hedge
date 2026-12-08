@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
-import { cp, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { valuesDir } from "../../hub/lib/secret-store.ts";
 import { secretHome, slack, type LocalUpstream } from "./apps.ts";
 import { browserGatewayUrl, refuseLinks } from "./client.ts";
 import { declaredUpstreams } from "./declared.ts";
-import { appHome, container, dataDir, must, ownedContainer, prepareMcpHub, syncWhenReady, type Hub } from "./hub.ts";
+import { container, dataDir, must, ownedContainer, prepareMcpHub, readSettings, syncWhenReady, type Hub } from "./hub.ts";
 
 export const mcphubImage = "samanhappy/mcphub@sha256:68228dabac98e22ce3d82e83b6f4f45d1b2b2c2d76342c61dc809b44329b2a58";
 export const mcphubSource = {
@@ -55,7 +55,10 @@ async function localBundles(home: string): Promise<Bundle[]> {
 const slackSecrets = (home: string) => join(valuesDir(home), "slack");
 const slackSecretsMount = `${secretHome}/.config/hedge/secrets/slack`;
 
-const bridgesSlack = (home: string) => stat(appHome(home, slack)).then(() => true, () => false);
+async function bridgesSlack(home: string) {
+  const server = (await readSettings(home))?.mcpServers[slack.name] as { command?: unknown; args?: unknown; enabled?: unknown } | undefined;
+  return server?.enabled !== false && server?.command === "node" && Array.isArray(server.args) && server.args[0] === bridgeFile;
+}
 
 async function slackSecretsMounts(home: string): Promise<Mount[]> {
   if (!(await bridgesSlack(home))) return [];
