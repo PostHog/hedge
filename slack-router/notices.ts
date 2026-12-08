@@ -1,5 +1,5 @@
 import type { Counts } from "./counts.ts";
-import type { Person } from "./routes.ts";
+import { keyOf, type Person } from "./routes.ts";
 import type { SlackAnswer, SlackCall } from "./slack-api.ts";
 import { retrySecondsOf } from "./shortcuts.ts";
 import { shownLabel, slackText } from "./slack-text.ts";
@@ -16,8 +16,6 @@ const copyText =
 type After = (ms: number, run: () => void) => () => void;
 type NoticeOptions = { slack: SlackCall; counts: Counts; monotonic: () => number; after: After };
 type CopyRecord = { replacedAt: number[]; warnedAt?: number; sending: boolean };
-
-const keyOf = ({ team, user }: Person) => JSON.stringify([team, user]);
 
 export function createNotices({ slack, counts, monotonic, after }: NoticeOptions) {
   const copies = new Map<string, CopyRecord>();

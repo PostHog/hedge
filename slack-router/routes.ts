@@ -14,7 +14,7 @@ export type Capabilities = { shortcuts: boolean };
 type Outstanding = Delivery & { id: string; text: string; bytes: number; receivedAt: number };
 type Route = { person: Person; generation: number; doubts: Set<{ generation: number }>; fences: Set<{ generation: number }>; socket?: FrameSocket; shortcuts: boolean; disconnectedAt: number; buffer: Outstanding[] };
 
-const keyOf = ({ team, user }: Person) => JSON.stringify([team, user]);
+export const keyOf = ({ team, user }: Person) => JSON.stringify([team, user]);
 export const eventKey = ({ team, user }: Person, id: string) => JSON.stringify([team, user, id]);
 const bytesOf = (buffer: Outstanding[]) => buffer.reduce((sum, outstanding) => sum + outstanding.bytes, 0);
 

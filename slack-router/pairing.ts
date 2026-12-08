@@ -6,6 +6,7 @@ import { sealToken } from "./seal.ts";
 import { sendFrame, toBase64Url, type FrameSocket, type HubRegistration, type SealedToken, type SignInFailure, codeTries, failureRefusal } from "./wire.ts";
 import { isSameCode, pairingCode } from "./code.ts";
 import { codePage, failurePage, pairAgain, type Refusal } from "./page.ts";
+import type { Person } from "./routes.ts";
 import { registrationSourceOf } from "./source-limit.ts";
 
 const registrationMs = 10 * 60_000;
@@ -20,7 +21,6 @@ type Registration = HubRegistration & { socket: FrameSocket; source: string; sta
 type Grant = { team: string; user: string; token: string; scopes: unknown };
 type OAuthAccess = { ok?: boolean; team?: { id?: unknown }; authed_user?: { id?: unknown; scope?: unknown; access_token?: unknown; token_type?: unknown } };
 type After = (ms: number, run: () => void) => unknown;
-type Person = { team: string; user: string };
 type PairingOptions = { slackApp: SlackAppConfig; team: string; credentialKey: string; now: () => number; monotonic: () => number; after: After; counts: Counts; issueGeneration: (person: Person) => Promise<number>; paired: (person: Person, label: string) => void };
 
 const isSameScopeSet = (granted: string, wanted: string[]) => {
