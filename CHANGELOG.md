@@ -6,6 +6,20 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### Slack prompts name you by member ID, and Send to Hedge thread refuses a changed message
+
+- The prompt of a thread that a mark starts, and of a thread that Send to
+  Hedge thread targets, names your Slack member ID. Only a message from that
+  ID is yours, also when another person shows the same name.
+- Another person's message sits in a fence that no run of backticks or
+  tildes in it can end, look-alike characters included.
+- A reaction on another person's message gives the new thread the first
+  title `Slack: reaction in <channel ID>`, never that person's words. Thread
+  link labels drop format characters, such as a right-to-left override.
+- Send to Hedge thread sends nothing when the message changed after you
+  chose it, and tells you so. The prompt no longer calls the router trusted,
+  and the message and its thread are only material for your instructions.
+
 ### The first final read of a critical PR needs a mutation sweep
 
 - On a PR whose merge-risk callout marks it critical in its Tier line or a
