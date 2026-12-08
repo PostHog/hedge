@@ -1285,7 +1285,7 @@ describe("a held service that Hedge cannot trace to a file it wrote", () => {
   });
 
   const unclear: Array<[string, Answer]> = [
-    ["a failed probe", { code: 1, stdout: "", stderr: "Failed to connect to bus\n" }],
+    ["a failed probe", { code: 1, stdout: "inactive\n", stderr: "Failed to connect to bus\n" }],
     ["a missing ActiveState", { code: 0, stdout: "" }],
     ["a repeated ActiveState", { code: 0, stdout: "inactive\nactive\n" }],
     ["a garbled answer", { code: 0, stdout: "ActiveState=inactive\n" }],
@@ -1312,6 +1312,8 @@ describe("a held service that Hedge cannot trace to a file it wrote", () => {
     const report = await apply({ ...held, jobs: [{ ...wanted, pack: "base" }] }, { home, adapters: [systemd.adapter] });
     expect(report.ok).toBe(false);
     expect(report.findings).toContainEqual(stopTodo);
+    expect(report.findings).toContainEqual(expect.objectContaining({ id: "job:worker", say: expect.stringContaining("as in a normal login session, run hedge apply again") }));
+    expect(report.findings).toContainEqual(expect.objectContaining({ id: "jobs:systemd", say: expect.stringContaining("Could not reach systemd's user manager") }));
     expect(owner(home, "worker")).toBe("tools");
   });
 });
