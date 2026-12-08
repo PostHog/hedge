@@ -107,7 +107,7 @@ const unpushed = "is not the PR's head on GitHub";
 
 export async function previewJudge(head: ProofIdentity, context: JudgingContext): Promise<{ code: number; lines: string[] }> {
   const initial = pullSnapshot(head, context.run);
-  const checked = await proofGate(context.home, head, { ...liveChecks(head, context, initial), ledger: hubLedger(context.home, context.env, context.ssh), now: context.now?.() });
+  const checked = await proofGate(context.home, head, { ...liveChecks(head, context, initial), ledger: hubLedger(context.home, context.env, context.ssh), now: context.now?.(), readOnly: true });
   const refused = (lines: string[], why: string) => ({ code: 1, lines: [...lines, `judge preview: unavailable: ${why}`] });
   if (!checked.owed) return refused(checked.lines, "record the owed proofs first with hedge proof require, since the judge weighs them");
   const { head: pushed } = checked.proofSummary;

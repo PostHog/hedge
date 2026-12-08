@@ -1078,6 +1078,24 @@ test("gate --preview-judge writes no gate row and leaves the proof tree alone", 
   expect(gateRows()).toBeGreaterThan(rowsBefore);
 });
 
+test("gate --preview-judge carries a review without writing the carried record", async () => {
+  const pr = await checkout();
+  pr.pullRequestState({ body: graded("non-critical", "medium") });
+  await pr.commit("feature.ts", "export const greet = (name: string) => `hi ${name}`;\n");
+  await pr.commit("README.md", "Run `bun test feature.test.ts` before a release.\n");
+  const reviewed = await reviewHead(pr);
+  await pr.hedge("require", "--none", "--reason", "fixture");
+  const testOnly = await pr.commit("feature.test.ts", "expect(greet(\"a\")).toBe(\"hi a\");\n");
+  fakeModel(pr, "JUDGE", verdict());
+  const carried = join(pr.pullRequest, "carried", `${testOnly}.json`);
+
+  const preview = await pr.hedge("gate", "--preview-judge");
+  expect(preview.output).toContain(`review: final read carried from ${reviewed.slice(0, 7)}: test-only delta`);
+  expect(existsSync(carried)).toBe(false);
+  await pr.hedge("gate");
+  expect(existsSync(carried)).toBe(true);
+});
+
 test("gate --preview-judge keeps its verdicts under the lowercased repository", async () => {
   const pr = await previewable();
   fakeModel(pr, "JUDGE", verdict());
