@@ -30,6 +30,7 @@ const statusControlCharacters = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\
 const loneSurrogates = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 const threadHosts = ["app.t3.codes"];
 const percentEscape = /%[0-9a-fA-F]{2}/;
+const anyPercent = /%([0-9a-fA-F]{2})/g;
 const barePercent = /%(?![0-9a-fA-F]{2})/g;
 const decodePasses = 5;
 
@@ -157,6 +158,22 @@ const visibleMarkdown = (text: string) =>
       .replace(slackLabeledLink, (_, label: string) => label.replaceAll("\t", "")),
   );
 
+function decodedUrlForms(url: string): string[] {
+  const full = percentDecoded(url, false);
+  if (full) return full;
+  const forms = [url];
+  for (let pass = 0; pass < decodePasses; pass += 1) {
+    const current = forms.at(-1)!;
+    const next = current.replace(anyPercent, (_, hex: string) => {
+      const byte = Number.parseInt(hex, 16);
+      return byte < 0x80 ? String.fromCharCode(byte) : "\ufffd";
+    });
+    if (next === current) break;
+    forms.push(next);
+  }
+  return forms;
+}
+
 function renderedVariants(text: string, base: string | undefined): string[] {
   const variants = new Set<string>([text, visibleMarkdown(text)]);
   if (base !== undefined) {
@@ -181,7 +198,13 @@ function renderedVariants(text: string, base: string | undefined): string[] {
     }
     const parsed = URL.parse(text.slice(at, end).replaceAll("&amp;", "&"));
     if (parsed) {
-      variants.add(parsed.href);
+      for (const form of decodedUrlForms(parsed.href)) {
+        variants.add(form);
+        if (form !== parsed.href) {
+          const normalized = URL.parse(form);
+          if (normalized) variants.add(normalized.href);
+        }
+      }
       if (isDnsHostname(parsed.hostname)) hosts.add(parsed.hostname);
     }
     scheme.lastIndex = end;

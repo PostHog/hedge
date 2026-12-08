@@ -532,9 +532,13 @@ describe("the reply socket on the hub", () => {
       `[${slackShaped.slice(0, 5)}](https://github.com/a)[${slackShaped.slice(5)}](https://github.com/b)`,
       `[${slackShaped.slice(0, 5)}\t${slackShaped.slice(5)}](https://custom.example/a)`,
       `<https://custom.example/a|${slackShaped.slice(0, 5)}\t${slackShaped.slice(5)}>`,
+      `[doc](https://github.com/%${slackShaped.charCodeAt(0).toString(16)}${slackShaped.slice(1)})`,
+      `[doc](https://github.com/%ff%${slackShaped.charCodeAt(0).toString(16)}${slackShaped.slice(1)})`,
+      `[doc](https://github.com/%25${slackShaped.charCodeAt(0).toString(16)}${slackShaped.slice(1)})`,
     ];
     const tokenCases = [
       `${rig.token.slice(0, 32)}[${rig.token.slice(32)}](https://github.com/a)`,
+      `[doc](https://github.com/%${rig.token.charCodeAt(0).toString(16)}${rig.token.slice(1)})`,
       `[${rig.token.slice(0, 32)}](https://custom.example/a)[${rig.token.slice(32)}](https://custom.example/b)`,
       `[${rig.token.slice(0, 32)}\t${rig.token.slice(32)}](https://custom.example/a)`,
     ];
