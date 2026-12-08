@@ -1171,6 +1171,15 @@ test("gate --preview-judge is unavailable when the judge cannot run here", async
   expect(judge.prompts()).toHaveLength(0);
 });
 
+test("gate --preview-judge is unavailable, not stale, when the head moves and the judge gives no verdict", async () => {
+  const pr = await previewable();
+  pr.env.HEDGE_PROOF_JUDGE = `cat >/dev/null; echo ${"b".repeat(40)} > "${join(pr.repository, "../github/head")}"; echo 'not json'`;
+  const preview = await pr.hedge("gate", "--preview-judge");
+  expect(preview.code).toBe(1);
+  expect(preview.output).toContain("head: the PR head moved to bbbbbbb while the judge ran; preview again");
+  expect(lastLine(preview.output)).toBe(`judge preview: unavailable. ${previewNote}`);
+});
+
 test("gate --preview-judge is stale when the PR's head moves while the judge runs", async () => {
   const pr = await previewable();
   pr.env.HEDGE_PROOF_JUDGE = `cat >/dev/null; echo ${"b".repeat(40)} > "${join(pr.repository, "../github/head")}"; echo '${verdict()}'`;
