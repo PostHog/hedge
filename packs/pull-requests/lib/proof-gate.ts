@@ -114,10 +114,12 @@ export async function previewJudge(head: ProofIdentity, context: JudgingContext)
   if (pushed.state !== "pushed") return refused(checked.lines, pushed.line.includes(unpushed) ? "the judge reads the PR's head on GitHub, so push this commit first" : "preview again once GitHub shows the PR's head");
   if (!Array.isArray(checked.decisions)) return refused(checked.lines, `the decision ledger cannot be read (${checked.decisions.unreachable}), so the judge cannot weigh accepted gaps`);
   const modes: Modes = (repository) => context.modes(repository).catch(() => ({ mode: "supervised", from: "the thread's mode could not be read" }));
-  const judged = await judgeHead(head, checked, { ...context, modes }, initial, previewDirectory(context.home, head), Infinity);
+  let judged: Judged;
+  try { judged = await judgeHead(head, checked, { ...context, modes }, initial, previewDirectory(context.home, head), Infinity); }
+  catch (error) { return refused(checked.lines, `${(error as Error).message.trim().split("\n")[0]}; preview again once that is fixed`); }
   const reread = pushedHeadOf(freshPull(head, context.run))();
   const moved = "error" in reread ? { line: `head: cannot read the PR head on GitHub again after the judge (${reread.error})` } : movedStatus(head, pushedHeadOf(initial)(), reread, "while the judge ran");
-  const state = moved ? "stale" : judged.judge.state === "unavailable" ? "unavailable" : judged.code === 0 ? "pass" : "fail";
+  const state = "error" in reread || judged.judge.state === "unavailable" ? "unavailable" : moved ? "stale" : judged.code === 0 ? "pass" : "fail";
   const movedLines = moved ? [`${moved.line.replace(/; run the gate again$/, "")}; preview again`] : [];
   return { code: state === "pass" ? 0 : 1, lines: [...checked.lines, ...judged.lines, ...movedLines, `judge preview: ${state}. ${previewNote}`] };
 }
