@@ -124,6 +124,15 @@ export class TestHub {
 export function testClock(start: number) {
   type Timer = { intervalMs: number; due: number; run: () => void };
   const timers: Timer[] = [];
+  type Change = "scheduled" | "cleared";
+  const watchers: { change: Change; intervalMs: number; wake: () => void }[] = [];
+  const notify = (change: Change, intervalMs: number) => {
+    for (const watcher of watchers.filter((one) => one.change === change && one.intervalMs === intervalMs)) {
+      watchers.splice(watchers.indexOf(watcher), 1);
+      watcher.wake();
+    }
+  };
+  const watch = (change: Change) => (intervalMs: number) => new Promise<void>((wake) => watchers.push({ change, intervalMs, wake }));
   let elapsed = start;
   let wallOffset = 0;
   const clock = {
@@ -138,8 +147,15 @@ export function testClock(start: number) {
     every(intervalMs: number, run: () => void) {
       const timer = { intervalMs, due: elapsed + intervalMs, run };
       timers.push(timer);
-      return () => void timers.splice(timers.indexOf(timer) >>> 0, 1);
+      notify("scheduled", intervalMs);
+      return () => {
+        if (!timers.includes(timer)) return;
+        timers.splice(timers.indexOf(timer), 1);
+        notify("cleared", intervalMs);
+      };
     },
+    scheduled: watch("scheduled"),
+    cleared: watch("cleared"),
     advance(ms: number) {
       const target = elapsed + ms;
       for (;;) {

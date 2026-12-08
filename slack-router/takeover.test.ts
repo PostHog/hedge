@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Window } from "happy-dom";
 import { reactionAdded } from "./fake-slack.ts";
+import { writeBudgetMs } from "./writes.ts";
 import { connectPairedHub, createHubKeys, pairThroughSlack, startTestRouter, TestHub, testSourceHeader, type TestRouter } from "./test-hub.ts";
 
 const folder = mkdtempSync(join(existsSync("/dev/shm") ? "/dev/shm" : tmpdir(), "slack-router-takeover-"));
@@ -25,7 +26,10 @@ const quiet = { mrkdwn: "false", unfurl_links: "false", unfurl_media: "false", l
 
 const pairedNotice = (label: string) =>
   `A hub named "${label}" just paired with your Slack account in the shared Hedge app. Hedge did not choose this name: whoever started the pairing did. If you did not pair it, remove your authorization of the shared Hedge app on your workspace's Manage apps page, then pair your own hub again.`;
-const copyNotice = "Two hubs keep taking turns on your Slack pairing with the shared Hedge app, so a copy of your hub's pairing may be in use somewhere else. If you did not make that copy, pair your hub again: the new pairing stops every copy of the old one.";
+const copyNotice =
+  "Two hubs keep taking turns on your Slack pairing with the shared Hedge app, so a copy of your hub's pairing may be in use somewhere else. A copy also holds a Slack token. If you did not make that copy, first remove your authorization of the shared Hedge app on your workspace's Manage apps page, then pair your trusted hub again: the new pairing stops every copy of the old one.";
+const copyMessage = { channel: person.user, text: copyNotice, ...quiet };
+const rateLimited = { ok: false, error: "ratelimited" };
 
 async function router(settings: Parameters<typeof startTestRouter>[0] = {}) {
   const one = await startTestRouter(settings);
@@ -47,17 +51,27 @@ const signIn = (one: TestRouter, state: string, who = person, headers: Record<st
 };
 
 const directMessages = (one: TestRouter) => one.slackApi.callsOf("chat.postMessage").map((call) => call.args);
-const copyNoticesTo = (one: TestRouter, who: { user: string }) => directMessages(one).filter((message) => message.channel === who.user && message.text === copyNotice);
 
-async function eventually(check: () => boolean) {
-  for (let turn = 0; turn < 2000 && !check(); turn += 1) await new Promise((wake) => setImmediate(wake));
-  return check();
+async function arrivedAfter(one: TestRouter, act: () => Promise<unknown>) {
+  const held = one.slackApi.holdBot("chat.postMessage");
+  await act();
+  await held.callArrived;
+  const answered = one.clock.cleared(writeBudgetMs);
+  held.release();
+  await answered;
+  await new Promise((settled) => setImmediate(settled));
 }
 
-async function afterNoticesSoFar(one: TestRouter) {
-  const seen = directMessages(one).filter((message) => message.channel === other.user).length;
-  await pairThroughSlack(one, other, "barrier");
-  expect(await eventually(() => directMessages(one).filter((message) => message.channel === other.user).length === seen + 1)).toBe(true);
+async function takingTurns(one: TestRouter) {
+  const keys = await createHubKeys();
+  const first = await connectPairedHub(one, { ...person, keys });
+  return async (turns: number) => {
+    for (let turn = 0; turn < turns; turn += 1) {
+      const copy = await TestHub.connect(one.router.url, keys);
+      expect(await copy.reconnect(first.credential)).toEqual({ type: "ready", claims: true, writes: true });
+      one.clock.advance(1_000);
+    }
+  };
 }
 
 async function connectThroughSlack(one: TestRouter, who: { team: string; user: string }) {
@@ -81,13 +95,22 @@ async function registerFrom(one: TestRouter, source: string) {
 describe("a new pairing", () => {
   test("sends the person a direct message that names the hub's label as a name Hedge did not choose, on a first pairing and on one that takes over", async () => {
     const one = await router();
-    await pairThroughSlack(one, person, "work laptop");
-    await pairThroughSlack(one, person, "your-laptop (IT re-pair) <@U0000000666> & *bold* <https://evil.example|here>");
-    expect(await eventually(() => directMessages(one).length === 2)).toBe(true);
+    await arrivedAfter(one, () => pairThroughSlack(one, person, "work laptop"));
+    await arrivedAfter(one, () => pairThroughSlack(one, person, "your-laptop (IT re-pair) <@U0000000666> & *bold* <https://evil.example|here>"));
     expect(directMessages(one)).toEqual([
       { channel: person.user, text: pairedNotice("work laptop"), ...quiet },
       { channel: person.user, text: pairedNotice("your-laptop (IT re-pair) &lt;@U0000000666&gt; &amp; *bold* &lt;https://evil.example|here&gt;"), ...quiet },
     ]);
+  });
+
+  test("that Slack refuses with 429 goes again once, after Slack's Retry-After held to at most 60 seconds", async () => {
+    const one = await router();
+    one.slackApi.answerBot("chat.postMessage", rateLimited, 429, { "retry-after": "120" });
+    const retry = one.clock.scheduled(60_000);
+    await arrivedAfter(one, () => pairThroughSlack(one, person, "laptop"));
+    await retry;
+    await arrivedAfter(one, async () => one.clock.advance(60_000));
+    expect(directMessages(one)).toEqual([0, 1].map(() => ({ channel: person.user, text: pairedNotice("laptop"), ...quiet })));
   });
 
   test("shows the label on the sign-in page in quotes, as a name Hedge did not choose", async () => {
@@ -103,7 +126,7 @@ describe("a new pairing", () => {
 
   test("shows a label's quotes, control characters, and bidi and zero-width format characters as ? in the direct message and on the sign-in page", async () => {
     const one = await router();
-    const label = 'a"b\nc‮d​e f\u0007g';
+    const label = 'a"b\nc\u202Ed\u200Be\u2028f\u0007g';
     const shownLabel = "a?b?c?d?e?f?g";
     const sent = one.slackApi.holdBot("chat.postMessage");
     const hub = await TestHub.connect(one.router.url);
@@ -127,29 +150,50 @@ describe("a new pairing", () => {
 describe("a copy of a pairing", () => {
   test("that keeps taking the route from the hub gets the person one direct message a day, again after the day, and a single reconnect gets none", async () => {
     const one = await router();
-    const keys = await createHubKeys();
-    const first = await connectPairedHub(one, { ...person, keys });
-    const takeTurns = async (turns: number) => {
-      for (let turn = 0; turn < turns; turn += 1) {
-        const copy = await TestHub.connect(one.router.url, keys);
-        expect(await copy.reconnect(first.credential)).toEqual({ type: "ready", claims: true, writes: true });
-        one.clock.advance(1_000);
-      }
-    };
+    const takeTurns = await takingTurns(one);
     await takeTurns(1);
-    await afterNoticesSoFar(one);
-    expect(copyNoticesTo(one, person)).toEqual([]);
     one.clock.advance(10 * minute);
-    await takeTurns(3);
-    expect(await eventually(() => copyNoticesTo(one, person).length === 1)).toBe(true);
-    expect(copyNoticesTo(one, person)).toEqual([{ channel: person.user, text: copyNotice, ...quiet }]);
+    await arrivedAfter(one, () => takeTurns(3));
+    expect(directMessages(one)).toEqual([copyMessage]);
     one.clock.advance(60 * minute);
     await takeTurns(3);
-    await afterNoticesSoFar(one);
-    expect(copyNoticesTo(one, person)).toHaveLength(1);
     one.clock.advance(24 * 60 * minute);
+    await arrivedAfter(one, () => takeTurns(3));
+    expect(directMessages(one)).toEqual([copyMessage, copyMessage]);
+  });
+
+  test("whose warning Slack refuses with 429 twice starts no daily quiet, so the next replacement warns again", async () => {
+    const one = await router();
+    const takeTurns = await takingTurns(one);
+    for (let answer = 0; answer < 2; answer += 1) one.slackApi.answerBot("chat.postMessage", rateLimited, 429, { "retry-after": "1" });
+    const retry = one.clock.scheduled(1_000);
+    await arrivedAfter(one, () => takeTurns(3));
+    await retry;
+    await arrivedAfter(one, async () => one.clock.advance(1_000));
+    await arrivedAfter(one, () => takeTurns(1));
+    expect(directMessages(one)).toEqual([copyMessage, copyMessage, copyMessage]);
+  });
+
+  test("keeps counting replacements during the quiet day, so the first replacement after it warns when two came just before", async () => {
+    const one = await router();
+    const takeTurns = await takingTurns(one);
+    await arrivedAfter(one, () => takeTurns(3));
+    one.clock.advance(24 * 60 * minute - 5_000);
+    await takeTurns(2);
+    one.clock.advance(5_000);
+    await arrivedAfter(one, () => takeTurns(1));
+    expect(directMessages(one)).toEqual([copyMessage, copyMessage]);
+  });
+
+  test("whose warning may have reached Slack starts the daily quiet", async () => {
+    const one = await router();
+    const takeTurns = await takingTurns(one);
+    one.slackApi.answerBot("chat.postMessage", { ok: false, error: "fatal_error" }, 500);
+    await arrivedAfter(one, () => takeTurns(3));
     await takeTurns(3);
-    expect(await eventually(() => copyNoticesTo(one, person).length === 2)).toBe(true);
+    one.clock.advance(24 * 60 * minute);
+    await arrivedAfter(one, () => takeTurns(3));
+    expect(directMessages(one)).toEqual([copyMessage, copyMessage]);
   });
 });
 
