@@ -26,8 +26,10 @@ export type CommitReader = {
   isAncestor(ancestor: string, commit: string): boolean;
 };
 
-const pythonImporter = (file: string) => /\.py[ix]?$/.test(file) || !file.split("/").at(-1)!.includes(".");
-const canImport = (test: string, file: string) => test.endsWith(".py") ? pythonImporter(file) : !file.endsWith(".md");
+const extensionless = (file: string) => !file.split("/").at(-1)!.includes(".");
+const pythonImporter = (file: string) => /\.py[ix]?$/.test(file) || extensionless(file);
+const moduleImporter = (file: string) => /\.(?:[cm]?[jt]sx?|vue|svelte|astro|mdx|html?)$/.test(file) || extensionless(file);
+const canImport = (test: string, file: string) => test.endsWith(".py") ? pythonImporter(file) : moduleImporter(file);
 const importName = (path: string) => /_test\.go$/.test(path) ? undefined : path.endsWith(".snap") ? path.split("/").at(-1)! : path.split("/").at(-1)!.replace(/\.[cm]?[jt]sx?$|\.py$/, "");
 
 function importedByCode(reader: CommitReader, commit: string, path: string) {

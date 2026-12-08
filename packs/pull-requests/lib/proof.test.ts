@@ -116,6 +116,24 @@ test("a test carries when code names it only inside a longer word, in another la
   expect(await gateAfterTyping("#!/usr/bin/env python3\nfrom api.test.test_hog_function import test_create\n", "bin/worker")).toContain("review: HEAD not reviewed, last review covered <reviewed>");
 });
 
+test("a JS test carries when only a data file names it, and not when a module or a script imports it", async () => {
+  const gateAfterNaming = async (path: string, text: string) => {
+    const pr = await checkout();
+    await pr.commit("feature.ts", "export const greet = (name: string) => `hi ${name}`;\n");
+    await pr.commit("feature.test.ts", "expect(greet(\"a\")).toBe(\"hi a\");\n");
+    mkdirSync(join(pr.repository, dirname(path)), { recursive: true });
+    await pr.commit(path, text);
+    const reviewed = await reviewHead(pr);
+    await pr.hedge("require", "--none", "--reason", "fixture");
+    await pr.commit("feature.test.ts", "expect(greet(\"b\")).toBe(\"hi b\");\n");
+    return (await pr.hedge("gate")).output.replace(reviewed.slice(0, 7), "<reviewed>");
+  };
+
+  expect(await gateAfterNaming(".github/scripts/fixtures/timings.xml", "<testsuite><testcase classname=\"feature.test.ts\" time=\"0.2\"/></testsuite>\n")).toContain("review: final read carried from <reviewed>: test-only delta");
+  expect(await gateAfterNaming("src/app.tsx", "import \"../feature.test.ts\";\n")).toContain("review: HEAD not reviewed, last review covered <reviewed>");
+  expect(await gateAfterNaming("bin/check", "#!/usr/bin/env bun\nimport \"../feature.test.ts\";\n")).toContain("review: HEAD not reviewed, last review covered <reviewed>");
+});
+
 test("a comment, a test folder, a code change beside a test, a test that code imports, a strange name, a mode change, a symlink, or a hidden submodule needs a new review", async () => {
   const pr = await checkout();
   await pr.commit("feature.ts", "export const limit = 3;\n");
