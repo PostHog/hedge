@@ -479,7 +479,7 @@ describe("the site build", () => {
     expect(held.length).toBeGreaterThan(15);
   });
 
-  const videoPacks = ["hub", "pull-requests", "orchestration", "memory"];
+  const videoPacks = ["hub", "pull-requests", "orchestration", "memory", "slack"];
   const attributesOf = (tag: string): Record<string, string | true | undefined> => Object.fromEntries([...tag.matchAll(/\s([a-z-]+)(?:=(?:"([^"]*)"|'([^']*)'))?/g)].map((match) => [match[1]!, (match[2] ?? match[3]) === undefined || (match[2] ?? match[3]) === "" || (match[2] ?? match[3]) === match[1] ? true : match[2] ?? match[3]]));
   const describedBy = (html: string, tag: string) => String(attributesOf(tag)["aria-describedby"] ?? "").split(" ").map((id) => visibleText(html.match(new RegExp(`<(\\w+)[^>]* id="${id}"[^>]*>([\\s\\S]*?)</\\1>`))?.[2] ?? "").trim());
 
@@ -495,6 +495,7 @@ describe("the site build", () => {
       ["pull-requests", "Watch · 29 s"],
       ["orchestration", "Watch · 30 s"],
       ["memory", "Watch · 29 s"],
+      ["slack", "Watch · 20 s"],
       ["hub", "Watch · 29 s"],
     ]);
     expect(html.match(/<dialog\b/g)).toHaveLength(1);
@@ -542,6 +543,35 @@ describe("the site build", () => {
       expect(shipped.toSorted()).toEqual(expected);
       for (const path of shipped) expect([path, Buffer.from(site[path]!).equals(readFileSync(join(videoDir, posix.basename(path))))]).toEqual([path, true]);
     }
+  });
+
+  test("a build ships the downloadable :hedge: Slack emoji PNG unchanged and links it as a step on both Slack pages", async () => {
+    const source = readFileSync(join(root, "page/emoji/hedge.png"));
+    const header = new DataView(source.buffer, source.byteOffset, source.byteLength);
+    expect([source.subarray(0, 8).toString("hex"), header.getUint32(16), header.getUint32(20), source[25]]).toEqual(["89504e470d0a1a0a", 128, 128, 6]);
+    const team = await buildSite({ ...withLessons(), audience: "posthog", team: [teamPack()] });
+    for (const site of [files, team]) {
+      const shipped = Object.keys(site).filter((path) => path.startsWith("assets/emoji/"));
+      expect(shipped).toEqual(["assets/emoji/hedge.png"]);
+      expect(Buffer.from(site["assets/emoji/hedge.png"]!).equals(source)).toBe(true);
+    }
+    for (const [route, expectedSrc] of [
+      ["slack/index.html", "../assets/emoji/hedge.png"],
+      ["packs/slack/index.html", "../../assets/emoji/hedge.png"],
+    ] as const) {
+      const document = rendered(route).document;
+      const section = document.getElementById("emoji")!;
+      expect([route, section.tagName, readText(section.querySelector("h2")!)]).toEqual([route, "SECTION", "Add the :hedge: emoji to Slack"]);
+      const preview = section.querySelector("img.emoji-preview")!;
+      expect([route, preview.getAttribute("src"), preview.getAttribute("alt")]).toEqual([route, expectedSrc, "Hedge Slack emoji"]);
+      const download = section.querySelector("a[download]")!;
+      expect([route, download.getAttribute("href"), download.getAttribute("download"), readText(download), download.hasAttribute("data-event")]).toEqual([route, expectedSrc, "hedge.png", "Download hedge.png", false]);
+      const steps = [...section.querySelectorAll("ol li")].map(readText);
+      expect(steps).toHaveLength(4);
+      expect(steps[2]).toContain("name it hedge");
+      expect(steps[3]).toContain("hedge set slack.emoji=hedge");
+    }
+    expect(rendered("packs/hub/index.html").document.getElementById("emoji")).toBeNull();
   });
 
   test("a pack's page shows how the pack works in three to five short steps", () => {

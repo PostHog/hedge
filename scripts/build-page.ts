@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { artFiles, packGroups, videoFiles } from "../page/cast.ts";
+import { artFiles, emojiFiles, packGroups, videoFiles } from "../page/cast.ts";
 import { captions, isBuilt, type BuiltLesson } from "../page/lessons.ts";
 import type { PageData, PagePack, PageSetting, SettingNeed } from "../page/model.ts";
 import { knownNames, lessonProblems, loadLessons, loadVoice } from "./lessons.ts";
@@ -15,6 +15,7 @@ import { catalogAliases, choosablePacks, defaultPreset, filledBySetup, packTitle
 
 const engineRoot = join(import.meta.dir, "..");
 const artDir = join(engineRoot, "page/art");
+const emojiDir = join(engineRoot, "page/emoji");
 const videoDir = join(engineRoot, "page/video");
 
 export const needPacks: Partial<Record<Need, string>> = { hub: "hub", coder: "coder", "posthog-org": "posthog" };
@@ -153,10 +154,12 @@ export async function buildSite(options: SiteOptions): Promise<SiteFiles> {
   const routes = site(data, sizes, { script, styles }, lessons);
   const used = (folder: string, file: string) => routes.some((route) => route.html.includes(`assets/${folder}/${file}"`));
   const shown = art.filter(([file]) => used("art", file));
+  const emoji = await Promise.all(emojiFiles().filter((file) => used("emoji", file)).map(async (file) => [file, await Bun.file(join(emojiDir, file)).bytes()] as const));
   const videos = await Promise.all(videoFiles().filter((file) => used("video", file)).map(async (file) => [file, await Bun.file(join(videoDir, file)).bytes()] as const));
   return {
     ...Object.fromEntries(routes.map((route) => [route.path, route.html])),
     ...Object.fromEntries(shown.map(([file, bytes]) => [`assets/art/${file}`, bytes])),
+    ...Object.fromEntries(emoji.map(([file, bytes]) => [`assets/emoji/${file}`, bytes])),
     ...Object.fromEntries(videos.map(([file, bytes]) => [`assets/video/${file}`, bytes])),
     ...(options.lessonMedia ? await lessonFiles(lessons, options.lessonMedia) : {}),
   };

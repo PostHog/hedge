@@ -12,7 +12,7 @@ its context to the open threads that need it.
 The trigger runs on the hub, so it runs while the Mac sleeps, and the
 pairing step below runs on the hub. When a Mac is alone in its profile with
 no hub, the trigger runs on that Mac while it is awake; run steps 3 and 4
-directly on that Mac instead of over SSH.
+(and step 5, if used) directly on that Mac instead of over SSH.
 
 1. The workflow starts on with the pack. To leave it off, add
    `--workflows slack-thread=off` to the setup command.
@@ -34,6 +34,15 @@ directly on that Mac instead of over SSH.
    Without a secret card, run `hedge slack-trigger pair` in a Terminal
    window instead (over `ssh -t coder.<hub>` when you have a hub, or directly
    on a lone Mac). It gives the link and asks for the pairing code itself.
+
+5. Optional: to use `:hedge:` as the trigger emoji, check whether the workspace
+   already has it. If not, one person downloads
+   [`hedge.png`](https://posthog.github.io/hedge/assets/emoji/hedge.png)
+   (128 x 128 PNG, upload steps on
+   [Hedge in Slack](https://posthog.github.io/hedge/slack/#emoji)) and adds it
+   once in Slack custom emoji with the name `hedge`. Then run
+   `hedge set slack.emoji=hedge` on the hub (or directly on the Mac when there
+   is no hub), unless the profile already sets it through a team pack.
 
 [Start a thread from Slack](https://github.com/PostHog/hedge/blob/main/docs/slack.md)
 explains the rest.

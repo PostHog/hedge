@@ -30,6 +30,17 @@ custom emoji that your workspace must have. To use another emoji, such as
 hedge set slack.emoji=eye
 ```
 
+To use the Hedge icon as `:hedge:`, one person adds it once for the whole Slack
+workspace. Slack does not let a standard app upload custom emoji on its own.
+Download [`hedge.png`](https://posthog.github.io/hedge/assets/emoji/hedge.png)
+(128 x 128 PNG with transparent corners), follow the upload steps on
+[Hedge in Slack](https://posthog.github.io/hedge/slack/#emoji) to name it
+`hedge`, and run:
+
+```sh
+hedge set slack.emoji=hedge
+```
+
 Give the emoji's name, with or without the colons: `eye` and `:eye:` are the
 same. Names such as `+1` and `thumbsup` work. A reaction with a skin tone, such
 as `:thumbsup::skin-tone-2:`, counts as `thumbsup`. A value with a space or a
