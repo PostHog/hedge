@@ -80,9 +80,11 @@ export function testOnlyRange(reader: CommitReader, from: string, to: string) {
   return Boolean(changes?.length) && changes!.every(quietChange) && !changes!.some((change) => importedByCode(reader, to, change.path));
 }
 
-export type CarryBreak = { commit: string; subject: string; why: string };
+export type CarryBreak = { commit: string; why: string };
 export type BaseMerges = { clean: (commit: string) => string | undefined; resolved: (commit: string) => string | undefined };
 export const conflictMergeReason = "a merge of the base with a conflict resolution";
+export const otherMergeReason = "a merge of another branch, or a merge of the base that changes files";
+const walkLimit = 500;
 
 const short = (commit: string) => commit.slice(0, 12);
 const listed = (paths: string[]) => paths.length > 3 ? `${paths.slice(0, 3).join(", ")} and ${paths.length - 3} more` : paths.join(", ");
@@ -105,22 +107,23 @@ function whyNotQuiet(reader: CommitReader, commit: string, parent: string) {
 }
 
 function mergeBreak(merges: BaseMerges, commit: string) {
-  return merges.resolved(commit) ? conflictMergeReason : "a merge of another branch, or a merge of the base that changes files";
+  return merges.resolved(commit) ? conflictMergeReason : otherMergeReason;
 }
 
 function firstReviewed(reader: CommitReader, start: string, reviewed: Set<string>) {
   let commit: string | undefined = start;
-  while (commit && !reviewed.has(commit)) commit = reader.parents(commit)?.[0];
+  for (let steps = 0; commit && !reviewed.has(commit); steps++) commit = steps < walkLimit ? reader.parents(commit)?.[0] : undefined;
   return commit;
 }
 
-export function carryBreaks(reader: CommitReader, start: string, reviewed: Set<string>, merges: BaseMerges) {
+export function carryBreaks(reader: CommitReader, start: string, reviewed: Set<string>, merges: BaseMerges, restored: (commit: string) => boolean) {
   const from = firstReviewed(reader, start, reviewed);
   const breaks: CarryBreak[] = [];
+  if (!from) return { from, breaks };
   const cancelled = new Map<string, string>();
-  const broken = (commit: string, why: string) => breaks.push({ commit, subject: reader.message(commit)?.split("\n")[0] ?? "", why });
+  const broken = (commit: string, why: string) => breaks.push({ commit, why });
   let commit: string | undefined = start;
-  while (commit && commit !== from) {
+  while (commit && commit !== from && !(cancelled.size === 0 && restored(commit))) {
     const undone = cancelled.get(commit);
     if (undone) { cancelled.delete(commit); commit = undone; continue; }
     const parents: string[] = reader.parents(commit) ?? [];

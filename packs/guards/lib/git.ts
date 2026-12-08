@@ -627,6 +627,11 @@ function updatedBranches(push: Push, repo: Repo, remote: string | undefined): La
     .flatMap((spec) => spec === ":" ? matching() : tagDestinations(spec, repo, remoteBranch) ?? (updatesOnlyOtherRefs(spec, repo) ? remoteBranch(spec.slice(spec.indexOf(":") + 1)).map((branch) => ({ branch, source: spec.split(":")[0]! })) : targets({ ...push, refspecs: [spec] }, repo, remote).map(landingOf)));
 }
 
+const refMovers = new Set(["am", "checkout", "cherry-pick", "commit", "merge", "pull", "rebase", "reset", "revert", "switch", "update-ref"]);
+
+export const movesRefs = (command: string, cwd: string) => withDirectories(commandsIn(command), cwd)
+  .some(([call, directory]) => call.name === "git" && refMovers.has(gitCall(call.args, directory, call.env).sub ?? ""));
+
 export function pushesIn(command: string, cwd: string): Pushed[] {
   const pushes: Pushed[] = [];
   for (const [call, directory] of withDirectories(commandsIn(command), cwd)) {

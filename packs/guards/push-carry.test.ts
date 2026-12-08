@@ -1,10 +1,10 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isolateGit } from "../../src/testing/git.ts";
 import { spawnAsync } from "../../src/testing/spawn.ts";
-import { checkout, cleanFixtures, graded, reviewHead, type Checkout } from "../pull-requests/lib/proof-testing.ts";
+import { checkout, cleanFixtures, graded, type Checkout } from "../pull-requests/lib/proof-testing.ts";
 import { guardCall } from "./hooks/guards.ts";
 
 isolateGit();
@@ -26,9 +26,10 @@ async function finishWith(pr: Checkout, round: string, findings: string) {
   expect((await pr.hedge("review-finish", "--round", round, "--reviewer", "gpt-6.1-sol", "findings.md")).code).toBe(0);
 }
 
-async function spentBudget() {
+async function spentBudget(base = "main") {
   const pr = await checkout();
-  pr.pullRequestState({ body: graded("non-critical", "low") });
+  pr.pullRequestState({ body: graded("non-critical", "low"), base });
+  await pr.git("update-ref", `refs/remotes/origin/${base}`, await pr.git("rev-parse", "main"));
   await pr.commit("limits.test.ts", "export const most = 3;\n");
   await pr.commit("app.ts", "import { most } from \"./limits.test.ts\";\nexport const app = most;\n");
   await pr.commit("feature.txt", "greet\n");
@@ -46,14 +47,25 @@ async function spentBudget() {
   return { pr, read };
 }
 
-const subjectOf = async (pr: Checkout, commit: string) => `${commit.slice(0, 12)} "${await pr.git("log", "-1", "--format=%s", commit)}"`;
+const short = (commit: string) => commit.slice(0, 12);
+const inShell = async (pr: Checkout, script: string) => expect((await spawnAsync(["sh", "-c", script], { cwd: pr.repository, env: pr.env })).exitCode).toBe(0);
+const conflictMerge = "git checkout -q main && echo 'greet base' > feature.txt && git add feature.txt && git commit -qm 'Base greeting' && git update-ref refs/remotes/origin/main HEAD && git checkout -q feature && ! git merge -q main && echo 'greet every member' > feature.txt && git add feature.txt && git commit -q --no-edit";
 
 describe("a push to a pull request past its review budget", () => {
   let pr: Checkout;
   let read: string;
-  beforeAll(async () => { ({ pr, read } = await spentBudget()); });
+  let base: string;
+  beforeAll(async () => {
+    ({ pr, read } = await spentBudget());
+    base = await pr.git("rev-parse", "main");
+  });
 
-  const fresh = () => pr.git("reset", "-q", "--hard", read);
+  const fresh = async () => {
+    await pr.git("checkout", "-qf", "feature");
+    await pr.git("reset", "-q", "--hard", read);
+    await pr.git("branch", "-f", "main", base);
+    await pr.git("update-ref", "refs/remotes/origin/main", base);
+  };
 
   test("passes when it only adds test commits, which carry the last read", async () => {
     await fresh();
@@ -67,27 +79,86 @@ describe("a push to a pull request past its review budget", () => {
     const code = await pr.commit("feature.txt", "greet each member\n");
     const denied = await refusal(pr, "git push origin feature");
     expect(denied).toStartWith(`Hedge blocked this push: example/product#42 has spent its review budget of 3 reads at review level low, and pushing ${code.slice(0, 12)} to feature does not carry the last read of ${read.slice(0, 12)}, so hedge proof gate will hold the PR with "HEAD not reviewed".`);
-    expect(denied).toContain(`The commits that break the carry:\n- ${await subjectOf(pr, code)}: a change to a non-test file: feature.txt\nDrop each such commit, or revert it exactly with git revert <sha>`);
+    expect(denied).toContain(`The commits that break the carry:\n- ${short(code)}: a change to a non-test file: feature.txt\nDrop each such commit, or revert one that is not a merge exactly with git revert <sha>`);
     expect(denied).toContain("HEDGE_PUSH_UNREAD='<why>' git push <remote> <branch>");
+    expect(denied).not.toContain("Change feature.txt");
   });
 
-  test("passes once the push names its reason in HEDGE_PUSH_UNREAD, and not with an empty one", async () => {
+  test("passes once the push names its reason in HEDGE_PUSH_UNREAD, and not with an empty one or one the shell fills in", async () => {
     await fresh();
     await pr.commit("feature.txt", "greet each member\n");
     expect(await refusal(pr, "HEDGE_PUSH_UNREAD='The judge asked for this fix.' git push origin feature")).toBeUndefined();
     expect(await refusal(pr, "HEDGE_PUSH_UNREAD= git push origin feature")).toContain("Hedge blocked this push");
+    expect(await refusal(pr, "HEDGE_PUSH_UNREAD=\"$reason\" git push origin feature")).toContain("Hedge blocked this push");
+  });
+
+  test("is refused when the same command also moves the branch, since the commit it pushes does not exist yet", async () => {
+    await fresh();
+    writeFileSync(join(pr.repository, "feature.txt"), "greet each member\n");
+    expect(await refusal(pr, "git commit -qam 'Greet each member' && git push origin feature")).toContain("this command also runs a Git command that moves a branch, so Hedge cannot check that the pushed commit carries the last read. Run the push in a command of its own.");
+    await pr.git("checkout", "-q", "--", "feature.txt");
+  });
+
+  test("checks against a base remote that has the base branch, when another remote of the repository lacks it", async () => {
+    await fresh();
+    await pr.git("remote", "add", "mirror", await pr.git("remote", "get-url", "origin"));
+    const code = await pr.commit("feature.txt", "greet each member\n");
+    const denied = await refusal(pr, "git push origin feature");
+    await pr.git("remote", "remove", "mirror");
+    expect(denied).toContain(`- ${short(code)}: a change to a non-test file: feature.txt`);
+  });
+
+  test("lets the push go when Git fails while it checks", async () => {
+    await fresh();
+    await pr.commit("feature.test.ts", "test(\"greets\", () => {});\n");
+    await pr.git("config", "grep.patternType", "unknown");
+    const answer = await refusal(pr, "git push origin feature");
+    await pr.git("config", "--unset", "grep.patternType");
+    expect(answer).toBeUndefined();
+  });
+
+  test("runs no merge driver the repository configures, and lets the push go unchecked", async () => {
+    await fresh();
+    const marker = join(pr.repository, "..", "driver-ran");
+    await inShell(pr, conflictMerge);
+    await pr.git("config", "merge.custom.driver", `touch ${marker}; false`);
+    writeFileSync(join(pr.repository, ".git", "info", "attributes"), "feature.txt merge=custom\n");
+    const answer = await refusal(pr, "git push origin feature");
+    await pr.git("config", "--unset", "merge.custom.driver");
+    rmSync(join(pr.repository, ".git", "info", "attributes"));
+    expect([answer, existsSync(marker)]).toEqual([undefined, false]);
+  });
+
+  test("lets a push go when the read is only on a merged side branch, without walking the base history", async () => {
+    await fresh();
+    await pr.git("checkout", "-q", "main");
+    await pr.commit("base.txt", "base\n");
+    await pr.git("merge", "-q", "--no-ff", "--no-edit", "feature");
+    const merged = await pr.git("rev-parse", "HEAD");
+    await pr.git("checkout", "-q", "feature");
+    expect(await refusal(pr, `git push origin ${merged}:refs/heads/feature`)).toBeUndefined();
+  });
+
+  test("names only the commits above a tree the read already covered", async () => {
+    await fresh();
+    const changed = await pr.commit("feature.txt", "greet each member\n");
+    await pr.commit("feature.txt", "greet every member\n");
+    const docs = await pr.commit("README.md", "Greets each member.\n");
+    const denied = await refusal(pr, "git push origin feature");
+    expect(denied).toContain(`The commits that break the carry:\n- ${short(docs)}: a change to a non-test file: README.md\nDrop`);
+    expect(denied).not.toContain(short(changed));
   });
 
   test("is refused for a docs hunk, which is no test either", async () => {
     await fresh();
     const docs = await pr.commit("README.md", "Greets each member.\n");
-    expect(await refusal(pr, "git push origin HEAD:feature")).toContain(`- ${await subjectOf(pr, docs)}: a change to a non-test file: README.md`);
+    expect(await refusal(pr, "git push origin HEAD:feature")).toContain(`- ${short(docs)}: a change to a non-test file: README.md`);
   });
 
   test("is refused when a test it changes is imported by code, and names the importer", async () => {
     await fresh();
     const test = await pr.commit("limits.test.ts", "export const most = 4;\n");
-    expect(await refusal(pr, "git push origin feature")).toContain(`- ${await subjectOf(pr, test)}: a change to a test that code imports: limits.test.ts, imported by app.ts`);
+    expect(await refusal(pr, "git push origin feature")).toContain(`- ${short(test)}: a change to a test that code imports: limits.test.ts, imported by app.ts`);
   });
 
   test("passes an exact revert of a commit since the read, and refuses one that is not exact", async () => {
@@ -100,7 +171,7 @@ describe("a push to a pull request past its review budget", () => {
     writeFileSync(join(pr.repository, "feature.txt"), "greet all members\n");
     await pr.git("commit", "-q", "-am", `Revert "Change feature.txt"\n\nThis reverts commit ${await pr.git("rev-parse", "HEAD")}.`);
     const loose = await pr.git("rev-parse", "HEAD");
-    expect(await refusal(pr, "git push origin feature")).toContain(`- ${await subjectOf(pr, loose)}: a revert of ${(await pr.git("rev-parse", "HEAD~1")).slice(0, 12)} that is not exact: it does not undo that commit file for file`);
+    expect(await refusal(pr, "git push origin feature")).toContain(`- ${short(loose)}: a revert of ${(await pr.git("rev-parse", "HEAD~1")).slice(0, 12)} that is not exact: it does not undo that commit file for file`);
   });
 
   test("passes a clean merge of the base, and refuses one that resolves a conflict, with the read that carries it", async () => {
@@ -109,19 +180,35 @@ describe("a push to a pull request past its review budget", () => {
     await pr.git("merge", "-q", "--no-edit", "origin/main");
     expect(await refusal(pr, "git push origin feature")).toBeUndefined();
     await fresh();
-    const merged = await spawnAsync(["sh", "-c", "git checkout -q main && echo 'greet base' > feature.txt && git add feature.txt && git commit -qm 'Base greeting' && git update-ref refs/remotes/origin/main HEAD && git checkout -q feature && ! git merge -q main && echo 'greet every member' > feature.txt && git add feature.txt && git commit -q --no-edit"], { cwd: pr.repository, env: pr.env });
-    expect(merged.exitCode).toBe(0);
+    await inShell(pr, conflictMerge);
+    const merge = await pr.git("rev-parse", "HEAD");
     const denied = await refusal(pr, "git push origin feature");
-    expect(denied).toContain(`- ${await subjectOf(pr, await pr.git("rev-parse", "HEAD"))}: a merge of the base with a conflict resolution`);
-    expect(denied).toContain("hedge proof review --repo example/product --pr 42 --scope final --base <the last reviewed commit>");
+    expect(denied).toContain(`- ${short(merge)}: a merge of the base with a conflict resolution`);
+    expect(denied).toContain("hedge proof review --repo example/product --pr 42 --scope final --base <the last reviewed commit>, which counts against no cap");
+    const code = await pr.commit("feature.txt", "greet each member\n");
+    const both = await refusal(pr, "git push origin feature");
+    expect(both).toContain(`- ${short(code)}: a change to a non-test file: feature.txt\n- ${short(merge)}: a merge of the base with a conflict resolution`);
+    expect(both).not.toContain("counts against no cap");
   });
 });
 
-test("a push to a pull request within its review budget passes, whatever it changes", async () => {
+test("a push past the budget passes a clean merge of the base when the PR's base moved since its last read", async () => {
+  const { pr } = await spentBudget("release");
+  await pr.advanceBase("shared.txt", "base\n");
+  await pr.git("merge", "-q", "--no-edit", "origin/main");
+  expect(await refusal(pr, "git push origin feature")).toBeUndefined();
+});
+
+test("a push to a pull request within its review budget passes, whatever it changes and whatever else the command runs", async () => {
   const pr = await checkout();
   pr.pullRequestState({ body: graded("non-critical", "medium") });
   await pr.commit("feature.txt", "greet\n");
-  await reviewHead(pr);
+  await pr.hedge("require", "--none", "--reason", "fixture");
+  pr.env.HEDGE_PROOF_REVIEWER = `cat >/dev/null; printf '%s' 'FINDINGS:\n(none)\nCOVERED: feature.txt\n'`;
+  await pr.hedge("review");
+  expect((await pr.hedge("review", "--wait")).code).toBe(0);
   await pr.commit("feature.txt", "greet the member\n");
   expect(await refusal(pr, "git push origin feature")).toBeUndefined();
+  writeFileSync(join(pr.repository, "feature.txt"), "greet each member\n");
+  expect(await refusal(pr, "git commit -qam 'Greet each member' && git push origin feature")).toBeUndefined();
 });

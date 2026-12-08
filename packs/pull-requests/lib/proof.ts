@@ -1114,7 +1114,7 @@ export type CleanBaseMerge = (commit: string) => string | undefined;
 export type QuietCommit = (commit: string) => QuietStep | undefined;
 type Carried = { commit: string; from: string; merges: string[]; quiet?: string[]; reason?: string; recordedAt: string };
 const carriedPath = (home: string, identity: ProofIdentity, commit: string) => join(pullRequestDirectory(home, identity), "carried", `${commit}.json`);
-const carryLimits = { merges: 20, quiet: 30 };
+export const carryLimits = { merges: 20, quiet: 30 };
 const unlimited = { merges: Infinity, quiet: Infinity };
 
 function reviewedThroughMerges(start: string, reviewed: Set<string>, cleanBaseMerge: CleanBaseMerge) {
