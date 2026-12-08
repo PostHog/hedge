@@ -127,6 +127,16 @@ describe("a signed request sent again", () => {
     expect((await postTo(one, "/slack/interactions", click)).status).toBe(401);
   });
 
+  test("never refuses a fresh click after the router's wall clock jumped ahead and came back", async () => {
+    const { one, database } = await setup();
+    expect((await postTo(one, "/slack/interactions", signedNow(one, formOf(homeClick(team, person.user, "on", "1700000300.000001"))))).status).toBe(200);
+    one.clock.advance(6 * 60_000);
+    one.clock.time -= 6 * 60_000;
+    one.clock.advance(1_000);
+    expect((await postTo(one, "/slack/interactions", signedNow(one, formOf(homeClick(team, person.user, "off", "1700000301.000001"))))).status).toBe(200);
+    expect(await visibleRepliesOf(database)).toEqual([{ visible_replies: 0 }]);
+  });
+
   test("to the interactions endpoint within 5 minutes gets 401, so a captured Stop channel posts click cannot stop a later Allow", async () => {
     const { one, hub, database } = await setup();
     await database`UPDATE user_settings SET visible_replies = 1`;
