@@ -213,7 +213,8 @@ export async function capture(input: CaptureInput, deps: CaptureDeps): Promise<C
     const secrets = secretKinds(text);
     if (secrets.length) throw new Error(`${path} holds a secret (${secrets.join(", ")}); nothing was saved`);
     const commit = async () => {
-      const statuses = () => [today, dayAfter(today)].map((day) => new Map(readLibrary(worktree, undefined, day).map((one) => [one.path, one.status])));
+      const days = [...new Set([today, dayAfter(today), doc.date, ...readLibrary(worktree, undefined, today).map((one) => one.date)])].filter((day): day is string => !!day && day >= today);
+      const statuses = () => days.map((day) => new Map(readLibrary(worktree, undefined, day).map((one) => [one.path, one.status])));
       const before = statuses();
       mkdirSync(dirname(join(worktree, path)), { recursive: true });
       writeFileSync(join(worktree, path), text);

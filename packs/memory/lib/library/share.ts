@@ -97,7 +97,7 @@ ${message}`;
 }
 
 const takesAgentText = new Set(["approval-required", "auto-accept-edits", "auto"]);
-const linkToken = /[/\\@]|www\.|^\p{L}[\p{L}\p{N}+.-]*:\S|[\p{L}\p{N}]\.\p{L}{2,}/u;
+const linkToken = /[/\\@]|www\.|^\p{L}[\p{L}\p{N}+.-]*:\S|\.[\p{L}\p{N}_]/u;
 const wrapping = /^[("'<[*_]+|[.,;:!?)\]}'">*_]+$/gu;
 const codeOrMarkup = /[`<>]|~~~|\]\(|^(?: {4}|\t)\S/m;
 
