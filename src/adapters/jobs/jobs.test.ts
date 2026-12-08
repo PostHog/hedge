@@ -51,7 +51,7 @@ function crontab(initial: string | undefined) {
     }
     return { code: 127, stdout: "" };
   };
-  return { state, run, adapter: jobsAdapter({ run, engineRoot: engine }) };
+  return { state, adapter: jobsAdapter({ run, engineRoot: engine }) };
 }
 
 const checkFails = { reason: "check base-ready does not pass", check: "base-ready" };
@@ -582,7 +582,7 @@ describe("service jobs", () => {
       const unit = rest.at(-1)!;
       if (verb === options.refuse) return { code: 1, stdout: "", stderr: `Failed to ${verb}\n` };
       const state = units.get(unit) ?? { active: false, enabled: false };
-      if (verb === "show") return { code: 0, stdout: `ActiveState=${state.active ? "active" : "inactive"}\nUnitFileState=${state.enabled ? "enabled" : ""}\nNeedDaemonReload=${manager.stale ? "yes" : "no"}\nFragmentPath=\n` };
+      if (verb === "show") return { code: 0, stdout: `ActiveState=${state.active ? "active" : "inactive"}\nUnitFileState=${state.enabled ? "enabled" : ""}\nNeedDaemonReload=${manager.stale ? "yes" : "no"}\n` };
       if (verb === "daemon-reload") manager.stale = false;
       if (verb === "enable") units.set(unit, { ...state, enabled: true });
       if (verb === "restart" && units.get(unit.replace(/^hedge-/, "fleet-"))?.active) throw new Error(`systemd started ${unit} while its fleet- unit still runs`);
@@ -1045,214 +1045,6 @@ WantedBy=default.target
     expect(JSON.parse(readFileSync(join(t3OnlyHome, ".local/state/hedge/source-owners.json"), "utf8")).jobs["daily-t3"]).toBeUndefined();
   });
 
-  async function heldService() {
-    const home = temp.make("home-");
-    const origin = { trustClass: "third-party" as const, repoKey: "github:example/tools", commitSha: "a".repeat(40) };
-    const name = "hedge-worker.service";
-    const ours = join(home, ".config/systemd/user", name);
-    const unit = { active: "inactive", fragment: "", startsOnReload: false, broken: undefined as undefined | { code: number; stderr: string; stdout?: string } };
-    const spare = { active: "inactive" };
-    const reload = () => {
-      if (unit.fragment === ours && !existsSync(ours)) unit.fragment = "";
-      if (unit.startsOnReload) unit.active = "active";
-    };
-    const cron = crontab(undefined);
-    const hooks: { crontab?: () => void } = {};
-    const sys = jobsAdapter({
-      run: async (command, options) => {
-        if (command[0] === "crontab") return hooks.crontab?.(), cron.run(command, options);
-        if (unit.broken) return { code: unit.broken.code, stdout: unit.broken.stdout ?? "", stderr: unit.broken.stderr };
-        const [binary, scope, verb, ...rest] = command;
-        if (binary !== "systemctl" || scope !== "--user") return { code: 1, stdout: "", stderr: `unexpected command ${command.join(" ")}\n` };
-        if (verb === "daemon-reload") return rest.length ? { code: 1, stdout: "", stderr: `unexpected command ${command.join(" ")}\n` } : (reload(), { code: 0, stdout: "" });
-        const target = rest.filter((arg) => !arg.startsWith("--"));
-        if (target.length !== 1) return { code: 1, stdout: "", stderr: `${verb} takes one unit\n` };
-        const flags = rest.filter((arg) => arg.startsWith("--"));
-        const allowed: Record<string, string[]> = { show: ["--property=ActiveState,UnitFileState,NeedDaemonReload", "--property=ActiveState"], enable: [], disable: ["--now"], start: [], restart: [], stop: [] };
-        if (!allowed[verb] || flags.some((option) => !allowed[verb].includes(option)) || flags.length > 1) return { code: 1, stdout: "", stderr: `unexpected command ${command.join(" ")}\n` };
-        if (target[0] === "hedge-spare.service") {
-          if (verb === "show") {
-            const asked = rest.find((arg) => arg.startsWith("--property="))?.slice("--property=".length).split(",") ?? [];
-            const values: Record<string, string> = { ActiveState: spare.active, UnitFileState: "enabled", NeedDaemonReload: "no" };
-            return { code: 0, stdout: asked.map((property) => `${property}=${values[property] ?? ""}\n`).join("") };
-          }
-          if (verb === "enable" || verb === "disable") reload();
-          spare.active = verb === "restart" || verb === "start" ? "active" : verb === "stop" || flags.includes("--now") ? "inactive" : spare.active;
-          return { code: 0, stdout: "" };
-        }
-        const known = target[0] === name;
-        if (verb === "show") {
-          const asked = rest.find((arg) => arg.startsWith("--property="))?.slice("--property=".length).split(",") ?? [];
-          const values: Record<string, string> = { ActiveState: known ? unit.active : "inactive", FragmentPath: known ? unit.fragment : "", UnitFileState: known && unit.fragment === ours ? "enabled" : "", NeedDaemonReload: "no" };
-          return { code: 0, stdout: asked.map((property) => `${property}=${values[property] ?? ""}\n`).join("") };
-        }
-        if (!known) return { code: 5, stdout: "", stderr: `Unit ${target[0]} not loaded.\n` };
-        if (verb === "enable" || verb === "disable") reload();
-        if (verb === "stop" || (verb === "disable" && flags.includes("--now"))) unit.active = "inactive";
-        if (verb === "restart" || verb === "start") Object.assign(unit, { active: "active", fragment: ours });
-        return { code: 0, stdout: "" };
-      },
-      engineRoot: engine,
-      t3: async () => ({ list: async () => [], upsert: async () => {}, setEnabled: async () => {} }),
-    });
-    const installed: Plan = {
-      ...plan("linux", []),
-      packs: [{ name: "base", source: "engine", ref: "main", available: true }, { name: "tools", source: "tools", ref: origin.commitSha, available: true, origin }],
-      jobs: ["worker", "spare"].map((id) => ({ id, command: ["hedge", id], schedule: { every: "always" as const }, pack: "tools" })),
-    };
-    expect((await apply(installed, { home, adapters: [sys] })).ok).toBe(true);
-    expect(unit).toMatchObject({ active: "active", fragment: ours });
-    expect(spare.active).toBe("active");
-    rmSync(ours);
-    rmSync(join(home, ".local/state/hedge/jobs/worker.service"));
-    const owner = () => JSON.parse(readFileSync(join(home, ".local/state/hedge/source-owners.json"), "utf8")).jobs.worker;
-    const heldPlan: Plan = { ...plan("linux", []), gated: [{ source: "tools", repoKey: origin.repoKey, reason: "revoked" }] };
-    const held = () => apply(heldPlan, { home, adapters: [sys] });
-    const preview = () => check(heldPlan, { home, adapters: [sys] });
-    const next = { ...origin, commitSha: "b".repeat(40) };
-    const replacedPlan: Plan = { ...plan("linux", []), packs: [{ name: "base", source: "engine", ref: "main", available: true }, { name: "tools", source: "tools", ref: next.commitSha, available: true, origin: next }] };
-    const replaced = () => apply(replacedPlan, { home, adapters: [sys], vouch: async (given) => (given.commitSha === next.commitSha ? { ok: true } : { ok: false, reason: "revoked" }) });
-    const timedPlan: Plan = { ...replacedPlan, jobs: [{ id: "worker", command: ["hedge", "worker"], schedule: { every: "1h" }, pack: "tools" }] };
-    const timed = () => apply(timedPlan, { home, adapters: [sys], vouch: async (given) => (given.commitSha === next.commitSha ? { ok: true } : { ok: false, reason: "revoked" }) });
-    return { home, unit, spare, owner, held, preview, replaced, timed, cron: cron.state, hooks, ours };
-  }
-
-  test("keeps ownership of a quarantined service that still runs after its unit file and saved copy are gone, and asks the person to stop it", async () => {
-    const { unit, spare, owner, held, preview } = await heldService();
-    expect((await preview()).findings).toContainEqual(expect.objectContaining({ id: "job:worker", repair: "human", say: expect.stringContaining("systemctl --user stop hedge-worker.service") }));
-    const report = await held();
-    expect(report.ok).toBe(false);
-    expect(report.findings).toContainEqual(expect.objectContaining({ id: "job:worker", repair: "human", say: expect.stringContaining("systemctl --user stop hedge-worker.service") }));
-    expect(unit.active).toBe("active");
-    expect(spare.active).toBe("inactive");
-    expect(owner()).toBe("tools");
-    unit.active = "inactive";
-    expect((await held()).ok).toBe(true);
-    expect(owner()).toBeUndefined();
-  });
-
-  test("a revoked commit's service that still runs stays tracked while another commit of its source is approved", async () => {
-    const { unit, replaced } = await heldService();
-    const report = await replaced();
-    expect(report.ok).toBe(false);
-    expect(report.findings).toContainEqual(expect.objectContaining({ id: "job:worker", repair: "human", say: expect.stringContaining("systemctl --user stop hedge-worker.service") }));
-    expect(unit.active).toBe("active");
-    unit.active = "inactive";
-    expect((await replaced()).ok).toBe(true);
-  });
-
-  test("asks the person to stop a quarantined service that still runs when an approved commit moves its job to cron", async () => {
-    const { home, unit, spare, timed, cron } = await heldService();
-    const report = await timed();
-    expect(report.findings).toContainEqual(expect.objectContaining({ id: "job:worker", repair: "human", say: expect.stringContaining("systemctl --user stop hedge-worker.service") }));
-    expect(unit.active).toBe("active");
-    expect(spare.active).toBe("inactive");
-    expect(cron.text).toBe(`17 * * * * /bin/sh '${home}/.local/state/hedge/jobs/worker.sh' # hedge:worker\n`);
-    unit.active = "inactive";
-    const after = await timed();
-    expect(after.findings.filter((item) => item.id.startsWith("job:"))).toEqual([]);
-    expect(after.ok).toBe(true);
-  });
-
-  test("keeps ownership of a service that was stopped at the first probe but runs again by the time Hedge removes it", async () => {
-    const { unit, owner, held } = await heldService();
-    unit.active = "inactive";
-    unit.startsOnReload = true;
-    const report = await held();
-    expect(report.ok).toBe(false);
-    expect(report.findings).toContainEqual(expect.objectContaining({ id: "job:worker", repair: "human" }));
-    expect(unit.active).toBe("active");
-    expect(owner()).toBe("tools");
-  });
-
-  test("leaves a unit that appears while an approved commit moves a stopped untraced service to cron, and releases the service as main does, also on the next apply", async () => {
-    const { home, unit, timed, hooks, ours } = await heldService();
-    const runners = () => JSON.parse(readFileSync(join(home, ".local/state/hedge/source-owners.json"), "utf8")).jobRunners?.worker;
-    unit.active = "inactive";
-    hooks.crontab = () => (writeFileSync(ours, "[Service]\nExecStart=/bin/true\n"), (unit.active = "active"));
-    for (let run = 0; run < 2; run++) {
-      const report = await timed();
-      expect(report.findings.filter((item) => item.id.startsWith("job:"))).toEqual([]);
-      expect(report.ok).toBe(true);
-      expect(readFileSync(ours, "utf8")).toBe("[Service]\nExecStart=/bin/true\n");
-      expect(unit.active).toBe("active");
-      expect(runners()).toBe("cron");
-    }
-  });
-
-  test("releases a quarantined job without a recorded service runner as main does, without asking the person to stop it", async () => {
-    for (const runners of [undefined, {}]) {
-      const { home, unit, owner, held } = await heldService();
-      const path = join(home, ".local/state/hedge/source-owners.json");
-      const { jobRunners: _, ...rest } = JSON.parse(readFileSync(path, "utf8"));
-      writeFileSync(path, JSON.stringify(runners ? { ...rest, jobRunners: runners } : rest));
-      const report = await held();
-      expect(report.findings.filter((item) => item.id.startsWith("job:"))).toEqual([]);
-      expect(report.ok).toBe(true);
-      expect(unit.active).toBe("active");
-      expect(owner()).toBeUndefined();
-    }
-  });
-
-  test("keeps ownership when systemd's answer misses, repeats, or garbles the state", async () => {
-    const { unit, owner, held } = await heldService();
-    for (const stdout of ["", "FragmentPath=\n", "ActiveState=\n", "ActiveState=active\nActiveState=inactive\n", "ActiveState=stopping\n", "ActiveState=inactive\ngarbled\n", "ActiveState=inactive\n=garbled\n"]) {
-      unit.broken = { code: 0, stdout, stderr: "" };
-      const report = await held();
-      expect(report.ok).toBe(false);
-      expect(report.findings).toContainEqual(expect.objectContaining({ id: "job:worker", say: expect.stringContaining("systemd gave no clear answer") }));
-      expect(unit.active).toBe("active");
-      expect(owner()).toBe("tools");
-    }
-  });
-
-  test("stops a quarantined service whose saved copy remains as main does: an activating unit stops, and a refreshing one gets no stop", async () => {
-    for (const [state, after] of [["activating", "inactive"], ["refreshing", "refreshing"]] as const) {
-      const { home, unit, owner, held } = await heldService();
-      writeFileSync(join(home, ".local/state/hedge/jobs/worker.service"), "saved\n");
-      unit.active = state;
-      expect((await held()).ok).toBe(true);
-      expect(unit.active).toBe(after);
-      expect(owner()).toBeUndefined();
-      expect(existsSync(join(home, ".local/state/hedge/jobs/worker.sh"))).toBe(false);
-    }
-  });
-
-  test("asks the person to stop a quarantined service in any state but inactive or failed", async () => {
-    const { unit, owner, held } = await heldService();
-    for (const state of ["refreshing", "deactivating", "maintenance"]) {
-      unit.active = state;
-      const report = await held();
-      expect(report.findings).toContainEqual(expect.objectContaining({ id: "job:worker", repair: "human", say: expect.stringContaining("systemctl --user stop hedge-worker.service") }));
-      expect(unit.active).toBe(state);
-      expect(owner()).toBe("tools");
-    }
-  });
-
-  test("releases a quarantined service that already stopped and leaves its launcher, which a person may have replaced, as main does", async () => {
-    const { home, unit, owner, held, preview } = await heldService();
-    const launcher = join(home, ".local/state/hedge/jobs/worker.sh");
-    writeFileSync(launcher, Buffer.from([0x23, 0x21, 0xff, 0xfe, 0x0a]));
-    unit.active = "failed";
-    expect((await preview()).findings.filter((item) => item.id === "job:worker")).toEqual([]);
-    expect((await held()).ok).toBe(true);
-    expect(unit.active).toBe("failed");
-    expect(owner()).toBeUndefined();
-    expect(readFileSync(launcher)).toEqual(Buffer.from([0x23, 0x21, 0xff, 0xfe, 0x0a]));
-  });
-
-  test("keeps ownership while systemctl cannot start or the user manager cannot answer", async () => {
-    const { unit, owner, held } = await heldService();
-    for (const broken of [{ code: 127, stderr: 'systemctl could not start: Executable not found in $PATH: "systemctl"\n' }, { code: 1, stderr: "Failed to connect to bus: No medium found\n" }]) {
-      unit.broken = broken;
-      const report = await held();
-      expect(report.ok).toBe(false);
-      expect(report.findings).toContainEqual(expect.objectContaining({ id: "job:worker", repair: "human", say: expect.stringContaining("Could not reach systemd's user manager") }));
-      expect(unit.active).toBe("active");
-      expect(owner()).toBe("tools");
-    }
-  });
-
   test("stops and fails closed on an edited quarantined systemd unit, retains runner history across T3-to-cron migration while T3 is down, and holds ownership when account home lookup fails", async () => {
     const home = temp.make("home-");
     const origin = { trustClass: "third-party" as const, repoKey: "github:example/tools", commitSha: "a".repeat(40) };
@@ -1262,7 +1054,7 @@ WantedBy=default.target
       run: async (command) => {
         calls.push(command.join(" "));
         if (command[0] === "crontab") return { code: 1, stdout: "", stderr: "no crontab for user\n" };
-        if (command[0] === "systemctl" && command[2] === "show") return { code: 0, stdout: "ActiveState=inactive\nUnitFileState=disabled\nNeedDaemonReload=no\nFragmentPath=\n" };
+        if (command[0] === "systemctl" && command[2] === "show") return { code: 0, stdout: "ActiveState=inactive\nUnitFileState=disabled\nNeedDaemonReload=no\n" };
         return { code: 0, stdout: "" };
       },
       engineRoot: engine,
