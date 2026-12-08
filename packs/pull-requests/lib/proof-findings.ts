@@ -196,7 +196,7 @@ export function earlierAnswers(reads: FinishedRead[], cap: number) {
 const majorItem = /^\s*(?:[-*]|\d+[.)])\s+(?:[^|\n]*\|)?\s*\**major\**\s*\|/i;
 
 export const knownBlockers = (findings: string, responses: string) =>
-  answeredFindings(findings, responses).findings.flatMap(({ text, note, headed, answer }, index) => answer?.verdict === "known" && !headed && !note && !majorItem.test(text) && !flooredItem(text) ? [index + 1] : []);
+  answeredFindings(findings, responses).findings.flatMap((finding, index) => finding.answer?.verdict === "known" && !finding.headed && !majorItem.test(finding.text) && !answerFree(finding) ? [index + 1] : []);
 
 const locations = (text: string) => [...text.matchAll(/(?<![\w./-])([\w./-]+:\d+)(?![\w:])/g)].map((match) => match[1]!);
 
@@ -206,7 +206,11 @@ export const unlistedKnown = (findings: string, responses: string, listed: strin
     return answer?.verdict === "known" && !headed && !(location && listed.some((item) => locations(item).includes(location))) ? [index + 1] : [];
   });
 
-const needsNoAnswer = ({ text, note, test, headed }: { text: string; note?: boolean; test?: boolean; headed?: boolean }, round: string) => note || (test ? Boolean(headed) && round !== "1" : flooredItem(text));
+type Item = { text: string; note?: boolean; test?: boolean; headed?: boolean };
+
+const answerFree = ({ text, note, test }: Item) => note || (!test && flooredItem(text));
+
+const needsNoAnswer = (finding: Item, round: string) => answerFree(finding) || (Boolean(finding.headed) && round !== "1");
 
 export const unanswered = (findings: string, responses: string, round: string) =>
   answeredFindings(findings, responses).findings.flatMap((finding, index) => finding.answer || needsNoAnswer(finding, round) ? [] : [index + 1]);

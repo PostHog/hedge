@@ -1329,3 +1329,21 @@ test("a TESTS item answered known holds no merge and needs no Known issues line"
   pr.pullRequestState({ body: `${graded("non-critical", "low")}\n## Known issues\n\n- feature.test.ts:3 asserts the call count of greet\n` });
   expect((await pr.hedge("gate")).output).not.toContain("known issues:");
 });
+
+test("an item below a prose TESTS line answered known still holds the merge as a known blocker, though it starts with nit", async () => {
+  const pr = await checkout();
+  pr.pullRequestState({ body: `${graded("non-critical", "low")}\n## Known issues\n\n- feature.txt:1 the greeting could be warmer\n` });
+  await pr.commit("feature.txt", "greet\n");
+  await pr.hedge("require", "--none", "--reason", "fixture");
+  const panel = await cannedPanel(pr, { design: lensAnswer("(none)"), others: `${lensAnswer("(none)")}TESTS pass under Bun.\n\n- nit: feature.txt:1 the greeting could be warmer\n` });
+  await pr.commit("feature.txt", "greet the member\n");
+  await pr.hedge("review-start", "--scope", "final", "--base", panel);
+  await finishWith(pr, "final-1", "No findings.\n");
+  const read = await pr.git("rev-parse", "HEAD");
+  await pr.commit("feature.txt", "greet every member\n");
+  await pr.hedge("review-start", "--scope", "final", "--base", read);
+  await finishWith(pr, "final-2", "No findings.\n");
+  expect((await answerKnown(pr, "1", 1)).code).toBe(0);
+
+  expect((await pr.hedge("gate")).output).toContain("known issues: round 1 answers findings 1 known, and an open blocker holds the merge");
+});
