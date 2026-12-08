@@ -88,6 +88,7 @@ test("each read after round 1 reads the delta from the latest reviewed commit, n
   expect(prompt).toContain(`${first}..`);
   expect(prompt).toContain("+keep it");
   expect(prompt).not.toContain("+greet the member");
+  expect(prompt).toContain("<fixes>\n(none)\n</fixes>");
 });
 
 test("closed lines and notes need no answer, and a clean verify read reviews HEAD", async () => {
@@ -254,6 +255,12 @@ for (const [shape, blocker] of [
     expect(findings).toContain("FINDINGS:\n" + blocker!.split("\n")[0]);
   });
 }
+
+test("a short anchor counts only when it is the whole changed line", () => {
+  const blocker = "- blocker | new.ts:1 | the token check is skipped | a forged token passes | anchor: skip";
+
+  expect(verifiedFindings({ verdicts: [], blockers: [blocker], notes: [] }, [], quotedAndRenamed)).toContain("NOTES:\n- unanchored blocker:");
+});
 
 test("a NOTES line ends the findings only in the saved findings of a verify read", () => {
   const full = "FINDINGS:\n- major | a.ts:1 | the reader drops a row\nNOTES:\n- major | b.ts:2 | the writer drops a record\n";
