@@ -223,48 +223,45 @@ function renderedVariants(text: string, base: string | undefined): string[] | un
       }
     }
   }
-  return [...variants].flatMap(hiddenForms);
+  return [...variants];
 }
 
 const formatCharacters = /\p{Cf}/gu;
-const base64Run = /[A-Za-z0-9+/_-]{24,}={0,2}/g;
-const hexRun = /(?:[0-9a-fA-F]{2}){12,}/g;
+const base64Run = /[A-Za-z0-9+/_-]{24,}/g;
+const hexRun = /[0-9a-fA-F]{24,}/g;
 const reversed = (text: string) => [...text].reverse().join("");
 const decodedRuns = (text: string) => [
-  ...[...text.matchAll(base64Run)].map(([run]) => Buffer.from(run, "base64").toString("latin1")),
-  ...[...text.matchAll(hexRun)].map(([run]) => Buffer.from(run, "hex").toString("latin1")),
+  ...[...text.matchAll(base64Run)].flatMap(([run]) => [0, 1, 2, 3].map((shift) => Buffer.from(run.slice(shift), "base64").toString("latin1"))),
+  ...[...text.matchAll(hexRun)].flatMap(([run]) => [0, 1].map((shift) => Buffer.from(run.slice(shift), "hex").toString("latin1"))),
 ];
 
-function hiddenForms(text: string): string[] {
+function inspectedForms(text: string): string[] {
   const visible = text.replace(formatCharacters, "");
-  return [...new Set([text, visible, reversed(visible), ...decodedRuns(visible)])];
+  return [...new Set([text, visible, ...decodedRuns(visible), ...decodedRuns(visible.replace(/\s+/g, ""))])];
 }
+
+const formsOf = (text: string) => {
+  const variants = renderedVariants(text, renderPost(text));
+  return variants && [...new Set(variants.flatMap(inspectedForms))];
+};
 
 const containsToken = (text: string, tokens: string[]) => {
   const lower = text.toLowerCase();
   return tokens.some((token) => lower.includes(token));
 };
 
-const encodedCores = (value: string) => [0, 1, 2].flatMap((shift) => {
-  const encoded = Buffer.concat([Buffer.alloc(shift), Buffer.from(value)]).toString("base64").slice(4, -4);
-  return [encoded, encoded.replaceAll("+", "-").replaceAll("/", "_")];
-});
-
 export function holdsValue(text: string, values: string[]) {
   if (values.length === 0) return false;
-  const variants = renderedVariants(text, renderPost(text));
-  if (!variants) return true;
-  const lower = variants.map((candidate) => candidate.toLowerCase());
-  return values.some((value) => {
-    const hex = Buffer.from(value).toString("hex");
-    return variants.some((candidate) => candidate.includes(value) || encodedCores(value).some((core) => candidate.includes(core))) || lower.some((candidate) => candidate.includes(hex));
-  });
+  const forms = formsOf(text);
+  if (!forms) return true;
+  const candidates = [...forms, ...forms.map((form) => reversed(form))];
+  return values.some((value) => candidates.some((candidate) => candidate.includes(value)));
 }
 
 export function holdsToken(text: string, tokens: string[]) {
   if (tokens.length === 0) return false;
-  const variants = renderedVariants(text, renderPost(text));
-  return !variants || variants.some((candidate) => containsToken(candidate, tokens));
+  const forms = formsOf(text);
+  return !forms || forms.some((candidate) => containsToken(candidate, tokens));
 }
 
 function secretsIn(text: string, scan: SecretScan): string[] | undefined {
@@ -275,7 +272,7 @@ function secretsIn(text: string, scan: SecretScan): string[] | undefined {
   }
 }
 
-export const holdsSecret = (text: string, scan: SecretScan = secretKinds) => secretsIn(text, scan)?.length !== 0;
+export const holdsSecret = (text: string, scan: SecretScan = secretKinds) => inspectedForms(text).some((form) => secretsIn(form, scan)?.length !== 0);
 
 export function replyProblem(text: string, scan: SecretScan = secretKinds): string | undefined {
   if (controlCharacters.test(text)) return "it holds control characters";
@@ -284,7 +281,7 @@ export function replyProblem(text: string, scan: SecretScan = secretKinds): stri
   const variants = renderedVariants(text, rendered);
   if (!variants) return "Hedge could not check it for secrets";
   const found = new Set<string>();
-  for (const candidate of variants) {
+  for (const candidate of new Set(variants.flatMap(inspectedForms))) {
     const kinds = secretsIn(candidate, scan);
     if (!kinds) return "Hedge could not check it for secrets";
     for (const kind of kinds) found.add(kind);

@@ -1,40 +1,46 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
+import { startTestRouter } from "../../slack-router/test-hub.ts";
 import { replyProblem, statusProblem } from "./lib/reply.ts";
 import { serveReplies } from "./lib/reply-socket.ts";
+import { pairHome } from "./router-testing.ts";
+import { startSlackStub } from "./testing.ts";
 import { tempDirs } from "../../src/testing/git.ts";
 import type { Written } from "../../slack-router/wire.ts";
 
 const temp = tempDirs();
-const stops: Array<() => void> = [];
-afterEach(() => {
-  for (const stop of stops.splice(0)) stop();
+const stops: Array<() => unknown> = [];
+afterEach(async () => {
+  for (const stop of stops.splice(0)) await stop();
   temp.cleanup();
 });
 
-const team = "T0000000001";
-const owner = "U0000000001";
+const person = { team: "T0000000001", user: "U0000000001" };
 const token = "f".repeat(64);
 const envSecret = randomBytes(24).toString("hex");
-const start = 1_700_000_000_000;
 const zeroWidth = "​";
 const githubToken = ["ghp", "a1B2c3D4e5".repeat(4)].join("_");
 const reversed = (text: string) => [...text].reverse().join("");
-const base64url = (text: string) => Buffer.from(text).toString("base64url");
-const encodings = (value: string): Array<[string, string]> => [
-  ["base64", Buffer.from(value).toString("base64")],
-  ["base64url", base64url(value)],
-  ["hex", Buffer.from(value).toString("hex")],
-  ["upper-case hex", Buffer.from(value).toString("hex").toUpperCase()],
-  ["reversed", reversed(value)],
+const base64 = (text: string) => Buffer.from(text).toString("base64");
+const hex = (text: string) => Buffer.from(text).toString("hex");
+const shapeEncodings = (value: string): Array<[string, string]> => [
+  ["base64", base64(value)],
+  ["base64url", Buffer.from(value).toString("base64url")],
+  ["hex", hex(value)],
+  ["upper-case hex", hex(value).toUpperCase()],
   ["split by zero-width spaces", [...value].join(zeroWidth)],
   ["split by one word joiner", `${value.slice(0, 6)}⁠${value.slice(6)}`],
+  ["base64 behind one more character", `Q${base64(value)}`],
+  ["hex behind one more digit", `f${hex(value)}`],
+  ["hex split by spaces", hex(value).match(/../g)!.join(" ")],
+  ["base64 wrapped at 20 characters", base64(value).match(/.{1,20}/g)!.join("\n")],
 ];
+const valueEncodings = (value: string): Array<[string, string]> => [...shapeEncodings(value), ["reversed", reversed(value)]];
 
 describe("the reply scan looks through encodings", () => {
-  test.each(encodings(githubToken))("refuses a GitHub token %s", (_, encoded) => {
+  test.each(shapeEncodings(githubToken))("refuses a GitHub token %s", (_, encoded) => {
     expect(replyProblem(`debug value: ${encoded}`)).toContain("GitHub token");
     expect(statusProblem(`debug value: ${encoded}`)).toContain("GitHub token");
   });
@@ -43,67 +49,111 @@ describe("the reply scan looks through encodings", () => {
     ["a commit and a long path", "Fixed in 9fceb02d0ae598e95dc970b74767f19372d61af8, see packs/slack/lib/reply-socket.ts and slack-router/hub-connection.ts."],
     ["a pull request link", "Opened [#1234](https://github.com/PostHog/hedge/pull/1234) with the fix."],
     ["a SHA-256 digest", `The file's digest is ${"0123456789abcdef".repeat(4)}.`],
+    ["a branch name that reads like a session token backwards", "workflowemailtemplates-refactored"],
   ])("lets %s through", (_, text) => {
     expect(replyProblem(text)).toBeUndefined();
   });
 });
 
-async function hub(hubSecrets?: () => string[]) {
+async function hub(withSecrets: (home: string) => void = () => {}) {
+  const router = await startTestRouter({ start: Date.now(), allowVisibleReplies: true });
+  stops.push(router.stop);
+  const slack = startSlackStub([], person.user, undefined, person.team);
+  stops.push(slack.stop);
   const home = temp.make("home-");
+  const pairing = await pairHome(home, router, slack.base, person);
+  mkdirSync(join(home, ".config/hedge/secrets/ci"), { recursive: true, mode: 0o700 });
+  writeFileSync(join(home, ".config/hedge/secrets/ci/env"), `CI_DEPLOY_KEY="${envSecret}"\nDATABASE_URL=postgres://app:short-pw-1@db.example.com/app\n`, { mode: 0o600 });
+  writeFileSync(join(home, ".config/hedge/secrets/ci/pin"), "12345678901234567890123\n", { mode: 0o600 });
+  withSecrets(home);
   const stateDir = join(home, ".local/state/hedge/slack");
   mkdirSync(stateDir, { recursive: true });
-  const threadKey = `${team}:${owner}:C1:1700000000.000100`;
+  const threadKey = `${person.team}:${person.user}:C1:1700000000.000100`;
   const threadUrl = "https://app.t3.codes/threads/env-1/thread-1";
-  writeFileSync(join(stateDir, "slack-trigger.json"), JSON.stringify({ handled: {}, pending: {}, followed: {}, replyTokens: { [token]: { eventId: "Ev1", team, user: owner, expiresAt: start + 60_000, threadKey, threadUrl, threadTitle: "Checkout breaks" } } }));
-  const secrets = join(home, ".config/hedge/secrets/slack");
-  mkdirSync(secrets, { recursive: true });
-  const pairing = { router: "https://router.example.com", team, user: owner, credential: `${base64url(JSON.stringify({ team, user: owner, generation: 1 }))}.${randomBytes(32).toString("base64url")}`, signingPrivateKey: randomBytes(138).toString("base64url") };
-  writeFileSync(join(secrets, "shared"), JSON.stringify(pairing, null, 2));
-  mkdirSync(join(home, ".config/hedge/secrets/ci"), { recursive: true });
-  writeFileSync(join(home, ".config/hedge/secrets/ci/env"), `CI_DEPLOY_KEY=${envSecret}\n`);
+  const statePath = join(stateDir, "slack-trigger.json");
+  const start = Date.now();
+  writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: {}, replyTokens: { [token]: { eventId: "Ev1", team: person.team, user: person.user, expiresAt: start + 600_000, threadKey, threadUrl, threadTitle: "Checkout breaks" } } }));
   const writes: unknown[] = [];
   const logged: string[] = [];
+  let visible = true;
   const server = await serveReplies({
-    home, stateDir, statePath: join(stateDir, "slack-trigger.json"), ...(hubSecrets ? { hubSecrets } : {}), paired: { team, user: owner }, stillPaired: async () => true, now: () => start, log: (line) => logged.push(line),
-    link: { write: async (_, action) => (writes.push(action), { ok: true, ts: "1700000001.000100" }) as Written, takesWrites: () => true, visibleReplies: () => true },
+    home, stateDir, statePath, paired: { team: person.team, user: person.user }, stillPaired: async () => true, now: () => start, log: (line) => logged.push(line), verbosity: "live",
+    link: { write: async (_, action) => (writes.push(action), { ok: true, ts: "1700000001.000100" }) as Written, takesWrites: () => true, visibleReplies: () => visible },
   });
   stops.push(() => server.stop());
-  const reply = (text: string) => fetch("http://localhost/reply", { unix: server.path, method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token, text }) }).then(async (response) => [response.status, await response.json()]);
-  return { pairing, reply, writes, logged, threadKey, threadUrl };
+  const call = (path: string, body: object) => fetch(`http://localhost${path}`, { unix: server.path, method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token, ...body }) }).then(async (response) => [response.status, await response.json()]);
+  const reply = (text: string) => call("/reply", { text });
+  const react = (emoji: string) => call("/react", { emoji });
+  return { home, pairing, reply, react, writes, logged, threadKey, threadUrl, hideReplies: () => void (visible = false) };
 }
 
+function locked(path: string, mode: number) {
+  chmodSync(path, 0o000);
+  stops.push(() => chmodSync(path, mode));
+}
+
+const heldSecret = [400, { ok: false, code: "invalid", message: "it holds one of the hub's secrets" }];
+const unchecked = [400, { ok: false, code: "invalid", message: "Hedge could not check it for secrets" }];
+
 describe("the reply socket refuses the hub's own secrets by value", () => {
-  test("a pairing credential that matches no secret shape, plain or encoded, never reaches the router", async () => {
+  test("a pairing credential and key that match no secret shape, plain or encoded, never reach the router", async () => {
     const rig = await hub();
-    for (const [, form] of [["plain", rig.pairing.credential] as [string, string], ...encodings(rig.pairing.credential)]) {
-      expect(await rig.reply(`credential ${form}`)).toEqual([400, { ok: false, code: "invalid", message: "it holds one of the hub's secrets" }]);
+    for (const [, form] of [["plain", rig.pairing.credential] as [string, string], ...valueEncodings(rig.pairing.credential)]) {
+      expect(await rig.reply(`credential ${form}`)).toEqual(heldSecret);
     }
-    expect(await rig.reply(`key ${rig.pairing.signingPrivateKey}`)).toEqual([400, { ok: false, code: "invalid", message: "it holds one of the hub's secrets" }]);
+    expect(await rig.reply(`key ${rig.pairing.signingPrivateKey}`)).toEqual(heldSecret);
     expect(rig.writes).toEqual([]);
   });
 
   test.each([
-    ["glued behind other base64 text", (value: string) => `AB${Buffer.from(`x${value}`).toString("base64")}`],
-    ["as hex shifted by one digit", (value: string) => `f${Buffer.from(value).toString("hex")}`],
+    ["glued behind other base64 text", (value: string) => `AB${base64(`x${value}`)}`],
+    ["as hex shifted by one digit", (value: string) => `f${hex(value)}`],
   ])("finds the credential %s", async (_, encode) => {
     const rig = await hub();
-    expect(await rig.reply(`blob ${encode(rig.pairing.credential)}`)).toEqual([400, { ok: false, code: "invalid", message: "it holds one of the hub's secrets" }]);
+    expect(await rig.reply(`blob ${encode(rig.pairing.credential)}`)).toEqual(heldSecret);
   });
 
-  test("a value from an env file in the secrets folder is refused too", async () => {
+  test("values from an env file, unquoted, a URL password, and a long number are refused too", async () => {
     const rig = await hub();
-    expect(await rig.reply(`deploy key ${envSecret}`)).toEqual([400, { ok: false, code: "invalid", message: "it holds one of the hub's secrets" }]);
+    expect(await rig.reply(`deploy key ${envSecret}`)).toEqual(heldSecret);
+    expect(await rig.reply("the password is short-pw-1")).toEqual(heldSecret);
+    expect(await rig.reply("pin 12345678901234567890123")).toEqual(heldSecret);
   });
 
-  test("when Hedge cannot read the hub's secrets, it sends nothing", async () => {
-    const rig = await hub(() => { throw new Error("EACCES"); });
-    expect(await rig.reply("Found the cause.")).toEqual([400, { ok: false, code: "invalid", message: "Hedge could not check it for secrets" }]);
-    expect(rig.writes).toEqual([]);
+  test("a value that shares only the middle of a held value goes out", async () => {
+    const rig = await hub((home) => writeFileSync(join(home, ".config/hedge/secrets/ci/build"), "build-identifier-2026-A", { mode: 0o600 }));
+    expect(await rig.reply(`blob ${base64("build-identifier-2026-B")}`)).toEqual([200, { ok: true, ts: "1700000001.000100" }]);
+  });
+
+  test.each([
+    ["a file nobody can read", (home: string) => locked(join(home, ".config/hedge/secrets/ci/env"), 0o600)],
+    ["a folder nobody can read", (home: string) => locked(join(home, ".config/hedge/secrets/ci"), 0o700)],
+  ])("with %s in the secrets folder, Hedge sends no text, but a reaction still goes out", async (_, block) => {
+    const rig = await hub(block);
+    expect(await rig.reply("Found the cause.")).toEqual(unchecked);
+    expect(await rig.react("mag")).toEqual([200, { ok: true, ts: "1700000001.000100" }]);
+    expect(rig.writes).toEqual([{ action: "agent-react", emoji: "mag" }]);
+    expect(rig.logged).toContain(`slack-reply: refused, Hedge could not check it for secrets, for Slack thread ${rig.threadKey}`);
+  });
+
+  test.each([
+    ["a pipe with no writer", (home: string) => void Bun.spawnSync(["mkfifo", join(home, ".config/hedge/secrets/ci/pipe")])],
+    ["a link out of the folder", (home: string) => (writeFileSync(join(home, "outside"), "outside-value-1234567890"), symlinkSync(join(home, "outside"), join(home, ".config/hedge/secrets/ci/link")))],
+    ["a dangling link", (home: string) => symlinkSync(join(home, "gone"), join(home, ".config/hedge/secrets/ci/dangling"))],
+  ])("%s in the secrets folder is skipped, never opened", async (_, add) => {
+    const rig = await hub(add);
+    expect(await rig.reply("Found the cause: outside-value-1234567890.")).toEqual([200, { ok: true, ts: "1700000001.000100" }]);
+  });
+
+  test("once visible replies are off, a held value gets the same answer as any other text", async () => {
+    const rig = await hub();
+    rig.hideReplies();
+    expect(await rig.reply(`credential ${rig.pairing.credential}`)).toEqual(await rig.reply("Found the cause."));
   });
 
   test("a reply that names the router or the owner still goes out", async () => {
     const rig = await hub();
-    expect(await rig.reply(`Paired with ${rig.pairing.router} as ${owner}.`)).toEqual([200, { ok: true, ts: "1700000001.000100" }]);
+    expect(await rig.reply(`Paired with ${rig.pairing.router} as ${person.user}.`)).toEqual([200, { ok: true, ts: "1700000001.000100" }]);
   });
 });
 
@@ -112,6 +162,16 @@ describe("the hub log of a write", () => {
     const rig = await hub();
     await rig.reply("Found the cause.");
     expect(rig.logged).toEqual([`slack-reply: posted, for Slack thread ${rig.threadKey} and T3 thread ${rig.threadUrl}`]);
+    expect(rig.logged.join("\n")).not.toContain(token);
+  });
+
+  test("leaves out a T3 address that Slack would not show either", async () => {
+    const rig = await hub();
+    rmSync(join(rig.home, ".local/state/hedge/slack/slack-trigger.json"));
+    const unsafe = `https://app.t3.codes/threads/env-1/${token}`;
+    writeFileSync(join(rig.home, ".local/state/hedge/slack/slack-trigger.json"), JSON.stringify({ handled: {}, pending: {}, followed: {}, replyTokens: { [token]: { eventId: "Ev1", team: person.team, user: person.user, expiresAt: Date.now() + 600_000, threadKey: rig.threadKey, threadUrl: unsafe } } }));
+    await rig.reply("Found the cause.");
+    expect(rig.logged).toEqual([`slack-reply: posted, for Slack thread ${rig.threadKey}`]);
     expect(rig.logged.join("\n")).not.toContain(token);
   });
 });
