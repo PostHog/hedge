@@ -61,6 +61,8 @@ describe("quarantined fetch", () => {
     const source = served({ ...docs, "skills/jot/SKILL.md": "x\n", "SETUP.md": "x\n", "CHANGELOG.md": "x".repeat(64 * 1024 + 1), "CLAUDE.md": "x\n" }, { links: { "AGENTS.md": "CLAUDE.md" } });
     const result = fetched(await quarantinedFetch(source.url, undefined, temp.make(), { env: source.env }));
     expect(result.entries.map((entry) => entry.path)).toEqual(["SETUP.md", "skills/jot/SKILL.md"]);
+    const lowercase = served({ "skills/jot/SKILL.md": "x\n", "setup.md": "x".repeat(64 * 1024 + 1) });
+    expect(fetched(await quarantinedFetch(lowercase.url, undefined, temp.make(), { env: lowercase.env })).entries.map((entry) => entry.path)).toEqual(["skills/jot/SKILL.md"]);
   });
 
   test("a pack source is still checked as a whole tree", async () => {

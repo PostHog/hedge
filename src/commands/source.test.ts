@@ -5,6 +5,7 @@ import { main } from "../cli.ts";
 import type { CommandRunner } from "../adapters/run.ts";
 import { answerHubLedgerCall, appendRevoke } from "../pack/approval-ledger.ts";
 import { repoHash } from "../pack/source-policy.ts";
+import { materializeVerifiedSource } from "../pack/source-stage.ts";
 import { startT3Stub, type T3Stub } from "../integrations/t3/testing.ts";
 import type { TurnItem } from "../integrations/t3/threads.ts";
 import { repoRoot } from "../testing/cli.ts";
@@ -229,6 +230,24 @@ describe("hedge source", () => {
     expect((await box.hedge(["approve", box.served.url, "--ref", second, "--name", "tools", "--thread", thread])).code).toBe(0);
     expect(box.profile.sources()).toEqual([{ name: "tools", repo: box.served.url, ref: second }]);
     expect(box.ledger().map((row) => [row.commitSha, row.capability])).toEqual([[first, "content-only"], [second, "executable"]]);
+  });
+
+  test("update of a skills-only source diffs both commits as their skills folders, also from a copy an older engine wrote whole", async () => {
+    const skill = "---\nname: jot\ndescription: Jot a note.\n---\nJot it.\n";
+    const box = await machine("safe", { "skills/jot/SKILL.md": skill, "README.md": "# Tools\n" });
+    const first = box.sha();
+    box.answer(questionOf((await box.hedge(["inspect", box.served.url])).output));
+    expect((await box.hedge(["approve", box.served.url, "--ref", first, "--name", "tools", "--thread", thread])).code).toBe(0);
+    rmSync(verifiedDir(box.home, first), { recursive: true, force: true });
+    rmSync(`${verifiedDir(box.home, first)}.manifest.json`, { force: true });
+    const whole = [["skills/jot/SKILL.md", skill], ["README.md", "# Tools\n"]].map(([path, text]) => ({ path: path!, mode: "100644" as const, bytes: new TextEncoder().encode(text) }));
+    await materializeVerifiedSource(box.home, join(box.home, ".local/share/hedge/sources"), repoKey, first, whole);
+    pushCommit(box.served, { "skills/jot/SKILL.md": `${skill}Then file it.\n` });
+
+    const updated = await box.hedge(["update", "tools"]);
+    expect(updated.code).toBe(0);
+    expect(updated.output).toContain("changed skills/jot/SKILL.md");
+    expect(updated.output).not.toContain("README.md");
   });
 
   test("remove revokes the source, unpins it, and deletes its copies except one a step's undo still needs", async () => {

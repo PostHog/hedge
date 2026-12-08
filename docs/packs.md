@@ -25,7 +25,8 @@ the `skills/` folder and a top-level `SETUP.md`. It ignores every other
 file, such as a README, a changelog, or a link at the top of the repo, and
 the hard limits below count only the files it keeps. Git still lists and
 downloads the whole commit within its transfer limits, and
-`hedge source validate` still checks the whole folder. A repo that has a
+`hedge source validate` still checks the whole folder. Keep every file
+that a skill or the setup guide reads under `skills/`. A repo that has a
 `packs/` folder is a pack repo, and the gate checks all of its files.
 
 A pack repo can hold more than one pack. Each pack lives in its own folder,
