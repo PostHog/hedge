@@ -190,7 +190,7 @@ type AppendRequest = ApproveRequest | RevokeRequest;
 const filesApproval = "approve-files";
 const isDigest = (value: unknown) => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
 const isApproveRequest = (request: Record<string, unknown>) =>
-  isRecord(request.input) && isEpoch(request.expectedEpoch) && (request.type === "approve" || (request.type === filesApproval && isDigest(request.input.treeDigest)));
+  isRecord(request.input) && isEpoch(request.expectedEpoch) && (request.type === "approve" ? request.input.treeDigest === undefined : request.type === filesApproval && isDigest(request.input.treeDigest));
 const onTheWire = (request: AppendRequest) => (request.type === "approve" && request.input.treeDigest !== undefined ? { ...request, type: filesApproval } : request);
 
 function approvalRow(input: ApprovalInput, epoch: number, approvedAt: string): ApprovalRow {

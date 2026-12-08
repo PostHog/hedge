@@ -31,10 +31,11 @@ that a skill or the setup guide reads under `skills/`. A repo that has a
 
 An approval that this version of Hedge records holds a digest of the files
 it audited. Hedge loads a verified copy of that commit only when the copy
-holds exactly those files. A copy that an older version wrote holds every
-file of the commit, so Hedge holds the source on that machine and leaves
-the copy as it is, and `hedge source approve` approves nothing there. Pin
-a newer commit to approve the source on such a machine. Hedge also holds
+holds exactly those files. A copy of a skills-only repo that an older
+version wrote can hold files outside the audit. Hedge then holds the
+source on that machine and leaves the copy as it is, and
+`hedge source approve` approves nothing there. Pin a newer commit to
+approve the source on such a machine. Hedge also holds
 the source when a fetch of the commit gives other files. An approval that
 an older version recorded has no digest and loads as before. The hub must
 run this version first: an older hub refuses an approval with a digest and

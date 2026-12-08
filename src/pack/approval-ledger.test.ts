@@ -91,11 +91,12 @@ describe("the local approvals ledger", () => {
     expect(ledgerLines(home)).toEqual([approveRow()]);
   });
 
-  test("the hub refuses an approval with files that names no file digest and keeps its ledger as it was", async () => {
+  test("the hub refuses an approval with files that names no file digest, or a plain approval that names one, and keeps its ledger as it was", async () => {
     const home = temp.make("home-");
     writeLedger(home, [approveRow()]);
-    for (const treeDigest of [undefined, "", "D".repeat(64), "d".repeat(63)]) {
-      const reply = await answerHubLedgerCall(home, "append", JSON.stringify({ type: "approve-files", expectedEpoch: 0, input: input({ treeDigest }) }), local());
+    const requests = [...[undefined, "", "D".repeat(64), "d".repeat(63)].map((treeDigest) => ({ type: "approve-files", treeDigest })), { type: "approve", treeDigest: "x" }, { type: "approve", treeDigest: "d".repeat(64) }];
+    for (const { type, treeDigest } of requests) {
+      const reply = await answerHubLedgerCall(home, "append", JSON.stringify({ type, expectedEpoch: 0, input: input({ treeDigest }) }), local());
       expect(reply).toMatchObject({ code: 1, stdout: "", stderr: expect.stringContaining("not an approve or revoke request") });
     }
     expect(ledgerLines(home)).toEqual([approveRow()]);

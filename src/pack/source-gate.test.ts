@@ -136,7 +136,7 @@ describe("a third-party source", () => {
 
   test("loads a bound approval only from a copy that holds exactly its files, and holds an older whole copy or a commit whose files differ", async () => {
     const skill = "---\nname: jot\ndescription: Jot a note.\n---\nJot it.\n";
-    const files = { "skills/jot/SKILL.md": skill, "README.md": "# Tools\n", "setup.md": "Run this.\n" };
+    const files = { "skills/jot/SKILL.md": skill, "README.md": "# Tools\n" };
     const entry = (path: string) => ({ path, mode: "100644" as const, bytes: new TextEncoder().encode(files[path as keyof typeof files]) });
     const scoped = [entry("skills/jot/SKILL.md")];
     const vouch = (box: ReturnType<typeof setup>) => vouchFor(box.cache, box.gate, [])({ trustClass: "third-party", repoKey, commitSha: box.sha });
@@ -153,7 +153,7 @@ describe("a third-party source", () => {
     await appendApproval(older.home, approval(older.sha, { treeDigest: treeDigest(scoped) }), 0, ledger);
     expect(await gatedSource(older.ref, older.cache, older.gate)).toMatchObject({ gated: { repoKey }, error: expect.stringContaining("holds other files than the ones that were approved") });
     expect(await vouch(older)).toMatchObject({ ok: false, reason: expect.stringContaining("holds other files than the ones that were approved") });
-    expect(readdirSync(verifiedSourceDir(older.cache, repoKey, older.sha)).sort()).toEqual(["README.md", "setup.md", "skills"]);
+    expect(readdirSync(verifiedSourceDir(older.cache, repoKey, older.sha)).sort()).toEqual(["README.md", "skills"]);
 
     const other = setup(files);
     await appendApproval(other.home, approval(other.sha, { treeDigest: treeDigest([...scoped, entry("README.md")]) }), 0, ledger);
