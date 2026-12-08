@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
+import { hubSecretValues } from "./lib/hub-secrets.ts";
 import { startTestRouter } from "../../slack-router/test-hub.ts";
 import { replyProblem, statusProblem } from "./lib/reply.ts";
 import { serveReplies } from "./lib/reply-socket.ts";
@@ -150,14 +151,22 @@ describe("the reply socket refuses the hub's own secrets by value", () => {
     expect(await rig.reply("token note-token-value-1")).toEqual(heldSecret);
   });
 
-  test("a scope list that holds more than Slack scopes is read for secrets", async () => {
+  test("the scopes of a read-only grant go out, and any other value in the scope list is read as a secret", async () => {
     const rig = await hub((home) => {
       const shared = join(home, ".config/hedge/secrets/slack/shared");
-      const pairing = JSON.parse(readFileSync(shared, "utf8"));
-      writeFileSync(shared, JSON.stringify({ ...pairing, scopes: [...(pairing.scopes ?? []), "stray-scope-secret-1"] }), { mode: 0o600 });
+      writeFileSync(shared, JSON.stringify({ ...JSON.parse(readFileSync(shared, "utf8")), scopes: ["identify", "reactions:read"] }), { mode: 0o600 });
     });
-    expect(await rig.reply("The app has reactions:read and chat:write.")).toEqual([200, { ok: true, ts: "1700000001.000100" }]);
-    expect(await rig.reply("scope stray-scope-secret-1")).toEqual(heldSecret);
+    expect(await rig.reply("I can identify the cause from reactions:read.")).toEqual([200, { ok: true, ts: "1700000001.000100" }]);
+    const shared = join(rig.home, ".config/hedge/secrets/slack/shared");
+    writeFileSync(shared, JSON.stringify({ ...JSON.parse(readFileSync(shared, "utf8")), scopes: ["identify", "reactions:read", "chat:write", "stray-scope-secret-1"] }), { mode: 0o600 });
+    expect(hubSecretValues(rig.home)).toEqual(expect.arrayContaining(["chat:write", "stray-scope-secret-1"]));
+    expect(hubSecretValues(rig.home)).not.toEqual(expect.arrayContaining(["identify"]));
+  });
+
+  test("a stored value with a Unicode line separator in it is refused as hex", async () => {
+    const value = "line\u2028separated-value";
+    const rig = await hub((home) => writeFileSync(join(home, ".config/hedge/secrets/ci/separated"), `SEPARATED=${value}\n`, { mode: 0o600 }));
+    expect(await rig.reply(`blob ${hex(value)}`)).toEqual(heldSecret);
   });
 
   test("a URL password with bytes that are not UTF-8 is matched by its bytes, and other text goes out", async () => {

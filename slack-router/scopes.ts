@@ -2,6 +2,8 @@ export const sharedUserScopes = ["reactions:read"];
 
 const scopeSlackAddsToEveryUserToken = "identify";
 
+export const readOnlyGrantScopes = [...sharedUserScopes, scopeSlackAddsToEveryUserToken];
+
 export const isSharedUserScopeSet = (scopes: unknown) =>
   Array.isArray(scopes) && scopes.length === sharedUserScopes.length && sharedUserScopes.every((scope) => scopes.includes(scope));
 

@@ -1,10 +1,11 @@
 import { closeSync, constants, fstatSync, openSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { readOnlyGrantScopes } from "../../../slack-router/scopes.ts";
 import { minimumLength, parseEnvFile, valuesDir } from "../../hub/lib/secret-store.ts";
 
 const pairingPublicFields = new Set(["router", "team", "user", "signingKey"]);
-const slackScope = /^[a-z]+(?:[._][a-z]+)*:[a-z]+(?:[._][a-z]+)*$/;
-const storeAssignment = /^[A-Za-z_][A-Za-z0-9_]*=(.*)$/;
+const publicScopes = new Set(readOnlyGrantScopes);
+const storeAssignment = /^[A-Za-z_][A-Za-z0-9_]*=([^\n]*)$/;
 const largestSecretFile = 1 << 20;
 
 function leaves(value: unknown): string[] {
@@ -17,7 +18,7 @@ const isPairingFile = (home: string, path: string) => path === join(valuesDir(ho
 
 const pairingLeaves = (field: string, value: unknown) => {
   if (pairingPublicFields.has(field)) return [];
-  if (field === "scopes") return leaves(value).filter((scope) => !slackScope.test(scope));
+  if (field === "scopes") return leaves(value).filter((scope) => !publicScopes.has(scope));
   return leaves(value);
 };
 
