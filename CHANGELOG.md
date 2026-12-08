@@ -6,6 +6,15 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### `scripts/proof-eval.ts --checkout` reads each case in a checkout at its commit
+
+- `--checkout <folder>` names a Git checkout of the cases' repository. For
+  each case the runner adds a throwaway worktree at the case's commit, runs
+  the reader there, as a real read runs in the pull request's checkout, and
+  removes the worktree after the read.
+- A case whose commit the checkout lacks fails its read and names the commit.
+  Without `--checkout` the reader gets the diff only, as before.
+
 ### `scripts/proof-eval.ts` scores the verify read, and fails more refusals
 
 - `bun scripts/proof-eval.ts --prompt verify` builds the real verify prompt
