@@ -36,5 +36,5 @@ test("the judge needs no answer to a TESTS item after round 1, and never rates a
 test("the judge reads NOTES items and closed lines of a verify read as needing no answer and no open blocker", async () => {
   const { prompt } = await judgePrompt(judged);
 
-  expect(prompt).toContain("NOTES items and `closed` lines need no answer and are no open blocker.");
+  expect(prompt).toContain("In a verify read, whose findings open with VERIFY:, NOTES items and `closed` lines need no answer and are no open blocker.");
 });
