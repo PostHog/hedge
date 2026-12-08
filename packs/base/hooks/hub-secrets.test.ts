@@ -304,6 +304,16 @@ describe("the secret guard checks where a search can reach", () => {
     ["cd ~ && (cd .config); cd dev/app && grep -r token .", "~/dev/app"],
     ["cd ~ | true; grep -r token .", "~/dev/app"],
     ["pushd src && popd && grep -r TODO .", "~/dev/app"],
+    ["rg -gtest.ts / src", "~/dev/app"],
+    ["rg -rreplacement / src", "~/dev/app"],
+    ["grep -rA3 TODO src", "~/dev/app"],
+    ["tar -C ~ -czf /tmp/out.tgz dev/app", "~/dev/app"],
+    ["tar -C ~ -C dev -czf /tmp/out.tgz app", "~/dev/app"],
+    ["pushd && grep -r TODO .", "~/dev/app"],
+    ["tar -czf /tmp/out.tgz .config -C ~ dev/app", "~/dev/app"],
+    ["grep -n token ~", "~/dev/app"],
+    ["D=src; env -C \"$D\" bash -c 'grep -r TODO .'", "~/dev/app"],
+    ["rg --max-count 5 / src", "~/dev/app"],
   ])("lets the shell command %j through from %s, since it searches only below the checkout", (command, cwd) => {
     expect(guard("claude", call("Bash", { command }, cwd.replace("~", home)))).toBeUndefined();
   });
@@ -329,6 +339,12 @@ describe("the secret guard checks where a search can reach", () => {
     ["grep -r -ietoken ~/.config", "~/dev/app"],
     ["ack -f ~/.config", "~/dev/app"],
     ["ag -g json ~/.local", "~/dev/app"],
+    ["cd -- ~ && grep -r token .", "~/dev/app"],
+    ["D=~/.config; cd ~ && env -C \"$D\" bash -c 'grep -r token .'", "~/dev/app"],
+    ["tar -C ~ -czf /tmp/out.tgz -C .config hedge", "~/dev/app"],
+    ["grep -r -ie token ~/.config", "~/dev/app"],
+    ["tar -C /tmp -czf /tmp/out.tgz ~/.config", "~/dev/app"],
+    ["grep -d recurse token ~/.config", "~/dev/app"],
     ["rg token ..", "~/dev"],
     ["cd .. && cd .. && rg token", "~/dev/app"],
     ["S=~/.local; grep -r token $S", "~/dev/app"],
@@ -343,7 +359,9 @@ describe("the secret guard checks where a search can reach", () => {
   test.each([
     ["grep -c $'\\u2014' notes.md", "a `$'…'` quote"],
     ["echo 'open", "could not check it"],
-  ])("refuses the shell command %j, which the shell parser cannot read, and says why", (command, reason) => {
+    ['cd "$WHERE" && grep -r token .', "a cd whose folder Hedge cannot tell"],
+    ["for d in ~/dev/*; do (cd $d && grep -rn token .); done", "a cd whose folder Hedge cannot tell"],
+  ])("refuses the shell command %j, which the guard cannot place, and says why", (command, reason) => {
     expect(guard("claude", call("Bash", { command }))?.hookSpecificOutput).toMatchObject({ permissionDecision: "deny", permissionDecisionReason: expect.stringContaining(reason) });
   });
 });
