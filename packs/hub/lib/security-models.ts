@@ -1,5 +1,5 @@
 import { readProviderInstances, settingsScopes, upsertProviderInstance, withT3Session, type T3SessionOptions } from "../../base/lib/t3/index.ts";
-import { securityPool } from "./codex-catalog.ts";
+import { securityPool } from "./cli-proxy-balance.ts";
 
 export type SecurityModelsContext = { print: (line: string) => void; session?: T3SessionOptions };
 
