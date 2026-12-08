@@ -1,27 +1,25 @@
 import { createHash } from "node:crypto";
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, mkdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { CommandRunner } from "../../src/adapters/run.ts";
+import { main } from "../../src/cli.ts";
+import { spawnAsync } from "../../src/testing/spawn.ts";
 import { agentReactions, botReactions, parseHubFrame, type Written } from "../../slack-router/wire.ts";
 import { tempDirs } from "../../src/testing/git.ts";
 import { effectiveVerbosity, isStatusKey, replySocketPath, verbosityAllows, type AgentAbilities, type Verbosity } from "./lib/reply.ts";
-import { slackReply, slackReplyHubArgs, type ReplyCommandDeps } from "./lib/reply-command.ts";
+import { slackReply, type ReplyCommandDeps } from "./lib/reply-command.ts";
 import { mutedAgain, tokenFree } from "./lib/reply.ts";
 import { broadcastEditDenied, channelPostsDenied, messageGone, mutedAgain as routerMutedAgain, mutedByOwner as routerMutedByOwner, notHedgePost, routerLimits, slackHeldEdits, slackHeldStatusEdits, slackRateLimited, statusEditsPerMinute, statusNotLive } from "../../slack-router/writes.ts";
-import { onHub } from "../../src/hub/ssh.ts";
 import { serveReplies } from "./lib/reply-socket.ts";
 import { routerLink } from "./lib/router-source.ts";
 import { verbosityOf } from "./lib/shared-link.ts";
-import { recordPack } from "../../src/pack/register.ts";
-import slackPack from "./pack.ts";
 
 const temp = tempDirs();
-const tokenDir = mkdtempSync(join(tmpdir(), "slack-token-"));
-afterAll(() => rmSync(tokenDir, { recursive: true, force: true }));
-let tokenFiles = 0;
-const tokenFile = (value: string) => {
-  const path = join(tokenDir, `token-${(tokenFiles += 1)}`);
+const tokenDirs = tempDirs();
+afterAll(() => tokenDirs.cleanup());
+const tokenFile = (value: string | Uint8Array) => {
+  const path = join(tokenDirs.make("slack-token-"), "token.txt");
   writeFileSync(path, value);
   return path;
 };
@@ -41,7 +39,7 @@ const statusKey = "a".repeat(32);
 const threadUrl = "https://app.t3.codes/threads/env-1/thread-1";
 const both: AgentAbilities = { agentReactions: true, status: true };
 const slackShaped = ["xoxb", "1234567890", "abcdefghijklmnop"].join("-");
-const input = (text: string) => new Response(text).body!;
+const input = (text: string | Uint8Array) => new Response(typeof text === "string" ? text : Buffer.from(text)).body!;
 const unknownStatus: Written = { ok: false, code: "unavailable", unknown: true, message: "Slack may hold this status message already, so the router does not post it again" };
 
 type Rig = { verbosity?: Verbosity; can?: AgentAbilities; visible?: boolean; answer?: Written | ((frame: Record<string, unknown>) => Written); mutes?: boolean; edits?: boolean; broadcasts?: boolean; tokens?: Record<string, object> };
@@ -71,6 +69,38 @@ async function agentRig({ verbosity, can = both, visible = true, answer = { ok: 
     return slackReply(args, deps).then((code) => [code, printed]);
   };
   return { ask, sent, frames, logged, cli, home, stateDir };
+}
+
+type Answer = { code: number; stdout: string; stderr: string };
+type SshCall = { line: string; stdin?: string };
+const engineRoot = join(import.meta.dir, "../..");
+
+function nodeRig(hub?: { home: string; stateDir: string }, answers: Answer[] = []) {
+  const profile = temp.make("profile-");
+  writeFileSync(join(profile, "hedge.json"), JSON.stringify({ schema: 1, engine: { repo: "example/engine", ref: "main", channel: "track" }, sources: [], packs: ["slack"], plan: "claude", settings: { "slack.userId": ownerId }, workflows: {}, hub: "hub-1", devboxes: ["node-2"] }));
+  const home = temp.make("node-");
+  mkdirSync(join(home, ".config/hedge"), { recursive: true });
+  writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "devbox", coder: true, name: "node-2", profileDir: profile }));
+  const login = temp.make("login-");
+  mkdirSync(join(login, ".local/share/hedge/engine"), { recursive: true });
+  writeFileSync(join(login, ".local/share/hedge/engine/hedge"), `printf '%s\\0' "$@"\n`);
+  const calls: SshCall[] = [];
+  const ssh: CommandRunner = async (command, options = {}) => {
+    const line = command.at(-1)!;
+    calls.push({ line, ...(options.input !== undefined ? { stdin: options.input } : {}) });
+    const words = (await spawnAsync(["sh", "-c", line], { cwd: login, env: { HOME: login, PATH: "/usr/bin:/bin" } })).stdout.split("\0").slice(0, -1);
+    const scripted = answers.shift();
+    if (scripted || !hub) return scripted ?? { code: 0, stdout: "", stderr: "" };
+    const out: string[] = [];
+    const code = await slackReply(words.slice(1), { home: hub.home, stateDir: hub.stateDir, stdin: input(options.input ?? ""), print: (line) => out.push(line) });
+    return { code, stdout: out.map((line) => `${line}\n`).join(""), stderr: "" };
+  };
+  const run = async (args: string[], text: string | Uint8Array = "") => {
+    const printed: string[] = [];
+    const code = await main(["slack-reply", ...args], { home, engineRoot, platform: "linux", env: {}, print: (line) => printed.push(line), hostname: () => "node-2", capture: ssh, stdin: () => input(text) });
+    return [code, printed] as const;
+  };
+  return { run, calls, home };
 }
 
 const quietReact = { ok: false, code: "denied", message: "slack.verbosity is quiet, so T3 threads add no reactions in Slack; it must be updates or live" };
@@ -294,22 +324,19 @@ describe("a status message from a T3 thread", () => {
   });
 });
 
-describe("slack-reply arguments, checked where they are typed before a node sends them to the hub", () => {
-  const token = "a".repeat(64);
-  const checkArgs = recordPack(slackPack).code.commands["slack-reply"]!.checkArgs!;
-
+describe("slack-reply on a node, checked before SSH", () => {
   test.each([
     [[], "Hedge did not post the reply", "Usage: hedge slack-reply --token-file <file> [--broadcast], with the reply on standard input"],
     [["--broadcast"], "Hedge did not post the reply", "Usage: hedge slack-reply --token-file <file> [--broadcast], with the reply on standard input"],
     [["status"], "Hedge did not write the status", "Usage: hedge slack-reply status --token-file <file>, with the status on standard input"],
-    [["react", "eyes"], "Hedge did not add the reaction", "Usage: hedge slack-reply react <emoji> --token-file <file>"],
+    [["react", "rocket"], "Hedge did not add the reaction", "Usage: hedge slack-reply react <emoji> --token-file <file>"],
     [["edit", "1700000100.000200"], "Hedge did not edit the reply in the Slack thread", "Usage: hedge slack-reply edit <message_ts> --token-file <file>"],
     [["unmute"], "Hedge did not unmute the Slack thread", "Usage: hedge slack-reply unmute --token-file <file> [--key <key>]"],
-  ])("refuses a token in an argument for %j, before it runs and before a node sends it to the hub", async (before, failed, usage) => {
-    const args = [...before, "--token", token];
-    const refusal = `${failed}: the token never goes in an argument, where the process list shows it. Save it to a file with your file tool, and pass that file with --token-file. ${usage}`;
-    expect(await checkArgs(args)).toBe(refusal);
-    expect(refusal).not.toContain(token);
+  ])("refuses a token in an argument for %j, and starts no SSH", async (before, failed, usage) => {
+    const node = nodeRig();
+
+    expect(await node.run([...before, "--token", token], "hi")).toEqual([2, [`${failed}: the token never goes in an argument, where the process list shows it. Save it to a file with your file tool, and pass that file with --token-file. ${usage}`]]);
+    expect(node.calls).toEqual([]);
   });
 
   test.each([
@@ -318,12 +345,80 @@ describe("slack-reply arguments, checked where they are typed before a node send
     [["react", "smile", "--token-file", tokenFile(token)], `Hedge did not add the reaction: the emoji must be one of ${agentReactions.join(", ")}.`],
     [["react", "rocket", "--token-file", tokenFile(token), "extra"], "Usage: hedge slack-reply react <emoji> --token-file <file>"],
     [["--token-file", tokenFile(token), "hello"], "Usage: hedge slack-reply --token-file <file> [--broadcast], with the reply on standard input"],
-  ])("refuses %j", async (args, refusal) => {
-    expect(await checkArgs(args)).toBe(refusal);
+  ])("refuses %j and starts no SSH", async (args, refusal) => {
+    const node = nodeRig();
+
+    expect(await node.run(args, "hi")).toEqual([2, [refusal]]);
+    expect(node.calls).toEqual([]);
   });
 
-  test.each([[["status", "--token-file", tokenFile(token)]], [["react", "rocket", "--token-file", tokenFile(token)]], [["--token-file", tokenFile(token)]], [["status", "--help"]], [["react", "-h"]], [["--help"]]])("passes %j to the hub", async (args) => {
-    expect(await checkArgs(args)).toBeUndefined();
+  test.each([[["status", "--help"]], [["react", "-h"]], [["--help"]], [["unmute", "--help"]]])("hands %j to the hub as it is", async (args) => {
+    const node = nodeRig();
+
+    await node.run(args);
+    expect(node.calls.map(({ line }) => line.endsWith(` slack-reply ${args.join(" ")}`))).toEqual([true]);
+  });
+
+  const unreadable = "Hedge did not post the reply: Hedge could not read the token file. Save the token from the prompt of your thread to the file the prompt names, with your file tool, and pass that file with --token-file.";
+  const wrongToken = "Hedge did not post the reply: the token file does not hold the 64-character token from the prompt of your thread.";
+
+  test.each([
+    ["the token itself in place of the file", () => token, unreadable, 1],
+    ["a missing file", () => "/nowhere/token.txt", unreadable, 1],
+    ["a folder", () => tokenDirs.make("slack-token-"), unreadable, 1],
+    ["a device", () => "/dev/null", unreadable, 1],
+    ["a file longer than a token line", () => tokenFile(`${token}${" ".repeat(17)}`), unreadable, 1],
+    ["a file that is not UTF-8", () => tokenFile(new Uint8Array([0xff, 0xfe])), unreadable, 1],
+    ["a link to a token file", () => { const path = join(tokenDirs.make("slack-token-"), "link.txt"); symlinkSync(tokenFile(token), path); return path; }, unreadable, 1],
+    ["a short token", () => tokenFile("f".repeat(63)), wrongToken, 2],
+    ["a token in capitals", () => tokenFile(token.toUpperCase()), wrongToken, 2],
+  ])("refuses %s with a fixed line that names no path, and starts no SSH", async (_, path, said, exit) => {
+    const node = nodeRig();
+    const named = path();
+
+    expect(await node.run(["--token-file", named], "hi")).toEqual([exit, [said]]);
+    expect(node.calls).toEqual([]);
+  });
+
+  test("refuses a named pipe as the token file without waiting on it", async () => {
+    const pipe = join(tokenDirs.make("slack-token-"), "pipe");
+    expect((await spawnAsync(["mkfifo", pipe])).exitCode).toBe(0);
+    const node = nodeRig();
+
+    expect(await node.run(["--token-file", pipe], "hi")).toEqual([1, [unreadable]]);
+    expect(node.calls).toEqual([]);
+  });
+
+  test.each([
+    ["more than 16 KiB", "x".repeat(16 * 1024 + 1), "Hedge did not post the reply: standard input holds more than 16 KiB."],
+    ["no UTF-8 text", new Uint8Array([0x68, 0xff, 0x69]), "Hedge did not post the reply: standard input is not UTF-8 text."],
+    ["its own token", `see ${token}`, "Hedge did not post the reply: it holds the reply token."],
+    ["a secret", `use ${slackShaped}`, "Hedge did not post the reply: it looks like it holds a Slack token."],
+  ])("refuses standard input with %s and starts no SSH", async (_, text, said) => {
+    const node = nodeRig();
+
+    expect(await node.run(["--token-file", tokenFile(token)], text)).toEqual([1, [said]]);
+    expect(node.calls).toEqual([]);
+  });
+
+  test("refuses a token line or a reply past its own limit on a token from standard input", async () => {
+    const node = nodeRig();
+
+    expect(await node.run(["--token-file", "-"], `${token}${" ".repeat(17)}\nhi`)).toEqual([2, [wrongToken]]);
+    expect(await node.run(["--token-file", "-"], `${token}\n${"x".repeat(16 * 1024 + 1)}`)).toEqual([1, ["Hedge did not post the reply: standard input holds more than 16 KiB."]]);
+    expect(node.calls).toEqual([]);
+  });
+
+  test("reads a token file under ~/ from the home folder, and leaves it readable by its owner only", async () => {
+    const hub = await agentRig();
+    const node = nodeRig(hub);
+    const saved = join(node.home, ".local/state/hedge/reply-tokens/t.txt");
+    mkdirSync(join(node.home, ".local/state/hedge/reply-tokens"), { recursive: true });
+    writeFileSync(saved, `${token}\n`);
+    chmodSync(saved, 0o644);
+
+    expect(await node.run(["--token-file", "~/.local/state/hedge/reply-tokens/t.txt"], "Found it.")).toEqual([0, ["Posted the reply in the Slack thread."]]);
+    expect(statSync(saved).mode & 0o777).toBe(0o600);
   });
 });
 
@@ -432,18 +527,14 @@ describe("hedge slack-reply unmute", () => {
     expect([...off.frames, ...rig.frames]).toEqual([]);
   });
 
-  test("hedge slack-reply unmute --help explains the key, and checkArgs passes it", async () => {
+  test("hedge slack-reply unmute --help explains the key", async () => {
     const rig = await agentRig();
-    const checkArgs = recordPack(slackPack).code.commands["slack-reply"]!.checkArgs!;
 
     const [code, printed] = await rig.cli(["unmute", "--help"]);
     expect([code, String(printed).startsWith("Usage: hedge slack-reply unmute --token-file <file> [--key <key>]")]).toEqual([0, true]);
     expect(String(printed)).toContain("Run only when the owner explicitly asked to unmute and resume Slack replies; a request to post a reply is not permission to unmute.");
     expect(String(printed)).toContain("It needs a live reply token, which works for 25 hours after the mark.");
     expect(String(printed)).toContain("The key is 32 lowercase hexadecimal characters.");
-    expect([await checkArgs(["unmute", "--token-file", tokenFile(token)]), await checkArgs(["unmute", "--key", key, "--token-file", tokenFile(token)]), await checkArgs(["unmute", "--help"])]).toEqual([undefined, undefined, undefined]);
-    expect(await checkArgs(["unmute", "--token-file", tokenFile(token), "--key", token])).toBe("Hedge did not unmute the Slack thread: the key is not 32 lowercase hexadecimal characters.");
-    expect(await checkArgs(["unmute", "--token-file", tokenFile(token), "--key", "bad"])).toBe("Hedge did not unmute the Slack thread: the key is not 32 lowercase hexadecimal characters.");
   });
 });
 
@@ -543,85 +634,97 @@ describe("a write with an older reply token of a Slack thread", () => {
 describe("hedge slack-reply unmute from a node", () => {
   const key = "c".repeat(32);
   const settledNote = (made: string) => `hedge slack-reply unmute: outcome unknown. Check the Slack thread, and if you retry, pass --key ${made} (do not drop --key).`;
+  const suppliedNote = "hedge slack-reply unmute: outcome unknown. Check the Slack thread, and if you retry, pass the same --key value you supplied (do not drop --key).";
+  const refused = "ssh: connect to host hub-1 port 22: Connection refused\n";
+  const madeKey = (line: string) => / slack-reply unmute --token-file - --key ([a-f0-9]{32})$/.exec(line)?.[1];
 
-  test("makes the key before SSH, sends it with --key in plain words, and names that key when SSH exits 255 or fails without an answer", async () => {
-    const { args, input, noteFailure } = await slackReplyHubArgs(["unmute", "--token-file", tokenFile(token)]);
-    const made = args.at(-1)!;
+  test("makes the key before SSH, sends it with --key and the token on standard input only, and names that key when SSH exits 255 or fails without an answer", async () => {
+    const node = nodeRig(undefined, [{ code: 255, stdout: "", stderr: refused }, { code: 1, stdout: "", stderr: "" }, { code: 143, stdout: "", stderr: "" }]);
 
-    expect([args.slice(0, 4), /^[a-f0-9]{32}$/.test(made), input]).toEqual([["unmute", "--token-file", "-", "--key"], true, `${token}\n`]);
-    expect(onHub("hub-1", ["slack-reply", ...args]).at(-1)!.endsWith(` slack-reply unmute --token-file - --key ${made}`)).toBe(true);
-    expect(noteFailure!(255, "", "ssh: connect to host hub-1 port 22: Connection refused\n")).toBe(settledNote(made));
-    expect(noteFailure!(1, "", "")).toBe(settledNote(made));
-    expect(noteFailure!(143, "", "")).toBe(settledNote(made));
-    expect(JSON.stringify([noteFailure!(255, "", ""), noteFailure!(1, "", "")])).not.toContain(token);
+    const outcomes = [await node.run(["unmute", "--token-file", tokenFile(token)]), await node.run(["unmute", "--token-file", tokenFile(token)]), await node.run(["unmute", "--token-file", tokenFile(token)])];
+    const made = node.calls.map(({ line }) => madeKey(line));
+    expect(made.every((one) => one !== undefined)).toBe(true);
+    expect(node.calls.map(({ stdin }) => stdin)).toEqual(Array(3).fill(`${token}\n`));
+    expect(outcomes).toEqual([
+      [1, ["ssh: connect to host hub-1 port 22: Connection refused", "hedge slack-reply: ssh to the hub hub-1 exited 255. Either ssh could not reach the hub, or the command failed there with 255.", settledNote(made[0]!)]],
+      [1, [settledNote(made[1]!)]],
+      [143, [settledNote(made[2]!)]],
+    ]);
+    expect(JSON.stringify([outcomes, node.calls.map(({ line }) => line)])).not.toContain(token);
   });
 
   test("keeps a key the agent gave, and tells the caller to reuse it without echoing it on failure", async () => {
-    const { args, noteFailure } = await slackReplyHubArgs(["unmute", "--key", key, "--token-file", tokenFile(token)]);
+    const node = nodeRig(undefined, [{ code: 255, stdout: "", stderr: "" }]);
 
-    expect(args).toEqual(["unmute", "--key", key, "--token-file", "-"]);
-    const note = noteFailure!(255, "", "");
-    expect(note).toBe("hedge slack-reply unmute: outcome unknown. Check the Slack thread, and if you retry, pass the same --key value you supplied (do not drop --key).");
-    expect(note).not.toContain(key);
+    const [code, printed] = await node.run(["unmute", "--key", key, "--token-file", tokenFile(token)]);
+    expect(node.calls.map(({ line }) => line.endsWith(` slack-reply unmute --token-file - --key ${key}`))).toEqual([true]);
+    expect([code, printed.at(-1)]).toEqual([1, suppliedNote]);
+    expect(printed.join("\n")).not.toContain(key);
   });
 
-  test("ignores unrelated stderr lines, incomplete stdout lines, and mismatched retry keys when deciding whether to keep the generated key", async () => {
-    const { args, noteFailure } = await slackReplyHubArgs(["unmute", "--token-file", tokenFile(token)]);
-    const made = args.at(-1)!;
-    const otherKey = made === "c".repeat(32) ? "b".repeat(32) : "c".repeat(32);
+  test("refuses a key that is part of the reply token before SSH, so no part of the token reaches an argument", async () => {
+    const own = "abcdef0123456789".repeat(4);
+    const node = nodeRig();
 
-    expect(noteFailure!(255, "", "Banner: Hedge did not unmute the Slack thread: ignored.\n")).toBe(settledNote(made));
-    expect(noteFailure!(255, "Hedge did not unmute the Slack thread:", "")).toBe(settledNote(made));
-    expect(noteFailure!(255, "Hedge did not unmute the Slack thread: truncated", "")).toBe(settledNote(made));
-    expect(noteFailure!(1, "hedge slack-reply unmute: outcome unknown. The router may have unmuted the thread already. Retry with the same --key value you supplied (do not drop --key).\n", "")).toBe(settledNote(made));
-    expect(noteFailure!(1, `hedge slack-reply unmute: outcome unknown. The router may have unmuted the thread already. Retry with --key ${otherKey} (do not drop --key).\n`, "")).toBe(settledNote(made));
-    expect(noteFailure!(1, "hedge slack-reply unmute: outcome unknown. Retry with --key deadbeef\n", "")).toBe(settledNote(made));
+    expect(await node.run(["unmute", "--token-file", tokenFile(own), "--key", own.slice(16, 48)])).toEqual([2, ["Hedge did not unmute the Slack thread: the key is part of the reply token. Leave out --key, and Hedge makes a new key."]]);
+    expect(await node.run(["unmute", "--token-file", tokenFile(own), "--key", "bad"])).toEqual([2, ["Hedge did not unmute the Slack thread: the key is not 32 lowercase hexadecimal characters."]]);
+    expect(node.calls).toEqual([]);
   });
 
-  test("keeps the generated-key note for a complete refusal line until its line end arrives", async () => {
-    const { args, noteFailure } = await slackReplyHubArgs(["unmute", "--token-file", tokenFile(token)]);
-    const made = args.at(-1)!;
-    const refusal = "Hedge did not unmute the Slack thread: visible replies are off for you.";
+  test("takes the token from standard input with --token-file -, and sends it on", async () => {
+    const hub = await agentRig();
+    const node = nodeRig(hub);
 
-    expect([noteFailure!(1, refusal, ""), noteFailure!(1, `${refusal}\n`, "")]).toEqual([settledNote(made), undefined]);
+    expect(await node.run(["unmute", "--token-file", "-", "--key", key], `${token}\n`)).toEqual([0, ["Unmuted Hedge replies in the Slack thread."]]);
+    expect(node.calls.map(({ stdin }) => stdin)).toEqual([`${token}\n`]);
+    expect(hub.sent()).toEqual([{ type: "write", id: "Ev1", action: "unmute", unmuteKey: createHash("sha256").update(key).digest("hex").slice(0, 32) }]);
   });
 
   test.each([
-    ["the hub unmuted", 0, "Unmuted Hedge replies in the Slack thread.\n", ""],
-    ["the hub said Slack got nothing", 1, "Hedge did not unmute the Slack thread: visible replies are off for you.\n", ""],
-    ["the hub already gave the supplied-key retry message", 1, "hedge slack-reply unmute: outcome unknown. The router may have unmuted the thread already. Retry with the same --key value you supplied (do not drop --key).\n", ""],
-    ["the hub refused the words", 2, "Usage: hedge slack-reply unmute --token-file <file> [--key <key>]\n", ""],
-  ])("adds no note when %s", async (_, code, stdout, stderr) => {
-    expect((await slackReplyHubArgs(["unmute", "--token-file", tokenFile(token), "--key", key])).noteFailure!(code, stdout, stderr)).toBeUndefined();
-  });
+    ["an unrelated stderr line", { code: 255, stdout: "", stderr: "Banner: Hedge did not unmute the Slack thread: ignored.\n" }],
+    ["a refusal line without its end", { code: 255, stdout: "Hedge did not unmute the Slack thread: visible replies are off for you.", stderr: "" }],
+    ["a cut refusal line", { code: 255, stdout: "Hedge did not unmute the Slack thread:", stderr: "" }],
+    ["the supplied-key retry line", { code: 1, stdout: "hedge slack-reply unmute: outcome unknown. The router may have unmuted the thread already. Retry with the same --key value you supplied (do not drop --key).\n", stderr: "" }],
+    ["a retry line with another key", { code: 1, stdout: `hedge slack-reply unmute: outcome unknown. The router may have unmuted the thread already. Retry with --key ${"b".repeat(32)} (do not drop --key).\n`, stderr: "" }],
+  ])("keeps the note of the generated key after %s", async (_, answer) => {
+    const node = nodeRig(undefined, [answer]);
 
-  test.each([[["--token-file", "-"]], [["status", "--token-file", "/nowhere/token"]], [["unmute", "--help"]], [["--token-file", tokenFile("short")]]])("leaves %j as it is, with no note", async (args) => {
-    expect(await slackReplyHubArgs(args)).toEqual({ args });
+    const [, printed] = await node.run(["unmute", "--token-file", tokenFile(token)]);
+    expect(printed.at(-1)).toBe(settledNote(madeKey(node.calls[0]!.line)!));
   });
 
   test.each([
-    ["a reply", [], "the reply text"],
-    ["a status", ["status"], "the status text"],
-    ["an edit", ["edit", "1700000100.000200"], "the new text"],
-    ["a reaction", ["react", "eyes"], ""],
-  ])("%s from a node sends the token to the hub on standard input, in no argument on the node, the SSH hop or the hub", async (_, before, body) => {
-    const sent = await slackReplyHubArgs([...before, "--token-file", tokenFile(token)], async () => body);
+    ["the hub unmuted", 0, "Unmuted Hedge replies in the Slack thread.\n"],
+    ["the hub said Slack got nothing", 1, "Hedge did not unmute the Slack thread: visible replies are off for you.\n"],
+    ["the hub already gave the supplied-key retry message", 1, "hedge slack-reply unmute: outcome unknown. The router may have unmuted the thread already. Retry with the same --key value you supplied (do not drop --key).\n"],
+    ["the hub refused the words", 2, "Usage: hedge slack-reply unmute --token-file <file> [--key <key>]\n"],
+  ])("adds no note when %s", async (_, code, stdout) => {
+    const node = nodeRig(undefined, [{ code, stdout, stderr: "" }]);
 
-    expect(sent).toEqual({ args: [...before, "--token-file", "-"], input: `${token}\n${body}` });
-    expect(onHub("hub-1", ["slack-reply", ...sent.args]).join(" ")).not.toContain(token);
+    expect(await node.run(["unmute", "--token-file", tokenFile(token), "--key", key])).toEqual([code, [stdout.trimEnd()]]);
   });
+});
 
-  test("the pack hands the same words to the CLI before SSH", async () => {
-    const prepared = await recordPack(slackPack).code.commands["slack-reply"]!.prepareHubArgs!(["unmute", "--token-file", tokenFile(token), "--key", key]);
+describe("a write from a node", () => {
+  test.each([
+    ["a reply", [], "the reply text", "Posted the reply in the Slack thread.", { action: "post", text: "the reply text", link: { url: threadUrl, label: "Fix checkout" } }],
+    ["a status", ["status"], "the status text", "Wrote the status message in the Slack thread.", { action: "status", statusKey, text: "the status text", link: { url: threadUrl, label: "Fix checkout" } }],
+    ["an edit", ["edit", "1700000100.000200"], "the new text", "Edited the reply in the Slack thread.", { action: "edit", ts: "1700000100.000200", text: "the new text", link: { url: threadUrl, label: "Fix checkout" } }],
+    ["a reaction", ["react", "rocket"], "", "Added the reaction to the marked Slack message.", { action: "agent-react", emoji: "rocket" }],
+  ])("%s sends the token to the hub on standard input, in no argument on the node, the SSH hop or the hub", async (_, before, body, said, write) => {
+    const hub = await agentRig({ verbosity: "live" });
+    const node = nodeRig(hub);
 
-    expect(prepared.args).toEqual(["unmute", "--token-file", "-", "--key", key]);
+    expect(await node.run([...before, "--token-file", tokenFile(token)], body)).toEqual([0, [said]]);
+    expect(node.calls).toEqual([{ line: expect.stringMatching(new RegExp(` slack-reply ${[...before, "--token-file", "-"].join(" ")}$`)), stdin: `${token}\n${body}` }]);
+    expect(node.calls[0]!.line).not.toContain(token);
+    expect(hub.sent()).toEqual([{ type: "write", id: "Ev1", ...write }]);
   });
 });
 
 describe("editing a reply and posting it to the channel", () => {
   const ts = "1700000100.000200";
   const link = { url: threadUrl, label: "Fix checkout" };
-  const checkArgs = recordPack(slackPack).code.commands["slack-reply"]!.checkArgs!;
   const edited = (written: Written = { ok: true, ts }) => (frame: Record<string, unknown>): Written => (frame.action === "edit" ? written : { ok: true });
 
   test("hedge slack-reply edit sends the edit with the thread link, and prints the ts, with the token before or after the ts", async () => {
@@ -746,7 +849,6 @@ describe("editing a reply and posting it to the channel", () => {
     const rig = await agentRig();
 
     expect(await rig.cli(args, "hi")).toEqual([2, ["Usage: hedge slack-reply edit <message_ts> --token-file <file>"]]);
-    expect(await checkArgs(args)).toBe("Usage: hedge slack-reply edit <message_ts> --token-file <file>");
     expect(rig.frames).toEqual([]);
   });
 
@@ -755,7 +857,6 @@ describe("editing a reply and posting it to the channel", () => {
     const refusal = "Hedge did not edit the reply in the Slack thread: the message_ts is not a Slack message timestamp, such as 1700000000.123456. Use the ts that hedge slack-reply printed.";
 
     expect(await rig.cli(["edit", bad, "--token-file", tokenFile(token)], "hi")).toEqual([2, [refusal]]);
-    expect(await checkArgs(["edit", bad, "--token-file", tokenFile(token)])).toBe(refusal);
     expect(rig.frames).toEqual([]);
   });
 
@@ -778,14 +879,26 @@ describe("editing a reply and posting it to the channel", () => {
     const rig = await agentRig();
 
     expect(await rig.cli(args, "hi")).toEqual([2, ["Usage: hedge slack-reply --token-file <file> [--broadcast], with the reply on standard input"]]);
-    expect(await checkArgs(args)).toBe("Usage: hedge slack-reply --token-file <file> [--broadcast], with the reply on standard input");
     expect(rig.frames).toEqual([]);
   });
 
-  test("checkArgs passes an edit and a channel reply in either order, and edit --help", async () => {
-    expect(await Promise.all([["edit", ts, "--token-file", tokenFile(token)], ["edit", "--token-file", tokenFile(token), ts], ["edit", "--help"], ["--broadcast", "--token-file", tokenFile(token)], ["--token-file", tokenFile(token), "--broadcast"]].map((args) => checkArgs(args)))).toEqual([undefined, undefined, undefined, undefined, undefined]);
-    const body = async () => "text";
-    expect([await slackReplyHubArgs(["edit", ts, "--token-file", tokenFile(token)], body), await slackReplyHubArgs(["--token-file", tokenFile(token), "--broadcast"], body)]).toEqual([{ args: ["edit", ts, "--token-file", "-"], input: `${token}\ntext` }, { args: ["--token-file", "-", "--broadcast"], input: `${token}\ntext` }]);
+  test("a node sends an edit and a channel reply in either order with the token on standard input", async () => {
+    const hub = await agentRig({ answer: edited() });
+    const node = nodeRig(hub);
+
+    const outcomes = [
+      await node.run(["edit", ts, "--token-file", tokenFile(token)], "text"),
+      await node.run(["edit", "--token-file", tokenFile(token), ts], "text"),
+      await node.run(["--broadcast", "--token-file", tokenFile(token)], "text"),
+      await node.run(["--token-file", tokenFile(token), "--broadcast"], "text"),
+    ];
+    expect(outcomes.map(([code]) => code)).toEqual([0, 0, 0, 0]);
+    expect(node.calls.map(({ line, stdin }) => [line.slice(line.indexOf(" slack-reply ")), stdin])).toEqual([
+      [` slack-reply edit ${ts} --token-file -`, `${token}\ntext`],
+      [` slack-reply edit ${ts} --token-file -`, `${token}\ntext`],
+      [" slack-reply --token-file - --broadcast", `${token}\ntext`],
+      [" slack-reply --token-file - --broadcast", `${token}\ntext`],
+    ]);
   });
 
   test("hedge slack-reply edit --help and --help name the edit, the channel reply and the router's limits", async () => {

@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { homeClick, muteClick, reactionAdded } from "../../slack-router/fake-slack.ts";
 import { markLifetimeMs } from "../../slack-router/store.ts";
@@ -21,11 +20,10 @@ import { pairHome } from "./router-testing.ts";
 import { startSlackStub } from "./testing.ts";
 
 const temp = tempDirs();
-const tokenDir = mkdtempSync(join(tmpdir(), "slack-token-"));
-afterAll(() => rmSync(tokenDir, { recursive: true, force: true }));
-let tokenFiles = 0;
+const tokenDirs = tempDirs();
+afterAll(() => tokenDirs.cleanup());
 const tokenFile = (value: string) => {
-  const path = join(tokenDir, `token-${(tokenFiles += 1)}`);
+  const path = join(tokenDirs.make("slack-token-"), "token.txt");
   writeFileSync(path, value);
   return path;
 };
@@ -41,7 +39,7 @@ const owner = { name: "Nora Example", slackUserId: "U0SETTING", emoji: "t3code",
 const start = 1_700_000_100_000;
 const markedAt = 1_700_000_090_100;
 const day = 86_400_000;
-const tokenShape = /Your reply token is ([0-9a-f]{64})\. Save it once to the new file slack-token-[0-9a-f]{16}\.txt/;
+const tokenShape = /Your reply token is ([0-9a-f]{64})\. Save it once to the new file ~\/\.local\/state\/hedge\/reply-tokens\/[0-9a-f]{16}\.txt with your file tool, not with the shell \(~ is your home folder, outside every checkout\)/;
 const fileIn = (prompt: string) => prompt.match(/< (slack-reply-[0-9a-f]{16}\.md)/)?.[1];
 const slackShaped = ["xoxb", "1234567890", "abcdefghijklmnop"].join("-");
 const reaction = (emoji: string) => ({ type: "reaction_added", user: ownerId, reaction: emoji, item: { type: "message", channel: "C1", ts: "100.1" }, event_ts: "1700000090.1" });
@@ -210,7 +208,7 @@ describe("a reply token for a T3 thread", () => {
     expect(launched!.atLaunch).toEqual({ ok: true });
     expect(rig.writes).toEqual([{ eventId: "Ev1", action: "post", text: "at launch" }]);
     const file = fileIn(launched!.prompt);
-    const saved = launched!.prompt.match(/Save it once to the new file (slack-token-[0-9a-f]{16}\.txt) with your file tool, not with the shell/)?.[1];
+    const saved = launched!.prompt.match(/Save it once to the new file (~\/\.local\/state\/hedge\/reply-tokens\/[0-9a-f]{16}\.txt) with your file tool, not with the shell \(~ is your home folder, outside every checkout\)/)?.[1];
     expect(launched!.prompt).toContain(`Your reply token is ${token}.`);
     expect(launched!.prompt).toContain(`To reply, write the reply to the new file ${file} the same way`);
     expect(launched!.prompt).toContain(`never send a file another thread could write:\n\n\`\`\`sh\nhedge slack-reply --token-file ${saved} < ${file}\n\`\`\``);
@@ -220,8 +218,8 @@ describe("a reply token for a T3 thread", () => {
     expect(launched!.prompt).toContain("After any other answer, Slack may show the reply, so read the Slack thread before you post again.");
   });
 
-  const reactLine = /hedge slack-reply react <emoji> --token-file slack-token-[0-9a-f]{16}\.txt\n/;
-  const statusLine = /hedge slack-reply status --token-file slack-token-[0-9a-f]{16}\.txt < (slack-status-[0-9a-f]{16}\.md)\n/;
+  const reactLine = /hedge slack-reply react <emoji> --token-file ~\/\.local\/state\/hedge\/reply-tokens\/[0-9a-f]{16}\.txt\n/;
+  const statusLine = /hedge slack-reply status --token-file ~\/\.local\/state\/hedge\/reply-tokens\/[0-9a-f]{16}\.txt < (slack-status-[0-9a-f]{16}\.md)\n/;
   const askAll = "Ask Nora Example before anything other people see: Slack messages, GitHub comments, pushes, or PRs.";
   const askGitHub = "Ask Nora Example before GitHub comments, pushes, or PRs, unless Nora Example's task already asks for them.";
   const asked = "Nora Example asked you to answer in Slack, or after Nora Example said yes to the text.";
@@ -1165,7 +1163,7 @@ describe("hedge slack-reply", () => {
     const hub = await listeningHub();
     const reply = command(hub.home, hub.stateDir, `tail ${[...own].reverse().join("")}`);
 
-    expect(await reply.run(["--token", own])).toBe(1);
+    expect(await reply.run(["--token-file", tokenFile(own)])).toBe(1);
     expect(reply.printed).toEqual(["Hedge did not post the reply: it holds the reply token."]);
     expect(hub.requests).toEqual([]);
   });
@@ -1349,7 +1347,7 @@ describe("a reply from a T3 thread through the real router", () => {
     const run = (args: string[], text = "") => command(rig.home, rig.stateDir, text).run(args);
     const firstPosts = rig.router.slackApi.callsOf("chat.postMessage").length;
 
-    expect(rig.prompts[0]).toMatch(/hedge slack-reply status --token-file slack-token-[0-9a-f]{16}\.txt < slack-status-/);
+    expect(rig.prompts[0]).toMatch(/hedge slack-reply status --token-file ~\/\.local\/state\/hedge\/reply-tokens\/[0-9a-f]{16}\.txt < slack-status-/);
     expect(rig.prompts[0]).toContain("Hedge already posted the status message");
     expect(await run(["react", "mag", "--token-file", tokenFile(rig.token!)])).toBe(0);
     rig.router.clock.advance(5_000);

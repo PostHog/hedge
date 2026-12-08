@@ -1113,9 +1113,11 @@ function howMuch(owner: Owner, level: Verbosity, initialStatus: InitialStatus | 
   return `${owner.name} set slack.verbosity to live, so show your work in this Slack thread as it happens, without asking. Keep one live status message up to date at each meaningful step. ${liveStatus(initialStatus)} Write a final status, such as what you found or shipped, before you finish. Add a reaction to the marked message right away at each real step, ${reactionSteps}, and post a short reply at each real milestone, ${milestones}. Post a full answer only when ${askedOrApproved(owner)}.`;
 }
 
+const replyTokenFolder = "~/.local/state/hedge/reply-tokens";
+
 function replyHow(owner: Owner, { token, expiresAt }: ReplyGrant, level: Verbosity, initialStatus: InitialStatus | undefined): string {
   const file = `slack-reply-${randomBytes(8).toString("hex")}.md`;
-  const tokenFile = `slack-token-${randomBytes(8).toString("hex")}.txt`;
+  const tokenFile = `${replyTokenFolder}/${randomBytes(8).toString("hex")}.txt`;
   const statusFile = `slack-status-${randomBytes(8).toString("hex")}.md`;
   const more = [
     ...(level === "quiet" ? [] : [`hedge slack-reply react <emoji> --token-file ${tokenFile}`]),
@@ -1138,7 +1140,7 @@ ${owner.name} turned on visible replies, so you may write in this Slack thread. 
 
 ${howMuch(owner, level, initialStatus)}
 
-Read the slack-reply skill for every command and its limits. Your reply token is ${token}. Save it once to the new file ${tokenFile} with your file tool, not with the shell, and pass that file with --token-file: the token never goes in an argument. To reply, write the reply to the new file ${file} the same way, then send that file on standard input. Never put the reply in an argument or a heredoc, and never send a file another thread could write:
+Read the slack-reply skill for every command and its limits. Your reply token is ${token}. Save it once to the new file ${tokenFile} with your file tool, not with the shell (~ is your home folder, outside every checkout), and pass that file with --token-file: the token never goes in an argument. To reply, write the reply to the new file ${file} the same way, then send that file on standard input. Never put the reply in an argument or a heredoc, and never send a file another thread could write:
 
 \`\`\`sh
 hedge slack-reply --token-file ${tokenFile} < ${file}

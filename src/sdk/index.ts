@@ -35,9 +35,10 @@ export type Pack = {
 
 /** on: "hub" runs the command on the hub, also when a person types it on another node. when: the command runs only while that workflow is on. */
 /** subcommands: the words the command takes first, such as list or start. Usage events name only these. */
-export type Command = { summary: string; on?: "hub"; when?: Workflow; subcommands?: string[]; checkArgs?(args: string[]): Promise<string | undefined>; prepareHubArgs?(args: string[]): Promise<HubArgs>; run(args: string[], ctx: Context): Promise<number> };
-/** input: the standard input the command gets on the hub, in place of this terminal's. */
-export type HubArgs = { args: string[]; input?: string; noteFailure?(code: number, stdout: string, stderr: string): string | undefined };
+export type Command = { summary: string; on?: "hub"; when?: Workflow; subcommands?: string[]; checkArgs?(args: string[]): Promise<string | undefined>; prepareHubArgs?(args: string[], io: HubIo): Promise<HubArgs | HubRefusal>; run(args: string[], ctx: Context): Promise<number> };
+export type HubArgs = { args: string[]; stdin?: string; noteFailure?(code: number, stdout: string, stderr: string): string | undefined };
+export type HubIo = { home: string; stdin(): ReadableStream<Uint8Array> };
+export type HubRefusal = { refused: string; exit: number };
 export type Process = { run(ctx: Context): Promise<void> };
 /** A service that every node reaches at http://127.0.0.1:<port>. credential returns the value for one node, by its SSH name. */
 export type Serve = { port: number; health: string; credential(ctx: Context, node: string): Promise<string> };
