@@ -786,7 +786,7 @@ describe("hedge slack-trigger run", () => {
       expect(printed.some((line) => line.startsWith("the shared Slack app passes no marks to this hub"))).toBe(true);
       expect(printed.filter((line) => line.includes("could not be read"))).toEqual(kept ? [`the Slack trigger's saved state could not be read, so Hedge kept a copy at ${path}.unreadable and starts with an empty state`] : []);
       if (kept) expect([readFileSync(`${path}.unreadable`, "utf8"), lstatSync(`${path}.unreadable`).mode & 0o777]).toEqual(["null", 0o600]);
-      else expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ handled: {}, pending: {}, followed: {}, tokenHash: "sha256" });
+      else expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ handled: {}, pending: {}, followed: {} });
     }
   });
 

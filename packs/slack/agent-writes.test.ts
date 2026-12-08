@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -299,6 +300,7 @@ test.each([["a".repeat(16), true], ["0f".repeat(32), true], ["a".repeat(15), fal
 describe("hedge slack-reply unmute", () => {
   const key = "c".repeat(32);
   const unknownUnmute: Written = { ok: false, code: "unavailable", unknown: true, message: "the router did not get the database answer for unmute; retry with the same unmuteKey" };
+  const routerKey = (chosen: string) => createHash("sha256").update(chosen).digest("hex").slice(0, 32);
   const unmuteFrames = (frames: string[]) => frames.map((frame) => JSON.parse(frame) as Record<string, unknown>).map(({ requestId, ...rest }) => rest);
 
   test.each(["quiet", "updates", "live"] as const)("sends a new 32-character unmute key to the router at slack.verbosity %s, and logs no token or key", async (verbosity) => {
@@ -316,20 +318,20 @@ describe("hedge slack-reply unmute", () => {
     const rig = await agentRig();
 
     expect(await rig.cli(args)).toEqual([0, ["Unmuted Hedge replies in the Slack thread."]]);
-    expect(unmuteFrames(rig.frames)).toEqual([{ type: "write", id: "Ev1", action: "unmute", unmuteKey: key }]);
+    expect(unmuteFrames(rig.frames)).toEqual([{ type: "write", id: "Ev1", action: "unmute", unmuteKey: routerKey(key) }]);
   });
 
   test("when the outcome is unknown, prints the key to retry with and never the token, and a retry with --key sends the same key", async () => {
     const rig = await agentRig({ answer: unknownUnmute });
 
     const [code, printed] = await rig.cli(["unmute", "--token", token]);
-    const minted = String(rig.sent()[0]?.unmuteKey);
+    const minted = String((printed as string[])[0]?.match(/--key ([a-f0-9]{32})/)?.[1]);
     expect([code, printed]).toEqual([1, [`hedge slack-reply unmute: outcome unknown. The router may have unmuted the thread already. Retry with --key ${minted} (do not drop --key).`]]);
     expect(JSON.stringify(printed)).not.toContain(token);
     const [retryCode, retryPrinted] = await rig.cli(["unmute", "--token", token, "--key", minted]);
     expect([retryCode, retryPrinted]).toEqual([1, ["hedge slack-reply unmute: outcome unknown. The router may have unmuted the thread already. Retry with the same --key value you supplied (do not drop --key)."]]);
     expect(JSON.stringify(retryPrinted)).not.toContain(minted);
-    expect(rig.sent().map((frame) => frame.unmuteKey)).toEqual([minted, minted]);
+    expect(rig.sent().map((frame) => frame.unmuteKey)).toEqual([routerKey(minted), routerKey(minted)]);
   });
 
   test.each([
@@ -368,7 +370,6 @@ describe("hedge slack-reply unmute", () => {
     ["the reply token as the unmuteKey", { token, unmuteKey: token }, "the unmuteKey is not 32 lowercase hexadecimal characters"],
     ["a 16-character unmuteKey", { token, unmuteKey: key.slice(0, 16) }, "the unmuteKey is not 32 lowercase hexadecimal characters"],
     ["half of the token it sends", { token, unmuteKey: token.slice(16, 48) }, "the unmuteKey is part of a reply token"],
-    ["half of another token the hub holds", { token, unmuteKey: legacy.slice(0, 32) }, "the unmuteKey is part of a reply token"],
     ["a text in place of the key", { token, text: "hi" }, "the request must hold a token and an unmuteKey and nothing else"],
     ["no token", { unmuteKey: key }, "the request must hold a token and an unmuteKey and nothing else"],
   ])("the socket refuses %s and sends nothing", async (_, body, message) => {
@@ -376,6 +377,15 @@ describe("hedge slack-reply unmute", () => {
 
     expect(await rig.ask("unmute", body)).toEqual([400, { ok: false, code: "invalid", message }]);
     expect(rig.frames).toEqual([]);
+  });
+
+  test("sends the router only a hash of the key, so a key copied from another token the hub holds shows nothing of it", async () => {
+    const rig = await agentRig();
+    const half = legacy.slice(0, 32);
+
+    expect(await rig.ask("unmute", { token, unmuteKey: half })).toEqual([200, { ok: true }]);
+    expect(unmuteFrames(rig.frames)).toEqual([{ type: "write", id: "Ev1", action: "unmute", unmuteKey: routerKey(half) }]);
+    expect(JSON.stringify(rig.frames)).not.toContain(half);
   });
 
   test("refuses an expired token and while visible replies are off", async () => {

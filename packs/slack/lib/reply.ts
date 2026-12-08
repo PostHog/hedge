@@ -267,7 +267,10 @@ export function holdsTokenOf(text: string, hashes: string[]) {
   if (!forms) return true;
   const wanted = new Set(hashes);
   return forms.some((candidate) => [...candidate.matchAll(longHex)].some(([run]) => {
-    for (let at = 0; at + 64 <= run.length; at++) if (wanted.has(tokenHash(run.slice(at, at + 64)))) return true;
+    for (let at = 0; at + 64 <= run.length; at++) {
+      const window = run.slice(at, at + 64).toLowerCase();
+      if (wanted.has(window) || wanted.has(tokenHash(window))) return true;
+    }
     return false;
   }));
 }

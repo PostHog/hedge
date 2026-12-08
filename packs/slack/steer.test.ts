@@ -40,7 +40,7 @@ type State = {
   pending: Record<string, { commandId: string; operation?: string; dispatched?: true; since: number; trigger: Record<string, unknown> }>;
   handled: Record<string, number>;
   threads?: Record<string, { threadId: string; where: string; title: string; url?: string; statusKey: string; updatedAt: number }>;
-  replyTokens?: Record<string, { threadUrl?: string; threadTitle?: string; statusKey?: string }>;
+  replyTokenHashes?: Record<string, { threadUrl?: string; threadTitle?: string; statusKey?: string }>;
 };
 
 type Rig = { auth?: string; statePath?: string; sends?: SendAnswer[]; holdLaunch?: Promise<void>; holdSend?: Promise<void>; active?: () => { team: string; user: string } | "missing" | "unreadable"; launch?: Launch; title?: (threadId: string) => Promise<string>; verbosity?: Verbosity; threadMute?: boolean };
@@ -115,8 +115,8 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
     expect(statusKey).toMatch(/^[0-9a-f]{32}$/);
     expect(newToken).not.toBe(tokenIn(hub.launches[0]!.prompt));
     expect(state.threads![threadKey()]).toMatchObject({ threadId: "thread-1", statusKey, title: "Title of thread-1", url: urlOf("thread-1") });
-    expect(state.replyTokens![tokenHash(newToken)]).toMatchObject({ threadUrl: urlOf("thread-1"), threadTitle: "Title of thread-1", statusKey });
-    expect(state.replyTokens![tokenHash(tokenIn(hub.launches[0]!.prompt)!)]!.statusKey).toBe(statusKey);
+    expect(state.replyTokenHashes![tokenHash(newToken)]).toMatchObject({ threadUrl: urlOf("thread-1"), threadTitle: "Title of thread-1", statusKey });
+    expect(state.replyTokenHashes![tokenHash(tokenIn(hub.launches[0]!.prompt)!)]!.statusKey).toBe(statusKey);
     expect(state.pending).toEqual({});
     expect(hub.reacted()).toEqual(["eyes", "eyes"]);
     expect(hub.told().at(-1)).toBe(`Follow-up accepted in <${urlOf("thread-1")}|Title of thread-1>.`);
@@ -128,7 +128,7 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
     hub.later(1_000);
     await hub.admit(mention(second));
 
-    const state = hub.state() as State & { replyTokens: Record<string, { threadKey?: string; seq?: number; statusKey?: string }> };
+    const state = hub.state() as State & { replyTokenHashes: Record<string, { threadKey?: string; seq?: number; statusKey?: string }> };
     const [firstToken, newToken] = [tokenIn(hub.launches[0]!.prompt)!, tokenIn(hub.sent[0]!.text)!];
     const [firstHash, newHash] = [tokenHash(firstToken), tokenHash(newToken)];
     const statusKey = state.threads![threadKey()]!.statusKey;
@@ -137,8 +137,8 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
     expect(hub.sent[0]!.text).toContain("This follow-up has a new reply token. Use it for any Slack reply from now on, not the token of an earlier message.");
     expect(hub.sent[0]!.text).toContain("Each status you send edits the status message in this Slack thread in place, or posts it when there is none yet.");
     expect(hub.sent[0]!.text).not.toContain("Hedge already posted the status message");
-    expect([state.replyTokens[firstHash]!.threadKey, state.replyTokens[newHash]!.threadKey]).toEqual([threadKey(), threadKey()]);
-    expect([state.replyTokens[firstHash]!.seq, state.replyTokens[newHash]!.seq]).toEqual([1, 2]);
+    expect([state.replyTokenHashes[firstHash]!.threadKey, state.replyTokenHashes[newHash]!.threadKey]).toEqual([threadKey(), threadKey()]);
+    expect([state.replyTokenHashes[firstHash]!.seq, state.replyTokenHashes[newHash]!.seq]).toEqual([1, 2]);
     expect(hub.written.filter((one) => one.action === "ephemeral").map((one) => "muteButton" in one && one.muteButton === true)).toEqual([true, false]);
   });
 
@@ -236,7 +236,7 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
 
     expect(hub.state().pending).toEqual({});
     expect(hub.state().handled[`C1:${second}:message`]).toBeDefined();
-    expect(Object.keys(hub.state().replyTokens!)).not.toContain(tokenIn(hub.sent[0]!.text));
+    expect(Object.keys(hub.state().replyTokenHashes!)).not.toContain(tokenIn(hub.sent[0]!.text));
     expect(hub.sent.map((request) => request.threadId)).toEqual(["thread-1", "thread-1"]);
     expect(hub.told()).toContain(`T3 refused the follow-up to <${urlOf("thread-1")}|Title of thread-1>: the hub log has the reason. Hedge does not send it again.`);
     expect(hub.told().at(-1)).toBe(`Follow-up accepted in <${urlOf("thread-1")}|Title of thread-1>.`);
@@ -459,7 +459,7 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
     };
     const hub = rig([said(root, "why?")], { launch: launchOnNodes(nodes, run, () => 1) });
     await hub.admit(mention(root));
-    const [token] = Object.keys(hub.state().replyTokens!);
+    const [token] = Object.keys(hub.state().replyTokenHashes!);
     nodes.splice(1, 1);
 
     hub.later(60_000);
@@ -469,7 +469,7 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
     expect(hub.state().pending).toEqual({});
     expect(hub.state().handled[`C1:${root}:message`]).toBeDefined();
     expect(token).toMatch(/^[0-9a-f]{64}$/);
-    expect(Object.keys(hub.state().replyTokens ?? {})).not.toContain(token);
+    expect(Object.keys(hub.state().replyTokenHashes ?? {})).not.toContain(token);
     expect(hub.told().at(-1)).toBe("Hedge could not confirm that a T3 thread started for this: devbox-2 is no longer one of slack.nodes. Hedge started no new thread. Mention Hedge again to start one.");
   });
 
@@ -525,7 +525,7 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
 
     expect(hub.sent).toHaveLength(2);
     expect(hub.state().threads![threadKey()]).toMatchObject({ title: name, titleConfirmed: true });
-    const launchToken = Object.values(hub.state().replyTokens!).find((token) => (token as { eventId?: string }).eventId === "Ev1");
+    const launchToken = Object.values(hub.state().replyTokenHashes!).find((token) => (token as { eventId?: string }).eventId === "Ev1");
     expect(launchToken).toMatchObject({ threadTitle: name });
     expect(hub.told().filter((line) => line.startsWith("Started "))).toEqual([`Started <${urlOf("thread-1")}|${name}> on devbox-1.`]);
   });
@@ -539,23 +539,23 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
           armed = false;
           const saved = JSON.parse(readFileSync(hub.statePath, "utf8"));
           saved.pending[`C1:${second}:message`].trigger.seen = "a newer revision";
-          saved.replyTokens = { ...saved.replyTokens, ["c".repeat(64)]: other };
+          saved.replyTokenHashes = { ...saved.replyTokenHashes, ["c".repeat(64)]: other };
           writeFileSync(hub.statePath, JSON.stringify(saved));
         }
         return { team, user: ownerId };
       },
     });
     await hub.admit(mention(root));
-    const before = Object.keys(hub.state().replyTokens!);
+    const before = Object.keys(hub.state().replyTokenHashes!);
     armed = true;
 
     await hub.admit(mention(second));
 
     expect(hub.sent).toEqual([]);
     expect(hub.state().pending[`C1:${second}:message`]).toBeDefined();
-    expect(hub.state().pending[`C1:${second}:message`]).not.toHaveProperty("replyToken");
+    expect(hub.state().pending[`C1:${second}:message`]).not.toHaveProperty("replyTokenHash");
     expect(hub.state().pending[`C1:${second}:message`]).not.toHaveProperty("dispatched");
-    expect(Object.keys(hub.state().replyTokens!).sort()).toEqual([...before, "c".repeat(64)].sort());
+    expect(Object.keys(hub.state().replyTokenHashes!).sort()).toEqual([...before, "c".repeat(64)].sort());
   });
 
   test("grants no token and drops none when the owner marked a newer revision before Hedge granted it, so the newer revision's linked token survives", async () => {
@@ -568,22 +568,22 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
           armed = false;
           const saved = JSON.parse(readFileSync(hub.statePath, "utf8"));
           saved.pending[pendingKey].trigger.seen = "a newer revision";
-          saved.pending[pendingKey].replyToken = newest;
-          saved.replyTokens = { ...saved.replyTokens, [newest]: { eventId: "EvNew", team, user: ownerId, expiresAt: 1_800_000_000_000 } };
+          saved.pending[pendingKey].replyTokenHash = newest;
+          saved.replyTokenHashes = { ...saved.replyTokenHashes, [newest]: { eventId: "EvNew", team, user: ownerId, expiresAt: 1_800_000_000_000 } };
           writeFileSync(hub.statePath, JSON.stringify(saved));
         }
         return { team, user: ownerId };
       },
     });
     await hub.admit(mention(root));
-    const before = Object.keys(hub.state().replyTokens!);
+    const before = Object.keys(hub.state().replyTokenHashes!);
     armed = true;
 
     await hub.admit(mention(second));
 
     expect(hub.sent).toEqual([]);
-    expect(hub.state().pending[pendingKey]).toMatchObject({ replyToken: newest });
-    expect(Object.keys(hub.state().replyTokens!).sort()).toEqual([...before, newest].sort());
+    expect(hub.state().pending[pendingKey]).toMatchObject({ replyTokenHash: newest });
+    expect(Object.keys(hub.state().replyTokenHashes!).sort()).toEqual([...before, newest].sort());
   });
 
   test("a grant that finds a newer revision leaves every saved token as it is, even one that ran out", async () => {
@@ -596,7 +596,7 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
           armed = false;
           const saved = JSON.parse(readFileSync(hub.statePath, "utf8"));
           saved.pending[pendingKey].trigger.seen = "a newer revision";
-          saved.replyTokens = { ...saved.replyTokens, [spent]: { eventId: "EvOld", team, user: ownerId, expiresAt: 1 } };
+          saved.replyTokenHashes = { ...saved.replyTokenHashes, [spent]: { eventId: "EvOld", team, user: ownerId, expiresAt: 1 } };
           writeFileSync(hub.statePath, JSON.stringify(saved));
         }
         return { team, user: ownerId };
@@ -608,10 +608,10 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
     await hub.admit(mention(second));
 
     expect(hub.sent).toEqual([]);
-    expect(Object.keys(hub.state().replyTokens!)).toContain(spent);
+    expect(Object.keys(hub.state().replyTokenHashes!)).toContain(spent);
   });
 
-  type Saved = { pending: Record<string, { trigger: { seen: string }; replyToken?: string }>; replyTokens: Record<string, Record<string, unknown>> };
+  type Saved = { pending: Record<string, { trigger: { seen: string }; replyTokenHash?: string }>; replyTokenHashes: Record<string, Record<string, unknown>> };
 
   function onceGranted(statePath: string, change: (saved: Saved) => void): { changed: () => boolean } {
     const before = readFileSync(statePath, "utf8");
@@ -636,19 +636,19 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
     const pendingKey = `C1:${second}:message`;
     const hub = rig([said(root, "why?"), said(second, "and this?")], { active: () => (arm?.(), (arm = undefined), { team, user: ownerId }) });
     await hub.admit(mention(root));
-    const before = Object.keys(hub.state().replyTokens!);
+    const before = Object.keys(hub.state().replyTokenHashes!);
     arm = () => void (race = onceGranted(hub.statePath, (saved) => {
       saved.pending[pendingKey]!.trigger.seen = "a newer revision";
-      saved.pending[pendingKey]!.replyToken = newest;
-      saved.replyTokens[newest] = { eventId: "EvNew", team, user: ownerId, expiresAt: 1_800_000_000_000 };
+      saved.pending[pendingKey]!.replyTokenHash = newest;
+      saved.replyTokenHashes[newest] = { eventId: "EvNew", team, user: ownerId, expiresAt: 1_800_000_000_000 };
     }));
 
     await hub.admit(mention(second));
 
     expect(race?.changed()).toBe(true);
     expect(hub.sent).toEqual([]);
-    expect(hub.state().pending[pendingKey]).toMatchObject({ replyToken: newest });
-    expect(Object.keys(hub.state().replyTokens!).sort()).toEqual([...before, newest].sort());
+    expect(hub.state().pending[pendingKey]).toMatchObject({ replyTokenHash: newest });
+    expect(Object.keys(hub.state().replyTokenHashes!).sort()).toEqual([...before, newest].sort());
   });
 
   test("drops its new token and launches nothing when the owner marks a newer revision just after Hedge granted the launch its token", async () => {
@@ -662,8 +662,8 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
 
     expect(race?.changed()).toBe(true);
     expect(hub.launches).toEqual([]);
-    expect(hub.state().pending[pendingKey]).not.toHaveProperty("replyToken");
-    expect(hub.state().replyTokens ?? {}).toEqual({});
+    expect(hub.state().pending[pendingKey]).not.toHaveProperty("replyTokenHash");
+    expect(hub.state().replyTokenHashes ?? {}).toEqual({});
   });
 
   test("keeps a token it reused from an earlier try of the same follow-up when the owner marks a newer revision just after Hedge granted it", async () => {
@@ -674,10 +674,10 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
     const hub = rig([said(root, "why?"), said(second, "and this?")], { sends: [{ failed: "T3 did not answer" }], active: () => (++calls === 3 && arm?.(), { team, user: ownerId }) });
     await hub.admit(mention(root));
     await hub.admit(mention(second));
-    const reused = (hub.state().pending[pendingKey] as { replyToken?: string }).replyToken!;
+    const reused = (hub.state().pending[pendingKey] as { replyTokenHash?: string }).replyTokenHash!;
     arm = () => {
       const saved = JSON.parse(readFileSync(hub.statePath, "utf8")) as Saved;
-      saved.replyTokens[reused]!.statusKey = "b".repeat(32);
+      saved.replyTokenHashes[reused]!.statusKey = "b".repeat(32);
       writeFileSync(hub.statePath, JSON.stringify(saved));
       race = onceGranted(hub.statePath, (granted) => void (granted.pending[pendingKey]!.trigger.seen = "a newer revision"));
     };
@@ -688,8 +688,8 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
 
     expect(race?.changed()).toBe(true);
     expect(hub.sent).toHaveLength(1);
-    expect(hub.state().pending[pendingKey]).toMatchObject({ replyToken: reused });
-    expect(Object.keys(hub.state().replyTokens!)).toContain(reused);
+    expect(hub.state().pending[pendingKey]).toMatchObject({ replyTokenHash: reused });
+    expect(Object.keys(hub.state().replyTokenHashes!)).toContain(reused);
   });
 
   const notYetInT3 = { retry: "Thread thread-1 is still preparing its worktree. Send the message once its worktree is set up." } as const;
@@ -1091,7 +1091,7 @@ describe("the saved T3 threads of Slack threads", () => {
       active = { team, user: "U0THIRD" };
       const saved = JSON.parse(readFileSync(hub.statePath, "utf8"));
       saved.pending[`C1:${second}:message`] = theirs;
-      saved.replyTokens = { ["b".repeat(64)]: theirToken };
+      saved.replyTokenHashes = { [tokenHash("b".repeat(64))]: theirToken };
       writeFileSync(hub.statePath, JSON.stringify(saved));
       return undefined;
     });
@@ -1100,7 +1100,7 @@ describe("the saved T3 threads of Slack threads", () => {
     await hub.source.retry();
 
     expect(hub.state().pending[`C1:${second}:message`]).toEqual(theirs as never);
-    expect(hub.state().replyTokens).toEqual({ ["b".repeat(64)]: theirToken } as never);
+    expect(hub.state().replyTokenHashes).toEqual({ [tokenHash("b".repeat(64))]: theirToken } as never);
   });
 
   test("prunes no saved thread and no live reply token of another person when the active pairing cannot be read", async () => {
@@ -1117,7 +1117,7 @@ describe("the saved T3 threads of Slack threads", () => {
     expect(started).toBe(501);
     expect(Object.keys(hub.state().threads!)).toHaveLength(501);
     expect(hub.state().threads![threadKey()]).toMatchObject({ threadId: "thread-1" });
-    expect(hub.state().replyTokens![tokenHash("b".repeat(64))]).toEqual(theirToken as never);
+    expect(hub.state().replyTokenHashes![tokenHash("b".repeat(64))]).toEqual(theirToken as never);
   });
 
   test("a retry stops before another person's pending mark once the hub paired with that person during the retry", async () => {
