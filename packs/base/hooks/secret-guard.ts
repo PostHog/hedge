@@ -304,6 +304,7 @@ const readReason = "Hedge refused this call: it names a file or folder that hold
 const searchReason = "Hedge refused this search: it can reach the folders that hold Hedge's secrets and the Slack trigger's state, ~/.config/hedge/secrets/ and ~/.local/state/hedge/slack/. "
   + `Search a folder that does not hold them, or narrow the search with a glob that cannot match them. ${askFirst}`;
 const uncheckedReason = `Hedge refused this call: its secret guard could not check it. ${askFirst}`;
+const unexpandedReason = "Hedge refused this search: it searches a folder from a variable or a command whose value Hedge cannot tell. It could reach ~/.config/hedge/secrets/ or ~/.local/state/hedge/slack/. Give the search a folder written out in full.";
 const unplacedReason = "Hedge refused this search: it searches a relative folder after a cd whose folder Hedge cannot tell, such as one from a variable or a command. "
   + "It could reach ~/.config/hedge/secrets/ or ~/.local/state/hedge/slack/. Give the search an absolute folder, or cd to a folder written out in full.";
 
@@ -396,12 +397,12 @@ function searchReachesSecrets(tool: string, input: unknown, cwd: string | undefi
   });
 }
 
-type Reader = { valued: string[]; pattern: boolean; patternGiven?: string[]; recursive?: string[]; readsBareStdin?: true; listsFiles?: string[] };
+type Reader = { valued: string[]; informs?: string[]; pattern: boolean; patternGiven?: string[]; recursive?: string[]; readsBareStdin?: true; listsFiles?: string[] };
 const readers: Record<string, Reader> = {
-  grep: { valued: ["-e", "-f", "-m", "-A", "-B", "-C", "-d", "-D", "--regexp", "--file", "--max-count", "--after-context", "--before-context", "--context", "--include", "--exclude", "--exclude-dir", "--directories", "--devices", "--label", "--binary-files", "--exclude-from", "--group-separator"], pattern: true, patternGiven: ["-e", "-f", "--regexp", "--file"], recursive: ["-r", "-R", "--recursive", "--dereference-recursive", "-d=recurse", "--directories=recurse"] },
-  rg: { valued: ["-e", "-f", "-m", "-A", "-B", "-C", "-g", "-t", "-T", "-j", "-M", "-r", "-E", "-d", "--regexp", "--file", "--glob", "--iglob", "--type", "--type-not", "--max-count", "--context", "--after-context", "--before-context", "--replace", "--encoding", "--threads", "--max-depth", "--max-columns", "--sort", "--sortr", "--max-filesize", "--color", "--colors", "--context-separator", "--field-context-separator", "--field-match-separator", "--path-separator", "--pre", "--pre-glob", "--type-add", "--type-clear", "--ignore-file", "--engine", "--dfa-size-limit", "--regex-size-limit", "--hyperlink-format", "--hostname-bin", "--generate"], pattern: true, patternGiven: ["-e", "-f", "--regexp", "--file", "--files", "--type-list"], readsBareStdin: true, listsFiles: ["--files"] },
-  ag: { valued: ["-A", "-B", "-C", "-G", "-g", "-m", "--file-search-regex", "--filename-pattern", "--ignore", "--max-count", "--context", "--depth", "-p", "--path-to-ignore", "--pager", "--workers"], pattern: true, patternGiven: ["-g", "--filename-pattern"], readsBareStdin: true, listsFiles: ["-g", "--filename-pattern"] },
-  ack: { valued: ["-A", "-B", "-C", "-g", "-m", "--type", "--max-count", "--context", "--files-from", "--ignore-dir", "--noignore-dir", "--ignore-file", "--type-add", "--type-set", "--type-del", "--output", "--pager"], pattern: true, patternGiven: ["-f", "-g", "--files-from"], readsBareStdin: true, listsFiles: ["-f", "-g"] },
+  grep: { informs: ["--help", "-V", "--version"], valued: ["-e", "-f", "-m", "-A", "-B", "-C", "-d", "-D", "--regexp", "--file", "--max-count", "--after-context", "--before-context", "--context", "--include", "--exclude", "--exclude-dir", "--directories", "--devices", "--label", "--binary-files", "--exclude-from", "--group-separator"], pattern: true, patternGiven: ["-e", "-f", "--regexp", "--file"], recursive: ["-r", "-R", "--recursive", "--dereference-recursive", "-d=recurse", "--directories=recurse"] },
+  rg: { informs: ["--help", "-h", "--version", "-V", "--type-list", "--pcre2-version"], valued: ["-e", "-f", "-m", "-A", "-B", "-C", "-g", "-t", "-T", "-j", "-M", "-r", "-E", "-d", "--regexp", "--file", "--glob", "--iglob", "--type", "--type-not", "--max-count", "--context", "--after-context", "--before-context", "--replace", "--encoding", "--threads", "--max-depth", "--max-columns", "--sort", "--sortr", "--max-filesize", "--color", "--colors", "--context-separator", "--field-context-separator", "--field-match-separator", "--path-separator", "--pre", "--pre-glob", "--type-add", "--type-clear", "--ignore-file", "--engine", "--dfa-size-limit", "--regex-size-limit", "--hyperlink-format", "--hostname-bin", "--generate"], pattern: true, patternGiven: ["-e", "-f", "--regexp", "--file", "--files", "--type-list"], readsBareStdin: true, listsFiles: ["--files"] },
+  ag: { informs: ["--help", "--version", "--list-file-types"], valued: ["-A", "-B", "-C", "-G", "-g", "-m", "--file-search-regex", "--filename-pattern", "--ignore", "--max-count", "--context", "--depth", "-p", "--path-to-ignore", "--pager", "--workers"], pattern: true, patternGiven: ["-g", "--filename-pattern"], readsBareStdin: true, listsFiles: ["-g", "--filename-pattern"] },
+  ack: { informs: ["--help", "--version", "--help-types", "--man"], valued: ["-A", "-B", "-C", "-g", "-m", "--type", "--max-count", "--context", "--files-from", "--ignore-dir", "--noignore-dir", "--ignore-file", "--type-add", "--type-set", "--type-del", "--output", "--pager"], pattern: true, patternGiven: ["-f", "-g", "--files-from"], readsBareStdin: true, listsFiles: ["-f", "-g"] },
   cp: { valued: ["-t", "--target-directory", "-S", "--suffix"], pattern: false, recursive: ["-r", "-R", "-a", "--recursive", "--archive"] },
   rsync: { valued: ["-e", "--rsh", "--exclude", "--include", "--filter", "-f"], pattern: false },
   tar: { valued: ["-f", "--file", "-C", "--directory", "-T", "--files-from", "-X", "--exclude-from", "--exclude"], pattern: false },
@@ -455,6 +456,7 @@ function operandsOf(name: string, args: string[], fed = false, recursiveOnly = t
   const reader = readers[name];
   if (!reader) return undefined;
   const parsed = parsedArgs(reader, args);
+  if (optionNamed(parsed, reader.informs)) return [];
   if (recursiveOnly && reader.recursive && !optionNamed(parsed, reader.recursive)) return [];
   const words = reader.pattern && !optionNamed(parsed, reader.patternGiven) ? parsed.words.slice(1) : parsed.words;
   const operands = (name === "cp" && !optionNamed(parsed, ["-t", "--target-directory"])) || name === "rsync" ? words.slice(0, -1) : words;
@@ -537,7 +539,7 @@ function shellSearchRefusal(program: string, cwd: string | undefined): string | 
       }
       for (const operand of readsFrom(command, pipeline.slice(index + 1), index > 0 || command.stdin !== undefined || command.redirects.some((redirect) => /^0?<(?![>(])/.test(redirect)))) {
         const expanded = expandedWord(operand, command.env);
-        if (expanded === undefined) continue;
+        if (expanded === undefined) return unexpandedReason;
         if (isAbsolute(expanded) && operandReaches(expanded, "/")) return searchReason;
         if (isAbsolute(expanded)) continue;
         if (from === undefined) return unplacedReason;
